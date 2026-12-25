@@ -11,7 +11,7 @@ SPDX-License-Identifier: MPL-2.0
 4rtofl/Gasho.Daemon と同じ形で、4rtofl/Gasho.Epic の main の submodule `Gasho.GPUI` が指すコミット（gitlink）から GitHub Releases に公開します（4rtofl/Gasho.Epic#232）。main に PR が入っても、Gasho.Epic の PR がマージされて gitlink が進むまでは公開しません。公開したリリースは、`https://gasho.4rtofl.org/gpui/` の Worker（[infra/install](../infra/install/README.md)）が返します。`/gpui/latest.json` が最新のリリースの `manifest.json`、`/gpui/<版>/manifest.json` がその版のもの、`/gpui/<版>/<アーカイブ>` がその版のアーカイブです。
 
 - `.github/workflows/release.yml` は `workflow_dispatch` で起動します（4rtofl/Gasho.Epic の `infra/release-trigger` の Worker が 15 分ごとに起動する。Actions の画面から手でも起動できる）。`scripts/release.ts` が gitlink を読み、版を決めます。gitlink が読めないときは止まります
-- 出すコミットの macOS の確かめ（main への push で流れる `macos.yml`）が通っているときだけ、ビルドして公開します（`.github/workflows/macos-gate.yml`）。まだ終わっていなければその回は公開せず、落ちていれば失敗で終わり、結果が無ければリリースの中で同じ確かめを流します（[CONTRIBUTING.md の「macOS の確かめ」](../CONTRIBUTING.md#macos-の確かめ)）
+- 出すコミットの macOS の確かめ（main への push で流れる `macos.yml`）が通っているときだけ、ビルドして公開します。結果は `plan` の job が、出すものを決めたあとに続けて読みます（`scripts/macos-ci.ts`）。まだ終わっていなければその回は公開せず、落ちていれば失敗で終わります。結果が無いときだけ、リリースの中で同じ確かめを流します（`.github/workflows/macos-gate.yml`）。job は 1 つごとにランナーの空きを待つので、ふつうの回で通るのは `plan`・`native`・`release` の 3 つだけにしています（4rtofl/Gasho.Epic#1797）。詳しくは [CONTRIBUTING.md の「macOS の確かめ」](../CONTRIBUTING.md#macos-の確かめ)にあります
 - 版は main にコミットしません。gitlink のコミットにそのままタグ `gpui-v<版>` を付け、タグだけを push します。版はビルドの前に `Cargo.toml` と `Cargo.lock` の `gasho-gpui` に書き込むだけなので、main のソースの版は古いままです（タグが優先）。PR でも版を変えません
 - 版の `x.y` は、4rtofl/Gasho.Epic の `versions.json` の系列に揃えます。最初のリリースと、系列が上がったときは `<系列>.0`。系列が同じなら、前のタグから gitlink のコミットまでに `src`・`Cargo.toml`・`Cargo.lock` などが変わったときだけ `z` を 1 上げます。系列が前のタグより古いときや、`versions.json` が読めないときは止まります
 - 前のタグが gitlink のコミットの祖先でないとき（gitlink がタグより古いとき）は、何も公開せずに成功で終わります
@@ -58,7 +58,7 @@ gh workflow run stable.yml -R 4rtofl/Gasho.GPUI -f what=cut -f canary=1.122.3
 ```
 
 1. 版を確かめ、だめなら何も変えずに失敗します。断るのは、公開されていない版、コミットが 4rtofl/Gasho.Epic の main の gitlink の履歴に無い版、今の Stable より古い版（同じ版も）、`z` が 100 以上の版、`scripts/stable.ts` が無かったころの版（ビルドの job は、切り出すコミットのスクリプトを動かすため）です
-2. 出すコミットの macOS の確かめが通っていることを、Gasho Canary のリリースと同じ `macos-gate.yml` で確かめます（[CONTRIBUTING.md の「macOS の確かめ」](../CONTRIBUTING.md#macos-の確かめ)）。まだ終わっていなければ、何も変えずに失敗するので、終わってから同じ版でもう一度動かします。落ちていれば止まり、結果が無ければ、この run の中で確かめます
+2. 出すコミットの macOS の確かめが通っていることを、Gasho Canary のリリースと同じく `plan` の job で確かめます（[CONTRIBUTING.md の「macOS の確かめ」](../CONTRIBUTING.md#macos-の確かめ)）。まだ終わっていなければ、何も変えずに失敗するので、終わってから同じ版でもう一度動かします。落ちていれば止まり、結果が無ければ、この run の中で確かめます（`macos-gate.yml`）
 3. `stable` を、選んだ版のコミットへ付け替えます。前の Stable に直しが入っていて早送りできないときも付け替えます。前の Stable のコミットは、`gpui-stable-v…` のタグに残ります。`stable` にマージしたのにまだ出していない直しがあると、run に warning が出ます。今の Stable で出した直しがあるときも、その題を並べた warning が出ます（すぐ下の「出した直しの warning が出たら」）
 4. Gasho を 3 つの OS でビルドし、タグ `gpui-stable-v<版>` を付けて公開します。GitHub の latest の印だけを付けません（アプリ・Installer・Worker が、latest を Gasho Canary として読むため）。下書きにも pre-release にもせず、Variable `GPUI_PRERELEASE` は効きません
 5. 出たアプリを確かめてから、4rtofl/Gasho.Epic の `stable.json` の `gpui` にその版（`"gpui": "1.122.400"`）を書く PR を人が出し、マージします。それまで、`https://gasho.4rtofl.org/gpui/stable/latest.json` は前の Stable を返します（[Gasho.Epic の「リリース」](https://github.com/4rtofl/Gasho.Epic/blob/main/docs/release.md)）

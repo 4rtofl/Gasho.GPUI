@@ -11,9 +11,10 @@
 #   gh workflow run stable.yml -R 4rtofl/Gasho.GPUI -f what=fix
 #
 # scripts/stable.ts decides the version (1.122.3 is cut as 1.122.400) and the commit, and refuses what cannot be cut before
-# anything is changed. Then the macOS check of that commit must have passed, as for Gasho Canary (macos-gate.yml): a fix on
-# `stable` is no commit of main and has no result, so it is checked here. Only then is `stable` moved, and Gasho built.
-# While the check of the commit still waits or runs, this fails, with nothing changed, for the person to start it again.
+# anything is changed. Then the macOS check of that commit must have passed, as for Gasho Canary: the plan job reads its
+# result (scripts/macos-ci.ts), and only a commit without one is checked here (macos-gate.yml), as a fix on `stable`, which
+# is no commit of main. Only then is `stable` moved, and Gasho built. While the check of the commit still waits or runs,
+# the plan job fails, with nothing changed, for the person to start it again.
 #
 # The release has the tag gpui-stable-v<version> and the same files as Gasho Canary's, built by the same jobs
 # (release-build.yml), and is never GitHub's latest. Which Stable is served is written by a person into
@@ -48,13 +49,18 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      checks: read # the macOS check of the commit on main
+      statuses: read # and the one an earlier release made
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
       ref: ${{ steps.plan.outputs.ref }}
       release: ${{ steps.plan.outputs.release }}
-      todo: ${{ steps.plan.outputs.todo }}
       pending: ${{ steps.plan.outputs.pending }}
       move: ${{ steps.plan.outputs.move }}
+      macos: ${{ steps.macos.outputs.result }}
+      sha: ${{ steps.macos.outputs.sha }}
     steps:
       # Every tag, and `stable` when it is there.
       - uses: actions/checkout@v4
@@ -70,35 +76,36 @@ jobs:
           WHAT: ${{ inputs.what }}
           CANARY: ${{ inputs.canary }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  # Of the commit to release, or of the tag still to publish.
-  macos:
-    needs: plan
-    if: needs.plan.outputs.todo == 'true'
-    permissions:
-      actions: read
-      checks: read
-      contents: read
-      statuses: write # the result of the check, when it runs here
-    uses: ./.github/workflows/macos-gate.yml
-    with:
-      ref: ${{ needs.plan.outputs.ref }}
-
-  # release.yml, started every 15 minutes, succeeds and looks again; nobody starts this one again but the person.
-  waiting:
-    needs: macos
-    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.macos.outputs.ready != 'true' }}
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
+      # Of the commit to release, or of the tag still to publish. A check that failed stops here.
+      - id: macos
+        if: steps.plan.outputs.todo == 'true'
+        run: node scripts/macos-ci.ts result "$REF"
+        env:
+          REF: ${{ steps.plan.outputs.ref }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # release.yml, started every 15 minutes, succeeds and looks again; nobody starts this one again but the person.
+      - if: steps.macos.outputs.result == 'waiting'
+        run: |
           echo "::error::出すコミットの macOS の確かめがまだ終わっていないので、何も変えずに止めました。終わったら、同じ入力でもう一度動かしてください（CONTRIBUTING.md「macOS の確かめ」）"
           exit 1
+
+  # Only for a commit without a result: a fix on `stable`, or one of main that gave way to a newer push.
+  macos:
+    needs: plan
+    if: needs.plan.outputs.macos == 'none'
+    permissions:
+      actions: read
+      contents: read
+      statuses: write # the result of the check
+    uses: ./.github/workflows/macos-gate.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
 
   # Before the build, so that without the key nothing is built. When a later job fails, the same version is cut again.
   move:
     needs: [plan, macos]
-    # Not success(), which the check left out of macos-gate.yml (a result was there) could make false.
-    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.macos.outputs.ready == 'true' && needs.plan.outputs.move == 'true' }}
+    # Not success(), which the macos job, skipped when the commit has its result, would make false.
+    if: ${{ !cancelled() && (needs.plan.outputs.macos == 'success' || (needs.macos.result == 'success' && needs.macos.outputs.ready == 'true')) && needs.plan.outputs.move == 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: The deploy key is set
@@ -125,7 +132,7 @@ jobs:
   build:
     needs: [plan, macos, move]
     # A fix, and a tag still to publish, may have no move.
-    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.macos.outputs.ready == 'true' && (needs.move.result == 'success' || needs.move.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.plan.outputs.macos == 'success' || (needs.macos.result == 'success' && needs.macos.outputs.ready == 'true')) && (needs.move.result == 'success' || needs.move.result == 'skipped') }}
     permissions:
       contents: write # the tag and the release
       pull-requests: read # release-build.yml asks for it
