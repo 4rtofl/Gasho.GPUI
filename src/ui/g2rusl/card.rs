@@ -265,23 +265,40 @@ impl Card {
     /// Changes its values by `change`, and shows what they give at once. A change its text cannot go on with is not
     /// made, and the card says so. One a message was sent from does not change.
     pub(super) fn change(&self, cx: &mut App, change: impl FnOnce(&mut State) -> Result<(), Refused>) {
-        self.change_and_play(None, cx, change);
+        self.change_and_play(|_, was_off| was_off, cx, change);
+    }
+
+    /// Goes back to the first values. No sound is turned on by that, whatever the text says of it, and the one played
+    /// stops: as when it was made, each is off until it is pressed.
+    pub(super) fn reset(&self, cx: &mut App) {
+        if let Some(name) = player::playing(&self.key) {
+            self.play(&name, false, cx);
+        }
+        self.change_and_play(
+            |_, _| false,
+            cx,
+            |state| {
+                state.reset();
+                Ok(())
+            },
+        );
     }
 
     /// Plays its sound `name` from its start, or stops it.
     pub(super) fn play(&self, name: &str, on: bool, cx: &mut App) {
-        self.change_and_play(on.then_some(name), cx, |state| state.set(name, on));
+        let asked = |sound: &str, was_off: bool| was_off || on && sound == name;
+        self.change_and_play(asked, cx, |state| state.set(name, on));
         if !on {
             // Stopped even where its text cannot go on with that.
             player::leave(self);
         }
     }
 
-    /// As [`Self::change`], by a press on the sound `pressed` where it is one. A sound is also turned on by another
-    /// control of its value.
+    /// As [`Self::change`]. Of a sound that is on after it, `asked` says whether it is to be played, by its name and
+    /// whether it was off before: a sound is also turned on by another control of its value.
     fn change_and_play(
         &self,
-        pressed: Option<&str>,
+        asked: impl Fn(&str, bool) -> bool,
         cx: &mut App,
         change: impl FnOnce(&mut State) -> Result<(), Refused>,
     ) {
@@ -305,7 +322,7 @@ impl Card {
             before
         };
         let was_off = |name: &str| before.get(name) == Some(&Value::Flag(false));
-        player::follow(self, |name| pressed == Some(name) || was_off(name), cx);
+        player::follow(self, |name| asked(name, was_off(name)), cx);
         self.redraw(cx);
     }
 

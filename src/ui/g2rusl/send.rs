@@ -143,10 +143,7 @@ pub(super) fn reset(ui: &Ui, reset: &Reset) -> AnyElement {
     };
     let label = SharedString::from(reset.label.to_string());
     pressed(ui, id, selector, reset.enabled, look, label, move |cx| {
-        card.change(cx, |state| {
-            state.reset();
-            Ok(())
-        });
+        card.reset(cx);
     })
 }
 
