@@ -556,10 +556,10 @@ fn space_plays_an_image_opened_by_the_pointer_and_presses_no_button() {
     cx.simulate_keystrokes(".");
     assert!(says(cx, "2 / 3"));
     press_and_let_go(&root, cx, "space");
-    let open = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| root.detail_ref().is_some_and(|detail| detail.viewing()))
-    };
-    assert!(open(&root, cx), "still open");
+    assert!(
+        root.read_with(cx, |root, _| root.detail_ref().is_some_and(|detail| detail.viewing())),
+        "still open"
+    );
     pass(cx, 200);
     assert!(says(cx, "3 / 3"), "played");
     press_and_let_go(&root, cx, "space");
@@ -572,16 +572,45 @@ fn space_plays_an_image_opened_by_the_pointer_and_presses_no_button() {
     press_and_let_go(&root, cx, "space");
     pass(cx, 1000);
     assert!(says(cx, "1 / 3"), "stopped, and not gone on by the button");
-    tab_to(&root, cx, "viewer:close");
-    cx.simulate_keystrokes("escape");
+}
+
+// Opened by the keys, it is so too: the focus comes to its first button on its own, and Space is that one's once Tab has
+// come to it.
+#[test]
+fn space_plays_an_image_opened_by_the_keys_until_tab_comes_to_a_button() {
+    const PATH: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-a.gif";
+    let mut app = TestAppContext::single();
+    let sent = (PATH, ImageFormat::Gif, gif(&[10, 20, 30]));
+    let (root, cx) = window(&mut app, true, vec![sent]);
+    cx.update(|window, _| window.activate_window());
+    root.update(cx, |root, _| {
+        let detail = root.detail_mut().expect("the session is open");
+        detail.transcript.entries = vec![
+            serde_json::from_value(json!({
+                "uuid": "u", "role": "user", "blocks": [{"type": "text", "text": format!("見て\n@{PATH}")}]
+            }))
+            .expect("an entry"),
+        ];
+        detail.transcript.revision += 1;
+    });
     redraw(&root, cx);
-    assert!(!open(&root, cx));
-    press(cx, "sent-slot");
-    redraw(&root, cx);
-    redraw(&root, cx);
-    assert_eq!(at(&root, cx), "viewer:close");
-    press_and_let_go(&root, cx, "space");
-    assert!(open(&root, cx), "opened by the pointer after the keys had been there");
+    let picture = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+    for time in ["at first", "after Tab had come to 「閉じる」"] {
+        assert_eq!(at(&root, cx), picture, "{time}");
+        press_and_let_go(&root, cx, "enter");
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:close", "{time}");
+        assert!(says(cx, "1 / 3"), "{time}");
+        press_and_let_go(&root, cx, "space");
+        pass(cx, 100);
+        assert!(says(cx, "2 / 3"), "{time}: played");
+        tab_to(&root, cx, "viewer:close");
+        press_and_let_go(&root, cx, "space");
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.detail_ref().is_some_and(|detail| !detail.viewing())));
+    }
 }
 
 // The keys do nothing to an image the viewer went on from, while the next one is read.
@@ -795,7 +824,7 @@ fn an_image_played_is_not_kept_once_the_conversation_is_left() {
 // gpui reads on for ever in a GIF that does not say where it ends, or that goes wrong between two frames or in one.
 #[test]
 fn a_gif_cut_short_or_gone_wrong_shows_the_frames_whole_in_it() {
-    let mut app = TestAppContext::single();
+    let app = TestAppContext::single();
     let whole = gif(&[10, 20, 30]);
     let frame = (whole.len() - 1 - 19) / 3;
     let at = |frames: usize| 19 + frames * frame;
