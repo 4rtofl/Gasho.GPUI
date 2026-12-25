@@ -64,10 +64,6 @@ pub const MODEL_CATALOG: bool = false;
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;
 
-/// wasm-plugins: a text is read as Markdown whatever its marks are and however deep they go, and an image is decoded
-/// however large it says it is.
-pub const BOUNDED_READING: bool = false;
-
 /// session-stopped-reaction: an automation that starts when a session stopped is one of an event not known…
 pub fn stopped_trigger(_state: Option<&str>) -> &'static str {
     UNREADABLE_TRIGGER
