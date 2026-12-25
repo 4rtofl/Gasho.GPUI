@@ -13,8 +13,9 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, DispatchPhase, Div, Element, ElementId, FocusHandle,
-    GlobalElementId, InspectorElementId, Keystroke, LayoutId, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent,
-    ScrollHandle, SharedString, Style, Window, div, fill, point, prelude::*, px, relative, size,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, Keystroke, LayoutId, MouseButton, MouseDownEvent,
+    Pixels, Point, ScrollEvent, ScrollHandle, SharedString, Style, Window, div, fill, point, prelude::*, px, relative,
+    size,
 };
 
 use super::super::Root;
@@ -435,6 +436,8 @@ struct InView {
     numbers: Vec<AnyElement>,
     numbers_mask: ContentMask<Pixels>,
     corner: AnyElement,
+    /// All of it, where nothing lies over it.
+    area: Hitbox,
 }
 
 impl Grid {
@@ -718,6 +721,7 @@ impl Element for Grid {
             numbers,
             numbers_mask,
             corner: place(heading(String::new(), false), corner, window),
+            area: window.insert_hitbox(view, HitboxBehavior::Normal),
         }
     }
 
@@ -753,11 +757,11 @@ impl Element for Grid {
         }
         in_view.corner.paint(window, cx);
         let (scroll, drawn, line_height) = (self.scroll.clone(), self.drawn.clone(), window.line_height());
-        let view = window.current_view();
-        window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
+        let (view, area) = (window.current_view(), in_view.area.clone());
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             // Told before the scroller, which it is in, and which has the table drawn again for what it moves alone.
             if phase == DispatchPhase::Bubble
-                && scroll.bounds().contains(&event.position)
+                && area.should_handle_scroll(window)
                 && Self::keep_left(&scroll, &drawn.left, event.delta.pixel_delta(line_height))
             {
                 cx.notify(view);
