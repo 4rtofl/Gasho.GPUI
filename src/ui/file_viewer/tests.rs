@@ -1004,8 +1004,8 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = opened(&mut app, &hub, || {
             sh(r#"cat > /dev/null
-                printf '{"sheet":{"names":["a"],"table":{"rows":["\1771\\n2\\n3\\n4\\n5\\n6","\177next"],'
-                printf '"widths":[300],"merged":[],"cut":false}}}'"#)
+                printf '{"sheet":{"names":["a"],"table":{"rows":["\1771\\n2\\n3\\n4\\n5\\n6","\177\177next"],'
+                printf '"widths":[300,300],"merged":[{"top":0,"left":0,"bottom":0,"right":1}],"cut":false}}}'"#)
         });
         let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("file-viewer-picked-text").unwrap().top());
         let first = top(cx);
@@ -1027,8 +1027,14 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:picked");
 
         tab(&root, cx, true);
+        press_and_let_go(&root, cx, "right");
+        assert_eq!(
+            (first - top(cx)).round(),
+            80.,
+            "still in the cell merged over both columns"
+        );
         press_and_let_go(&root, cx, "down");
-        assert!(drawn(cx, "file-viewer-picked A2 next"));
+        assert!(drawn(cx, "file-viewer-picked B2 next"));
         assert_eq!(top(cx), first, "another cell is read from its first line");
     }
 

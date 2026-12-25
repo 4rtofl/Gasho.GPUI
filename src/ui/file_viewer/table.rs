@@ -620,6 +620,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_text_under_merged_cells_makes_no_column_wider() {
+        let merged = |rows: Range<usize>, columns: Range<usize>| Merged {
+            top: rows.start,
+            left: columns.start,
+            bottom: rows.end - 1,
+            right: columns.end - 1,
+        };
+        let mut table = TableBuilder::new([merged(2..4, 0..4), merged(0..2, 1..3)]);
+        let long = "a".repeat(30);
+        for (row, column, text) in [
+            (0, 1, "a"),
+            (1, 2, long.as_str()),
+            (2, 0, "b"),
+            (3, 1, long.as_str()),
+            (4, 3, "c"),
+        ] {
+            table.put(row, column, text, false);
+        }
+        assert_eq!(table.done().widths(), [0, 0, 0, text_width("c")]);
+    }
+
     // The window draws a table that is not empty, which has a column then.
     #[test]
     fn a_table_cut_at_its_first_row_with_a_cell_has_what_fits_of_it_or_is_empty() {

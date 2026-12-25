@@ -32,6 +32,11 @@ fn row(table: &Table, row: usize) -> Vec<&str> {
 /// An xlsx of one sheet, whose rows are `rows` in XML. A cell's `s` is a place in `kinds`, which has the numbers of
 /// formats: those of Excel's own, and those `codes` says the codes of.
 fn xlsx(codes: &[(u32, &str)], kinds: &[u32], rows: &str) -> Vec<u8> {
+    xlsx_with("", codes, kinds, rows)
+}
+
+/// As [`xlsx`], with `calculation` after the sheets of the workbook, in XML.
+fn xlsx_with(calculation: &str, codes: &[(u32, &str)], kinds: &[u32], rows: &str) -> Vec<u8> {
     let codes: Vec<String> = (codes.iter())
         .map(|(id, code)| format!("<numFmt numFmtId='{id}' formatCode='{code}'/>"))
         .collect();
@@ -48,7 +53,7 @@ fn xlsx(codes: &[(u32, &str)], kinds: &[u32], rows: &str) -> Vec<u8> {
         ),
         (
             "xl/workbook.xml",
-            "<workbook><sheets><sheet name='a' sheetId='1' r:id='a'/></sheets></workbook>".into(),
+            format!("<workbook><sheets><sheet name='a' sheetId='1' r:id='a'/></sheets>{calculation}</workbook>"),
         ),
         (
             "xl/styles.xml",
@@ -162,6 +167,26 @@ fn a_formula_without_a_result_is_read_as_it_is_written() {
     assert_eq!([table.cell(0, 0).text, table.cell(1, 0).text], ["2", "=A1*3"]);
 }
 
+// XlsxWriter, which pandas writes with, saves 0 for each result, and asks Excel to work them out.
+#[test]
+fn a_formula_not_calculated_yet_is_read_as_it_is_written() {
+    let rows = "<row r='1'><c><f>SUM(B1:C1)</f><v>0</v></c><c><v>0</v></c><c><v>5</v></c><c><f>C1*2</f><v>10</v></c>
+        <c s='1'><f>TODAY()</f><v>0</v></c><c><f>_xlfn._xlws.SORT(B1:C1)</f><v/></c></row>";
+    for (calculation, shown) in [
+        (
+            "<calcPr calcId='124519' fullCalcOnLoad='1'/>",
+            ["=SUM(B1:C1)", "0", "5", "10", "=TODAY()", "=SORT(B1:C1)"],
+        ),
+        (
+            "<calcPr calcId='191029'/>",
+            ["0", "0", "5", "10", "1900/1/0", "=SORT(B1:C1)"],
+        ),
+    ] {
+        let (_, table) = sheet(&xlsx_with(calculation, &[], &[0, 14], rows), 0);
+        assert_eq!(row(&table, 0), shown);
+    }
+}
+
 // Excel writes the result of `=IF(B1="","",B1)` as a text without letters, and shows an empty cell.
 #[test]
 fn a_formula_whose_result_is_an_empty_text_shows_nothing() {
@@ -242,8 +267,9 @@ fn an_xls_shows_its_numbers_and_texts_by_the_formats_it_has() {
         .collect();
     let format = [&(code.len() as u16 / 2).to_le_bytes()[..], &[1], &code].concat();
     let text = record(0x0204, &[&1u16.to_le_bytes(), &[0; 4], &[2, 0, 0], b"ok"]);
-    let (_, table) = sheet(&xls(0x0600, 0, &format, &[number_record(0, 1234.), text]), 0);
-    assert_eq!([row(&table, 0), row(&table, 1)], [["1,234件"], ["→ok"]]);
+    let yes = record(0x0205, &[&2u16.to_le_bytes(), &[0; 4], &[1, 0]]);
+    let (_, table) = sheet(&xls(0x0600, 0, &format, &[number_record(0, 1234.), text, yes]), 0);
+    assert_eq!([0, 1, 2].map(|at| row(&table, at)), [["1,234件"], ["→ok"], ["→TRUE"]]);
 
     // `0"件";"▲"0"ｶﾌﾞ"` in Shift_JIS, as Excel 95 wrote it.
     let code = b"0\"\x8C\x8F\";\"\x81\xA3\"0\"\xB6\xCC\xDE\"";
@@ -294,7 +320,10 @@ fn a_file_that_is_broken_or_has_a_password_is_refused() {
     let first = [0x09, 0x08, 0x10, 0x00, 0x00, 0x06, 0x05, 0x00];
     let at = XLS.windows(8).position(|bytes| bytes == first).unwrap() + 4 + 0x10;
     locked_xls[at..at + 2].copy_from_slice(&[0x2F, 0x00]);
-    for locked in [WITH_PASSWORD, &locked_xls] {
+    // The first way there was to lock one, by a password alone.
+    let mut old_locked_xls = locked_xls.clone();
+    old_locked_xls[at + 4..at + 6].fill(0);
+    for locked in [WITH_PASSWORD, &locked_xls, &old_locked_xls] {
         assert_eq!(read(locked.to_vec(), 0), Contents::Refused(LOCKED.into()));
     }
 
