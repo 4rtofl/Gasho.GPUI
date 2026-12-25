@@ -504,3 +504,119 @@ impl Root {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `pages` pages of 600 by 800 points in a box of 1000 by 600, scrolled `down`.
+    fn pane(pages: usize, zoom: f32, down: f32) -> PagePane {
+        let size = PageSize {
+            width: 600.,
+            height: 800.,
+        };
+        let scroll = ScrollHandle::new();
+        scroll.set_offset(point(px(0.), px(-down)));
+        PagePane {
+            sheets: Sheets::new(vec![size; pages]),
+            view: View {
+                zoom: Zoom::At(zoom),
+                width: 1000.,
+                height: 600.,
+                device: 1.,
+            },
+            scroll,
+            pages: None,
+            drawing: None,
+            drawn: Vec::new(),
+            failed: Vec::new(),
+        }
+    }
+
+    /// Draws `part` in no time.
+    fn draw(pane: &mut PagePane, part: Part) {
+        let image = RenderImage::new([Frame::new(RgbaImage::new(1, 1))]);
+        pane.drawn.push((part, Arc::new(image)));
+    }
+
+    fn drawing(part: Part, slow: bool) -> Drawing {
+        Drawing {
+            part,
+            unwanted: Arc::default(),
+            slow,
+            _drawing: Task::ready(()),
+            _slow: Task::ready(()),
+        }
+    }
+
+    #[test]
+    fn a_page_out_of_the_box_does_not_keep_one_in_it_waiting() {
+        // The end of the first page is above the box, as near as pages are drawn.
+        let mut pane = pane(3, 1., 1100.);
+        let wanted = pane.near(DRAWN);
+        let [second, first] = wanted[..] else {
+            panic!("{wanted:?}");
+        };
+        assert_eq!((second.page, first.page), (1, 0));
+        assert!(!pane.keeps_waiting(&wanted), "nothing is drawn");
+        pane.drawing = Some(drawing(second, false));
+        assert!(!pane.keeps_waiting(&wanted));
+        pane.drawing = Some(drawing(first, false));
+        assert!(pane.keeps_waiting(&wanted));
+        // Once what is in the box is there, or cannot be.
+        pane.failed.push((1, second.scale, "だめだった。"));
+        assert!(!pane.keeps_waiting(&wanted));
+        pane.failed.clear();
+        draw(&mut pane, second);
+        assert!(!pane.keeps_waiting(&wanted));
+        // One for another zoom.
+        pane.view.zoom = Zoom::At(2.);
+        assert!(pane.keeps_waiting(&pane.near(DRAWN)));
+    }
+
+    #[test]
+    fn while_it_goes_on_being_zoomed_one_picture_of_a_page_is_kept() {
+        let mut pane = pane(1, 1., 0.);
+        for step in 0..20 {
+            pane.view.zoom = Zoom::At(1. + step as f32 / 100.);
+            let part = pane.near(DRAWN)[0];
+            draw(&mut pane, part);
+            // It is zoomed again before that is there.
+            pane.view.zoom = Zoom::At(3.);
+            pane.let_go(&pane.near(DRAWN));
+            assert_eq!(pane.drawn.len(), 1, "{step}");
+            assert_eq!(pane.drawn[0].0, part);
+        }
+    }
+
+    #[test]
+    fn each_page_says_why_it_is_white() {
+        let mut pane = pane(3, 0.5, 0.);
+        let parts = pane.near(0.);
+        assert!(parts.len() > 1, "{parts:?}");
+        assert_eq!(pane.said(0), None);
+        pane.drawing = Some(drawing(parts[0], false));
+        assert_eq!(pane.said(0), None);
+        // Also one that waits for the other.
+        pane.drawing = Some(drawing(parts[0], true));
+        for page in [0, 1] {
+            assert_eq!(pane.said(page).as_deref(), Some("描いています…"));
+        }
+        draw(&mut pane, parts[1]);
+        assert_eq!(pane.said(1), None);
+
+        let scale = parts[0].scale;
+        for (failure, why) in [
+            (Failure::TimedOut, "30 秒たっても描き終わらないので、止めました。"),
+            (Failure::Crashed, "描く処理が、途中で止まりました。"),
+        ] {
+            pane.failed = [0, 1].map(|page| (page, scale, why_not(&failure))).into();
+            assert_eq!(pane.said(0), Some(format!("このページは表示できません。{why}")));
+            // What was drawn of it for another zoom is still there.
+            assert_eq!(
+                pane.said(1),
+                Some(format!("このページは、この倍率では表示できません。{why}"))
+            );
+        }
+    }
+}

@@ -138,15 +138,21 @@ impl Drawer {
         answer
     }
 
-    /// The part at `x` and `y` of the page `page` (from 0), `width` by `height`, at `scale`: how dark each pixel is.
-    fn draw(&mut self, page: usize, scale: f32, [x, y, width, height]: [u32; 4]) -> Vec<Vec<u8>> {
+    /// The part at `x` and `y` of the page `page` (from 0), `width` by `height`, at `scale`: the rows of its pixels.
+    fn pixels(&mut self, page: usize, scale: f32, [x, y, width, height]: [u32; 4]) -> Vec<Vec<[u8; 4]>> {
         writeln!(self.input.as_mut().unwrap(), "{page} {scale} {x} {y} {width} {height}").unwrap();
         let pixels = self.answer();
         assert_eq!(pixels.len(), (width * height * 4) as usize);
-        assert!(pixels.chunks(4).all(|pixel| pixel[3] == 255), "on white");
-        pixels
-            .chunks((width * 4) as usize)
-            .map(|row| row.chunks(4).map(|pixel| 255 - pixel[1]).collect())
+        let pixels = pixels.as_chunks::<4>().0;
+        assert!(pixels.iter().all(|pixel| pixel[3] == 255), "on white");
+        pixels.chunks(width as usize).map(<[_]>::to_vec).collect()
+    }
+
+    /// How dark each of them is.
+    fn draw(&mut self, page: usize, scale: f32, part: [u32; 4]) -> Vec<Vec<u8>> {
+        self.pixels(page, scale, part)
+            .iter()
+            .map(|row| row.iter().map(|pixel| 255 - pixel[1]).collect())
             .collect()
     }
 
@@ -188,6 +194,31 @@ fn the_pages_of_a_pdf_are_told_by_their_size_and_drawn_as_large_as_asked() {
     drawer.close();
 }
 
+#[test]
+fn a_page_longer_than_14400_points_is_drawn_to_its_end() {
+    let (mut drawer, opened) = Drawer::open(&pdf(&[(100, 20_000, "0 g 10 10 10 10 re f".into())]));
+    assert_eq!(opened, json!({"Ok": [{"width": 100., "height": 20_000.}]}));
+    let end = drawer.draw(0, 1., [0, 19_900, 100, 100]);
+    assert!(end[85][15] > 250 && end[75][15] < 5 && end[95][15] < 5);
+    drawer.close();
+}
+
+#[test]
+fn colors_and_pictures_are_drawn_as_the_window_takes_them() {
+    let red = "1 0 0 rg 0 0 100 100 re f".to_owned();
+    // Black and white, each 50 points wide.
+    let picture = "100 0 0 100 0 0 cm BI /W 2 /H 1 /CS /G /BPC 8 /F /AHx ID 00FF> EI".to_owned();
+    let (mut drawer, _) = Drawer::open(&pdf(&[(100, 100, red), (100, 100, picture)]));
+    let blue_green_red = [0, 0, 255, 255];
+    assert_eq!(drawer.pixels(0, 1., [0, 0, 100, 100])[50][50], blue_green_red);
+    // What is scanned at a low resolution is no squares once enlarged.
+    let row = &drawer.draw(1, 1., [0, 0, 100, 100])[50];
+    assert!(row[5] > 250 && row[95] < 5, "{row:?}");
+    let between = row.iter().filter(|dark| (30..225).contains(*dark)).count();
+    assert!(between > 20, "{row:?}");
+    drawer.close();
+}
+
 // Condition 3.
 #[test]
 fn a_page_of_a_pdf_of_500_is_drawn_without_the_others() {
@@ -206,12 +237,20 @@ fn a_page_of_a_pdf_of_500_is_drawn_without_the_others() {
 fn a_pdf_that_does_not_open_is_told_why() {
     let broken = "ファイルを開けませんでした。PDF として読めません。壊れている可能性があります。";
     let locked = "パスワードが付いているので、開けません。";
+    let unknown_lock = "この PDF の暗号化の方式には対応していないので、開けません。";
+    let encrypted = |by: &str| {
+        let file = String::from_utf8(pdf(&[(100, 100, String::new())])).unwrap();
+        file.replace("/Root 1 0 R", &format!("/Root 1 0 R /Encrypt << /Filter /{by} >>"))
+    };
     for (file, why) in [
         (&b""[..], broken),
         (&b"%PDF-1.7\n%%EOF\n"[..], broken),
         (&b"PK\x03\x04\x00\x00"[..], broken),
         (&pdf(&[(100, 100, String::new())])[..150], broken),
         (&include_bytes!("fixtures/locked.pdf")[..], locked),
+        (encrypted("Other").as_bytes(), unknown_lock),
+        // Without what the encryption is.
+        (encrypted("Standard").as_bytes(), broken),
     ] {
         let (drawer, opened) = Drawer::open(file);
         assert_eq!(opened, json!({"Err": why}));
@@ -219,39 +258,54 @@ fn a_pdf_that_does_not_open_is_told_why() {
     }
 }
 
+/// Each of `texts`, encoded by `encoding`, on a page of its own in a font of the characters `ordering` that is not in the
+/// PDF: how dark each pixel is.
+fn drawn_without_font(ordering: &str, encoding: &str, texts: [&str; 3]) -> [Vec<u8>; 3] {
+    let font = [
+        format!(
+            "<< /Type /Font /Subtype /Type0 /BaseFont /MS-Mincho /Encoding /{encoding} /DescendantFonts [4 0 R] >>"
+        ),
+        format!(
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /MS-Mincho /DW 1000 /FontDescriptor 5 0 R \
+             /CIDSystemInfo << /Registry (Adobe) /Ordering ({ordering}) /Supplement 2 >> >>"
+        ),
+        "<< /Type /FontDescriptor /FontName /MS-Mincho /Flags 4 /FontBBox [0 -137 1000 859] /ItalicAngle 0 \
+         /Ascent 859 /Descent -137 /CapHeight 709 /StemV 80 >>"
+            .to_owned(),
+    ];
+    let pages = texts.map(|text| (50, 50, format!("BT /F1 40 Tf 5 10 Td <{text}> Tj ET")));
+    let (mut drawer, _) = Drawer::open(&pdf_with(&font, &pages));
+    let drawn = [0, 1, 2].map(|page| drawer.draw(page, 2., [0, 0, 100, 100]).concat());
+    drawer.close();
+    drawn
+}
+
+/// How many of the pixels are dark.
+fn dark(drawn: &[u8]) -> usize {
+    drawn.iter().filter(|dark| **dark > 128).count()
+}
+
 // Condition 8: the font is not one the machine has, but the app's own.
 #[test]
 fn japanese_whose_font_is_not_in_the_pdf_is_drawn() {
-    let font = |encoding: &str| {
-        [
-            format!(
-                "<< /Type /Font /Subtype /Type0 /BaseFont /MS-Mincho /Encoding /{encoding} /DescendantFonts [4 0 R] >>"
-            ),
-            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /MS-Mincho /DW 1000 /FontDescriptor 5 0 R \
-             /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> >>"
-                .to_owned(),
-            "<< /Type /FontDescriptor /FontName /MS-Mincho /Flags 4 /FontBBox [0 -137 1000 859] /ItalicAngle 0 \
-             /Ascent 859 /Descent -137 /CapHeight 709 /StemV 80 >>"
-                .to_owned(),
-        ]
-    };
-    // 日, 本 and 語, each on a page.
-    let drawn = |encoding: &str, texts: [&str; 3]| {
-        let pages = texts.map(|text| (50, 50, format!("BT /F1 40 Tf 5 10 Td <{text}> Tj ET")));
-        let (mut drawer, _) = Drawer::open(&pdf_with(&font(encoding), &pages));
-        let drawn = [0, 1, 2].map(|page| drawer.draw(page, 2., [0, 0, 100, 100]).concat());
-        drawer.close();
-        drawn
-    };
-    let [sun, book, word] = drawn("90ms-RKSJ-H", ["93FA", "967B", "8CEA"]);
+    // 日, 本 and 語.
+    let [sun, book, word] = drawn_without_font("Japan1", "90ms-RKSJ-H", ["93FA", "967B", "8CEA"]);
     for ink in [&sun, &book, &word] {
-        let dark = ink.iter().filter(|dark| **dark > 128).count();
-        assert!((300..5000).contains(&dark), "{dark} dark pixels of 10000");
+        assert!((300..5000).contains(&dark(ink)), "{} dark pixels of 10000", dark(ink));
     }
     // Not the same box in place of each.
     assert!(sun != book && book != word && word != sun);
     assert!(
-        drawn("UniJIS-UTF16-H", ["65E5", "672C", "8A9E"]) == [sun, book, word],
+        drawn_without_font("Japan1", "UniJIS-UTF16-H", ["65E5", "672C", "8A9E"]) == [sun, book, word],
         "whatever its encoding"
     );
+}
+
+// Rather than another character in place of each, as if the text had it.
+#[test]
+fn a_character_the_font_of_the_app_has_not_is_a_square() {
+    // 한, 글 and □.
+    let [first, second, square] = drawn_without_font("Korea1", "UniKS-UTF16-H", ["D55C", "AE00", "25A1"]);
+    assert!(dark(&square) > 100, "{} dark pixels of 10000", dark(&square));
+    assert!(first == square && second == square);
 }

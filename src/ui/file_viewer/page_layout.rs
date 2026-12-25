@@ -292,6 +292,64 @@ mod tests {
         assert!(at(&sheets, 5.).parts(Spot::default(), 0., 2.).len() < parts.len() / 2);
     }
 
+    /// The part of all of `page` at `zoom`, small enough to be drawn at once.
+    fn whole(sheets: &Sheets, page: usize, zoom: f32) -> Part {
+        let layout = Layout {
+            width: 10_000.,
+            height: 100_000.,
+            ..at(sheets, zoom)
+        };
+        let parts = layout.parts(Spot::default(), 0., 1.);
+        let of_page: Vec<_> = parts.into_iter().filter(|part| part.page == page).collect();
+        assert_eq!(of_page.len(), 1);
+        of_page[0]
+    }
+
+    // While it goes on being zoomed, none is there at the zoom it has.
+    #[test]
+    fn of_what_was_drawn_for_other_zooms_the_last_is_kept_until_the_page_is_drawn_again() {
+        let sheets = Sheets::new(vec![A4; 9]);
+        let layout = at(&sheets, 0.5);
+        let of_use = |drawn: &[Part]| {
+            let wanted = layout.parts(Spot::default(), 0.5, 1.);
+            layout.of_use(drawn, &wanted, Spot::default(), 1., 1.)
+        };
+        let [first, second, third, now] = [0.33, 0.4, 0.45, 0.5].map(|zoom| whole(&sheets, 0, zoom));
+        assert_eq!(of_use(&[first]), [true]);
+        assert_eq!(of_use(&[first, second, third]), [false, false, true]);
+        assert_eq!(of_use(&[third, now]), [false, true]);
+        // One of another page does not take its place, nor a part of it the whole.
+        assert_eq!(of_use(&[first, whole(&sheets, 1, 0.4)]), [true, true]);
+        let corner = Part { height: 100, ..second };
+        assert_eq!(of_use(&[first, corner]), [true, true]);
+        assert_eq!(of_use(&[corner, third]), [false, true]);
+        // Away from the box, neither is.
+        assert_eq!(
+            of_use(&[whole(&sheets, 8, 0.4), whole(&sheets, 8, 0.5)]),
+            [false, false]
+        );
+    }
+
+    #[test]
+    fn what_is_seen_of_a_page_is_what_of_it_is_in_the_box() {
+        let sheets = Sheets::new(vec![A4; 3]);
+        let layout = at(&sheets, 2.);
+        let page = layout.page(1);
+        let scrolled = Spot {
+            x: page.x + 300.,
+            y: page.y + 700.,
+        };
+        let seen = |layout: &Layout, page: usize, scrolled: Spot| {
+            let Rect { x, y, width, height } = layout.seen(page, scrolled);
+            [x, y, width, height].map(f32::round)
+        };
+        assert_eq!(seen(&layout, 1, scrolled), [300., 700., 1000., 600.]);
+        assert_eq!(seen(&layout, 0, scrolled)[3], 0.);
+        assert_eq!(seen(&layout, 2, scrolled)[3], 0.);
+        // All of one that fits in it: a quarter of 793 by 1123.
+        assert_eq!(seen(&at(&sheets, MIN_ZOOM), 0, Spot::default()), [0., 0., 198., 281.]);
+    }
+
     #[test]
     fn what_is_under_the_pointer_stays_there_as_the_pages_are_zoomed() {
         let sheets = Sheets::new(vec![A4; 9]);

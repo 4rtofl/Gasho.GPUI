@@ -347,6 +347,18 @@ mod pages {
         assert_eq!(draw(&mut pages, 2, WITHIN, false), Ok(b"abcd".to_vec()));
     }
 
+    // What the process kept of the pages it drew before can be what filled its memory.
+    #[test]
+    fn a_page_that_crashes_a_process_that_drew_others_is_drawn_by_one_of_its_own() {
+        let crashed = std::env::temp_dir().join(format!("gasho-pages-{}-crashed", std::process::id()));
+        let _ = std::fs::remove_file(&crashed);
+        let once = format!("[ ! -e '{0}' ] && : > '{0}' && kill -SEGV $$", crashed.display());
+        let mut pages = opened(once.leak());
+        assert_eq!(draw(&mut pages, 0, WITHIN, false), Ok(b"abcd".to_vec()));
+        assert_eq!(draw(&mut pages, 1, WITHIN, false), Ok(b"abcd".to_vec()));
+        assert!(std::fs::remove_file(&crashed).is_ok(), "it crashed the first one");
+    }
+
     // The pages gone to do not wait for one that takes long.
     #[test]
     fn a_page_out_of_view_is_given_up_before_that() {
@@ -946,7 +958,7 @@ mod window {
     mod pages {
         use std::path::PathBuf;
 
-        use gpui::{ScrollDelta, ScrollEvent, point};
+        use gpui::{Pixels, ScrollDelta, ScrollEvent, point};
 
         use super::*;
 
@@ -994,13 +1006,17 @@ mod window {
         }
 
         fn scroll(root: &Entity<Root>, cx: &mut VisualTestContext, up: f32, modifiers: Modifiers) {
+            scroll_by(root, cx, ScrollDelta::Pixels(point(px(0.), px(up))), modifiers);
+        }
+
+        fn scroll_by(root: &Entity<Root>, cx: &mut VisualTestContext, delta: ScrollDelta, modifiers: Modifiers) {
             let at = cx
                 .debug_bounds("file-viewer-pages")
                 .expect("the pages are drawn")
                 .center();
             cx.simulate_event(ScrollEvent {
                 position: at,
-                delta: ScrollDelta::Pixels(point(px(0.), px(up))),
+                delta,
                 modifiers,
                 ..ScrollEvent::default()
             });
@@ -1059,9 +1075,11 @@ mod window {
             assert!(pages.size.width - page.size.width < px(40.), "as wide as the box");
             only(f32::from(page.size.width) / 800., asked("zoomed"));
 
-            scroll(&root, cx, 50., Modifiers::control());
+            // A notch of a mouse's wheel.
+            scroll_by(&root, cx, ScrollDelta::Lines(point(0., 3.)), Modifiers::control());
             let zoomed = cx.debug_bounds("file-viewer-page 1").unwrap();
-            assert!(zoomed.size.width > page.size.width, "Ctrl and the wheel");
+            let grown = zoomed.size.width / page.size.width;
+            assert!((1.1..1.2).contains(&grown), "Ctrl and the wheel: {grown}");
             only(f32::from(zoomed.size.width) / 800., asked("zoomed"));
             close(&root, cx);
         }
@@ -1114,6 +1132,51 @@ mod window {
             assert_eq!(at(&root, cx), "viewer:zoom-width");
             close(&root, cx);
             asked("keys");
+        }
+
+        #[test]
+        fn a_page_wider_than_the_box_is_moved_aslant_and_leaves_the_bars_their_room() {
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("wide", 1, 0));
+            open(&root, cx);
+            assert!(!drawn(cx, "file-viewer-bar-room right"));
+            for _ in 0..5 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            assert!(drawn(cx, "file-viewer-zoom 200%"));
+            let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+            let before = cx.debug_bounds("file-viewer-page 1").unwrap();
+            assert!(before.size.width > pages.size.width);
+            let aslant = ScrollDelta::Pixels(point(px(-60.), px(-100.)));
+            scroll_by(&root, cx, aslant, Modifiers::none());
+            let moved = cx.debug_bounds("file-viewer-page 1").unwrap().origin - before.origin;
+            assert!(
+                (moved.x + px(60.)).abs() < px(1.) && (moved.y + px(100.)).abs() < px(1.),
+                "{moved:?}"
+            );
+            // At the edges of the box, wherever the pages are scrolled to.
+            let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+            let right = cx.debug_bounds("file-viewer-bar-room right").unwrap();
+            assert!(
+                near(right.right(), pages.right()) && near(right.size.width, px(6.)),
+                "{right:?}"
+            );
+            assert!(
+                near(right.top(), pages.top()) && near(right.bottom(), pages.bottom()),
+                "{right:?}"
+            );
+            let under = cx.debug_bounds("file-viewer-bar-room under").unwrap();
+            assert!(
+                near(under.bottom(), pages.bottom()) && near(under.size.height, px(6.)),
+                "{under:?}"
+            );
+            assert!(
+                near(under.left(), pages.left()) && near(under.right(), pages.right()),
+                "{under:?}"
+            );
+            close(&root, cx);
+            asked("wide");
         }
 
         // Condition 3.
