@@ -187,9 +187,10 @@ fn a_file_of_a_megabyte_shows_its_text_at_once_and_its_colors_come_from_its_top(
     // Whether the file drawn `before` others is being read, and has more to read.
     let reading = |cx: &mut VisualTestContext, before: usize| {
         root.read_with(cx, |root, _| {
-            let files = root.files.colors.files.borrow();
-            let more = files[before].colors.borrow().next_step().is_some();
-            (files[before].reading.get(), more)
+            let file = &root.files.colors.files.borrow()[before];
+            let left = root.files.colors.reading.left.borrow();
+            let reading = left.iter().any(|code| code.ptr_eq(&Rc::downgrade(file)));
+            (reading, !file.colors.borrow().is_read())
         })
     };
     assert_eq!(reading(cx, 0), (true, true), "the rest of it is still read");
@@ -418,7 +419,7 @@ fn the_code_blocks_painted_last_are_read_first() {
         root.update(cx, |_, cx| {
             let drawn: Vec<_> = codes.iter().map(|code| blocks.draw("toml", code, cx)).collect();
             for painted in [5, 2, 7, 0] {
-                drawn[painted](0, cx);
+                drawn[painted](0);
             }
         });
         let mut read = String::new();
@@ -476,7 +477,7 @@ fn draw_block(
     lang: &str,
     text: &str,
 ) -> Vec<(Range<usize>, Hsla)> {
-    root.update(cx, |_, cx| blocks.draw(lang, &text.to_owned().into(), cx)(0, cx))
+    root.update(cx, |_, cx| blocks.draw(lang, &text.to_owned().into(), cx)(0))
 }
 
 #[test]
@@ -546,7 +547,7 @@ fn a_code_block_in_view_in_two_places_waits_for_the_lines_of_both() {
     let text: SharedString = toml(1024).into();
     root.update(cx, |_, cx| {
         for line in [3, 9] {
-            blocks.draw("toml", &text, cx)(line, cx);
+            blocks.draw("toml", &text, cx)(line);
         }
     });
     let in_view = || {

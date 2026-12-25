@@ -451,9 +451,14 @@ impl Colors {
         Some((to, lines.collect(), pieces.collect()))
     }
 
+    /// Whether all of it that can be is read.
+    pub fn is_read(&self) -> bool {
+        self.stopped || self.read == self.text.len()
+    }
+
     /// What to read next; none once all of it is.
     pub fn next_step(&self) -> Option<Step> {
-        if self.stopped || self.read == self.text.len() {
+        if self.is_read() {
             return None;
         }
         let from = self.marks.last();
@@ -479,7 +484,7 @@ impl Colors {
         }
         self.read = read.to;
         self.stopped = read.next.is_none();
-        if self.stopped || self.read == self.text.len() {
+        if self.is_read() {
             self.lines.truncate(read.lines().end);
         }
         // In place of the same lines as they were before a change, if they are there.
