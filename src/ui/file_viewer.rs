@@ -39,8 +39,8 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Keystroke, Pixels, Rgba, SharedString, Size, Task, Window, div,
-    prelude::*, px, rgba,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, Keystroke, Pixels, Rgba, SharedString, Size, Task,
+    Window, div, prelude::*, px, rgba,
 };
 
 use self::diagram::Drawing;
@@ -52,7 +52,7 @@ use self::text::{TextPane, draws_markdown, scroll_by};
 use self::views::{View, only_text};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
-use super::files_panel::view_options_on_viewer;
+use super::files_panel::{Files, view_options_on_viewer};
 use super::input::TextInput;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};

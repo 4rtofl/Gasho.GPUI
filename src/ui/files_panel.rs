@@ -32,8 +32,8 @@ use gasho_gpui::{
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Div, Entity, FocusHandle, Focusable,
     Font, FontWeight, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString,
-    Stateful, Subscription, Task, TextRun, Window, canvas, div, img, prelude::*, px, relative, rgba,
+    ObjectFit, PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, Rgba, ScrollEvent, ScrollHandle,
+    SharedString, Stateful, Subscription, Task, TextRun, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
