@@ -566,7 +566,8 @@ impl Root {
 
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
     /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
-    /// panel's all the same, which says why it does not show it.
+    /// panel's all the same, which says why it does not show it. A mail is not, also when it is a text: that is how it
+    /// was sent, often in no letters that can be read.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -576,6 +577,7 @@ impl Root {
             Some(panel) if panel.path == path => Some(panel.at),
             _ => None,
         };
+        let shown = shown && Format::of(path).is_none_or(|format| format.id != "mail");
         let full = (!shown && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();
@@ -651,7 +653,8 @@ impl Root {
     }
 }
 
-/// The way from the file panel, which cannot show the file at `path`, back to the Viewer, which was closed over it.
+/// The way from the file panel, which cannot show what is in the file at `path`, back to the Viewer, which was closed
+/// over it.
 pub(super) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
     detail
         .file_viewing

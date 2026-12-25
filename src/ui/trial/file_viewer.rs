@@ -85,7 +85,7 @@ pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, c
     root.panel_file_read(path, shown, cx);
 }
 
-/// …and opens it again, once closed, from under what the panel says of it.
+/// …and opens it again, once closed, from beside what the panel says or shows of it.
 pub(in crate::ui) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
     viewer::panel_file_button(detail, path, cx)
 }

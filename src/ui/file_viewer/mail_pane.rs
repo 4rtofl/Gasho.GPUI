@@ -10,7 +10,10 @@ use std::sync::Arc;
 
 use gasho_gpui::file_text::format_bytes;
 use gasho_gpui::image_view::is_attached_image;
-use gpui::{AnyElement, App, Context, FontWeight, Keystroke, ScrollHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Div, FontWeight, Keystroke, MouseButton, MouseDownEvent, ScrollHandle, SharedString,
+    Window, div, prelude::*, px,
+};
 
 use super::super::anim::HoverColorsExt;
 use super::super::dock_panel::panel_button;
@@ -118,6 +121,7 @@ impl MailPane {
                 .tw_text_sm()
                 .text_color(MUTED_FG())
                 .child(note)
+                .on_mouse_down(MouseButton::Left, to_text(cx))
         });
         div()
             .id("file-viewer-mail")
@@ -127,7 +131,7 @@ impl MailPane {
             .scroll_down()
             .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
-            .child(self.heading())
+            .child(self.heading().on_mouse_down(MouseButton::Left, to_text(cx)))
             .children(attachments)
             .children(self.text.as_ref().map(|text| text.body(cx)))
             .children(note)
@@ -136,7 +140,7 @@ impl MailPane {
     }
 
     /// The subject, and under it who wrote the mail to whom and when.
-    fn heading(&self) -> impl IntoElement + use<> {
+    fn heading(&self) -> Div {
         let mail = &self.mail;
         let subject = match mail.subject.as_str() {
             "" => "（件名なし）".to_owned(),
@@ -297,6 +301,19 @@ impl MailPane {
             .inset()
             .into_any_element()
     }
+}
+
+/// Gives the keys to the text of the mail, when what is said above or under it is pressed: Space would press the button
+/// of the Viewer that has them.
+fn to_text(cx: &Context<Root>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    cx.listener(|this, _, window, cx| {
+        if let Some(text) = this.viewed_text() {
+            text.take_keys(window, cx);
+            // No box around it takes them instead.
+            window.prevent_default();
+            cx.notify();
+        }
+    })
 }
 
 /// The mail open in the Viewer.

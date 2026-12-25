@@ -93,6 +93,11 @@ impl TextPane {
         wrap || self.of_mail
     }
 
+    /// Gives the text the keys, as pressing it does.
+    pub(super) fn take_keys(&self, window: &mut Window, cx: &mut App) {
+        window.focus(&self.focus, cx);
+    }
+
     /// Whether the text pressed has the keys.
     pub(super) fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
