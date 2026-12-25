@@ -354,6 +354,15 @@ fn the_text_is_put_together_as_a_browser_does() {
             vec![p("10^(2.5) t_(0.025) e^(−λt) x_(αβ) 1990¹⁻³")],
         ),
         (
+            "<p>１０<sup>２</sup> 10<sup>\u{2011}3</sup> 10<sup>2N</sup> x<sub>1c</sub> a<sup>see 12</sup></p>",
+            vec![p("１０² 10⁻³ 10^(2N) x_(1c) asee 12")],
+        ),
+        // A formula as KaTeX draws it, for the eyes alone, beside what it is.
+        (
+            r#"<p><math><mi>y</mi></math><span class="katex-html" aria-hidden="true">y</span></p>"#,
+            vec![p("y")],
+        ),
+        (
             "<p>1<sup>ère</sup> A<sup>TM</sup> b<sup>注</sup> c<sup>[1,2]</sup></p>",
             vec![p("1ère ATM b注 c[¹,²]")],
         ),
@@ -527,6 +536,16 @@ fn a_formula_is_on_a_line_that_says_the_same() {
         (
             "<mmultiscripts><mi>U</mi><mprescripts/><mn>92</mn><mn>235</mn></mmultiscripts>",
             "₉₂²³⁵U",
+        ),
+        // 2 and a third, half of x, and z times the root of x.
+        ("<mn>2</mn><mfrac><mn>1</mn><mn>3</mn></mfrac>", "2 1/3"),
+        (
+            "<mstyle><mfrac><mn>1</mn><mn>2</mn></mfrac></mstyle><mo>\u{2062}</mo><mi>x</mi>",
+            "(1/2)x",
+        ),
+        (
+            "<mi>y</mi><mo>=</mo><msqrt><mi>x</mi></msqrt><mi>z</mi><mo>+</mo><mfrac><mi>a</mi><mi>b</mi></mfrac>",
+            "y = (√x)z + a/b",
         ),
         // n over k, with no line between them.
         (
@@ -739,6 +758,27 @@ fn the_items_of_a_list_have_the_numbers_the_book_gives_them() {
     assert_eq!(
         blocks(r#"<ol><li>a</li><li value="5">b</li><li value="9">c</li></ol>"#),
         [from(1, "a"), from(5, "b"), from(9, "c")]
+    );
+    // The app's lists have no letters, which the text around them may speak of.
+    let lettered = |start: u32, items: &[[&str; 2]]| {
+        let item = |words: &[&str; 2]| ListItem {
+            checked: None,
+            blocks: vec![Block::Paragraph(words.map(|words| Inline::Text(words.into())).into())],
+        };
+        Block::List(List {
+            ordered: false,
+            start,
+            loose: false,
+            items: items.iter().map(item).collect(),
+        })
+    };
+    assert_eq!(
+        blocks(r#"<ol type="A"><li>x</li><li>y</li></ol><p>a</p><ol type="i" start="4"><li>z</li></ol>"#),
+        [
+            lettered(1, &[["A. ", "x"], ["B. ", "y"]]),
+            p("a"),
+            lettered(4, &[["iv. ", "z"]])
+        ]
     );
     // The lines of a table of contents have their numbers in them.
     assert_eq!(
@@ -1065,6 +1105,15 @@ fn what_html_lets_a_page_leave_out_does_not_lose_its_text() {
     let word = r#"<p>a</p><![if !supportLists]><p>b<o:p></o:p>c</p><![endif]><?xml:namespace prefix="o" /><p>d</p>"#;
     assert_eq!(blocks(word), [p("a"), p("bc"), p("d")]);
     assert!(parse(word.as_bytes()).whole);
+    assert_eq!(blocks("<p>a</p><!x><p>b</p>"), [p("a"), p("b")]);
+    // A mark of the encoding that something was put before.
+    assert_eq!(
+        blocks("<?xml version=\"1.0\"?>\u{feff}<p>éé</p><p>b</p>"),
+        [p("éé"), p("b")]
+    );
+    // The name of an entry of the contents, without the TeX of a formula in it.
+    let label = "<a>x <math><semantics><mi>y</mi><annotation>y_0</annotation></semantics></math></a>";
+    assert_eq!(parse(label.as_bytes()).root.text(), "x y");
     assert_eq!(
         blocks("<p>x < y のとき、<注意>1<2 と <b>a</b></p><p>z</p>"),
         [
