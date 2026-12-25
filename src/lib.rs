@@ -3,14 +3,16 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Gasho's native app. It is to talk to gasho-hub as the screens do (`/api/`, `/ws/client`, a device's token from pairing),
-//! never to gasho-daemon (4rtofl/Gasho.GPUI#1).
+//! never to gasho-daemon (4rtofl/Gasho.GPUI#1). On a computer it reads its own releases as well, to update itself
+//! (`self_update`).
 
 pub mod api_account;
 pub mod app_badge;
+#[cfg(not(target_family = "wasm"))]
 pub mod app_icon;
 // The app parts of plugins of plugin API 2, run with wasmtime: Gasho Canary's alone (the trial feature wasm-plugins,
-// docs/canary.md).
-#[cfg(feature = "canary")]
+// docs/canary.md), and not on the web, which has no wasmtime.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub mod app_part;
 pub mod attachment;
 pub mod automation;
@@ -27,6 +29,7 @@ pub mod file_text;
 pub mod folders;
 pub mod github_refs;
 pub mod graph_layout;
+pub mod http;
 pub mod hub;
 pub mod image_view;
 pub mod launch;
@@ -56,6 +59,8 @@ pub mod reply_image;
 pub mod reply_turns;
 pub mod reply_visual;
 pub mod schedule;
+#[cfg(not(target_family = "wasm"))]
+pub mod self_update;
 pub mod senju;
 pub mod session;
 pub mod sidebar_items;
@@ -67,6 +72,8 @@ pub mod transcript_group;
 pub mod trial;
 pub mod turns;
 pub mod usage;
+#[cfg(target_family = "wasm")]
+pub mod web_host;
 pub mod work_steps;
 pub mod working;
 pub mod worktree;

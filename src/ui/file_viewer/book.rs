@@ -27,6 +27,7 @@ use super::super::dock_panel::panel_button;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::{ListScroll, ScrollbarsExt, list_scrollbars};
 use super::super::theme::{FOREGROUND, MUTED_FG, SURFACE_RAISED, TwText, border};
+use super::super::touch::ScrollsDown as _;
 use super::super::{Root, icons::icon, tooltip};
 use super::epub::{Book, Chapter, Part, TocEntry};
 use super::formats::{Contents, Format};
@@ -319,7 +320,7 @@ impl BookPane {
             .id("file-viewer-book-toc")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .scroll_down()
             .restrict_scroll_to_axis()
             .track_scroll(&self.toc_scroll)
             .child(lazy_rows(

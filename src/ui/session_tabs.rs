@@ -21,6 +21,7 @@
 //! sessions a Reaction started.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -60,6 +61,7 @@ use super::sortable::{Mode, Sorter};
 use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
 use super::tooltip;
+use super::touch;
 use super::{Detail, History, Live, OutsideBanner, Popover, Root, Route, Screen, SidePanel};
 
 /// The tabs put in another order by dragging them, as gasho-web's (`useSortable` with `mode: "row"`), and the order
@@ -941,10 +943,17 @@ fn tab_bar(
             .when_some(launch_title, |b, title| b.tooltip(super::tooltip::text(title)))
     })
     .when_some(menu, |b, key| {
-        b.on_mouse_down(
+        let held = key.clone();
+        let b = b.on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.open_menu(Menu::TabLaunch(key.clone()), event.position, cx);
+            }),
+        );
+        touch::held(
+            b,
+            cx.listener(move |this, at: &Point<Pixels>, _, cx| {
+                this.open_menu(Menu::TabLaunch(held.clone()), *at, cx);
             }),
         )
     })
@@ -963,7 +972,7 @@ fn tab_bar(
         .items_center()
         .gap_1()
         .px(px(if narrow { 8. } else { 16. }))
-        .overflow_x_scroll()
+        .scroll_across()
         .child(
             div()
                 .relative()
@@ -1132,6 +1141,7 @@ fn render_tab(
 ) -> Hovered<Stateful<gpui::Div>> {
     let (open_m, open_s) = (machine.id.clone(), session.session_id.clone());
     let (menu_m, menu_s) = (open_m.clone(), open_s.clone());
+    let (held_m, held_s) = (open_m.clone(), open_s.clone());
     let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
     let keyed = (machine.id.clone(), session.session_id.clone());
     let (open_key, close_key) = (keyed.clone(), keyed);
@@ -1193,6 +1203,18 @@ fn render_tab(
                 );
             }),
         )
+        .map(|tab| {
+            touch::held(
+                tab,
+                cx.listener(move |this, at: &Point<Pixels>, _, cx| {
+                    let menu = Menu::Session {
+                        machine: held_m.clone(),
+                        session_id: held_s.clone(),
+                    };
+                    this.open_menu(menu, *at, cx);
+                }),
+            )
+        })
         .child(
             div()
                 .id(SharedString::from(format!("tab-open-{}", session.session_id)))
@@ -1463,10 +1485,12 @@ fn history_frame(button: Bounds<Pixels>, viewport: Size<Pixels>) -> Bounds<Pixel
 fn place_history(list: Stateful<Div>) -> impl IntoElement {
     canvas(
         move |button, window, cx| {
-            let frame = history_frame(button, window.viewport_size());
+            let seen = touch::visible(window);
+            let button = Bounds::new(button.origin - seen.origin, button.size);
+            let frame = history_frame(button, seen.size);
             let mut list = list.w(frame.size.width).max_h(frame.size.height).into_any_element();
             list.layout_as_root(size(AvailableSpace::MaxContent, AvailableSpace::MaxContent), window, cx);
-            window.defer_draw(list, frame.origin, 1, None);
+            window.defer_draw(list, frame.origin + seen.origin, 1, None);
         },
         |_, _, _, _| {},
     )
@@ -1573,7 +1597,7 @@ fn render_history(
             .max_h(px(384.))
             .min_h_0()
             .track_scroll(&history.scroll)
-            .overflow_y_scroll()
+            .scroll_down()
             .flex()
             .flex_col()
             .children(list.iter().map(|c| {
@@ -1849,7 +1873,23 @@ fn render_meta(
     repos_open: bool,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let item = || div().flex().items_center().gap_1().flex_none();
+    // On a device used by touch, one longer than the window is cut at its edge.
+    let cut = touch::on();
+    let item = || {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_none()
+            .when(cut, |b| b.max_w_full())
+    };
+    let name = |text: String| {
+        if cut {
+            div().min_w_0().truncate().child(text).into_any_element()
+        } else {
+            text.into_any_element()
+        }
+    };
     // `underline-offset-2 hover:text-foreground hover:underline`, in the foreground while what it opens is open.
     let link = |id: &'static str, lit: bool| {
         item()
@@ -1894,6 +1934,8 @@ fn render_meta(
         .when(session.status == SessionStatus::Waiting, |b| {
             b.child(
                 div()
+                    .debug_selector(|| "meta-waiting".into())
+                    .when(cut, |b| b.max_w_full())
                     .text_color(rgb(AMBER_400))
                     .child(waiting_label(session.waiting_for.as_deref()).unwrap_or_else(|| "確認待ち".into())),
             )
@@ -1916,10 +1958,10 @@ fn render_meta(
                         .cursor_pointer()
                         .hover_now(|b| b.text_color(FOREGROUND()))
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-                        .child(repo_text),
+                        .child(name(repo_text)),
                 )
             } else {
-                b.child(item().debug_selector(|| "meta-repo".into()).child(repo_text))
+                b.child(item().debug_selector(|| "meta-repo".into()).child(name(repo_text)))
             }
         })
         .when_some(branch.filter(|_| !several), |b, branch| {
@@ -1935,13 +1977,16 @@ fn render_meta(
                         link("meta-branch-graph", graph_open)
                             .tooltip(tooltip::text("ブランチグラフを開く"))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_graph(repo.clone(), cx)))
-                            .child(branch),
+                            // The icon before it and the button after it stay.
+                            .when(cut, |b| b.flex_shrink(1.).min_w_0())
+                            .child(name(branch)),
                     )
                     .when_some(tree, |b, url| {
                         b.child(
                             div()
                                 .id("meta-branch-link")
                                 .debug_selector(|| "meta-branch-link".into())
+                                .when(cut, |b| b.flex_none())
                                 .size(px(20.))
                                 .flex()
                                 .items_center()
@@ -2085,7 +2130,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
         )
         .when(open, |b| {
             b.child(
-                deferred(
+                deferred(touch::fit(
                     div()
                         .id("repos-popover")
                         .debug_selector(|| "repos-popover".into())
@@ -2117,13 +2162,15 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                         .child(
                             div()
                                 .id("repos-list")
-                                .max_h(px(320.))
-                                .overflow_y_scroll()
+                                // The popover's heading, padding and border, and its margin, beside it.
+                                .max_h(touch::at_most(320., 60.))
+                                .scroll_down()
                                 .flex()
                                 .flex_col()
                                 .children(rows),
                         ),
-                )
+                    8.,
+                ))
                 .with_priority(1),
             )
         })
@@ -2714,6 +2761,7 @@ mod dragging {
             panel_flags: Default::default(),
             outside_dismissed: Default::default(),
             theme: Default::default(),
+            picked_theme: None,
             reactions_opened: Default::default(),
             reactions_last: None,
             session_header_hidden: false,
@@ -2924,6 +2972,69 @@ mod dragging {
         cx.simulate_mouse_move(s2.center(), held, none);
         cx.simulate_mouse_up(s2.center(), MouseButton::Left, none);
         assert_eq!(saved(&path), BTreeMap::new());
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.Epic#1524: a session of the worktree ended on another device while a tab is held.
+    #[test]
+    fn a_tab_held_as_another_goes_still_follows_the_mouse_and_takes_a_place_among_the_rest() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &["s1", "s2", "s3", "s4"], 1400.);
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        let (s1, s4) = (tab(cx, "s1"), tab(cx, "s4"));
+        cx.simulate_mouse_down(s4.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(s4.center() - point(px(10.), px(0.)), held, none);
+        assert!(root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+
+        let rest: Vec<Value> = ["s1", "s3", "s4"].iter().map(|id| json!({"sessionId": id})).collect();
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.list = vec![serde_json::from_value(machine_of(&rest)).unwrap()].into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("tab-s2").is_none());
+
+        let to = s1.center() - point(px(10.), px(0.));
+        cx.simulate_mouse_move(to, held, none);
+        cx.simulate_mouse_move(to, held, none);
+        assert_eq!(tab(cx, "s4").origin, s1.origin);
+        cx.simulate_mouse_up(to, MouseButton::Left, none);
+        assert_eq!(saved(&path), BTreeMap::from([(repo(), ids(&["s4", "s1", "s3"]))]));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    // 4rtofl/Gasho.Epic#1524: gpui calls no `on_mouse_up` after a key until the mouse moves or is pressed, so the
+    // button let go after Esc is not heard.
+    #[test]
+    fn the_first_click_after_a_tab_s_drag_ended_by_esc_opens_the_tab_clicked() {
+        let path = config_file(BTreeMap::new());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &path, &S, 1400.);
+        let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
+        let (s2, s3) = (tab(cx, "s2"), tab(cx, "s3"));
+        cx.simulate_mouse_down(s3.center(), MouseButton::Left, none);
+        cx.simulate_mouse_move(s2.center(), held, none);
+        cx.simulate_mouse_move(s2.center(), held, none);
+        assert!(root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        cx.simulate_keystrokes("escape");
+        assert!(!root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
+        assert!(cx.update(|window, _| window.last_input_was_keyboard()));
+        cx.simulate_mouse_up(s2.center(), MouseButton::Left, none);
+        settle(&root, cx);
+
+        let s2 = tab(cx, "s2");
+        cx.simulate_click(point(s2.left() + px(16.), s2.center().y), none);
+        let opened = root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!()
+            };
+            matches!(&live.route, Route::Session { session_id, .. } if session_id == "s2")
+        });
+        assert!(opened, "the tab clicked opens");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -3963,6 +4074,7 @@ mod header_tests {
             panel_flags: Default::default(),
             outside_dismissed: Default::default(),
             theme: Default::default(),
+            picked_theme: None,
             reactions_opened: Default::default(),
             reactions_last: None,
             session_header_hidden: false,
