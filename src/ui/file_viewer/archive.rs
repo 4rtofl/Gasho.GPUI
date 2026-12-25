@@ -502,8 +502,9 @@ fn seven_z_entries(bytes: &[u8]) -> Result<Vec<Entry>, &'static str> {
 fn take_from_seven_z(bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), &'static str> {
     let archive = seven_z(bytes)?;
     let wanted = archive.files.get(part).ok_or(BROKEN_FILE)?;
-    if !wanted.has_stream {
-        // An empty file has nothing to take out, nor under a password.
+    // An empty file has nothing to take out, nor under a password. py7zr keeps one as it keeps the others, with a size
+    // of 0.
+    if !wanted.has_stream || wanted.size == 0 {
         return Ok(());
     }
     if archive.is_file_encrypted(part) {
