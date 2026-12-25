@@ -15,6 +15,12 @@ use ::markdown::{ParseOptions, mdast};
 
 pub mod card;
 
+/// wasm-plugins (4rtofl/Gasho.GPUI#840, docs/canary.md): whether how much is read is bounded, in Gasho Canary alone: how
+/// many marks a line of Markdown has, how deep they go and how much an image holds decoded. What a plugin's view shows
+/// comes from pages and comments of anyone's; a reply is read by the same code, and bounded with it. It is here, not in
+/// `trial`: this file is of none of the app's state.
+pub const BOUNDED: bool = cfg!(feature = "canary");
+
 /// What becomes of the raw HTML in a text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Html {
@@ -138,7 +144,7 @@ pub fn parse(text: &str, html: Html) -> Vec<Block> {
             open: None,
         }];
     }
-    if text.split(['\n', '\r']).any(|line| marks(line) > MOST_MARKS) {
+    if BOUNDED && over_marked(text) {
         return as_written(text);
     }
     parse_gfm(text, html)
@@ -153,9 +159,76 @@ pub fn as_written(text: &str) -> Vec<Block> {
 /// the more there are.
 const MOST_MARKS: usize = 100;
 
-/// How many marks of quotes, lists and footnotes `line` starts with, one after another.
-fn marks(line: &str) -> usize {
-    std::iter::successors(Some(line), |rest| after_mark(rest.trim_start_matches([' ', '\t']))).count() - 1
+/// How many marks of quotes, lists and footnotes `line` starts with, one after another, and what follows them.
+fn marks(line: &str) -> (usize, &str) {
+    let mut count = 0;
+    let mut rest = line.trim_start_matches(BLANK);
+    while let Some(after) = after_mark(rest) {
+        count += 1;
+        rest = after.trim_start_matches(BLANK);
+    }
+    (count, rest)
+}
+
+const BLANK: [char; 2] = [' ', '\t'];
+
+/// Whether a line of `text` starts with more marks than [`MOST_MARKS`]. Those of a code block are none, and its lines
+/// are not counted where it is sure to be one: between two fences, the first at the start of its line, with nothing
+/// before it that could take it for something else. From where it is not, every line is counted.
+fn over_marked(text: &str) -> bool {
+    let over = |line: &str| marks(line).0 > MOST_MARKS;
+    // The fence the lines are after, and whether one of them has too many, should it not be closed.
+    let mut fence: Option<(char, usize)> = None;
+    let mut held = false;
+    // A row of a table may look like a fence.
+    let mut table = false;
+    let mut sure = true;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let lines = (text.split('\n')).flat_map(|line| line.strip_suffix('\r').unwrap_or(line).split('\r'));
+    for line in lines {
+        if let Some((mark, size)) = fence {
+            let inner = line.trim_start_matches(BLANK);
+            let after = inner.trim_start_matches(mark);
+            if inner.len() - after.len() < size || !after.trim_matches(BLANK).is_empty() {
+                held |= over(line);
+                continue;
+            }
+            let indent = &line[..line.len() - inner.len()];
+            if indent.len() > 3 || indent.contains('\t') {
+                // As far in as this, it is a line of the code.
+                if held {
+                    return true;
+                }
+                sure = false;
+            }
+            (fence, held) = (None, false);
+            continue;
+        }
+        let (count, rest) = marks(line);
+        if count > MOST_MARKS {
+            return true;
+        }
+        if !sure {
+            continue;
+        }
+        fence = opening(line).filter(|_| !table);
+        if fence.is_none() {
+            sure = !["<", "```", "~~~"].iter().any(|starts| rest.starts_with(starts));
+            table = match line.trim_matches(BLANK) {
+                "" => false,
+                _ => table || (rest.contains('-') && rest.chars().all(|c| "-:| \t".contains(c))),
+            };
+        }
+    }
+    held
+}
+
+/// The mark of the fence `line` is, at its start, and how many there are: one that opens a code block.
+fn opening(line: &str) -> Option<(char, usize)> {
+    let mark = line.chars().next().filter(|mark| matches!(mark, '`' | '~'))?;
+    let after = line.trim_start_matches(mark);
+    let size = line.len() - after.len();
+    (size >= 3 && (mark == '~' || !after.contains('`'))).then_some((mark, size))
 }
 
 /// What follows the mark `text` starts with, if it does with one.
@@ -230,7 +303,11 @@ fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
         let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(&source, &options) else {
             return as_written(text);
         };
-        let nodes = shallow(root.children, 0);
+        let nodes = if BOUNDED {
+            shallow(root.children, 0)
+        } else {
+            root.children
+        };
         let mut cut = Vec::new();
         if source.contains('|') {
             find_cut_rows(&source, &nodes, &mut cut);

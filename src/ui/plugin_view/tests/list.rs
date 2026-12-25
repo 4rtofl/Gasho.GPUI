@@ -528,3 +528,76 @@ fn the_list_is_not_asked_for_while_the_window_is_not_seen(app: &mut TestAppConte
     answers(&root, &wire, Ok(groups(&[("今日", &["s1", "s2", "s3"])])), cx);
     assert_eq!(sent(), None);
 }
+
+/// The sidebar lists the worktrees, saying that the list of the plugin cannot be shown; and `why`, for its detail.
+fn gives_way(root: &Entity<Root>, written: &Written, why: &str, cx: &mut VisualTestContext) {
+    assert!(worktrees(root, cx));
+    assert!(
+        written.drew("Session List Rewind の一覧を出せないので、worktree を並べています（理由はプラグインの画面に）。")
+    );
+    root.update(cx, |root, _| {
+        let live = root.live_mut().unwrap();
+        assert_eq!(
+            plugin_list_trouble(live, "rewind"),
+            Some(format!("サイドバーのセッションの一覧：{why}"))
+        );
+    });
+}
+
+/// 4rtofl/Gasho.GPUI#845 (6): a hub part that failed gives way to the worktrees at once, and the plugin's page says why.
+#[test]
+fn a_hub_part_that_failed_gives_way_to_the_worktrees() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = waiting(&mut app);
+    root.update(cx, |root, _| {
+        root.sidebar.plugin_lists.shown = Some(ShownList {
+            plugin: "rewind".into(),
+            hide_tabs: true,
+        });
+    });
+    has_sessions(&root, "idle", cx);
+    let mut failed = rewind();
+    failed["hub"] = json!({"state": "failed", "error": "部分が落ちました"});
+    has(&root, json!([failed]), cx);
+    gives_way(&root, &written, "部分が落ちました", cx);
+    assert!(drawn_at(&root, "tab-s2".into(), cx).is_some());
+    assert_eq!(sent(), None, "it is not asked for");
+    // It runs again.
+    has(&root, json!([rewind()]), cx);
+    answers(&root, &sent().unwrap(), Ok(groups(&[("a", &["s2", "s1"])])), cx);
+    assert!(!worktrees(&root, cx) && row(&root, "s2", cx).is_some());
+}
+
+/// 4rtofl/Gasho.GPUI#845 (6), (7): a hub part that does not start is waited for, 15 seconds: the worktrees are listed
+/// then, which is said, until it runs.
+#[test]
+fn a_hub_part_that_does_not_start_gives_way_to_the_worktrees() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = waiting(&mut app);
+    let last = ShownList {
+        plugin: "rewind".into(),
+        hide_tabs: true,
+    };
+    root.update(cx, |root, _| {
+        root.sidebar.plugin_lists.shown = Some(last.clone());
+        root.keep_sidebar();
+    });
+    has_sessions(&root, "idle", cx);
+    let mut stopped = rewind();
+    stopped["hub"]["state"] = "stopped".into();
+    has(&root, json!([stopped]), cx);
+    cx.executor().advance_clock(std::time::Duration::from_secs(10));
+    assert!(!worktrees(&root, cx), "it may start yet");
+    // Told of again meanwhile, it is not waited for anew.
+    has(&root, json!([stopped]), cx);
+    cx.executor().advance_clock(std::time::Duration::from_secs(5));
+    gives_way(&root, &written, "まだ起動していません", cx);
+    assert_eq!(sidebar(&root, cx).plugin_lists.shown, Some(last), "for the next start");
+    // It runs.
+    has(&root, json!([rewind()]), cx);
+    answers(&root, &sent().unwrap(), Ok(groups(&[("a", &["s2", "s1"])])), cx);
+    assert!(!worktrees(&root, cx) && row(&root, "s2", cx).is_some());
+    // Stopped once more, it is waited for from then.
+    has(&root, json!([stopped]), cx);
+    assert!(!worktrees(&root, cx));
+}
