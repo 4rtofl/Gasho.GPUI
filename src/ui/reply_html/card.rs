@@ -28,7 +28,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop};
 use super::super::theme::*;
 use super::super::touch::ScrollsAcross as _;
-use super::super::{Detail, Root, tooltip};
+use super::super::{Detail, Root, tab_stops, tooltip};
 use super::cards::{Card, Key, Laid, Text, View};
 use super::page::{act_on, keys};
 
@@ -511,13 +511,14 @@ fn page(at: &At, card: &Card) -> AnyElement {
             .child(place(pulse, at.layer))
     });
     let stop = at.stop("page");
-    // Enter goes into the page; the mouse is taken over it ([`super::page::surface`]).
-    let enter = stop.presses(
-        div()
-            .id(at.key.id("page"))
+    // Enter goes into the page. The mouse is taken over it ([`super::page::surface`]), not here: a press of a button
+    // over the page would come here too.
+    let enter = tab_stops::on_keys(
+        stop.drawn(div().id(at.key.id("page")))
             .debug_selector(|| "html-page-stop".into())
             .absolute()
-            .inset_0(),
+            .inset_0()
+            .track_focus(&stop.focus),
         LINK_KEYS,
         act_on(at.key, at.cx, |root, key, window, cx| root.enter_html(key, window, cx)),
     );
