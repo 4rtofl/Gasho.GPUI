@@ -654,7 +654,10 @@ mod window {
     use std::time::Duration;
 
     use gasho_gpui::state::TranscriptEntry;
-    use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+    use gpui::{
+        Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext, point, px,
+        size,
+    };
     use serde_json::json;
 
     use super::super::super::super::test_hub::{Reply, Request, Server};
@@ -817,6 +820,38 @@ mod window {
         assert_eq!(shown(&root, cx), "red");
         close(&root, cx);
         assert!(asked(&hub) > 0);
+    }
+
+    // The first of the two presses opened it, where it is over what was pressed.
+    #[test]
+    fn a_double_click_that_opens_a_video_does_not_pause_it() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        let press = |cx: &mut VisualTestContext, click_count: usize| {
+            let position = cx.debug_bounds("file-viewer-video").unwrap().center();
+            let (button, modifiers) = (MouseButton::Left, Modifiers::none());
+            cx.simulate_event(MouseDownEvent {
+                button,
+                position,
+                modifiers,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                button,
+                position,
+                modifiers,
+                click_count,
+            });
+            redraw(&root, cx);
+        };
+        press(cx, 2);
+        assert!(!stopped());
+        press(cx, 1);
+        assert!(stopped());
+        press(cx, 2);
+        assert!(!stopped(), "both were on it");
     }
 
     // Condition 2.
