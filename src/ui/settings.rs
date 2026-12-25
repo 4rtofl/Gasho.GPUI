@@ -53,6 +53,8 @@ mod heading_tests;
 pub(super) mod item_look;
 mod items;
 mod nav;
+#[cfg(feature = "canary")]
+pub(super) mod themes;
 
 pub(super) use nav::Category;
 
@@ -286,6 +288,9 @@ pub(super) struct Settings {
     /// Why the OS did not show the last desktop notification: none once it shows one.
     pub(super) notify_failed: Option<SharedString>,
     ctrl_enter_send_error: Option<SharedString>,
+    /// Why the theme picked could not be kept (theme-setting).
+    #[cfg(feature = "canary")]
+    theme_error: Option<SharedString>,
     agent: Change,
     model: Change,
     effort: Change,
@@ -908,6 +913,9 @@ pub(super) struct Page<'a> {
     pub(super) notify: &'a config::Notify,
     /// 「Ctrl+Enter で送信する」 as chosen.
     pub(super) ctrl_enter_send: bool,
+    /// The theme picked on this device (theme-setting).
+    #[cfg(feature = "canary")]
+    pub(super) picked_theme: Option<super::theme::builtin::BuiltinTheme>,
     pub(super) settings: &'a Settings,
     pub(super) inputs: &'a [Entity<TextInput>],
     /// The window is narrower than [`super::sidebar::NARROW`].
@@ -994,6 +1002,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         ));
     }
     if wanted(Category::Display) {
+        shown.extend(super::trial::theme_card(page, cx));
         shown.push(accordion(
             Section::Text,
             div()
@@ -3852,7 +3861,7 @@ mod screen_tests {
     use super::*;
 
     /// A working server that can start `agents` besides Claude Code, Codex's and Antigravity's listing `models`.
-    fn machine(agents: &[&str], models: &Value) -> Value {
+    pub(super) fn machine(agents: &[&str], models: &Value) -> Value {
         let agents: serde_json::Map<String, Value> = agents
             .iter()
             .map(|&agent| (agent.to_owned(), json!({"canLaunch": true, "models": models})))
@@ -3861,7 +3870,11 @@ mod screen_tests {
     }
 
     /// The settings on a page of them all, gasho-hub keeping `server`, its working server `machine`.
-    fn screen(app: &mut TestAppContext, server: Value, machine: Value) -> (Entity<Root>, &mut VisualTestContext) {
+    pub(super) fn screen(
+        app: &mut TestAppContext,
+        server: Value,
+        machine: Value,
+    ) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             let Screen::Connected(live) = &mut root.screen else {
@@ -3879,18 +3892,18 @@ mod screen_tests {
         (root, cx)
     }
 
-    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(super) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
     }
 
-    fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
+    pub(super) fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
         cx.debug_bounds(selector.to_owned().leak())
             .unwrap_or_else(|| panic!("{selector} is not drawn"))
     }
 
     /// The settings of `category` shown.
-    fn show(root: &Entity<Root>, cx: &mut VisualTestContext, category: Category) {
+    pub(super) fn show(root: &Entity<Root>, cx: &mut VisualTestContext, category: Category) {
         root.update(cx, |root, cx| {
             root.settings.nav.category = Some(category);
             cx.notify();
@@ -3999,7 +4012,7 @@ mod screen_tests {
     }
 
     /// A `gpui.json` with gasho-hub's URL alone, for a test to read what is written into it.
-    fn config_path() -> PathBuf {
+    pub(super) fn config_path() -> PathBuf {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
