@@ -40,7 +40,7 @@ use super::anim::{
     pinging_dot, spinner,
 };
 use super::conversation_pick::{Kind, TextPicks};
-use super::detail::{COLUMN, FADE, RISE, SlashView, View, render_markdown};
+use super::detail::{COLUMN, FADE, RISE, SlashView, View, offline_over_box, render_markdown};
 use super::focus_ring::{FocusRingExt, Ringed};
 use super::fonts::mono_text;
 use super::icons::icon;
@@ -212,6 +212,7 @@ pub fn render(
                 &detail.over.stop("to-latest", cx),
                 cx,
             ))
+            .children(offline_over_box(live, detail))
             // Just Chat gives its MessageInput `px-3 pb-3`.
             .child(
                 div()
@@ -281,7 +282,9 @@ fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement +
                 .items_center()
                 .justify_center()
                 .when(shown, |place| {
-                    place.on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation))
+                    place
+                        .debug_selector(|| "to-latest".into())
+                        .on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation))
                 })
                 .child(button)
                 .with_transition("to-latest-fade", risen, FADE, |place, opacity| place.opacity(opacity)),
@@ -2307,15 +2310,17 @@ fn background_over_box(session: &SessionInfo, detail: &Detail, offers: bool) -> 
 }
 
 /// The message box, with what is asked at its top, is the first under the conversation shown in pages: nothing is
-/// over it, and the note of a hibernated session, which has no ground, the least (gasho-web's `boxOnTop`). The pages
-/// go on under its top corners only then ([`super::detail::under_composer`]).
+/// over it, and the note of a hibernated session, which has no ground, the least (gasho-web's `boxOnTop`), nor that its
+/// working server is offline ([`offline_over_box`]). The pages go on under its top corners only then
+/// ([`super::detail::under_composer`]).
 pub(super) fn box_on_top(live: &Live) -> bool {
     let (Some((machine, session)), Some(detail)) = (live.open_session(), live.detail.as_ref()) else {
         // "このセッションは終了しました" in its place.
         return false;
     };
     let offers = offers_background(live, true);
-    !background_over_box(session, detail, offers)
+    machine.connected
+        && !background_over_box(session, detail, offers)
         && hibernation_note(machine, session, None).is_none()
         && !super::trial::scheduled_over_box(machine, session, detail)
 }
