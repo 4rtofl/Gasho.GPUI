@@ -308,7 +308,7 @@ fn a_file_larger_than_its_format_reads_is_told_the_format_s_own_limit() {
         takes: |_| true,
         max_bytes: 10 * 1024 * 1024,
         too_large: "10MB まで",
-        read: |_| Contents::Unknown,
+        read: |_, _| Contents::Unknown,
     };
     for size in [json.max_bytes + 1, MAX_BYTES + 1] {
         assert_eq!(too_large(&json, "a.json", size), "10MB まで", "{size}");
@@ -645,7 +645,7 @@ mod window {
         // Its bytes are what they are to be read into, and `cat` answers them as they are.
         let contents: &'static str = json!({ "text": text }).to_string().leak();
         let hub = hub(vec![(name, contents)].leak());
-        let (root, cx) = window(app, &hub, || Command::new("cat"));
+        let (root, cx) = window(app, &hub, || sh("cat"));
         attached(&root, cx, name);
         click(&root, cx, "attachment-chip");
         assert!(drawn(cx, "file-viewer-text"), "{name}");
@@ -1666,7 +1666,7 @@ mod window {
             let contents: &'static str = json!({ "text": text }).to_string().leak();
             let hub = hub(vec![(name, contents)].leak());
             let mut app = TestAppContext::single();
-            let (root, cx) = window(&mut app, &hub, || Command::new("cat"));
+            let (root, cx) = window(&mut app, &hub, || sh("cat"));
             attached(&root, cx, name);
             click(&root, cx, "attachment-chip");
             assert!(drawn(cx, "file-viewer-said 空のファイルです。"), "{name}");
@@ -2003,7 +2003,7 @@ mod window {
     fn the_keys_scroll_a_font_as_they_do_a_text() {
         let hub = hub(&[("a.ttf", "font")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &["", "A"]));
+        let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &["", "a"]));
         cx.simulate_resize(size(px(1000.), px(400.)));
         redraw(&root, cx);
         let press = |cx: &mut VisualTestContext, keys: &str| {
@@ -2029,11 +2029,18 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:field");
         assert!(press(cx, "pagedown") > px(100.));
         assert_eq!(press(cx, "pageup"), px(0.));
-        press(cx, "pagedown");
-        type_text(&root, cx, "A");
-        let field = cx.debug_bounds("font-field").expect("the field is drawn");
-        let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
-        assert!(field.top() > pane.top() - px(3.), "{field:?} in {pane:?}");
+        // It comes back into view as it is typed in, and as its cursor is moved.
+        for keys in ["a", "left"] {
+            let out_of_view = press(cx, "pagedown");
+            let place = |cx: &mut VisualTestContext, part| cx.debug_bounds(part).expect("it is drawn");
+            assert!(place(cx, "font-field").bottom() < place(cx, "font-pane").top());
+            assert!(press(cx, keys) < out_of_view, "{keys}");
+            let (field, pane) = (place(cx, "font-field"), place(cx, "font-pane"));
+            assert!(
+                field.top() > pane.top() - px(3.) && field.bottom() < pane.bottom(),
+                "{keys}: {field:?} in {pane:?}"
+            );
+        }
     }
 
     #[test]
@@ -2117,10 +2124,18 @@ mod window {
         cx.simulate_resize(size(px(1000.), px(230.)));
         redraw(&root, cx);
         type_text(&root, cx, "あ");
-        let field = cx.debug_bounds("font-field").expect("the field is drawn");
-        let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
-        assert!(field.size.height > pane.size.height, "{field:?} in {pane:?}");
-        assert!(field.bottom() < pane.bottom() + px(1.), "{field:?} in {pane:?}");
+        let ends_in_view = |cx: &mut VisualTestContext| {
+            let field = cx.debug_bounds("font-field").expect("the field is drawn");
+            let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
+            assert!(field.size.height > pane.size.height, "{field:?} in {pane:?}");
+            assert!(field.bottom() < pane.bottom() + px(1.), "{field:?} in {pane:?}");
+        };
+        ends_in_view(cx);
+        // The keys come back to the row they left.
+        tab(&root, cx, false);
+        tab(&root, cx, true);
+        assert_eq!(at(&root, cx), "viewer:field");
+        ends_in_view(cx);
     }
 
     // A file opened by the keys leaves what was picked of the conversation picked.

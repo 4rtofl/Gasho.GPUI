@@ -18,7 +18,8 @@ const ICONS: &[u8] = include_bytes!("../../../../tests/fixtures/font/icons.ttf")
 /// The same two, with small letters and digits of no shape: a point alone, as Material Icons has them, whose icons are
 /// chosen by their names.
 const ICONS_BY_NAME: &[u8] = include_bytes!("../../../../tests/fixtures/font/icons-by-name.ttf");
-/// With two kanji that are not of the specimen, as one of the parts Google Fonts gives a Japanese font in.
+/// With two kanji that are not of the specimen, as one of the parts Google Fonts gives a Japanese font in. Its name is
+/// in Chinese alone, said for the Mac before it is for Windows.
 const KANJI: &[u8] = include_bytes!("../../../../tests/fixtures/font/kanji.ttf");
 /// With the digits and two symbols alone, as Noto Emoji.
 const SYMBOLS: &[u8] = include_bytes!("../../../../tests/fixtures/font/symbols.ttf");
@@ -126,6 +127,26 @@ fn a_font_says_the_weights_it_can_be_given_and_nothing_of_what_it_does_not_say()
         .collect();
     assert_eq!(lines, [(2, 0)]);
     assert_eq!(read.specimen.absent, ["数字", "ひらがな", "漢字"]);
+}
+
+#[test]
+fn the_weights_a_font_can_be_given_are_said_in_short() {
+    let mut bytes = SAME_NAME.to_vec();
+    let axis = bytes
+        .windows(4)
+        .position(|tag| tag == b"wght")
+        .expect("its weight can be changed");
+    // As the Skia of macOS has them: with 16 bits after the point, 0.48 is 0.47999573.
+    for (at, weight) in [(4, 0.48_f32), (8, 1.), (12, 3.2)] {
+        let fixed = ((weight * 65536.).round() as i32).to_be_bytes();
+        bytes[axis + at..axis + at + 4].copy_from_slice(&fixed);
+    }
+    assert_eq!(font(&bytes, "").weight, "0.48〜3.2（見本は 1）");
+}
+
+#[test]
+fn a_name_that_cannot_be_read_gives_way_to_the_same_in_another_code() {
+    assert_eq!(font(KANJI, "").name, "样本字体");
 }
 
 #[test]
@@ -291,6 +312,16 @@ fn a_character_the_font_lacks_is_told_apart_and_is_no_glyph_of_the_font() {
             2,
             "{kind}: B and A, not what the font draws for it"
         );
+    }
+}
+
+// Its mark is written after the letter, as macOS writes the names of files.
+#[test]
+fn a_letter_with_a_mark_the_font_lacks_is_told_apart_whatever_table_the_font_has() {
+    for (kind, file) in [("letters alone", NERD), ("an old table", OLD)] {
+        let line = &font(file, "Aa\u{304}").specimen.lines[0];
+        assert!(line.glyphs[0].outline.is_some(), "{kind}");
+        assert_eq!(missing(line), 1, "{kind}");
     }
 }
 
