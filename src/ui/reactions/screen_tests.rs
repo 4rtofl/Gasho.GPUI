@@ -1177,7 +1177,7 @@ fn an_empty_conversation_says_what_to_write_of_a_draft_and_what_can_be_changed_o
     };
     assert_eq!(
         super::screen::intro_text(&reaction(true)),
-        "この会話で、いつ何をするかを決めます。たとえば「4rtofl/Gasho.Epic の PR に変更の要求のレビューが付いたら、その worktree で /auto-review-triage を流して」と書いてください。"
+        "この会話で、いつ何をするかを決めます。たとえば「PR にレビューが付いたら、その worktree で指摘を直して」と書いてください。"
     );
     assert_eq!(
         super::screen::intro_text(&reaction(false)),

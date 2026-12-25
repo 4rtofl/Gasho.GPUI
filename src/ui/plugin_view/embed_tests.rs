@@ -5,6 +5,9 @@
 //! What a view holds of the app's own (terminals, conversations, the rows of sessions and worktrees), and the parts
 //! things are dragged to (4rtofl/Gasho.GPUI#841).
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gasho_gpui::state::ServerInfo;
 use gasho_gpui::ws;
 use gpui::{
@@ -555,6 +558,34 @@ fn a_session_s_row_shows_it_and_opens_it() {
     let at = control(&view, "session", "s", cx);
     click(&root, at, cx);
     assert_eq!(open_session(&root, cx).as_deref(), Some("s2"));
+}
+
+/// 4rtofl/Gasho.GPUI#841 (6): the row of a session an error stopped says so as soon as that is told, as the app's own do. A
+/// view with no such row is not drawn again for it.
+#[gpui::test]
+fn the_row_of_a_session_an_error_stopped_says_so(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    root.update(cx, |root, _| {
+        let sessions = &mut root.live_mut().unwrap().machines.list[0].sessions;
+        sessions[1].status = serde_json::from_value(json!("idle")).unwrap();
+    });
+    let view = showing(&root, &sent, of(&[on_session("s", "session-item", "s2")]), cx);
+    let drawn_again = Rc::new(Cell::new(0));
+    let count = drawn_again.clone();
+    cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)).detach());
+    let fails = |cx: &mut VisualTestContext| {
+        drawn_again.set(0);
+        let failure = json!({"machine": "m1", "sessionId": "s2", "event": "StopFailure"});
+        says(&root, json!({"type": "event", "event": failure}), cx);
+        redraw(&root, cx);
+        drawn_again.get()
+    };
+    assert!(cx.debug_bounds("status-failed").is_none());
+    assert!(fails(cx) > 0);
+    assert!(cx.debug_bounds("status-failed").is_some());
+
+    shows(&root, &view, &sent, of(&[text("t", "行の無い画面")]), cx);
+    assert_eq!(fails(cx), 0);
 }
 
 fn worktree_item(key: &str, path: &str) -> Value {
