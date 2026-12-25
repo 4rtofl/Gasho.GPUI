@@ -10,12 +10,13 @@ use gasho_gpui::launch::{Orchestration, form_account};
 use gasho_gpui::state::MachineInfo;
 use gasho_gpui::trial::orchestration::{ModelChoice, commander};
 use gasho_gpui::usage::now_ms;
-use gpui::{Context, Div, div, prelude::*};
+use gpui::{Context, Div, Stateful, div, prelude::*};
 
-use super::super::dialogs::{Control, Stop, field_label, pressable_button};
+use super::super::anim::Hovered;
+use super::super::dialogs::{self, Control, Stop, field_label, pressable_button};
 use super::super::select::{SelectOption, select};
 use super::super::theme::{MUTED_FG, TwText, switch};
-use super::super::{Launcher, Live, Root, Screen};
+use super::super::{LaunchPlacement, Launcher, Live, Root, Screen};
 use super::{Drawn, selected_machine, tool_panel};
 
 const TITLE: &str = "オーケストレーション";
@@ -100,7 +101,32 @@ pub(in crate::ui) fn render(live: &Live, launcher: &Launcher, machine: &MachineI
     ))))
 }
 
+/// Whether the menu of a 「＋」 that starts on `machine` has [`menu_item`].
+pub(in crate::ui) fn in_menu(machine: &MachineInfo) -> bool {
+    machine.connected && machine.can_launch && machine.can_launch_orchestration
+}
+
+pub(in crate::ui) fn menu_item(lit: bool) -> Hovered<Stateful<Div>> {
+    let id = "menu-launch-orchestration";
+    dialogs::menu_item(id, "workflow", "オーケストレーションで起動…", true, false, lit)
+        .debug_selector(move || id.into())
+}
+
 impl Root {
+    /// Opens the launch form on the folder of the worktree `key`, with orchestration on.
+    pub(in crate::ui) fn open_orchestration(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Screen::Connected(live) = &self.screen else {
+            return;
+        };
+        let entries = live.machines.list.worktrees();
+        let Some(target) = entries.iter().find(|e| e.key == key).filter(|_| !live.modal_busy()) else {
+            return;
+        };
+        let (machine, folder) = (target.machine_id.clone(), target.path.clone());
+        self.open_launcher(&machine, &folder, LaunchPlacement::Modal, cx);
+        self.toggle_orchestration(cx);
+    }
+
     /// Turns 「オーケストレーション」 on, picking the orchestrator set in the settings where it can start here, or off.
     /// Claude Code's question whether to trust the folder goes, as it was asked of the launch before.
     fn toggle_orchestration(&mut self, cx: &mut Context<Self>) {

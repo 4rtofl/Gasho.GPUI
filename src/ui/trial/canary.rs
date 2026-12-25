@@ -11,10 +11,11 @@ use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
-    Window,
+    Stateful, Window,
 };
 
-use super::super::dialogs::{Menu, Stop};
+use super::super::anim::Hovered;
+use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
@@ -205,6 +206,17 @@ pub(in crate::ui) fn launch_orchestration(
     machine: &MachineInfo,
 ) -> Option<Orchestration> {
     launcher::orchestration::asked(live, launcher, machine)
+}
+
+/// 「オーケストレーションで起動…」, the last of the menu of a 「＋」 that starts in the worktree `key` (orchestration,
+/// 4rtofl/Gasho.Epic#1736): what it does, none where gasho-daemon does not take it…
+pub(in crate::ui) fn launch_menu_action(machine: &MachineInfo, key: &str) -> Option<MenuAction> {
+    launcher::orchestration::in_menu(machine).then(|| MenuAction::Orchestrate(key.to_owned()))
+}
+
+/// …and how it shows (`lit`: highlighted).
+pub(in crate::ui) fn launch_menu_item(machine: &MachineInfo, lit: bool) -> Option<Hovered<Stateful<Div>>> {
+    launcher::orchestration::in_menu(machine).then(|| launcher::orchestration::menu_item(lit))
 }
 
 /// 設定 › オーケストレーション (orchestration, 4rtofl/Gasho.Epic#1736): what its row says it is set to…

@@ -11,10 +11,11 @@ use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
-    StatefulInteractiveElement, Window,
+    Stateful, StatefulInteractiveElement, Window,
 };
 
-use super::super::dialogs::{Menu, Stop};
+use super::super::anim::Hovered;
+use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::input::TextInput;
 use super::super::launcher::Drawn;
 use super::super::plus_menu::PlusItem;
@@ -174,6 +175,15 @@ pub(in crate::ui) fn launch_option_stops(_: &Live, _: &Launcher, _: &MachineInfo
 
 /// …and its launch asks for none.
 pub(in crate::ui) fn launch_orchestration(_: &Live, _: &Launcher, _: &MachineInfo) -> Option<Orchestration> {
+    None
+}
+
+/// The menu of a 「＋」 has only its agents and accounts (no orchestration).
+pub(in crate::ui) fn launch_menu_action(_: &MachineInfo, _key: &str) -> Option<MenuAction> {
+    None
+}
+
+pub(in crate::ui) fn launch_menu_item(_: &MachineInfo, _lit: bool) -> Option<Hovered<Stateful<Div>>> {
     None
 }
 
