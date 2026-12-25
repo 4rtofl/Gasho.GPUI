@@ -261,7 +261,7 @@ impl Drawing {
         let around = self.window_focus(id, cx);
         let opener = self.kept.stops.stop(opener_of(&self.tree, id), cx);
         let (act, kept, named) = (self.act.clone(), self.kept.clone(), window_stop(&key));
-        let root = self.root.clone();
+        let (root, detail) = (self.root.clone(), self.in_detail.then(|| self.plugin.clone()));
         window_look(window)
             .debug_selector(move || named)
             .track_focus(&around)
@@ -269,7 +269,7 @@ impl Drawing {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(move |event: &MouseDownEvent, _, cx| {
                 // A question that a press in it asks is over it.
-                let over = root.as_ref().is_some_and(|root| root.read(cx).own_keys());
+                let over = (root.as_ref()).is_some_and(|root| root.read(cx).is_over_plugin_view(detail.as_deref()));
                 if !over && !opener.bounds().contains(&event.position) && !kept.is_in_inner(&key, event.position) {
                     act(close(), cx);
                 }

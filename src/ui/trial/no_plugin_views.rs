@@ -123,6 +123,14 @@ pub(in crate::ui) fn tab_plugin_views(_: &Root, _: bool, _: &mut Window, _: &mut
     false
 }
 
+pub(in crate::ui) fn tab_plugin_window(_: &Root, _: bool, _: &mut Window, _: &mut App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn escape_plugin_settings(_: &Root, _: &mut Context<Root>) -> bool {
+    false
+}
+
 pub(in crate::ui) fn escape_plugin_views(_: &mut Root, _: &Window, _: &mut Context<Root>) -> bool {
     false
 }

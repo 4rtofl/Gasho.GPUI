@@ -102,6 +102,16 @@ pub struct Sent {
     value: Given,
 }
 
+impl Sent {
+    /// The text sent, of a field or a select.
+    pub fn text(&self) -> Option<&str> {
+        match &self.value {
+            Given::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+}
+
 /// Why `text` may not be sent as the number of a field from `min` to `max`.
 pub fn range_problem(kind: FieldKind, min: Option<f64>, max: Option<f64>, text: &str) -> Option<String> {
     if kind != FieldKind::Number || text.trim().is_empty() {

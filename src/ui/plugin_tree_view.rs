@@ -155,6 +155,8 @@ pub(super) struct Drawing {
     pub(super) key: SharedString,
     /// The plugin it is of, and the app, for what is the app's own.
     pub(super) plugin: String,
+    /// It is drawn in the detail of that plugin.
+    pub(super) in_detail: bool,
     pub(super) root: Option<Entity<Root>>,
     pub(super) act: OnAct,
     /// ms since the epoch, and the seconds east of UTC, for its times.

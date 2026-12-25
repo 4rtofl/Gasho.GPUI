@@ -174,16 +174,21 @@ impl Views {
     }
 
     /// Those that are on the screen, in the order they were opened: in the room [`Root`] keeps for them, in the bubble, in
-    /// a page, its panel or a tile, or in the conversation. Not those of the settings, which are in a dialog of Gasho's
-    /// own.
-    fn placed(&self, cx: &App) -> impl Iterator<Item = &Entity<PluginView>> {
+    /// a page, its panel or a tile, or in the conversation. While the detail of the plugin `detail` is over the screen,
+    /// those of its settings alone, which are in it.
+    fn placed(&self, detail: Option<&str>, cx: &App) -> impl Iterator<Item = &Entity<PluginView>> {
         let mut placed: Vec<_> = self.all().collect();
         placed.retain(|&view| {
             let of = view.read(cx);
-            of.room.get().is_some()
-                || self.bubble.view() == Some(of.instance.as_str())
-                || self.pages.shows(view)
-                || self.ends.has(view)
+            match (detail, of.detail()) {
+                (None, None) => {
+                    of.room.get().is_some()
+                        || self.bubble.view() == Some(of.instance.as_str())
+                        || self.pages.shows(view)
+                        || self.ends.has(view)
+                }
+                (detail, of) => detail == of,
+            }
         });
         placed.sort_by_key(|view| view.entity_id());
         placed.into_iter()
@@ -242,6 +247,14 @@ impl Views {
             }
         }
         self.pages.forget_rooms();
+    }
+}
+
+/// The plugin whose detail is over the screen, with the views of its settings in it.
+fn detail_shown(live: &Live) -> Option<&str> {
+    match &live.dialog {
+        Some(Dialog::PluginDetail(id)) => Some(id),
+        _ => None,
     }
 }
 
@@ -951,6 +964,18 @@ impl Root {
         }
     }
 
+    /// Whether the keys belong to what is Gasho's own and open over a view: one in the detail of the plugin `detail`
+    /// ([`PluginView::detail`]) is not under that.
+    pub(super) fn is_over_plugin_view(&self, detail: Option<&str>) -> bool {
+        let within =
+            detail.is_some() && matches!(&self.screen, Screen::Connected(live) if detail_shown(live) == detail);
+        if within {
+            self.keys_over_dialogs()
+        } else {
+            self.own_keys()
+        }
+    }
+
     /// The dialog of a view that shows over the app.
     fn plugin_dialog(&self) -> Option<layer::Showing> {
         self.plugin_views()?.dialogs.showing()
@@ -962,7 +987,7 @@ impl Root {
         let Some((view, showing)) = self.plugin_views().and_then(Views::with_dialog) else {
             return false;
         };
-        if self.own_keys() {
+        if self.is_over_plugin_view(view.read(cx).detail()) {
             return false;
         }
         let m = key.keystroke.modifiers;
@@ -998,13 +1023,30 @@ impl Root {
 
     /// Tab goes round the small window of a view that has the keys: whether it did.
     pub(super) fn tab_plugin_window(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
-        let around = (self.plugin_views())
-            .and_then(|views| views.all().find_map(|view| view.read(cx).window_in_focus(window, cx)));
-        let Some(around) = around.filter(|_| !self.own_keys()) else {
-            return false;
-        };
+        let around = self.plugin_views().and_then(|views| {
+            views.all().find_map(|view| {
+                let view = view.read(cx);
+                let around = view.window_in_focus(window, cx)?;
+                (!self.is_over_plugin_view(view.detail())).then_some(around)
+            })
+        });
+        let Some(around) = around else { return false };
         self.tab_round(&around, back, window, cx);
         true
+    }
+
+    /// Esc in the detail of a plugin: closes the innermost of what is open in the views of its settings. Whether there
+    /// was one.
+    pub(super) fn escape_plugin_settings(&self, cx: &mut Context<Self>) -> bool {
+        let Some(views) = self.plugin_views() else {
+            return false;
+        };
+        let mut within: Vec<_> = views.all().cloned().collect();
+        within.retain(|view| {
+            let detail = view.read(cx).detail();
+            detail.is_some() && !self.is_over_plugin_view(detail)
+        });
+        (within.iter()).any(|view| view.update(cx, |view, cx| view.close_inner(cx)))
     }
 
     /// Esc: closes the list open in the view that has the keys, or else the bubble, or else the panel with the keys, or the

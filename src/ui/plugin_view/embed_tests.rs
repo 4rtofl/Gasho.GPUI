@@ -1020,6 +1020,61 @@ fn a_message_taken_once_another_conversation_is_shown_is_not_told(app: &mut Test
     assert_eq!(next_event(&sent), ("said".into(), "i".into(), json!({"tag": "none"})));
 }
 
+/// 4rtofl/Gasho.GPUI#851 (10): the messages taken while the part is told of one before are told of once, when that is
+/// answered or failed; not once the view shows another conversation.
+#[gpui::test]
+fn messages_taken_while_the_part_is_told_are_told_once_after(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let tree = || of_2(&[message_input_2("i", json!({"onSent": "said"}))]);
+    let view = showing(&root, &sent, tree(), cx);
+    let taken = |text: &str, cx: &mut VisualTestContext| {
+        let wire = sends(&root, &view, &sent, text, cx);
+        says(&root, answer(&wire, json!({"ok": true})), cx);
+    };
+    let told = || {
+        let wire = sent().expect("its part is told");
+        assert_eq!(wire["type"], "plugin.view.event", "{wire}");
+        assert_eq!(
+            wire["event"],
+            json!({"action": "said", "key": "i", "value": {"tag": "none"}})
+        );
+        wire
+    };
+    let ends = |wire: &Value, result: Value, cx: &mut VisualTestContext| {
+        let mut message = json!({"type": "plugin.view.result", "requestId": wire["requestId"]});
+        for (name, value) in result.as_object().unwrap() {
+            message[name] = value.clone();
+        }
+        says(&root, message, cx);
+        // It is drawn again where that was handled.
+        if result.get("screen").is_some() {
+            draws(&root, &sent().unwrap(), tree(), cx);
+        }
+        redraw(&root, cx);
+    };
+    taken("一", cx);
+    let first = told();
+    taken("二", cx);
+    assert_eq!(sent(), None, "one at a time");
+    taken("三", cx);
+    assert_eq!(sent(), None);
+    ends(&first, json!({"error": "落ちました"}), cx);
+    let second = told();
+    assert_eq!(sent(), None, "once for both");
+    taken("四", cx);
+    ends(&second, json!({"screen": []}), cx);
+    let third = told();
+    ends(&third, json!({"screen": []}), cx);
+    assert_eq!(sent(), None);
+
+    taken("五", cx);
+    let last = told();
+    taken("六", cx);
+    goes_to(&root, &view, &sent, "s1", cx);
+    ends(&last, json!({"error": "落ちました"}), cx);
+    assert_eq!(sent(), None, "of another conversation");
+}
+
 /// 4rtofl/Gasho.GPUI#851 (10): a message box with `autofocus` is typed in as it appears, unless another field is.
 #[gpui::test]
 fn a_message_box_is_typed_in_as_it_appears(app: &mut TestAppContext) {
