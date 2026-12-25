@@ -818,11 +818,14 @@ fn the_size_of_a_file_is_told_without_reading_it() {
     let request = &server.requests()[0];
     assert_eq!(request.route(), "HEAD /media/m1/s1?path=%2Fwork%2Fa.zip");
     assert_eq!(request.header("cookie"), Some("gasho_device=dev1.tok1"));
-    for (path, said) in [("/work/gone.zip", "ファイルがありません"), ("/etc/a.zip", "403")] {
-        match size(path) {
-            Err(Error::Other(message)) => assert!(message.contains(said), "{message}"),
-            other => panic!("{path}: {other:?}"),
-        }
+    match size("/work/gone.zip") {
+        Err(Error::Other(message)) => assert!(message.contains("ファイルがありません"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+    // Told from what may pass: an older gasho-daemon answers so of every file of the session's folder.
+    match size("/etc/a.zip") {
+        Err(Error::Refused(message)) => assert!(message.contains("403"), "{message}"),
+        other => panic!("{other:?}"),
     }
 
     let server = Server::start(|_| image(401, "text/plain", ""));

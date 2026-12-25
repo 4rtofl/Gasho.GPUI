@@ -378,7 +378,7 @@ mod window {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
+    use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
     use serde_json::json;
 
@@ -387,7 +387,7 @@ mod window {
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::root_for_test;
     use super::super::super::tooltip;
-    use super::super::super::{Root, Screen};
+    use super::super::super::{Root, Screen, SidePanel};
     use super::super::reader::READER;
     use super::super::{MAX_BYTES, Stage};
 
@@ -429,6 +429,15 @@ mod window {
         sh(r#"cat > /dev/null; printf '"unknown"'"#)
     }
 
+    /// The working server of the session s1 in /repo.
+    fn machine(connected: bool) -> MachineInfo {
+        serde_json::from_value(json!({
+            "id": "m1", "name": "box", "connected": connected,
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+        }))
+        .expect("a machine")
+    }
+
     /// A window on the session s1 in /repo, through `hub`, whose files are read by `reader`.
     fn window<'a>(
         app: &'a mut TestAppContext,
@@ -443,14 +452,7 @@ mod window {
                 unreachable!("the tests' window is connected")
             };
             live.connected.server = url;
-            live.machines.list = vec![
-                serde_json::from_value(json!({
-                    "id": "m1", "name": "box", "connected": true,
-                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
-                }))
-                .expect("a machine"),
-            ]
-            .into();
+            live.machines.list = vec![machine(true)].into();
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
@@ -586,6 +588,12 @@ mod window {
         assert_eq!(file.file_name().unwrap(), "a.zip", "the name the person gave it");
         assert_eq!(std::fs::read(&file).unwrap(), b"PK\x03\x04");
         assert!(drawn(cx, "file-viewer-open-elsewhere"), "it can be opened again");
+        // The OS does not tell whether an app opened it: where it is is said, to open it by hand.
+        let said = format!(
+            "file-viewer-outcome 別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: {}",
+            file.display()
+        );
+        assert!(drawn(cx, said.leak()));
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
 
         // 「保存」 asks where to.
@@ -881,6 +889,105 @@ mod window {
         redraw(&root, cx);
         assert!(!drawn(cx, "file-viewer"));
         assert!(drawn(cx, "panel-file-viewer"));
+    }
+
+    // Gone back to, or once its session is opened again, the file is asked for by the panel alone.
+    #[test]
+    fn a_file_the_panel_comes_back_to_has_its_button_and_opens_nothing_by_itself() {
+        let hub = hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for path in ["a.zip", "b.zip"] {
+            pressed_in_panel(&root, cx, path);
+            close(&root, cx);
+        }
+        root.update(cx, |root, cx| {
+            root.open_panel(SidePanel::File { path: "a.zip".into() }, cx);
+            let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        click(&root, cx, "panel-file-viewer");
+        assert!(drawn(cx, "file-viewer-said この形式の中身は表示できません。"));
+    }
+
+    // It is no refusal (condition 9): the connection was cut, or gasho-hub had no answer in time.
+    #[test]
+    fn a_file_whose_size_does_not_come_once_can_be_opened_from_the_panel() {
+        let down = Arc::new(AtomicBool::new(true));
+        let now = down.clone();
+        let hub = Server::start(move |_| {
+            if now.load(Ordering::Relaxed) {
+                reply(504, "")
+            } else {
+                reply(200, "PK")
+            }
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        pressed_in_panel(&root, cx, "a.zip");
+        assert!(!drawn(cx, "file-viewer"));
+        down.store(false, Ordering::Relaxed);
+        click(&root, cx, "panel-file-viewer");
+        assert!(drawn(cx, "file-viewer-facts ZIP ファイル · 2 B"));
+    }
+
+    #[test]
+    fn a_file_opened_while_its_working_server_is_offline_is_said_not_to_be_read() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        pressed_in_panel(&root, cx, "a.zip");
+        close(&root, cx);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![machine(false)].into();
+            cx.notify();
+        });
+        redraw(&root, cx);
+        click(&root, cx, "panel-file-viewer");
+        assert!(drawn(
+            cx,
+            "file-viewer-said working server がオフラインなので、ファイルを読めません。つながってから、開き直してください。"
+        ));
+    }
+
+    // One file is saved at a time. The one being saved is another: this one is not said to be.
+    #[test]
+    fn a_file_opened_while_another_is_saved_says_why_it_cannot_be_saved_yet() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        for (saving, said) in [
+            (None, "この端末に保存する"),
+            (Some("/repo/a.zip"), "この端末に保存する"),
+            (
+                Some("/repo/b.zip"),
+                "ほかのファイルを保存しています。終わったら、保存できます。",
+            ),
+        ] {
+            root.update(cx, |root, cx| {
+                root.detail_mut().unwrap().saving_file = saving.map(|path| (1, path.into()));
+                cx.notify();
+            });
+            redraw(&root, cx);
+            assert_eq!(
+                tooltip::said_over(cx, "file-viewer-save").map(|(said, _)| said),
+                Some(said.to_owned()),
+                "{saving:?}"
+            );
+            assert_eq!(
+                drawn(cx, "file-viewer-saving"),
+                saving == Some("/repo/a.zip"),
+                "{saving:?}"
+            );
+        }
     }
 
     // Pressed, the panel's button always opens the Viewer, which says why it cannot read the file.
