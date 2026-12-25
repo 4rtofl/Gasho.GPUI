@@ -17,6 +17,10 @@
 #
 # The jobs keep their target/ with Swatinem/rust-cache: only a run on main saves it, and a pull request reads main's. After
 # a run on main, cache-cleanup deletes each job's older caches, so that only the newest stays.
+#
+# The organization runs 20 jobs at once, of all its repositories, first come first served. So that the long jobs (linux,
+# other) leave some for the short ones, no more than 4 of each of their checks run at once, over all runs of CI: 4 of
+# clippy (linux-x64), 4 of test (linux-x64) and 4 of windows-x64 (the concurrency of linux; 4rtofl/Gasho.Epic#1799).
 name: CI
 
 on:
@@ -48,6 +52,18 @@ jobs:
     name: ${{ matrix.command }} (linux-x64)
     runs-on: ubuntu-latest
     container: ubuntu:22.04
+    # The cap of the heavy jobs, for the job other too (*heavy). One job at a time runs in a group, so a check has as many
+    # at once as it has groups: the numbers at the end of the name, which the last digit of the run's number picks. To
+    # change the cap, change them here, and WINDOWS_CAP and LINUX_CAP in scripts/ci-workflow.test.ts. With `queue: max`,
+    # up to 100 jobs wait in a group (pending, with no runner); by default, a new one would cancel the one waiting.
+    concurrency: &heavy
+      group: >-
+        ci-heavy-${{ matrix.command || 'windows' }}-${{
+        (endsWith(github.run_number, '0') || endsWith(github.run_number, '4') || endsWith(github.run_number, '8')) && '0' ||
+        (endsWith(github.run_number, '1') || endsWith(github.run_number, '5') || endsWith(github.run_number, '9')) && '1' ||
+        (endsWith(github.run_number, '2') || endsWith(github.run_number, '6')) && '2' ||
+        '3' }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
@@ -154,6 +170,8 @@ jobs:
   other:
     name: windows-x64
     runs-on: windows-latest
+    # Without a matrix, its groups are ci-heavy-windows-*.
+    concurrency: *heavy
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
