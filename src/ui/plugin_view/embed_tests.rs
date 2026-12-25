@@ -1120,6 +1120,110 @@ fn a_message_box_picks_the_model_and_the_effort_level() {
     assert_eq!((model, effort), (json!("sonnet"), Value::Null));
 }
 
+/// The default of the working server of [`that_switches`] is Sonnet 5.5, as Claude Code's list says it where there is one
+/// (`catalog`), or /model alone; and s2 uses `model`.
+fn defaults_to_sonnet(root: &Entity<Root>, model: &str, catalog: bool, cx: &mut VisualTestContext) {
+    root.update(cx, |root, _| {
+        let machine = &mut root.live_mut().unwrap().machines.list[0];
+        let default = json!({"id": "default", "name": "Sonnet 5.5"});
+        machine.models.push(serde_json::from_value(default).unwrap());
+        machine.models_at = Some(gasho_gpui::usage::now_ms());
+        let levels = json!(["low", "medium", "high"]);
+        let listed = json!([
+            {"value": "default", "resolvedModel": "claude-sonnet-5-5", "displayName": "Default (recommended)",
+             "effortLevels": levels},
+            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5", "effortLevels": levels},
+            {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5",
+             "effortLevels": levels},
+        ]);
+        machine.model_catalog = catalog.then(|| serde_json::from_value(listed).unwrap());
+    });
+    uses(root, model, cx);
+}
+
+/// The session s2 uses `model` from now on, by Claude Code's name for it.
+fn uses(root: &Entity<Root>, model: &str, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        let machine = &mut root.live_mut().unwrap().machines.list[0];
+        let session = machine.sessions.iter_mut().find(|s| s.session_id == "s2").unwrap();
+        session.model = Some(model.into());
+        cx.notify();
+    });
+}
+
+/// 4rtofl/Gasho.GPUI#851 (28): the lists of a message box say what those of the app's own do (4rtofl/Gasho.Epic#1444):
+/// the model the default stands for has the badge of that, with no line of the default besides, and each line is its name
+/// alone, that of what the session uses now too.
+#[test]
+fn the_lists_of_a_message_box_are_names_with_the_badge_of_the_default() {
+    for model in ["Opus 5.5", "Sonnet 5.5 (default)"] {
+        for catalog in [false, true] {
+            let (seen, mut app) = written();
+            let (root, cx, sent) = embedding(&mut app);
+            that_switches(&root, cx);
+            defaults_to_sonnet(&root, model, catalog, cx);
+            let shown = of_2(&[message_input_2("i", json!({"pickers": true}))]);
+            let view = showing(&root, &sent, shown, cx);
+            let of = format!("{model}, by Claude Code's list: {catalog}");
+
+            seen.clear();
+            let button = control(&view, "model", "i", cx);
+            click(&root, button, cx);
+            let row = |row: &'static str, cx: &mut VisualTestContext| {
+                let at = cx.debug_bounds(row).expect("its list is open");
+                assert_eq!(at.size.height, px(32.), "{of}: {row}");
+                at
+            };
+            row("choice-0", cx);
+            let sonnet = row("choice-1", cx);
+            assert!(cx.debug_bounds("choice-2").is_none(), "{of}");
+            let badge = cx.debug_bounds("choice-default-1").expect("the badge on Sonnet");
+            assert!(badge.left() > sonnet.left() && badge.right() < sonnet.right(), "{of}");
+            assert!(badge.top() >= sonnet.top() && badge.bottom() <= sonnet.bottom(), "{of}");
+            assert!(cx.debug_bounds("choice-default-0").is_none(), "{of}");
+            assert!(seen.drew("既定"), "{of}");
+
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+            assert!(cx.debug_bounds("choice-0").is_none(), "{of}");
+            let button = control(&view, "effort", "i", cx);
+            click(&root, button, cx);
+            for level in ["choice-0", "choice-1", "choice-2"] {
+                row(level, cx);
+            }
+        }
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#851 (28): from a session on its default, the model that stands for is not switched to, though it was
+/// picked while the session used another; from another, that model itself is sent.
+#[test]
+fn a_message_box_does_not_switch_a_session_on_its_default_to_the_model_of_that() {
+    for (model, to) in [("Sonnet 5.5 (default)", Value::Null), ("Opus 5.5", json!("sonnet"))] {
+        for catalog in [false, true] {
+            let mut app = TestAppContext::single();
+            let (root, cx, sent) = embedding(&mut app);
+            that_switches(&root, cx);
+            defaults_to_sonnet(&root, "Opus 5.5", catalog, cx);
+            let shown = of_2(&[message_input_2("i", json!({"pickers": true}))]);
+            let view = showing(&root, &sent, shown, cx);
+            let button = control(&view, "model", "i", cx);
+            click(&root, button, cx);
+            let sonnet = cx.debug_bounds("choice-1").expect("its list is open");
+            click(&root, sonnet, cx);
+
+            uses(&root, model, cx);
+            redraw(&root, cx);
+            let field = control(&view, "field", "i", cx);
+            click(&root, field, cx);
+            cx.simulate_input("進めて");
+            cx.simulate_keystrokes("enter");
+            let wire = next(&sent, "session.input");
+            assert_eq!(wire["model"], to, "{model}, by Claude Code's list: {catalog}");
+        }
+    }
+}
+
 /// What is picked in a view's message box is what the session's own screen has picked, open or not.
 #[gpui::test]
 fn what_is_picked_belongs_to_the_session(app: &mut TestAppContext) {
