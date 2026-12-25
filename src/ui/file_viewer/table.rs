@@ -149,6 +149,11 @@ impl Table {
         }
     }
 
+    /// Where the cell at `row` and `column` is.
+    pub(super) fn span(&self, row: usize, column: usize) -> Span {
+        spans(self.row(row)).nth(column).unwrap_or_default()
+    }
+
     pub(super) fn cell(&self, row: usize, column: usize) -> Cell<'_> {
         cells(self.row(row)).nth(column).unwrap_or_default()
     }
@@ -223,6 +228,7 @@ impl TableBuilder {
         if text.chars().all(|c| [TEXT, NUMBER].contains(&c)) {
             return true;
         }
+        let first_row = self.table.first_row();
         let rows = &mut self.table.rows;
         let new_rows = (row + 1).saturating_sub(rows.len());
         let first = if new_rows > 0 { 0 } else { self.columns };
@@ -232,8 +238,8 @@ impl TableBuilder {
         let more = new_rows * 3 + cells + (column + 1).saturating_sub(self.widest) * 5;
         if self.size + more > self.max_size {
             self.table.cut = true;
-            // The row that does not fit, unless it is the only one with a cell.
-            if new_rows == 0 && rows[..rows.len() - 1].iter().any(|row| !row.is_empty()) {
+            // The row that does not fit, unless it is the only one with a cell under the heading.
+            if new_rows == 0 && rows[..rows.len() - 1].iter().skip(first_row).any(|row| !row.is_empty()) {
                 self.drop_last_row();
             }
             return false;
