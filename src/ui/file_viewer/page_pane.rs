@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
 use gpui::{
-    AnyElement, Context, ObjectFit, PinchEvent, Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, Task,
-    TouchPhase, canvas, div, img, point, prelude::*, px, rgb,
+    AnyElement, Bounds, Context, DispatchPhase, HitboxBehavior, ObjectFit, PinchEvent, Pixels, Point, RenderImage,
+    ScrollEvent, ScrollHandle, Task, TouchPhase, canvas, div, fill, img, point, prelude::*, px, rgb, size,
 };
 use image::{Frame, RgbaImage};
 
@@ -140,7 +140,13 @@ impl PagePane {
     }
 
     fn scrolled(&self) -> Spot {
-        spot(-self.scroll.offset())
+        self.held(self.scroll.offset())
+    }
+
+    /// How far the pages are scrolled where they are laid out at `offset`, which can be past their end.
+    fn held(&self, offset: Point<Pixels>) -> Spot {
+        let scrolled = spot(-offset);
+        self.layout().map_or(scrolled, |layout| layout.held(scrolled))
     }
 
     /// Looks at the pages as `view`, scrolled for what is `at` in the box to stay there.
@@ -275,6 +281,7 @@ impl PagePane {
                 .collect::<Vec<_>>()
         });
         let root = cx.entity().downgrade();
+        let pinched = root.clone();
         let (wide, high) = layout.map(|layout| layout.overflows()).unwrap_or_default();
         let mut scroller = div()
             .id("file-viewer-pages")
@@ -292,7 +299,7 @@ impl PagePane {
                     .map(|pages| if wide { pages.w(px(width)) } else { pages.w_full() })
                     .map(|pages| if high { pages.h(px(height)) } else { pages.h_full() })
                     .children(pages.into_iter().flatten())
-                    .children(layout.map(|layout| self.bar_rooms(&layout)).into_iter().flatten()),
+                    .children(layout.map(|layout| self.bar_rooms(&layout))),
             );
         // Aslant too, over a page wider than the box.
         scroller.style().allow_concurrent_scroll = Some(wide);
@@ -317,60 +324,54 @@ impl PagePane {
                             this.zoom_viewed_pages(wheel_factor(up, false), event.position, cx);
                             cx.stop_propagation();
                         }
-                    }))
-                    // `on_pinch` hears of none from a key's press until the pointer moves.
-                    .capture_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
-                        let pane = this.viewed_pages();
-                        let Some(pane) = pane.filter(|pane| pane.scroll.bounds().contains(&event.position)) else {
-                            return;
-                        };
-                        let factor = pane.pinched(event);
-                        this.zoom_viewed_pages(factor, event.position, cx);
-                        cx.stop_propagation();
                     })),
             )
             .child(
                 canvas(
-                    move |_, window, cx| {
+                    move |bounds, window, cx| {
                         let device = window.scale_factor();
                         cx.defer(move |cx| {
                             let _ = root.update(cx, |this, cx| this.viewed_pages_laid_out(scrolled, device, cx));
                         });
+                        window.insert_hitbox(bounds, HitboxBehavior::Normal)
                     },
-                    |_, _, _, _| {},
+                    // `on_pinch` hears of none from a key's press until the pointer moves.
+                    move |_, hitbox, window, _| {
+                        window.on_mouse_event(move |event: &PinchEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                                let _ = pinched.update(cx, |this, cx| this.pinch_viewed_pages(event, cx));
+                                cx.stop_propagation();
+                            }
+                        });
+                    },
                 )
                 .absolute()
+                .inset_0()
                 .size_full(),
             )
     }
 
-    /// What is under the scrollbars, over pages wider than the box: on their white, the thumbs would not be seen.
-    fn bar_rooms(&self, layout: &Layout) -> impl Iterator<Item = AnyElement> + use<> {
-        let (width, height) = layout.content();
-        // No further than the pages go, which these would otherwise make longer.
-        let left = self.scrolled().x.clamp(0., width - layout.width);
-        let top = self.scrolled().y.clamp(0., height - layout.height);
+    /// What is under the scrollbars, over pages wider than the box: on their white, the thumbs would not be seen. It is
+    /// painted where the box is: the bars can scroll it further as it is laid out.
+    fn bar_rooms(&self, layout: &Layout) -> impl IntoElement + use<> {
         let (across, down) = layout.overflows();
-        let room = |side: &'static str, x: f32, y: f32, width: f32, height: f32| {
-            div()
-                .debug_selector(move || format!("file-viewer-bar-room {side}"))
-                .absolute()
-                .left(px(x))
-                .top(px(y))
-                .w(px(width))
-                .h(px(height))
-                .bg(SURFACE())
-                .into_any_element()
-        };
-        let right = (across && down).then(|| {
-            let x = left + layout.width - THICKNESS;
-            room("right", x, top, THICKNESS, layout.height)
-        });
-        let under = across.then(|| {
-            let y = top + layout.height - THICKNESS;
-            room("under", left, y, layout.width, THICKNESS)
-        });
-        right.into_iter().chain(under)
+        let (scroll, bar) = (self.scroll.clone(), px(THICKNESS));
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                let pages = scroll.bounds();
+                if across && down {
+                    let right = point(pages.right() - bar, pages.top());
+                    window.paint_quad(fill(Bounds::new(right, size(bar, pages.size.height)), SURFACE()));
+                }
+                if across {
+                    let under = point(pages.left(), pages.bottom() - bar);
+                    window.paint_quad(fill(Bounds::new(under, size(pages.size.width, bar)), SURFACE()));
+                }
+            },
+        )
+        .absolute()
+        .size_full()
     }
 
     /// Where the page `page` is white in the box, from the page's top left corner: the first of its parts there that
@@ -385,8 +386,11 @@ impl PagePane {
             .find(|area| !layout.shows(&drawn, page, *area))
     }
 
-    /// Why the page `page` is white, or not drawn again as it is zoomed.
+    /// Why the page `page` is white, or not drawn again as it is zoomed: none where all that is in the box is drawn.
     fn said(&self, page: usize) -> Option<String> {
+        if (self.near(0.).iter()).all(|part| part.page != page || self.has(part)) {
+            return None;
+        }
         let scale = self.layout()?.scale(self.view.device);
         let failed = |(failed, at, _): &&(usize, f32, _)| *failed == page && *at == scale;
         if let Some((_, _, why)) = self.failed.iter().find(failed) {
@@ -427,12 +431,14 @@ impl PagePane {
         });
         let parts = drawn.into_iter().map(|(part, image)| {
             let on_page = layout.on_page(part);
+            // What is stretched is rounded to the screen's pixels otherwise than what is beside it.
+            let over = if part.scale == scale { 0. } else { 1. };
             img(image.clone())
                 .absolute()
                 .left(px(on_page.x))
                 .top(px(on_page.y))
-                .w(px(on_page.width))
-                .h(px(on_page.height))
+                .w(px(on_page.width + over))
+                .h(px(on_page.height + over))
                 .object_fit(ObjectFit::Fill)
         });
         div()
@@ -532,6 +538,10 @@ impl Root {
             };
             // One smaller or larger than that, to be as wide as the box, is not brought there by a turn the other way.
             let next = (zoom * factor).clamp(MIN_ZOOM.min(zoom), MAX_ZOOM.max(zoom));
+            // Pages as wide as the box stay so as it changes.
+            if next == zoom {
+                return;
+            }
             let at = spot(at - pane.scroll.bounds().origin);
             pane.look(
                 View {
@@ -541,6 +551,11 @@ impl Root {
                 at,
             );
         });
+    }
+
+    fn pinch_viewed_pages(&mut self, event: &PinchEvent, cx: &mut Context<Self>) {
+        let factor = self.viewed_pages().map_or(1., |pane| pane.pinched(event));
+        self.zoom_viewed_pages(factor, event.position, cx);
     }
 
     /// The box was laid out, with the pages scrolled to `scrolled`, on a screen of `device` pixels to the window's.
@@ -565,8 +580,11 @@ impl Root {
                 },
             );
         }
-        // Scrolled past the end, they were put back as they were laid out.
-        if changed || pane.scroll.offset() != scrolled {
+        // A scrollbar scrolled them as they were laid out. Past their end, they were put back to where they are drawn.
+        let (offset, drawn) = (pane.scroll.offset(), pane.held(scrolled));
+        let is = spot(-offset);
+        let moved = (is.x - drawn.x).abs().max((is.y - drawn.y).abs()) > 1.;
+        if changed || moved && offset != scrolled {
             cx.notify();
         }
         self.draw_viewed_pages(cx);

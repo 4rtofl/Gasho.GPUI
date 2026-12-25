@@ -143,8 +143,12 @@ fn with_squares(font: &[u8]) -> FontData {
     Arc::new(map_every_character(font).unwrap_or_else(|| font.to_vec()))
 }
 
-/// `font` with a square for each character it has not, and nothing for a control character. For a character that maps to
-/// no glyph, hayro draws the glyph whose number is the character's in the PDF: any other character's.
+/// The characters that are not seen: those that control, and the marks of where a text goes or is joined.
+const UNSEEN: [(u32, u32); 4] = [(0, 0x9f), (0x200b, 0x200f), (0x2028, 0x202e), (0x2060, 0x206f)];
+
+/// `font` with a square for each character it has not, but nothing for one of [`UNSEEN`]. For a character that maps to no
+/// glyph, hayro draws the glyph whose number is the character's in the PDF: any other character's. It does so too where
+/// the PDF does not tell which character it is, which this does not change.
 ///
 /// The font's table of characters (`cmap`) is put after the rest of the font, and after it a subtable of the format 13,
 /// ranges of characters that are each drawn as one glyph, in place of that of all of Unicode
@@ -166,7 +170,7 @@ fn map_every_character(font: &[u8]) -> Option<Vec<u8>> {
     if short(subtable)? != 12 {
         return None;
     }
-    let ranges = (subtable + 16..)
+    let mut ranges = (subtable + 16..)
         .step_by(12)
         .take(long(subtable + 12)? as usize)
         .map(|at| Some([long(at)?, long(at + 4)?, long(at + 8)?]))
@@ -179,17 +183,34 @@ fn map_every_character(font: &[u8]) -> Option<Vec<u8>> {
         Some(glyph + (code - first))
     };
     let (square, nothing) = (glyph('□')?, glyph('\u{200b}')?);
+    // Japanese is written with ≒, which the app's font has not, for ≈.
+    let about = glyph('≈').filter(|_| glyph('≒').is_none());
+    ranges.extend(about.map(|glyph| [u32::from('≒'), u32::from('≒'), glyph]));
+    ranges.sort_unstable();
+    // From `from` to `to`, of which the font has none.
+    let fill = |all: &mut Vec<[u32; 3]>, mut from: u32, to: u32| {
+        while from <= to {
+            let (end, glyph) = match UNSEEN.iter().find(|(_, last)| from <= *last) {
+                Some((first, last)) if *first <= from => (*last, nothing),
+                Some((first, _)) => (first - 1, square),
+                None => (to, square),
+            };
+            let end = end.min(to);
+            all.push([from, end, glyph]);
+            from = end + 1;
+        }
+    };
 
     let mut all: Vec<[u32; 3]> = Vec::new();
     let mut next = 0;
     for &[first, last, glyph] in &ranges {
         if next < first {
-            all.push([next, first - 1, if next < 0xa0 { nothing } else { square }]);
+            fill(&mut all, next, first - 1);
         }
         all.extend((first..=last).map(|code| [code, code, glyph + (code - first)]));
         next = last + 1;
     }
-    all.push([next, char::MAX.into(), square]);
+    fill(&mut all, next, char::MAX.into());
 
     let mut mapped = font.to_vec();
     mapped.resize(font.len().next_multiple_of(4), 0);

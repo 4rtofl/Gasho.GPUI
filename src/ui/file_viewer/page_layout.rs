@@ -166,10 +166,18 @@ impl Layout<'_> {
         let y = is.y + on_page * grown + (down - on_page);
         let from_middle = scrolled.x + at.x - before.content().0 / 2.;
         let x = self.content().0 / 2. + from_middle * grown;
+        self.held(Spot {
+            x: x - at.x,
+            y: y - at.y,
+        })
+    }
+
+    /// `scrolled`, but no further than the pages go.
+    pub(super) fn held(&self, scrolled: Spot) -> Spot {
         let (across, high) = self.content();
         Spot {
-            x: (x - at.x).clamp(0., across - self.width),
-            y: (y - at.y).clamp(0., high - self.height),
+            x: scrolled.x.clamp(0., across - self.width),
+            y: scrolled.y.clamp(0., high - self.height),
         }
     }
 
