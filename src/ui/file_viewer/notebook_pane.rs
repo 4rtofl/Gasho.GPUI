@@ -23,7 +23,7 @@ use gpui::{
 };
 
 use super::super::conversation_pick::TextPicks;
-use super::super::detail::markdown_body;
+use super::super::detail::{markdown_body, markdown_body_on_viewer};
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE, sideways};
 use super::super::fonts::is_cjk;
 use super::super::lazy_rows::lazy_rows;
@@ -33,8 +33,10 @@ use super::super::theme::{
     AMBER, AMBER_200, AMBER_300, BLUE_300, BLUE_400, CYAN_200, CYAN_300, EMERALD_300, EMERALD_400, FOREGROUND, MONO,
     MUTED_FG, RADIUS_MD, RED_300, RED_400, RED_500, TwText, VIOLET_300, VIOLET_400, rgb, soft,
 };
+use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root, terminal};
 use super::ansi::{Color, Style, Written};
+use super::json_pane::Place;
 use super::notebook::{Cell, CellKind, Notebook, Output, Picture, Tone};
 
 /// How far around what is seen the cells are drawn, and their pictures kept decoded, in heights of the box.
@@ -55,7 +57,7 @@ const UNKNOWN_SIZE: f32 = 120.;
 pub(super) struct NotebookPane {
     /// What draws the Markdown and the code, as it does those of the conversation.
     root: WeakEntity<Root>,
-    place: &'static str,
+    place: Place,
     cells: Vec<DrawnCell>,
     left_out: usize,
     /// The pictures near what is seen, by the places of their cell and of theirs among its outputs.
@@ -106,7 +108,7 @@ struct Lines {
 }
 
 impl NotebookPane {
-    pub(super) fn new(notebook: Notebook, place: &'static str, root: WeakEntity<Root>, cx: &Context<Self>) -> Self {
+    pub(super) fn new(notebook: Notebook, place: Place, root: WeakEntity<Root>, cx: &Context<Self>) -> Self {
         cx.on_release(|this, cx| {
             for (_, shown) in this.pictures.drain() {
                 shown.release(cx);
@@ -134,6 +136,10 @@ impl NotebookPane {
             scroll: ScrollHandle::new(),
             laid: Rc::new(RefCell::new(laid)),
         }
+    }
+
+    pub(super) fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
     }
 
     /// The cells in what is seen and in `by` heights of the box above and under it, once their heights are known.
@@ -196,12 +202,15 @@ impl NotebookPane {
     fn render_cell(&self, i: usize, detail: &Detail, cx: &Context<Root>) -> AnyElement {
         let cell = &self.cells[i];
         let (n, kind) = (i + 1, cell.kind);
-        let key = format!("{}-notebook-{i}", self.place);
+        let key = match self.place.within {
+            Some(_) => format!("panel-file-notebook-{i}"),
+            None => format!("file-viewer-notebook-{i}"),
+        };
         let number = cell.number.clone().map(|number| {
             let selector = format!("notebook-number {n} {number}");
             div().debug_selector(move || selector).child(number)
         });
-        let source = (!cell.blocks.is_empty()).then(|| markdown_body(&key, &cell.blocks, detail, 1., &self.picks, cx));
+        let source = (!cell.blocks.is_empty()).then(|| self.markdown(&key, &cell.blocks, detail, cx));
         let outputs = cell
             .outputs
             .iter()
@@ -251,6 +260,13 @@ impl NotebookPane {
             .into_any_element()
     }
 
+    fn markdown(&self, key: &str, blocks: &[Block], detail: &Detail, cx: &Context<Root>) -> AnyElement {
+        match self.place.within {
+            Some(_) => markdown_body(key, blocks, detail, 1., &self.picks, cx),
+            None => markdown_body_on_viewer(key, blocks, detail, &self.picks, &self.scroll, cx),
+        }
+    }
+
     fn render_output(
         &self,
         at: (usize, usize),
@@ -284,7 +300,7 @@ impl NotebookPane {
             }
             DrawnOutput::Markdown(blocks) => {
                 let key = format!("{cell_key}-output-{}", at.1);
-                part("markdown".to_owned()).child(markdown_body(&key, blocks, detail, 1., &self.picks, cx))
+                part("markdown".to_owned()).child(self.markdown(&key, blocks, detail, cx))
             }
             DrawnOutput::Picture { size, .. } => {
                 let image = match self.pictures.get(&at) {
@@ -343,7 +359,7 @@ impl Render for NotebookPane {
                     .id("notebook-cells")
                     .flex_initial()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .restrict_scroll_to_axis()
                     .track_scroll(&self.scroll)
                     .child(

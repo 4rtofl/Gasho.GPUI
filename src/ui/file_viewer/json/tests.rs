@@ -5,6 +5,8 @@
 //! The conditions of 4rtofl/Gasho.GPUI#730 on the values of a JSON and of a JSONL; `file_viewer/tests.rs` tries them on
 //! the window.
 
+use std::time::{Duration, Instant};
+
 use super::super::formats::Format;
 use super::*;
 
@@ -101,6 +103,38 @@ fn each_line_of_a_jsonl_is_a_row_that_opens_and_one_that_is_no_json_leaves_the_o
     );
 }
 
+// A log is written in pieces of so many bytes, one of which may end inside a character.
+#[test]
+fn a_jsonl_whose_last_character_is_there_in_part_has_its_lines_all_the_same() {
+    let whole = "{\"msg\":\"開始\"}\n{\"msg\":\"処".as_bytes();
+    for missing in [1, 2] {
+        let cut = whole[..whole.len() - missing].to_vec();
+        let Contents::Json(document) = read_lines(cut.clone()) else {
+            panic!("the line before it is JSON");
+        };
+        let tree = Tree::new(document);
+        assert_eq!(
+            rows(&tree, &tree.open_at_first()),
+            ["1: = {1}", "2: = {\"msg\":\""],
+            "{missing}"
+        );
+        assert_eq!(read(cut), Contents::Unknown, "a JSON is there whole or not at all");
+    }
+}
+
+#[test]
+fn a_line_ends_with_a_cr_alone_too_as_in_its_text() {
+    let lines = tree(read_lines, "{\"a\":1}\r{\"b\":2}\r\n[3]");
+    assert_eq!(
+        rows(&lines, &lines.open_at_first()),
+        ["1: = {1}", "2: = {1}", "3: = [1]"]
+    );
+    let Contents::OnlyText { why, .. } = read("{\r\"a\": 1\r\"b\": 2\r}".into()) else {
+        panic!("a comma is missing");
+    };
+    assert!(why.contains("（3 行目）"), "{why}");
+}
+
 #[test]
 fn the_formats_are_told_by_the_name_of_the_file() {
     for (name, id) in [
@@ -130,6 +164,11 @@ fn a_name_or_a_value_is_found_whatever_its_case_and_with_all_that_holds_it() {
         "as it is read, not as it is written"
     );
     assert_eq!(found("14"), ["Users[1].id = 314"]);
+    assert_eq!(
+        found(r"NEEDLE\n"),
+        ["Users[1].name = \"needle\\n\""],
+        "as its row shows it"
+    );
     assert_eq!(found("ない"), Vec::<String>::new());
     assert_eq!(found(""), Vec::<String>::new());
     let holders: Vec<String> = (tree.holders(at(&tree, "Users[1].id = 314")))
@@ -138,20 +177,127 @@ fn a_name_or_a_value_is_found_whatever_its_case_and_with_all_that_holds_it() {
     assert_eq!(holders, ["Users[1] = {2}", "Users = [2]", " = {2}"]);
 }
 
+#[test]
+fn a_text_that_ends_in_an_ellipsis_is_not_taken_for_one_that_is_cut() {
+    assert!(!is_cut("\"読み込み中…\"", 100.));
+    assert!(is_cut("\"読み込み中…\"", 5.));
+    let long = tree(read, &format!("[\"{}\"]", "x".repeat(DRAWN_CHARACTERS + 1)));
+    assert!(is_cut(&long.drawn_value(1), 10_000.));
+}
+
+#[test]
+fn a_line_that_is_no_json_is_shown_as_it_is_and_found_as_it_is_shown() {
+    let lines = tree(read_lines, "{\"a\":1}\n10:00  WARN   disk\tfull\n");
+    let broken = at(&lines, r"2: = 10:00  WARN   disk\tfull");
+    for query in ["warn   disk", r"DISK\tfull"] {
+        assert_eq!(lines.find(query), [broken], "{query}");
+        assert!(lines.locate(broken, query).is_some(), "{query}");
+    }
+}
+
+// As the app's other searches find it (`palette.rs`).
+#[test]
+fn what_a_japanese_input_method_writes_wide_or_a_mac_apart_is_found() {
+    let tree = tree(read, "{\"name\":1,\"file\":\"か\u{3099}.txt\",\"half\":\"ｶﾞｽ\"}");
+    let found = |query: &str| -> Vec<String> { tree.find(query).into_iter().map(|at| tree.path(at)).collect() };
+    assert_eq!(found("ｎａｍｅ"), ["name"]);
+    assert_eq!(found("が"), ["file"], "a kana and its mark apart are the one letter");
+    assert_eq!(found("ガス"), ["half"]);
+}
+
+// Condition 3: a row may have no room for it from the start of what it is in.
+#[test]
+fn what_is_found_is_seen_from_a_little_before_it_as_there_is_room() {
+    let seen = |text: &str, query: &str, room: f32| {
+        let tree = tree(read, text);
+        let found = tree.locate(tree.find(query)[0], query).expect("it is there");
+        found.seen_in(room)
+    };
+    let text = r#"["0123456789needle0123456789"]"#;
+    assert_eq!(seen(text, "NEEDLE", 20.), None, "all of it");
+    assert_eq!(seen(text, "NEEDLE", 12.), None, "it is before what is cut");
+    assert_eq!(
+        seen(text, "NEEDLE", 11.).as_deref(),
+        Some("…23456789needle0123456789\"")
+    );
+    assert_eq!(seen(text, "NEEDLE", 7.5).as_deref(), Some("…789needle0123456789\""));
+    assert_eq!(seen(text, "NEEDLE", 1.).as_deref(), Some("…needle0123456789\""));
+    assert_eq!(seen(r#"["needle0123456789"]"#, "needle", 1.), None, "from the start");
+    assert_eq!(
+        seen(r#"{"0123456789needle":0}"#, "needle", 7.5).as_deref(),
+        Some("…789needle")
+    );
+    let long = format!("[\"{}needle\"]", "x".repeat(DRAWN_CHARACTERS - 3));
+    assert_eq!(
+        seen(&long, "needle", 1000.).as_deref(),
+        Some("…xxxxxxxxneedle\""),
+        "a row has no more of it from the start, however wide it is"
+    );
+    // カート, not the start of the カード written with its marks apart, which half of the text ends in.
+    let apart = format!("[\"{}カート\u{3099}{}カート\"]", "x".repeat(29), "y".repeat(28));
+    assert_eq!(seen(&apart, "カート", 30.).as_deref(), Some("…yyyyyyyyカート\""));
+    // macOS draws an emoji wider than its letters are high.
+    let wide = format!("[\"{}needle\"]", "😀".repeat(10));
+    assert_eq!(seen(&wide, "needle", 16.), Some(format!("…{}needle\"", "😀".repeat(7))));
+    // Across where it is looked for at once, in a character that is a few folded, and in a few that are one.
+    for (query, found) in [("needle", "needle"), ("株", "㈱"), ("ガス", "ｶﾞｽ")] {
+        for before in LOOKED_IN - 9..LOOKED_IN + 2 {
+            let text = format!("[\"{}{found}\"]", "x".repeat(before));
+            assert_eq!(
+                seen(&text, query, 30.),
+                Some(format!("…xxxxxxxx{found}\"")),
+                "{query} at {before}"
+            );
+        }
+    }
+}
+
+// A value is copied, and searched for as it is.
+#[test]
+fn a_long_text_searched_for_is_found_at_once() {
+    let long = "0123456789".repeat(10_000);
+    let tree = tree(read, &format!("[\"ab{long}\"]"));
+    let started = Instant::now();
+    let found = tree.locate(1, &long).expect("it is there");
+    assert_eq!((found.before.len(), found.found.len()), (2, long.len()));
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+}
+
+// A log is written on, and an object may have a name twice.
+#[test]
+fn a_value_is_where_it_was_in_the_file_read_again() {
+    let before = tree(read, r#"{"a":{"x":[0]},"a":{"y":[1]},"b":[[2],3]}"#);
+    let now = tree(read, r#"{"new":[9],"a":{"x":[0]},"a":{"y":[1]},"b":[[2],4,5]}"#);
+    let places = before.places_in(&now, &[at(&before, "b[1] = 3")]);
+    let mut places: Vec<(usize, usize)> = places.into_iter().collect();
+    places.sort_unstable();
+    // The whole, `a` and its `x`, the other `a` and its `y`, `b`, its first and, of what holds none, its second.
+    assert_eq!(
+        places,
+        [(0, 0), (1, 3), (2, 4), (4, 6), (5, 7), (7, 9), (8, 10), (10, 12)]
+    );
+
+    let line = |text: &str| tree(read_lines, text);
+    let (before, now) = (line("[1]\n[2]\n"), line("[1]\n[2]\n[3]\n"));
+    let places = before.places_in(&now, &[]);
+    assert_eq!(places.len(), 2);
+    assert_eq!(now.known(places[&at(&before, "2: = [1]")]), "2: = [1]");
+}
+
 // Condition 4.
 #[test]
 fn the_way_to_a_value_is_copied_as_it_is_written_in_code_and_the_value_as_what_it_says() {
-    let text =
-        r#"{"items":[0,1,2,{"name":"a\n\"b\" \ud83d\ude00\u3042"}],"a b":[[true]],"名前":{ "x" : 1 },"1st":2,"":3}"#;
+    let text = r#"{"items":[0,1,2,{"name":"a\n\"b\" \ud83d\ude00\u3042"}],"a b":[[true]],"名前１":{ "x" : 1 },"1st":2,"":3,"m²":4}"#;
     let whole = tree(read, text);
     for (path, value) in [
         ("items[3].name", "a\n\"b\" 😀あ"),
         ("items[1]", "1"),
         ("[\"a b\"][0][0]", "true"),
-        ("名前", r#"{ "x" : 1 }"#),
-        ("名前.x", "1"),
+        ("名前１", r#"{ "x" : 1 }"#),
+        ("名前１.x", "1"),
         ("[\"1st\"]", "2"),
         ("[\"\"]", "3"),
+        ("[\"m²\"]", "4"),
         ("", text),
     ] {
         let at = (0..whole.nodes.len())
@@ -192,6 +338,8 @@ fn a_json_that_breaks_the_grammar_is_a_text_with_the_line_it_breaks_it_on() {
         ("[tru]", 1),
         ("[1}", 1),
         ("// a\n{}", 1),
+        // Blank, but not to JSON.
+        ("{\n  \"a\": 1\n}\n\u{3000}\n", 4),
     ] {
         let why = format!("JSON の文法が間違っています（{line} 行目）。テキストで表示しています。");
         assert_eq!(
@@ -245,15 +393,35 @@ fn a_row_has_the_start_of_what_is_long_on_one_line() {
     let long = tree(
         read,
         &format!(
-            r#"["{}","a\tb\u0001", {{ "a" :{}1 }}]"#,
-            "あ".repeat(400),
+            r#"["{}","a\tb\u0001", {{ "a" :{}1 }}, {{  "a  \"  b":"1  2"  }}]"#,
+            "あ".repeat(700),
             "\n ".repeat(9)
         ),
     );
     assert_eq!(long.drawn_value(1), format!("\"{}…\"", "あ".repeat(DRAWN_CHARACTERS)));
-    assert_eq!(long.copied(1), "あ".repeat(400));
+    assert_eq!(long.told_value(1), format!("\"{}\"", "あ".repeat(700)));
+    assert_eq!(long.copied(1), "あ".repeat(700));
     assert_eq!(long.drawn_value(2), r#""a\tb\u0001""#);
     assert_eq!(long.drawn_value(3), r#"{ "a" : 1 }"#);
+    assert_eq!(
+        long.drawn_value(5),
+        r#"{ "a  \"  b":"1  2" }"#,
+        "its strings as they are"
+    );
+}
+
+#[test]
+fn a_row_tells_a_line_break_from_the_two_characters_it_is_written_with() {
+    let tree = tree(read, r#"{"a":["C:\\new","C:\new","say \"hi\""],"b\\n":0,"b\n":0,"":0}"#);
+    let values: Vec<String> = (2..5).map(|at| tree.drawn_value(at)).collect();
+    assert_eq!(
+        values,
+        [r#""C:\\new""#, r#""C:\new""#, r#""say \"hi\"""#],
+        "as JSON writes them"
+    );
+    let names: Vec<Option<String>> = (5..8).map(|at| tree.drawn_name(at)).collect();
+    // The empty one is seen to be there.
+    assert_eq!(names, [r"b\\n", r"b\n", r#""""#].map(|name| Some(name.to_owned())));
 }
 
 // Read by calling itself for what a value holds, it would run out of the stack.

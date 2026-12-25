@@ -1,0 +1,137 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! The HTTP requests of [`crate::hub`], sent the same way everywhere: with ureq on a computer, where each waits on the
+//! thread that polls it, and by the page (`gashoHost.http`, docs/web-host.md) on the web, where nothing may wait. The
+//! rest of the app does not know which.
+
+use std::fmt;
+use std::time::Duration;
+
+#[cfg(not(target_family = "wasm"))]
+mod native;
+#[cfg(target_family = "wasm")]
+mod web;
+
+#[cfg(not(target_family = "wasm"))]
+pub use native::{Agent, Response, block_on};
+#[cfg(target_family = "wasm")]
+pub use web::{Agent, Response};
+
+/// How many redirects a request follows.
+pub(crate) const MAX_REDIRECTS: u32 = 10;
+
+/// The most of an answer's body read where the request does not say: ureq's own limit for a text.
+const MAX_BODY_BYTES: u64 = 10 * 1024 * 1024;
+
+/// How long a request may take.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Times {
+    pub connect: Duration,
+    /// From the request to the head of its answer. The page has no such time, only the two others.
+    #[cfg_attr(target_family = "wasm", expect(dead_code))]
+    pub response: Option<Duration>,
+    /// From one part of the answer to the next, for one with no time in all: nothing tells of a connection cut on its
+    /// way. The page has no such time either.
+    #[cfg_attr(target_family = "wasm", expect(dead_code))]
+    pub read: Option<Duration>,
+    /// From the start to the end of the answer's body.
+    pub total: Option<Duration>,
+}
+
+/// Why no answer came: nothing answered, or not in time.
+#[derive(Debug)]
+pub struct SendError(String);
+
+impl SendError {
+    pub(crate) fn too_many_redirects() -> Self {
+        Self("too many redirects".to_owned())
+    }
+}
+
+impl fmt::Display for SendError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for SendError {}
+
+/// A request to send with [`Self::call`], or with a body with [`Self::send`].
+pub(crate) struct Request<'a> {
+    agent: &'a Agent,
+    method: &'static str,
+    url: String,
+    headers: Vec<(&'static str, String)>,
+    body: Option<String>,
+    follow: bool,
+    total: Option<Duration>,
+    /// The most of the body the caller takes. Only the page needs it told: elsewhere the body is read as it comes.
+    #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+    max_bytes: u64,
+}
+
+impl Agent {
+    pub(crate) fn get(&self, url: impl Into<String>) -> Request<'_> {
+        self.request("GET", url)
+    }
+
+    pub(crate) fn head(&self, url: impl Into<String>) -> Request<'_> {
+        self.request("HEAD", url)
+    }
+
+    pub(crate) fn post(&self, url: impl Into<String>) -> Request<'_> {
+        self.request("POST", url)
+    }
+
+    pub(crate) fn patch(&self, url: impl Into<String>) -> Request<'_> {
+        self.request("PATCH", url)
+    }
+
+    pub(crate) fn delete(&self, url: impl Into<String>) -> Request<'_> {
+        self.request("DELETE", url)
+    }
+
+    fn request(&self, method: &'static str, url: impl Into<String>) -> Request<'_> {
+        Request {
+            agent: self,
+            method,
+            url: url.into(),
+            headers: Vec::new(),
+            body: None,
+            follow: true,
+            total: self.total_time(),
+            max_bytes: MAX_BODY_BYTES,
+        }
+    }
+}
+
+impl Request<'_> {
+    pub fn header(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.headers.push((name, value.into()));
+        self
+    }
+
+    /// Hands a redirect back as it is, and takes `total` in all, in place of the agent's time.
+    pub fn one_step(mut self, total: Option<Duration>) -> Self {
+        self.follow = false;
+        self.total = total;
+        self
+    }
+
+    pub fn max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// Any status is an answer, 4xx and 5xx too.
+    pub async fn call(self) -> Result<Response, SendError> {
+        self.perform().await
+    }
+
+    pub async fn send(mut self, body: impl Into<String>) -> Result<Response, SendError> {
+        self.body = Some(body.into());
+        self.perform().await
+    }
+}

@@ -133,10 +133,20 @@ pub(super) fn run_if_asked() {
 
 fn answer(format: Option<OsString>, max_memory: Option<OsString>) -> Option<()> {
     let format = Format::by_id(format?.to_str()?)?;
+    // The app ends it before that, unless the app itself is gone.
+    end_after(WITHIN + Duration::from_secs(5));
     memory::limit(max_memory?.to_str()?.parse().ok()?);
     let mut bytes = Vec::new();
     std::io::stdin().lock().read_to_end(&mut bytes).ok()?;
     let mut output = std::io::stdout().lock();
     serde_json::to_writer(&mut output, &(format.read)(bytes)).ok()?;
     output.flush().ok()
+}
+
+/// Ends this process once `within` has passed, whatever it does.
+pub(super) fn end_after(within: Duration) {
+    std::thread::spawn(move || {
+        std::thread::sleep(within);
+        std::process::exit(1);
+    });
 }

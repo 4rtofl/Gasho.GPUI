@@ -5,11 +5,11 @@
 use gasho_gpui::dashboard::{
     MemoryLevel, OperationRow, compact, heatmap_note, home_sessions, memory_meter, operation_icon, operation_text,
     recent_operations, sent_trend, session_tokens_title, share, status_summary, token_day_of, token_trend,
-    tokens_period, waiting_count, waiting_label, waiting_text,
+    tokens_period, waiting_count, waiting_label,
 };
 use gasho_gpui::state::{
-    BackgroundTask, MAX_OPERATIONS, MachineHookEvent, MachineInfo, MachineMemory, PermissionRequestInfo, SessionInfo,
-    SessionProfile, SessionStatus, TokenUsage,
+    BackgroundTask, MAX_OPERATIONS, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionProfile,
+    SessionStatus, TokenUsage,
 };
 
 const HOUR: f64 = 3_600_000.;
@@ -289,38 +289,6 @@ fn memory_turns_amber_from_80_and_red_from_90_percent() {
     assert_eq!((warning.percent, warning.level), (90, MemoryLevel::Warning));
     assert_eq!(warning.level.word(), Some("警告"));
     assert_eq!(meter(20.).percent, 100);
-}
-
-#[test]
-fn says_what_a_session_waits_for() {
-    let request = |tool: &str| PermissionRequestInfo {
-        id: "p".into(),
-        tool_name: tool.into(),
-        input: String::new(),
-        summary: None,
-        at: None,
-        always: None,
-        questions: None,
-        plan: None,
-        answer_as_message: false,
-        unanswerable: None,
-        screen: None,
-    };
-    let waiting = |requests: Vec<PermissionRequestInfo>, waiting_for: Option<&str>| SessionInfo {
-        permission_requests: requests,
-        waiting_for: waiting_for.map(str::to_owned),
-        ..session("s", SessionStatus::Waiting, 0.)
-    };
-    assert_eq!(
-        waiting_text(&waiting(vec![request("Bash"), request("ExitPlanMode")], None)),
-        "計画の承認を待っています"
-    );
-    assert_eq!(
-        waiting_text(&waiting(vec![request("AskUserQuestion")], None)),
-        "質問への回答を待っています"
-    );
-    assert_eq!(waiting_text(&waiting(vec![], Some("permission prompt"))), "権限の確認");
-    assert_eq!(waiting_text(&waiting(vec![], None)), "確認を待っています");
 }
 
 // gasho-web's `waitingLabel`, which the session's header shows.

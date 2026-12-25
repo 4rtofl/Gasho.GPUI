@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The workflows of the two releases (4rtofl/Gasho.GPUI#776): release.yml (Gasho Canary, every 15 minutes) and stable.yml
+// (Gasho, by hand) build in the same jobs, of release-build.yml. node --test scripts/*.test.ts
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { test } from "node:test";
+
+const read = (name: string) => fs.readFileSync(new URL(`../${name}`, import.meta.url), "utf8");
+const workflow = (name: string) => read(`.github/workflows/${name}`);
+/** A workflow without its comments. */
+const code = (name: string) => workflow(name).replace(/^\s*#.*\n/gm, "").replace(/ # .*$/gm, "");
+const canary = code("release.yml");
+const stable = code("stable.yml");
+const build = code("release-build.yml");
+
+/** The macOS check, which a release goes through (macos-gate.yml): not a pull request's. */
+const darwin = code("darwin-check.yml");
+/** What every job after the gate asks of it. */
+const READY = "needs.macos.result == 'success' && needs.macos.outputs.ready == 'true'";
+
+/** The text of the job `name`: from its key to the next job's, its last line whole. */
+function job(text: string, name: string): string {
+  const start = text.indexOf(`\n  ${name}:\n`, text.indexOf("\njobs:\n"));
+  assert.notEqual(start, -1, `the job ${name}`);
+  const next = text.slice(start + 1).search(/\n  [a-z-]+:\n/);
+  return next === -1 ? text.slice(start) : text.slice(start, start + 2 + next);
+}
+
+/** The scripts of the `run:` steps, those of several lines too. */
+function runs(text: string): string[] {
+  const lines = text.split("\n");
+  return lines.flatMap((line, i) => {
+    const m = /^(\s*)(?:- )?run: (.*)$/.exec(line);
+    if (!m) return [];
+    const rest: string[] = [];
+    for (const l of lines.slice(i + 1)) {
+      if (l.trim() !== "" && l.search(/\S/) <= m[1].length) break;
+      rest.push(l);
+    }
+    return [[m[2], ...(/^[|>]/.test(m[2]) ? rest : [])].join("\n")];
+  });
+}
+
+test("Gasho Canary and Gasho are built by the same jobs, each as its own app", () => {
+  for (const [name, text, features] of [["release.yml", canary, "canary"], ["stable.yml", stable, '""']] as const) {
+    const call = job(text, "build");
+    assert.match(call, /\n {4}uses: \.\/\.github\/workflows\/release-build\.yml\n/, name);
+    assert.ok(call.includes(`\n      features: ${features}\n`), `${name} builds with features: ${features}`);
+    assert.doesNotMatch(text, /cargo |scripts\/native\.ts|scripts\/pack\.ts|matrix:/, `${name} builds nothing itself`);
+  }
+  // Both the build and the check of the archives, on the Mac and in the release job, say which app it is.
+  assert.equal(build.match(/GASHO_NATIVE_FEATURES: \$\{\{ inputs\.features \}\}/g)?.length, 3);
+  assert.doesNotMatch(build, /GASHO_NATIVE_FEATURES: canary/);
+});
+
+test("Gasho Canary's release is started as before, with no input, and a Stable does not wait for it or take its place", () => {
+  assert.match(canary, /\non:\n {2}workflow_dispatch:\n\n/);
+  assert.match(canary, /\nconcurrency:\n {2}group: release\n {2}cancel-in-progress: false\n/);
+  assert.match(canary, /run: node scripts\/release\.ts plan\n/);
+  assert.doesNotMatch(canary, /stable/i);
+  assert.match(stable, /\nconcurrency:\n {2}group: stable\n {2}cancel-in-progress: false\n/);
+  assert.doesNotMatch(build, /\nconcurrency:/, "the caller's group holds the whole run");
+});
+
+test("what a person types reaches the scripts in the environment alone, never in the text of a command", () => {
+  for (const [name, text] of [["release.yml", canary], ["stable.yml", stable], ["release-build.yml", build]] as const) {
+    assert.ok(name !== "stable.yml" || runs(text).length > 0);
+    for (const run of runs(text)) assert.doesNotMatch(run, /\$\{\{(?!\s*matrix\.platform\s*\}\})/, `${name}: ${run}`);
+  }
+  assert.match(job(stable, "plan"), /\n {10}WHAT: \$\{\{ inputs\.what \}\}\n {10}CANARY: \$\{\{ inputs\.canary \}\}\n/);
+});
+
+test("stable is moved only once the plan took the version, by the deploy key, which reaches no other job", () => {
+  const move = job(stable, "move");
+  assert.match(move, /\n {4}if: .*needs\.plan\.outputs\.move == 'true'/);
+  assert.match(move, /ssh-key: \$\{\{ secrets\.STABLE_DEPLOY_KEY \}\}/);
+  assert.match(move, /run: node scripts\/stable\.ts move\n/);
+  assert.match(job(stable, "build"), /needs: \[plan, macos, move\]/);
+  for (const f of fs.readdirSync(new URL("../.github/workflows/", import.meta.url))) {
+    const uses = code(f).match(/secrets\.STABLE_DEPLOY_KEY/g)?.length ?? 0;
+    assert.equal(uses, f === "stable.yml" ? move.match(/secrets\.STABLE_DEPLOY_KEY/g)!.length : 0, f);
+  }
+});
+
+// 4rtofl/Gasho.Epic#1549: pull requests are not checked on macOS, those to stable neither.
+test("nothing is built, for either app, before the macOS check of the commit to release passed", () => {
+  const callers = fs.readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((f) => code(f).includes("uses: ./.github/workflows/release-build.yml"));
+  assert.deepEqual(callers.sort(), ["release.yml", "stable.yml"]);
+  for (const f of callers) {
+    const text = code(f);
+    const macos = job(text, "macos");
+    assert.match(macos, /\n {4}needs: plan\n {4}if: needs\.plan\.outputs\.todo == 'true'\n/, f);
+    assert.match(macos, /\n {4}uses: \.\/\.github\/workflows\/macos-gate\.yml\n/, f);
+    // The commit the build takes too: the one to release, or that of a tag still to publish.
+    for (const name of ["macos", "build"]) assert.match(job(text, name), /\n {6}ref: \$\{\{ needs\.plan\.outputs\.ref \}\}\n/, `${f} ${name}`);
+    // What macos-gate.yml's jobs ask for: a called workflow gets no more than its caller's job has.
+    assert.match(macos, /\n {4}permissions:\n {6}actions: read\n {6}checks: read\n {6}contents: read\n {6}statuses: write\n/, f);
+    const call = job(text, "build");
+    assert.match(call, /\n {4}needs: \[plan, macos[,\]]/, f);
+    assert.ok(/\n {4}if: (.*)\n/.exec(call)?.[1].includes(READY), f);
+  }
+  // Not success(): a job skipped before them (the check of a commit that has its result) could make it false.
+  assert.match(job(build, "native"), /\n {4}if: \$\{\{ !cancelled\(\) \}\}\n/);
+  assert.match(job(build, "release"), /\n {4}if: \$\{\{ !cancelled\(\) && needs\.native\.result == 'success' \}\}\n/);
+});
+
+test("stable is not moved before the macOS check passed, and a run that finds it still going fails, for a person to start again", () => {
+  const move = job(stable, "move");
+  assert.match(move, /\n {4}needs: \[plan, macos\]\n/);
+  assert.ok(/\n {4}if: (.*)\n/.exec(move)?.[1].includes(READY));
+  const waiting = job(stable, "waiting");
+  assert.match(waiting, /\n {4}needs: macos\n/);
+  assert.match(waiting, /\n {4}if: \$\{\{ !cancelled\(\) && needs\.macos\.result == 'success' && needs\.macos\.outputs\.ready != 'true' \}\}\n/);
+  assert.match(waiting, /::error::.*もう一度/);
+  assert.match(waiting, /exit 1\n/);
+  // Gasho Canary's is started again by itself, so it succeeds.
+  assert.doesNotMatch(canary, /\n {2}waiting:\n/);
+});
+
+// 7: the ruleset of stable asks for these (docs/release.md).
+test("a pull request to stable runs the checks main requires", () => {
+  const ci = code("ci.yml");
+  // No branch is named: a pull request to any runs them. Only a push to main does.
+  assert.match(ci, /\non:\n {2}pull_request:\n {2}push:\n {4}branches: \[main\]\n/);
+  const required = ["fmt", "clippy (linux-x64)", "test (linux-x64)", "windows-x64"];
+  const contributing = read("CONTRIBUTING.md");
+  const listed = contributing.slice(contributing.indexOf("## 必須のチェック"), contributing.indexOf("- `epic-approved`"));
+  assert.deepEqual([...listed.matchAll(/^- `([^`]+)`/gm)].map((m) => m[1]), required);
+  // The ruleset a person makes from docs/release.md asks for the same: a check that no pull request gets would hold every one.
+  const ruleset = JSON.parse(/<<'JSON'\n([\s\S]*?)\n *JSON\n/.exec(read("docs/release.md"))?.[1] ?? "");
+  const rule = ruleset.rules.find((r: { type: string }) => r.type === "required_status_checks");
+  assert.deepEqual(rule.parameters.required_status_checks.map((c: { context: string }) => c.context), required);
+  assert.match(job(ci, "fmt"), /name: fmt\n/);
+  assert.match(job(ci, "linux"), /name: \$\{\{ matrix\.command \}\} \(linux-x64\)\n[\s\S]*command: \[clippy, test\]/);
+  assert.match(job(ci, "other"), /\n {4}name: windows-x64\n/);
+  for (const name of ["fmt", "linux", "other"]) assert.doesNotMatch(job(ci, name), /\n {4}if: /, `${name} is skipped for no branch`);
+});
+
+// 6: Gasho.app, before a Stable is cut: the release alone has Apple's secrets.
+test("the macOS check signs Gasho.app too, checks it as the release does, and starts it from its zip", () => {
+  const step = job(darwin, "darwin").split(/\n(?= {6}- )/).find((s) => s.includes("Gasho.app/Contents/MacOS/gasho-gpui")) ?? "";
+  // It checks older commits too, those a release still has to publish: before scripts/stable.ts there was no Gasho.app.
+  assert.match(step, /run: \|\n\s+if \[ ! -f scripts\/stable\.ts \]; then\n.*\n\s+exit 0\n\s+fi\n/);
+  for (const run of ["node scripts/native.ts\n", "node scripts/pack.ts && node scripts/check-release.ts\n", 'node scripts/check-launch.ts "dist/launch/Gasho.app/Contents/MacOS/gasho-gpui"']) assert.ok(step.includes(run), run);
+  assert.match(step, /GASHO_SIGNING: trial/);
+  assert.match(step, /GASHO_SIGNING_REQUIRED: trial/);
+  assert.doesNotMatch(step, /GASHO_NATIVE_FEATURES/);
+});
+
+// 8
+test("docs/release.md says how to cut a Stable, how to fix it, and what a person sets up", () => {
+  const release = read("docs/release.md");
+  const section = release.slice(release.indexOf("\n## Gasho（Stable）を出す\n"), release.indexOf("\n## 署名\n"));
+  for (const said of ["stable.yml", "gpui-stable-v", "cherry-pick", "STABLE_DEPLOY_KEY", "ルールセット", "Deploy keys", "`stable.json` の `gpui`", "gh workflow run stable.yml", "GPUI_PRERELEASE", "macos.yml", "macOS の確かめ"]) assert.ok(section.includes(said), said);
+});

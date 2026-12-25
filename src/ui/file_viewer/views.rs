@@ -5,14 +5,15 @@
 //! A text that is also drawn as what it says, as a JSON is as a tree: 「表示」 shows that and 「テキスト」 the text, in the
 //! Viewer and in the file panel. To add one: its format in [`PANEL_FORMATS`], and what draws it, in [`View`].
 
-use gpui::{AnyElement, AnyView, App, Context, Div, Entity, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, AnyView, App, Context, Div, Entity, ScrollHandle, SharedString, div, prelude::*, px};
 
 use super::super::Root;
 use super::super::input::TextInput;
+use super::super::tab_stops::Stops;
 use super::super::theme::{AMBER_400, RADIUS_XL, SURFACE, TwText, border, rgb};
 use super::formats::{Contents, Format};
 use super::json::{Document, Tree};
-use super::json_pane::JsonPane;
+use super::json_pane::{JsonPane, Place};
 use super::notebook::Notebook;
 use super::notebook_pane::NotebookPane;
 
@@ -25,23 +26,32 @@ pub(super) struct View {
     drawn: AnyView,
     /// The field it has.
     field: Option<Entity<TextInput>>,
+    /// What it scrolls by.
+    scroll: ScrollHandle,
 }
 
 impl View {
-    pub(super) fn json(document: Document, cx: &mut App) -> Self {
-        let pane = cx.new(|cx| JsonPane::new(Tree::new(document), cx));
+    pub(super) fn json(document: Document, place: Place, cx: &mut App) -> Self {
+        let pane = cx.new(|cx| JsonPane::new(Tree::new(document), place, cx));
+        Self::tree(&pane, cx)
+    }
+
+    fn tree(pane: &Entity<JsonPane>, cx: &App) -> Self {
+        let tree = pane.read(cx);
         Self {
-            field: Some(pane.read(cx).search().clone()),
-            drawn: pane.into(),
+            field: Some(tree.search().clone()),
+            scroll: tree.scroll().clone(),
+            drawn: pane.clone().into(),
         }
     }
 
-    /// `place` names where it is shown, to tell its parts from those of another shown at once.
-    pub(super) fn notebook(notebook: Notebook, place: &'static str, cx: &mut Context<Root>) -> Self {
+    pub(super) fn notebook(notebook: Notebook, place: Place, cx: &mut Context<Root>) -> Self {
         let root = cx.entity().downgrade();
+        let pane = cx.new(|cx| NotebookPane::new(notebook, place, root, cx));
         Self {
-            drawn: cx.new(|cx| NotebookPane::new(notebook, place, root, cx)).into(),
             field: None,
+            scroll: pane.read(cx).scroll().clone(),
+            drawn: pane.into(),
         }
     }
 
@@ -52,6 +62,10 @@ impl View {
 
     pub(super) fn field(&self) -> Option<&Entity<TextInput>> {
         self.field.as_ref()
+    }
+
+    pub(super) fn scroll(&self) -> &ScrollHandle {
+        &self.scroll
     }
 }
 
@@ -72,11 +86,22 @@ pub(in crate::ui) struct PanelView {
     /// The file's path and its text, as they were read.
     of: Option<(String, SharedString)>,
     read: Option<Result<View, SharedString>>,
+    /// The tree of that file drawn last, also while its text is no JSON: written in parts, or saved with a mistake.
+    tree: Option<Entity<JsonPane>>,
 }
 
 impl PanelView {
-    /// The panel has the text of the file at `path`, or none. The same as before is left as it is open.
-    pub(in crate::ui) fn read(&mut self, path: &str, text: Option<&SharedString>, cx: &mut Context<Root>) {
+    /// The panel, the parts of which that the keys come to are `stops` and which scrolls by `scroll`, has the text of the
+    /// file at `path`, or none. The same as before is left as it is open, and so is as much as there is of it in the same
+    /// file written since.
+    pub(in crate::ui) fn read(
+        &mut self,
+        path: &str,
+        text: Option<&SharedString>,
+        stops: &Stops,
+        scroll: &ScrollHandle,
+        cx: &mut Context<Root>,
+    ) {
         let format = Format::of(path).filter(|format| PANEL_FORMATS.contains(&format.id));
         let Some((format, text)) = format.zip(text) else {
             *self = Self::default();
@@ -86,9 +111,36 @@ impl PanelView {
         if self.of.as_ref().is_some_and(same) {
             return;
         }
+        if self.of.as_ref().is_some_and(|(read_path, _)| read_path != path) {
+            self.tree = None;
+        }
         self.read = match (format.read)(text.as_bytes().to_vec()) {
-            Contents::Json(document) => Some(Ok(View::json(document, cx))),
-            Contents::Notebook(notebook) => Some(Ok(View::notebook(notebook, "panel-file", cx))),
+            Contents::Json(document) => {
+                let tree = Tree::new(document);
+                let pane = match self.tree.take() {
+                    Some(pane) => {
+                        pane.update(cx, |pane, cx| pane.read_again(tree, cx));
+                        pane
+                    }
+                    None => {
+                        let place = Place {
+                            stops: stops.clone(),
+                            within: Some(scroll.clone()),
+                        };
+                        cx.new(|cx| JsonPane::new(tree, place, cx))
+                    }
+                };
+                let view = View::tree(&pane, cx);
+                self.tree = Some(pane);
+                Some(Ok(view))
+            }
+            Contents::Notebook(notebook) => {
+                let place = Place {
+                    stops: stops.clone(),
+                    within: Some(scroll.clone()),
+                };
+                Some(Ok(View::notebook(notebook, place, cx)))
+            }
             Contents::OnlyText { why, .. } => Some(Err(why.into())),
             _ => None,
         };
