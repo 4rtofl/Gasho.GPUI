@@ -177,8 +177,8 @@ impl Playback {
 
     /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next, after the `held`
     /// frames it was given and has yet to play: silence while it is paused or dragged along, while the part it is in is
-    /// being read, and after its end. It stops once all the device holds is that last silence: a device that is let go plays no more of
-    /// what it holds.
+    /// being read, and after its end. It stops once all the device holds is that last silence: a device that is let go plays
+    /// no more of what it holds.
     pub(super) fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32, held: usize) {
         out.fill(0.);
         if self.after > 0 && self.after >= held {
