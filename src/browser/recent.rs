@@ -6,6 +6,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -85,4 +86,27 @@ pub fn save(path: &Path, list: &[Recent]) -> io::Result<()> {
 #[cfg(target_family = "wasm")]
 pub fn save(_path: &Path, _list: &[Recent]) -> io::Result<()> {
     Ok(())
+}
+
+/// The list on its way to its file. The window's thread only puts it here, and [`Keeper::write`] writes it off it.
+#[derive(Default)]
+pub struct Keeper {
+    /// The newest list, until it is written.
+    newest: Mutex<Option<(PathBuf, Vec<Recent>)>>,
+    /// Held as a list is written: an older one is never written after a newer.
+    writing: Mutex<()>,
+}
+
+impl Keeper {
+    /// `list` is to be written at `path`, in place of one that was not yet.
+    pub fn put(&self, path: PathBuf, list: Vec<Recent>) {
+        *self.newest.lock().unwrap_or_else(PoisonError::into_inner) = Some((path, list));
+    }
+
+    /// Writes the newest list, unless it was; first waits for one being written.
+    pub fn write(&self) -> io::Result<()> {
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let newest = self.newest.lock().unwrap_or_else(PoisonError::into_inner).take();
+        newest.map_or(Ok(()), |(path, list)| save(&path, &list))
+    }
 }

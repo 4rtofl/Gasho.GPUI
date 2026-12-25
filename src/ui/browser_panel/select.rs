@@ -91,9 +91,15 @@ impl Menu {
         menu
     }
 
+    /// Whether it is the menu of `list`. A row stays in the window until it is drawn again, and what is done to it
+    /// meanwhile is no doing in the list that took its list's place.
+    fn is_of(&self, list: &Rc<SelectList>) -> bool {
+        Rc::ptr_eq(&self.list, list)
+    }
+
     /// The next option that can be picked from the one the keys are at, `down` or up.
     fn step(&self, down: bool) -> Option<usize> {
-        let can = |i: &usize| !self.list.options[*i].disabled;
+        let can = |i: &usize| self.list.options.get(*i).is_some_and(|option| !option.disabled);
         match (self.at, down) {
             (None, true) => (0..self.list.options.len()).find(can),
             (Some(at), true) => (at + 1..self.list.options.len()).find(can),
@@ -322,15 +328,21 @@ fn render_row(menu: &Menu, row: Row, cx: &Context<Root>) -> AnyElement {
                     if option.disabled {
                         return b.opacity(0.4);
                     }
+                    let (pointed, pressed) = (menu.list.clone(), menu.list.clone());
                     b.cursor_pointer()
                         .on_mouse_move(cx.listener(move |root, _, _, cx| {
                             let menu = root.browser.open_mut().and_then(|open| open.select.as_mut());
-                            if let Some(menu) = menu.filter(|menu| menu.at != Some(i)) {
+                            if let Some(menu) = menu.filter(|menu| menu.is_of(&pointed) && menu.at != Some(i)) {
                                 menu.at = Some(i);
                                 root.browser_changed(cx);
                             }
                         }))
-                        .on_click(cx.listener(move |root, _, _, cx| root.pick_option(i, cx)))
+                        .on_click(cx.listener(move |root, _, _, cx| {
+                            let menu = root.browser.open().and_then(|open| open.select.as_ref());
+                            if menu.is_some_and(|menu| menu.is_of(&pressed)) {
+                                root.pick_option(i, cx);
+                            }
+                        }))
                 })
                 .into_any_element()
         }

@@ -321,6 +321,73 @@ fn comments_are_kept_in_the_stack_and_sent_together() {
     });
 }
 
+/// The conversation of s1 is `text` alone, recorded as what the person sent, with `turns` of pages.
+fn recorded(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str, turns: Value) {
+    root.update(cx, |root, cx| {
+        let entry = json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]});
+        let transcript = &mut root.detail_mut().unwrap().transcript;
+        transcript.loaded = true;
+        transcript.entries = vec![serde_json::from_value(entry).unwrap()];
+        transcript.turns = serde_json::from_value(turns).unwrap();
+        transcript.revision += 1;
+        root.pending_inputs.clear();
+        root.parts.conversation.update(cx, |_, cx| cx.notify());
+    });
+    redraw(root, cx);
+}
+
+// 12: what was sent is in the conversation as the prototype has it, a line of the element's name and the comment for
+// each: on its way, and once it is recorded, in the conversation and on its page.
+#[test]
+fn comments_sent_are_in_the_conversation_as_the_elements_names_and_what_was_written() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.element.get", "session.input"]);
+    page_open(&root, cx, &hub);
+    pick(&root, cx, &hub, "a", (100., 70.));
+    write(&root, cx, "一つ目");
+    pick(&root, cx, &hub, "b", (100., 170.));
+    write(&root, cx, &"長い二つ目。".repeat(30));
+    post_all(&root, cx);
+    let sent = hub();
+    let shown = |cx: &mut VisualTestContext| {
+        let rows = [bounds(cx, "comment-sent-0"), bounds(cx, "comment-sent-1")];
+        let names = [bounds(cx, "comment-sent-name-0"), bounds(cx, "comment-sent-name-1")];
+        assert!(rows[0].bottom() < rows[1].top(), "{rows:?}");
+        for (row, name) in rows.iter().zip(&names) {
+            assert!(
+                name.left() == row.left() && name.right() < row.right(),
+                "{row:?} {name:?}"
+            );
+            assert!(name.size.height < px(26.), "in one line: {name:?}");
+        }
+        // The long one is on lines of its own beside the name, within the bubble's width.
+        assert!(rows[1].size.height > px(40.), "{rows:?}");
+        assert_eq!(cx.debug_bounds("user-said"), None, "not the message as it is sent");
+    };
+    root.read_with(cx, |root, _| assert_eq!(root.pending_inputs.len(), 1));
+    shown(cx);
+    answer(&root, cx, &sent, true);
+    shown(cx);
+
+    let text = sent["text"].as_str().unwrap();
+    let file = "@/home/me/gasho/attachments/s1/20261210T123456-1-comment-1.png";
+    let text = format!("{}\n\n{file}", text.trim_end());
+    recorded(&root, cx, &text, Value::Null);
+    shown(cx);
+    let bubble = bounds(cx, "user-bubble");
+    assert!(bounds(cx, "comment-sent-1").right() <= bubble.right());
+    assert!(cx.debug_bounds("attachment-chip").is_some() || cx.debug_bounds("attachment-thumbnail").is_some());
+    recorded(&root, cx, &text, json!([{"index": 0, "uuid": "u", "prompt": "…"}]));
+    bounds(cx, "page-prompt");
+    shown(cx);
+
+    // With words of the person's own around it, it is as it was written.
+    recorded(&root, cx, &format!("これを見て。\n{text}"), Value::Null);
+    bounds(cx, "user-said");
+    assert_eq!(cx.debug_bounds("comment-sent-0"), None);
+}
+
 // The stacks are in memory alone: the app is not updated, which opens it anew, before the person is asked.
 #[test]
 fn a_comment_not_sent_is_seen_before_the_app_is_opened_anew() {

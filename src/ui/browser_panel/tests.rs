@@ -6,13 +6,14 @@
 // completion conditions.
 
 use gpui::{
-    Bounds, Entity, EntityInputHandler, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
-    WindowVisibility, point, px, size,
+    Bounds, Entity, EntityInputHandler, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, TestAppContext, VisualTestContext, WindowVisibility, point, px, size,
 };
 use serde_json::{Value, json};
 
 use super::super::parts::window_for_test;
 use super::super::tab_stops::session_tests::hub;
+use super::super::test_hub::temp_dir;
 use super::super::tests::root_for_test;
 use super::super::touch::set_for_test;
 use super::super::{LaunchPlacement, Link, ws};
@@ -503,6 +504,52 @@ fn a_new_tab_offers_the_ports_and_the_pages_opened_of_late() {
     assert_eq!(hub()["url"], "http://localhost:3000/list");
 }
 
+/// The page of t1 calls itself `title`.
+fn titled(root: &mut Root, title: &str, cx: &mut Context<Root>) {
+    let told = state(
+        json!([{"id": "t1", "url": "http://localhost:3000/", "title": title}]),
+        "t1",
+    );
+    root.ws_event(ws::Event::Message(serde_json::from_value(told).unwrap()), cx);
+}
+
+// 11: a page may change its title as often as it likes. The window's thread writes no file for it, those that come one
+// after another are kept at once, and the last is kept though the app is closed right after it.
+#[test]
+fn the_pages_opened_of_late_are_kept_off_the_window_s_thread_and_as_the_app_quits() {
+    let dir = temp_dir("browser-recent");
+    let config = dir.join("gpui.json");
+    let kept = recent::path(&config);
+    let titles = || -> Vec<String> { recent::load(&kept).into_iter().map(|page| page.title).collect() };
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open"]);
+    root.update(cx, |root, _| root.path = Ok(config.clone()));
+    open(&root, cx, &hub);
+    root.update(cx, |root, cx| {
+        for title in ["1", "2", "3"] {
+            titled(root, title, cx);
+            assert!(!kept.exists(), "written on the window's thread");
+        }
+    });
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    assert_eq!(titles(), ["3"]);
+
+    // As it goes on, it is kept as it goes on, and not only once it ends.
+    for n in 0..40 {
+        root.update(cx, |root, cx| titled(root, &format!("n{n}"), cx));
+        cx.executor().advance_clock(Duration::from_millis(250));
+        cx.run_until_parked();
+    }
+    assert_ne!(titles(), ["3"]);
+
+    root.update(cx, |root, cx| titled(root, "last", cx));
+    cx.quit();
+    assert_eq!(titles(), ["last"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // 12
 #[test]
 fn a_page_as_wide_as_a_phone_is_pressed_where_it_is() {
@@ -668,6 +715,61 @@ fn the_list_of_a_select_is_drawn_by_the_app_and_told_as_it_is_picked() {
     assert!(!root.read_with(cx, |root, _| root.page_select_open()));
 }
 
+// 2: a shorter list takes the place of the one drawn as its last row is pointed at and pressed, before the window is drawn
+// again. The row's number is of no option of the new list.
+#[test]
+fn a_row_of_the_list_before_is_no_option_of_the_one_in_its_place() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open", "browser.select.choose"]);
+    let asked = open(&root, cx, &hub);
+    tell(&root, cx, on_page());
+    tell(&root, cx, frame(1, &asked));
+    cx.update(|window, cx| window.focus(&root.read(cx).browser.focus.clone(), cx));
+    redraw(&root, cx);
+    let list = |id: &str, options: Value| {
+        json!({"type": "browser.select", "view": "v1", "tab": "t1", "id": id, "list":
+            {"rect": {"x": 40, "y": 40, "width": 120, "height": 24}, "selected": [0], "options": options}})
+    };
+    let options = json!([{"label": "赤"}, {"label": "青"}, {"label": "緑"}, {"label": "白"}]);
+    // Shorter, and as long: there the number is of an option, but not of the one pointed at.
+    for (id, after) in [
+        ("s2", json!([{"label": "大"}, {"label": "小"}])),
+        ("s4", options.clone()),
+    ] {
+        tell(&root, cx, list("s1", options.clone()));
+        let last = bounds(cx, "browser-option-3").center();
+        cx.update(|window, cx| {
+            let event = ws::Event::Message(serde_json::from_value(list(id, after)).unwrap());
+            root.update(cx, |root, cx| root.ws_event(event, cx));
+            let moved = MouseMoveEvent {
+                position: last,
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            };
+            window.dispatch_event(PlatformInput::MouseMove(moved), cx);
+            let down = MouseDownEvent {
+                button: MouseButton::Left,
+                position: last,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            };
+            window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            let up = MouseUpEvent {
+                button: MouseButton::Left,
+                position: last,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            };
+            window.dispatch_event(PlatformInput::MouseUp(up), cx);
+        });
+        cx.simulate_keystrokes("up enter");
+        let told = hub();
+        assert_eq!((&told["id"], &told["selected"]), (&json!(id), &json!([0])), "{told}");
+    }
+}
+
 /// The panel over the conversation, as wide as it goes: what the conversation has over itself is not over the page.
 #[test]
 fn nothing_of_the_conversation_lies_over_the_panel_made_as_wide_as_it_goes() {
@@ -732,5 +834,40 @@ fn a_device_used_by_touch_has_no_way_to_the_browser() {
             root.browser_comes_back(cx);
         });
         assert_eq!(root.read_with(cx, |root, _| root.browser_shown()), !touch);
+    }
+}
+
+// What opens outside the app is a page of the web alone, whatever address the tab came to have.
+#[test]
+fn only_a_page_of_the_web_is_opened_in_the_browser_of_the_device() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, json!({}));
+    let hub = hub(&root, cx, &["browser.open"]);
+    open(&root, cx, &hub);
+    tell(&root, cx, on_page());
+    click(&root, cx, "browser-more");
+    for url in [
+        "file:///etc/passwd",
+        "ms-settings:privacy",
+        "javascript:alert(1)",
+        "data:text/html,a",
+        "about:blank",
+        "no address",
+    ] {
+        tell(&root, cx, state(json!([{"id": "t1", "url": url, "title": ""}]), "t1"));
+        click(&root, cx, "browser-open-outside");
+        assert_eq!(cx.opened_url(), None, "{url}");
+        assert!(
+            root.read_with(cx, |root, _| root.browser.menu),
+            "{url} is not to be pressed"
+        );
+    }
+    for url in ["http://localhost:3000/list?key=1#top", "https://example.com/"] {
+        tell(&root, cx, state(json!([{"id": "t1", "url": url, "title": ""}]), "t1"));
+        if !root.read_with(cx, |root, _| root.browser.menu) {
+            click(&root, cx, "browser-more");
+        }
+        click(&root, cx, "browser-open-outside");
+        assert_eq!(cx.opened_url().as_deref(), Some(url));
     }
 }

@@ -11,6 +11,7 @@ use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
 
+use super::super::conversation_pick::TextPicks;
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
@@ -305,4 +306,10 @@ pub(in crate::ui) fn input_lost(root: &mut Root, key: &(String, String), request
 /// The message of comments was refused, as `result` says.
 pub(in crate::ui) fn input_refused(root: &mut Root, result: &CommandResult, cx: &mut Context<Root>) {
     root.comments_refused(result, cx);
+}
+
+/// The message `text` the person sent, `key` in the conversation, where it is of comments on a page: the elements'
+/// names and the comments, in place of what the agent is told of them.
+pub(in crate::ui) fn comments_sent(key: &str, text: &str, picks: &TextPicks, scale: f32) -> Option<AnyElement> {
+    browser_panel::sent::render(key, text, picks, scale)
 }

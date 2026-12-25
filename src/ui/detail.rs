@@ -55,7 +55,7 @@ use super::theme::*;
 use super::tooltip;
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
-    composer, footer, reply_card, session_pages, session_tabs,
+    composer, footer, reply_card, session_pages, session_tabs, trial,
 };
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
@@ -2358,19 +2358,22 @@ pub(super) fn user_text(
             // The first part keeps the key the whole text had, and the code blocks in it what was copied.
             let key = if i == 0 { key.to_owned() } else { format!("{key}-{i}") };
             match part {
-                MessagePart::Text(typed) if markdown => div()
-                    .debug_selector(|| "user-said".into())
-                    .flex()
-                    .flex_col()
-                    .child(markdown_body(
-                        &key,
-                        &detail.transcript_cache.user_markdown(&typed),
-                        detail,
-                        scale,
-                        &detail.text_picks,
-                        cx,
-                    ))
-                    .into_any_element(),
+                MessagePart::Text(typed) if markdown => trial::comments_sent(&key, &typed, &detail.text_picks, scale)
+                    .unwrap_or_else(|| {
+                        div()
+                            .debug_selector(|| "user-said".into())
+                            .flex()
+                            .flex_col()
+                            .child(markdown_body(
+                                &key,
+                                &detail.transcript_cache.user_markdown(&typed),
+                                detail,
+                                scale,
+                                &detail.text_picks,
+                                cx,
+                            ))
+                            .into_any_element()
+                    }),
                 // A system entry's text, as written (`whitespace-pre-wrap`).
                 MessagePart::Text(typed) => div()
                     .leading_relaxed()
@@ -2566,14 +2569,18 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                 .bg(bubble_ground())
                 .tw_text_sm_by(scale)
                 .when(!pending.text.is_empty(), |b| {
-                    b.child(markdown_body(
-                        key,
-                        &detail.transcript_cache.user_markdown(&pending.text),
-                        detail,
-                        scale,
-                        &detail.text_picks,
-                        cx,
-                    ))
+                    let comments = trial::comments_sent(key, &pending.text, &detail.text_picks, scale);
+                    b.child(comments.unwrap_or_else(|| {
+                        markdown_body(
+                            key,
+                            &detail.transcript_cache.user_markdown(&pending.text),
+                            detail,
+                            scale,
+                            &detail.text_picks,
+                            cx,
+                        )
+                        .into_any_element()
+                    }))
                 })
                 .when(!pending.files.is_empty(), |b| {
                     // `FileChip`s, side by side (`mr-1.5 mb-1`).

@@ -772,6 +772,7 @@ fn menu(root: &Root, url: Option<String>, cx: &Context<Root>) -> impl IntoElemen
         );
     }
     rows.push(div().my(px(6.)).h(px(1.)).w_full().bg(border()).into_any_element());
+    let url = url.as_deref().and_then(address::outside);
     let has = url.is_some();
     rows.push(
         menu_row(
