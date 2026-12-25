@@ -29,8 +29,8 @@ use super::input::{InputEvent, TextInput};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, focusable};
 use super::theme::{
-    AMBER, AMBER_400, BACKGROUND, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, RED_400,
-    SURFACE, TwShadow, TwText, alpha, border, border_hover, command_line,
+    AMBER, AMBER_400, BACKGROUND, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD,
+    RADIUS_XL, RED_400, SURFACE, TwShadow, TwText, alpha, border, border_hover, command_line,
 };
 use super::{Link, Live, Root, Route, Screen, sidebar, tooltip};
 
@@ -931,7 +931,7 @@ fn render_machine(
                             .text_size(px(10.))
                             .line_height(px(14.))
                             .font_weight(FontWeight::NORMAL)
-                            .text_color(MUTED_FG())
+                            .text_color(MUTED_ON_GRAY())
                             .child("オフライン"),
                     )
                 }),
@@ -1149,7 +1149,7 @@ fn render_agent(
                                             div()
                                                 .min_w_0()
                                                 .truncate()
-                                                .when(a.email.is_none(), |b| b.text_color(MUTED_FG()))
+                                                .when(a.email.is_none(), |b| b.text_color(MUTED_ON_GRAY()))
                                                 .child(name.clone()),
                                         )
                                         .when(a.is_default, |b| b.child(default_badge())),

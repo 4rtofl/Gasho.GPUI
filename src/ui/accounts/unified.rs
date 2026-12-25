@@ -326,7 +326,7 @@ fn offline_pill() -> Div {
         .text_size(px(10.))
         .line_height(px(14.))
         .font_weight(FontWeight::NORMAL)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .child("オフライン")
 }
 
