@@ -38,7 +38,7 @@ enum LastInput {
 impl Global for LastInput {}
 
 /// `root`, keeping what is pressed in the window before anything in it handles it: the element the window draws
-/// first, which all it holds is in.
+/// first, which all it holds is in, and any drawn over it that keeps the mouse from it.
 pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
     root.capture_any_mouse_down(|_, _, cx| {
         cx.set_global(LastInput::Pointer);
@@ -72,7 +72,8 @@ pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> b
     focus.is_focused(window) && by_keyboard(cx)
 }
 
-fn by_keyboard(cx: &App) -> bool {
+/// Whether what was pressed last is a key: a control the focus comes to then is ringed.
+pub(super) fn by_keyboard(cx: &App) -> bool {
     cx.try_global::<LastInput>() == Some(&LastInput::Keyboard)
 }
 

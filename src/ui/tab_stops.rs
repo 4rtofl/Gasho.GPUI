@@ -17,7 +17,7 @@ use gpui::{
 
 use super::dialogs::Dialog;
 use super::focus_ring::{FocusRingExt, Ringed};
-use super::{History, Popover, Root, Route, Screen};
+use super::{History, Popover, Root, Route, Screen, trial};
 
 /// Enter and Space, as a `button` takes them.
 pub(super) const BUTTON_KEYS: &[&str] = &["enter", "space"];
@@ -559,8 +559,8 @@ impl Root {
         }
     }
 
-    /// Moves the focus to the first control of an image or a file as it opens over the window, and back to what had it as
-    /// it closes, as gasho-web's dialog does.
+    /// Moves the focus into an image or a file as it opens over the window ([`Self::focus_into_viewer`]), and back to what
+    /// had it as it closes, as gasho-web's dialog does.
     pub(super) fn sync_viewer_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = window.focused(cx).unwrap_or_else(|| self.focus.clone());
         let Some(detail) = self.detail_mut() else {
@@ -581,8 +581,16 @@ impl Root {
         }
     }
 
+    /// The focus goes to the first control of what is open over the window: the button that closes it. Not of a file the
+    /// mouse opened, where that button is not ringed: Space, which goes on in a text, would close it instead. The window
+    /// has the keys then, and Tab comes to that button first.
     fn focus_into_viewer(&self, window: &mut Window, cx: &mut App) {
-        if let Some(detail) = self.detail_ref().filter(|detail| detail.viewing()) {
+        let Some(detail) = self.detail_ref().filter(|detail| detail.viewing()) else {
+            return;
+        };
+        if trial::viewing_file(detail) && !super::focus_ring::by_keyboard(cx) {
+            window.focus(&self.focus, cx);
+        } else {
             focus_into(window, cx, |window, _| detail.viewer_stops.focused(window));
         }
     }

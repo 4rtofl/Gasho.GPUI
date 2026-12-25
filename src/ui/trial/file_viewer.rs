@@ -60,6 +60,11 @@ pub(in crate::ui) fn file_viewer(
     viewer::render(root, online, window, cx)
 }
 
+/// Keeps whether a button of the pointer is held, for the Viewer not to open by itself meanwhile.
+pub(in crate::ui) fn watch_buttons() -> Option<AnyElement> {
+    Some(viewer::watch_buttons())
+}
+
 /// The file panel opens the file at `path` of the session's folder…
 pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str, cx: &App) {
     root.panel_file_asked(path, cx);

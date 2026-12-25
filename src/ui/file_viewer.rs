@@ -21,6 +21,7 @@ mod text;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use gasho_gpui::attachment::remote_file_name;
 use gasho_gpui::config::Device;
@@ -29,8 +30,8 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px,
-    rgba,
+    AnyElement, App, Context, Div, FontWeight, Global, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba,
+    SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
@@ -38,6 +39,7 @@ use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
+use super::focus_ring::watch_input;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
@@ -55,6 +57,9 @@ const NOT_READ_AS_TEXT: &str =
     "UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。";
 const OFFLINE: &str = "working server がオフラインなので、ファイルを読めません。つながってから、開き直してください。";
 
+/// How often it is looked whether the button of the pointer that is held was let go of.
+const HELD_CHECK: Duration = Duration::from_millis(50);
+
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
     reader::run_if_asked();
@@ -63,6 +68,44 @@ pub(crate) fn read_if_asked() {
 /// Takes away the files saved before for other apps to open and no longer used, while the app starts.
 pub(crate) fn clear_unused_files() {
     std::thread::spawn(local::clear_unused);
+}
+
+/// Whether a button of the pointer is held.
+struct Held(bool);
+
+impl Global for Held {}
+
+/// Keeps [`Held`], wherever in the window the button is pressed and let go of, before anything drawn takes either.
+pub(super) fn watch_buttons() -> AnyElement {
+    fn keep(held: bool, cx: &mut App) {
+        if cx.try_global::<Held>().is_some_and(|kept| kept.0) != held {
+            cx.set_global(Held(held));
+        }
+    }
+    canvas(
+        |_, _, _| {},
+        |_, (), window, _| {
+            window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
+                if phase.capture() {
+                    keep(true, cx);
+                }
+            });
+            // Let go of out of the window, it may not be heard to be.
+            window.on_mouse_event(|event: &MouseMoveEvent, phase, _, cx| {
+                if phase.capture() {
+                    keep(event.pressed_button.is_some(), cx);
+                }
+            });
+            window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
+                if phase.capture() {
+                    keep(false, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
 }
 
 /// What the open session has of the Viewer.
@@ -517,6 +560,10 @@ impl Root {
             .spawn(async move { (remote.size(), remote.path) });
         cx.spawn(async move |this, cx| {
             let (size, full) = size.await;
+            // Over the window, the Viewer would keep from what is dragged where it is let go of.
+            while cx.try_read_global(|held: &Held, _| held.0).unwrap_or(false) {
+                cx.background_executor().timer(HELD_CHECK).await;
+            }
             this.update(cx, |this, cx| {
                 // The next session may have a file at the same place in its folder.
                 let known = (this.detail_ref())
@@ -677,7 +724,8 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
     Some(
         enter::backdrop(
             "file-viewer-backdrop",
-            div()
+            // It keeps the mouse from the element of the window that hears what is pressed.
+            watch_input(div())
                 .id("file-viewer")
                 .debug_selector(|| "file-viewer".into())
                 .absolute()

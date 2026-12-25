@@ -44,6 +44,10 @@ pub(in crate::ui) fn file_viewer(
     None
 }
 
+pub(in crate::ui) fn watch_buttons() -> Option<AnyElement> {
+    None
+}
+
 /// …and the file panel says why it does not show one, and no more.
 pub(in crate::ui) fn panel_file_asked(_: &mut Root, _path: &str, _: &App) {}
 
