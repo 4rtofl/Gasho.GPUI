@@ -277,6 +277,7 @@ fn an_agent_with_no_other_tool_has_the_button_where_it_takes_it() {
         assert_eq!(title(&root, cx), "回答を簡略化");
         let next = hub(&root, cx, &["session.input"]);
         click(&root, "pick-tools", cx);
+        assert!(bounds(&root, "tools-picker", cx).is_some());
         assert!(cx.debug_bounds("ultracode-row").is_none() && cx.debug_bounds("fast-row").is_none());
         click(&root, "simplify-row", cx);
         send(&root, "短く", cx);
