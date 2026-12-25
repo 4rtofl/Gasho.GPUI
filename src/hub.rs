@@ -115,7 +115,8 @@ pub enum Error {
     Unreachable,
     /// gasho-hub answered 404: it has no device of the id asked for. What it says is of it.
     NotFound(String),
-    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name.
+    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name. Or
+    /// gasho-daemon does not let the file asked for be read ([`media_size`]).
     Refused(String),
     Other(String),
 }
@@ -163,15 +164,18 @@ pub fn agent() -> Agent {
     Agent::new(Times {
         connect: Duration::from_secs(5),
         response: None,
+        read: None,
         total: Some(Duration::from_secs(15)),
     })
 }
 
-/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s.
+/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s,
+/// but gives up one that stands still.
 pub fn download_agent() -> Agent {
     Agent::new(Times {
         connect: Duration::from_secs(10),
         response: Some(Duration::from_secs(30)),
+        read: Some(Duration::from_secs(30)),
         total: None,
     })
 }
@@ -678,6 +682,7 @@ pub async fn media_size(
     match response.status() {
         200 => content_length(&response).ok_or_else(|| other("ファイルの容量が分かりませんでした")),
         401 => Err(Error::Unauthorized),
+        403 => Err(Error::Refused("ファイルを読めませんでした（403）".into())),
         404 => Err(other("ファイルがありません（消されたか、移された）")),
         status => Err(other(format!("ファイルを読めませんでした（{status}）"))),
     }
@@ -868,6 +873,10 @@ pub fn write_whole(dest: &Path, write: impl FnOnce(&mut File) -> Result<u64, Err
     Ok(written)
 }
 
+/// What the name of the file a download is staged into begins with. One is left where the app ends meanwhile.
+#[cfg(not(target_family = "wasm"))]
+pub const STAGED: &str = ".gasho-download-";
+
 #[cfg(not(target_family = "wasm"))]
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -880,7 +889,7 @@ fn create_sibling_temp(dest: &Path) -> Result<(File, PathBuf), Error> {
     let pid = std::process::id();
     for _ in 0..64 {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".gasho-download-{pid}-{seq}.tmp"));
+        let candidate = parent.join(format!("{STAGED}{pid}-{seq}.tmp"));
         match OpenOptions::new().write(true).create_new(true).open(&candidate) {
             Ok(file) => return Ok((file, candidate)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

@@ -20,7 +20,7 @@ use super::super::icons::icon;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, act};
-use super::super::theme::{FOREGROUND, MUTED_FG, SKY_400, SURFACE_RAISED, TwText, border, rgb};
+use super::super::theme::{MUTED_FG, SKY_400, SURFACE_RAISED, TwText, border, rgb};
 use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root, tooltip};
 use super::archive::{Listing, Row};
@@ -136,7 +136,6 @@ impl ArchivePane {
             .min_h_0()
             .flex()
             .flex_col()
-            .text_color(FOREGROUND())
             .child(
                 div()
                     .id("file-viewer-archive")

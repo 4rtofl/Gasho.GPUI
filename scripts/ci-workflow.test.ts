@@ -34,6 +34,82 @@ test("Linux's clippy and test check Gasho and Gasho Canary, under the names the 
   assert.match(linux, /cargo test --locked --features canary/);
 });
 
+// 4rtofl/Gasho.GPUI#921: how many of the heavy jobs may run at once, of the 20 the organization has for everything.
+const WINDOWS_CAP = 4;
+const LINUX_CAP = 8;
+
+/** The job's own `concurrency`, its lines without their indent: an alias (`*name`) is its anchor's (`&name`). */
+function concurrency(name: string): string {
+  const own = /\n {4}concurrency:(.*)\n((?: {6}.*\n)*)/.exec(job(name, code("ci.yml")));
+  assert.ok(own, `${name} has a concurrency of its own`);
+  const alias = /^ \*(\w+)$/.exec(own[1])?.[1];
+  const block = alias ? new RegExp(`\\n {4}concurrency: &${alias}\\n((?: {6}.*\\n)+)`).exec(code("ci.yml"))?.[1] : own[2];
+  assert.ok(block, `${name}'s concurrency is written out`);
+  return block.replace(/^ {6}/gm, "");
+}
+
+/** The group the job is in, in the run `run_number` of CI: what GitHub makes of the expressions in its name. */
+function group(name: string, run_number: number, command?: string): string {
+  const text = /^group: (?:>-\n((?: {2}.*\n)+)|(.+)\n)/m.exec(concurrency(name));
+  assert.ok(text, `${name}'s concurrency has a group`);
+  const template = (text[1] ?? text[2]).trim().replace(/\s*\n\s*/g, " ");
+  const endsWith = (s: unknown, end: string) => String(s).toLowerCase().endsWith(end.toLowerCase());
+  // `||`, `&&` and the quoted strings mean the same in JavaScript.
+  return template.replace(/\$\{\{(.+?)\}\}/g, (_, expression) =>
+    String(new Function("github", "matrix", "endsWith", `return (${expression});`)({ run_number: String(run_number) }, { command }, endsWith)));
+}
+
+const RUNS = Array.from({ length: 200 }, (_, i) => 1800 + i);
+
+/** Every group the job can be in, each of which one job at a time runs in. */
+function groups(name: string, command?: string): Set<string> {
+  const each = RUNS.map((run) => group(name, run, command));
+  const all = new Set(each);
+  for (const g of all) {
+    assert.ok(each.filter((other) => other === g).length <= 0.3 * RUNS.length, `${g} is given no more than 3 of 10 runs`);
+  }
+  return all;
+}
+
+test("At most 4 of Windows's jobs run at once, and the others wait for them", () => {
+  assert.equal(groups("other").size, WINDOWS_CAP);
+  // The default, `single`, would cancel the job already waiting; `max` is not allowed with a cancel-in-progress.
+  assert.match(concurrency("other"), /^queue: max$/m);
+  assert.doesNotMatch(concurrency("other"), /cancel-in-progress/);
+});
+
+test("At most 8 of Linux's clippy and test jobs run at once, and the others wait for them", () => {
+  const [clippy, tests] = [groups("linux", "clippy"), groups("linux", "test")];
+  assert.equal(clippy.size, tests.size);
+  assert.ok(new Set([...clippy, ...tests]).size <= LINUX_CAP);
+  assert.match(concurrency("linux"), /^queue: max$/m);
+  assert.doesNotMatch(concurrency("linux"), /cancel-in-progress/);
+});
+
+test("No heavy job waits for one of another kind, those of its own run included", () => {
+  const all = [groups("linux", "clippy"), groups("linux", "test"), groups("other")];
+  assert.equal(new Set(all.flatMap((g) => [...g])).size, all.reduce((sum, g) => sum + g.size, 0));
+});
+
+test("A newer push to a pull request still cancels its older run, and main's runs are all kept", () => {
+  const text = code("ci.yml");
+  assert.ok(text.includes(`
+concurrency:
+  group: ci-\${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: \${{ github.event_name == 'pull_request' }}
+
+jobs:
+`));
+});
+
+test("The checks the ruleset requires keep their names, and only the heavy jobs have a cap", () => {
+  assert.match(job("fmt"), /\n {4}name: fmt\n/);
+  assert.match(job("linux"), /\n {4}name: \$\{\{ matrix\.command \}\} \(linux-x64\)\n/);
+  assert.match(job("linux"), /\n {8}command: \[clippy, test\]\n/);
+  assert.match(job("other"), /\n {4}name: windows-x64\n/);
+  assert.equal(code("ci.yml").match(/\n {4}concurrency:/g)?.length, 2);
+});
+
 test("macOS's and Windows's jobs check both apps too", () => {
   assert.match(job("other"), /\n    name: windows-x64\n    runs-on: windows-latest\n/);
   for (const [name, text] of [["windows-x64", job("other")], ["darwin-arm64", job("darwin", read("darwin-check.yml"))]]) {

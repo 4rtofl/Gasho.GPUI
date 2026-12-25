@@ -4,7 +4,7 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, Context, Pixels, SharedString, Size, Window};
+use gpui::{AnyElement, App, Context, Keystroke, Pixels, SharedString, Size, Window};
 
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
@@ -25,6 +25,26 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
 /// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
 pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool {
     viewer::text_focused(detail, window)
+}
+
+/// The keys that scroll the text of the file open in the Viewer, and pick all of it: whether `keystroke` was one.
+pub(in crate::ui) fn viewed_file_key(
+    root: &mut Root,
+    keystroke: &Keystroke,
+    window: &Window,
+    cx: &mut Context<Root>,
+) -> bool {
+    root.viewed_text_key(keystroke, window, cx)
+}
+
+/// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.
+pub(in crate::ui) fn picked_of_viewed_file(root: &Root) -> Option<String> {
+    viewer::picked_text(root)
+}
+
+/// The conversation is about to say what came of saving the file at `path`.
+pub(in crate::ui) fn told_of_file(detail: &mut Detail, path: &str) {
+    viewer::told_of(detail, path);
 }
 
 pub(in crate::ui) fn close_file(detail: &mut Detail) {
@@ -52,8 +72,8 @@ pub(in crate::ui) fn file_viewer(
 }
 
 /// The file panel opens the file at `path` of the session's folder…
-pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str) {
-    root.panel_file_asked(path);
+pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str, cx: &App) {
+    root.panel_file_asked(path, cx);
 }
 
 /// …and has read it: the Viewer opens one the panel has nothing of to show (`shown`)…
