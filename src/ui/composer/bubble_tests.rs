@@ -179,10 +179,18 @@ fn a_command_not_sent_is_told_in_one_bubble_over_the_box_and_not_under_it() {
         assert_eq!(shown(&root, cx), None);
         let foot = |cx: &mut VisualTestContext| at(cx, "composer-column").bottom() - at(cx, "message-box").bottom();
         let under = foot(cx);
+        root.update(cx, |root, _| {
+            let skill = serde_json::from_value(json!({"name": "rewind-all"})).expect("a skill");
+            root.detail_mut().expect("s1 is open").skills = Some(vec![skill]);
+        });
 
         refuse(&root, cx);
         assert_eq!(shown(&root, cx), says(Source::Failed, REFUSED), "{width} {profile:?}");
         assert_eq!(value(&root, cx), "/rewind", "it is back in the box");
+        assert!(
+            root.read_with(cx, |root, cx| root.slash_matches(cx).is_none()),
+            "no list over the bubble"
+        );
         let (bubble, message_box) = (at(cx, "composer-bubble"), at(cx, "message-box"));
         assert_eq!(bubble.left(), message_box.left() + px(12.));
         assert_eq!(bubble.bottom() + px(10.), message_box.top());

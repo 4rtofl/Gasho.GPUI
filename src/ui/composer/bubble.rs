@@ -4,7 +4,7 @@
 
 //! The bubble over the message box, the one place that says what became of the last input and what to do of it
 //! (4rtofl/Gasho.Epic#1749): one thing at a time, the most pressing first, with a button that closes it. It has the
-//! look of the bubble under a session's tab ([`super::super::question_bubble`]), its arrow pointing down at the box.
+//! look of the bubble 「✋質問」 under a session's tab (question_bubble.rs), its arrow pointing down at the box.
 //! What it tells apart is the color of its mark alone.
 
 use std::f32::consts::SQRT_2;
@@ -15,7 +15,6 @@ use gpui::{Context, FontWeight, PathBuilder, Rgba, SharedString, canvas, div, po
 use super::super::anim::HoverColorsExt as _;
 use super::super::detail::UnsentView;
 use super::super::icons::icon;
-use super::super::question_bubble::{EDGE, GROUND};
 use super::super::tab_stops::act;
 use super::super::theme::*;
 use super::super::{Detail, Root, tooltip};
@@ -23,6 +22,9 @@ use super::super::{Detail, Root, tooltip};
 /// How far in from the box's sides the bubble is (`margin: 0 12px`), and over the box.
 const INSET: f32 = 12.;
 const GAP: f32 = 10.;
+/// `bg-[#121214]` and `border-white/10`, as that bubble's.
+const GROUND: u32 = 0x121214;
+const EDGE: u32 = 0xffffff1a;
 /// The bubble's border: its arrow is placed from inside it.
 const BORDER: f32 = 1.;
 /// How far from the bubble's left, inside its border, its arrow points.
@@ -201,7 +203,7 @@ pub(super) fn render(said: Said, detail: &Detail, cx: &Context<Root>) -> impl In
     let close = detail
         .over
         .stop("bubble-close", cx)
-        .button(close, Some(act(cx, move |this, _, cx| this.close_bubble(source, cx))))
+        .button(close, Some(act(cx, move |this, _, cx| this.close_said(source, cx))))
         .button_outline();
     let bubble = div()
         .debug_selector(|| "composer-bubble".into())

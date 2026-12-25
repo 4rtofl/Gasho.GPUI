@@ -4649,7 +4649,7 @@ impl Root {
     }
 
     /// Closes the bubble over the message box, which says what `source` tells.
-    fn close_bubble(&mut self, source: composer::bubble::Source, cx: &mut Context<Self>) {
+    fn close_said(&mut self, source: composer::bubble::Source, cx: &mut Context<Self>) {
         use composer::bubble::Source;
         if source == Source::Unsent {
             self.dismiss_unsent(cx);
@@ -4688,7 +4688,7 @@ impl Root {
 
     /// The working servers told of their sessions: what the bubble over the message box said of the open one's state
     /// goes as that changes, and a state closed is told again once it comes back.
-    fn follow_bubble(&mut self) {
+    fn follow_said(&mut self) {
         use composer::bubble::State;
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -4767,7 +4767,7 @@ impl Root {
     }
 
     fn sync_pending_for_machines(&mut self) -> bool {
-        self.follow_bubble();
+        self.follow_said();
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
@@ -4856,6 +4856,8 @@ impl Root {
                     detail.attachments = sending.attachments;
                     detail.attachment_thumbs = sending.thumbs;
                 }
+                // A command put back opens no "/" list, which would be over what the bubble says of it.
+                detail.slash_closed = Some(sending.typed);
                 detail.said(result, "送れませんでした。");
                 detail.attach_error = None;
             }

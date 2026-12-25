@@ -55,9 +55,9 @@ const SPRING: Spring = Spring::new(450., 25., 1.);
 /// With less motion, it fades alone: `{ duration: 0.15 }`, by easeOut, as framer-motion has the browser fade it.
 const FADE: Tween = Tween::new(150, ease::FRAMER_EASE_OUT);
 /// `bg-[#121214]`.
-pub(super) const GROUND: u32 = 0x121214;
+const GROUND: u32 = 0x121214;
 /// `border-white/10`.
-pub(super) const EDGE: u32 = 0xffffff1a;
+const EDGE: u32 = 0xffffff1a;
 /// Over all else, as gasho-web's `z-[110]`.
 const PRIORITY: usize = super::window_controls::PRIORITY + 1;
 
