@@ -1589,6 +1589,7 @@ mod window {
         let hub = hub(&[("block.obj", BLOCK)]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        cx.simulate_resize(size(px(900.), px(500.)));
         sent(&root, cx, "/repo/block.obj");
         click(&root, cx, "sent-file-chip");
         root.update(cx, |root, cx| {
@@ -1623,6 +1624,17 @@ mod window {
             assert!(!model_pane(root).is_drawing());
         });
         assert_eq!(looked_at(&root, cx), (View::TOP, Some(View::TOP)));
+        // Nor is it drawn for a larger box, but after it was looked at another way: what is seen would be that way still.
+        cx.simulate_resize(size(px(1200.), px(500.)));
+        root.update(cx, |root, cx| {
+            root.viewed_model_took_too_long(cx);
+            assert!(!model_pane(root).is_drawing());
+        });
+        for view in [View::SIDE, View::TOP] {
+            root.update(cx, |root, cx| root.change_viewed_model(cx, |pane| pane.view = view));
+            redraw(&root, cx);
+            assert_eq!(looked_at(&root, cx), (view, Some(view)));
+        }
 
         let Contents::Model(model) = read_obj(BLOCK.into()) else {
             panic!("it is a model");

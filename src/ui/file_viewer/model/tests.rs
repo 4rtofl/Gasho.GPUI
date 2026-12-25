@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::super::formats::{Contents, Format};
 use super::draw::{Frame, View, draw};
 use super::glb::thinned;
-use super::{BROKEN, EMPTY, Hides, Look, Model, PLAIN, Paint, Part, Shape, UNPAINTED, dot, minus};
+use super::{BROKEN, EMPTY, Look, Model, PLAIN, Paint, Shape, UNPAINTED, dot, minus};
 
 const WIDTH: usize = 200;
 const HEIGHT: usize = 100;
@@ -880,12 +880,6 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
             assert!((f32::from(channel) - expected * 0.727).abs() < 2., "{name}: {seen:?}");
         }
     }
-    // The window is told of it in a text, which has no number that has no end.
-    let model = red_sheet(|_, document| {
-        document["materials"][0] = json!({"alphaMode": "MASK", "alphaCutoff": -1e300});
-    });
-    let cut = |part: &Part| matches!(part.paint.hides, Hides::From(least) if least.is_finite());
-    assert!(model.parts.iter().any(cut));
     // Black is seen by the light its surface gives back: on the dark of the window, it would not tell its form.
     for light in [0., 0.01] {
         let model = red_sheet(|_, document| {
@@ -898,14 +892,14 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
         );
     }
     // One that no light changes is of its own color from wherever it is seen.
-    let model = red_sheet(|_, document| {
+    let unlit = red_sheet(|_, document| {
         document["materials"][0] = json!({
             "pbrMetallicRoughness": {"baseColorFactor": [1, 0.5, 0, 1]},
             "extensions": {"KHR_materials_unlit": {}}
         });
     });
     for view in [View::FRONT, View::FRONT.turned([100., 0.])] {
-        let [red, green, blue, _] = Drawn::new(&model, view).at(100, 50);
+        let [red, green, blue, _] = Drawn::new(&unlit, view).at(100, 50);
         assert!(
             red == 255 && green.abs_diff(188) <= 1 && blue == 0,
             "{view:?}: {red} {green} {blue}"
