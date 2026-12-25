@@ -285,6 +285,15 @@ fn the_cards_of_the_settings_have_their_marks_but_the_versions() {
             assert!(bubble(cx, &format!("settings-{id}")).is_some(), "{id}");
         }
     }
+    #[cfg(feature = "canary")]
+    for (category, id) in [
+        (Category::Display, "settings-theme"),
+        (Category::Sidebar, "settings-item-look"),
+    ] {
+        show(&root, cx, category);
+        press(&root, cx, id);
+        assert!(bubble(cx, id).is_some(), "{id}");
+    }
     show(&root, cx, Category::About);
     at(cx, "version-row-0");
     assert_eq!(find(cx, "info-tip-mark"), None);
