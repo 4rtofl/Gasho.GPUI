@@ -20,13 +20,14 @@ use gpui::{
 use image::{Frame as ImageFrame, RgbaImage};
 
 use super::super::dock_panel::panel_button;
+use super::super::icons::icon;
 use super::super::tab_stops::act;
-use super::super::theme::RADIUS_XL;
+use super::super::theme::{MUTED_FG, RADIUS_XL, TwText as _};
 use super::super::tooltip;
 use super::super::{Detail, Root};
 use super::Stage;
+use super::model::Model;
 use super::model::draw::{Frame, View, draw};
-use super::model::{Model, TOO_FINE};
 
 /// A model of more triangles is drawn with no more pixels than the window's as it is moved, whatever the screen's.
 const MANY: usize = 100_000;
@@ -241,6 +242,25 @@ impl ModelPane {
                             // What the box hides, it cuts off straight: its corners are round, in a border of 1.
                             .rounded(px(RADIUS_XL - 1.))
                             .object_fit(ObjectFit::Fill),
+                    )
+            }))
+            .children(self.drawn.is_none().then(|| {
+                // As it was said while the file was read.
+                div()
+                    .absolute()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .tw_text_sm()
+                    .text_color(MUTED_FG())
+                    .child(icon("file-text", 40., MUTED_FG()))
+                    .child(
+                        div()
+                            .debug_selector(|| "file-viewer-said 読み込み中…".into())
+                            .child("読み込み中…"),
                     )
             }))
             .child(
@@ -482,11 +502,13 @@ impl Root {
         match drawn {
             Some(picture) => pane.drawn = Some((look, picture)),
             None if drawing.unwanted.load(Ordering::Relaxed) => {}
-            // Nor could it be the next time. The rough one is there.
-            None if drawing.fine => return,
+            // It may be as the model is looked at by now.
+            None if pane.wanted() != Some(look) => {}
+            // Nor could it be the next time. The one before it stays, as the rough one does without the fine one.
+            None if pane.drawn.is_some() => return,
             None => {
                 if let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) {
-                    viewer.stage = Stage::Said(TOO_FINE.into());
+                    viewer.stage = Stage::Said("形が複雑すぎるので、表示できません。".into());
                     cx.notify();
                 }
                 return;
@@ -494,6 +516,14 @@ impl Root {
         }
         self.draw_viewed_model(cx);
         self.redraw_viewer(cx);
+    }
+
+    /// The picture being drawn is not done in as long as one is drawn at most.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn viewed_model_took_too_long(&mut self, cx: &mut Context<Self>) {
+        let drawing = self.viewed_model().and_then(|pane| pane.drawing.as_ref());
+        let look = drawing.expect("a picture is being drawn").look;
+        self.viewed_model_drawn(look, None, cx);
     }
 }
 

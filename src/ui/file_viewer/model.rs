@@ -34,7 +34,7 @@ const ROUNDING: f64 = 1e-6;
 
 const BROKEN: &str = "ファイルが壊れているので、開けませんでした。";
 const EMPTY: &str = "3D の形（面）が入っていないので、表示できません。";
-pub(super) const TOO_FINE: &str = "形が細かすぎるので、表示できません。";
+const TOO_FINE: &str = "形が細かすぎるので、表示できません。";
 
 /// What is read of a file, or why it is not, as the Viewer says it.
 type Read<T> = Result<T, String>;
@@ -181,6 +181,8 @@ struct Shape {
     looks: Vec<Look>,
     triangles: Vec<[u32; 3]>,
     parts: Vec<Part>,
+    /// How many of the triangles are in the parts.
+    painted: usize,
 }
 
 impl Shape {
@@ -205,8 +207,8 @@ impl Shape {
 
     /// Paints the triangles added since the last paint.
     fn paint(&mut self, paint: Paint) {
-        let painted: usize = self.parts.iter().map(|part| part.count).sum();
-        let count = self.triangles.len() - painted;
+        let count = self.triangles.len() - self.painted;
+        self.painted = self.triangles.len();
         match self.parts.last_mut() {
             Some(last) if last.paint == paint => last.count += count,
             _ => self.parts.push(Part { count, paint }),
