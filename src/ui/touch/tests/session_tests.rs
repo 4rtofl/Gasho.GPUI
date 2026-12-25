@@ -218,7 +218,8 @@ fn a_long_message_is_as_high_as_before_where_there_is_room() {
 }
 
 /// What gasho-daemon says of an answer it could not give.
-const REFUSED: &str = "端末に確認の画面が見当たらないため、答えられませんでした。端末か公式アプリで答えてください。";
+const REFUSED: &str =
+    "ターミナルに確認の画面が見当たらないため、答えられませんでした。ターミナルか公式アプリで答えてください。";
 
 /// Where the card of `request` says why its answer was not taken, by `selector`, and the card.
 fn refused_in(touch: bool, request: Value, revising: bool, selector: &str) -> (Bounds<Pixels>, Bounds<Pixels>) {
@@ -275,13 +276,13 @@ fn why_a_file_was_not_attached_is_read_to_its_end() {
         root.update(cx, |root, cx| {
             let said = "とても長い名前の写真.heic は 10 MB を超えています。添付できるファイルは 5 個までです。";
             let detail = root.detail_mut().expect("the session is open");
-            detail.attach_error = Some((said.into(), gpui::Task::ready(())));
+            detail.attach_error = Some(said.into());
             cx.notify();
         });
         settle(&root, cx);
-        let said = laid(cx, "attach-error");
+        let said = laid(cx, "bubble-text");
         assert!(said.right() <= px(WIDTH), "{said:?}");
-        assert_eq!(said.size.height > TWO_LINES, touch, "{said:?}");
+        assert!(said.size.height > TWO_LINES, "{touch}: {said:?}");
     }
 }
 

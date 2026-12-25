@@ -4393,19 +4393,19 @@ mod layer_tests {
         assert_eq!(row.size.width, frame.size.width);
     }
 
-    // gasho-web's session screen says these under the box, while something is asked over it too.
+    // 4rtofl/Gasho.GPUI#882: in the one bubble over what is asked, as over the box.
     #[test]
-    fn the_session_s_state_and_the_inputs_that_may_not_have_been_sent_are_under_the_box_while_something_is_asked() {
+    fn the_session_s_state_and_the_inputs_that_may_not_have_been_sent_are_over_what_is_asked_too() {
         let mut cx = TestAppContext::single();
         let (root, cx) = paged_with(
             &mut cx,
             json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
         );
-        fn under(cx: &mut VisualTestContext, name: &'static str) -> bool {
+        fn over(cx: &mut VisualTestContext, name: &'static str) -> bool {
             cx.run_until_parked();
             let frame = cx.debug_bounds("asking-box").expect("what is asked, and the box");
             cx.debug_bounds(name)
-                .is_some_and(|line| line.top() >= frame.bottom() && line.size.height > px(0.))
+                .is_some_and(|mark| mark.bottom() < frame.top() && mark.size.height > px(0.))
         }
         let change = |cx: &mut VisualTestContext, change: &dyn Fn(&mut Live)| {
             root.update(cx, |root, cx| {
@@ -4415,14 +4415,18 @@ mod layer_tests {
                 cx.notify();
             });
         };
-        assert!(!under(cx, "session-status") && !under(cx, "composer-unsent"));
+        assert!(!over(cx, "bubble-state") && !over(cx, "bubble-unsent"));
 
         change(cx, &|live| live.machines.list[0].sessions[0].pending_inputs = 1);
-        assert!(under(cx, "session-status"), "an input waits");
+        assert!(over(cx, "bubble-state"), "an input waits");
         change(cx, &|live| {
             live.detail.as_mut().unwrap().error = Some("できない理由".into());
         });
-        assert!(under(cx, "session-status"), "the error in its place");
+        assert!(
+            !over(cx, "bubble-state") && over(cx, "bubble-failed"),
+            "the error in its place"
+        );
+        change(cx, &|live| live.detail.as_mut().unwrap().error = None);
 
         root.update(cx, |root, cx| {
             root.sending_inputs
@@ -4430,7 +4434,7 @@ mod layer_tests {
             root.clear_inflight_inputs();
             cx.notify();
         });
-        assert!(under(cx, "composer-unsent"));
+        assert!(over(cx, "bubble-unsent"));
     }
 
     // gasho-web's `placeholder`: what sending does on the page shown.
@@ -4575,7 +4579,9 @@ mod layer_tests {
         // Not among what waits, as it shows as its page.
         root.read_with(cx, |root, _| {
             let pending = &root.pending_inputs[&("m1".to_owned(), "s1".to_owned())];
-            assert!(super::super::composer::waiting_rows(pending, None, gasho_gpui::state::CLAUDE, 4).is_empty());
+            assert!(
+                super::super::composer::waiting_rows(pending, None, gasho_gpui::state::CLAUDE, 4, false).is_empty()
+            );
         });
 
         // Typed into the session: Claude is to work on it.

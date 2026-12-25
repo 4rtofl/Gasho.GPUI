@@ -261,7 +261,7 @@ fn that_the_working_server_is_offline_is_said_once_in_the_conversation() {
                 let (root, cx, _) = window(&mut app, width, paged, session.clone());
                 assert!(!drawn(cx, "offline-note"));
                 change(&root, cx, false, session);
-                for said in ["session-status", "chat-said", state] {
+                for said in ["composer-bubble", state] {
                     assert!(!drawn(cx, said), "paged: {paged}, {width}: {said}");
                 }
                 let note = bounds(cx, "offline-note");
