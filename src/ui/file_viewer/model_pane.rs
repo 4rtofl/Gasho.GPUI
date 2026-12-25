@@ -72,6 +72,15 @@ impl Drop for Drawing {
     }
 }
 
+/// The picture that is there.
+struct Drawn {
+    look: Look,
+    picture: Arc<RenderImage>,
+    /// The one of the same view that was to take its place, finer or for another box, and took too long to draw, as it
+    /// would the next time too.
+    undrawn: Option<Look>,
+}
+
 pub(super) struct ModelPane {
     model: Arc<Model>,
     pub(super) view: View,
@@ -81,10 +90,8 @@ pub(super) struct ModelPane {
     drag: Option<Point<Pixels>>,
     /// How far apart the fingers that pinch are, to how far they were at first.
     pinched: f32,
-    drawn: Option<(Look, Arc<RenderImage>)>,
+    drawn: Option<Drawn>,
     drawing: Option<Drawing>,
-    /// The one that took too long, as it would the next time too.
-    undrawn: Option<Look>,
 }
 
 /// `length` with four digits that tell something, or two after the point, but no finer than a file knows it: 12.5,
@@ -115,7 +122,6 @@ impl ModelPane {
             pinched: 1.,
             drawn: None,
             drawing: None,
-            undrawn: None,
         }
     }
 
@@ -151,12 +157,17 @@ impl ModelPane {
     /// The picture to draw next, when the one that is there is not what is to be seen.
     fn wanted(&self) -> Option<Look> {
         let [rough, fine] = self.looks()?;
-        let look = match &self.drawn {
-            Some((drawn, _)) if *drawn == fine => None,
-            Some((drawn, _)) if *drawn == rough => self.drag.is_none().then_some(fine),
-            _ => Some(rough),
+        let Some(drawn) = &self.drawn else {
+            return Some(rough);
         };
-        look.filter(|_| look != self.undrawn)
+        let look = if drawn.look == fine {
+            None
+        } else if drawn.look == rough {
+            self.drag.is_none().then_some(fine)
+        } else {
+            Some(rough)
+        };
+        look.filter(|_| look != drawn.undrawn)
     }
 
     fn is_fine(&self, look: Look) -> bool {
@@ -172,7 +183,7 @@ impl ModelPane {
     /// How the picture that is there looks at it.
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn drawn_view(&self) -> Option<View> {
-        self.drawn.as_ref().map(|(look, _)| look.view)
+        self.drawn.as_ref().map(|drawn| drawn.look.view)
     }
 
     /// Whether the picture that is there is the fine one of how it is looked at.
@@ -180,7 +191,7 @@ impl ModelPane {
     pub(super) fn is_drawn_finely(&self) -> bool {
         self.looks()
             .zip(self.drawn.as_ref())
-            .is_some_and(|([_, fine], (drawn, _))| *drawn == fine)
+            .is_some_and(|([_, fine], drawn)| drawn.look == fine)
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -228,8 +239,8 @@ impl ModelPane {
             } else {
                 CursorStyle::OpenHand
             })
-            .children(self.drawn.as_ref().map(|(look, picture)| {
-                let Size { width, height } = self.shown(look.size);
+            .children(self.drawn.as_ref().map(|drawn| {
+                let Size { width, height } = self.shown(drawn.look.size);
                 div()
                     .absolute()
                     .size_full()
@@ -238,7 +249,7 @@ impl ModelPane {
                     .justify_center()
                     .overflow_hidden()
                     .child(
-                        img(picture.clone())
+                        img(drawn.picture.clone())
                             .debug_selector(|| "file-viewer-model-drawn".into())
                             .flex_none()
                             .w(width)
@@ -504,15 +515,20 @@ impl Root {
             return;
         };
         match drawn {
-            Some(picture) => pane.drawn = Some((look, picture)),
+            Some(picture) => {
+                pane.drawn = Some(Drawn {
+                    look,
+                    picture,
+                    undrawn: None,
+                });
+            }
             None if drawing.unwanted.load(Ordering::Relaxed) => {}
             // It may be as the model is looked at by now.
             None if pane.wanted() != Some(look) => {}
-            None => match &pane.drawn {
+            None => match &mut pane.drawn {
                 // It is looked at as before, and turned from there.
-                Some((there, _)) if there.view != look.view => pane.view = there.view,
-                // The rough one stays, or that of the box as large as it was.
-                Some(_) => pane.undrawn = Some(look),
+                Some(there) if there.look.view != look.view => pane.view = there.look.view,
+                Some(there) => there.undrawn = Some(look),
                 None => {
                     if let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) {
                         viewer.stage = Stage::Said("形が複雑すぎるので、表示できません。".into());

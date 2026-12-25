@@ -854,11 +854,7 @@ impl<'a> Glb<'a> {
             sharp: false,
             both_sides: material.is_some_and(|material| material.double_sided),
             hides: match mode {
-                Some("MASK") => {
-                    let least = material.and_then(|material| material.alpha_cutoff).unwrap_or(0.5);
-                    // The answer of the process has no number without an end.
-                    Hides::From(least.clamp(0., 2.))
-                }
+                Some("MASK") => Hides::From(material.and_then(|material| material.alpha_cutoff).unwrap_or(0.5)),
                 Some("BLEND") => Hides::Partly,
                 _ if clear > 0. => Hides::Evenly,
                 _ => Hides::All,
