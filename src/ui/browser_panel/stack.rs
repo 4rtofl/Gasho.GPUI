@@ -9,10 +9,10 @@
 
 use gasho_gpui::browser::comments::Comment;
 use gasho_gpui::browser::{address, same_page};
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
 use super::super::anchored_list::{AnchoredList, Side};
-use super::super::anim::{GroupHoverExt, HoverColorsExt};
+use super::super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
@@ -117,24 +117,25 @@ pub(super) fn split(root: &Root, has_page: bool, wide: bool, cx: &Context<Root>)
         .when(open, |b| b.child(div().absolute().inset_0().child(menu(root, cx))))
 }
 
+pub(super) fn menu_row(id: &'static str, label: &'static str, enabled: bool) -> Hovered<Stateful<Div>> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .w_full()
+        .min_h(px(28.))
+        .flex()
+        .items_center()
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(RADIUS_LG))
+        .tw_text_xs()
+        .when(enabled, |b| b.cursor_pointer())
+        .when(!enabled, |b| b.opacity(0.4))
+        .child(label)
+        .hover_now(move |b| if enabled { b.bg(SURFACE_HOVER()) } else { b })
+}
+
 fn menu(root: &Root, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let row = |id: &'static str, label: &'static str, enabled: bool| {
-        div()
-            .id(id)
-            .debug_selector(move || id.into())
-            .w_full()
-            .min_h(px(28.))
-            .flex()
-            .items_center()
-            .px(px(10.))
-            .py(px(6.))
-            .rounded(px(RADIUS_LG))
-            .tw_text_xs()
-            .when(enabled, |b| b.cursor_pointer())
-            .when(!enabled, |b| b.opacity(0.4))
-            .child(label)
-            .hover_now(move |b| if enabled { b.bg(SURFACE_HOVER()) } else { b })
-    };
     let stack = if root.browser.comments.shown {
         "コメントスタックを閉じる"
     } else {
@@ -142,10 +143,10 @@ fn menu(root: &Root, cx: &Context<Root>) -> impl IntoElement + use<> {
     };
     let can = root.can_post_comments();
     let rows = vec![
-        row("browser-comment-stack", stack, true)
+        menu_row("browser-comment-stack", stack, true)
             .on_click(cx.listener(|root, _, _, cx| root.toggle_stack(cx)))
             .into_any_element(),
-        row("browser-comment-post-all", "コメントをすべて投稿する", can)
+        menu_row("browser-comment-post-all", "コメントをすべて投稿する", can)
             .when(can, |b| {
                 b.on_click(cx.listener(|root, _, _, cx| root.post_all_comments(cx)))
             })

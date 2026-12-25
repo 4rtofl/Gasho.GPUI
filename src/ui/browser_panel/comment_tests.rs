@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use super::super::parts::{PaintedBox, painted_boxes};
 use super::super::tab_stops::session_tests::hub;
 use super::super::theme::{
-    self, BACKGROUND, DESTRUCTIVE, FOREGROUND, SURFACE, SURFACE_HOVER, alpha, border, builtin::BuiltinTheme,
+    self, BACKGROUND, DESTRUCTIVE, FOREGROUND, NEUTRAL_100, SURFACE, SURFACE_HOVER, alpha, border,
+    builtin::BuiltinTheme,
 };
 use super::super::touch::set_for_test;
 use super::super::trial;
@@ -990,6 +991,12 @@ fn the_comments_are_in_the_colors_of_the_theme_picked() {
         assert!(row.iter().any(|b| b.ground == lit), "{theme:?}: the menu: {row:?}");
         let other = painted_at(cx, "browser-comment-post-all");
         assert!(other.is_empty(), "{theme:?}: not pointed at: {other:?}");
+        let mut row = stack::menu_row("row", "a", true);
+        assert_eq!(
+            row.text_style().color,
+            Some(NEUTRAL_100().into()),
+            "{theme:?}: the names"
+        );
         root.update(cx, |root, cx| root.toggle_browser_menu(BarMenu::Comments, cx));
         redraw(&root, cx);
 
