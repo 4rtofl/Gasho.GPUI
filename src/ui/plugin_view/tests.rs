@@ -18,6 +18,7 @@ use super::super::detail::layer_tests::Written;
 use super::super::parts::{Place, drawn};
 use super::super::sidebar::heading::tests::connect_to;
 use super::super::tab_stops::session_tests::{at, redraw, session, tab};
+use super::super::test_hub::{Reply, Server};
 use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
 use super::*;
@@ -650,6 +651,45 @@ fn the_bubble_closes_as_the_viewer_opens(app: &mut TestAppContext) {
     assert!(cx.debug_bounds("file-viewer").is_some());
     assert!(!bubble_open(&root, cx));
     assert_eq!(sent().unwrap()["type"], "plugin.view.close");
+}
+
+/// 4rtofl/Gasho.Epic#1260: the Viewer opens by itself once gasho-hub has told of a file the panel cannot show, by when
+/// the person may be at a plugin's view: neither closed with what is in it, nor left without the keys.
+#[gpui::test]
+fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContext) {
+    fn pressed(root: &mut Root, hub: &Server, cx: &mut Context<Root>) {
+        root.live_mut().unwrap().connected.server = hub.url.clone();
+        root.open_file("a.zip".into(), cx);
+        let file = json!({"path": "a.zip", "size": 2, "mtime": 1, "binary": true, "writable": true});
+        root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+    }
+    // Too large to be read, which the Viewer says at once.
+    let hub = Server::start(|_| Reply::json(200, "").header("content-length", "62914560"));
+    let (root, cx, sent) = window(app);
+    in_bubble(&root, "p", cx);
+    draws(&root, &sent().unwrap(), tree("p", &[]), cx);
+    root.update(cx, |root, cx| pressed(root, &hub, cx));
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("file-viewer").is_none());
+    assert!(bubble_open(&root, cx));
+    root.update(cx, |root, cx| root.close_bubble(cx));
+
+    let view = opened(&root, "q", cx);
+    let wire = std::iter::from_fn(&sent).last().unwrap();
+    draws(&root, &wire, tree("q", &[field("f")]), cx);
+    place(&root, &view, cx);
+    for typed in [true, false] {
+        root.update(cx, |root, cx| {
+            root.close_panel(cx);
+            pressed(root, &hub, cx);
+            if typed {
+                let input = view.read(cx).fields()[0].clone();
+                input.update(cx, |input, cx| input.set_text("書きかけ", cx));
+            }
+        });
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("file-viewer").is_none(), typed, "typed: {typed}");
+    }
 }
 
 /// 4rtofl/Gasho.GPUI#846 (10): the bubble of a session closes as another is gone to.

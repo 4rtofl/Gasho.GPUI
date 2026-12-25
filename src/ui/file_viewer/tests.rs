@@ -40,6 +40,7 @@ fn a_file_the_os_would_run_is_a_program_whatever_its_case_or_what_follows_its_na
         "a.wsb",
         "a.deskthemepack",
         "a.ppkg",
+        "a.flatpakrepo",
         "report.pdf.exe",
         // Windows drops what ends these names as it saves them.
         "a.exe.",
@@ -320,12 +321,18 @@ fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec());
     assert_eq!(read("こんにちは\n".as_bytes()), Contents::Text("こんにちは\n".into()));
     assert_eq!(read(b"PK\x03\x04\x00\x00"), Contents::Unknown, "a NUL");
+    // gasho-daemon looks for one in the first 8,000 bytes: the panel shows a log cut off by NULs, as a computer that lost
+    // its power leaves one.
+    let cut_off = format!("{}\0\0", "a".repeat(8000));
+    assert_eq!(read(cut_off.as_bytes()), Contents::Text(cut_off.clone()));
+    assert_eq!(read(&cut_off.as_bytes()[1..]), Contents::Unknown);
     assert_eq!(read(b"\x82\xb1\x82\xf1"), Contents::Unknown, "Shift_JIS");
     assert_eq!(kind("a.tar.gz"), "GZ ファイル");
     assert_eq!(kind("Makefile"), "ファイル");
     assert_eq!(kind("第 1 章. はじめに"), "ファイル");
     // 「1 ファイル」 would tell how many there are.
     assert_eq!(kind("server.log.1"), "ファイル");
+    assert_eq!(kind("server.log.2026-12-26"), "ファイル");
     assert_eq!(kind("a.7z"), "7Z ファイル");
 }
 
@@ -415,6 +422,10 @@ mod reading {
         );
         assert!(started.elapsed() >= Duration::from_millis(200));
         assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
+        assert_eq!(
+            Failure::TimedOut.said(),
+            "ファイルを開けませんでした。30 秒たっても中身を読み終わらないので、止めました。"
+        );
     }
 
     // Condition 7.
@@ -482,7 +493,7 @@ mod window {
     use super::super::super::window_controls;
     use super::super::super::{INPUT, PALETTE, Root, Screen, SidePanel};
     use super::super::reader::READER;
-    use super::super::{MAX_BYTES, Stage, TextPane, text_focused};
+    use super::super::{MAX_BYTES, PanelFileAt, Stage, TextPane, text_focused};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -572,6 +583,13 @@ mod window {
             .unwrap_or_else(|| panic!("{selector} is drawn"));
         cx.simulate_click(at.center(), Modifiers::none());
         redraw(root, cx);
+    }
+
+    const OPENED: &str = "別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: ";
+
+    /// Where the Viewer says `said` of what was pressed under its file.
+    fn outcome(said: String) -> &'static str {
+        format!("file-viewer-outcome {said}").leak()
     }
 
     /// The conversation has `entry` alone.
@@ -721,11 +739,7 @@ mod window {
         assert_eq!(std::fs::read(&file).unwrap(), b"PK\x03\x04");
         assert!(drawn(cx, "file-viewer-open-elsewhere"), "it can be opened again");
         // The OS does not tell whether an app opened it: where it is is said, to open it by hand.
-        let said = format!(
-            "file-viewer-outcome 別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: {}",
-            file.display()
-        );
-        assert!(drawn(cx, said.leak()));
+        assert!(drawn(cx, outcome(format!("{OPENED}{}", file.display()))));
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
 
         // 「保存」 asks where to.
@@ -749,6 +763,8 @@ mod window {
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "file-viewer-open-elsewhere");
         let file = cx.opened_path().expect("the OS is asked to open it");
+        let opened = outcome(format!("{OPENED}{}", file.display()));
+        assert!(drawn(cx, opened));
         let folder = file.parent().unwrap();
         let saved = folder.join("saved.zip");
         cx.simulate_new_path_selection(|_| Some(saved.clone()));
@@ -758,7 +774,58 @@ mod window {
         assert_eq!(notice.as_deref(), Some(said.as_str()));
         let _ = std::fs::remove_dir_all(folder);
         assert!(drawn(cx, "file-viewer"));
-        assert!(!drawn(cx, format!("file-viewer-outcome {said}").leak()));
+        assert!(!drawn(cx, outcome(said)));
+        assert!(drawn(cx, opened), "what came of its own stays");
+        close(&root, cx);
+
+        // Opened by another app only once the next file is in the Viewer.
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(2), cx);
+            root.open_viewed_file_elsewhere(cx);
+            root.open_file_viewer("/repo/b.zip".into(), "b.zip".into(), Some(2), cx);
+        });
+        redraw(&root, cx);
+        let file = cx.opened_path().expect("the OS is asked to open it");
+        assert_eq!(file.file_name().unwrap(), "a.zip");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+        assert!(drawn(cx, "file-viewer"));
+        assert!(!drawn(cx, outcome(format!("{OPENED}{}", file.display()))));
+    }
+
+    // One hid the other, and what the conversation says of anything else took their place.
+    #[test]
+    fn what_came_of_saving_a_file_and_of_opening_it_elsewhere_are_both_said_under_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "file-viewer-save");
+        let nowhere = std::env::temp_dir().join(format!("gasho-gpui-nowhere-{}", std::process::id()));
+        cx.simulate_new_path_selection(|_| Some(nowhere.join("a.zip")));
+        redraw(&root, cx);
+        let error = root.read_with(cx, |root, _| root.detail_ref().unwrap().error.clone());
+        let failed = outcome(error.expect("there is no such folder").to_string());
+        assert!(drawn(cx, failed), "{failed}");
+        click(&root, cx, "file-viewer-open-elsewhere");
+        let file = cx.opened_path().expect("the OS is asked to open it");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+        let opened = outcome(format!("{OPENED}{}", file.display()));
+        assert!(drawn(cx, failed) && drawn(cx, opened));
+
+        root.update(cx, |root, cx| {
+            let detail = root.detail_mut().unwrap();
+            detail.notice = None;
+            detail.error = Some("止められませんでした。".into());
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, failed) && drawn(cx, opened));
+        assert!(!drawn(cx, "file-viewer-outcome 止められませんでした。"));
+
+        // Pressed again, it is of the last time.
+        click(&root, cx, "file-viewer-save");
+        assert!(!drawn(cx, failed) && drawn(cx, opened));
     }
 
     // As an image's (`tab_stops/conversation_tests.rs`): the Viewer takes the keys as it opens, Tab goes round its buttons
@@ -1279,6 +1346,43 @@ mod window {
         assert!(!drawn(cx, "tooltip"));
     }
 
+    // The card of a number comes over the window once the pointer has rested on it for 0.2 s, and stays while it does.
+    #[test]
+    fn the_card_of_a_number_is_not_drawn_over_the_viewer() {
+        let hub = hub(&[("a.zip", "PK")]);
+        for (rested, came) in [(100, false), (1000, true)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, no_text);
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                let mut machine = machine(true);
+                machine.can_read_github_refs = true;
+                live.machines.list = vec![machine].into();
+            });
+            let text = "[#73](https://github.com/4rtofl/Gasho.Hub/issues/73) を見てください。";
+            let reply = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]});
+            said(&root, cx, serde_json::from_value(reply).expect("an entry"));
+            let number = root.read_with(cx, |root, _| {
+                let picks = &root.detail_ref().unwrap().text_picks;
+                picks.place_in("#73 を見てください。", 1)
+            });
+            cx.simulate_mouse_move(number.expect("the reply is drawn"), None, Modifiers::none());
+            cx.executor().advance_clock(Duration::from_millis(rested));
+            cx.run_until_parked();
+            assert_eq!(drawn(cx, "ref-card"), came, "after {rested} ms");
+            root.update(cx, |root, cx| {
+                root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), None, cx);
+            });
+            redraw(&root, cx);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer"));
+            assert!(!drawn(cx, "ref-card"), "after {rested} ms");
+        }
+    }
+
     // The button that lists the messages sent comes over the conversation read to its end, and is not drawn over the
     // Viewer.
     #[test]
@@ -1679,6 +1783,37 @@ mod window {
                 "typed: {typed}: the panel has the way to it"
             );
         }
+    }
+
+    // Two sessions may each have a file at the same place in its folder.
+    #[test]
+    fn what_is_told_of_a_file_of_the_session_before_opens_nothing_in_the_next() {
+        let hub = hub(&[("%2Frepo%2Fa.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true, "sessions": [
+                    {"sessionId": "s1", "cwd": "/repo", "status": "idle"},
+                    {"sessionId": "s2", "cwd": "/other", "status": "idle"}
+                ]
+            }]))
+            .expect("a machine");
+            let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
+            root.open_file("a.zip".into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            root.open_session("m1", "s2", cx);
+            root.open_file("a.zip".into(), cx);
+            // Asked for too, and not told of yet.
+            root.set_panel_file(Some(("a.zip", PanelFileAt::Checking { opens: true })));
+        });
+        redraw(&root, cx);
+        assert_eq!(hub.routes(), ["HEAD /media/m1/s1?path=%2Frepo%2Fa.zip"]);
+        assert!(!drawn(cx, "file-viewer"));
+        assert!(!drawn(cx, "panel-file-viewer"), "it is still asked for");
     }
 
     // What lies under the Viewer is not seen: the screen's keys do nothing to it.
