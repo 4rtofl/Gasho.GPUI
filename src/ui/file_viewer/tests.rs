@@ -646,7 +646,7 @@ mod window {
         // Its bytes are what they are to be read into, and `cat` answers them as they are.
         let contents: &'static str = json!({ "text": text }).to_string().leak();
         let hub = hub(vec![(name, contents)].leak());
-        let (root, cx) = window(app, &hub, || Command::new("cat"));
+        let (root, cx) = window(app, &hub, || sh("cat"));
         attached(&root, cx, name);
         click(&root, cx, "attachment-chip");
         assert!(drawn(cx, "file-viewer-text"), "{name}");
@@ -2084,7 +2084,7 @@ mod window {
             let contents: &'static str = json!({ "text": text }).to_string().leak();
             let hub = hub(vec![(name, contents)].leak());
             let mut app = TestAppContext::single();
-            let (root, cx) = window(&mut app, &hub, || Command::new("cat"));
+            let (root, cx) = window(&mut app, &hub, || sh("cat"));
             attached(&root, cx, name);
             click(&root, cx, "attachment-chip");
             assert!(drawn(cx, "file-viewer-said 空のファイルです。"), "{name}");
