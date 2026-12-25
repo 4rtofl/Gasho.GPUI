@@ -92,6 +92,18 @@ fn image_type(name: &str) -> Option<&'static str> {
     guess_mime(name).filter(|mime| ImageFormat::from_mime_type(mime).is_some())
 }
 
+/// The type of an image by how it begins, or `named`, by its name: one saved from a page often has the extension of
+/// another, which gpui does not read it as.
+fn own_type(named: &'static str, bytes: &[u8]) -> &'static str {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [0xff, 0xd8, 0xff, ..] => "image/jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "image/gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        _ => named,
+    }
+}
+
 /// Whether an image is larger than is shown. An SVG, which gpui draws no larger than it can, tells no size.
 fn is_large_image(mime: &str, bytes: &[u8]) -> bool {
     image_dimensions(Some(mime), bytes).is_some_and(|(width, height)| width.max(height) > MAX_SIDE)
@@ -210,6 +222,7 @@ impl Root {
         let stopped = stop.clone();
         let read = cx.background_executor().spawn(async move {
             let bytes = file.take(take, &stopped)?;
+            let mime = own_type(mime, &bytes);
             if is_large_image(mime, &bytes) {
                 return Err(LARGE_IMAGE.to_owned());
             }
