@@ -190,7 +190,9 @@ fn a_formula_not_calculated_yet_is_read_as_it_is_written() {
     let as_written = ["=SUM(B1:C1)", "0", "5", "=TODAY()", "", "=SORT(B1:C1)"];
     let results = ["0", "0", "5", "1900/1/0", "", "=SORT(B1:C1)"];
     let texts = zeros.replace("<c><f>SUM", "<c t='str'><f>SUM");
-    let (with_a_result, texts) = (with_a_result.as_str(), texts.as_str());
+    // A text without letters is a result Apache POI has worked out.
+    let alone = zeros.replace("<c t='str'><f>T(B1)</f><v></v></c>", "<c><v/></c>");
+    let (with_a_result, texts, alone) = (with_a_result.as_str(), texts.as_str(), alone.as_str());
     let (excel, poi) = ("Microsoft Excel", "Apache POI");
     let of_xlsxwriter = "<calcPr calcId='124519' fullCalcOnLoad='1'/>";
     let from_a_file_of_excel = "<calcPr calcId='191029' fullCalcOnLoad='true'/>";
@@ -201,9 +203,10 @@ fn a_formula_not_calculated_yet_is_read_as_it_is_written() {
         (excel, "<calcPr calcId='999999' fullCalcOnLoad='1'/>", texts, as_written),
         (excel, "<calcPr calcId='999999' fullCalcOnLoad='0'/>", zeros, results),
         (excel, "<x:calcPr fullCalcOnLoad='1'/>", zeros, results),
-        (poi, "", zeros, as_written),
+        (poi, "", alone, as_written),
+        (poi, "", zeros, results),
         (poi, "", with_a_result, results),
-        ("NPOI", "", zeros, as_written),
+        ("NPOI", "", alone, as_written),
         (excel, from_a_file_of_excel, zeros, as_written),
         (excel, from_a_file_of_excel, with_a_result, results),
         (excel, "<calcPr calcId='0' fullCalcOnLoad='1'/>", zeros, as_written),
@@ -229,56 +232,42 @@ fn a_formula_whose_result_is_an_empty_text_shows_nothing() {
 
 // xlwt, which pandas wrote xls files with, saves a text without letters for each result. Of another program, it is one.
 // Apache POI saves 0 for each it has not calculated, and asks Excel to calculate the formula, or the sheet, or the book.
+// JExcelApi saves 4 for each. OpenOffice asks it of the formulas it has calculated.
 #[test]
 fn a_formula_of_an_xls_without_its_result_is_read_as_it_is_written() {
-    let (empty, zero, three) = ([3, 0, 0, 0, 0, 0, 0xFF, 0xFF], [0; 8], 3f64.to_le_bytes());
+    let (empty, zero) = ([3, 0, 0, 0, 0, 0, 0xFF, 0xFF], [0; 8]);
+    let [three, four] = [3f64, 4.].map(f64::to_le_bytes);
     // `1+2`: two numbers, and what adds them.
-    let formula = |column: u8, result: [u8; 8], asks: bool| {
+    let formula = |column: u8, (result, asks): ([u8; 8], bool)| {
         let options = [if asks { 2 } else { 0 }, 0, 0, 0, 0, 0];
         let tokens = [7, 0, 0x1E, 1, 0, 0x1E, 2, 0, 0x03];
         record(0x0006, &[&[0, 0, column, 0, 0, 0], &result, &options, &tokens])
     };
     let general = [&[7, 0, 0][..], b"General"].concat();
-    let by_xlwt = record(0x005C, &[format!("{:112}", "None").as_bytes()]);
-    let asks_of_the_book = record(0x01C1, &[&[0xC1, 1], &[0; 6]]);
-    let asks_of_the_sheet = record(0x005E, &[&[0; 2]]);
-    let zeros = [formula(0, zero, false), formula(1, zero, false)];
-    for (more, cells, shown) in [
-        (
-            by_xlwt,
-            vec![formula(0, empty, false), formula(1, empty, false)],
-            ["=1+2", "=1+2"],
-        ),
-        (
-            Vec::new(),
-            vec![formula(0, empty, false), formula(1, three, false)],
-            ["", "3"],
-        ),
-        (
-            Vec::new(),
-            vec![formula(0, zero, true), formula(1, zero, false)],
-            ["=1+2", "0"],
-        ),
-        (
-            Vec::new(),
-            vec![formula(0, zero, true), formula(1, three, false)],
-            ["=1+2", "3"],
-        ),
-        (
-            Vec::new(),
-            vec![formula(0, zero, true), formula(1, three, true)],
-            ["0", "3"],
-        ),
-        (asks_of_the_book, zeros.to_vec(), ["=1+2", "=1+2"]),
-        (
-            Vec::new(),
-            [&[asks_of_the_sheet][..], &zeros].concat(),
-            ["=1+2", "=1+2"],
-        ),
+    let by = |name: &str| record(0x005C, &[format!("{name:112}").as_bytes()]);
+    let (by_xlwt, by_jxl, by_calc) = (by("None"), by("Java Excel API v2.6.12"), by("\x04\0\0Calc"));
+    let by_another = Vec::new();
+    let asks_of_all = record(0x01C1, &[&[0xC1, 1], &[0; 6]]);
+    for (more, [first, second], shown) in [
+        (&by_xlwt, [(empty, false), (empty, false)], ["=1+2", "=1+2"]),
+        (&by_another, [(empty, false), (three, false)], ["", "3"]),
+        (&by_another, [(zero, true), (zero, false)], ["=1+2", "0"]),
+        (&by_another, [(zero, true), (three, false)], ["=1+2", "3"]),
+        (&by_another, [(zero, true), (three, true)], ["0", "3"]),
+        (&by_another, [(empty, true), (zero, true)], ["", "0"]),
+        (&by_jxl, [(four, true), (three, false)], ["=1+2", "3"]),
+        (&by_calc, [(zero, true), (zero, true)], ["0", "0"]),
+        (&asks_of_all, [(zero, false), (zero, false)], ["=1+2", "=1+2"]),
+        (&asks_of_all, [(empty, false), (zero, false)], ["", "=1+2"]),
     ] {
-        let (_, table) = sheet(&xls_with(&more, 0x0600, 0, &general, &cells), 0);
-        assert_eq!(row(&table, 0), shown);
+        let cells = [formula(0, first), formula(1, second)];
+        let (_, table) = sheet(&xls_with(more, 0x0600, 0, &general, &cells), 0);
+        assert_eq!(row(&table, 0), shown, "{first:?} {second:?}");
     }
+    let asks_of_the_sheet = record(0x005E, &[&[0; 2]]);
+    let cells = [asks_of_the_sheet, formula(0, (zero, false)), formula(1, (zero, false))];
+    let (_, table) = sheet(&xls(0x0600, 0, &general, &cells), 0);
+    assert_eq!(row(&table, 0), ["=1+2", "=1+2"]);
 }
 
 // Condition 3: calamine says these as Excel in English shows them.
