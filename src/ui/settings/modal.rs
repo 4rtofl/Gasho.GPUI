@@ -3,8 +3,454 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The settings in a dialog over the screen they are opened from (the trial feature settings-modal,
-//! 4rtofl/Gasho.Epic#1143).
+//! 4rtofl/Gasho.Epic#1143, Gasho Canary's alone): that screen stays the one shown ([`Live::route`]), so that closing
+//! them shows it as it was. On a wide window the categories are beside what the one picked holds; on a narrow one, and
+//! on a device used by touch, the two take turns in the whole window. What they hold is drawn by [`super`], without its
+//! cards ([`trial::SETTINGS_MODAL`]).
+//!
+//! [`trial::SETTINGS_MODAL`]: super::super::trial::SETTINGS_MODAL
+
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, MouseButton, MouseMoveEvent,
+    MouseUpEvent, Point, Window, canvas, deferred, div, prelude::*, px, rgba, transparent_black,
+};
+
+use super::nav::{self, Row};
+use super::{Category, Page, scrolled_page, sections};
+use crate::ui::anim::HoverColorsExt;
+use crate::ui::dialogs::BACKDROP;
+use crate::ui::icons::icon;
+use crate::ui::input::TextInput;
+use crate::ui::scrollbar::ScrollbarsExt;
+use crate::ui::tab_stops::{BUTTON_KEYS, act, pressable, round_until};
+use crate::ui::theme::{
+    FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, border,
+};
+use crate::ui::touch::ScrollsDown as _;
+use crate::ui::{
+    HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, Screen, enter, focus_ring, touch, window_controls,
+};
 
 mod prices;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+
+/// 60rem and 46rem, or as large as the window leaves.
+const WIDTH: f32 = 960.;
+const HEIGHT: f32 = 736.;
+/// How wide the categories are beside what they hold.
+const CATEGORIES: f32 = 232.;
+/// How high the title and the close button are, which do not scroll: as the top bar of a narrow window.
+const BAR: f32 = crate::ui::sidebar::TOP_BAR;
+/// The stop of the close button.
+const CLOSE: &str = "settings-modal-close";
+/// Where they are drawn among what is deferred: over the popovers and the bubbles of the screen under them, of the same
+/// priority and deferred before them, and under the dialogs and the menus, which open over them.
+const PRIORITY: usize = 1;
+
+#[derive(Default)]
+pub(in crate::ui) struct Modal {
+    /// None while they are closed.
+    open: Option<Open>,
+    /// What had the focus as they opened, from the first time they are drawn until they are closed and it has the focus
+    /// again.
+    opener: Option<FocusHandle>,
+}
+
+/// The settings while they are open.
+#[derive(Default)]
+struct Open {
+    /// The category drawn last, which the scroll is of.
+    drawn: Option<Category>,
+}
+
+impl Root {
+    pub(in crate::ui) fn settings_modal_open(&self) -> bool {
+        self.settings.modal.open.is_some() && matches!(self.screen, Screen::Connected(_))
+    }
+
+    /// Before the screen `route` is gone to: the settings open over the one shown, which stays (true), and give way to
+    /// any other.
+    pub(in crate::ui) fn go_over(&mut self, route: &Route, cx: &mut Context<Self>) -> bool {
+        if *route != Route::Settings {
+            // One that takes the place of a screen gone, as a session removed, changes only what is behind them.
+            if !self.replace_moves {
+                self.close_settings(cx);
+            }
+            return false;
+        }
+        self.settings.nav.open(None);
+        if !self.settings_modal_open() {
+            self.settings.modal.open = Some(Open::default());
+            self.top_of_settings(cx);
+            self.set_value(SETTINGS_QUERY, "", cx);
+            self.popover = None;
+            self.sidebar.close_menus();
+        }
+        self.plugin_fields(cx);
+        cx.notify();
+        true
+    }
+
+    pub(in crate::ui) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        if self.settings.modal.open.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// What a category holds back at its top, and the keyboard of a device used by touch away until a field is touched,
+    /// as [`Root::top_of_page`] does for the screens.
+    fn top_of_settings(&self, cx: &mut Context<Self>) {
+        self.settings.scroll.set_offset(Point::default());
+        if touch::on() {
+            for input in &self.inputs {
+                input.update(cx, |input, _| input.set_touched(false));
+            }
+        }
+    }
+
+    fn settings_inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+        [SETTINGS_QUERY, HEADING_NEW, HEADING_TITLE]
+            .into_iter()
+            .map(|i| &self.inputs[i])
+            .chain(self.plugins.setting_inputs(&self.settings))
+    }
+
+    /// Whether a control or a field of the settings has the focus.
+    fn settings_focused(&self, window: &Window, cx: &App) -> bool {
+        self.settings.focused(window)
+            || (self.settings_inputs()).any(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// Before each drawing: the window's own keys are theirs as they open, and what had the focus has it again once
+    /// they closed, but where what they closed for took it.
+    pub(in crate::ui) fn sync_settings_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let category = self.settings.category();
+        let left = self.focus.is_focused(window) || self.settings_focused(window, cx);
+        let modal = &mut self.settings.modal;
+        let Some(open) = &mut modal.open else {
+            if let Some(opener) = modal.opener.take().filter(|_| left) {
+                // Where the opener is gone too, the screen finds its own field from here.
+                window.focus(&self.focus, cx);
+                self.focus_back(&opener, window, cx);
+            }
+            return;
+        };
+        let another = std::mem::replace(&mut open.drawn, category) != category;
+        if modal.opener.is_none() {
+            modal.opener = Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
+            window.focus(&self.focus, cx);
+        }
+        if another {
+            self.top_of_settings(cx);
+        }
+    }
+
+    /// Esc, once no dialog is open over the settings: whether they took it.
+    pub(in crate::ui) fn escape_settings_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.settings_modal_open() {
+            return false;
+        }
+        // The IME's own, if it did not take it.
+        if self.settings_inputs().any(|input| input.read(cx).is_composing()) {
+            return true;
+        }
+        let renaming = self.settings.renaming.is_some();
+        if !self.escape_settings_field(window, cx) {
+            self.close_settings(cx);
+        } else if renaming {
+            // The heading has its name back: the next Esc closes them.
+            self.cancel_heading_rename(cx);
+        }
+        true
+    }
+
+    /// Takes Tab (Shift+Tab `back`) round the controls and the fields of the settings alone, as the dialogs do: whether
+    /// they did.
+    pub(in crate::ui) fn tab_settings_modal(
+        &mut self,
+        back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.settings_modal_open() || self.dialog_open() || self.palette.is_some() || self.menu.is_some() {
+            return false;
+        }
+        round_until(back, window, cx, |window, cx| self.settings_focused(window, cx));
+        focus_ring::moved_by_key(window, cx);
+        self.write_heading_tabbed(window, cx);
+        true
+    }
+}
+
+/// The settings over the window, while they are open.
+pub(in crate::ui) fn render(root: &Root, live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
+    if !root.settings_modal_open() {
+        return None;
+    }
+    let page = root.settings_page(live);
+    let rows = nav::categories(live, page.size, page.notify, page.ctrl_enter_send);
+    let shown = page.settings.nav.shown(&rows, page.narrow);
+    let column = || div().flex().flex_col().min_h_0();
+    let held = if page.narrow {
+        let (front, held) = match shown {
+            Some(row) => {
+                let list = act(cx, |this, _, cx| this.settings_list(cx));
+                let focus = page.settings.stops.get("settings-to-list", cx);
+                let back = nav::back("settings-to-list", "設定", &focus, list).into_any_element();
+                (back, holds(&page, row.id, cx))
+            }
+            None => (
+                title().into_any_element(),
+                categories(&page, &rows, None, cx).into_any_element(),
+            ),
+        };
+        column().flex_1().child(bar(Some(front), &page, cx)).child(held)
+    } else {
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .child(
+                column()
+                    .flex_none()
+                    .w(px(CATEGORIES))
+                    .border_r_1()
+                    .border_color(border())
+                    .child(div().flex_none().h(px(BAR)).flex().items_center().px_4().child(title()))
+                    .child(categories(&page, &rows, shown.map(|row| row.id), cx)),
+            )
+            .child(
+                column()
+                    .flex_1()
+                    .min_w_0()
+                    .child(bar(None, &page, cx))
+                    .children(shown.map(|row| holds(&page, row.id, cx))),
+            )
+    };
+    Some(over(held, page.narrow, cx))
+}
+
+/// The panel that holds `held`, over the window dimmed: a press there closes them. It fills the window where it is
+/// `full`.
+fn over(held: Div, full: bool, cx: &Context<Root>) -> AnyElement {
+    let (frame, face) = if full {
+        (div().size_full(), div().bg(SURFACE()))
+    } else {
+        (
+            div().w(px(WIDTH)).h(px(HEIGHT)).max_w_full().max_h_full(),
+            div()
+                .rounded(px(RADIUS_2XL))
+                .border_1()
+                .border_color(border())
+                .bg(SURFACE())
+                .shadow(TwShadow::Xl2.layers()),
+        )
+    };
+    let panel = held
+        .id("settings-modal")
+        .debug_selector(|| "settings-modal".into())
+        .occlude()
+        .overflow_hidden()
+        .when(!full, |b| {
+            // The face draws the border: this keeps its place.
+            b.rounded(px(RADIUS_2XL)).border_1().border_color(transparent_black())
+        })
+        .text_color(FOREGROUND())
+        .tw_text_sm()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    let overlay = div()
+        .id("settings-modal-overlay")
+        .occlude()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(!full, |b| b.p_4())
+        // Clear of the window's buttons, which are drawn over all the rest.
+        .when(!full && window_controls::shown(), |b| {
+            b.py(px(window_controls::HEIGHT + 8.))
+        })
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_settings(cx)))
+        .child(follow_item(cx))
+        .child(enter::panel(
+            "settings-modal-enter",
+            frame.flex().flex_col(),
+            face,
+            panel,
+        ));
+    let ground = if full { SURFACE() } else { rgba(BACKDROP) };
+    deferred(enter::backdrop(
+        "settings-modal-backdrop",
+        touch::to_edges(overlay, px(0.)),
+        ground,
+    ))
+    .with_priority(PRIORITY)
+    .into_any_element()
+}
+
+/// Follows the item of the sidebar dragged in its order wherever the mouse goes: the settings keep the mouse from the
+/// window under them, which follows it otherwise.
+fn follow_item(cx: &Context<Root>) -> impl IntoElement + use<> {
+    let (moved, released) = (cx.entity(), cx.entity());
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.bubble() {
+                    moved.update(cx, |this, cx| this.drag_sidebar_item(event.position, cx));
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase.bubble() && event.button == MouseButton::Left {
+                    released.update(cx, |this, cx| this.release_sidebar_item(cx));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+fn title() -> Div {
+    div().tw_text_lg().font_weight(FontWeight::SEMIBOLD).child("設定")
+}
+
+/// The top of what stays as the rest scrolls: `front`, and the button that closes them at its right end.
+fn bar(front: Option<AnyElement>, page: &Page, cx: &Context<Root>) -> Div {
+    let close = pressable(
+        div()
+            .id(CLOSE)
+            .debug_selector(|| CLOSE.into())
+            .size_8()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(RADIUS_LG))
+            .cursor_pointer()
+            .hover_now(|b| b.bg(SURFACE_HOVER()))
+            .child(icon("x", 16., MUTED_FG())),
+        &page.settings.stops.get(CLOSE, cx),
+        BUTTON_KEYS,
+        Some(act(cx, |this, _, cx| this.close_settings(cx))),
+    );
+    div()
+        .flex_none()
+        .h(px(BAR))
+        .flex()
+        .items_center()
+        .px_4()
+        .children(front)
+        .child(div().ml_auto().child(close))
+        // Left of the window's buttons, which are drawn over all the rest.
+        .when(page.narrow && window_controls::shown(), |b| {
+            b.pr(px(window_controls::WIDTH))
+        })
+}
+
+/// 「設定を探す」 and the categories it finds, `at` the one shown beside them: an icon and a name each.
+fn categories(page: &Page, rows: &[Row], at: Option<Category>, cx: &Context<Root>) -> Div {
+    let query = nav::query(page.inputs, cx);
+    let found = nav::search(rows, &query);
+    div()
+        .debug_selector(|| "settings-modal-categories".into())
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().flex_none().px_3().child(nav::search_field(page.inputs, cx)))
+        .child(
+            div()
+                .id("settings-modal-list")
+                .flex_1()
+                .min_h_0()
+                .scroll_down()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .px_3()
+                        .pb_3()
+                        .children(
+                            nav::groups(&found, !query.trim().is_empty())
+                                .into_iter()
+                                .map(|(title, rows)| {
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .children(title.map(|title| {
+                                            div()
+                                                .px(px(10.))
+                                                .pb_1()
+                                                .tw_text_xs()
+                                                .text_color(MUTED_FG())
+                                                .child(title)
+                                        }))
+                                        .children(
+                                            rows.into_iter().map(|row| category(row, at == Some(row.id), page, cx)),
+                                        )
+                                }),
+                        )
+                        .when(found.is_empty(), |b| b.child(nav::none_found().px(px(10.)))),
+                )
+                .scrollbars(),
+        )
+}
+
+fn category(row: &Row, on: bool, page: &Page, cx: &Context<Root>) -> AnyElement {
+    let (id, name) = (row.id, row.name);
+    let color = if on { FOREGROUND() } else { MUTED_FG() };
+    pressable(
+        div()
+            .id(("settings-category", id as usize))
+            .debug_selector(move || format!("settings-category:{name}"))
+            .h(px(if page.narrow { 44. } else { 36. }))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(10.))
+            .rounded(px(RADIUS_LG))
+            .cursor_pointer()
+            .when_else(
+                on,
+                |b| b.bg(SURFACE_RAISED()).font_weight(FontWeight::MEDIUM),
+                |b| b.hover_now(|b| b.bg(SURFACE_HOVER())),
+            )
+            .child(icon(row.icon, 16., color))
+            .child(div().flex_1().min_w_0().truncate().child(name))
+            .when(page.narrow, |b| b.child(icon("chevron-right", 16., MUTED_FG()))),
+        &page.settings.stops.get(nav::category_stop(id), cx),
+        BUTTON_KEYS,
+        Some(act(cx, move |this, _, cx| this.pick_settings_category(id, cx))),
+    )
+}
+
+/// What the category `id` holds, a line between its sections.
+fn holds(page: &Page, id: Category, cx: &Context<Root>) -> AnyElement {
+    let items = sections(page, id, cx)
+        .into_iter()
+        .enumerate()
+        .map(|(i, item)| item.when(i > 0, |b| b.border_t_1().border_color(border())))
+        .collect();
+    let pad = if page.narrow { (0., 0.) } else { (8., 0.) };
+    div()
+        .debug_selector(|| "settings-modal-page".into())
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .child(scrolled_page(
+            ("settings-modal-page", id as usize),
+            page,
+            pad,
+            0.,
+            items,
+            0,
+        ))
+        .into_any_element()
+}

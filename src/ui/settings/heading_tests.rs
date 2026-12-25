@@ -55,6 +55,9 @@ fn screen(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     });
     cx.simulate_resize(gpui::size(px(1280.), px(2000.)));
     redraw(&root, cx);
+    // They are last, under the edge of the dialog of Gasho Canary's settings.
+    root.read_with(cx, |root, _| root.settings.scroll.scroll_to_bottom());
+    redraw(&root, cx);
     (root, cx)
 }
 

@@ -28,8 +28,8 @@ use super::super::theme::{
     EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
     SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
 };
-use super::super::touch;
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
+use super::super::{touch, trial};
 use super::{
     EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_model_name, offers, scrolled_page, sections,
     shows_default_agent,
@@ -110,8 +110,8 @@ const GROUPS: [(Option<&str>, &[Category]); 4] = [
 /// A category as listed.
 pub(super) struct Row {
     pub(super) id: Category,
-    name: &'static str,
-    icon: &'static str,
+    pub(super) name: &'static str,
+    pub(super) icon: &'static str,
     /// The color of its icon's tile.
     tile: u32,
     /// What it is set to now: its row's second line.
@@ -148,7 +148,7 @@ impl Nav {
 
     /// The category shown: the one picked when it is listed, otherwise the first on a wide window and none (the list)
     /// on a narrow one, as gasho-web's `shownCategory`.
-    fn shown<'a>(&self, rows: &'a [Row], narrow: bool) -> Option<&'a Row> {
+    pub(super) fn shown<'a>(&self, rows: &'a [Row], narrow: bool) -> Option<&'a Row> {
         rows.iter()
             .find(|row| Some(row.id) == self.category)
             .or_else(|| rows.first().filter(|_| !narrow))
@@ -268,8 +268,8 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             value,
             default: false,
             // With the card of how the items show, which this device keeps, each card says where it is kept.
-            scope: (!super::super::trial::ITEM_LOOK).then_some(EVERY_DEVICE),
-            words: if super::super::trial::ITEM_LOOK {
+            scope: (!trial::ITEM_LOOK).then_some(EVERY_DEVICE),
+            words: if trial::ITEM_LOOK {
                 "サイドバーの項目の表示 名前も出す アイコンだけ タイル".to_owned()
             } else {
                 String::new()
@@ -380,14 +380,14 @@ fn matches_query(query: &str, texts: &[&str]) -> bool {
 }
 
 /// The categories found by `query`: by their names, what they are set to, and their settings' names.
-fn search<'a>(rows: &'a [Row], query: &str) -> Vec<&'a Row> {
+pub(super) fn search<'a>(rows: &'a [Row], query: &str) -> Vec<&'a Row> {
     rows.iter()
         .filter(|row| matches_query(query, &[row.name, &row.value, row.id.words(), &row.words]))
         .collect()
 }
 
 /// The categories in the groups they are listed in; one group while searched for.
-fn groups<'a>(found: &[&'a Row], searching: bool) -> Vec<(Option<&'static str>, Vec<&'a Row>)> {
+pub(super) fn groups<'a>(found: &[&'a Row], searching: bool) -> Vec<(Option<&'static str>, Vec<&'a Row>)> {
     if searching {
         return vec![(None, found.to_vec())];
     }
@@ -403,18 +403,18 @@ fn groups<'a>(found: &[&'a Row], searching: bool) -> Vec<(Option<&'static str>, 
         .collect()
 }
 
-fn query(inputs: &[Entity<TextInput>], cx: &App) -> String {
+pub(super) fn query(inputs: &[Entity<TextInput>], cx: &App) -> String {
     inputs[SETTINGS_QUERY].read(cx).text().to_owned()
 }
 
 impl Root {
-    fn pick_settings_category(&mut self, category: Category, cx: &mut Context<Self>) {
+    pub(super) fn pick_settings_category(&mut self, category: Category, cx: &mut Context<Self>) {
         self.settings.nav.category = Some(category);
         cx.notify();
     }
 
     /// From a category's sections back to the list, on a narrow window.
-    fn settings_list(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn settings_list(&mut self, cx: &mut Context<Self>) {
         self.settings.nav.category = None;
         cx.notify();
     }
@@ -438,14 +438,16 @@ impl Root {
     }
 
     /// The fields the settings screen shows, in Tab order: 「設定を探す」 while it is shown (in the sidebar on a wide
-    /// window, over the list on a narrow one) and the headings' while their category is.
+    /// window, or in the dialog the settings are in, over the list on a narrow one) and the headings' while their
+    /// category is.
     pub(in crate::ui) fn settings_fields(&self, live: &Live) -> &'static [usize] {
         let rows = categories(live, self.chat_text_size, &self.notify, self.ctrl_enter_send);
-        let shown = self.settings.nav.shown(&rows, self.sidebar.narrow);
-        let search = if self.sidebar.narrow {
+        let narrow = trial::settings_narrow(&self.sidebar);
+        let shown = self.settings.nav.shown(&rows, narrow);
+        let search = if narrow {
             shown.is_none()
         } else {
-            !self.sidebar.collapsed
+            trial::SETTINGS_MODAL || !self.sidebar.collapsed
         };
         let headings = shown.is_some_and(|row| row.id == Category::Sidebar) && headings(live).is_some();
         match (search, headings, self.settings.renaming.is_some()) {
@@ -583,7 +585,7 @@ fn list_row(row: &Row, page: &Page, cx: &Context<Root>) -> AnyElement {
 }
 
 /// The stop of the category `id`, in the list and in the sidebar.
-fn category_stop(id: Category) -> String {
+pub(super) fn category_stop(id: Category) -> String {
     format!("settings-category-{}", id as usize)
 }
 
@@ -774,7 +776,7 @@ fn tile(row: &Row, size: f32, glyph: f32) -> Div {
         .child(icon(row.icon, glyph, rgb(0xffffff)))
 }
 
-fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> SearchBar {
+pub(super) fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> SearchBar {
     search_bar(
         "settings-search",
         &inputs[SETTINGS_QUERY],
@@ -786,7 +788,7 @@ fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> SearchBar {
     )
 }
 
-fn none_found() -> Div {
+pub(super) fn none_found() -> Div {
     div()
         .tw_text_xs()
         .text_color(MUTED_FG())
@@ -811,7 +813,7 @@ pub(super) fn scope_chip(scope: &'static str) -> Div {
 
 /// A link back, over a page: to the list (「設定」) or to the screen the settings were opened from (「戻る」), a button
 /// the keys come to by `focus` that does `back` (gasho-web's `button`).
-fn back(
+pub(super) fn back(
     id: &'static str,
     label: &'static str,
     focus: &FocusHandle,
@@ -934,7 +936,8 @@ mod tests {
         assert!(nav.category.is_none());
     }
 
-    #[cfg(target_os = "linux")]
+    // Gasho's: Gasho Canary's settings are over the screen they are opened from (`modal::tests`).
+    #[cfg(all(target_os = "linux", not(feature = "canary")))]
     #[test]
     fn the_settings_open_at_their_categories_and_go_back_where_they_were_opened() {
         use serde_json::json;
@@ -1235,8 +1238,8 @@ mod tests {
     }
 
     // gasho-web's sidebar items with a description (`min-h-9 py-1` and `text-[11px] leading-4`, `space-y-0.5` apart):
-    // a category every 46px.
-    #[cfg(target_os = "linux")]
+    // a category every 46px. Gasho Canary's categories are not in the sidebar.
+    #[cfg(all(target_os = "linux", not(feature = "canary")))]
     #[test]
     fn the_sidebar_s_categories_are_46px_apart() {
         use gpui::{TestAppContext, size};
@@ -1288,7 +1291,7 @@ mod tests {
             root.go(Route::Settings, cx);
             root
         });
-        let in_settings = |root: &Root, _: &gpui::App| matches!(&root.screen, Screen::Connected(live) if live.route == Route::Settings);
+        let in_settings = |root: &Root, _: &gpui::App| trial::settings_shown(root);
         cx.run_until_parked();
         let field = root.read_with(cx, |root, cx| root.focus(SETTINGS_QUERY, cx));
         assert!(

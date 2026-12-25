@@ -18,7 +18,7 @@ use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::Settings;
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
+use super::super::{Detail, Live, Root, Route, Screen, SidebarState, sidebar, tooltip};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -157,5 +157,40 @@ pub(in crate::ui) fn tab_item_tiles(_: &Root, _back: bool, _: &mut Window, _: &m
 pub(in crate::ui) const ITEM_LOOK: bool = false;
 
 pub(in crate::ui) fn item_look_card(_: &SidebarState, _: &Settings, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+/// The settings are a screen (no settings-modal), its sections in cards that say what they are for…
+pub(in crate::ui) const SETTINGS_MODAL: bool = false;
+
+/// …which is gone to as the others are…
+pub(in crate::ui) fn go_over(_: &mut Root, _: &Route, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn settings_shown(root: &Root) -> bool {
+    matches!(&root.screen, Screen::Connected(live) if live.route == Route::Settings)
+}
+
+pub(in crate::ui) fn settings_narrow(sidebar: &SidebarState) -> bool {
+    sidebar.narrow
+}
+
+/// …and never over them.
+pub(in crate::ui) fn settings_modal_open(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn sync_settings_modal(_: &mut Root, _: &mut Window, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn escape_settings_modal(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn tab_settings_modal(_: &mut Root, _back: bool, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn settings_modal(_: &Root, _: &Live, _: &Context<Root>) -> Option<AnyElement> {
     None
 }

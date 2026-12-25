@@ -363,7 +363,7 @@ mod tests {
     use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, VisualTestContext, point, prelude::*, px, size};
     use serde_json::{Value, json};
 
-    use super::super::super::{Live, Root, Route, Screen, parts::window_for_test, tests::root_for_test};
+    use super::super::super::{Live, Root, Route, Screen, parts::window_for_test, tests::root_for_test, trial};
     use super::super::items;
 
     const CHAT: &str = "plugin:just-chat:chat";
@@ -535,7 +535,7 @@ mod tests {
             root.update_in(cx, |root, window, cx| assert!(root.more_key(key, window, cx)));
         }
         assert!(!open(cx));
-        assert_eq!(root.read_with(cx, |root, _| route(root)), Route::Settings);
+        assert!(root.read_with(cx, |root, _| trial::settings_shown(root)));
 
         // Folded to icons, it is still there; none hidden, it is gone.
         root.update(cx, |root, cx| {

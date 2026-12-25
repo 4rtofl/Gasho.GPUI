@@ -45,7 +45,7 @@ use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pres
 use super::tabs::animated_tabs;
 use super::theme::*;
 use super::tooltip;
-use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, headings};
+use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, SETTINGS_QUERY, Screen, headings, trial};
 
 #[cfg(all(test, target_os = "linux"))]
 mod heading_tests;
@@ -53,7 +53,7 @@ mod heading_tests;
 pub(super) mod item_look;
 mod items;
 #[cfg(feature = "canary")]
-mod modal;
+pub(super) mod modal;
 mod nav;
 
 pub(super) use nav::Category;
@@ -187,14 +187,26 @@ impl Section {
         (Some(glyph), title, description)
     }
 
+    /// What is said of it under its title: in the dialog the settings are in ([`trial::SETTINGS_MODAL`]), only what the
+    /// screen does not show.
+    fn said(self) -> Option<SharedString> {
+        match self {
+            _ if !trial::SETTINGS_MODAL => Some(self.heading().2.into()),
+            Self::Notify => Some("Gasho を前面に出しているあいだは、この端末には通知しません。".into()),
+            _ => None,
+        }
+    }
+
     /// Where it is kept, said beside its title in a category whose sections are kept in different places (gasho-web's
-    /// `scope` of `SettingsSection`): none for the versions, which are not kept.
+    /// `scope` of `SettingsSection`), and in each where no heading of the category says it: none for the versions, which
+    /// are not kept.
     fn scope(self) -> Option<&'static str> {
         match self {
+            Self::Text | Self::CtrlEnterSend if trial::SETTINGS_MODAL => Some(nav::THIS_DEVICE),
             Self::Notify => Some(nav::THIS_DEVICE),
             Self::Home => Some(nav::EVERY_DEVICE),
             // Beside the card of how the items show, which this device keeps.
-            Self::SidebarItems | Self::Headings if super::trial::ITEM_LOOK => Some(nav::EVERY_DEVICE),
+            Self::SidebarItems | Self::Headings if trial::ITEM_LOOK => Some(nav::EVERY_DEVICE),
             _ => None,
         }
     }
@@ -303,6 +315,8 @@ pub(super) struct Settings {
     copied: Option<gpui::Task<()>>,
     /// Where the settings screen is.
     pub(super) nav: nav::Nav,
+    #[cfg(feature = "canary")]
+    pub(super) modal: modal::Modal,
     /// The focus of each control the keys come to.
     pub(super) stops: Stops,
     /// The conversation the size of its text is seen by, made as it is first drawn.
@@ -783,6 +797,22 @@ impl Root {
         cx.notify();
     }
 
+    /// Esc in a field of the settings: a heading's name is what it was again, and gasho-web's search box is cleared, or
+    /// left once it is empty, the window's keys coming here. Whether one of them has the focus.
+    pub(super) fn escape_settings_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) {
+            self.revert_heading_title(cx);
+        } else if !self.focus(SETTINGS_QUERY, cx).is_focused(window) {
+            return false;
+        } else if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
+            window.focus(&self.focus, cx);
+        } else {
+            self.set_value(SETTINGS_QUERY, "", cx);
+            cx.notify();
+        }
+        true
+    }
+
     /// Enter in the field of a heading's name keeps it, and the keys go back to the name, as gasho-web's `blur()`.
     pub(super) fn submit_heading_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.settings.renaming.clone() else {
@@ -990,7 +1020,6 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
     if wanted(Category::General) {
         shown.push(unbodied(
             Section::CtrlEnterSend,
-            Section::CtrlEnterSend.heading().2.into(),
             ctrl_enter_send_switch(page.ctrl_enter_send, settings, cx),
             notes(error(settings.ctrl_enter_send_error.as_ref())),
         ));
@@ -1018,13 +1047,12 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         ));
     }
     if wanted(Category::Sidebar) {
-        shown.extend(super::trial::item_look_card(sidebar, settings, cx));
+        shown.extend(trial::item_look_card(sidebar, settings, cx));
     }
     // Above the headings, while the trial feature `sidebar-items` is on, gasho-hub's items set or not.
     if wanted(Category::Sidebar) && super::sidebar::items::kept(live).is_some() {
         shown.push(accordion_described(
             Section::SidebarItems,
-            Section::SidebarItems.heading().2.into(),
             items::reset_action(live, settings, cx),
             None,
             || items::body(live, settings, cx),
@@ -1036,20 +1064,17 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
     {
         shown.push(accordion(
             Section::Headings,
-            div()
-                .child(if headings.is_empty() {
-                    "なし".to_owned()
-                } else {
-                    format!("{} 個", headings.len())
-                })
-                .into_any_element(),
+            summary(if headings.is_empty() {
+                "なし".to_owned()
+            } else {
+                format!("{} 個", headings.len())
+            }),
             || heading_list(headings, inputs, settings, cx),
         ));
     }
     if wanted(Category::Notify) {
         let desktop = accordion_described(
             Section::Notify,
-            Section::Notify.heading().2.into(),
             notify_switch(notify, settings, cx),
             notes(
                 notify_problem(notify, settings)
@@ -1064,8 +1089,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
             let kinds = settings.home_kinds.shown(told);
             accordion_described(
                 Section::Home,
-                Section::Home.heading().2.into(),
-                div().child(home_kinds_summary(kinds)).into_any_element(),
+                summary(home_kinds_summary(kinds)),
                 notes(error(settings.home_kinds.error.as_ref())),
                 || home_kinds(kinds, online, settings, cx),
             )
@@ -1106,9 +1130,12 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
     } else {
         Empty.into_any_element()
     };
-    let item = UnfoldAccordionItem::new(info.id.clone(), info.name().to_owned(), body)
-        .subtitle("プラグインの設定です。")
-        .focus_handle(&focus);
+    let item = UnfoldAccordionItem::new(info.id.clone(), info.name().to_owned(), body).focus_handle(&focus);
+    let item = if trial::SETTINGS_MODAL {
+        item
+    } else {
+        item.subtitle("プラグインの設定です。")
+    };
     let accordion = UnfoldAccordion::new(gpui::ElementId::Name(format!("plugin-fold-{}", info.id).into()))
         .variant(UnfoldAccordionVariant::Section)
         .items([item])
@@ -1125,16 +1152,24 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
             m.focus_ring_offset = 0.;
         })
         .animated(!motion_reduced(cx));
-    let section = div()
+    let section = framed()
         .flex()
         .flex_col()
+        .debug_selector(move || key.to_string())
+        .child(accordion);
+    act_on_key_down(section, &focus, move |window, cx| by_key(window, cx))
+}
+
+/// What holds a section: a card, but in the dialog the settings are in, where a line sets it apart from the one before.
+fn framed() -> Div {
+    if trial::SETTINGS_MODAL {
+        return div();
+    }
+    div()
         .rounded(px(RADIUS_2XL))
         .bg(alpha(SURFACE(), 0x66))
         .border_1()
         .border_color(border())
-        .debug_selector(move || key.to_string())
-        .child(accordion);
-    act_on_key_down(section, &focus, move |window, cx| by_key(window, cx))
 }
 
 /// A card always open under the heading of its category on the settings screen (gasho-web's `SettingsCard`):
@@ -1153,13 +1188,9 @@ fn card(
         format!("settings-body-{key}"),
         format!("settings-action-{key}"),
     );
-    div()
+    framed()
         .flex()
         .flex_col()
-        .rounded(px(RADIUS_2XL))
-        .bg(alpha(SURFACE(), 0x66))
-        .border_1()
-        .border_color(border())
         .debug_selector(move || card)
         .child(
             div()
@@ -1797,8 +1828,16 @@ fn offers(machines: &[MachineInfo], agent: &str) -> bool {
 }
 
 fn accordion(section: Section, action: AnyElement, body_of: impl FnOnce() -> Div) -> Div {
-    let description = section.heading().2.into();
-    accordion_described(section, description, action, None, body_of)
+    accordion_described(section, action, None, body_of)
+}
+
+/// What a section is set to in a few words, beside its title: none in the dialog the settings are in, which shows it
+/// right under.
+fn summary(words: String) -> AnyElement {
+    if trial::SETTINGS_MODAL {
+        return Empty.into_any_element();
+    }
+    div().child(words).into_any_element()
 }
 
 /// What is said under a section's heading, folded too (gasho-web's `notes`: `-mt-1 space-y-1 px-4 pb-4`): why what is
@@ -1818,15 +1857,9 @@ fn notes(lines: impl IntoIterator<Item = Div>) -> Option<Div> {
     })
 }
 
-/// A section of the settings that says `description`, always open in its category (gasho-web's `SettingsCard`):
-/// `action` beside its title and `notes` under its heading.
-fn accordion_described(
-    section: Section,
-    description: SharedString,
-    action: AnyElement,
-    notes: Option<Div>,
-    body_of: impl FnOnce() -> Div,
-) -> Div {
+/// A section of the settings, always open in its category (gasho-web's `SettingsCard`): `action` beside its title and
+/// `notes` under its heading.
+fn accordion_described(section: Section, action: AnyElement, notes: Option<Div>, body_of: impl FnOnce() -> Div) -> Div {
     let index = section as usize;
     // Columns, not blocks: in the app, a block gave its body the width of the body's content instead of the card's,
     // so the rows were squeezed or ran out of the card.
@@ -1836,15 +1869,21 @@ fn accordion_described(
         .px_4()
         .pb_4()
         .child(body_of().debug_selector(move || format!("settings-body-{index}")));
-    unbodied(section, description, action, notes).child(body)
+    unbodied(section, action, notes).child(body)
 }
 
 /// A section of the settings with nothing under its heading and its notes (gasho-web's `SettingsCard` without
 /// `children`, whose body is `empty:hidden`).
-fn unbodied(section: Section, description: SharedString, action: AnyElement, notes: Option<Div>) -> Div {
+fn unbodied(section: Section, action: AnyElement, notes: Option<Div>) -> Div {
     let (glyph, title, _) = section.heading();
     let key = (section as usize).to_string();
-    headed(key, (glyph, title, section.scope()), description, Some(action), notes)
+    headed(
+        key,
+        (glyph, title, section.scope()),
+        section.said(),
+        Some(action),
+        notes,
+    )
 }
 
 /// A card of the settings under its icon, its title and where it is kept: `action` beside them and `notes` under them.
@@ -1852,7 +1891,7 @@ fn unbodied(section: Section, description: SharedString, action: AnyElement, not
 fn headed(
     key: String,
     (glyph, title, scope): (Option<&'static str>, &'static str, Option<&'static str>),
-    description: SharedString,
+    description: Option<SharedString>,
     action: Option<AnyElement>,
     notes: Option<Div>,
 ) -> Div {
@@ -1873,14 +1912,10 @@ fn headed(
                 .child(title)
                 .children(scope.map(nav::scope_chip)),
         )
-        .child(div().mt(px(2.)).tw_text_xs().text_color(MUTED_FG()).child(description));
-    div()
+        .children(description.map(|d| div().mt(px(2.)).tw_text_xs().text_color(MUTED_FG()).child(d)));
+    framed()
         .flex()
         .flex_col()
-        .rounded(px(RADIUS_2XL))
-        .bg(alpha(SURFACE(), 0x66))
-        .border_1()
-        .border_color(border())
         .debug_selector(move || format!("settings-card-{key}"))
         .child(
             div()
@@ -2098,12 +2133,16 @@ fn heading_list(
         .flex()
         .flex_col()
         .gap_3()
-        .child(div().tw_text_xs().leading_relaxed().text_color(MUTED_FG()).child(concat!(
-            "サイドバーの worktree の一覧の ▤ のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
-            "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
-            "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
-            "どの端末でも同じです。"
-        )))
+        .child(div().tw_text_xs().leading_relaxed().text_color(MUTED_FG()).child(if trial::SETTINGS_MODAL {
+            "サイドバーの worktree の分け方を「手で決めた状態」にすると、この順に並びます。"
+        } else {
+            concat!(
+                "サイドバーの worktree の一覧の ▤ のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
+                "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
+                "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
+                "どの端末でも同じです。"
+            )
+        }))
         .child(if count == 0 {
             div()
                 .tw_text_xs()

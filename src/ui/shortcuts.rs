@@ -265,7 +265,8 @@ mod tests {
                 cx.notify();
             });
             in_message_box(&root, cx, "ctrl-,");
-            assert_eq!(route(&root, cx), Route::Settings);
+            assert!(root.read_with(cx, |root, _| root.settings_modal_open()));
+            assert_eq!(route(&root, cx), on("s1"), "over the session");
         }
 
         const KEYS: [&str; 6] = ["ctrl-tab", "ctrl-shift-tab", "ctrl-2", "ctrl-9", "ctrl-n", "ctrl-,"];

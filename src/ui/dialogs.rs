@@ -3209,7 +3209,7 @@ impl Root {
             let Some(opener) = self.menu_opener.take() else {
                 return;
             };
-            if self.modal_open() {
+            if self.dialog_open() {
                 if self.dialog_opener.as_ref().is_none_or(|f| *f == self.focus) {
                     self.dialog_opener = Some(opener);
                 }
@@ -3255,8 +3255,13 @@ impl Root {
         }
     }
 
-    /// Whether a dialog is open over the screen.
+    /// Whether a dialog, or the settings in one, is open over the screen, which has neither the keys nor the mouse.
     pub(super) fn modal_open(&self) -> bool {
+        self.dialog_open() || trial::settings_modal_open(self)
+    }
+
+    /// Whether a dialog is open over the screen, and over the settings where they are in one.
+    pub(super) fn dialog_open(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live)
             if live.dialog.is_some() || live.launcher_at(LaunchPlacement::Modal).is_some())
     }
@@ -3509,7 +3514,7 @@ impl Root {
             Stop::RepoField(machine) => repo_field(machine).is_some_and(|f| f.is_focused(window)),
         });
         // The home's form takes Tab only from its own controls: the rest of the home is the page's.
-        if at.is_none() && !self.modal_open() {
+        if at.is_none() && !self.dialog_open() {
             return false;
         }
         let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();

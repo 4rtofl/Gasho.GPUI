@@ -661,7 +661,7 @@ fn the_bubble_closes_as_another_session_is_gone_to(app: &mut TestAppContext) {
     cx.run_until_parked();
     in_bubble(&root, "p", cx);
     assert!(bubble_open(&root, cx));
-    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    root.update(cx, |root, cx| root.go(Route::Home, cx));
     cx.run_until_parked();
     assert!(!bubble_open(&root, cx));
 }
