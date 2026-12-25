@@ -14,8 +14,8 @@ use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, canvas, deferred, div, prelude::*,
-    px,
+    AnyElement, App, Entity, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, canvas, deferred, div,
+    prelude::*, px,
 };
 
 use super::dialogs::MENU_PRIORITY;
@@ -68,6 +68,8 @@ pub(super) struct Select {
 struct Open {
     open: bool,
     highlight: usize,
+    /// The field was in view since the list was opened.
+    seen: bool,
     /// The field was last pressed with the list open, which the press closed: let go, it does not open it again.
     shut: bool,
 }
@@ -143,6 +145,7 @@ impl RenderOnce for Select {
             move |cx: &mut App| {
                 state.update(cx, |state, cx| {
                     state.open = true;
+                    state.seen = false;
                     state.highlight = selected
                         .filter(|&i| enabled[i])
                         .or_else(|| end(&enabled, false))
@@ -341,18 +344,25 @@ impl RenderOnce for Select {
             .relative()
             .w_full()
             .child(field)
-            .when(open, |select| select.child(closed_out_of_view(closing)))
+            .when(open, |select| select.child(closed_out_of_view(state)))
             .children(list)
     }
 }
 
 /// Closes the list once its field, which this is drawn over, is scrolled out of view: drawn over all the rest, the list
-/// would come over what does not scroll.
-fn closed_out_of_view(closing: impl Fn(&mut App) + 'static) -> impl IntoElement {
+/// would come over what does not scroll. Opened by a key with the field out of view already, it stays open.
+fn closed_out_of_view(state: Entity<Open>) -> impl IntoElement {
     canvas(
         move |field, window, cx| {
-            if !window.content_mask().bounds.intersects(&field) {
-                window.defer(cx, move |_, cx| closing(cx));
+            if window.content_mask().bounds.intersects(&field) {
+                state.update(cx, |state, _| state.seen = true);
+            } else if state.read(cx).seen {
+                window.defer(cx, move |_, cx| {
+                    state.update(cx, |state, cx| {
+                        state.open = false;
+                        cx.notify();
+                    })
+                });
             }
         },
         |_, (), _, _| {},
