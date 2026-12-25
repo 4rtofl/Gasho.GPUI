@@ -608,17 +608,15 @@ mod tests {
 
     #[test]
     fn what_is_in_view_stays_as_parts_above_it_turn_out_higher_or_lower_than_told() {
-        for high in [12., 90.] {
+        // A step may be longer than the parts that come into view are high.
+        for (high, step) in [(12., 3.), (90., 3.), (12., 45.), (90., 45.)] {
             let mut heights = heights();
             // Far from what was drawn, as by the bar.
             let (mut top, mut scrolled) = at(&mut heights, 15_000., 488, high);
-            for _ in 0..40 {
-                let (next, now) = at(&mut heights, scrolled - 3., 488, high);
-                assert!((next - top - 3.).abs() < 0.1, "{high}: {top} to {next}");
+            while top + step < HIGH - 1. {
+                let (next, now) = at(&mut heights, scrolled - f64::from(step), 488, high);
+                assert!((next - top - step).abs() < 0.1, "{high}: {top} to {next}");
                 (top, scrolled) = (next, now);
-                if next > HIGH - 5. {
-                    break;
-                }
             }
         }
     }

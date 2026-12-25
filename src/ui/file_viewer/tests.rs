@@ -882,7 +882,8 @@ mod window {
         as_book(include_bytes!("../../../tests/fixtures/epub/three-chapters.epub"))
     }
 
-    /// A book of three chapters: one of 1500 paragraphs, one with nothing in it, and one with a picture higher than wide.
+    /// A book of three chapters: one of 1500 paragraphs, one with nothing in it, and one with a picture higher than wide,
+    /// and a paragraph of 50 lines at its end.
     fn long_book() -> Command {
         use std::io::Write as _;
 
@@ -892,7 +893,9 @@ mod window {
             .write_to(&mut picture, image::ImageFormat::Png)
             .unwrap();
         let after = "<p>後</p>".repeat(60);
-        let tall = format!(r#"<p>前</p><img src="tall.png"/>{after}"#);
+        let lines: Vec<String> = (0..50).map(|i| format!("行 {i}")).collect();
+        let lines = lines.join("<br/>");
+        let tall = format!(r#"<p>前</p><img src="tall.png"/>{after}<p>{lines}</p>"#);
         let container = r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#;
         let package = r#"<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
             <item id="c" href="c.xhtml"/></manifest>
@@ -1229,6 +1232,26 @@ mod window {
             .expect("it is copied");
         let copied: Vec<&str> = copied.split("\n\n").collect();
         assert_eq!((copied.len(), copied[1], copied[1489]), (1490, "段落 2", "段落 1490"));
+    }
+
+    // It is drawn in parts of 40 lines, each as a paragraph of its own.
+    #[test]
+    fn the_lines_of_a_long_paragraph_are_copied_as_they_are() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, long_book);
+        click(&root, cx, "file-viewer-book-entry 章 3");
+        scrolled(&root, cx, 10_000_000.);
+        let [before, after] = ["file-viewer-book-part 2 62", "file-viewer-book-part 2 63"]
+            .map(|part| cx.debug_bounds(part).expect("it is in view"));
+        let from = gpui::point(before.left() + px(1.), before.bottom() - px(5.));
+        cx.simulate_click(from, Modifiers::none());
+        let to = gpui::point(after.right() - px(1.), after.top() + px(5.));
+        cx.simulate_click(to, Modifiers::shift());
+        redraw(&root, cx);
+        cx.simulate_keystrokes("ctrl-c");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("行 39\n行 40"));
     }
 
     #[test]
