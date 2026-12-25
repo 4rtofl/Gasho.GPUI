@@ -213,10 +213,11 @@ impl ArchivePane {
                 });
             let stop = stops.stop_in(format!("{SAVE}{at}"), &self.scroll, cx);
             let button = button
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     // Its row would open it, also while another file is saved.
                     cx.stop_propagation();
                     if this.clicked_archive(event) {
+                        this.focus_archived(format!("{SAVE}{at}"), window, cx);
                         this.save_archived_file(at, cx);
                     }
                 }))
@@ -396,17 +397,16 @@ impl Root {
             }
         } else if let Some(pane) = self.viewed_archive() {
             pane.fold(at);
-            // The folder takes the keys from a row that is no longer shown.
-            if let Some(detail) = self.detail_ref()
-                && detail
-                    .viewer_stops
-                    .focused_id(window)
-                    .is_some_and(|id| row_of(&id).is_some())
-                && focused_row(detail, window).is_none()
-            {
-                window.focus(&detail.viewer_stops.get(format!("{ROW}{at}"), cx), cx);
-            }
+            self.focus_archived(format!("{ROW}{at}"), window, cx);
             cx.notify();
+        }
+    }
+
+    /// The control `id` of the list was pressed: it has the keys from then, which the mouse alone would leave where they
+    /// were, on 「閉じる」 or on a row that is no longer shown.
+    fn focus_archived(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_ref() {
+            window.focus(&detail.viewer_stops.get(id, cx), cx);
         }
     }
 
