@@ -150,10 +150,15 @@ pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
 /// The colors of the file the files panel shows (code-highlight, 4rtofl/Gasho.Epic#1274)…
 pub(in crate::ui) use super::super::highlight::FileColors;
 
-/// …and the text `text` of a code block said to be in `lang`, in its colors.
+/// …the text `text` of a code block said to be in `lang`, in its colors…
 pub(in crate::ui) fn code_text(detail: &Detail, lang: &str, text: SharedString, cx: &Context<Root>) -> MonoText {
     let colors = detail.transcript_cache.code_colors.draw(lang, &text, cx);
     mono_text(text).colored(colors)
+}
+
+/// …which the code blocks of `opened`, a session shown again, may have from before.
+pub(in crate::ui) fn share_code_colors(colors: &FileColors, opened: &mut Detail) {
+    opened.transcript_cache.code_colors = colors.blocks.clone();
 }
 
 /// The colors the window opens in, by the variables' names, as the settings kept them (theme-setting,

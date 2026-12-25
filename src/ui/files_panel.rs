@@ -464,7 +464,7 @@ impl Root {
         self.files.dir = dir;
         self.files.at = at;
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
-        self.files.colors.forget();
+        self.files.colors.pause();
         let image = file.as_ref().and_then(|file| file.image.clone());
         self.files.file = file;
         if self.files.file.is_some() {
@@ -2105,16 +2105,14 @@ fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> An
             }),
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.panel_text_key(event, cx)));
-    if numbered || !wrap {
-        files.colors.draw(path, &shown.text, cx);
-    }
+    files.colors.draw(path, &shown.text, cx);
     let follow = follow_pick(cx);
     if !numbered {
         // Too many lines to number (as gasho-web's `pre`).
         if wrap {
             return viewer
                 .px_3()
-                .child(files.pick.piece(0, shown.text.clone()))
+                .child(files.colors.whole(files.pick.piece(0, shown.text.clone())))
                 .child(follow)
                 .into_any_element();
         }

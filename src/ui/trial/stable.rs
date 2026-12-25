@@ -152,13 +152,19 @@ impl FileColors {
         drawn
     }
 
-    pub(in crate::ui) fn forget(&self) {}
+    pub(in crate::ui) fn whole(&self, drawn: PickText) -> PickText {
+        drawn
+    }
+
+    pub(in crate::ui) fn pause(&self) {}
 }
 
 /// …as is a code block.
 pub(in crate::ui) fn code_text(_: &Detail, _lang: &str, text: SharedString, _: &Context<Root>) -> MonoText {
     mono_text(text)
 }
+
+pub(in crate::ui) fn share_code_colors(_: &FileColors, _: &mut Detail) {}
 
 /// The window opens in the colors of the theme plugin enabled last (no theme-setting), whatever `gpui.json` says was
 /// picked…

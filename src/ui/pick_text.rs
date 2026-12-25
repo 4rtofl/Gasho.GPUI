@@ -273,6 +273,15 @@ impl PickText {
             ..self
         }
     }
+
+    /// See [`MonoText::colored_in_view`].
+    #[cfg(feature = "canary")]
+    pub(super) fn colored_in_view(self, colors: super::fonts::LineColors) -> Self {
+        Self {
+            drawn: self.drawn.colored_in_view(colors),
+            ..self
+        }
+    }
 }
 
 impl Element for PickText {

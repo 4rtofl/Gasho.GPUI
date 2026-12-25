@@ -140,7 +140,7 @@ fn the_comments_the_strings_and_the_keywords_of_each_language_have_colors_of_the
 
 #[test]
 fn a_code_block_is_in_the_language_it_is_named_by() {
-    let name_of = |language: Language| language.syntax().map(|syntax| syntax.name.as_str());
+    let name_of = |language: Language| language.syntax("").map(|syntax| syntax.name.as_str());
     for (names, extension) in [
         (&["rust", "rs", "Rust"][..], "rs"),
         (&["typescript", "ts", "mts"], "ts"),
@@ -173,7 +173,7 @@ fn a_code_block_is_in_the_language_it_is_named_by() {
 
 #[test]
 fn a_file_is_known_by_its_whole_name_or_its_extension() {
-    let name_of = |path: &str| of_file(path).syntax().map(|syntax| syntax.name.as_str());
+    let name_of = |path: &str| of_file(path).syntax("").map(|syntax| syntax.name.as_str());
     assert_eq!(name_of("/repo/Dockerfile"), Some("Dockerfile"));
     assert_eq!(name_of("Cargo.lock"), Some("TOML"));
     assert_eq!(name_of("src/App.JSX"), name_of("App.tsx"));

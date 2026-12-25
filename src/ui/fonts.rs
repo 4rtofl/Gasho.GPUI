@@ -12,14 +12,16 @@
 use std::borrow::Cow;
 #[cfg(feature = "canary")]
 use std::ops::Range;
+#[cfg(feature = "canary")]
+use std::rc::Rc;
 use std::sync::OnceLock;
 
-#[cfg(feature = "canary")]
-use gpui::Hsla;
 use gpui::{
     App, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString, StyledText,
     TextRun, Window,
 };
+#[cfg(feature = "canary")]
+use gpui::{Hsla, point};
 
 const GEN_INTERFACE_JP: &str = "Gen Interface JP";
 
@@ -175,14 +177,22 @@ pub fn mono_text(text: impl Into<SharedString>) -> MonoText {
         text,
         #[cfg(feature = "canary")]
         colors: Vec::new(),
+        #[cfg(feature = "canary")]
+        in_view: None,
     }
 }
+
+/// The pieces of a line of a text (from 0) with a color of their own, by their bytes in it.
+#[cfg(feature = "canary")]
+pub type LineColors = Rc<dyn Fn(usize) -> Vec<(Range<usize>, Hsla)>>;
 
 pub struct MonoText {
     text: SharedString,
     styled: StyledText,
     #[cfg(feature = "canary")]
     colors: Vec<(Range<usize>, Hsla)>,
+    #[cfg(feature = "canary")]
+    in_view: Option<LineColors>,
 }
 
 impl MonoText {
@@ -190,6 +200,52 @@ impl MonoText {
     #[cfg(feature = "canary")]
     pub fn colored(self, colors: Vec<(Range<usize>, Hsla)>) -> Self {
         Self { colors, ..self }
+    }
+
+    /// Its lines in view alone are painted, their pieces in the `colors` of each: a long text is laid out in one color,
+    /// as gpui compares all its pieces with those of the frame before.
+    #[cfg(feature = "canary")]
+    pub fn colored_in_view(self, colors: LineColors) -> Self {
+        Self {
+            in_view: Some(colors),
+            ..self
+        }
+    }
+
+    #[cfg(feature = "canary")]
+    fn paint_in_view(&self, colors: &LineColors, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let layout = self.layout();
+        let view = window.content_mask().bounds;
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = layout.line_height();
+        let (Ok(at) | Err(at)) = layout.index_for_position(point(bounds.left(), view.top().max(bounds.top())));
+        let at = self.text.floor_char_boundary(at);
+        let start = self.text[..at].rfind('\n').map_or(0, |at| at + 1);
+        let (Some(mut origin), Some(first)) = (layout.position_for_index(start), layout.line_layout_for_index(start))
+        else {
+            return;
+        };
+        let before = self.text[..start].matches('\n').count();
+        for (i, line) in self.text[start..].split('\n').enumerate() {
+            if origin.y >= view.bottom() {
+                break;
+            }
+            let line = SharedString::from(line.to_owned());
+            let runs = in_colors(&line, &style.to_run(line.len()), &colors(before + i));
+            let runs = cjk_in_sans(&line, runs);
+            #[cfg(all(test, target_os = "linux"))]
+            laid_out::add(&line, Some(&runs));
+            // As wide as it was laid out in one color, for its rows to break at the same places.
+            let shaped = window
+                .text_system()
+                .shape_text(line, font_size, &runs, first.wrap_width, None);
+            for line in shaped.unwrap_or_default() {
+                // What cannot be painted is left out, as gpui does.
+                let _ = line.paint(origin, line_height, style.text_align, Some(bounds), window, cx);
+                origin.y += line.size(line_height).height;
+            }
+        }
     }
 
     /// What its text is drawn in; none where that is all the window's style.
@@ -259,6 +315,10 @@ impl Element for MonoText {
         window: &mut Window,
         cx: &mut App,
     ) {
+        #[cfg(feature = "canary")]
+        if let Some(colors) = &self.in_view {
+            return self.paint_in_view(colors, bounds, window, cx);
+        }
         self.styled
             .paint(id, inspector_id, bounds, request_layout, prepaint, window, cx);
     }

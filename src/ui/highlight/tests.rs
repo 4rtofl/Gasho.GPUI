@@ -6,8 +6,7 @@
 
 use gasho_gpui::state::FileContent;
 use gpui::{
-    Entity, Modifiers, MouseButton, Rgba, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px,
-    size,
+    Entity, Modifiers, MouseButton, Rgba, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
 };
 use serde_json::json;
 
@@ -212,10 +211,10 @@ fn a_long_file_whose_lines_are_wrapped_has_the_colors_of_those_in_view() {
     let at_top = in_colors(cx);
     assert_eq!(at_top.first(), Some(&0), "{at_top:?}");
     let at = cx.debug_bounds("panel-file-text").expect("the file's text").origin + point(px(40.), px(40.));
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position: at,
         delta: ScrollDelta::Pixels(point(px(0.), px(-20_000.))),
-        ..ScrollWheelEvent::default()
+        ..ScrollEvent::default()
     });
     cx.run_until_parked();
     let under = in_colors(cx);
