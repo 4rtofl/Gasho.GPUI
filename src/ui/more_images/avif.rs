@@ -104,6 +104,45 @@ fn kept(clean: &CleanAperture, pixels: &Pixels) -> Option<((usize, usize), (usiz
     Some((across, down))
 }
 
+/// The parts (OBUs) of `av1` that a picture is made of, up to where they break. The others, which say more of it, are
+/// left out: rav1d panics at a word of metadata with nothing in it (ITU-T T.35), and a panic of its does not come out of
+/// the C functions it is called by, but stops the app.
+pub(super) fn pictured(av1: &[u8]) -> Vec<u8> {
+    let mut pictured = Vec::with_capacity(av1.len());
+    let mut rest = av1;
+    while let Some(length) = part_length(rest) {
+        let (part, others) = rest.split_at(length);
+        // The headers of the sequence and of the frame, the mark between two pictures, and the frame and its tiles.
+        if matches!((part[0] >> 3) & 0xf, 1..=4 | 6 | 7) {
+            pictured.extend_from_slice(part);
+        }
+        rest = others;
+    }
+    pictured
+}
+
+/// How long the first part of `av1` is, with its head: none where it is not all there.
+fn part_length(av1: &[u8]) -> Option<usize> {
+    let head = *av1.first()?;
+    let (extended, sized) = (head & 4 != 0, head & 2 != 0);
+    let mut at = 1 + usize::from(extended);
+    if !sized {
+        return (at <= av1.len()).then_some(av1.len());
+    }
+    // 7 bits in each byte, the lowest first, up to one whose highest bit is 0.
+    let (mut size, mut shift) = (0, 0);
+    loop {
+        let byte = *av1.get(at)?;
+        at += 1;
+        size |= usize::from(byte & 0x7f).checked_shl(shift)?;
+        if byte & 0x80 == 0 {
+            break;
+        }
+        shift += 7;
+    }
+    at.checked_add(size).filter(|&length| length <= av1.len())
+}
+
 /// A picture decoded: its brightness, and its two colors unless it is gray.
 struct Frame {
     width: usize,
@@ -133,6 +172,10 @@ impl Frame {
         settings.set_max_frame_delay(1);
         settings.set_all_layers(false);
         settings.set_frame_size_limit(MAX_PIXELS as u32);
+        let av1 = pictured(av1);
+        if av1.is_empty() {
+            return Err("it has no picture".into());
+        }
         let picture = Self::picture(&settings, av1).map_err(|error| error.to_string())?;
         let shared = match picture.pixel_layout() {
             PixelLayout::I400 => None,
@@ -160,9 +203,9 @@ impl Frame {
         })
     }
 
-    fn picture(settings: &Settings, av1: &[u8]) -> Result<Picture, re_rav1d::dav1d::Error> {
+    fn picture(settings: &Settings, av1: Vec<u8>) -> Result<Picture, re_rav1d::dav1d::Error> {
         let mut decoder = Decoder::with_settings(settings)?;
-        match decoder.send_data(av1.to_vec(), None, None, None) {
+        match decoder.send_data(av1, None, None, None) {
             Err(error) if !error.is_again() => Err(error),
             _ => decoder.get_picture(),
         }
@@ -205,7 +248,7 @@ impl Frame {
             1 => (0.2126, 0.0722),
             4 => (0.3, 0.11),
             7 => (0.212, 0.087),
-            9 | 10 => (0.2627, 0.0593),
+            9 => (0.2627, 0.0593),
             UNSAID | 5 | 6 | IDENTITY | YCGCO => (0.299, 0.114),
             _ if self.planes.len() == 1 => (0.299, 0.114),
             _ => return Err(format!("its colors are made with the matrix {matrix}")),

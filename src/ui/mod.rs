@@ -163,9 +163,9 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
     HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, NOT_CONNECTED, PastConversation,
-    PermissionDecision, PlanMode, QuestionAnswer, RESULT_LOST, SessionInfo, SessionProfile, SessionStatus, SkillInfo,
-    Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker,
-    display_name,
+    PermissionDecision, PlanMode, QuestionAnswer, RESULT_LOST, SentFileKind, SessionInfo, SessionProfile,
+    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading,
+    agent_of, agent_speaker, display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -865,6 +865,20 @@ fn shown_images(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
         _ => &[],
     };
     files.iter().filter(|f| f.is_image()).map(|f| f.path.as_str())
+}
+
+/// The paths of the images a SendUserFile call sent that are read again where they were read before: those to be shown,
+/// and those offered as files that gasho-daemon lists as files, which are not to be opened, nor offered to be saved, by
+/// what they were.
+fn images_read_again(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
+    let (files, offered) = match block {
+        TranscriptBlock::ToolUse { sent: Some(sent), .. } => (sent.files.as_slice(), sent.attach),
+        _ => (&[][..], false),
+    };
+    files
+        .iter()
+        .filter(move |f| f.is_image() && (!offered || f.kind == SentFileKind::File))
+        .map(|f| f.path.as_str())
 }
 
 /// The images the user sent from Gasho with a message, by their path on the working server: the files of its text
@@ -1817,7 +1831,7 @@ impl Live {
         }
         let new = entries.iter().filter(|e| !detail.transcript.shows(&e.uuid));
         new.flat_map(|e| &e.blocks)
-            .flat_map(shown_images)
+            .flat_map(images_read_again)
             .filter(|path| detail.media.contains_key(*path))
             .map(str::to_owned)
             .collect()
@@ -3612,6 +3626,7 @@ impl Root {
                             detail.media.make_mut().remove(&path);
                         }
                     }
+                    self.read_viewed_image(cx);
                 }
                 if let Some((request_id, result)) = answered {
                     #[cfg(feature = "canary")]

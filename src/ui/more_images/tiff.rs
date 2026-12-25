@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! What a TIFF says of its images: how large the first is, which is the one drawn, what its pixels are of, and how many
-//! of them are pages.
+//! What a TIFF says of its images: how many of them are pages, and, for gpui, how large the first is, which is the one
+//! drawn, and what its pixels are of.
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -12,8 +12,6 @@ use std::ops::Range;
 const KIND: usize = 254;
 /// Of its bits, a smaller copy of another image (1), and a mask of another (4): neither is a page.
 const NO_PAGE: usize = 1 | 4;
-const WIDTH: usize = 256;
-const HEIGHT: usize = 257;
 
 /// The most tags looked at of an image, and the most images of a file: a broken one may say there are any number, over
 /// the same bytes.
@@ -108,7 +106,11 @@ pub(super) fn pages(bytes: &[u8]) -> usize {
 }
 
 /// How wide and how high the first image is.
+#[cfg(not(target_os = "macos"))]
 pub(super) fn size(bytes: &[u8]) -> Option<(usize, usize)> {
+    const WIDTH: usize = 256;
+    const HEIGHT: usize = 257;
+
     let tiff = Tiff::of(bytes)?;
     let tags = tiff.images().next()?;
     Some((tiff.tag(&tags, WIDTH)?.1, tiff.tag(&tags, HEIGHT)?.1))

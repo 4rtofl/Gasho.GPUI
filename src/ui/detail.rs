@@ -2524,6 +2524,11 @@ fn attachment_chip(
 ) -> impl IntoElement + use<> {
     let image = online && is_attached_image(name);
     let open = open_attachment(path, name);
+    let said = match never_said(path) {
+        _ if !image => path.to_owned(),
+        Some(why) => format!("{path}：{why}"),
+        None => format!("{path}（押すと表示）"),
+    };
     // A `<button>` while it opens the image: the keys come to it.
     div()
         .id(SharedString::from(id.to_owned()))
@@ -2532,11 +2537,7 @@ fn attachment_chip(
                 .cursor_pointer()
         })
         .debug_selector(|| "attachment-chip".into())
-        .tooltip(tooltip::text(if image {
-            format!("{path}（押すと表示）")
-        } else {
-            path.to_owned()
-        }))
+        .tooltip(tooltip::text(said))
         .flex()
         .flex_none()
         .max_w_full()
@@ -3592,6 +3593,13 @@ pub(super) fn render_sent(
 ) -> impl IntoElement + use<> {
     let online = files.online;
     let (shown, listed, viewable) = sent_layout(sent);
+    // Those of a format this app does not draw are listed to be saved, under why.
+    let (never, shown): (Vec<_>, Vec<_>) = shown.into_iter().partition(|f| trial::never_drawn(&f.path).is_some());
+    let said = if online {
+        all_never_said(&never)
+    } else {
+        lost_offline(sent).into_iter().map(str::to_owned).collect()
+    };
     let unread = |f: &SentFile| {
         let entry = detail.media.get(f.path.as_str());
         let failed = matches!(entry, Some(MediaEntry::Failed | MediaEntry::Unsupported(_)));
@@ -3614,6 +3622,7 @@ pub(super) fn render_sent(
     let chips: Vec<&SentFile> = if online {
         listed
             .into_iter()
+            .chain(never)
             .chain(shown.iter().copied().filter(|f| unread(f)))
             .collect()
     } else {
@@ -3623,18 +3632,17 @@ pub(super) fn render_sent(
         .flex()
         .flex_col()
         .gap_2()
-        .when_some((!online).then(|| lost_offline(sent)).flatten(), |b, lost| {
-            b.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .tw_text_xs_by(scale)
-                    .text_color(MUTED_FG())
-                    .child(icon("image-off", 14., MUTED_FG()))
-                    .child(lost),
-            )
-        })
+        .children(said.into_iter().map(|said| {
+            div()
+                .debug_selector(|| "sent-said".into())
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .tw_text_xs_by(scale)
+                .text_color(MUTED_FG())
+                .child(icon("image-off", 14., MUTED_FG()))
+                .child(said)
+        }))
         .when(online && shown.len() == 1, |b| b.child(picture(0, shown[0], false)))
         .when(online && shown.len() > 1, |b| {
             b.child(
@@ -3665,7 +3673,9 @@ pub(super) fn render_sent(
                                     .map(|(_, p)| p.as_str() == file.path.as_str()),
                             })
                         };
-                        let id = format!("{key}-file-{i}");
+                        // By its place among the files sent: one that turns out not to be read comes among the others.
+                        let place = sent.files.iter().position(|f| std::ptr::eq(f, *file)).unwrap_or(i);
+                        let id = format!("{key}-file-{place}");
                         let stop = detail.stops.stop(id.clone(), cx);
                         file_chip((&id, &stop), file, press, scale, cx)
                     })),
@@ -3900,6 +3910,22 @@ fn sent_picture(
 /// What there is to say of `image` ([`trial::image_note`]), before what a press of it does.
 fn note_said(image: &Arc<gpui::RenderImage>) -> String {
     trial::image_note(image).map_or_else(String::new, |note| format!("{note}。"))
+}
+
+/// Why this app draws no image of the format of the file at `path`.
+fn never_said(path: &str) -> Option<String> {
+    match trial::never_drawn(path)? {
+        MediaEntry::Unsupported(mime) => Some(not_drawn(&mime)),
+        _ => None,
+    }
+}
+
+/// Why none of `files` is drawn: once for those of the same format.
+fn all_never_said(files: &[&SentFile]) -> Vec<String> {
+    let mut said: Vec<_> = files.iter().filter_map(|f| never_said(&f.path)).collect();
+    said.sort();
+    said.dedup();
+    said.iter().map(|why| format!("{why}。")).collect()
 }
 
 /// Says that an image of type `mime` is not drawn.

@@ -23,7 +23,9 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use gasho_gpui::hub;
 use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
 use image::{Frame, RgbaImage};
-use pixels::{MAX_SIDE, Pixels};
+#[cfg(not(target_os = "macos"))]
+use pixels::MAX_SIDE;
+use pixels::Pixels;
 
 use super::MediaEntry;
 
@@ -113,7 +115,8 @@ fn own_format(bytes: &[u8]) -> Option<ImageFormat> {
 /// reads the others.
 pub(super) fn read(mime: &str, bytes: &[u8], svg: &SvgRenderer) -> Option<MediaEntry> {
     let kind = Kind::of(mime, bytes)?;
-    // A broken file is not to take the app down, whatever a decoder does with it.
+    // A broken file is not to take the app down where a decoder panics. rav1d's panics are not caught here: `avif` keeps
+    // from it what it is known to panic at.
     let image = catch_unwind(AssertUnwindSafe(|| draw(kind, bytes, svg)))
         .unwrap_or_else(|_| Err("its decoder panicked".to_owned()));
     Some(match image {
@@ -136,14 +139,14 @@ fn draw(kind: Kind, bytes: &[u8], svg: &SvgRenderer) -> Result<Arc<RenderImage>,
             ico::Picture::Png(png) => by_gpui(ImageFormat::Png, png),
         },
         Kind::Tiff => {
-            let (width, height) = tiff::size(bytes).ok_or("it has no image")?;
             #[cfg(target_os = "macos")]
             let (image, full) = {
-                let (pixels, full) = image_io::decode(bytes, pixels::longest_side(width, height))?;
+                let (pixels, full) = image_io::decode(bytes)?;
                 (drawn(pixels)?, full)
             };
             #[cfg(not(target_os = "macos"))]
             let (image, full) = {
+                let (width, height) = tiff::size(bytes).ok_or("it has no image")?;
                 let samples = tiff::samples(bytes).ok_or("it has no image")?;
                 // gpui makes room for all of it before it reads any, however large a broken file says it is, and then for
                 // its pixels, of 4 bytes each.
@@ -167,7 +170,7 @@ fn draw(kind: Kind, bytes: &[u8], svg: &SvgRenderer) -> Result<Arc<RenderImage>,
         }
         #[cfg(target_os = "macos")]
         Kind::Avif | Kind::Heic => {
-            let (pixels, full) = image_io::decode(bytes, MAX_SIDE)?;
+            let (pixels, full) = image_io::decode(bytes)?;
             let image = drawn(pixels)?;
             keep_note(&image, 1, full);
             Ok(image)

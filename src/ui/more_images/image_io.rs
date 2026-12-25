@@ -6,6 +6,7 @@
 
 use std::ffi::c_void;
 use std::ptr;
+use std::sync::LazyLock;
 
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
@@ -22,7 +23,7 @@ use core_graphics::image::CGImage;
 use core_graphics::sys::{CGDataProviderRef, CGImageRef};
 use foreign_types::ForeignType;
 
-use super::pixels::Pixels;
+use super::pixels::{Pixels, longest_side};
 
 #[link(name = "ImageIO", kind = "framework")]
 unsafe extern "C" {
@@ -44,10 +45,11 @@ unsafe extern "C" {
     fn CGDataProviderCopyData(provider: CGDataProviderRef) -> CFDataRef;
 }
 
-/// The file's picture, made smaller where its longest side is over `side`; and how large it was, where it is.
-pub(super) fn decode(bytes: &[u8], side: usize) -> Result<(Pixels, Option<(usize, usize)>), String> {
+/// The file's picture, made smaller where it is larger than any drawn; and how large it was, where it is.
+pub(super) fn decode(bytes: &[u8]) -> Result<(Pixels, Option<(usize, usize)>), String> {
     let source = source(bytes).ok_or("ImageIO did not take it")?;
-    let image = picture(&source, side).ok_or("ImageIO did not read it")?;
+    let (width, height) = full_size(&source).ok_or("ImageIO did not read it")?;
+    let image = picture(&source, longest_side(width, height)).ok_or("ImageIO did not read it")?;
     let mut pixels = Pixels::new(image.width(), image.height())?;
     // SAFETY: a constant of CoreGraphics.
     let space = CGColorSpace::create_with_name(unsafe { kCGColorSpaceSRGB }).ok_or("there is no sRGB")?;
@@ -72,24 +74,25 @@ pub(super) fn decode(bytes: &[u8], side: usize) -> Result<(Pixels, Option<(usize
         return Err("ImageIO drew nothing of it".into());
     }
     pixels.unmultiply();
-    let full = full_size(&source).filter(|&(width, height)| width.max(height) > pixels.width.max(pixels.height));
     // As it is turned to be shown.
-    let turned = |(width, height): (usize, usize)| {
-        if (width > height) == (pixels.width > pixels.height) {
-            (width, height)
-        } else {
-            (height, width)
-        }
+    let full = if (width > height) == (pixels.width > pixels.height) {
+        (width, height)
+    } else {
+        (height, width)
     };
-    let full = full.map(turned);
-    Ok((pixels, full))
+    let smaller = pixels.width.max(pixels.height) < width.max(height);
+    Ok((pixels, smaller.then_some(full)))
 }
 
 /// Whether this macOS reads AVIF: it does from 13 on.
 pub(super) fn reads_avif() -> bool {
-    // SAFETY: it gives an array of strings, for the caller to release.
-    let types = unsafe { CFArray::<CFString>::wrap_under_create_rule(CGImageSourceCopyTypeIdentifiers()) };
-    types.iter().any(|kind| *kind == "public.avif")
+    // Asked for once: why an AVIF is not drawn is said in each frame.
+    static READS: LazyLock<bool> = LazyLock::new(|| {
+        // SAFETY: it gives an array of strings, for the caller to release.
+        let types = unsafe { CFArray::<CFString>::wrap_under_create_rule(CGImageSourceCopyTypeIdentifiers()) };
+        types.iter().any(|kind| *kind == "public.avif")
+    });
+    *READS
 }
 
 fn key(name: CFStringRef) -> CFString {
@@ -106,8 +109,8 @@ fn source(bytes: &[u8]) -> Option<CFType> {
     }
 }
 
-/// The picture of `source`. ImageIO turns only a thumbnail as the file says, so it is asked for one as large as the
-/// picture is, made from the picture and not from the small one a camera keeps beside it.
+/// The picture of `source`, its longest side `side`. ImageIO turns only a thumbnail as the file says, so it is asked for
+/// one that large, made from the picture and not from the small one a camera keeps beside it.
 fn picture(source: &CFType, side: usize) -> Option<CGImage> {
     // SAFETY: the constants are ImageIO's; each function is given what it asks for, and the image is released by what it
     // is wrapped in, unless it is null.
