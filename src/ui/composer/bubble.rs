@@ -5,15 +5,17 @@
 //! The bubble over the message box, the one place that says what became of the last input and what to do of it
 //! (4rtofl/Gasho.Epic#1749): one thing at a time, the most pressing first, with a button that closes it. It looks and
 //! moves as the other bubbles ([`super::super::bubble`]), but has its room over the box, in the flow of the screen.
-//! What it tells apart is the color of its mark alone.
+//! What it tells apart is the color of its mark alone. The message box of a plugin's view has the same ([`over_box`]).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gasho_gpui::state::{MachineInfo, RESULT_LOST, SessionInfo, SessionStatus};
-use gpui::{App, Context, Div, FontWeight, Rgba, SharedString, Window, div, prelude::*, px, rgba};
+use gpui::{
+    AnyElement, App, Context, Div, FontWeight, Rgba, SharedString, Stateful, Window, div, prelude::*, px, rgba,
+};
 
-use super::super::anim::HoverColorsExt as _;
+use super::super::anim::{HoverColorsExt as _, Hovered};
 use super::super::bubble::{Arrow, EDGE, GROUND, coming, pointer};
 use super::super::detail::UnsentView;
 use super::super::icons::icon;
@@ -108,6 +110,38 @@ pub(in crate::ui) struct Said {
     pub(in crate::ui) put_back: Option<(SharedString, bool)>,
 }
 
+impl Said {
+    pub(in crate::ui) fn plain(source: Source, text: impl Into<SharedString>) -> Self {
+        Self {
+            source,
+            text: text.into(),
+            put_back: None,
+        }
+    }
+
+    /// That inputs may not have been sent, the first of which the button puts back.
+    pub(in crate::ui) fn unsent(unsent: UnsentView) -> Self {
+        let label = if unsent.count > 1 {
+            format!("入力欄に戻す（残り {} 件）", unsent.count).into()
+        } else {
+            "入力欄に戻す".into()
+        };
+        Self {
+            put_back: Some((label, unsent.can_put_back)),
+            ..Self::plain(Source::Unsent, UNSENT)
+        }
+    }
+}
+
+/// What the buttons of the bubble do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) enum Press {
+    /// Puts the input back in the box.
+    PutBack,
+    /// Closes the bubble, which tells of this.
+    Close(Source),
+}
+
 /// The first of what there is to say over the box of `session`: what was not sent, what may not have been (`unsent`),
 /// what cannot be answered from Gasho, what the last input comes with, then the session's state.
 pub(in crate::ui) fn said(
@@ -117,37 +151,24 @@ pub(in crate::ui) fn said(
     unsent: Option<UnsentView>,
     paged: bool,
 ) -> Option<Said> {
-    let plain = |source, text| Said {
-        source,
-        text,
-        put_back: None,
-    };
     // What else waited as the connection was lost was not refused: it hides no input that may not have been sent, which
     // can be put back.
     let sent_unknown = unsent.is_some() || detail.sent_unknown;
     let error = (detail.error.as_ref()).filter(|error| !(sent_unknown && error.as_str() == RESULT_LOST));
     if let Some(error) = detail.attach_error.as_ref().or(error) {
-        return Some(plain(Source::Failed, error.clone()));
+        return Some(Said::plain(Source::Failed, error.clone()));
     }
     if let Some(unsent) = unsent {
-        let label = if unsent.count > 1 {
-            format!("入力欄に戻す（残り {} 件）", unsent.count).into()
-        } else {
-            "入力欄に戻す".into()
-        };
-        return Some(Said {
-            put_back: Some((label, unsent.can_put_back)),
-            ..plain(Source::Unsent, UNSENT.into())
-        });
+        return Some(Said::unsent(unsent));
     }
     // A chat's is not kept to be put back.
     if detail.sent_unknown {
-        return Some(plain(Source::Unsent, UNSENT.into()));
+        return Some(Said::plain(Source::Unsent, UNSENT));
     }
     let state = State::of(machine, session, paged)
         .filter(|state| detail.closed_state != Some(*state))
-        .map(|state| plain(Source::State(state), state.text(session)));
-    let notice = (detail.notice.clone()).map(|notice| plain(Source::Notice, notice));
+        .map(|state| Said::plain(Source::State(state), state.text(session)));
+    let notice = (detail.notice.clone()).map(|notice| Said::plain(Source::Notice, notice));
     if (state.as_ref()).is_some_and(|said| said.source == Source::State(State::Unanswerable)) {
         state
     } else {
@@ -156,22 +177,50 @@ pub(in crate::ui) fn said(
 }
 
 /// The bubble that says `said`, over the left of the message box; with nothing to say, what it said last as it goes.
-pub(super) fn render(said: Option<Said>, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
+pub(super) fn render(said: Option<Said>, detail: &Detail, cx: &Context<Root>) -> Moving {
+    let transcript = &detail.transcript;
+    let key = format!("composer-bubble-{}-{}", transcript.machine, transcript.session_id).into();
+    over_box(key, said, &detail.last_said, |press, button, enabled| match press {
+        Press::PutBack => (detail.over.stop("bubble-put-back", cx))
+            .button(
+                button,
+                enabled.then(|| act(cx, |this, window, cx| this.put_back_unsent(window, cx))),
+            )
+            .button_outline()
+            .into_any_element(),
+        Press::Close(source) => (detail.over.stop("bubble-close", cx))
+            .button(
+                button,
+                enabled.then(|| act(cx, move |this, _, cx| this.close_said(source, cx))),
+            )
+            .button_outline()
+            .into_any_element(),
+    })
+}
+
+/// The bubble kept by `key` that says `said`, in the room it has over a message box; with nothing to say, `last`, what it
+/// said last, as it goes. `button` makes each of its buttons, drawn already, do what it says, if it does now.
+pub(in crate::ui) fn over_box(
+    key: SharedString,
+    said: Option<Said>,
+    last: &RefCell<Option<Said>>,
+    button: impl FnMut(Press, Hovered<Stateful<Div>>, bool) -> AnyElement,
+) -> Moving {
     let shown = said.is_some();
     if shown {
-        detail.last_said.replace(said);
+        last.replace(said);
     }
-    let transcript = &detail.transcript;
+    let said = last.borrow().clone();
     Moving {
-        key: format!("composer-bubble-{}-{}", transcript.machine, transcript.session_id).into(),
+        key,
         shown,
-        bubble: (detail.last_said.borrow().clone()).map(|said| face(said, shown, detail, cx)),
+        bubble: said.map(|said| face(said, shown, button)),
     }
 }
 
 /// The bubble, there while `shown`, in the room it has over the message box, which goes once it has.
 #[derive(IntoElement)]
-struct Moving {
+pub(in crate::ui) struct Moving {
     key: SharedString,
     shown: bool,
     bubble: Option<Div>,
@@ -188,11 +237,18 @@ impl RenderOnce for Moving {
 
 /// The bubble itself (`padding: 5px 5px 5px 12px`). On its way out, not `shown`, it takes neither the pointer nor the
 /// keys.
-fn face(said: Said, shown: bool, detail: &Detail, cx: &Context<Root>) -> Div {
+fn face(said: Said, shown: bool, mut button: impl FnMut(Press, Hovered<Stateful<Div>>, bool) -> AnyElement) -> Div {
     let Said { source, text, put_back } = said;
+    let mut pressed = |press, drawn: Hovered<Stateful<Div>>, enabled| {
+        if shown {
+            button(press, drawn, enabled)
+        } else {
+            drawn.into_any_element()
+        }
+    };
     let (mark, selector, color) = source.mark();
     let put_back = put_back.map(|(label, enabled)| {
-        let button = div()
+        let drawn = div()
             .id("bubble-put-back")
             .debug_selector(|| "bubble-put-back".into())
             .flex_none()
@@ -210,18 +266,7 @@ fn face(said: Said, shown: bool, detail: &Detail, cx: &Context<Root>) -> Div {
             .hover_now(move |b| if enabled { b.bg(rgba(0xffffff14)) } else { b })
             .when(enabled, |b| b.cursor_pointer())
             .when(!enabled, |b| b.opacity(0.5));
-        if !shown {
-            return button.into_any_element();
-        }
-        detail
-            .over
-            .stop("bubble-put-back", cx)
-            .button(
-                button,
-                enabled.then(|| act(cx, |this, window, cx| this.put_back_unsent(window, cx))),
-            )
-            .button_outline()
-            .into_any_element()
+        pressed(Press::PutBack, drawn, enabled)
     });
     let close = div()
         .id("bubble-close")
@@ -236,14 +281,7 @@ fn face(said: Said, shown: bool, detail: &Detail, cx: &Context<Root>) -> Div {
         .cursor_pointer()
         .child(icon("x", 14., MUTED_FG()))
         .hover_now(|b| b.bg(rgba(0xffffff14)));
-    let close = if shown {
-        (detail.over.stop("bubble-close", cx))
-            .button(close, Some(act(cx, move |this, _, cx| this.close_said(source, cx))))
-            .button_outline()
-            .into_any_element()
-    } else {
-        close.into_any_element()
-    };
+    let close = pressed(Press::Close(source), close, true);
     let arrow = Rc::new(Cell::new(Arrow {
         at: ARROW_AT,
         up: false,

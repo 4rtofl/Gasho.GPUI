@@ -1603,7 +1603,7 @@ impl PluginView {
             Act::Send => self.send_message(cx),
             Act::Interrupt => self.interrupt(cx),
             Act::PutBack => self.of_unsent(Errand::PutBack, cx),
-            Act::CloseUnsent => self.of_unsent(Errand::ForgetUnsent, cx),
+            Act::CloseSaid(source) => self.close_said(source, cx),
             Act::Switch(pick) => {
                 self.close_list(cx);
                 if let Some(talk) = tree.talk() {
