@@ -32,6 +32,7 @@ pub(super) struct Playback {
     frames: u64,
     /// The parts of it read that are near where it is, by their numbers from 0.
     parts: Vec<(u64, Vec<i16>)>,
+    /// Until it is paused, or the device has played its end.
     pub(super) playing: bool,
     /// Why it stopped by itself.
     pub(super) failed: Option<String>,
@@ -46,6 +47,8 @@ pub(super) struct Playback {
     /// and `TAPS / 2`, `along` of the way.
     ready: VecDeque<Frame>,
     along: f64,
+    /// The silent frames the device was given after its end.
+    after: usize,
 }
 
 impl Playback {
@@ -62,6 +65,7 @@ impl Playback {
             follows: 0,
             ready: VecDeque::new(),
             along: 0.,
+            after: 0,
         };
         playback.go_to(0);
         playback
@@ -100,9 +104,10 @@ impl Playback {
         self.failed = Some(why);
     }
 
-    /// Goes to `seconds` from its start, or to its nearest end.
+    /// Goes to `seconds` from its start, or to its nearest end, where it stops at once.
     pub(super) fn seek(&mut self, seconds: f64) {
         self.go_to((seconds * f64::from(self.rate)).round() as u64);
+        self.playing &= self.at < self.frames as f64;
     }
 
     fn go_to(&mut self, frame: u64) {
@@ -110,6 +115,7 @@ impl Playback {
         self.at = frame as f64;
         self.follows = frame as i64;
         self.along = 0.;
+        self.after = 0;
         self.ready.clear();
         self.ready.extend([[0.; 2]; TAPS / 2 - 1]);
     }
@@ -136,17 +142,26 @@ impl Playback {
         self.parts.push((part, samples));
     }
 
-    /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next: silence while it is
-    /// paused, and while the part it is in is being read.
-    pub(super) fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32) {
+    /// Fills `out` with what a device of so many `channels` and of `rate` frames a second plays next, after the `held`
+    /// frames it was given and has yet to play: silence while it is paused, while the part it is in is being read, and
+    /// after its end. It stops once all the device holds is that last silence: a device that is let go plays no more of
+    /// what it holds.
+    pub(super) fn fill(&mut self, out: &mut [f32], channels: usize, rate: u32, held: usize) {
         out.fill(0.);
+        if self.after > 0 && self.after >= held {
+            self.playing = false;
+        }
         let volume = f32::from(self.volume) / 100.;
         for frame in out.chunks_exact_mut(channels.max(1)) {
             if !self.playing {
                 return;
             }
             let Some(sides) = self.next(rate.max(1)) else {
-                return;
+                if self.at < self.frames as f64 {
+                    return;
+                }
+                self.after += 1;
+                continue;
             };
             let [left, right] = sides.map(|side| side * volume);
             match frame {
@@ -195,14 +210,13 @@ impl Playback {
         sum.map(|side| side / weights)
     }
 
-    /// Takes the next 20ms to be played: none when it ended, which stops it, or while they are being read.
+    /// Takes the next 20ms to be played: none when it ended, or while they are being read.
     ///
     /// At another speed than its own, what goes on from the last ones fades into the frames near where it is now that are
     /// most like them (WSOLA): its waves are left out or played again whole, and it stays as high as it was.
     fn take(&mut self) -> Option<()> {
         if self.at >= self.frames as f64 {
             self.at = self.frames as f64;
-            self.playing = false;
             return None;
         }
         let count = i64::from(self.rate / 50).max(1);

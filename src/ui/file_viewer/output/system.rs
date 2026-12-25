@@ -35,11 +35,14 @@ pub(super) fn play(playback: &Shared, stop: &Arc<AtomicBool>) -> Result<(), Stri
     let stream = device
         .build_output_stream(
             config,
-            move |out: &mut [f32], _: &OutputCallbackInfo| {
+            move |out: &mut [f32], info: &OutputCallbackInfo| {
                 if stopped.load(Ordering::Relaxed) {
                     out.fill(0.);
                 } else {
-                    lock(&playing).fill(out, usize::from(config.channels), config.sample_rate);
+                    let when = info.timestamp();
+                    let wait = when.playback.duration_since(when.callback).as_secs_f64();
+                    let held = (wait * f64::from(config.sample_rate)).ceil() as usize;
+                    lock(&playing).fill(out, usize::from(config.channels), config.sample_rate, held);
                 }
             },
             move |error: Error| {

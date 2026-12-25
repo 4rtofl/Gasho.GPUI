@@ -21,13 +21,14 @@ const NO_LIBRARY: &str = "音を出すためのライブラリ（libasound.so.2�
 const STREAM_PLAYBACK: c_int = 0;
 const FORMAT_FLOAT_LE: c_int = 14;
 const ACCESS_RW_INTERLEAVED: c_int = 3;
-/// How much of the sound the device holds, in microseconds.
+/// How much of the sound the device is asked to hold, in microseconds.
 const LATENCY: c_uint = 80_000;
 
 /// `snd_pcm_t *`.
 type Pcm = *mut c_void;
 type Open = unsafe extern "C" fn(*mut Pcm, *const c_char, c_int, c_int) -> c_int;
 type SetParams = unsafe extern "C" fn(Pcm, c_int, c_int, c_uint, c_uint, c_int, c_uint) -> c_int;
+type GetParams = unsafe extern "C" fn(Pcm, *mut c_ulong, *mut c_ulong) -> c_int;
 type Write = unsafe extern "C" fn(Pcm, *const c_void, c_ulong) -> c_long;
 type Recover = unsafe extern "C" fn(Pcm, c_int, c_int) -> c_int;
 type End = unsafe extern "C" fn(Pcm) -> c_int;
@@ -37,6 +38,7 @@ type Said = unsafe extern "C" fn(c_int) -> *const c_char;
 pub(super) struct Alsa {
     open: Open,
     set_params: SetParams,
+    get_params: GetParams,
     write: Write,
     recover: Recover,
     drop: End,
@@ -61,6 +63,7 @@ impl Alsa {
             Ok(Self {
                 open: transmute::<*mut c_void, Open>(find(c"snd_pcm_open")?),
                 set_params: transmute::<*mut c_void, SetParams>(find(c"snd_pcm_set_params")?),
+                get_params: transmute::<*mut c_void, GetParams>(find(c"snd_pcm_get_params")?),
                 write: transmute::<*mut c_void, Write>(find(c"snd_pcm_writei")?),
                 recover: transmute::<*mut c_void, Recover>(find(c"snd_pcm_recover")?),
                 drop: transmute::<*mut c_void, End>(find(c"snd_pcm_drop")?),
@@ -92,10 +95,17 @@ impl Alsa {
         if failed < 0 {
             return Err(self.why(failed));
         }
+        // The frames it holds at most, which are not always as many as it was asked to.
+        let (mut held, mut period) = (0, 0);
+        // SAFETY: the device is open and set, and there is the room for both.
+        let failed = unsafe { (self.get_params)(pcm, &mut held, &mut period) };
+        if failed < 0 {
+            return Err(self.why(failed));
+        }
         // 20ms at a time: the write waits until the device has room for them.
         let mut block = vec![0_f32; (rate as usize / 50 + 1) * 2];
         while !stop.load(Ordering::Relaxed) {
-            lock(playback).fill(&mut block, 2, rate);
+            lock(playback).fill(&mut block, 2, rate, held as usize);
             let mut left = &block[..];
             while !left.is_empty() && !stop.load(Ordering::Relaxed) {
                 // SAFETY: the device is open, and there are as many frames of two samples in `left` as it is told.
