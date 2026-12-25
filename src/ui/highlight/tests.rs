@@ -89,6 +89,14 @@ fn lines_in_colors() -> Vec<usize> {
         .collect()
 }
 
+/// The same lines, each once and in their order, however many times the window was drawn.
+fn lines_in_view() -> Vec<usize> {
+    let mut lines = lines_in_colors();
+    lines.sort_unstable();
+    lines.dedup();
+    lines
+}
+
 /// Some lines of TOML, whose syntax is quick to read, about `bytes` long.
 fn toml(bytes: usize) -> String {
     let mut text = String::with_capacity(bytes + 32);
@@ -227,7 +235,7 @@ fn a_long_file_whose_lines_are_wrapped_has_the_colors_of_those_in_view() {
     let in_colors = |cx: &mut VisualTestContext| {
         laid_out::take();
         root.update(cx, |_, cx| cx.notify());
-        lines_in_colors()
+        lines_in_view()
     };
     let at_top = in_colors(cx);
     assert_eq!(at_top.first(), Some(&0), "{at_top:?}");
@@ -311,7 +319,7 @@ fn a_long_code_block_is_in_its_colors_where_it_is_in_view_alone() {
     cx.run_until_parked();
     laid_out::take();
     reply(&root, cx, &format!("前の文\n\n{text}"));
-    let lines = lines_in_colors();
+    let lines = lines_in_view();
     assert!((10..100).contains(&lines.len()), "{lines:?}");
 }
 

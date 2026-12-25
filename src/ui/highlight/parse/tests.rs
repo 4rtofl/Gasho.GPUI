@@ -165,6 +165,8 @@ fn a_code_block_is_in_the_language_it_is_named_by() {
         (&["kotlin", "kt"], "kt"),
         (&["swift"], "swift"),
         (&["fsharp", "fs", "F#"], "fsx"),
+        (&["sql", "mysql", "postgresql", "postgres", "sqlite"], "sql"),
+        (&["batch", "bat", "cmd"], "bat"),
         // With more after the language: a file, how a doc test runs, the lines marked.
         (&["ts:src/app.ts", "ts,ignore", "ts{1,3}"], "ts"),
     ] {
