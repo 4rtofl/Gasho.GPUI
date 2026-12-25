@@ -21,13 +21,18 @@ const MP4: &[u8] = include_bytes!("../../../../tests/fixtures/video/colors.mp4")
 const TURNED: &[u8] = include_bytes!("../../../../tests/fixtures/video/turned.mp4");
 const HEVC: &[u8] = include_bytes!("../../../../tests/fixtures/video/hevc.mov");
 const OPUS: &[u8] = include_bytes!("../../../../tests/fixtures/video/opus.webm");
-const VIDEOS: [(&str, &[u8]); 4] = [
+const VIDEOS: [(&str, &[u8]); 5] = [
     ("colors.mp4", MP4),
     (
         "colors.mov",
         include_bytes!("../../../../tests/fixtures/video/colors.mov"),
     ),
     ("opus.webm", OPUS),
+    // Its green and its blue are of one cluster, and only the first picture of it needs no other.
+    (
+        "keys.webm",
+        include_bytes!("../../../../tests/fixtures/video/keys.webm"),
+    ),
     (
         "vorbis.webm",
         include_bytes!("../../../../tests/fixtures/video/vorbis.webm"),
@@ -163,6 +168,97 @@ fn a_webm_that_does_not_tell_how_long_it_is_is_as_long_as_it_goes() {
     assert!((2.85..3.1).contains(&facts.length), "{} s", facts.length);
     let picture = reading.picture(Some(2.), 0., WITHIN).unwrap().expect("a picture");
     assert_eq!(color(&picture), "blue");
+}
+
+/// A webm of `seconds` as a browser records one, which tells neither where its clusters are nor how long it is: those of
+/// [`OPUS`], a second each, by turns, each with `apart` bytes of nothing after it that start as a cluster does.
+fn recorded(seconds: usize, apart: usize) -> Vec<u8> {
+    const CLUSTER: [u8; 4] = [0x1f, 0x43, 0xb6, 0x75];
+    let at = |mark: &[u8]| {
+        (OPUS.windows(mark.len()).enumerate())
+            .filter_map(|(at, bytes)| (bytes == mark).then_some(at))
+            .collect::<Vec<_>>()
+    };
+    let clusters = at(&CLUSTER);
+    let index = at(&[0x1c, 0x53, 0xbb, 0x6b]);
+    let ends = [clusters[1], clusters[2], *index.last().unwrap()];
+    let long = |length: usize| ((1 << 56) | length as u64).to_be_bytes();
+
+    let mut video = OPUS[..clusters[0]].to_vec();
+    // Of its `Segment`, the size; and a `Void` in place of its `SeekHead` and of its `Duration`.
+    let segment = at(&[0x18, 0x53, 0x80, 0x67])[0] + 4;
+    video[segment..segment + 8].copy_from_slice(&[1, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
+    let seeks = at(&[0x11, 0x4d, 0x9b, 0x74])[0];
+    video[seeks..seeks + 2].copy_from_slice(&[0xec, video[seeks + 4] + 3]);
+    let duration = at(&[0x44, 0x89, 0x88])[0];
+    video[duration..duration + 2].copy_from_slice(&[0xec, 0x89]);
+    for second in 0..seconds {
+        let (from, end) = (clusters[second % 3], ends[second % 3]);
+        // After its id and its size: when it starts, in 1 or 2 bytes, then its blocks.
+        let from = from + OPUS[from..end].iter().position(|&byte| byte == 0xe7).unwrap();
+        let blocks = from + 2 + usize::from(OPUS[from + 1] & 0x7f);
+        let start = OPUS[from + 2..blocks]
+            .iter()
+            .fold(0, |start, &byte| (start << 8) | u32::from(byte));
+        let start = start + (second - second % 3) as u32 * 1000;
+        video.extend_from_slice(&CLUSTER);
+        video.extend_from_slice(&long(6 + end - blocks));
+        video.extend_from_slice(&[0xe7, 0x84]);
+        video.extend_from_slice(&start.to_be_bytes());
+        video.extend_from_slice(&OPUS[blocks..end]);
+        video.push(0xec);
+        video.extend_from_slice(&long(apart));
+        video.extend_from_slice(&CLUSTER);
+        video.resize(video.len() + apart - CLUSTER.len(), 0);
+    }
+    video
+}
+
+#[test]
+fn a_recorded_webm_is_as_long_as_it_goes_whatever_is_after_its_last_picture() {
+    for apart in [100, 5 << 20] {
+        let (_, facts) = read(&recorded(3, apart)).unwrap();
+        assert!((2.85..3.1).contains(&facts.length), "{} s", facts.length);
+    }
+}
+
+// It was read from its start to where it was gone to, some of it many times over.
+#[test]
+fn a_recorded_webm_is_gone_to_the_end_of_without_what_is_before_being_read() {
+    let video = recorded(120, 1 << 20);
+    let size = video.len() as u64;
+    let (parts, asked) = parts(video);
+    let (mut reading, facts) = read_parts(parts, size).unwrap();
+    assert!((119.8..120.1).contains(&facts.length), "{} s", facts.length);
+    for (at, shown, of) in [
+        (110.55, 110.5, "blue"),
+        (61.15, 61.1, "green"),
+        (90.05, 90., "red"),
+        (0., 0., "red"),
+    ] {
+        let picture = reading.picture(Some(at), 0., WITHIN).unwrap().expect("a picture");
+        assert!(near(picture.at, shown), "at {at}: {}", picture.at);
+        assert_eq!(color(&picture), of, "at {at}");
+    }
+    let sound = reading.sound(100 * 48_000 / SOUND_PART).unwrap();
+    let silent = sound
+        .chunks(9600)
+        .filter(|some| some.iter().all(|side| side.unsigned_abs() < 2000));
+    assert_eq!(silent.count(), 0, "it is heard all along");
+    let asked = asked.load(Ordering::Relaxed);
+    assert!(asked < size / 2, "{asked} bytes of {size}");
+}
+
+#[test]
+fn a_sound_that_tells_a_rate_no_device_has_is_not_played() {
+    let (_, vorbis) = VIDEOS.iter().find(|(name, _)| *name == "vorbis.webm").unwrap();
+    let mut video = vorbis.to_vec();
+    // Its head: a 1, its name, a version of 4 bytes, the channels, then the frames a second.
+    let head = video.windows(7).position(|seven| seven == b"\x01vorbis").unwrap();
+    video[head + 12..head + 16].copy_from_slice(&0x7fff_ffff_u32.to_le_bytes());
+    let (_, facts) = read(&video).unwrap();
+    assert_eq!(facts.rate, None);
+    assert!(facts.mute.is_some());
 }
 
 // Condition 2.
