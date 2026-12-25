@@ -110,11 +110,11 @@ impl Limit {
 
     /// What comes of the session that is not handed over. gasho-daemon does not go on with it by itself once the limit
     /// starts again.
-    pub fn staying(&self) -> &'static str {
+    pub fn staying(&self, now: f64) -> &'static str {
         match (self.kind, self.resets_at) {
-            (LimitKind::Near, _) => "この会話のまま続けられます",
-            (LimitKind::Reached, Some(_)) => "リセットのあと、この会話で続けられます",
             (LimitKind::Reached, None) => "また使えるようになったら、この会話で続けられます",
+            (LimitKind::Reached, Some(at)) if at > now => "リセットのあと、この会話で続けられます",
+            (LimitKind::Near | LimitKind::Reached, _) => "この会話のまま続けられます",
         }
     }
 }

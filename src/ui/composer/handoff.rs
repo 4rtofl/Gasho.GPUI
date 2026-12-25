@@ -23,8 +23,13 @@ const ABOUT: &str = concat!(
 );
 const NONE_CAN: &str =
     "いま引き継げるモデルがありません。どれも、使えないか、利用枠が残り少なくなっています。この会話は残ります。";
-/// How much of the window the models may take: the rest of them scroll.
+/// How much of the window the models may take: the rest of them scroll…
 const MODELS: f32 = 0.2;
+/// …with this left in a low one for what is over the conversation, some lines of it, the rest of the card and the box to
+/// write in…
+const REST: f32 = 600.;
+/// …but no less than a model, with the space under it.
+const ROW: f32 = 46.;
 /// What is said at the left of the buttons goes over them where it would be narrower.
 const SAID: f32 = 240.;
 
@@ -259,7 +264,7 @@ fn render_models(
     });
     div()
         .id("handoff-models")
-        .max_h(tall * MODELS)
+        .max_h((tall * MODELS).min(tall - px(REST)).max(px(ROW)))
         .scroll_down()
         .track_scroll(&card.scroll)
         .flex()
@@ -307,6 +312,7 @@ fn render_foot(
         Step::Sending { hands_over: true, .. } => "引き継いでいます…",
         _ => "引き継いで続行",
     };
+    let staying = handoff.limit.staying(now_ms());
     let keep_look = if picked.is_some() { Look::Quiet } else { Look::Secondary };
     div()
         .flex_none()
@@ -328,8 +334,8 @@ fn render_foot(
                     .child(why.clone()),
                 (_, Some(_)) => said
                     .text_color(NEUTRAL_500())
-                    .child(format!("「切り替えない」なら、{}", handoff.limit.staying())),
-                (_, None) => said.text_color(NEUTRAL_500()).child(handoff.limit.staying()),
+                    .child(format!("「切り替えない」なら、{staying}")),
+                (_, None) => said.text_color(NEUTRAL_500()).child(staying),
             }
         }))
         .child(

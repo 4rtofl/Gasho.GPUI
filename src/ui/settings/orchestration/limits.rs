@@ -18,6 +18,8 @@ const ABOUT: &str = concat!(
 );
 const WORKER_ABOUT: &str = "この割合まで使うと、作業を自動で役割の次の候補に替えます";
 const COMMANDER_ABOUT: &str = "この割合まで使うと、ほかのモデルに引き継ぐかを、会話の画面で確かめます";
+/// The width of the fields: 「90%（既定）」 is on one line in their lists too.
+const SHARE: f32 = 136.;
 
 /// The card; none where no gasho-daemon takes them, or gasho-hub does not keep them.
 pub(super) fn card(drawn: &Drawn) -> Option<Div> {
@@ -77,7 +79,7 @@ fn row(of: LimitOf, built_in: &DefaultLimits, drawn: &Drawn) -> Div {
             .child(
                 div()
                     .debug_selector(move || format!("orchestration-limit-{key}-{now}"))
-                    .w(px(EFFORT))
+                    .w(px(SHARE))
                     .child(field),
             )
             .child(div().text_color(MUTED_FG()).child(about)),
