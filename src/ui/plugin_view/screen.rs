@@ -93,7 +93,7 @@ impl Root {
         }
     }
 
-    fn plugin_toast(&mut self, message: String, cx: &mut Context<Self>) {
+    pub(super) fn plugin_toast(&mut self, message: String, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         let toasts = &mut live.plugin_views.toasts;
         toasts.said += 1;

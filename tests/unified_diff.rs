@@ -111,6 +111,23 @@ fn a_file_after_a_hunk_cut_short_is_one_of_its_own() {
     assert_eq!(said, [("x", 0, 1), ("y", 1, 1)]);
 }
 
+/// The lines after the last number there is have none, on either side, and are still there.
+#[test]
+fn a_line_past_the_last_number_has_none() {
+    let last = Some(u32::MAX);
+    let both = |line: &str| {
+        let files = read(&format!("@@ -4294967295,2 +4294967295,2 @@\n{line}one\n{line}two\n"));
+        assert_eq!((files.len(), files[0].last_number()), (1, last), "{line:?}");
+        let lines = &files[0].lines[1..];
+        let texts: Vec<_> = lines.iter().map(|line| line.text.clone()).collect();
+        assert_eq!(texts, ["one", "two"], "{line:?}");
+        lines.iter().map(|line| (line.old, line.new)).collect::<Vec<_>>()
+    };
+    assert_eq!(both("+"), [(None, last), (None, None)]);
+    assert_eq!(both("-"), [(last, None), (None, None)]);
+    assert_eq!(both(" "), [(last, last), (None, None)]);
+}
+
 #[test]
 fn a_path_git_quotes_is_read_as_it_is() {
     let files = read("--- \"a/\\346\\226\\207.md\"\n+++ \"b/\\346\\226\\207.md\"\n@@ -1 +1 @@\n-a\n+b");

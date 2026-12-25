@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_tree::{Dropped, NodeId, Part, SessionRef, Tree, ViewState};
 use gasho_gpui::state::{ClientToHub, CommandResult, HubToClient, NOT_CONNECTED};
 use gpui::{App, AppContext, Context, Entity, FocusHandle};
@@ -16,39 +17,65 @@ use gpui::{App, AppContext, Context, Entity, FocusHandle};
 use super::super::input::{InputEvent, TextInput};
 use super::super::pickers::{self, Pick, Switches};
 use super::super::plugin_tree_view::{
-    By, Carried, Kept, Shell, Talk, Way, carried_on, may_not_send, page_of, talkable,
+    By, Carried, Kept, Shell, Talk, Way, carried_on, may_not_send, not_sent, page_of, talkable,
 };
 use super::super::{Link, Loading, MAX_INPUT, Picks, Root, Screen, over_limit, terminal};
 use super::view::Said;
-use super::{PluginView, Views};
+use super::{PluginView, Views, plugin};
 
 /// What a view has [`Root`] do.
 #[derive(Clone)]
 pub(super) enum Errand {
     /// Asks gasho-hub for a page of its conversation.
     Read(ClientToHub),
-    /// Sends the message of this number to the session, switched to what was picked for it with `switches`.
+    /// Sends the message of this number from the conversation, its session switched to what was picked for it with
+    /// `switches`.
     Send {
-        session: SessionRef,
+        from: Sender,
         n: u64,
         text: String,
         switches: bool,
     },
     /// What the session is switched to with the next message picked.
     Switch(SessionRef, Pick),
-    Interrupt(SessionRef),
+    /// Stops the session of the conversation.
+    Interrupt(Sender),
     OpenSession(SessionRef),
     /// Opens the worktree of this key.
     OpenWorktree(String),
 }
 
+/// The conversation of a view something is sent from. The view may show another by the time it is answered, of another
+/// session or of the same one again: the answer is not that one's.
+#[derive(Clone)]
+pub(super) struct Sender {
+    /// Its [`Talk::mark`].
+    talk: Rc<()>,
+    session: SessionRef,
+}
+
+impl Sender {
+    fn of(talk: &Talk) -> Self {
+        Self {
+            talk: talk.mark.clone(),
+            session: talk.session.clone(),
+        }
+    }
+
+    /// The conversation, if it is still the one kept.
+    fn among<'a>(&self, kept: &'a mut Option<Talk>) -> Option<&'a mut Talk> {
+        kept.as_mut().filter(|talk| Rc::ptr_eq(&talk.mark, &self.talk))
+    }
+}
+
 /// What was sent to a session from a view, and is not answered yet.
 struct FromView {
-    /// The view.
+    /// The view, and its plugin.
     instance: String,
-    /// The number of the message; none for the session stopped.
-    n: Option<u64>,
-    session: SessionRef,
+    plugin: String,
+    from: Sender,
+    /// The message and its number; none for the session stopped.
+    message: Option<(u64, String)>,
     /// What was picked as it was sent.
     picks: Picks,
 }
@@ -137,10 +164,10 @@ impl PluginView {
             match &talk.input {
                 Some(input) => input.update(cx, |input, cx| input.set_placeholder(placeholder, cx)),
                 None => {
-                    let draft = (self.drafts.iter())
-                        .find(|(of, _)| *of == talk.session)
-                        .map_or("", |(_, text)| text.as_str());
-                    let input = cx.new(|cx| TextInput::new(true, draft, placeholder, cx).prompt().pass_tab());
+                    let draft = (self.drafts.iter().position(|(of, _)| *of == talk.session))
+                        .map(|at| self.drafts.swap_remove(at).1)
+                        .unwrap_or_default();
+                    let input = cx.new(|cx| TextInput::new(true, &draft, placeholder, cx).prompt().pass_tab());
                     self.box_said = Some(cx.subscribe(&input, |view, _, event: &InputEvent, cx| match event {
                         InputEvent::Submit => view.send_message(cx),
                         _ => cx.notify(),
@@ -230,12 +257,12 @@ impl PluginView {
         }
         let text = text.trim().to_owned();
         let n = talk.send(text.clone());
-        let session = talk.session.clone();
+        let from = Sender::of(talk);
         drop(kept);
         input.update(cx, |input, cx| input.set_text("", cx));
         let switches = self.has_pickers();
         cx.emit(Said::Errand(Errand::Send {
-            session,
+            from,
             n,
             text,
             switches,
@@ -243,9 +270,9 @@ impl PluginView {
     }
 
     pub(super) fn interrupt(&mut self, cx: &mut Context<Self>) {
-        let session = self.kept.talk.borrow().as_ref().map(|talk| talk.session.clone());
-        if let Some(session) = session {
-            cx.emit(Said::Errand(Errand::Interrupt(session)));
+        let from = self.kept.talk.borrow().as_ref().map(Sender::of);
+        if let Some(from) = from {
+            cx.emit(Said::Errand(Errand::Interrupt(from)));
         }
     }
 
@@ -258,28 +285,54 @@ impl PluginView {
         }
     }
 
-    /// The message `n` of its box (none: the session stopped from it) was answered.
-    fn message_said(&mut self, n: Option<u64>, result: &CommandResult, cx: &mut Context<Self>) {
+    /// The `message` sent from its conversation `from` (none: the session stopped from it) was answered. Why, where it
+    /// was not taken and nothing in the view says so.
+    fn message_said(
+        &mut self,
+        from: &Sender,
+        message: Option<&(u64, String)>,
+        result: &CommandResult,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
         let now = gasho_gpui::usage::now_ms();
-        let mut kept = self.kept.talk.borrow_mut();
-        let Some(talk) = kept.as_mut() else { return };
         cx.notify();
-        let Some(n) = n else {
-            if !result.ok {
+        let mut kept = self.kept.talk.borrow_mut();
+        let talk = from.among(&mut kept);
+        let goes_on = talk.is_some();
+        let Some((n, text)) = message else {
+            if let Some(talk) = talk.filter(|_| !result.ok) {
                 let why = result.error.clone().unwrap_or_else(|| "止められませんでした。".into());
                 talk.say(why, true);
             }
-            return;
+            return None;
         };
-        let back = talk.answered(n, result, now);
-        let input = talk.input.clone();
-        drop(kept);
-        // What was not taken is in the box again, unless something else is being written.
-        if let (Some(text), Some(input)) = (back, input)
-            && input.read(cx).text().is_empty()
-        {
-            input.update(cx, |input, cx| input.set_text(&text, cx));
+        match talk {
+            // It is taken, or the conversation has it.
+            Some(talk) => {
+                talk.answered(*n, result, now)?;
+            }
+            None if result.ok => return None,
+            None => {}
         }
+        // What was not taken is in the box of its session again, unless something else is being written there.
+        let shown = kept.as_mut().filter(|talk| talk.session == from.session);
+        if let Some(talk) = shown
+            && let Some(input) = talk.input.clone()
+        {
+            if !input.read(cx).text().is_empty() {
+                return (!goes_on).then(|| not_sent(result));
+            }
+            talk.say(not_sent(result), true);
+            drop(kept);
+            input.update(cx, |input, cx| input.set_text(text, cx));
+            return None;
+        }
+        // Or it waits for the view to have that box again.
+        drop(kept);
+        if !self.drafts.iter().any(|(of, _)| *of == from.session) {
+            self.drafts.push((from.session.clone(), text.clone()));
+        }
+        Some(not_sent(result))
     }
 
     pub(super) fn dropped(&mut self, tree: &Tree, id: NodeId, dropped: &Dropped, cx: &mut Context<Self>) {
@@ -536,9 +589,9 @@ impl Root {
     pub(super) fn plugin_sends_lost(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         for sent in std::mem::take(&mut live.plugin_views.sends.0).into_values() {
-            if let (Some(view), Some(n)) = (live.plugin_views.get(&sent.instance), sent.n) {
+            if let (Some(view), Some((n, _))) = (live.plugin_views.get(&sent.instance), sent.message) {
                 view.update(cx, |view, cx| {
-                    if let Some(talk) = view.kept.talk.borrow_mut().as_mut() {
+                    if let Some(talk) = sent.from.among(&mut view.kept.talk.borrow_mut()) {
                         talk.unanswered(n);
                     }
                     cx.notify();
@@ -570,25 +623,25 @@ impl Root {
                 }
             }
             Errand::Send {
-                session,
+                from,
                 n,
                 text,
                 switches,
             } => {
                 let via = Some(view.read(cx).key.plugin.clone());
                 let picks = if switches {
-                    self.plugin_picks(&session)
+                    self.plugin_picks(&from.session)
                 } else {
                     Picks::default()
                 };
                 let switches = self
                     .live_mut()
-                    .and_then(|live| live.machines.session(&session.machine, &session.session_id))
+                    .and_then(|live| (live.machines).session(&from.session.machine, &from.session.session_id))
                     .map_or_else(Switches::default, |(machine, session)| {
                         pickers::switches(machine, session, &picks)
                     });
-                let from = (session, Some(n), picks);
-                self.send_from_view(view, from, cx, |request_id, machine, session_id| {
+                let message = Some((n, text.clone()));
+                self.send_from_view(view, from, message, picks, cx, |request_id, machine, session_id| {
                     ClientToHub::SessionInput {
                         request_id,
                         machine,
@@ -605,10 +658,12 @@ impl Root {
                     }
                 });
             }
-            Errand::Interrupt(session) => {
+            Errand::Interrupt(from) => {
                 self.send_from_view(
                     view,
-                    (session, None, Picks::default()),
+                    from,
+                    None,
+                    Picks::default(),
                     cx,
                     |request_id, machine, session_id| ClientToHub::SessionInterrupt {
                         request_id,
@@ -642,12 +697,14 @@ impl Root {
         self.kept_picks.entry(key).or_default()
     }
 
-    /// Sends what `make` makes to `session` from the message box of `view`, as its message `n`, with `picks` picked,
-    /// where its plugin may: or the view says why it was not.
+    /// Sends what `make` makes to the session of `from`, the conversation of `view`, as its `message`, with `picks`
+    /// picked, where its plugin may: or the view says why it was not.
     fn send_from_view(
         &mut self,
         view: &Entity<PluginView>,
-        (session, n, picks): (SessionRef, Option<u64>, Picks),
+        from: Sender,
+        message: Option<(u64, String)>,
+        picks: Picks,
         cx: &mut Context<Self>,
         make: impl FnOnce(String, String, String) -> ClientToHub,
     ) {
@@ -657,24 +714,26 @@ impl Root {
             let view = view.read(cx);
             (view.instance.clone(), view.key.plugin.clone())
         };
-        let refused = match (may_not_send(live, &plugin), talkable(live, &session)) {
+        let session = &from.session;
+        let refused = match (may_not_send(live, &plugin), talkable(live, session)) {
             (Some(why), _) | (None, Err(why)) => Some(why),
             (None, Ok((machine, _))) if !machine.connected => Some("working server がオフラインです。".into()),
             _ if !matches!(live.link, Link::Online) => Some(NOT_CONNECTED.into()),
             _ => None,
         };
         let refused = refused.or_else(|| {
-            let message = make(request_id.clone(), session.machine.clone(), session.session_id.clone());
-            live.send(&message).err().map(|error| error.to_string())
+            let wire = make(request_id.clone(), session.machine.clone(), session.session_id.clone());
+            live.send(&wire).err().map(|error| error.to_string())
         });
+        let sent = FromView {
+            instance,
+            plugin,
+            from,
+            message,
+            picks,
+        };
         match refused {
             None => {
-                let sent = FromView {
-                    instance,
-                    n,
-                    session,
-                    picks,
-                };
                 live.plugin_views.sends.0.insert(request_id, sent);
             }
             Some(why) => {
@@ -683,8 +742,29 @@ impl Root {
                     error: Some(why),
                     ..CommandResult::default()
                 };
-                view.update(cx, |view, cx| view.message_said(n, &result, cx));
+                self.plugin_send_said(&sent, &result, cx);
             }
+        }
+    }
+
+    /// What was `sent` was answered: its view takes it. A notice says why it was not taken, where the view does not.
+    fn plugin_send_said(&mut self, sent: &FromView, result: &CommandResult, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else { return };
+        let why = match live.plugin_views.get(&sent.instance) {
+            Some(view) => view.update(cx, |view, cx| {
+                let why = view.message_said(&sent.from, sent.message.as_ref(), result, cx);
+                if result.ok && sent.message.is_some() {
+                    view.message_taken(&sent.from.session, cx);
+                }
+                why
+            }),
+            // The view is closed.
+            None => (sent.message.is_some() && !result.ok).then(|| not_sent(result)),
+        };
+        if let Some(why) = why {
+            let name = plugin(live, &sent.plugin).map_or(sent.plugin.as_str(), PluginInfo::name);
+            let words = format!("{name}：{why}");
+            self.plugin_toast(words, cx);
         }
     }
 
@@ -697,19 +777,11 @@ impl Root {
                 let Some(sent) = live.plugin_views.sends.0.remove(request_id) else {
                     return false;
                 };
-                let view = live.plugin_views.get(&sent.instance).cloned();
                 if result.ok && !result.unapplied.is_empty() {
-                    self.picks_of(&sent.session)
+                    self.picks_of(&sent.from.session)
                         .not_switched(&sent.picks, &result.unapplied);
                 }
-                if let Some(view) = view {
-                    view.update(cx, |view, cx| {
-                        view.message_said(sent.n, result, cx);
-                        if result.ok && sent.n.is_some() {
-                            view.message_taken(&sent.session, cx);
-                        }
-                    });
-                }
+                self.plugin_send_said(&sent, result, cx);
                 return true;
             }
             HubToClient::TranscriptPage {

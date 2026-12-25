@@ -302,6 +302,177 @@ fn a_message_with_no_answer_is_said_to_be_sent_or_not() {
     assert_eq!(again, None);
 }
 
+/// The view goes to the message box of the session `id`.
+fn goes_to(
+    root: &Entity<Root>,
+    view: &Entity<PluginView>,
+    sent: &impl Fn() -> Option<Value>,
+    id: &str,
+    cx: &mut VisualTestContext,
+) {
+    while sent().is_some() {}
+    shows(root, view, sent, of(&[message_input("i", id)]), cx);
+}
+
+/// `text` is sent from its message box: what gasho-hub is sent.
+fn sends(
+    root: &Entity<Root>,
+    view: &Entity<PluginView>,
+    sent: &impl Fn() -> Option<Value>,
+    text: &str,
+    cx: &mut VisualTestContext,
+) -> Value {
+    let at = control(view, "field", "i", cx);
+    click(root, at, cx);
+    cx.simulate_input(text);
+    cx.simulate_keystrokes("enter");
+    let wire = next(sent, "session.input");
+    assert_eq!(wire["text"], text);
+    wire
+}
+
+/// What was sent as `wire` is answered with `result`.
+fn answers(root: &Entity<Root>, wire: &Value, result: Value, cx: &mut VisualTestContext) {
+    let message = json!({"type": "command.result", "machine": "m1", "requestId": wire["requestId"], "result": result});
+    says(root, message, cx);
+    redraw(root, cx);
+}
+
+fn refused() -> Value {
+    json!({"ok": false, "error": "受け取れません"})
+}
+
+/// The messages sent in the conversation it shows, and whether each was taken; and what it says came of them.
+fn talk(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> (Vec<(String, bool)>, Option<String>) {
+    view.read_with(cx, |view, _| view.kept.talk.borrow().as_ref().unwrap().sent_for_test())
+}
+
+fn waiting(text: &str) -> Vec<(String, bool)> {
+    vec![(text.to_owned(), false)]
+}
+
+/// 4rtofl/Gasho.GPUI#841 (4): a message refused once the view shows another session is none of that one's: it waits in
+/// its own box, and a notice says why.
+#[test]
+fn a_message_refused_once_another_session_is_shown_waits_in_its_own_box() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    let view = showing(&root, &sent, of(&[message_input("i", "s2")]), cx);
+    let first = sends(&root, &view, &sent, "一", cx);
+    goes_to(&root, &view, &sent, "s1", cx);
+    let second = sends(&root, &view, &sent, "二", cx);
+    assert_eq!(
+        (&first["sessionId"], &second["sessionId"]),
+        (&json!("s2"), &json!("s1"))
+    );
+    answers(&root, &first, refused(), cx);
+    assert_eq!(talk(&view, cx), (waiting("二"), None));
+    assert_eq!(typed(&view, cx), "");
+    assert!(written.drew("p：受け取れません"));
+    let unsent = |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.written(cx));
+    assert!(unsent(cx));
+
+    goes_to(&root, &view, &sent, "s2", cx);
+    assert_eq!(typed(&view, cx), "一");
+    let at = control(&view, "field", "i", cx);
+    click(&root, at, cx);
+    cx.simulate_keystrokes("enter");
+    assert_eq!(next(&sent, "session.input")["text"], "一");
+    assert!(!unsent(cx), "sent");
+}
+
+/// 4rtofl/Gasho.GPUI#841 (4): one refused once its session is shown again is back in the box, unless something else is
+/// being written there; what was sent since goes on.
+#[test]
+fn a_message_refused_once_its_session_is_shown_again_is_back_in_the_box() {
+    for writing in ["", "書きかけ"] {
+        let (written, mut app) = written();
+        let (root, cx, sent) = embedding(&mut app);
+        let view = showing(&root, &sent, of(&[message_input("i", "s2")]), cx);
+        let first = sends(&root, &view, &sent, "一", cx);
+        goes_to(&root, &view, &sent, "s1", cx);
+        goes_to(&root, &view, &sent, "s2", cx);
+        sends(&root, &view, &sent, "二", cx);
+        cx.simulate_input(writing);
+        answers(&root, &first, refused(), cx);
+        let (goes_on, said) = talk(&view, cx);
+        assert_eq!(goes_on, waiting("二"));
+        let noticed = written.drew("p：受け取れません");
+        if writing.is_empty() {
+            assert_eq!(typed(&view, cx), "一");
+            assert_eq!((said.as_deref(), noticed), (Some("受け取れません"), false));
+        } else {
+            assert_eq!(typed(&view, cx), writing);
+            assert_eq!((said, noticed), (None, true));
+        }
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#841 (4): one taken once the view shows another session is not taken for that one's.
+#[gpui::test]
+fn a_message_taken_once_another_session_is_shown_is_not_that_one_s(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let view = showing(&root, &sent, of(&[message_input("i", "s2")]), cx);
+    let first = sends(&root, &view, &sent, "一", cx);
+    goes_to(&root, &view, &sent, "s1", cx);
+    let second = sends(&root, &view, &sent, "二", cx);
+    answers(&root, &first, json!({"ok": true, "warning": "気をつけて"}), cx);
+    assert_eq!(talk(&view, cx), (waiting("二"), None));
+    answers(&root, &second, json!({"ok": true}), cx);
+    assert_eq!(talk(&view, cx), (vec![("二".into(), true)], None));
+}
+
+/// 4rtofl/Gasho.GPUI#841 (4): neither is said under the message box of another session: that one could not be stopped,
+/// nor that the connection ended before the answer to what was sent to it.
+#[test]
+fn what_came_of_a_session_is_not_said_of_the_one_shown_since() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    let view = showing(&root, &sent, of(&[message_input("i", "s2")]), cx);
+    view.update(cx, |view, cx| view.interrupt(cx));
+    let stop = next(&sent, "session.interrupt");
+    goes_to(&root, &view, &sent, "s1", cx);
+    answers(&root, &stop, json!({"ok": false}), cx);
+    assert_eq!(talk(&view, cx), (Vec::new(), None));
+
+    goes_to(&root, &view, &sent, "s2", cx);
+    sends(&root, &view, &sent, "一", cx);
+    goes_to(&root, &view, &sent, "s1", cx);
+    root.update(cx, |root, cx| {
+        root.ws_event(ws::Event::Reconnecting { error: String::new() }, cx);
+    });
+    redraw(&root, cx);
+    assert_eq!(talk(&view, cx), (Vec::new(), None));
+    assert!(!written.drew("止められませんでした。"));
+    assert!(!written.drew("接続が切れたので、送れたかが分かりません。会話で確かめてください。"));
+}
+
+/// 4rtofl/Gasho.GPUI#841 (4): a message refused where its box is no longer shown is not dropped without a word: it is in
+/// the box once that is back, and a view closed meanwhile has a notice say why.
+#[test]
+fn a_message_refused_with_its_box_gone_is_told_of() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = embedding(&mut app);
+    let view = showing(&root, &sent, of(&[message_input("i", "s2")]), cx);
+    let first = sends(&root, &view, &sent, "一", cx);
+    while sent().is_some() {}
+    shows(&root, &view, &sent, of(&[on_session("c", "transcript", "s2")]), cx);
+    answers(&root, &first, refused(), cx);
+    assert!(written.drew("p：受け取れません"));
+    goes_to(&root, &view, &sent, "s2", cx);
+    assert_eq!(typed(&view, cx), "一");
+
+    let at = control(&view, "field", "i", cx);
+    click(&root, at, cx);
+    cx.simulate_keystrokes("enter");
+    let again = next(&sent, "session.input");
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+    assert!(!bubble_open(&root, cx));
+    answers(&root, &again, json!({"ok": false, "error": "もうありません"}), cx);
+    assert!(written.drew("p：もうありません"));
+}
+
 /// 4rtofl/Gasho.GPUI#841 (5): the conversation of a view, and what is being written in its message box, are apart from
 /// those of the session's own screen, open on the same session.
 #[test]

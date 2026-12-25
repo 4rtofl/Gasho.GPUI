@@ -51,7 +51,7 @@ pub(super) use board::{By, Carried, Pull, Pulled, Way, carried_on, wide};
 pub(super) use kept::{Kept, Open, Shell};
 pub(super) use layout::Placed;
 use long::{LONG, Long};
-pub(super) use talk::{Talk, may_not_send, page_of, talkable};
+pub(super) use talk::{Talk, may_not_send, not_sent, page_of, talkable};
 pub(super) use texts::data_image;
 pub(super) use windows::{Pick, WINDOW_PRIORITY, opener_of, window_stop};
 
