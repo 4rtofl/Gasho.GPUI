@@ -215,6 +215,7 @@ fn solids_that_turn_are_held_still() {
 fn solids_held_as_the_page_is_turned_are_let_go() {
     let mut app = TestAppContext::single();
     let (root, cx) = paged(&mut app, HELIX);
+    assert!(is_shown(cx, "g2-card"), "it is read");
     let go_on = |cx: &mut VisualTestContext| {
         for _ in 0..4 {
             frame(cx, 50);
@@ -484,6 +485,7 @@ fn solids_are_cut_at_their_frame() {
     </Scene>
     <Text>すぐ下の文</Text>
   </Stack>
+  <Text>{`選んだもの：${on}`}</Text>
 </Card>"#;
     /// What is seen of each box painted whose size and border are as `is` says, all in pixels.
     fn painted(cx: &mut VisualTestContext, is: impl Fn(gpui::Size<Pixels>, Pixels) -> bool) -> Vec<Bounds<Pixels>> {
@@ -512,6 +514,7 @@ fn solids_are_cut_at_their_frame() {
     for width in [500., 1400.] {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &OUT.replace('印', &"印".repeat(150)));
+        assert!(is_shown(cx, "g2-card"), "it is read");
         wide(&root, cx, width);
         until_still(cx);
         let frame = shown(cx, "g2-scene-0");
