@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 use gasho_gpui::dashboard::grouped;
 use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
 use gpui::{
-    Bounds, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent,
-    Pixels, Point, RenderImage, ScrollEvent, SharedString, Task, canvas, div, img, prelude::*, px,
+    Bounds, Context, CursorStyle, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    PinchEvent, Pixels, Point, RenderImage, ScrollEvent, SharedString, Task, TouchPhase, canvas, div, img, prelude::*,
+    px,
 };
 use image::{Frame as ImageFrame, RgbaImage};
 
@@ -76,6 +77,8 @@ pub(super) struct ModelPane {
     stage: Option<(Bounds<Pixels>, f32)>,
     /// Where the pointer was as the model is dragged.
     drag: Option<Point<Pixels>>,
+    /// How far apart the fingers that pinch are, to how far they were at first.
+    pinched: f32,
     drawn: Option<(Look, Arc<RenderImage>)>,
     drawing: Option<Drawing>,
 }
@@ -105,6 +108,7 @@ impl ModelPane {
             model: Arc::new(model),
             stage: None,
             drag: None,
+            pinched: 1.,
             drawn: None,
             drawing: None,
         }
@@ -177,6 +181,20 @@ impl ModelPane {
         self.drawing.as_ref().is_some_and(|drawing| drawing.fine)
     }
 
+    /// How many times as large `event` makes the model. Its delta is of how far apart the fingers were before, but on
+    /// Linux of how far they were at first.
+    fn pinched(&mut self, event: &PinchEvent) -> f32 {
+        if !cfg!(target_os = "linux") {
+            return 1. + event.delta;
+        }
+        if event.phase == TouchPhase::Started {
+            self.pinched = 1.;
+        }
+        let before = self.pinched;
+        self.pinched = (before + event.delta).max(0.01);
+        self.pinched / before
+    }
+
     /// How deep, how wide and how high it is.
     fn size(&self) -> String {
         let [width, height, depth] = self.model.size.map(length);
@@ -186,7 +204,7 @@ impl ModelPane {
 
     pub(super) fn render(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
         let root = cx.entity().downgrade();
-        let dragged = root.clone();
+        let (dragged, pinched) = (root.clone(), root.clone());
         div()
             .id("file-viewer-model")
             .debug_selector(|| "file-viewer-model".into())
@@ -214,10 +232,18 @@ impl ModelPane {
                         cx.defer(move |cx| {
                             let _ = root.update(cx, |this, cx| this.viewed_model_laid_out(bounds, device, cx));
                         });
+                        window.insert_hitbox(bounds, HitboxBehavior::Normal)
                     },
-                    // Wherever the pointer goes in the window, until the button is let go of: that may come before the
-                    // window has drawn that it went down.
-                    move |_, _, window, _| {
+                    move |_, hitbox, window, _| {
+                        // `on_pinch` hears of none from a key's press until the pointer moves.
+                        window.on_mouse_event(move |event: &PinchEvent, phase, window, cx| {
+                            if phase.bubble() && hitbox.should_handle_scroll(window) {
+                                let _ = pinched.update(cx, |this, cx| this.pinch_viewed_model(event, cx));
+                                cx.stop_propagation();
+                            }
+                        });
+                        // Wherever the pointer goes in the window, until the button is let go of: that may come before
+                        // the window has drawn that it went down.
                         let moved = dragged.clone();
                         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                             if phase.bubble() {
@@ -243,10 +269,6 @@ impl ModelPane {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
                 this.zoom_viewed_model(wheel_factor(up, event.modifiers.control), event.position, cx);
-                cx.stop_propagation();
-            }))
-            .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
-                this.zoom_viewed_model(1. + event.delta, event.position, cx);
                 cx.stop_propagation();
             }))
     }
@@ -383,6 +405,11 @@ impl Root {
         if view != pane.view {
             self.change_viewed_model(cx, |pane| pane.view = view);
         }
+    }
+
+    fn pinch_viewed_model(&mut self, event: &PinchEvent, cx: &mut Context<Self>) {
+        let factor = self.viewed_model().map_or(1., |pane| pane.pinched(event));
+        self.zoom_viewed_model(factor, event.position, cx);
     }
 
     /// Draws the next picture of the model, unless one is being drawn.
