@@ -91,7 +91,7 @@ CI は、`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` 
 
 `build.yml` は、Artifact `build-linux-x64`（Gasho）と `build-linux-x64-canary`（Gasho Canary）を作ります。
 
-リリースは、アプリごとに別です（README の「リリース」）。
+リリースは、アプリごとに別です（[release.md](release.md)）。
 
 - Gasho Canary：`release.yml` が 15 分ごとに出します（タグ `gpui-v<版>`、`GASHO_NATIVE_FEATURES=canary`）。2 つのアプリに分ける前のリリースでは Beta の機能をみなが使えたので、同じ名前のファイルを Gasho に替えると、使っていた機能が消えます。そのため、これまでのタグとファイルの名前は Gasho Canary が使います
 - Gasho：人が Gasho Canary の版を選び、`stable.yml` で切り出します（タグ `gpui-stable-v<版>`）
