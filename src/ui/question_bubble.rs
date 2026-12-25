@@ -18,7 +18,7 @@
 use std::cell::Cell;
 use std::f32::consts::SQRT_2;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egpui::motion::{self, Transition};
 use gasho_gpui::motion::{Spring, Tween, ease};
@@ -27,6 +27,7 @@ use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Div, Entity, FontWeight, PathBuilder, Pixels, Point, RenderOnce,
     SharedString, Task, WeakEntity, Window, WindowVisibility, canvas, deferred, div, point, prelude::*, px, rgba,
 };
+use web_time::Instant;
 
 use super::anim;
 use super::theme::{RADIUS_MD, TwShadow, rgb};
@@ -238,7 +239,7 @@ impl RenderOnce for Bubble {
             let laid = face.layout_as_root(AvailableSpace::min_size(), window, cx);
             // gasho-web places it by its `offsetWidth`, which its scale leaves as it is.
             let width = f32::from(laid.width) / look.scale;
-            let (left, tip) = place(f32::from(at.x), width, f32::from(window.viewport_size().width));
+            let (left, tip) = place(f32::from(at.x), width, f32::from(super::touch::visible(window).right()));
             arrow.set(tip * look.scale);
             // Scaled about the arrow's tip.
             let origin = point(px(left + tip * (1. - look.scale)), at.y + px(look.y));

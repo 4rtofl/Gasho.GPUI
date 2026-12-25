@@ -5,25 +5,35 @@
 //! A plugin's view drawn from its tree (plugin API 2's parts, revision 1: gasho_gpui::plugin_tree) with the app's own
 //! pieces, in its looks: the same tree from whichever part made it (the app part, the daemon part, the hub part). What
 //! the app keeps of it by itself (the tab shown, a disclosure open, the text typed, a box checked, the option picked)
-//! is the view's [`ViewState`]; what the person does goes to `act` ([`Act`]), which sends the part its `ui-event`.
+//! is the view's [`ViewState`]; what the person does goes to `act` ([`Act`]), which sends the part its `ui-event`. Tab
+//! comes to each of its controls, which Enter and Space press.
 
+use crate::ui::touch::ScrollsDown as _;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gasho_gpui::plugin_tree::{
-    Align, ButtonStyle, FieldKind, Gap, NodeId, Part, TextStyle, Tone, Tree, UNKNOWN_PART, ViewState,
-};
-use gpui::{AnyElement, App, Div, Entity, FontWeight, Rgba, SharedString, Window, div, prelude::*, px};
+pub(super) use gasho_gpui::plugin_tree::ButtonStyle;
+use gasho_gpui::plugin_tree::{Align, FieldKind, Gap, NodeId, Part, TextStyle, Tone, Tree, UNKNOWN_PART, ViewState};
+use gpui::{AnyElement, App, Div, Entity, FontWeight, MouseButton, Rgba, SharedString, Window, div, prelude::*, px};
 
 use super::anim::{HoverColorsExt, Hovered};
 use super::icons::{self, icon};
 use super::input::TextInput;
+use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, pressable};
 use super::theme::*;
 
 /// What the person did in a view.
 pub(super) enum Act {
     /// An event for the part (protocol's `PluginUiEvent`).
     Event(serde_json::Value),
+    /// A button's event, sent once the person says yes to `text` (its `confirm`): `label` and `danger` are the button's.
+    Ask {
+        text: String,
+        label: String,
+        danger: bool,
+        event: serde_json::Value,
+    },
     /// The tab `tab` of the tabs `id` picked.
     PickTab(NodeId, String),
     /// The disclosure (or group) `id` opened or closed.
@@ -51,6 +61,13 @@ pub(super) struct Drawing<'a> {
     /// ms since the epoch, and the seconds east of UTC, for its times.
     pub(super) now: f64,
     pub(super) offset: i64,
+    /// The focus of its controls, each by its node ([`Tree::state_key`]), kept as the tree is drawn again.
+    pub(super) stops: &'a Stops,
+    /// The controls drawn so far, by what they are kept by: two of the same get one each.
+    pub(super) drawn: RefCell<HashMap<String, usize>>,
+    /// A button was pressed, and its part has not answered: none is pressed until it does.
+    pub(super) busy: bool,
+    pub(super) cx: &'a App,
 }
 
 fn tone_color(tone: Tone) -> Rgba {
@@ -86,7 +103,14 @@ fn framed() -> Div {
         .py(px(8.))
 }
 
-fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bool) -> Hovered<gpui::Stateful<Div>> {
+/// A button of a tree: its icon (a name of [`named`]) left of its label, as gasho-web's and this app's other buttons.
+pub(super) fn small_button(
+    id: SharedString,
+    label: String,
+    icon: Option<&str>,
+    style: ButtonStyle,
+    enabled: bool,
+) -> Hovered<gpui::Stateful<Div>> {
     let (ground, words) = match style {
         ButtonStyle::Primary => (Some(PRIMARY()), PRIMARY_FG()),
         ButtonStyle::Secondary => (Some(SECONDARY()), FOREGROUND()),
@@ -94,7 +118,7 @@ fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bo
         ButtonStyle::Danger => (Some(rgb(RED_600)), rgb(0xffffff)),
     };
     div()
-        .id(id)
+        .id(id.clone())
         .flex()
         .flex_none()
         .items_center()
@@ -111,7 +135,17 @@ fn small_button(id: SharedString, label: String, style: ButtonStyle, enabled: bo
             _ => s.opacity(0.9),
         })
         .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.5))
-        .when(!label.is_empty(), |b| b.child(label))
+        .children(icon.and_then(|i| plugin_icon(i, 14., words)).map(|i| {
+            let id = id.clone();
+            div()
+                .flex()
+                .flex_none()
+                .debug_selector(move || format!("{id}-icon"))
+                .child(i)
+        }))
+        .when(!label.is_empty(), |b| {
+            b.child(div().debug_selector(move || format!("{id}-label")).child(label))
+        })
 }
 
 impl Drawing<'_> {
@@ -119,9 +153,49 @@ impl Drawing<'_> {
         format!("{}-{what}-{node}", self.key).into()
     }
 
-    fn act(&self, act: impl Fn() -> Act + 'static) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static {
-        let on = self.act.clone();
-        move |_, window, cx| on(act(), window, cx)
+    /// `control` (the `what` of the node `id`), which the keys come to, doing `act` as it is pressed or as one of `keys`
+    /// is.
+    fn keyed<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
+        &self,
+        control: E,
+        (what, id): (&str, NodeId),
+        keys: &'static [&'static str],
+        act: Option<impl Fn() -> Act + 'static>,
+    ) -> AnyElement {
+        let mut name = format!("{what}-{}", self.tree.state_key(id));
+        let mut drawn = self.drawn.borrow_mut();
+        let before = drawn.entry(name.clone()).or_default();
+        if *before > 0 {
+            name = format!("{name} {before}");
+        }
+        *before += 1;
+        let stop = self.stops.stop(name, self.cx);
+        let act = act.map(|act| {
+            let on = self.act.clone();
+            move |window: &mut Window, cx: &mut App| on(act(), window, cx)
+        });
+        pressable(stop.drawn(control), &stop.focus, keys, act)
+    }
+
+    /// `control`, which changes what the view keeps: done at once.
+    fn changes<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
+        &self,
+        control: E,
+        at: (&str, NodeId),
+        act: impl Fn() -> Act + 'static,
+    ) -> AnyElement {
+        self.keyed(control, at, BUTTON_KEYS, Some(act))
+    }
+
+    /// `control`, which sends its part an event: not pressed while one before is not answered, and the focus stays on it
+    /// meanwhile.
+    fn sends<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
+        &self,
+        control: E,
+        at: (&str, NodeId),
+        act: impl Fn() -> Act + 'static,
+    ) -> AnyElement {
+        self.keyed(control, at, BUTTON_KEYS, (!self.busy).then_some(act))
     }
 
     /// The tree, from its root; an empty one draws nothing.
@@ -160,7 +234,7 @@ impl Drawing<'_> {
             }
             Part::Scroll { max_height, child } => div()
                 .id(self.id("scroll", id))
-                .overflow_y_scroll()
+                .scroll_down()
                 .when_some(*max_height, |b, h| b.max_h(px(h as f32)))
                 .child(self.node(*child))
                 .into_any_element(),
@@ -333,26 +407,38 @@ impl Drawing<'_> {
                 ..
             } => {
                 let event = self.state.button_event(self.tree, id, None);
-                let color = match style {
-                    ButtonStyle::Primary => PRIMARY_FG(),
-                    _ => FOREGROUND(),
-                };
-                small_button(self.id("button", id), label.clone(), *style, !*disabled)
-                    .children(icon.as_deref().and_then(|i| plugin_icon(i, 14., color)))
-                    .when_some(event, |b, e| b.on_click(self.act(move || Act::Event(e.clone()))))
-                    .into_any_element()
+                let ask = self.tree.confirm_of(id).map(str::to_owned);
+                let (asked, danger) = (label.clone(), matches!(style, ButtonStyle::Danger));
+                let button = small_button(
+                    self.id("button", id),
+                    label.clone(),
+                    icon.as_deref(),
+                    *style,
+                    !*disabled && !self.busy,
+                );
+                match event {
+                    Some(e) => self.sends(button, ("button", id), move || match &ask {
+                        Some(text) => Act::Ask {
+                            text: text.clone(),
+                            label: asked.clone(),
+                            danger,
+                            event: e.clone(),
+                        },
+                        None => Act::Event(e.clone()),
+                    }),
+                    None => button.into_any_element(),
+                }
             }
             Part::Link { label, url } => {
                 let url = url.clone();
-                div()
+                let link = div()
                     .id(self.id("link", id))
                     .tw_text_sm()
                     .text_color(rgb(SKY_400))
                     .cursor_pointer()
                     .hover_now(|s| s.underline())
-                    .child(label.clone())
-                    .on_click(self.act(move || Act::Open(url.clone())))
-                    .into_any_element()
+                    .child(label.clone());
+                self.keyed(link, ("link", id), LINK_KEYS, Some(move || Act::Open(url.clone())))
             }
             Part::Menu { label, icon, items } => div()
                 .flex()
@@ -370,13 +456,18 @@ impl Drawing<'_> {
                     } else {
                         ButtonStyle::Ghost
                     };
-                    small_button(
-                        self.id(&format!("menu{i}"), id),
+                    let what = format!("menu{i}");
+                    let button = small_button(
+                        self.id(&what, id),
                         item.label.clone(),
+                        item.icon.as_deref(),
                         style,
-                        !item.disabled,
-                    )
-                    .when_some(event, |b, e| b.on_click(self.act(move || Act::Event(e.clone()))))
+                        !item.disabled && !self.busy,
+                    );
+                    match event {
+                        Some(e) => self.sends(button, (&what, id), move || Act::Event(e.clone())),
+                        None => button.into_any_element(),
+                    }
                 }))
                 .into_any_element(),
             Part::Tabs { tabs, .. } => {
@@ -390,8 +481,9 @@ impl Drawing<'_> {
                         tabs.iter().enumerate().map(|(i, t)| {
                             let on = Some(&t.id) == shown.as_ref();
                             let tab = t.id.clone();
-                            div()
-                                .id(self.id(&format!("tab{i}"), id))
+                            let what = format!("tab{i}");
+                            let shown = div()
+                                .id(self.id(&what, id))
                                 .px(px(10.))
                                 .py(px(6.))
                                 .tw_text_xs()
@@ -401,8 +493,8 @@ impl Drawing<'_> {
                                 .child(match &t.badge {
                                     Some(badge) => format!("{} {badge}", t.label),
                                     None => t.label.clone(),
-                                })
-                                .on_click(self.act(move || Act::PickTab(id, tab.clone())))
+                                });
+                            self.changes(shown, (&what, id), move || Act::PickTab(id, tab.clone()))
                         }),
                     ))
                     .children(child.map(|c| self.node(c)))
@@ -410,27 +502,25 @@ impl Drawing<'_> {
             }
             Part::Disclosure { summary, children, .. } => {
                 let open = self.state.is_open(self.tree, id);
+                let heading = div()
+                    .id(self.id("disclosure", id))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .cursor_pointer()
+                    .tw_text_sm()
+                    .text_color(FOREGROUND())
+                    .child(icon(
+                        if open { "chevron-down" } else { "chevron-right" },
+                        14.,
+                        MUTED_FG(),
+                    ))
+                    .child(summary.clone());
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(
-                        div()
-                            .id(self.id("disclosure", id))
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .cursor_pointer()
-                            .tw_text_sm()
-                            .text_color(FOREGROUND())
-                            .child(icon(
-                                if open { "chevron-down" } else { "chevron-right" },
-                                14.,
-                                MUTED_FG(),
-                            ))
-                            .child(summary.clone())
-                            .on_click(self.act(move || Act::Toggle(id))),
-                    )
+                    .child(self.changes(heading, ("disclosure", id), move || Act::Toggle(id)))
                     .when(open, |b| {
                         b.child(
                             div()
@@ -450,10 +540,17 @@ impl Drawing<'_> {
                 .flex_col()
                 .gap(px(8.))
                 .children(self.children(children))
-                .child(
-                    small_button(self.id("submit", id), submit_label.clone(), ButtonStyle::Primary, true)
-                        .on_click(self.act(move || Act::Submit(id))),
-                )
+                .child(self.sends(
+                    small_button(
+                        self.id("submit", id),
+                        submit_label.clone(),
+                        None,
+                        ButtonStyle::Primary,
+                        !self.busy,
+                    ),
+                    ("submit", id),
+                    move || Act::Submit(id),
+                ))
                 .into_any_element(),
             Part::Field {
                 label,
@@ -461,7 +558,8 @@ impl Drawing<'_> {
                 placeholder,
                 ..
             } => {
-                let input = self.inputs.get(&self.tree.state_key(id)).cloned();
+                let key = self.tree.state_key(id);
+                let input = self.inputs.get(&key).cloned();
                 div()
                     .flex()
                     .flex_col()
@@ -470,7 +568,8 @@ impl Drawing<'_> {
                         b.child(div().tw_text_xs().text_color(MUTED_FG()).child(label.clone()))
                     })
                     .child(match input {
-                        Some(input) => framed()
+                        Some(input) => (self.stops.stop(field_stop(&key), self.cx))
+                            .drawn(framed().id(self.id("field", id)))
                             .when(matches!(kind, FieldKind::Multiline), |b| b.min_h(px(64.)))
                             .child(input)
                             .into_any_element(),
@@ -499,14 +598,16 @@ impl Drawing<'_> {
                             .children(options.iter().enumerate().map(|(i, o)| {
                                 let on = o.value == value;
                                 let picked = o.value.clone();
-                                small_button(
-                                    self.id(&format!("option{i}"), id),
+                                let what = format!("option{i}");
+                                let option = small_button(
+                                    self.id(&what, id),
                                     o.label.clone(),
+                                    None,
                                     if on { ButtonStyle::Secondary } else { ButtonStyle::Ghost },
                                     true,
                                 )
-                                .when(on, |b| b.border_1().border_color(FOREGROUND()))
-                                .on_click(self.act(move || Act::Pick(id, picked.clone())))
+                                .when(on, |b| b.border_1().border_color(FOREGROUND()));
+                                self.changes(option, (&what, id), move || Act::Pick(id, picked.clone()))
                             })),
                     )
                     .into_any_element()
@@ -528,7 +629,7 @@ impl Drawing<'_> {
                         .when(checked, |b| b.bg(PRIMARY()).child(icon("check", 12., PRIMARY_FG())))
                         .into_any_element()
                 };
-                div()
+                let checkbox = div()
                     .id(self.id("checkbox", id))
                     .flex()
                     .items_center()
@@ -537,9 +638,8 @@ impl Drawing<'_> {
                     .tw_text_sm()
                     .text_color(FOREGROUND())
                     .child(mark)
-                    .child(label.clone())
-                    .on_click(self.act(move || Act::Check(id)))
-                    .into_any_element()
+                    .child(label.clone());
+                self.changes(checkbox, ("checkbox", id), move || Act::Check(id))
             }
             Part::Rows(children) => div()
                 .flex()
@@ -562,7 +662,8 @@ impl Drawing<'_> {
                 ..
             } => {
                 let event = self.state.button_event(self.tree, id, None);
-                div()
+                let pressed = event.is_some();
+                let row = div()
                     .id(self.id("row", id))
                     .flex()
                     .items_center()
@@ -593,16 +694,18 @@ impl Drawing<'_> {
                             .flex()
                             .items_center()
                             .gap(px(6.))
+                            // A button in the row is pressed alone, and not the row with it.
+                            .when(pressed, |b| {
+                                b.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            })
                             .children(self.children(trailing)),
                     )
-                    .hover_now({
-                        let pressable = event.is_some();
-                        move |s| if pressable { s.bg(SECONDARY()) } else { s }
-                    })
-                    .when_some(event, |b, e| {
-                        b.cursor_pointer().on_click(self.act(move || Act::Event(e.clone())))
-                    })
-                    .into_any_element()
+                    .when(pressed && !self.busy, |b| b.cursor_pointer())
+                    .hover_now(move |s| if pressed { s.bg(SECONDARY()) } else { s });
+                match event {
+                    Some(e) => self.sends(row, ("row", id), move || Act::Event(e.clone())),
+                    None => row.into_any_element(),
+                }
             }
             Part::Table { columns, rows } => div()
                 .flex()
@@ -671,23 +774,21 @@ impl Drawing<'_> {
                 title, icon, children, ..
             } => {
                 let open = self.state.is_open(self.tree, id);
+                let heading = div()
+                    .id(self.id("group", id))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .tw_text_xs()
+                    .text_color(MUTED_FG())
+                    .children(icon.as_deref().and_then(|i| plugin_icon(i, 14., MUTED_FG())))
+                    .child(title.clone());
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(
-                        div()
-                            .id(self.id("group", id))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .cursor_pointer()
-                            .tw_text_xs()
-                            .text_color(MUTED_FG())
-                            .children(icon.as_deref().and_then(|i| plugin_icon(i, 14., MUTED_FG())))
-                            .child(title.clone())
-                            .on_click(self.act(move || Act::Toggle(id))),
-                    )
+                    .child(self.changes(heading, ("group", id), move || Act::Toggle(id)))
                     .when(open, |b| b.children(self.children(children)))
                     .into_any_element()
             }
@@ -700,7 +801,44 @@ impl Drawing<'_> {
     }
 }
 
+/// What the box around the field `key` ([`Tree::state_key`]) is kept by among the view's stops, for its place.
+pub(super) fn field_stop(key: &str) -> SharedString {
+    format!("field-{key}").into()
+}
+
 /// The icon of `name` (a plugin's, given as text), when this app has one of that name.
 pub(super) fn named(name: &str) -> Option<&'static str> {
     icons::ICONS.iter().find(|(n, _)| *n == name).map(|(n, _)| *n)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use gpui::{Context, Render, TestAppContext};
+
+    use super::*;
+
+    /// A button of a plugin's view, with the icon 「home」 and a label.
+    struct Shown;
+
+    impl Render for Shown {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().p_10().flex().child(small_button(
+                "b".into(),
+                "消す".into(),
+                Some("home"),
+                ButtonStyle::Danger,
+                true,
+            ))
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#809 (3), as gasho-web's: a button's icon is drawn left of its label.
+    #[gpui::test]
+    fn a_button_s_icon_is_left_of_its_label(app: &mut TestAppContext) {
+        let (_, cx) = app.add_window_view(|_, _| Shown);
+        cx.run_until_parked();
+        let icon = cx.debug_bounds("b-icon").expect("its icon is drawn");
+        let label = cx.debug_bounds("b-label").expect("its label is drawn");
+        assert!(icon.right() <= label.left(), "the icon {icon:?}, the label {label:?}");
+    }
 }

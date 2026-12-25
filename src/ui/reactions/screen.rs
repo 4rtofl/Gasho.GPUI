@@ -9,6 +9,7 @@
 //! under it the conversation, its posts among its pages), the records of the runs, or the screen with none. While the
 //! window is narrow, the list and the right take the whole width in turn, as Just Chat's do.
 
+use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
 use gasho_gpui::automation::{Automation, glyph};
@@ -159,7 +160,7 @@ fn reaction_list(
                 .flex_col()
                 .min_h_0()
                 .flex_1()
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(scroll)
                 .px_2()
                 .pb_2()
@@ -495,7 +496,7 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
                 .debug_selector(|| "reaction-records".into())
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .child(div().w_full().max_w(px(768.)).mx_auto().p(px(padding)).child(table)),
         )
         .into_any_element()
@@ -727,7 +728,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
             .zip(root.emoji_typed.as_ref().map(|t| t.name.len()))
             .filter(|_| !detail.left_box),
         pending,
-        unsent: None,
+        unsent: root.unsent_view(detail),
         outside_banner: None,
         page_query: Some(root.inputs[PAGE_QUERY].clone()),
         layers: root.parts.layers(),
