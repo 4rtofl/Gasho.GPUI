@@ -2081,6 +2081,9 @@ mod window {
         wheel(cx, 100.);
         assert_eq!(tops(cx), [panel, row]);
         wheel(cx, -10_000.);
+        let [at, last] = tops(cx);
+        assert_eq!(at, panel, "the tree alone, to its end");
+        assert!(last < row - 100.);
         wheel(cx, -100.);
         assert!(tops(cx)[0] < panel, "from its end on, the panel");
     }
