@@ -10,13 +10,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, SharedString,
-    Stateful, Window, canvas, div, prelude::*, px,
+    App, Bounds, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, SharedString, Stateful,
+    Window, canvas, div, prelude::*, px,
 };
 
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::range::range;
+use super::super::tab_stops::{KeyedExt, Stops};
 use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, SURFACE_RAISED, TwText, border};
 use super::super::tooltip;
 
@@ -57,8 +58,9 @@ fn clock(seconds: f64) -> String {
     }
 }
 
-/// The row of the controls. The keys come to the volume by `volume_focus`.
-pub(super) fn controls(played: &Played, volume_focus: &FocusHandle, press: &OnPress) -> impl IntoElement + use<> {
+/// The row of the controls, each of which the keys come to by `stops`. A press of the mouse on a button leaves the keys
+/// to what is played ([`keys`]).
+pub(super) fn controls(played: &Played, stops: &Stops, press: &OnPress, cx: &App) -> impl IntoElement + use<> {
     let (name, tip) = if played.playing {
         ("pause", "一時停止")
     } else {
@@ -66,7 +68,7 @@ pub(super) fn controls(played: &Played, volume_focus: &FocusHandle, press: &OnPr
     };
     let time = format!("{} / {}", clock(played.at), clock(played.length));
     let selector = format!("player-time {time}");
-    let (play, volume) = (press.clone(), press.clone());
+    let (play, play_by_key, volume) = (press.clone(), press.clone(), press.clone());
     div()
         .flex_none()
         .flex()
@@ -84,7 +86,7 @@ pub(super) fn controls(played: &Played, volume_focus: &FocusHandle, press: &OnPr
             div()
                 .id("player-play")
                 .debug_selector(|| "player-play".into())
-                .tooltip(tooltip::text(tip))
+                .tooltip(tooltip::text_on_viewer(tip))
                 .size(px(36.))
                 .flex_none()
                 .flex()
@@ -94,7 +96,10 @@ pub(super) fn controls(played: &Played, volume_focus: &FocusHandle, press: &OnPr
                 .bg(PRIMARY())
                 .cursor_pointer()
                 .child(icon(name, 16., PRIMARY_FG()))
-                .on_click(move |_, window, cx| play(Press::PlayOrPause, window, cx)),
+                .on_click(move |_, window, cx| play(Press::PlayOrPause, window, cx))
+                .keyed(&stops.stop("play", cx), move |window, cx| {
+                    play_by_key(Press::PlayOrPause, window, cx)
+                }),
         )
         .child(div().debug_selector(move || selector).child(time))
         .child(
@@ -106,18 +111,18 @@ pub(super) fn controls(played: &Played, volume_focus: &FocusHandle, press: &OnPr
                 .child(icon("volume-2", 16., MUTED_FG()))
                 .child(div().w(px(120.)).flex().child(range(
                     "player-volume",
-                    volume_focus,
+                    &stops.get("volume", cx),
                     played.volume,
                     0,
                     100,
                     Rc::new(move |to, window, cx| volume(Press::Volume(to), window, cx)),
                 ))),
         )
-        .child(speeds(played.speed, press))
+        .child(speeds(played.speed, stops, press, cx))
 }
 
 /// The speeds, side by side.
-fn speeds(speed: f64, press: &OnPress) -> impl IntoElement + use<> {
+fn speeds(speed: f64, stops: &Stops, press: &OnPress, cx: &App) -> impl IntoElement + use<> {
     div()
         .flex()
         .flex_none()
@@ -129,7 +134,8 @@ fn speeds(speed: f64, press: &OnPress) -> impl IntoElement + use<> {
             let on = each == speed;
             let label = SharedString::from(format!("{each}×"));
             let selector = format!("player-speed {label}");
-            let press = press.clone();
+            let stop = stops.stop(format!("speed {label}"), cx);
+            let (press, by_key) = (press.clone(), press.clone());
             div()
                 .id(("player-speed", i))
                 .debug_selector(move || selector)
@@ -142,6 +148,9 @@ fn speeds(speed: f64, press: &OnPress) -> impl IntoElement + use<> {
                 .hover_now(|b| b.text_color(FOREGROUND()))
                 .child(label)
                 .on_click(move |_, window, cx| press(Press::Speed(each), window, cx))
+                .keyed(&stop, move |window, cx| by_key(Press::Speed(each), window, cx))
+                // The row cuts off what is outside it.
+                .inset()
         }))
 }
 

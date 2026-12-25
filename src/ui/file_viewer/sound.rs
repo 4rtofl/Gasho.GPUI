@@ -18,6 +18,7 @@ use gpui::{
 };
 
 use super::super::Root;
+use super::super::tab_stops::Stops;
 use super::super::theme::{FOREGROUND, RED_400, TwText, alpha, rgb};
 use super::formats::{Contents, Format};
 use super::output::Output;
@@ -47,7 +48,6 @@ pub(super) struct SoundPane {
     /// Why it does not play.
     said: Option<SharedString>,
     focus: FocusHandle,
-    volume_focus: FocusHandle,
     /// Its waveform is being dragged along.
     held: Rc<Cell<bool>>,
 }
@@ -92,17 +92,17 @@ impl SoundPane {
             wanted: None,
             said: None,
             focus: cx.focus_handle(),
-            volume_focus: cx.focus_handle(),
             held: Rc::default(),
         }
     }
 
     /// Whether it has the keys, once it is pressed.
     pub(super) fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window) || self.volume_focus.is_focused(window)
+        self.focus.is_focused(window)
     }
 
-    pub(super) fn render(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
+    /// The keys come to its controls by `stops`.
+    pub(super) fn render(&self, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
         let played = {
             let playback = lock(&self.playback);
             Played {
@@ -146,7 +146,7 @@ impl SoundPane {
                     .child(seeks(wave, &self.held, &press)),
             )
             .children(self.said.clone().map(said))
-            .child(controls(&played, &self.volume_focus, &press))
+            .child(controls(&played, stops, &press, cx))
     }
 }
 
