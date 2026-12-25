@@ -3650,13 +3650,10 @@ impl Root {
                 if reload_devices {
                     self.devices_reload(cx);
                 }
-                if panel_connected && (snapshot || !panel_was_connected) {
+                if panel_connected && (snapshot || !panel_was_connected) && !trial::file_encodings_awaited(self) {
                     self.reload_panel(cx);
-                } else if encodings_told && matches!(self.panel, SidePanel::File { .. }) {
-                    // gasho-hub, just started, tells that a working server is back before what its gasho-daemon can do:
-                    // the file, read again in between, was asked for in no encoding.
-                    self.files.loading = false;
-                    self.reload_panel(cx);
+                } else if encodings_told {
+                    trial::file_encodings_told(self, cx);
                 }
             }
             ws::Event::Unauthorized => {
@@ -4196,7 +4193,7 @@ impl Root {
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
             path: rel.clone(),
-            encoding: None,
+            encoding: trial::reply_file_encoding(live),
         };
         let sent = matches!(live.link, Link::Online) && live.send(&message).is_ok();
         let Some(detail) = &mut live.detail else {
@@ -5835,6 +5832,7 @@ impl Render for Root {
             && !on_tile
             && !reply_visuals::table_searched(window)
             && !self.in_docked_panel(window, cx)
+            && !trial::file_encoding_focused(self, window, cx)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
             && !(matches!(

@@ -150,12 +150,41 @@ pub(in crate::ui) fn file_encodings_taken(_: &Live) -> bool {
     false
 }
 
+/// …an image of a reply neither…
+pub(in crate::ui) fn reply_file_encoding(_: &Live) -> Option<String> {
+    None
+}
+
+/// …nor is one waited for…
+pub(in crate::ui) fn file_encodings_awaited(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn file_encodings_told(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn file_asked_again(_: &mut Root, _: &mut Context<Root>) -> bool {
+    false
+}
+
+/// …or picked…
+pub(in crate::ui) fn move_file_encodings(_: &mut Files, _machine: &str, _from: &str, _to: &str) {}
+
 /// …so any text shown is UTF-8…
 pub(in crate::ui) fn file_view_only(_: &Files) -> bool {
     false
 }
 
-/// …and its line has nothing of it.
+/// …what is not is not shown, for the reason every file has…
+pub(in crate::ui) fn file_unshown(_: &Files, _offered: bool) -> Option<&'static str> {
+    None
+}
+
+/// …no field takes the keys…
+pub(in crate::ui) fn file_encoding_focused(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
+/// …and the file's line has nothing of it.
 pub(in crate::ui) fn file_encoding_in_line(
     _: &Files,
     _offered: bool,

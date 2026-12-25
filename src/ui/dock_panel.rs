@@ -287,6 +287,9 @@ impl Root {
                 && matches!(&self.panel, SidePanel::File { path: current } if *current == path) =>
             {
                 self.files.loading = false;
+                if trial::file_asked_again(self, cx) {
+                    return;
+                }
                 if let Some(file) = file {
                     self.files.error = None;
                     self.panel_file_received(file, cx);

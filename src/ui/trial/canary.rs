@@ -155,12 +155,47 @@ pub(in crate::ui) fn file_encodings_taken(live: &Live) -> bool {
     encoding::taken(live)
 }
 
+/// …the one an image of a reply is asked for in…
+pub(in crate::ui) fn reply_file_encoding(live: &Live) -> Option<String> {
+    encoding::of_reply_file(live)
+}
+
+/// …whether the file is read again, as its working server comes back, only once it says it takes one…
+pub(in crate::ui) fn file_encodings_awaited(root: &Root) -> bool {
+    encoding::awaited(root)
+}
+
+/// …which it now says…
+pub(in crate::ui) fn file_encodings_told(root: &mut Root, cx: &mut Context<Root>) {
+    encoding::told(root, cx);
+}
+
+/// …whether the file is asked for again as an answer comes, which is not shown…
+pub(in crate::ui) fn file_asked_again(root: &mut Root, cx: &mut Context<Root>) -> bool {
+    encoding::asked_again(root, cx)
+}
+
+/// …those picked, moved from the session `from` to `to`, its ID after /clear…
+pub(in crate::ui) fn move_file_encodings(files: &mut Files, machine: &str, from: &str, to: &str) {
+    encoding::move_picked(files, machine, from, to);
+}
+
 /// …whether its text is not UTF-8, which is not edited…
 pub(in crate::ui) fn file_view_only(files: &Files) -> bool {
     encoding::view_only(files)
 }
 
-/// …and what its line has of it, where another is picked.
+/// …why it is not shown, where another can be picked (`offered`)…
+pub(in crate::ui) fn file_unshown(files: &Files, offered: bool) -> Option<&'static str> {
+    encoding::unshown(files, offered)
+}
+
+/// …whether the keys are in the field where another is picked…
+pub(in crate::ui) fn file_encoding_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    encoding::focused(root, window, cx)
+}
+
+/// …and that field, in the file's line, and that the file is only looked at.
 pub(in crate::ui) fn file_encoding_in_line(
     files: &Files,
     offered: bool,

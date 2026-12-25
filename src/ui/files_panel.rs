@@ -267,6 +267,19 @@ pub(super) struct Files {
     pub(super) stops: Stops,
 }
 
+/// Puts what `kept` has of the files of the session `from` of `machine` under its new ID `to`.
+fn move_kept<T>(kept: &mut HashMap<FileKey, T>, machine: &str, from: &str, to: &str) {
+    *kept = std::mem::take(kept)
+        .into_iter()
+        .map(|(mut key, of_file)| {
+            if key.machine == machine && key.session_id == from {
+                key.session_id = to.to_owned();
+            }
+            (key, of_file)
+        })
+        .collect();
+}
+
 impl Files {
     /// The files as the panel was left showing them (`gasho.files.wrap`, `gasho.files.source`).
     pub(super) fn new(flags: &PanelFlags) -> Self {
@@ -314,18 +327,11 @@ impl Files {
             .any(|write| matches!(write, Write::Save { key: pending, .. } if pending == key))
     }
 
-    /// What is written in the files of the session `from` of `machine`, put under its new ID `to` (gasho-web's
-    /// `moveFileDrafts`).
+    /// What is written in the files of the session `from` of `machine`, and the encodings picked for them, put under its
+    /// new ID `to` (gasho-web's `moveFileDrafts`).
     pub(super) fn move_drafts(&mut self, machine: &str, from: &str, to: &str) {
-        self.drafts = std::mem::take(&mut self.drafts)
-            .into_iter()
-            .map(|(mut key, draft)| {
-                if key.machine == machine && key.session_id == from {
-                    key.session_id = to.to_owned();
-                }
-                (key, draft)
-            })
-            .collect();
+        move_kept(&mut self.drafts, machine, from, to);
+        trial::move_file_encodings(self, machine, from, to);
     }
 
     pub(super) fn forget_drafts(&mut self) {
@@ -1779,9 +1785,12 @@ fn render_file(
                     b.child(
                         div()
                             .id("panel-file-crlf")
-                            .tooltip(tooltip::text(
-                                "改行が CRLF のファイルです。保存するときも CRLF にします。",
-                            ))
+                            .debug_selector(|| "panel-file-crlf".into())
+                            .tooltip(tooltip::text(if trial::file_view_only(files) {
+                                "改行が CRLF のファイルです。"
+                            } else {
+                                "改行が CRLF のファイルです。保存するときも CRLF にします。"
+                            }))
                             .child("CRLF"),
                     )
                 })
@@ -1821,7 +1830,7 @@ fn render_file(
             })
             .child(draft.input.clone());
     } else if let Some(file) = file {
-        rest = rest.child(file_view(files, path, file, detail, stage, cx));
+        rest = rest.child(file_view(files, path, file, detail, shows.encodings, stage, cx));
     }
     body.child(rest).into_any_element()
 }
@@ -1996,6 +2005,7 @@ fn file_view(
     path: &str,
     file: &FileContent,
     detail: &Detail,
+    encodings: bool,
     stage: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -2035,6 +2045,11 @@ fn file_view(
                 )
                 .into_any_element(),
         };
+    }
+    if let Some(why) = trial::file_unshown(files, encodings) {
+        return notice(why, MUTED_FG())
+            .debug_selector(|| "file-unshown".into())
+            .into_any_element();
     }
     let (Some(text), Some(shown)) = (file.text.as_deref(), files.shown.as_ref()) else {
         return notice(

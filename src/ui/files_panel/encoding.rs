@@ -6,14 +6,14 @@
 //! alone): gasho-daemon is asked to tell a text's own. One that is not UTF-8 has its name in the file's line, where
 //! another is picked for the file to be read in, and is only looked at: a save writes UTF-8.
 
-use std::{cell::OnceCell, collections::HashMap, rc::Rc};
+use std::{collections::HashMap, rc::Rc};
 
-use gpui::{AnyElement, App, Context, FocusHandle, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Window, div, prelude::*, px};
 
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::theme::{AMBER_400, rgb};
-use super::super::{Live, Root, Screen, tooltip};
-use super::{FileKey, Files, is_previewed_image};
+use super::super::{Live, Root, Screen, SidePanel, tooltip};
+use super::{FileKey, Files, TextPicks, is_previewed_image, move_kept};
 
 /// What `file.get` asks for (`encoding`), and what the field calls it.
 const CHOICES: [(&str, &str); 6] = [
@@ -27,13 +27,19 @@ const CHOICES: [(&str, &str); 6] = [
 const AUTO: usize = 0;
 const UTF_8: &str = "UTF-8";
 
+const FIELD: &str = "file-encoding";
 const FIELD_WIDTH: f32 = 108.;
+
+/// The longest line, in bytes, of a text read in UTF-16 that is shown. A text in another encoding read so has no line
+/// breaks: the one line it is would hold the window up for seconds as it is laid out.
+const MAX_UTF_16_LINE: usize = 60_000;
 
 #[derive(Default)]
 pub(in crate::ui) struct Encodings {
     /// The one of [`CHOICES`] picked for a file, kept while the app runs.
     picked: HashMap<FileKey, usize>,
-    focus: OnceCell<FocusHandle>,
+    /// The file being read was asked for in no encoding, and is asked for again once it is answered.
+    again: bool,
 }
 
 impl Files {
@@ -62,6 +68,7 @@ impl Root {
         };
         self.files.encodings.picked.insert(key, choice);
         self.files.pick.ends = None;
+        self.files.picks = TextPicks::default();
         self.reload_panel(cx);
     }
 }
@@ -81,50 +88,113 @@ pub(in crate::ui) fn asked(root: &Root) -> Option<String> {
     taken(live).then(|| CHOICES[choice].0.to_owned())
 }
 
-/// Whether the text shown is not UTF-8.
-pub(in crate::ui) fn view_only(files: &Files) -> bool {
-    let Some(file) = files.file.as_ref().filter(|file| file.text.is_some()) else {
-        return false;
-    };
-    match file.encoding.as_deref() {
-        None => false,
-        // Picked for a file in another encoding, which gasho-daemon tells by its not being writable.
-        Some(UTF_8) => !file.writable && files.picked_encoding().is_some(),
-        Some(_) => true,
+/// The encoding an image of a reply is asked for in, as the panel, with the same file open, takes the answer too.
+pub(in crate::ui) fn of_reply_file(live: &Live) -> Option<String> {
+    taken(live).then(|| CHOICES[AUTO].0.to_owned())
+}
+
+/// Whether the file open is not to be read yet as its working server comes back: gasho-hub, just started, tells that it
+/// is back before what its gasho-daemon can do, and the text shown would be read in no encoding, as no text.
+pub(in crate::ui) fn awaited(root: &Root) -> bool {
+    let read_in_one = (root.files.file.as_ref()).is_some_and(|file| file.encoding.is_some());
+    matches!(root.panel, SidePanel::File { .. })
+        && read_in_one
+        && matches!(&root.screen, Screen::Connected(live) if !taken(live))
+}
+
+/// Reads the file open again as its working server says that its gasho-daemon takes an encoding: at once, or once a read
+/// in none is answered, as gasho-daemon's answers come in any order.
+pub(in crate::ui) fn told(root: &mut Root, cx: &mut Context<Root>) {
+    if !matches!(root.panel, SidePanel::File { .. }) {
+        return;
+    }
+    if root.files.loading {
+        root.files.encodings.again = true;
+    } else {
+        root.reload_panel(cx);
     }
 }
 
+/// Whether the answer that came was to a read in no encoding ([`told`]), and the file is asked for again instead.
+pub(in crate::ui) fn asked_again(root: &mut Root, cx: &mut Context<Root>) -> bool {
+    let again = std::mem::take(&mut root.files.encodings.again);
+    if again {
+        root.reload_panel(cx);
+        cx.notify();
+    }
+    again
+}
+
+/// Moves the encodings picked for the files of the session `from` of `machine` to its new ID `to`.
+pub(in crate::ui) fn move_picked(files: &mut Files, machine: &str, from: &str, to: &str) {
+    move_kept(&mut files.encodings.picked, machine, from, to);
+}
+
+/// Whether the field has the focus: in a narrow window too, where the panel around it takes none.
+pub(in crate::ui) fn focused(root: &Root, window: &Window, cx: &App) -> bool {
+    matches!(root.panel, SidePanel::File { .. }) && root.files.stops.get(FIELD, cx).is_focused(window)
+}
+
+/// Whether the text shown is not UTF-8.
+pub(in crate::ui) fn view_only(files: &Files) -> bool {
+    let Some(file) = &files.file else {
+        return false;
+    };
+    match (file.encoding.as_deref(), &file.text) {
+        // Picked for a file in another encoding, whose bytes that are no UTF-8 are replaced.
+        (Some(UTF_8), Some(text)) => {
+            let picked = files.picked_encoding().is_some_and(|choice| CHOICES[choice].0 == UTF_8);
+            picked && !file.writable && text.contains(char::REPLACEMENT_CHARACTER)
+        }
+        (read, text) => read.is_some() && text.is_some(),
+    }
+}
+
+/// Why the file is not shown, where another encoding can be picked (`offered`).
+pub(in crate::ui) fn unshown(files: &Files, offered: bool) -> Option<&'static str> {
+    let file = files.file.as_ref().filter(|_| offered)?;
+    let Some(shown) = &files.shown else {
+        return Some(
+            "テキストとして読めないので、表示しません。上の欄で文字コードを選び直すと、読めることがあります。",
+        );
+    };
+    let utf_16 = (file.encoding.as_deref()).is_some_and(|read| read.starts_with("UTF-16"));
+    (utf_16 && shown.lines().lines.iter().any(|line| line.len() > MAX_UTF_16_LINE))
+        .then_some("1 行が長すぎるので、表示しません。上の欄で文字コードを選び直すと、読めることがあります。")
+}
+
 /// What the file's line has of its encoding: the field (`offered`: the working server reads in the one picked), and
-/// 「見るだけ」. Nothing for a UTF-8 text no encoding was picked for.
+/// 「見るだけ」, alone while the file is edited. Nothing for a UTF-8 text no encoding was picked for.
 pub(in crate::ui) fn in_line(files: &Files, offered: bool, online: bool, cx: &Context<Root>) -> Vec<AnyElement> {
-    let Some(file) = files.file.as_ref().filter(|_| files.draft().is_none()) else {
+    let Some(file) = &files.file else {
         return Vec::new();
     };
     let not_utf_8 = file.binary || file.encoding.as_deref().is_some_and(|read| read != UTF_8);
     let field = (offered
+        && files.draft().is_none()
         && (not_utf_8 || files.picked_encoding().is_some())
         && !file.too_large
         && !is_previewed_image(&file.path))
     .then(|| {
-        let focus = files.encodings.focus.get_or_init(|| cx.focus_handle()).clone();
+        let stop = files.stops.stop_in(FIELD, &files.scroll, cx);
         let options = CHOICES.iter().map(|(_, label)| SelectOption::new(*label)).collect();
         let pick = (online && !files.loading).then(|| {
             let listener = cx.listener(|root, &choice: &usize, _, cx| root.pick_file_encoding(choice, cx));
             Rc::new(move |choice, window: &mut Window, cx: &mut App| listener(&choice, window, cx)) as OnPick
         });
-        div()
-            .id("file-encoding-box")
+        stop.drawn(div().id("file-encoding-box"))
             .flex_none()
             .w(px(FIELD_WIDTH))
-            .tooltip(tooltip::text("ファイルを読む文字コード"))
-            .child(Select::new("file-encoding", focus, options, Some(files.shown_encoding()), pick).small())
+            .child(Select::new(FIELD, stop.focus.clone(), options, Some(files.shown_encoding()), pick).small())
             .into_any_element()
     });
     let only = view_only(files).then(|| {
         div()
             .id("file-view-only")
             .debug_selector(|| "file-view-only".into())
-            .tooltip(tooltip::text("UTF-8 のファイルではないので、編集できません"))
+            .tooltip(tooltip::text(
+                "編集と保存ができるのは、UTF-8 で正しく読めるファイルだけです",
+            ))
             .text_color(rgb(AMBER_400))
             .child("見るだけ")
             .into_any_element()
