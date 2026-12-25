@@ -15,6 +15,7 @@ const EOF: u16 = 0x000A;
 const BOUND_SHEET: u16 = 0x0085;
 const CODE_PAGE: u16 = 0x0042;
 const FILE_PASS: u16 = 0x002F;
+const WRITE_ACCESS: u16 = 0x005C;
 const FORMAT: u16 = 0x041E;
 const XF: u16 = 0x00E0;
 const FORMULA: u16 = 0x0006;
@@ -59,6 +60,12 @@ pub(super) fn code_page(stream: &[u8]) -> Option<u16> {
 /// Whether the file of the records `stream` has a password, by which the rest of them is made unreadable.
 pub(super) fn is_locked(stream: &[u8]) -> bool {
     of_the_book(stream, FILE_PASS).is_some()
+}
+
+/// Whether xlwt wrote the file of the records `stream`, which gives each formula a text without letters for its result: the
+/// name of who wrote it is `None`, unless it is told one, with no length before it as others have.
+pub(super) fn by_xlwt(stream: &[u8]) -> bool {
+    of_the_book(stream, WRITE_ACCESS).is_some_and(|name| name.starts_with(b"None "))
 }
 
 /// The first record `wanted` of those before the sheets.

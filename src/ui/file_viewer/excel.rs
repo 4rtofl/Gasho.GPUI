@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read as _};
 
 use calamine::{
-    CellErrorType, DataRef, DataType, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions, Xlsx,
-    XlsxError,
+    CellErrorType, DataRef, DataType, Dimensions, Range, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions,
+    Xlsx, XlsxError,
 };
 
 use self::number_format::{NumberFormat, built_in, serial};
@@ -130,13 +130,6 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     let (_, name) = sheets.get(sheet).ok_or(BROKEN)?;
     let from_1904 = book.has_1904_epoch();
     let mut table = TableBuilder::new(merged(book.merge_cells_by_sheet_name(name).map_err(why)?));
-    // What writes the file and does not calculate leaves the results out, as openpyxl, or saves 0 for them, as
-    // XlsxWriter, and asks Excel to work them out as it opens the file. EPPlus asks it also where it has calculated.
-    let asks = elements(&part(bytes, "xl/workbook.xml"), "calcPr ")
-        .filter_map(|element| attribute(element, "fullCalcOnLoad="))
-        .any(|asked| asked == "1" || asked == "true");
-    // An error comes again below.
-    let calculated = !asks || has_result(&mut book, name).unwrap_or(true);
     let mut cells = match book.worksheet_cells_reader(name) {
         Ok(cells) => cells,
         // A sheet that is a chart.
@@ -153,22 +146,26 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         })
         .collect();
     let unformatted = NumberFormat::new("General");
-    let no_result = |value: &DataRef| value.is_empty() || (!calculated && number(value) == Some(0.));
-    // There are cells without a result, if they are of formulas.
-    let mut missing = false;
+    // There are cells without a value, and cells with a 0: formulas without a result, some of them.
+    let (mut empty, mut zero) = (false, false);
     while let Some((cell, style)) = cells.next_cell_with_style_id().map_err(why)? {
         let format = formats.get(style).unwrap_or(&unformatted);
         let (row, column) = cell.get_position();
-        let (text, number) = shown_value(cell.get_value(), format, from_1904);
         // Not one whose result is a text without letters, as `=IF(A1="","",A1)` often has.
-        missing |= no_result(cell.get_value());
+        empty |= cell.get_value().is_empty();
+        zero |= number(cell.get_value()) == Some(0.);
+        let (text, number) = shown_value(cell.get_value(), format, from_1904);
         if !table.put(row as usize, column as usize, &text, number) {
             break;
         }
     }
     drop(cells);
+    // What writes a file without calculating leaves the results out, as openpyxl and EPPlus do, or saves 0 for them.
+    let not_calculated =
+        zero && (by_xlsxwriter(bytes) || (by_poi(bytes) && has_zeros_alone(&mut book, name).map_err(why)?));
+    let no_result = |value: &DataRef| value.is_empty() || (not_calculated && number(value) == Some(0.));
     // The formula says more than an empty cell, and a 0 would be taken for the result.
-    if missing {
+    if empty || not_calculated {
         let mut cells = book.worksheet_cells_reader(name).map_err(why)?;
         // The formulas of the row `at`, which are put in it at once: it may have thousands of them.
         let (mut at, mut formulas) = (0, BTreeMap::new());
@@ -195,23 +192,40 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     Ok((names(sheets), table.done()))
 }
 
-/// Whether a formula of the sheet `name` has a result that is not 0 nor a text without letters.
-fn has_result(book: &mut Xlsx<Cursor<&[u8]>>, name: &str) -> Result<bool, XlsxError> {
+/// Whether XlsxWriter, which does not calculate, wrote the xlsx, or what is made after it in another language: it says
+/// this number and asks Excel to calculate as it opens the file. Excel 2007, which has the number too, does not ask.
+fn by_xlsxwriter(bytes: &[u8]) -> bool {
+    elements(&part(bytes, "xl/workbook.xml"), "calcPr").any(|element| {
+        attribute(element, "calcId=") == Some("124519")
+            && attribute(element, "fullCalcOnLoad=").is_some_and(|asked| asked == "1" || asked == "true")
+    })
+}
+
+/// Whether Apache POI wrote the xlsx, which calculates where it is told to.
+fn by_poi(bytes: &[u8]) -> bool {
+    part(bytes, "docProps/app.xml").contains(">Apache POI<")
+}
+
+/// Whether the sheet `name` has formulas with a 0, and none with another result.
+fn has_zeros_alone(book: &mut Xlsx<Cursor<&[u8]>>, name: &str) -> Result<bool, XlsxError> {
     let mut cells = book.worksheet_cells_reader(name)?;
+    let mut zero = false;
     while let Some(cell) = cells.next_cell_with_formula()? {
-        let value = &cell.value;
-        let nothing = value.is_empty() || number(value) == Some(0.) || value.get_string() == Some("");
-        if cell.formula.is_some() && !nothing {
-            return Ok(true);
+        if cell.formula.is_none() || cell.value.is_empty() || cell.value.get_string() == Some("") {
+            continue;
         }
+        if number(&cell.value) != Some(0.) {
+            return Ok(false);
+        }
+        zero = true;
     }
-    Ok(false)
+    Ok(zero)
 }
 
 /// The numbers of the formats of an xlsx which write the first year of an era as 元年. Excel says it in an attribute
 /// calamine does not read, `x16r2:formatCode16="[$-ja-JP-x-gannen]ggge…"`, beside `formatCode="[$]ggge…"` for older ones.
 fn gannen_formats(bytes: &[u8]) -> HashSet<u32> {
-    elements(&part(bytes, "xl/styles.xml"), "numFmt ")
+    elements(&part(bytes, "xl/styles.xml"), "numFmt")
         .filter(|element| attribute(element, "formatCode16=").is_some_and(|code| code.contains("gannen")))
         .filter_map(|element| attribute(element, "numFmtId=")?.parse().ok())
         .collect()
@@ -229,9 +243,12 @@ fn part(bytes: &[u8], name: &str) -> String {
     String::from_utf8_lossy(&read).into_owned()
 }
 
-/// The elements of `xml` that start with `name`.
+/// The elements `name` of `xml` with an attribute, whatever prefix they have.
 fn elements<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
-    xml.split('<').filter(move |element| element.starts_with(name))
+    xml.split('<').filter(move |element| {
+        let (element, _) = element.split_once(char::is_whitespace).unwrap_or_default();
+        element.rsplit(':').next() == Some(name)
+    })
 }
 
 /// What `element` has after `name`, in quotes.
@@ -292,13 +309,26 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         return Ok((names(sheets), Table::default()));
     }
     let from_1904 = book.has_1904_epoch();
-    let cells = book.worksheet_range(name).map_err(why)?;
-    let formats = xls::Formats::read(&stream, code_page, *place);
     let mut table = TableBuilder::new(merged(book.merge_cells_by_sheet_name(name).map_err(why)?));
+    let cells = book.worksheet_range(name).map_err(why)?;
+    let formulas = if xls::by_xlwt(&stream) {
+        book.worksheet_formula(name).map_err(why)?
+    } else {
+        Range::default()
+    };
+    // It has every sheet, which with the formats of a large one would be more than there is memory for.
+    drop(book);
+    let formats = xls::Formats::read(&stream, code_page, *place);
     let (top, left) = cells.start().unwrap_or_default();
     for (row, column, value) in cells.used_cells() {
         let (row, column) = (top + row as u32, left + column as u32);
-        let (text, number) = shown_value(value, formats.of_cell(row, column), from_1904);
+        // What calamine does not make a formula of, it says so in place of it.
+        let formula = (formulas.get_value((row, column)))
+            .filter(|formula| !formula.is_empty() && !formula.starts_with("Unrecognised formula"));
+        let (text, number) = match formula {
+            Some(formula) if value.get_string() == Some("") => (format!("={formula}"), false),
+            _ => shown_value(value, formats.of_cell(row, column), from_1904),
+        };
         if !table.put(row as usize, column as usize, &text, number) {
             break;
         }

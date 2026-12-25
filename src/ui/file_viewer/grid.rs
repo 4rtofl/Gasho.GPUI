@@ -471,10 +471,10 @@ impl Grid {
     }
 
     /// What a scroll of `delta` moves the table less than it says, for the next one to make up for: before the scroller
-    /// moves it.
-    fn keep_left(scroll: &ScrollHandle, left: &Cell<f64>, delta: Point<Pixels>) {
+    /// moves it. Whether this one made up for some.
+    fn keep_left(scroll: &ScrollHandle, left: &Cell<f64>, delta: Point<Pixels>) -> bool {
         if delta.y.abs() <= delta.x.abs() {
-            return;
+            return false;
         }
         let mut offset = scroll.offset();
         let (mut at, before) = (f32::from(offset.y), f32::from(offset.y));
@@ -486,6 +486,7 @@ impl Grid {
         let made_up = f64::from(at) - f64::from(before);
         let moved = f64::from(at + f32::from(delta.y)) - f64::from(at);
         left.set(left.get() - made_up + f64::from(delta.y) - moved);
+        at != before
     }
 }
 
@@ -752,10 +753,14 @@ impl Element for Grid {
         }
         in_view.corner.paint(window, cx);
         let (scroll, drawn, line_height) = (self.scroll.clone(), self.drawn.clone(), window.line_height());
-        window.on_mouse_event(move |event: &ScrollEvent, phase, _, _| {
-            // Told before the scroller, which it is in.
-            if phase == DispatchPhase::Bubble && scroll.bounds().contains(&event.position) {
-                Self::keep_left(&scroll, &drawn.left, event.delta.pixel_delta(line_height));
+        let view = window.current_view();
+        window.on_mouse_event(move |event: &ScrollEvent, phase, _, cx| {
+            // Told before the scroller, which it is in, and which has the table drawn again for what it moves alone.
+            if phase == DispatchPhase::Bubble
+                && scroll.bounds().contains(&event.position)
+                && Self::keep_left(&scroll, &drawn.left, event.delta.pixel_delta(line_height))
+            {
+                cx.notify(view);
             }
         });
     }
