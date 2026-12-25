@@ -7,19 +7,18 @@
 
 use std::time::Duration;
 
-use crate::ui::theme::rgb;
 use gasho_gpui::edition;
 pub use gasho_gpui::self_update::Back;
 use gasho_gpui::self_update::feed::{self, Feed, Version};
 use gasho_gpui::self_update::place::{ByHand, Place};
 use gasho_gpui::self_update::replace::Limits;
 use gasho_gpui::self_update::{self, How, Identity, Offer, Ready, Step};
-use gpui::{App, Context, FontWeight, SharedString, Task, Window, div, prelude::*, px, rgba};
+use gpui::{App, Context, FontWeight, SharedString, Task, Window, div, prelude::*, px};
 
 use super::anim::HoverColorsExt;
 use super::dialogs::Dialog;
 use super::icons::icon;
-use super::pages::{BAND_BG, BAND_BUTTON, BAND_BUTTON_BORDER, BAND_TEXT, band};
+use super::pages::band;
 use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
 use super::{INPUT, Root, Screen, trial};
@@ -307,7 +306,6 @@ impl Root {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_color(rgb(BAND_TEXT))
                         .debug_selector(|| "update-text".into())
                         .child(SharedString::from(text)),
                 )
@@ -373,11 +371,10 @@ fn button(id: &'static str, label: &'static str, stops: &Stops, press: Press, cx
         .py_1()
         .rounded(px(RADIUS_MD))
         .border_1()
-        .border_color(rgba(BAND_BUTTON_BORDER))
+        .border_color(input_border())
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(BAND_BUTTON))
         .cursor_pointer()
-        .hover_now(|b| b.bg(rgba(BAND_BG)))
+        .hover_now(|b| b.bg(SURFACE_HOVER()))
         .child(label)
         .on_click(cx.listener(move |this, _, window, cx| press(this, window, cx)))
         .keyed(&stops.stop(id, cx), act(cx, press))
@@ -396,8 +393,8 @@ fn close(stops: &Stops, cx: &Context<Root>) -> gpui::AnyElement {
         .justify_center()
         .rounded(px(RADIUS_MD))
         .cursor_pointer()
-        .hover_now(|b| b.bg(rgba(BAND_BG)))
-        .child(icon("x", 14., rgb(BAND_BUTTON)))
+        .hover_now(|b| b.bg(SURFACE_HOVER()))
+        .child(icon("x", 14., MUTED_FG()))
         .on_click(cx.listener(|this, _, window, cx| this.close_update(window, cx)))
         .keyed(&stops.stop(ID, cx), act(cx, Root::close_update))
         .into_any_element()

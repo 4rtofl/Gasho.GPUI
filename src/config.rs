@@ -82,6 +82,11 @@ pub struct Config {
     /// The plugins gasho-hub sends replace them. Kept through a logout, as gasho-web's localStorage is.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub theme: BTreeMap<String, String>,
+    /// The theme picked in 設定 › 表示 of Gasho Canary, by its id (the trial feature theme-setting,
+    /// 4rtofl/Gasho.Epic#1255); absent until one is, while the theme plugin enabled is followed. Gasho keeps it as it is,
+    /// and draws with the plugin's. Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked_theme: Option<String>,
     /// When the conversation of each Reaction was last opened on this machine, in ms since the epoch, by
     /// `<working server>/<automation>` (gasho-web's `gasho.reactions.opened`, 4rtofl/Gasho.Epic#823): what it posted
     /// after then is not read. One seen for the first time is put in as read then. Kept through a logout, as gasho-web's

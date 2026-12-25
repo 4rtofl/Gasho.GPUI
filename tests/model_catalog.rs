@@ -7,7 +7,8 @@
 //! list a session uses.
 
 use gasho_gpui::model::{
-    Choice, Current, KEEP, arrange, catalog_choices, catalog_efforts, catalog_fast, catalog_options, current, switches,
+    Choice, Current, KEEP, arrange, catalog_choices, catalog_default, catalog_description, catalog_efforts,
+    catalog_fast, catalog_options, current, switches,
 };
 use gasho_gpui::state::{CatalogModel, MachineInfo, SessionInfo};
 use serde_json::json;
@@ -47,11 +48,14 @@ fn values(models: &[&CatalogModel]) -> Vec<String> {
     models.iter().map(|m| m.value.clone()).collect()
 }
 
-/// The names of `choices`, the one used now with a "*".
+/// The names of `choices`, with 「[既定]」 after the one with the badge and a "*" after the one the session uses now.
 fn names(choices: &[Choice]) -> Vec<String> {
     choices
         .iter()
-        .map(|c| if c.now { format!("{}*", c.name) } else { c.name.clone() })
+        .map(|c| {
+            let badge = if c.default { "[既定]" } else { "" };
+            format!("{}{badge}{}", c.name, if c.now { "*" } else { "" })
+        })
         .collect()
 }
 
@@ -110,10 +114,10 @@ fn a_family_unknown_to_gasho_comes_up_by_its_newest_version_and_one_already_abov
     assert_eq!((values(&top), more.len()), (vec!["default".into(), "quill".into()], 0));
 }
 
-// The session screen's list: the default named by the model it runs on, Claude Code's names and descriptions, and the
-// one the session uses marked いま, also where it is among 「その他のモデル」.
+// 4rtofl/Gasho.GPUI#769's 1 and 4: the model the default runs on (`resolvedModel`) has the badge, with no row 「既定」 and
+// nothing under the names; the one the session uses is told also among 「その他のモデル」.
 #[test]
-fn the_session_screen_lists_the_catalog_with_the_default_and_marks_the_one_used_also_among_the_other_models() {
+fn the_session_screen_lists_the_catalog_with_the_default_marked_on_its_model() {
     let catalog = catalog();
     let options = catalog_options(&catalog);
     let label = Some("Opus 4.8");
@@ -122,28 +126,13 @@ fn the_session_screen_lists_the_catalog_with_the_default_and_marks_the_one_used_
     let listed = catalog_choices(&catalog, now.as_ref(), label, true);
     assert_eq!(
         names(&listed.top),
-        [
-            "既定（Opus 5.5）",
-            "Opus 5.5",
-            "Fable 5.2",
-            "Sonnet 5.5",
-            "Haiku 5.5",
-            "Mythos 5.2"
-        ]
+        ["Opus 5.5[既定]", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Mythos 5.2"]
     );
-    assert_eq!(listed.top[0].id, "default");
-    assert_eq!(
-        listed.top[0].description.as_deref(),
-        Some("Claude Code の既定（おすすめ）のモデル")
-    );
-    assert_eq!(listed.top[5].id, "claude-mythos-5-2");
+    assert_eq!(listed.top[0].id, "opus");
+    assert_eq!(listed.top[4].id, "claude-mythos-5-2");
     assert_eq!(listed.more[5].id, "claude-opus-4-8");
     assert_eq!(names(&listed.more)[5], "Opus 4.8*");
-    // A session on the default is named by its own name for it.
-    let label = Some("Opus 5.5 (default)");
-    let now = current(&options, label);
-    let listed = catalog_choices(&catalog, now.as_ref(), label, true);
-    assert_eq!(names(&listed.top)[0], "既定（Opus 5.5）*");
+    assert!(listed.top.iter().chain(&listed.more).all(|c| c.note.is_none()));
     // A session on Mythos: the model is told by Claude Code's name.
     assert_eq!(
         current(&options, Some("Mythos 5.2")),
@@ -153,8 +142,60 @@ fn the_session_screen_lists_the_catalog_with_the_default_and_marks_the_one_used_
     assert!(switches(&options, Some("Opus 5.5"), "claude-mythos-5-2"));
 }
 
-// gasho-web's `catalogDescription`: one of /model's aliases is told of in Gasho's Japanese, and so is a model Claude
-// Code tells of in an alias's words; the others are told of as Claude Code does, or not at all where it does not.
+// 1 and 2: a session on its default uses the row of the model it names, also among 「その他のモデル」 and where the list's
+// default has moved to another since; picking it switches nothing.
+#[test]
+fn a_session_on_its_default_uses_the_row_of_the_model_it_names_also_among_the_other_models() {
+    let catalog = catalog();
+    let options = catalog_options(&catalog);
+    for in_session in [true, false] {
+        let label = Some("Opus 5.5 (default)");
+        let listed = catalog_choices(&catalog, current(&options, label).as_ref(), label, in_session);
+        assert_eq!(names(&listed.top)[0], "Opus 5.5[既定]*");
+        assert_eq!(listed.top.len(), 5);
+        assert!(!switches(&options, label, "opus"));
+
+        let label = Some("Opus 4.8 (default)");
+        let listed = catalog_choices(&catalog, current(&options, label).as_ref(), label, in_session);
+        assert_eq!(names(&listed.top)[0], "Opus 5.5");
+        assert_eq!(listed.top.len(), 5);
+        assert_eq!(names(&listed.more)[5], "Opus 4.8[既定]*");
+        assert!(!switches(&options, label, "claude-opus-4-8"));
+        assert!(switches(&options, label, "opus"));
+        assert_eq!(catalog_default(&catalog, label), Some("claude-opus-4-8"));
+    }
+    assert_eq!(catalog_default(&catalog, Some("Sonnet 5.5")), Some("opus"));
+}
+
+// 3: the row 「既定」 stays on the session screen where no row is of its model.
+#[test]
+fn the_row_of_the_default_stays_where_no_row_is_of_its_model() {
+    let known = catalog();
+    let options = catalog_options(&known);
+    let label = Some("Opus 3 (default)");
+    let listed = catalog_choices(&known, current(&options, label).as_ref(), label, true);
+    assert_eq!(names(&listed.top)[..2], ["既定（Opus 3）*", "Opus 5.5"]);
+    assert_eq!((listed.top[0].id.as_str(), &listed.top[0].note), ("default", &None));
+    // A chat has the session's model first instead, as before.
+    let listed = catalog_choices(&known, current(&options, label).as_ref(), label, false);
+    assert_eq!(names(&listed.top)[..2], ["Opus 3*", "Opus 5.5"]);
+    assert_eq!(listed.top[0].id, KEEP);
+
+    // Claude Code does not say what its default runs on, or no other model runs on that.
+    for resolved in [None, Some("claude-lark-1")] {
+        let mut catalog = catalog();
+        catalog[0].resolved_model = resolved.map(Into::into);
+        let listed = catalog_choices(&catalog, None, None, true);
+        assert_eq!(names(&listed.top)[..2], ["既定", "Opus 5.5"], "{resolved:?}");
+        assert_eq!(listed.top.len(), 6);
+        let listed = catalog_choices(&catalog, None, None, false);
+        assert_eq!(names(&listed.top)[..2], ["いまのモデル*", "Opus 5.5"], "{resolved:?}");
+    }
+}
+
+// gasho-web's `catalogDescription`, which the settings' default model says: one of /model's aliases is told of in
+// Gasho's Japanese, and so is a model Claude Code tells of in an alias's words; the others are told of as Claude Code
+// does, or not at all where it does not.
 #[test]
 fn an_alias_and_a_model_told_of_in_its_words_are_told_of_in_japanese_and_the_others_as_claude_code_does() {
     let mut catalog = catalog();
@@ -165,19 +206,18 @@ fn an_alias_and_a_model_told_of_in_its_words_are_told_of_in_japanese_and_the_oth
     describe("claude-opus-4-8", "Most capable for complex work");
     // The default's words are not an alias's.
     describe("claude-opus-4-7", "Opus 5.5 · Most capable for complex work");
-    let listed = catalog_choices(&catalog, None, None, true);
-    let told = |id: &str| {
-        let choice = listed.top.iter().chain(&listed.more).find(|c| c.id == id);
-        choice.expect("listed").description.as_deref()
-    };
-    assert_eq!(told("opus"), Some("複雑な作業にも、普段の作業にも"));
-    assert_eq!(told("haiku"), Some("短い質問に、いちばん速く答える"));
+    let told = |id: &str| catalog_description(catalog.iter().find(|m| m.value == id).expect("listed"), &catalog);
+    assert_eq!(told("opus").as_deref(), Some("複雑な作業にも、普段の作業にも"));
+    assert_eq!(told("haiku").as_deref(), Some("短い質問に、いちばん速く答える"));
     assert_eq!(told("claude-opus-4-8"), told("opus"));
     assert_eq!(
-        told("claude-opus-4-7"),
+        told("claude-opus-4-7").as_deref(),
         Some("Opus 5.5 · Most capable for complex work")
     );
-    assert_eq!(told("claude-mythos-5-2"), Some("For verified cyber defense work"));
+    assert_eq!(
+        told("claude-mythos-5-2").as_deref(),
+        Some("For verified cyber defense work")
+    );
     assert_eq!(told("claude-opus-4-6"), None);
 }
 
@@ -190,7 +230,7 @@ fn a_chat_lists_the_catalog_without_the_default_and_keeps_a_model_it_does_not_ha
     let listed = catalog_choices(&catalog, current(&options, label).as_ref(), label, false);
     assert_eq!(
         names(&listed.top),
-        ["Opus 5.5*", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Mythos 5.2"]
+        ["Opus 5.5[既定]*", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Mythos 5.2"]
     );
     assert_eq!(listed.more.len(), 9);
     let label = Some("Opus 3");
@@ -199,10 +239,7 @@ fn a_chat_lists_the_catalog_without_the_default_and_keeps_a_model_it_does_not_ha
     let listed = catalog_choices(&catalog, now.as_ref(), label, false);
     assert_eq!(listed.top[0].id, KEEP);
     assert_eq!(names(&listed.top)[0], "Opus 3*");
-    assert_eq!(
-        listed.top[0].description.as_deref(),
-        Some("このセッションがいま使っているモデル")
-    );
+    assert_eq!(listed.top[0].note, None);
 }
 
 // 「Effort の段階と Fast の出し方は、選んだモデルの effortLevels・fast に従う（無いモデルでは出さない）」

@@ -9,9 +9,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gasho_gpui::browser::{Request, Select, SelectList};
-use gpui::{
-    AnyElement, Context, FontWeight, KeyDownEvent, ScrollHandle, SharedString, div, point, prelude::*, px, rgba,
-};
+use gpui::{AnyElement, Context, FontWeight, KeyDownEvent, ScrollHandle, SharedString, div, point, prelude::*, px};
 
 use super::super::Root;
 use super::super::anchored_list::{AnchoredList, Side};
@@ -321,7 +319,7 @@ fn render_row(menu: &Menu, row: Row, cx: &Context<Root>) -> AnyElement {
                 .rounded(px(10.))
                 .when(grouped, |b| b.pl(px(20.)))
                 .font_weight(FontWeight::MEDIUM)
-                .when(menu.at == Some(i) && !option.disabled, |b| b.bg(rgba(0xffffff0f)))
+                .when(menu.at == Some(i) && !option.disabled, |b| b.bg(SURFACE_HOVER()))
                 .child(div().flex_1().min_w_0().truncate().child(option.label.clone()))
                 .when(picked, |b| b.child(icon("check", 16., FOREGROUND())))
                 .map(|b| {
