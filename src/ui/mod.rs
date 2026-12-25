@@ -10,6 +10,11 @@ mod accounts;
 mod agent_activity;
 mod anchored_list;
 mod anim;
+#[cfg(not(target_family = "wasm"))]
+mod app_update;
+#[cfg(target_family = "wasm")]
+#[path = "no_updates.rs"]
+mod app_update;
 mod attached_image;
 mod auth;
 mod automations;
@@ -111,17 +116,12 @@ mod unanswered;
 mod undo_toast;
 #[cfg(all(test, target_os = "linux"))]
 mod unreadable_tests;
-#[cfg(not(target_family = "wasm"))]
-mod update_band;
-#[cfg(target_family = "wasm")]
-#[path = "no_updates.rs"]
-mod update_band;
 #[cfg(feature = "canary")]
 mod week_pace;
 pub mod window_controls;
 
+pub use app_update::Back;
 pub use parts::Shell;
-pub use update_band::Back;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -642,6 +642,8 @@ struct Live {
     protocol: Option<ProtocolMismatch>,
     /// The list of the connection open now could not be read: told above the screen, over the list before, if any.
     list_unread: bool,
+    /// A newer version of this app is out ([`app_update`]), as of when the screen was last drawn.
+    app_update: bool,
     /// What the log was told could not be read on the connection open now, each once: a message that comes over and over
     /// (a terminal's output) would fill it.
     unreadable: HashSet<ws::Unreadable>,
@@ -2611,7 +2613,7 @@ pub struct Root {
     picked_theme: Option<theme::builtin::BuiltinTheme>,
     window_active: bool,
     /// The app's own updates.
-    updates: update_band::Updates,
+    updates: app_update::Updates,
     parts: parts::Parts,
 }
 
@@ -2844,7 +2846,7 @@ impl Root {
             #[cfg(feature = "canary")]
             picked_theme,
             window_active: window.is_window_active(),
-            updates: update_band::Updates::of_this_build(back),
+            updates: app_update::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
         };
         root.restore_sidebar(kept);
@@ -3130,6 +3132,7 @@ impl Root {
             tab_launch_error: None,
             protocol: None,
             list_unread: false,
+            app_update: false,
             unreadable: HashSet::new(),
             dialog: None,
             cloneable: Cloneable::default(),
@@ -5691,6 +5694,10 @@ impl Render for Root {
         self.working = self.sync_working(cx);
         self.ask_usage_each_minute(cx);
         self.sync_sent_page();
+        let app_update = self.updates.newer();
+        if let Some(live) = self.live_mut() {
+            live.app_update = app_update;
+        }
         // The fields first: 「登録する」 beside each is a control of the dialog.
         self.sync_repo_fields(cx);
         self.sync_name_fields(cx);
@@ -5920,8 +5927,16 @@ impl Render for Root {
             }
             (Route::Devices, _, _) => {
                 let viewport = f32::from(room.width);
-                devices::render(live, &self.devices, viewport, main_width, &self.parts.root_motion, cx)
-                    .into_any_element()
+                devices::render(
+                    live,
+                    &self.devices,
+                    self.app_update(cx),
+                    viewport,
+                    main_width,
+                    &self.parts.root_motion,
+                    cx,
+                )
+                .into_any_element()
             }
             (Route::Plugins, _, _) => {
                 plugins::render(live, &self.plugins, main_width, &self.parts.root_motion, window, cx).into_any_element()
@@ -5959,7 +5974,6 @@ impl Render for Root {
                 live.protocol
                     .map(|mismatch| pages::render_protocol(mismatch, &live.route, self.sidebar.narrow, cx)),
             )
-            .children(self.render_update(cx))
             .children(
                 live.list_unread
                     .then(|| pages::render_list_unread(live, self.sidebar.narrow)),
@@ -9818,6 +9832,7 @@ mod tests {
             tab_launch_error: None,
             protocol: None,
             list_unread: false,
+            app_update: false,
             unreadable: HashSet::new(),
             dialog: None,
             cloneable: Cloneable::default(),
@@ -9925,7 +9940,7 @@ mod tests {
             #[cfg(feature = "canary")]
             picked_theme: None,
             window_active: false,
-            updates: update_band::Updates::default(),
+            updates: app_update::Updates::default(),
             parts: parts::Parts::new(cx),
         }
     }
