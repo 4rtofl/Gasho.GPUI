@@ -126,17 +126,53 @@ fn is_nothing(length: &str) -> bool {
 
 /// `parts` after one another, with room around the signs between them.
 fn row(parts: &[&Element], on_a_line: &mut bool) -> String {
+    let texts: Vec<String> = parts.iter().map(|part| set(part, on_a_line)).collect();
     let mut line = String::new();
-    for part in parts {
-        let text = set(part, on_a_line);
-        let is_between = !matches!(line.chars().next_back(), None | Some(' ' | '(' | '[' | '{' | '|' | '√'));
+    for (i, (part, text)) in parts.iter().zip(&texts).enumerate() {
+        let before = line.chars().next_back();
+        let after = texts[i + 1..].iter().find_map(|text| text.chars().next());
+        let is_between = !matches!(before, None | Some(' ' | '(' | '[' | '{' | '|' | '√'));
         match text.as_str() {
             sign if part.name == "mo" && is_between && is_infix(sign) => line.push_str(&format!(" {sign} ")),
             "," | ";" if part.name == "mo" => line.push_str(&format!("{text} ")),
-            text => line.push_str(text),
+            text => line.push_str(&beside_others(part, text, before, after)),
         }
     }
     line
+}
+
+/// `text`, as which `element` is set, between the letters `before` and `after`: a fraction or a root in brackets, where
+/// more would be read as under its line than is, as in `1/2x`. 2 and a third is `2 1/3`.
+fn beside_others(element: &Element, text: &str, before: Option<char>, after: Option<char>) -> String {
+    let is_sign = |c: char| is_infix(c.encode_utf8(&mut [0; 4]));
+    let goes_on_before = before.is_some_and(|c| !matches!(c, ' ' | '(' | '[' | '{' | '|' | ',') && !is_sign(c));
+    let goes_on_after =
+        after.is_some_and(|c| !matches!(c, ' ' | ')' | ']' | '}' | '|' | ',' | ';' | '.' | ':') && !is_sign(c));
+    let is_grouped = match unboxed(element).name.as_str() {
+        "mfrac" => {
+            let of_numbers = text.chars().all(|c| c.is_ascii_digit() || c == '/');
+            if of_numbers && before.is_some_and(|c| c.is_ascii_digit()) && !goes_on_after {
+                return format!(" {text}");
+            }
+            goes_on_before || goes_on_after
+        }
+        "msqrt" | "mroot" => goes_on_after && !text.ends_with(')'),
+        _ => false,
+    };
+    if is_grouped && !is_bracketed(text) {
+        format!("({text})")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// What `element` is but for the boxes around it, which only say how large it is set, and the like.
+fn unboxed(element: &Element) -> &Element {
+    let mut parts = element.elements();
+    match (element.name.as_str(), parts.next(), parts.next()) {
+        ("mrow" | "mstyle" | "mpadded", Some(only), None) => unboxed(only),
+        _ => element,
+    }
 }
 
 fn is_infix(sign: &str) -> bool {
@@ -224,6 +260,15 @@ fn marked(of: String, text: &str, letter: fn(char) -> Option<char>, mark: char) 
     }
 }
 
+/// `c`, as Latin's fonts have it: a digit, a letter or a sign as wide as kanji, or a hyphen that no line ends at.
+fn narrow(c: char) -> char {
+    match c {
+        '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+        '\u{2010}' | '\u{2011}' => '-',
+        _ => c,
+    }
+}
+
 /// `text` in the small letters that `letter` has, where it has all of them.
 fn letters(text: &str, letter: fn(char) -> Option<char>) -> Option<String> {
     text.chars().map(letter).collect()
@@ -232,6 +277,7 @@ fn letters(text: &str, letter: fn(char) -> Option<char>) -> Option<String> {
 /// A text above the line (`letter` is [`superscript`]) or below it, out of a formula: in small letters; or marked as in a
 /// formula, where it would be read as one with what it is after. None where it is no part of a formula.
 pub(super) fn beside(text: &str, letter: fn(char) -> Option<char>, mark: char) -> Option<String> {
+    let text: String = text.chars().map(narrow).collect();
     // Beside the numbers of notes.
     let as_it_is = |c: char| matches!(c, ' ' | ',' | '[' | ']').then_some(c);
     let small: Option<String> = text.chars().map(|c| letter(c).or_else(|| as_it_is(c))).collect();
@@ -240,12 +286,13 @@ pub(super) fn beside(text: &str, letter: fn(char) -> Option<char>, mark: char) -
     }
     let is_sign = |c: char| matches!(c, '+' | '-' | '−' | '–' | '=' | '/' | '×' | '·' | '<' | '>' | '^' | '_');
     let is_greek = |c: char| matches!(c, 'Α'..='Ω' | 'α'..='ω' | 'ϕ' | 'ϵ');
-    let is_number = text.chars().all(|c| c.is_ascii_digit() || c == '.');
+    // Not words.
+    let has_number = text.contains(|c: char| c.is_ascii_digit()) && !text.contains(' ');
     let is_formula = (text.chars())
         .all(|c| c.is_ascii_alphanumeric() || is_greek(c) || is_sign(c) || matches!(c, ' ' | ',' | '.' | '(' | ')'))
         && text.contains(|c: char| c.is_ascii_alphanumeric() || is_greek(c))
-        && (text.contains(is_sign) || text.contains(is_greek) || is_number || text.chars().count() == 1);
-    is_formula.then(|| marked(String::new(), text, letter, mark))
+        && (text.contains(is_sign) || text.contains(is_greek) || has_number || text.chars().count() == 1);
+    is_formula.then(|| marked(String::new(), &text, letter, mark))
 }
 
 pub(super) fn superscript(c: char) -> Option<char> {

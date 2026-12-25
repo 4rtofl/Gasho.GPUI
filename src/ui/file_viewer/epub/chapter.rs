@@ -311,7 +311,8 @@ impl Writer<'_> {
     }
 
     fn element(&mut self, element: &Element, style: &Style) {
-        if element.attribute("hidden").is_some() {
+        // Nor a formula once more, as KaTeX draws it beside its MathML.
+        if element.attribute("hidden").is_some() || element.has_word("class", "katex-html") {
             return;
         }
         let name = element.name.as_str();
@@ -657,6 +658,7 @@ impl Writer<'_> {
     /// and from one that the book gives another number than the next.
     fn list(&mut self, element: &Element, style: &Style) {
         let ordered = element.name == "ol" && !self.in_contents;
+        let kind = ordered.then(|| element.attribute("type").unwrap_or("1"));
         let first = element.attribute("start").and_then(|start| start.trim().parse().ok());
         let mut number: u32 = first.filter(|_| ordered).unwrap_or(1);
         let mut start = number;
@@ -676,7 +678,7 @@ impl Writer<'_> {
             if let Some(given) = given.and_then(|value| value.trim().parse::<u32>().ok())
                 && given != number
             {
-                self.items(ordered, start, mem::take(&mut items));
+                self.items(kind, start, mem::take(&mut items));
                 number = given;
             }
             if items.is_empty() && ordered {
@@ -707,7 +709,7 @@ impl Writer<'_> {
                         blocks.push(block);
                     }
                     Flow::Anchor(_) if !parted => {
-                        self.items(ordered, start, mem::take(&mut items));
+                        self.items(kind, start, mem::take(&mut items));
                         if ordered {
                             start = number.saturating_sub(u32::from(goes_on));
                         }
@@ -718,7 +720,7 @@ impl Writer<'_> {
                         if !blocks.is_empty() {
                             items.push(item(mem::take(&mut blocks)));
                         }
-                        self.items(ordered, start, mem::take(&mut items));
+                        self.items(kind, start, mem::take(&mut items));
                         self.written.push(flow);
                         parted = true;
                     }
@@ -731,12 +733,28 @@ impl Writer<'_> {
                 number = number.saturating_add(1);
             }
         }
-        self.items(ordered, start, items);
+        self.items(kind, start, items);
     }
 
-    fn items(&mut self, ordered: bool, start: u32, items: Vec<ListItem>) {
+    /// Writes `items`, those of an `ol` of the kind `kind` (its `type`), or of an `ul`.
+    fn items(&mut self, kind: Option<&str>, start: u32, mut items: Vec<ListItem>) {
         if items.is_empty() {
             return;
+        }
+        // The lists of the app have numbers alone: a letter, which the text may speak of, is at the start of its item.
+        let label = |number: u32| kind.and_then(|kind| lettered(number, kind));
+        let ordered = kind.is_some() && label(start).is_none();
+        if !ordered {
+            for (number, item) in (start..).zip(&mut items) {
+                let Some(label) = label(number) else {
+                    break;
+                };
+                let label = Inline::Text(format!("{label}. "));
+                match item.blocks.first_mut() {
+                    Some(Block::Paragraph(spans)) => spans.insert(0, label),
+                    _ => item.blocks.insert(0, Block::Paragraph(vec![label])),
+                }
+            }
         }
         self.room = self.room.saturating_sub(items.len() * BLOCK_ROOM);
         let is_paragraph = |block: &&Block| matches!(block, Block::Paragraph(_));
@@ -862,6 +880,51 @@ fn is_box(name: &str) -> bool {
             | "h5" | "h6" | "header" | "hgroup" | "hr" | "html" | "legend" | "li" | "main" | "menu" | "nav" | "ol" | "p"
             | "pre" | "section" | "summary" | "table" | "tbody" | "td" | "tfoot" | "th" | "thead" | "tr" | "ul"
     )
+}
+
+/// The number `number` as an `ol` of the type `kind` has it: A, B, C, or I, II, III. None where that is a number.
+fn lettered(number: u32, kind: &str) -> Option<String> {
+    const NUMERALS: [(u32, &str); 13] = [
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    if !(1..4000).contains(&number) {
+        return None;
+    }
+    let (mut rest, mut label) = (number, String::new());
+    match kind {
+        "A" | "a" => {
+            while rest > 0 {
+                rest -= 1;
+                label.insert(0, char::from(b'A' + (rest % 26) as u8));
+                rest /= 26;
+            }
+        }
+        "I" | "i" => {
+            for (value, letters) in NUMERALS {
+                while rest >= value {
+                    rest -= value;
+                    label.push_str(letters);
+                }
+            }
+        }
+        _ => return None,
+    }
+    if kind.starts_with(|c: char| c.is_ascii_lowercase()) {
+        label.make_ascii_lowercase();
+    }
+    Some(label)
 }
 
 fn item(blocks: Vec<Block>) -> ListItem {

@@ -97,7 +97,8 @@ impl Element {
                 Node::Text(words) => text.push_str(words),
                 Node::Element(element) => match element.name.as_str() {
                     "br" => text.push('\n'),
-                    "rp" | "rt" => {}
+                    // Nor a formula once more in TeX.
+                    "annotation" | "annotation-xml" | "rp" | "rt" => {}
                     _ => element.write_text(text),
                 },
             }
@@ -114,21 +115,23 @@ pub(super) struct Document {
 
 pub(super) fn parse(bytes: &[u8]) -> Document {
     let text = decoded(bytes);
+    // A reader from `start` on, or from after the marks of the encoding there: it passes over one, and does not count it.
     let from = |start: usize| {
+        let start = text.len() - text[start..].trim_start_matches('\u{feff}').len();
         let mut reader = Reader::from_str(&text[start..]);
         let config = reader.config_mut();
         config.check_end_names = false;
         config.allow_unmatched_ends = true;
         config.allow_dangling_amp = true;
-        reader
+        (reader, start)
     };
+    // And where in the file it started.
+    let (mut reader, mut began) = from(0);
     let mut tree = Tree {
         file: &text,
+        read: began,
         ..Tree::default()
     };
-    // Where in the file the reader started.
-    let mut began = 0;
-    let mut reader = from(began);
     let whole = loop {
         let start = tree.read;
         let next = &text[start..];
@@ -139,9 +142,8 @@ pub(super) fn parse(bytes: &[u8]) -> Document {
             comment(next)
         };
         if let Some(passed) = passed {
-            tree.read = start + passed;
-            began = tree.read;
-            reader = from(began);
+            (reader, began) = from(start + passed);
+            tree.read = began;
             continue;
         }
         let event = reader.read_event();
@@ -182,10 +184,14 @@ fn is_sign(text: &str) -> bool {
     })
 }
 
-/// How long what `text` begins with is, where HTML takes it for a comment to the next `>`: `<?…>`, and `<![if …]>` as
-/// Word writes it. XML has other ends for them, and would find none.
+/// How long what `text` begins with is, where HTML takes it for a comment to the next `>`: `<?…>`, and `<!…>` that is
+/// nothing it knows, as Word's `<![if …]>`. XML has other ends for them, and would find none.
 fn comment(text: &str) -> Option<usize> {
-    let is_one = text.starts_with("<?") || (text.starts_with("<![") && !text.starts_with("<![CDATA["));
+    let is_known = |after: &str| {
+        let is_type = (after.get(..7)).is_some_and(|name| name.eq_ignore_ascii_case("doctype"));
+        is_type || after.starts_with("--") || after.starts_with("[CDATA[")
+    };
+    let is_one = text.starts_with("<?") || text.strip_prefix("<!").is_some_and(|after| !is_known(after));
     is_one.then(|| text.find('>').map_or(text.len(), |end| end + 1))
 }
 
