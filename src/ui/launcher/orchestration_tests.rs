@@ -9,7 +9,7 @@ use std::time::Duration;
 
 #[cfg(feature = "canary")]
 use gasho_gpui::state::ANTIGRAVITY;
-use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
 use serde_json::{Value, json};
 
 use super::super::LaunchPlacement;
@@ -304,4 +304,112 @@ fn switched_on_it_starts_the_orchestrator_set_unless_another_is_picked() {
     let mut off = as_before();
     off["agent"] = json!("antigravity");
     assert_eq!(launched(&root, cx, &next).0, off);
+}
+
+/// The 「＋」 of the sidebar's project, and that of the tabs.
+const PLUSES: [&str; 2] = ["group-launch-m1\u{1f}/repo", "tabs-launch"];
+const IN_MENU: &str = "menu-launch-orchestration";
+
+/// The page of a session in /repo on m1, whose gasho-daemon `takes` orchestration or not. Claude Code is its only agent,
+/// or Codex is there too (`codex`).
+fn page(app: &mut TestAppContext, takes: bool, codex: bool) -> (Entity<Root>, &mut VisualTestContext) {
+    let mut agents = json!({"claude": {"canLaunch": true, "status": "available"}});
+    if codex {
+        agents["codex"] = agents["claude"].clone();
+    }
+    let machine = json!({
+        "id": "m1", "name": "box", "connected": true, "canLaunch": true, "daemonVersion": "1.99.0",
+        "folders": ["/repo"], "canLaunchOrchestration": takes, "agents": agents,
+        "modelCatalog": [
+            {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)"},
+            {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5"}
+        ],
+        "sessions": [{
+            "sessionId": "s1", "managed": true, "cwd": "/repo", "status": "idle", "lastActivityAt": 1., "startedAt": 1.,
+            "worktree": {"path": "/repo", "repo": "/repo", "branch": "main"}
+        }]
+    });
+    let server = json!({"orchestration": {"commander": {"agent": "claude", "model": "sonnet"}}});
+    let (root, cx) = window_for_test(app, |cx| {
+        let mut root = root_for_test("m1", "s1", cx);
+        root.sidebar.grouping = gasho_gpui::worktree::grouping::Grouping::Repo;
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = serde_json::from_value(json!([machine])).unwrap();
+        live.machines.server = Some(serde_json::from_value(server).unwrap());
+        live.follow_open_session();
+        root
+    });
+    cx.simulate_resize(size(px(1280.), px(1000.)));
+    settle(&root, cx);
+    (root, cx)
+}
+
+fn right_press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) {
+    let at = cx.debug_bounds(selector).expect("a 「＋」").center();
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    settle(root, cx);
+}
+
+// 完了の条件 8 and 9 of 4rtofl/Gasho.GPUI#881: the menu is there for it alone too, where there is no other agent to pick.
+#[test]
+fn the_menu_of_a_plus_has_orchestration_only_in_canary_where_gasho_daemon_takes_it() {
+    for plus in PLUSES {
+        for (takes, codex) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = page(&mut app, takes, codex);
+            right_press(&root, cx, plus);
+            let offered = takes && cfg!(feature = "canary");
+            let case = format!("{plus}, takes it: {takes}, Codex too: {codex}");
+            assert_eq!(cx.debug_bounds(IN_MENU).is_some(), offered, "{case}");
+            let menu = root.read_with(cx, |root, _| root.menu.is_some());
+            assert_eq!(menu, offered || codex, "{case}");
+        }
+    }
+}
+
+// 完了の条件 9 of 4rtofl/Gasho.GPUI#881.
+#[cfg(feature = "canary")]
+#[test]
+fn orchestration_in_the_menu_of_a_plus_opens_the_form_there_with_it_on_and_starts_nothing_yet() {
+    for plus in PLUSES {
+        let (url, next) = ws_hub(&["session.launch"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = page(&mut app, true, false);
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        right_press(&root, cx, plus);
+        press(&root, cx, IN_MENU);
+        root.read_with(cx, |root, _| {
+            assert!(root.menu.is_none());
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let launcher = live.launcher.as_ref().expect("the form is open");
+            assert!(launcher.orchestration.on && launcher.placement == LaunchPlacement::Modal);
+            assert!(!launcher.busy() && !live.tab_launching() && live.heading_launch.is_none());
+        });
+        let mut want = as_before();
+        want["orchestration"] = json!(true);
+        want["model"] = json!("sonnet");
+        assert_eq!(
+            launched(&root, cx, &next).0,
+            want,
+            "{plus}: the first sent, with the orchestrator set"
+        );
+    }
+}
+
+// Pressed as it is, a 「＋」 starts a session at once, as before.
+#[test]
+fn a_plus_pressed_starts_without_orchestration_at_once() {
+    for plus in PLUSES {
+        let (url, next) = ws_hub(&["session.launch"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = page(&mut app, true, false);
+        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        press(&root, cx, plus);
+        assert_eq!(without_id(next()).0, as_before(), "{plus}");
+    }
 }
