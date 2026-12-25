@@ -951,12 +951,8 @@ impl Picks {
     /// The session's model is told by the names of Claude Code's `catalog` where there is one.
     fn settle(&mut self, machine: &MachineInfo, session: &SessionInfo, catalog: Option<&[CatalogModel]>) {
         let names = catalog.map_or_else(|| machine.models.clone(), model::catalog_options);
-        let current = model::current(&names, session.model.as_deref());
-        if self
-            .model
-            .as_ref()
-            .is_some_and(|m| current == Some(model::Current::Model(m.clone())))
-        {
+        let switches = |m: &String| model::switches(&names, session.model.as_deref(), m);
+        if self.model.as_ref().is_some_and(|m| !switches(m)) {
             self.model = None;
         }
         if self.effort.is_some() && self.effort == session.effort {
@@ -1026,6 +1022,30 @@ mod picks_tests {
         let mut picks = sent.clone();
         picks.settle(&machine, &session, None);
         assert_eq!((picks.ultracode, picks.fast), (Some(true), None));
+    }
+
+    // 4rtofl/Gasho.GPUI#769's 2: the model picked is no longer picked once the session runs on its default, which
+    // stands for that model.
+    #[test]
+    fn the_model_the_default_stands_for_is_no_longer_picked_once_the_session_runs_on_its_default() {
+        let machine: MachineInfo = serde_json::from_value(serde_json::json!({
+            "id": "m1", "name": "box", "connected": true,
+            "models": [{"id": "default", "name": "Opus 5.5"}, {"id": "opus", "name": "Opus 5.5"},
+                       {"id": "sonnet", "name": "Sonnet 5.5"}]
+        }))
+        .expect("a machine");
+        let session = SessionInfo {
+            model: Some("Opus 5.5 (default)".into()),
+            ..SessionInfo::default()
+        };
+        for (picked, stays) in [("opus", false), ("default", false), ("sonnet", true)] {
+            let mut picks = Picks {
+                model: Some(picked.into()),
+                ..Picks::default()
+            };
+            picks.settle(&machine, &session, None);
+            assert_eq!(picks.model.is_some(), stays, "{picked}");
+        }
     }
 }
 
@@ -2602,6 +2622,9 @@ pub struct Root {
     /// 「Ctrl+Enter で送信する」 as chosen in 「一般」: used only where the trial feature ctrl-enter-send is Gasho's
     /// ([`gasho_gpui::trial::CTRL_ENTER_SEND`]).
     ctrl_enter_send: bool,
+    /// The theme picked in 「表示」, drawn with whichever theme plugin is enabled; none until one is (theme-setting).
+    #[cfg(feature = "canary")]
+    picked_theme: Option<theme::builtin::BuiltinTheme>,
     window_active: bool,
     /// The app's own updates.
     updates: update_band::Updates,
@@ -2620,8 +2643,10 @@ impl Root {
         }
         let saved = path.as_deref().ok().and_then(|path| config::load(path).ok().flatten());
         // The theme in use when the app was left, from the first frame on (gasho-web's index.html).
-        theme::set(saved.as_ref().map_or(&BTreeMap::new(), |c| &c.theme));
+        theme::set(&trial::theme_at_start(saved.as_ref()));
         theme::set_egpui_theme(cx);
+        #[cfg(feature = "canary")]
+        let picked_theme = settings::themes::picked(saved.as_ref());
         let chat_text_size = saved
             .as_ref()
             .and_then(|c| c.chat_text_size)
@@ -2836,6 +2861,8 @@ impl Root {
             chat_text_size,
             notify,
             ctrl_enter_send,
+            #[cfg(feature = "canary")]
+            picked_theme,
             window_active: window.is_window_active(),
             updates: update_band::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
@@ -5909,6 +5936,11 @@ impl Render for Root {
                 home::render_home(live, self, main_width, window, cx).into_any_element()
             }
         };
+        #[cfg(feature = "just-chat")]
+        let chat_stopped =
+            just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
+        #[cfg(not(feature = "just-chat"))]
+        let chat_stopped = None::<gpui::Empty>;
         let dock = self
             .dock_layout(main_width)
             .map(|layout| self.parts.docked(layout, main_width));
@@ -5932,6 +5964,7 @@ impl Render for Root {
                     .clone()
                     .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
             )
+            .children(chat_stopped)
             .when(self.sidebar.narrow, |b| {
                 b.child(sidebar::render_top_bar(
                     matches!(live.link, Link::Online),
@@ -6161,6 +6194,8 @@ struct ListInputs {
     held: Option<sidebar::sorting::Held>,
     /// [`session_tabs::unread_notified`]: with the machines, which of the palette's dots are bells.
     unread: Vec<(String, String)>,
+    /// [`Machines::failures`]: with the machines, which of them have the mark of an error.
+    failures: HashSet<(String, String)>,
     /// The order of the sidebar's items the palette lists its pages in, while the trial feature `sidebar-items` is on.
     sidebar_items: Option<gasho_gpui::state::SidebarItems>,
     /// [`reactions::shown`]: the palette has 「Reactions」 in place of 「自動処理」.
@@ -6195,6 +6230,7 @@ impl ListInputs {
             unread: session_tabs::unread_notified(&live.machines)
                 .map(|(machine, session_id)| (machine.to_owned(), session_id.to_owned()))
                 .collect(),
+            failures: live.machines.failures().clone(),
             sidebar_items: sidebar::items::kept(live).cloned(),
             reactions: reactions::shown(live),
         }
@@ -6222,6 +6258,7 @@ impl ListInputs {
             row_order,
             held,
             unread,
+            failures,
             sidebar_items,
             reactions,
         } = self;
@@ -6249,6 +6286,7 @@ impl ListInputs {
             && *group_order == sidebar.group_order
             && *row_order == sidebar.row_order
             && *held == sidebar.held
+            && failures == live.machines.failures()
             && unread
                 .iter()
                 .map(|(machine, session_id)| (machine.as_str(), session_id.as_str()))
@@ -6611,6 +6649,8 @@ impl Root {
             size: self.chat_text_size,
             notify: &self.notify,
             ctrl_enter_send: self.ctrl_enter_send,
+            #[cfg(feature = "canary")]
+            picked_theme: self.picked_theme,
             settings: &self.settings,
             inputs: &self.inputs,
             narrow: self.sidebar.narrow,
@@ -7005,7 +7045,13 @@ impl Root {
             Some((machine, session)) if matches!(live.route, Route::Session { .. }) && session.managed => {
                 sidebar::TopBar::Session {
                     name: gasho_gpui::state::display_name(session).into(),
-                    state: session_tabs::status_badge("top-bar-ping", machine, session, &self.parts.root_motion),
+                    state: session_tabs::status_badge(
+                        "top-bar-ping",
+                        &live.machines,
+                        machine,
+                        session,
+                        &self.parts.root_motion,
+                    ),
                     toggle: session_tabs::header_toggle("top-bar-header", self.header_open(), &self.tab_sort.stops, cx)
                         .into_any_element(),
                 }
@@ -8750,7 +8796,7 @@ impl Root {
             return false;
         };
         let catalog = pickers::catalog_of(machine, session);
-        let Some(pickers) = pickers::pickers(machine, session, &detail.picks, catalog) else {
+        let Some(pickers) = pickers::pickers(machine, session, &detail.picks, now_ms(), catalog) else {
             return false;
         };
         let Some(slider) = &pickers.efforts else {
@@ -9524,6 +9570,7 @@ mod tests {
                             panel_flags: Default::default(),
                             outside_dismissed: Default::default(),
                             theme: Default::default(),
+                            picked_theme: None,
                             reactions_opened: Default::default(),
                             reactions_last: None,
                             session_header_hidden: false,
@@ -9885,6 +9932,8 @@ mod tests {
             chat_text_size: config::CHAT_TEXT_DEFAULT,
             notify: config::Notify::default(),
             ctrl_enter_send: false,
+            #[cfg(feature = "canary")]
+            picked_theme: None,
             window_active: false,
             updates: update_band::Updates::default(),
             parts: parts::Parts::new(cx),
