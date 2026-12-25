@@ -584,6 +584,31 @@ fn a_yes_after_the_part_went_says_it_was_not_sent() {
     }
 }
 
+/// 4rtofl/Gasho.GPUI#853 (6): so it does with a working server that is there: it starts the part, or its gasho-daemon is
+/// too old for it.
+#[gpui::test]
+fn a_yes_says_that_the_part_starts_or_that_the_gasho_daemon_is_old(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    root.update(cx, |root, _| {
+        root.live_mut().unwrap().machines.list[0].plugin_api = Some("1.31".into());
+    });
+    let asks = json!({"press": {"tag": "action", "val": "go"}, "confirm": {"text": "しますか？"}});
+    let shown = of(&[typing_tests::button("go", asks), row(&[0])]);
+    let view = showing(&root, &sent, shown.clone(), cx);
+    for (state, why) in [("stopped", plugin_views::STARTING), ("old", plugin_views::OLD_DAEMON)] {
+        does(&root, &view, "go", |id| vec![Act::Press(id, None)], cx);
+        assert!(typing_tests::asks(&root, cx), "{state}");
+        wait(&root, 500, cx);
+        has(&root, json!({"m1": {"state": state}}), cx);
+        root.update(cx, |root, cx| root.plugin_button_yes(cx));
+        cx.run_until_parked();
+        assert_eq!(failure(&view, "go", cx), Some(format!("送れませんでした。{why}")));
+        quiet(&sent);
+        has(&root, on_m1(), cx);
+        assert!(settled(&root, &sent, &shown, cx).is_empty(), "{state}");
+    }
+}
+
 /// 4rtofl/Gasho.GPUI#861 (7, 11): what was done with the button of a notice, or in a view closed since, and has no answer
 /// as the connection to gasho-hub ends is told by a notice, once for each plugin; what was answered, or only told of a
 /// change, is not.
