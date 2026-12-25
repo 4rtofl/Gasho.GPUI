@@ -27,7 +27,7 @@ use super::super::reply_visuals::{action, came_from, tile_ring, tile_shadow};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop};
 use super::super::theme::*;
-use super::super::touch::{ScrollsAcross as _, ScrollsDown as _};
+use super::super::touch::ScrollsAcross as _;
 use super::super::{Detail, Root, tooltip};
 use super::cards::{Card, Key, Laid, Text, View};
 use super::page::{act_on, keys};
@@ -664,8 +664,7 @@ fn source_shown(at: &At, card: &Card) -> impl IntoElement + use<> {
                 .text_size(px(12.5))
                 .line_height(px(SOURCE_ROW))
                 .text_color(NEUTRAL_300())
-                .scroll_down()
-                .overflow_x_scroll()
+                .overflow_scroll()
                 .track_scroll(&card.source_scroll)
                 .child(
                     lazy_rows(text.rows.len(), move |rows, _, _| source_rows(&drawn, rows))
