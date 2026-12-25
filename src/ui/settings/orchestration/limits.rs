@@ -14,9 +14,9 @@ use super::*;
 const TITLE: &str = "利用枠が少ないとき";
 const ABOUT: &str = concat!(
     "上限で止まる前に、ほかのモデルに替える割合です。",
-    "任せた作業は自動で替わり、司令塔は確かめてから替わります。"
+    "任せた作業は自動で替わり、司令塔は確かめてから替わります。どの端末でも同じです。"
 );
-const WORKER_ABOUT: &str = "この割合まで使ったモデルの作業は、役割の次の候補が受け持ちます";
+const WORKER_ABOUT: &str = "この割合まで使うと、作業を自動で役割の次の候補に替えます";
 const COMMANDER_ABOUT: &str = "この割合まで使うと、ほかのモデルに引き継ぐかを、会話の画面で確かめます";
 
 /// The card; none where no gasho-daemon takes them, or gasho-hub does not keep them.
@@ -25,10 +25,12 @@ pub(super) fn card(drawn: &Drawn) -> Option<Div> {
     Some(
         headed(
             "orchestration-limits".to_owned(),
-            (Some("gauge"), TITLE, None),
-            ABOUT.into(),
+            (Some("gauge"), TITLE),
+            Some(ABOUT.into()),
             None,
             notes(drawn.unkept_at(&Place::Limits)),
+            drawn.settings,
+            drawn.cx,
         )
         .child(row(LimitOf::Worker, built_in, drawn).mx_2().pt_1().pb_3())
         .child(line())

@@ -26,7 +26,7 @@ use super::super::sidebar::{button_row, item_row, slot};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
     EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
-    SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
+    SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600,
 };
 use super::super::touch;
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
@@ -86,10 +86,6 @@ impl Category {
     }
 }
 
-/// Where a category's settings are kept, beside its heading: this device only, or gasho-hub (the same for every one).
-pub(super) const THIS_DEVICE: &str = "この端末だけ";
-pub(super) const EVERY_DEVICE: &str = "どの端末でも同じ";
-
 /// neutral-600: the tiles of 「一般」 and 「バージョン」.
 const NEUTRAL_600: u32 = 0x525252;
 
@@ -126,7 +122,6 @@ pub(super) struct Row {
     pub(super) value: String,
     /// 「既定」 on the default agent's row.
     default: bool,
-    scope: Option<&'static str>,
     /// What else it is found by, besides its settings' names: the plugins' names and settings.
     words: String,
 }
@@ -179,7 +174,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         tile: NEUTRAL_600,
         value: format!("Ctrl+Enter で送信 {}", if ctrl_enter_send { "オン" } else { "オフ" }),
         default: false,
-        scope: Some(THIS_DEVICE),
         words: String::new(),
     });
     let mut rows: Vec<Row> = general.into_iter().collect();
@@ -191,7 +185,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: SKY_600,
             value: format!("会話の文字 {size}px"),
             default: false,
-            scope: Some(THIS_DEVICE),
             words: super::super::trial::THEME_WORDS.to_owned(),
         },
         Row {
@@ -205,7 +198,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                 "オフ".to_owned()
             },
             default: false,
-            scope: None,
             words: String::new(),
         },
     ]);
@@ -222,7 +214,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: ORANGE_700,
             value: defaults_text(CLAUDE, model.as_deref(), effort),
             default: default_agent == Some(CLAUDE),
-            scope: Some(EVERY_DEVICE),
             words: String::new(),
         });
     }
@@ -254,7 +245,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                         },
                         value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort),
                         default: default_agent == Some(agent),
-                        scope: Some(EVERY_DEVICE),
                         words: String::new(),
                     }
                 }),
@@ -267,7 +257,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         tile: TEAL_700,
         value,
         default: false,
-        scope: Some(EVERY_DEVICE),
         words: String::new(),
     }));
     let items = super::items::summary(live);
@@ -285,8 +274,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: VIOLET_600,
             value,
             default: false,
-            // With the card of how the items show, which this device keeps, each card says where it is kept.
-            scope: (!super::super::trial::ITEM_LOOK).then_some(EVERY_DEVICE),
             words: if super::super::trial::ITEM_LOOK {
                 "サイドバーの項目の表示 名前も出す アイコンだけ タイル".to_owned()
             } else {
@@ -303,7 +290,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: FUCHSIA_700,
             value: plugins.iter().map(|p| p.name()).collect::<Vec<_>>().join("・"),
             default: false,
-            scope: None,
             words: plugins
                 .iter()
                 .flat_map(|p| {
@@ -320,7 +306,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         tile: NEUTRAL_600,
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
         default: false,
-        scope: None,
         words: String::new(),
     });
     rows
@@ -500,8 +485,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
             .items_center()
             .gap_x_3()
             .gap_y_1()
-            .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child(shown.name))
-            .children(shown.scope.map(scope_chip)),
+            .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child(shown.name)),
     );
     let before = items.len();
     items.extend(sections(page, shown.id, cx));
@@ -811,22 +795,6 @@ fn none_found() -> Div {
         .child("当てはまる設定はありません。")
 }
 
-/// Where a category's settings are kept, as a chip beside its heading, or beside a section's title where its category's
-/// sections are kept in different places (gasho-web's `ScopeChip`).
-pub(super) fn scope_chip(scope: &'static str) -> Div {
-    div()
-        .flex_none()
-        .font_weight(FontWeight::NORMAL)
-        .px(px(10.))
-        .py(px(2.))
-        .rounded_full()
-        .border_1()
-        .border_color(border())
-        .tw_text_xs()
-        .text_color(MUTED_FG())
-        .child(scope)
-}
-
 /// A link back, over a page: to the list (「設定」) or to the screen the settings were opened from (「戻る」), a button
 /// the keys come to by `focus` that does `back` (gasho-web's `button`).
 fn back(
@@ -870,7 +838,6 @@ mod tests {
             tile: 0,
             value: value.to_owned(),
             default: false,
-            scope: None,
             words: String::new(),
         }
     }

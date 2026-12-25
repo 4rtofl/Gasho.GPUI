@@ -24,10 +24,12 @@ use gpui::{
 use super::accounts::account_choice_name;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Hovered, Slots};
 use super::dialogs::{
-    Control, DialogFocus, Stop, field_label, modal, notice_box, pressable_button, primary, secondary,
+    Control, DIALOG_TIP, DialogFocus, Stop, field_label, modal, notice_box, pressable_button, primary, secondary,
+    tipped_label,
 };
 use super::fonts::mono_text;
 use super::icons::icon;
+use super::info_tip::info_tip_at;
 use super::input::TextInput;
 use super::select::{OnPick, SelectOption, select};
 use super::theme::*;
@@ -42,6 +44,7 @@ mod orchestration_tests;
 
 /// The title of the form, on the home and in the dialog.
 const TITLE: &str = "新しいセッションを起動する";
+const FOLDER_LABEL: &str = "フォルダー";
 /// The last choice of the folder field, which shows a field to type a folder in (gasho-web's `OTHER`).
 const OTHER: &str = "ほかのフォルダーを入力する…";
 /// What the field of a folder typed in says while empty (gasho-web's `placeholder`).
@@ -152,6 +155,9 @@ pub(super) fn stops(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput
         stops.push(control(Control::LaunchAccount, !busy));
     }
     stops.extend(trial::launch_option_stops(live, launcher, machine));
+    if agent == CLAUDE {
+        stops.push(control(Control::Tip, true));
+    }
     stops.push(control(Control::LaunchFolder, !busy));
     let picked = picked_folder(launcher, machine);
     if picked.is_none() {
@@ -296,8 +302,7 @@ fn content(
     drawn: Drawn,
 ) -> gpui::Div {
     let candidates = candidates(live);
-    // gasho-web's home form `text-sm font-medium` with the description right under it; the dialog's `text-base
-    // font-semibold tracking-tight`, 4px over it (`space-y-1`).
+    // gasho-web's home form `text-sm font-medium`; the dialog's `text-base font-semibold tracking-tight`.
     let title = div().child(TITLE).map(|b| {
         if dialog {
             b.tw_text_base().font_weight(FontWeight::SEMIBOLD)
@@ -306,31 +311,12 @@ fn content(
         }
     });
     let header = div()
+        .debug_selector(|| "launcher-header".into())
         .flex()
         .items_start()
         .justify_between()
         .gap_3()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .when(dialog, |b| b.gap_1())
-                .child(title)
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child(
-                    if live.machines.list.iter().any(offers_agent_choice) {
-                        "working server でセッションを起動します。Gasho から入力できます。".into_any_element()
-                    } else {
-                        WithCommand {
-                            before: "working server で ".into(),
-                            command: "claude --remote-control",
-                            after: " を起動します。Gasho から入力でき、公式アプリからも操作できます。",
-                        }
-                        .into_any_element()
-                    },
-                )),
-        )
+        .child(div().flex_1().min_w_0().child(title))
         .child(close_button(&drawn));
     let body = match selected_machine(live, launcher) {
         None => div()
@@ -533,17 +519,26 @@ fn render_form(
         .chain([SelectOption::new(OTHER)])
         .collect();
     let values: Vec<Option<String>> = choices.iter().cloned().map(Some).chain([None]).collect();
-    let mut folders = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(field_label("フォルダー").child(select(
-            "launch-folder",
-            drawn.handle(Control::LaunchFolder),
-            options,
-            selected,
-            drawn.pick(move |this, i, cx| this.pick_launch_folder(values[i].clone(), cx)),
-        )));
+    // Only Claude Code trusts folders (gasho-web's `agent === "claude"`).
+    let tip = (agent == CLAUDE).then(|| {
+        let says = if can_make {
+            "一覧には、Claude Code が信頼しているフォルダーと、その親フォルダーが出ます。Claude Code がまだ信頼していないフォルダーで起動するときは、信頼するかを先に確かめます。"
+        } else {
+            "一覧に出るのは、Claude Code がすでに信頼しているフォルダーです。ほかのフォルダーは、端末で一度 claude を起動して信頼してから使ってください。"
+        };
+        info_tip_at("launch-folder", FOLDER_LABEL, says, drawn.get(Control::Tip), cx).max_width(DIALOG_TIP)
+    });
+    let label = match tip {
+        Some(tip) => tipped_label(FOLDER_LABEL, tip),
+        None => field_label(FOLDER_LABEL),
+    };
+    let mut folders = div().flex().flex_col().gap_2().child(label.child(select(
+        "launch-folder",
+        drawn.handle(Control::LaunchFolder),
+        options,
+        selected,
+        drawn.pick(move |this, i, cx| this.pick_launch_folder(values[i].clone(), cx)),
+    )));
     if picked.is_none() {
         folders = folders.child(inputs[FOLDER].clone());
     }
@@ -729,14 +724,6 @@ fn render_form(
         );
     }
     form = form.child(folders);
-    // Only Claude Code trusts folders (gasho-web's `agent === "claude"`).
-    if agent == CLAUDE {
-        form = form.child(div().tw_text_xs().text_color(MUTED_FG()).child(if can_make {
-            "一覧には、Claude Code が信頼しているフォルダーと、その親フォルダーが出ます。Claude Code がまだ信頼していないフォルダーで起動するときは、信頼するかを先に確かめます。"
-        } else {
-            "一覧に出るのは、Claude Code がすでに信頼しているフォルダーです。ほかのフォルダーは、端末で一度 claude を起動して信頼してから使ってください。"
-        }));
-    }
     if let Some(error) = launcher.error.clone() {
         form = form.child(div().tw_text_sm().text_color(DESTRUCTIVE()).child(error));
     }
@@ -831,7 +818,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
         .child(div().font_family(MONO).tw_text_xs().text_color(alpha(AMBER_100, 0xcc)).child(mono_text(cwd.to_owned())))
         .child(text(
             "信頼すると、Claude Code はこのフォルダーのファイルを読み書きし、コマンドを実行できるようになります。フォルダーの中の設定（.claude/settings.json の許可や hooks など）も使われます。自分で作ったものや、よく知っているリポジトリだけを信頼してください。信頼したことは Claude Code に保存され、次からは確かめません。",
-        ))
+        ).debug_selector(|| "confirm-says".into()))
         .when(!warnings.is_empty(), |b| {
             b.child(
                 div()
