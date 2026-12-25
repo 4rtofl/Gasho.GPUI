@@ -26,4 +26,6 @@ mod plugin_views;
 pub(super) use plugin_views::*;
 
 #[cfg(all(test, target_os = "linux"))]
+mod slash_command_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod tests;

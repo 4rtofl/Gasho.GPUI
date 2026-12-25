@@ -104,6 +104,7 @@ fn of(parts: &[Part]) -> SummaryOf<'_> {
         logins: &[],
         db_failing: false,
         version: None,
+        app: None,
     }
 }
 
@@ -187,6 +188,66 @@ fn the_sentence_tells_of_the_run_first_with_how_far_it_is() {
     // One not started yet is named alone.
     let next = at_now(&running(&parts, Some("m3"), "m3", 3, 4));
     assert_eq!((next.sub.as_deref(), next.bar), (Some("m3"), Some(0.5)));
+}
+
+// This app is no part 「すべて更新」 updates: the sentence tells of it once no other part is to be updated.
+#[test]
+fn this_app_alone_is_told_of_without_the_update_of_all() {
+    let latest = latest("1.4.0", "1.4.0");
+    let newer = Part {
+        name: "GPUI".into(),
+        to: Some("1.128.3".into()),
+        ..Part::default()
+    };
+    let parts = [hub_card(), machine_card("m1")];
+    let of_app = |parts: &[Part], app: &Part| {
+        at_now(&SummaryOf {
+            app: Some(app),
+            ..with_latest(&latest, parts)
+        })
+    };
+    assert_eq!(
+        of_app(&parts, &newer),
+        said(
+            SummaryMark::Up,
+            "1.128.3 が出ています",
+            Some("GPUI を更新できます"),
+            false,
+            true
+        )
+    );
+    let offered = [Part {
+        to: Some("1.5.0".into()),
+        ..hub_card()
+    }];
+    assert_eq!(
+        of_app(&offered, &newer),
+        said(
+            SummaryMark::Up,
+            "1.5.0 が出ています",
+            Some("Gasho サーバーを更新できます"),
+            true,
+            true
+        )
+    );
+    let back = Part {
+        name: "GPUI".into(),
+        not_updated: Some(NotUpdated {
+            version: Some("1.128.3".into()),
+            how: Missed::RolledBack,
+        }),
+        ..Part::default()
+    };
+    assert_eq!(
+        of_app(&parts, &back),
+        said(
+            SummaryMark::Warn,
+            "1.128.3 にできなかったものがあります",
+            Some("1 つは前のバージョンのままです"),
+            false,
+            true
+        )
+    );
 }
 
 #[test]
