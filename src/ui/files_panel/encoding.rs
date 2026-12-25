@@ -222,9 +222,22 @@ pub(in crate::ui) fn in_line(files: &Files, offered: bool, online: bool, cx: &Co
             let listener = cx.listener(|root, &choice: &usize, _, cx| root.pick_file_encoding(choice, cx));
             Rc::new(move |choice, window: &mut Window, cx: &mut App| listener(&choice, window, cx)) as OnPick
         });
-        stop.drawn(div().id("file-encoding-box"))
+        // Of another id while none is picked: a list left open then, which the field keeps by its id, is not open again
+        // as one can be.
+        let id = if pick.is_some() {
+            "file-encoding-box"
+        } else {
+            "file-encoding-box-off"
+        };
+        stop.drawn(div().id(id))
             .flex_none()
             .w(px(FIELD_WIDTH))
+            // As in a browser's `select`, ← → turn none of the conversation's pages.
+            .on_key_down(|event, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "left" | "right") && !event.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                }
+            })
             .child(Select::new(FIELD, stop.focus.clone(), options, Some(files.shown_encoding()), pick).small())
             .into_any_element()
     });
