@@ -191,6 +191,12 @@ impl Table {
         self
     }
 
+    /// Has `rows` rows at least: the last ones may have no text.
+    pub(super) fn with_rows(mut self, rows: usize) -> Self {
+        self.rows.resize(self.rows.len().max(rows), String::new());
+        self
+    }
+
     /// Puts the rows of `part`, which has neither a heading nor merged cells, after its own: which of its rows they are.
     pub(super) fn append(&mut self, part: Table) -> Range<usize> {
         if self.is_empty() {

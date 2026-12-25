@@ -37,8 +37,11 @@ const ORDERS: usize = 1 << 16;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct DatabaseTable {
     pub(super) name: String,
-    /// How many it has, unless they cannot be read.
+    /// How many it has, unless none can be read.
     pub(super) rows: Option<usize>,
+    /// Some cannot be read: `rows` are those before the first of them, and there may be more after it.
+    #[serde(default)]
+    pub(super) broken: bool,
     pub(super) columns: Vec<Column>,
 }
 
@@ -163,16 +166,39 @@ fn columns(db: &Connection, table: &str) -> rusqlite::Result<Vec<Column>> {
 
 fn tables(db: &Connection) -> rusqlite::Result<Vec<DatabaseTable>> {
     let tables = names(db)?.into_iter().map(|name| {
-        let count = format!("SELECT count(*) FROM {}", quoted(&name));
-        let rows: rusqlite::Result<i64> = db.query_row(&count, [], |row| row.get(0));
+        // One that is broken leaves the others as they are.
+        let (rows, broken) = count(db, &name);
         DatabaseTable {
-            // One that is broken leaves the others as they are.
-            rows: rows.ok().and_then(|rows| usize::try_from(rows).ok()),
+            rows,
+            broken,
             columns: columns(db, &name).unwrap_or_default(),
             name,
         }
     });
     Ok(tables.collect())
+}
+
+/// How many rows the table `name` has ([`DatabaseTable::rows`]), and whether it is broken. Without an index, as they are
+/// read: one may be broken itself, or in an order that only the app the database is of knows.
+fn count(db: &Connection, name: &str) -> (Option<usize>, bool) {
+    let from = format!("FROM {} NOT INDEXED", quoted(name));
+    let counted: rusqlite::Result<i64> = db.query_row(&format!("SELECT count(*) {from}"), [], |row| row.get(0));
+    if let Ok(rows) = counted {
+        return (usize::try_from(rows).ok(), false);
+    }
+    let before_broken = || -> rusqlite::Result<usize> {
+        let mut statement = db.prepare(&format!("SELECT 1 {from}"))?;
+        let mut rows = statement.query([])?;
+        let mut count = 0;
+        while let Ok(Some(_)) = rows.next() {
+            count += 1;
+        }
+        Ok(count)
+    };
+    match before_broken() {
+        Ok(rows) if rows > 0 => (Some(rows), true),
+        _ => (None, false),
+    }
 }
 
 fn rows(db: &Connection, ask: Ask) -> rusqlite::Result<Table> {
@@ -196,7 +222,14 @@ fn rows(db: &Connection, ask: Ask) -> rusqlite::Result<Table> {
     let mut rows = statement.query([PART as i64, ask.part.saturating_mul(PART) as i64])?;
     let mut table = TableBuilder::under_heading();
     let mut at = 0;
-    'rows: while let Some(row) = rows.next()? {
+    'rows: loop {
+        let row = match rows.next() {
+            Ok(Some(row)) => row,
+            Ok(None) => break,
+            // Those before one that is broken are there to be shown.
+            Err(_) if at > 0 => break,
+            Err(error) => return Err(error),
+        };
         for column in 0..columns {
             if !put(&mut table, at, column, row.get_ref(column)?) {
                 break 'rows;
@@ -204,7 +237,7 @@ fn rows(db: &Connection, ask: Ask) -> rusqlite::Result<Table> {
         }
         at += 1;
     }
-    Ok(table.done())
+    Ok(table.done().with_rows(at))
 }
 
 /// The order of `sort.rs`, by the column `name`: numbers, then texts by their letters, up or down, and what has no text

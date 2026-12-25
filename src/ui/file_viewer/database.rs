@@ -133,6 +133,7 @@ impl DatabasePane {
         }
         if let Some(DatabaseTable {
             rows: Some(rows),
+            broken,
             columns,
             ..
         }) = self.tables.get(table)
@@ -150,6 +151,7 @@ impl DatabasePane {
                 heading.done(),
                 kinds,
                 *rows,
+                *broken,
                 self.bytes.clone(),
                 read,
                 self.keys.clone(),
@@ -246,7 +248,8 @@ impl DatabasePane {
 /// The table `table`, the `i`th of the list: pressed, its rows are shown.
 fn table_row(table: &DatabaseTable, i: usize, picked: bool, root: &WeakEntity<Root>) -> AnyElement {
     let name = SharedString::from(name_said(&table.name));
-    let count = table.rows.map(|rows| format!("{} 行", with_commas(rows)));
+    let more = if table.broken { "以上" } else { "" };
+    let count = table.rows.map(|rows| format!("{} 行{more}", with_commas(rows)));
     let root = root.clone();
     div()
         .id(("file-viewer-database-table", i))

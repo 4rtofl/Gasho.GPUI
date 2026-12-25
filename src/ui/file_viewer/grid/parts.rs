@@ -47,10 +47,13 @@ pub(super) struct Parts {
     anew: bool,
     /// Where the cell picked is, its text and whether that is said in place of a value, once its row was let go of.
     picked: Option<((usize, usize), String, bool)>,
+    /// The most the rows that are read take together ([`MAX_KEPT`]).
+    max_kept: usize,
     /// Some of the rows are too large to be shown.
     cut: bool,
-    /// Why some of the rows could not be read.
-    unread: Option<SharedString>,
+    /// Some of the rows could not be read, and those of a `broken` table never can.
+    unread: bool,
+    broken: bool,
 }
 
 struct ReadingPart {
@@ -64,7 +67,11 @@ struct ReadingPart {
 impl Parts {
     /// Why some of the rows are not shown.
     pub(super) fn said(&self) -> Option<SharedString> {
-        self.unread.clone().or_else(|| self.cut.then(|| CUT.into()))
+        if self.unread || self.broken {
+            Some(UNREAD.into())
+        } else {
+            self.cut.then(|| CUT.into())
+        }
     }
 
     /// The cell `picked`, whose row was let go of.
@@ -78,7 +85,13 @@ impl Parts {
     }
 }
 
-/// The parts that are read, by their numbers: which of the table's rows each is. One that could not be read has none.
+/// How many rows the part `part` has, of a table of `count`.
+fn rows_of(part: usize, count: usize) -> usize {
+    PART.min(count.saturating_sub(part * PART))
+}
+
+/// The parts that are read, by their numbers: which of the table's rows each is. One that could not be read has fewer
+/// than it should, or none.
 #[derive(Clone, Default)]
 pub(super) struct ReadParts(BTreeMap<usize, Range<usize>>);
 
@@ -100,11 +113,13 @@ impl ReadParts {
 }
 
 impl TablePane {
-    /// Of `count` rows under `heading`, whose columns are of the types `kinds`, read by `read` from the file `bytes`.
+    /// Of `count` rows under `heading`, whose columns are of the types `kinds`, read by `read` from the file `bytes`: a
+    /// `broken` one may have more, which cannot be read.
     pub(in crate::ui::file_viewer) fn in_parts(
         heading: Table,
         kinds: Vec<SharedString>,
         count: usize,
+        broken: bool,
         bytes: Arc<Vec<u8>>,
         read: ReadPart,
         keys: Keys,
@@ -120,8 +135,10 @@ impl TablePane {
                 reading: None,
                 anew: false,
                 picked: None,
+                max_kept: MAX_KEPT,
                 cut: false,
-                unread: None,
+                unread: false,
+                broken,
             }),
             // No other is read whole, and the rows are put into this one while nothing else has it.
             latest: Arc::default(),
@@ -145,7 +162,7 @@ impl TablePane {
             return;
         };
         parts.picked = Some(kept);
-        parts.unread = None;
+        parts.unread = false;
         Rc::make_mut(shown).0.clear();
         Arc::make_mut(&mut self.table).keep_heading();
         // They are of other rows from now on.
@@ -155,10 +172,11 @@ impl TablePane {
 
     /// The rows that could not be read are read again once they are in view.
     pub(in crate::ui::file_viewer) fn try_again(&mut self, cx: &mut Context<Self>) {
+        let count = self.places.rows;
         if let (Rows::Read(shown), Some(parts)) = (&mut self.rows, &mut self.parts)
-            && parts.unread.take().is_some()
+            && std::mem::take(&mut parts.unread)
         {
-            Rc::make_mut(shown).0.retain(|_, rows| !rows.is_empty());
+            (Rc::make_mut(shown).0).retain(|&part, rows| rows.len() == rows_of(part, count));
             cx.notify();
         }
     }
@@ -241,12 +259,15 @@ impl TablePane {
         };
         parts.reading = None;
         let anew = std::mem::take(&mut parts.anew);
+        let max_kept = parts.max_kept;
         let (rows, unread) = match read {
-            Ok(Contents::Rows(rows)) => (rows, None),
-            Ok(Contents::Refused(why)) => (Table::default(), Some(why.into())),
-            Ok(_) | Err(_) => (Table::default(), Some(UNREAD.into())),
+            Ok(Contents::Rows(rows)) => {
+                let unread = !rows.is_cut() && rows.row_count() < rows_of(part, self.places.rows);
+                (rows, unread)
+            }
+            _ => (Table::default(), true),
         };
-        if anew || self.table.size() + rows.size() > MAX_KEPT {
+        if anew || self.table.size() + rows.size() > max_kept {
             self.let_go();
         }
         let (Rows::Read(shown), Some(parts)) = (&mut self.rows, &mut self.parts) else {
@@ -262,9 +283,7 @@ impl TablePane {
             self.drawn.left.set(0.);
         }
         parts.cut |= rows.is_cut();
-        if unread.is_some() {
-            parts.unread = unread;
-        }
+        parts.unread |= unread;
         let rows = Arc::make_mut(&mut self.table).append(rows);
         Rc::make_mut(shown).0.insert(part, rows);
         let places = Places::of(&self.table, self.places.rows, &self.kinds);
@@ -321,6 +340,7 @@ mod tests {
             heading.done(),
             Vec::new(),
             1,
+            false,
             Arc::default(),
             Box::new(read),
             Keys::default(),
