@@ -27,6 +27,7 @@ use super::super::theme::{
     BACKGROUND, EMERALD_300, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SURFACE,
     TwText, alpha, border, input_border, rgb,
 };
+use super::super::touch::ScrollsDown as _;
 use super::super::{Root, Route, Screen};
 use super::nav::{Category, categories, matches_query};
 use super::{Page, body_width, card, error, notes};
@@ -193,7 +194,7 @@ fn languages(page: &Page, beside: bool, cx: &Context<Root>) -> Div {
                 .id("language-rows")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&picker.list)
                 .flex()
                 .flex_col()
