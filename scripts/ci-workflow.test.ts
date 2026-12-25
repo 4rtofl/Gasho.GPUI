@@ -34,6 +34,37 @@ test("Linux's clippy and test check Gasho and Gasho Canary, under the names the 
   assert.match(linux, /cargo test --locked --features canary/);
 });
 
+// 4rtofl/Gasho.GPUI#915: the names the ruleset requires.
+test("The required checks keep their names", () => {
+  assert.match(job("fmt"), /\n {4}name: fmt\n/);
+  assert.match(job("linux"), /\n {4}name: \$\{\{ matrix\.command \}\} \(linux-x64\)\n/);
+  assert.match(job("linux"), /\n {8}command: \[clippy, test\]\n/);
+  assert.match(job("other"), /\n {4}name: windows-x64\n/);
+});
+
+// 4rtofl/Gasho.GPUI#915: the test profile inherits dev's, so that dev's variable is the tests' too.
+const LESS_DEBUG = "\n      CARGO_PROFILE_DEV_DEBUG: line-tables-only\n";
+
+test("Linux's and Windows's jobs build the tests with line tables alone for debug info", () => {
+  for (const name of ["linux", "other"]) {
+    const text = job(name);
+    // The job's own env, which rust-cache's key and every cargo of the job read.
+    const env = /\n {4}env:\n(?: {6}.*\n)+/.exec(text)?.[0] ?? "";
+    assert.ok(env.includes(LESS_DEBUG), `${name} has it in its env`);
+    assert.equal(text.match(/CARGO_PROFILE_/g)?.length, 1, `${name} sets no other profile`);
+  }
+});
+
+test("No other build has its debug info set: the release's, macOS's, the web's and a developer's own", () => {
+  const files = fs.readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml") && f !== "ci.yml");
+  assert.ok(files.includes("release-build.yml"));
+  for (const f of files) assert.doesNotMatch(code(f), /CARGO_PROFILE_|CARGO_TARGET_\w+_LINKER|RUSTFLAGS/, f);
+  assert.equal(code("ci.yml").match(/CARGO_PROFILE_/g)?.length, 2, "ci.yml sets it in the two jobs alone");
+  const root = new URL("../", import.meta.url);
+  assert.doesNotMatch(fs.readFileSync(new URL("Cargo.toml", root), "utf8"), /^\[profile\.(?:dev|test)\b/m);
+  for (const f of [".cargo/config.toml", ".cargo/config"]) assert.ok(!fs.existsSync(new URL(f, root)), f);
+});
+
 test("macOS's and Windows's jobs check both apps too", () => {
   assert.match(job("other"), /\n    name: windows-x64\n    runs-on: windows-latest\n/);
   for (const [name, text] of [["windows-x64", job("other")], ["darwin-arm64", job("darwin", read("darwin-check.yml"))]]) {
