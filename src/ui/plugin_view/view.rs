@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::hub;
-use gasho_gpui::plugin_drafts::{Owner, OwnerOf};
+use gasho_gpui::plugin_drafts::{Owner, OwnerOf, left_of};
 use gasho_gpui::plugin_tree::{
     Confirm, FieldKind, MenuEntry, NodeId, Part, Press, Sent, SessionRef, Target, Tree, ViewState, WorktreeRef, event,
     number_text,
@@ -108,10 +108,42 @@ struct Field {
     writes: bool,
     /// The IME was converting in it as another value came for it: it takes that once it is done.
     held: bool,
+    /// What was sent of it and taken, while the IME was converting what was typed after that.
+    taken: Option<Taken>,
     /// The text it was made with, or was given since, before anything was written in it.
     #[cfg(not(target_family = "wasm"))]
     given: String,
     _said: Subscription,
+}
+
+/// The start of what is written in a field, which goes from it once the IME is done there.
+struct Taken {
+    text: String,
+    /// The IME may be done without a word of it from the field.
+    _done: Subscription,
+}
+
+impl Field {
+    /// What is written in it, but for what was taken of it ([`Field::taken`]), which goes from it if the IME is done.
+    /// `value`: what its part gives it, which it has again once nothing is left.
+    fn left(&mut self, value: &str, cx: &mut Context<PluginView>) -> String {
+        let input = self.input.read(cx);
+        let Some(taken) = &self.taken else {
+            return input.text().to_owned();
+        };
+        let (cursor, before, composing) = (input.cursor(), input.text().len(), input.is_composing());
+        let left = left_of(input.text(), &taken.text);
+        if left.is_none() && self.told == taken.text {
+            self.told = value.to_owned();
+        }
+        let left = left.unwrap_or(value).to_owned();
+        if !composing {
+            self.taken = None;
+            let cursor = (cursor + left.len()).saturating_sub(before);
+            (self.input).update(cx, |input, cx| input.set_text_at(&left, cursor, cx));
+        }
+        left
+    }
 }
 
 /// The values of a form on their way to its part.
@@ -385,11 +417,49 @@ impl PluginView {
         }
         if let Some(tree) = self.tree.clone().filter(|_| reset) {
             Rc::make_mut(&mut self.state).reset(&tree, &sent);
+            for one in &sent {
+                self.goes_later(one, cx);
+            }
             self.sync_fields(&tree, cx);
         }
         let drafts: Vec<_> = sent.into_iter().filter_map(|one| one.draft).collect();
         if !drafts.is_empty() {
             cx.emit(Said::DraftsSent(drafts));
+        }
+    }
+
+    /// The text `sent` of a field goes from it once the IME is done converting what was typed after it.
+    fn goes_later(&mut self, sent: &Sent, cx: &mut Context<Self>) {
+        let (Some(field), Some(text)) = (self.fields.get_mut(&sent.of), sent.text()) else {
+            return;
+        };
+        let text = match &field.taken {
+            Some(before) => format!("{}{text}", before.text),
+            None => text.to_owned(),
+        };
+        let input = field.input.read(cx);
+        let after = input.composing_from().is_some_and(|from| from >= text.len());
+        if text.is_empty() || !after || !input.text().starts_with(&text) {
+            return;
+        }
+        let of = sent.of.clone();
+        let done = cx.observe(&field.input, move |view, _, cx| view.ime_done(&of, cx));
+        field.taken = Some(Taken { text, _done: done });
+    }
+
+    /// The IME may be done in the field kept by `key`, which said nothing: what was taken of it goes.
+    fn ime_done(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(tree) = self.tree.clone() else { return };
+        let (Some(id), Some(field)) = (tree.node_of(key), self.fields.get_mut(key)) else {
+            return;
+        };
+        let Part::Field { value, .. } = &tree.nodes[id].part else {
+            return;
+        };
+        if field.taken.is_some() && !field.input.read(cx).is_composing() {
+            let text = field.left(value, cx);
+            Rc::make_mut(&mut self.state).type_text(&tree, id, &text);
+            cx.notify();
         }
     }
 
@@ -676,9 +746,12 @@ impl PluginView {
                         }
                         if input.is_composing() {
                             // What the IME is converting is not taken from under it.
-                            let typed = input.text().to_owned();
-                            state.type_text(&tree, id, &typed);
+                            if field.taken.is_none() {
+                                let typed = input.text().to_owned();
+                                state.type_text(&tree, id, &typed);
+                            }
                         } else {
+                            field.taken = None;
                             input.set_text(&text, cx);
                             #[cfg(not(target_family = "wasm"))]
                             if text == *value {
@@ -720,6 +793,7 @@ impl PluginView {
                         typing: None,
                         writes: false,
                         held: false,
+                        taken: None,
                         _said: said,
                     }
                 }
@@ -844,15 +918,14 @@ impl PluginView {
         let (Some(id), Some(field)) = (tree.node_of(key), self.fields.get_mut(key)) else {
             return;
         };
-        let (typed, composing, secondary) = {
-            let input = field.input.read(cx);
-            (
-                input.text().to_owned(),
-                input.is_composing(),
-                input.sent_with_modifier(),
-            )
+        let Part::Field { value, .. } = &tree.nodes[id].part else {
+            return;
         };
-        let mut text = typed;
+        let (composing, secondary) = {
+            let input = field.input.read(cx);
+            (input.is_composing(), input.sent_with_modifier())
+        };
+        let mut text = field.left(value, cx);
         if field.kind == FieldKind::Number && !composing {
             let number = number_text(&text);
             if number != text {
@@ -938,8 +1011,11 @@ impl PluginView {
         let (Some(id), Some(field)) = (tree.node_of(key), self.fields.get_mut(key)) else {
             return;
         };
+        let Part::Field { value, .. } = &tree.nodes[id].part else {
+            return;
+        };
         field.typing = None;
-        let text = field.input.read(cx).text().to_owned();
+        let text = field.left(value, cx);
         if field.told == text {
             return;
         }
