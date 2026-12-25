@@ -21,12 +21,18 @@ const MP4: &[u8] = include_bytes!("../../../../tests/fixtures/video/colors.mp4")
 const TURNED: &[u8] = include_bytes!("../../../../tests/fixtures/video/turned.mp4");
 const HEVC: &[u8] = include_bytes!("../../../../tests/fixtures/video/hevc.mov");
 const OPUS: &[u8] = include_bytes!("../../../../tests/fixtures/video/opus.webm");
-const VIDEOS: [(&str, &[u8]); 5] = [
+/// In fragments of a second, which tell nowhere how long it is; its pictures are VP9's, which every OS plays.
+const FRAGMENTS: &[u8] = include_bytes!("../../../../tests/fixtures/video/fragments.mp4");
+/// Of one whose sound starts at its third second, what is after 1.5 seconds: what is before is in it all the same, and
+/// its list of edits leaves it out.
+const CUT: &[u8] = include_bytes!("../../../../tests/fixtures/video/cut.mp4");
+const VIDEOS: [(&str, &[u8]); 6] = [
     ("colors.mp4", MP4),
     (
         "colors.mov",
         include_bytes!("../../../../tests/fixtures/video/colors.mov"),
     ),
+    ("fragments.mp4", FRAGMENTS),
     ("opus.webm", OPUS),
     // Its green and its blue are of one cluster, and only the first picture of it needs no other.
     (
@@ -168,6 +174,88 @@ fn a_webm_that_does_not_tell_how_long_it_is_is_as_long_as_it_goes() {
     assert!((2.85..3.1).contains(&facts.length), "{} s", facts.length);
     let picture = reading.picture(Some(2.), 0., WITHIN).unwrap().expect("a picture");
     assert_eq!(color(&picture), "blue");
+}
+
+// What was cut off was shown and heard, and the rest came later than the other track's.
+#[test]
+fn a_video_cut_without_being_coded_again_starts_and_ends_where_it_was_cut() {
+    let (mut reading, facts) = read(CUT).unwrap();
+    assert!(near(facts.length, 1.5), "{} s", facts.length);
+    for (at, of) in [(0., "green"), (0.45, "green"), (0.55, "blue"), (0.05, "green")] {
+        let picture = reading.picture(Some(at), 0., WITHIN).unwrap().expect("a picture");
+        assert_eq!(color(&picture), of, "at {at}");
+        assert!((0. ..=at + 0.01).contains(&picture.at), "at {at}: {}", picture.at);
+    }
+    let mut last = 0.;
+    while let Some(picture) = reading.picture(None, 0., WITHIN).unwrap() {
+        last = picture.at;
+    }
+    assert!(near(last, 1.4), "it ends at {last}");
+    let sound = reading.sound(0).unwrap();
+    let heard = sound.iter().position(|side| side.unsigned_abs() > 1500).unwrap() / 2;
+    assert!((23_500..24_800).contains(&heard), "from the frame {heard}");
+}
+
+/// The boxes of the mp4 `video`, each whole.
+fn boxes(mut video: &[u8]) -> Vec<&[u8]> {
+    let mut boxes = Vec::new();
+    while let Some(size) = video.first_chunk::<4>() {
+        let (one, after) = video.split_at(u32::from_be_bytes(*size) as usize);
+        boxes.push(one);
+        video = after;
+    }
+    boxes
+}
+
+// It was all read before it played: what tells of each fragment is before it.
+#[test]
+fn a_video_in_fragments_is_played_long_before_it_is_all_read() {
+    let mut video = Vec::new();
+    let mut last = Vec::new();
+    for one in boxes(FRAGMENTS) {
+        match &one[4..8] {
+            b"moof" => last = one.to_vec(),
+            b"mdat" => last.extend_from_slice(one),
+            _ => {}
+        }
+        if &one[4..8] != b"mfra" {
+            video.extend_from_slice(one);
+        }
+    }
+    let apart: u32 = 1 << 20;
+    for _ in 0..100 {
+        video.extend_from_slice(&apart.to_be_bytes());
+        video.extend_from_slice(b"free");
+        video.resize(video.len() + apart as usize - 8, 0);
+        video.extend_from_slice(&last);
+    }
+    let size = video.len() as u64;
+    let (parts, asked) = parts(video);
+    let (mut reading, facts) = read_parts(parts, size).unwrap();
+    assert!((102.9..104.5).contains(&facts.length), "{} s", facts.length);
+    let picture = reading.picture(Some(1.55), 0., WITHIN).unwrap().expect("a picture");
+    assert_eq!(color(&picture), "green");
+    let asked = asked.load(Ordering::Relaxed);
+    assert!(asked < size / 8, "{asked} bytes of {size}");
+}
+
+// As a camera that has been on for an hour gives one: nothing was shown for that hour.
+#[test]
+fn a_video_whose_times_start_late_starts_at_once() {
+    let mut video = FRAGMENTS.to_vec();
+    let starts: Vec<usize> = (video.windows(4).enumerate())
+        .filter_map(|(at, four)| (four == b"tfdt").then_some(at + 8))
+        .collect();
+    // Its pictures, then its sound, each in ticks of its own.
+    for (at, ticks) in starts.into_iter().zip([10_240_u64, 48_000].into_iter().cycle()) {
+        let start = u64::from_be_bytes(video[at..at + 8].try_into().unwrap());
+        video[at..at + 8].copy_from_slice(&(start + 3600 * ticks).to_be_bytes());
+    }
+    let (mut reading, facts) = read(&video).unwrap();
+    assert!((2.99..3.1).contains(&facts.length), "{} s", facts.length);
+    let picture = reading.picture(Some(1.55), 0., WITHIN).unwrap().expect("a picture");
+    assert!(near(picture.at, 1.5) && color(&picture) == "green", "{}", picture.at);
+    assert!(reading.sound(0).unwrap().iter().any(|side| side.unsigned_abs() > 2500));
 }
 
 /// A webm of `seconds` as a browser records one, which tells neither where its clusters are nor how long it is: those of
