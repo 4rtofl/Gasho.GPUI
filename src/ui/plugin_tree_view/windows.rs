@@ -22,6 +22,7 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::BUTTON_KEYS;
 use super::super::theme::*;
 use super::super::tooltip;
+use super::super::touch::{self, ScrollsDown as _};
 use super::inputs::turned_on;
 use super::layout::WHOLE;
 use super::texts::on_color;
@@ -236,7 +237,7 @@ impl Drawing {
             let placed = anchored()
                 .anchor(if at_end { Anchor::TopRight } else { Anchor::TopLeft })
                 .snap_to_window_with_margin(px(EDGE))
-                .child(window);
+                .child(touch::fit(window, EDGE));
             div()
                 .absolute()
                 .top_full()
@@ -300,7 +301,7 @@ impl Drawing {
                     .id(self.id("window", id))
                     .w(px(POPOVER_WIDTH))
                     .max_h((self.window_height - px(2. * EDGE)).max(px(120.)))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&scroll)
                     .p(px(12.))
                     .child(self.column(id, children, 8., Align::Stretch, cx));
@@ -416,7 +417,7 @@ impl Drawing {
             .id(self.id("options", id))
             .min_h_0()
             .p(px(6.))
-            .overflow_y_scroll()
+            .scroll_down()
             .track_scroll(&pick.scroll)
             .children(lines.iter().enumerate().map(|(i, line)| {
                 match line {
@@ -644,7 +645,7 @@ impl Drawing {
                     div()
                         .id(self.id("inside", id))
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .track_scroll(&scroll)
                         .child(self.column(id, children, 8., Align::Stretch, cx))
                         .scrollbars()

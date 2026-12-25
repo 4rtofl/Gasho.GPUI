@@ -488,9 +488,17 @@ fn an_app_killed_as_it_saves_leaves_the_file_as_it_was_and_the_next_save_goes_th
 
     let mut left = names(&dir);
     left.retain(|name| name != "gpui.json");
-    assert_eq!(left.len(), 1, "what it had written, beside the file: {left:?}");
-    let mode = std::fs::metadata(dir.join(&left[0])).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600, "the token is in it");
+    // Linux signals the thread that writes, and it goes no further. macOS signals the process: until that ends it, the
+    // thread may go on with the write that failed, and remove what it had written (4rtofl/Gasho.Epic#1719).
+    let fewest = if cfg!(target_os = "macos") { 0 } else { 1 };
+    assert!(
+        (fewest..=1).contains(&left.len()),
+        "what it had written, beside the file: {left:?}"
+    );
+    for name in &left {
+        let mode = std::fs::metadata(dir.join(name)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "the token is in it");
+    }
 
     config::save(&path, &long()).unwrap();
     assert_eq!(config::load(&path).unwrap(), Some(long()));
