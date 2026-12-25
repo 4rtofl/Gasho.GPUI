@@ -131,6 +131,13 @@ fn press(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
+/// The button over the image in the conversation, by what it does; none where it has none.
+fn button_over(cx: &mut VisualTestContext) -> Option<&'static str> {
+    ["sent-play", "sent-pause"]
+        .into_iter()
+        .find(|&button| cx.debug_bounds(button).is_some())
+}
+
 /// The image `path` as it was read.
 fn image(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) -> Arc<RenderImage> {
     root.read_with(cx, |root, _| {
@@ -206,10 +213,7 @@ fn an_image_claude_sent_goes_on_to_its_next_frame_after_each_one_s_own_time() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, false, vec![sent]);
         assert_eq!(frame(&root, cx, path), 0, "{path}");
-        assert!(
-            cx.debug_bounds("sent-play").is_none(),
-            "{path}: it plays, with no button over it"
-        );
+        assert_eq!(button_over(cx), None, "{path}: it plays, with no button over it");
         for (ms, want) in [(99, 0), (1, 1), (199, 1), (1, 2), (299, 2), (1, 0), (100, 1)] {
             pass(cx, ms);
             assert_eq!(frame(&root, cx, path), want, "{path}, {ms}ms on");
@@ -285,7 +289,7 @@ fn where_the_os_asks_for_less_motion_an_image_stands_still_until_it_is_played() 
             pass(cx, ms);
             assert_eq!(frame(&root, cx, path), want, "{path}, {ms}ms after it is played");
         }
-        press(cx, "sent-play");
+        press(cx, "sent-pause");
         pass(cx, 1000);
         assert_eq!(frame(&root, cx, path), 2, "{path}: stopped at its frame");
 
@@ -372,7 +376,7 @@ fn an_image_of_one_frame_has_no_buttons() {
         let (root, cx) = window(&mut app, true, vec![sent]);
         let shown = image(&root, cx, path);
         assert_eq!(frames_drawn(cx, &shown), [0], "{path} is drawn");
-        assert!(cx.debug_bounds("sent-play").is_none(), "{path}");
+        assert_eq!(button_over(cx), None, "{path}");
         open_viewer(&root, cx, &[path]);
         assert!(cx.debug_bounds("viewer-picture").is_some(), "{path} is drawn");
         for button in ["frame-previous", "frame-toggle", "frame-next"] {
@@ -687,7 +691,7 @@ fn an_image_stopped_in_the_conversation_keeps_its_button() {
     let (root, cx) = window(&mut app, true, vec![gif]);
     press(cx, "sent-play");
     pass(cx, 100);
-    press(cx, "sent-play");
+    press(cx, "sent-pause");
     assert_eq!(frame(&root, cx, path), 1);
     cx.update(|_, cx| {
         set_motion_reduced(cx, false);
@@ -699,6 +703,28 @@ fn an_image_stopped_in_the_conversation_keeps_its_button() {
     press(cx, "sent-play");
     pass(cx, 200);
     assert_eq!(frame(&root, cx, path), 2, "played again");
+}
+
+// Sent again under the same path, an image starts anew: it stands still, and its button says that it plays it.
+#[test]
+fn an_image_played_and_sent_again_stands_still_under_a_button_that_plays_it() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, true, vec![gif]);
+    press(cx, "sent-play");
+    pass(cx, 100);
+    assert_eq!((frame(&root, cx, path), button_over(cx)), (1, Some("sent-pause")));
+    let again = decoded(ImageFormat::Gif, super::super::tests::gif(&[10, 20, 30, 40]), cx);
+    root.update(cx, |root, _| {
+        let detail = root.detail_mut().expect("the session is open");
+        detail.media.make_mut().insert(path.into(), MediaEntry::Loaded(again));
+    });
+    redraw(&root, cx);
+    assert_eq!((frame(&root, cx, path), button_over(cx)), (0, Some("sent-play")));
+    press(cx, "sent-play");
+    pass(cx, 100);
+    assert_eq!(frame(&root, cx, path), 1, "played");
 }
 
 // Read again as it is (the panel's 再読み込み, or connected again), an image of the panel stays at the frame it was
@@ -718,6 +744,27 @@ fn an_image_of_the_panel_read_again_stays_where_it_was_stopped() {
     assert!(says(cx, "2 / 3"), "still stopped");
     read_in_panel(&root, cx, &gif(&[10, 20, 30, 40]));
     assert!(says(cx, "1 / 4"), "another");
+}
+
+// Written meanwhile, it is not shown until it is worked out, nor are its buttons: the keys go on being the image's
+// where one of them had the focus.
+#[test]
+fn an_image_of_the_panel_written_meanwhile_keeps_the_keys_from_its_button() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, Vec::new());
+    cx.update(|window, _| window.activate_window());
+    read_in_panel(&root, cx, &gif(&[10, 20, 30]));
+    tab_to(&root, cx, "files:frame-next");
+    root.update(cx, |root, cx| {
+        let file = serde_json::from_value(panel_file(&gif(&[10, 20, 30, 40]))).expect("a file");
+        root.panel_file_received(file, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    redraw(&root, cx);
+    assert!(says(cx, "1 / 4"));
+    cx.simulate_keystrokes(".");
+    assert!(says(cx, "2 / 4"));
 }
 
 // Each frame draws the panel again: the squares behind the image are one quad, not one each. gpui leaves out the first

@@ -307,7 +307,7 @@ fn play_button(
     let (name, title) = toggle_face(plays);
     div()
         .id(SharedString::from(format!("{id}-{name}")))
-        .debug_selector(|| "sent-play".into())
+        .debug_selector(move || format!("sent-{name}"))
         .tooltip(tooltip::text(title))
         .size(px(BUTTON))
         .flex()
