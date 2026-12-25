@@ -10,26 +10,27 @@ use mail_parser::{
     Address, AddressList, Charset, DateTime, Header, HeaderName, Mailbox, Message, MessageParser, MessagePart, PartKind,
 };
 
-use super::{Attachment, BROKEN, Mail, NO_CONTENTS, SEALED, guessed, here, html_text, person};
+use super::{Attachment, BROKEN, Mail, NO_CONTENTS, SEALED, Untold, here, html_text, person, read_in};
 
 pub(super) fn read(bytes: &[u8]) -> Result<Mail, &'static str> {
     let message = parsed(bytes)?;
+    let untold = untold(&message);
     let attachments = attachments(&message).enumerate().map(|(at, part)| {
-        let again = headers_again(&part);
+        let again = headers_again(&part, untold);
         let name = match &again {
             Some(again) => again.attachment_name(),
             None => part.attachment_name(),
         };
         match part.nested() {
             Some(mail) => {
-                let again = headers_again(&mail.root_part());
+                let again = headers_again(&mail.root_part(), untold);
                 let subject = again.as_ref().map_or(mail.subject(), |again| again.subject());
                 Attachment::mail(at, name.or(subject).unwrap_or_default(), ".eml", part.decoded_len())
             }
             None => Attachment::new(at, name.unwrap_or_default(), extension(&part), part.decoded_len()),
         }
     });
-    let again = headers_again(&message.root_part());
+    let again = headers_again(&message.root_part(), untold);
     let headers = again.as_ref().unwrap_or(&message).headers();
     let date = headers.get(HeaderName::Date).and_then(|date| sent(&date));
     Ok(Mail {
@@ -39,7 +40,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Mail, &'static str> {
         cc: people(headers.all_cc()),
         date: date.map(|date| here(date.to_timestamp())).unwrap_or_default(),
         attachments: attachments.collect(),
-        body: body(&message),
+        body: body(&message, untold),
         note: message.is_content_type("multipart", "encrypted").then(|| SEALED.into()),
     })
 }
@@ -64,8 +65,8 @@ fn parsed(bytes: &[u8]) -> Result<Message<'_>, &'static str> {
 
 /// The headers of `part` in UTF-8, when they are as they were written in another encoding, which mail-parser takes for
 /// UTF-8, or name one by a name that it does not know.
-fn headers_again(part: &MessagePart<'_>) -> Option<Message<'static>> {
-    let headers = guessed(part.raw_headers());
+fn headers_again(part: &MessagePart<'_>, untold: Charset) -> Option<Message<'static>> {
+    let headers = read_in(part.raw_headers(), untold);
     let named = with_known_names(&headers);
     if matches!(headers, Cow::Borrowed(_)) && named == *headers {
         return None;
@@ -126,40 +127,86 @@ fn sent(date: &Header<'_>) -> Option<DateTime> {
     Some(at)
 }
 
-fn body(message: &Message<'_>) -> String {
-    let mut texts: Vec<String> = message.text_body().filter_map(|part| text(&part)).collect();
+fn body(message: &Message<'_>, untold: Charset) -> String {
+    let shown = |part: MessagePart<'_>| part.is_text().then(|| text(&part, untold));
+    let mut texts: Vec<String> = message.text_body().filter_map(shown).collect();
     // Some mail programs leave the text empty beside their HTML.
     if texts.first().is_none_or(|text| text.trim().is_empty()) {
-        texts = message.html_body().filter_map(|part| text(&part)).collect();
+        texts = message.html_body().filter_map(shown).collect();
     }
+    texts.extend(untyped(message).map(|part| text(&part, untold)));
     texts.join("\n")
 }
 
-/// The text of `part`, if it is one.
-fn text(part: &MessagePart<'_>) -> Option<String> {
-    if !part.is_text() {
-        return None;
-    }
+/// The whole of a mail whose type is not one, as `Content-Type: text`, or that has none of the parts that it says: it is a
+/// text (RFC 2045, 5.2), which mail-parser takes for a file.
+fn untyped<'a>(message: &'a Message<'_>) -> Option<MessagePart<'a>> {
+    let whole = message.root_part();
+    let kind = whole.content_type()?;
+    let is_none = match kind.ctype() {
+        "multipart" => !whole.is_multipart(),
+        "text" => kind.subtype().is_none(),
+        _ => false,
+    };
+    let is_file =
+        whole.attachment_name().is_some() || whole.content_disposition().is_some_and(|kind| kind.is_attachment());
+    (is_none && !is_file).then_some(whole)
+}
+
+/// What is in `part`, a text.
+fn text(part: &MessagePart<'_>, untold: Charset) -> String {
     let kind = part.content_type();
     let said = |name| kind.and_then(|kind| kind.attribute(name)).unwrap_or_default();
     let bytes = part.decoded();
-    let text = match Charset::from_label(said("charset").as_bytes()) {
-        Some(charset) if !is_ascii(said("charset")) => charset.decode(&bytes),
-        _ => guessed(&bytes),
+    let text = match said_encoding(part) {
+        Some(charset) => charset.decode(&bytes),
+        None => read_in(&bytes, untold),
     };
-    Some(if matches!(part.kind(), PartKind::Html) {
+    if matches!(part.kind(), PartKind::Html) {
         html_text(&text)
     } else if said("format").eq_ignore_ascii_case("flowed") {
         unfolded(&text, said("delsp").eq_ignore_ascii_case("yes"))
     } else {
         text.into_owned()
-    })
+    }
 }
 
-/// Whether `charset` is ASCII, which some programs say of any text.
-fn is_ascii(charset: &str) -> bool {
-    let charset = charset.to_ascii_lowercase();
-    charset.contains("ascii") || charset.starts_with("ansi_x3.4")
+/// The encoding that `part`, a text, says it is in. Some programs say ASCII of any text.
+fn said_encoding(part: &MessagePart<'_>) -> Option<Charset> {
+    let said = part.content_type()?.attribute("charset")?.to_ascii_lowercase();
+    let is_ascii = said.contains("ascii") || said.starts_with("ansi_x3.4");
+    Charset::from_label(said.as_bytes()).filter(|_| !is_ascii)
+}
+
+/// What the headers and the texts of `message` that neither say nor tell what they are in are in.
+fn untold(message: &Message<'_>) -> Charset {
+    let html = message.html_body().filter(|part| !part.in_text_body());
+    let texts: Vec<MessagePart<'_>> = (message.text_body().chain(html).filter(MessagePart::is_text))
+        .chain(untyped(message))
+        .collect();
+    let mut untold = Untold::default();
+    for part in message.parts() {
+        untold.add(part.raw_headers());
+    }
+    for part in texts.iter().filter(|part| said_encoding(part).is_none()) {
+        untold.add(&part.decoded());
+    }
+    if untold.0.is_empty() {
+        return Charset::Utf8;
+    }
+    // What the texts say, unless the bytes would have told it, or it has none of ASCII's.
+    let is_another = |charset: &Charset| {
+        use Charset::{Iso2022Jp, Replacement, Utf7, Utf8, Utf16, Utf16Be, Utf16Le};
+        matches!(
+            charset,
+            Iso2022Jp | Replacement | Utf7 | Utf8 | Utf16 | Utf16Be | Utf16Le
+        )
+    };
+    if let Some(charset) = (texts.iter().filter_map(said_encoding)).find(|charset| !is_another(charset)) {
+        return charset;
+    }
+    let is_kana = |char: char| matches!(char, '\u{3041}'..='\u{30ff}');
+    untold.encoding(texts.iter().any(|part| text(part, Charset::Utf8).contains(is_kana)))
 }
 
 /// `text`, whose lines that end in a space go on in the next (RFC 3676): the space was put there too, with `delsp`.
@@ -192,7 +239,11 @@ fn unfolded(text: &str, delsp: bool) -> String {
 
 /// The files of a mail: those attached to it, and the pictures shown in its text.
 fn attachments<'a>(message: &'a Message<'_>) -> impl Iterator<Item = MessagePart<'a>> {
-    message.root().parts().filter(|part| {
+    let untyped = untyped(message).map(|part| part.id());
+    message.root().parts().filter(move |part| {
+        if untyped == Some(part.id()) {
+            return false;
+        }
         let shown = part.in_text_body() || part.in_html_body();
         // The text again, in the forms that Gmail and the Apple Watch have of their own.
         let again = part.attachment_name().is_none()

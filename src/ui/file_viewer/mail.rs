@@ -76,11 +76,11 @@ pub(super) fn read(bytes: Vec<u8>, _: usize) -> Contents {
 }
 
 /// What is shown of `bytes`, which are no mail: another file of the same extension may be a text, as one that defines the
-/// messages of a robot (`.msg`).
+/// messages of a robot (`.msg`), or be empty.
 fn refused(bytes: Vec<u8>, why: &str) -> Contents {
     if bytes.len() <= MAX_BODY
         && let Contents::Text(text) = super::formats::text(bytes)
-        && !text.trim().is_empty()
+        && (text.is_empty() || !text.trim().is_empty())
     {
         return Contents::Text(text);
     }
@@ -172,28 +172,57 @@ fn person(name: &str, address: &str) -> String {
     }
 }
 
-/// `bytes`, which do not say what they are in, in the encoding of those a mail in Japanese may be in, or one in a language
-/// of western Europe, that they are the most like.
-fn guessed(bytes: &[u8]) -> Cow<'_, str> {
+/// `bytes` as a text, when they tell by themselves what they are in.
+fn told(bytes: &[u8]) -> Option<Cow<'_, str>> {
     // ISO-2022-JP is all of ASCII's bytes.
     if bytes.windows(3).any(|three| matches!(three, b"\x1b$B" | b"\x1b$@")) {
-        return Charset::Iso2022Jp.decode(bytes);
+        return Some(Charset::Iso2022Jp.decode(bytes));
     }
-    let unread = |text: &str| text.matches(char::REPLACEMENT_CHARACTER).count();
-    let utf_8 = Charset::Utf8.decode(bytes);
-    // The bytes of another encoding are hardly ever letters of UTF-8: what has more of them than not is broken UTF-8.
-    let letters = utf_8.chars().filter(|char| !char.is_ascii()).count();
-    if matches!(utf_8, Cow::Borrowed(_)) || letters > 2 * unread(&utf_8) {
-        return utf_8;
+    std::str::from_utf8(bytes).ok().map(Cow::Borrowed)
+}
+
+/// `bytes`, which do not say what they are in: `untold` is what those of their mail that do not tell it are in.
+fn read_in(bytes: &[u8], untold: Charset) -> Cow<'_, str> {
+    told(bytes).unwrap_or_else(|| untold.decode(bytes))
+}
+
+/// The bytes of a mail that neither say nor tell what they are in. That is told by all of them together: a name or a
+/// subject alone may be of two letters, which another encoding has too.
+#[derive(Default)]
+struct Untold(Vec<u8>);
+
+impl Untold {
+    fn add(&mut self, bytes: &[u8]) {
+        let room = MAX_BODY.saturating_sub(self.0.len());
+        if room > 0 && told(bytes).is_none() {
+            self.0.extend(&bytes[..bytes.len().min(room)]);
+            self.0.push(b'\n');
+        }
     }
-    if is_western(bytes) {
-        return Charset::Windows1252.decode(bytes);
-    }
-    let (euc_jp, shift_jis) = (Charset::EucJp.decode(bytes), Charset::ShiftJis.decode(bytes));
-    if unread(&euc_jp) <= unread(&shift_jis) {
-        euc_jp
-    } else {
-        shift_jis
+
+    /// The encoding, of those a mail in Japanese may be in and that of Windows for the languages of western Europe, that
+    /// the bytes are the most like: another part of the mail may say that it is in Japanese.
+    fn encoding(&self, is_japanese: bool) -> Charset {
+        let bytes = &*self.0;
+        let unread = |text: &str| text.matches(char::REPLACEMENT_CHARACTER).count();
+        // The bytes of another encoding are hardly ever letters of UTF-8, and those are then none of Japanese: what has
+        // more of them than not is UTF-8 with a broken letter.
+        let utf_8 = Charset::Utf8.decode(bytes);
+        let first = if is_japanese { '\u{2000}' } else { '\u{80}' };
+        let is_letter = |char: &char| *char >= first && *char != char::REPLACEMENT_CHARACTER;
+        let letters = utf_8.chars().filter(is_letter).count() + usize::from(is_japanese);
+        if letters > unread(&utf_8) {
+            return Charset::Utf8;
+        }
+        if !is_japanese && is_western(bytes) {
+            return Charset::Windows1252;
+        }
+        let missed = |charset: Charset| unread(&charset.decode(bytes));
+        if missed(Charset::EucJp) <= missed(Charset::ShiftJis) {
+            Charset::EucJp
+        } else {
+            Charset::ShiftJis
+        }
     }
 }
 
@@ -216,11 +245,34 @@ fn is_western(bytes: &[u8]) -> bool {
 /// What `html` says. The end of its head may be left out: mail-parser would take all that follows for the head.
 fn html_text(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
-    match lower.find("<body") {
-        Some(body) if !lower[..body].contains("</head") => {
-            html_to_text(&format!("{}</head>{}", &html[..body], &html[body..]))
+    let end = match lower.find("<body") {
+        None if !lower.contains("</head>") => past_head(&lower),
+        body => body.filter(|body| !lower[..*body].contains("</head>")),
+    };
+    match end {
+        Some(end) => html_to_text(&format!("{}</head>{}", &html[..end], &html[end..])),
+        None => html_to_text(html),
+    }
+}
+
+/// Where the first tag of `html`, in small letters, is that is none of a head, after the one that begins it.
+fn past_head(html: &str) -> Option<usize> {
+    let past_name = |char: char| !char.is_ascii_alphanumeric();
+    let (mut at, _) =
+        (html.match_indices("<head")).find(|(at, head)| html[at + head.len()..].starts_with(past_name))?;
+    loop {
+        at += 1 + html[at + 1..].find('<')?;
+        let tag = &html[at + 1..];
+        if tag.starts_with("!--") {
+            at += tag.find("-->")?;
+            continue;
         }
-        _ => html_to_text(html),
+        let name = tag.trim_start_matches('/');
+        let name = &name[..name.find(past_name).unwrap_or(name.len())];
+        let of_head = ["base", "link", "meta", "noscript", "script", "style", "title", ""];
+        if !of_head.contains(&name) {
+            return Some(at);
+        }
     }
 }
 

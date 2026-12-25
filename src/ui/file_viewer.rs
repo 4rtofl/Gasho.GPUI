@@ -568,7 +568,7 @@ impl Root {
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
     /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
     /// panel's all the same, which says why it does not show it. An eml is opened also when the panel has it to show
-    /// ([`Format::opens_over_text`]).
+    /// ([`Format::opens_over_text`]), unless it is empty.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -578,7 +578,9 @@ impl Root {
             Some(panel) if panel.path == path => Some(panel.at),
             _ => None,
         };
-        let shown = shown && !Format::opens_over_text(path);
+        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
+        let is_covered = Format::opens_over_text(path) && text.is_some_and(|text| !nothing_in(path, text));
+        let shown = shown && !is_covered;
         let full = (!shown && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();

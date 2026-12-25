@@ -16,7 +16,9 @@ use encoding_rs::{
 };
 use mail_parser::Charset;
 
-use super::{Attachment, BROKEN, BROKEN_FILE, EMBEDDED, Mail, NO_CONTENTS, ONLY_RTF, guessed, here, html_text, person};
+use super::{
+    Attachment, BROKEN, BROKEN_FILE, EMBEDDED, Mail, NO_CONTENTS, ONLY_RTF, Untold, here, html_text, person, read_in,
+};
 
 /// The properties read, by their number ([MS-OXPROPS]).
 mod property {
@@ -73,6 +75,8 @@ struct Msg<'a> {
     values: HashMap<u16, u64>,
     /// What its texts that are not in Unicode are in, when it says so.
     encoding: Option<&'static Encoding>,
+    /// …and those that do not tell it either, when it does not.
+    untold: Charset,
 }
 
 pub(super) fn read(bytes: &[u8]) -> Result<Mail, &'static str> {
@@ -103,6 +107,7 @@ impl<'a> Msg<'a> {
             file: CompoundFile::open(Cursor::new(bytes))?,
             values: HashMap::new(),
             encoding: None,
+            untold: Charset::Utf8,
         };
         // Another file made by Office has none.
         msg.values = msg.values_of(Path::new("/"), MAIL_HEAD)?;
@@ -111,7 +116,28 @@ impl<'a> Msg<'a> {
             Some(encoding) if encoding == ISO_2022_JP || encoding == EUC_JP => Some(SHIFT_JIS),
             encoding => encoding.filter(|encoding| *encoding != UTF_16LE),
         };
+        if msg.encoding.is_none() {
+            msg.untold = msg.untold();
+        }
         Ok(msg)
+    }
+
+    /// What its texts that neither say nor tell what they are in are in.
+    fn untold(&mut self) -> Charset {
+        let (string_8, html) = (format!("{STRING_8:04X}"), stream_name(HTML, BINARY));
+        let is_text = |name: &str| name.ends_with(&string_8) || name == html;
+        let texts: Vec<PathBuf> = (self.file.walk())
+            .filter(|entry| entry.is_stream() && is_text(entry.name()))
+            .map(|entry| entry.path().to_owned())
+            .collect();
+        let mut untold = Untold::default();
+        for text in texts {
+            // What is wrong with one is said when it is read to be shown.
+            if let Ok(Some(bytes)) = self.stream(&text) {
+                untold.add(&bytes);
+            }
+        }
+        untold.encoding(false)
     }
 
     fn mail(&mut self) -> io::Result<Mail> {
@@ -240,9 +266,9 @@ impl<'a> Msg<'a> {
 
     fn text(&mut self, at: &Path, property: u16) -> io::Result<String> {
         let text = if let Some(bytes) = self.stream(&at.join(stream_name(property, UNICODE)))? {
-            decoded(&bytes, Some(UTF_16LE))
+            self.decoded(&bytes, Some(UTF_16LE))
         } else if let Some(bytes) = self.stream(&at.join(stream_name(property, STRING_8)))? {
-            decoded(&bytes, self.encoding)
+            self.decoded(&bytes, self.encoding)
         } else {
             String::new()
         };
@@ -281,7 +307,18 @@ impl<'a> Msg<'a> {
         }
         let bytes = self.stream(&root.join(stream_name(HTML, BINARY)))?;
         let encoding = self.codepage(INTERNET_CODEPAGE).or(self.encoding);
-        Ok(bytes.map(|bytes| decoded(&bytes, encoding)).unwrap_or_default())
+        Ok(bytes.map(|bytes| self.decoded(&bytes, encoding)).unwrap_or_default())
+    }
+
+    /// `bytes` in `encoding`, when it is said.
+    fn decoded(&self, bytes: &[u8], encoding: Option<&'static Encoding>) -> String {
+        let text = match encoding {
+            // encoding_rs reads no letter of Japanese right after another turn of the encoding.
+            Some(encoding) if encoding == ISO_2022_JP => Charset::Iso2022Jp.decode(bytes),
+            Some(encoding) => encoding.decode(bytes).0,
+            None => read_in(bytes, self.untold),
+        };
+        text.into_owned()
     }
 
     fn codepage(&self, property: u16) -> Option<&'static Encoding> {
@@ -324,17 +361,6 @@ impl<'a> Msg<'a> {
         }
         Ok(mail.into_inner().into_inner())
     }
-}
-
-/// `bytes` in `encoding`, when it is said.
-fn decoded(bytes: &[u8], encoding: Option<&'static Encoding>) -> String {
-    let text = match encoding {
-        // encoding_rs reads no letter of Japanese right after another turn of the encoding.
-        Some(encoding) if encoding == ISO_2022_JP => Charset::Iso2022Jp.decode(bytes),
-        Some(encoding) => encoding.decode(bytes).0,
-        None => guessed(bytes),
-    };
-    text.into_owned()
 }
 
 /// The encoding of a code page of Windows.
