@@ -516,6 +516,168 @@ fn all_that_the_part_does_not_give_is_told_again_once_it_is_back() {
     }
 }
 
+/// 4rtofl/Gasho.GPUI#861 (7, 14): a yes to a question whose part went meanwhile does nothing, also where that would only
+/// copy or open something, and what was pressed says why; it does so once the part is back.
+#[test]
+fn a_yes_after_the_part_went_says_it_was_not_sent() {
+    let asks = |press: Value| json!({"press": press, "confirm": {"text": "しますか？"}});
+    let shown = of(&[
+        typing_tests::button("go", asks(json!({"tag": "action", "val": "go"}))),
+        typing_tests::button("copy", asks(json!({"tag": "copy", "val": "写し"}))),
+        typing_tests::button(
+            "web",
+            asks(json!({"tag": "open", "val": {"tag": "url", "val": "https://example.com/"}})),
+        ),
+        typing_tests::field("t", json!({})),
+        part(
+            "f",
+            "form",
+            json!({"children": [3], "submits": [typing_tests::submit("send", json!({"confirm": {"text": "送りますか？"}}))],
+                "trailing": [], "submitOn": "enter", "disabled": false, "busy": false, "reset": false}),
+        ),
+        row(&[0, 1, 2, 4]),
+    ]);
+    let failed = || json!({"m1": {"state": "failed", "error": "落ちました", "wasm": true}});
+    for offline in [true, false] {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
+        let view = showing(&root, &sent, shown.clone(), cx);
+        let says_yes = |key: &str, goes: bool, cx: &mut VisualTestContext| {
+            let act = |id| {
+                if key == "f" {
+                    Act::Submit(id, 0)
+                } else {
+                    Act::Press(id, None)
+                }
+            };
+            does(&root, &view, key, |id| vec![act(id)], cx);
+            assert!(typing_tests::asks(&root, cx), "{key}");
+            wait(&root, 500, cx);
+            if goes {
+                has(&root, if offline { away() } else { failed() }, cx);
+            }
+            root.update(cx, |root, cx| root.plugin_button_yes(cx));
+            cx.run_until_parked();
+            redraw(&root, cx);
+            assert!(!typing_tests::asks(&root, cx), "{key}");
+        };
+        for key in ["go", "copy", "web", "f"] {
+            says_yes(key, true, cx);
+            let why = failure(&view, key, cx).expect("it says why");
+            if offline {
+                assert_eq!(why, "送れませんでした。working server がオフラインです。", "{key}");
+            } else {
+                assert!(
+                    why.starts_with("送れませんでした。") && why.contains("落ちました"),
+                    "{key}: {why}"
+                );
+            }
+            quiet(&sent);
+            has(&root, on_m1(), cx);
+            assert!(settled(&root, &sent, &shown, cx).is_empty(), "{key} is not done later");
+        }
+        assert!(cx.read_from_clipboard().is_none() && cx.opened_url().is_none());
+
+        says_yes("go", false, cx);
+        assert_eq!(event(&sent)["event"]["action"], "go");
+        assert_eq!(failure(&view, "go", cx), None);
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#853 (6): so it does with a working server that is there: it starts the part, or its gasho-daemon is
+/// too old for it.
+#[gpui::test]
+fn a_yes_says_that_the_part_starts_or_that_the_gasho_daemon_is_old(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    root.update(cx, |root, _| {
+        root.live_mut().unwrap().machines.list[0].plugin_api = Some("1.31".into());
+    });
+    let asks = json!({"press": {"tag": "action", "val": "go"}, "confirm": {"text": "しますか？"}});
+    let shown = of(&[typing_tests::button("go", asks), row(&[0])]);
+    let view = showing(&root, &sent, shown.clone(), cx);
+    for (state, why) in [("stopped", plugin_views::STARTING), ("old", plugin_views::OLD_DAEMON)] {
+        does(&root, &view, "go", |id| vec![Act::Press(id, None)], cx);
+        assert!(typing_tests::asks(&root, cx), "{state}");
+        wait(&root, 500, cx);
+        has(&root, json!({"m1": {"state": state}}), cx);
+        root.update(cx, |root, cx| root.plugin_button_yes(cx));
+        cx.run_until_parked();
+        assert_eq!(failure(&view, "go", cx), Some(format!("送れませんでした。{why}")));
+        quiet(&sent);
+        has(&root, on_m1(), cx);
+        assert!(settled(&root, &sent, &shown, cx).is_empty(), "{state}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7, 11): what was done with the button of a notice, or in a view closed since, and has no answer
+/// as the connection to gasho-hub ends is told by a notice, once for each plugin; what was answered, or only told of a
+/// change, is not.
+#[test]
+fn what_has_no_view_to_say_it_is_told_lost_by_a_notice() {
+    let shown = of(&[
+        typing_tests::button("go", json!({})),
+        typing_tests::field("t", json!({"onChange": "typed"})),
+        row(&[0, 1]),
+    ]);
+    for (case, lost) in [
+        ("notice", true),
+        ("notice and closed", true),
+        ("closed", true),
+        ("answered", false),
+        ("typed", false),
+    ] {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
+        let view = showing(&root, &sent, shown.clone(), cx);
+        let press = |cx: &mut VisualTestContext| {
+            let at = control(&view, "button", "go", cx);
+            part_tests::click(&root, at, cx);
+        };
+        let notices = |cx: &mut VisualTestContext| {
+            root.update(cx, |root, _| {
+                root.live_mut().unwrap().plugin_views.notices.said_for_test()
+            })
+        };
+        if case.starts_with("notice") {
+            press(cx);
+            let wire = next_of(&sent, "plugin.view.event");
+            let notify = json!([{"type": "notify", "message": "消しました", "tone": "success",
+                "action": {"label": "元に戻す", "action": "undo"}}]);
+            let answer = json!({"type": "plugin.view.result", "requestId": wire["requestId"], "screen": notify});
+            says(&root, answer, cx);
+            redraw(&root, cx);
+            settled(&root, &sent, &shown, cx);
+            let at = cx.debug_bounds("plugin-notice-1-button").expect("its button is drawn");
+            part_tests::click(&root, at, cx);
+            assert_eq!(event(&sent)["event"]["action"], "undo");
+        }
+        if case == "typed" {
+            typing_tests::focus(&root, &view, "t", cx);
+            cx.simulate_input("x");
+        } else if case != "notice" {
+            press(cx);
+        }
+        if case != "notice" {
+            root.update(cx, |root, cx| root.close_panel(cx));
+            redraw(&root, cx);
+        }
+        if case == "answered" {
+            settled(&root, &sent, &shown, cx);
+        }
+        assert!(notices(cx).is_empty(), "{case}");
+
+        leaves(&root, Goes::Hub, cx);
+        let told = if lost {
+            vec![(format!("p：{RESULT_LOST}"), true)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(notices(cx), told, "{case}");
+        returns(&root, Goes::Hub, cx);
+        assert_eq!(notices(cx), told, "{case}: not again as it is back");
+    }
+}
+
 /// 4rtofl/Gasho.GPUI#861 (13): a view closed while its working server is away is told closed, for gasho-hub to keep none
 /// of it.
 #[gpui::test]
