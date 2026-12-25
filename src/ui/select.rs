@@ -4,16 +4,17 @@
 
 //! A field to pick one of a few options, as a browser's `<select>` is: it shows the option picked, and opens the list of
 //! them under it when pressed, or with Enter, Space or Alt+↓. Closed, ↑/↓ pick the option before or after the one picked,
-//! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc or a press
-//! outside closes the list. An option that is not enabled is shown but not picked. gasho-web's settings draw it as
-//! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it.
+//! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc, or a press
+//! or the wheel outside, closes the list. An option that is not enabled is shown but not picked. gasho-web's settings draw
+//! it as `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it.
 
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
+    AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, ScrollEvent, SharedString, Window, canvas, deferred, div,
+    prelude::*, px,
 };
 
 use super::dialogs::MENU_PRIORITY;
@@ -66,6 +67,8 @@ pub(super) struct Select {
 struct Open {
     open: bool,
     highlight: usize,
+    /// The field was last pressed with the list open, which the press closed: let go, it does not open it again.
+    shut: bool,
 }
 
 impl Select {
@@ -118,7 +121,7 @@ fn end(enabled: &[bool], last: bool) -> Option<usize> {
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::default());
-        let Open { open, highlight } = *state.read(cx);
+        let Open { open, highlight, .. } = *state.read(cx);
         let open = open && self.pick.is_some();
         let enabled: Rc<[bool]> = self.options.iter().map(|option| option.enabled).collect();
         let selected = self.selected;
@@ -178,18 +181,20 @@ impl RenderOnce for Select {
             .map(|field| match self.pick.clone() {
                 None => field.opacity(0.6),
                 Some(pick) => {
-                    let (opening, closing) = (opening.clone(), closing.clone());
+                    let opening = opening.clone();
                     let focus = self.focus.clone();
+                    let (pressed, let_go) = (state.clone(), state.clone());
                     let keys = {
                         let (state, enabled, pick) = (state.clone(), enabled.clone(), pick.clone());
                         let (opening, closing) = (opening.clone(), closing.clone());
                         move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                             let key = event.keystroke.key.as_str();
                             let m = event.keystroke.modifiers;
-                            if m.control || m.platform || m.shift {
+                            // Shift+Tab leaves it as Tab does.
+                            if m.control || m.platform || (m.shift && key != "tab") {
                                 return;
                             }
-                            let Open { open, highlight } = *state.read(cx);
+                            let Open { open, highlight, .. } = *state.read(cx);
                             let moved = match key {
                                 "up" if !m.alt => step(&enabled, if open { Some(highlight) } else { selected }, -1),
                                 "down" if m.alt && !open => {
@@ -240,11 +245,17 @@ impl RenderOnce for Select {
                     };
                     field
                         .cursor_pointer()
+                        // The list, open as it was last drawn, is closed by now, as by any press outside it.
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            pressed.update(cx, |state, _| state.shut = open)
+                        })
                         .on_click(move |event, window, cx| {
                             // Enter and Space did theirs as they were pressed: let go, they would close the list again.
                             if !event.is_keyboard() {
                                 window.focus(&focus, cx);
-                                if open { closing(cx) } else { opening(cx) }
+                                if !let_go.read(cx).shut {
+                                    opening(cx);
+                                }
                             }
                         })
                         .on_key_down(keys)
@@ -314,13 +325,38 @@ impl RenderOnce for Select {
                         move |_, _, cx| closing(cx)
                     })
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    // Kept from [`closed_by_a_scroll`].
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
                     .children(options),
                 8.,
             ))
             .with_priority(MENU_PRIORITY)
         });
-        div().id(self.id).relative().w_full().child(field).children(list)
+        div()
+            .id(self.id)
+            .relative()
+            .w_full()
+            .child(field)
+            .when(open, |select| select.child(closed_by_a_scroll(closing)))
+            .children(list)
     }
+}
+
+/// Closes the list as something else is scrolled: with the field, it would come over what does not scroll. Drawn before
+/// the list, which is told of the wheel first.
+fn closed_by_a_scroll(closing: impl Fn(&mut App) + 'static) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+                if phase.bubble() {
+                    closing(cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// [`Select`] as an element of a list of children.

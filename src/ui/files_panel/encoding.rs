@@ -39,7 +39,8 @@ const MAX_UTF_16_LINE: usize = 60_000;
 pub(in crate::ui) struct Encodings {
     /// The one of [`CHOICES`] picked for a file, kept while the app runs.
     picked: HashMap<FileKey, usize>,
-    /// The file being read was asked for in no encoding, and is asked for again once it is answered.
+    /// The file being read was asked for in no encoding, or in one picked before the last, and is asked for again once
+    /// it is answered: gasho-daemon's answers come in any order.
     again: Cell<bool>,
 }
 
@@ -72,7 +73,12 @@ impl Root {
             return;
         };
         self.files.encodings.picked.insert(key, choice);
-        self.reload_panel(cx);
+        if self.files.loading {
+            self.files.encodings.again.set(true);
+            cx.notify();
+        } else {
+            self.reload_panel(cx);
+        }
     }
 }
 
@@ -113,7 +119,7 @@ pub(in crate::ui) fn awaited(root: &Root) -> bool {
 }
 
 /// Reads the file open again as its working server says that its gasho-daemon takes an encoding: at once, or once a read
-/// in none is answered, as gasho-daemon's answers come in any order.
+/// in none is answered.
 pub(in crate::ui) fn told(root: &mut Root, cx: &mut Context<Root>) {
     // An image is read the same in any.
     if !matches!(&root.panel, SidePanel::File { path } if !is_previewed_image(path)) {
@@ -129,6 +135,12 @@ pub(in crate::ui) fn told(root: &mut Root, cx: &mut Context<Root>) {
 /// Whether the panel does not show the answer that came for the file open. What is picked of the text shown goes as one
 /// read in another encoding takes its place.
 pub(in crate::ui) fn passed_over(root: &mut Root, file: Option<&FileContent>, cx: &mut Context<Root>) -> bool {
+    if root.files.encodings.again.take() {
+        root.files.loading = false;
+        root.reload_panel(cx);
+        cx.notify();
+        return true;
+    }
     let read = file.and_then(|file| file.encoding.as_deref());
     let picked = root.files.picked_encoding().filter(|&choice| choice != AUTO);
     if let (Some(read), Some(picked)) = (read, picked)
@@ -142,14 +154,7 @@ pub(in crate::ui) fn passed_over(root: &mut Root, file: Option<&FileContent>, cx
         root.files.pick.ends = None;
         root.files.picks = TextPicks::default();
     }
-    // To a read in no encoding ([`told`]): the file is asked for again.
-    let again = root.files.encodings.again.take();
-    if again {
-        root.files.loading = false;
-        root.reload_panel(cx);
-        cx.notify();
-    }
-    again
+    false
 }
 
 /// Moves the encodings picked for the files of the session `from` of `machine` to its new ID `to`.
@@ -218,7 +223,7 @@ pub(in crate::ui) fn in_line(files: &Files, offered: bool, online: bool, cx: &Co
     .then(|| {
         let stop = files.stops.stop_in(FIELD, &files.scroll, cx);
         let options = CHOICES.iter().map(|(_, label)| SelectOption::new(*label)).collect();
-        let pick = (offered && online && !files.loading).then(|| {
+        let pick = (offered && online).then(|| {
             let listener = cx.listener(|root, &choice: &usize, _, cx| root.pick_file_encoding(choice, cx));
             Rc::new(move |choice, window: &mut Window, cx: &mut App| listener(&choice, window, cx)) as OnPick
         });
