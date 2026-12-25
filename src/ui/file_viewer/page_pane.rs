@@ -159,25 +159,29 @@ impl PagePane {
         self.layout().map_or(scrolled, |layout| layout.held(scrolled))
     }
 
-    /// Looks at the pages as `view`, scrolled for what is `at` in the box to stay there.
-    fn look(&mut self, view: View, at: Spot) {
+    /// Looks at the pages, which were scrolled by `scrolled`, as `view`, for what is `at` in the box to stay there.
+    fn look(&mut self, view: View, scrolled: Spot, at: Spot) {
         let to = self
             .layout()
             .zip(self.layout_in(view))
-            .map(|(before, after)| after.scrolled_from(&before, self.scrolled(), at));
+            .map(|(before, after)| after.scrolled_from(&before, scrolled, at));
         if let Some(to) = to {
             self.scroll.set_offset(point(px(-to.x), px(-to.y)));
         }
         self.view = view;
     }
 
-    /// Zooms the pages, whose top in the box stays there.
-    fn zoom(&mut self, zoom: Zoom) {
-        let top = Spot {
+    /// The middle of the top of the box.
+    fn top(&self) -> Spot {
+        Spot {
             x: self.view.width / 2.,
             y: 0.,
-        };
-        self.look(View { zoom, ..self.view }, top);
+        }
+    }
+
+    /// Zooms the pages, whose top in the box stays there.
+    fn zoom(&mut self, zoom: Zoom) {
+        self.look(View { zoom, ..self.view }, self.scrolled(), self.top());
     }
 
     /// Scrolls the pages as `key` does a page in a browser: whether it is a key that does.
@@ -600,13 +604,11 @@ impl Root {
                 return;
             }
             let at = spot(at - pane.scroll.bounds().origin);
-            pane.look(
-                View {
-                    zoom: Zoom::At(next),
-                    ..pane.view
-                },
-                at,
-            );
+            let view = View {
+                zoom: Zoom::At(next),
+                ..pane.view
+            };
+            pane.look(view, pane.scrolled(), at);
         });
     }
 
@@ -629,13 +631,9 @@ impl Root {
         };
         let changed = view != pane.view;
         if changed {
-            pane.look(
-                view,
-                Spot {
-                    x: view.width / 2.,
-                    y: 0.,
-                },
-            );
+            // As they were laid out, they were scrolled back from past the end of a larger box.
+            let (scrolled, top) = (pane.held(scrolled), pane.top());
+            pane.look(view, scrolled, top);
         }
         // A scrollbar scrolled them as they were laid out. Past their end, they were put back to where they are drawn.
         let (offset, drawn) = (pane.scroll.offset(), pane.held(scrolled));

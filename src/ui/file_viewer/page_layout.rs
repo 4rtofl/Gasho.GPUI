@@ -154,7 +154,8 @@ impl Layout<'_> {
         self.page_at(down + self.height * along)
     }
 
-    /// Scrolled by `scrolled` in `before`, how far to scroll here for what was at `at` in the box to stay there.
+    /// Scrolled by `scrolled` in `before`, how far to scroll here for what was at `at` in the box to stay there: as far
+    /// from its middle, where it is wider or narrower.
     pub(super) fn scrolled_from(&self, before: &Self, scrolled: Spot, at: Spot) -> Spot {
         let grown = self.point() / before.point();
         let y = scrolled.y + at.y;
@@ -167,7 +168,7 @@ impl Layout<'_> {
         let from_middle = scrolled.x + at.x - before.content().0 / 2.;
         let x = self.content().0 / 2. + from_middle * grown;
         self.held(Spot {
-            x: x - at.x,
+            x: x - (at.x + (self.width - before.width) / 2.),
             y: y - at.y,
         })
     }

@@ -2076,6 +2076,19 @@ mod window {
             assert!((off(cx) + 50.).abs() < 1., "{}", off(cx));
             resize(cx, 850.);
             assert!((off(cx) + 50.).abs() < 1., "{}", off(cx));
+            // At the end of a page, its edge.
+            scroll_by(
+                &root,
+                cx,
+                ScrollDelta::Pixels(point(px(-900.), px(0.))),
+                Modifiers::none(),
+            );
+            for width in [850., 900.] {
+                resize(cx, width);
+                let page = cx.debug_bounds("file-viewer-page 1").unwrap();
+                let beside = cx.debug_bounds("file-viewer-pages").unwrap().right() - page.right();
+                assert!((beside - px(12.)).abs() < px(1.), "{width}: {beside:?}");
+            }
             close(&root, cx);
             asked("resized");
         }
