@@ -10397,6 +10397,7 @@ mod tests {
                     session.queued_inputs.as_deref(),
                     CLAUDE,
                     3,
+                    true,
                 );
                 let notes: Vec<_> = rows.iter().map(|r| (r.note.as_str(), r.id.as_deref())).collect();
                 assert_eq!(
@@ -10410,7 +10411,7 @@ mod tests {
                 assert!(rows[0].uncancellable);
                 // gasho-web's `joins`: Antigravity's one not typed as an instruction of its own (sent while it comes
                 // back from hibernation or switches its effort level) goes into the work the one before begins.
-                let rows = composer::waiting_rows(&[], session.queued_inputs.as_deref(), ANTIGRAVITY, 3);
+                let rows = composer::waiting_rows(&[], session.queued_inputs.as_deref(), ANTIGRAVITY, 3, true);
                 let notes: Vec<_> = rows.iter().map(|r| r.note.as_str()).collect();
                 assert_eq!(
                     notes,
@@ -11195,9 +11196,8 @@ mod tests {
                 assert_eq!(texts(root), ["first", "second", "third"]);
                 assert_eq!(root.inputs[INPUT].read(cx).text(), "", "not put back at once");
 
-                root.dismiss_unsent(cx);
-                assert_eq!(texts(root), ["second", "third"]);
-                root.unsent.get_mut(&key).unwrap().remove(0);
+                root.unsent.get_mut(&key).unwrap().drain(..2);
+                assert_eq!(texts(root), ["third"]);
             });
             root.update(cx, |root, _| {
                 // Nothing else waits: the conversation is looked through all the same.

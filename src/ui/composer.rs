@@ -3615,56 +3615,6 @@ mod send_tests {
     }
 }
 
-#[cfg(test)]
-mod said_tests {
-    use gasho_gpui::state::{MachineInfo, SessionInfo};
-    use serde_json::json;
-
-    use super::*;
-
-    // gasho-web's MessageInput: `said?.text ?? status ?? picked?.note`, said in red when it is an error and in amber
-    // when it is a warning.
-    #[test]
-    fn a_chat_says_what_became_of_its_input_before_the_working_server_s_state() {
-        let mut machine: MachineInfo =
-            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true})).expect("a machine");
-        let session: SessionInfo = serde_json::from_value(
-            json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "busy", "pendingInputs": 2}),
-        )
-        .expect("a session");
-        let mut detail = Detail::new("m1", "s1", false);
-        let line = |machine: &MachineInfo, detail: &Detail| {
-            said(machine, &session, detail, None).map(|(text, color)| (text.to_string(), color))
-        };
-        assert_eq!(
-            line(&machine, &detail),
-            Some(("送信待ち 2 件。作業が終わったら順に送ります。".into(), MUTED_FG()))
-        );
-        machine.connected = false;
-        assert_eq!(
-            line(&machine, &detail),
-            Some(("working server がオフラインです。".into(), MUTED_FG()))
-        );
-        detail.notice = Some("あとで送ります。".into());
-        assert_eq!(
-            line(&machine, &detail),
-            Some(("あとで送ります。".into(), rgb(AMBER_400)))
-        );
-        detail.error = Some("セッションが見つかりません。".into());
-        assert_eq!(
-            line(&machine, &detail),
-            Some(("セッションが見つかりません。".into(), DESTRUCTIVE()))
-        );
-
-        let idle = SessionInfo {
-            pending_inputs: 0,
-            ..session.clone()
-        };
-        machine.connected = true;
-        assert_eq!(said(&machine, &idle, &Detail::new("m1", "s1", false), None), None);
-    }
-}
-
 #[cfg(all(test, target_os = "linux"))]
 mod chat_box_tests {
     use std::time::Duration;
@@ -3678,7 +3628,7 @@ mod chat_box_tests {
     use super::super::parts::window_for_test;
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
-    use super::super::{INPUT, SEND_FAILED_FOR, Screen, Sending};
+    use super::super::{INPUT, Screen, Sending};
     use super::answer_tests::titled;
     use super::*;
 
@@ -3785,19 +3735,16 @@ mod chat_box_tests {
     }
 
     // gasho-web's session screen in a window narrower than `DESKTOP` (768px): `PromptInput` with `showCount={!phone}` and
-    // `hint={phone ? false : undefined}`. Under the box, no line of the keys and the count: what the session says follows
-    // the box (`mt-1.5`), and the count shows beside the send button once the text passes 85% of the limit
-    // (`nearLimit && !showCount`). The box's own error still takes the line (`min-h-[1.5rem] pt-2`), with no count. From
-    // 768px, the line of the keys and the count, and none beside the send button.
+    // `hint={phone ? false : undefined}`. Under the box, no line of the keys and the count, whatever the bubble over it says
+    // (4rtofl/Gasho.GPUI#882): the count shows beside the send button once the text passes 85% of the limit
+    // (`nearLimit && !showCount`). From 768px, the line of the keys and the count, and none beside the send button.
     #[test]
     fn below_768px_the_box_has_no_keys_nor_count_under_it_and_the_count_shows_beside_send_near_the_limit() {
         for width in [720., 767.] {
             let mut app = TestAppContext::single();
             let (root, cx) = window_at(&mut app, width, json!({"pendingInputs": 1}));
-            let message_box = bounds(&root, "message-box", cx).expect("the box is drawn");
+            assert!(bounds(&root, "composer-bubble", cx).is_some(), "{width}: an input waits");
             assert!(cx.debug_bounds("hints").is_none(), "{width}");
-            let status = cx.debug_bounds("session-status").expect("the status is drawn");
-            assert_eq!(status.top(), message_box.bottom() + px(6.), "{width}");
             type_in(&root, &"a".repeat(17_000), cx);
             assert!(bounds(&root, "chat-count", cx).is_none(), "{width}");
             type_in(&root, &"a".repeat(17_001), cx);
@@ -3813,11 +3760,8 @@ mod chat_box_tests {
                 root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "hi"));
                 root.handle_input_result("r1", &failed, cx);
             });
-            let message_box = bounds(&root, "message-box", cx).expect("the box is drawn");
-            let line = cx.debug_bounds("hints").expect("the error's line");
-            assert_eq!(line.top(), message_box.bottom(), "{width}");
-            assert!(cx.debug_bounds("send-failed").is_some(), "{width}");
-            assert!(cx.debug_bounds("hints-count").is_none(), "{width}");
+            assert!(bounds(&root, "bubble-failed", cx).is_some(), "{width}");
+            assert!(cx.debug_bounds("hints").is_none(), "{width}");
         }
 
         let mut app = TestAppContext::single();
@@ -3826,38 +3770,6 @@ mod chat_box_tests {
         assert!(cx.debug_bounds("hints-count").is_some());
         type_in(&root, &"a".repeat(17_001), cx);
         assert!(bounds(&root, "chat-count", cx).is_none(), "it is under the box");
-    }
-
-    // gasho-web's PromptInput says 「送れませんでした。入力は欄に戻しました。」 for 5 seconds on its line under the box,
-    // and MessageInput the error as the working server gave it under that.
-    #[test]
-    fn a_chat_s_input_not_taken_stays_in_its_box_and_is_said_under_it_for_5_seconds() {
-        let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, json!({"profile": "chat"}));
-        type_in(&root, "hi", cx);
-        let failed: CommandResult =
-            serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"})).expect("a result");
-        root.update(cx, |root, cx| {
-            root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "hi"));
-            root.handle_input_result("r1", &failed, cx);
-        });
-        let message_box = bounds(&root, "message-box", cx).expect("the box is drawn");
-        let flash = cx.debug_bounds("send-failed").expect("said under the box");
-        let said = cx.debug_bounds("chat-said").expect("the error is said under that");
-        assert_eq!((flash.top(), flash.left()), (message_box.bottom(), message_box.left()));
-        assert_eq!(flash.size.height, px(26.));
-        assert_eq!((said.top(), said.size.height), (flash.bottom() + px(6.), px(16.)));
-        root.read_with(cx, |root, cx| {
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "hi");
-            let detail = root.detail_ref().expect("the session is open");
-            assert_eq!(detail.error.as_deref(), Some("セッションが見つかりません。"));
-        });
-
-        cx.executor().advance_clock(SEND_FAILED_FOR - Duration::from_secs(2));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("send-failed").is_some(), "4 seconds on");
-        assert!(bounds(&root, "send-failed", cx).is_none(), "5 seconds on");
-        assert!(cx.debug_bounds("chat-said").is_some());
     }
 
     // `p-2` and `ring-1` (4rtofl/Gasho.Web#336): the ring is drawn out from the box's edge, so what is in the box is 8px
@@ -3874,45 +3786,12 @@ mod chat_box_tests {
         );
     }
 
-    // gasho-web's `submit`: what was sent comes back into the empty box, `PromptInput` says so in place of its hint for
-    // 5 seconds, and the session screen says the error as the working server gave it on the line under that.
+    // gasho-web's `unsent`: 入力欄に戻す（残り N 件） puts the oldest back in the box, and the bubble tells of the others.
     #[test]
-    fn the_session_screen_puts_an_input_not_taken_back_and_says_so() {
+    fn inputs_whose_results_were_lost_are_put_back_one_by_one() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
-        let failed: CommandResult =
-            serde_json::from_value(json!({"ok": false, "error": "セッションが見つかりません。"})).expect("a result");
-        root.update(cx, |root, cx| {
-            root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "hi"));
-            root.handle_input_result("r1", &failed, cx);
-        });
-        let hints = bounds(&root, "hints", cx).expect("the hints are drawn");
-        let flash = cx.debug_bounds("send-failed").expect("said in place of the hint");
-        assert!(hints.contains(&flash.center()));
-        let status = cx
-            .debug_bounds("session-status")
-            .expect("the error is said under the hints");
-        assert_eq!(status.top(), hints.bottom() + px(6.));
-        root.read_with(cx, |root, cx| {
-            assert_eq!(root.inputs[INPUT].read(cx).text(), "hi");
-            let detail = root.detail_ref().expect("the session is open");
-            assert_eq!(detail.error.as_deref(), Some("セッションが見つかりません。"));
-        });
-        cx.executor().advance_clock(SEND_FAILED_FOR + Duration::from_millis(10));
-        cx.run_until_parked();
-        assert!(
-            bounds(&root, "send-failed", cx).is_none(),
-            "5 seconds on, the hint again"
-        );
-    }
-
-    // gasho-web's `unsent`: the amber note under the box, with 入力欄に戻す（残り N 件） and 閉じる; 入力欄に戻す puts the
-    // oldest back in the box.
-    #[test]
-    fn inputs_whose_results_were_lost_are_put_back_from_under_the_box() {
-        let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, json!({}));
-        assert!(cx.debug_bounds("composer-unsent").is_none());
+        assert!(cx.debug_bounds("bubble-unsent").is_none());
         root.update(cx, |root, cx| {
             root.sending_inputs.push(Sending::for_test(("m1", "s1"), "r1", "first"));
             root.sending_inputs
@@ -3920,18 +3799,16 @@ mod chat_box_tests {
             root.clear_inflight_inputs();
             cx.notify();
         });
-        cx.run_until_parked();
-        let hints = bounds(&root, "hints", cx).expect("the hints are drawn");
-        let unsent = cx.debug_bounds("composer-unsent").expect("the note is drawn");
-        assert_eq!(unsent.top(), hints.bottom() + px(6.));
+        assert!(bounds(&root, "bubble-unsent", cx).is_some());
         cx.update(|window, cx| root.update(cx, |root, cx| root.put_back_unsent(window, cx)));
         cx.run_until_parked();
         root.read_with(cx, |root, cx| {
             assert_eq!(root.inputs[INPUT].read(cx).text(), "first");
             assert_eq!(root.unsent[&("m1".to_owned(), "s1".to_owned())].len(), 1);
         });
+        assert!(bounds(&root, "bubble-unsent", cx).is_some(), "the second");
         root.update(cx, |root, cx| root.dismiss_unsent(cx));
-        assert!(bounds(&root, "composer-unsent", cx).is_none());
+        assert!(bounds(&root, "bubble-unsent", cx).is_none());
     }
 
     // gasho-web's `putBack`: the box takes the files that fit beside its own, and the others stay to put back.
@@ -3980,8 +3857,7 @@ mod chat_box_tests {
         assert_eq!(put_back(cx), full);
         root.read_with(cx, |root, _| {
             let said = &root.detail_ref().expect("the session is open").attach_error;
-            let why = said.as_ref().map(|(why, _)| why.as_str());
-            assert_eq!(why, Some("添付できるファイルは 5 個までです"));
+            assert_eq!(said.as_deref(), Some("添付できるファイルは 5 個までです"));
         });
         assert_eq!(put_back(cx), full, "no room: nothing is lost");
         root.update(cx, |root, _| {
@@ -4017,68 +3893,6 @@ mod chat_box_tests {
         root.read_with(cx, |root, _| assert_eq!(root.sending_inputs.len(), 2));
     }
 
-    // `views/session.tsx`'s `status`: the error, else the warning, else the working server offline, the messages
-    // waiting, or what the session waits for.
-    #[test]
-    fn the_line_under_the_box_says_the_session_s_state_as_gasho_web_s() {
-        let machine = |connected: bool| -> MachineInfo {
-            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": connected})).expect("a machine")
-        };
-        let session = |extra: Value| -> SessionInfo {
-            let mut info = json!({"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"});
-            info.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-            serde_json::from_value(info).expect("a session")
-        };
-        let mut detail = Detail::new("m1", "s1", false);
-        let said = |m: &MachineInfo, s: &SessionInfo, d: &Detail, paged: bool| {
-            status(m, s, d, paged).map(|(text, color)| (text.to_string(), color))
-        };
-        assert_eq!(said(&machine(true), &session(json!({})), &detail, false), None);
-        assert_eq!(
-            said(&machine(false), &session(json!({"pendingInputs": 2})), &detail, false),
-            Some(("working server がオフラインです。".into(), MUTED_FG()))
-        );
-        assert_eq!(
-            said(
-                &machine(true),
-                &session(json!({"status": "busy", "pendingInputs": 2})),
-                &detail,
-                false
-            ),
-            Some(("送信待ち 2 件。作業が終わったら順に送ります。".into(), MUTED_FG()))
-        );
-        let queued = session(json!({"pendingInputs": 1, "queuedInputs": [{"id": "q1", "text": "それと"}]}));
-        assert_eq!(
-            said(&machine(true), &queued, &detail, true),
-            None,
-            "the pages list what waits"
-        );
-        assert_eq!(
-            said(&machine(true), &session(json!({"status": "waiting"})), &detail, false),
-            Some((
-                "確認を待っています。端末か公式アプリで答えてください。".into(),
-                MUTED_FG()
-            ))
-        );
-        let lost = session(json!({"status": "waiting", "waitingFor": "input needed"}));
-        assert!(
-            said(&machine(true), &lost, &detail, false)
-                .unwrap()
-                .0
-                .starts_with("この質問は Gasho に届いていないため")
-        );
-        detail.notice = Some("警告".into());
-        assert_eq!(
-            said(&machine(false), &lost, &detail, false),
-            Some(("警告".into(), rgb(AMBER_400)))
-        );
-        detail.error = Some("止められませんでした。".into());
-        assert_eq!(
-            said(&machine(false), &lost, &detail, false),
-            Some(("止められませんでした。".into(), DESTRUCTIVE()))
-        );
-    }
-
     // gasho-web's `disabled={offline}`: while the working server is offline, the box is faded, takes nothing typed,
     // shows no "/" list and picks no model or effort.
     #[test]
@@ -4107,7 +3921,7 @@ mod chat_box_tests {
             assert!(root.slash_matches(cx).is_none());
             assert!(root.emoji_matches().is_none());
         });
-        assert!(cx.debug_bounds("session-status").is_some(), "says it is offline");
+        assert!(cx.debug_bounds("bubble-state").is_some(), "says it is offline");
         let model = cx.debug_bounds("pick-model");
         if let Some(model) = model {
             cx.simulate_click(model.center(), Modifiers::none());
@@ -5192,27 +5006,26 @@ mod answer_tests {
         }
     }
 
-    // gasho-web's session screen says, under its message box, how to answer what Claude waits on that did not reach
-    // Gasho (`status`, `mt-1.5`), under the hints.
+    // How to answer what Claude waits on that did not reach Gasho is said over the message box, not under it.
     #[test]
-    fn how_to_answer_what_did_not_reach_gasho_is_said_under_the_message_box() {
+    fn how_to_answer_what_did_not_reach_gasho_is_said_over_the_message_box() {
         let mut app = TestAppContext::single();
         let (_, cx, _) = on_session(
             &mut app,
             true,
             json!({"status": "waiting", "waitingFor": "input needed"}),
         );
-        let hints = cx.debug_bounds("hints").expect("the hints");
-        let status = cx.debug_bounds("session-status").expect("the status");
-        assert_eq!(status.top(), hints.bottom() + px(6.));
+        let message_box = cx.debug_bounds("message-box").expect("the box");
+        let bubble = cx.debug_bounds("composer-bubble").expect("the bubble");
+        assert!(bubble.bottom() < message_box.top());
 
         let mut app = TestAppContext::single();
         let (_, cx, _) = on_session(&mut app, true, json!({"status": "idle"}));
-        assert!(cx.debug_bounds("session-status").is_none());
+        assert!(cx.debug_bounds("composer-bubble").is_none());
     }
 }
 
-/// What the cards and the line under the message box say.
+/// What the cards and the bubble over the message box say.
 #[cfg(test)]
 mod says_tests {
     use serde_json::{Value, json};
@@ -5262,33 +5075,72 @@ mod says_tests {
         assert_eq!(stop_questions_title("codex"), "質問に答えずに、Codex に返します");
     }
 
-    fn status_of(connected: bool, session: Value, paged: bool) -> Option<String> {
-        let machine: MachineInfo =
-            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": connected})).expect("a machine");
-        let mut fields = json!({"sessionId": "s1", "cwd": "/repo", "managed": true});
-        fields
-            .as_object_mut()
-            .unwrap()
-            .extend(session.as_object().unwrap().clone());
-        let session: SessionInfo = serde_json::from_value(fields).expect("a session");
-        status(&machine, &session, &Detail::new("m1", "s1", false), paged).map(|(text, _)| String::from(text))
+    fn machine(connected: bool) -> MachineInfo {
+        serde_json::from_value(json!({"id": "m1", "name": "box", "connected": connected})).expect("a machine")
     }
 
-    // gasho-web's `status`, in its order.
+    fn session(fields: Value) -> SessionInfo {
+        let mut session = json!({"sessionId": "s1", "cwd": "/repo", "managed": true});
+        (session.as_object_mut().unwrap()).extend(fields.as_object().unwrap().clone());
+        serde_json::from_value(session).expect("a session")
+    }
+
+    // One thing at a time: what was not sent, what may not have been, how to answer what cannot be from Gasho, what
+    // became of the last input, then the session's state.
     #[test]
-    fn the_line_under_the_box_says_how_to_answer_what_did_not_reach_gasho() {
-        let not_here = "この質問は Gasho に届いていないため、端末か公式アプリで答えてください。（質問中の gasho-daemon の再起動や時間切れ、更新前に起動したセッションで起こります）";
-        let waiting = "確認を待っています。端末か公式アプリで答えてください。";
-        let said = |session| status_of(true, session, false);
-        assert_eq!(
-            said(json!({"status": "waiting", "waitingFor": "input needed"})).as_deref(),
-            Some(not_here)
-        );
-        assert_eq!(
-            said(json!({"status": "waiting", "waitingFor": "permission"})).as_deref(),
-            Some(waiting)
-        );
-        assert_eq!(said(json!({"status": "waiting"})).as_deref(), Some(waiting));
+    fn the_bubble_says_the_first_of_what_there_is_to_say() {
+        use bubble::{Source, State};
+        let unsent = super::super::detail::UnsentView {
+            count: 2,
+            can_put_back: true,
+        };
+        let mut detail = Detail::new("m1", "s1", false);
+        detail.error = Some("止められませんでした。".into());
+        detail.notice = Some("警告".into());
+        let asks = session(json!({"status": "waiting", "pendingInputs": 0}));
+        let source = |detail: &Detail, unsent| {
+            bubble::said(&machine(true), &asks, detail, unsent, false).map(|said| said.source)
+        };
+        detail.attach_error = Some("大きすぎます".into());
+        let said = bubble::said(&machine(true), &asks, &detail, Some(unsent), false).unwrap();
+        assert_eq!((said.source, said.text.as_ref()), (Source::Failed, "大きすぎます"));
+        detail.attach_error = None;
+        let said = bubble::said(&machine(true), &asks, &detail, Some(unsent), false).unwrap();
+        assert_eq!((said.source, said.text.as_ref()), (Source::Failed, "止められませんでした。"));
+        assert_eq!(said.put_back, None);
+        detail.error = None;
+        let said = bubble::said(&machine(true), &asks, &detail, Some(unsent), false).unwrap();
+        assert_eq!(said.source, Source::Unsent);
+        assert_eq!(said.put_back, Some(("入力欄に戻す（残り 2 件）".into(), true)));
+        assert_eq!(source(&detail, None), Some(Source::State(State::Unanswerable)));
+        detail.closed_state = Some(State::Unanswerable);
+        assert_eq!(source(&detail, None), Some(Source::Notice));
+        detail.notice = None;
+        assert_eq!(source(&detail, None), None, "closed");
+        let offline = bubble::said(&machine(false), &asks, &detail, None, false).unwrap();
+        assert_eq!(offline.source, Source::State(State::Offline));
+
+        // A notice hides that the working server is offline, as before.
+        detail.notice = Some("警告".into());
+        let said = bubble::said(&machine(false), &asks, &detail, None, false).unwrap();
+        assert_eq!(said.source, Source::Notice);
+    }
+
+    #[test]
+    fn the_bubble_says_the_session_s_state() {
+        let state_of = |connected: bool, fields: Value, paged: bool| {
+            let detail = Detail::new("m1", "s1", false);
+            bubble::said(&machine(connected), &session(fields), &detail, None, paged).map(|said| said.text.to_string())
+        };
+        let said = |fields| state_of(true, fields, false);
+        let waiting = "この確認は Gasho から答えられません。ターミナルか公式アプリで答えてください。";
+        for fields in [
+            json!({"status": "waiting", "waitingFor": "input needed"}),
+            json!({"status": "waiting", "waitingFor": "permission"}),
+            json!({"status": "waiting"}),
+        ] {
+            assert_eq!(said(fields).as_deref(), Some(waiting));
+        }
         assert_eq!(
             said(json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]})),
             None,
@@ -5296,12 +5148,12 @@ mod says_tests {
         );
         assert_eq!(said(json!({"status": "idle"})), None);
         assert_eq!(said(json!({"status": "busy"})), None);
-
         assert_eq!(
-            status_of(false, json!({"status": "waiting"}), false).as_deref(),
+            state_of(false, json!({"status": "waiting", "pendingInputs": 2}), false).as_deref(),
             Some("working server がオフラインです。"),
             "offline"
         );
+        assert_eq!(state_of(false, json!({"managed": false}), false), None, "not Gasho's");
         assert_eq!(
             said(json!({"status": "waiting", "hibernation": "resuming"})),
             None,
@@ -5313,7 +5165,7 @@ mod says_tests {
             "what waits to be sent"
         );
         assert_eq!(
-            status_of(
+            state_of(
                 true,
                 json!({"status": "waiting", "pendingInputs": 1, "queuedInputs": []}),
                 true
@@ -5549,41 +5401,24 @@ mod details_tests {
         assert_eq!(over("", cx), CursorStyle::OperationNotAllowed);
     }
 
-    // gasho-web's `flashError`: in place of the hint, whose line is as high, for 5 seconds from the last one.
+    // Until it is closed, or the message or its files change (4rtofl/Gasho.GPUI#882): no longer for 5 seconds.
     #[test]
-    fn why_files_were_not_attached_is_said_in_place_of_the_hint_for_5_seconds() {
+    fn why_files_were_not_attached_is_said_in_the_bubble_until_a_file_is_taken_off() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({}));
-        let at_rest = ["message-box", "hints"].map(|part| cx.debug_bounds(part).expect("it is drawn"));
-        let flash = |why: &'static str, cx: &mut VisualTestContext| {
-            root.update(cx, |root, cx| root.flash_attach_error(why.into(), cx));
+        for why in ["1 つめ", "2 つめ"] {
+            root.update(cx, |root, cx| root.say_attach_error(why.into(), cx));
+            cx.executor().advance_clock(Duration::from_secs(60));
             cx.run_until_parked();
-        };
-        let after = |secs: u64, cx: &mut VisualTestContext| {
-            cx.executor().advance_clock(Duration::from_secs(secs));
-            root.update(cx, |_, cx| cx.notify());
-            cx.run_until_parked();
-            let said = cx.debug_bounds("attach-error").is_some();
+            assert!(cx.debug_bounds("bubble-failed").is_some(), "{why}");
             root.read_with(cx, |root, _| {
                 let detail = root.detail_ref().expect("the session is open");
-                let why = detail.attach_error.as_ref().map(|(why, _)| why.to_string());
-                assert_eq!(why.is_some(), said);
-                why
-            })
-        };
-        flash("1 つめ", cx);
-        assert_eq!(after(3, cx).as_deref(), Some("1 つめ"));
-        let hints = cx.debug_bounds("hints").expect("the hints' line");
-        let error = cx.debug_bounds("attach-error").expect("the error");
-        assert!(hints.contains(&error.center()));
-        assert_eq!(
-            at_rest,
-            ["message-box", "hints"].map(|part| cx.debug_bounds(part).expect("it is drawn")),
-            "nothing moves"
-        );
-        flash("2 つめ", cx);
-        assert_eq!(after(3, cx).as_deref(), Some("2 つめ"));
-        assert_eq!(after(2, cx), None);
+                assert_eq!(detail.attach_error.as_deref(), Some(why));
+            });
+        }
+        root.update(cx, |root, cx| root.remove_attachment(0, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("composer-bubble").is_none());
     }
 
     /// Files of `names` and what they hold, in a folder of their own, dropped on the box.
@@ -5617,10 +5452,10 @@ mod details_tests {
             root.detail_ref().expect("the session is open").attachments.ids()[0]
         });
         assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "attached");
-        // One too large is said of beside it.
+        // One too large is said of before it.
         let large = vec![0; gasho_gpui::attachment::MAX_FILE_BYTES + 1];
         drop_files(&root, "keeps-error", &[("large.bin", large)], cx);
-        assert!(cx.debug_bounds("attach-error").is_some());
+        assert!(root.read_with(cx, |root, _| root.detail_ref().unwrap().attach_error.is_some()));
         assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "not attached");
         root.update(cx, |root, cx| root.remove_attachment(id, cx));
         assert_eq!(error(cx).as_deref(), Some("送信できませんでした"), "taken off");
@@ -5643,7 +5478,7 @@ mod details_tests {
         let held = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| {
                 let detail = root.detail_ref().expect("the session is open");
-                let why = detail.attach_error.as_ref().map(|(why, _)| why.to_string());
+                let why = detail.attach_error.as_ref().map(|why| why.to_string());
                 let text = root.inputs[INPUT].read(cx).text().to_owned();
                 (text, detail.attachments.names(), why)
             })
@@ -5767,5 +5602,7 @@ mod details_tests {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod bubble_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod press_tests;
