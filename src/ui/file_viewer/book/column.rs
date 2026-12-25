@@ -128,7 +128,9 @@ fn measure(block: &Block, lines: &mut f32, ems: &mut f32, room: &mut f32) {
             }
         }
         Block::Table(table) => {
-            for row in std::iter::once(&table.head).chain(&table.rows) {
+            // One without a heading has an empty one, which is not drawn.
+            let head = Some(&table.head).filter(|head| head.iter().any(|cell| !cell.is_empty()));
+            for row in head.into_iter().chain(&table.rows) {
                 // As high as the longest of its cells, which share its width.
                 let longest = (row.iter())
                     .map(|cell| {

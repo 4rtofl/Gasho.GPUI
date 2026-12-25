@@ -348,7 +348,7 @@ impl Writer<'_> {
             "sup" => self.raised(element, style, math::superscript, '^'),
             "sub" => self.raised(element, style, math::subscript, '_'),
             "math" => self.formula(element, style),
-            "object" => self.object(element, style),
+            "embed" | "object" => self.object(element, style),
             "q" => self.quoted(element, style),
             // What is for a reader that knows the case's language, or for any other.
             "switch" => match element.find("default").or_else(|| element.find("case")) {
@@ -507,7 +507,8 @@ impl Writer<'_> {
     /// Something of another kind: a picture; or, of what is not shown here, what the page has in its place.
     fn object(&mut self, element: &Element, style: &Style) {
         const PICTURES: [&str; 6] = ["gif", "jpeg", "jpg", "png", "svg", "webp"];
-        let data = element.attribute("data").unwrap_or_default();
+        let address = if element.name == "embed" { "src" } else { "data" };
+        let data = element.attribute(address).unwrap_or_default();
         let is_picture = match element.attribute("type") {
             Some(kind) => kind.trim().starts_with("image/"),
             None => is_one_of(data, &PICTURES),
@@ -852,8 +853,8 @@ impl Writer<'_> {
     /// in it.
     fn table(&mut self, element: &Element, style: &Style) {
         let mut rows = Vec::new();
-        rows_of(element, &mut rows);
-        if rows.iter().all(|row| cells(row).count() < 2) {
+        rows_of(element, false, &mut rows);
+        if rows.iter().all(|(row, _)| cells(row).count() < 2) {
             return self.children(element, style);
         }
         for caption in element.elements().filter(|part| part.name == "caption") {
@@ -864,7 +865,7 @@ impl Writer<'_> {
         let mut spanned: Vec<usize> = Vec::new();
         // How many columns a cell begins in, or is before one that does: those that a cell only goes over are none.
         let mut columns: usize = 0;
-        for row in rows {
+        for (row, is_head) in rows {
             if self.cut {
                 break;
             }
@@ -909,6 +910,10 @@ impl Writer<'_> {
             }
             self.room = self.room.saturating_sub(line.len() * BLOCK_ROOM);
             self.cut |= self.room == 0;
+            // One that only draws a line between the others, as TeX4ht has them, or is empty above them, is not seen.
+            let is_rule = |flow: &Flow| matches!(flow, Flow::Block(Block::Rule));
+            let is_unseen =
+                line.iter().all(Vec::is_empty) && (table.head.is_none() || parts.iter().flatten().any(is_rule));
             let is_picture = |flow: &Flow| matches!(flow, Flow::Picture { .. } | Flow::Drawing { .. });
             if parts.iter().flatten().any(is_picture) {
                 self.rows(&mut table, columns);
@@ -920,10 +925,15 @@ impl Writer<'_> {
                     self.rows(&mut table, columns);
                 }
                 self.written.extend(anchors);
-                // Its first row, whether the book says that it is the heading or not.
-                match &table.head {
-                    Some(_) => table.rows.push(line),
-                    None => table.head = Some(line),
+                if is_unseen {
+                    continue;
+                }
+                if table.head.is_none() && is_head {
+                    table.head = Some(line);
+                } else {
+                    // Without a heading, that of the app's table is empty, and not drawn.
+                    table.head = table.head.or(Some(Vec::new()));
+                    table.rows.push(line);
                 }
             }
         }
@@ -1019,14 +1029,14 @@ fn lettered(number: u32, kind: &str) -> Option<String> {
 }
 
 /// The rows of the table `element`, and not those of a table in it, in the order they are shown in: the foot may be
-/// written before the body.
-fn rows_of<'a>(element: &'a Element, rows: &mut Vec<&'a Element>) {
+/// written before the body. With each, whether it is a heading: in the `thead` (`is_head`), or of `th` alone.
+fn rows_of<'a>(element: &'a Element, is_head: bool, rows: &mut Vec<(&'a Element, bool)>) {
     let is_foot = |part: &&Element| part.name == "tfoot";
     let (feet, others): (Vec<&Element>, Vec<&Element>) = element.elements().partition(is_foot);
     for part in others.into_iter().chain(feet) {
         match part.name.as_str() {
-            "tr" => rows.push(part),
-            "tbody" | "tfoot" | "thead" => rows_of(part, rows),
+            "tr" => rows.push((part, is_head || cells(part).all(|cell| cell.name == "th"))),
+            "tbody" | "tfoot" | "thead" => rows_of(part, part.name == "thead", rows),
             _ => {}
         }
     }
@@ -1054,7 +1064,7 @@ fn has_parts(element: &Element) -> bool {
 }
 
 fn is_picture(element: &Element) -> bool {
-    matches!(element.name.as_str(), "img" | "object" | "svg")
+    matches!(element.name.as_str(), "embed" | "img" | "object" | "svg")
 }
 
 /// Whether the link `element` is the number of a note, which the styles of many books raise.

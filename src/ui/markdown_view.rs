@@ -877,8 +877,8 @@ struct TableFit {
 enum TableLook {
     /// A Markdown table's (`markdown.tsx`).
     Markdown,
-    /// A book's: as a Markdown table's, but its heads wrap, as a browser's do, for its first row is one also where it is
-    /// as long as the others; and its cells may have lines of their own.
+    /// A book's: as a Markdown table's, but its heads wrap, as a browser's do, and are not drawn where they are all empty,
+    /// as those of a table without a heading are; and its cells may have lines of their own.
     Book,
     /// A figure's (`TableView`): the head on `bg-surface` in the muted color, the cells `px-3`, a column aligned to
     /// the right one of numbers, unwrapped and in tabular figures, no line under the last row (`last:border-0`).
@@ -961,6 +961,7 @@ impl TableFit {
     fn build(&self, fits: &[Fit]) -> AnyElement {
         let narrowest: f32 = fits.iter().map(|fit| fit.min).sum();
         let figure = self.look == TableLook::Figure;
+        let is_headless = self.look == TableLook::Book && self.head.iter().all(|cell| cell.inlines.text.is_empty());
         // Cells whose factors are less than 1 together give up only as much of the room that there is not.
         let shrink = if self.look == TableLook::Book { 1000. } else { 1. };
         let row = |cells: &[TableCell], head: bool, r: usize| {
@@ -1008,7 +1009,7 @@ impl TableFit {
             .min_w(px(narrowest))
             .flex()
             .flex_col()
-            .child(row(&self.head, true, 0))
+            .children((!is_headless).then(|| row(&self.head, true, 0)))
             .children(self.rows.iter().enumerate().map(|(r, cells)| row(cells, false, r + 1)))
             .into_any_element()
     }

@@ -17,7 +17,7 @@ use quick_xml::name::QName;
 /// put in the last of them.
 const MAX_DEPTH: usize = 100;
 /// The elements of HTML that have nothing in them, and that HTML does not close.
-const EMPTY: [&str; 8] = ["br", "col", "hr", "img", "input", "link", "meta", "wbr"];
+const EMPTY: [&str; 9] = ["br", "col", "embed", "hr", "img", "input", "link", "meta", "wbr"];
 
 #[derive(Debug)]
 pub(super) enum Node {
