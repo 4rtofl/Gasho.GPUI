@@ -11,6 +11,7 @@ use encoding_rs::Encoding;
 use quick_xml::Reader;
 use quick_xml::escape::{resolve_html5_entity, unescape_with};
 use quick_xml::events::{BytesRef, BytesStart, Event};
+use quick_xml::name::QName;
 
 /// How deep the elements of the tree go, which is walked by functions that call themselves. What is in deeper ones is
 /// put in the last of them.
@@ -90,13 +91,6 @@ impl Element {
         text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    /// The text in it as it is written, for `pre`.
-    pub(super) fn text_as_written(&self) -> String {
-        let mut text = String::new();
-        self.write_text(&mut text);
-        text.replace('\r', "")
-    }
-
     fn write_text(&self, text: &mut String) {
         for node in &self.children {
             match node {
@@ -137,9 +131,15 @@ pub(super) fn parse(bytes: &[u8]) -> Document {
     let mut reader = from(began);
     let whole = loop {
         let start = tree.read;
-        if is_sign(&text[start..]) {
+        let next = &text[start..];
+        let passed = if is_sign(next) {
             tree.text("<");
-            tree.read = start + 1;
+            Some(1)
+        } else {
+            comment(next)
+        };
+        if let Some(passed) = passed {
+            tree.read = start + passed;
             began = tree.read;
             reader = from(began);
             continue;
@@ -159,7 +159,7 @@ pub(super) fn parse(bytes: &[u8]) -> Document {
                 tree.open(element(&tag, start));
                 tree.close();
             }
-            Ok(Event::End(tag)) => tree.close_to(&tag.local_name().into_inner().to_ascii_lowercase()),
+            Ok(Event::End(tag)) => tree.close_to(&named(tag.name())),
             Ok(Event::Text(text)) => tree.text(&text),
             Ok(Event::CData(text)) => tree.text(&text),
             Ok(Event::GeneralRef(letter)) => tree.text(&resolved(&letter)),
@@ -180,6 +180,13 @@ fn is_sign(text: &str) -> bool {
     text.strip_prefix('<').is_some_and(|after| {
         !after.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '/' | '!' | '?' | '_'))
     })
+}
+
+/// How long what `text` begins with is, where HTML takes it for a comment to the next `>`: `<?…>`, and `<![if …]>` as
+/// Word writes it. XML has other ends for them, and would find none.
+fn comment(text: &str) -> Option<usize> {
+    let is_one = text.starts_with("<?") || (text.starts_with("<![") && !text.starts_with("<![CDATA["));
+    is_one.then(|| text.find('>').map_or(text.len(), |end| end + 1))
 }
 
 /// The text of a file of a book, which is in UTF-8 or UTF-16; or, in books older than their format, in what the file says
@@ -217,11 +224,19 @@ fn declared(bytes: &[u8]) -> Option<&'static Encoding> {
     Encoding::for_label(label.as_bytes()).filter(|encoding| encoding.is_ascii_compatible())
 }
 
+/// The name of an element as [`Element`] has it. Word's `o:p`, which it has at the end of each paragraph, is no `p`.
+fn named(name: QName) -> String {
+    match name.into_inner() {
+        "o:p" => "o:p".into(),
+        _ => name.local_name().into_inner().to_ascii_lowercase(),
+    }
+}
+
 fn element(tag: &BytesStart, start: usize) -> Element {
     let mut attributes = tag.html_attributes();
     attributes.with_checks(false);
     Element {
-        name: tag.local_name().into_inner().to_ascii_lowercase(),
+        name: named(tag.name()),
         attributes: attributes
             .flatten()
             .map(|attribute| {
@@ -244,6 +259,7 @@ fn ends_at(open: &str, next: &str) -> bool {
     match open {
         "li" | "p" | "tr" => next == open,
         "dd" | "dt" => matches!(next, "dd" | "dt"),
+        "head" => next == "body",
         "td" | "th" => matches!(next, "td" | "th" | "tr"),
         _ => false,
     }

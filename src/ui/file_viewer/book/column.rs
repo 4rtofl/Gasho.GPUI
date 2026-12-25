@@ -16,8 +16,8 @@ use std::rc::Rc;
 
 use gasho_gpui::markdown::{Block, Inline};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, ScrollHandle, Style, Window, point, px, relative, size,
+    AnyElement, App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
+    ScrollHandle, Style, Window, point, px, relative, size,
 };
 
 use super::super::super::fonts::is_cjk;
@@ -427,14 +427,6 @@ impl Column {
             scale: self.scale,
             window: window.viewport_size().height.into(),
         }
-    }
-}
-
-impl IntoElement for Column {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 

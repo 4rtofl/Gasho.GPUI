@@ -48,10 +48,7 @@ fn set(element: &Element, on_a_line: &mut bool) -> String {
         "mfrac" => {
             let (over, under) = (part(0), part(1));
             // One over the other with no line between, as in a binomial coefficient, is no fraction.
-            if element
-                .attribute("linethickness")
-                .is_some_and(|line| line.trim().starts_with('0'))
-            {
+            if element.attribute("linethickness").is_some_and(is_nothing) {
                 *on_a_line = false;
                 return format!("{over}; {under}");
             }
@@ -119,6 +116,12 @@ fn set(element: &Element, on_a_line: &mut bool) -> String {
         }
         _ => row(&parts, on_a_line),
     }
+}
+
+/// Whether the length `length` is 0, in whatever it is said.
+fn is_nothing(length: &str) -> bool {
+    let number = length.trim().trim_end_matches(|c: char| !c.is_ascii_digit());
+    number.parse::<f32>() == Ok(0.)
 }
 
 /// `parts` after one another, with room around the signs between them.
@@ -235,11 +238,13 @@ pub(super) fn beside(text: &str, letter: fn(char) -> Option<char>, mark: char) -
     if small.is_some() {
         return small;
     }
-    let is_sign = |c: char| matches!(c, '+' | '-' | '−' | '=' | '/' | '×' | '·' | '<' | '>' | '^' | '_');
+    let is_sign = |c: char| matches!(c, '+' | '-' | '−' | '–' | '=' | '/' | '×' | '·' | '<' | '>' | '^' | '_');
+    let is_greek = |c: char| matches!(c, 'Α'..='Ω' | 'α'..='ω' | 'ϕ' | 'ϵ');
+    let is_number = text.chars().all(|c| c.is_ascii_digit() || c == '.');
     let is_formula = (text.chars())
-        .all(|c| c.is_ascii_alphanumeric() || is_sign(c) || matches!(c, ' ' | ',' | '.' | '(' | ')'))
-        && text.contains(|c: char| c.is_ascii_alphanumeric())
-        && (text.contains(is_sign) || text.chars().count() == 1);
+        .all(|c| c.is_ascii_alphanumeric() || is_greek(c) || is_sign(c) || matches!(c, ' ' | ',' | '.' | '(' | ')'))
+        && text.contains(|c: char| c.is_ascii_alphanumeric() || is_greek(c))
+        && (text.contains(is_sign) || text.contains(is_greek) || is_number || text.chars().count() == 1);
     is_formula.then(|| marked(String::new(), text, letter, mark))
 }
 
@@ -257,7 +262,8 @@ pub(super) fn superscript(c: char) -> Option<char> {
         'q' => return None,
         'a'..='z' => LETTERS[c as usize - 'a' as usize],
         '+' => '⁺',
-        '-' | '−' => '⁻',
+        // Books have a dash for a minus, and between two notes.
+        '-' | '−' | '–' => '⁻',
         '=' => '⁼',
         '(' => '⁽',
         ')' => '⁾',
@@ -290,7 +296,7 @@ pub(super) fn subscript(c: char) -> Option<char> {
         'v' => 'ᵥ',
         'x' => 'ₓ',
         '+' => '₊',
-        '-' | '−' => '₋',
+        '-' | '−' | '–' => '₋',
         '=' => '₌',
         '(' => '₍',
         ')' => '₎',

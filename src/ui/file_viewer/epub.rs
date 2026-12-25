@@ -126,7 +126,7 @@ fn book(bytes: Vec<u8>, chapter: usize) -> Result<Book, &'static str> {
         title: package.title,
         toc,
         chapters: package.chapters.len(),
-        chapter: read_chapter(&mut files, &package.chapters[number], &wanted),
+        chapter: read_chapter(&mut files, &package.chapters[number], &wanted, MAX_PICTURES),
     })
 }
 
@@ -465,8 +465,9 @@ fn unescaped(text: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// The chapter in the file at `path`, with those of its places whose names are in `wanted`.
-fn read_chapter(files: &mut Files, path: &str, wanted: &HashSet<String>) -> Chapter {
+/// The chapter in the file at `path`, with those of its places whose names are in `wanted`. Its pictures take `room` at
+/// most in the answer.
+fn read_chapter(files: &mut Files, path: &str, wanted: &HashSet<String>, room: usize) -> Chapter {
     let Some(bytes) = files.read(path) else {
         return Chapter {
             note: Some(NO_CHAPTER.into()),
@@ -478,7 +479,7 @@ fn read_chapter(files: &mut Files, path: &str, wanted: &HashSet<String>) -> Chap
     if is_drawing || picture::is_picture(&bytes) {
         // Its file is the picture.
         let own = Source::File(path.to_owned());
-        let image = Album::new(files, path, &[&own]).number(&own, &mut chapter.images);
+        let image = Album::new(files, path, &[&own], room).number(&own, &mut chapter.images);
         chapter.parts.push(Part::Picture {
             alt: String::new(),
             image,
@@ -502,7 +503,7 @@ fn read_chapter(files: &mut Files, path: &str, wanted: &HashSet<String>) -> Chap
         })
         .collect();
     let unique: HashSet<&Source> = sources.iter().flatten().collect();
-    let mut album = Album::new(files, path, &unique.into_iter().collect::<Vec<_>>());
+    let mut album = Album::new(files, path, &unique.into_iter().collect::<Vec<_>>(), room);
     for (flow, source) in flows.into_iter().zip(&sources) {
         match flow {
             Flow::Block(block) => {
@@ -551,7 +552,7 @@ struct Album<'a> {
 
 impl<'a> Album<'a> {
     /// The pictures `sources`, each once, of the chapter in the file `page`.
-    fn new(files: &'a mut Files, page: &'a str, sources: &[&Source]) -> Self {
+    fn new(files: &'a mut Files, page: &'a str, sources: &[&Source], room: usize) -> Self {
         let started = Instant::now();
         let mut size = |source: &Source| {
             let is_file = !matches!(source, Source::Drawing(_));
@@ -569,7 +570,7 @@ impl<'a> Album<'a> {
             page,
             widest: picture::widest(&sizes),
             started,
-            room: MAX_PICTURES,
+            room,
             is_short: false,
             numbers: HashMap::new(),
         }
@@ -609,7 +610,10 @@ impl<'a> Album<'a> {
             Source::File(path) => path,
             Source::Data(_) | Source::Drawing(_) => self.page,
         };
-        let svg = drawing::alone(&xml::decoded(&bytes), &mut |href| self.files.picture(from, href));
+        // One too large to be decoded would take the chapter with it.
+        let svg = drawing::alone(&xml::decoded(&bytes), &mut |href| {
+            (self.files.picture(from, href)).filter(|bytes| picture::has_room(bytes))
+        });
         Some(svg.into_bytes())
     }
 }

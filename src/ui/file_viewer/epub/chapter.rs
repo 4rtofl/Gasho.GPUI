@@ -539,8 +539,42 @@ impl Writer<'_> {
     }
 
     fn preformatted(&mut self, element: &Element) {
-        let text = element.text_as_written();
-        let code = self.fitting(text.trim_matches('\n')).to_owned();
+        let mut code = String::new();
+        self.write_code(element, &mut code);
+        self.code(&code);
+    }
+
+    /// Adds the text in `element` to `code`, which ends at a picture; but one as small as a letter, as those that number
+    /// its lines are, is there by its name.
+    fn write_code(&mut self, element: &Element, code: &mut String) {
+        for node in &element.children {
+            let part = match node {
+                Node::Text(text) => {
+                    code.push_str(text);
+                    continue;
+                }
+                Node::Element(part) => part,
+            };
+            match part.name.as_str() {
+                "br" => code.push('\n'),
+                "rp" | "rt" => {}
+                "img" => {
+                    let (src, alt) = (part.attribute("src"), alt(part));
+                    if !alt.is_empty() && src.is_some_and(|src| (self.is_letter)(src)) {
+                        code.push_str(&format!("({alt})"));
+                    } else {
+                        self.code(&mem::take(code));
+                        self.picture(src, alt);
+                    }
+                }
+                _ => self.write_code(part, code),
+            }
+        }
+    }
+
+    fn code(&mut self, code: &str) {
+        let code = code.replace('\r', "");
+        let code = self.fitting(code.trim_matches('\n')).to_owned();
         if !code.is_empty() {
             self.block(Block::CodeBlock {
                 lang: "text".into(),
@@ -634,10 +668,11 @@ impl Writer<'_> {
             if matches!(node, Node::Text(text) if text.trim().is_empty()) {
                 continue;
             }
-            let given = match node {
-                Node::Element(item) if ordered && item.name == "li" => item.attribute("value"),
+            let own = match node {
+                Node::Element(item) if item.name == "li" => Some(item),
                 _ => None,
             };
+            let given = own.filter(|_| ordered).and_then(|item| item.attribute("value"));
             if let Some(given) = given.and_then(|value| value.trim().parse::<u32>().ok())
                 && given != number
             {
@@ -662,10 +697,15 @@ impl Writer<'_> {
                 }
                 None => Vec::new(),
             };
+            // What is between the items is one as well, but where there is nothing of it, as of the number of a page.
+            let mut is_item = own.is_some();
             let mut parted = false;
             for flow in flows {
                 match flow {
-                    Flow::Block(block) if !parted => blocks.push(block),
+                    Flow::Block(block) if !parted => {
+                        is_item = true;
+                        blocks.push(block);
+                    }
                     Flow::Anchor(_) if !parted => {
                         self.items(ordered, start, mem::take(&mut items));
                         if ordered {
@@ -684,10 +724,10 @@ impl Writer<'_> {
                     }
                 }
             }
-            if !parted {
+            if !parted && (is_item || goes_on) {
                 items.push(item(blocks));
             }
-            if !goes_on {
+            if is_item && !goes_on {
                 number = number.saturating_add(1);
             }
         }

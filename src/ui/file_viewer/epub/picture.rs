@@ -59,6 +59,11 @@ pub(super) fn size(bytes: &[u8]) -> Option<(u32, u32)> {
     reader.into_dimensions().ok()
 }
 
+/// Whether the picture `bytes` can be decoded within [`MAX_DECODED`], where nothing else keeps it from more.
+pub(super) fn has_room(bytes: &[u8]) -> bool {
+    size(bytes).is_none_or(|(width, height)| u64::from(width) * u64::from(height) * 4 <= MAX_DECODED)
+}
+
 /// Whether the picture `bytes` is as small as a letter.
 pub(super) fn is_letter(bytes: &[u8]) -> bool {
     size(bytes).is_some_and(|(width, height)| height <= LETTER && width <= 2 * LETTER)
