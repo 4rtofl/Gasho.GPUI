@@ -2931,7 +2931,7 @@ fn send_button(
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(cx.listener(|this, hovered: &bool, _, cx| point_at_send(this, *hovered, cx)))
         .tooltip(tooltip::text(title));
-    let send_or_stop = act(cx, |this, _, cx| this.send_or_stop(cx));
+    let send_or_stop = act(cx, |this, window, cx| this.send_or_stop(window, cx));
     act_on_key_down(holder, &view.toolbar.send, send_or_stop)
         // Behind the button, as gasho-web draws the ring before it.
         .child(ring)
@@ -2944,10 +2944,10 @@ fn send_button(
                 .focusable(stop || ready)
                 .focus_handle(&view.toolbar.send)
                 .arrow(|ink, scale| icon("arrow-up", 18. * scale, ink).into_any_element())
-                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                     // Enter and Space act as they go down ([`act_on_key_down`]).
                     if !event.is_keyboard() {
-                        this.send_or_stop(cx);
+                        this.send_or_stop(window, cx);
                     }
                 }))
                 .colors(|c| {
