@@ -394,7 +394,7 @@ fn the_page_goes_to_the_panel_and_back_in_the_same_view() {
     let area = bounds(cx, "html-panel-page");
     assert_eq!(there["height"], json!(f32::from(area.size.height).floor() as u32));
     assert!(there.get("range").is_none(), "{there}");
-    assert!(drawn(cx, "html-beside") && !drawn(cx, PAGE) && !drawn(cx, "html-under"));
+    assert!(drawn(cx, "html-beside") && !drawn(cx, PAGE) && !drawn(cx, "html-side"));
     assert!(!has_frame(&root, cx), "what is drawn in the card is not of the panel");
     tell(&root, cx, frame(2, "p1", &asked, 900.));
     assert!(!has_frame(&root, cx), "nor is one sent before the page was moved");
@@ -473,6 +473,98 @@ fn the_page_in_the_panel_scrolls_by_itself() {
     click(&root, cx, "html-panel-beside");
     click(&root, cx, "html-panel-close");
     assert!(!drawn(cx, "html-panel") && drawn(cx, PAGE));
+}
+
+// 5, 6, 8: the panel takes only the page and its bar from the card: what the page was kept from and its source stay.
+#[test]
+fn what_is_told_of_a_page_stays_in_its_card_while_the_page_is_in_the_panel() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, with_card(), true);
+    high(&root, cx);
+    let hub = hub(&root, cx, &["html.open", "html.source.get"]);
+    open(&root, cx, &hub);
+    tell(&root, cx, one_page(900.));
+    click(&root, cx, "html-side");
+    assert!(drawn(cx, "html-panel") && drawn(cx, "html-beside") && drawn(cx, "html-under"));
+    assert!(!drawn(cx, "html-blocked"), "kept from nothing");
+    tell(
+        &root,
+        cx,
+        json!({"type": "html.blocked", "view": "v1", "page": "p1", "count": 1, "targets": [{"url": "https://a.example/"}]}),
+    );
+    click(&root, cx, "html-blocked");
+    assert!(drawn(cx, "html-blocked-target"));
+    let (tile, under) = (bounds(cx, "html-tile"), bounds(cx, "html-under"));
+    assert!(bounds(cx, "html-beside").bottom() <= bounds(cx, "html-blocked").top());
+    assert!(bounds(cx, "html-blocked-list").bottom() <= tile.bottom() && tile.bottom() <= under.top());
+    click(&root, cx, "html-show-source");
+    let asked = hub();
+    tell(
+        &root,
+        cx,
+        json!({"type": "html.source", "view": "v1", "requestId": asked["requestId"], "page": "p1", "offset": 0,
+            "text": "<h1>一覧</h1>"}),
+    );
+    assert!(drawn(cx, "html-source-text"));
+    click(&root, cx, "html-copy");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    assert_eq!(copied.as_deref(), Some("<h1>一覧</h1>"));
+}
+
+// The list of a `<select>` that comes once the keys have gone to another card's page is given up, not opened beside
+// that one's.
+#[test]
+fn only_the_page_with_the_keys_has_the_list_of_a_select_open() {
+    let mut app = TestAppContext::single();
+    let tickets = ["aaaaaaaaaaa0", "aaaaaaaaaaa1"];
+    let text: String = tickets.iter().map(|ticket| format!("[html:{ticket}]\n\n")).collect();
+    let html: Vec<Value> = tickets.iter().map(|ticket| made(ticket)).collect();
+    let entries =
+        json!([{"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": text, "html": html}]}]);
+    let (root, cx) = window(&mut app, entries, true);
+    high(&root, cx);
+    let hub = hub(&root, cx, &["html.open", "html.select.choose"]);
+    redraw(&root, cx);
+    for _ in tickets {
+        let asked = hub();
+        assert_eq!(asked["type"], "html.open", "{asked}");
+        // Each view is named as its ticket.
+        let opened =
+            json!({"type": "html.opened", "requestId": asked["requestId"], "machine": "m1", "view": asked["ticket"]});
+        tell(&root, cx, opened);
+    }
+    for ticket in tickets {
+        let mut told = one_page(200.);
+        told["view"] = json!(ticket);
+        tell(&root, cx, told);
+    }
+    let select = |ticket: &str, id: &str| {
+        json!({"type": "html.select", "view": ticket, "page": "p1", "id": id, "list": {
+            "rect": {"x": 0, "y": 0, "width": 100, "height": 30}, "options": [{"label": "延滞"}]}})
+    };
+    let lists = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| {
+            let cards = root.detail_ref().unwrap().html.borrow();
+            tickets.map(|ticket| {
+                let key = Key {
+                    entry: 0,
+                    ticket: ticket.into(),
+                };
+                cards.get(&key).expect("the card").has_select()
+            })
+        })
+    };
+    click(&root, cx, "html-page-aaaaaaaaaaa1");
+    tell(&root, cx, select(tickets[0], "late"));
+    let told = hub();
+    assert_eq!(
+        (&told["type"], &told["view"], &told["id"]),
+        (&json!("html.select.choose"), &json!(tickets[0]), &json!("late"))
+    );
+    assert!(told.get("selected").is_none(), "{told}");
+    assert_eq!(lists(&root, cx), [false, false]);
+    tell(&root, cx, select(tickets[1], "now"));
+    assert_eq!(lists(&root, cx), [false, true]);
 }
 
 // 5: in a narrow window, the panel takes the conversation's place.
