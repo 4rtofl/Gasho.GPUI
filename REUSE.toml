@@ -93,12 +93,54 @@ precedence = "override"
 SPDX-FileCopyrightText = "2013 Google LLC"
 SPDX-License-Identifier = "OFL-1.1"
 
+# The manifests of the theme plugins ayu-dark and vscode-dark-2026 of 4rtofl/Gasho.Plugins (1.0.4), unchanged, which the
+# themes of src/ui/theme/builtin are checked against. Their colors are those of ayu-theme/vscode-ayu (made from
+# ayu-theme/ayu-colors) and of microsoft/vscode.
+[[annotations]]
+path = "tests/fixtures/themes/ayu-dark.json"
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2026 4rtofl",
+  "2016 Ike Kurghinyan",
+  "Konstantin Pschera <me@kons.ch> (kons.ch)",
+]
+SPDX-License-Identifier = "MPL-2.0 AND MIT"
+
+[[annotations]]
+path = "tests/fixtures/themes/vscode-dark-2026.json"
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2026 4rtofl",
+  "2015 - present Microsoft Corporation",
+]
+SPDX-License-Identifier = "MPL-2.0 AND MIT"
+
 # gemoji 8.1.0's names (src/emoji.rs).
 [[annotations]]
 path = "src/emoji.tsv"
 precedence = "override"
 SPDX-FileCopyrightText = "2014 Titus Wormer <tituswormer@gmail.com>"
 SPDX-License-Identifier = "MIT"
+
+# The logo of the READMEs: Twemoji's 🙏, changed.
+[[annotations]]
+path = "assets/readme/logo.svg"
+precedence = "override"
+SPDX-FileCopyrightText = "2019 Twitter, Inc and other contributors"
+SPDX-License-Identifier = "CC-BY-4.0"
+
+# The pictures at the top of the READMEs: a drawing of the app with made-up repositories, which has the logo above in it.
+[[annotations]]
+path = [
+  "assets/readme/hero-ja.webp",
+  "assets/readme/hero-en.webp",
+]
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2026 4rtofl",
+  "2019 Twitter, Inc and other contributors",
+]
+SPDX-License-Identifier = "MPL-2.0 AND CC-BY-4.0"
 
 # Antigravity's mark in its colors (@lobehub/icons-static-svg 1.107.0's antigravity-color.svg).
 [[annotations]]
