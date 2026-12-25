@@ -37,7 +37,7 @@ pub struct AttachedViewer {
     /// Where the pointer was as the image is dragged.
     drag: Option<gpui::Point<Pixels>>,
     /// It takes the place of a file open over the window (`file_viewer.rs`), and gives it back.
-    in_file: bool,
+    pub(super) in_file: bool,
 }
 
 impl AttachedViewer {
@@ -316,7 +316,7 @@ pub(super) fn render(
         // In the colour of the line it is in.
         let fit = panel_button("attached-viewer-fit", true)
             .debug_selector(|| "attached-viewer-fit".into())
-            .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
+            .tooltip(tooltip::said("画像の全体が収まる大きさに戻す".into(), viewer.in_file))
             .child(icon("maximize", 14., MUTED_FG()))
             .child("全体を表示");
         div()
@@ -338,7 +338,7 @@ pub(super) fn render(
                     .child(
                         div()
                             .id("attached-viewer-scale")
-                            .tooltip(tooltip::text("倍率"))
+                            .tooltip(tooltip::said("倍率".into(), viewer.in_file))
                             .child(format!("{}%", (view.scale * 100.).round())),
                     )
                     .child(
@@ -352,7 +352,7 @@ pub(super) fn render(
     let close = div()
         .id("attached-viewer-close")
         .debug_selector(|| "attached-viewer-close".into())
-        .tooltip(tooltip::text("閉じる（Esc）"))
+        .tooltip(tooltip::said("閉じる（Esc）".into(), viewer.in_file))
         .size(px(36.))
         .flex()
         .items_center()
@@ -382,7 +382,7 @@ pub(super) fn render(
                 .child(
                     div()
                         .id("attached-viewer-title")
-                        .tooltip(tooltip::text(viewer.path.clone()))
+                        .tooltip(tooltip::said(viewer.path.clone().into(), viewer.in_file))
                         .flex_1()
                         .min_w_0()
                         .truncate()
