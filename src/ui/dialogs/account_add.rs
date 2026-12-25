@@ -682,7 +682,7 @@ fn field(label: &'static str, hint: Option<&'static str>, input: impl IntoElemen
                     .debug_selector(|| "account-add-key-says".into())
                     .text_size(px(11.))
                     .line_height(px(16.))
-                    .text_color(alpha(MUTED_FG(), 0xcc))
+                    .text_color(faint(MUTED_FG(), 0xcc))
                     .child(hint),
             )
         })

@@ -30,7 +30,7 @@ use super::lazy_rows::lazy_rows;
 use super::scrollbar::ScrollbarsExt;
 use super::theme::{
     AMBER, AMBER_300, BACKGROUND, EMERALD, EMERALD_300, EMERALD_400, EMERALD_950, FOREGROUND, MONO, MUTED_FG,
-    RADIUS_SM, RADIUS_XL, RED_400, SKY, SKY_300, TwText, alpha, border,
+    MUTED_ON_GRAY, RADIUS_SM, RADIUS_XL, RED_400, SKY, SKY_300, TwText, alpha, border,
 };
 use super::tooltip;
 
@@ -496,7 +496,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                 .items_center()
                 .gap_3()
                 .tw_text_xs()
-                .text_color(MUTED_FG())
+                .text_color(muted(head))
                 .when(!branch.remote, |row| row.child(upstream_state(branch, index)))
                 .when_some(url, |row, url| {
                     row.child(
@@ -513,7 +513,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                             .hover_group(link.clone())
                             .hover_now(|button| button.bg(HIGHLIGHT()))
                             .child(
-                                icon("external-link", 14., MUTED_FG())
+                                icon("external-link", 14., muted(head))
                                     .group_hover_now(link, |icon| icon.text_color(FOREGROUND())),
                             )
                             .on_click(move |_, _, cx| cx.open_url(&url)),
@@ -627,6 +627,11 @@ pub(super) fn head_background() -> Rgba {
     })
 }
 
+/// The gray of the words on a row: of the head's, if it is.
+fn muted(head: bool) -> Rgba {
+    if head { MUTED_ON_GRAY() } else { MUTED_FG() }
+}
+
 fn commit_rows(shown: &Shown, rows: Range<usize>, columns: Columns) -> Vec<AnyElement> {
     let graph = &shown.graph;
     let upstreams: HashMap<_, _> = graph
@@ -672,7 +677,7 @@ fn commit_row(
             .flex_none()
             .whitespace_nowrap()
             .tw_text_xs()
-            .text_color(MUTED_FG())
+            .text_color(muted(head))
             .child(commit.author.clone())
     };
     div()
@@ -714,7 +719,7 @@ fn commit_row(
                                 .children(refs(commit, index, head, graph.head.as_deref(), upstreams))
                                 .child(div().flex_none().whitespace_nowrap().child(commit.subject.clone()))
                                 .when(!columns.author, |line| line.child(author().pl_2()))
-                                .when(!columns.id, |line| line.child(short_hash(graph, commit, index))),
+                                .when(!columns.id, |line| line.child(short_hash(graph, commit, index, head))),
                         ),
                 )
                 // Its right edge fades out, to show there is more of it (`mask-image`).
@@ -748,7 +753,7 @@ fn commit_row(
                 .whitespace_nowrap()
                 .text_right()
                 .tw_text_xs()
-                .text_color(MUTED_FG())
+                .text_color(muted(head))
                 .tooltip(tooltip::text(local_time::date_time(
                     commit.at,
                     local_time::offset_seconds((commit.at / 1000.) as i64),
@@ -762,12 +767,12 @@ fn commit_row(
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .child(short_hash(graph, commit, index)),
+                    .child(short_hash(graph, commit, index, head)),
             )
         })
 }
 
-fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Stateful<Div>> {
+fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize, head: bool) -> Hovered<Stateful<Div>> {
     let url = github_url(graph).map(|url| format!("{url}/commit/{}", encode_uri_component(&commit.hash)));
     let short: String = commit.hash.chars().take(7).collect();
     let opens = url.is_some();
@@ -776,7 +781,7 @@ fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Sta
         .flex_none()
         .whitespace_nowrap()
         .tw_text_xs()
-        .text_color(MUTED_FG())
+        .text_color(muted(head))
         .font_family(MONO)
         .child(short)
         .when(opens, |hash| hash.tooltip(tooltip::text("GitHub でコミットを開く")))

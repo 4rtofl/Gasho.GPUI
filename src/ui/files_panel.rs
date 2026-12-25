@@ -55,7 +55,7 @@ use super::{
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, PRIMARY,
         PRIMARY_FG, RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, alpha, border, border_hover, edge,
-        soft,
+        faint, soft,
     },
     tooltip,
 };
@@ -2244,7 +2244,7 @@ fn line_number(i: usize, width: f32) -> gpui::Div {
         .h(px(LINE_HEIGHT))
         .px_3()
         .text_right()
-        .text_color(alpha(MUTED_FG(), 0x80))
+        .text_color(faint(MUTED_FG(), 0x80))
         .child((i + 1).to_string())
 }
 

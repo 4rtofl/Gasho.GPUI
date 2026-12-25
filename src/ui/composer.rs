@@ -3280,7 +3280,8 @@ fn render_hints(
         .px_3()
         .pt_2()
         .tw_text_xs()
-        .text_color(NEUTRAL_500())
+        // The box's glow, while Claude works, comes under it.
+        .text_color(SUBTLE_ON_GRAY())
         .child(left)
         .when(session.managed && !narrow, |b| {
             b.child(
@@ -3292,7 +3293,7 @@ fn render_hints(
                     .text_color(rgb(if count > MAX_INPUT {
                         rgb(ROSE_500)
                     } else {
-                        NEUTRAL_500()
+                        SUBTLE_ON_GRAY()
                     }))
                     .child(format!("{count}/{MAX_INPUT}")),
             )

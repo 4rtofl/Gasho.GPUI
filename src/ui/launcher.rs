@@ -805,7 +805,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
                         .child("このフォルダーは、まだ Claude Code に信頼されていません"),
                 ),
         )
-        .child(div().font_family(MONO).tw_text_xs().text_color(alpha(AMBER_100, 0xcc)).child(mono_text(cwd.to_owned())))
+        .child(div().font_family(MONO).tw_text_xs().text_color(faint(AMBER_100, 0xcc)).child(mono_text(cwd.to_owned())))
         .child(text(
             "信頼すると、Claude Code はこのフォルダーのファイルを読み書きし、コマンドを実行できるようになります。フォルダーの中の設定（.claude/settings.json の許可や hooks など）も使われます。自分で作ったものや、よく知っているリポジトリだけを信頼してください。信頼したことは Claude Code に保存され、次からは確かめません。",
         ).debug_selector(|| "confirm-says".into()))
@@ -837,7 +837,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
         .child(
             div()
                 .tw_text_xs()
-                .text_color(alpha(AMBER_100, 0xb3))
+                .text_color(faint(AMBER_100, 0xb3))
                 .child("フォルダーの .mcp.json に MCP サーバーがあっても、Gasho は有効にしません（使わない設定にして起動します）。"),
         )
         .child(
