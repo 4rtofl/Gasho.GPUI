@@ -267,12 +267,13 @@ fn trusting_the_folder_keeps_orchestration_and_the_model_and_changing_them_takes
     assert!(!asked(&root, cx));
 }
 
-/// What Tab comes to in the form after the agent and before the folder.
+/// What Tab comes to in the form after the agent and before the folder, whose 「i」 is left out.
 #[cfg(feature = "canary")]
 fn stops_between(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<Stop> {
     root.read_with(cx, |root, cx| {
         let stops: Vec<Stop> = (root.dialog_stops(cx).expect("the form is open").into_iter())
             .map(|(stop, _)| stop)
+            .filter(|stop| *stop != Stop::Control(Control::Tip))
             .collect();
         let at = |control: Control| {
             let control = Stop::Control(control);
