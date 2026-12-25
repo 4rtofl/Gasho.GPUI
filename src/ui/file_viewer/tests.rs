@@ -1436,6 +1436,16 @@ mod window {
         press_and_let_go(&root, cx, "enter");
         settle(&root, cx);
         assert_eq!(looked_at(&root, cx), (View::FRONT, Some(View::FRONT)));
+
+        // Nor does a pinch need the pointer moved after a key.
+        cx.simulate_event(PinchEvent {
+            position: cx.debug_bounds("file-viewer-model").unwrap().center(),
+            delta: 1.,
+            ..PinchEvent::default()
+        });
+        settle(&root, cx);
+        let (view, there) = looked_at(&root, cx);
+        assert!(view != View::FRONT && there == Some(view), "two fingers zoom it");
     }
 
     #[test]

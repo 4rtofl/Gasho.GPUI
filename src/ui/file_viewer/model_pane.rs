@@ -470,6 +470,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_model_grows_as_much_as_the_fingers_that_pinch_it_part() {
+        let Contents::Model(model) = read_obj(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".to_vec()) else {
+            panic!("it is a model");
+        };
+        let mut pane = ModelPane::new(*model);
+        // To twice as far: gpui tells how much farther than at first on Linux, and than before elsewhere.
+        let steps = if cfg!(target_os = "linux") {
+            [0.25, 0.25, 0.5]
+        } else {
+            [0.25, 0.2, 1. / 3.]
+        };
+        for _ in 0..2 {
+            let start = PinchEvent {
+                phase: TouchPhase::Started,
+                ..PinchEvent::default()
+            };
+            assert_eq!(pane.pinched(&start), 1.);
+            let grown: f32 = steps
+                .into_iter()
+                .map(|delta| {
+                    let event = PinchEvent {
+                        delta,
+                        ..PinchEvent::default()
+                    };
+                    pane.pinched(&event)
+                })
+                .product();
+            assert!((grown - 2.).abs() < 0.001, "{grown}");
+        }
+    }
+
     // Also on a screen where the fine picture has so many pixels that it takes one sample of each, as a rough one does.
     #[test]
     fn a_fine_picture_is_given_up_as_the_model_is_turned_and_a_rough_one_is_not() {
