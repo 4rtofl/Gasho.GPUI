@@ -3003,6 +3003,54 @@ mod home_window_tests {
         cx.simulate_mouse_up(at + point(px(20.), px(0.)), MouseButton::Left, Modifiers::none());
     }
 
+    /// The left of the card of a notification titled `title` 5 minutes ago, then its title, its time and its 「×」.
+    fn notification_line(title: &str) -> (Pixels, [gpui::Bounds<Pixels>; 3]) {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.notifications = vec![
+                serde_json::from_value(json!({
+                    "id": "n1", "machine": "m1", "sessionId": "s1", "at": now() - 5. * 60_000., "kind": "done",
+                    "title": title
+                }))
+                .unwrap(),
+            ];
+            cx.notify();
+        });
+        redraw(&root, cx);
+        let card = cx.debug_bounds("notification-n1").expect("the card is drawn");
+        let parts = ["notification-title-n1", "notification-time-n1", "notification-read-n1"];
+        (card.left(), parts.map(|part| cx.debug_bounds(part).expect(part)))
+    }
+
+    /// Laid out to the window's pixels, half of one here.
+    fn near(got: Pixels, want: f32) {
+        assert!((got - px(want)).abs() <= px(0.5), "{got:?}, not {want}px");
+    }
+
+    // gasho-web's notifications: `p-3` in a border of 1px, the icon of 16px and `gap-2.5`.
+    #[test]
+    fn a_notification_s_card_has_12px_around_what_it_holds() {
+        let (card, [title, ..]) = notification_line("終わりました");
+        near(title.left() - card, 1. + 12. + 16. + 10.);
+    }
+
+    // gasho-web's title is as wide as its words (`truncate`), the time after them (`shrink-0`).
+    #[test]
+    fn a_notification_s_time_comes_right_after_its_title() {
+        let (_, [title, time, read]) = notification_line("終わりました");
+        near(time.left() - title.right(), 8.);
+        assert!(read.left() - time.right() > px(40.), "{time:?}, then {read:?}");
+
+        let (_, [long, after, read]) = notification_line(&"とても長い題の通知".repeat(20));
+        near(after.left() - long.right(), 8.);
+        near(after.size.width, f32::from(time.size.width));
+        assert!(after.right() <= read.left(), "{after:?}, then {read:?}");
+    }
+
     // The operations of screens are senju's, Gasho Canary's.
     #[cfg(feature = "canary")]
     #[test]

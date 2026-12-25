@@ -424,6 +424,21 @@ fn a_data_table_s_cells_are_picked_and_it_is_sorted_and_its_rows_lit_as_before()
     assert_eq!(drawn, ["11", "21", "31"], "sorted by the numbers");
 }
 
+// In Gasho Canary (`reply-data-table`): the pill of a delta is egpui's, what it says a cell's text.
+#[cfg(feature = "canary")]
+#[test]
+fn what_a_data_table_s_delta_says_is_picked_with_its_row() {
+    let block = r#"{"component": "data-table", "title": "見本", "columns": [
+        {"key": "a", "label": "名前", "type": "text"}, {"key": "d", "label": "増減", "type": "delta"}],
+        "rows": [{"a": "い", "d": 12.4}, {"a": "ろ", "d": -3.1}]}"#;
+    let mut app = TestAppContext::single();
+    let reply = said("e0", "assistant", &format!("```gasho-ui\n{block}\n```"));
+    let (root, cx) = window(&mut app, json!({}), json!([reply]), 1600.);
+    let (picks, _) = picks(&root, cx);
+    // The arrow tells which way it went, and is no text.
+    assert_eq!(copied(cx, &picks, "い", "3.1%"), "い\t12.4%\nろ\t3.1%");
+}
+
 #[test]
 fn a_link_in_a_plan_is_opened_by_a_click_and_a_button_pressed_twice_picks_nothing() {
     let mut app = TestAppContext::single();
