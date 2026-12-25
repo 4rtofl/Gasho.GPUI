@@ -18,7 +18,8 @@ use gpui::{AnyElement, App, Hsla, Window, div, prelude::*};
 use web_time::Instant;
 
 use super::ScrollFocus;
-use super::theme::{NEUTRAL_100, NEUTRAL_500, alpha};
+use super::theme::{BACKGROUND, NEUTRAL_100, NEUTRAL_500, alpha};
+use super::touch;
 
 /// The colors of a cell with use, by the quarter of the days with use it is in.
 const LEVELS: [u32; 4] = [0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
@@ -46,14 +47,16 @@ pub(super) fn activity_heatmap(
     let heatmap = calendar("token-heatmap", days, end, WEEKS, "トークン".to_owned(), !reduced)
         .format(|value| compact(value as u64))
         .focus_handle(&focus.handle);
-    div()
-        .id("heatmap")
-        .debug_selector(|| "heatmap".into())
-        .w_full()
-        .min_w_0()
-        .track_scroll(&focus.layout)
-        .child(growing("token-heatmap-born", heatmap))
-        .into_any_element()
+    touch::stays(
+        div()
+            .id("heatmap")
+            .debug_selector(|| "heatmap".into())
+            .w_full()
+            .min_w_0()
+            .track_scroll(&focus.layout)
+            .child(growing("token-heatmap-born", heatmap)),
+    )
+    .into_any_element()
 }
 
 pub(super) fn calendar(
@@ -80,6 +83,7 @@ pub(super) fn calendar(
         .cursor_motion(Tween::new(if animate { 0.12 } else { 0. }, Easing::EASE_OUT))
         .animated(animate)
         .tooltip_in_window(false)
+        .scroll_weeks(true)
         .colors(colors)
 }
 
@@ -127,6 +131,7 @@ fn colors(c: &mut ActivityHeatmapColors) {
     c.cursor = Hsla::from(rgb(0xffffff));
     c.focus_ring = alpha(0xffffff, 0x4d).into();
     c.focus_outline = gpui::transparent_black();
+    c.edge = BACKGROUND().into();
 }
 
 #[cfg(test)]

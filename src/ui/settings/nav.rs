@@ -10,6 +10,7 @@
 
 use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
@@ -25,8 +26,9 @@ use super::super::sidebar::{button_row, item_row, slot};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
     EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
-    SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
+    SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600,
 };
+use super::super::touch;
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
     EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_model_name, offers, scrolled_page, sections,
@@ -79,10 +81,6 @@ impl Category {
     }
 }
 
-/// Where a category's settings are kept, beside its heading: this device only, or gasho-hub (the same for every one).
-pub(super) const THIS_DEVICE: &str = "この端末だけ";
-pub(super) const EVERY_DEVICE: &str = "どの端末でも同じ";
-
 /// neutral-600: the tiles of 「一般」 and 「バージョン」.
 const NEUTRAL_600: u32 = 0x525252;
 
@@ -116,7 +114,6 @@ pub(super) struct Row {
     pub(super) value: String,
     /// 「既定」 on the default agent's row.
     default: bool,
-    scope: Option<&'static str>,
     /// What else it is found by, besides its settings' names: the plugins' names and settings.
     words: String,
 }
@@ -160,15 +157,15 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     let default_agent = server
         .and_then(|s| s.default_agent.as_deref())
         .filter(|_| shows_default_agent(live));
-    // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's.
-    let general = gasho_gpui::trial::CTRL_ENTER_SEND.then(|| Row {
+    // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's, and
+    // not on a device used by touch, whose return key always breaks the line.
+    let general = (gasho_gpui::trial::CTRL_ENTER_SEND && !touch::on()).then(|| Row {
         id: Category::General,
         name: "一般",
         icon: "settings",
         tile: NEUTRAL_600,
         value: format!("Ctrl+Enter で送信 {}", if ctrl_enter_send { "オン" } else { "オフ" }),
         default: false,
-        scope: Some(THIS_DEVICE),
         words: String::new(),
     });
     let mut rows: Vec<Row> = general.into_iter().collect();
@@ -180,8 +177,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: SKY_600,
             value: format!("会話の文字 {size}px"),
             default: false,
-            scope: Some(THIS_DEVICE),
-            words: String::new(),
+            words: super::super::trial::THEME_WORDS.to_owned(),
         },
         Row {
             id: Category::Notify,
@@ -194,7 +190,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                 "オフ".to_owned()
             },
             default: false,
-            scope: None,
             words: String::new(),
         },
     ]);
@@ -211,7 +206,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: ORANGE_700,
             value: defaults_text(CLAUDE, model.as_deref(), effort),
             default: default_agent == Some(CLAUDE),
-            scope: Some(EVERY_DEVICE),
             words: String::new(),
         });
     }
@@ -243,7 +237,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                         },
                         value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort),
                         default: default_agent == Some(agent),
-                        scope: Some(EVERY_DEVICE),
                         words: String::new(),
                     }
                 }),
@@ -264,8 +257,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: VIOLET_600,
             value,
             default: false,
-            // With the card of how the items show, which this device keeps, each card says where it is kept.
-            scope: (!super::super::trial::ITEM_LOOK).then_some(EVERY_DEVICE),
             words: if super::super::trial::ITEM_LOOK {
                 "サイドバーの項目の表示 名前も出す アイコンだけ タイル".to_owned()
             } else {
@@ -282,7 +273,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: FUCHSIA_700,
             value: plugins.iter().map(|p| p.name()).collect::<Vec<_>>().join("・"),
             default: false,
-            scope: None,
             words: plugins
                 .iter()
                 .flat_map(|p| {
@@ -299,7 +289,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         tile: NEUTRAL_600,
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
         default: false,
-        scope: None,
         words: String::new(),
     });
     rows
@@ -479,8 +468,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
             .items_center()
             .gap_x_3()
             .gap_y_1()
-            .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child(shown.name))
-            .children(shown.scope.map(scope_chip)),
+            .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child(shown.name)),
     );
     let before = items.len();
     items.extend(sections(page, shown.id, cx));
@@ -498,7 +486,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
         .flex_1()
         .min_w_0()
         .h_full()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(
             div()
                 .mx_auto()
@@ -710,6 +698,7 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
         .flex()
         .flex_col()
         .gap_1()
+        .children(touch::across("settings-across"))
         .children(
             groups(&found, !query.trim().is_empty())
                 .into_iter()
@@ -789,22 +778,6 @@ fn none_found() -> Div {
         .child("当てはまる設定はありません。")
 }
 
-/// Where a category's settings are kept, as a chip beside its heading, or beside a section's title where its category's
-/// sections are kept in different places (gasho-web's `ScopeChip`).
-pub(super) fn scope_chip(scope: &'static str) -> Div {
-    div()
-        .flex_none()
-        .font_weight(FontWeight::NORMAL)
-        .px(px(10.))
-        .py(px(2.))
-        .rounded_full()
-        .border_1()
-        .border_color(border())
-        .tw_text_xs()
-        .text_color(MUTED_FG())
-        .child(scope)
-}
-
 /// A link back, over a page: to the list (「設定」) or to the screen the settings were opened from (「戻る」), a button
 /// the keys come to by `focus` that does `back` (gasho-web's `button`).
 fn back(
@@ -848,7 +821,6 @@ mod tests {
             tile: 0,
             value: value.to_owned(),
             default: false,
-            scope: None,
             words: String::new(),
         }
     }
@@ -1006,6 +978,31 @@ mod tests {
         });
     }
 
+    // Gasho Canary has 「テーマ」 in 「表示」 (theme-setting), and Gasho has not.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_themes_are_found_in_display() {
+        use super::super::super::{Screen, tests::root_for_test};
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                for query in ["テーマ", "配色", "ayu"] {
+                    assert_eq!(
+                        ids(&search(&rows, query)).contains(&Category::Display),
+                        cfg!(feature = "canary"),
+                        "{query}"
+                    );
+                }
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     /// Draws every category of the settings on a wide and a narrow window, and checks that what is in each card
     /// takes the card's width and stays in it (4rtofl/Gasho.GPUI#227).
     #[cfg(target_os = "linux")]
@@ -1059,7 +1056,15 @@ mod tests {
         let key = |section: Section| (section as usize).to_string();
         // The cards of each category, by what names them: a section's number, or the card's own name.
         let shown: [(Category, Vec<String>); 8] = [
-            (Category::Display, vec![key(Section::Text)]),
+            (
+                Category::Display,
+                // 「テーマ」 is Gasho Canary's alone (theme-setting).
+                if cfg!(feature = "canary") {
+                    vec!["theme".into(), key(Section::Text)]
+                } else {
+                    vec![key(Section::Text)]
+                },
+            ),
             (Category::Notify, vec![key(Section::Notify), key(Section::Home)]),
             (
                 Category::Claude,

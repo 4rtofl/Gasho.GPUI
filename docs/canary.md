@@ -23,6 +23,9 @@ Gasho.GPUI は、1 つのコミットから 2 つのアプリを組みます（[
 | 窓の `app_id`（Wayland）・`WM_CLASS`（X11）、デスクトップのエントリーとアイコンの名前 | `gasho-gpui` | `gasho-gpui-canary` |
 | macOS の bundle id（`.app` の `CFBundleIdentifier` と署名の identifier。`Gasho.app` と `Gasho Canary.app` のもの。tar.gz の裸の `gasho-gpui` の署名の identifier は、どちらも `org.4rtofl.gasho-gpui`） | `org.4rtofl.gasho-gpui` | `org.4rtofl.gasho-gpui-canary` |
 | 設定ファイル（`gasho/` の下） | `gpui.json` | `gpui-canary.json` |
+| 自分の新しいリリースを調べる先（[自己更新](self-update.md)） | `/gpui/stable/latest.json` | `/gpui/latest.json` |
+| リリースのタグ | `gpui-stable-v<版>` | `gpui-v<版>` |
+| 「GPUI アプリのリリースを開く」が開くページ（アプリが Gasho サーバーより古いときと、一覧を読めなかったとき） | タグが `gpui-stable-v<メジャー版>` で始まるリリースの一覧 | `releases/latest` |
 | アイコン | `assets/icon/` | `assets/icon-canary/`（色相を回した仮の絵） |
 
 値は `src/edition.rs` にまとまっています。Windows の exe の名前とアイコンは、`build.rs` が `CARGO_FEATURE_CANARY` を見て選びます。
@@ -56,6 +59,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | add-repo | Canary だけのモジュール（`ui/sidebar/add_repo.rs`） | サイドバーの「リポジトリを追加」のボタンとパネル（登録・clone・読めないリポジトリの登録の解除）と、worktree の行のメニューの「登録を外す…」。「リポジトリの登録」のダイアログは開かない |
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
 | animated-images | Canary だけのモジュール（`ui/animated_image.rs`） | 2 コマ以上の GIF と WebP を会話の中で動かす。大きく見る表示とファイルのパネルの、停止・コマ送り・「3 / 24」 |
+| theme-setting | Canary だけのモジュール（`ui/settings/themes.rs`・`ui/theme/builtin.rs`） | 設定の「表示」の「テーマ」（Gasho（標準）・ayu Dark・VS Code Dark 2026）。テーマのプラグインの値は画面の色に当てない |
 | sidebar-tiles | Canary だけのモジュール（`ui/sidebar/tiles.rs`・`ui/settings/item_look.rs`） | サイドバーの上の項目を、アイコンだけのタイルで出す設定（設定 › サイドバーの「サイドバーの項目の表示」）と、そのタイル |
 | sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
 | unified-accounts | 定数 `UNIFIED_ACCOUNTS` | working server ごとにまとめたアカウントの一覧 |
@@ -68,9 +72,12 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | qwen-code | 定数 `OTHER_AGENTS`・`offers_agent` | Qwen Code のセッション |
 | chat-attachments | 定数 `CHAT_ATTACHMENTS` | Just Chat の入力欄へのファイルの添付 |
 | ctrl-enter-send | 定数 `CTRL_ENTER_SEND` | 設定の「一般」の「Ctrl+Enter で送信する」 |
+| touch | 定数 `TOUCH` | 指で使う端末（iPhone）で、画面を見えている範囲に収め、長押しでメニューを開き、入力欄に触れたときだけキーボードを出す。改行キーはいつも改行するので、「Ctrl+Enter で送信する」は出さない。指で使う端末でなければ、Canary でも今と同じ |
 | github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
+| session-stopped-reaction | `stopped_trigger`・`stopped_conditions`・`stopped_event`・定数 `STOPPED_FOLDER` | セッションが質問で止まったとき・ターンを終えたときに動く Reaction の、きっかけ・条件・フォルダー・起動の記録の文。Gasho では「この版の Gasho では読めないきっかけ」になる |
+| slash-commands | Canary だけのモジュール（`ui/slash_commands.rs`） | 入力欄に打った `/model`・`/effort`・`/ultracode`・`/fast`・`/usage`（`/cost`・`/stats`）を、gasho-daemon に送らずに、入力欄のボタンや使用量の詳細を押したのと同じに動かす。Gasho では今までどおり送り、gasho-daemon が断る |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |
-| wasm-plugins | Canary だけのモジュール（`app_part`・`plugin_tree`・`plugin_views`・`ui/plugin_view.rs`・`ui/plugin_tree_view.rs`・`ui/dialogs/plugin_button.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し）と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には、wasmtime が無いので入れない |
+| wasm-plugins | Canary だけのモジュール（`plugin_tree`・`plugin_views`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/plugin_tree_view.rs`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し）と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く |
 
 gasho-daemon は、どちらのアプリにも同じ `can*` を送ります。Gasho が出さないものは、Gasho の側で出しません（Qwen Code は、gasho-daemon が見つければいつも知らせるので、Gasho は一覧から外します）。
 
@@ -85,7 +92,7 @@ CI は、`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` 
 
 `build.yml` は、Artifact `build-linux-x64`（Gasho）と `build-linux-x64-canary`（Gasho Canary）を作ります。
 
-リリースは、アプリごとに別です（README の「リリース」）。
+リリースは、アプリごとに別です（[release.md](release.md)）。
 
 - Gasho Canary：`release.yml` が 15 分ごとに出します（タグ `gpui-v<版>`、`GASHO_NATIVE_FEATURES=canary`）。2 つのアプリに分ける前のリリースでは Beta の機能をみなが使えたので、同じ名前のファイルを Gasho に替えると、使っていた機能が消えます。そのため、これまでのタグとファイルの名前は Gasho Canary が使います
 - Gasho：人が Gasho Canary の版を選び、`stable.yml` で切り出します（タグ `gpui-stable-v<版>`）
