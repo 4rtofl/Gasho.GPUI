@@ -36,7 +36,7 @@ pub(super) struct MailPane {
     mail: Mail,
     /// None when it has none to show, which its note says.
     text: Option<TextPane>,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
 }
 
 impl MailPane {
