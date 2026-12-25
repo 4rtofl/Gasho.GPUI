@@ -797,10 +797,17 @@ impl Render for JsonPane {
                     .text_size(px(TEXT_SIZE))
                     .line_height(px(LINE_HEIGHT))
                     .on_key_down(cx.listener(Self::row_key))
-                    // In a low window the panel scrolls too: not with the tree, but once that is at its end.
-                    .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
-                        let at = this.scroll.offset().y;
-                        if at < px(0.) && at > -this.scroll.max_offset().y {
+                    // In a low window the panel scrolls too: not with the tree, but once that is at its end. The tree
+                    // has been moved by this already, past its end where there is less left.
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                        let by = event.delta.pixel_delta(px(LINE_HEIGHT)).y;
+                        let before = this.scroll.offset().y - by;
+                        let from_end = if by > px(0.) {
+                            before > px(-0.5)
+                        } else {
+                            before < px(0.5) - this.scroll.max_offset().y
+                        };
+                        if !from_end {
                             cx.stop_propagation();
                         }
                     }))
