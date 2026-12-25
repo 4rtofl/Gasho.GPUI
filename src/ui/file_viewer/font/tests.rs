@@ -24,7 +24,11 @@ const KANJI: &[u8] = include_bytes!("../../../../tests/fixtures/font/kanji.ttf")
 const SYMBOLS: &[u8] = include_bytes!("../../../../tests/fixtures/font/symbols.ttf");
 /// With A, B and three characters of the private use area, as Font Awesome, whose letters are drawn as such.
 const LETTERED_ICONS: &[u8] = include_bytes!("../../../../tests/fixtures/font/lettered-icons.ttf");
-/// With two letters of Hebrew, after two marks that go on a letter.
+/// With letters, and icons where a CJK font has more kanji (U+F900), as the second Nerd Fonts.
+const NERD: &[u8] = include_bytes!("../../../../tests/fixtures/font/nerd.ttf");
+/// With letters alone, which only a table for the old Mac (cmap 6) tells the glyphs of.
+const OLD: &[u8] = include_bytes!("../../../../tests/fixtures/font/old.ttf");
+/// With two letters of Hebrew, after a sign and two marks that go on a letter.
 const MARKS: &[u8] = include_bytes!("../../../../tests/fixtures/font/marks.ttf");
 /// With images of 8px as well: one of nothing for the space, one beside the outline of A, and one alone for B.
 const IMAGES: &[u8] = include_bytes!("../../../../tests/fixtures/font/images.ttf");
@@ -163,10 +167,20 @@ fn a_font_of_icons_shows_some_whatever_letters_it_has() {
 }
 
 #[test]
+fn letters_alone_are_shown_of_a_font_that_has_no_other_kind() {
+    for (kind, file) in [("icons in place of kanji", NERD), ("an old table", OLD)] {
+        let specimen = font(file, "").specimen;
+        assert_eq!(specimen.absent, ["数字", "ひらがな", "漢字"], "{kind}");
+        let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
+        assert_eq!(counts, [26, 26], "{kind}");
+    }
+}
+
+#[test]
 fn a_font_of_another_script_shows_its_letters_without_its_marks() {
     let specimen = font(MARKS, "").specimen;
     let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
-    assert_eq!(counts, [2]);
+    assert_eq!(counts, [2, 1], "its letters, then its sign");
     assert!(specimen.lines[0].glyphs.iter().all(|glyph| glyph.advance > 0));
 }
 

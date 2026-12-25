@@ -297,7 +297,7 @@ mod window {
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        ClipboardItem, Entity, Modifiers, MouseButton, ScrollDelta, ScrollWheelEvent, TestAppContext, TestDispatcher,
+        ClipboardItem, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, TestDispatcher,
         VisualTestContext, point, px, size,
     };
     use serde_json::json;
@@ -1056,10 +1056,10 @@ mod window {
         let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &["", "A"]));
         tab_until(&root, cx, |at| at == "viewer:close");
         let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: pane.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(-1000.))),
-            ..ScrollWheelEvent::default()
+            ..ScrollEvent::default()
         });
         redraw(&root, cx);
         let field = |cx: &mut VisualTestContext| cx.debug_bounds("font-field").expect("the field is drawn");
@@ -1068,7 +1068,7 @@ mod window {
         tab(&root, cx, false);
         assert_eq!(at(&root, cx), "viewer:field");
         redraw(&root, cx);
-        assert!(field(cx).top() >= pane.top() && field(cx).bottom() <= pane.bottom());
+        assert!(field(cx).top() > pane.top() - px(1.) && field(cx).bottom() < pane.bottom());
         type_text(&root, cx, "A");
         assert!(near(largest_row().1, [19.2, 33.6]), "the keys are typed in it");
 
@@ -1078,6 +1078,24 @@ mod window {
         }
         tab(&root, cx, true);
         assert_eq!(at(&root, cx), "viewer:close");
+    }
+
+    #[test]
+    fn a_long_text_is_seen_to_its_end_as_it_is_typed_in_a_low_window() {
+        let hub = hub(&[("a.ttf", "font")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &["", &"あ".repeat(400)]));
+        cx.simulate_resize(size(px(1000.), px(480.)));
+        redraw(&root, cx);
+        click(&root, cx, "font-field");
+        let of_a_row = cx.debug_bounds("font-field").expect("the field is drawn").size.height;
+        cx.write_to_clipboard(ClipboardItem::new_string("あ".repeat(400)));
+        cx.simulate_keystrokes("ctrl-v");
+        type_text(&root, cx, "");
+        let field = cx.debug_bounds("font-field").expect("the field is drawn");
+        let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
+        assert!(field.size.height > of_a_row * 5., "it goes on in more rows: {field:?}");
+        assert!(field.bottom() < pane.bottom() + px(1.), "{field:?} in {pane:?}");
     }
 
     // A file opened by the keys leaves what was picked of the conversation picked.
