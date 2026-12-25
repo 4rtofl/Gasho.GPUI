@@ -6,9 +6,11 @@
 //! orchestrator, which hands work to sessions of other agents and models, where gasho-daemon takes it
 //! ([`MachineInfo::can_launch_orchestration`]).
 
-use crate::launch::Orchestration;
+use crate::launch::{Orchestration, launch_account};
 use crate::model::{Listed, catalog_choices, own_choices, session_choices};
-use crate::state::{CLAUDE, MachineInfo, Machines};
+use crate::state::{CLAUDE, MachineInfo, Machines, OTHER_AGENTS};
+
+pub mod settings;
 
 /// A model the orchestrator can start with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,15 +20,55 @@ pub struct ModelChoice {
     pub name: String,
 }
 
+/// The agent and the account a launch form has picked: none for the default.
+pub type Form = (Option<&'static str>, Option<String>);
+
+/// The orchestrator set for every client ([`settings::Commander`]), as the form picks it on `machine`, and its model
+/// (none: the default). None while none is set, and where it cannot start there.
+pub fn commander(machines: &Machines, machine: &MachineInfo) -> Option<(Form, Option<String>)> {
+    let set = machines.server.as_ref()?.orchestration.as_ref()?.commander.as_ref()?;
+    let agent = std::iter::once(CLAUDE)
+        .chain(OTHER_AGENTS)
+        .find(|&agent| agent == set.agent && machine.usable(agent))?;
+    let account = match set.account.as_deref() {
+        Some(id) => Some(launch_account(machine, agent, Some(id))?),
+        None => None,
+    };
+    Some(((Some(agent), account), set.model.clone()))
+}
+
 /// What is picked of it in the launch form: off until it is switched on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Picks {
     pub on: bool,
     /// The model picked, with the agent it is of: another agent starts with its default.
     model: Option<(String, String)>,
+    /// What the form had picked as the orchestrator set took its place, and that orchestrator.
+    replaced: Option<(Form, Form)>,
 }
 
 impl Picks {
+    /// Switches it on or off in a form that has `form` picked, and gives what the form is to pick then: on, the
+    /// orchestrator set (`commander`, as [`commander()`] gives it) where there is one; off again, what it had, unless
+    /// another was picked meanwhile.
+    pub fn switch(&mut self, form: Form, commander: Option<(Form, Option<String>)>) -> Form {
+        self.on = !self.on;
+        if !self.on {
+            return match self.replaced.take() {
+                Some((before, set)) if set == form => before,
+                _ => form,
+            };
+        }
+        let Some((set, model)) = commander else {
+            return form;
+        };
+        if let Some(agent) = set.0 {
+            self.pick_model(agent, model.as_deref());
+        }
+        self.replaced = Some((form, set.clone()));
+        set
+    }
+
     /// Picks a model of `agent`, or none for its default.
     pub fn pick_model(&mut self, agent: &str, model: Option<&str>) {
         self.model = model.map(|model| (agent.to_owned(), model.to_owned()));

@@ -8,15 +8,15 @@
 
 use gasho_gpui::launch::{Orchestration, form_account};
 use gasho_gpui::state::MachineInfo;
-use gasho_gpui::trial::orchestration::{ModelChoice, model_choices};
+use gasho_gpui::trial::orchestration::{ModelChoice, commander, model_choices};
 use gasho_gpui::usage::now_ms;
 use gpui::{Context, Div, div, prelude::*};
 
 use super::super::dialogs::{Control, Stop, field_label, pressable_button};
 use super::super::select::{SelectOption, select};
 use super::super::theme::{MUTED_FG, TwText, switch};
-use super::super::{Launcher, Live, Root};
-use super::{Drawn, tool_panel};
+use super::super::{Launcher, Live, Root, Screen};
+use super::{Drawn, selected_machine, tool_panel};
 
 const TITLE: &str = "オーケストレーション";
 const ABOUT: &str =
@@ -99,13 +99,19 @@ pub(in crate::ui) fn render(live: &Live, launcher: &Launcher, machine: &MachineI
 }
 
 impl Root {
-    /// Turns 「オーケストレーション」 on or off. Claude Code's question whether to trust the folder goes, as it was asked
-    /// of the launch before.
+    /// Turns 「オーケストレーション」 on, picking the orchestrator set in the settings where it can start here, or off.
+    /// Claude Code's question whether to trust the folder goes, as it was asked of the launch before.
     fn toggle_orchestration(&mut self, cx: &mut Context<Self>) {
-        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy()) else {
+        let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        launcher.orchestration.on = !launcher.orchestration.on;
+        let set =
+            (live.launcher.as_ref()).and_then(|launcher| commander(&live.machines, selected_machine(live, launcher)?));
+        let Some(launcher) = live.launcher.as_mut().filter(|l| !l.busy()) else {
+            return;
+        };
+        let form = (launcher.agent, launcher.account.take());
+        (launcher.agent, launcher.account) = launcher.orchestration.switch(form, set);
         launcher.flow.cancel();
         launcher.error = None;
         cx.notify();

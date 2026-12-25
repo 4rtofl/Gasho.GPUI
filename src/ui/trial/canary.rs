@@ -9,13 +9,16 @@ use gasho_gpui::launch::Orchestration;
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
+    Window,
+};
 
 use super::super::dialogs::{Menu, Stop};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{Settings, item_look};
+use super::super::settings::{self, Settings, item_look};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{Detail, Launcher, Live, Root, SidebarState, dialogs, question_bubble, scheduled, week_pace};
 
@@ -202,4 +205,37 @@ pub(in crate::ui) fn launch_orchestration(
     machine: &MachineInfo,
 ) -> Option<Orchestration> {
     launcher::orchestration::asked(live, launcher, machine)
+}
+
+/// 設定 › オーケストレーション (orchestration, 4rtofl/Gasho.Epic#1736): what its row says it is set to…
+pub(in crate::ui) fn orchestration_summary(live: &Live) -> Option<String> {
+    Some(settings::orchestration::summary(live))
+}
+
+/// …its cards…
+pub(in crate::ui) fn orchestration_cards(page: &settings::Page, cx: &Context<Root>) -> Vec<Div> {
+    settings::orchestration::cards(page, cx)
+}
+
+/// …the fields shown in them…
+pub(in crate::ui) fn orchestration_fields(settings: &Settings) -> impl Iterator<Item = &Entity<TextInput>> {
+    settings.orchestration.fields()
+}
+
+/// …and a candidate of a role dragged there: the pointer moved with the button held, the button let go, Esc (whether
+/// one was dragged), and the window about to be drawn.
+pub(in crate::ui) fn drag_candidate(root: &mut Root, at: Point<Pixels>, cx: &mut Context<Root>) {
+    root.drag_candidate(at, cx);
+}
+
+pub(in crate::ui) fn release_candidate(root: &mut Root, cx: &mut Context<Root>) {
+    root.release_candidate(cx);
+}
+
+pub(in crate::ui) fn cancel_candidate_drag(root: &mut Root, cx: &mut Context<Root>) -> bool {
+    root.cancel_candidate_drag(cx)
+}
+
+pub(in crate::ui) fn candidates_sorting_frame(root: &mut Root, window: &mut Window, cx: &App) {
+    root.candidates_sorting_frame(window, cx);
 }

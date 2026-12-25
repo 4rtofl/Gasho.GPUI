@@ -48,6 +48,8 @@ pub(in crate::ui) enum Category {
     About,
     /// Last, though listed first: a category's controls are known by its number here.
     General,
+    /// Gasho Canary's alone (the trial feature orchestration), and after the last for the same reason.
+    Orchestration,
 }
 
 impl Category {
@@ -76,6 +78,7 @@ impl Category {
             }
             // Found by the plugins' names and their settings' too (`Row::words`).
             Self::Plugins => "プラグインの設定",
+            Self::Orchestration => "司令塔 役割を受け持つモデル 候補 Effort 役割を足す モデルの特徴 初期設定に戻す",
             Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui プラグインの API コピー 更新",
         }
     }
@@ -90,6 +93,8 @@ const NEUTRAL_600: u32 = 0x525252;
 
 /// fuchsia-700: the tile of 「プラグイン」.
 const FUCHSIA_700: u32 = 0xa800b7;
+/// teal-700: the tile of 「オーケストレーション」.
+const TEAL_700: u32 = 0x00786f;
 /// violet-700: the tile of Qwen Code's defaults.
 const VIOLET_700: u32 = 0x7008e7;
 
@@ -97,12 +102,13 @@ const VIOLET_700: u32 = 0x7008e7;
 const AGENTS_HEADING: &str = "新しいセッションの既定";
 
 /// The groups the categories are listed in, apart; the agents' under a heading of their own.
-const GROUPS: [(Option<&str>, &[Category]); 4] = [
+const GROUPS: [(Option<&str>, &[Category]); 5] = [
     (None, &[Category::General, Category::Display, Category::Notify]),
     (
         Some(AGENTS_HEADING),
         &[Category::Claude, Category::Codex, Category::Antigravity, Category::Qwen],
     ),
+    (None, &[Category::Orchestration]),
     (None, &[Category::Sidebar, Category::Plugins]),
     (None, &[Category::About]),
 ];
@@ -252,6 +258,16 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                 }),
         );
     }
+    rows.extend(super::super::trial::orchestration_summary(live).map(|value| Row {
+        id: Category::Orchestration,
+        name: "オーケストレーション",
+        icon: "workflow",
+        tile: TEAL_700,
+        value,
+        default: false,
+        scope: Some(EVERY_DEVICE),
+        words: String::new(),
+    }));
     let items = super::items::summary(live);
     if items.is_some() || headings(live).is_some() {
         let value = match (items, headings(live)) {

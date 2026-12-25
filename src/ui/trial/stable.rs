@@ -10,7 +10,7 @@ use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
     StatefulInteractiveElement, Window,
 };
 
@@ -18,7 +18,7 @@ use super::super::dialogs::{Menu, Stop};
 use super::super::input::TextInput;
 use super::super::launcher::Drawn;
 use super::super::plus_menu::PlusItem;
-use super::super::settings::Settings;
+use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::{Detail, Launcher, Live, Root, SidebarState, sidebar, tooltip};
 
@@ -176,3 +176,27 @@ pub(in crate::ui) fn launch_option_stops(_: &Live, _: &Launcher, _: &MachineInfo
 pub(in crate::ui) fn launch_orchestration(_: &Live, _: &Launcher, _: &MachineInfo) -> Option<Orchestration> {
     None
 }
+
+/// The settings have no 「オーケストレーション」 (no orchestration), whatever gasho-hub keeps of it: no cards, no fields
+/// and nothing dragged in them.
+pub(in crate::ui) fn orchestration_summary(_: &Live) -> Option<String> {
+    None
+}
+
+pub(in crate::ui) fn orchestration_cards(_: &Page, _: &Context<Root>) -> Vec<Div> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn orchestration_fields(_: &Settings) -> impl Iterator<Item = &Entity<TextInput>> {
+    std::iter::empty()
+}
+
+pub(in crate::ui) fn drag_candidate(_: &mut Root, _at: Point<Pixels>, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn release_candidate(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn cancel_candidate_drag(_: &mut Root, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn candidates_sorting_frame(_: &mut Root, _: &mut Window, _: &App) {}

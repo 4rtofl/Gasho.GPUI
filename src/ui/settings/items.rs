@@ -257,7 +257,7 @@ pub(super) fn reset_action(live: &Live, settings: &Settings, cx: &Context<Root>)
 /// An item's 「上へ」 or 「下へ」 (gasho-web's `QUIET`): `size-7 rounded-md text-muted-foreground`, lit under the pointer
 /// (`hover:bg-surface-hover hover:text-foreground`), its icon 14px; at 30% where it cannot go (`act` is none), and the
 /// keys stay on it there.
-fn step_button(
+pub(super) fn step_button(
     id: String,
     glyph: &'static str,
     title: &'static str,

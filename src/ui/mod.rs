@@ -5813,6 +5813,7 @@ impl Render for Root {
         self.tab_sorting_frame(window, cx);
         self.home_sorting_frame(window, cx);
         self.sidebar_items_sorting_frame(window, cx);
+        trial::candidates_sorting_frame(self, window, cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let not_shown = self.session_not_shown(cx);
@@ -6086,6 +6087,7 @@ impl Root {
             self.release_tab(cx);
             self.release_home_tile(cx);
             self.release_sidebar_item(cx);
+            trial::release_candidate(self, cx);
         }
         self.mark_open_session_read(cx);
     }
@@ -7089,6 +7091,7 @@ impl Root {
                     .into_iter()
                     .flatten(),
             )
+            .chain(trial::orchestration_fields(&self.settings).filter(move |_| unobscured && settings))
             .chain(
                 (unobscured && self.automations_open())
                     .then(|| self.automations.inputs())
@@ -7180,7 +7183,8 @@ impl Root {
                 if self.cancel_sorted(cx)
                     || self.cancel_tab_drag(cx)
                     || self.cancel_home_tile_drag(cx)
-                    || self.cancel_sidebar_item_drag(cx) => {}
+                    || self.cancel_sidebar_item_drag(cx)
+                    || trial::cancel_candidate_drag(self, cx) => {}
             // The card of a number open in a reply closes first, as a popover does.
             "escape" if rich_text::close_card(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
