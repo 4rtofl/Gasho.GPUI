@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! code-highlight (4rtofl/Gasho.Epic#1274): a code in the files panel and in the conversation, its comments, its
-//! strings, its keywords and so on each in a color. A code is drawn at once in one color; it is read away from the
-//! screens from its top, and what shows it is drawn again once the lines in view have their colors.
+//! strings, its keywords and so on each in a color. A code is drawn at once in one color; once it is in view it is read
+//! away from the screens from its top, and what shows it is drawn again once the lines in view have their colors.
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
@@ -73,7 +73,9 @@ impl Coloring {
         }
     }
 
-    /// `text` is drawn: reads what is left of it, telling `drawn_again` of the lines in view as they are.
+    /// `text` is drawn: reads what is left of it once some of it is painted, telling `drawn_again` of the lines in view as
+    /// they are. The blocks of a conversation out of view, which are drawn with the rest of it, wait until they are in
+    /// view: on the web, the first lines in each language keep the one thread for long.
     fn go_on(&mut self, text: &SharedString, drawn_again: fn(&mut Root, &mut Context<Root>), cx: &Context<Root>) {
         self.colors.borrow_mut().set_text(text.clone());
         // One that is reading goes on with the new text by itself.
@@ -84,6 +86,10 @@ impl Coloring {
         let (colors, in_view, reading) = (self.colors.clone(), self.in_view.clone(), self.reading.clone());
         self.task = Some(cx.spawn(async move |root, cx| {
             loop {
+                // What was told to be drawn again starts another task as it is.
+                if in_view.get() == NONE_IN_VIEW {
+                    break;
+                }
                 let step = colors.borrow().next_step();
                 let Some(step) = step else {
                     break;
@@ -237,13 +243,14 @@ impl BlockColors {
 }
 
 /// The colors of the block `text` was until more of it was written, or until the fence that closes it was, which the
-/// line break before it goes with. A blank one has none, and does not tell how a PHP block is to be read yet.
+/// line break before it goes with, and what came of the fence before the rest of it. A blank one has none, and does not
+/// tell how a PHP block is to be read yet.
 fn written_on(blocks: &mut HashMap<(usize, u64), Block>, lang: &str, text: &SharedString) -> Option<Coloring> {
     let before = blocks
         .iter()
         .filter(|(_, block)| {
             let colors = block.coloring.colors.borrow();
-            let written = colors.text().trim_end();
+            let written = colors.text().trim_end().trim_end_matches(['`', '~']).trim_end();
             !written.is_empty()
                 && text.starts_with(written)
                 && matches!(colors.language(), Language::Named(name) if name == lang)

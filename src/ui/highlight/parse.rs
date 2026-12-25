@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use gpui::SharedString;
-use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet};
+use syntect::parsing::{ParseState, Scope, ScopeStack, ScopeStackOp, SyntaxReference, SyntaxSet};
 use web_time::Instant;
 
 #[cfg(test)]
@@ -92,6 +92,8 @@ static SCOPES: LazyLock<Vec<(Scope, Says)>> = LazyLock::new(|| {
         ("string.unquoted", Says::AsAround),
         ("string", Says::Is(String)),
         ("constant", Says::Is(Constant)),
+        // The words CSS has for a value, and `Math.PI`.
+        ("support.constant", Says::Is(Constant)),
         ("punctuation", Says::Plain),
         ("keyword", Says::Word),
         // Swift's `do` and `catch`, as its syntax spells it.
@@ -100,14 +102,19 @@ static SCOPES: LazyLock<Vec<(Scope, Says)>> = LazyLock::new(|| {
         ("storage.type.go", Says::Is(Type)),
         ("storage", Says::Is(Keyword)),
         ("entity.name.function", Says::Is(Function)),
+        ("entity.name.macro", Says::Is(Function)),
         // Swift's.
         ("entity.type.function", Says::Is(Function)),
         ("support.function", Says::Is(Function)),
+        ("support.macro", Says::Is(Function)),
         ("variable.function", Says::Is(Function)),
         ("entity.name.tag", Says::Is(Tag)),
         ("entity.other.attribute-name", Says::Is(Tag)),
+        ("entity.other.pseudo-class", Says::Is(Tag)),
+        ("entity.other.pseudo-element", Says::Is(Tag)),
         ("support.type.property-name", Says::Is(Tag)),
         ("entity.name", Says::Is(Type)),
+        ("entity.other.inherited-class", Says::Is(Type)),
         ("support.type", Says::Is(Type)),
         ("support.class", Says::Is(Type)),
         ("variable", Says::Plain),
@@ -120,8 +127,15 @@ static SCOPES: LazyLock<Vec<(Scope, Says)>> = LazyLock::new(|| {
     .collect()
 });
 
-/// JSON's keys, which are strings as well.
-static JSON_KEY: LazyLock<Scope> = LazyLock::new(|| Scope::new("meta.mapping.key.json").expect("a scope's name"));
+/// The keys of JSON and of TOML, which can be strings as well.
+static KEYS: LazyLock<[Scope; 2]> = LazyLock::new(|| {
+    ["meta.mapping.key.json", "meta.tag.key.toml"].map(|key| Scope::new(key).expect("a scope's name"))
+});
+
+/// The colon after a key of YAML's. The key itself is told of by what it is written as: a string, a number, or a word
+/// that is a constant elsewhere (`on`).
+static YAML_COLON: LazyLock<Scope> =
+    LazyLock::new(|| Scope::new("punctuation.separator.key-value.mapping.yaml").expect("a scope's name"));
 
 /// What `text` is, in the scopes `scopes`, the outermost first.
 fn kind_of(scopes: &[Scope], text: &str) -> Option<Kind> {
@@ -131,7 +145,9 @@ fn kind_of(scopes: &[Scope], text: &str) -> Option<Kind> {
             .find(|(start, _)| start.is_prefix_of(*scope))
             .map_or(Says::AsAround, |(_, says)| *says);
         match says {
-            Says::Is(Kind::String) if scopes.iter().any(|around| JSON_KEY.is_prefix_of(*around)) => {
+            Says::Is(Kind::String)
+                if (scopes.iter()).any(|around| KEYS.iter().any(|key| key.is_prefix_of(*around))) =>
+            {
                 return Some(Kind::Tag);
             }
             Says::Is(kind) => return Some(kind),
@@ -264,7 +280,7 @@ impl Reader {
         let changes = self.state.parse_line(line, &SYNTAXES).ok()?;
         let first = pieces.len();
         let end = line.trim_end_matches('\n').len();
-        let mut add = |range: Range<usize>, scopes: &ScopeStack| {
+        let add = |pieces: &mut Vec<Piece>, range: Range<usize>, scopes: &ScopeStack| {
             let range = range.start..range.end.min(end);
             if range.is_empty() {
                 return;
@@ -283,11 +299,21 @@ impl Reader {
         };
         let mut start = 0;
         for (to, change) in &changes {
-            add(start..*to, &self.scopes);
+            add(pieces, start..*to, &self.scopes);
             start = start.max(*to);
+            if matches!(change, ScopeStackOp::Push(scope) if *scope == *YAML_COLON) {
+                let mut key = (at + start) as u32;
+                for piece in pieces[first..].iter_mut().rev() {
+                    if piece.end != key {
+                        break;
+                    }
+                    piece.kind = Kind::Tag;
+                    key = piece.start;
+                }
+            }
             self.scopes.apply(change).ok()?;
         }
-        add(start..line.len(), &self.scopes);
+        add(pieces, start..line.len(), &self.scopes);
         Some(())
     }
 }
