@@ -274,6 +274,23 @@ mod tests {
         bounded(format, bytes.clone()).is_some_and(|kept| kept == bytes)
     }
 
+    /// 4rtofl/Gasho.GPUI#840: Gasho Canary alone leaves out what holds too much; Gasho decodes an image as it did.
+    #[test]
+    fn gasho_decodes_an_image_however_large_it_says_it_is() {
+        for (format, bytes) in [
+            (ImageFormat::Png, png(8192, 8193)),
+            (ImageFormat::Png, b"not one".to_vec()),
+            (ImageFormat::Gif, gif(1000, 1000, 70)),
+        ] {
+            let decoded = to_decode(format, bytes.clone());
+            if cfg!(feature = "canary") {
+                assert_eq!(decoded, bounded(format, bytes));
+            } else {
+                assert_eq!(decoded, Some(bytes));
+            }
+        }
+    }
+
     /// 4rtofl/Gasho.GPUI#840: one from a page or a comment that says it is huge is not decoded.
     #[test]
     fn an_image_that_says_it_is_huge_or_nothing_is_not_decoded() {
