@@ -54,6 +54,9 @@ const SLOW: Duration = Duration::from_millis(300);
 /// The most roots whose places a view keeps.
 const MOST_PLACES: usize = 100;
 
+/// The slot of the views of a plugin's settings.
+const SETTINGS: &str = "settings";
+
 /// What a view shows while its first tree is on its way.
 const LOADING: &str = "読み込み中…";
 
@@ -480,6 +483,11 @@ impl PluginView {
                 field.typing = None;
             }
         }
+    }
+
+    /// The plugin whose detail it is in: a view of the settings.
+    pub(super) fn detail(&self) -> Option<&str> {
+        (self.open.slot == SETTINGS).then_some(self.key.plugin.as_str())
     }
 
     /// Whose its drafts are.
@@ -1558,6 +1566,7 @@ impl PluginView {
             kept: self.kept.clone(),
             key: format!("plugin-view-{}", self.instance).into(),
             plugin: self.key.plugin.clone(),
+            in_detail: self.detail().is_some(),
             root: self.root.upgrade(),
             act: Rc::new(move |act, cx: &mut App| {
                 view.update(cx, |view, cx| view.act(&of, act, cx)).ok();

@@ -1133,7 +1133,8 @@ fn the_keys_press_the_buttons_of_the_settings_alone(app: &mut TestAppContext) {
             row(&[0, 1]),
         ])
     };
-    in_detail(&root, &sent, tree(), cx);
+    let view = in_detail(&root, &sent, tree(), cx);
+    go_around(&root, &view, cx);
     // Its room is kept until the screen is drawn again, as a key comes.
     let with_behind = |cx: &mut VisualTestContext| place(&root, &behind, cx);
     with_behind(cx);

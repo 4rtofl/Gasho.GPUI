@@ -23,6 +23,7 @@ use super::super::plugin_tree_view::WINDOW_PRIORITY;
 use super::super::theme::*;
 use super::super::touch::{self, ScrollsDown as _};
 use super::super::{Root, Screen, enter};
+use super::detail_shown;
 use super::opening::enter as give_keys;
 use super::view::{PluginView, fitted};
 
@@ -116,7 +117,8 @@ impl Layer {
             }
         }
         let next = (turns.waiting.first()).and_then(|first| asks.iter().find(|(instance, ..)| instance == first));
-        let covered = (self.root.upgrade()).is_some_and(|root| root.read(cx).own_keys());
+        let detail = next.and_then(|(.., view)| view.read(cx).detail());
+        let covered = (self.root.upgrade()).is_some_and(|root| root.read(cx).is_over_plugin_view(detail));
         let same = match (&turns.showing, next) {
             (Some(showing), Some((instance, key, _))) => showing.instance == *instance && showing.key == *key,
             (None, None) => true,
@@ -309,7 +311,9 @@ fn follows_places(placed: Vec<Entity<PluginView>>, cx: &Context<Layer>) -> impl 
             let now = (layer.upgrade()).and_then(|layer| {
                 let root = layer.read(cx).root.upgrade()?;
                 match &root.read(cx).screen {
-                    Screen::Connected(live) => Some(live.plugin_views.placed(cx).cloned().collect::<Vec<_>>()),
+                    Screen::Connected(live) => {
+                        Some((live.plugin_views.placed(detail_shown(live), cx).cloned()).collect::<Vec<_>>())
+                    }
                     _ => None,
                 }
             });
@@ -340,7 +344,7 @@ impl Render for Layer {
             let views = &live.plugin_views;
             (
                 views.all().cloned().collect::<Vec<_>>(),
-                views.placed(cx).cloned().collect::<Vec<_>>(),
+                (views.placed(detail_shown(live), cx).cloned()).collect::<Vec<_>>(),
             )
         };
         all.sort_by_key(Entity::entity_id);
