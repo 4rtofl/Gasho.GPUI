@@ -92,7 +92,7 @@ impl Limit {
     pub fn reason(&self, account: Option<&str>) -> String {
         let name = self.name(account);
         match (self.kind, self.percent) {
-            (LimitKind::Reached, _) => format!("{name}に達して止まったため"),
+            (LimitKind::Reached, _) => format!("{name}に達したため"),
             (LimitKind::Near, Some(percent)) => format!("{name}を {}% 使っていたため", clamp_percent(percent)),
             (LimitKind::Near, None) => format!("{name}が近づいていたため"),
         }
