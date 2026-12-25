@@ -13,9 +13,10 @@ use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::markdown::{Block, Inline, List, ListItem, Table};
 
 use super::super::formats::Contents;
-use super::chapter::{Flow, flows};
+use super::chapter::{Flow, flows, parted};
+use super::picture::{ALWAYS_IN_FULL, longest_side};
 use super::xml::parse;
-use super::{BROKEN, Book, DRM, Image, Part, read};
+use super::{BROKEN, BROKEN_CHAPTER, Book, DRM, Image, LONG_CHAPTER, NO_CHAPTER, Part, read};
 
 const THREE_CHAPTERS: &[u8] = include_bytes!("../../../../tests/fixtures/epub/three-chapters.epub");
 const EPUB_2: &[u8] = include_bytes!("../../../../tests/fixtures/epub/epub-2.epub");
@@ -55,11 +56,28 @@ fn h(level: u8, words: &str) -> Block {
     }
 }
 
+fn picture(image: &Image) -> image::RgbImage {
+    let bytes = decode_base64(&image.data).unwrap();
+    image::load_from_memory(&bytes).unwrap().into_rgb8()
+}
+
 /// How wide and high the picture sent for `image` is.
 fn sent(image: &Image) -> (u32, u32) {
-    let bytes = decode_base64(&image.data).unwrap();
-    let picture = image::load_from_memory(&bytes).unwrap();
-    (picture.width(), picture.height())
+    picture(image).dimensions()
+}
+
+/// A picture all red, as a PNG.
+fn red(width: u32, height: u32) -> Vec<u8> {
+    let mut png = Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(width, height, image::Rgb([255, 0, 0]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    png.into_inner()
+}
+
+/// The chapter that `page` is, in a book with the files `others`.
+fn chapter_of(page: &str, others: &[(&str, &[u8])]) -> super::Chapter {
+    book(&book_of(&[("a.xhtml", page.as_bytes())], others), 0).chapter
 }
 
 fn zipped(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -273,22 +291,27 @@ fn a_chapter_that_is_not_there_or_is_cut_says_so_and_the_others_are_read() {
     assert_eq!(contents(&first), [("章 1", 0, 0, None), ("章 2", 0, 1, None)]);
     let broken = book(&bytes, 1).chapter;
     assert_eq!(broken.parts, [Part::Text(p("b"))]);
-    assert!(broken.note.is_some());
+    assert_eq!(broken.note.as_deref(), Some(BROKEN_CHAPTER));
+    // Of one with nothing before what is broken, there is nothing shown "as far as it could be read".
+    let nothing = chapter_of("<p <<", &[]);
+    assert_eq!((nothing.parts.len(), nothing.note.as_deref()), (0, Some(NO_CHAPTER)));
 
     let package = r#"<package><manifest><item id="a" href="gone.xhtml"/></manifest><spine><itemref idref="a"/></spine></package>"#;
     // Nor is there a container, which says where the package is.
     let gone = book(&zipped(&[("book.opf", package.as_bytes())]), 0).chapter;
-    assert!(gone.parts.is_empty() && gone.note.is_some());
+    assert_eq!((gone.parts.len(), gone.note.as_deref()), (0, Some(NO_CHAPTER)));
 
-    let long = format!("<p>{}</p><p>end</p>", "あ".repeat(400_000));
-    let cut = book(&book_of(&[("a.xhtml", long.as_bytes())], &[]), 0).chapter;
-    assert_eq!(cut.parts.len(), 1);
-    assert!(cut.note.is_some());
+    // A novel that is all in one file, and one that is too long for that.
+    let long = |letters: usize| format!("<p>{}</p><p>end</p>", "あ".repeat(letters));
+    let whole = chapter_of(&long(1_000_000), &[]);
+    assert_eq!((whole.parts.len(), whole.note), (2, None));
+    let cut = chapter_of(&long(1_500_000), &[]);
+    assert_eq!((cut.parts.len(), cut.note.as_deref()), (1, Some(LONG_CHAPTER)));
 }
 
 /// What the body `html` of a chapter is read into.
 fn read_body(html: &str) -> Vec<Flow> {
-    flows(&parse(html.as_bytes()).root, &HashSet::new()).0
+    flows(&parse(html.as_bytes()).root, &HashSet::new(), &mut |_| false).0
 }
 
 fn blocks(html: &str) -> Vec<Block> {
@@ -318,6 +341,21 @@ fn the_text_is_put_together_as_a_browser_does() {
             vec![p("漢字（かんじ）の点")],
         ),
         ("<p>x<sup>2</sup> H<sub>2</sub>O <sup>*</sup></p>", vec![p("x² H₂O *")]),
+        // Not read as one with what it is after: 10a+b, eT.
+        (
+            "<p>10<sup>a+b</sup> 2<sup>1/2</sup> x<sup>T</sup> a<sub>ij</sub> T<sub>c</sub></p>",
+            vec![p("10ᵃ⁺ᵇ 2^(1/2) x^T aᵢⱼ T_c")],
+        ),
+        (
+            "<p>1<sup>ère</sup> A<sup>TM</sup> b<sup>注</sup> c<sup>[1,2]</sup></p>",
+            vec![p("1ère ATM b注 c[¹,²]")],
+        ),
+        ("<p><q>a <q>b</q></q> <q>朝だ</q></p>", vec![p("“a ‘b’” 「朝だ」")]),
+        // For a reader that does not know what the first is in.
+        (
+            "<epub:switch><epub:case><p>a</p></epub:case><epub:default><p>b</p></epub:default></epub:switch>",
+            vec![p("b")],
+        ),
         // What is not closed is, by what it is in.
         ("<div><p>a<p>b</div>c", vec![p("a"), p("b"), p("c")]),
         (
@@ -418,17 +456,395 @@ fn the_cells_of_a_table_are_under_their_columns() {
 // A file made to exhaust what reads it.
 #[test]
 fn elements_nested_without_end_are_read_as_far_as_their_text() {
-    for tag in ["div", "ul", "blockquote", "b", "table"] {
+    for tag in ["div", "ul", "blockquote", "b", "table", "svg", "math", "q"] {
         let html = format!("{}deep", format!("<{tag}>").repeat(100_000));
-        let read = read_body(&html);
-        assert!(format!("{read:?}").contains("deep"), "{tag}");
-        assert!(serde_json::to_string(&read.iter().filter_map(block).collect::<Vec<_>>()).is_ok());
+        let read = read(book_of(&[("a.xhtml", html.as_bytes())], &[]), 0);
+        let answer = serde_json::to_string(&read).unwrap();
+        assert!(answer.contains("deep") || matches!(tag, "svg" | "math"), "{tag}");
+        // The app reads the answer only so deep.
+        assert_eq!(serde_json::from_str::<Contents>(&answer).unwrap(), read, "{tag}");
     }
 }
 
-fn block(flow: &Flow) -> Option<&Block> {
-    match flow {
-        Flow::Block(block) => Some(block),
-        _ => None,
+#[test]
+fn a_formula_is_on_a_line_that_says_the_same() {
+    for (math, line) in [
+        ("<mfrac><mn>1</mn><mn>2</mn></mfrac>", "1/2"),
+        (
+            "<mfrac><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mrow><mn>2</mn><mi>a</mi></mrow></mfrac>",
+            "(a + b)/(2a)",
+        ),
+        (
+            "<msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><msup><mn>10</mn><mrow><mi>a</mi><mo>+</mo><mi>Q</mi></mrow></msup>",
+            "x² + 10^(a+Q)",
+        ),
+        (
+            "<mi>x</mi><mo>=</mo><mo>-</mo><msqrt><msup><mi>b</mi><mn>2</mn></msup><mo>-</mo><mi>c</mi></msqrt>",
+            "x = -√(b² - c)",
+        ),
+        ("<mroot><mi>x</mi><mn>3</mn></mroot>", "³√x"),
+        (
+            "<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msub><mi>a</mi><mi>i</mi></msub>",
+            "∑ᵢ₌₁ⁿaᵢ",
+        ),
+        (
+            "<mi>sin</mi><mo>\u{2061}</mo><mi>x</mi><mi>f</mi><mo>\u{2061}</mo><mfenced><mi>x</mi><mi>y</mi></mfenced>",
+            "sin xf(x, y)",
+        ),
+        ("<mover><mi>x</mi><mo>¯</mo></mover>", "x\u{304}"),
+        (
+            "<msup><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>2</mn></msup>",
+            "(a + b)²",
+        ),
+        (
+            "<mmultiscripts><mi>U</mi><mprescripts/><mn>92</mn><mn>235</mn></mmultiscripts>",
+            "₉₂²³⁵U",
+        ),
+        // Not its TeX as well.
+        (
+            r#"<semantics><mi>y</mi><annotation encoding="application/x-tex">y_0</annotation></semantics>"#,
+            "y",
+        ),
+    ] {
+        assert_eq!(blocks(&format!("<p><math>{math}</math></p>")), [p(line)], "{math}");
     }
+    // What stands in rows is in the TeX the book has of it, or else in rows by signs.
+    let matrix = "<mrow><mo>(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>2</mn></mtd></mtr>
+        <mtr><mtd><mn>3</mn></mtd><mtd><mn>4</mn></mtd></mtr></mtable><mo>)</mo></mrow>";
+    assert_eq!(blocks(&format!("<math>{matrix}</math>")), [p("(1, 2; 3, 4)")]);
+    let tex = format!(
+        r#"a<math display="block"><semantics>{matrix}<annotation encoding="application/x-tex">\pmatrix{{1}}</annotation></semantics></math>b"#
+    );
+    let source = Block::Paragraph(vec![Inline::Code(r"\pmatrix{1}".into())]);
+    assert_eq!(blocks(&tex), [p("a"), source, p("b")]);
+}
+
+#[test]
+fn a_page_in_no_unicode_is_read_as_it_says_it_is_in() {
+    let encoded = |head: &str, encoding: &'static encoding_rs::Encoding, words: &str| {
+        encoding.encode(&format!("{head}<p>{words}</p>")).0.into_owned()
+    };
+    let utf_16 =
+        |bytes: fn(u16) -> [u8; 2]| -> Vec<u8> { "\u{feff}<p>吾輩</p>".encode_utf16().flat_map(bytes).collect() };
+    for (page, words) in [
+        (
+            encoded(
+                r#"<?xml version="1.0" encoding="Shift_JIS"?>"#,
+                encoding_rs::SHIFT_JIS,
+                "吾輩",
+            ),
+            "吾輩",
+        ),
+        (
+            encoded("<?xml version='1.0' encoding='EUC-JP' ?>", encoding_rs::EUC_JP, "吾輩"),
+            "吾輩",
+        ),
+        (
+            encoded(
+                r#"<meta http-equiv="Content-Type" content="text/html; charset=windows-1252"/>"#,
+                encoding_rs::WINDOWS_1252,
+                "“café”",
+            ),
+            "“café”",
+        ),
+        // It says what it was before it was put in a book.
+        (
+            r#"<?xml version="1.0" encoding="Shift_JIS"?><p>吾輩</p>"#.into(),
+            "吾輩",
+        ),
+        (utf_16(u16::to_be_bytes), "吾輩"),
+        (utf_16(u16::to_le_bytes), "吾輩"),
+    ] {
+        let chapter = book(&book_of(&[("a.xhtml", &page)], &[]), 0).chapter;
+        assert_eq!(chapter.parts, [Part::Text(p(words))]);
+    }
+}
+
+// A letter that the fonts do not have, as many Japanese books have them.
+#[test]
+fn a_small_picture_in_a_text_is_what_it_stands_for() {
+    let (letter, large) = (red(24, 24), red(200, 200));
+    let others: [(&str, &[u8]); 2] = [("letter.png", &letter), ("large.png", &large)];
+    let read = |page| chapter_of(page, &others).parts;
+    let picture = |alt: &str| Part::Picture {
+        alt: alt.into(),
+        image: Some(0),
+    };
+    assert_eq!(
+        read(r#"<p>森<img src="letter.png" alt="鷗"/>外</p><p><img src="letter.png" alt="鷗"/>が飛ぶ</p>"#),
+        [Part::Text(p("森鷗外")), Part::Text(p("鷗が飛ぶ"))]
+    );
+    assert_eq!(
+        read(r#"<p>森<span class="gaiji"><img src="large.png" alt="鷗"/></span>外</p>"#),
+        [Part::Text(p("森鷗外"))]
+    );
+    // Nothing says what it is; it is a picture of its own; or too large for a letter.
+    assert_eq!(
+        read(r#"<p>a<img src="letter.png"/>b</p>"#),
+        [Part::Text(p("a")), picture(""), Part::Text(p("b"))]
+    );
+    assert_eq!(read(r#"<p><img src="letter.png" alt="mark"/></p>"#), [picture("mark")]);
+    assert_eq!(
+        read(r#"<p>a<img src="large.png" alt="map"/></p>"#),
+        [Part::Text(p("a")), picture("map")]
+    );
+}
+
+#[test]
+fn a_picture_in_a_table_is_where_its_row_is() {
+    let picture = |href: &str| Flow::Picture {
+        href: Some(href.into()),
+        alt: String::new(),
+    };
+    let table = |rows: &[[&str; 2]]| {
+        Flow::Block(Block::Table(Table {
+            aligns: vec![None; 2],
+            head: vec![text("名"), text("絵")],
+            rows: rows.iter().map(|row| row.map(text).to_vec()).collect(),
+        }))
+    };
+    let head = "<tr><th>名</th><th>絵</th></tr>";
+    let plain = |n: u8| format!("<tr><td>{n}</td><td>無</td></tr>");
+    let drawn = |n: u8| format!(r#"<tr><td>{n}</td><td><img src="{n}.png"/></td></tr>"#);
+    let (one, two, three, four) = (plain(1), drawn(2), drawn(3), plain(4));
+    assert_eq!(
+        read_body(&format!("<table>{head}{one}{two}{three}{four}</table>")),
+        [
+            table(&[["1", "無"]]),
+            Flow::Block(p("2")),
+            picture("2.png"),
+            Flow::Block(p("3")),
+            picture("3.png"),
+            table(&[["4", "無"]]),
+        ]
+    );
+    // Pictures side by side, with what they are called under them.
+    assert_eq!(
+        read_body(&format!(
+            r#"<table><tr><td><img src="a.png"/></td><td><img src="b.png"/></td></tr>{head}</table>"#
+        )),
+        [picture("a.png"), picture("b.png"), table(&[])]
+    );
+}
+
+#[test]
+fn the_foot_of_a_table_is_under_its_body_wherever_it_is_written() {
+    let row = |cell: &str| format!("<tr><td>{cell}</td><td>x</td></tr>");
+    let html = format!(
+        "<table><thead>{}</thead><tfoot>{}</tfoot><tbody>{}</tbody></table>",
+        row("head"),
+        row("foot"),
+        row("body")
+    );
+    let line = |cell: &str| vec![text(cell), text("x")];
+    assert_eq!(
+        blocks(&html),
+        [Block::Table(Table {
+            aligns: vec![None; 2],
+            head: line("head"),
+            rows: vec![line("body"), line("foot")],
+        })]
+    );
+}
+
+#[test]
+fn the_items_of_a_list_have_the_numbers_the_book_gives_them() {
+    let list = |ordered: bool, items: Vec<Vec<Block>>| {
+        Block::List(List {
+            ordered,
+            start: 1,
+            loose: false,
+            items: (items.into_iter())
+                .map(|blocks| ListItem { checked: None, blocks })
+                .collect(),
+        })
+    };
+    // A list right in a list is no item of it.
+    assert_eq!(
+        blocks("<ol><li>a</li><ol><li>b</li></ol><li>c</li></ol>"),
+        [list(
+            true,
+            vec![vec![p("a"), list(true, vec![vec![p("b")]])], vec![p("c")]]
+        )]
+    );
+    // The lines of a table of contents have their numbers in them.
+    assert_eq!(
+        blocks(r#"<nav><ol><li><a href="b.xhtml">1. b</a></li></ol></nav>"#),
+        [list(false, vec![vec![p("1. b")]])]
+    );
+}
+
+// The window's thread lays out each part in view.
+#[test]
+fn a_long_paragraph_or_list_is_in_parts() {
+    let lines: Vec<String> = (0..100).map(|i| format!("{i}")).collect();
+    let chapter = chapter_of(&format!("<p>{}</p><p>end</p>", lines.join("<br/>")), &[]);
+    let [
+        Part::Text(first),
+        Part::Rest(second),
+        Part::Rest(third),
+        Part::Text(end),
+    ] = &chapter.parts[..]
+    else {
+        panic!("{:?}", chapter.parts)
+    };
+    let mut read = Vec::new();
+    for part in [first, second, third] {
+        let Block::Paragraph(spans) = part else {
+            panic!("{part:?}")
+        };
+        read.extend(spans.iter().filter_map(|span| match span {
+            Inline::Text(text) => Some(text.clone()),
+            _ => None,
+        }));
+    }
+    assert_eq!(read, lines);
+    assert_eq!(*end, p("end"));
+
+    let item = |i: usize| ListItem {
+        checked: None,
+        blocks: vec![p(&i.to_string())],
+    };
+    let list = |start: u32, items: std::ops::Range<usize>| {
+        Block::List(List {
+            ordered: true,
+            start,
+            loose: false,
+            items: items.map(item).collect(),
+        })
+    };
+    assert_eq!(
+        parted(list(5, 0..90)),
+        [list(5, 0..40), list(45, 40..80), list(85, 80..90)]
+    );
+    assert_eq!(parted(list(1, 0..40)), [list(1, 0..40)]);
+}
+
+// What draws an SVG opens the files it leads to.
+#[test]
+fn a_drawing_has_the_pictures_of_the_book_and_no_file_of_this_computer() {
+    let own = std::env::temp_dir().join(format!("gasho-epub-test-{}.png", std::process::id()));
+    std::fs::write(&own, red(20, 20)).unwrap();
+    let path = own.to_str().unwrap();
+    let svg = |image: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="20">{image}<rect x="20" width="20" height="20" fill="blue"/></svg>"#
+        )
+    };
+    let image = |href: &str| svg(&format!(r#"<image xlink:href="{href}" width="20" height="20"/>"#));
+    let inner = image(path);
+    let nested = format!(
+        "data:image/svg+xml,{}",
+        inner.replace('%', "%25").replace('"', "&quot;").replace('<', "&lt;")
+    );
+    let entity = format!(
+        r#"<!DOCTYPE svg [<!ENTITY f '<image href="{path}" width="20" height="20"/>'><!ENTITY g "{path}">]>{}"#,
+        svg(r#"&f;<image href="&g;" width="20" height="20"/>"#)
+    );
+    let red_one = red(20, 20);
+    let colors = |file: &str| {
+        let page = r#"<img src="images/a.svg"/>"#;
+        let chapter = chapter_of(page, &[("images/a.svg", file.as_bytes()), ("images/b.png", &red_one)]);
+        let drawn = picture(chapter.images.first().unwrap_or_else(|| panic!("{file} is not drawn")));
+        assert_eq!(drawn.dimensions(), (80, 40));
+        // As a JPEG has them, about.
+        [20, 60].map(|x| drawn.get_pixel(x, 20).0.map(|color| color > 127))
+    };
+    const WHITE: [bool; 3] = [true; 3];
+    const RED: [bool; 3] = [true, false, false];
+    const BLUE: [bool; 3] = [false, false, true];
+    assert_eq!(colors(&image("b.png")), [RED, BLUE], "the book's own");
+    for file in [image(path), image(&format!("file://{path}")), image(&nested), entity] {
+        assert_eq!(colors(&file), [WHITE, BLUE], "{file}");
+    }
+    std::fs::remove_file(own).unwrap();
+}
+
+#[test]
+fn a_drawing_in_a_page_is_drawn_and_an_object_is_what_it_leads_to() {
+    // Its prefix is said by the page alone.
+    let page = r##"<html xmlns:xlink="http://www.w3.org/1999/xlink"><body><p>a</p>
+        <svg viewBox="0 0 40 20" width="40" height="20"><title>図&nbsp;1</title><defs><linearGradient id="g">
+        <stop stop-color="red"/></linearGradient></defs><rect width="40" height="20" fill="url(#g)"/>
+        <image xlink:href="b.png" width="1" height="1"/></svg>
+        <svg><defs><path id="p" d="M0 0"/></defs></svg>
+        <object data="c.svg" type="image/svg+xml">c</object><object data="d.mp4"><p>no film</p></object></body></html>"##;
+    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>"#;
+    let chapter = chapter_of(page, &[("b.png", &red(1, 1)), ("c.svg", svg)]);
+    let picture_of = |alt: &str, image: usize| Part::Picture {
+        alt: alt.into(),
+        image: Some(image),
+    };
+    assert_eq!(
+        chapter.parts,
+        [
+            Part::Text(p("a")),
+            picture_of("図\u{a0}1", 0),
+            picture_of("c", 1),
+            Part::Text(p("no film")),
+        ]
+    );
+    let drawn = picture(&chapter.images[0]);
+    assert_eq!(drawn.dimensions(), (80, 40));
+    assert_eq!(drawn.get_pixel(40, 20).0.map(|color| color > 127), [true, false, false]);
+}
+
+#[test]
+fn a_file_is_found_by_the_names_that_books_write() {
+    let picture = red(50, 50);
+    let data = format!(
+        "data:image/png;base64,{}",
+        gasho_gpui::attachment::base64_encode(&picture)
+    );
+    // 「が」 as macOS has it in the names of files.
+    let others: [(&str, &[u8]); 2] = [("か\u{3099}.png", &picture), ("a%20b.png", &picture)];
+    for href in ["が.png", "%E3%81%8C.png", "a%20b.png", &data] {
+        let chapter = chapter_of(&format!(r#"<img src="{href}"/>"#), &others);
+        assert_eq!(chapter.images.len(), 1, "{href}");
+    }
+}
+
+#[test]
+fn the_contents_are_those_of_epub_2_where_those_of_epub_3_lead_nowhere() {
+    let package = r#"<package><manifest><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/>
+        <item id="nav" href="nav.xhtml" properties="nav"/><item id="ncx" href="toc.ncx"/></manifest>
+        <spine toc="ncx"><itemref idref="a"/><itemref idref="b"/></spine></package>"#;
+    let ncx = r#"<ncx><navMap><navPoint><navLabel><text>From the NCX</text></navLabel><content src="b.xhtml"/></navPoint>
+        </navMap></ncx>"#;
+    let contents_of = |nav: &str| {
+        let bytes = zipped(&[
+            ("book.opf", package.as_bytes()),
+            ("nav.xhtml", nav.as_bytes()),
+            ("toc.ncx", ncx.as_bytes()),
+            ("a.xhtml", b"<p>a</p>"),
+            ("b.xhtml", b"<p>b</p>"),
+        ]);
+        let book = book(&bytes, 0);
+        let contents = contents(&book).into_iter();
+        contents
+            .map(|(label, depth, chapter, _)| (label.to_owned(), depth, chapter))
+            .collect::<Vec<_>>()
+    };
+    let nowhere = r#"<nav epub:type="toc"><ol><li><a href="gone.xhtml">x</a></li></ol></nav>"#;
+    assert_eq!(contents_of(nowhere), [("From the NCX".to_owned(), 0, 1)]);
+    // A heading that leads nowhere itself is where what is under it is.
+    let part =
+        r#"<nav epub:type="toc"><ol><li><span>第一部</span><ol><li><a href="b.xhtml">章</a></li></ol></li></ol></nav>"#;
+    assert_eq!(
+        contents_of(part),
+        [("第一部".to_owned(), 0, 1), ("章".to_owned(), 1, 1)]
+    );
+}
+
+#[test]
+fn the_pictures_of_a_chapter_are_sent_smaller_only_as_far_as_they_have_to() {
+    let large = Some((4000, 3000));
+    assert_eq!(longest_side(&[large; ALWAYS_IN_FULL]), 1600);
+    // Many small ones take little from a large one.
+    let mut sizes = vec![Some((60, 60)); 500];
+    sizes.push(large);
+    assert_eq!(longest_side(&sizes), 1600);
+    let side = longest_side(&[large; 100]);
+    assert!((750..=850).contains(&side), "{side}");
+    assert_eq!(longest_side(&vec![None; 100_000]), 50);
 }
