@@ -474,8 +474,8 @@ mod window {
     use gasho_gpui::attachment::base64_encode;
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, Focusable, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta,
-        ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+        Bounds, Entity, Focusable, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+        ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
@@ -2257,7 +2257,7 @@ mod window {
         sent(&root, cx, "/repo/a.ipynb");
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "code-copy");
-        assert_eq!(copied(cx).as_deref(), Some("x = 1\nx"));
+        assert_eq!(on_clipboard(cx).as_deref(), Some("x = 1\nx"));
     }
 
     // Condition 5.
@@ -2336,6 +2336,427 @@ mod window {
         };
         assert_eq!(scroll(-1_000_000.), [false, true], "to the end");
         assert_eq!(scroll(1_000_000.), [true, false], "and back");
+    }
+
+    fn markdown(source: &str) -> serde_json::Value {
+        json!({"cell_type": "markdown", "metadata": {}, "source": source})
+    }
+
+    fn printed(text: &str) -> serde_json::Value {
+        json!({"output_type": "stream", "name": "stdout", "text": text})
+    }
+
+    fn cells_of(cells: &[serde_json::Value]) -> String {
+        json!({"cells": cells}).to_string()
+    }
+
+    /// Cells of code, `count` of them, each of which wrote `lines` lines.
+    fn runs(count: u64, lines: usize) -> String {
+        let cells: Vec<_> = (1..=count)
+            .map(|n| code(Some(n), "x", printed(&"1\n".repeat(lines))))
+            .collect();
+        cells_of(&cells)
+    }
+
+    /// The Viewer open on the notebook that `reader` reads, once it has faded in.
+    fn notebook_open<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        reader: fn() -> Command,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, reader);
+        sent(&root, cx, "/repo/a.ipynb");
+        click(&root, cx, "sent-file-chip");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        (root, cx)
+    }
+
+    /// The session's window with a conversation of `entries`, for its keys and its scrolling to be tried.
+    fn notebook_session<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        entries: serde_json::Value,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        READER.set(Some(no_text));
+        let (root, cx) = session(app, true, entries, json!([]));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = hub.url.clone();
+        });
+        (root, cx)
+    }
+
+    /// Two presses there, which pick a word.
+    fn press_twice(root: &Entity<Root>, cx: &mut VisualTestContext, at: Point<Pixels>) {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        redraw(root, cx);
+    }
+
+    fn wheel(root: &Entity<Root>, cx: &mut VisualTestContext, over: &'static str, by: f32) {
+        let position = cx.debug_bounds(over).expect("it is drawn").center();
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+            ..Default::default()
+        });
+        redraw(root, cx);
+    }
+
+    /// Where the `n`th cell is, of `kind`, while it is drawn.
+    fn cell(cx: &mut VisualTestContext, n: usize, kind: &str) -> Option<Bounds<Pixels>> {
+        cx.debug_bounds(format!("notebook-cell {n} {kind}").leak())
+    }
+
+    fn words() -> String {
+        cells_of(&[
+            markdown("alpha beta"),
+            code(Some(1), "gamma + 1", printed("delta epsilon\nzeta\n")),
+        ])
+    }
+
+    /// Where the first words of the Markdown, the code and the result of [`words`] are.
+    fn first_words(cx: &mut VisualTestContext) -> [(Point<Pixels>, &'static str); 3] {
+        let mut bounds = |part: &'static str| cx.debug_bounds(part).unwrap_or_else(|| panic!("{part} is drawn"));
+        let (text, code) = (bounds("notebook-cell 1 markdown"), bounds("code-scroll"));
+        let result = bounds("notebook-output 2.1 text: delta epsilon");
+        [
+            (point(text.left() + px(55.), text.top() + px(10.)), "alpha"),
+            (point(code.left() + px(17.), code.center().y), "gamma"),
+            (point(result.left() + px(17.), result.top() + px(15.)), "delta"),
+        ]
+    }
+
+    // As the text of a Markdown is, in the conversation and in a file.
+    #[test]
+    fn the_text_of_a_notebook_is_picked_with_the_mouse_and_copied() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = notebook_open(&mut app, &hub, || reads(notebook::read, &words()));
+        for place in ["the Viewer", "the panel"] {
+            if place == "the panel" {
+                close(&root, cx);
+                read_in_panel(&root, cx, "a.ipynb", &words());
+            }
+            for (at, word) in first_words(cx) {
+                press_twice(&root, cx, at);
+                assert_eq!(copied(cx).as_deref(), Some(word), "{place}");
+            }
+            // Across the Markdown, the code and what is over it.
+            let [(from, _), (to, _), _] = first_words(cx);
+            cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+            redraw(&root, cx);
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            redraw(&root, cx);
+            let across = copied(cx).expect("a text");
+            assert!(
+                across.contains("beta") && !across.contains("delta"),
+                "{place}: {across:?}"
+            );
+        }
+    }
+
+    // Of what code wrote, all of that alone: it may be long, and what the person means to take from the notebook.
+    #[test]
+    fn the_keys_pick_all_of_a_notebook_or_of_the_result_pressed() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = notebook_open(&mut app, &hub, || reads(notebook::read, &words()));
+        let all = |cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes("ctrl-a");
+            redraw(&root, cx);
+            copied(cx).expect("a text")
+        };
+        let whole = all(cx);
+        assert!(whole.starts_with("alpha beta\n"), "{whole:?}");
+        assert!(whole.ends_with("gamma + 1"), "{whole:?}");
+        let [(text, _), _, (result, _)] = first_words(cx);
+        cx.simulate_click(result, Modifiers::none());
+        assert_eq!(all(cx), "delta epsilon\nzeta");
+        cx.simulate_click(text, Modifiers::none());
+        assert_eq!(all(cx), whole);
+    }
+
+    // The Viewer gives the keys to its 「閉じる」 as it opens: Space and Enter closed it after the text was pressed.
+    #[test]
+    fn a_notebook_is_scrolled_by_the_keys_and_stays_open_once_it_is_pressed() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = notebook_open(&mut app, &hub, || reads(notebook::read, &runs(60, 3)));
+        let press = |cx: &mut VisualTestContext, key: &'static str| {
+            press_and_let_go(&root, cx, key);
+            assert!(drawn(cx, "file-viewer"), "{key}");
+            f32::from(cell(cx, 1, "code").expect("Tab goes to it from anywhere").top()).round()
+        };
+        let top = press(cx, "up");
+        let line = press(cx, "down");
+        assert_eq!(line, top - 40.);
+        let page = press(cx, "pagedown");
+        assert!(page < line - 200., "{page} from {line}");
+        assert_eq!(press(cx, "pageup"), line);
+        let end = press(cx, "end");
+        assert!(end < page, "{end} from {page}");
+        assert_eq!(press(cx, "down"), end, "no further than its end");
+        assert_eq!(press(cx, "home"), top);
+
+        click(&root, cx, "notebook-output 1.1 text: 1");
+        assert!(press(cx, "space") < top - 200.);
+        assert_eq!(press(cx, "shift-space"), top);
+        assert_eq!(press(cx, "enter"), top);
+    }
+
+    // Only what is near the view is drawn, and Tab goes to what is drawn alone: a long result ended it.
+    #[test]
+    fn tab_goes_through_all_the_code_of_a_long_notebook_and_brings_it_into_view() {
+        const CODES: usize = 6;
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let said: Vec<_> = (1..=60).map(|i| format!("{i} 行目")).collect();
+        let said = json!([{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": said.join("\n\n")}]}]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = notebook_session(&mut app, &hub, said);
+        read_in_panel(&root, cx, "a.ipynb", &runs(CODES as u64, 200));
+        for back in [false, true] {
+            let gone = round_from_the_box(&root, cx, back);
+            for kind in ["copy-panel-file-notebook-", "panel-file-notebook-"] {
+                let of_it = gone.iter().filter_map(|at| at.strip_prefix("files:"));
+                assert_eq!(
+                    of_it.filter(|id| id.starts_with(kind)).count(),
+                    CODES,
+                    "{kind} in {gone:?}"
+                );
+            }
+        }
+
+        let conversation =
+            |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.offset().y);
+        tab_until(&root, cx, |at| at.starts_with("files:copy-"));
+        let before = conversation(cx);
+        for n in 1..=CODES {
+            tab_until(&root, cx, |at| at.starts_with("files:") && at.ends_with("-code"));
+            let view = cx.debug_bounds("panel-file-view").expect("the notebook is drawn");
+            let code = cell(cx, n, "code").expect("the cell is drawn");
+            assert!(
+                code.bottom() > view.top() && code.bottom() <= view.bottom() + px(17.),
+                "{n}: {code:?} in {view:?}"
+            );
+            assert_eq!(conversation(cx), before, "{n}");
+        }
+
+        // What has the keys keeps them, scrolled far from.
+        let last = at(&root, cx);
+        wheel(&root, cx, "panel-file-view", 1_000_000.);
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), last);
+        tab(&root, cx, true);
+        tab(&root, cx, true);
+        assert!(at(&root, cx).ends_with("-code"), "the one before it");
+        assert_ne!(at(&root, cx), last);
+    }
+
+    // ← and → go through the pages of the conversation by the panel.
+    #[test]
+    fn the_arrows_across_in_a_notebook_leave_the_conversation_where_it_is() {
+        let hub = hub(&[]);
+        let turn = |uuid: &str| json!({"uuid": uuid, "role": "user", "blocks": [{"type": "text", "text": uuid}]});
+        let mut app = TestAppContext::single();
+        let (root, cx) = notebook_session(&mut app, &hub, json!([turn("u1"), turn("u2")]));
+        root.update(cx, |root, _| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            transcript.turns = serde_json::from_value(json!([
+                {"index": 0, "uuid": "u1", "prompt": "u1"}, {"index": 1, "uuid": "u2", "prompt": "u2"}
+            ]))
+            .expect("the turns");
+            transcript.revision += 1;
+        });
+        read_in_panel(&root, cx, "a.ipynb", &words());
+        for part in ["-code", "copy-"] {
+            tab_until(&root, cx, |at| {
+                at.starts_with("files:") && at.contains("panel-file-notebook-") && at.contains(part)
+            });
+            press_and_let_go(&root, cx, "left");
+            let page = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(2));
+            assert_eq!(page, 1, "from {part}");
+        }
+    }
+
+    // A low window has no room for the whole panel, which then scrolls too.
+    #[test]
+    fn the_wheel_moves_the_notebook_of_the_panel_and_the_panel_only_from_its_end() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(1400.), px(480.)));
+        read_in_panel(&root, cx, "a.ipynb", &runs(20, 3));
+        let view = "panel-file-view";
+        let tops = |cx: &mut VisualTestContext| {
+            let panel = cx.debug_bounds(view).expect("the notebook is drawn");
+            let first = cell(cx, 1, "code").expect("Tab goes to it from anywhere");
+            [panel, first].map(|bounds| f32::from(bounds.top()).round())
+        };
+        let [panel, first] = tops(cx);
+        wheel(&root, cx, view, -100.);
+        assert_eq!(tops(cx), [panel, first - 100.], "the notebook alone");
+        wheel(&root, cx, view, 100.);
+        assert_eq!(tops(cx), [panel, first]);
+        wheel(&root, cx, view, -100_000.);
+        let [at, last] = tops(cx);
+        assert_eq!(at, panel, "the notebook alone, to its end");
+        assert!(last < first - 100.);
+        wheel(&root, cx, view, -100.);
+        let [at, last] = tops(cx);
+        assert!(at < panel, "from its end on, the panel");
+        wheel(&root, cx, view, 100.);
+        assert_eq!(tops(cx), [at, last + 100.], "the notebook alone, from its end up too");
+    }
+
+    // Claude goes on writing the notebook read in the panel, or its working server connects again.
+    #[test]
+    fn a_notebook_read_again_is_where_it_was_scrolled_to() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.ipynb", &runs(30, 3));
+        wheel(&root, cx, "panel-file-view", -1500.);
+        let seen = |cx: &mut VisualTestContext| {
+            let view = cx.debug_bounds("panel-file-view").expect("the notebook is drawn");
+            (1..=30)
+                .filter_map(|n| Some((n, cell(cx, n, "code")?)))
+                .filter(|(_, cell)| view.intersects(cell))
+                .collect::<Vec<_>>()
+        };
+        let before = seen(cx);
+        assert!(before[0].0 > 5, "{before:?}");
+        read_in_panel(&root, cx, "a.ipynb", &runs(31, 3));
+        assert_eq!(seen(cx), before);
+        root.update(cx, |root, cx| root.open_file("b.ipynb".into(), cx));
+        read_in_panel(&root, cx, "b.ipynb", &runs(30, 3));
+        assert_eq!(seen(cx)[0].0, 1, "another starts from its top");
+    }
+
+    // The lines of each cell are wrapped again in the new width, over what is seen too.
+    #[test]
+    fn what_is_seen_of_a_notebook_stays_in_view_as_the_window_gets_narrower() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = notebook_open(&mut app, &hub, || {
+            let cells: Vec<_> = (1..=40).map(|_| markdown(&"段落の文。".repeat(100))).collect();
+            reads(notebook::read, &cells_of(&cells))
+        });
+        wheel(&root, cx, "file-viewer-stage", -2000.);
+        let at_top = |cx: &mut VisualTestContext| {
+            let top = cx.debug_bounds("notebook").expect("the notebook is drawn").top();
+            (1..=40)
+                .find(|&n| cell(cx, n, "markdown").is_some_and(|cell| cell.top() <= top && cell.bottom() > top))
+                .expect("a cell is at the top")
+        };
+        let before = at_top(cx);
+        assert!(before > 3, "{before}");
+        for width in [700., 500., 1400.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            settle(&root, cx);
+            assert_eq!(at_top(cx), before, "{width}");
+        }
+        // Higher, it has more of them.
+        cx.simulate_resize(size(px(1400.), px(3000.)));
+        settle(&root, cx);
+        let notebook = cx.debug_bounds("notebook").expect("the notebook is drawn");
+        let drawn: Vec<_> = (1..=40).filter_map(|n| cell(cx, n, "markdown")).collect();
+        assert!(
+            drawn
+                .last()
+                .is_some_and(|last| last.bottom() + px(20.) >= notebook.bottom()),
+            "{drawn:?} in {notebook:?}"
+        );
+    }
+
+    // Conditions 2 and 3.
+    #[test]
+    fn a_picture_is_drawn_by_what_it_is_as_large_as_is_asked_and_said_not_to_be_where_it_is_not() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let picture = |mime: &str, data: &str, metadata: serde_json::Value| {
+            let data = json!({(mime): data});
+            let output = json!({"output_type": "display_data", "metadata": {(mime): metadata}, "data": data});
+            code(None, "", output)
+        };
+        let small = base64_encode(&bmp(80, 40));
+        let cells = cells_of(&[
+            picture("image/png", &small, json!({})),
+            picture("image/bmp", &small, json!({"width": 100})),
+            picture("image/bmp", &base64_encode(&bmp(20_000, 1)), json!({})),
+            picture("image/png", "AAAA", json!({})),
+        ]);
+        read_in_panel(&root, cx, "a.ipynb", &cells);
+        for (part, height) in [
+            ("notebook-output 1.1 picture", 40.),
+            ("notebook-output 2.1 picture", 50.),
+        ] {
+            let drawn = cx.debug_bounds(part).unwrap_or_else(|| panic!("{part} is drawn"));
+            assert!((f32::from(drawn.size.height) - height).abs() < 1., "{part}: {drawn:?}");
+        }
+        assert!(drawn(
+            cx,
+            "notebook-output 3.1 said: 画像が大きすぎるので、表示できません。"
+        ));
+        assert!(drawn(cx, "notebook-output 4.1 said: 画像を表示できませんでした。"));
+    }
+
+    // How large it is may be known only once it is decoded, over what is read by then.
+    #[test]
+    fn a_picture_that_comes_over_what_is_seen_leaves_it_where_it_is() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let picture = json!({"image/bmp": base64_encode(&bmp(20, 900))});
+        let picture = json!({"output_type": "display_data", "metadata": {}, "data": picture});
+        let cells: Vec<_> = (1..=60)
+            .map(|n| match n {
+                52 => code(None, "", picture.clone()),
+                _ => code(None, "x", printed("1\n2\n3\n")),
+            })
+            .collect();
+        read_in_panel(&root, cx, "a.ipynb", &cells_of(&cells));
+        wheel(&root, cx, "panel-file-view", -1_000_000.);
+        settle(&root, cx);
+        let view = cx.debug_bounds("panel-file-view").expect("the notebook is drawn");
+        let last = cx.debug_bounds("notebook-output 60.1 text: 1").expect("it is drawn");
+        assert!(last.bottom() <= view.bottom(), "still at the end: {last:?} in {view:?}");
+        wheel(&root, cx, "panel-file-view", 1000.);
+        let shown = cx.debug_bounds("notebook-output 52.1 picture").expect("it is drawn");
+        assert!((f32::from(shown.size.height) - 900.).abs() < 1., "{shown:?}");
+    }
+
+    // Condition 3.
+    #[test]
+    fn what_an_error_wrote_is_on_a_red_ground() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (_root, cx) = notebook_open(&mut app, &hub, || reads(notebook::read, &some_cells()));
+        let mut ground = |part: &'static str| {
+            let part = cx.debug_bounds(part).expect("it is drawn");
+            let on = (painted_boxes(cx).into_iter()).find(|b| {
+                (b.bounds.left() - part.left()).abs() < px(1.)
+                    && (b.bounds.top() - part.top()).abs() < px(1.)
+                    && (b.bounds.size.height - part.size.height).abs() < px(1.)
+                    && b.ground & 0xff != 0
+            });
+            on.map(|on| on.ground)
+        };
+        assert_eq!(ground("notebook-output 2.1 text: a  b"), None);
+        let red = ground("notebook-output 4.1 error: ZeroDivisionError: division by zero").expect("a ground");
+        let [r, g, b, _] = red.to_be_bytes();
+        assert!(r > 0xc0 && g < 0x80 && b < 0x80, "{red:08x}");
     }
 
     // A tooltip comes by where its part is, whatever lies over the part: the one of a file pressed before it came
