@@ -9,7 +9,7 @@ use std::io::{Cursor, Write};
 use std::path::Path;
 
 use cfb::CompoundFile;
-use encoding_rs::{EUC_JP, ISO_2022_JP, SHIFT_JIS, UTF_8};
+use encoding_rs::{EUC_JP, ISO_2022_JP, SHIFT_JIS, UTF_8, WINDOWS_1252};
 
 use super::super::formats::{Contents, Format};
 use super::{BROKEN, EMBEDDED, MAX_BODY, Mail, NO_BODY, NO_CONTENTS, ONLY_RTF, SEALED, here, read, take};
@@ -108,11 +108,42 @@ fn a_mail_that_does_not_say_its_encoding_is_read_in_it() {
     let cp932 = mail("cp932", cp932.as_bytes());
     assert_eq!((&*cp932.subject, &*cp932.attachments[0].name), ("会議の件", "表.csv"));
 
-    // Windows' own Roman letters stay what they are, and one in UTF-8 that is cut within a letter is not taken for another.
-    let roman = b"Subject: a\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\nr\xe9sum\xe9";
-    assert_eq!(mail("roman", roman).body, "résumé");
-    let cut = "Subject: a\r\n\r\n表の件です。".as_bytes();
-    assert!(mail("cut", &cut[..cut.len() - 1]).body.starts_with("表の件です"));
+    for (name, subject) in [
+        ("iso-2022-jp-2", "=?iso-2022-jp-2?B?GyRCMnE1RCRON28bKEI=?="),
+        ("eucJP-win", "=?eucJP-win?B?svG1xKTOt+8=?="),
+    ] {
+        let eml = format!("Subject: {subject}\r\n\r\na");
+        assert_eq!(mail(name, eml.as_bytes()).subject, "会議の件", "{name}");
+    }
+}
+
+// The letters with accents, and the quotes and dashes of Windows, are not Japanese, also when two are side by side.
+#[test]
+fn a_mail_in_a_language_of_europe_that_does_not_say_its_encoding_is_read_in_that_of_windows() {
+    let body = "Viele Grüße\r\nMüller\r\nI don’t know – La réunion créée hier est annulée.";
+    for kind in ["", "; charset=us-ascii"] {
+        let eml =
+            format!("From: Müller <m@example.jp>\r\nSubject: réunion\r\nContent-Type: text/plain{kind}\r\n\r\n{body}");
+        let mail = mail(kind, &WINDOWS_1252.encode(&eml).0);
+        assert_eq!(
+            (&*mail.from, &*mail.subject, mail.body),
+            ("Müller <m@example.jp>", "réunion", body.replace("\r\n", "\n")),
+            "{kind}"
+        );
+    }
+    // Every other byte of these is one of ASCII's.
+    let test = shift_jis("Subject: a\r\nContent-Type: text/plain; charset=us-ascii\r\n\r\nテスト");
+    assert_eq!(mail("test", &test).body, "テスト");
+}
+
+// A program that cuts a line by its bytes leaves a part of a letter.
+#[test]
+fn a_mail_in_utf_8_with_a_broken_letter_is_still_read_in_it() {
+    let said = "会議の件".as_bytes();
+    let broken = &said[..said.len() - 1];
+    let eml = [&b"Subject: "[..], broken, b"\r\n\r\n", broken, b"\r\nab"].concat();
+    let mail = mail("broken", &eml);
+    assert_eq!((&*mail.subject, &*mail.body), ("会議の\u{fffd}", "会議の\u{fffd}\nab"));
 }
 
 #[test]
@@ -199,11 +230,15 @@ fn a_mail_of_html_alone_is_read_as_its_text() {
     assert_eq!(words.split_whitespace().collect::<Vec<_>>(), ["hello", "the", "list"]);
 
     // The end of the head is left out, as HTML allows.
-    let html = "<html><head><meta charset=utf-8><title>題</title><BODY class=a><p>本文</p></BODY></html>";
+    let html = concat!(
+        "<html><head><meta charset=utf-8><title>題</title>",
+        "<BODY class=a><header>お知らせ</header><p>本文</p></BODY></html>"
+    );
     let eml = format!("From: a@example.jp\r\nContent-Type: text/html\r\n\r\n{html}");
     let msg = msg(&[("10130102", html.as_bytes())], &[(0x3fde, 65001)]);
     for bytes in [eml.as_bytes(), &msg] {
-        assert_eq!(mail("no end of the head", bytes).body, "本文");
+        let words = mail("no end of the head", bytes).body;
+        assert_eq!(words.split_whitespace().collect::<Vec<_>>(), ["お知らせ", "本文"]);
     }
 }
 
@@ -371,7 +406,7 @@ fn a_mail_to_many_says_each_of_them() {
 fn a_broken_mail_is_said_to_be() {
     let msg = fixture("mail/mail.msg");
     let zip = fixture("archive/folders.zip");
-    for broken in [&msg[..600], &msg[..8], &zip[..], b"", b"\r\n\r\nhello", b"hello"] {
+    for broken in [&msg[..600], &msg[..8], &zip[..], b"", b"\r\n\r\n"] {
         assert_eq!(read(broken.to_vec(), 0), Contents::Refused(BROKEN.into()));
         assert!(taken(broken, 0).is_err());
     }
@@ -391,11 +426,19 @@ fn a_broken_mail_is_said_to_be() {
             let cut = &bytes[..end];
             assert!(matches!(
                 read(cut.to_vec(), 0),
-                Contents::Mail(_) | Contents::Refused(_)
+                Contents::Mail(_) | Contents::Text(_) | Contents::Refused(_)
             ));
             for part in 0..3 {
                 let _ = taken(cut, part);
             }
         }
     }
+}
+
+// Other files are called `.msg` too: what defines the messages of a robot, or translates those of a program.
+#[test]
+fn a_text_that_is_no_mail_is_shown_as_a_text() {
+    let text = "# 位置\nfloat32 x\nstring frame_id\n";
+    assert_eq!(read(text.into(), 0), Contents::Text(text.into()));
+    assert!(taken(text.as_bytes(), 0).is_err());
 }

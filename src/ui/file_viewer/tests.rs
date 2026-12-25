@@ -2208,21 +2208,35 @@ mod window {
     // What the panel has of it as a text is how it was sent, and not what it says.
     #[test]
     fn a_mail_that_is_a_text_opens_from_the_panel_too() {
-        let hub = hub(&[("a.eml", "From")]);
+        let hub = hub(&[("a.eml", "From"), ("a.msg", "From")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, mail);
-        let file = json!({"path": "a.eml", "size": 4, "mtime": 1, "text": "From", "writable": true});
-        root.update(cx, |root, cx| {
-            root.open_file("a.eml".into(), cx);
-            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
-            cx.notify();
-        });
-        redraw(&root, cx);
+        let pressed = |root: &Entity<Root>, cx: &mut VisualTestContext, path: &str| {
+            let file = json!({"path": path, "size": 4, "mtime": 1, "text": "From", "writable": true});
+            root.update(cx, |root, cx| {
+                root.open_file(path.into(), cx);
+                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                cx.notify();
+            });
+            redraw(root, cx);
+        };
+        // Outlook's is no text: this is another file of that name.
+        pressed(&root, cx, "a.msg");
+        assert!(drawn(cx, "panel-file-text"));
+        assert!(!drawn(cx, "file-viewer") && !drawn(cx, "panel-file-viewer"));
+
+        pressed(&root, cx, "a.eml");
         assert!(drawn(cx, "file-viewer-mail-subject 資料"));
         close(&root, cx);
         assert!(drawn(cx, "panel-file-text"), "the panel shows it as before");
         click(&root, cx, "panel-file-viewer");
         assert!(drawn(cx, "file-viewer-mail-subject 資料"));
+        close(&root, cx);
+
+        // What is written over it in the panel is not covered, nor are its keys taken.
+        root.update(cx, |root, cx| root.edit_panel_file(cx));
+        pressed(&root, cx, "a.eml");
+        assert!(!drawn(cx, "file-viewer"));
     }
 
     // Condition 3 of #746.
@@ -2307,7 +2321,8 @@ mod window {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    // Each picture pasted into a mail is an `image.png` for some mail programs.
+    // Each picture pasted into a mail is an `image.png` for some mail programs, and another may be called as we would
+    // tell them apart.
     #[test]
     fn of_two_files_of_one_name_in_a_mail_only_the_one_being_saved_says_so() {
         let hub = hub(&[("a.eml", "From")]);
@@ -2315,14 +2330,16 @@ mod window {
         let (root, cx) = mail_read_by(&mut app, &hub, || {
             sh(concat!(
                 r#"cat > /dev/null; printf '%s' '{"mail":{"subject":"","from":"","to":"","cc":"","date":"","#,
-                r#""attachments":[{"name":"image.png","size":98},{"name":"image.png","size":98}],"body":"","note":null}}'"#
+                r#""attachments":[{"name":"image.png","size":98},{"name":"image.png","size":98},"#,
+                r#"{"name":"image.png (2)","size":98}],"body":"","note":null}}'"#
             ))
         });
-        // The one drawn last.
+        // The one drawn last of the two.
         click(&root, cx, "file-viewer-attachment-save image.png");
         assert!(cx.did_prompt_for_new_path());
         assert!(drawn(cx, "file-viewer-attachment-saving 1"));
         assert!(!drawn(cx, "file-viewer-attachment-saving 0"));
+        assert!(!drawn(cx, "file-viewer-attachment-saving 2"));
     }
 
     // As an archive's: Tab comes to each file and to its 「保存」, and a file closed gives the keys back to its row.
@@ -2497,6 +2514,11 @@ mod window {
                 done
                 printf ']}}'"#)
         });
+        // Space too, once the mail is pressed: it does not press the button that had the keys.
+        click(&root, cx, "file-viewer-mail-subject （件名なし）");
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, "file-viewer-mail"), "it is not closed");
+        assert!(list_scrolled(&root, cx).0 > px(100.));
         cx.simulate_keystrokes("end");
         redraw(&root, cx);
         let (at_end, end) = list_scrolled(&root, cx);
