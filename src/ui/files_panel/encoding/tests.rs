@@ -6,7 +6,9 @@
 
 use std::time::Duration;
 
-use gpui::{Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    Entity, Keystroke, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, point, px, size,
+};
 use serde_json::{Value, json};
 
 use super::super::Write;
@@ -314,6 +316,37 @@ fn the_keys_come_to_the_field_and_pick_another_encoding() {
         let key = Keystroke::parse(key).unwrap();
         let taken = cx.update(|window, cx| window.dispatch_keystroke(key, cx));
         assert!(taken, "not the conversation's pages'");
+    }
+}
+
+/// The wheel leaves the keys to the field it scrolls away.
+#[test]
+fn the_keys_bring_the_field_scrolled_away_back_into_view() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    answer(
+        &root,
+        cx,
+        json!({"text": "日本語\n".repeat(500), "encoding": "Shift_JIS"}),
+    );
+    tab_to(&root, cx, "files:file-encoding");
+    let scroll = root.read_with(cx, |root, _| root.files.scroll.clone());
+    let in_view = |cx: &mut VisualTestContext| {
+        let field = cx.debug_bounds("file-encoding-field").expect("the field is drawn");
+        scroll.bounds().contains(&field.center())
+    };
+    for (key, open) in [("enter", true), ("escape", false), ("down", false)] {
+        if key != "escape" {
+            scroll.set_offset(point(px(0.), -scroll.max_offset().y));
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            assert!(!in_view(cx));
+        }
+        press_and_let_go(&root, cx, key);
+        assert!(in_view(cx), "{key}");
+        assert_eq!(drawn(cx, "file-encoding-list"), open, "{key}");
     }
 }
 

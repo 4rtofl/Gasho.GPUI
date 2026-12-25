@@ -495,6 +495,20 @@ mod tests {
         }
     }
 
+    // It would stay over what takes the keys, as a dialog that a key opens, and does not open again as they come back.
+    #[gpui::test]
+    fn the_list_closes_as_the_focus_goes_elsewhere(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        assert!(press(&field, cx, "enter").1);
+        let own = field.read_with(cx, |field, _| field.focus.clone());
+        let other = cx.update(|_, cx| cx.focus_handle());
+        for focus in [other, own] {
+            cx.update(|window, cx| window.focus(&focus, cx));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("s-list").is_none());
+        }
+    }
+
     // The list goes with its field as the page is scrolled, but not on over what does not scroll.
     #[gpui::test]
     fn the_list_closes_once_its_field_is_scrolled_out_of_view(app: &mut TestAppContext) {
