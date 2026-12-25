@@ -53,11 +53,11 @@ impl<'a> Key<'a> {
     /// Numbers by how large they are, before the texts, as Excel has them.
     fn compare(&self, other: &Self) -> Ordering {
         match (self, other) {
-            (Key::Number(a, a_text), Key::Number(b, b_text)) => a
-                .total_cmp(b)
+            (Key::Number(a, a_text), Key::Number(b, b_text)) => a.total_cmp(b).then_with(|| {
                 // IDs have more digits than an f64 tells apart.
-                .then_with(|| a_text.len().cmp(&b_text.len()))
-                .then_with(|| a_text.cmp(b_text)),
+                let digits = (a_text.len().cmp(&b_text.len())).then_with(|| a_text.cmp(b_text));
+                if *a < 0. { digits.reverse() } else { digits }
+            }),
             (Key::Number(..), Key::Text(_)) => Ordering::Less,
             (Key::Text(_), Key::Number(..)) => Ordering::Greater,
             (Key::Text(a), Key::Text(b)) => a.cmp(b),
@@ -83,15 +83,27 @@ pub(super) fn order(table: &Table, sort: Sort) -> Vec<usize> {
     keyed.into_iter().map(|(_, row)| row).chain(empty).collect()
 }
 
+/// `text` without the sign before it, or the parentheses that make an amount negative, and whether it is.
+fn unsigned(text: &str) -> (&str, bool) {
+    let in_parentheses = || text.strip_prefix('(')?.strip_suffix(')');
+    match text.strip_prefix('-').or_else(in_parentheses) {
+        Some(text) => (text, true),
+        None => (text.strip_prefix('+').unwrap_or(text), false),
+    }
+}
+
 /// The number `text` is, if it is one: with commas between its thousands or without, with a currency's sign before it
 /// or a percent sign after it.
 pub(super) fn number(text: &str) -> Option<f64> {
-    let text = text.trim();
-    let (negative, text) = match text.strip_prefix('-') {
-        Some(text) => (true, text),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    let (text, before) = unsigned(text.trim());
+    // `¥-5` and `$(5)` are Excel's too.
+    let (text, after) = match text.strip_prefix(['¥', '￥', '$', '€', '£']) {
+        Some(text) => unsigned(text.trim_start()),
+        None => (text, false),
     };
-    let text = text.strip_prefix(['¥', '￥', '$', '€', '£']).unwrap_or(text);
+    if before && after {
+        return None;
+    }
     let text = text.strip_suffix('%').unwrap_or(text);
     // f64 reads "inf" and "nan" too.
     if !text.starts_with(|c: char| c.is_ascii_digit() || c == '.') {
@@ -108,5 +120,5 @@ pub(super) fn number(text: &str) -> Option<f64> {
     } else {
         text.parse().ok()?
     };
-    Some(if negative { -number } else { number })
+    Some(if before || after { -number } else { number })
 }
