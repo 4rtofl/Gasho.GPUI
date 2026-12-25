@@ -23,8 +23,8 @@ fn built_in() -> Value {
             {"agent": "codex", "model": "gpt-6.3-astra", "tags": ["調査"], "note": "要求の高い調査に向く"}
         ],
         "roles": [
-            {"name": "設計・調査", "candidates": [
-                {"agent": "claude", "model": "fable"},
+            {"name": "設計", "recommended": {"effort": "high"}, "candidates": [
+                {"agent": "antigravity", "model": "gemini-4-neon"},
                 {"agent": "codex", "model": "gpt-6.3-astra"},
                 {"agent": "claude", "model": "opus"}
             ]},
@@ -102,7 +102,7 @@ fn with_nothing_set_the_roles_and_the_traits_are_those_built_in_and_the_effort_i
     let (settings, defaults) = (Settings::default(), built_in_defaults());
     let roles = settings.roles_over(&defaults);
     let names: Vec<&str> = roles.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, ["設計・調査", "実装"]);
+    assert_eq!(names, ["設計", "実装"]);
     assert!(
         roles
             .iter()
@@ -110,8 +110,18 @@ fn with_nothing_set_the_roles_and_the_traits_are_those_built_in_and_the_effort_i
     );
     assert_eq!(
         roles[0].candidates,
-        candidates(&[("claude", "fable"), ("codex", "gpt-6.3-astra"), ("claude", "opus")])
+        candidates(&[
+            ("antigravity", "gemini-4-neon"),
+            ("codex", "gpt-6.3-astra"),
+            ("claude", "opus")
+        ])
     );
+    let recommended = roles[0].recommended.as_ref().expect("what 設計 is recommended for");
+    assert_eq!(
+        (recommended.effort.as_str(), recommended.hard.as_deref()),
+        ("high", None)
+    );
+    assert_eq!(roles[1].recommended, None, "gasho-daemon says none of it");
     let opus = settings.profile(&defaults, &of(CLAUDE, "opus")).unwrap();
     assert_eq!(
         (opus.tags.as_slice(), opus.note.as_str()),
@@ -125,15 +135,15 @@ fn with_nothing_set_the_roles_and_the_traits_are_those_built_in_and_the_effort_i
 #[test]
 fn what_is_sent_has_only_what_was_changed() {
     let order = candidates(&[("claude", "opus"), ("claude", "fable")]);
-    let sent = changed(json!({}), |s, d| s.set_candidates(d, "設計・調査", order));
+    let sent = changed(json!({}), |s, d| s.set_candidates(d, "設計", order));
     let order = json!([{"agent": "claude", "model": "opus"}, {"agent": "claude", "model": "fable"}]);
-    assert_eq!(sent, json!({"roles": [{"name": "設計・調査", "candidates": order}]}));
+    assert_eq!(sent, json!({"roles": [{"name": "設計", "candidates": order}]}));
 
     // Beside what was changed before.
-    let sent = changed(sent, |s, _| s.set_effort("設計・調査", "xhigh"));
+    let sent = changed(sent, |s, _| s.set_effort("設計", "xhigh"));
     assert_eq!(
         sent,
-        json!({"roles": [{"name": "設計・調査", "effort": "xhigh", "candidates": order}]})
+        json!({"roles": [{"name": "設計", "effort": "xhigh", "candidates": order}]})
     );
     let sent = changed(json!({}), |s, _| s.set_effort("実装", "low"));
     assert_eq!(sent, json!({"roles": [{"name": "実装", "effort": "low"}]}));
@@ -220,7 +230,7 @@ fn a_role_of_one_s_own_is_after_those_built_in() {
     assert_eq!(
         shown,
         [
-            ("設計・調査", true, false, "recommended"),
+            ("設計", true, false, "recommended"),
             ("実装", true, true, "high"),
             ("翻訳", false, true, "low")
         ]

@@ -20,8 +20,8 @@ use super::super::tests::{connect_for_test, hub_event};
 use super::super::{Root, Route, Screen, parts::window_for_test, tests::root_for_test};
 use super::Category;
 
-/// A gasho-hub that keeps `orchestration`, and a working server whose gasho-daemon says what it has built in: 設計・調査
-/// is for Fable (which none lists), GPT-6.3 Astra and Opus, and 実装 for Opus.
+/// A gasho-hub that keeps `orchestration`, and a working server whose gasho-daemon says what it has built in: 設計 is
+/// for Gemini 4 Neon (whose Antigravity it does not have), GPT-6.3 Astra and Opus, and 実装 for Opus.
 fn window(app: &mut TestAppContext, server: Value, defaults: bool) -> (Entity<Root>, &mut VisualTestContext) {
     let machine = json!({
         "id": "m1", "name": "box", "connected": true, "canLaunch": true, "daemonVersion": "1.300.0",
@@ -61,12 +61,15 @@ fn built_in() -> Value {
             {"agent": "claude", "model": "opus", "tags": ["複雑なコード"], "note": "コーディングに向く"}
         ],
         "roles": [
-            {"name": "設計・調査", "candidates": [
-                {"agent": "claude", "model": "fable"},
+            {"name": "設計", "recommended": {"effort": "high"}, "candidates": [
+                {"agent": "antigravity", "model": "gemini-4-neon"},
                 {"agent": "codex", "model": "gpt-6.3-astra"},
                 {"agent": "claude", "model": "opus"}
             ]},
-            {"name": "実装", "candidates": [{"agent": "claude", "model": "opus"}]}
+            {
+                "name": "実装", "recommended": {"effort": "medium", "hard": "xhigh"},
+                "candidates": [{"agent": "claude", "model": "opus"}]
+            }
         ]
     })
 }
@@ -103,9 +106,12 @@ fn gasho_s_settings_have_no_orchestration() {
 
 #[cfg(feature = "canary")]
 mod canary {
+    use gasho_gpui::trial::orchestration::settings::Settings;
+
+    use super::super::orchestration::role_effort;
     use super::*;
 
-    const ROLE: &str = "orchestration-role-設計・調査";
+    const ROLE: &str = "orchestration-role-設計";
     const ASTRA: &str = "codex//gpt-6.3-astra";
 
     fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
@@ -167,10 +173,10 @@ mod canary {
             "orchestration-commander-field",
             ROLE,
             "orchestration-role-実装",
-            "orchestration-role-effort-設計・調査-recommended",
+            "orchestration-role-effort-設計-recommended",
             "orchestration-role-effort-実装-recommended",
             // Folded, who takes it shows.
-            "orchestration-chip-設計・調査-codex//gpt-6.3-astra",
+            "orchestration-chip-設計-codex//gpt-6.3-astra",
             "settings-card-orchestration-models",
             "orchestration-model-claude//opus",
             "orchestration-model-claude//haiku",
@@ -185,6 +191,32 @@ mod canary {
         assert!(drawn(cx, "orchestration-candidate-codex//gpt-6.3-astra"));
     }
 
+    // Folded, a role says at which level it is worked on also while that is left to the orchestrator.
+    #[test]
+    fn a_role_left_at_the_recommended_effort_says_which_it_is() {
+        let label = |role: Value, set: Value, narrow: bool| {
+            let defaults = serde_json::from_value(json!({"roles": [role]})).unwrap();
+            let set: Settings = serde_json::from_value(set).unwrap();
+            role_effort(&set.roles_over(&defaults)[0], narrow)
+        };
+        let role = |recommended: Value| json!({"name": "実装", "recommended": recommended, "candidates": []});
+        let low = role(json!({"effort": "low"}));
+        assert_eq!(label(low.clone(), json!({}), false), "推奨（Low）");
+        assert_eq!(label(low, json!({}), true), "推奨（Low）");
+        let hard = role(json!({"effort": "medium", "hard": "xhigh"}));
+        assert_eq!(
+            label(hard.clone(), json!({}), false),
+            "推奨（Medium、難しい作業は xHigh）"
+        );
+        assert_eq!(label(hard.clone(), json!({}), true), "推奨（Medium〜xHigh）");
+        let fixed = json!({"roles": [{"name": "実装", "effort": "high"}]});
+        assert_eq!(label(hard, fixed, false), "High", "a level set is that alone");
+        // A role gasho-daemon recommends none for.
+        assert_eq!(label(role(Value::Null), json!({}), false), "推奨");
+        let without = json!({"name": "軽量作業", "candidates": []});
+        assert_eq!(label(without, json!({}), false), "推奨");
+    }
+
     // 完了の条件 2.
     #[test]
     fn each_change_is_sent_at_once_with_all_that_is_set_and_nothing_else() {
@@ -196,16 +228,16 @@ mod canary {
             keep(root, cx, &sent);
         };
         let one = |agent: &str, model: &str| json!({"agent": agent, "model": model});
-        let (fable, astra, opus) = (
-            one("claude", "fable"),
+        let (neon, astra, opus) = (
+            one("antigravity", "gemini-4-neon"),
             one("codex", "gpt-6.3-astra"),
             one("claude", "opus"),
         );
-        let role = |candidates: Value| json!({"name": "設計・調査", "candidates": candidates});
+        let role = |candidates: Value| json!({"name": "設計", "candidates": candidates});
         press(&root, cx, ROLE);
         press(&root, cx, &format!("orchestration-up-{ASTRA}"));
-        sends(&root, cx, json!({"roles": [role(json!([astra, fable, opus]))]}));
-        press(&root, cx, "orchestration-remove-claude//fable");
+        sends(&root, cx, json!({"roles": [role(json!([astra, neon, opus]))]}));
+        press(&root, cx, "orchestration-remove-antigravity//gemini-4-neon");
         sends(&root, cx, json!({"roles": [role(json!([astra, opus]))]}));
         // 「モデルを足す…」, then those not there yet: Haiku.
         pick(&root, cx, "orchestration-add-model", 1);
@@ -257,7 +289,7 @@ mod canary {
         };
         let drag = |cx: &mut VisualTestContext| {
             let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
-            let (from, to) = (place(cx, "claude//opus"), place(cx, "claude//fable"));
+            let (from, to) = (place(cx, "claude//opus"), place(cx, "antigravity//gemini-4-neon"));
             // On its name, beside its buttons.
             let from = point(from.x - px(200.), from.y);
             cx.simulate_mouse_down(from, MouseButton::Left, none);
@@ -269,23 +301,23 @@ mod canary {
             }
         };
         let drop_it = |cx: &mut VisualTestContext| {
-            let at = place(cx, "claude//fable");
+            let at = place(cx, "antigravity//gemini-4-neon");
             cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
             settle(&root, cx);
         };
         drag(cx);
         root.update(cx, |root, cx| assert!(root.cancel_candidate_drag(cx)));
         drop_it(cx);
-        assert!(place(cx, "claude//fable").y < place(cx, "claude//opus").y);
+        assert!(place(cx, "antigravity//gemini-4-neon").y < place(cx, "claude//opus").y);
 
         drag(cx);
         drop_it(cx);
         let candidates = json!([
             {"agent": "claude", "model": "opus"},
-            {"agent": "claude", "model": "fable"},
+            {"agent": "antigravity", "model": "gemini-4-neon"},
             {"agent": "codex", "model": "gpt-6.3-astra"}
         ]);
-        let want = json!({"roles": [{"name": "設計・調査", "candidates": candidates}]});
+        let want = json!({"roles": [{"name": "設計", "candidates": candidates}]});
         assert_eq!(next()["settings"], want, "the first sent: Esc sent nothing");
     }
 
@@ -328,10 +360,7 @@ mod canary {
         };
         assert_eq!(error(&root, cx), "保存できませんでした：役割が多すぎます。");
         assert!(drawn(cx, "orchestration-unkept"));
-        assert!(
-            drawn(cx, "orchestration-role-effort-設計・調査-low"),
-            "as it was picked"
-        );
+        assert!(drawn(cx, "orchestration-role-effort-設計-low"), "as it was picked");
         press(&root, cx, "orchestration-retry");
         let again = next();
         assert_eq!(again["settings"], sent["settings"]);
@@ -348,16 +377,19 @@ mod canary {
         });
         settle(&root, cx);
         assert!(drawn(cx, "orchestration-unkept"));
-        press(&root, cx, "orchestration-remove-claude//fable");
+        press(&root, cx, "orchestration-remove-antigravity//gemini-4-neon");
         assert_eq!(
             error(&root, cx),
             "保存できませんでした：Gasho サーバーにつながっていません。"
         );
-        assert!(!drawn(cx, "orchestration-candidate-claude//fable"), "as it was changed");
+        assert!(
+            !drawn(cx, "orchestration-candidate-antigravity//gemini-4-neon"),
+            "as it was changed"
+        );
         press(&root, cx, "orchestration-discard");
         assert!(!drawn(cx, "orchestration-unkept"));
-        assert!(drawn(cx, "orchestration-candidate-claude//fable"));
-        assert!(drawn(cx, "orchestration-role-effort-設計・調査-recommended"));
+        assert!(drawn(cx, "orchestration-candidate-antigravity//gemini-4-neon"));
+        assert!(drawn(cx, "orchestration-role-effort-設計-recommended"));
     }
 
     // 完了の条件 5.
@@ -365,9 +397,9 @@ mod canary {
     fn a_candidate_that_no_working_server_can_use_says_why() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
-        assert!(drawn(cx, "orchestration-chip-unusable-設計・調査-claude//fable"));
+        assert!(drawn(cx, "orchestration-chip-unusable-設計-antigravity//gemini-4-neon"));
         press(&root, cx, ROLE);
-        assert!(drawn(cx, "orchestration-why-claude//fable"));
+        assert!(drawn(cx, "orchestration-why-antigravity//gemini-4-neon"));
         assert!(!drawn(cx, "orchestration-why-codex//gpt-6.3-astra"));
         assert!(!drawn(cx, "orchestration-why-claude//opus"));
     }
@@ -393,11 +425,8 @@ mod canary {
         assert!(!drawn(cx, "orchestration-why-codex//gpt-6.3-astra"));
         // Folded, it still takes the role.
         press(&root, cx, ROLE);
-        assert!(drawn(cx, "orchestration-chip-設計・調査-codex//gpt-6.3-astra"));
-        assert!(!drawn(
-            cx,
-            "orchestration-chip-unusable-設計・調査-codex//gpt-6.3-astra"
-        ));
+        assert!(drawn(cx, "orchestration-chip-設計-codex//gpt-6.3-astra"));
+        assert!(!drawn(cx, "orchestration-chip-unusable-設計-codex//gpt-6.3-astra"));
     }
 
     // 完了の条件 7.
