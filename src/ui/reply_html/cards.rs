@@ -684,7 +684,7 @@ impl Cards {
     pub(super) fn sync(&mut self, now: &Now) -> Todo {
         let mut todo = Todo::default();
         self.tick += 1;
-        let back = now.can && !std::mem::replace(&mut self.can, now.can);
+        let back = !std::mem::replace(&mut self.can, now.can) && now.can;
         if self.offline != now.offline {
             self.offline.clone_from(&now.offline);
             self.looks += 1;
