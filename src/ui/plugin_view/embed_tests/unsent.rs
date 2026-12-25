@@ -282,7 +282,7 @@ fn a_message_that_may_not_have_been_sent_goes_on_as_its_session_is_cleared() {
         redraw(&root, cx);
         assert_eq!(kept(&root, "s9", cx), ["進めて"], "{lost_first}");
         assert!(kept(&root, "s2", cx).is_empty(), "{lost_first}");
-        assert_eq!(told(&view, cx), Some((1, true)), "{lost_first}");
+        assert_eq!((told(&view, cx), drawn(cx)), (Some((1, true)), true), "{lost_first}");
         presses(&root, &view, "putback", cx);
         assert_eq!(typed(&view, cx), "進めて", "{lost_first}");
     }

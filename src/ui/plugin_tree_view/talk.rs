@@ -483,6 +483,13 @@ impl Drawing {
         framed().w_full().child(note(why)).into_any_element()
     }
 
+    /// The session `named` by the parts of the view's conversation, by the id it goes on under (`/clear`): they name it by
+    /// the old one until the view is drawn anew, which waits while its part is away.
+    fn talks_with(&self, named: &SessionRef) -> SessionRef {
+        let talk = self.kept.talk.borrow();
+        talk.as_ref().map_or(named, |talk| &talk.session).clone()
+    }
+
     /// The conversation of the node `id`.
     pub(super) fn transcript(self: &Rc<Self>, id: NodeId, session: &SessionRef, cx: &App) -> AnyElement {
         if self.tree.talk().is_none_or(|talk| talk.transcript != Some(id)) {
@@ -491,7 +498,7 @@ impl Drawing {
         let Some(live) = self.live(cx) else {
             return div().into_any_element();
         };
-        let session = match talkable(live, session) {
+        let session = match talkable(live, &self.talks_with(session)) {
             Ok((_, session)) => session,
             Err(why) => return self.not_shown(why),
         };
@@ -849,7 +856,7 @@ impl Drawing {
         let Some(live) = self.live(cx) else {
             return div().into_any_element();
         };
-        let of = session;
+        let of = &self.talks_with(session);
         let (machine, session) = match talkable(live, of) {
             Ok(found) => found,
             Err(why) => return self.not_shown(why),
