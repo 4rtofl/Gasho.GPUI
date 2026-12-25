@@ -341,7 +341,9 @@ mod window {
     use std::time::Duration;
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
-    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+    use gpui::{
+        Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext, px, size,
+    };
     use serde_json::json;
 
     use super::super::super::parts::{painted_boxes, window_for_test};
@@ -1063,22 +1065,25 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:archive-save-1", "it keeps the keys");
     }
 
+    /// A process that reads any archive as one of 200 files.
+    fn many() -> Command {
+        sh(
+            r#"cat > /dev/null; printf '{"archive":{"files":200,"size":200,"cut":false,"rows":['
+            i=0
+            while [ $i -lt 200 ]; do
+              [ $i = 0 ] || printf ,
+              printf '{"name":"%s.txt","depth":0,"modified":null,"file":{"part":%s,"size":1}}' $i $i
+              i=$((i + 1))
+            done
+            printf ']}}'"#,
+        )
+    }
+
     #[test]
     fn a_row_out_of_view_is_brought_into_it_as_the_keys_come_to_it() {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || {
-            sh(
-                r#"cat > /dev/null; printf '{"archive":{"files":200,"size":200,"cut":false,"rows":['
-                i=0
-                while [ $i -lt 200 ]; do
-                  [ $i = 0 ] || printf ,
-                  printf '{"name":"%s.txt","depth":0,"modified":null,"file":{"part":%s,"size":1}}' $i $i
-                  i=$((i + 1))
-                done
-                printf ']}}'"#,
-            )
-        });
+        let (root, cx) = window(&mut app, &hub, many);
         cx.update(|window, _| window.activate_window());
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
@@ -1108,6 +1113,122 @@ mod window {
             row.top() >= list.top() && row.bottom() <= list.bottom(),
             "{row:?} in {list:?}"
         );
+    }
+
+    // The rows go under the edge of the list as it is scrolled: a button is seen with the row it is of.
+    #[test]
+    fn the_keys_gone_back_to_a_button_bring_its_whole_row_into_view() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, many);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        // 「保存」 and 「別のアプリで開く」, then the button and the row of each file, from the last on.
+        for _ in 0..71 {
+            tab(&root, cx, true);
+        }
+        assert_eq!(at(&root, cx), "viewer:archive-save-165");
+        let list = cx.debug_bounds("file-viewer-archive").expect("the list is drawn");
+        let row = cx.debug_bounds("file-viewer-entry 165.txt").expect("the row is drawn");
+        assert!(row.top() >= list.top(), "{row:?} in {list:?}");
+    }
+
+    // As with the mouse alone: Tab goes on from the folder, not from the first button of the Viewer.
+    #[test]
+    fn a_folder_folded_by_the_mouse_takes_the_keys_from_a_file_in_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, archive);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        for (control, after) in [
+            ("viewer:archive-row-3", "viewer:archive-row-2"),
+            ("viewer:archive-save-3", "viewer:archive-row-2"),
+            ("viewer:archive-row-4", "viewer:archive-row-4"),
+        ] {
+            tab_to(&root, cx, control);
+            click(&root, cx, "file-viewer-entry images");
+            assert!(!drawn(cx, "file-viewer-entry shot.png"));
+            assert_eq!(at(&root, cx), after, "from {control}");
+            click(&root, cx, "file-viewer-entry images");
+        }
+    }
+
+    /// Presses `selector` for the `click_count`th time in a row.
+    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str, click_count: usize) {
+        let position = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+            .center();
+        cx.simulate_event(MouseDownEvent {
+            position,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+        });
+        redraw(root, cx);
+    }
+
+    // The list of the archive opened is under the pointer by the second of the clicks.
+    #[test]
+    fn a_double_click_on_an_archive_in_an_archive_opens_nothing_of_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"bytes=$(cat)
+                row() { printf '{"archive":{"files":1,"size":5,"cut":false,"rows":[%s]}}' "$1"; }
+                case "$1 $0 $bytes" in
+                  "take 0 "*) printf inner ;;
+                  "take 1 "*) printf hello ;;
+                  *inner) row '{"name":"inside","depth":0,"modified":null,"file":null},
+                    {"name":"a.txt","depth":1,"modified":null,"file":{"part":1,"size":5}}' ;;
+                  *hello) printf '{"text":"hello"}' ;;
+                  *) row '{"name":"inner.zip","depth":0,"modified":null,"file":{"part":0,"size":5}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        press(&root, cx, "file-viewer-entry inner.zip", 1);
+        press(&root, cx, "file-viewer-entry inside", 2);
+        assert!(drawn(cx, "file-viewer-entry a.txt"), "the folder is not folded");
+        // One that begins on the list folds, and unfolds.
+        press(&root, cx, "file-viewer-entry inside", 1);
+        assert!(!drawn(cx, "file-viewer-entry a.txt"));
+        press(&root, cx, "file-viewer-entry inside", 2);
+        assert!(drawn(cx, "file-viewer-entry a.txt"));
+        press(&root, cx, "file-viewer-entry a.txt", 1);
+        assert!(drawn(cx, "file-viewer-text"));
+    }
+
+    // Its header alone tells of 40000 × 40000 pixels: 6 GB as they are decoded, which this process would hold.
+    #[test]
+    fn an_image_of_too_many_pixels_is_not_decoded() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                if [ "$1" = take ]; then
+                  printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\234\100\000\000\234\100\010\000\000\000\000'
+                else
+                  printf '%s' '{"archive":{"files":1,"size":33,"cut":false,"rows":[
+                    {"name":"huge.png","depth":0,"modified":null,"file":{"part":0,"size":33}}]}}'
+                fi"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "file-viewer-entry huge.png");
+        assert!(drawn(cx, "file-viewer-said 画像が大きすぎるので、表示しません。"));
+        assert!(drawn(cx, "file-viewer-save"), "it can be saved");
+        root.read_with(cx, |root, _| assert_eq!(root.detail_ref().unwrap().media.len(), 0));
     }
 
     // The window's dark ground, which fades in as the Viewer opens over the conversation, stays as the image takes the
