@@ -128,8 +128,6 @@ fn another_encoding_picked_reads_the_file_again_in_it() {
     pick(&root, cx, "EUC-JP");
     assert_eq!(next()["encoding"], "EUC-JP");
     assert_eq!(named(&root, cx), "EUC-JP", "while it is read");
-    click(&root, cx, "file-encoding-field");
-    assert!(!drawn(cx, "file-encoding-list"), "none is picked meanwhile");
     answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
     assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
     assert_eq!(named(&root, cx), "EUC-JP");
@@ -317,6 +315,30 @@ fn the_keys_come_to_the_field_and_pick_another_encoding() {
         let taken = cx.update(|window, cx| window.dispatch_keystroke(key, cx));
         assert!(taken, "not the conversation's pages'");
     }
+}
+
+/// The keys pressed faster than the file is read.
+#[test]
+fn a_file_is_read_in_the_encoding_picked_last_while_it_was_read() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
+    tab_to(&root, cx, "files:file-encoding");
+    for name in ["EUC-JP", "UTF-16LE", "UTF-16BE"] {
+        press_and_let_go(&root, cx, "down");
+        assert_eq!(named(&root, cx), name);
+    }
+    assert_eq!(next()["encoding"], "EUC-JP");
+    // Asked for in the last one alone, and only once the first is answered: gasho-daemon's answers come in any order.
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("ﾆ・ﾜｸ・"));
+    assert_eq!(next()["encoding"], "UTF-16BE");
+    answer(&root, cx, json!({"text": "\u{fffd}", "encoding": "UTF-16BE"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("\u{fffd}"));
+    assert_eq!(named(&root, cx), "UTF-16BE");
+    assert!(!root.read_with(cx, |root, _| root.files.loading));
 }
 
 #[test]

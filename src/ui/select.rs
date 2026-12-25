@@ -417,6 +417,8 @@ mod tests {
             ("space", (vec![2, 0, 3, 0, 3, 0], false)),
             ("enter down", (vec![2, 0, 3, 0, 3, 0], true)),
             ("tab", (vec![2, 0, 3, 0, 3, 0], false)),
+            ("enter", (vec![2, 0, 3, 0, 3, 0], true)),
+            ("shift-tab", (vec![2, 0, 3, 0, 3, 0], false)),
         ] {
             assert_eq!(press(&field, cx, keys), want, "{keys}");
         }
@@ -449,5 +451,26 @@ mod tests {
         cx.simulate_click(gpui::point(px(1.), px(1.)), Modifiers::none());
         cx.run_until_parked();
         assert!(cx.debug_bounds("s-list").is_none(), "closed by a press outside");
+        for open in [true, false, true] {
+            click(cx, "s-field");
+            assert_eq!(cx.debug_bounds("s-list").is_some(), open, "pressed again");
+        }
+    }
+
+    // Scrolled away with the field, the list would lie over what does not scroll; the wheel over it is its own.
+    #[gpui::test]
+    fn the_wheel_out_of_the_list_closes_it(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        press(&field, cx, "enter");
+        let list = cx.debug_bounds("s-list").expect("the list is open");
+        for (position, open) in [(list.center(), true), (gpui::point(px(1.), px(1.)), false)] {
+            cx.simulate_event(gpui::ScrollEvent {
+                position,
+                delta: gpui::ScrollDelta::Lines(gpui::point(0., -1.)),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("s-list").is_some(), open, "at {position:?}");
+        }
     }
 }
