@@ -37,8 +37,8 @@ impl Sort {
 
 /// What a cell with a text is put in order by.
 enum Key<'a> {
-    /// With what an f64 does not tell of it ([`whole`]).
-    Number(f64, i128),
+    /// With the text it is written as.
+    Number(f64, &'a str),
     Text(&'a str),
 }
 
@@ -48,15 +48,15 @@ impl<'a> Key<'a> {
             return None;
         }
         let number = if cell.number { number(cell.text) } else { None };
-        Some(number.map_or(Key::Text(cell.text), |number| {
-            Key::Number(number, whole(cell.text, number))
-        }))
+        Some(number.map_or(Key::Text(cell.text), |number| Key::Number(number, cell.text)))
     }
 
     /// Numbers by how large they are, before the texts, as Excel has them.
     fn compare(&self, other: &Self) -> Ordering {
         match (self, other) {
-            (Key::Number(a, a_whole), Key::Number(b, b_whole)) => a.total_cmp(b).then(a_whole.cmp(b_whole)),
+            (Key::Number(a, a_text), Key::Number(b, b_text)) => {
+                a.total_cmp(b).then_with(|| whole(a_text, *a).cmp(&whole(b_text, *b)))
+            }
             (Key::Number(..), Key::Text(_)) => Ordering::Less,
             (Key::Text(_), Key::Number(..)) => Ordering::Greater,
             (Key::Text(a), Key::Text(b)) => a.cmp(b),
@@ -70,8 +70,10 @@ fn whole(text: &str, number: f64) -> i128 {
     if number.abs() < 9_007_199_254_740_992. || text.contains(['.', 'e', 'E']) {
         return number as i128;
     }
-    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-    let whole = digits.parse().unwrap_or(i128::MAX);
+    let digits = text.bytes().filter(u8::is_ascii_digit);
+    let whole = digits.fold(0_i128, |whole, digit| {
+        whole.saturating_mul(10).saturating_add((digit - b'0').into())
+    });
     if number < 0. { -whole } else { whole }
 }
 
@@ -86,9 +88,11 @@ pub(super) fn order(table: &Table, sort: Sort) -> Vec<usize> {
             None => empty.push(row),
         }
     }
-    keyed.sort_by(|(a, _), (b, _)| {
+    // Not the sort that keeps those alike in their places by itself: it takes half as much memory again.
+    keyed.sort_unstable_by(|(a, a_row), (b, b_row)| {
         let order = a.compare(b);
-        if sort.descending { order.reverse() } else { order }
+        let order = if sort.descending { order.reverse() } else { order };
+        order.then(a_row.cmp(b_row))
     });
     keyed.into_iter().map(|(_, row)| row).chain(empty).collect()
 }
@@ -123,12 +127,17 @@ pub(super) fn number(text: &str) -> Option<f64> {
         let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
         let mut groups = whole.split(',');
         let first = groups.next()?.len();
-        if !(1..=3).contains(&first) || groups.any(|group| group.len() != 3) || fraction.contains(',') {
+        if !(1..=3).contains(&first)
+            || groups.any(|group| group.len() != 3)
+            || whole.contains(['e', 'E'])
+            || fraction.contains(',')
+        {
             return None;
         }
         text.replace(',', "").parse().ok()?
     } else {
         text.parse().ok()?
     };
-    Some(if before || after { -number } else { number })
+    // Not `-number`: there is one zero to a person, and an f64 has another below it.
+    Some(if before || after { 0. - number } else { number })
 }
