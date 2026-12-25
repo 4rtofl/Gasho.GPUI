@@ -4,28 +4,39 @@
 
 //! A file's bytes are read into its [`Contents`] by another process, this app started again for that file alone: one
 //! that a broken file crashes, holds forever or fills the memory of is ended, and the app goes on. It is given the
-//! format's name and the most memory it may hold, the bytes on its standard input, and answers the contents as JSON on
-//! its standard output.
+//! format's name, the most memory it may hold and which part of the file is asked for, the bytes on its standard input,
+//! and answers the contents as JSON on its standard output.
+//!
+//! A file that another holds, as an archive does, is taken out of it the same way ([`take`]): its bytes as they are,
+//! which are not all held at once.
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use super::formats::{Contents, Format};
+use super::formats::{self, Contents, Format};
 use super::memory;
 
-/// The app's first argument when it is started to read a file, before the format's name and the memory it may hold.
+/// The app's first argument when it is started to read a file, before the format's name, the memory it may hold and the
+/// part of the file.
 const READ_FILE: &str = "--read-file";
+/// As [`READ_FILE`], when it is started to take out the file that a file holds as the part. How many seconds it has to
+/// do it comes last.
+const TAKE_FILE: &str = "--take-file";
+/// What the process ends with when it takes no file out, having said why on its standard error.
+const REFUSED: i32 = 4;
 /// How long a file is read before it is given up.
 pub(super) const WITHIN: Duration = Duration::from_secs(30);
 /// The most memory the process that reads a file may hold: 1 GiB.
 const MAX_MEMORY: usize = 1024 * 1024 * 1024;
 /// The longest answer taken.
 const MAX_ANSWER: u64 = 64 * 1024 * 1024;
+/// The longest reason taken for a file not taken out.
+const MAX_REASON: u64 = 4 * 1024;
 /// How often the process is looked at.
 const LOOK: Duration = Duration::from_millis(5);
 
@@ -52,16 +63,37 @@ impl Failure {
 
 #[cfg(test)]
 thread_local! {
-    /// What reads the files of a test in place of the app, which a test is not.
+    /// What reads the files of a test in place of the app, which a test is not. It is given the part of the file, and
+    /// then `take` and for how many seconds when it is to take the part out.
     pub(super) static READER: std::cell::Cell<Option<fn() -> Command>> = const { std::cell::Cell::new(None) };
 }
 
-/// This app, started to read a file of `format`.
-pub(super) fn command(format: &Format) -> Command {
+/// This app, started to read a file of `format`: the part `part` of it, from 0, where it is shown a part at a time.
+pub(super) fn command(format: &Format, part: usize) -> Command {
     #[cfg(test)]
     if let Some(reader) = READER.get() {
-        return reader();
+        let mut reader = reader();
+        reader.arg(part.to_string());
+        return reader;
     }
+    this_app(READ_FILE, format, part)
+}
+
+/// This app, started to take out the file that a file of `format` holds as its part `part`, given `within` to do it.
+pub(super) fn take_command(format: &Format, part: usize, within: Duration) -> Command {
+    let within = within.as_secs().to_string();
+    #[cfg(test)]
+    if let Some(reader) = READER.get() {
+        let mut reader = reader();
+        reader.arg(part.to_string()).arg("take").arg(within);
+        return reader;
+    }
+    let mut command = this_app(TAKE_FILE, format, part);
+    command.arg(within);
+    command
+}
+
+fn this_app(asked: &str, format: &Format, part: usize) -> Command {
     // On Linux, the file the app runs from, also after an update put another in its place.
     let app: PathBuf = if cfg!(target_os = "linux") {
         "/proc/self/exe".into()
@@ -69,50 +101,121 @@ pub(super) fn command(format: &Format) -> Command {
         std::env::current_exe().unwrap_or_default()
     };
     let mut command = Command::new(app);
-    command.arg(READ_FILE).arg(format.id).arg(MAX_MEMORY.to_string());
+    command
+        .arg(asked)
+        .arg(format.id)
+        .arg(MAX_MEMORY.to_string())
+        .arg(part.to_string());
     command
 }
 
 /// What `command` ([`command`]) reads `bytes` into, given `within` to do it, and ended once `stop` is set.
 pub(super) fn read(
     mut command: Command,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
     within: Duration,
     stop: &AtomicBool,
 ) -> Result<Contents, Failure> {
+    command.stderr(Stdio::null());
+    let keep = |output: ChildStdout| {
+        let mut answer = Vec::new();
+        // Of a longer one, the rest is not taken: the process then fails to write it.
+        output
+            .take(MAX_ANSWER)
+            .read_to_end(&mut answer)
+            .is_ok()
+            .then_some(answer)
+    };
+    let ended = run(command, bytes, keep, within, stop)?;
+    if !ended.status.success() {
+        return Err(Failure::Crashed);
+    }
+    let answer = ended.output.flatten().unwrap_or_default();
+    serde_json::from_slice(&answer).map_err(|_| Failure::Crashed)
+}
+
+/// Why a file was not taken out of the one that holds it.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Untaken {
+    /// As the process said, or what was to keep the file.
+    Refused(String),
+    Failed(Failure),
+}
+
+/// What `keep` makes of the file that `command` ([`take_command`]) takes out of `bytes`. `keep` is given the file as it
+/// comes, and may leave the rest of it: the process then ends. Given `within` to do it, and ended once `stop` is set.
+pub(super) fn take<T: Send + 'static>(
+    mut command: Command,
+    bytes: Arc<Vec<u8>>,
+    keep: impl FnOnce(ChildStdout) -> Result<T, String> + Send + 'static,
+    within: Duration,
+    stop: &AtomicBool,
+) -> Result<T, Untaken> {
+    command.stderr(Stdio::piped());
+    let ended = run(command, bytes, keep, within, stop).map_err(Untaken::Failed)?;
+    match (ended.output, ended.status.code()) {
+        (Some(Err(why)), _) => Err(Untaken::Refused(why)),
+        (_, Some(REFUSED)) => Err(Untaken::Refused(ended.reason)),
+        (Some(Ok(kept)), Some(0)) => Ok(kept),
+        _ => Err(Untaken::Failed(Failure::Crashed)),
+    }
+}
+
+/// How a process ended by itself.
+struct Ended<T> {
+    status: ExitStatus,
+    /// What was made of its standard output.
+    output: Option<T>,
+    /// What it said on its standard error, when that is piped.
+    reason: String,
+}
+
+/// Has `command` read `bytes`, and `keep` make something of what it writes.
+fn run<T: Send + 'static>(
+    mut command: Command,
+    bytes: Arc<Vec<u8>>,
+    keep: impl FnOnce(ChildStdout) -> T + Send + 'static,
+    within: Duration,
+    stop: &AtomicBool,
+) -> Result<Ended<T>, Failure> {
     let mut process = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Failure::Crashed)?;
     let deadline = Instant::now() + within;
     // Each on a thread of its own: a process that does not read, or does not write, holds neither this one nor the
-    // other. Both end as the process does.
+    // others. They end as the process does.
     if let Some(mut input) = process.stdin.take() {
         std::thread::spawn(move || input.write_all(&bytes));
     }
-    let (answered, answer) = mpsc::channel();
-    if let Some(output) = process.stdout.take() {
-        std::thread::spawn(move || {
-            let mut answer = Vec::new();
-            // Of a longer one, the rest is not taken: the process then fails to write it.
-            if output.take(MAX_ANSWER).read_to_end(&mut answer).is_ok() {
-                let _ = answered.send(answer);
-            }
-        });
-    }
+    let output = process.stdout.take().map(|output| on_a_thread(move || keep(output)));
+    let reason = process.stderr.take().map(|error| {
+        on_a_thread(move || {
+            let mut reason = String::new();
+            let _ = error.take(MAX_REASON).read_to_string(&mut reason);
+            reason
+        })
+    });
     let failed = loop {
         if stop.load(Ordering::Relaxed) {
             break Failure::Stopped;
         }
         match process.try_wait() {
-            Ok(Some(status)) if status.success() => {
-                // The process is gone, and what it wrote is all there to take.
-                let answer = answer.recv_timeout(Duration::from_secs(5)).unwrap_or_default();
-                return serde_json::from_slice(&answer).map_err(|_| Failure::Crashed);
+            Ok(Some(status)) => {
+                // The process is gone, and what it wrote is all there to take. A slow disk may still be writing it.
+                let rest = deadline
+                    .saturating_duration_since(Instant::now())
+                    .max(Duration::from_secs(5));
+                return Ok(Ended {
+                    status,
+                    output: output.and_then(|output| output.recv_timeout(rest).ok()),
+                    reason: reason
+                        .and_then(|reason| reason.recv_timeout(rest).ok())
+                        .unwrap_or_default(),
+                });
             }
-            Ok(Some(_)) | Err(_) => break Failure::Crashed,
+            Err(_) => break Failure::Crashed,
             Ok(None) if Instant::now() >= deadline => break Failure::TimedOut,
             Ok(None) => std::thread::sleep(LOOK),
         }
@@ -122,25 +225,74 @@ pub(super) fn read(
     Err(failed)
 }
 
-/// Reads the file on the standard input and ends the process, when the app was started for that ([`command`]).
-pub(super) fn run_if_asked() {
-    let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|first| first == READ_FILE) {
-        let read = answer(args.next(), args.next());
-        std::process::exit(if read.is_some() { 0 } else { 1 });
-    }
+fn on_a_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> mpsc::Receiver<T> {
+    let (done, result) = mpsc::channel();
+    std::thread::spawn(move || done.send(work()));
+    result
 }
 
-fn answer(format: Option<OsString>, max_memory: Option<OsString>) -> Option<()> {
+/// Reads the file on the standard input, or takes one out of it, and ends the process, when the app was started for that
+/// ([`command`], [`take_command`]).
+pub(super) fn run_if_asked() {
+    let mut args = std::env::args_os().skip(1);
+    let Some(first) = args.next() else {
+        return;
+    };
+    let ended = if first == READ_FILE {
+        answer(args.next(), args.next(), args.next(), WITHIN)
+    } else if first == TAKE_FILE {
+        give(args.next(), args.next(), args.next(), args.next())
+    } else {
+        return;
+    };
+    std::process::exit(ended.unwrap_or(1));
+}
+
+/// The format, the part and the bytes of the file the process was started for, which it has `within` for.
+fn asked(
+    format: Option<OsString>,
+    max_memory: Option<OsString>,
+    part: Option<OsString>,
+    within: Duration,
+) -> Option<(&'static Format, usize, Vec<u8>)> {
     let format = Format::by_id(format?.to_str()?)?;
     // The app ends it before that, unless the app itself is gone.
-    end_after(WITHIN + Duration::from_secs(5));
+    end_after(within + Duration::from_secs(5));
     memory::limit(max_memory?.to_str()?.parse().ok()?);
+    let part = part?.to_str()?.parse().ok()?;
     let mut bytes = Vec::new();
     std::io::stdin().lock().read_to_end(&mut bytes).ok()?;
+    Some((format, part, bytes))
+}
+
+fn answer(
+    format: Option<OsString>,
+    max_memory: Option<OsString>,
+    part: Option<OsString>,
+    within: Duration,
+) -> Option<i32> {
+    let (format, part, bytes) = asked(format, max_memory, part, within)?;
     let mut output = std::io::stdout().lock();
-    serde_json::to_writer(&mut output, &(format.read)(bytes)).ok()?;
-    output.flush().ok()
+    serde_json::to_writer(&mut output, &(format.read)(bytes, part)).ok()?;
+    output.flush().ok()?;
+    Some(0)
+}
+
+fn give(
+    format: Option<OsString>,
+    max_memory: Option<OsString>,
+    part: Option<OsString>,
+    within: Option<OsString>,
+) -> Option<i32> {
+    let within = Duration::from_secs(within?.to_str()?.parse().ok()?);
+    let (format, part, bytes) = asked(format, max_memory, part, within)?;
+    let mut output = std::io::stdout().lock();
+    if let Err(why) = formats::take(format, &bytes, part, &mut output) {
+        std::io::stderr().write_all(why.as_bytes()).ok()?;
+        return Some(REFUSED);
+    }
+    output.flush().ok()?;
+    Some(0)
 }
 
 /// Ends this process once `within` has passed, whatever it does.

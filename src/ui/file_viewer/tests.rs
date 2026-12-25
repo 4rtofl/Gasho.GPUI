@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it.
+//! (Linux), and on the parts under it. Those of #727 are on the files an archive holds, with `archive/tests.rs`.
 
 use std::path::Path;
 
@@ -283,7 +283,7 @@ fn what_is_put_beside_a_file_kept_for_another_app_or_in_its_place_stays() {
 fn a_file_over_50_mb_is_read_by_no_format() {
     assert_eq!(format_for("a.zip", MAX_BYTES + 1).err(), Some(TOO_LARGE));
     // One that no format reads is not too large to be opened elsewhere.
-    assert!(format_for("a.zip", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
+    assert!(format_for("a.bin", MAX_BYTES).err().is_some_and(|why| why != TOO_LARGE));
     assert!(format_for("notes.md", 1024 * 1024).is_ok());
 }
 
@@ -296,7 +296,7 @@ fn a_text_too_large_is_said_to_be_and_how_large_one_is_shown() {
             assert_eq!(format_for(name, size).err(), Some(large), "{name}: {size}");
         }
     }
-    let other = format_for("a.zip", 2 * 1024 * 1024).err().expect("no format reads it");
+    let other = format_for("a.bin", 2 * 1024 * 1024).err().expect("no format reads it");
     assert!(other.starts_with("この形式の中身は表示できません"), "{other}");
 }
 
@@ -308,7 +308,7 @@ fn a_file_larger_than_its_format_reads_is_told_the_format_s_own_limit() {
         takes: |_| true,
         max_bytes: 10 * 1024 * 1024,
         too_large: "10MB まで",
-        read: |_| Contents::Unknown,
+        read: |_, _| Contents::Unknown,
     };
     for size in [json.max_bytes + 1, MAX_BYTES + 1] {
         assert_eq!(too_large(&json, "a.json", size), "10MB まで", "{size}");
@@ -317,7 +317,7 @@ fn a_file_larger_than_its_format_reads_is_told_the_format_s_own_limit() {
 
 #[test]
 fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
-    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec());
+    let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec(), 0);
     assert_eq!(read("こんにちは\n".as_bytes()), Contents::Text("こんにちは\n".into()));
     assert_eq!(read(b"PK\x03\x04\x00\x00"), Contents::Unknown, "a NUL");
     assert_eq!(read(b"\x82\xb1\x82\xf1"), Contents::Unknown, "Shift_JIS");
@@ -341,14 +341,14 @@ mod reading {
     use super::super::reader::{Failure, WITHIN, end_after, read};
 
     #[cfg(unix)]
-    fn sh(script: &str) -> Command {
+    pub(super) fn sh(script: &str) -> Command {
         let mut command = Command::new("sh");
         command.args(["-c", script]);
         command
     }
 
     fn read_by(command: Command, bytes: usize, within: Duration) -> Result<Contents, Failure> {
-        read(command, vec![b'a'; bytes], within, &AtomicBool::new(false))
+        read(command, Arc::new(vec![b'a'; bytes]), within, &AtomicBool::new(false))
     }
 
     #[cfg(unix)]
@@ -427,7 +427,10 @@ mod reading {
             closing.store(true, Ordering::Relaxed);
         });
         let started = Instant::now();
-        assert_eq!(read(endless(), vec![b'a'], WITHIN, &stop), Err(Failure::Stopped));
+        assert_eq!(
+            read(endless(), Arc::new(vec![b'a']), WITHIN, &stop),
+            Err(Failure::Stopped)
+        );
         assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
         closed.join().unwrap();
     }
@@ -458,6 +461,108 @@ mod reading {
     }
 }
 
+/// What takes a file out of the one that holds it, apart from the app: conditions 4 to 7 of #727.
+#[cfg(unix)]
+mod taking {
+    use std::io::Read;
+    use std::process::ChildStdout;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
+
+    use super::super::TOO_LARGE;
+    use super::super::formats::Format;
+    use super::super::inner::InnerFile;
+    use super::super::reader::{Failure, READER, WITHIN, take, take_command};
+    use super::reading::sh;
+
+    fn inner() -> InnerFile {
+        InnerFile {
+            format: Format::by_id("archive").unwrap(),
+            bytes: Arc::new(b"PK".to_vec()),
+            part: 7,
+        }
+    }
+
+    fn opened(script: &str) -> Result<Vec<u8>, String> {
+        inner().take(sh(script), &AtomicBool::new(false))
+    }
+
+    // What the process is told, in the order it reads it (`run_if_asked`), which no test above it goes by.
+    #[test]
+    fn the_app_asks_itself_for_a_file_held_by_another() {
+        let command = take_command(inner().format, 3, Duration::from_secs(600));
+        let told: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        assert_eq!(told, ["--take-file", "archive", "1073741824", "3", "600"]);
+    }
+
+    // Conditions 4 and 7 of #727: why a file is not taken out of the one that holds it.
+    #[test]
+    fn a_file_held_by_another_is_what_the_process_gives_or_why_it_does_not() {
+        assert_eq!(opened("cat; printf ' and more'"), Ok(b"PK and more".to_vec()));
+        assert_eq!(
+            opened("printf half; printf 'パスワード' >&2; exit 4"),
+            Err("パスワード".into())
+        );
+        for script in ["printf half; kill -SEGV $$", "printf half; exit 1"] {
+            assert_eq!(opened(script), Err(Failure::Crashed.said().into()), "{script}");
+        }
+    }
+
+    // Condition 5 of #727. An archive may say its file is smaller than it is.
+    #[test]
+    fn a_file_held_by_another_is_read_to_50_mb_and_no_further() {
+        let largest = opened("head -c 52428800 /dev/zero").map(|bytes| bytes.len());
+        assert_eq!(largest, Ok(50 * 1024 * 1024));
+        let started = Instant::now();
+        assert_eq!(opened("exec cat /dev/zero"), Err(TOO_LARGE.into()));
+        assert!(started.elapsed() < WITHIN, "it was not read to its end");
+    }
+
+    // On a slow disk of the network, a small file is still being written when the process that gave it is long gone.
+    #[test]
+    fn what_is_slow_to_be_kept_is_waited_for_once_the_process_has_ended() {
+        let slow = |mut file: ChildStdout| {
+            std::thread::sleep(Duration::from_secs(6));
+            let mut text = String::new();
+            file.read_to_string(&mut text)
+                .map(|_| text)
+                .map_err(|error| error.to_string())
+        };
+        let kept = take(
+            sh("printf hello"),
+            Arc::new(Vec::new()),
+            slow,
+            WITHIN,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(kept, Ok("hello".to_owned()));
+    }
+
+    // Condition 6 of #727: the name in the archive has no part in where the file goes. One over 50 MB is saved too.
+    #[test]
+    fn a_file_held_by_another_is_saved_whole_where_it_is_told_or_not_at_all() {
+        let folder = std::env::temp_dir().join(format!("gasho-gpui-inner-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let there = || std::fs::read_dir(&folder).unwrap().count();
+        let to = folder.join("a.bin");
+
+        READER.set(Some(|| sh("printf half; printf 'だめ' >&2; exit 4")));
+        let refused = inner().saving()(&to).map_err(|error| error.to_string());
+        assert_eq!(refused, Err("だめ".into()));
+        assert_eq!(there(), 0, "nothing is left of it");
+
+        // It is told which file, to take it out, and that it has 10 minutes to.
+        READER.set(Some(|| {
+            sh(r#"[ "$0 $1 $2" = "7 take 600" ] && head -c 60000000 /dev/zero"#)
+        }));
+        assert_eq!(inner().saving()(&to).ok(), Some(60_000_000));
+        assert_eq!(std::fs::metadata(&to).unwrap().len(), 60_000_000);
+        assert_eq!(there(), 1);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod window {
     use std::cell::Cell;
@@ -469,13 +574,15 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
-        VisualTestContext, Window, point, px, size,
+        Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+        ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window, point, px, size,
     };
     use serde_json::json;
 
     use super::super::super::parts::{painted_boxes, window_for_test};
-    use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
+    use super::super::super::tab_stops::session_tests::{
+        at, press_and_let_go, session, settle, tab, tab_to, tab_until,
+    };
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::root_for_test;
     use super::super::super::tooltip;
@@ -626,7 +733,7 @@ mod window {
         // Its bytes are what they are to be read into, and `cat` answers them as they are.
         let contents: &'static str = json!({ "text": text }).to_string().leak();
         let hub = hub(vec![(name, contents)].leak());
-        let (root, cx) = window(app, &hub, || Command::new("cat"));
+        let (root, cx) = window(app, &hub, || sh("cat"));
         attached(&root, cx, name);
         click(&root, cx, "attachment-chip");
         assert!(drawn(cx, "file-viewer-text"), "{name}");
@@ -1236,6 +1343,793 @@ mod window {
         assert!(drawn(cx, "panel-file-viewer"), "it can be tried again");
     }
 
+    /// A process that reads any archive as one of the same files, and takes them out: `$1` is then `take`, and `$0` is
+    /// always the number of the file. What `cat` reads is the file itself, `hello` when it is the text of the archive.
+    fn archive() -> Command {
+        sh(concat!(
+            r#"bytes=$(cat)
+            case "$1 $0 $bytes" in
+              "take 0 "*) cat '"#,
+            env!("CARGO_MANIFEST_DIR"),
+            r#"/tests/fixtures/archive/shot.png' ;;
+              "take 1 "*) printf hello ;;
+              "take 2 "*) printf 'パスワードが付いているので、開けません。' >&2; exit 4 ;;
+              "take 3 "*) printf big ;;
+              *hello) printf '{"text":"hello"}' ;;
+              *) printf '%s' '{"archive":{"files":4,"size":2048,"cut":false,"rows":[
+                {"name":"..","depth":0,"modified":null,"file":null},
+                {"name":"notes.txt","depth":1,"modified":null,"file":{"part":1,"size":5}},
+                {"name":"images","depth":0,"modified":null,"file":null},
+                {"name":"shot.png","depth":1,"modified":"2025/12/14 15:07:06","file":{"part":0,"size":98}},
+                {"name":"big.bin","depth":0,"modified":null,"file":{"part":3,"size":52428801}},
+                {"name":"secret.txt","depth":0,"modified":null,"file":{"part":2,"size":7}}
+              ]}}' ;;
+            esac"#
+        ))
+    }
+
+    fn archive_open<'a>(app: &'a mut TestAppContext, hub: &Server) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, archive);
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-archive"));
+        (root, cx)
+    }
+
+    // Conditions 1 and 2 of #727.
+    #[test]
+    fn a_file_pressed_in_an_archive_opens_over_its_list_and_closing_it_goes_back_there() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        assert!(drawn(
+            cx,
+            "file-viewer-facts ZIP ファイル · 2 B · ファイル 4 件 · 展開すると 2.0 KB"
+        ));
+
+        // A folder pressed hides what it holds, and shows it again.
+        click(&root, cx, "file-viewer-entry images");
+        assert!(!drawn(cx, "file-viewer-entry shot.png"));
+        assert!(drawn(cx, "file-viewer-entry notes.txt"));
+        click(&root, cx, "file-viewer-entry images");
+
+        let image = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                let detail = root.detail_ref().unwrap();
+                (
+                    detail.attached.as_ref().map(|image| image.name.clone()),
+                    detail.media.len(),
+                )
+            })
+        };
+        click(&root, cx, "file-viewer-entry shot.png");
+        assert_eq!(image(&root, cx), (Some("shot.png".into()), 1));
+        assert!(drawn(cx, "attached-viewer-stage"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert_eq!(image(&root, cx), (None, 0), "the image is not kept");
+        assert!(drawn(cx, "file-viewer-archive"), "the list is back");
+
+        click(&root, cx, "file-viewer-entry notes.txt");
+        assert!(drawn(cx, "file-viewer-text"));
+        click(&root, cx, "file-viewer-close");
+        assert!(drawn(cx, "file-viewer-archive"), "the list is back");
+        close(&root, cx);
+        assert!(
+            hub.routes().iter().all(|route| route.ends_with("a.zip")),
+            "the files in it are asked of no one: {:?}",
+            hub.routes()
+        );
+    }
+
+    // Conditions 4 and 5 of #727.
+    #[test]
+    fn a_file_in_an_archive_that_does_not_open_says_why_with_the_way_to_save_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        click(&root, cx, "file-viewer-entry secret.txt");
+        assert!(drawn(cx, "file-viewer-said パスワードが付いているので、開けません。"));
+        assert!(drawn(cx, "file-viewer-save"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+
+        click(&root, cx, "file-viewer-entry big.bin");
+        assert!(drawn(
+            cx,
+            "file-viewer-said 50MB を超える大きなファイルなので、中身は表示しません。「保存」を押すと、この端末に保存できます。"
+        ));
+        assert!(drawn(cx, "file-viewer-save"));
+        assert!(!drawn(cx, "file-viewer-open-elsewhere"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-archive"));
+    }
+
+    // Condition 6 of #727: `notes.txt` is in `..` there.
+    #[test]
+    fn a_file_in_an_archive_is_saved_where_the_person_picks_and_nowhere_else() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        let folder = std::env::temp_dir().join(format!("gasho-gpui-archive-{}", std::process::id()));
+        let picked = folder.join("in/picked.txt");
+        std::fs::create_dir_all(folder.join("in")).unwrap();
+
+        let saving = |root: &Entity<Root>, cx: &mut VisualTestContext, file: Option<(u64, String)>| {
+            root.update(cx, |root, _| root.detail_mut().unwrap().saving_file = file);
+            redraw(root, cx);
+        };
+        saving(&root, cx, Some((0, "another".into())));
+        click(&root, cx, "file-viewer-entry-save notes.txt");
+        assert!(drawn(cx, "file-viewer-archive"), "nor does it while another is saved");
+        assert!(!cx.did_prompt_for_new_path());
+        saving(&root, cx, None);
+
+        click(&root, cx, "file-viewer-entry-save notes.txt");
+        assert!(drawn(cx, "file-viewer-archive"), "the button does not open the file");
+        assert!(cx.did_prompt_for_new_path());
+        // Each says why it cannot be pressed: one file is saved at a time.
+        assert!(drawn(cx, "file-viewer-entry-saving notes.txt"));
+        assert!(!drawn(cx, "file-viewer-entry-saving big.bin"));
+        for (button, said) in [
+            ("file-viewer-entry-save notes.txt", "この端末に保存する"),
+            (
+                "file-viewer-entry-save big.bin",
+                "ほかのファイルを保存しています。終わったら、保存できます。",
+            ),
+        ] {
+            assert_eq!(
+                tooltip::said_over(cx, button).map(|(said, _)| said).as_deref(),
+                Some(said),
+                "{button}"
+            );
+        }
+        let to = picked.clone();
+        cx.simulate_new_path_selection(move |_| Some(to));
+        redraw(&root, cx);
+        assert_eq!(std::fs::read(&picked).unwrap(), b"hello");
+        for folder in [&folder, &folder.join("in")] {
+            assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1, "{folder:?}");
+        }
+        assert!(!drawn(cx, "file-viewer-entry-saving notes.txt"));
+        let said = format!("file-viewer-outcome 保存しました: {}", picked.display());
+        assert!(drawn(cx, said.leak()), "it is said under the list");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    // As the list of a folder in the file panel, and the buttons under the Viewer: Tab comes to each row and to its
+    // 「保存」, and a file closed gives the keys back to its row.
+    #[test]
+    fn an_archive_is_gone_through_opened_and_saved_by_the_keys_alone() {
+        let hub = hub(&[("a.zip", "PK")]);
+        READER.set(Some(archive));
+        let text = format!("見て\n@{ATTACHED}a.zip");
+        let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = session(&mut app, true, entries, json!([]));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = hub.url.clone();
+        });
+        click(&root, cx, "attachment-chip");
+        assert_eq!(at(&root, cx), "viewer:close");
+        let gone: Vec<String> = (0..13)
+            .map(|_| {
+                tab(&root, cx, false);
+                at(&root, cx)
+            })
+            .collect();
+        assert_eq!(
+            gone,
+            [
+                "viewer:archive-row-0",
+                "viewer:archive-row-1",
+                "viewer:archive-save-1",
+                "viewer:archive-row-2",
+                "viewer:archive-row-3",
+                "viewer:archive-save-3",
+                "viewer:archive-row-4",
+                "viewer:archive-save-4",
+                "viewer:archive-row-5",
+                "viewer:archive-save-5",
+                "viewer:open-elsewhere",
+                "viewer:save",
+                "viewer:close",
+            ]
+        );
+
+        // A folder is folded, and unfolded, where the keys are.
+        tab_to(&root, cx, "viewer:archive-row-0");
+        press_and_let_go(&root, cx, "enter");
+        assert!(!drawn(cx, "file-viewer-entry notes.txt"));
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, "file-viewer-entry notes.txt"));
+        assert_eq!(at(&root, cx), "viewer:archive-row-0");
+
+        for (row, opened) in [
+            ("viewer:archive-row-1", "file-viewer-text"),
+            ("viewer:archive-row-3", "attached-viewer-stage"),
+        ] {
+            tab_to(&root, cx, row);
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, opened), "{row}");
+            assert_eq!(at(&root, cx), "viewer:close", "the first of its buttons: {row}");
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer-archive"), "{row}");
+            assert_eq!(at(&root, cx), row, "it has the keys again");
+        }
+
+        tab_to(&root, cx, "viewer:archive-save-1");
+        press_and_let_go(&root, cx, "space");
+        assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+        assert!(drawn(cx, "file-viewer-archive"), "the button does not open the file");
+        assert_eq!(at(&root, cx), "viewer:archive-save-1", "it keeps the keys");
+    }
+
+    // Space goes on with what was pressed, and does not close the Viewer by the button that had the keys as it opened.
+    #[test]
+    fn what_is_pressed_in_the_list_by_the_mouse_has_the_keys_from_then() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, archive);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        assert_eq!(at(&root, cx), "viewer:close");
+        click(&root, cx, "file-viewer-entry images");
+        assert!(!drawn(cx, "file-viewer-entry shot.png"));
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, "file-viewer-entry shot.png"), "it is unfolded again");
+        click(&root, cx, "file-viewer-entry-save notes.txt");
+        assert!(cx.did_prompt_for_new_path());
+        assert_eq!(at(&root, cx), "viewer:archive-save-1");
+    }
+
+    // Tab goes on while an image is read. The buttons under what is said meanwhile go as the image comes.
+    #[test]
+    fn an_image_that_comes_takes_the_keys_from_a_button_that_goes() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, archive);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        tab_to(&root, cx, "viewer:archive-row-3");
+        cx.update(|window, cx| {
+            window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+            let detail = root.read(cx).detail_ref().expect("the session is open");
+            assert!(detail.attached.is_none(), "it is still read");
+            let save = detail.viewer_stops.get("save", cx);
+            window.focus(&save, cx);
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "attached-viewer-stage"));
+        assert_eq!(at(&root, cx), "viewer:close");
+    }
+
+    /// A process that reads any archive as one of 200 files.
+    fn many() -> Command {
+        sh(
+            r#"cat > /dev/null; printf '{"archive":{"files":200,"size":200,"cut":false,"rows":['
+            i=0
+            while [ $i -lt 200 ]; do
+              [ $i = 0 ] || printf ,
+              printf '{"name":"%s.txt","depth":0,"modified":null,"file":{"part":%s,"size":1}}' $i $i
+              i=$((i + 1))
+            done
+            printf ']}}'"#,
+        )
+    }
+
+    #[test]
+    fn a_row_out_of_view_is_brought_into_it_as_the_keys_come_to_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, many);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        assert_eq!(at(&root, cx), "viewer:close");
+        assert!(
+            !drawn(cx, "file-viewer-entry 100.txt"),
+            "only the rows in view are made"
+        );
+        for back in ["viewer:save", "viewer:open-elsewhere", "viewer:archive-save-199"] {
+            tab(&root, cx, true);
+            assert_eq!(at(&root, cx), back);
+        }
+        let list = cx.debug_bounds("file-viewer-archive").expect("the list is drawn");
+        let save = cx
+            .debug_bounds("file-viewer-entry-save 199.txt")
+            .expect("the button is drawn");
+        assert!(
+            save.top() >= list.top() && save.bottom() <= list.bottom(),
+            "{save:?} in {list:?}"
+        );
+        for _ in 0..4 {
+            tab(&root, cx, false);
+        }
+        assert_eq!(at(&root, cx), "viewer:archive-row-0");
+        let row = cx.debug_bounds("file-viewer-entry 0.txt").expect("the row is drawn");
+        assert!(
+            row.top() >= list.top() && row.bottom() <= list.bottom(),
+            "{row:?} in {list:?}"
+        );
+    }
+
+    // The rows go under the edge of the list as it is scrolled: a button is seen with the row it is of.
+    #[test]
+    fn the_keys_gone_back_to_a_button_bring_its_whole_row_into_view() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, many);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        // 「保存」 and 「別のアプリで開く」, then the button and the row of each file, from the last on.
+        for _ in 0..71 {
+            tab(&root, cx, true);
+        }
+        assert_eq!(at(&root, cx), "viewer:archive-save-165");
+        let list = cx.debug_bounds("file-viewer-archive").expect("the list is drawn");
+        let row = cx.debug_bounds("file-viewer-entry 165.txt").expect("the row is drawn");
+        assert!(row.top() >= list.top(), "{row:?} in {list:?}");
+    }
+
+    // As with the mouse alone: Tab goes on from the folder, not from the first button of the Viewer.
+    #[test]
+    fn a_folder_folded_by_the_mouse_takes_the_keys_from_the_row_that_had_them() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, archive);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        // Two of the file in it, which go with it, and one of a file after it.
+        for control in ["viewer:archive-row-3", "viewer:archive-save-3", "viewer:archive-row-4"] {
+            tab_to(&root, cx, control);
+            click(&root, cx, "file-viewer-entry images");
+            assert!(!drawn(cx, "file-viewer-entry shot.png"));
+            assert_eq!(at(&root, cx), "viewer:archive-row-2", "from {control}");
+            click(&root, cx, "file-viewer-entry images");
+        }
+    }
+
+    /// Presses `selector` for the `click_count`th time in a row.
+    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str, click_count: usize) {
+        let position = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+            .center();
+        press_at(root, cx, position, click_count);
+    }
+
+    fn press_at(root: &Entity<Root>, cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+        cx.simulate_event(MouseDownEvent {
+            position,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count,
+        });
+        redraw(root, cx);
+    }
+
+    // The list of the archive opened is under the pointer by the second of the clicks.
+    #[test]
+    fn a_double_click_on_an_archive_in_an_archive_opens_nothing_of_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"bytes=$(cat)
+                row() { printf '{"archive":{"files":1,"size":5,"cut":false,"rows":[%s]}}' "$1"; }
+                case "$1 $0 $bytes" in
+                  "take 0 "*) printf inner ;;
+                  "take 1 "*) printf hello ;;
+                  *inner) row '{"name":"inside","depth":0,"modified":null,"file":null},
+                    {"name":"a.txt","depth":1,"modified":null,"file":{"part":1,"size":5}}' ;;
+                  *hello) printf '{"text":"hello"}' ;;
+                  *) row '{"name":"inner.zip","depth":0,"modified":null,"file":{"part":0,"size":5}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        press(&root, cx, "file-viewer-entry inner.zip", 1);
+        press(&root, cx, "file-viewer-entry inside", 2);
+        assert!(drawn(cx, "file-viewer-entry a.txt"), "the folder is not folded");
+        // One that begins on the list folds, and unfolds.
+        press(&root, cx, "file-viewer-entry inside", 1);
+        assert!(!drawn(cx, "file-viewer-entry a.txt"));
+        press(&root, cx, "file-viewer-entry inside", 2);
+        assert!(drawn(cx, "file-viewer-entry a.txt"));
+        press(&root, cx, "file-viewer-entry a.txt", 1);
+        assert!(drawn(cx, "file-viewer-text"));
+    }
+
+    // The text opened is under the pointer by then: a link there would open the browser.
+    #[test]
+    fn a_double_click_on_a_file_in_an_archive_presses_nothing_of_what_opens() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"bytes=$(cat)
+                case "$1 $bytes" in
+                  "take "*) printf hello ;;
+                  *hello) printf '{"text":"hello"}' ;;
+                  *) printf '%s' '{"archive":{"files":1,"size":5,"cut":false,"rows":[
+                    {"name":"a.txt","depth":0,"modified":null,"file":{"part":0,"size":5}}]}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        press(&root, cx, "file-viewer-entry a.txt", 1);
+        let word = pane(&root, cx, |pane| pane.picks[0].place_in(0, 1)).expect("the text is drawn");
+        press_at(&root, cx, word, 2);
+        assert_eq!(copied(cx).as_deref(), Some(""), "the second of the clicks");
+        // One that begins on the text picks its word.
+        press_at(&root, cx, word, 1);
+        press_at(&root, cx, word, 2);
+        assert_eq!(copied(cx).as_deref(), Some("hello"));
+    }
+
+    // The archive under the file has its 「閉じる」 where the file's was.
+    #[test]
+    fn closing_a_file_twice_at_a_stroke_leaves_its_archive_open() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        let key = |cx: &mut VisualTestContext, is_held: bool| {
+            cx.simulate_event(KeyDownEvent {
+                keystroke: Keystroke::parse("escape").unwrap(),
+                is_held,
+                prefer_character_input: false,
+            });
+            redraw(&root, cx);
+        };
+        for by_key in [false, true] {
+            click(&root, cx, "file-viewer-entry notes.txt");
+            assert!(drawn(cx, "file-viewer-text"));
+            for again in [false, true] {
+                if by_key {
+                    key(cx, again);
+                } else {
+                    press(&root, cx, "file-viewer-close", 1 + usize::from(again));
+                }
+                assert!(drawn(cx, "file-viewer-archive"), "by a key: {by_key}, again: {again}");
+            }
+        }
+        press(&root, cx, "file-viewer-close", 1);
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // As in Gasho: what is under the palette closes as well while the key is held.
+    #[test]
+    fn an_image_of_the_conversation_still_closes_by_a_key_held_down() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, cx| {
+            root.open_attached_image("/repo/shot.png".into(), "shot.png".into(), cx);
+            root.palette = Some(0);
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "attached-viewer-stage"));
+        for is_held in [false, true] {
+            assert!(drawn(cx, "attached-viewer-stage"), "held: {is_held}");
+            cx.simulate_event(KeyDownEvent {
+                keystroke: Keystroke::parse("escape").unwrap(),
+                is_held,
+                prefer_character_input: false,
+            });
+            redraw(&root, cx);
+        }
+        assert!(!drawn(cx, "attached-viewer-stage"));
+    }
+
+    // The header alone tells of 40000 × 40000 pixels, 6 GB as they are decoded, which this process would hold; and of
+    // one 20000 pixels high, which the GPU takes nowhere and nothing would be seen of.
+    #[test]
+    fn an_image_too_large_to_be_shown_is_not_decoded() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                case "$1 $0" in
+                  "take 0")
+                    printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\234\100\000\000\234\100\010\000\000\000\000tgQ\331'
+                    printf '\000\000\000\000IDAT5\257\006\036' ;;
+                  "take 1")
+                    printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\116\040\010\000\000\000\000\342\272C\342'
+                    printf '\000\000\000\000IDAT5\257\006\036' ;;
+                  *) printf '%s' '{"archive":{"files":2,"size":90,"cut":false,"rows":[
+                    {"name":"huge.png","depth":0,"modified":null,"file":{"part":0,"size":45}},
+                    {"name":"tall.png","depth":0,"modified":null,"file":{"part":1,"size":45}}]}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        for image in ["file-viewer-entry huge.png", "file-viewer-entry tall.png"] {
+            click(&root, cx, image);
+            assert!(
+                drawn(cx, "file-viewer-said 画像が大きすぎるので、表示しません。"),
+                "{image}"
+            );
+            assert!(drawn(cx, "file-viewer-save"), "it can be saved: {image}");
+            root.read_with(cx, |root, _| assert_eq!(root.detail_ref().unwrap().media.len(), 0));
+            click(&root, cx, "file-viewer-close");
+        }
+    }
+
+    // A GIF whose last byte is missing is shown, as in a browser. One cut short in its picture is broken, and so is one
+    // whose picture is larger than itself, 17 GB as it is decoded. An iPhone's photo that is called a JPEG is neither.
+    #[test]
+    fn an_image_is_shown_as_far_as_it_can_be_read_or_it_is_said_why_not() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                gif='GIF89a\001\000\001\000\200\000\000\377\000\000\000\000\377\054\000\000\000\000'
+                case "$1 $0" in
+                  "take 0") printf "$gif"'\001\000\001\000\000\002\002\104\001\000' ;;
+                  "take 1") printf "$gif"'\001\000\001\000\000\002\002' ;;
+                  "take 2") printf "$gif"'\377\377\377\377\000\002\002\104\001\000\073' ;;
+                  "take 3") printf '\000\000\000\030ftypheic\000\000\000\000mif1heic' ;;
+                  *) printf '%s' '{"archive":{"files":4,"size":120,"cut":false,"rows":[
+                    {"name":"end.gif","depth":0,"modified":null,"file":{"part":0,"size":34}},
+                    {"name":"half.gif","depth":0,"modified":null,"file":{"part":1,"size":31}},
+                    {"name":"wide.gif","depth":0,"modified":null,"file":{"part":2,"size":35}},
+                    {"name":"photo.jpg","depth":0,"modified":null,"file":{"part":3,"size":24}}]}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        let broken = "file-viewer-said 画像を表示できませんでした。壊れている可能性があります。";
+        for (file, seen) in [
+            ("file-viewer-entry end.gif", "attached-viewer-stage"),
+            ("file-viewer-entry half.gif", broken),
+            ("file-viewer-entry wide.gif", broken),
+            (
+                "file-viewer-entry photo.jpg",
+                "file-viewer-said この形式の中身は表示できません。",
+            ),
+        ] {
+            click(&root, cx, file);
+            assert!(drawn(cx, seen), "{file}");
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+        }
+    }
+
+    // A picture saved from a page often has the extension of another format.
+    #[test]
+    fn an_image_opens_as_what_it_is_whatever_its_extension() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(concat!(
+                r#"cat > /dev/null
+                case "$1 $0" in
+                  "take 0") cat '"#,
+                env!("CARGO_MANIFEST_DIR"),
+                r#"/tests/fixtures/archive/shot.png' ;;
+                  "take 1") # A BMP of one pixel.
+                    printf 'BM\072\000\000\000\000\000\000\000\066\000\000\000\050\000\000\000'
+                    printf '\001\000\000\000\001\000\000\000\001\000\030\000\000\000\000\000\004\000\000\000'
+                    printf '\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\377\000' ;;
+                  *) printf '%s' '{"archive":{"files":2,"size":156,"cut":false,"rows":[
+                    {"name":"shot.jpg","depth":0,"modified":null,"file":{"part":0,"size":98}},
+                    {"name":"dot.png","depth":0,"modified":null,"file":{"part":1,"size":58}}]}}' ;;
+                esac"#
+            ))
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        for image in ["file-viewer-entry shot.jpg", "file-viewer-entry dot.png"] {
+            click(&root, cx, image);
+            assert!(drawn(cx, "attached-viewer-stage"), "{image}");
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+        }
+    }
+
+    // The window's dark ground, which fades in as the Viewer opens over the conversation, stays as the image takes the
+    // list's place and as the list comes back: the conversation would flash between them.
+    #[test]
+    fn the_conversation_is_not_seen_between_an_archive_and_an_image_of_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        let dark = |cx: &mut VisualTestContext| {
+            painted_boxes(cx)
+                .iter()
+                .any(|b| b.bounds.size == size(px(1400.), px(900.)) && b.ground == 0x0000_00e6)
+        };
+        assert!(!dark(cx), "it fades in");
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        assert!(dark(cx));
+        click(&root, cx, "file-viewer-entry shot.png");
+        assert!(drawn(cx, "attached-viewer-stage"));
+        assert!(dark(cx), "the image over the list");
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-archive"));
+        assert!(dark(cx), "the list again");
+    }
+
+    // The file is saved as its archive, gone back to, is on the screen.
+    #[test]
+    fn what_came_of_saving_a_file_closed_since_is_said_over_its_archive() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        let folder = std::env::temp_dir().join(format!("gasho-gpui-closed-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let picked = folder.join("big.bin");
+        let said: &'static str = format!("file-viewer-outcome 保存しました: {}", picked.display()).leak();
+        for another in [false, true] {
+            click(&root, cx, "file-viewer-entry big.bin");
+            click(&root, cx, "file-viewer-save");
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-archive"));
+            if another {
+                click(&root, cx, "file-viewer-entry notes.txt");
+            }
+            let to = picked.clone();
+            cx.simulate_new_path_selection(move |_| Some(to));
+            redraw(&root, cx);
+            assert_eq!(std::fs::read(&picked).unwrap(), b"big");
+            if another {
+                assert!(drawn(cx, "file-viewer-text"));
+                assert!(!drawn(cx, said), "it is not of the file open");
+                cx.simulate_keystrokes("escape");
+                redraw(&root, cx);
+            }
+            assert!(drawn(cx, said), "another opened since: {another}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// How far down the list open in the Viewer is scrolled, and how far it can be.
+    fn list_scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
+        root.read_with(cx, |root, _| {
+            match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
+                Stage::Archive(pane) => (-pane.scroll.offset().y, pane.scroll.max_offset().y),
+                _ => panic!("an archive is open"),
+            }
+        })
+    }
+
+    // As a text's: whatever of the Viewer has the focus.
+    #[test]
+    fn the_keys_scroll_the_list_of_an_archive() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, many);
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        let (_, end) = list_scrolled(&root, cx);
+        assert!(end > px(5000.), "{end:?}");
+        let mut press = |keys: &str| {
+            cx.simulate_keystrokes(keys);
+            redraw(&root, cx);
+            list_scrolled(&root, cx).0
+        };
+        let line = press("down");
+        assert!(line > px(0.), "a line");
+        assert!(press("pagedown") > line + px(200.), "a page");
+        assert_eq!(press("pageup"), line, "and back");
+        assert_eq!(press("up"), px(0.));
+        assert_eq!(press("end"), end);
+        assert_eq!(press("home"), px(0.));
+    }
+
+    #[test]
+    fn the_keys_do_not_scroll_the_list_under_an_image_of_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        cx.simulate_resize(size(px(1400.), px(260.)));
+        redraw(&root, cx);
+        assert!(list_scrolled(&root, cx).1 > px(0.), "it is higher than its box");
+        click(&root, cx, "file-viewer-entry shot.png");
+        assert!(drawn(cx, "attached-viewer-stage"));
+        let before = list_scrolled(&root, cx).0;
+        cx.simulate_keystrokes("end");
+        redraw(&root, cx);
+        assert_eq!(list_scrolled(&root, cx).0, before);
+    }
+
+    // On Windows the window's own buttons are at its top right, over everything: the × of the image was under theirs,
+    // and one pressed again where the first was ended the app.
+    #[test]
+    fn an_image_in_an_archive_is_closed_where_its_archive_is() {
+        let hub = hub(&[("a.zip", "PK")]);
+        for shown in [false, true] {
+            window_controls::show_for_test(shown);
+            let mut app = TestAppContext::single();
+            let (root, cx) = archive_open(&mut app, &hub);
+            let close = cx.debug_bounds("file-viewer-close").expect("the archive's");
+            click(&root, cx, "file-viewer-entry shot.png");
+            let image = cx.debug_bounds("attached-viewer-close").expect("the image's");
+            assert_eq!(image, close, "beside the window's own: {shown}");
+        }
+        window_controls::show_for_test(false);
+    }
+
+    // As one opened from the conversation: from its top, with the lines of its code from their start.
+    #[test]
+    fn the_code_of_a_markdown_in_an_archive_is_shown_from_its_start_each_time_one_is_opened() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"bytes=$(cat)
+                case "$1 $bytes" in
+                  "take "*) printf code ;;
+                  *code) printf '{"text":"```\\n%s\\n```"}' "$(printf '%0600d' 0)" ;;
+                  *) printf '%s' '{"archive":{"files":1,"size":4,"cut":false,"rows":[
+                    {"name":"notes.md","depth":0,"modified":null,"file":{"part":0,"size":4}}]}}' ;;
+                esac"#)
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        let code = |cx: &mut VisualTestContext| {
+            click(&root, cx, "file-viewer-entry notes.md");
+            root.read_with(cx, |root, cx| {
+                let stops = &root.detail_ref().unwrap().viewer_stops;
+                stops.stop("file-viewer-0-code", cx).scroll().clone()
+            })
+        };
+        let lines = code(cx);
+        assert!(lines.max_offset().x > px(200.), "it is wider than the window");
+        lines.set_offset(point(px(-200.), px(0.)));
+        redraw(&root, cx);
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-archive"));
+        let lines = code(cx);
+        assert!(lines.max_offset().x > px(200.), "it is drawn again");
+        assert_eq!(lines.offset().x, px(0.));
+    }
+
+    #[test]
+    fn a_name_cut_short_is_said_whole_and_one_in_deep_folders_has_room_in_a_narrow_window() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(concat!(
+                r#"cat > /dev/null; printf '%s' '{"archive":{"files":1,"size":5,"cut":false,"rows":["#,
+                r#"{"name":"ApplicationConfiguration.java","depth":12,"modified":"2025/12/14 15:07:06","file":{"part":0,"size":5}}"#,
+                r#"]}}'"#
+            ))
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        const NAME: &str = "file-viewer-entry-name ApplicationConfiguration.java";
+        for width in [400., 640., 720.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            redraw(&root, cx);
+            let name = cx.debug_bounds(NAME).expect("the name is drawn").size.width;
+            assert!(name >= px(100.), "{name:?} in a window {width} wide");
+            assert_eq!(
+                tooltip::said_over(cx, NAME).map(|(said, _)| said).as_deref(),
+                Some("ApplicationConfiguration.java")
+            );
+        }
+    }
+
     // A tooltip comes by where its part is, whatever lies over the part: the one of a file pressed before it came
     // (under 500 ms) is not drawn over the Viewer that the press opened.
     #[test]
@@ -1277,6 +2171,35 @@ mod window {
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer"));
         assert!(!drawn(cx, "tooltip"));
+    }
+
+    // The keys alone open both, the pointer still on the file in the conversation.
+    #[test]
+    fn a_tooltip_under_an_archive_does_not_come_back_over_an_image_of_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, archive);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        let chip = cx.debug_bounds("sent-file-chip").expect("the chip is drawn").center();
+        cx.simulate_mouse_move(chip, None, Modifiers::none());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        assert!(drawn(cx, "tooltip"));
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), None, cx);
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "tooltip"), "over the list");
+        tab_to(&root, cx, "viewer:archive-row-3");
+        press_and_let_go(&root, cx, "enter");
+        redraw(&root, cx);
+        assert!(drawn(cx, "attached-viewer-stage"));
+        assert!(!drawn(cx, "tooltip"), "over the image");
+        assert_eq!(
+            tooltip::said_over(cx, "attached-viewer-close").map(|(said, _)| said),
+            Some("閉じる（Esc）".to_owned())
+        );
     }
 
     // The button that lists the messages sent comes over the conversation read to its end, and is not drawn over the
@@ -1647,7 +2570,7 @@ mod window {
             let contents: &'static str = json!({ "text": text }).to_string().leak();
             let hub = hub(vec![(name, contents)].leak());
             let mut app = TestAppContext::single();
-            let (root, cx) = window(&mut app, &hub, || Command::new("cat"));
+            let (root, cx) = window(&mut app, &hub, || sh("cat"));
             attached(&root, cx, name);
             click(&root, cx, "attachment-chip");
             assert!(drawn(cx, "file-viewer-said 空のファイルです。"), "{name}");

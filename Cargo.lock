@@ -2091,6 +2091,7 @@ dependencies = [
  "async-channel",
  "egpui",
  "embed-resource",
+ "encoding_rs",
  "flate2",
  "futures",
  "gasho-gpui-just-chat",
@@ -2101,6 +2102,7 @@ dependencies = [
  "http",
  "icu_normalizer",
  "icu_segmenter",
+ "image",
  "indexmap",
  "js-sys",
  "libc",
@@ -2111,6 +2113,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sevenz-rust2",
  "sha2 0.11.3",
  "tar",
  "tokio",
@@ -3453,6 +3456,12 @@ dependencies = [
  "lyon_geom",
  "num-traits",
 ]
+
+[[package]]
+name = "lzma-rust2"
+version = "0.26.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77b1ef24c57b441d91c7f70c72848ba55b1cf17838843d0a4ea75a9115284221"
 
 [[package]]
 name = "mac-notification-sys"
@@ -5377,6 +5386,18 @@ dependencies = [
  "itoa",
  "ryu",
  "serde",
+]
+
+[[package]]
+name = "sevenz-rust2"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18e57bd0f008a91a24392b2203960371e8b505bf226a4745bab1b10c0dad2781"
+dependencies = [
+ "crc32fast",
+ "js-sys",
+ "lzma-rust2",
+ "wasm-bindgen",
 ]
 
 [[package]]

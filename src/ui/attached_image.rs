@@ -20,7 +20,7 @@ use super::dock_panel::panel_button;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
 use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
-use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
+use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip, window_controls};
 
 /// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
 const UNREADABLE: &str =
@@ -36,6 +36,21 @@ pub struct AttachedViewer {
     stage: Option<Bounds<Pixels>>,
     /// Where the pointer was as the image is dragged.
     drag: Option<gpui::Point<Pixels>>,
+    /// It takes the place of a file open over the window (`file_viewer.rs`), and gives it back.
+    pub(super) in_file: bool,
+}
+
+impl AttachedViewer {
+    pub(super) fn new(path: String, name: String, in_file: bool) -> Self {
+        Self {
+            path,
+            name,
+            in_file,
+            view: None,
+            stage: None,
+            drag: None,
+        }
+    }
 }
 
 /// What the viewer shows in the image's place while it has none to show: nothing while it is read (gasho-web's image is
@@ -90,13 +105,7 @@ impl Root {
         };
         let read = online && matches!(detail.media.get(&path), None | Some(MediaEntry::Failed));
         detail.viewer = None;
-        detail.attached = Some(AttachedViewer {
-            path: path.clone(),
-            name,
-            view: None,
-            stage: None,
-            drag: None,
-        });
+        detail.attached = Some(AttachedViewer::new(path.clone(), name, false));
         if read {
             self.spawn_media(path, cx);
         }
@@ -307,7 +316,7 @@ pub(super) fn render(
         // In the colour of the line it is in.
         let fit = panel_button("attached-viewer-fit", true)
             .debug_selector(|| "attached-viewer-fit".into())
-            .tooltip(tooltip::text("画像の全体が収まる大きさに戻す"))
+            .tooltip(tooltip::said("画像の全体が収まる大きさに戻す".into(), viewer.in_file))
             .child(icon("maximize", 14., MUTED_FG()))
             .child("全体を表示");
         div()
@@ -329,7 +338,7 @@ pub(super) fn render(
                     .child(
                         div()
                             .id("attached-viewer-scale")
-                            .tooltip(tooltip::text("倍率"))
+                            .tooltip(tooltip::said("倍率".into(), viewer.in_file))
                             .child(format!("{}%", (view.scale * 100.).round())),
                     )
                     .child(
@@ -342,7 +351,8 @@ pub(super) fn render(
     });
     let close = div()
         .id("attached-viewer-close")
-        .tooltip(tooltip::text("閉じる（Esc）"))
+        .debug_selector(|| "attached-viewer-close".into())
+        .tooltip(tooltip::said("閉じる（Esc）".into(), viewer.in_file))
         .size(px(36.))
         .flex()
         .items_center()
@@ -364,11 +374,15 @@ pub(super) fn render(
                 .items_center()
                 .gap_1()
                 .px(px(if wide { 12. } else { 8. }))
+                // As the file's: it ends where the window's own buttons begin.
+                .when(viewer.in_file && window_controls::shown(), |b| {
+                    b.pr(px(window_controls::WIDTH + 8.))
+                })
                 .py(px(6.))
                 .child(
                     div()
                         .id("attached-viewer-title")
-                        .tooltip(tooltip::text(viewer.path.clone()))
+                        .tooltip(tooltip::said(viewer.path.clone().into(), viewer.in_file))
                         .flex_1()
                         .min_w_0()
                         .truncate()
@@ -396,18 +410,25 @@ pub(super) fn render(
                 .child(div().flex().flex_col().gap_2().child(stage).children(info))
                 .scrollbars(),
         );
+    // By the names of the file's, what it takes the place of goes on: it does not fade in anew, the conversation seen
+    // through it.
+    let [backdrop, over, entrance] = if viewer.in_file {
+        ["file-viewer-backdrop", "file-viewer", "file-viewer-enter"]
+    } else {
+        ["attached-viewer-backdrop", "attached-viewer", "attached-viewer-enter"]
+    };
     enter::backdrop(
-        "attached-viewer-backdrop",
+        backdrop,
         super::touch::to_edges(
             div()
-                .id("attached-viewer")
+                .id(over)
                 .absolute()
                 .inset_0()
                 .occlude()
                 .flex()
                 .flex_col()
                 .text_color(rgba(0xffffffff))
-                .child(enter::fade_in("attached-viewer-enter", shown)),
+                .child(enter::fade_in(entrance, shown)),
             px(0.),
         ),
         rgba(0x000000e6),

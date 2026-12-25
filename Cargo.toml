@@ -40,6 +40,9 @@ web-time = "1.1"
 # What Gasho does itself on a computer, and asks the page for on the web (src/web_host.rs, docs/web-host.md): HTTP, the
 # WebSocket and the desktop notifications; and the app parts and the app's own updates, which do not run there.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs): the version gpui 0.3.0
+# already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
+encoding_rs = { version = "0.8", optional = true }
 # flate2, sha2, tar and zip check and unpack the app's own updates (src/self_update.rs), as Gasho.Installer does: flate2 and
 # sha2 at the versions gpui 0.3.0 already brings in Cargo.lock.
 flate2 = "1.1"
@@ -51,11 +54,17 @@ futures = { version = "0.3", optional = true }
 # cache of compiled components), from Gasho.Daemon's main at #1175's merge. Gasho Canary's alone (the trial feature
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "c2bc7c0781adb3318ecfa786a1ec6cbf3d1aa3fc", optional = true }
+# How large an image of an archive is once decoded, and the frames of a GIF of it (src/ui/file_viewer/inner.rs): the
+# version and the formats gpui 0.3.0 already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
+image = { version = "0.25", default-features = false, optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
 polling = "3.12"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# A 7z in the Viewer (src/ui/file_viewer/archive.rs), only read: LZMA and LZMA2, which 7-Zip writes unless told
+# otherwise, and no password. Gasho Canary's alone, as the Viewer.
+sevenz-rust2 = { version = "0.29", default-features = false, optional = true }
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 # The runtime an app part's store runs on, a thread of its own each (src/app_part.rs): wasmtime-wasi's files, sockets
@@ -126,7 +135,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:encoding_rs", "dep:gasho-wasm-host", "dep:futures", "dep:image", "dep:sevenz-rust2", "dep:tokio"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

@@ -58,7 +58,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | tab-question-bubble | Canary だけのモジュール（`ui/question_bubble.rs`・`question_bubbles.rs`） | 質問を待つセッションのタブの下の「✋質問」 |
 | add-repo | Canary だけのモジュール（`ui/sidebar/add_repo.rs`） | サイドバーの「リポジトリを追加」のボタンとパネル（登録・clone・読めないリポジトリの登録の解除）と、worktree の行のメニューの「登録を外す…」。「リポジトリの登録」のダイアログは開かない |
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
-| file-viewer | Canary だけのモジュール（`ui/file_viewer.rs`・`ui/file_viewer/`） | ファイルのパネル・Claude が送ったファイル・会話の添付の、画像のほかのファイルを、窓全体の Viewer で開く。中身を読み解く処理は、同じ実行ファイルを `--read-file` で起動した別のプロセスで動かす。ページで動く Gasho Canary（[web-host.md](web-host.md)）は、別のプロセスを起動できないので持たない |
+| file-viewer | Canary だけのモジュール（`ui/file_viewer.rs`・`ui/file_viewer/`） | ファイルのパネル・Claude が送ったファイル・会話の添付の、画像のほかのファイルを、窓全体の Viewer で開く。中身を読み解く処理は、同じ実行ファイルを `--read-file` で起動した別のプロセスで動かす。圧縮ファイル（zip・tar.gz・7z）は、中のファイルの一覧を見せ、押したファイルを `--take-file` で起動した別のプロセスで取り出して、同じ Viewer で開くか保存する。ページで動く Gasho Canary（[web-host.md](web-host.md)）は、別のプロセスを起動できないので持たない |
 | theme-setting | Canary だけのモジュール（`ui/settings/themes.rs`・`ui/theme/builtin.rs`） | 設定の「表示」の「テーマ」（Gasho（標準）・ayu Dark・VS Code Dark 2026）。テーマのプラグインの値は画面の色に当てない |
 | sidebar-tiles | Canary だけのモジュール（`ui/sidebar/tiles.rs`・`ui/settings/item_look.rs`） | サイドバーの上の項目を、アイコンだけのタイルで出す設定（設定 › サイドバーの「サイドバーの項目の表示」）と、そのタイル |
 | sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
