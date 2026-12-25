@@ -10,9 +10,10 @@
 //! which gpui's easing must not, so a spring's animation runs linearly and its animator asks the spring where it is
 //! ([`SpringRun::at`]).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::Animation;
+use web_time::Instant;
 
 /// A CSS `cubic-bezier(x1, y1, x2, y2)` timing function: from (0, 0) to (1, 1), pulled towards the two points.
 #[derive(Clone, Copy, Debug, PartialEq)]

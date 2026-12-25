@@ -85,7 +85,14 @@ fn offset_in(zone: Option<&windows::Win32::System::Time::DYNAMIC_TIME_ZONE_INFOR
     Some((local as i64 - utc as i64) / PER_SECOND)
 }
 
-#[cfg(not(any(unix, windows)))]
+/// The browser's, which JavaScript tells in minutes west of UTC.
+#[cfg(target_family = "wasm")]
+fn system_offset(at: i64) -> Option<i64> {
+    let minutes = js_sys::Date::new(&(at as f64 * 1000.).into()).get_timezone_offset();
+    minutes.is_finite().then_some(-(minutes * 60.) as i64)
+}
+
+#[cfg(not(any(unix, windows, target_family = "wasm")))]
 fn system_offset(_at: i64) -> Option<i64> {
     None
 }

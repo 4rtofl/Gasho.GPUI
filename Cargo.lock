@@ -1855,6 +1855,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "filetime"
+version = "0.2.30"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1255e7a9f1902190d4c10a75f2f7f495d3d3ce13e9ba26e6c48683a0f4dbed7"
+dependencies = [
+ "cfg-if",
+ "libc",
+]
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2143,14 +2153,18 @@ dependencies = [
  "cfb",
  "egpui",
  "embed-resource",
+ "flate2",
  "futures",
  "gasho-gpui-just-chat",
  "gasho-wasm-host",
  "gpui",
  "gpui_platform",
+ "gpui_platform_web",
+ "http",
  "icu_normalizer",
  "icu_segmenter",
  "indexmap",
+ "js-sys",
  "libc",
  "markdown",
  "notify-rust",
@@ -2159,14 +2173,22 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
+ "tar",
  "tokio",
+ "ttf-parser",
  "tungstenite",
  "ureq",
  "url",
  "usvg",
  "vt100",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "webpki-roots 1.0.12",
  "windows 0.61.3",
+ "zip",
 ]
 
 [[package]]
@@ -2174,6 +2196,7 @@ name = "gasho-gpui-just-chat"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "web-time",
 ]
 
 [[package]]
@@ -2634,7 +2657,6 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm_thread",
  "web-sys",
  "web-time",
 ]
@@ -2734,7 +2756,6 @@ dependencies = [
  "futures",
  "parking_lot",
  "rand 0.9.5",
- "wasm_thread",
  "web-time",
 ]
 
@@ -5770,6 +5791,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
+]
+
+[[package]]
 name = "target-features"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6482,18 +6513,6 @@ dependencies = [
  "indexmap",
  "wasm-encoder",
  "wasmparser",
-]
-
-[[package]]
-name = "wasm_thread"
-version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7516db7f32decdadb1c3b8deb1b7d78b9df7606c5cc2f6241737c2ab3a0258e"
-dependencies = [
- "futures",
- "js-sys",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]

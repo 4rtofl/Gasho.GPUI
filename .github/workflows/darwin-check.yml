@@ -1,0 +1,117 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The macOS check of a commit: the lints and the tests of both apps, as ci.yml's on Linux and Windows, then Gasho
+# Canary and Gasho signed, packed and started. Called for every push to main and for a branch when asked (macos.yml),
+# and by a release of a commit that has no result (macos-gate.yml); never for a pull request, whose checks would then
+# wait for a macOS runner (4rtofl/Gasho.Epic#1549).
+#
+# It runs the scripts of the commit it checks: for a release that is an older commit than this file's, so a step added
+# here must work with those of the commits still to be released.
+#
+# The code of the dependencies runs here, so it is given no secret and may only read (4rtofl/Gasho.Epic#1331).
+name: macOS check
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to check; the caller's own when empty
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  darwin:
+    name: darwin-arm64
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # A release's check too runs on refs/heads/main, but of another commit.
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+          workspaces: |
+            .
+            wasm-probe
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: clippy (canary)
+        run: cargo clippy --all-targets --locked --features canary -- -D warnings
+      # The tests' app part (wasm-probe), as on Linux: the app parts run with the code wasmtime compiles for each
+      # platform (4rtofl/Gasho.GPUI#631's completion condition 11).
+      - name: the tests' component
+        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
+      - name: test
+        run: cargo test --locked
+      - name: test (canary)
+        run: cargo test --locked --features canary
+      # darwin-arm64's gasho-gpui, and Gasho Canary.app made of it (scripts/app.ts), signed as the release signs them
+      # (scripts/sign.ts), with the hardened runtime, but with a certificate made for the run (a trial): Developer ID's
+      # is a secret of the release alone (release-build.yml). A dev build, with the dependencies the test built, in a few
+      # minutes: only the profile differs from the release's, and it is signed and checked the same way
+      # (scripts/native.ts). Unpacked from its archive, it is started paired with a stand-in gasho-hub, and must connect,
+      # open its window and keep running under the hardened runtime (scripts/check-launch.ts); so is the app, from its
+      # zip. First Gasho Canary, as the release of every 15 minutes builds it (release.yml) and as the app parts of plugin
+      # API 2 need (the trial feature wasm-plugins): its dependencies are the canary test's.
+      - name: sign
+        run: node --test scripts/sign.test.ts
+      - name: native (trial)
+        run: node scripts/native.ts
+        env:
+          GASHO_SIGNING: trial
+          GASHO_NATIVE_PROFILE: dev
+          GASHO_NATIVE_FEATURES: canary
+      - name: archive
+        run: node scripts/pack.ts && node scripts/check-release.ts
+        env:
+          GASHO_SIGNING_REQUIRED: trial
+          GASHO_NATIVE_FEATURES: canary
+      - name: launch
+        run: |
+          mkdir -p dist/launch
+          tar -xzf dist/release/gasho-gpui-darwin-arm64.tar.gz -C dist/launch
+          node scripts/check-launch.ts dist/launch/gasho-gpui
+          ditto -x -k dist/release/gasho-gpui-darwin-arm64.zip dist/launch
+          node scripts/check-launch.ts "dist/launch/Gasho Canary.app/Contents/MacOS/gasho-gpui"
+      # The signed gasho-gpui (Gasho Canary) runs an app part, with the code wasmtime compiles, under the hardened
+      # runtime: its entitlements let it (scripts/gasho-gpui.entitlements). It draws the tests' component's view and
+      # handles an event of it (`gasho-gpui wasm-check`). This Mac runs it without allow-unsigned-executable-memory too,
+      # which a Mac with System Integrity Protection on does not (4rtofl/Gasho.Epic#1319): csrutil says which this one
+      # is, and sign.test.ts checks the entitlements. So does the app, which is signed on its own.
+      - name: wasm (signed)
+        run: |
+          csrutil status
+          for program in dist/launch/gasho-gpui "dist/launch/Gasho Canary.app/Contents/MacOS/gasho-gpui"; do
+            codesign -d --entitlements - "$program"
+            out=$("$program" wasm-check "$GASHO_APP_PROBE")
+            echo "$out"
+            node -e 'const v = JSON.parse(process.argv[1]); if (!v.tree?.nodes?.length) throw new Error("no tree");' "$out"
+          done
+      # Then Gasho, the same way, as stable.yml builds it: with its app, Gasho.app. It has no wasmtime, and so no app part
+      # to run (docs/canary.md). Last: it takes the place of Gasho Canary's in dist/. A commit from before Gasho could be
+      # released has no Gasho.app, and may still be one that Gasho Canary's release checks here.
+      - name: Gasho.app
+        run: |
+          if [ ! -f scripts/stable.ts ]; then
+            echo "::notice::a commit from before Gasho (Stable) could be released: there is no Gasho.app to check"
+            exit 0
+          fi
+          node scripts/native.ts
+          node scripts/pack.ts && node scripts/check-release.ts
+          rm -rf dist/launch && mkdir -p dist/launch
+          ditto -x -k dist/release/gasho-gpui-darwin-arm64.zip dist/launch
+          node scripts/check-launch.ts "dist/launch/Gasho.app/Contents/MacOS/gasho-gpui"
+        env:
+          GASHO_SIGNING: trial
+          GASHO_SIGNING_REQUIRED: trial
+          GASHO_NATIVE_PROFILE: dev

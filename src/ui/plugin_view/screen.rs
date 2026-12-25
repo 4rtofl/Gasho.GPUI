@@ -1,0 +1,116 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! What a view's handler asks of the screen ([`ScreenAction`]), and the notices it has it show.
+
+use std::time::Duration;
+
+use gasho_gpui::plugin_views::{ScreenAction, ViewKey};
+use gpui::{AnyElement, ClipboardItem, Context, Task, deferred, div, prelude::*, px};
+use serde_json::Value;
+
+use super::super::Root;
+use super::super::dialogs::MODAL_PRIORITY;
+use super::super::theme::*;
+
+/// How long a notice shows.
+const SHOWN: Duration = Duration::from_secs(5);
+/// The most notices shown at once: the newest.
+const MOST: usize = 3;
+
+/// The notices the plugins have the screen show (`toast`), at its bottom, each until its time is up.
+#[derive(Default)]
+pub(super) struct Toasts {
+    said: u64,
+    shown: Vec<(u64, String, Task<()>)>,
+}
+
+impl Toasts {
+    pub(super) fn render(&self) -> Option<AnyElement> {
+        if self.shown.is_empty() {
+            return None;
+        }
+        let toasts = self.shown.iter().map(|(n, message, _)| {
+            div()
+                .debug_selector(move || format!("plugin-toast-{n}"))
+                .max_w(px(384.))
+                .px(px(14.))
+                .py(px(10.))
+                .rounded(px(RADIUS_XL))
+                .border_1()
+                .border_color(border())
+                .bg(SURFACE_RAISED())
+                .text_color(FOREGROUND())
+                .tw_text_sm()
+                .shadow(TwShadow::Lg.layers())
+                .child(message.clone())
+        });
+        let toasts = div()
+            .absolute()
+            .bottom(px(16.))
+            .left_0()
+            .right_0()
+            .px(px(16.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .children(toasts);
+        Some(deferred(toasts).with_priority(MODAL_PRIORITY).into_any_element())
+    }
+}
+
+impl Root {
+    /// Does on the screen what the handler of the view `from` asked, in order.
+    pub(super) fn do_on_screen(&mut self, from: &ViewKey, actions: &[Value], cx: &mut Context<Self>) {
+        for action in actions.iter().filter_map(ScreenAction::from_json) {
+            match action {
+                ScreenAction::Toast(message) => self.plugin_toast(message, cx),
+                ScreenAction::CopyText(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                ScreenAction::OpenUrl(url) if url.starts_with("https://") => cx.open_url(&url),
+                ScreenAction::OpenUrl(_) => {}
+                ScreenAction::OpenSession { machine, session_id } => self.open_session(&machine, &session_id, cx),
+                to => self.go_to_plugin_place(from, to, cx),
+            }
+        }
+    }
+
+    /// Goes where a view of `from`'s plugin asks, among the places of the plugins' views. None of them is on the screen
+    /// yet: the panels beside a session and the worktree's tabs come with 4rtofl/Gasho.GPUI#842, the pages and their
+    /// panels with 4rtofl/Gasho.GPUI#843, each of which fills in its arm.
+    fn go_to_plugin_place(&mut self, _from: &ViewKey, to: ScreenAction, _: &mut Context<Self>) {
+        match to {
+            ScreenAction::OpenPage { .. }
+            | ScreenAction::OpenPanel { .. }
+            | ScreenAction::ClosePanel
+            | ScreenAction::OpenWorktreeView { .. } => {}
+            // Done by [`Self::do_on_screen`].
+            ScreenAction::OpenSession { .. }
+            | ScreenAction::OpenUrl(_)
+            | ScreenAction::Toast(_)
+            | ScreenAction::CopyText(_) => {}
+        }
+    }
+
+    fn plugin_toast(&mut self, message: String, cx: &mut Context<Self>) {
+        let Some(live) = self.live_mut() else { return };
+        let toasts = &mut live.plugin_views.toasts;
+        toasts.said += 1;
+        let n = toasts.said;
+        let gone = cx.spawn(async move |root, cx| {
+            cx.background_executor().timer(SHOWN).await;
+            root.update(cx, |root, cx| {
+                if let Some(live) = root.live_mut() {
+                    live.plugin_views.toasts.shown.retain(|(of, ..)| *of != n);
+                }
+                root.redraw_plugin_layer(cx);
+            })
+            .ok();
+        });
+        toasts.shown.push((n, message, gone));
+        let past = toasts.shown.len().saturating_sub(MOST);
+        toasts.shown.drain(..past);
+        self.redraw_plugin_layer(cx);
+    }
+}
