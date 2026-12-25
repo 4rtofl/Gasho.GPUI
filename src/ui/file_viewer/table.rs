@@ -48,6 +48,9 @@ pub(super) struct Table {
     merged: Vec<Merged>,
     /// It has more rows, which were too much to answer.
     cut: bool,
+    /// So was the rest of the last row it has.
+    #[serde(default)]
+    cut_in_row: bool,
 }
 
 /// Cells drawn as one, the first of them: rows and columns from 0, the last ones in it.
@@ -105,6 +108,10 @@ impl Table {
 
     pub(super) fn is_cut(&self) -> bool {
         self.cut
+    }
+
+    pub(super) fn is_cut_in_row(&self) -> bool {
+        self.cut_in_row
     }
 
     pub(super) fn widths(&self) -> &[usize] {
@@ -238,9 +245,13 @@ impl TableBuilder {
         let more = new_rows * 3 + cells + (column + 1).saturating_sub(self.widest) * 5;
         if self.size + more > self.max_size {
             self.table.cut = true;
-            // The row that does not fit, unless it is the only one with a cell under the heading.
-            if new_rows == 0 && rows[..rows.len() - 1].iter().skip(first_row).any(|row| !row.is_empty()) {
-                self.drop_last_row();
+            // The row that does not fit goes, unless it is the only one with a cell under the heading.
+            if new_rows == 0 {
+                if rows[..rows.len() - 1].iter().skip(first_row).any(|row| !row.is_empty()) {
+                    self.drop_last_row();
+                } else {
+                    self.table.cut_in_row = true;
+                }
             }
             return false;
         }

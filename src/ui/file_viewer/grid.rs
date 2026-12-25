@@ -9,6 +9,7 @@
 //! The columns of a table with a heading are named by it, and a press of a name puts the rows in the order of its
 //! column (`sort.rs`). Here a row is told by its place among those shown, unless it is said to be the table's.
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -58,6 +59,8 @@ const HEADING: &str = "heading";
 const MAX_PICKED: usize = 32_767;
 /// The most letters of the name of its column there is room for beside that text.
 const MAX_NAME: usize = 500;
+/// The most letters of it that its tooltip says, for that to have room in the smallest window.
+const MAX_SAID: usize = 1000;
 
 pub(super) struct TablePane {
     table: Arc<Table>,
@@ -466,8 +469,9 @@ impl Render for TablePane {
         self.on_heading = on_heading;
         let cut = self.table.is_cut().then(|| {
             let said = format!(
-                "大きいので、{} 行めまで表示しています。",
-                with_commas(self.table.row_count())
+                "大きいので、{} 行め{}まで表示しています。",
+                with_commas(self.table.row_count()),
+                if self.table.is_cut_in_row() { "の途中" } else { "" }
             );
             div()
                 .debug_selector(|| format!("file-viewer-cut {said}"))
@@ -549,12 +553,12 @@ pub(super) fn with_keys(pane: &Entity<TablePane>, stop: &Stop) -> impl IntoEleme
 }
 
 /// What the heading of `table` names the column `column`: its letter, as Excel's, where the heading has nothing.
-fn heading_name(table: &Table, places: &Places, column: usize) -> String {
+fn heading_name<'a>(table: &'a Table, places: &Places, column: usize) -> Cow<'a, str> {
     let name = places.name(table, column);
     if name.trim().is_empty() {
-        column_name(column)
+        column_name(column).into()
     } else {
-        name.to_owned()
+        name.into()
     }
 }
 
@@ -568,13 +572,16 @@ fn shown_text(text: &str) -> String {
     lines.replace(|c: char| c.is_control() && c != '\n', " ") + more
 }
 
-/// Keeps a scroll over what `scroll` moves from what is around it, which scrolls too in a low window, until that is at
-/// its end.
+/// Keeps a scroll over what `scroll` moves from what is around it, which scrolls too in a low window: it goes on there
+/// once that was at its end before it.
 fn kept_scroll(scroll: &ScrollHandle) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
-    let scroll = scroll.clone();
+    let (scroll, before) = (scroll.clone(), scroll.offset());
     move |_, _, cx| {
-        let at = scroll.offset().y;
-        if at < px(0.) && at > -scroll.max_offset().y {
+        let most = scroll.max_offset();
+        // The scroll has moved it by now, past its end too.
+        let shown = |at: Point<Pixels>| point(at.x.clamp(-most.x, px(0.)), at.y.clamp(-most.y, px(0.)));
+        let at = shown(scroll.offset());
+        if at != shown(before) || (at.y < px(0.) && at.y > -most.y) {
             cx.stop_propagation();
         }
     }
@@ -786,7 +793,7 @@ impl Grid {
         let picked = (self.picked.left..=self.picked.right).contains(&column);
         let name = heading_name(&self.table, &self.places, column);
         let numbers = self.places.numbers.get(column).copied().unwrap_or_default();
-        let whole = text_width(&name) < MAX_WIDTH;
+        let cut = text_width(&name) >= MAX_WIDTH;
         let arrow = self.sort.filter(|sort| sort.column == column).map(|sort| {
             let name = if sort.descending { "arrow-down" } else { "arrow-up" };
             icon(name, ARROW, FOREGROUND())
@@ -805,8 +812,14 @@ impl Grid {
             .hover_now(|b| b.text_color(FOREGROUND()))
             .child(cell_text(&name, at.size.width).when(numbers, |b| b.text_right()))
             .children(arrow)
-            .when(!whole, |b| {
-                b.tooltip(tooltip::said(shown_text(&name).into(), self.on_viewer))
+            .when(cut, |b| {
+                let more = if name.chars().nth(MAX_SAID).is_some() {
+                    "…"
+                } else {
+                    ""
+                };
+                let said = one_line(&name, MAX_SAID) + more;
+                b.tooltip(tooltip::said(said.into(), self.on_viewer))
             });
         if column == self.picked.left {
             place(stop.button(heading, Some(press)).inset(), at, window, cx)
