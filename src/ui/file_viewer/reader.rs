@@ -199,8 +199,10 @@ fn run<T: Send + 'static>(
         }
         match process.try_wait() {
             Ok(Some(status)) => {
-                // The process is gone, and what it wrote is all there to take.
-                let rest = Duration::from_secs(5);
+                // The process is gone, and what it wrote is all there to take. A slow disk may still be writing it.
+                let rest = deadline
+                    .saturating_duration_since(Instant::now())
+                    .max(Duration::from_secs(5));
                 return Ok(Ended {
                     status,
                     output: output.and_then(|output| output.recv_timeout(rest).ok()),

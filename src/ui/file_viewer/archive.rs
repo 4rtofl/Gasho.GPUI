@@ -7,7 +7,7 @@
 //! be `../../a`, is only ever shown.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
 
 use encoding_rs::SHIFT_JIS;
@@ -255,6 +255,10 @@ fn changed<'a>(mut fields: impl Iterator<Item = &'a ExtraField>) -> Option<i64> 
     fields.find_map(|field| match field {
         ExtraField::ExtendedTimestamp(times) => times.mod_time().map(i64::from),
         ExtraField::Ntfs(times) => Some(from_1601(times.mtime())),
+        // The older one of Info-ZIP, which the Finder and `ditto` of macOS write: when it was read, then changed.
+        ExtraField::Custom(times) if times.header_id == 0x5855 => {
+            number(&times.data, 4, 4).and_then(|at| i64::try_from(at).ok())
+        }
         _ => None,
     })
 }
@@ -310,19 +314,44 @@ impl Read for Unpacked<'_> {
     }
 }
 
-/// The name and the size of a file with holes, as GNU tar and the `tar` of macOS keep one (GNU.sparse 1.0): the crate
-/// gives it another name, and the size of what is kept.
-fn with_holes<R: Read>(entry: &mut tar::Entry<'_, R>) -> Option<(Vec<u8>, u64)> {
-    let (mut kept, mut name, mut size) = (false, None, None);
+/// The name and the size of a file with holes, as GNU tar and the `tar` of macOS keep one: the crate gives it another
+/// name, and the size of what is kept. And whether where its holes are goes before its data (GNU.sparse 1.0), as
+/// [`copy_with_holes`] reads it: GNU tar can still write the older ways.
+fn with_holes<R: Read>(entry: &mut tar::Entry<'_, R>) -> Option<(Vec<u8>, u64, bool)> {
+    let (mut first, mut name, mut size) = (false, None, None);
     for extension in entry.pax_extensions().ok()??.flatten() {
         match extension.key_bytes() {
-            b"GNU.sparse.major" => kept = extension.value_bytes() == b"1",
+            b"GNU.sparse.major" => first = extension.value_bytes() == b"1",
             b"GNU.sparse.name" => name = Some(extension.value_bytes().to_vec()),
-            b"GNU.sparse.realsize" => size = extension.value().ok().and_then(|size| size.parse().ok()),
+            b"GNU.sparse.realsize" | b"GNU.sparse.size" => {
+                size = extension.value().ok().and_then(|size| size.parse().ok());
+            }
             _ => {}
         }
     }
-    name.zip(size).filter(|_| kept)
+    let size = size?;
+    Some((name.unwrap_or_else(|| entry.path_bytes().into_owned()), size, first))
+}
+
+fn is_file(kind: tar::EntryType) -> bool {
+    kind.is_file() || kind.is_contiguous() || kind.is_gnu_sparse()
+}
+
+/// Which entry of a tar.gz the file `name` is: the last of that name before the entry `end`.
+fn file_named(bytes: &[u8], name: &[u8], end: usize) -> Option<usize> {
+    let mut archive = tar::Archive::new(Unpacked::new(bytes));
+    let mut found = None;
+    for (part, entry) in archive.entries().ok()?.take(end).enumerate() {
+        let mut entry = entry.ok()?;
+        let named = match with_holes(&mut entry) {
+            Some((of, ..)) => of == name,
+            None => *entry.path_bytes() == *name,
+        };
+        if named && is_file(entry.header().entry_type()) {
+            found = Some(part);
+        }
+    }
+    found
 }
 
 /// Writes out such a file of `size` bytes from what is kept of it: how many runs of data it has, and where each is and
@@ -358,14 +387,26 @@ fn copy_with_holes(from: &mut dyn Read, size: u64, to: &mut dyn Write) -> Option
 fn tar_entries(bytes: &[u8]) -> Result<Vec<Entry>, &'static str> {
     let mut archive = tar::Archive::new(Unpacked::new(bytes));
     let mut entries = Vec::new();
+    // Of the files so far. Another name of one of them, a hard link, says only which it is.
+    let mut sizes: HashMap<Vec<u8>, u64> = HashMap::new();
     for (part, entry) in archive.entries().map_err(|_| BROKEN)?.enumerate() {
         let mut entry = entry.map_err(|_| BROKEN)?;
         // What `git archive` says of the whole archive.
         if entry.header().entry_type().is_pax_global_extensions() {
             continue;
         }
-        let (name, size) = with_holes(&mut entry).unwrap_or_else(|| (entry.path_bytes().into_owned(), entry.size()));
+        let (name, mut size) = match with_holes(&mut entry) {
+            Some((name, size, _)) => (name, size),
+            None => (entry.path_bytes().into_owned(), entry.size()),
+        };
         let header = entry.header();
+        if is_file(header.entry_type()) {
+            sizes.insert(name.clone(), size);
+        } else if header.entry_type().is_hard_link() && size == 0 {
+            size = (entry.link_name_bytes())
+                .and_then(|of| sizes.get(&*of).copied())
+                .unwrap_or(0);
+        }
         entries.push(Entry {
             name,
             utf8: false,
@@ -387,11 +428,18 @@ fn take_from_tar(bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), &'
     let mut entries = archive.entries().map_err(|_| BROKEN_FILE)?;
     let mut entry = entries.nth(part).and_then(Result::ok).ok_or(BROKEN_FILE)?;
     let kind = entry.header().entry_type();
-    if !(kind.is_file() || kind.is_contiguous() || kind.is_gnu_sparse()) {
+    if kind.is_hard_link() && entry.size() == 0 {
+        let of = entry.link_name_bytes().ok_or(NO_FILE)?;
+        return take_from_tar(bytes, file_named(bytes, &of, part).ok_or(NO_FILE)?, to);
+    }
+    // A hard link may also be kept with the content of its file.
+    if !is_file(kind) && !kind.is_hard_link() {
         return Err(NO_FILE);
     }
-    if let Some((_, size)) = with_holes(&mut entry) {
-        return copy_with_holes(&mut entry, size, to).ok_or(BROKEN_FILE);
+    match with_holes(&mut entry) {
+        Some((_, size, true)) => return copy_with_holes(&mut entry, size, to).ok_or(BROKEN_FILE),
+        Some(_) => return Err(UNSUPPORTED),
+        None => {}
     }
     let size = entry.size();
     copy(&mut entry, size, to)
