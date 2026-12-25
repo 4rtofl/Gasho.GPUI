@@ -2558,6 +2558,10 @@ mod home_window_tests {
         let written = std::sync::Arc::new(Written::default());
         let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
         let (root, cx) = home(&mut app, true);
+        // The room is as measured in the frame before: narrow before the day is there.
+        cx.simulate_resize(gpui::size(px(1100.), px(3000.)));
+        redraw(&root, cx);
+        written.clear();
         root.update(cx, |root, _| {
             let Screen::Connected(live) = &mut root.screen else {
                 panic!("expected connected screen");
@@ -2566,8 +2570,6 @@ mod home_window_tests {
             let first = TokenDay(token_day_of(now() - 360. * DAY), 80_000);
             days.get_mut("m1").expect("the machine of `home`").push(first);
         });
-        cx.simulate_resize(gpui::size(px(1100.), px(3000.)));
-        written.clear();
         redraw(&root, cx);
         for line in ["過去1年で 10.7万 トークン", "8万"] {
             assert!(written.drew(line), "{line}");
