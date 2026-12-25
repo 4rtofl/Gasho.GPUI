@@ -1812,6 +1812,81 @@ mod window {
         assert!(!drawn(cx, "file-viewer"));
     }
 
+    // As the text's: opened by the keys, a tree is read by them, whatever of the Viewer has the focus.
+    #[test]
+    fn the_keys_scroll_a_tree_wherever_the_focus_is_in_the_viewer() {
+        let hub = hub(&[("a.json", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(json::read, &numbers()));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        let mut press = |key: &str| {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+            let row = cx.debug_bounds("json-row list = [90]").expect("the first row is drawn");
+            f32::from(row.top()).round()
+        };
+        let top = press("up");
+        let line = press("down");
+        assert_eq!(line, top - 40.);
+        let page = press("pagedown");
+        assert!(page < line - 200., "{page} from {line}");
+        assert_eq!(press("pageup"), line);
+        let end = press("end");
+        assert!(end < page, "{end} from {page}");
+        assert_eq!(press("down"), end, "no further than its end");
+        assert_eq!(press("home"), top);
+    }
+
+    // The Viewer gives the keys to its 「閉じる」 as it opens: Enter closed it after the mouse had pressed a row.
+    #[test]
+    fn what_the_mouse_presses_in_a_tree_has_the_keys_next() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        let id = "json-row items[0].id = 12345678901234567890";
+        point_at(&root, cx, "json-row items[0] = {2}");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert!(!drawn(cx, id));
+        assert_eq!(at(&root, cx), "viewer:json-row");
+        let copies = |cx: &mut VisualTestContext| {
+            let copy = cx.debug_bounds("json-copy-value items[0]").expect("Tab goes on to it");
+            painted_boxes(cx).iter().any(|b| {
+                (b.bounds.left() - copy.left()).abs() < px(1.)
+                    && (b.bounds.top() - copy.top()).abs() < px(1.)
+                    && (b.bounds.size.width - copy.size.width).abs() < px(1.)
+                    && b.ground & 0xff == 0xff
+            })
+        };
+        assert!(copies(cx), "under the pointer, the row has what copies it");
+        point_at(&root, cx, "file-viewer-close");
+        assert!(!copies(cx), "which goes with the pointer");
+        press_and_let_go(&root, cx, "enter");
+        assert!(drawn(cx, id), "the row is pressed again");
+        assert!(copies(cx), "the keys are on the row now");
+
+        point_at(&root, cx, "json-row items[1] = {2}");
+        click(&root, cx, "json-copy-value items[1]");
+        assert!(drawn(cx, "json-row items[1].id = 2"));
+        press_and_let_go(&root, cx, "enter");
+        assert!(!drawn(cx, "json-row items[1].id = 2"), "the row copied has the keys");
+
+        search(&root, cx);
+        cx.simulate_input("id");
+        redraw(&root, cx);
+        click(&root, cx, "json-next");
+        assert_eq!(at(&root, cx), "viewer:json-search", "the search keeps them");
+        click(&root, cx, "file-wrap");
+        assert_eq!(at(&root, cx), "viewer:wrap");
+        click(&root, cx, "json-next");
+        assert_eq!(at(&root, cx), "viewer:json-next");
+        assert!(drawn(cx, "json-found 1 / 2"));
+        press_and_let_go(&root, cx, "enter");
+        assert!(drawn(cx, "json-found 2 / 2"));
+    }
+
     #[test]
     fn tab_goes_through_a_tree_of_the_panel_too_and_the_keys_bring_its_rows_into_view() {
         let hub = hub(&[]);
