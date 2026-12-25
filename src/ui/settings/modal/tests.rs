@@ -8,8 +8,8 @@
 use std::time::Duration;
 
 use gpui::{
-    Bounds, Entity, Modifiers, MouseButton, NavigationDirection, Pixels, TestAppContext, VisualTestContext, point, px,
-    size,
+    Bounds, Entity, EntityInputHandler as _, Modifiers, MouseButton, NavigationDirection, Pixels, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use serde_json::{Value, json};
 
