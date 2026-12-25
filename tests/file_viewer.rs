@@ -89,6 +89,13 @@ fn answers_the_picture_a_flowchart_and_a_sequence_diagram_say() {
         "---\ntitle: 流れ\n---\nflowchart LR\n  subgraph G [組]\n    A(開始) -.-> B([終わり])\n  end\n  B ==> C[(DB)]\n",
         "flowchart TD\n  A[\"1 行目<br/>2 行目\"] --> B\n  style A fill:#f9f,stroke:#333\n  classDef x fill:#fff\n  class B x\n",
         "flowchart TD\n  A[\"完了 ✅\"] --> B\n  click B \"https://example.com\"\n",
+        // Saved by an editor that begins a file with a byte order mark.
+        "\u{feff}flowchart TD\n  A --> B\n",
+        "\u{feff}sequenceDiagram\n  A->>B: 送る\n",
+        // Laid out or drawn in a way there is none of here: as any other.
+        "---\nconfig:\n  layout: dagre\n---\nflowchart TD\n  A --> B\n",
+        "---\nconfig:\n  layout: elk\n  look: handDrawn\n---\nflowchart TD\n  A --> B\n",
+        "%%{init: {\"look\": \"handDrawn\"}}%%\nsequenceDiagram\n  A->>B: 送る\n",
         "sequenceDiagram\n  autonumber\n  loop 毎分\n    A->>B: 見る\n  end\n  alt ある\n    B-->>A: 返す\n  else ない\n    B--xA: 断る\n  end\n",
     ] {
         let answer = mermaid(text);
@@ -105,10 +112,49 @@ fn answers_the_picture_a_flowchart_and_a_sequence_diagram_say() {
     }
 }
 
+// The letters are light on every ground: a light one a sequence diagram asks for is made a tint of the dark.
+#[test]
+fn the_ground_of_some_messages_or_actors_leaves_what_is_over_it_readable() {
+    for (color, painted, light) in [
+        ("rgb(240, 248, 255)", "#f0f8ff", true),
+        ("Aqua", "#00ffff", true),
+        ("rgb(0, 40, 80)", "#002850", false),
+    ] {
+        for text in [
+            format!("sequenceDiagram\n  rect {color}\n    A->>B: 送る\n  end\n"),
+            format!("sequenceDiagram\n  box {color} 組\n    participant A\n  end\n  A->>B: 送る\n"),
+        ] {
+            let answer = mermaid(&text);
+            let svg = answer["mermaid"]["svg"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{text}: {answer}"));
+            let ground = svg.split('<').find(|tag| tag.contains(painted));
+            let ground = ground.unwrap_or_else(|| panic!("{text}: {svg}"));
+            assert_eq!(ground.contains("fill-opacity='0.2'"), light, "{text}: {ground}");
+        }
+    }
+}
+
 // Condition 3.
 #[test]
 fn answers_why_a_text_is_no_picture() {
+    let edges: String = (0..5001).map(|i| format!("  A{i} --> A{}\n", i + 1)).collect();
+    let edges = format!("flowchart TD\n{edges}");
+    // 30000 × 30000 in some 70 bytes: the window would hold all of it to paint it.
+    let picture = "iVBORw0KGgoAAAANSUhEUgAAdTAAAHUwCAAAAABDTKdmAAAACElEQVR4nAMAAAAAAUgGidIAAAAASUVORK5CYII=";
+    let picture =
+        format!("flowchart TD\n  A@{{ img: \"data:image/png;base64,{picture}\", label: \"a\", w: 60, h: 60 }}\n");
     for (text, why) in [
+        (&*edges, "大きすぎるので、図にできません。テキストで表示しています。"),
+        (&*picture, "大きすぎるので、図にできません。テキストで表示しています。"),
+        (
+            "erDiagram\n  A ||--o{ B : has\n",
+            "図にできるのは、フローチャートとシーケンス図です。この図（erDiagram）は、テキストで表示しています。",
+        ),
+        (
+            "---\ntitle: 流れ\n---\n%%{init: {\n  \"theme\": \"dark\"\n}}%%\n%% 状態\nstateDiagram-v2\n  a --> b\n",
+            "図にできるのは、フローチャートとシーケンス図です。この図（stateDiagram-v2）は、テキストで表示しています。",
+        ),
         (
             "pie\n  \"a\" : 1\n  \"b\" : 2\n",
             "図にできるのは、フローチャートとシーケンス図です。この図（pie）は、テキストで表示しています。",
@@ -128,30 +174,50 @@ fn answers_why_a_text_is_no_picture() {
     ] {
         assert_eq!(mermaid(text)["onlyText"]["why"], why, "{text}");
     }
-    for (bytes, answer) in [(&b""[..], r#"{"text":""}"#), (&b"\x82\xb1"[..], r#""unknown""#)] {
+    for (bytes, answer) in [
+        (&b""[..], r#"{"text":""}"#),
+        ("\u{feff}\n".as_bytes(), "{\"text\":\"\u{feff}\\n\"}"),
+        (&b"\x82\xb1"[..], r#""unknown""#),
+    ] {
         let read = read(&["mermaid", GIB], bytes);
         assert_eq!(String::from_utf8(read.stdout).unwrap(), answer);
     }
 }
 
-// Condition 6: whatever its size, there is an answer before the app gives the process up, in 30 seconds.
+// Condition 6: whatever its size, the process ends before the app gives it up, in 30 seconds. It has the picture by then,
+// or says that there is too much of it, or ends for the memory it takes, of which the app says so.
 #[test]
 fn a_very_large_diagram_is_answered_in_time() {
-    let mut text = String::from("flowchart TD\n");
-    let mut node = 0;
-    while text.len() < 1000 * 1000 {
-        text.push_str(&format!(
-            "  N{node}[項目 {node}] --> N{}[項目 {}]\n",
-            node + 1,
-            node * 7 % 1000
-        ));
-        node += 1;
-    }
-    let started = Instant::now();
-    let answer = mermaid(&text);
-    assert!(started.elapsed() < Duration::from_secs(30), "{:?}", started.elapsed());
-    if let Some(why) = answer["onlyText"]["why"].as_str() {
-        assert!(why.ends_with("テキストで表示しています。"), "{why}");
+    // As many arrows as are read, each to somewhere else.
+    let flow: String = (0..4900)
+        .map(|i| format!("  N{}[項目 {i}] --> N{}\n", i % 1000, i * 7 % 997))
+        .collect();
+    let messages: String = (0..)
+        .map(|i| format!("  A{}->>A{}: 確認 {i}\n", i % 20, i * 7 % 19))
+        .take(20_000)
+        .collect();
+    for text in [format!("flowchart TD\n{flow}"), format!("sequenceDiagram\n{messages}")] {
+        assert!(text.len() < 1024 * 1024, "a text of this size is read");
+        let kind = text.lines().next().unwrap();
+        let started = Instant::now();
+        let read = read(&["mermaid", GIB], text.as_bytes());
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "{kind}: {:?}",
+            started.elapsed()
+        );
+        if !read.status.success() {
+            continue;
+        }
+        let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+        if let Some(why) = answer["onlyText"]["why"].as_str() {
+            assert!(
+                why.starts_with("大きすぎる") || why.starts_with("図にするのに時間がかかりすぎる"),
+                "{kind}: {why}"
+            );
+        } else {
+            assert!(answer["mermaid"]["svg"].is_string(), "{kind}");
+        }
     }
 }
 
