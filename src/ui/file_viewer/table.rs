@@ -733,6 +733,22 @@ mod tests {
         assert!((MAX / 10 * 9..MAX + 100).contains(&answer), "{answer}");
     }
 
+    // Nor would one of a row of very many cells, how wide each is being said too.
+    #[test]
+    fn a_table_of_too_many_columns_to_answer_is_cut_at_one() {
+        const MAX: usize = 200_000;
+        let mut table = TableBuilder {
+            max_size: MAX,
+            ..TableBuilder::default()
+        };
+        let columns = (0..).take_while(|&column| table.put(0, column, "a", false)).count();
+        let table = table.done();
+        assert!(table.is_cut());
+        assert_eq!((table.row_count(), table.widths().len()), (1, columns));
+        let answer = serde_json::to_vec(&table).unwrap().len();
+        assert!(answer < MAX + 100_000, "{answer}");
+    }
+
     #[test]
     fn columns_are_named_as_excel_names_them() {
         for (column, name) in [

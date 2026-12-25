@@ -4,7 +4,7 @@
 
 //! What is read of a CSV and of a TSV: conditions 2, 3, 6 and 7 of 4rtofl/Gasho.GPUI#731.
 
-use super::super::formats::{Contents, Format};
+use super::super::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT};
 use super::super::table::Table;
 
 fn read(name: &str, bytes: &[u8]) -> Contents {
@@ -86,6 +86,17 @@ fn a_file_with_no_value_is_its_text_and_one_that_is_no_text_is_not_read() {
         );
         assert_eq!(read(name, b"PK\x03\x04\x00\x00"), Contents::Unknown, "{name}: a NUL");
     }
+}
+
+// With no value it is no table, and it is no text to be shown either.
+#[test]
+fn a_file_of_delimiters_alone_is_no_text_larger_than_one_is_shown() {
+    let lines = ",\n".repeat(MAX_TEXT / 2);
+    assert_eq!(read("a.csv", lines.as_bytes()), Contents::Text(lines.clone()));
+    assert_eq!(
+        read("a.csv", (lines + "\n").as_bytes()),
+        Contents::Refused(LARGE_TEXT.into())
+    );
 }
 
 // As Excel reads one: all that follows is in the value.

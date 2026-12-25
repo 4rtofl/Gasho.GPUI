@@ -37,6 +37,18 @@ fn numbers_are_put_in_order_by_how_large_they_are() {
     // IDs, of more digits than a float tells apart.
     let ids = ["1234567890123456790", "1234567890123456789", "1234567890123456791"];
     assert_eq!(sorted(&ids)[1], [ids[2], ids[0], ids[1]]);
+    let below = ["-1234567890123456789", "-1234567890123456790"];
+    assert_eq!(sorted(&below)[0], [below[1], below[0]]);
+}
+
+// The formats of Excel for money, which a CSV saved by it has as they are shown.
+#[test]
+fn an_amount_below_zero_is_a_number_wherever_its_sign_is() {
+    assert_eq!(sorted(&["¥1,980", "¥-980", "¥300"])[0], ["¥-980", "¥300", "¥1,980"]);
+    assert_eq!(
+        sorted(&["$5.00", "($1,234.00)", "$(6.00)", "(7)"])[0],
+        ["($1,234.00)", "(7)", "$(6.00)", "$5.00"]
+    );
 }
 
 #[test]
@@ -89,6 +101,8 @@ fn a_number_may_have_commas_a_currency_and_a_percent_sign_and_a_date_is_none() {
         (".5", 0.5),
         ("-1,234,567.8", -1_234_567.8),
         ("$1,000", 1000.),
+        ("¥ 1,000", 1000.),
+        ("￥-5", -5.),
         ("-3.2%", -3.2),
         ("007", 7.),
     ] {
@@ -111,6 +125,11 @@ fn a_number_may_have_commas_a_currency_and_a_percent_sign_and_a_date_is_none() {
         "12:30",
         "1.2.3",
         "--1",
+        "-¥-1",
+        "-(1)",
+        "(-1)",
+        "(1",
+        "()",
         "5 個",
         "a1",
     ] {

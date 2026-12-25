@@ -1112,6 +1112,20 @@ mod tests {
         assert!((95.4..102.).contains(&room), "{room}");
     }
 
+    // All of a file may be on one line. Finding each name from the start of the line would take minutes.
+    #[test]
+    fn a_heading_of_very_many_columns_is_laid_out_at_once() {
+        let mut cells = TableBuilder::headed();
+        for column in 0..200_000 {
+            cells.put(0, column, "name", false);
+        }
+        let cells = cells.done();
+        let started = std::time::Instant::now();
+        let places = Places::new(&cells);
+        assert_eq!(places.lefts.len(), 200_001);
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
     #[test]
     fn a_number_is_said_with_commas() {
         assert_eq!([7, 1234, 1_048_576].map(with_commas), ["7", "1,234", "1,048,576"]);
