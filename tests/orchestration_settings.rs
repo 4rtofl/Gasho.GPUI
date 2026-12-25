@@ -311,9 +311,9 @@ fn a_model_that_no_working_server_can_use_says_why() {
     assert_eq!(why(&[claude_out], &api("api")), None);
     assert_eq!(why(&[good], &api("gone")), Some(Unusable::NoAccount));
     for (unusable, says) in [
-        (Unusable::NotInstalled, "Codex が、どの working server にもありません"),
+        (Unusable::NotInstalled, "Codex が入っていません"),
         (Unusable::LoggedOut, "Codex にログインしていません"),
-        (Unusable::NotListed, "どの working server の Codex の一覧にもありません"),
+        (Unusable::NotListed, "Codex のモデルの一覧にありません"),
     ] {
         assert_eq!(unusable.why(&astra), says);
     }

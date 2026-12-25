@@ -391,11 +391,11 @@ impl Unusable {
     pub fn why(self, of: &ModelRef) -> String {
         let agent = agent_name(&of.agent);
         match self {
-            Self::NotInstalled => format!("{agent} が、どの working server にもありません"),
+            Self::NotInstalled => format!("{agent} が入っていません"),
             Self::LoggedOut => format!("{agent} にログインしていません"),
             Self::Untold => format!("{agent} の状態を確かめられませんでした"),
-            Self::NoAccount => "この API 接続が、どの working server にもありません".to_owned(),
-            Self::NotListed => format!("どの working server の {agent} の一覧にもありません"),
+            Self::NoAccount => "この API 接続がありません".to_owned(),
+            Self::NotListed => format!("{agent} のモデルの一覧にありません"),
         }
     }
 }

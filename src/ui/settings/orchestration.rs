@@ -34,8 +34,7 @@ use super::items::step_button;
 use super::{Page, SETTINGS_TIMEOUT, Settings, agent_effort, card, headed, heading_button, notes};
 
 const ROLES: &str = "役割を受け持つモデル";
-const ROLES_ABOUT: &str =
-    "司令塔が作業を任せるときの役割です。それぞれ、上の候補から順に見て、最初に使えるモデルが受け持ちます。";
+const ROLES_ABOUT: &str = "司令塔が任せる作業の役割です。上の候補から順に、最初に使えるモデルが受け持ちます。";
 const MODELS: &str = "モデルの特徴";
 const MODELS_ABOUT: &str = "司令塔が、作業を任せるモデルを選ぶときに読みます。";
 const COMMANDER: &str = "司令塔";
@@ -518,21 +517,19 @@ impl Drawn<'_> {
         div().flex_none().debug_selector(move || id.to_string()).child(button)
     }
 
-    /// A small field to pick one of `options` in.
+    /// A field to pick one of `options` in.
     fn select(
         &self,
         id: impl Into<SharedString>,
         options: Vec<SelectOption>,
         selected: usize,
         pick: impl Fn(&mut Root, usize, &mut Context<Root>) + 'static,
-    ) -> AnyElement {
+    ) -> Select {
         let id = id.into();
         let listener = self.cx.listener(move |root, &i: &usize, _, cx| pick(root, i, cx));
         let pick = Rc::new(move |i: usize, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick;
         let focus = self.settings.stops.get(id.clone(), self.cx);
         Select::new(id, focus, options, Some(selected), Some(pick))
-            .small()
-            .into_any_element()
     }
 
     /// Why what shows is not kept, where the last change was made, and what to do about it.
@@ -762,12 +759,15 @@ fn commander_row(drawn: &Drawn) -> Div {
                 .child(div().tw_text_xs().text_color(MUTED_FG()).child(COMMANDER_ABOUT))
                 .children(why.map(warning)),
         )
-        .child(div().w(px(260.)).max_w_full().child(drawn.select(
-            "orchestration-commander",
-            options,
-            selected,
-            move |root, i, cx| root.set_commander(picks[i].clone(), cx),
-        )))
+        .child(
+            div().w(px(260.)).max_w_full().child(
+                drawn
+                    .select("orchestration-commander", options, selected, move |root, i, cx| {
+                        root.set_commander(picks[i].clone(), cx)
+                    })
+                    .small(),
+            ),
+        )
 }
 
 /// A model with its agent, as a list of those of every agent has it.
@@ -966,12 +966,23 @@ fn open_role(role: &Role, drawn: &Drawn) -> Div {
         .gap_y_1()
         .tw_text_xs()
         .child(div().text_color(MUTED_FG()).child("Effort"))
-        .child(div().w(px(130.)).child(
-            drawn.select("orchestration-effort", options, selected, move |root, i, cx| {
-                root.set_role_effort(&name, ids[i].as_deref().unwrap_or(RECOMMENDED), cx)
-            }),
-        ))
-        .child(div().flex_1().flex_basis(px(260.)).text_color(MUTED_FG()).child(about));
+        .child(
+            div().w(px(130.)).child(
+                drawn
+                    .select("orchestration-effort", options, selected, move |root, i, cx| {
+                        root.set_role_effort(&name, ids[i].as_deref().unwrap_or(RECOMMENDED), cx)
+                    })
+                    .small(),
+            ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .flex_basis(px(260.))
+                .min_w_0()
+                .text_color(MUTED_FG())
+                .child(about),
+        );
 
     let full = role.candidates.len() >= MAX_CANDIDATES;
     let addable: Vec<&Known> = (drawn.known.iter())
@@ -983,15 +994,16 @@ fn open_role(role: &Role, drawn: &Drawn) -> Div {
             .collect();
         let models: Vec<ModelRef> = addable.iter().map(|k| k.of.clone()).collect();
         let name = role.name.clone();
-        div()
-            .w(px(260.))
-            .max_w_full()
-            .child(drawn.select("orchestration-add-model", options, 0, move |root, i, cx| {
-                let Some(of) = i.checked_sub(1).and_then(|i| models.get(i)).cloned() else {
-                    return;
-                };
-                root.change_candidates(&name, cx, |candidates| candidates.push(Candidate { of, effort: None }));
-            }))
+        div().w(px(260.)).max_w_full().child(
+            drawn
+                .select("orchestration-add-model", options, 0, move |root, i, cx| {
+                    let Some(of) = i.checked_sub(1).and_then(|i| models.get(i)).cloned() else {
+                        return;
+                    };
+                    root.change_candidates(&name, cx, |candidates| candidates.push(Candidate { of, effort: None }));
+                })
+                .small(),
+        )
     });
     let forget = role.changed.then(|| {
         let name = role.name.clone();
@@ -1041,6 +1053,7 @@ fn open_role(role: &Role, drawn: &Drawn) -> Div {
             div()
                 .flex()
                 .flex_col()
+                .overflow_hidden()
                 .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(border())
@@ -1082,13 +1095,16 @@ fn candidate_row(role: &Role, candidate: &Candidate, i: usize, keys: &[String], 
         ];
         let (ids, options, selected) = effort_options(first, efforts, candidate.effort.as_deref());
         let (role, of) = (role.name.clone(), candidate.of.clone());
-        drawn.select(id("candidate-effort"), options, selected, move |root, i, cx| {
-            root.change_candidates(&role, cx, |candidates| {
-                if let Some(candidate) = candidates.iter_mut().find(|c| c.of == of) {
-                    candidate.effort.clone_from(&ids[i]);
-                }
-            });
-        })
+        drawn
+            .select(id("candidate-effort"), options, selected, move |root, i, cx| {
+                root.change_candidates(&role, cx, |candidates| {
+                    if let Some(candidate) = candidates.iter_mut().find(|c| c.of == of) {
+                        candidate.effort.clone_from(&ids[i]);
+                    }
+                });
+            })
+            .small()
+            .into_any_element()
     };
     let step = |part: &str, glyph: &'static str, title: &'static str, to: Option<usize>| {
         let step = to.map(|to| {
@@ -1116,10 +1132,10 @@ fn candidate_row(role: &Role, candidate: &Candidate, i: usize, keys: &[String], 
         .pl(px(6.))
         .pr(px(6.))
         .bg(BACKGROUND())
-        .rounded(px(RADIUS_LG))
         .when(i > 0, |b| b.border_t_1().border_color(border()))
         .when(lifted, |b| {
             b.bg(SURFACE())
+                .rounded(px(RADIUS_LG))
                 .shadow(with_ring(TwShadow::Lg.layers(), 1., alpha(0xffffff, 0x1a)))
         })
         // Pressed anywhere but on its controls, which take the press, it is dragged.
@@ -1430,6 +1446,8 @@ fn model_fields(editing: &Editing, set: bool, drawn: &Drawn) -> Div {
             .child(input.clone())
     };
     let of = editing.of.clone();
+    let built_in = drawn.defaults.models.iter().any(|p| p.of == of);
+    let forget = if built_in { "組込に戻す" } else { "特徴を消す" };
     div()
         .flex()
         .flex_col()
@@ -1445,7 +1463,7 @@ fn model_fields(editing: &Editing, set: bool, drawn: &Drawn) -> Div {
                 .gap(px(6.))
                 .when(set, |b| {
                     b.child(focusable(
-                        small_button("orchestration-model-forget", "組込に戻す", None, true)
+                        small_button("orchestration-model-forget", forget, None, true)
                             .debug_selector(|| "orchestration-model-forget".into())
                             .on_click(cx.listener(move |this, _, _, cx| this.forget_model(&of, cx))),
                         &stop("orchestration-model-forget"),
