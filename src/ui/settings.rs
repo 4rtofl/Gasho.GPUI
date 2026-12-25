@@ -3723,12 +3723,13 @@ mod tests {
                     ..Default::default()
                 };
 
+                // From the home: Gasho Canary's settings leave the session they are opened from shown behind them.
+                root.go(Route::Home, cx);
                 root.go(Route::Settings, cx);
-                root.ws_event(server_update("first", Some("high")), cx);
-                // Sent as the settings open, or in Gasho Canary, which stays on the session, once gasho-hub is heard.
                 assert_eq!(next()["type"], "transcript.watch");
 
                 // First's high is not Second's: once the model is saved, the effort is set back to None.
+                root.ws_event(server_update("first", Some("high")), cx);
                 root.set_agent_default(CODEX, AgentDefaultField::Model, Some("second"), cx);
                 let model = sent(&next(), "model", json!("second"));
                 root.settings_result(&model, &ok, cx);
@@ -3831,11 +3832,12 @@ mod tests {
                     assert!(agent_efforts(&models, Some("orchestrator")).is_empty());
                 };
 
+                // From the home: Gasho Canary's settings leave the session they are opened from shown behind them.
+                root.go(Route::Home, cx);
                 root.go(Route::Settings, cx);
-                root.ws_event(server_update("pro", "high"), cx);
-                // Sent as the settings open, or in Gasho Canary, which stays on the session, once gasho-hub is heard.
                 let watch = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(watch["type"], "transcript.watch");
+                root.ws_event(server_update("pro", "high"), cx);
                 check_choices(root, "pro", "high", &["low", "high"]);
                 for (field, field_name, value, model, effort) in [
                     (AgentDefaultField::Model, "model", "flash", "flash", "high"),
