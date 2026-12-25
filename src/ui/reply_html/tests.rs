@@ -296,6 +296,7 @@ fn a_tall_page_shows_its_start_until_the_rest_is_asked_for() {
     assert_eq!(bounds(cx, PAGE).size.height, px(400.));
     assert!(!drawn(cx, "html-fold"));
     click(&root, cx, "html-rest");
+    assert!(!in_page(&root, cx), "the press is not the page's");
     assert_eq!(bounds(cx, PAGE).size.height, px(900.));
     assert!(!drawn(cx, "html-rest"));
     let fold = bounds(cx, "html-fold").center();
