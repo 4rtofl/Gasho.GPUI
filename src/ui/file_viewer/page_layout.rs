@@ -57,6 +57,60 @@ impl Rect {
         let (y, height) = side(self.y, self.height, other.y, other.height);
         Self { x, y, width, height }
     }
+
+    pub(super) fn area(self) -> f32 {
+        self.width * self.height
+    }
+
+    /// Whether it is no more than what two zooms round otherwise.
+    pub(super) fn is_thin(self) -> bool {
+        self.width <= 2. || self.height <= 2.
+    }
+
+    /// What `covers` leave of it: every area beside them, as wide and high as it can be, some of them over each other.
+    pub(super) fn left_by(self, covers: impl IntoIterator<Item = Self>) -> Vec<Self> {
+        let mut left = vec![self];
+        for cover in covers {
+            let mut around = Vec::new();
+            for area in left.into_iter().flat_map(|area| area.around(cover)) {
+                if !area.is_thin() && !around.contains(&area) {
+                    around.push(area);
+                }
+            }
+            left = around;
+        }
+        left.retain(|area| !area.is_thin());
+        left
+    }
+
+    /// What of it is above `cover`, under it, and at its left and its right: all of it where that is not over it.
+    fn around(self, cover: Self) -> Vec<Self> {
+        let over = cover.within(self);
+        if over.width <= 0. || over.height <= 0. {
+            return vec![self];
+        }
+        let (right, bottom) = (over.x + over.width, over.y + over.height);
+        vec![
+            Self {
+                height: over.y - self.y,
+                ..self
+            },
+            Self {
+                y: bottom,
+                height: self.y + self.height - bottom,
+                ..self
+            },
+            Self {
+                width: over.x - self.x,
+                ..self
+            },
+            Self {
+                x: right,
+                width: self.x + self.width - right,
+                ..self
+            },
+        ]
+    }
 }
 
 /// How far what is `long` from `start` is from the box that has `room` from `from`, in such boxes: 0 in it.
@@ -224,20 +278,6 @@ impl Layout<'_> {
             [-on_page.x, -on_page.y, right.min(page.width), bottom.min(page.height)]
         };
         over.page == part.page && std::iter::zip(edges(over), edges(part)).all(|(over, part)| over >= part - 2.)
-    }
-
-    /// Whether what is `drawn` for one zoom shows all of `area` of `page`, but for what two zooms round otherwise.
-    pub(super) fn shows(&self, drawn: &[Part], page: usize, area: Rect) -> bool {
-        drawn.iter().any(|one| {
-            // They are side by side.
-            let shown: f32 = drawn
-                .iter()
-                .filter(|part| part.page == page && part.scale == one.scale)
-                .map(|part| self.on_page(part).within(area))
-                .map(|part| part.width * part.height)
-                .sum();
-            area.width * area.height - shown <= 2. * (area.width + area.height)
-        })
     }
 
     /// Whether the pages are wider than the box, and higher: not by what a width that fits it is rounded by.
@@ -452,7 +492,7 @@ mod tests {
             [rect([10., 60., 30., 150.]), rect([40., 10., 70., 50.])]
         );
         // All of it, but for what two zooms round otherwise.
-        assert_eq!(left(&[[0., 0., 109., 500.]]), []);
+        assert!(left(&[[0., 0., 109., 500.]]).is_empty());
     }
 
     #[test]

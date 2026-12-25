@@ -35,8 +35,11 @@ const DRAWN: f32 = 0.5;
 const KEPT: f32 = 1.;
 /// How long a page is white in the box before it says that it is being drawn.
 const SLOW: Duration = Duration::from_secs(1);
-/// The least width that what is said of a page is read in, and the height of its lines.
+/// The least width that what is said of a page is read in, the space at each side of it there, and the size of its
+/// letters and its lines.
 const SAID_WIDTH: f32 = 120.;
+const SAID_BESIDE: f32 = 12.;
+const SAID_LETTER: f32 = 14.;
 const SAID_LINE: f32 = 20.;
 /// What a trackpad scrolls comes closer together than this until the swipe ends.
 const SWIPE: Duration = Duration::from_millis(150);
@@ -289,7 +292,7 @@ impl PagePane {
     fn count_waits(&mut self, mut start: impl FnMut(usize) -> Task<()>) {
         let in_box = self.layout().map(|layout| layout.pages(self.scrolled().y, 0.));
         let white: Vec<usize> = (in_box.into_iter().flatten())
-            .filter(|page| self.white(*page).is_some())
+            .filter(|page| !self.white(*page).is_empty())
             .collect();
         self.waits.retain(|wait| white.contains(&wait.page));
         for page in white {
@@ -414,22 +417,34 @@ impl PagePane {
         .size_full()
     }
 
-    /// Where the page `page` is white in the box, from the page's top left corner: the largest there of its parts that
-    /// nothing drawn shows, for another zoom either.
-    fn white(&self, page: usize) -> Option<Rect> {
-        let layout = self.layout()?;
+    /// What of the page `page` is white in the box, from the page's top left corner: every area that nothing drawn of it
+    /// is over, for another zoom either.
+    fn white(&self, page: usize) -> Vec<Rect> {
+        let Some(layout) = self.layout() else {
+            return Vec::new();
+        };
+        let drawn = self.drawn.iter().filter(|(part, _)| part.page == page);
+        layout
+            .seen(page, self.scrolled())
+            .left_by(drawn.map(|(part, _)| layout.on_page(part)))
+    }
+
+    /// What is in the box of each part of the page `page` that is not drawn for this zoom.
+    fn undrawn(&self, page: usize) -> Vec<Rect> {
+        let Some(layout) = self.layout() else {
+            return Vec::new();
+        };
         let seen = layout.seen(page, self.scrolled());
-        let drawn: Vec<Part> = self.drawn.iter().map(|(part, _)| *part).collect();
-        (self.near(0.).into_iter())
-            .filter(|part| part.page == page)
-            .map(|part| layout.on_page(&part).within(seen))
-            .filter(|area| !layout.shows(&drawn, page, *area))
-            .min_by(|a, b| (b.width * b.height).total_cmp(&(a.width * a.height)))
+        (self.near(0.).iter())
+            .filter(|part| part.page == page && !self.has(part))
+            .map(|part| layout.on_page(part).within(seen))
+            .filter(|area| !area.is_thin())
+            .collect()
     }
 
     /// Why the page `page` is white, or not drawn again as it is zoomed: none where all that is in the box is drawn.
     fn said(&self, page: usize) -> Option<String> {
-        if (self.near(0.).iter()).all(|part| part.page != page || self.has(part)) {
+        if self.undrawn(page).is_empty() {
             return None;
         }
         let scale = self.layout()?.scale(self.view.device);
@@ -440,20 +455,29 @@ impl PagePane {
             return Some(format!("このページは{zoomed}表示できません。{why}"));
         }
         let slow = self.waits.iter().any(|wait| wait.page == page && wait.slow);
-        (slow && self.white(page).is_some()).then(|| "描いています…".to_owned())
+        (slow && !self.white(page).is_empty()).then(|| "描いています…".to_owned())
     }
 
-    /// What is said of the page `page`, where on it, and how far under the top of that: in what is white of it, or else
-    /// at the top of what is in the box, however far down the page that is. Nothing where too little is white to read it.
-    fn said_on(&self, layout: &Layout, page: usize) -> Option<(String, Rect, f32)> {
+    /// What is said of the page `page`, where on it, and how far under the top of that: where it is white, or else on what
+    /// was drawn for another zoom. Never on what is drawn for this one, and nothing where there is no room for all of it.
+    fn said_on(&self, page: usize) -> Option<(String, Rect, f32)> {
         let said = self.said(page)?;
-        let Some(white) = self.white(page) else {
-            return Some((said, layout.seen(page, self.scrolled()), 12.));
+        let white = self.white(page);
+        let (areas, most) = if white.is_empty() {
+            (self.undrawn(page), 12.)
+        } else {
+            (white, 48.)
         };
-        // All of a narrow page is wide enough, but for what the screen's pixels round it by.
-        let wide = white.width >= SAID_WIDTH.min(layout.page(page).width - 1.);
-        let room = (white.height - SAID_LINE) / 2.;
-        (wide && room >= 0.).then(|| (said, white, room.min(48.)))
+        // Its letters are as wide as they are high, and a line can end one before it is full.
+        let long = said.chars().count() as f32 * SAID_LETTER;
+        let lines = |width: f32| (long / (width - 2. * SAID_BESIDE - SAID_LETTER)).ceil();
+        let (on, room) = areas
+            .into_iter()
+            .filter(|on| on.width >= SAID_WIDTH)
+            .map(|on| (on, (on.height - lines(on.width) * SAID_LINE) / 2.))
+            .filter(|(_, room)| *room >= 0.)
+            .min_by(|(a, _), (b, _)| b.area().total_cmp(&a.area()))?;
+        Some((said, on, room.min(most)))
     }
 
     /// A sheet of white, with what is drawn of the page and what is said of it.
@@ -463,7 +487,7 @@ impl PagePane {
         let mut drawn: Vec<_> = self.drawn.iter().filter(|(part, _)| part.page == page).collect();
         // Over what is stretched until it is there.
         drawn.sort_by_key(|(part, _)| part.scale == scale);
-        let said = self.said_on(layout, page).map(|(said, on, room)| {
+        let said = self.said_on(page).map(|(said, on, room)| {
             let selector = format!("file-viewer-page {} {said}", page + 1);
             div()
                 .debug_selector(move || selector)
@@ -476,7 +500,7 @@ impl PagePane {
                 .child(
                     div()
                         .bg(rgb(0xffffff))
-                        .px_3()
+                        .px(px(SAID_BESIDE))
                         .py(px(room))
                         .text_center()
                         .tw_text_sm()
