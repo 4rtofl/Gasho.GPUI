@@ -16,6 +16,7 @@ use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::touch::ScrollsDown as _;
 use super::ANSWERED;
 use super::look::tool;
 
@@ -313,7 +314,7 @@ pub(super) fn render(root: &Root, cx: &Context<Root>) -> AnyElement {
                     .id("browser-console-list")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&console.scroll)
                     .child(div().pb_2().children(rows))
                     .scrollbars()

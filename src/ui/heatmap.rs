@@ -9,16 +9,17 @@ use crate::ui::theme::rgb;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Instant;
 
 use egpui::motion::{Easing, Tween};
 use egpui::{ActivityHeatmapColors, HeatDay};
 use gasho_gpui::dashboard::compact;
 use gasho_gpui::state::TokenDay;
 use gpui::{AnyElement, App, Hsla, Window, div, prelude::*};
+use web_time::Instant;
 
 use super::ScrollFocus;
 use super::theme::{NEUTRAL_100, NEUTRAL_500, alpha};
+use super::touch;
 
 /// The colors of a cell with use, by the quarter of the days with use it is in.
 const LEVELS: [u32; 4] = [0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
@@ -46,14 +47,16 @@ pub(super) fn activity_heatmap(
     let heatmap = calendar("token-heatmap", days, end, WEEKS, "トークン".to_owned(), !reduced)
         .format(|value| compact(value as u64))
         .focus_handle(&focus.handle);
-    div()
-        .id("heatmap")
-        .debug_selector(|| "heatmap".into())
-        .w_full()
-        .min_w_0()
-        .track_scroll(&focus.layout)
-        .child(growing("token-heatmap-born", heatmap))
-        .into_any_element()
+    touch::stays(
+        div()
+            .id("heatmap")
+            .debug_selector(|| "heatmap".into())
+            .w_full()
+            .min_w_0()
+            .track_scroll(&focus.layout)
+            .child(growing("token-heatmap-born", heatmap)),
+    )
+    .into_any_element()
 }
 
 pub(super) fn calendar(

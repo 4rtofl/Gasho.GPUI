@@ -6,6 +6,7 @@ mod common;
 
 use common::{Reply, Server, closed_url, health, not_found};
 use gasho_gpui::config::Device;
+use gasho_gpui::http::block_on;
 use gasho_gpui::hub::{self, DeviceInfo, Error, Health, MAX_MEDIA_BYTES, Media, PROTOCOLS, PairingCode, WellKnown};
 
 #[test]
@@ -86,7 +87,7 @@ fn makes_the_websocket_url() {
 fn resolves_a_hub_that_answers() {
     let hub_server = Server::start(|_| health(1));
     let url = format!("{}/", hub_server.url);
-    assert_eq!(hub::resolve(&hub::agent(), &url).unwrap(), hub_server.url);
+    assert_eq!(block_on(hub::resolve(&hub::agent(), &url)).unwrap(), hub_server.url);
     assert_eq!(hub_server.routes(), ["GET /api/health"]);
 }
 
@@ -94,7 +95,7 @@ fn resolves_a_hub_that_answers() {
 fn follows_gasho_web_to_the_hub_it_names() {
     let hub_server = Server::start(|_| health(1));
     let web = web(hub_server.url.clone());
-    assert_eq!(hub::resolve(&hub::agent(), &web.url).unwrap(), hub_server.url);
+    assert_eq!(block_on(hub::resolve(&hub::agent(), &web.url)).unwrap(), hub_server.url);
     assert_eq!(web.routes(), ["GET /api/health", "GET /.well-known/gasho-hub"]);
     assert_eq!(hub_server.routes(), ["GET /api/health"]);
 }
@@ -104,7 +105,7 @@ fn follows_gasho_web_to_the_hub_it_names() {
 fn keeps_only_the_origin_of_the_hub_the_well_known_names() {
     let hub_server = Server::start(|_| health(1));
     let web = web(format!("{}/gasho/?from=web#top", hub_server.url));
-    assert_eq!(hub::resolve(&hub::agent(), &web.url).unwrap(), hub_server.url);
+    assert_eq!(block_on(hub::resolve(&hub::agent(), &web.url)).unwrap(), hub_server.url);
     assert_eq!(hub_server.routes(), ["GET /api/health"]);
 }
 
@@ -121,7 +122,7 @@ const UNREACHABLE: &str = "Gasho サーバーにつながりません。";
 #[test]
 fn says_that_nothing_answers_as_gasho_web() {
     let agent = hub::agent();
-    let resolved = |url: &str| hub::resolve(&agent, url).unwrap_err().to_string();
+    let resolved = |url: &str| block_on(hub::resolve(&agent, url)).unwrap_err().to_string();
     assert_eq!(resolved(&closed_url()), UNREACHABLE);
     assert_eq!(
         resolved(&web(closed_url()).url),
@@ -131,11 +132,11 @@ fn says_that_nothing_answers_as_gasho_web() {
 
     let (url, device) = (closed_url(), device());
     for error in [
-        hub::pair(&agent, &url, "desk", "ABCD-1234").unwrap_err(),
-        hub::me(&agent, &url, &device).unwrap_err(),
-        hub::logout(&agent, &url, &device).unwrap_err(),
-        hub::list_devices(&agent, &url, &device).unwrap_err(),
-        hub::fetch_media(&agent, &url, &device, "m1", "s1", "a.png").unwrap_err(),
+        block_on(hub::pair(&agent, &url, "desk", "ABCD-1234")).unwrap_err(),
+        block_on(hub::me(&agent, &url, &device)).unwrap_err(),
+        block_on(hub::logout(&agent, &url, &device)).unwrap_err(),
+        block_on(hub::list_devices(&agent, &url, &device)).unwrap_err(),
+        block_on(hub::fetch_media(&agent, &url, &device, "m1", "s1", "a.png")).unwrap_err(),
     ] {
         assert_eq!(error.to_string(), UNREACHABLE);
     }
@@ -147,7 +148,7 @@ fn a_hub_that_tells_no_protocol_is_of_protocol_1() {
     for body in [r#"{"ok":true,"version":"1.0.2"}"#, r#"{"ok":true}"#] {
         let server = Server::start(move |_| Reply::json(200, body));
         assert_eq!(
-            hub::resolve(&hub::agent(), &server.url),
+            block_on(hub::resolve(&hub::agent(), &server.url)),
             Ok(server.url.clone()),
             "{body}"
         );
@@ -168,7 +169,10 @@ fn follows_the_well_known_once() {
     });
     let web1 = web(web2.url.clone());
     *second.lock().unwrap() = web1.url.clone();
-    assert!(matches!(hub::resolve(&hub::agent(), &web1.url), Err(Error::Other(_))));
+    assert!(matches!(
+        block_on(hub::resolve(&hub::agent(), &web1.url)),
+        Err(Error::Other(_))
+    ));
     assert_eq!(web1.routes(), ["GET /api/health", "GET /.well-known/gasho-hub"]);
     assert_eq!(web2.routes(), ["GET /api/health"]);
 }
@@ -187,7 +191,7 @@ fn a_bad_well_known_is_an_error() {
             "/.well-known/gasho-hub" => answer.lock().unwrap().take().unwrap(),
             _ => not_found(),
         });
-        let err = hub::resolve(&hub::agent(), &web.url).unwrap_err();
+        let err = block_on(hub::resolve(&hub::agent(), &web.url)).unwrap_err();
         assert!(matches!(err, Error::Other(_)), "{err}");
         assert_eq!(web.routes(), ["GET /api/health", "GET /.well-known/gasho-hub"]);
     }
@@ -199,7 +203,10 @@ fn a_hub_that_is_not_ok_is_not_used() {
         "/api/health" => Reply::json(200, r#"{"ok":false,"version":"1.3.1","protocol":1}"#),
         _ => not_found(),
     });
-    assert!(matches!(hub::resolve(&hub::agent(), &server.url), Err(Error::Other(_))));
+    assert!(matches!(
+        block_on(hub::resolve(&hub::agent(), &server.url)),
+        Err(Error::Other(_))
+    ));
 }
 
 // gasho-hub answered, so the well-known has nothing better to say. As gasho-web, the app goes on with it: the
@@ -208,7 +215,10 @@ fn a_hub_that_is_not_ok_is_not_used() {
 fn uses_a_hub_whose_protocol_it_cannot_use() {
     for protocol in [0, 2] {
         let server = Server::start(move |_| health(protocol));
-        assert_eq!(hub::resolve(&hub::agent(), &server.url), Ok(server.url.clone()));
+        assert_eq!(
+            block_on(hub::resolve(&hub::agent(), &server.url)),
+            Ok(server.url.clone())
+        );
         assert_eq!(server.routes(), ["GET /api/health"]);
     }
 }
@@ -217,7 +227,10 @@ fn uses_a_hub_whose_protocol_it_cannot_use() {
 fn uses_a_hub_whose_protocol_it_cannot_use_behind_gasho_web() {
     let hub_server = Server::start(|_| health(2));
     let web = web(hub_server.url.clone());
-    assert_eq!(hub::resolve(&hub::agent(), &web.url), Ok(hub_server.url.clone()));
+    assert_eq!(
+        block_on(hub::resolve(&hub::agent(), &web.url)),
+        Ok(hub_server.url.clone())
+    );
 }
 
 #[test]
@@ -230,7 +243,7 @@ fn pairs_as_a_browser() {
                 "gasho_device=dev1.tok1; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000",
             )
     });
-    let paired = hub::pair(&hub::agent(), &server.url, "desk", "ABCD-1234").unwrap();
+    let paired = block_on(hub::pair(&hub::agent(), &server.url, "desk", "ABCD-1234")).unwrap();
     assert_eq!(paired, device());
 
     let request = &server.requests()[0];
@@ -268,7 +281,7 @@ fn pairing_without_the_cookie_is_an_error() {
         Reply::json(201, r#"{"deviceId":"dev1","name":"desk"}"#).header("set-cookie", "gasho_device=dev1; Path=/")
     });
     assert!(matches!(
-        hub::pair(&hub::agent(), &server.url, "desk", "c"),
+        block_on(hub::pair(&hub::agent(), &server.url, "desk", "c")),
         Err(Error::Other(_))
     ));
 }
@@ -300,9 +313,31 @@ fn says_why_it_could_not_register_as_gasho_web() {
         (502, "<html></html>", "エラー（502）：Bad Gateway"),
     ] {
         let server = Server::start(move |_| Reply::json(status, body));
-        let error = hub::pair(&hub::agent(), &server.url, "desk", "c").unwrap_err();
+        let error = block_on(hub::pair(&hub::agent(), &server.url, "desk", "c")).unwrap_err();
         assert_eq!(error.to_string(), said);
     }
+}
+
+// gasho-hub answers all that an address asks which its GASHO_ALLOW_NETS does not have with 403 and "forbidden".
+#[test]
+fn knows_a_server_that_does_not_allow_the_network_by_asking_once() {
+    for (status, body, shut_out) in [
+        (403, "forbidden", true),
+        (403, "forbidden\n", true),
+        // Another's: a proxy's page, and what gasho-hub itself refuses.
+        (403, "<html></html>", false),
+        (403, r#"{"error":"forbidden origin"}"#, false),
+        (200, "forbidden", false),
+    ] {
+        let server = Server::start(move |_| Reply::json(status, body));
+        assert_eq!(
+            block_on(hub::shuts_out(&hub::agent(), &server.url)),
+            shut_out,
+            "{status} {body}"
+        );
+        assert_eq!(server.routes(), ["GET /api/health"]);
+    }
+    assert!(!block_on(hub::shuts_out(&hub::agent(), &closed_url())));
 }
 
 #[test]
@@ -313,7 +348,7 @@ fn asks_who_it_is_with_the_cookie() {
             r#"{"id":"dev1","kind":"browser","name":"desk","createdAt":"2026-12-07T00:00:00Z","current":true}"#,
         )
     });
-    let me = hub::me(&hub::agent(), &server.url, &device()).unwrap();
+    let me = block_on(hub::me(&hub::agent(), &server.url, &device())).unwrap();
     assert_eq!(
         me,
         hub::Me {
@@ -330,13 +365,13 @@ fn asks_who_it_is_with_the_cookie() {
 fn tells_a_revoked_token_from_other_errors() {
     let revoked = Server::start(|_| Reply::json(401, r#"{"error":"this browser is not registered"}"#));
     assert_eq!(
-        hub::me(&hub::agent(), &revoked.url, &device()),
+        block_on(hub::me(&hub::agent(), &revoked.url, &device())),
         Err(Error::Unauthorized)
     );
 
     let broken = Server::start(|_| Reply::json(500, r#"{"error":"internal"}"#));
     assert!(matches!(
-        hub::me(&hub::agent(), &broken.url, &device()),
+        block_on(hub::me(&hub::agent(), &broken.url, &device())),
         Err(Error::Other(_))
     ));
 }
@@ -344,7 +379,7 @@ fn tells_a_revoked_token_from_other_errors() {
 #[test]
 fn logs_out_with_json_and_the_cookie() {
     let server = Server::start(|_| Reply::json(200, r#"{"ok":true}"#));
-    hub::logout(&hub::agent(), &server.url, &device()).unwrap();
+    block_on(hub::logout(&hub::agent(), &server.url, &device())).unwrap();
     let request = &server.requests()[0];
     assert_eq!(request.route(), "POST /api/logout");
     assert_eq!(request.header("origin"), None);
@@ -379,7 +414,7 @@ fn manages_devices_with_the_cookie_and_no_origin() {
     let url = &server.url;
     let device = device();
     assert_eq!(
-        hub::list_devices(&agent, url, &device).unwrap(),
+        block_on(hub::list_devices(&agent, url, &device)).unwrap(),
         [
             DeviceInfo {
                 id: "dev1".into(),
@@ -400,14 +435,14 @@ fn manages_devices_with_the_cookie_and_no_origin() {
         ]
     );
     assert_eq!(
-        hub::create_pairing_code(&agent, url, &device).unwrap(),
+        block_on(hub::create_pairing_code(&agent, url, &device)).unwrap(),
         PairingCode {
             code: "ABCD-1234".into(),
             expires_at: 1_760_000_000_300.0,
         }
     );
-    hub::rename_device(&agent, url, &device, "端末/ ?#", "開発 \"PC\"").unwrap();
-    hub::revoke_device(&agent, url, &device, "端末/ ?#").unwrap();
+    block_on(hub::rename_device(&agent, url, &device, "端末/ ?#", "開発 \"PC\"")).unwrap();
+    block_on(hub::revoke_device(&agent, url, &device, "端末/ ?#")).unwrap();
 
     let requests = server.requests();
     assert_eq!(requests.len(), 4);
@@ -441,13 +476,19 @@ fn reports_device_api_authentication_and_json_errors() {
         let agent = hub::agent();
         let url = &server.url;
         let device = device();
-        assert_eq!(hub::list_devices(&agent, url, &device).unwrap_err(), expected);
-        assert_eq!(hub::create_pairing_code(&agent, url, &device).unwrap_err(), expected);
+        assert_eq!(block_on(hub::list_devices(&agent, url, &device)).unwrap_err(), expected);
         assert_eq!(
-            hub::rename_device(&agent, url, &device, "dev2", "build").unwrap_err(),
+            block_on(hub::create_pairing_code(&agent, url, &device)).unwrap_err(),
             expected
         );
-        assert_eq!(hub::revoke_device(&agent, url, &device, "dev2").unwrap_err(), expected);
+        assert_eq!(
+            block_on(hub::rename_device(&agent, url, &device, "dev2", "build")).unwrap_err(),
+            expected
+        );
+        assert_eq!(
+            block_on(hub::revoke_device(&agent, url, &device, "dev2")).unwrap_err(),
+            expected
+        );
     }
 }
 
@@ -487,7 +528,15 @@ fn image(status: u16, content_type: &str, body: &str) -> Reply {
 #[test]
 fn fetches_media_with_the_device_cookie() {
     let server = Server::start(|_| image(200, "image/png", "PNGDATA"));
-    let media = hub::fetch_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a/shot.png").unwrap();
+    let media = block_on(hub::fetch_media(
+        &hub::agent(),
+        &server.url,
+        &device(),
+        "m1",
+        "s1",
+        "/a/shot.png",
+    ))
+    .unwrap();
     assert_eq!(
         media,
         Media {
@@ -506,14 +555,14 @@ fn fetches_media_with_the_device_cookie() {
 #[test]
 fn encodes_the_machine_the_session_and_the_path() {
     let server = Server::start(|_| image(200, "image/jpeg", "x"));
-    hub::fetch_media(
+    block_on(hub::fetch_media(
         &hub::agent(),
         &server.url,
         &device(),
         "my machine/#1",
         "s?&2",
         r"C:\写真\a b#c?d&e.jpg",
-    )
+    ))
     .unwrap();
     assert_eq!(
         server.routes(),
@@ -526,7 +575,15 @@ fn encodes_the_machine_the_session_and_the_path() {
 #[test]
 fn reads_the_media_type_without_its_parameters() {
     let server = Server::start(|_| image(200, "Image/PNG; charset=binary", "x"));
-    let media = hub::fetch_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png").unwrap();
+    let media = block_on(hub::fetch_media(
+        &hub::agent(),
+        &server.url,
+        &device(),
+        "m1",
+        "s1",
+        "/a.png",
+    ))
+    .unwrap();
     assert_eq!(media.mime, "image/png");
 }
 
@@ -534,11 +591,25 @@ fn reads_the_media_type_without_its_parameters() {
 fn tells_401_from_other_failures() {
     let server = Server::start(|_| Reply::json(401, r#"{"error":"unauthorized"}"#));
     assert_eq!(
-        hub::fetch_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png"),
+        block_on(hub::fetch_media(
+            &hub::agent(),
+            &server.url,
+            &device(),
+            "m1",
+            "s1",
+            "/a.png"
+        )),
         Err(Error::Unauthorized)
     );
     let server = Server::start(|_| image(404, "text/plain; charset=utf-8", "ファイルがありません。"));
-    match hub::fetch_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png") {
+    match block_on(hub::fetch_media(
+        &hub::agent(),
+        &server.url,
+        &device(),
+        "m1",
+        "s1",
+        "/a.png",
+    )) {
         Err(Error::Other(message)) => {
             assert!(
                 message.contains("404") && message.contains("ファイルがありません。"),
@@ -548,12 +619,26 @@ fn tells_401_from_other_failures() {
         other => panic!("{other:?}"),
     }
     let server = Server::start(|_| image(502, "text/plain", ""));
-    match hub::fetch_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png") {
+    match block_on(hub::fetch_media(
+        &hub::agent(),
+        &server.url,
+        &device(),
+        "m1",
+        "s1",
+        "/a.png",
+    )) {
         Err(Error::Other(message)) => assert!(message.contains("502"), "{message}"),
         other => panic!("{other:?}"),
     }
     assert_eq!(
-        hub::fetch_media(&hub::agent(), &closed_url(), &device(), "m1", "s1", "/a.png"),
+        block_on(hub::fetch_media(
+            &hub::agent(),
+            &closed_url(),
+            &device(),
+            "m1",
+            "s1",
+            "/a.png"
+        )),
         Err(Error::Unreachable)
     );
 }
@@ -561,7 +646,16 @@ fn tells_401_from_other_failures() {
 #[test]
 fn takes_media_up_to_the_limit() {
     let server = Server::start(|_| image(200, "image/png", "12345"));
-    let media = hub::fetch_media_with_limit(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png", 5).unwrap();
+    let media = block_on(hub::fetch_media_with_limit(
+        &hub::agent(),
+        &server.url,
+        &device(),
+        "m1",
+        "s1",
+        "/a.png",
+        5,
+    ))
+    .unwrap();
     assert_eq!(media.bytes, b"12345");
     assert_eq!(MAX_MEDIA_BYTES, 10 * 1024 * 1024);
 }
@@ -570,7 +664,15 @@ fn takes_media_up_to_the_limit() {
 fn refuses_media_whose_length_is_over_the_limit() {
     let server = Server::start(|_| image(200, "image/png", "123456"));
     assert!(matches!(
-        hub::fetch_media_with_limit(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png", 5),
+        block_on(hub::fetch_media_with_limit(
+            &hub::agent(),
+            &server.url,
+            &device(),
+            "m1",
+            "s1",
+            "/a.png",
+            5
+        )),
         Err(Error::Other(_))
     ));
 }
@@ -581,12 +683,29 @@ fn refuses_media_whose_body_is_over_the_limit() {
     let server =
         Server::start(|_| image(200, "image/png", "6\r\n123456\r\n0\r\n\r\n").header("transfer-encoding", "chunked"));
     assert!(matches!(
-        hub::fetch_media_with_limit(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png", 5),
+        block_on(hub::fetch_media_with_limit(
+            &hub::agent(),
+            &server.url,
+            &device(),
+            "m1",
+            "s1",
+            "/a.png",
+            5
+        )),
         Err(Error::Other(_))
     ));
     let server =
         Server::start(|_| image(200, "image/png", "5\r\n12345\r\n0\r\n\r\n").header("transfer-encoding", "chunked"));
-    let media = hub::fetch_media_with_limit(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.png", 5).unwrap();
+    let media = block_on(hub::fetch_media_with_limit(
+        &hub::agent(),
+        &server.url,
+        &device(),
+        "m1",
+        "s1",
+        "/a.png",
+        5,
+    ))
+    .unwrap();
     assert_eq!(media.bytes, b"12345");
 }
 
@@ -596,7 +715,7 @@ fn refuses_media_whose_body_is_over_the_limit() {
 fn fetches_an_image_on_the_web_with_neither_the_device_cookie_nor_a_referrer() {
     let server = Server::start(|_| image(200, "image/png; x=1", "PNGDATA"));
     let url = format!("{}/shots/a.png?v=2", server.url);
-    let media = hub::fetch_web_image(&hub::agent(), &url).unwrap();
+    let media = block_on(hub::fetch_web_image(&hub::agent(), &url)).unwrap();
     assert_eq!(
         media,
         Media {
@@ -610,7 +729,7 @@ fn fetches_an_image_on_the_web_with_neither_the_device_cookie_nor_a_referrer() {
     assert_eq!(requests[0].header("referer"), None);
 
     let server = Server::start(|_| image(404, "text/html", "<p>not found</p>"));
-    match hub::fetch_web_image(&hub::agent(), &format!("{}/a.png", server.url)) {
+    match block_on(hub::fetch_web_image(&hub::agent(), &format!("{}/a.png", server.url))) {
         Err(Error::Other(message)) => assert!(message.contains("404"), "{message}"),
         other => panic!("{other:?}"),
     }
@@ -622,7 +741,7 @@ fn downloads_a_sent_file_with_cookie_and_download_query() {
     let dest = std::env::temp_dir().join(format!("gasho-gpui-download-ok-{}.csv", std::process::id()));
     let _ = std::fs::remove_file(&dest);
 
-    let written = hub::download_media(
+    let written = block_on(hub::download_media(
         &hub::agent(),
         &server.url,
         &device(),
@@ -630,7 +749,7 @@ fn downloads_a_sent_file_with_cookie_and_download_query() {
         "s1",
         "/work/out.csv",
         &dest,
-    )
+    ))
     .unwrap();
     assert_eq!(written, 14);
     assert_eq!(std::fs::read(&dest).unwrap(), b"hello,csv\n1,2\n");
@@ -652,13 +771,29 @@ fn download_media_reports_401_and_http_errors_without_creating_file() {
 
     let server = Server::start(|_| Reply::json(401, r#"{"error":"unauthorized"}"#));
     assert_eq!(
-        hub::download_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.bin", &dest),
+        block_on(hub::download_media(
+            &hub::agent(),
+            &server.url,
+            &device(),
+            "m1",
+            "s1",
+            "/a.bin",
+            &dest
+        )),
         Err(Error::Unauthorized)
     );
     assert!(!dest.exists());
 
     let server = Server::start(|_| image(404, "text/plain; charset=utf-8", "見つかりません"));
-    match hub::download_media(&hub::agent(), &server.url, &device(), "m1", "s1", "/a.bin", &dest) {
+    match block_on(hub::download_media(
+        &hub::agent(),
+        &server.url,
+        &device(),
+        "m1",
+        "s1",
+        "/a.bin",
+        &dest,
+    )) {
         Err(Error::Other(msg)) => assert!(msg.contains("404") && msg.contains("見つかりません"), "{msg}"),
         other => panic!("{other:?}"),
     }
@@ -690,7 +825,7 @@ fn download_media_preserves_existing_file_when_transfer_aborts() {
     std::fs::write(&dest, b"original-content").unwrap();
 
     let url = format!("http://{addr}");
-    let err = hub::download_media(
+    let err = block_on(hub::download_media(
         &hub::download_agent(),
         &url,
         &device(),
@@ -698,7 +833,7 @@ fn download_media_preserves_existing_file_when_transfer_aborts() {
         "s1",
         "/work/existing.bin",
         &dest,
-    )
+    ))
     .unwrap_err();
     handle.join().unwrap();
 

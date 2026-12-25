@@ -11,11 +11,12 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gasho_gpui::browser::comments::{Comment, Stack, images, message};
 use gasho_gpui::browser::{Element, MAX_MARKS, Mark, Rect, Request, same_page, shot};
 use gpui::{Context, Entity, Focusable, ScrollHandle, Window, prelude::*};
+use web_time::Instant;
 
 use super::super::input::{InputEvent, TextInput};
 use super::super::{MAX_INPUT, NotSent, Root, Screen, failed, over_limit};

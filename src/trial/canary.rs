@@ -4,7 +4,6 @@
 
 //! Gasho Canary's side of [`crate::trial`]: the trial features outside the screens.
 
-use crate::plugin::PluginInfo;
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// chat-attachments (4rtofl/Gasho.Epic#1002): a chat's box (Just Chat) attaches files as a session's does
@@ -60,6 +59,10 @@ pub const REACTIONS: bool = true;
 /// box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter).
 pub const CTRL_ENTER_SEND: bool = true;
 
+/// touch (4rtofl/Gasho.Epic#1662): on a device used by touch, the screens lie in what is seen of the window, a long
+/// press opens what a right click opens, and the keyboard comes as a field is touched.
+pub const TOUCH: bool = true;
+
 /// cvp-model-label (4rtofl/Gasho.Epic#1069): 「CVP」 after the model of a session in the Cyber Verification Program
 /// (an Opus, a Sonnet or a Mythos), and an account of Claude Code set as in it from its 「…」 in the one list of accounts.
 pub const CVP_MODEL_LABEL: bool = true;
@@ -75,36 +78,41 @@ pub const MODEL_CATALOG: bool = true;
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
 pub const GITHUB_REF_CARDS: bool = true;
 
-/// wasm-plugins (4rtofl/Gasho.Epic#1177): the views of plugins of plugin API 2, drawn from their trees (for now, the
-/// bubble of a reply's text picked), and their app parts run in this app ([`crate::app_part`], [`crate::plugin_views`]),
-/// are Gasho Canary's modules alone. `gasho-gpui wasm-check <app.wasm>` runs a component as an app part, with no window, and says as JSON what it
-/// drew ([`crate::app_part::check_main`]): CI checks with it that the signed build of macOS runs the code wasmtime
-/// compiles. The code to exit with, when `args` are that command's; none, when the app is to start.
-pub fn wasm_check(args: &[String]) -> Option<i32> {
-    if args.get(1).map(String::as_str) != Some("wasm-check") {
-        return None;
-    }
-    let Some(file) = args.get(2) else {
-        eprintln!("usage: gasho-gpui wasm-check <app.wasm>");
-        return Some(2);
-    };
-    match crate::app_part::check_main(file) {
-        Ok(drawn) => {
-            println!("{drawn}");
-            Some(0)
-        }
-        Err(why) => {
-            eprintln!("wasm-check: {why}");
-            Some(1)
-        }
+/// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
+/// ([`crate::automation::AutomationTrigger::Session`]): how it stops…
+pub fn stopped_trigger(state: Option<&str>) -> &'static str {
+    match state {
+        Some("question") => "セッションが質問で止まったとき",
+        Some("ended") => "セッションがターンを終えたとき",
+        None => "セッションが質問で止まったときか、ターンを終えたとき",
+        Some(_) => "セッションが止まったとき",
     }
 }
 
-/// wasm-plugins: whether this app draws views of `info`'s parts of plugin API 2: it is enabled and adds one to a place
-/// this app draws in ([`crate::plugin_views::PLACES`]). Its card then does not say that what it adds to the screens
-/// does not run here ([`crate::plugin::WEB_PART_NOTE`]).
-pub fn draws_plugin_views(info: &PluginInfo) -> bool {
-    crate::plugin_views::PLACES
-        .iter()
-        .any(|(place, _, _)| !crate::plugin_views::contributed(std::slice::from_ref(info), place, true).is_empty())
+/// …the sessions it is of, and the words looked for in what they said last…
+pub fn stopped_conditions(folder: &str, state: Option<&str>, body: Option<&str>) -> Vec<String> {
+    let said = match state {
+        Some("question") => "質問",
+        Some("ended") => "最後の返答",
+        _ => "質問か最後の返答",
+    };
+    std::iter::once(format!("{folder} の中のセッション"))
+        .chain(body.map(|body| format!("{said}に「{body}」がある")))
+        .collect()
+}
+
+/// …where it starts its session…
+pub const STOPPED_FOLDER: &str = "止まったセッションのフォルダー";
+
+/// …and, of a run, how a session stopped and which: 「セッションの質問 #241 直す」.
+pub fn stopped_event(state: Option<&str>, name: Option<&str>) -> Option<String> {
+    let what = match state {
+        Some("question") => "セッションの質問",
+        Some("ended") => "ターンの終了",
+        _ => "セッションの停止",
+    };
+    Some(match name.filter(|name| !name.is_empty()) {
+        Some(name) => format!("{what} {name}"),
+        None => what.into(),
+    })
 }
