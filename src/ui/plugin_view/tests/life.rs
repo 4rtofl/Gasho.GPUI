@@ -5,6 +5,7 @@
 //! How a view goes on while it shows (4rtofl/Gasho.GPUI#861, 5 to 8): as what it is for changes, as its session goes on
 //! under another id, while its working server is away, and with nothing in it.
 
+use gasho_gpui::state::RESULT_LOST;
 use gpui::{KeyUpEvent, Keystroke};
 
 use super::super::super::trail::Way;
@@ -16,7 +17,7 @@ use super::told::draws_2_2;
 use super::*;
 
 /// The next event sent, past the rest.
-fn event(sent: &impl Fn() -> Option<Value>) -> Value {
+pub(super) fn event(sent: &impl Fn() -> Option<Value>) -> Value {
     loop {
         let wire = sent().expect("an event is sent");
         if wire["type"] == "plugin.view.event" {
@@ -26,14 +27,14 @@ fn event(sent: &impl Fn() -> Option<Value>) -> Value {
 }
 
 /// Everything sent that is not told yet: no render, no event and no view closed among them.
-fn quiet(sent: &impl Fn() -> Option<Value>) {
+pub(super) fn quiet(sent: &impl Fn() -> Option<Value>) {
     while let Some(wire) = sent() {
         let kind = wire["type"].as_str().unwrap_or_default();
         assert!(!kind.starts_with("plugin.view."), "{wire}");
     }
 }
 
-fn open_panel(root: &Entity<Root>, n: &str, cx: &mut VisualTestContext) {
+pub(super) fn open_panel(root: &Entity<Root>, n: &str, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| {
         root.open_panel(
             super::super::super::SidePanel::Plugin(plugin_at("panel", &[("n", n)])),
@@ -556,7 +557,8 @@ fn what_changes_while_the_connection_is_lost_is_told_once_it_is_back(app: &mut T
         change(&root, &view, what, cx);
     }
     quiet(&sent);
-    assert!(view.read_with(cx, |view, _| view.kept.failures.borrow().is_empty()));
+    let failed = view.read_with(cx, |view, _| view.kept.failures.borrow().clone());
+    assert_eq!(failed, [(kept_by(&view, "go", cx), RESULT_LOST.to_owned())].into());
 
     root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
     assert_eq!(

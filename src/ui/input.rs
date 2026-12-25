@@ -1211,6 +1211,12 @@ impl TextInput {
         self.buffer.is_composing()
     }
 
+    /// Where what the IME is converting starts, as a byte offset in [`Self::text`].
+    #[cfg(feature = "canary")]
+    pub fn composing_from(&self) -> Option<usize> {
+        self.buffer.marked_range().map(|range| range.start)
+    }
+
     /// Where the cursor is, as a byte offset in [`Self::text`].
     #[cfg(feature = "canary")]
     pub fn cursor(&self) -> usize {

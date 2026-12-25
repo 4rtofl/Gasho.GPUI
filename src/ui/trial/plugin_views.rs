@@ -161,6 +161,16 @@ pub(in crate::ui) fn tab_plugin_views(root: &Root, back: bool, window: &mut Wind
         || root.tab_plugin_panel(back, window, cx)
 }
 
+/// Tab goes round what is in the small window of a view that has the keys: whether it did.
+pub(in crate::ui) fn tab_plugin_window(root: &Root, back: bool, window: &mut Window, cx: &mut App) -> bool {
+    root.tab_plugin_window(back, window, cx)
+}
+
+/// Esc closes the innermost of what is open in the views of a plugin's settings, in its detail: whether it did.
+pub(in crate::ui) fn escape_plugin_settings(root: &Root, cx: &mut Context<Root>) -> bool {
+    root.escape_plugin_settings(cx)
+}
+
 /// Esc closes the list open in a view, the bubble, or the panel with the keys: whether it did.
 pub(in crate::ui) fn escape_plugin_views(root: &mut Root, window: &Window, cx: &mut Context<Root>) -> bool {
     root.escape_plugin_views(window, cx)

@@ -36,7 +36,7 @@ use super::super::theme::*;
 use super::super::touch::ScrollsDown as _;
 use super::super::{Command, Live, Root, Route, Screen, resize_edge};
 use super::head::{self, Head, Look};
-use super::view::{PluginView, fitted};
+use super::view::{PluginView, SETTINGS, fitted};
 use super::{Views, plugin};
 
 /// How wide a page's content goes (gasho-web's `max-w-5xl`).
@@ -67,7 +67,7 @@ impl At {
         match self {
             Self::Page => "page",
             Self::Panel => "pagePanel",
-            Self::Settings => "settings",
+            Self::Settings => SETTINGS,
             Self::Tile(_) => "homeTile",
         }
     }

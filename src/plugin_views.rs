@@ -375,9 +375,11 @@ impl AppTries {
         sources
     }
 
-    /// Its parts were picked with the plugin's files `hash`.
-    pub fn files(&mut self, hash: Option<String>) {
+    /// Its parts were picked with the plugin's files `hash`: whether the plugin had others before.
+    pub fn files(&mut self, hash: Option<String>) -> bool {
+        let others = self.hash.is_some() && hash.is_some() && self.hash != hash;
         self.hash = hash;
+        others
     }
 
     pub fn asked(&mut self) {
@@ -704,8 +706,29 @@ impl Renders {
 pub struct Events {
     last: u64,
     /// The one on its way, with its number.
-    sent: Option<(u64, Value, Told)>,
-    waiting: VecDeque<(Value, Told)>,
+    sent: Option<(u64, Done)>,
+    waiting: VecDeque<Done>,
+    /// How many things were done.
+    done: u64,
+    /// Which of them those with a number are, by that: until they are answered.
+    numbered: Vec<(u64, u64)>,
+}
+
+/// Something done in the view.
+#[derive(Debug)]
+struct Done {
+    event: Value,
+    told: Told,
+    /// Which of all that was done it is, however often it is sent.
+    which: u64,
+}
+
+/// A press no answer comes to any more ([`Events::interrupted`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unanswered {
+    pub of: String,
+    /// Whether it was on its way: it may have been done.
+    pub sent: bool,
 }
 
 /// What an event is of, and whether it is a press.
@@ -716,11 +739,25 @@ pub struct Told {
 }
 
 impl Events {
+    /// What has no answer yet, in turn.
+    fn all(&self) -> impl Iterator<Item = &Done> {
+        (self.sent.iter().map(|(_, done)| done)).chain(&self.waiting)
+    }
+
     fn presses(&self) -> impl Iterator<Item = &str> {
-        let sent = self.sent.iter().map(|(_, _, told)| told);
-        (sent.chain(self.waiting.iter().map(|(_, told)| told)))
+        (self.all().map(|done| &done.told))
             .filter(|told| told.press)
             .map(|told| told.of.as_str())
+    }
+
+    /// Which of all that was done has no answer yet, in turn.
+    pub fn pending(&self) -> impl Iterator<Item = u64> {
+        self.all().map(|done| done.which)
+    }
+
+    /// Which of all that was done the event `n` is, until it is answered.
+    pub fn done_as(&self, n: u64) -> Option<u64> {
+        self.numbered.iter().find(|(of, _)| *of == n).map(|(_, which)| *which)
     }
 
     /// Whether a press is not answered yet.
@@ -740,13 +777,25 @@ impl Events {
 
     /// Whether anything of `of` is not answered yet.
     pub fn telling(&self, of: &str) -> bool {
-        let sent = self.sent.iter().map(|(_, _, told)| told);
-        (sent.chain(self.waiting.iter().map(|(_, told)| told))).any(|told| told.of == of)
+        self.all().any(|done| done.told.of == of)
     }
 
     /// What is on its way, with its number.
     pub fn on_its_way(&self) -> Option<(u64, &Told)> {
-        self.sent.as_ref().map(|(n, _, told)| (*n, told))
+        self.sent.as_ref().map(|(n, done)| (*n, &done.told))
+    }
+
+    /// `of` did what `event` says.
+    fn does(&mut self, of: &str, event: Value, press: bool) -> Done {
+        self.done += 1;
+        Done {
+            event,
+            told: Told {
+                of: of.to_owned(),
+                press,
+            },
+            which: self.done,
+        }
     }
 
     /// A press of `of`: whether it is taken.
@@ -754,22 +803,26 @@ impl Events {
         if self.waits(of) {
             return false;
         }
-        let of = of.to_owned();
-        self.waiting.push_back((event, Told { of, press: true }));
+        let done = self.does(of, event, true);
+        self.waiting.push_back(done);
         true
     }
 
     /// `of` changed.
     pub fn change(&mut self, of: &str, event: Value) {
-        if let Some((last, told)) = self.waiting.back_mut()
-            && !told.press
-            && told.of == of
-            && last["action"] == event["action"]
-        {
-            *last = event;
-        } else {
-            let of = of.to_owned();
-            self.waiting.push_back((event, Told { of, press: false }));
+        let done = self.does(of, event, false);
+        self.waiting.pop_back_if(|last| done.replaces(last));
+        self.waiting.push_back(done);
+    }
+
+    /// A part that is back is told `told`, each of a node and the event it is, before what was done since: what waited of
+    /// the nodes `of`, which that has the newest of, goes.
+    pub fn tell_first(&mut self, of: &[&str], told: Vec<(String, Value)>) {
+        self.waiting
+            .retain(|done| done.told.press || !of.contains(&done.told.of.as_str()));
+        for (of, event) in told.into_iter().rev() {
+            let done = self.does(&of, event, false);
+            self.waiting.push_front(done);
         }
     }
 
@@ -786,55 +839,80 @@ impl Events {
         if self.sent.is_some() {
             return None;
         }
-        self.sends(self.waiting.iter().position(|(_, told)| told.press)?)
+        self.sends(self.waiting.iter().position(|done| done.told.press)?)
     }
 
     fn sends(&mut self, at: usize) -> Option<(u64, Value)> {
-        let (event, told) = self.waiting.remove(at)?;
+        let done = self.waiting.remove(at)?;
+        let (n, event) = (self.number(&done), done.event.clone());
+        self.sent = Some((n, done));
+        Some((n, event))
+    }
+
+    fn number(&mut self, done: &Done) -> u64 {
         self.last += 1;
-        self.sent = Some((self.last, event.clone(), told));
-        Some((self.last, event))
+        self.numbered.push((self.last, done.which));
+        self.last
     }
 
     /// All that waits, each with its number and what it is of: its view closes, and none waits for the answer to the one
     /// before it.
     pub fn rest_to_send(&mut self) -> Vec<(u64, Value, Told)> {
         let rest = std::mem::take(&mut self.waiting).into_iter();
-        rest.map(|(event, told)| {
-            self.last += 1;
-            (self.last, event, told)
-        })
-        .collect()
+        rest.map(|done| (self.number(&done), done.event, done.told)).collect()
     }
 
     /// The event `n` was answered: what it was of, if it was waited for.
     pub fn answered(&mut self, n: u64) -> Option<Told> {
-        self.sent.take_if(|(sent, _, _)| *sent == n).map(|(_, _, told)| told)
+        self.numbered.retain(|(of, _)| *of != n);
+        self.sent.take_if(|(sent, _)| *sent == n).map(|(_, done)| done.told)
     }
 
-    /// The part is away for a while: no answer comes, a press that waited is none, and what changed waits on until it is
-    /// back, that on its way too, which the part may not have been told of.
-    pub fn interrupted(&mut self) {
-        self.waiting.retain(|(_, told)| !told.press);
-        let Some((_, event, told)) = self.sent.take_if(|(_, _, told)| !told.press) else {
-            self.sent = None;
-            return;
-        };
-        let newer = (self.waiting.front()).is_some_and(|(next, of)| of == &told && next["action"] == event["action"]);
-        if !newer {
-            self.waiting.push_front((event, told));
+    /// The part is away for a while: no answer comes. A press is none, and is given back, in turn; what changed waits on
+    /// until the part is back, that on its way too, which it may not have been told of.
+    pub fn interrupted(&mut self) -> Vec<Unanswered> {
+        self.numbered.clear();
+        let mut presses = Vec::new();
+        match self.sent.take() {
+            Some((_, done)) if done.told.press => presses.push(Unanswered {
+                of: done.told.of,
+                sent: true,
+            }),
+            Some((_, done)) if !(self.waiting.front()).is_some_and(|next| next.replaces(&done)) => {
+                self.waiting.push_front(done);
+            }
+            _ => {}
         }
+        for done in std::mem::take(&mut self.waiting) {
+            if done.told.press {
+                presses.push(Unanswered {
+                    of: done.told.of,
+                    sent: false,
+                });
+            } else {
+                self.waiting.push_back(done);
+            }
+        }
+        presses
     }
 
     /// What waits of `of` is not sent.
     pub fn forget(&mut self, of: &str) {
-        self.waiting.retain(|(_, told)| told.of != of);
+        self.waiting.retain(|done| done.told.of != of);
     }
 
     /// No answer comes, and what waited is not sent.
     pub fn lost(&mut self) {
         self.sent = None;
         self.waiting.clear();
+        self.numbered.clear();
+    }
+}
+
+impl Done {
+    /// Whether it takes the place of `before`, which came right before it: both are what the same node changed to.
+    fn replaces(&self, before: &Done) -> bool {
+        !self.told.press && self.told == before.told && self.event["action"] == before.event["action"]
     }
 }
 
