@@ -38,6 +38,9 @@ const MARKS: &[u8] = include_bytes!("../../../../tests/fixtures/font/marks.ttf")
 /// With images of 8px as well: one of nothing for the space, one beside the outline of A, and one alone for B, which is
 /// also what C, of no shape, and B are set as together.
 const IMAGES: &[u8] = include_bytes!("../../../../tests/fixtures/font/images.ttf");
+/// With A and an `=`, two of which are drawn as one as in the fonts for code: the first is set as a glyph of no shape, and
+/// the second as one that is drawn over the place of the first as well.
+const CODE: &[u8] = include_bytes!("../../../../tests/fixtures/font/code.ttf");
 /// With an A of 1000 lines, B, and an f that has colors in an SVG as well.
 const DECORATED: &[u8] = include_bytes!("../../../../tests/fixtures/font/decorated.ttf");
 
@@ -283,6 +286,19 @@ fn what_is_drawn_as_one_character_is_never_parted() {
 }
 
 #[test]
+fn signs_that_are_drawn_as_one_are_not_parted_and_take_no_more_room_than_theirs() {
+    let specimen = font(CODE, "A==").specimen;
+    let line = &specimen.lines[0];
+    assert_eq!(missing(line), 0, "the first of them is no character the font lacks");
+    let wraps: Vec<Wrap> = line.glyphs.iter().skip(1).map(|glyph| glyph.wrap).collect();
+    assert_eq!(wraps, [Wrap::Tight, Wrap::Never]);
+    assert_eq!(
+        specimen.reach, [0.; 2],
+        "a row can start with both, but not with the second"
+    );
+}
+
+#[test]
 fn a_text_is_set_script_by_script() {
     let text = "見本 हिन्दी AB 1 مرحبا 2";
     let runs = Run::of(text, &BidiInfo::new(text, None).levels);
@@ -348,6 +364,11 @@ fn a_character_the_font_has_of_no_shape_is_told_apart_unless_it_has_none_in_any_
         let line = &font(IMAGES, text).specimen.lines[0];
         let drawn: Vec<bool> = line.glyphs.iter().map(|glyph| glyph.outline.is_some()).collect();
         assert_eq!(drawn, expected, "{text:?}");
+        let mut lacked = line.glyphs.iter().filter(|glyph| glyph.outline.is_none());
+        assert!(
+            lacked.all(|glyph| glyph.advance > 0),
+            "{text:?}: there is room for its mark"
+        );
     }
 }
 
