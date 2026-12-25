@@ -1895,6 +1895,9 @@ mod window {
         let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
+        // Once it has faded in: nothing of it is painted before.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
         let id = "json-row items[0].id = 12345678901234567890";
         point_at(&root, cx, "json-row items[0] = {2}");
         click(&root, cx, "json-row items[0] = {2}");
