@@ -244,7 +244,6 @@ fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
 
 /// What reads a file apart from the app: conditions 5, 6 and 7. The app itself, started to read one, is tried in
 /// `tests/file_viewer.rs`.
-#[cfg(unix)]
 mod reading {
     use std::process::Command;
     use std::sync::Arc;
@@ -252,8 +251,9 @@ mod reading {
     use std::time::{Duration, Instant};
 
     use super::super::formats::Contents;
-    use super::super::reader::{Failure, WITHIN, read};
+    use super::super::reader::{Failure, WITHIN, end_after, read};
 
+    #[cfg(unix)]
     fn sh(script: &str) -> Command {
         let mut command = Command::new("sh");
         command.args(["-c", script]);
@@ -264,6 +264,7 @@ mod reading {
         read(command, vec![b'a'; bytes], within, &AtomicBool::new(false))
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_answer_of_the_process_is_what_the_file_is_read_into() {
         // More than a pipe holds, both ways.
@@ -279,6 +280,7 @@ mod reading {
     }
 
     // Condition 5.
+    #[cfg(unix)]
     #[test]
     fn a_process_that_crashes_or_answers_no_contents_is_a_failure_and_not_the_apps() {
         for script in [
@@ -303,10 +305,15 @@ mod reading {
         );
     }
 
-    /// `sleep`, and not a shell that starts it: ending the process ends all of it.
+    /// No shell that starts another: ending the process ends all of it.
     fn endless() -> Command {
-        let mut command = Command::new("sleep");
-        command.arg("60");
+        let (program, args) = if cfg!(windows) {
+            ("ping", &["-n", "60", "127.0.0.1"][..])
+        } else {
+            ("sleep", &["60"][..])
+        };
+        let mut command = Command::new(program);
+        command.args(args);
         command
     }
 
@@ -337,6 +344,31 @@ mod reading {
         assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
         closed.join().unwrap();
     }
+
+    const LEFT: &str = "GASHO_TEST_LEFT_BY_THE_APP";
+
+    // The app, ended while a file is read, ends its process no more.
+    #[test]
+    fn a_process_left_by_the_app_ends_by_itself() {
+        let (_, tests) = module_path!().split_once("::").unwrap();
+        let started = Instant::now();
+        let left = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{tests}::what_is_left_by_the_app")])
+            .env(LEFT, "1")
+            .output()
+            .unwrap();
+        assert_eq!(left.status.code(), Some(1), "{left:?}");
+        assert!(started.elapsed() < Duration::from_secs(20), "{left:?}");
+    }
+
+    /// The process of [`a_process_left_by_the_app_ends_by_itself`], and nothing among the other tests.
+    #[test]
+    fn what_is_left_by_the_app() {
+        if std::env::var_os(LEFT).is_some() {
+            end_after(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -344,7 +376,7 @@ mod window {
     use std::process::Command;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
@@ -708,6 +740,27 @@ mod window {
         redraw(&root, cx);
         assert_eq!(hub.routes(), Vec::<String>::new(), "it had not begun");
         assert!(!drawn(cx, "file-viewer"));
+
+        // Set while the file is read, which a test's window does on this thread.
+        READER.set(Some(|| {
+            let mut endless = Command::new("sleep");
+            endless.arg("60");
+            endless
+        }));
+        let stop = root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), None, cx);
+            let viewer = root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap();
+            Arc::clone(&viewer.stop)
+        });
+        let closed = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            stop.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        redraw(&root, cx);
+        closed.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
+        assert!(drawn(cx, "file-viewer-said ファイルを読むのをやめました。"));
     }
 
     // Condition 8: a text and an image the panel shows stay in it, and an image of the conversation opens as it did. A
