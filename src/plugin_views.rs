@@ -229,6 +229,52 @@ impl ViewParts {
     }
 }
 
+/// Whether the app part of a view's plugin could draw it. One that could not, before anything was drawn, is passed over
+/// from then on, however the working servers come and go, until the plugin has other files.
+#[derive(Debug, Default)]
+pub struct AppTries {
+    /// The plugin's files (`PluginInfo.hash`), as the view's parts were picked last…
+    hash: Option<String>,
+    /// …and as the part that draws it was asked last.
+    asked: Option<String>,
+    /// Those whose app part could not draw it.
+    failed: Option<Option<String>>,
+}
+
+impl AppTries {
+    /// The parts to draw the view with, of `sources`, those that can ([`sources`]) with the plugin's files `hash`.
+    /// `drawn`: one of them drew it before.
+    pub fn pick(&self, hash: Option<&str>, mut sources: Vec<Source>, drawn: bool) -> Vec<Source> {
+        let failed = self.failed.as_ref().is_some_and(|failed| failed.as_deref() == hash);
+        // Alone, with nothing drawn, it is there to be asked again.
+        if failed && (drawn || sources.len() > 1) {
+            sources.retain(|source| *source != Source::App);
+        }
+        sources
+    }
+
+    /// Its parts were picked with the plugin's files `hash`.
+    pub fn files(&mut self, hash: Option<String>) {
+        self.hash = hash;
+    }
+
+    pub fn asked(&mut self) {
+        self.asked.clone_from(&self.hash);
+    }
+
+    /// `source`, asked last, drew the view (`drew`) or could not. `drawn`: one drew it before.
+    pub fn answered(&mut self, source: Option<&Source>, drew: bool, drawn: bool) {
+        if source != Some(&Source::App) {
+            return;
+        }
+        if drew {
+            self.failed = None;
+        } else if !drawn {
+            self.failed = Some(self.asked.clone());
+        }
+    }
+}
+
 /// What a view of the place "answerSelection" is opened with: the text picked in a reply, the reply's text, and what is
 /// before and after the text picked in it (its first place there).
 #[derive(Debug, Clone, PartialEq, Default)]
