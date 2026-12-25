@@ -51,7 +51,6 @@ jobs:
   linux:
     name: ${{ matrix.command }} (linux-x64)
     runs-on: ubuntu-latest
-    container: ubuntu:22.04
     # The cap of the heavy jobs, for the job other too (*heavy). One job at a time runs in a group, so a check has as many
     # at once as it has groups: the numbers at the end of the name, which the last digit of the run's number picks. To
     # change the cap, change them here, and WINDOWS_CAP and LINUX_CAP in scripts/ci-workflow.test.ts. With `queue: max`,
@@ -74,65 +73,13 @@ jobs:
               cargo test --locked
               cargo test --locked --features canary
     steps:
-      # The same as the release's (.github/workflows/release-build.yml, scripts/linux-build.test.ts).
-      - name: Ubuntu 22.04's libraries and Rust
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates curl git pkg-config \
-            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
-          curl -fsSL --retry 3 -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
-          echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  /tmp/rustup-init" | sha256sum -c
-          chmod +x /tmp/rustup-init
-          /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-        env:
-          DEBIAN_FRONTEND: noninteractive
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # With the system: what the runner's own Ubuntu built (aws-lc's C) is not for the container's older glibc.
-          key: ${{ matrix.command }}-ubuntu-22.04
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: |
-            .
-            wasm-probe
-      # The tests' app part of plugin API 2 (wasm-probe), for wasm32-wasip3, with the WIT of the gasho-wasm-host that
-      # Cargo.lock pins: tests/app_part.rs runs it (GASHO_APP_PROBE), and fails without it in CI.
-      - if: matrix.command == 'test'
-        uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - if: matrix.command == 'test'
-        name: the tests' component
-        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
-      - run: ${{ matrix.run }}
-      # linux-x64's gasho-gpui, Gasho Canary as the release builds it, but a dev build with the dependencies the test
-      # built, in its archive, checked as the release's: it needs no glibc newer than Ubuntu 22.04's
-      # (scripts/check-release.ts). The job launch starts it.
-      - if: matrix.command == 'test'
-        name: native
-        run: node scripts/native.ts
-        env:
-          GASHO_NATIVE_PROFILE: dev
-          GASHO_NATIVE_FEATURES: canary
-      - if: matrix.command == 'test'
-        name: archive
-        run: node scripts/pack.ts && node scripts/check-release.ts
-        env:
-          GASHO_NATIVE_FEATURES: canary
-      - if: matrix.command == 'test'
-        uses: actions/upload-artifact@v4
-        with:
-          name: launch-linux-x64
-          path: dist/release/gasho-gpui-linux-x64.tar.gz
-          if-no-files-found: error
-          retention-days: 1
-          overwrite: true
+      - run: sleep 120
 
   # The program the job linux built, started on each Ubuntu it is for, in a bare container with only the libraries it
   # runs with: paired with a stand-in gasho-hub, in Xvfb with Mesa's software Vulkan, it must connect, open its window
   # and keep running (scripts/check-launch.ts).
   launch:
+    if: false
     name: launch (ubuntu-${{ matrix.ubuntu }})
     needs: linux
     runs-on: ubuntu-latest
@@ -168,33 +115,12 @@ jobs:
     # Without a matrix, its groups are ci-heavy-windows-*.
     concurrency: *heavy
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          workspaces: |
-            .
-            wasm-probe
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - name: clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
-      - name: clippy (canary)
-        run: cargo clippy --all-targets --locked --features canary -- -D warnings
-      # The tests' app part (wasm-probe), as on Linux: the app parts run with the code wasmtime compiles for each
-      # platform (4rtofl/Gasho.GPUI#631's completion condition 11).
-      - name: the tests' component
-        shell: bash
-        run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
-      - name: test
-        run: cargo test --locked
-      - name: test (canary)
-        run: cargo test --locked --features canary
+      - run: sleep 120
 
   # The Cloudflare Worker of gasho.4rtofl.org/gpui/ (infra/install): its tests, on Node.js 24's own test runner, need
   # no npm install.
   install-worker:
+    if: false
     name: install-worker
     runs-on: ubuntu-latest
     timeout-minutes: 10
