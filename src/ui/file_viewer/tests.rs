@@ -1120,6 +1120,90 @@ mod window {
         assert!(!drawn(cx, "json-shown …needle\""), "and is seen as it is");
     }
 
+    // The panel is 560px wide in this window, and 380px in the narrower one.
+    #[test]
+    fn what_is_found_is_seen_however_it_is_written_and_however_narrow_its_row_is() {
+        let far = "x".repeat(80);
+        let text = json!({
+            "quotes": format!("{}needle", "\"".repeat(40)),
+            "apart": format!("{far}か\u{3099}"),
+            "break": format!("{far}\n"),
+            "one": format!("{far}㈱"),
+            "terminationMessagePath": format!("{}narrow", "あ".repeat(60)),
+        });
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", &text.to_string());
+        let shown = |cx: &mut VisualTestContext, said: String| drawn(cx, format!("json-shown {said}\"").leak());
+        let x = "x".repeat(8);
+        for (query, said) in [
+            ("needle", format!("…{}needle", r#"\""#.repeat(8))),
+            ("が", format!("…{x}か\u{3099}")),
+            (r"x\n", format!(r"…{x}x\n")),
+            ("株", format!("…{x}㈱")),
+        ] {
+            search(&root, cx);
+            cx.simulate_input(query);
+            redraw(&root, cx);
+            assert!(drawn(cx, "json-found 1 / 1"), "{query}");
+            assert!(shown(cx, said), "{query}");
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+        }
+
+        cx.simulate_resize(size(px(900.), px(900.)));
+        search(&root, cx);
+        cx.simulate_input("narrow");
+        redraw(&root, cx);
+        let before = (0..=8).find(|&before| shown(cx, format!("…{}narrow", "あ".repeat(before))));
+        assert!(before.is_some_and(|before| before < 8), "as many as leave room for it");
+    }
+
+    #[test]
+    fn what_is_found_stays_in_view_as_the_panel_gets_narrower() {
+        let text = format!(r#"{{"url":"{}needle{}"}}"#, "x".repeat(40), "y".repeat(20));
+        let moved: &'static str = format!("json-shown …{}needle{}\"", "x".repeat(8), "y".repeat(20)).leak();
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", &text);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        assert!(!drawn(cx, moved), "there is room for it from the start");
+        cx.simulate_resize(size(px(900.), px(900.)));
+        redraw(&root, cx);
+        assert!(drawn(cx, moved));
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
+        assert!(!drawn(cx, moved), "as it was");
+    }
+
+    #[test]
+    fn the_value_shown_of_those_found_stays_so_as_the_file_is_read_again() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":1},"b":{"x":1}}"#);
+        click(&root, cx, "json-row a = {1}");
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        assert!(drawn(cx, "json-found 見つかりません"));
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":1},"b":{"x":"needle"}}"#);
+        assert!(drawn(cx, "json-found 1 / 1"));
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":"needle"},"b":{"x":"needle"}}"#);
+        assert!(drawn(cx, "json-found 2 / 2"), "the same one, with another before it");
+        assert!(!drawn(cx, "json-row a.y = \"needle\""), "which is closed");
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"y":"needle"},"b":{"x":1}}"#);
+        assert!(drawn(cx, "json-found 1 / 1"));
+        assert!(
+            drawn(cx, "json-row a.y = \"needle\""),
+            "opened, the one shown being gone"
+        );
+    }
+
     // As the buttons of the Viewer: Tab comes to each part of a tree, but of its rows, which may be many, to one.
     #[test]
     fn a_tree_is_opened_copied_and_searched_by_the_keys_alone() {
@@ -1233,6 +1317,33 @@ mod window {
         press_and_let_go(&root, cx, "pagedown");
         assert!(!in_view(cx, "json-row list = [90]"));
         assert!(!in_view(cx, last));
+    }
+
+    // In a low window the panel scrolls too, for the end of the tree to be seen.
+    #[test]
+    fn the_row_the_keys_go_to_is_seen_in_a_low_window_too() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        READER.set(Some(no_text));
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = hub.url.clone();
+        });
+        cx.simulate_resize(size(px(1400.), px(480.)));
+        read_in_panel(&root, cx, "a.json", &numbers());
+        tab_to(&root, cx, "files:json-row");
+        for (key, row) in [("end", "json-row list[89] = 7"), ("home", "json-row list = [90]")] {
+            press_and_let_go(&root, cx, key);
+            let panel = cx.debug_bounds("panel-content").expect("the panel is open");
+            let row = cx.debug_bounds(row).expect("the row is drawn");
+            assert!(
+                row.top() >= panel.top() && row.bottom() <= panel.bottom(),
+                "{key}: {row:?} in {panel:?}"
+            );
+        }
     }
 
     /// A JSON all of whose rows are open at first, and are more than there is room for.

@@ -294,7 +294,7 @@ fn a_row_has_the_start_of_what_is_long_on_one_line() {
     let long = tree(
         read,
         &format!(
-            r#"["{}","a\tb\u0001", {{ "a" :{}1 }}]"#,
+            r#"["{}","a\tb\u0001", {{ "a" :{}1 }}, {{  "a  \"  b":"1  2"  }}]"#,
             "あ".repeat(700),
             "\n ".repeat(9)
         ),
@@ -304,6 +304,11 @@ fn a_row_has_the_start_of_what_is_long_on_one_line() {
     assert_eq!(long.copied(1), "あ".repeat(700));
     assert_eq!(long.drawn_value(2), r#""a\tb\u0001""#);
     assert_eq!(long.drawn_value(3), r#"{ "a" : 1 }"#);
+    assert_eq!(
+        long.drawn_value(5),
+        r#"{ "a  \"  b":"1  2" }"#,
+        "its strings as they are"
+    );
 }
 
 #[test]
