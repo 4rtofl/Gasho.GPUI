@@ -6,6 +6,7 @@
 //! Part 0 of the file is how long the sound is and how loud all along; each part after it, [`PART`] frames to be
 //! played (`playback.rs`), as the whole of a long one would fill the memory.
 
+use std::cell::OnceCell;
 use std::io::Cursor;
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -39,7 +40,10 @@ const RUN: u64 = 20_000;
 /// The most frames a second a sound has: a file that tells more is broken, and 20ms of it would fill the app's memory.
 const MAX_RATE: u32 = 768_000;
 /// The frames of each packet of an AAC sound, as an m4a's.
-const AAC_FRAMES: u64 = 1024;
+const AAC_FRAMES: u32 = 1024;
+/// How many lengths an m4a may tell of its packets before they are told as one: symphonia looks for that of each packet
+/// from the first one on.
+const MAX_LENGTHS: usize = 100;
 const BROKEN: &str = "この音声は再生できません。ファイルが壊れているか、対応していない形式です。";
 
 pub(super) fn read(bytes: Vec<u8>, part: usize) -> Contents {
@@ -55,10 +59,11 @@ pub(super) fn read(bytes: Vec<u8>, part: usize) -> Contents {
 
 /// How long the sound is, and how loud all along; none when nothing of it can be decoded.
 fn facts(bytes: Vec<u8>) -> Option<Contents> {
-    let started = Instant::now();
+    // From where the first of it is decoded, once all of it is read.
+    let started = OnceCell::new();
     drawn(bytes, |from, frames| {
         let until = from.saturating_add(RUN).min(frames);
-        started.elapsed() > DRAWN_WITHIN.mul_f64(until as f64 / frames.max(1) as f64)
+        started.get_or_init(Instant::now).elapsed() > DRAWN_WITHIN.mul_f64(until as f64 / frames.max(1) as f64)
     })
 }
 
@@ -148,6 +153,63 @@ fn samples(bytes: Vec<u8>, frames: Range<u64>) -> Option<Vec<i16>> {
     Some(samples)
 }
 
+/// What is in the boxes named `name`, of an m4a, that lie one after another in `within`.
+fn boxes(bytes: &[u8], within: &Range<usize>, name: &[u8; 4]) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = within.start;
+    while let Some([a, b, c, d, named @ ..]) = bytes.get(at..at + 8) {
+        let size = u32::from_be_bytes([*a, *b, *c, *d]) as usize;
+        // One of the size 0 goes on to the end, and one of the size 1 tells it after its name.
+        let (inside, end) = match size {
+            0 => (at + 8, within.end),
+            1 => {
+                let size =
+                    (bytes.get(at + 8..).and_then(|rest| rest.first_chunk())).map(|size| u64::from_be_bytes(*size));
+                (at + 16, at.saturating_add(size.unwrap_or(0) as usize))
+            }
+            _ => (at + 8, at + size),
+        };
+        if end < inside || end > within.end {
+            break;
+        }
+        if named == name {
+            found.push(inside..end);
+        }
+        at = end;
+    }
+    found
+}
+
+/// Tells once, in an m4a, how long the packets of an AAC sound are, where it is told of more than [`MAX_LENGTHS`] of them:
+/// a recorder that tells it by the clock tells it of about each.
+fn tell_one_length(bytes: &mut [u8]) {
+    let mut tables = boxes(bytes, &(0..bytes.len()), b"moov");
+    for name in [b"trak", b"mdia", b"minf", b"stbl"] {
+        tables = (tables.iter()).flat_map(|within| boxes(bytes, within, name)).collect();
+    }
+    for table in tables {
+        let first = |name| boxes(bytes, &table, name).into_iter().next();
+        let (Some(kinds), Some(lengths)) = (first(b"stsd"), first(b"stts")) else {
+            continue;
+        };
+        // Both start with 4 bytes of their version and how many entries they have. An entry of the kinds is a box, and one
+        // of the lengths is how many packets, and how long each of them is.
+        let is_aac = bytes[kinds].get(12..16) == Some(&b"mp4a"[..]);
+        let lengths = &mut bytes[lengths];
+        if !is_aac || lengths.len() <= 8 + 8 * MAX_LENGTHS {
+            continue;
+        }
+        let (head, entries) = lengths.split_at_mut(8);
+        let told = u32::from_be_bytes([head[4], head[5], head[6], head[7]]) as usize;
+        let packets = (entries.chunks_exact(8).take(told))
+            .map(|entry| u32::from_be_bytes([entry[0], entry[1], entry[2], entry[3]]))
+            .fold(0, u32::saturating_add);
+        head[4..].copy_from_slice(&1_u32.to_be_bytes());
+        entries[..4].copy_from_slice(&packets.to_be_bytes());
+        entries[4..8].copy_from_slice(&AAC_FRAMES.to_be_bytes());
+    }
+}
+
 /// A sound being read from its start.
 struct Sound {
     format: Box<dyn FormatReader>,
@@ -164,7 +226,8 @@ struct Sound {
 }
 
 impl Sound {
-    fn open(bytes: Vec<u8>) -> Option<Self> {
+    fn open(mut bytes: Vec<u8>) -> Option<Self> {
+        tell_one_length(&mut bytes);
         let source = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
         let format = symphonia::default::get_probe()
             .probe(
@@ -186,7 +249,7 @@ impl Sound {
             .filter(|rate| (1..=MAX_RATE).contains(rate))?;
         // An m4a tells how long each packet is, in ticks that may be longer than a frame, and some recorders tell it by the
         // clock: a frame more or less than the packet has would be a gap in the sound at each.
-        let packet_ticks = (params.codec == CODEC_ID_AAC).then_some(AAC_FRAMES);
+        let packet_ticks = (params.codec == CODEC_ID_AAC).then_some(u64::from(AAC_FRAMES));
         let tick = (track.time_base.filter(|_| packet_ticks.is_none())).or_else(|| TimeBase::try_from_recip(rate))?;
         let track = track.id;
         Some(Self {
