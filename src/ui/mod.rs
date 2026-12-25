@@ -2351,7 +2351,7 @@ fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRendere
     let entry = match gpui::ImageFormat::from_mime_type(mime) {
         None => MediaEntry::Unsupported(mime.to_owned()),
         Some(format) => {
-            let image = image_size::bounded(format, bytes)
+            let image = image_size::to_decode(format, bytes)
                 .ok_or_else(|| "大きすぎるか、大きさを読めません".to_owned())
                 .and_then(|bytes| {
                     let image = gpui::Image::from_bytes(format, bytes);
