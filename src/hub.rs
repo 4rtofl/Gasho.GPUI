@@ -113,6 +113,8 @@ pub enum Error {
     Protocol(ProtocolMismatch),
     /// Nothing answered at the URL.
     Unreachable,
+    /// gasho-hub answered 404: it has no device of the id asked for. What it says is of it.
+    NotFound(String),
     /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name.
     Refused(String),
     Other(String),
@@ -130,7 +132,7 @@ impl fmt::Display for Error {
             Error::Unauthorized => f.write_str("この端末は登録されていません。"),
             Error::Protocol(mismatch) => mismatch.fmt(f),
             Error::Unreachable => f.write_str("Gasho サーバーにつながりません。"),
-            Error::Refused(message) | Error::Other(message) => f.write_str(message),
+            Error::NotFound(message) | Error::Refused(message) | Error::Other(message) => f.write_str(message),
         }
     }
 }
@@ -580,8 +582,12 @@ pub async fn revoke_device(agent: &Agent, server: &str, device: &Device, id: &st
 
 fn device_response(response: Result<Response, SendError>, expected: u16) -> Result<Response, Error> {
     let mut response = response.map_err(|_| Error::Unreachable)?;
-    if response.status() != expected {
-        return Err(status_error(&mut response));
+    let status = response.status();
+    if status != expected {
+        return Err(match status_error(&mut response) {
+            Error::Other(message) if status == 404 => Error::NotFound(message),
+            error => error,
+        });
     }
     Ok(response)
 }

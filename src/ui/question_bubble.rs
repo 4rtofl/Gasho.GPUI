@@ -16,7 +16,6 @@
 //! arrow's tip, as egpui's AvatarStack lays out its tooltip.
 
 use std::cell::Cell;
-use std::f32::consts::SQRT_2;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -24,12 +23,13 @@ use egpui::motion::{self, Transition};
 use gasho_gpui::motion::{Spring, Tween, ease};
 use gasho_gpui::question_bubbles::QuestionBubbles;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Div, Entity, FontWeight, PathBuilder, Pixels, Point, RenderOnce,
-    SharedString, Task, WeakEntity, Window, WindowVisibility, canvas, deferred, div, point, prelude::*, px, rgba,
+    AnyElement, App, AvailableSpace, Bounds, Context, Div, Entity, FontWeight, Pixels, Point, RenderOnce, SharedString,
+    Task, WeakEntity, Window, WindowVisibility, canvas, deferred, div, point, prelude::*, px, rgba,
 };
 use web_time::Instant;
 
 use super::anim;
+use super::bubble::{self, Arrow, EDGE, GAP, GROUND};
 use super::theme::{RADIUS_MD, TwShadow, rgb};
 use super::{Root, Screen};
 
@@ -37,14 +37,6 @@ use super::{Root, Screen};
 const SHOWN_FOR: Duration = Duration::from_secs(5);
 /// How much of the tab must be in the row for it to be in view.
 const IN_VIEW: f32 = 0.6;
-/// The room the bubble keeps from the window's edges.
-const MARGIN: f32 = 8.;
-/// How far the arrow keeps from the bubble's ends.
-const ARROW_INSET: f32 = 10.;
-/// The bubble's border: its arrow is placed from inside it.
-const BORDER: f32 = 1.;
-/// The gap between the tab's bottom and the bubble's top (the arrow's tip is in it).
-const GAP: f32 = 6.;
 /// How fast the bubble catches up with its tab as the row scrolls: the share of the way left that it closes in a second
 /// is 1 - e^-FOLLOW, the same whatever the frame rate.
 const FOLLOW: f32 = 14.;
@@ -54,10 +46,6 @@ const MAX_STEP: f32 = 0.1;
 const SPRING: Spring = Spring::new(450., 25., 1.);
 /// With less motion, it fades alone: `{ duration: 0.15 }`, by easeOut, as framer-motion has the browser fade it.
 const FADE: Tween = Tween::new(150, ease::FRAMER_EASE_OUT);
-/// `bg-[#121214]`.
-const GROUND: u32 = 0x121214;
-/// `border-white/10`.
-const EDGE: u32 = 0xffffff1a;
 /// Over all else, as gasho-web's `z-[110]`.
 const PRIORITY: usize = super::window_controls::PRIORITY + 1;
 
@@ -234,13 +222,16 @@ impl RenderOnce for Bubble {
             if target.x < seen.row.left() || target.x > seen.row.right() {
                 return None;
             }
-            let arrow = Rc::new(Cell::new(0.));
+            let arrow = Rc::new(Cell::new(Arrow { at: 0., up: true }));
             let mut face = face(selector, look, arrow.clone()).into_any_element();
             let laid = face.layout_as_root(AvailableSpace::min_size(), window, cx);
             // gasho-web places it by its `offsetWidth`, which its scale leaves as it is.
             let width = f32::from(laid.width) / look.scale;
             let (left, tip) = place(f32::from(at.x), width, f32::from(super::touch::visible(window).right()));
-            arrow.set(tip * look.scale);
+            arrow.set(Arrow {
+                at: tip * look.scale,
+                up: true,
+            });
             // Scaled about the arrow's tip.
             let origin = point(px(left + tip * (1. - look.scale)), at.y + px(look.y));
             face.prepaint_at(origin, window, cx);
@@ -262,8 +253,8 @@ impl RenderOnce for Bubble {
 }
 
 /// The bubble's face at `look` (`rounded-md border border-white/10 bg-[#121214] px-3 py-1.5 text-xs font-medium
-/// text-white shadow-xl`), its text, padding and corners scaled; its arrow points up from `arrow` px off its left.
-fn face(selector: String, look: Look, arrow: Rc<Cell<f32>>) -> Div {
+/// text-white shadow-xl`), its text, padding and corners scaled; its arrow points up from `arrow`.
+fn face(selector: String, look: Look, arrow: Rc<Cell<Arrow>>) -> Div {
     let k = look.scale;
     div()
         .debug_selector(move || selector)
@@ -283,53 +274,13 @@ fn face(selector: String, look: Look, arrow: Rc<Cell<f32>>) -> Div {
         .shadow(TwShadow::Xl.layers())
         .opacity(look.opacity)
         .child("✋質問")
-        .child(arrow_up(k, arrow))
+        .child(bubble::pointer(k, arrow))
 }
 
-/// The arrow (`absolute -top-1 h-2 w-2 -translate-x-1/2 rotate-45 border-t border-l border-white/10 bg-[#121214]`): an
-/// 8px square turned 45°, at `k` of its size, its middle `at` px off the bubble's left on its top inside the border, and
-/// its two upper edges bordered: drawn over the bubble's border, it points up at the tab.
-fn arrow_up(k: f32, at: Rc<Cell<f32>>) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |inside, (), window, _| {
-            let x = f32::from(inside.left()) - BORDER + at.get();
-            let y = f32::from(inside.top());
-            let half = 4. * SQRT_2 * k;
-            let corner = |x: f32, y: f32| point(px(x), px(y));
-            let mut fill = PathBuilder::fill();
-            fill.move_to(corner(x, y - half));
-            fill.line_to(corner(x + half, y));
-            fill.line_to(corner(x, y + half));
-            fill.line_to(corner(x - half, y));
-            fill.close();
-            if let Ok(path) = fill.build() {
-                window.paint_path(path, rgb(GROUND));
-            }
-            // A border is drawn inside the edge: its middle is half its width in.
-            let inset = BORDER / 2. * SQRT_2;
-            let mut edge = PathBuilder::stroke(px(BORDER));
-            edge.move_to(corner(x - half + inset, y));
-            edge.line_to(corner(x, y - half + inset));
-            edge.line_to(corner(x + half - inset, y));
-            if let Ok(path) = edge.build() {
-                window.paint_path(path, rgba(EDGE));
-            }
-        },
-    )
-    // Without its insets, it would be laid out under the text, where it would be in the bubble's flow.
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
-/// Where a bubble `width` wide goes across, under the point `x` of a window `window` wide: its left, within the window
-/// [`MARGIN`] off its edges, and how far from it its arrow points, [`ARROW_INSET`] at least from its ends.
+/// Where a bubble `width` wide goes across, under the point `x` of a window `window` wide ([`bubble::place`]): its
+/// middle there, where it has the room.
 fn place(x: f32, width: f32, window: f32) -> (f32, f32) {
-    let left = (x - width / 2.).min(window - MARGIN - width).max(MARGIN);
-    let tip = (x - left).min(width - ARROW_INSET).max(ARROW_INSET);
-    (left, tip)
+    bubble::place(x, width / 2., width, window)
 }
 
 /// Whether a tab laid out at `tab` is in view in the row of tabs, of which `row` shows: [`IN_VIEW`] of it at least, as
