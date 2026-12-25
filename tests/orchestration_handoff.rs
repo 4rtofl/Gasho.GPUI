@@ -80,13 +80,18 @@ fn when_it_can_be_used_again_is_said_only_where_it_is_known() {
     assert_eq!(at(Value::Null, "near").resets(now), None);
 
     // Kept as it is, gasho-daemon does not go on by itself once the limit is reset.
-    assert_eq!(at(json!(later), "near").staying(), "この会話のまま続けられます");
+    assert_eq!(at(json!(later), "near").staying(now), "この会話のまま続けられます");
     assert_eq!(
-        at(json!(later), "reached").staying(),
+        at(json!(later), "reached").staying(now),
         "リセットのあと、この会話で続けられます"
     );
     assert_eq!(
-        at(Value::Null, "reached").staying(),
+        at(json!(now), "reached").staying(now),
+        "この会話のまま続けられます",
+        "it is reset already"
+    );
+    assert_eq!(
+        at(Value::Null, "reached").staying(now),
         "また使えるようになったら、この会話で続けられます"
     );
 }

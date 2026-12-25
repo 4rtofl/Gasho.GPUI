@@ -572,8 +572,14 @@ mod canary {
         assert!(field.top() > at(cx, "orchestration-role-実装").bottom());
         assert!(field.bottom() < at(cx, "settings-card-orchestration-models").top());
 
-        // 100%, 95%, 90%, 85%.
-        pick(&root, cx, WORKER_LIMIT, 3);
+        // 100%, 95%, 90%, 85%; the one built in is said to be on one line as the others are.
+        press(&root, cx, "orchestration-limit-worker-field");
+        let high = |cx: &mut VisualTestContext, id| at(cx, id).size.height;
+        assert_eq!(
+            high(cx, "orchestration-limit-worker-option-2"),
+            high(cx, "orchestration-limit-worker-option-0")
+        );
+        press(&root, cx, "orchestration-limit-worker-option-3");
         let sent = next();
         assert_eq!(sent["settings"], json!({"limits": {"worker": 85}}));
         assert!(drawn(cx, "orchestration-limit-worker-85"), "shown so at once");

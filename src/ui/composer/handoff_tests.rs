@@ -383,4 +383,26 @@ mod canary {
             assert!(at(cx, "pages-room").size.height > px(100.), "{width}");
         }
     }
+
+    // In a low window the models give way first: the conversation keeps some lines, and in the lowest a window goes
+    // (`window_min_size`) the box to write in stays in it.
+    #[test]
+    fn in_a_low_window_the_models_leave_room_for_the_conversation_and_the_box() {
+        let mut app = TestAppContext::single();
+        let (root, cx, _next) = asked(
+            &mut app,
+            json!([astra(), sol(), {"agent": "codex", "model": "gpt-6-luna"}]),
+        );
+        cx.simulate_resize(size(px(1280.), px(620.)));
+        settle(&root, cx);
+        let room = at(cx, "pages-room");
+        assert!(room.size.height > px(40.), "{room:?}");
+        assert!(room.bottom() <= at(cx, CARD).top(), "{room:?}");
+
+        cx.simulate_resize(size(px(720.), px(480.)));
+        settle(&root, cx);
+        let (card, field) = (at(cx, CARD), at(cx, "message-box"));
+        assert!(card.bottom() <= field.top(), "{card:?} {field:?}");
+        assert!(field.bottom() <= px(480.), "{field:?}");
+    }
 }
