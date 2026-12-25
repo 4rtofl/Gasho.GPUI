@@ -3076,34 +3076,39 @@ mod tests {
         }
     }
 
-    /// What Git LFS leaves in the place of a TIFF it did not get is a text, which gasho-daemon gives with it.
+    /// What Git LFS leaves in the place of a TIFF it did not get is a text, which gasho-daemon gives with it: said not to be
+    /// read, as a PNG that is one, with what goes on to the other images still there.
     #[cfg(feature = "canary")]
     #[test]
-    fn gasho_canary_shows_a_tiff_that_is_a_text_as_one() {
+    fn gasho_canary_says_that_a_tiff_that_is_a_text_is_not_read() {
         let mut app = TestAppContext::single();
         let (root, cx) = panel_window(&mut app, false);
         let text = "version https://git-lfs.github.com/spec/v1\n";
         let data = gasho_gpui::attachment::base64_encode(text.as_bytes());
         let file = json!({
-            "path": "a.tiff", "size": text.len(), "mtime": 0, "writable": true, "text": text,
+            "path": "pics/b.tiff", "size": text.len(), "mtime": 0, "writable": true, "text": text,
             "otherImage": {"mime": "image/tiff", "data": data}
         });
         root.update(cx, |root, cx| {
-            root.open_entry("a.tiff", false, cx);
-        });
-        let focused = |cx: &mut VisualTestContext| {
-            cx.run_until_parked();
-            let focus = root.read_with(cx, |root, _| root.files.image_focus.clone().expect("the image's focus"));
-            cx.update(|window, _| focus.is_focused(window))
-        };
-        assert!(focused(cx), "it is taken for an image until it is read");
-        root.update(cx, |root, cx| {
+            root.open_folder("pics".into(), cx);
+            root.panel_message(listing("pics", &["a.png", "b.tiff", "c.png"]), cx);
+            root.open_entry("pics/b.tiff", false, cx);
             root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
-            cx.notify();
         });
-        assert!(!focused(cx), "the keys come to what is drawn");
-        assert!(cx.debug_bounds("panel-file-text").is_some());
-        assert!(cx.debug_bounds("panel-image").is_none());
+        for _ in 0..2 {
+            cx.run_until_parked();
+            root.update(cx, |_, cx| cx.notify());
+        }
+        cx.run_until_parked();
+        let said = image_error(&root, cx).expect("why");
+        assert!(said.starts_with("画像を読めませんでした"), "{said}");
+        assert!(cx.debug_bounds("panel-image").is_some() && cx.debug_bounds("panel-file-text").is_none());
+        assert!(
+            root.read_with(cx, |root, _| root.files.shown.is_none()),
+            "no lines of it"
+        );
+        cx.simulate_keystrokes("right");
+        assert_eq!(open(&root, cx), "pics/c.png");
     }
 
     /// A gasho-daemon from before 4rtofl/Gasho.Daemon#377 gives no image of a TIFF: what it says of any other file (that it
