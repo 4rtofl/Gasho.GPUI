@@ -1879,7 +1879,7 @@ mod tests {
     }
 
     /// What `keys` (gpui's `alt-b->b`: the key, and the character it types) sends to the shell, on `os`.
-    fn sequence(keys: &str, os: OperatingSystem) -> Option<String> {
+    fn sequence(keys: &'static str, os: OperatingSystem) -> Option<String> {
         key_sequence(&Keystroke::parse(keys).unwrap(), false, os)
     }
 
