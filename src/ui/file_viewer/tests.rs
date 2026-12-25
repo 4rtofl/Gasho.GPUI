@@ -342,7 +342,8 @@ mod window {
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext, px, size,
+        Entity, KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+        VisualTestContext, px, size,
     };
     use serde_json::json;
 
@@ -1209,26 +1210,64 @@ mod window {
         assert!(drawn(cx, "file-viewer-text"));
     }
 
-    // Its header alone tells of 40000 × 40000 pixels: 6 GB as they are decoded, which this process would hold.
+    // The archive under the file has its 「閉じる」 where the file's was.
     #[test]
-    fn an_image_of_too_many_pixels_is_not_decoded() {
+    fn closing_a_file_twice_at_a_stroke_leaves_its_archive_open() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        let key = |cx: &mut VisualTestContext, is_held: bool| {
+            cx.simulate_event(KeyDownEvent {
+                keystroke: Keystroke::parse("escape").unwrap(),
+                is_held,
+                prefer_character_input: false,
+            });
+            redraw(&root, cx);
+        };
+        for by_key in [false, true] {
+            click(&root, cx, "file-viewer-entry notes.txt");
+            assert!(drawn(cx, "file-viewer-text"));
+            for again in [false, true] {
+                if by_key {
+                    key(cx, again);
+                } else {
+                    press(&root, cx, "file-viewer-close", 1 + usize::from(again));
+                }
+                assert!(drawn(cx, "file-viewer-archive"), "by a key: {by_key}, again: {again}");
+            }
+        }
+        press(&root, cx, "file-viewer-close", 1);
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // The header alone tells of 40000 × 40000 pixels, 6 GB as they are decoded, which this process would hold; and of
+    // one 20000 pixels high, which the GPU takes nowhere and nothing would be seen of.
+    #[test]
+    fn an_image_too_large_to_be_shown_is_not_decoded() {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || {
             sh(r#"cat > /dev/null
-                if [ "$1" = take ]; then
-                  printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\234\100\000\000\234\100\010\000\000\000\000'
-                else
-                  printf '%s' '{"archive":{"files":1,"size":33,"cut":false,"rows":[
-                    {"name":"huge.png","depth":0,"modified":null,"file":{"part":0,"size":33}}]}}'
-                fi"#)
+                case "$1 $0" in
+                  "take 0") printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\234\100\000\000\234\100\010\000\000\000\000' ;;
+                  "take 1") printf '\211PNG\r\n\032\n\000\000\000\rIHDR\000\000\000\001\000\000\116\040\010\000\000\000\000' ;;
+                  *) printf '%s' '{"archive":{"files":2,"size":66,"cut":false,"rows":[
+                    {"name":"huge.png","depth":0,"modified":null,"file":{"part":0,"size":33}},
+                    {"name":"tall.png","depth":0,"modified":null,"file":{"part":1,"size":33}}]}}' ;;
+                esac"#)
         });
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
-        click(&root, cx, "file-viewer-entry huge.png");
-        assert!(drawn(cx, "file-viewer-said 画像が大きすぎるので、表示しません。"));
-        assert!(drawn(cx, "file-viewer-save"), "it can be saved");
-        root.read_with(cx, |root, _| assert_eq!(root.detail_ref().unwrap().media.len(), 0));
+        for image in ["file-viewer-entry huge.png", "file-viewer-entry tall.png"] {
+            click(&root, cx, image);
+            assert!(
+                drawn(cx, "file-viewer-said 画像が大きすぎるので、表示しません。"),
+                "{image}"
+            );
+            assert!(drawn(cx, "file-viewer-save"), "it can be saved: {image}");
+            root.read_with(cx, |root, _| assert_eq!(root.detail_ref().unwrap().media.len(), 0));
+            click(&root, cx, "file-viewer-close");
+        }
     }
 
     // The window's dark ground, which fades in as the Viewer opens over the conversation, stays as the image takes the
