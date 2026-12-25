@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The app parts this app runs (src/app_part.rs), with the tests' component (wasm-probe, built by CI with
-// scripts/wasm-probe.ts): 4rtofl/Gasho.GPUI#631's completion conditions 1, 2, 4, 5, 7 and 8, and #853's 1 to 4. The
+// scripts/wasm-probe.ts): 4rtofl/Gasho.GPUI#631's completion conditions 1, 2, 4, 5, 7 and 8, and #853's 1 to 4 and 11. The
 // component is built for world gasho:plugin/app-plugin of the WIT the host is (GASHO_APP_PROBE), and of plugin API 2.0's
 // (GASHO_APP_PROBE_2_0): its instantiating checks that the interfaces put in the linker (app-host by hand) are of the
 // WIT's shape. Without the two the tests pass on a machine of a person, and fail in CI.
@@ -462,6 +462,31 @@ fn a_part_that_traps_as_it_handles_goes_on_once_its_views_are_drawn_again() {
         for view_id in views {
             assert_eq!(does(&run, view_id, "press").unwrap().len(), 1, "{view_id}");
         }
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#853 (11): why a part trapped is one line where it is shown; the log has all of it, with the functions
+/// it was in.
+#[test]
+fn why_a_part_trapped_is_one_line_and_the_log_has_all_of_it() {
+    const FUNCTIONS: &str = "wasm backtrace";
+    let Some(bytes) = probe() else { return };
+    let info = info(&sha256_hex(&bytes));
+    let run = run_in(dir("one-line"), bytes);
+    for in_render in [true, false] {
+        run.hub.logs.lock().unwrap().clear();
+        run.parts.ensure(&info).unwrap();
+        let why = if in_render {
+            wait(run.parts.render("probe", "v1", view("trap", &[]))).unwrap_err()
+        } else {
+            wait(run.parts.render("probe", "v1", view("ok", &[]))).unwrap();
+            does(&run, "v1", "trap").unwrap_err()
+        };
+        assert!(!why.is_empty() && why.lines().count() == 1, "{why}");
+        assert!(!why.contains(FUNCTIONS), "{why}");
+        assert_eq!(run.parts.status("probe"), Some(PartStatus::Failed(why)));
+        let logs = run.hub.logs.lock().unwrap();
+        assert!(logs.iter().any(|line| line.contains(FUNCTIONS)), "{logs:?}");
     }
 }
 
