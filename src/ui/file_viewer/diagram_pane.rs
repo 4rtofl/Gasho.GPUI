@@ -4,7 +4,8 @@
 
 //! A diagram in the Viewer and in the file panel: whole at first, where the wheel zooms it and a drag moves it, as an
 //! image is (`attached_image.rs`), and with the way to save it as a picture. It is painted away from the window, one
-//! picture at a time: the whole of it as it fits, and over that, once it is zoomed, what is seen of it as large.
+//! picture at a time: the whole of it as it fits, and over that, once it is zoomed, what is seen of it as large. The
+//! keys come to its tools as to the other buttons of where it is.
 
 use std::sync::Arc;
 
@@ -12,17 +13,20 @@ use gasho_gpui::image_view::{
     Point, Size, View, WHEEL_LINE, changed, fit_scale, fit_view, movable, move_view, wheel_factor,
 };
 use gpui::{
-    App, Bounds, Context, CursorStyle, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, PinchEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Task, WeakEntity, Window, canvas,
-    div, img, prelude::*, px,
+    App, Bounds, Context, CursorStyle, DispatchPhase, Div, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, PinchEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Task, WeakEntity,
+    Window, canvas, div, img, prelude::*, px,
 };
 
 use super::super::Root;
 use super::super::dock_panel::panel_button;
 use super::super::icons::icon;
+use super::super::tab_stops::Stop;
 use super::super::theme::{MUTED_FG, RADIUS_XL, RED_400, TwText, border, rgb};
 use super::super::tooltip;
-use super::diagram::{self, Drawing};
+use super::diagram::{self, Drawing, Saved};
+use super::dim;
+use super::json_pane::Place;
 use super::mermaid::GROUND;
 
 /// The least height it is given, for a small diagram to be zoomed in.
@@ -32,6 +36,8 @@ const MIN_HEIGHT: f32 = 160.;
 /// its own.
 #[derive(Clone, Copy, PartialEq)]
 struct Part {
+    /// Which of the diagrams shown one after the other, as the file is written ([`DiagramPane::read_again`]).
+    of: usize,
     from: Point,
     size: Size,
     scale: f32,
@@ -39,9 +45,11 @@ struct Part {
 
 pub(super) struct DiagramPane {
     drawing: Arc<Drawing>,
+    /// How many were shown before it.
+    of: usize,
     name: SharedString,
-    /// In the file panel: opens it over the whole window.
-    large: Option<WeakEntity<Root>>,
+    root: WeakEntity<Root>,
+    place: Place,
     /// Where it is, once zoomed or moved; until then, it is fitted whole to the stage.
     view: Option<View>,
     /// The stage's bounds in the window as last drawn, and how many of the window's pixels are one of its own.
@@ -53,15 +61,16 @@ pub(super) struct DiagramPane {
     painting: Option<Task<()>>,
     /// It could not be painted, and is not tried again.
     failed: bool,
-    saving: Option<Task<()>>,
-    saved: Option<Result<SharedString, SharedString>>,
+    saving: bool,
+    saved: Option<Saved>,
 }
 
 impl DiagramPane {
     pub(super) fn new(
         drawing: Arc<Drawing>,
         name: SharedString,
-        large: Option<WeakEntity<Root>>,
+        root: WeakEntity<Root>,
+        place: Place,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.on_release(|this, cx| {
@@ -71,8 +80,10 @@ impl DiagramPane {
         .detach();
         Self {
             drawing,
+            of: 0,
             name,
-            large,
+            root,
+            place,
             view: None,
             stage: None,
             drag: None,
@@ -80,9 +91,20 @@ impl DiagramPane {
             seen: None,
             painting: None,
             failed: false,
-            saving: None,
+            saving: false,
             saved: None,
         }
+    }
+
+    /// Shows `drawing`, of the same file read again, as large and as far moved as the one before. That stays in view
+    /// until this one is painted.
+    pub(super) fn read_again(&mut self, drawing: Arc<Drawing>, cx: &mut Context<Self>) {
+        self.drawing = drawing;
+        self.of += 1;
+        self.painting = None;
+        self.failed = false;
+        self.paint(cx);
+        cx.notify();
     }
 
     /// The stage's size, and where the diagram is in it, once the stage is known.
@@ -119,6 +141,7 @@ impl DiagramPane {
         let size = self.drawing.size;
         let fitted = fit_scale(size, stage);
         let whole = Part {
+            of: self.of,
             from: Point::default(),
             size,
             scale: fitted * pixels,
@@ -129,6 +152,7 @@ impl DiagramPane {
                 y: (-view.y).max(0.) / view.scale,
             };
             Part {
+                of: self.of,
                 from,
                 size: Size {
                     width: (stage.width / view.scale).min(size.width - from.x),
@@ -229,22 +253,49 @@ impl DiagramPane {
         cx.notify();
     }
 
+    fn open_large(&mut self, cx: &mut Context<Self>) {
+        let (drawing, name) = (self.drawing.clone(), self.name.clone());
+        self.root
+            .update(cx, |root, cx| root.open_diagram(drawing, name, cx))
+            .ok();
+    }
+
+    /// Asks where to save it, and does, also when what shows it is closed meanwhile: the conversation then says what
+    /// came of it.
     fn save(&mut self, cx: &mut Context<Self>) {
-        if self.saving.is_some() {
+        if self.saving {
             return;
         }
+        self.saving = true;
         self.saved = None;
-        let saving = diagram::save(self.drawing.clone(), &self.name, cx);
-        self.saving = Some(cx.spawn(async move |this, cx| {
-            let saved = saving.await;
-            this.update(cx, |this, cx| {
-                this.saving = None;
-                this.saved = saved;
-                cx.notify();
-            })
-            .ok();
-        }));
         cx.notify();
+        let root = self.root.clone();
+        let session = root
+            .read_with(cx, |root, _| root.detail_ref().map(|detail| detail.id))
+            .ok()
+            .flatten();
+        let saving = diagram::save(self.drawing.clone(), &self.name, cx);
+        cx.spawn(async move |this, cx| {
+            let saved = saving.await;
+            let said = this.update(cx, |this, cx| {
+                this.saving = false;
+                this.saved.clone_from(&saved);
+                cx.notify();
+            });
+            if let (Err(_), Some(saved), Some(session)) = (said, saved, session) {
+                root.update(cx, |root, cx| root.say_diagram_saved(session, saved, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// The tool `id`, among the parts the keys come to where the diagram is.
+    fn stop(&self, id: &'static str, cx: &App) -> Stop {
+        match &self.place.within {
+            Some(within) => self.place.stops.stop_in(id, within, cx),
+            None => self.place.stops.stop(id, cx),
+        }
     }
 
     /// Over the stage: what came of saving it, how large it is shown, and what can be done with it.
@@ -252,24 +303,27 @@ impl DiagramPane {
         let scale = self
             .geometry()
             .map(|(_, view)| format!("{}%", (view.scale * 100.).round()));
-        let saved = self.saved.clone().map(|saved| match saved {
-            Ok(said) => (said, MUTED_FG()),
-            Err(said) => (said, rgb(RED_400)),
-        });
-        let on_viewer = self.large.is_none();
+        let on_viewer = self.place.within.is_none();
         let tip = |label: &'static str| tooltip::said(label.into(), on_viewer);
-        let large = self.large.clone().map(|root| {
-            panel_button("diagram-large", true)
-                .debug_selector(|| "diagram-large".into())
-                .tooltip(tip("ウィンドウ全体で見る"))
-                .child(icon("maximize", 14., MUTED_FG()))
-                .child("大きく見る")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let (drawing, name) = (this.drawing.clone(), this.name.clone());
-                    root.update(cx, |root, cx| root.open_diagram(drawing, name, cx)).ok();
-                }))
-        });
-        let can_save = self.saving.is_none();
+        // One waiting for where to save does nothing more and keeps the keys, as the file's 「保存」 does.
+        let button = |id: &'static str,
+                      (mark, label): (&'static str, &'static str),
+                      says: &'static str,
+                      enabled: bool,
+                      press: fn(&mut Self, &mut Context<Self>)| {
+            let button = panel_button(id, enabled)
+                .debug_selector(move || id.into())
+                .tooltip(tip(says))
+                .child(icon(mark, 14., MUTED_FG()))
+                .child(label);
+            let press = cx.listener(move |this, _: &(), _, cx| press(this, cx));
+            self.stop(id, cx)
+                .button(
+                    button,
+                    Some(move |window: &mut Window, cx: &mut App| press(&(), window, cx)),
+                )
+                .button_outline()
+        };
         div()
             .flex_none()
             .flex()
@@ -283,14 +337,7 @@ impl DiagramPane {
             .tw_text_xs()
             .tabular_nums()
             .text_color(MUTED_FG())
-            .children(saved.map(|(said, color)| {
-                div()
-                    .debug_selector(|| "diagram-saved".into())
-                    .min_w_0()
-                    .truncate()
-                    .text_color(color)
-                    .child(said)
-            }))
+            .children(self.saved.as_ref().map(outcome))
             .child(
                 div()
                     .ml_auto()
@@ -306,23 +353,29 @@ impl DiagramPane {
                             .tooltip(tip("倍率"))
                             .child(scale)
                     }))
-                    .child(
-                        panel_button("diagram-fit", true)
-                            .debug_selector(|| "diagram-fit".into())
-                            .tooltip(tip("図の全体が収まる大きさに戻す"))
-                            .child(icon("maximize", 14., MUTED_FG()))
-                            .child("全体を表示")
-                            .on_click(cx.listener(|this, _, _, cx| this.fit(cx))),
-                    )
-                    .children(large)
-                    .child(
-                        panel_button("diagram-save", can_save)
-                            .debug_selector(|| "diagram-save".into())
-                            .tooltip(tip("図を PNG の画像で、この端末に保存する"))
-                            .child(icon("download", 14., MUTED_FG()))
-                            .child("画像で保存")
-                            .when(can_save, |b| b.on_click(cx.listener(|this, _, _, cx| this.save(cx)))),
-                    ),
+                    .child(button(
+                        "diagram-fit",
+                        ("maximize", "全体を表示"),
+                        "図の全体が収まる大きさに戻す",
+                        true,
+                        Self::fit,
+                    ))
+                    .when(!on_viewer, |b| {
+                        b.child(button(
+                            "diagram-large",
+                            ("maximize", "大きく見る"),
+                            "ウィンドウ全体で見る",
+                            true,
+                            Self::open_large,
+                        ))
+                    })
+                    .child(button(
+                        "diagram-save",
+                        ("download", "画像で保存"),
+                        "図を PNG の画像で、この端末に保存する",
+                        !self.saving,
+                        Self::save,
+                    )),
             )
     }
 
@@ -403,7 +456,8 @@ impl DiagramPane {
                     .items_center()
                     .justify_center()
                     .tw_text_sm()
-                    .text_color(MUTED_FG())
+                    // On the diagram's ground, which is dark in every theme.
+                    .text_color(dim())
                     .child("図を描けませんでした。")
             })
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
@@ -434,9 +488,29 @@ impl Render for DiagramPane {
             .min_w_0()
             .flex()
             .flex_col()
+            // They do nothing here, nor in the conversation by the panel, which would go to another page.
+            .on_key_down(|event: &KeyDownEvent, _, cx| {
+                let keystroke = &event.keystroke;
+                if !keystroke.modifiers.modified() && matches!(keystroke.key.as_str(), "left" | "right") {
+                    cx.stop_propagation();
+                }
+            })
             .child(self.render_tools(cx))
             .child(self.render_stage(cx))
     }
+}
+
+/// What came of saving a diagram, by its tools.
+pub(super) fn outcome(saved: &Saved) -> Div {
+    let (said, color) = match saved {
+        Ok(said) => (said, MUTED_FG()),
+        Err(said) => (said, rgb(RED_400)),
+    };
+    div()
+        .debug_selector(|| "diagram-saved".into())
+        .min_w_0()
+        .text_color(color)
+        .child(said.clone())
 }
 
 /// Lets go of a picture the window drew, once what draws it is done.

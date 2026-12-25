@@ -16,7 +16,8 @@ use resvg::usvg;
 
 use super::super::{Root, default_download_dir};
 use super::formats::{Contents, Format};
-use super::mermaid::{self, Diagram, FAILED, GROUND, TOO_LONG};
+use super::local::local_name;
+use super::mermaid::{self, Diagram, FAILED, GROUND, STACK, TOO_LONG};
 use super::reader::{self, Failure};
 
 /// How many times as large as it is laid out a diagram is saved, and the most pixels of a side.
@@ -45,10 +46,20 @@ impl Drawing {
         })
     }
 
-    /// Its part `size` large from `from` on, with `scale` pixels for each of its own.
+    /// Its part `size` large from `from` on, with `scale` pixels for each of its own, on a thread with the room that one
+    /// group in another takes: those the app does its work on have little of it, and one that runs out ends the app.
     fn painted(&self, from: Point, size: Size, scale: f32) -> Option<Pixmap> {
+        std::thread::scope(|scope| {
+            let painting = std::thread::Builder::new()
+                .stack_size(STACK)
+                .spawn_scoped(scope, || self.paint(from, size, scale));
+            painting.ok()?.join().ok()?
+        })
+    }
+
+    fn paint(&self, from: Point, size: Size, scale: f32) -> Option<Pixmap> {
         // Its letters are shapes: it needs no font.
-        let read = || usvg::Tree::from_str(&self.svg, &usvg::Options::default()).ok();
+        let read = || usvg::Tree::from_str(&self.svg, &mermaid::options()).ok();
         let tree = self.tree.get_or_init(read).as_ref()?;
         let side = |length: f32| (length * scale).ceil().max(1.) as u32;
         let mut pixmap = Pixmap::new(side(size.width), side(size.height))?;
@@ -78,11 +89,14 @@ impl Drawing {
     }
 }
 
+/// What is said of a diagram saved, or of one that could not be.
+pub(super) type Saved = Result<SharedString, SharedString>;
+
 /// Asks where to save the diagram called `name`, and writes it there as a PNG: what came of it, once somewhere was
 /// picked.
-pub(super) fn save(drawing: Arc<Drawing>, name: &str, cx: &App) -> Task<Option<Result<SharedString, SharedString>>> {
-    let suggested = Path::new(name).with_extension("png");
-    let picked = cx.prompt_for_new_path(&default_download_dir(), suggested.to_str());
+pub(super) fn save(drawing: Arc<Drawing>, name: &str, cx: &App) -> Task<Option<Saved>> {
+    let suggested = local_name(&Path::new(name).with_extension("png").to_string_lossy());
+    let picked = cx.prompt_for_new_path(&default_download_dir(), Some(&suggested));
     cx.spawn(async move |cx| {
         let to = match picked.await {
             Ok(Ok(Some(to))) => to,
@@ -99,6 +113,14 @@ pub(super) fn save(drawing: Arc<Drawing>, name: &str, cx: &App) -> Task<Option<R
             Err(e) => Err(format!("保存できませんでした: {e}").into()),
         })
     })
+}
+
+/// Why a Mermaid whose reading `failure` ended is shown as a text alone.
+pub(super) fn not_drawn(failure: &Failure) -> &'static str {
+    match failure {
+        Failure::TimedOut => TOO_LONG,
+        Failure::Crashed | Failure::Stopped => FAILED,
+    }
 }
 
 /// A Mermaid's text being read, which stops as this is dropped.
@@ -127,7 +149,7 @@ pub(super) fn read_apart(
         match command.map(|command| reader::read(command, bytes, reader::WITHIN, &stopped)) {
             Some(Ok(Contents::Mermaid(diagram))) => Ok(Drawing::new(diagram)),
             Some(Ok(Contents::OnlyText { why, .. })) => Err(why.into()),
-            Some(Err(Failure::TimedOut)) => Err(TOO_LONG.into()),
+            Some(Err(failure)) => Err(not_drawn(&failure).into()),
             _ => Err(FAILED.into()),
         }
     });

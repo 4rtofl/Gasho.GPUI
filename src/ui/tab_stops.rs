@@ -16,8 +16,8 @@ use gpui::{
 };
 
 use super::dialogs::Dialog;
-use super::focus_ring::{FocusRingExt, Ringed};
-use super::{History, Popover, Root, Route, Screen};
+use super::focus_ring::{self, FocusRingExt, Ringed};
+use super::{History, Popover, Root, Route, Screen, trial};
 
 /// Enter and Space, as a `button` takes them.
 pub(super) const BUTTON_KEYS: &[&str] = &["enter", "space"];
@@ -586,6 +586,12 @@ impl Root {
         };
         if detail.viewing() {
             if detail.viewer_opener.is_some() {
+                // Shown again as what was opened from it closed.
+                if let Some(focus) = trial::back_in_file(detail) {
+                    window.defer(cx, move |window, cx| {
+                        focus_ring::focus_by_last_input(&focus, window, cx)
+                    });
+                }
                 return;
             }
             detail.viewer_opener = Some(focused);

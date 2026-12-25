@@ -1864,7 +1864,7 @@ fn notice(text: impl Into<SharedString>, color: impl Tint) -> gpui::Div {
 
 /// The ways the text is shown, at the right of its line (gasho-web's `ViewToggle` and 折り返す).
 pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    view_options_of(files, format_toggle, None, cx)
+    view_options_of(files, format_toggle.then_some(files.source), None, cx)
 }
 
 /// [`view_options`] under a file open in the Viewer: the keys come to them as to its other buttons, among `stops`, and
@@ -1872,16 +1872,17 @@ pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root
 #[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub(super) fn view_options_on_viewer(
     files: &Files,
-    format_toggle: bool,
+    shown: Option<bool>,
     stops: &Stops,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    view_options_of(files, format_toggle, Some(stops), cx)
+    view_options_of(files, shown, Some(stops), cx)
 }
 
+/// `shown`: of a text also drawn as what it says, whether it is shown as its text.
 fn view_options_of(
     files: &Files,
-    format_toggle: bool,
+    shown: Option<bool>,
     viewer: Option<&Stops>,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
@@ -1897,23 +1898,25 @@ fn view_options_of(
         .flex()
         .items_center()
         .gap(px(6.))
-        .when(format_toggle, |b| {
+        .when_some(shown, |b, shown| {
             b.child(view_toggle(
                 "file",
                 "file-source",
-                files.source,
+                shown,
                 [lit, muted, ground],
                 |half, source| {
-                    let press = move |root: &mut Root, cx: &mut Context<Root>| root.set_file_source(source, cx);
                     match viewer {
                         Some(stops) => (stops.stop(if source { "show-text" } else { "show-drawn" }, cx))
-                            .button(half, Some(act(cx, move |root, _, cx| press(root, cx))))
+                            .button(
+                                half,
+                                Some(act(cx, move |root, _, cx| trial::show_viewed_source(root, source, cx))),
+                            )
                             // Their box cuts what is drawn out of it.
                             .inset()
                             .ring_color(rgba(0xffffff99))
                             .into_any_element(),
                         None => half
-                            .on_click(cx.listener(move |root, _, _, cx| press(root, cx)))
+                            .on_click(cx.listener(move |root, _, _, cx| root.set_file_source(source, cx)))
                             .into_any_element(),
                     }
                 },

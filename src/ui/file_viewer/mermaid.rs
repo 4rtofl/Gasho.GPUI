@@ -8,15 +8,18 @@
 //! The letters are Gen Interface JP's, shipped in the app: measured in it, they are drawn in it, and stay within the
 //! frames laid out around them. The colors are the app's dark ones, on a ground of their own ([`GROUND`]).
 
+use std::borrow::Cow;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use merman::svg::{CssOverridePostprocessor, SvgOutputProfile, SvgPipeline, TextStyle};
-use merman::theme::{Appearance, ThemeCompiler, ThemeSelection};
-use merman::{ParseOptions, RenderError, Renderer};
+use merman::theme::{Appearance, Color, ThemeCompiler, ThemeSelection, parse_css_color};
+use merman::{MermaidConfig, ParseOptions, RenderError, Renderer};
 use resvg::usvg;
+use resvg::usvg::fontdb;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use ttf_parser::Face;
 
 use super::super::fonts::{GEN_INTERFACE_JP, GEN_INTERFACE_JP_FILES};
@@ -27,6 +30,9 @@ pub(super) const FORMAT: &str = "mermaid";
 
 /// What a diagram is painted on, as its theme below has it.
 pub(super) const GROUND: u32 = 0x121212;
+
+/// What its letters are written in, as its theme below has it.
+const INK: Color = Color::rgb(0xfa, 0xfa, 0xfa);
 
 /// The app's dark colors. A diagram's own `theme` gives way to them, being often made for a light ground, and the colors
 /// it gives its parts do not.
@@ -55,12 +61,15 @@ const THEME: &str = r##"{
 
 /// How long a diagram is made before its text alone is answered, within what the app waits (`reader::WITHIN`).
 const WITHIN: Duration = Duration::from_secs(20);
-/// The stack it is made on: one group in another goes deep.
-const STACK: usize = 64 * 1024 * 1024;
+/// The stack it is made on, and painted on: one group in another goes deep.
+pub(super) const STACK: usize = 64 * 1024 * 1024;
 /// The longest SVG answered, within the answer taken from this process (`reader.rs`).
 const MAX_SVG: usize = 48 * 1024 * 1024;
-/// How many of its groups are one in another at most: the window paints it on a thread whose stack is not this one's.
+/// How many of its groups are one in another at most.
 const MAX_DEPTH: usize = 64;
+/// The most pixels the pictures in it have together: a small file says a picture of any size, and the window holds all
+/// of it to paint it.
+const MAX_PIXELS: f32 = 16e6;
 
 const NO_KIND: &str = "先頭に図の種類（flowchart など）が無いので、図にできません。テキストで表示しています。";
 const NOT_YET: &str = "まだ対応していない書き方があるので、図にできません。テキストで表示しています。";
@@ -79,11 +88,11 @@ pub(super) struct Diagram {
 
 pub(super) fn read(bytes: Vec<u8>) -> Contents {
     let text = match formats::text(bytes) {
-        Contents::Text(text) if !text.trim().is_empty() => text,
+        Contents::Text(text) if !without_mark(&text).trim().is_empty() => text,
         read => return read,
     };
     let (made, making) = mpsc::channel();
-    let source = text.clone();
+    let source = without_mark(&text).to_owned();
     let started = std::thread::Builder::new()
         .stack_size(STACK)
         .spawn(move || made.send(draw(&source)));
@@ -104,11 +113,16 @@ pub(super) fn read(bytes: Vec<u8>) -> Contents {
     }
 }
 
+/// `text` with no byte order mark, which some editors on Windows begin a file with and `merman` takes for a mistake.
+fn without_mark(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// The SVG `text` says and its size, or why there is none.
 fn draw(text: &str) -> Result<(String, usvg::Size), String> {
     let renderer = renderer().ok_or(FAILED)?;
     let svg = renderer.render_svg(text).map_err(|error| why(text, &error))?;
-    let tree = shaped(svg.svg()).ok_or(FAILED)?;
+    let tree = shaped(&readable(svg.svg())).ok_or(FAILED)?;
     let svg = tree.to_string(&usvg::WriteOptions {
         // Enough for 32 times as large, the most it is magnified.
         coordinates_precision: 3,
@@ -119,7 +133,7 @@ fn draw(text: &str) -> Result<(String, usvg::Size), String> {
         attributes_indent: usvg::Indent::None,
         ..usvg::WriteOptions::default()
     });
-    if svg.len() > MAX_SVG || depth(tree.root()) > MAX_DEPTH {
+    if svg.len() > MAX_SVG || depth(tree.root()) > MAX_DEPTH || pixels(tree.root()) > MAX_PIXELS {
         return Err(TOO_LARGE.into());
     }
     Ok((svg, tree.size()))
@@ -134,6 +148,16 @@ fn depth(group: &usvg::Group) -> usize {
     1 + inside.max().unwrap_or(0)
 }
 
+/// How many pixels the pictures in it have, written in the text themselves (`data:`).
+fn pixels(group: &usvg::Group) -> f32 {
+    let inside = group.children().iter().map(|node| match node {
+        usvg::Node::Group(group) => pixels(group),
+        usvg::Node::Image(image) => image.size().width() * image.size().height(),
+        _ => 0.,
+    });
+    inside.sum()
+}
+
 fn renderer() -> Option<Renderer> {
     let theme = ThemeCompiler::new()
         .compile_json(THEME.as_bytes(), Some(Appearance::Dark))
@@ -142,6 +166,8 @@ fn renderer() -> Option<Renderer> {
         .with_output_profile(SvgOutputProfile::MermaidV12Parity)
         .prefer_shoal_layout()
         .with_native_theme(ThemeSelection::compiled(theme))
+        // As its `theme`, how a diagram asks to be laid out and drawn gives way: it is a picture all the same.
+        .with_site_config(MermaidConfig::from_value(json!({"secure": ["layout", "look"]})))
         .with_svg_pipeline(
             SvgPipeline::resvg_safe().with_postprocessor(CssOverridePostprocessor::strip_existing_important()),
         )
@@ -154,18 +180,23 @@ fn renderer() -> Option<Renderer> {
 /// Why `text` is no picture, for the person who reads it.
 fn why(text: &str, error: &RenderError) -> String {
     use merman::svg::RenderError as Drawing;
-    let not_drawn = |kind: &str| {
+    let not_drawn = || {
+        let kind = kind(text);
         format!("図にできるのは、フローチャートとシーケンス図です。この図（{kind}）は、テキストで表示しています。")
     };
     match error {
         RenderError::NoDiagram => NO_KIND.into(),
         RenderError::ResourceLimitExceeded(_) => TOO_LARGE.into(),
         RenderError::Parse(diagnostic) if diagnostic.is_resource_limit() => TOO_LARGE.into(),
+        // It has a code of its own for no such limit: this one is a mistake as any other.
+        RenderError::Parse(diagnostic) if diagnostic.terminal_safe_message().contains("edge limit exceeded") => {
+            TOO_LARGE.into()
+        }
         RenderError::Parse(diagnostic) => {
             let details = diagnostic.terminal_diagnostic_details();
             match details.code.as_str() {
                 "merman.parse.no_diagram_detected" => NO_KIND.into(),
-                "merman.parse.unsupported_diagram" => not_drawn(details.diagram_type.as_deref().unwrap_or("不明")),
+                "merman.parse.unsupported_diagram" => not_drawn(),
                 "merman.parse.unsupported_capability" => NOT_YET.into(),
                 "merman.internal.failure" => FAILED.into(),
                 _ => {
@@ -176,7 +207,7 @@ fn why(text: &str, error: &RenderError) -> String {
                 }
             }
         }
-        RenderError::Svg(Drawing::UnsupportedDiagram { diagram_type }) => not_drawn(diagram_type),
+        RenderError::Svg(Drawing::UnsupportedDiagram { .. }) => not_drawn(),
         RenderError::Svg(
             Drawing::MissingCapability { .. }
             | Drawing::UnsupportedLayoutBackend { .. }
@@ -184,6 +215,21 @@ fn why(text: &str, error: &RenderError) -> String {
         ) => NOT_YET.into(),
         _ => FAILED.into(),
     }
+}
+
+/// The kind of diagram `text` says it is, in its own words: after its settings and what it says to who reads it.
+fn kind(text: &str) -> &str {
+    let mut text = text.trim_start();
+    if let Some((_, rest)) = text.strip_prefix("---").and_then(|text| text.split_once("\n---")) {
+        text = rest.trim_start();
+    }
+    while text.starts_with("%%") {
+        let end = if text.starts_with("%%{") { "}%%" } else { "\n" };
+        text = text.split_once(end).map_or("", |(_, rest)| rest.trim_start());
+    }
+    text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_')))
+        .next()
+        .unwrap_or_default()
 }
 
 /// The line of `text` its byte `at` is on, from 1: the last one written, for what is missing at its end.
@@ -202,6 +248,7 @@ static FACES: LazyLock<Vec<Face<'static>>> = LazyLock::new(|| {
 
 /// How wide `text`, a line, is drawn in `style`, whatever family it names ([`shaped`]). Kerned, it is no wider.
 pub(super) fn width(text: &str, style: &TextStyle) -> f64 {
+    let text = &plain(text);
     let weight: u16 = match style.font_weight.as_deref() {
         Some("bold" | "bolder") => 700,
         Some(weight) => weight.parse().unwrap_or(400),
@@ -227,31 +274,100 @@ pub(super) fn width(text: &str, style: &TextStyle) -> f64 {
     units / em * style.font_size
 }
 
+/// `text` with an emoji made of several as the first of them, a flag as its letters and a number in a keycap as the
+/// number. A font makes one shape of each, and Gen Interface JP one of every part: `usvg` then takes none of the shapes
+/// of the other font for that line, and draws boxes in place of all its emoji.
+fn plain(text: &str) -> Cow<'_, str> {
+    const FIRST_LETTER: u32 = 0x1f1e6;
+    let is_part = |c: char| matches!(c, '\u{200d}' | '\u{20e3}' | '\u{1f1e6}'..='\u{1f1ff}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{e0020}'..='\u{e007f}');
+    if !text.contains(is_part) {
+        return text.into();
+    }
+    let is_emoji = |c: char| matches!(c, '\u{2190}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}');
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            // Joined to the one before it, with how it looks.
+            '\u{200d}' if chars.next_if(|&c| is_emoji(c)).is_some() => {
+                chars.next_if_eq(&'\u{fe0f}');
+            }
+            '\u{20e3}' => plain.truncate(plain.trim_end_matches('\u{fe0f}').len()),
+            '\u{1f1e6}'..='\u{1f1ff}' => plain.extend(char::from_u32(u32::from(c) - FIRST_LETTER + u32::from('A'))),
+            // The color of a skin.
+            '\u{1f3fb}'..='\u{1f3ff}' if plain.ends_with(is_emoji) => {}
+            '\u{e0020}'..='\u{e007f}' => {}
+            c => plain.push(c),
+        }
+    }
+    plain.into()
+}
+
+/// The SVG `svg` with a light ground a sequence diagram gives some of its messages (`rect`) or actors (`box`) as a tint
+/// of the ground under it: what is written over it is light, whatever the ground.
+fn readable(svg: &str) -> String {
+    const TAG: &str = "<rect ";
+    let mut parts = svg.split(TAG);
+    let mut readable = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        readable.push_str(TAG);
+        let tag = part.split_once('>').map_or(part, |(tag, _)| tag);
+        let fill = tag.split_once(r#"fill=""#).and_then(|(_, fill)| fill.split_once('"'));
+        if tag.contains(r#"class="rect""#) && fill.is_some_and(|(fill, _)| is_light(fill)) {
+            readable.push_str(r#"fill-opacity="0.2" "#);
+        }
+        readable.push_str(part);
+    }
+    readable
+}
+
+/// Whether what is written over `fill` cannot be read, as WCAG has it.
+fn is_light(fill: &str) -> bool {
+    let [_, red, green, blue] = GROUND.to_be_bytes();
+    parse_css_color(fill).is_some_and(|fill| INK.contrast(fill.composite(Color::rgb(red, green, blue), 1.)) < 4.5)
+}
+
 /// What joins others or picks how they look.
 fn takes_no_room(c: char) -> bool {
     c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}')
 }
 
+/// What an SVG is read with: a picture it names is not looked for on this device.
+pub(super) fn options() -> usvg::Options<'static> {
+    usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
+            resolve_string: Box::new(|_, _| None),
+        },
+        ..usvg::Options::default()
+    }
+}
+
 /// The SVG `svg` with its letters laid out in Gen Interface JP, and in the OS's fonts where it lacks one.
 pub(super) fn shaped(svg: &str) -> Option<usvg::Tree> {
-    let mut fonts = usvg::fontdb::Database::new();
+    let svg = &plain(svg);
+    let mut fonts = fontdb::Database::new();
     for file in GEN_INTERFACE_JP_FILES {
-        fonts.load_font_source(usvg::fontdb::Source::Binary(Arc::new(file)));
+        fonts.load_font_source(fontdb::Source::Binary(Arc::new(file)));
     }
     let lacks = |c: char| FACES[0].glyph_index(c).is_none() && !takes_no_room(c);
     if svg.chars().any(lacks) {
         fonts.load_system_fonts();
     }
-    // Whatever family a diagram names, one not measured is not drawn.
-    fonts.set_sans_serif_family(GEN_INTERFACE_JP);
-    fonts.set_serif_family(GEN_INTERFACE_JP);
-    fonts.set_monospace_family(GEN_INTERFACE_JP);
-    fonts.set_cursive_family(GEN_INTERFACE_JP);
-    fonts.set_fantasy_family(GEN_INTERFACE_JP);
     let options = usvg::Options {
-        font_family: GEN_INTERFACE_JP.into(),
+        font_resolver: usvg::FontResolver {
+            // Whatever family a diagram names, one not measured is not drawn.
+            select_font: Box::new(|font, fonts| {
+                fonts.query(&fontdb::Query {
+                    families: &[fontdb::Family::Name(GEN_INTERFACE_JP)],
+                    weight: fontdb::Weight(font.weight()),
+                    ..fontdb::Query::default()
+                })
+            }),
+            select_fallback: usvg::FontResolver::default_fallback_selector(),
+        },
         fontdb: Arc::new(fonts),
-        ..usvg::Options::default()
+        ..options()
     };
     usvg::Tree::from_str(svg, &options).ok()
 }

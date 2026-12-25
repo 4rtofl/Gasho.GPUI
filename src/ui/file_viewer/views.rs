@@ -6,18 +6,14 @@
 //! 「テキスト」 the text, in the Viewer and in the file panel. To add one: its format in [`PANEL_FORMATS`], and what draws
 //! it, in [`View`].
 
-use std::sync::Arc;
-
 use gasho_gpui::file_text::base_name;
-use gpui::{
-    AnyElement, AnyView, App, Context, Div, Entity, ScrollHandle, SharedString, WeakEntity, div, prelude::*, px,
-};
+use gpui::{AnyElement, AnyView, App, Context, Div, Entity, ScrollHandle, SharedString, div, prelude::*, px};
 
 use super::super::Root;
 use super::super::input::TextInput;
 use super::super::tab_stops::Stops;
 use super::super::theme::{AMBER_400, MUTED_FG, RADIUS_XL, SURFACE, TwText, border, rgb};
-use super::diagram::{Drawing, Reading, read_apart};
+use super::diagram::{Reading, read_apart};
 use super::diagram_pane::DiagramPane;
 use super::formats::{Contents, Format};
 use super::json::{Document, Tree};
@@ -53,17 +49,11 @@ impl View {
         }
     }
 
-    /// `large`: what opens it over the whole window, where it is not.
-    pub(super) fn diagram(
-        drawing: Arc<Drawing>,
-        name: SharedString,
-        large: Option<WeakEntity<Root>>,
-        cx: &mut App,
-    ) -> Self {
+    pub(super) fn diagram(pane: &Entity<DiagramPane>) -> Self {
         Self {
             field: None,
             scroll: None,
-            drawn: cx.new(|cx| DiagramPane::new(drawing, name, large, cx)).into(),
+            drawn: pane.clone().into(),
         }
     }
 
@@ -100,6 +90,8 @@ pub(in crate::ui) struct PanelView {
     read: Option<Result<View, SharedString>>,
     /// The tree of that file drawn last, also while its text is no JSON: written in parts, or saved with a mistake.
     tree: Option<Entity<JsonPane>>,
+    /// The diagram of that file drawn last, as the tree.
+    diagram: Option<Entity<DiagramPane>>,
     /// While it is read by a process of its own. What was read of the same file before is shown until then.
     reading: Option<Reading>,
 }
@@ -127,9 +119,14 @@ impl PanelView {
         }
         if self.of.as_ref().is_some_and(|(read_path, _)| read_path != path) {
             self.tree = None;
+            self.diagram = None;
         }
         if format.id == mermaid::FORMAT {
-            self.read_diagram(path, text, cx);
+            let place = Place {
+                stops: stops.clone(),
+                within: Some(scroll.clone()),
+            };
+            self.read_diagram(path, text, place, cx);
         } else {
             self.reading = None;
             self.read = match (format.read)(text.as_bytes().to_vec()) {
@@ -159,17 +156,30 @@ impl PanelView {
         self.of = Some((path.to_owned(), text.clone()));
     }
 
-    fn read_diagram(&mut self, path: &str, text: &SharedString, cx: &Context<Root>) {
+    fn read_diagram(&mut self, path: &str, text: &SharedString, place: Place, cx: &Context<Root>) {
         if !self.of.as_ref().is_some_and(|(read_path, _)| read_path == path) || text.trim().is_empty() {
             self.read = None;
         }
         let name = SharedString::from(base_name(path).to_owned());
         self.reading = (!text.trim().is_empty()).then(|| {
             read_apart(text.clone(), cx, move |root, read, cx| {
-                let large = cx.entity().downgrade();
                 let view = &mut root.files.view;
-                view.read = Some(read.map(|drawing| View::diagram(drawing, name, Some(large), cx)));
                 view.reading = None;
+                view.read = Some(read.map(|drawing| {
+                    let pane = match view.diagram.take() {
+                        Some(pane) => {
+                            pane.update(cx, |pane, cx| pane.read_again(drawing, cx));
+                            pane
+                        }
+                        None => {
+                            let root = cx.weak_entity();
+                            cx.new(|cx| DiagramPane::new(drawing, name, root, place, cx))
+                        }
+                    };
+                    let drawn = View::diagram(&pane);
+                    view.diagram = Some(pane);
+                    drawn
+                }));
                 cx.notify();
             })
         });

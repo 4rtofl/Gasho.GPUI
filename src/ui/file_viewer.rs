@@ -45,6 +45,7 @@ use gpui::{
 
 use self::diagram::Drawing;
 use self::diagram_fence::Fences;
+use self::diagram_pane::DiagramPane;
 use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, is_text_name, kind};
 use self::json_pane::Place;
 use self::text::{TextPane, draws_markdown, scroll_by};
@@ -88,6 +89,8 @@ pub(super) struct FileViewing {
     panel: Option<PanelFile>,
     /// The diagrams in its texts.
     fences: Fences,
+    /// What had the keys in the file shown again as a diagram of its text closed ([`back`]), until it has them again.
+    back_to: Option<FocusHandle>,
     /// What the fields of the conversation had as the file panel was asked for its file ([`Root::written`]).
     written: Vec<String>,
 }
@@ -124,7 +127,19 @@ struct FileViewer {
     opening: bool,
     /// 「保存」 or 「別のアプリで開く」 was pressed: what came of it is shown.
     pressed: bool,
+    /// Whether a diagram opened by itself is shown as its text; a file is as the file panel shows one.
+    source: Option<bool>,
+    /// The file whose text the diagram was opened from, shown again as it closes.
+    under: Option<Box<Under>>,
     _reading: Task<()>,
+}
+
+/// A file open in the Viewer under a diagram of its text, with the parts the keys come to there and what had them before
+/// it opened.
+struct Under {
+    viewer: FileViewer,
+    stops: Stops,
+    opener: Option<FocusHandle>,
 }
 
 enum Stage {
@@ -164,6 +179,11 @@ impl Drop for FileViewer {
 }
 
 impl FileViewer {
+    /// Whether what is also drawn as what it says is shown as its text.
+    fn source(&self, files: &Files) -> bool {
+        self.source.unwrap_or(files.source)
+    }
+
     /// The file's kind and its size.
     fn facts(&self) -> String {
         match self.size {
@@ -260,18 +280,18 @@ pub(super) fn is_open(detail: &Detail) -> bool {
 /// Whether the text of the file open in the Viewer has the keys.
 pub(super) fn text_focused(root: &Root, window: &Window) -> bool {
     root.detail_ref()
-        .and_then(|detail| detail.file_viewing.open.as_ref()?.stage.text(root.files.source))
+        .and_then(|detail| detail.file_viewing.open.as_ref())
+        .and_then(|viewer| viewer.stage.text(viewer.source(&root.files)))
         .is_some_and(|pane| pane.is_focused(window))
 }
 
 /// The field of what a file is drawn as: in the Viewer, or in the file panel while nothing is open over the window.
 pub(super) fn field(root: &Root) -> Option<&Entity<TextInput>> {
     let detail = root.detail_ref()?;
-    let source = root.files.source;
     let view = match &detail.file_viewing.open {
-        Some(viewer) => viewer.stage.view(source),
+        Some(viewer) => viewer.stage.view(viewer.source(&root.files)),
         None => root.files.view.view().filter(|_| {
-            !source
+            !root.files.source
                 && !detail.viewing()
                 && matches!(root.panel, SidePanel::File { .. })
                 // Nor while the text is edited.
@@ -284,12 +304,32 @@ pub(super) fn field(root: &Root) -> Option<&Entity<TextInput>> {
 /// What is picked of the text of the file open in the Viewer.
 pub(super) fn picked_text(root: &Root) -> Option<String> {
     let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
-    let pane = viewer.stage.text(root.files.source)?;
+    let pane = viewer.stage.text(viewer.source(&root.files))?;
     pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap)
 }
 
 pub(super) fn close(detail: &mut Detail) {
-    detail.file_viewing.open = None;
+    let under = (detail.file_viewing.open.take()).and_then(|mut viewer| viewer.under.take());
+    if let Some(under) = under {
+        detail.viewer_opener = under.opener;
+    }
+}
+
+/// Closes a diagram opened from the text of a file open in the Viewer, which is shown again: whether it was one.
+pub(super) fn back(detail: &mut Detail) -> bool {
+    let open = &mut detail.file_viewing.open;
+    let Some(under) = open.as_mut().and_then(|viewer| viewer.under.take()) else {
+        return false;
+    };
+    *open = Some(under.viewer);
+    detail.viewer_stops = under.stops;
+    detail.file_viewing.back_to = std::mem::replace(&mut detail.viewer_opener, under.opener);
+    true
+}
+
+/// What the keys go back to in the file shown again ([`back`]).
+pub(super) fn back_to(detail: &mut Detail) -> Option<FocusHandle> {
+    detail.file_viewing.back_to.take()
 }
 
 impl Root {
@@ -334,6 +374,8 @@ impl Root {
             stop,
             opening: false,
             pressed: false,
+            source: None,
+            under: None,
             _reading: reading,
         });
         // It is drawn over the Viewer.
@@ -341,15 +383,25 @@ impl Root {
         cx.notify();
     }
 
-    /// Opens a diagram drawn elsewhere, called `name`, over the whole window.
+    /// Opens a diagram drawn elsewhere, called `name`, over the whole window: also over the file open in the Viewer, whose
+    /// text it is in.
     fn open_diagram(&mut self, drawing: Arc<Drawing>, name: SharedString, cx: &mut Context<Self>) {
         let text = Box::new(TextPane::new(&drawing.text, cx));
-        let view = View::diagram(drawing, name.clone(), None, cx);
+        let stops = Stops::default();
+        let view = Self::viewed_diagram(drawing, name.clone(), stops.clone(), cx);
         let Some(detail) = self.detail_mut() else {
             return;
         };
+        let under = detail.file_viewing.open.take().map(|viewer| {
+            Box::new(Under {
+                viewer,
+                stops: detail.viewer_stops.clone(),
+                // The keys go to the diagram's controls as to those of any file that opens.
+                opener: detail.viewer_opener.take(),
+            })
+        });
         detail.stop_viewing();
-        detail.viewer_stops = Stops::default();
+        detail.viewer_stops = stops;
         detail.file_viewing.open = Some(FileViewer {
             path: None,
             name: name.to_string(),
@@ -358,12 +410,31 @@ impl Root {
             stop: Arc::default(),
             opening: false,
             pressed: false,
+            // It is the diagram that was pressed, also where files are shown as their text.
+            source: Some(false),
+            under,
             _reading: Task::ready(()),
         });
-        // It is the diagram that was pressed, also where files were last shown as their text.
-        self.set_file_source(false, cx);
         self.close_bubble(cx);
         cx.notify();
+    }
+
+    /// `drawing`, drawn in the Viewer, whose parts the keys come to are `stops`.
+    fn viewed_diagram(drawing: Arc<Drawing>, name: SharedString, stops: Stops, cx: &mut Context<Self>) -> View {
+        let root = cx.weak_entity();
+        let place = Place { stops, within: None };
+        View::diagram(&cx.new(|cx| DiagramPane::new(drawing, name, root, place, cx)))
+    }
+
+    /// Shows what the Viewer has as its text (`source`) or as what it says: a file's is as the file panel shows it too.
+    pub(super) fn set_viewed_source(&mut self, source: bool, cx: &mut Context<Self>) {
+        let viewer = (self.detail_mut()).and_then(|detail| detail.file_viewing.open.as_mut());
+        if let Some(shown) = viewer.and_then(|viewer| viewer.source.as_mut()) {
+            *shown = source;
+            cx.notify();
+        } else {
+            self.set_file_source(source, cx);
+        }
     }
 
     fn read_viewed_file(
@@ -391,7 +462,17 @@ impl Root {
                     let bytes = remote
                         .read(format.max_bytes, &stopped)
                         .map_err(|error| error.to_string())?;
-                    reader::read(command, bytes, reader::WITHIN, &stopped).map_err(|failure| failure.said().to_owned())
+                    // A Mermaid's text is there to be shown whatever comes of drawing it.
+                    let text = (format.id == mermaid::FORMAT).then(|| bytes.clone());
+                    reader::read(command, bytes, reader::WITHIN, &stopped).or_else(|failure| {
+                        match text.map(formats::text) {
+                            Some(Contents::Text(text)) => Ok(Contents::OnlyText {
+                                text,
+                                why: diagram::not_drawn(&failure).into(),
+                            }),
+                            _ => Err(failure.said().to_owned()),
+                        }
+                    })
                 })
                 .await;
             this.update(cx, |this, cx| this.viewed_file_read(&stop, read, cx)).ok();
@@ -400,11 +481,13 @@ impl Root {
 
     /// The Viewer whose file `stop` stops the reading of, while it is open.
     fn file_viewer_of(&mut self, stop: &Arc<AtomicBool>) -> Option<&mut FileViewer> {
-        self.detail_mut()?
-            .file_viewing
-            .open
-            .as_mut()
-            .filter(|viewer| Arc::ptr_eq(&viewer.stop, stop))
+        let open = self.detail_mut()?.file_viewing.open.as_mut()?;
+        if Arc::ptr_eq(&open.stop, stop) {
+            return Some(open);
+        }
+        // One under a diagram of its text may still be saved for another app.
+        let under = &mut open.under.as_mut()?.viewer;
+        Arc::ptr_eq(&under.stop, stop).then_some(under)
     }
 
     /// Shows the size gasho-hub told, or why it did not: the format that is to read the file.
@@ -451,7 +534,7 @@ impl Root {
             Ok(Contents::Mermaid(diagram)) => {
                 let text = Box::new(TextPane::new(&diagram.text, cx));
                 let name = SharedString::from(viewer.name.clone());
-                Stage::Drawn(View::diagram(Drawing::new(diagram), name, None, cx), Some(text))
+                Stage::Drawn(Self::viewed_diagram(Drawing::new(diagram), name, stops, cx), Some(text))
             }
             Ok(Contents::Refused(why)) => Stage::Said(why.into()),
             Ok(Contents::Unknown) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
@@ -463,8 +546,10 @@ impl Root {
 
     /// The text the Viewer shows, as [`Stage::text`] tells it.
     fn viewed_text(&mut self) -> Option<&mut TextPane> {
-        let source = self.files.source;
-        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+        let shown = self.files.source;
+        let viewer = self.detail_mut()?.file_viewing.open.as_mut()?;
+        let source = viewer.source.unwrap_or(shown);
+        match &mut viewer.stage {
             Stage::Text(pane) | Stage::OnlyText(_, pane) => Some(pane.as_mut()),
             Stage::Drawn(_, pane) if source => pane.as_deref_mut(),
             _ => None,
@@ -477,8 +562,8 @@ impl Root {
         let taken = !keystroke.modifiers.modified()
             && self
                 .detail_ref()
-                .and_then(|detail| detail.file_viewing.open.as_ref()?.stage.view(self.files.source))
-                .and_then(View::scroll)
+                .and_then(|detail| detail.file_viewing.open.as_ref())
+                .and_then(|viewer| viewer.stage.view(viewer.source(&self.files))?.scroll())
                 .is_some_and(|scroll| scroll_by(scroll, &keystroke.key));
         if taken {
             cx.notify();
@@ -806,7 +891,7 @@ fn render_stage(
         .border_1()
         .border_color(border())
         .text_color(FOREGROUND());
-    let source = root.files.source;
+    let source = viewer.source(&root.files);
     if let Some(view) = viewer.stage.view(source) {
         return stage.bg(SURFACE()).child(view.drawn());
     }
@@ -918,7 +1003,8 @@ fn render_info(
         .children(facts)
         // It goes to the right by itself, and the buttons with it.
         .when(text, |b| {
-            b.child(view_options_on_viewer(&root.files, drawn, &detail.viewer_stops, cx))
+            let shown = drawn.then(|| viewer.source(&root.files));
+            b.child(view_options_on_viewer(&root.files, shown, &detail.viewer_stops, cx))
         })
         .child(
             div()

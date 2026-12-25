@@ -4,7 +4,7 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, App, Context, Entity, Keystroke, Pixels, Size, Window};
+use gpui::{AnyElement, App, Context, Entity, FocusHandle, Keystroke, Pixels, Size, Window};
 
 use super::super::conversation_pick::Path;
 use super::super::input::TextInput;
@@ -62,6 +62,21 @@ pub(in crate::ui) fn told_of_file(detail: &mut Detail, path: &str) {
 
 pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
+}
+
+/// A diagram opened from the text of a file open in the Viewer closes, and that is shown again: whether it was one.
+pub(in crate::ui) fn back_to_file(detail: &mut Detail) -> bool {
+    viewer::back(detail)
+}
+
+/// What the Viewer has is shown as its text (`source`), or as what it says.
+pub(in crate::ui) fn show_viewed_source(root: &mut Root, source: bool, cx: &mut Context<Root>) {
+    root.set_viewed_source(source, cx);
+}
+
+/// What the keys go back to in that file.
+pub(in crate::ui) fn back_in_file(detail: &mut Detail) -> Option<FocusHandle> {
+    viewer::back_to(detail)
 }
 
 pub(in crate::ui) fn file_viewer(

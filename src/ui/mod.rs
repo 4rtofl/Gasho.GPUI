@@ -9007,7 +9007,9 @@ impl Root {
     }
 
     fn close_viewer(&mut self, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
+        if let Some(detail) = self.detail_mut()
+            && !trial::back_to_file(detail)
+        {
             detail.stop_viewing();
         }
         cx.notify();

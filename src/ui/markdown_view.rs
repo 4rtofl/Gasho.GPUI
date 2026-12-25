@@ -1071,7 +1071,7 @@ fn words(text: &str) -> Vec<Range<usize>> {
 }
 
 /// Tabs as `pre` shows them: to the next column of four (`tab-size: 4`).
-fn expand_tabs(code: &str) -> String {
+pub(super) fn expand_tabs(code: &str) -> String {
     if !code.contains('\t') {
         return code.to_owned();
     }
