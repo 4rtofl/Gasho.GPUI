@@ -7,9 +7,6 @@
 ## The form that starts a session
 
 clone-launch-title = Start a new session
-clone-launch-note = Starts a session on a working server. You can type to it from Gasho.
-# { $command }: claude --remote-control, in the font of code.
-clone-launch-note-claude = Starts { $command } on a working server. You can type to it from Gasho, and use it from the official app too.
 clone-launch-no-server = No working server can start a session. You need one that’s connected and can open terminals for sessions (see the line about terminals in gasho-daemon doctor).
 # Over the field that picks one.
 clone-launch-server = Working server

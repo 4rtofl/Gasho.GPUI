@@ -17,6 +17,7 @@ use super::icons::icon;
 use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
 };
+use super::touch::ScrollsAcross as _;
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip};
 
 pub(super) const MIN_WIDTH: f32 = 380.;
@@ -585,7 +586,7 @@ impl Heading {
                         .min_w_0()
                         .items_center()
                         .gap(px(6.))
-                        .overflow_x_scroll()
+                        .scroll_across()
                         .whitespace_nowrap()
                         .children(self.actions),
                 )

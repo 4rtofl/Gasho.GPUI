@@ -367,7 +367,12 @@ pub fn render(
                 .shadow(TwShadow::Xl2.layers()),
             card,
         ));
-    deferred(enter::backdrop("palette-backdrop", overlay, rgba(BACKDROP))).with_priority(PRIORITY)
+    deferred(enter::backdrop(
+        "palette-backdrop",
+        super::touch::to_edges(overlay, px(0.)),
+        rgba(BACKDROP),
+    ))
+    .with_priority(PRIORITY)
 }
 
 fn heading(group: String) -> impl IntoElement {

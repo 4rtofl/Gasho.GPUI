@@ -8,8 +8,6 @@
 
 accounts-title = アカウント
 # Under the title, on the accounts' screen.
-accounts-note = working server ごとの、Claude Code・Codex・Antigravity・API 接続のアカウントです。
-accounts-note-two-agents = working server ごとの Claude Code と Codex のアカウントです。
 accounts-no-machines = working server がまだありません。
 accounts-awaiting-machines = working server の一覧を待っています…
 accounts-no-agents = Claude Code も Codex も見つかりませんでした。
