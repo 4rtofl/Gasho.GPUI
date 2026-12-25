@@ -151,7 +151,9 @@ pub(in crate::ui) fn theme_card(_: &Page, _: &Context<Root>) -> Option<Div> {
     None
 }
 
-pub(in crate::ui) const THEME_WORDS: &str = "";
+pub(in crate::ui) fn theme_words() -> String {
+    String::new()
+}
 
 /// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it.
 pub(in crate::ui) fn plugin_status(

@@ -163,7 +163,9 @@ pub(in crate::ui) fn theme_card(page: &Page, cx: &Context<Root>) -> Option<Div> 
     Some(themes::card(page, cx))
 }
 
-pub(in crate::ui) const THEME_WORDS: &str = "テーマ 配色 Gasho（標準） ayu Dark VS Code Dark 2026";
+pub(in crate::ui) fn theme_words() -> String {
+    themes::words()
+}
 
 /// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it
 /// ([`plugin::plugin_note`]): a theme's says where themes are picked, in place of which of two enabled is in use.

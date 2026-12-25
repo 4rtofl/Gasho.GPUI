@@ -64,6 +64,12 @@ fn english_is_used_where_the_os_s_language_is_not_among_them() {
 fn the_display_settings_say_in_japanese_what_they_said() {
     for (id, said) in [
         ("settings-display", "表示"),
+        ("settings-theme", "テーマ"),
+        (
+            "settings-theme-description",
+            "画面全体の配色です。選ぶまでは、有効にしているテーマのプラグインの配色になります。この端末だけの設定です。",
+        ),
+        ("settings-theme-gasho", "Gasho（標準）"),
         ("settings-text-size", "会話の文字の大きさ"),
         (
             "settings-text-size-description",
@@ -99,6 +105,12 @@ fn the_display_settings_say_in_japanese_what_they_said() {
         ("conversation-tools", ("count", plain(1234)), "ツール 1234 回"),
         ("conversation-tool-result", ("count", 1234.into()), "結果（1,234 文字）"),
         ("conversation-tool-error", ("count", 0.into()), "エラー（0 文字）"),
+        (
+            "settings-theme-not-saved",
+            ("error", "書けません".into()),
+            "テーマを保存できませんでした。書けません",
+        ),
+        ("settings-about", ("title", "テーマ".into()), "テーマの説明"),
         (
             "settings-text-size-not-saved",
             ("error", "書けません".into()),

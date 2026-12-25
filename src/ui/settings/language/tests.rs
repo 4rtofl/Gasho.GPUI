@@ -12,23 +12,26 @@ use gasho_gpui::state::TranscriptBlock;
 use gpui::{Entity, Focusable, Modifiers, SharedString, TestAppContext, VisualTestContext, size};
 use serde_json::json;
 
+use super::super::super::theme::builtin::BuiltinTheme;
 use super::super::super::{Screen, language_at_start};
 use super::super::nav::categories;
 use super::super::screen_tests::{at, config_path, focused_stop, machine, redraw, screen, show};
 use super::super::{Category, Section};
 use super::*;
 
-const IN_JAPANESE: [&str; 6] = [
+const IN_JAPANESE: [&str; 7] = [
     "表示",
     "会話の文字 14px",
+    "Gasho（標準）",
     "会話の文字の大きさ",
     "セッション画面の会話の文字です。入力欄の文字は変わりません。この端末だけの設定です。",
     "言語を探す",
     "ログインのボタンが押せないことがある。原因を調べて直して",
 ];
-const IN_ENGLISH: [&str; 6] = [
+const IN_ENGLISH: [&str; 7] = [
     "Display",
     "Conversation text 14px",
+    "Gasho (default)",
     "Conversation text size",
     "The text of the conversation on the session screen. The message box stays the same. This setting is for this device only.",
     "Search languages",
@@ -55,9 +58,9 @@ fn drawn(cx: &mut VisualTestContext, selector: &str) -> bool {
     cx.debug_bounds(selector.to_owned().leak()).is_some()
 }
 
-/// What 「表示」 says: in the list of the settings, over its card of the text's size and in the 「i」 there, in the field of the languages, and
-/// first in the sample of a conversation.
-fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> [String; 6] {
+/// What 「表示」 says: in the list of the settings, of a theme, over its card of the text's size and in the 「i」 there, in
+/// the field of the languages, and first in the sample of a conversation.
+fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> [String; 7] {
     root.read_with(cx, |root, cx| {
         let Screen::Connected(live) = &root.screen else {
             panic!("expected connected screen");
@@ -72,6 +75,7 @@ fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> [String; 6] {
         [
             row.name.to_string(),
             row.value.clone(),
+            BuiltinTheme::Gasho.name().to_string(),
             Section::Text.heading().1.to_string(),
             Section::Text.says().unwrap_or_default().to_string(),
             root.language.search.read(cx).placeholder().to_string(),

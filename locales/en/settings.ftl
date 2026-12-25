@@ -12,6 +12,14 @@ settings-display-value = Conversation text { $size }px
 # What 「設定を探す」 finds 「表示」 by, never shown.
 settings-display-words = conversation text size font sample reset to default
 
+settings-theme = Theme
+settings-theme-description = The colors of the whole screen. Until you pick a theme, the colors are those of the theme plugin you have enabled. This setting is for this device only.
+# Gasho's own theme. The others go by their names, the same in every language.
+settings-theme-gasho = Gasho (default)
+settings-theme-not-saved = Couldn’t save the theme. { $error }
+# What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
+settings-theme-words = theme color scheme colors
+
 settings-text-size = Conversation text size
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = The text of the conversation on the session screen. The message box stays the same. This setting is for this device only.
@@ -28,6 +36,11 @@ settings-sample-request = The login button sometimes can’t be pressed. Find ou
 settings-sample-cause = The cause was the condition that disables the button. An email address with **spaces** before or after it was taken as invalid.
 settings-sample-trimmed = Spaces before and after the address are now removed before the check
 settings-sample-tested = Added a test of `LoginForm`
+
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+# What it is read out as.
+settings-about = About { $title }
 
 ## Errors
 

@@ -180,7 +180,11 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: SKY_600,
             value: i18n::text_with("settings-display-value", [("size", size.into())]),
             default: false,
-            words: [super::super::trial::THEME_WORDS, &super::super::trial::language_words()].join(" "),
+            words: [
+                super::super::trial::theme_words(),
+                super::super::trial::language_words(),
+            ]
+            .join(" "),
         },
         Row {
             id: Category::Notify,
@@ -1005,6 +1009,7 @@ mod tests {
                 assert!(in_display("会話の文字の大きさ") && !in_display("text size"));
                 use_language_on_this_thread(&ENGLISH);
                 assert!(in_display("text size") && !in_display("会話の文字の大きさ"));
+                assert_eq!(in_display("color scheme"), cfg!(feature = "canary"));
                 use_language_on_this_thread(&JAPANESE);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
