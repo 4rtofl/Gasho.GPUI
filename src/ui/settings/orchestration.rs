@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! 設定 › オーケストレーション (the trial feature orchestration, 4rtofl/Gasho.Epic#1736, Gasho Canary's alone): who takes
-//! each role first, folded to its first candidates and its effort level, with the orchestrator over them, then what each
-//! model is good at. Each change is sent at once (`orchestration.set`, the whole of what is set) and shown so at once;
+//! 設定 › オーケストレーション (the trial feature orchestration, 4rtofl/Gasho.Epic#1736, Gasho Canary's alone): the
+//! roles in columns, each with the model that takes it now and at which effort level, and opened, its candidates, with
+//! the orchestrator over them; then what each model is good at. Each change is sent at once (`orchestration.set`, the whole of what is set) and shown so at once;
 //! one that was not kept stays as it was made, with why, to be sent again or dropped.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -17,10 +17,11 @@ use gasho_gpui::trial::orchestration::settings::{
 };
 use gpui::{
     AnyElement, App, Context, CursorStyle, Div, Entity, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels,
-    Point, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
+    Point, SharedString, Stateful, Subscription, Svg, Window, div, prelude::*, px,
 };
 
 use super::super::accounts::{primary_button, small_button};
+use super::super::anim::{GroupHoverExt, HoverColors, HoverColorsExt, Hovered};
 use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
 use super::super::select::{OnPick, Select, SelectOption};
@@ -28,8 +29,7 @@ use super::super::session_tabs::mark_of;
 use super::super::sortable::{Mode, Sorter, moved};
 use super::super::tab_stops::{BUTTON_KEYS, act, focusable, pressable};
 use super::super::theme::*;
-use super::super::tooltip;
-use super::super::{Live, Root, Screen};
+use super::super::{Live, Root, Screen, tooltip, touch};
 use super::items::step_button;
 use super::{Page, SETTINGS_TIMEOUT, Settings, agent_effort, card, headed, heading_button, notes};
 
@@ -45,8 +45,16 @@ const OLD_HUB: &str =
     "この設定を保存できる版の Gasho サーバー（gasho-hub）が要ります。gasho-hub を更新すると、ここで変えられます。";
 const OLD_DAEMON: &str =
     "この設定に対応した gasho-daemon の working server がありません。gasho-daemon を更新すると、ここで変えられます。";
-/// How many of a role's candidates show while it is folded.
-const CHIPS: usize = 3;
+/// The width of the column of the names…
+const NAME: f32 = 192.;
+/// …of that of the effort levels, which the candidates' are in too…
+const EFFORT: f32 = 112.;
+/// …and of what a row ends with: its chevron, or the button that takes a candidate out.
+const END: f32 = 28.;
+/// A card's body narrower than this has no room for the columns: what takes a role is under its name.
+const COLUMNS: f32 = 560.;
+/// How far in the text of a small field is: a level shown without its field stays where it is in it.
+const FIELD_PAD: f32 = 7.;
 
 /// Where a change was made, and why it was not kept is said.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -93,6 +101,8 @@ pub(in crate::ui) struct Orchestration {
     asking: bool,
     /// The models no working server can use show too.
     all_models: bool,
+    /// The control the keys are on.
+    focused: Option<SharedString>,
 }
 
 impl Default for Orchestration {
@@ -108,6 +118,7 @@ impl Default for Orchestration {
             editing: None,
             asking: false,
             all_models: false,
+            focused: None,
         }
     }
 }
@@ -360,9 +371,9 @@ impl Root {
         };
         let profile = self.settings.orchestration.shown(told).profile(defaults, of);
         let (tags, note) = profile.map_or_else(Default::default, |p| (p.tags.join("、"), p.note.clone()));
-        let mut field = |text: &str, placeholder: &'static str, max: Option<usize>| {
+        let mut field = |wraps: bool, text: &str, placeholder: &'static str, max: Option<usize>| {
             let field = cx.new(|cx| {
-                let field = TextInput::new(false, text, placeholder, cx).field().pass_tab();
+                let field = TextInput::new(wraps, text, placeholder, cx).field().pass_tab();
                 match max {
                     Some(max) => field.max_len(max),
                     None => field,
@@ -380,8 +391,8 @@ impl Root {
             });
             (field, heard)
         };
-        let (tags, tags_heard) = field(&tags, "例：高速、調査", None);
-        let (note, note_heard) = field(&note, "例：Rust のレビューが得意", Some(MAX_NOTE));
+        let (tags, tags_heard) = field(false, &tags, "例：高速、調査", None);
+        let (note, note_heard) = field(true, &note, "例：Rust のレビューが得意", Some(MAX_NOTE));
         window.focus(&tags.focus_handle(cx), cx);
         self.settings.orchestration.editing = Some(Editing {
             of: of.clone(),
@@ -403,7 +414,9 @@ impl Root {
         let Some(editing) = &mut state.editing else { return };
         let of = editing.of.clone();
         let tags = kept::split_tags(editing.tags.read(cx).text());
-        let note = editing.note.read(cx).text().trim().to_owned();
+        // Its field wraps it, and gasho-hub keeps one line.
+        let note = editing.note.read(cx).text().split_whitespace().collect::<Vec<_>>();
+        let note = note.join(" ");
         editing.error = if tags.len() > MAX_TAGS {
             Some(format!("得意なことは {MAX_TAGS} 個までです。").into())
         } else if tags.iter().any(|tag| tag.encode_utf16().count() > MAX_TAG) {
@@ -459,8 +472,10 @@ impl Root {
         cancelled
     }
 
-    /// Before the screen is drawn: the candidate dragged follows the pointer again.
+    /// Before the screen is drawn: the candidate dragged follows the pointer again, and the one the keys are on shows
+    /// what changes it.
     pub(in crate::ui) fn candidates_sorting_frame(&mut self, window: &mut Window, cx: &App) {
+        self.settings.orchestration.focused = self.settings.stops.focused_id(window);
         let sort = &mut self.settings.orchestration.sort;
         if sort.frame(cx.background_executor().now()) {
             window.request_animation_frame();
@@ -479,7 +494,8 @@ struct Drawn<'a> {
     /// The models work can be given to.
     known: Vec<Known>,
     unkept: Option<&'a SharedString>,
-    narrow: bool,
+    /// There is room for the columns.
+    wide: bool,
     cx: &'a Context<'a, Root>,
 }
 
@@ -493,18 +509,9 @@ impl Drawn<'_> {
         kept::standing(self.machines, of).why(of)
     }
 
-    /// That it is not known yet whether `of` can be used.
-    fn unread(&self, of: &ModelRef, id: String) -> Option<Stateful<Div>> {
-        let id = SharedString::from(id);
-        (kept::standing(self.machines, of) == Standing::Unread).then(|| {
-            div()
-                .id(id.clone())
-                .debug_selector(move || id.to_string())
-                .tw_text_xs()
-                .text_color(SUBTLE_FG())
-                .tooltip(tooltip::text(unread_about(of)))
-                .child("使えるかは、まだ分かりません")
-        })
+    /// It is not known yet whether `of` can be used.
+    fn unread(&self, of: &ModelRef) -> bool {
+        kept::standing(self.machines, of) == Standing::Unread
     }
 
     /// A button of a card, as those of the headings'.
@@ -559,7 +566,7 @@ impl Drawn<'_> {
         Some(
             notice()
                 .debug_selector(|| "orchestration-unkept".into())
-                .child(why.clone())
+                .child(div().text_color(DESTRUCTIVE()).child(why.clone()))
                 .child(
                     div().text_color(MUTED_FG()).child(
                         "ここに出ているのは、まだ保存していない中身です。ほかの端末と gasho-daemon は、前の設定のままです。",
@@ -584,24 +591,21 @@ impl Drawn<'_> {
     }
 }
 
-/// What is said in amber over what it is of, as the accounts' `rounded-lg border border-amber-500/40 bg-amber-500/10 p-2
-/// text-xs`.
+/// What is said or asked over what it is of, with its buttons.
 fn notice() -> Div {
     div()
-        .p_2()
+        .p_3()
         .flex()
         .flex_col()
         .gap_1()
         .rounded(px(RADIUS_LG))
-        .border_1()
-        .border_color(alpha(AMBER, 0x66))
-        .bg(alpha(AMBER, 0x1a))
+        .bg(SURFACE())
         .tw_text_xs()
 }
 
 /// The buttons of a [`notice`], at its right.
 fn choices() -> Div {
-    div().mt_1().flex().justify_end().gap(px(6.))
+    div().mt_1().flex().justify_end().gap_2()
 }
 
 /// The cards of the category.
@@ -627,26 +631,100 @@ pub(in crate::ui) fn cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         machines: &live.machines.list,
         known: kept::known(&live.machines.list),
         unkept: settings.orchestration.unkept(told),
-        narrow: page.narrow,
+        wide: super::card_body(page) >= COLUMNS,
         cx,
     };
     vec![roles_card(&drawn), models_card(&drawn)]
 }
 
-/// The rows of a card, with a line between them.
+/// The line between two parts of a card, from where their text begins to where it ends.
+fn line() -> Div {
+    div().mx_4().h(px(1.)).bg(border())
+}
+
+/// The rows of a card, with a line between them: 8 in from its sides, so that the corners of one lit under the pointer
+/// follow the card's.
 fn rows(rows: impl IntoIterator<Item = Div>) -> Div {
     div()
         .flex()
         .flex_col()
-        .rounded(px(RADIUS_XL))
-        .border_1()
-        .border_color(border())
-        .bg(BACKGROUND())
-        .children(
-            rows.into_iter()
-                .enumerate()
-                .map(|(i, row)| row.when(i > 0, |row| row.border_t_1().border_color(border()))),
+        .children(rows.into_iter().enumerate().map(|(i, row)| {
+            div()
+                .flex()
+                .flex_col()
+                .when(i > 0, |b| b.child(line()))
+                .child(row.mx_2())
+        }))
+}
+
+/// What is under the rows of a card.
+fn foot(child: Div) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .child(line())
+        .child(div().flex().flex_col().px_4().py_3().child(child))
+}
+
+/// A row in the columns: `name`, the `model` beside it (under it where there is no room), `effort` and what it ends with.
+fn columns(
+    name: impl IntoElement,
+    model: Option<Div>,
+    effort: impl IntoElement,
+    end: Option<impl IntoElement>,
+    wide: bool,
+) -> Div {
+    let first = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .when_else(wide, |b| b.items_center().gap_4(), |b| b.flex_col().gap_1())
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .when(wide, |b| b.flex_none().w(px(NAME)))
+                .child(name),
         )
+        .children(model.map(|model| div().flex().min_w_0().when(wide, |b| b.flex_1()).child(model)));
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .child(first)
+        .child(div().flex_none().w(px(EFFORT)).px(px(FIELD_PAD)).child(effort))
+        .child(div().flex_none().w(px(END)).flex().justify_center().children(end))
+}
+
+/// `body` beside its `label`, which is in the column of the names and in the middle of the `height` of the body's first
+/// line; under it where there is no room.
+fn labelled(label: Div, height: f32, body: Div, wide: bool) -> Div {
+    div()
+        .flex()
+        .px_2()
+        .when_else(wide, |b| b.gap_4(), |b| b.flex_col().gap_1())
+        .child(label.when(wide, |b| b.flex_none().w(px(NAME)).h(px(height)).flex().items_center()))
+        .child(body.min_w_0().when(wide, |b| b.flex_1()))
+}
+
+/// The label of a field.
+fn field_label(text: impl Into<SharedString>) -> Div {
+    div().tw_text_xs().text_color(MUTED_FG()).child(text.into())
+}
+
+/// What the columns have, over the roles.
+fn columns_head(wide: bool) -> Div {
+    let (name, model) = if wide {
+        ("役割", Some("受け持つモデル"))
+    } else {
+        ("役割と受け持つモデル", None)
+    };
+    columns(name, model.map(|model| div().child(model)), "Effort", None::<Div>, wide)
+        .h(px(32.))
+        .tw_text_xs()
+        .text_color(MUTED_FG())
 }
 
 fn roles_card(drawn: &Drawn) -> Div {
@@ -682,7 +760,6 @@ fn roles_card(drawn: &Drawn) -> Div {
         )
     });
     let roles = drawn.set.roles_over(drawn.defaults);
-    let all = std::iter::once(commander_row(drawn)).chain(roles.iter().map(|role| role_row(role, drawn)));
     headed(
         "orchestration-roles".to_owned(),
         (Some("workflow"), ROLES, None),
@@ -690,16 +767,11 @@ fn roles_card(drawn: &Drawn) -> Div {
         reset,
         notes(asked.into_iter().chain(drawn.unkept_at(&Place::Roles))),
     )
-    .child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .px_4()
-            .pb_4()
-            .child(rows(all))
-            .child(new_role(drawn)),
-    )
+    .child(commander_row(drawn).mx_2())
+    .child(line())
+    .child(columns_head(drawn.wide).mx_2())
+    .child(rows(roles.iter().map(|role| role_row(role, drawn))))
+    .child(foot(new_role(drawn)))
 }
 
 /// The agents, in the order their models are listed.
@@ -754,34 +826,26 @@ fn commander_row(drawn: &Drawn) -> Div {
         picks.push(drawn.set.commander.clone());
         picks.len() - 1
     });
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x_4()
-        .gap_y_2()
-        .px_3()
-        .py(px(10.))
-        .child(
-            div()
-                .flex_1()
-                .flex_basis(px(240.))
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(COMMANDER))
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child(COMMANDER_ABOUT))
-                .children(why.map(warning)),
-        )
-        .child(
-            div().w(px(260.)).max_w_full().child(
-                drawn
-                    .select("orchestration-commander", options, selected, move |root, i, cx| {
-                        root.set_commander(picks[i].clone(), cx)
-                    })
-                    .small(),
-            ),
-        )
+    let field = drawn
+        .select("orchestration-commander", options, selected, move |root, i, cx| {
+            root.set_commander(picks[i].clone(), cx)
+        })
+        .small();
+    labelled(
+        div().tw_text_sm().font_weight(FontWeight::MEDIUM).child(COMMANDER),
+        28.,
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .tw_text_xs()
+            .child(div().w(px(260.)).max_w_full().child(field))
+            .children(why)
+            .child(div().text_color(MUTED_FG()).child(COMMANDER_ABOUT)),
+        drawn.wide,
+    )
+    .pt_1()
+    .pb_3()
 }
 
 /// A model with its agent, as a list of those of every agent has it.
@@ -790,18 +854,6 @@ fn full_name(of: &ModelRef, name: &str) -> String {
         Some(_) => format!("{}・{name}（API 接続）", agent_name(&of.agent)),
         None => format!("{}・{name}", agent_name(&of.agent)),
     }
-}
-
-/// Why something is not used, in amber.
-fn warning(why: String) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .tw_text_xs()
-        .text_color(rgb(AMBER_400))
-        .child(icon("triangle-alert", 12., rgb(AMBER_400)))
-        .child(div().min_w_0().child(why))
 }
 
 /// Why it is not known yet whether `of` can be used.
@@ -819,23 +871,21 @@ fn effort_name(effort: &str) -> &str {
     }
 }
 
-/// The effort level of `role`, with the one it is recommended for.
-pub(super) fn role_effort(role: &Role, narrow: bool) -> String {
-    let name = effort_name(&role.effort);
-    let Some(recommended) = role.recommended.as_ref().filter(|_| role.effort == RECOMMENDED) else {
-        return name.to_owned();
+/// What `role` worked on at `effort` says it is: for 「推奨」, the level it is recommended for.
+pub(super) fn role_effort(role: &Role, effort: &str) -> String {
+    let Some(recommended) = role.recommended.as_ref().filter(|_| effort == RECOMMENDED) else {
+        return effort_name(effort).to_owned();
     };
     let usual = effort_name(&recommended.effort);
     match recommended.hard.as_deref().map(effort_name) {
-        None => format!("{name}（{usual}）"),
-        Some(hard) if narrow => format!("{name}（{usual}〜{hard}）"),
-        Some(hard) => format!("{name}（{usual}、難しい作業は {hard}）"),
+        None => usual.to_owned(),
+        Some(hard) => format!("{usual}〜{hard}"),
     }
 }
 
-/// What the effort level of `role` does.
-fn effort_about(role: &Role) -> String {
-    if role.effort != RECOMMENDED {
+/// What `effort` does for `role`.
+fn effort_about(role: &Role, effort: &str) -> String {
+    if effort != RECOMMENDED {
         return "司令塔がどう決めても、この段階で動かします。モデルに無いときは、近い段階にします。".to_owned();
     }
     let Some(recommended) = &role.recommended else {
@@ -849,72 +899,81 @@ fn effort_about(role: &Role) -> String {
     )
 }
 
-/// A role: folded, its first candidates and its effort level; open, all there is to change of it.
+/// An effort level in its column: one that was `set` says so, and is brighter than one left to the orchestrator.
+fn level(name: String, set: Option<String>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .whitespace_nowrap()
+        .tw_text_xs()
+        .text_color(if set.is_some() { FOREGROUND() } else { MUTED_FG() })
+        .child(name)
+        .children(set.map(|id| word("固定").debug_selector(move || id)))
+}
+
+/// A row that is pressed to open it, lit under the pointer.
+fn opens(row: Div, id: String) -> Hovered<Stateful<Div>> {
+    row.id(SharedString::from(id.clone()))
+        .debug_selector(move || id)
+        .min_h(px(40.))
+        .py_2()
+        .rounded(px(RADIUS_LG))
+        .cursor_pointer()
+        .hover_colors(HoverColors::default().bg(alpha(SURFACE_HOVER(), 0x00), alpha(SURFACE_HOVER(), 0x80)))
+}
+
+fn chevron(open: bool) -> Svg {
+    icon(if open { "chevron-down" } else { "chevron-right" }, 16., MUTED_FG())
+}
+
+/// A role: the model that takes it now and its effort level; open, all there is to change of it.
 fn role_row(role: &Role, drawn: &Drawn) -> Div {
     let (state, cx) = (&drawn.settings.orchestration, drawn.cx);
     let open = state.open.as_ref() == Some(&role.name);
-    let id = SharedString::from(format!("orchestration-role-{}", role.name));
-    let effort_id = format!("orchestration-role-effort-{}-{}", role.name, role.effort);
-    let name = role.name.clone();
+    let id = format!("orchestration-role-{}", role.name);
     let badge = match (role.built_in, role.changed) {
         (false, _) => Some("独自"),
         (true, true) => Some("変更あり"),
         (true, false) => None,
     };
-    let head = div()
-        .id(id.clone())
-        .debug_selector({
-            let id = id.clone();
-            move || id.to_string()
-        })
+    let takes = role.candidates.iter().find(|c| drawn.why(&c.of).is_none());
+    // One can have a level of its own.
+    let effort = takes.and_then(|c| c.effort.as_deref()).unwrap_or(&role.effort);
+    let name_id = format!("orchestration-role-name-{}", role.name);
+    let name = div()
         .flex()
         .items_center()
-        .gap_3()
-        .px_3()
-        .py(px(10.))
-        .rounded(px(RADIUS_XL))
-        .cursor_pointer()
+        .gap_2()
         .child(
             div()
-                .flex_1()
+                .debug_selector(move || name_id)
                 .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x_2()
-                        .tw_text_sm()
-                        .child(div().font_weight(FontWeight::MEDIUM).child(role.name.clone()))
-                        .children(badge.map(chip)),
-                )
-                .when(!open, |b| b.child(first_candidates(role, drawn))),
+                .truncate()
+                .tw_text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(role.name.clone()),
         )
-        .child(
-            div()
-                .debug_selector(move || effort_id)
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap_1()
-                .tw_text_xs()
-                .child(div().text_color(SUBTLE_FG()).child("Effort"))
-                .child(role_effort(role, drawn.narrow)),
-        )
-        .child(icon(
-            if open { "chevron-down" } else { "chevron-right" },
-            16.,
-            MUTED_FG(),
-        ));
-    let head = pressable(
-        head,
-        &drawn.settings.stops.get(id, cx),
-        BUTTON_KEYS,
-        Some(act(cx, move |this, _, cx| this.toggle_role(&name, cx))),
+        .children(badge.map(word));
+    let (effort_id, set_id) = (
+        format!("orchestration-role-effort-{}-{effort}", role.name),
+        format!("orchestration-role-effort-set-{}", role.name),
     );
+    let effort = level(role_effort(role, effort), (effort != RECOMMENDED).then_some(set_id))
+        .id(SharedString::from(effort_id.clone()))
+        .debug_selector(move || effort_id)
+        .tooltip(tooltip::text(effort_about(role, effort)));
+    let row = columns(
+        name,
+        Some(taking(role, takes, drawn)),
+        effort,
+        Some(chevron(open)),
+        drawn.wide,
+    );
+    let stop = drawn.settings.stops.get(id.clone(), cx);
+    let name = role.name.clone();
+    let toggle = act(cx, move |this, _, cx| this.toggle_role(&name, cx));
+    let head = pressable(opens(row, id), &stop, BUTTON_KEYS, Some(toggle));
     div()
         .flex()
         .flex_col()
@@ -922,63 +981,50 @@ fn role_row(role: &Role, drawn: &Drawn) -> Div {
         .when(open, |b| b.child(open_role(role, drawn)))
 }
 
-/// A word beside a name.
-fn chip(word: impl Into<SharedString>) -> Div {
+/// A quiet word beside a name.
+fn word(word: impl Into<SharedString>) -> Div {
     div()
         .flex_none()
-        .px(px(6.))
-        .py(px(1.))
-        .rounded(px(RADIUS_SM))
-        .bg(alpha(FOREGROUND(), 0x12))
+        .whitespace_nowrap()
         .tw_text_xs()
-        .text_color(MUTED_FG())
+        .text_color(SUBTLE_FG())
         .child(word.into())
 }
 
-/// Who takes a role, folded: its first candidates, as far as the one that takes it now, which is brighter than the
-/// others.
-fn first_candidates(role: &Role, drawn: &Drawn) -> Div {
-    let whys: Vec<Option<String>> = role.candidates.iter().map(|c| drawn.why(&c.of)).collect();
-    let takes = whys.iter().position(Option::is_none);
-    let shown = CHIPS.max(takes.map_or(0, |at| at + 1)).min(role.candidates.len());
-    let more = role.candidates.len() - shown;
-    let chips = role.candidates.iter().zip(whys).take(shown).enumerate();
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x_2()
-        .gap_y_1()
-        .tw_text_xs()
-        .children(chips.map(|(i, (candidate, why))| {
-            let key = candidate.of.key();
-            let part = if why.is_some() { "chip-unusable" } else { "chip" };
-            let id = SharedString::from(format!("orchestration-{part}-{}-{key}", role.name));
-            let own = candidate.effort.as_deref();
-            let unread = kept::standing(drawn.machines, &candidate.of) == Standing::Unread;
-            div()
-                .id(id.clone())
-                .debug_selector(move || id.to_string())
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .text_color(if takes == Some(i) { FOREGROUND() } else { SUBTLE_FG() })
-                .when(i > 0, |b| b.child(icon("chevron-right", 12., SUBTLE_FG())))
-                .children(mark_of(&candidate.of.agent, 14.).map(|mark| mark.when(why.is_some(), |m| m.opacity(0.4))))
-                .child(drawn.name(&candidate.of))
-                .children(own.map(|effort| format!("（{}）", effort_name(effort))))
-                .when_some(why, |b, why| {
-                    b.child(icon("triangle-alert", 12., rgb(AMBER_400)))
-                        .tooltip(tooltip::text(why))
-                })
-                .when(unread, |b| b.tooltip(tooltip::text(unread_about(&candidate.of))))
-        }))
-        .when(more > 0, |b| {
-            b.child(div().text_color(SUBTLE_FG()).child(format!("ほか {more} 個")))
-        })
-        .when(takes.is_none(), |b| {
-            b.child(warning("いま使えるモデルがありません".to_owned()))
-        })
+/// Who `takes` `role` now, the first of its candidates that can be used, and how many others it has. That there is none
+/// is all that warns: with another to take it, a role goes on, and why those before it do not is said as the pointer
+/// rests on it, and where they are listed.
+fn taking(role: &Role, takes: Option<&Candidate>, drawn: &Drawn) -> Div {
+    let Some(Candidate { of, .. }) = takes else {
+        let id = format!("orchestration-none-{}", role.name);
+        return div()
+            .debug_selector(move || id)
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .tw_text_xs()
+            .text_color(rgb(AMBER_400))
+            .child(icon("triangle-alert", 16., rgb(AMBER_400)))
+            .child(div().min_w_0().truncate().child("いま使えるモデルがありません"));
+    };
+    let passed = (role.candidates.iter()).map_while(|c| Some(format!("{}：{}", drawn.name(&c.of), drawn.why(&c.of)?)));
+    let said: Vec<String> = passed.chain(drawn.unread(of).then(|| unread_about(of))).collect();
+    let id = format!("orchestration-takes-{}-{}", role.name, of.key());
+    let others = role.candidates.len() - 1;
+    div().min_w_0().flex().child(
+        div()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id)
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(!said.is_empty(), |b| b.tooltip(tooltip::text(said.join("\n"))))
+            .children(mark_of(&of.agent, 16.))
+            .child(div().min_w_0().truncate().tw_text_sm().child(drawn.name(of)))
+            .children((others > 0).then(|| word(format!("ほか {others} 個")))),
+    )
 }
 
 /// The options of an effort level: `first` of them, then the levels in `levels` and the one `set`, with the place of the
@@ -1002,34 +1048,28 @@ fn effort_options(
 /// A role open, under its name.
 fn open_role(role: &Role, drawn: &Drawn) -> Div {
     let (state, cx) = (&drawn.settings.orchestration, drawn.cx);
-    let recommended = vec![(Some(RECOMMENDED), effort_name(RECOMMENDED).to_owned())];
-    let (ids, options, selected) = effort_options(recommended, None, Some(&role.effort));
+    let recommended = match &role.recommended {
+        Some(_) => format!("推奨（{}）", role_effort(role, RECOMMENDED)),
+        None => effort_name(RECOMMENDED).to_owned(),
+    };
+    let (ids, options, selected) = effort_options(vec![(Some(RECOMMENDED), recommended)], None, Some(&role.effort));
     let name = role.name.clone();
-    let effort = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_x_3()
-        .gap_y_1()
-        .tw_text_xs()
-        .child(div().text_color(MUTED_FG()).child("Effort"))
-        .child(
-            div().w(px(130.)).child(
-                drawn
-                    .select("orchestration-effort", options, selected, move |root, i, cx| {
-                        root.set_role_effort(&name, ids[i].as_deref().unwrap_or(RECOMMENDED), cx)
-                    })
-                    .small(),
-            ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .flex_basis(px(260.))
-                .min_w_0()
-                .text_color(MUTED_FG())
-                .child(effort_about(role)),
-        );
+    let field = drawn
+        .select("orchestration-effort", options, selected, move |root, i, cx| {
+            root.set_role_effort(&name, ids[i].as_deref().unwrap_or(RECOMMENDED), cx)
+        })
+        .small();
+    let effort = labelled(
+        field_label("Effort"),
+        28.,
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().w(px(192.)).child(field))
+            .child(field_label(effort_about(role, &role.effort))),
+        drawn.wide,
+    );
 
     let full = role.candidates.len() >= MAX_CANDIDATES;
     let addable: Vec<&Known> = (drawn.known.iter())
@@ -1088,24 +1128,16 @@ fn open_role(role: &Role, drawn: &Drawn) -> Div {
         let row = candidate_row(role, candidate, i, &keys, drawn);
         sort.item((), candidate.of.key(), generation, row)
     });
+    let unkept = drawn.unkept_at(&Place::Role(role.name.clone()));
     div()
         .flex()
         .flex_col()
         .gap_3()
-        .px_3()
+        .pt_1()
         .pb_3()
-        .children(drawn.unkept_at(&Place::Role(role.name.clone())))
+        .children(unkept.map(|unkept| unkept.mx_2()))
         .child(effort)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .rounded(px(RADIUS_LG))
-                .border_1()
-                .border_color(border())
-                .children(list),
-        )
+        .child(div().flex().flex_col().children(list))
         .child(
             div()
                 .flex()
@@ -1113,27 +1145,52 @@ fn open_role(role: &Role, drawn: &Drawn) -> Div {
                 .items_center()
                 .justify_between()
                 .gap_2()
+                .px_2()
                 .children(add)
                 .children(forget),
         )
 }
 
-/// A candidate of the role open, the `i`th shown; `keys` are those of all of them, in the order set.
-fn candidate_row(role: &Role, candidate: &Candidate, i: usize, keys: &[String], drawn: &Drawn) -> Stateful<Div> {
-    let cx = drawn.cx;
-    let key = candidate.of.key();
+/// A candidate of the role open, the `i`th shown; `keys` are those of all of them, in the order set. At rest it says who
+/// it is, why it cannot be used and an effort level of its own; what changes it shows while the pointer is over it or the
+/// keys are in it, and always by touch, which has no pointer to rest.
+fn candidate_row(
+    role: &Role,
+    candidate: &Candidate,
+    i: usize,
+    keys: &[String],
+    drawn: &Drawn,
+) -> Hovered<Stateful<Div>> {
+    let (state, cx) = (&drawn.settings.orchestration, drawn.cx);
+    let of = &candidate.of;
+    let key = of.key();
     let at = keys.iter().position(|k| *k == key).unwrap_or(i);
-    let why = drawn.why(&candidate.of);
-    let lifted = drawn.settings.orchestration.sort.lifted(&(), &key);
+    let why = drawn.why(of);
+    let takes = role.candidates.iter().find(|c| drawn.why(&c.of).is_none()) == Some(candidate);
+    let lifted = state.sort.lifted(&(), &key);
     let id = |part: &str| format!("orchestration-{part}-{key}");
-    let known = drawn.known.iter().find(|k| k.of == candidate.of);
+    let row_id = id("candidate");
+    let group = SharedString::from(row_id.clone());
+    let controls = ["candidate-effort", "up", "down", "remove"];
+    let focused = (state.focused.as_ref()).is_some_and(|focused| controls.iter().any(|part| *focused == id(part)));
+    let shown = touch::on() || focused;
+    let reveal = |control: Div| {
+        if shown {
+            return control.into_any_element();
+        }
+        let control = control.opacity(0.).group_hover_now(group.clone(), |b| b.opacity(1.));
+        control.into_any_element()
+    };
+
+    let known = drawn.known.iter().find(|k| k.of == *of);
     let efforts = known.and_then(|k| k.efforts.as_deref());
-    let effort = if efforts.is_some_and(<[String]>::is_empty) && candidate.effort.is_none() {
+    let field = if efforts.is_some_and(<[String]>::is_empty) && candidate.effort.is_none() {
         div()
-            .px(px(6.))
-            .tw_text_xs()
-            .text_color(SUBTLE_FG())
-            .child("Effort なし")
+            .h_full()
+            .flex()
+            .items_center()
+            .px(px(FIELD_PAD))
+            .child(word("Effort なし"))
             .into_any_element()
     } else {
         let first = vec![
@@ -1141,7 +1198,7 @@ fn candidate_row(role: &Role, candidate: &Candidate, i: usize, keys: &[String], 
             (Some(RECOMMENDED), effort_name(RECOMMENDED).to_owned()),
         ];
         let (ids, options, selected) = effort_options(first, efforts, candidate.effort.as_deref());
-        let (role, of) = (role.name.clone(), candidate.of.clone());
+        let (role, of) = (role.name.clone(), of.clone());
         drawn
             .select(id("candidate-effort"), options, selected, move |root, i, cx| {
                 root.change_candidates(&role, cx, |candidates| {
@@ -1153,6 +1210,31 @@ fn candidate_row(role: &Role, candidate: &Candidate, i: usize, keys: &[String], 
             .small()
             .into_any_element()
     };
+    // Its own level shows also at rest, where its field has it.
+    let own = candidate.effort.as_deref().filter(|_| !shown).map(|effort| {
+        let set = (effort != RECOMMENDED).then(|| id("candidate-effort-set"));
+        level(effort_name(effort).to_owned(), set)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .px(px(FIELD_PAD))
+            .group_hover_now(group.clone(), |b| b.opacity(0.))
+    });
+    let effort = div()
+        .relative()
+        .flex_none()
+        .w(px(EFFORT))
+        .h(px(28.))
+        .children(own)
+        // Its field takes the press, and does not lift the row.
+        .child(reveal(
+            div()
+                .size_full()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(field),
+        ));
+
     let step = |part: &str, glyph: &'static str, title: &'static str, to: Option<usize>| {
         let step = to.map(|to| {
             let (role, keys) = (role.name.clone(), moved(keys, at, to));
@@ -1160,31 +1242,67 @@ fn candidate_row(role: &Role, candidate: &Candidate, i: usize, keys: &[String], 
         });
         step_button(id(part), glyph, title, step, drawn.settings, cx)
     };
+    let steps_id = id(if shown { "controls-shown" } else { "controls" });
+    let steps = reveal(
+        div()
+            .debug_selector(move || steps_id)
+            .flex_none()
+            .flex()
+            .child(step("up", "chevron-up", "上へ", at.checked_sub(1)))
+            .child(step(
+                "down",
+                "chevron-down",
+                "下へ",
+                (at + 1 < keys.len()).then_some(at + 1),
+            )),
+    );
     // A role is taken by someone: its last candidate stays.
     let remove = (keys.len() > 1).then(|| {
-        let (role, of) = (role.name.clone(), candidate.of.clone());
+        let (role, of) = (role.name.clone(), of.clone());
         act(cx, move |this, _, cx| {
             this.change_candidates(&role, cx, |candidates| candidates.retain(|c| c.of != of))
         })
     });
-    let (row_id, why_id) = (id("candidate"), id("why"));
-    let unread = drawn.unread(&candidate.of, id("unread"));
+    let remove = step_button(id("remove"), "x", "候補から外す", remove, drawn.settings, cx);
+    let remove = reveal(div().flex_none().child(remove));
+
+    let name = div()
+        .min_w_0()
+        .truncate()
+        .tw_text_sm()
+        .text_color(if takes { FOREGROUND() } else { MUTED_FG() })
+        .child(drawn.name(of));
+    let (note_id, note, about) = match &why {
+        Some(why) => (id("why"), why.clone(), Some(why.clone())),
+        None if drawn.unread(of) => {
+            let note = "使えるかは、まだ分かりません".to_owned();
+            (id("unread"), note, Some(unread_about(of)))
+        }
+        None => (id("agent"), agent_label(of), None),
+    };
+    let note = div()
+        .id(SharedString::from(note_id.clone()))
+        .debug_selector(move || note_id)
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .tw_text_xs()
+        .text_color(if why.is_some() { MUTED_FG() } else { SUBTLE_FG() })
+        .when_some(about, |b, about| b.tooltip(tooltip::text(about)))
+        .child(note);
+
     let (pressed, order) = (key.clone(), keys.to_vec());
-    div()
-        .id(SharedString::from(row_id.clone()))
+    let row = div()
+        .id(group.clone())
         .debug_selector(move || row_id)
         .flex()
         .items_center()
-        .gap(px(10.))
-        .py(px(6.))
-        .pl(px(6.))
-        .pr(px(6.))
-        .bg(BACKGROUND())
-        .when(i > 0, |b| b.border_t_1().border_color(border()))
+        .gap_2()
+        .px_2()
+        .py_1()
+        .rounded(px(RADIUS_LG))
         .when(lifted, |b| {
-            b.bg(SURFACE())
-                .rounded(px(RADIUS_LG))
-                .shadow(with_ring(TwShadow::Lg.layers(), 1., alpha(0xffffff, 0x1a)))
+            b.shadow(with_ring(TwShadow::Lg.layers(), 1., alpha(0xffffff, 0x1a)))
         })
         // Pressed anywhere but on its controls, which take the press, it is dragged.
         .on_mouse_down(
@@ -1206,78 +1324,41 @@ fn candidate_row(role: &Role, candidate: &Candidate, i: usize, keys: &[String], 
         .child(
             div()
                 .flex_none()
-                .w(px(14.))
+                .w(px(16.))
                 .tw_text_xs()
                 .tabular_nums()
                 .text_color(SUBTLE_FG())
                 .child(format!("{}", i + 1)),
         )
-        .children(mark_of(&candidate.of.agent, 16.))
-        .child(
+        .children(mark_of(&of.agent, 16.).map(|mark| mark.when(why.is_some(), |m| m.opacity(0.4))));
+    let row = if drawn.wide {
+        row.child(name.flex_none().max_w(px(208.)))
+            .child(note)
+            .child(steps)
+            .child(effort)
+            .child(remove)
+    } else {
+        let line = || div().flex().items_center().gap_2();
+        row.child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_x_3()
-                .gap_y_1()
-                .child(
-                    div()
-                        .flex_1()
-                        .flex_basis(px(if drawn.narrow { 120. } else { 160. }))
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .tw_text_sm()
-                                .truncate()
-                                .when(why.is_some(), |b| b.text_color(MUTED_FG()))
-                                .child(drawn.name(&candidate.of)),
-                        )
-                        .child(match (why, unread) {
-                            (Some(why), _) => warning(why).debug_selector(move || why_id).into_any_element(),
-                            (None, Some(unread)) => unread.into_any_element(),
-                            (None, None) => div()
-                                .tw_text_xs()
-                                .text_color(SUBTLE_FG())
-                                .child(agent_label(&candidate.of))
-                                .into_any_element(),
-                        }),
-                )
-                // Its field takes the press, and does not lift the row.
-                .child(
-                    div()
-                        .w(px(124.))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(effort),
-                ),
+                .flex_col()
+                .child(line().child(name.flex_1()).child(steps).child(remove))
+                .child(line().child(note).child(effort)),
         )
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .child(step("up", "chevron-up", "上へ", at.checked_sub(1)))
-                .child(step(
-                    "down",
-                    "chevron-down",
-                    "下へ",
-                    (at + 1 < keys.len()).then_some(at + 1),
-                ))
-                .child(step_button(
-                    id("remove"),
-                    "x",
-                    "候補から外す",
-                    remove,
-                    drawn.settings,
-                    cx,
-                )),
-        )
+    };
+    let (rest, over) = if lifted {
+        (rgb(SURFACE()), rgb(SURFACE()))
+    } else {
+        (alpha(SURFACE_HOVER(), 0x00), alpha(SURFACE_HOVER(), 0x80))
+    };
+    row.hover_colors(HoverColors::default().bg(rest, over))
+        .hover_group(group)
 }
 
-/// Whose model it is, under its name.
+/// Whose model it is, beside its name.
 fn agent_label(of: &ModelRef) -> String {
     match of.account {
         Some(_) => format!("{} の API 接続", agent_name(&of.agent)),
@@ -1377,6 +1458,7 @@ fn models_card(drawn: &Drawn) -> Div {
             &drawn.settings.stops.get(id, cx),
         ))
     });
+    let last = more.is_none();
     headed(
         "orchestration-models".to_owned(),
         (Some("tag"), MODELS, None),
@@ -1384,135 +1466,115 @@ fn models_card(drawn: &Drawn) -> Div {
         None,
         notes(drawn.unkept_at(&Place::Models)),
     )
-    .child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .px_4()
-            .pb_4()
-            .child(rows(shown.into_iter().map(|of| model_row(of, set(of), drawn))))
-            .children(more),
-    )
+    .child(rows(shown.into_iter().map(|of| model_row(of, set(of), drawn))).when(last, |b| b.pb_2()))
+    .children(more.map(foot))
 }
 
-/// What a model is good at, or its fields while it is written. `set`: it is not as it is built in.
+/// A model with what it is good at in a line; open, its fields. `set`: it is not as it is built in.
 fn model_row(of: &ModelRef, set: bool, drawn: &Drawn) -> Div {
     let cx = drawn.cx;
     let key = of.key();
     let editing = (drawn.settings.orchestration.editing.as_ref()).filter(|editing| editing.of == *of);
+    let open = editing.is_some();
     let why = drawn.why(of);
-    let profile = drawn.set.profile(drawn.defaults, of);
+    let usable = why.is_none();
+    let (tags, note) =
+        (drawn.set.profile(drawn.defaults, of)).map_or((&[][..], ""), |p| (p.tags.as_slice(), p.note.as_str()));
+    let (line, color) = match why {
+        Some(why) => (why, SUBTLE_FG()),
+        // Its fields say it.
+        None if open => (String::new(), SUBTLE_FG()),
+        None if !note.is_empty() => (note.to_owned(), MUTED_FG()),
+        None if !tags.is_empty() => (tags.join("、"), MUTED_FG()),
+        None => ("特徴はまだ書かれていません".to_owned(), SUBTLE_FG()),
+    };
     let name = div()
         .flex()
-        .flex_wrap()
         .items_center()
-        .gap_x_2()
-        .gap_y_1()
+        .gap_2()
+        .min_w_0()
+        .children(mark_of(&of.agent, 16.).map(|mark| mark.when(!usable, |m| m.opacity(0.4))))
         .child(
             div()
+                .min_w_0()
+                .truncate()
                 .tw_text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .when(why.is_some(), |b| b.text_color(MUTED_FG()))
+                .text_color(if usable { FOREGROUND() } else { MUTED_FG() })
                 .child(drawn.name(of)),
-        )
-        .children(of.account.is_some().then(|| chip("API 接続")))
-        .children(set.then(|| chip("変更あり")));
-    let body = match editing {
-        Some(editing) => model_fields(editing, set, drawn),
-        None => {
-            let (tags, note) = profile.map_or((&[][..], ""), |p| (p.tags.as_slice(), p.note.as_str()));
-            let nothing = tags.is_empty() && note.is_empty();
+        );
+    let line = div().min_w_0().truncate().tw_text_xs().text_color(color).child(line);
+    let wide = drawn.wide;
+    let first = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .when_else(wide, |b| b.items_center().gap_4(), |b| b.flex_col())
+        .child(name.when(wide, |b| b.flex_none().w(px(NAME))))
+        .child(line.when_else(wide, |b| b.flex_1(), |b| b.pl_6()));
+    let row = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .child(first)
+        .children(of.account.is_some().then(|| word("API 接続")))
+        .children(set.then(|| word("変更あり")))
+        .child(
             div()
+                .flex_none()
+                .w(px(END))
                 .flex()
-                .flex_col()
-                .gap_1()
-                .when(!tags.is_empty(), |b| {
-                    b.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap_1()
-                            .children(tags.iter().map(|tag| chip(tag.clone()))),
-                    )
-                })
-                .when(!note.is_empty() || nothing, |b| {
-                    let note = if nothing {
-                        "特徴はまだ書かれていません"
-                    } else {
-                        note
-                    };
-                    b.child(
-                        div()
-                            .tw_text_xs()
-                            .text_color(if nothing { SUBTLE_FG() } else { MUTED_FG() })
-                            .child(note.to_owned()),
-                    )
-                })
+                .justify_center()
+                .child(chevron(open)),
+        );
+    let id = format!("orchestration-edit-{key}");
+    let stop = drawn.settings.stops.get(id.clone(), cx);
+    let of = of.clone();
+    let toggle = act(cx, move |this, window, cx| {
+        if open {
+            this.close_model(cx)
+        } else {
+            this.edit_model(&of, window, cx)
         }
-    };
-    let row_id = format!("orchestration-model-{key}");
-    let edit = editing.is_none().then(|| {
-        let of = of.clone();
-        drawn.button(
-            format!("orchestration-edit-{key}"),
-            "pencil",
-            None,
-            Some("特徴を書きかえる"),
-            false,
-            Some(act(cx, move |this, window, cx| this.edit_model(&of, window, cx))),
-        )
     });
+    let head = pressable(opens(row, id), &stop, BUTTON_KEYS, Some(toggle));
+    let row_id = format!("orchestration-model-{key}");
     div()
         .debug_selector(move || row_id)
         .flex()
-        .items_start()
-        .gap(px(10.))
-        .px_3()
-        .py(px(10.))
-        .children(mark_of(&of.agent, 16.).map(|mark| mark.mt(px(2.)).when(why.is_some(), |m| m.opacity(0.4))))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(name)
-                .children(why.map(warning))
-                .children(drawn.unread(of, format!("orchestration-model-unread-{key}")))
-                .child(body),
-        )
-        .children(edit)
+        .flex_col()
+        .child(head)
+        .children(editing.map(|editing| model_fields(editing, set, drawn)))
 }
 
 fn model_fields(editing: &Editing, set: bool, drawn: &Drawn) -> Div {
     let cx = drawn.cx;
     let stop = |id: &'static str| drawn.settings.stops.get(id, cx);
     let field = |label: &'static str, input: &Entity<TextInput>| {
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(div().tw_text_xs().text_color(MUTED_FG()).child(label))
-            .child(input.clone())
+        let input = div().flex().flex_col().child(input.clone());
+        labelled(field_label(label), 34., input, drawn.wide)
     };
+    let unread = drawn.unread(&editing.of).then(|| unread_about(&editing.of));
     let of = editing.of.clone();
     let built_in = drawn.defaults.models.iter().any(|p| p.of == of);
     let forget = if built_in { "組込に戻す" } else { "特徴を消す" };
     div()
         .flex()
         .flex_col()
-        .gap_2()
+        .gap_3()
+        .pt_1()
+        .pb_3()
         .child(field("得意なこと（、で区切ります）", &editing.tags))
         .child(field("メモ", &editing.note))
-        .children(super::error(editing.error.as_ref()))
+        .children(unread.map(|unread| field_label(unread).px_2()))
+        .children(super::error(editing.error.as_ref()).map(|error| error.px_2()))
         .child(
             div()
                 .flex()
                 .flex_wrap()
                 .justify_end()
-                .gap(px(6.))
+                .gap_2()
+                .px_2()
                 .when(set, |b| {
                     b.child(focusable(
                         small_button("orchestration-model-forget", forget, None, true)
