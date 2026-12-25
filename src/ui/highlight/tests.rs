@@ -5,13 +5,18 @@
 //! Codes in their colors in the window (4rtofl/Gasho.GPUI#693). What is in which color is tried in `parse/tests.rs`.
 
 use gasho_gpui::state::FileContent;
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    Entity, Modifiers, MouseButton, Rgba, ScrollDelta, ScrollWheelEvent, TestAppContext, VisualTestContext, point, px,
+    size,
+};
 use serde_json::json;
 
 use super::super::Screen;
 use super::super::fonts::laid_out::{self, Pieces};
 use super::super::parts::window_for_test;
 use super::super::tests::root_for_test;
+use super::super::theme::builtin::BuiltinTheme;
+use super::super::theme::{self, SURFACE, SURFACE_RAISED};
 use super::*;
 
 /// A window 1400 wide on s1 of m1.
@@ -23,7 +28,10 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         };
         live.machines.list = serde_json::from_value(json!([{
             "id": "m1", "name": "box", "connected": true,
-            "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+            "sessions": [
+                {"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"},
+                {"sessionId": "s2", "cwd": "/repo", "managed": true, "status": "idle"}
+            ]
         }]))
         .expect("a machine");
         root
@@ -84,6 +92,52 @@ fn toml(bytes: usize) -> String {
     text
 }
 
+/// How much lighter one of the two colors is than the other (WCAG 2's contrast).
+fn contrast(a: Rgba, b: Rgba) -> f32 {
+    let luminance = |color: Rgba| {
+        let linear = |c: f32| {
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+    };
+    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+    a.max(b) / a.min(b)
+}
+
+// Conditions 1 and 8.
+#[test]
+fn in_each_theme_the_kinds_have_colors_of_their_own_that_can_be_read() {
+    let kinds = [
+        Kind::Comment,
+        Kind::String,
+        Kind::Keyword,
+        Kind::Constant,
+        Kind::Function,
+        Kind::Type,
+        Kind::Tag,
+    ];
+    for theme in BuiltinTheme::ALL {
+        theme::set(&theme.values());
+        let name = theme.name();
+        for (i, kind) in kinds.iter().enumerate() {
+            for other in &kinds[..i] {
+                assert_ne!(kind.color(), other.color(), "{name}: {kind:?} and {other:?}");
+            }
+        }
+        assert_ne!(Kind::Deleted.color(), Kind::Inserted.color(), "{name}");
+        for kind in kinds.into_iter().chain([Kind::Deleted, Kind::Inserted]) {
+            for ground in [SURFACE(), SURFACE_RAISED()] {
+                let contrast = contrast(kind.color().into(), ground);
+                assert!(contrast >= 4.5, "{name}: {kind:?} at {contrast}");
+            }
+        }
+    }
+}
+
 // Condition 4.
 #[test]
 fn a_file_of_a_megabyte_shows_its_text_at_once_and_its_colors_come_from_its_top() {
@@ -112,16 +166,67 @@ fn a_file_of_a_megabyte_shows_its_text_at_once_and_its_colors_come_from_its_top(
     let colored = colored.expect("its first line in its colors");
     assert!(colored.contains(&piece("\"text\"", Kind::String)), "{colored:?}");
     assert!(colored.contains(&piece("# 0", Kind::Comment)), "{colored:?}");
-    root.read_with(cx, |root, _| {
-        let shown = root.files.colors.0.borrow();
-        let colors = shown.as_ref().expect("the file is drawn").colors.borrow();
-        assert!(colors.next_step().is_some(), "the rest of it is still read");
-    });
+    // Whether the file drawn `before` others is being read, and has more to read.
+    let reading = |cx: &mut VisualTestContext, before: usize| {
+        root.read_with(cx, |root, _| {
+            let files = root.files.colors.files.borrow();
+            let more = files[before].colors.borrow().next_step().is_some();
+            (files[before].reading.get(), more)
+        })
+    };
+    assert_eq!(reading(cx, 0), (true, true), "the rest of it is still read");
 
     // Another file ends the reading.
     open(&root, cx, "notes.unknown", "# a note\n");
     cx.run_until_parked();
     assert_eq!(root.read_with(cx, |root, _| root.files.colors.line_colors(0)), []);
+    assert_eq!(reading(cx, 1), (false, true));
+
+    // Shown again, it has the colors read before at once, and the rest is read.
+    laid_out::take();
+    open(&root, cx, "big.toml", &text);
+    assert_eq!(drawn(first), Some(colored));
+    assert_eq!(reading(cx, 0), (true, true));
+}
+
+// Condition 4, of a file of too many lines to number: one text where they are wrapped.
+#[test]
+fn a_long_file_whose_lines_are_wrapped_has_the_colors_of_those_in_view() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, _| root.files.wrap = true);
+    let text = toml(256 * 1024);
+    assert!(text.lines().count() > 5000);
+    open(&root, cx, "big.toml", &text);
+    cx.run_until_parked();
+    // The numbers in the lines drawn in their colors.
+    let in_colors = |cx: &mut VisualTestContext| -> Vec<usize> {
+        laid_out::take();
+        root.update(cx, |_, cx| cx.notify());
+        laid_out::take()
+            .into_iter()
+            .filter(|(_, pieces)| pieces.contains(&piece("\"text\"", Kind::String)))
+            .filter_map(|(line, _)| line.strip_prefix("key-")?.split(' ').next()?.parse().ok())
+            .collect()
+    };
+    let at_top = in_colors(cx);
+    assert_eq!(at_top.first(), Some(&0), "{at_top:?}");
+    let at = cx.debug_bounds("panel-file-text").expect("the file's text").origin + point(px(40.), px(40.));
+    cx.simulate_event(ScrollWheelEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-20_000.))),
+        ..ScrollWheelEvent::default()
+    });
+    cx.run_until_parked();
+    let under = in_colors(cx);
+    assert!(
+        under.first().is_some_and(|line| (900..=1000).contains(line)),
+        "{under:?}"
+    );
+    for lines in [at_top, under] {
+        assert!(lines.len() < 100, "those in view alone: {lines:?}");
+        assert!(lines.is_sorted_by(|a, b| a + 1 == *b), "{lines:?}");
+    }
 }
 
 #[test]
@@ -174,6 +279,81 @@ fn a_code_block_still_being_written_shows_each_line_at_once_and_keeps_the_colors
         detail.transcript_cache.code_colors.blocks.borrow().len()
     });
     assert_eq!(kept, 1);
+}
+
+// The page turned back to, and the session come back to.
+#[test]
+fn a_code_block_shown_again_has_its_colors_at_once() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let code = "# a note\nkey = \"text\"";
+    let fenced = format!("前の文\n\n```toml\n{code}\n```");
+    let in_colors = || drawn(code).is_some_and(|pieces| pieces.first() == Some(&piece("# a note", Kind::Comment)));
+    let frames = |cx: &mut VisualTestContext| {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            root.update(cx, |_, cx| cx.notify());
+        }
+        laid_out::take();
+    };
+    reply(&root, cx, &fenced);
+    frames(cx);
+
+    reply(&root, cx, "別の文");
+    frames(cx);
+    reply(&root, cx, &fenced);
+    assert!(in_colors(), "after another reply");
+
+    root.update(cx, |root, cx| root.open_session("m1", "s2", cx));
+    frames(cx);
+    root.update(cx, |root, cx| root.open_session("m1", "s1", cx));
+    assert!(in_colors(), "after another session");
+}
+
+/// The colors `blocks` draws the TOML `text` in.
+fn draw_block(
+    blocks: &Rc<BlockColors>,
+    root: &Entity<Root>,
+    cx: &mut VisualTestContext,
+    text: &str,
+) -> Vec<(Range<usize>, Hsla)> {
+    root.update(cx, |_, cx| blocks.draw("toml", &text.to_owned().into(), cx))
+}
+
+// The line break before the fence that closes a block goes as the fence comes.
+#[test]
+fn a_code_block_that_is_closed_keeps_its_colors() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors::default());
+    draw_block(&blocks, &root, cx, "# a note\n");
+    cx.run_until_parked();
+    let note = [(0..8, Kind::Comment.color())];
+    assert_eq!(draw_block(&blocks, &root, cx, "# a note\n"), note);
+    assert_eq!(draw_block(&blocks, &root, cx, "# a note"), note);
+}
+
+#[test]
+fn the_code_blocks_shown_last_are_kept_and_not_read_on() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors::default());
+    for block in 0..6 {
+        let text = format!("# {block}\n{}", "a = 1\n".repeat(KEPT_BLOCKS / 4 / 6 + 1));
+        draw_block(&blocks, &root, cx, &text);
+        blocks.sweep(0);
+    }
+    blocks.sweep(0);
+    let kept = blocks.blocks.borrow();
+    let mut first_lines: Vec<String> = kept
+        .values()
+        .map(|block| {
+            assert!(!block.coloring.reading.get());
+            block.coloring.colors.borrow().text()[..3].to_owned()
+        })
+        .collect();
+    first_lines.sort();
+    assert_eq!(first_lines, ["# 3", "# 4", "# 5"]);
 }
 
 // More is written before what came first is read, as each time at first.

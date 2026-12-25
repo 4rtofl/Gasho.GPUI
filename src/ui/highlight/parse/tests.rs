@@ -4,6 +4,8 @@
 
 //! What is in which color (4rtofl/Gasho.GPUI#693), apart from the screens.
 
+use std::time::Duration;
+
 use super::*;
 
 /// Reads all of `colors` that is left.
@@ -142,18 +144,20 @@ fn a_code_block_is_in_the_language_it_is_named_by() {
     for (names, extension) in [
         (&["rust", "rs", "Rust"][..], "rs"),
         (&["typescript", "ts", "mts"], "ts"),
-        (&["tsx", "jsx"], "tsx"),
-        (&["javascript", "js", "mjs", "node"], "js"),
+        (&["tsx", "jsx", "javascript", "js", "mjs", "cjs", "node"], "tsx"),
         (&["python", "py", "python3"], "py"),
         (&["go", "golang"], "go"),
         (&["json", "jsonc", "json5"], "json"),
         (&["yaml", "yml"], "yml"),
         (&["toml"], "toml"),
-        (&["sh", "bash", "zsh", "shell", "console"], "sh"),
+        (&["sh", "bash", "zsh", "shell"], "sh"),
         (&["html"], "html"),
         (&["css"], "css"),
         (&["kotlin", "kt"], "kt"),
         (&["swift"], "swift"),
+        (&["fsharp", "fs", "F#"], "fsx"),
+        // With more after the language: a file, how a doc test runs, the lines marked.
+        (&["ts:src/app.ts", "ts,ignore", "ts{1,3}"], "ts"),
     ] {
         let of_files = name_of(of_file(&format!("a.{extension}")));
         assert!(of_files.is_some(), "{extension}");
@@ -174,6 +178,9 @@ fn a_file_is_known_by_its_whole_name_or_its_extension() {
     assert_eq!(name_of("Cargo.lock"), Some("TOML"));
     assert_eq!(name_of("src/App.JSX"), name_of("App.tsx"));
     assert_eq!(name_of("src\\main.rs"), Some("Rust"));
+    // Of the languages whose files have the same extension, the one it most often is.
+    assert_eq!(name_of("Program.fs"), Some("F#"));
+    assert_eq!(name_of("app.h"), Some("C++"));
     // Only the name is looked at, not the folders'.
     assert_eq!(name_of("src.rs/README"), None);
 }
@@ -188,6 +195,9 @@ fn a_text_in_no_language_known_stays_in_one_color() {
         named("text"),
         named(""),
         named("gasho-ui"),
+        // What a terminal showed, most of it the output of the commands.
+        named("console"),
+        named("{.rust}"),
     ] {
         let colors = read(language, code);
         assert_eq!(found(&colors), [], "{:?}", colors.language());
@@ -206,6 +216,64 @@ fn a_line_s_colors_are_told_from_its_own_start() {
         [(0..3, Kind::Tag), (6..11, Kind::String), (12..15, Kind::Comment)]
     );
     assert_eq!(line(4), [], "past the last line");
+}
+
+#[test]
+fn the_tags_in_a_javascript_are_read_as_tags_and_the_code_after_them_as_code() {
+    let code = "function App() {\n  return <h1>Hello</h1>;\n}\n// a note\nconst name = \"text\";\n";
+    for language in [of_file("src/App.js"), named("js"), named("javascript")] {
+        let colors = read(language, code);
+        for (piece, is) in [
+            ("h1", Some(Kind::Tag)),
+            ("Hello", None),
+            ("// a note", Some(Kind::Comment)),
+            ("const", Some(Kind::Keyword)),
+            ("\"text\"", Some(Kind::String)),
+        ] {
+            assert_eq!(kind(&colors, piece), is, "{:?}: {piece}", colors.language());
+        }
+    }
+}
+
+#[test]
+fn a_php_block_is_read_as_php_with_and_without_its_opening_tag() {
+    for code in [
+        "$name = \"text\"; // a note\n",
+        "<?php\n$name = \"text\"; // a note\n",
+        "<p><?php echo \"text\"; // a note\n?></p>\n",
+    ] {
+        let colors = read(named("php"), code);
+        assert_eq!(kind(&colors, "\"text\""), Some(Kind::String), "{code}");
+        assert_eq!(kind(&colors, "// a note"), Some(Kind::Comment), "{code}");
+    }
+}
+
+#[test]
+fn the_lines_a_diff_removes_and_adds_have_colors_of_their_own() {
+    let code = "--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-let a = 1;\n+let a = 2;\n same\n";
+    for language in [named("diff"), of_file("a.patch")] {
+        let colors = read(language, code);
+        assert_eq!(kind(&colors, "-let a = 1;"), Some(Kind::Deleted));
+        assert_eq!(kind(&colors, "+let a = 2;"), Some(Kind::Inserted));
+        assert_eq!(kind(&colors, " same"), None);
+    }
+}
+
+#[test]
+fn what_a_syntax_names_in_its_own_way_has_its_color_too() {
+    let swift = "func main() {\n    do { try a() } catch { }\n}\n";
+    let json = "{\"key\": \"text\"}\n";
+    for (extension, code, piece, is) in [
+        ("swift", swift, "main", Kind::Function),
+        ("swift", swift, "do", Kind::Keyword),
+        ("swift", swift, "catch", Kind::Keyword),
+        ("sh", "cat <<END\nsome text\nEND\n", "some text", Kind::String),
+        ("json", json, "\"key\"", Kind::Tag),
+        ("json", json, "\"text\"", Kind::String),
+    ] {
+        let colors = read(of_file(&format!("a.{extension}")), code);
+        assert_eq!(kind(&colors, piece), Some(is), "{extension}: {piece}");
+    }
 }
 
 #[test]
@@ -232,6 +300,23 @@ fn a_long_text_is_read_a_few_lines_at_a_time_from_its_top() {
         assert_eq!(colors.line(from / line.len() - 1).count(), 2, "its last line read");
         assert_eq!(colors.line(from / line.len()).count(), 0, "the line after it");
     }
+}
+
+// On the web, where the screens wait for each step.
+#[test]
+fn a_step_out_of_time_ends_after_the_line_it_is_at() {
+    let text = "# a note\nkey = \"text\"\na = 1\n".repeat(4);
+    let mut colors = Colors::new(of_file("a.toml"), text.clone().into());
+    let mut lines = 0;
+    while let Some(mut step) = colors.next_step() {
+        step.time = Some(Duration::ZERO);
+        let read = step.run();
+        assert_eq!(text[read.from..read.to].matches('\n').count(), 1);
+        colors.take(read);
+        lines += 1;
+    }
+    assert_eq!(lines, 12);
+    assert_eq!(found(&colors), found(&read(of_file("a.toml"), &text)));
 }
 
 #[test]
@@ -293,14 +378,29 @@ fn a_step_of_a_text_that_became_another_is_not_taken() {
 #[test]
 fn a_file_changed_in_its_middle_keeps_the_colors_above_and_is_read_from_there() {
     let line = "key = \"text\"\n";
-    let text = line.repeat(4000);
+    let text = line.repeat(8000);
     let mut colors = read(of_file("a.toml"), &text);
     let at = 3000 * line.len();
-    let changed = format!("{}'''\n{}", &text[..at], &text[at..]);
+    let changed = format!("{}a = '''\n{}", &text[..at], &text[at..]);
+    let of_line = |colors: &Colors, line: usize| colors.line(line).collect::<Vec<_>>();
+    let as_before = [(0..3, Kind::Tag), (6..12, Kind::String)];
     colors.set_text(changed.clone().into());
-    assert_eq!(colors.line(2999).count(), 2, "above the change");
-    assert_eq!(colors.line(3500).count(), 0, "under it");
-    assert!(colors.next_step().expect("more to read").at > 0);
+    assert_eq!(of_line(&colors, 2999), as_before, "above the change");
+    assert_eq!(of_line(&colors, 3000), [], "the line that is new");
+    // Those under it have the colors they had, until they are read again.
+    assert_eq!(of_line(&colors, 3001), as_before);
+    assert_eq!(of_line(&colors, 8000), as_before);
+    assert_eq!(colors.all().count(), 16_000);
+    let step = colors.next_step().expect("more to read");
+    assert!(step.at > 0);
+    assert!(colors.take(step.run()));
+    assert_eq!(of_line(&colors, 3001), [(0..12, Kind::String)], "read again");
+    assert_eq!(of_line(&colors, 8000), as_before, "not yet");
+    // Two lines less, before all of it is read.
+    colors.set_text(changed[2 * line.len()..].to_owned().into());
+    assert_eq!(of_line(&colors, 2999), [(0..12, Kind::String)]);
+    assert_eq!(of_line(&colors, 7998), as_before);
+    colors.set_text(changed.clone().into());
     read_on(&mut colors);
     assert_eq!(found(&colors), found(&read(of_file("a.toml"), &changed)));
     // Cut in the middle of a letter of three bytes, which the two texts start alike.

@@ -233,7 +233,7 @@ pub(super) struct Files {
     drafts: HashMap<FileKey, Draft>,
     writes: HashMap<String, Write>,
     create: Option<CreateForm>,
-    wrap: bool,
+    pub(super) wrap: bool,
     source: bool,
     image: Option<PreviewImage>,
     image_task: Option<Task<()>>,

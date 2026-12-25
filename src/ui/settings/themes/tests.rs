@@ -37,8 +37,8 @@ fn plugin(id: &str, enabled: bool) -> Value {
     json!({"id": id, "enabled": enabled, "hash": "h", "manifest": manifest})
 }
 
-/// Asserts that every color drawn with is the one the plugin `id`'s manifest sets, or Gasho's own: setting them
-/// changes none.
+/// Asserts that every color drawn with is the one the plugin `id`'s manifest sets, or Gasho's own, but for those of a
+/// code, which the plugins do not have: setting them changes none.
 fn assert_drawn_as(id: &str) {
     let plugins: Vec<PluginInfo> = if id == GASHO {
         Vec::new()
@@ -51,7 +51,10 @@ fn assert_drawn_as(id: &str) {
         _ => 0x0a0a0a,
     };
     assert_eq!(BACKGROUND(), rgb(background), "{id}");
-    assert!(!theme::set(&theme::of_plugins(&plugins)), "{id}");
+    let mut values = theme::of_plugins(&plugins);
+    let own = BuiltinTheme::of_id(id).expect("a theme").values().into_iter();
+    values.extend(own.filter(|(name, _)| name.starts_with("code-")));
+    assert!(!theme::set(&values), "{id}");
 }
 
 /// 「表示」 in a window of its own, gasho-hub having `plugins`, and the file its settings are kept in.
