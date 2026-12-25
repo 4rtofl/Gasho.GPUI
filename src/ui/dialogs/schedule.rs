@@ -364,9 +364,11 @@ mod tests {
     // 4rtofl/Gasho.Epic#1754: on the line of when it goes, in place of a description under the title.
     #[test]
     fn it_says_when_the_message_goes_and_that_the_screen_may_be_closed() {
-        let said = says(NOW, JST);
-        assert!(said.starts_with("12月17日"), "{said}");
-        assert!(said.ends_with("に送信。画面を閉じていても送られます。"), "{said}");
+        let said = says(NOW, NOW - 11_408_000, JST);
+        assert_eq!(
+            said,
+            "12月17日 9時07分に送信（3時間10分後）。画面を閉じていても送られます。"
+        );
     }
 
     #[test]

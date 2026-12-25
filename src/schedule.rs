@@ -152,7 +152,11 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{CodexLimits, PlanLimits, UsageWindow};
+    use crate::state::{
+        AntigravityUsage, AntigravityUsageGroup, CodexLimitWindow, CodexLimits, ModelUsageWindow, PlanLimits,
+        PlanUsage, PlanUsageWindow, UsageWindow,
+    };
+    use crate::usage::{antigravity_rows, codex_limit_rows, limits_view};
 
     const JST: Clock = |_| 9 * 3600;
     /// From 2026-11-01 6:00 UTC to 2027-03-14 7:00 UTC, 5 hours behind it, and 4 about that: summer time.
@@ -184,85 +188,233 @@ mod tests {
         }
     }
 
-    fn session(limits: Option<PlanLimits>, codex_limits: Option<CodexLimits>) -> SessionInfo {
-        SessionInfo {
-            limits,
-            codex_limits,
+    /// The time the picker starts on in a session on `model` whose footer shows `rows`.
+    fn starts_at(rows: &[LimitRow], model: Option<&str>, now: i64) -> i64 {
+        let session = SessionInfo {
+            model: model.map(str::to_owned),
             ..SessionInfo::default()
-        }
+        };
+        default_send_at(&session, rows, now, JST)
     }
 
-    fn window(resets_at: i64) -> Option<UsageWindow> {
-        Some(UsageWindow {
-            percent: 50.,
-            resets_at: resets_at as f64,
+    fn window(percent: f64, resets_at: i64) -> Option<PlanUsageWindow> {
+        Some(PlanUsageWindow {
+            percent,
+            resets_at: Some(resets_at as f64),
         })
+    }
+
+    /// The limits of a Claude.ai plan as they were read.
+    fn claude(usage: PlanUsage) -> Vec<LimitRow> {
+        let usage = PlanUsage {
+            available: true,
+            ..usage
+        };
+        limits_view(Some(&usage), None).expect("the limits").rows().to_vec()
     }
 
     #[test]
     fn the_picker_starts_after_the_five_hour_reset_else_the_weekly_one_else_now() {
         let now = at(JST, 2026, 12, 17, 9, 0);
-        let five = at(JST, 2026, 12, 17, 13, 40);
+        let five_hour = window(50., at(JST, 2026, 12, 17, 13, 40));
+        let seven_day = window(50., at(JST, 2026, 12, 20, 6, 5));
+        let after_the_week = at(JST, 2026, 12, 20, 6, 15);
+        let both = PlanUsage {
+            five_hour,
+            seven_day: seven_day.clone(),
+            ..PlanUsage::default()
+        };
+        assert_eq!(starts_at(&claude(both), None, now), at(JST, 2026, 12, 17, 13, 45));
+        // The 5-hour one is not told, or has been reset since it was read.
+        for five_hour in [None, window(100., now - 60_000), window(100., now)] {
+            let weekly = PlanUsage {
+                five_hour,
+                seven_day: seven_day.clone(),
+                ..PlanUsage::default()
+            };
+            assert_eq!(starts_at(&claude(weekly), None, now), after_the_week);
+        }
+        let past = PlanUsage {
+            five_hour: window(50., now - 60_000),
+            seven_day: window(100., now - 60_000),
+            ..PlanUsage::default()
+        };
+        for rows in [claude(past), vec![]] {
+            assert_eq!(starts_at(&rows, None, now), at(JST, 2026, 12, 17, 9, 15));
+        }
+    }
+
+    // The status line tells a time it does not know as 0.
+    #[test]
+    fn a_limit_whose_reset_is_not_told_is_passed_over() {
+        let now = at(JST, 2026, 12, 17, 9, 0);
+        let window = |percent: f64, resets_at: i64| {
+            Some(UsageWindow {
+                percent,
+                resets_at: resets_at as f64,
+            })
+        };
+        let line = PlanLimits {
+            five_hour: window(100., 0),
+            seven_day: window(50., at(JST, 2026, 12, 20, 6, 5)),
+            at: 1.,
+        };
+        let view = limits_view(None, Some(&line)).expect("the limits");
+        assert_eq!(starts_at(view.rows(), None, now), at(JST, 2026, 12, 20, 6, 15));
+    }
+
+    #[test]
+    fn the_picker_starts_after_the_last_reset_of_the_limits_used_up() {
+        let now = at(JST, 2026, 12, 17, 9, 0);
+        let (five, week) = (at(JST, 2026, 12, 17, 13, 40), at(JST, 2026, 12, 20, 6, 5));
+        let (after_five, after_week) = (at(JST, 2026, 12, 17, 13, 45), at(JST, 2026, 12, 20, 6, 15));
+        for (five_percent, week_percent, starts) in [
+            (10., 100., after_week),
+            (100., 100., after_week),
+            (100., 99.9, after_five),
+            // Shown as 99%.
+            (10., 99.9, after_five),
+        ] {
+            let usage = PlanUsage {
+                five_hour: window(five_percent, five),
+                seven_day: window(week_percent, week),
+                ..PlanUsage::default()
+            };
+            assert_eq!(
+                starts_at(&claude(usage), None, now),
+                starts,
+                "5 hours {five_percent}%, the week {week_percent}%"
+            );
+        }
+        // The week ends before the 5 hours do.
+        let usage = PlanUsage {
+            five_hour: window(100., five),
+            seven_day: window(100., now + 3_600_000),
+            ..PlanUsage::default()
+        };
+        assert_eq!(starts_at(&claude(usage), None, now), after_five);
+    }
+
+    #[test]
+    fn the_week_of_a_single_model_counts_once_used_up_by_a_session_on_it() {
+        let now = at(JST, 2026, 12, 17, 9, 0);
+        let (after_five, after_week) = (at(JST, 2026, 12, 17, 13, 45), at(JST, 2026, 12, 20, 6, 15));
         let week = at(JST, 2026, 12, 20, 6, 5);
-        let both = PlanLimits {
-            five_hour: window(five),
-            seven_day: window(week),
-            at: 0.,
+        let usage = |percent: f64| {
+            claude(PlanUsage {
+                five_hour: window(50., at(JST, 2026, 12, 17, 13, 40)),
+                seven_day_sonnet: window(percent, week),
+                models: vec![ModelUsageWindow {
+                    name: "Fable".into(),
+                    percent,
+                    resets_at: Some(week as f64),
+                }],
+                ..PlanUsage::default()
+            })
         };
-        assert_eq!(
-            default_send_at(&session(Some(both), None), now, JST),
-            at(JST, 2026, 12, 17, 13, 45)
-        );
-        let weekly = PlanLimits {
-            seven_day: window(week),
-            ..PlanLimits::default()
-        };
-        assert_eq!(
-            default_send_at(&session(Some(weekly), None), now, JST),
-            at(JST, 2026, 12, 20, 6, 15)
-        );
-        assert_eq!(
-            default_send_at(&session(None, None), now, JST),
-            at(JST, 2026, 12, 17, 9, 15)
-        );
-        let past = PlanLimits {
-            five_hour: window(now - 60_000),
-            ..PlanLimits::default()
-        };
-        assert_eq!(
-            default_send_at(&session(Some(past), None), now, JST),
-            at(JST, 2026, 12, 17, 9, 15)
-        );
+        for (model, starts) in [
+            (Some("Fable 5.2"), after_week),
+            (Some("Sonnet 5.5 (default)"), after_week),
+            (Some("Opus 5.5"), after_five),
+            (None, after_five),
+        ] {
+            assert_eq!(starts_at(&usage(100.), model, now), starts, "{model:?}");
+            assert_eq!(starts_at(&usage(99.), model, now), after_five, "{model:?}, not used up");
+        }
+        // Not used up, it is not the week the picker starts after either.
+        let alone = claude(PlanUsage {
+            seven_day_sonnet: window(50., week),
+            ..PlanUsage::default()
+        });
+        assert_eq!(starts_at(&alone, Some("Sonnet 5.5"), now), at(JST, 2026, 12, 17, 9, 15));
     }
 
     #[test]
     fn codex_limits_are_told_apart_by_their_length() {
         let now = at(JST, 2026, 12, 17, 9, 0);
-        let window = |minutes: f64, resets_at: i64| {
+        let window = |minutes: f64, percent: f64, resets_at: i64| {
             Some(CodexLimitWindow {
-                percent: 50.,
+                percent,
                 minutes: Some(minutes),
                 resets_at: Some(resets_at as f64),
             })
         };
-        let week = window(10_080., at(JST, 2026, 12, 21, 0, 0));
-        let both = CodexLimits {
-            primary: week.clone(),
-            secondary: window(300., at(JST, 2026, 12, 17, 11, 20)),
-            ..CodexLimits::default()
+        let starts = |primary, secondary| {
+            let limits = CodexLimits {
+                primary,
+                secondary,
+                ..CodexLimits::default()
+            };
+            starts_at(&codex_limit_rows(Some(&limits)), None, now)
         };
+        let week = at(JST, 2026, 12, 21, 0, 0);
+        let five = window(300., 50., at(JST, 2026, 12, 17, 11, 20));
         assert_eq!(
-            default_send_at(&session(None, Some(both)), now, JST),
+            starts(window(10_080., 50., week), five.clone()),
             at(JST, 2026, 12, 17, 11, 30)
         );
-        let weekly = CodexLimits {
-            primary: week,
-            ..CodexLimits::default()
+        assert_eq!(starts(window(10_080., 50., week), None), at(JST, 2026, 12, 21, 0, 15));
+        assert_eq!(starts(window(10_080., 100., week), five), at(JST, 2026, 12, 21, 0, 15));
+        // The free plan's 30 days: only once used up.
+        let month = at(JST, 2027, 1, 10, 12, 0);
+        assert_eq!(starts(window(43_200., 50., month), None), at(JST, 2026, 12, 17, 9, 15));
+        assert_eq!(starts(window(43_200., 100., month), None), at(JST, 2027, 1, 10, 12, 15));
+    }
+
+    #[test]
+    fn the_limits_of_antigravity_s_groups_count_only_where_the_session_s_is_known() {
+        let now = at(JST, 2026, 12, 17, 9, 0);
+        let group = |name: &str, model: &str, hour: i64| AntigravityUsageGroup {
+            name: name.into(),
+            models: vec![model.into()],
+            five_hour: window(100., at(JST, 2026, 12, 17, hour, 0)),
+            weekly: None,
         };
+        let mut usage = AntigravityUsage {
+            at: 0.,
+            groups: vec![
+                group("Gemini Models", "Gemini 4 Neon", 11),
+                group("Claude and GPT models", "Claude Opus 5.5", 13),
+            ],
+        };
+        let starts = |usage: &AntigravityUsage, model| starts_at(&antigravity_rows(Some(usage), model), None, now);
+        assert_eq!(starts(&usage, Some("Gemini 4 Neon")), at(JST, 2026, 12, 17, 11, 15));
+        assert_eq!(starts(&usage, Some("Claude Opus 5.5")), at(JST, 2026, 12, 17, 13, 15));
+        assert_eq!(starts(&usage, Some("Another")), at(JST, 2026, 12, 17, 9, 15));
+        usage.groups.truncate(1);
         assert_eq!(
-            default_send_at(&session(None, Some(weekly)), now, JST),
-            at(JST, 2026, 12, 21, 0, 15)
+            starts(&usage, Some("Another")),
+            at(JST, 2026, 12, 17, 11, 15),
+            "the only group"
         );
+    }
+
+    #[test]
+    fn when_a_message_goes_is_said_with_how_long_until_then() {
+        const SECOND: i64 = 1000;
+        const MINUTE: i64 = 60 * SECOND;
+        const HOUR: i64 = 60 * MINUTE;
+        let send_at = at(JST, 2026, 12, 26, 2, 45);
+        for (left, said) in [
+            (45 * MINUTE, "45分後"),
+            (3 * HOUR + 10 * MINUTE + 8 * SECOND, "3時間10分後"),
+            (3 * HOUR, "3時間後"),
+            (3 * HOUR - 1, "2時間59分後"),
+            (24 * HOUR - 1, "23時間59分後"),
+            (24 * HOUR + 30 * MINUTE, "1日後"),
+            (51 * HOUR, "2日3時間後"),
+            (51 * HOUR + 10 * MINUTE, "2日3時間後"),
+            (MINUTE, "1分後"),
+            (MINUTE - 1, "まもなく"),
+            (0, "まもなく"),
+            // Kept still, though its time has passed.
+            (-HOUR, "まもなく"),
+        ] {
+            assert_eq!(
+                sending_label(send_at, send_at - left, JST),
+                format!("12月26日 2時45分に送信（{said}）")
+            );
+        }
     }
 
     #[test]

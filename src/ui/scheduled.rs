@@ -471,33 +471,43 @@ mod lost_tests {
 mod window_tests {
     use std::time::Duration;
 
-    use gasho_gpui::state::RESULT_LOST;
+    use gasho_gpui::state::{ANTIGRAVITY, MachineList, RESULT_LOST};
     use gasho_gpui::ws;
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, size};
     use serde_json::{Value, json};
 
     use super::super::input::HistoryNav;
     use super::super::parts::window_for_test;
+    use super::super::sidebar::heading::tests::live;
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
     use super::*;
 
+    /// The working server m1 that keeps the messages `kept`, with what `told` says of it besides.
+    fn machine(kept: Value, told: Value) -> MachineList {
+        let mut machine = json!({
+            "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
+            "canScheduleMessages": true, "scheduledMessages": kept,
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+        });
+        machine
+            .as_object_mut()
+            .expect("an object")
+            .extend(told.as_object().expect("an object").clone());
+        vec![serde_json::from_value(machine).expect("a machine")].into()
+    }
+
     /// A window on the session s1 of a working server that keeps the messages `kept`.
     fn window(app: &mut TestAppContext, kept: Value) -> (Entity<Root>, &mut VisualTestContext) {
+        window_on(app, machine(kept, json!({})))
+    }
+
+    /// A window on the session s1 of `machines`.
+    fn window_on(app: &mut TestAppContext, machines: MachineList) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, move |cx| {
             let mut root = root_for_test("m1", "s1", cx);
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.machines.list = vec![
-                serde_json::from_value(json!({
-                    "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.60.0",
-                    "canScheduleMessages": true, "scheduledMessages": kept,
-                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
-                }))
-                .expect("a machine"),
-            ]
-            .into();
+            let live = live(&mut root);
+            live.machines.list = machines;
             live.follow_open_session();
             root
         });
@@ -659,6 +669,171 @@ mod window_tests {
             cx.executor().advance_clock(Duration::from_millis(100));
             cx.run_until_parked();
         }
+    }
+
+    /// Opens 「メッセージを予約」: the time picked first, and when it opened.
+    fn open_picker(root: &Entity<Root>, cx: &mut VisualTestContext) -> (i64, i64) {
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_schedule(None, window, cx)));
+        cx.run_until_parked();
+        root.update(cx, |root, _| match &live(root).dialog {
+            Some(Dialog::Schedule(d)) => (d.at, d.now),
+            _ => panic!("the picker is open"),
+        })
+    }
+
+    // 4rtofl/Gasho.Epic#1783: a session of Antigravity has no usage of its own, only its account has.
+    #[test]
+    fn the_picker_starts_after_the_reset_the_footer_shows_of_the_model_s_group_of_antigravity() {
+        const HOUR: i64 = 3_600_000;
+        let reset = now() + 2 * HOUR;
+        let limit = |resets_at: i64| json!({"percent": 12, "resetsAt": resets_at});
+        let mut app = TestAppContext::single();
+        let agy = json!({
+            "canReadUsage": true, "canReadAccountUsage": true, "canReadAntigravityUsage": true,
+            "agents": {"antigravity": {"status": "available", "models": [
+                {"id": "gemini-4-neon", "name": "Gemini 4 Neon", "efforts": []},
+            ]}},
+            "sessions": [{
+                "sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle", "agent": "antigravity",
+                "model": "gemini-4-neon",
+            }],
+        });
+        let (root, cx) = window_on(&mut app, machine(json!([]), agy));
+        root.update(cx, |root, cx| {
+            let usage = json!({"antigravity": {"at": 0, "groups": [
+                {"name": "Claude and GPT models", "models": ["Claude Opus 5.5"], "fiveHour": limit(reset - HOUR)},
+                {
+                    "name": "Gemini Models", "models": ["Gemini 4 Neon"],
+                    "fiveHour": limit(reset), "weekly": limit(reset + 50 * HOUR),
+                },
+            ]}});
+            live(root).machines.account_usage.insert(
+                ("m1".into(), ANTIGRAVITY.into(), None),
+                serde_json::from_value(usage).expect("the usage"),
+            );
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("footer-limit-0").is_some(),
+            "the footer shows its reset"
+        );
+        assert_eq!(open_picker(&root, cx).0, next_slot(reset, clock));
+    }
+
+    // …and one of Claude Code has none until its first reply since gasho-daemon started.
+    #[test]
+    fn the_picker_starts_after_the_reset_told_to_another_session_of_the_same_account() {
+        const HOUR: i64 = 3_600_000;
+        let reset = now() + 2 * HOUR;
+        let session = |id: &str, account: &str| {
+            json!({
+                "sessionId": id, "cwd": "/repo", "managed": true, "status": "idle", "account": account,
+            })
+        };
+        let told = |id: &str, account: &str, at: i64, resets_at: i64| {
+            let mut session = session(id, account);
+            session["limits"] = json!({"at": at, "fiveHour": {"percent": 12, "resetsAt": resets_at}});
+            session
+        };
+        // The other account's is the newer.
+        let others = told("s3", "work", 2, reset + HOUR);
+        for (sessions, same_account) in [
+            (
+                json!([session("s1", "home"), told("s2", "home", 1, reset), others]),
+                true,
+            ),
+            (json!([session("s1", "home"), others]), false),
+        ] {
+            let mut app = TestAppContext::single();
+            let accounts = json!({"claude": {"accounts": [
+                {"id": "home", "status": "available", "default": true},
+                {"id": "work", "status": "available", "default": false},
+            ]}});
+            let machines = machine(
+                json!([]),
+                json!({"canPickAccount": true, "accounts": accounts, "sessions": sessions}),
+            );
+            let (root, cx) = window_on(&mut app, machines);
+            let (at, opened) = open_picker(&root, cx);
+            let from = if same_account { reset } else { opened };
+            assert_eq!(at, next_slot(from, clock), "told of the same account: {same_account}");
+        }
+    }
+
+    /// The messages k1, waiting to go at `at`, and k2, which failed then.
+    fn waiting_and_failed(at: i64) -> Value {
+        json!([
+            {"id": "k1", "sessionId": "s1", "text": "続けて", "sendAt": at, "state": "waiting"},
+            {"id": "k2", "sessionId": "s1", "text": "続けて", "sendAt": at, "state": "failed", "error": "切れました"},
+        ])
+    }
+
+    // Over the box, of the messages kept and of the time picked, and in the picker.
+    #[test]
+    fn how_long_until_a_message_goes_is_said_beside_each_time_and_counts_down() {
+        #[track_caller]
+        fn says(cx: &mut VisualTestContext, at: i64, left: &str) {
+            let time = send_at_label(at, clock);
+            for said in [
+                format!("scheduled-says-{time}に送信（{left}）"),
+                format!("scheduled-says-{time}の予約は失敗しました"),
+                format!("schedule-chosen-{time}に送信（{left}）"),
+                format!("schedule-says-{time}に送信（{left}）。画面を閉じていても送られます。"),
+            ] {
+                assert!(cx.debug_bounds(said.clone().leak()).is_some(), "{said}");
+            }
+        }
+        // 3 hours, 10 minutes and a half.
+        let at = now() + 11_430_000;
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, waiting_and_failed(at));
+        root.update(cx, |root, _| {
+            root.detail_mut().expect("the session is open").send_at = Some(at);
+        });
+        assert_eq!(open_picker(&root, cx).0, at);
+        says(cx, at, "3時間10分後");
+        // The tests' clock moves the timers alone, not `now`: a minute goes by as the times come a minute nearer, which
+        // the window is not told.
+        let at = at - 60_000;
+        root.update(cx, |root, _| {
+            root.detail_mut().expect("the session is open").send_at = Some(at);
+            let live = live(root);
+            live.machines.list = machine(waiting_and_failed(at), json!({}));
+            if let Some(Dialog::Schedule(d)) = &mut live.dialog {
+                d.at = at;
+            }
+        });
+        cx.executor().advance_clock(Duration::from_secs(61));
+        cx.run_until_parked();
+        says(cx, at, "3時間9分後");
+    }
+
+    #[test]
+    fn the_minutes_are_waited_for_only_while_a_message_is_to_go() {
+        let waits = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            root.read_with(cx, |root, _| {
+                root.detail_ref().expect("the session is open").send_tick.is_some()
+            })
+        };
+        let at = now() + 3_600_000;
+        let [waiting, failed] = [0_usize, 1].map(|i| json!([waiting_and_failed(at)[i]]));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, waiting);
+        assert!(waits(&root, cx));
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, failed);
+        assert!(!waits(&root, cx));
+        for send_at in [Some(at), None] {
+            root.update(cx, |root, cx| {
+                root.detail_mut().expect("the session is open").send_at = send_at;
+                cx.notify();
+            });
+            assert_eq!(waits(&root, cx), send_at.is_some());
+        }
+        open_picker(&root, cx);
+        assert!(waits(&root, cx));
     }
 
     // `text-rose-300`, of the icon and the time and why it failed alike.
