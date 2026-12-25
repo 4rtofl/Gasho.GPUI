@@ -376,9 +376,9 @@ impl Root {
         }
     }
 
-    /// Takes Tab (Shift+Tab `back`) round the controls of an image open over the window, of a plugin's detail, of the
-    /// accounts' list or of the past conversations' alone, while it is open over any screen, as gasho-web's dialogs and
-    /// popovers hold the focus: true where it did.
+    /// Takes Tab (Shift+Tab `back`) round the controls of an image or a file open over the window, of a plugin's detail,
+    /// of the accounts' list or of the past conversations' alone, while it is open over any screen, as gasho-web's
+    /// dialogs and popovers hold the focus: true where it did.
     pub(super) fn tab_held(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
@@ -559,8 +559,8 @@ impl Root {
         }
     }
 
-    /// Moves the focus to the first control of an image as it opens over the window, and back to what had it as it
-    /// closes, as gasho-web's dialog does.
+    /// Moves the focus to the first control of an image or a file as it opens over the window, and back to what had it as
+    /// it closes, as gasho-web's dialog does.
     pub(super) fn sync_viewer_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = window.focused(cx).unwrap_or_else(|| self.focus.clone());
         let Some(detail) = self.detail_mut() else {
