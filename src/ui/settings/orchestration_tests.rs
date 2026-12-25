@@ -535,6 +535,73 @@ mod canary {
         assert!(drawn(cx, "orchestration-takes-設計-codex//gpt-6.3-astra"));
     }
 
+    const WORKER_LIMIT: &str = "orchestration-limit-worker";
+
+    /// What is built in, with the shares of a limit work goes to another model at, as a newer gasho-daemon says it.
+    fn with_limits(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            let defaults = live.machines.list[0].orchestration_defaults.as_mut().unwrap();
+            defaults.limits = serde_json::from_value(json!({"worker": 90, "commander": 95})).unwrap();
+        });
+        settle(root, cx);
+    }
+
+    // 完了の条件 1 of 4rtofl/Gasho.GPUI#898.
+    #[test]
+    fn the_shares_of_a_limit_are_set_only_where_gasho_daemon_takes_them() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, json!({}));
+        assert!(!drawn(cx, "settings-card-orchestration-limits"));
+        with_limits(&root, cx);
+        assert!(drawn(cx, "settings-card-orchestration-limits"));
+        assert!(drawn(cx, "orchestration-limit-worker-90"));
+        assert!(drawn(cx, "orchestration-limit-commander-95"));
+        // In the column of the models that take the roles, over what each model is good at.
+        let at = |cx: &mut VisualTestContext, id: &'static str| cx.debug_bounds(id).expect(id);
+        let field = at(cx, "orchestration-limit-worker-field");
+        assert_eq!(field.left(), at(cx, "orchestration-commander-field").left());
+        assert!(field.top() > at(cx, "orchestration-role-実装").bottom());
+        assert!(field.bottom() < at(cx, "settings-card-orchestration-models").top());
+
+        // 100%, 95%, 90%, 85%.
+        pick(&root, cx, WORKER_LIMIT, 3);
+        let sent = next();
+        assert_eq!(sent["settings"], json!({"limits": {"worker": 85}}));
+        assert!(drawn(cx, "orchestration-limit-worker-85"), "shown so at once");
+        keep(&root, cx, &sent);
+        assert!(drawn(cx, "orchestration-limit-worker-85"));
+
+        press(&root, cx, "orchestration-reset");
+        press(&root, cx, "orchestration-reset-confirm");
+        let sent = next();
+        assert_eq!(sent["settings"], json!({}));
+        keep(&root, cx, &sent);
+        assert!(drawn(cx, "orchestration-limit-worker-90"));
+    }
+
+    // A share set elsewhere that is not among those offered is offered too, and one not kept says why there.
+    #[test]
+    fn a_share_of_its_own_is_shown_as_it_is_and_one_not_kept_says_why() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, json!({"limits": {"worker": 87}}));
+        with_limits(&root, cx);
+        assert!(drawn(cx, "orchestration-limit-worker-87"));
+        // 100%, 95%, 90%, 87%, 85%.
+        pick(&root, cx, WORKER_LIMIT, 4);
+        let sent = next();
+        assert_eq!(sent["settings"], json!({"limits": {"worker": 85}}));
+        answer(&root, cx, &sent, json!({"ok": false, "error": "書き込めません。"}));
+        let (why, card) = (
+            cx.debug_bounds("orchestration-unkept").expect("why it is not kept"),
+            cx.debug_bounds("settings-card-orchestration-limits").unwrap(),
+        );
+        assert!(card.contains(&why.center()), "{why:?} in {card:?}");
+        assert!(drawn(cx, "orchestration-limit-worker-85"), "as it was picked");
+    }
+
     // 完了の条件 7.
     #[test]
     fn where_it_cannot_be_set_what_to_update_is_said_instead() {
