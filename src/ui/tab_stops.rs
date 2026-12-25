@@ -141,9 +141,10 @@ pub(super) trait KeyedExt: ParentElement + Styled + IntoElement + 'static {
 
 impl<E: ParentElement + Styled + IntoElement + 'static> KeyedExt for E {}
 
-/// The focus of each control of a screen the keys come to, by its id, made as it is first drawn.
-#[derive(Default)]
-pub(super) struct Stops(RefCell<HashMap<SharedString, Stop>>);
+/// The focus of each control of a screen the keys come to, by its id, made as it is first drawn. A clone has the same
+/// ones, for a part of the screen that draws itself.
+#[derive(Clone, Default)]
+pub(super) struct Stops(Rc<RefCell<HashMap<SharedString, Stop>>>);
 
 impl Stops {
     /// The focus of the control `id`.
@@ -166,6 +167,14 @@ impl Stops {
         let stop = stops.entry(id.into()).or_insert_with(|| Stop::new(cx));
         stop.within = Some(within.clone());
         stop.clone()
+    }
+
+    /// The field `id`, which has a focus of its own, `focus`, is one of the controls. Only what the Viewer of files draws
+    /// has such a field, in Gasho Canary and not on the web.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn keep(&self, id: impl Into<SharedString>, focus: FocusHandle, cx: &App) {
+        let mut stops = self.0.borrow_mut();
+        stops.entry(id.into()).or_insert_with(|| Stop::new(cx)).focus = focus;
     }
 
     /// Whether one of the controls has the focus.

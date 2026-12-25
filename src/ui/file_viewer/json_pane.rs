@@ -5,18 +5,22 @@
 //! A JSON or a JSONL drawn as a tree, in the Viewer and in the file panel: a row for each value, which opens and closes
 //! what holds others as it is pressed, and has, under the pointer, what copies the way to it and the value. What is
 //! searched for is brought into view, also from inside what is closed. Only the rows in view are made each frame.
+//!
+//! Tab comes to one of the rows, that pressed or found last, and to what copies it: there may be many. The arrows, Home,
+//! End and the page keys go from it to the others.
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, ClipboardItem, Context, Entity, Focusable, KeyDownEvent, Render, ScrollHandle, SharedString,
-    Subscription, Task, Window, div, point, prelude::*, px, relative,
+    AnyElement, AnyView, App, ClipboardItem, Context, Entity, Focusable, KeyDownEvent, Render, ScrollEvent,
+    ScrollHandle, SharedString, Subscription, Task, Window, div, point, prelude::*, px, relative,
 };
 
 use super::super::anim::{GroupHoverExt, HoverColorsExt};
 use super::super::dock_panel::panel_button;
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE};
+use super::super::focus_ring::FocusRingExt;
 use super::super::fonts::{mono_text, sans};
 use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
@@ -24,12 +28,14 @@ use super::super::lazy_rows::lazy_rows;
 use super::super::markdown_view::COPIED_FOR;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::search_bar::search_bar;
+use super::super::tab_stops::{BUTTON_KEYS, KeyedExt, Stops};
 use super::super::theme::{
     AMBER, AMBER_300, EMERALD_300, FOREGROUND, MONO, MUTED_FG, RADIUS_SM, RED_400, SKY_300, SURFACE, SURFACE_RAISED,
     TwText, VIOLET_300, border, border_hover, rgb, soft,
 };
 use super::super::tooltip;
-use super::json::{Kind, Tree};
+use super::super::touch::ScrollsDown as _;
+use super::json::{Kind, Tree, width};
 
 const ROW_HEIGHT: f32 = 24.;
 /// Above the first row and under the last.
@@ -37,6 +43,30 @@ const PADDING: f32 = 6.;
 const INDENT: f32 = 16.;
 /// What more values hold is indented no further, to keep room for what it says.
 const MAX_INDENT: usize = 12;
+/// How much of a row's width is left of what it says at most, which what copies the row does not cover then.
+const MOST_INDENT: f32 = 0.4;
+/// How much of the rest a name takes at most.
+const MOST_NAME: f32 = 0.6;
+const MARK: f32 = 14.;
+const GAP: f32 = 6.;
+/// At the ends of a row.
+const ROW_PADDING: f32 = 12.;
+
+// The parts the keys come to, by their ids among the stops of where the tree is.
+const SEARCH: &str = "json-search";
+const ROW: &str = "json-row";
+const COPY_PATH: &str = "json-copy-path";
+const COPY_VALUE: &str = "json-copy-value";
+
+/// What is said of a line of JSONL that is no JSON.
+const BROKEN: &str = "JSON として読めません";
+
+/// Where a tree is shown: in the Viewer or in the file panel.
+pub(super) struct Place {
+    /// The parts the keys come to there.
+    pub(super) stops: Stops,
+    pub(super) in_viewer: bool,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -44,7 +74,15 @@ enum Part {
     Value,
 }
 
+/// What the row of the value found shows in place of its name and of what it says, for what is found to be seen.
+#[derive(Default)]
+struct Shown {
+    name: Option<String>,
+    value: Option<String>,
+}
+
 pub(super) struct JsonPane {
+    place: Place,
     tree: Arc<Tree>,
     /// Whether each value is open, by its place in the tree.
     open: Vec<bool>,
@@ -56,6 +94,13 @@ pub(super) struct JsonPane {
     /// The values found, once something is searched for, and which of them is shown.
     found: Option<Vec<usize>>,
     at: usize,
+    shown: Shown,
+    /// What was opened to show what is found, not by the person.
+    opened: Vec<usize>,
+    /// The value whose row the keys come to.
+    current: usize,
+    /// Whether that row had the keys as it was drawn last.
+    row_had_keys: bool,
     /// What was copied last, said so for a while.
     copied: Option<(usize, Part)>,
     forgetting: Option<Task<()>>,
@@ -63,8 +108,8 @@ pub(super) struct JsonPane {
 }
 
 impl JsonPane {
-    pub(super) fn new(tree: Tree, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextInput::new(false, "", "名前と値を検索", cx).search());
+    pub(super) fn new(tree: Tree, place: Place, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| TextInput::new(false, "", "名前と値を検索", cx).search().pass_tab());
         let typed = cx.subscribe(&search, |this, _, event, cx| match event {
             InputEvent::Edited => this.look(cx),
             InputEvent::Submit => this.step(1, cx),
@@ -72,6 +117,8 @@ impl JsonPane {
         });
         let open = tree.open_at_first();
         Self {
+            place,
+            current: tree.first(),
             rows: tree.rows(&open),
             open,
             tree: Arc::new(tree),
@@ -80,6 +127,9 @@ impl JsonPane {
             looking: None,
             found: None,
             at: 0,
+            shown: Shown::default(),
+            opened: Vec::new(),
+            row_had_keys: false,
             copied: None,
             forgetting: None,
             scroll: ScrollHandle::new(),
@@ -90,12 +140,40 @@ impl JsonPane {
         &self.search
     }
 
+    /// Draws `tree`, of the same file read again: what was open, searched for and in view of the one before stays so.
+    pub(super) fn read_again(&mut self, tree: Tree, cx: &mut Context<Self>) {
+        let places = self.tree.places_in(&tree, self.current);
+        let mut open = tree.open_at_first();
+        for (&before, &now) in &places {
+            open[now] = self.open[before];
+        }
+        self.current = std::iter::once(self.current)
+            .chain(self.tree.holders(self.current))
+            .find_map(|value| places.get(&value).copied())
+            .unwrap_or_else(|| tree.first());
+        self.rows = tree.rows(&open);
+        self.open = open;
+        self.opened.clear();
+        self.copied = None;
+        // What is being looked for in the tree before is not found in this one.
+        self.looking = None;
+        let query = self.search.read(cx).text().to_owned();
+        self.found = (!query.is_empty()).then(|| tree.find(&query));
+        self.at = self.at.min(self.found.as_ref().map_or(0, Vec::len).saturating_sub(1));
+        self.tree = Arc::new(tree);
+        self.see_found(cx);
+        cx.notify();
+    }
+
     /// Looks for what is typed, away from the window: a large file takes longer than a frame.
     fn look(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).text().to_owned();
         if query.is_empty() {
             self.looking = None;
             self.found = None;
+            // What was found last stays open, to be read.
+            self.opened.clear();
+            self.see_found(cx);
             cx.notify();
             return;
         }
@@ -104,6 +182,10 @@ impl JsonPane {
         self.looking = Some(cx.spawn(async move |this, cx| {
             let found = found.await;
             this.update(cx, |this, cx| {
+                for holder in this.opened.drain(..) {
+                    this.open[holder] = false;
+                }
+                this.rows = this.tree.rows(&this.open);
                 this.found = Some(found);
                 this.at = 0;
                 this.show_found(cx);
@@ -133,14 +215,19 @@ impl JsonPane {
 
     /// Opens all that holds the value found, and scrolls to it.
     fn show_found(&mut self, cx: &mut Context<Self>) {
+        self.see_found(cx);
         cx.notify();
         let Some(value) = self.found_value() else {
             return;
         };
         for holder in self.tree.holders(value) {
-            self.open[holder] = true;
+            if !self.open[holder] {
+                self.open[holder] = true;
+                self.opened.push(holder);
+            }
         }
         self.rows = self.tree.rows(&self.open);
+        self.current = value;
         // In the order of the text, as their places are.
         let Ok(row) = self.rows.binary_search(&value) else {
             return;
@@ -155,10 +242,109 @@ impl JsonPane {
         }
     }
 
-    fn toggle(&mut self, value: usize, cx: &mut Context<Self>) {
-        self.open[value] = !self.open[value];
-        self.rows = self.tree.rows(&self.open);
+    /// Has the row of the value found show what is found, where that is past what the row has room for.
+    fn see_found(&mut self, cx: &App) {
+        self.shown = Shown::default();
+        let Some(value) = self.found_value() else {
+            return;
+        };
+        let query = self.search.read(cx).text();
+        let row = self.row_width();
+        let name = self.tree.name_from(value, query, self.name_room(value, row));
+        let label = name.clone().or_else(|| self.label(value)).unwrap_or_default();
+        let value = self.tree.value_from(value, query, self.value_room(value, &label, row));
+        self.shown = Shown { name, value };
+    }
+
+    /// How wide a row is: as it was drawn last, or as in a narrow panel before that.
+    fn row_width(&self) -> f32 {
+        let width = f32::from(self.scroll.bounds().size.width);
+        if width > 0. { width } else { 320. }
+    }
+
+    fn indent(&self, value: usize, row: f32) -> f32 {
+        (8. + INDENT * self.tree.indent(value).min(MAX_INDENT) as f32).min(row * MOST_INDENT)
+    }
+
+    /// What a row has before its value: the name, or else the number.
+    fn label(&self, value: usize) -> Option<String> {
+        (self.tree.drawn_name(value)).or_else(|| self.tree.number(value).map(|number| number.to_string()))
+    }
+
+    /// The width a name has at most in a row `row` wide, in the size of its letters.
+    fn name_room(&self, value: usize, row: f32) -> f32 {
+        (row - self.indent(value, row) - ROW_PADDING) * MOST_NAME / TEXT_SIZE
+    }
+
+    /// What is left of the row for the value after `label` and what is said of the value.
+    fn value_room(&self, value: usize, label: &str, row: f32) -> f32 {
+        let name = width(label.chars()).min(self.name_room(value, row));
+        let said = match self.tree.kind(value) {
+            Kind::Broken => width(BROKEN.chars()),
+            _ => width(self.tree.drawn_count(value).unwrap_or_default().chars()),
+        };
+        (row - self.indent(value, row) - ROW_PADDING - MARK - 3. * GAP) / TEXT_SIZE - name - said
+    }
+
+    /// Opens or closes what holds others.
+    fn press(&mut self, value: usize, cx: &mut Context<Self>) {
+        self.current = value;
+        if self.tree.holds(value) {
+            self.open[value] = !self.open[value];
+            self.opened.retain(|&opened| opened != value);
+            self.rows = self.tree.rows(&self.open);
+        }
         cx.notify();
+    }
+
+    /// The row the keys come to: that of what holds the value, once it is closed.
+    fn current_row(&self) -> Option<usize> {
+        std::iter::once(self.current)
+            .chain(self.tree.holders(self.current))
+            .find_map(|value| self.rows.binary_search(&value).ok())
+            .or((!self.rows.is_empty()).then_some(0))
+    }
+
+    /// Goes from the row that has the keys to another.
+    fn row_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let Some(row) = self.current_row().filter(|_| !keystroke.modifiers.modified()) else {
+            return;
+        };
+        let page = (f32::from(self.scroll.bounds().size.height) / ROW_HEIGHT) as usize;
+        let page = page.saturating_sub(1).max(1);
+        let to = match keystroke.key.as_str() {
+            "up" => row.saturating_sub(1),
+            "down" => row + 1,
+            "home" => 0,
+            "end" => self.rows.len(),
+            "pageup" => row.saturating_sub(page),
+            "pagedown" => row + page,
+            _ => return,
+        };
+        let to = to.min(self.rows.len() - 1);
+        self.current = self.rows[to];
+        self.reveal(to);
+        // What copies the row before may have them, and goes with that.
+        window.focus(&self.place.stops.get(ROW, cx), cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Scrolls as little as brings the row into view.
+    fn reveal(&self, row: usize) {
+        let top = px(row as f32 * ROW_HEIGHT);
+        let bottom = top + px(ROW_HEIGHT + 2. * PADDING);
+        let height = self.scroll.bounds().size.height;
+        let offset = self.scroll.offset();
+        let y = if top + offset.y < px(0.) {
+            -top
+        } else if bottom + offset.y > height {
+            height - bottom
+        } else {
+            return;
+        };
+        self.scroll.set_offset(point(offset.x, y));
     }
 
     fn copy(&mut self, value: usize, part: Part, cx: &mut Context<Self>) {
@@ -189,15 +375,19 @@ impl JsonPane {
             let selector = format!("json-found {said}");
             div().debug_selector(move || selector).flex_none().child(said)
         });
-        let steps = self.found.as_ref().is_some_and(|found| found.len() > 1);
+        let steps = self.found.as_ref().is_some_and(|found| !found.is_empty());
         let step = |id: &'static str, name: &'static str, label: &'static str, by: isize| {
             panel_button(id, steps)
                 .debug_selector(move || id.into())
-                .tooltip(tooltip::text(label))
+                .tooltip(self.tip(move || label.into()))
                 .child(icon(name, 14., MUTED_FG()))
                 .when(steps, |b| {
                     b.on_click(cx.listener(move |this, _, _, cx| this.step(by, cx)))
                 })
+                .keyed_if(
+                    &self.place.stops.stop(id, cx),
+                    steps.then(|| act(cx, move |this, cx| this.step(by, cx))),
+                )
         };
         let on_clear = cx.listener(|this, _: &(), window, cx| {
             this.clear(cx);
@@ -227,31 +417,63 @@ impl JsonPane {
                     .flex_1()
                     .min_w_0()
                     .max_w(px(360.))
-                    .child(search_bar("json-search", &self.search, on_clear)),
+                    .child(search_bar(SEARCH, &self.search, on_clear)),
             )
             .children(found)
             .child(step("json-previous", "chevron-up", "前へ", -1))
             .child(step("json-next", "chevron-down", "次へ", 1))
     }
 
-    fn render_rows(&self, rows: Range<usize>, cx: &Context<Self>) -> Vec<AnyElement> {
-        rows.filter_map(|row| self.rows.get(row))
-            .map(|&value| self.render_row(value, cx))
+    fn render_rows(&self, rows: Range<usize>, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
+        let current = self.current_row();
+        rows.filter_map(|row| Some(self.render_row(*self.rows.get(row)?, current == Some(row), window, cx)))
             .collect()
     }
 
-    fn render_row(&self, value: usize, cx: &Context<Self>) -> AnyElement {
+    /// The row of a value; `current`: the one the keys come to.
+    fn render_row(&self, value: usize, current: bool, window: &Window, cx: &Context<Self>) -> AnyElement {
         let tree = &self.tree;
+        let stops = &self.place.stops;
+        let stop = current.then(|| stops.stop(ROW, cx));
+        let has_keys = current
+            && [ROW, COPY_PATH, COPY_VALUE]
+                .into_iter()
+                .any(|part| stops.get(part, cx).is_focused(window));
+        let found = self.found_value() == Some(value);
         let holds = tree.holds(value);
         let open = holds && self.open[value];
-        let mark = div().flex_none().size(px(14.)).when(holds, |b| {
-            let name = if open { "chevron-down" } else { "chevron-right" };
-            b.child(icon(name, 14., MUTED_FG()))
+        let marked = tree.clone();
+        let mark = div()
+            .debug_selector(move || format!("json-mark {}", marked.known_place(value)))
+            .flex_none()
+            .size(px(MARK))
+            .when(holds, |b| {
+                let name = if open { "chevron-down" } else { "chevron-right" };
+                b.child(icon(name, MARK, MUTED_FG()))
+            });
+        let width_now = self.row_width();
+        let label = self.label(value);
+        let value_room = self.value_room(value, label.as_deref().unwrap_or_default(), width_now);
+        let name = label.map(|label| {
+            let cut = width(label.chars()) > self.name_room(value, width_now);
+            let color = if tree.number(value).is_some() {
+                MUTED_FG()
+            } else {
+                rgb(SKY_300)
+            };
+            let label = self.shown.name.clone().filter(|_| found).unwrap_or(label);
+            let told = tree.clone();
+            div()
+                .id("json-name")
+                .flex_none()
+                .max_w(relative(MOST_NAME))
+                .truncate()
+                .text_color(color)
+                .child(mono_text(label))
+                .when(cut, |b| {
+                    b.tooltip(self.tip(move || told.told_name(value).unwrap_or_default().into()))
+                })
         });
-        let name = match tree.drawn_name(value) {
-            Some(name) => Some((name, rgb(SKY_300))),
-            None => tree.number(value).map(|number| (number.to_string(), MUTED_FG())),
-        };
         let kind = tree.kind(value);
         let color = match kind {
             Kind::Text => rgb(EMERALD_300),
@@ -259,6 +481,22 @@ impl JsonPane {
             Kind::Word => rgb(VIOLET_300),
             Kind::Object | Kind::List | Kind::Broken => MUTED_FG(),
         };
+        let said = (!open).then(|| {
+            let said = tree.drawn_value(value);
+            let cut = width(said.chars()) > value_room;
+            let shown = self.shown.value.clone().filter(|_| found);
+            let selector = shown.clone();
+            let told = tree.clone();
+            div()
+                .id("json-value")
+                .debug_selector(move || format!("json-shown {}", selector.unwrap_or_default()))
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(color)
+                .child(mono_text(shown.unwrap_or(said)))
+                .when(cut, |b| b.tooltip(self.tip(move || told.told_value(value).into())))
+        });
         let row = SharedString::from(format!("json-row-{value}"));
         let known = tree.clone();
         div()
@@ -267,49 +505,26 @@ impl JsonPane {
             .relative()
             .w_full()
             .h(px(ROW_HEIGHT))
-            .pl(px(8. + INDENT * tree.indent(value).min(MAX_INDENT) as f32))
-            .pr_3()
+            .pl(px(self.indent(value, width_now)))
+            .pr(px(ROW_PADDING))
             .flex()
             .items_center()
-            .gap(px(6.))
-            .when(self.found_value() == Some(value), |b| b.bg(soft(AMBER)))
-            .when(holds, |b| {
-                b.cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(value, cx)))
-            })
+            .gap(px(GAP))
+            .when(found, |b| b.bg(soft(AMBER)))
+            .when(holds, |b| b.cursor_pointer())
+            .on_click(cx.listener(move |this, _, _, cx| this.press(value, cx)))
             .hover_group(row.clone())
             .hover_now(|b| b.bg(SURFACE_RAISED()))
             .child(mark)
-            .children(name.map(|(name, color)| {
-                div()
-                    .flex_none()
-                    .max_w(relative(0.6))
-                    .truncate()
-                    .text_color(color)
-                    .child(mono_text(name))
-            }))
+            .children(name)
             .children(
                 tree.drawn_count(value)
                     .map(|count| div().flex_none().text_color(MUTED_FG()).child(count)),
             )
             .when(kind == Kind::Broken, |b| {
-                b.child(
-                    div()
-                        .flex_none()
-                        .text_color(rgb(RED_400))
-                        .child(mono_text("JSON として読めません")),
-                )
+                b.child(div().flex_none().text_color(rgb(RED_400)).child(mono_text(BROKEN)))
             })
-            .when(!open, |b| {
-                b.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(color)
-                        .child(mono_text(tree.drawn_value(value))),
-                )
-            })
+            .children(said)
             .child(
                 div()
                     .absolute()
@@ -321,25 +536,30 @@ impl JsonPane {
                     .items_center()
                     .gap_1()
                     .bg(SURFACE_RAISED())
-                    .invisible()
+                    .when(!has_keys, |b| b.invisible())
                     .group_hover_now(row, |b| b.visible())
                     // A value that no other holds has no way to it.
                     .when(tree.holders(value).next().is_some(), |b| {
-                        b.child(self.render_copy(value, Part::Path, cx))
+                        b.child(self.render_copy(value, Part::Path, current, cx))
                     })
-                    .child(self.render_copy(value, Part::Value, cx)),
+                    .child(self.render_copy(value, Part::Value, current, cx)),
             )
+            .children(
+                (stop.as_ref()).map(|stop| stop.holder(BUTTON_KEYS, act(cx, move |this, cx| this.press(value, cx)))),
+            )
+            .focus_ring(stop.as_ref().map(|stop| &stop.focus))
+            .inset()
             .into_any_element()
     }
 
-    fn render_copy(&self, value: usize, part: Part, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn render_copy(&self, value: usize, part: Part, current: bool, cx: &Context<Self>) -> AnyElement {
         let (id, label) = match part {
-            Part::Path => ("json-copy-path", "道をコピー"),
-            Part::Value => ("json-copy-value", "値をコピー"),
+            Part::Path => (COPY_PATH, "道をコピー"),
+            Part::Value => (COPY_VALUE, "値をコピー"),
         };
         let copied = self.copied == Some((value, part));
         let tree = self.tree.clone();
-        div()
+        let button = div()
             .id(id)
             .debug_selector(move || format!("{id} {}", tree.known_place(value)))
             .flex_none()
@@ -358,13 +578,52 @@ impl JsonPane {
                 // Not the row's press too, which opens it.
                 cx.stop_propagation();
                 this.copy(value, part, cx);
-            }))
+            }));
+        if !current {
+            return button.into_any_element();
+        }
+        button
+            .keyed(
+                &self.place.stops.stop(id, cx),
+                act(cx, move |this, cx| this.copy(value, part, cx)),
+            )
+            .into_any_element()
+    }
+
+    /// `label` by the pointer, over the Viewer too when the tree is in it.
+    fn tip(&self, label: impl Fn() -> SharedString + 'static) -> Box<dyn Fn(&mut Window, &mut App) -> AnyView> {
+        let in_viewer = self.place.in_viewer;
+        Box::new(move |window, cx| {
+            if in_viewer {
+                tooltip::text_on_viewer(label())(window, cx)
+            } else {
+                tooltip::text(label())(window, cx)
+            }
+        })
     }
 }
 
+/// `f` on the tree, as what a key does.
+fn act(
+    cx: &Context<JsonPane>,
+    f: impl Fn(&mut JsonPane, &mut Context<JsonPane>) + 'static,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let listener = cx.listener(move |pane, _: &(), _, cx| f(pane, cx));
+    move |window, cx| listener(&(), window, cx)
+}
+
 impl Render for JsonPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = cx.processor(|this: &mut Self, rows: Range<usize>, _, cx| this.render_rows(rows, cx));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let stops = &self.place.stops;
+        stops.keep(SEARCH, self.search.read(cx).focus_handle(cx), cx);
+        let row = self.current_row();
+        // Tab brings the keys to the row wherever the tree was scrolled to.
+        let has_keys = stops.get(ROW, cx).is_focused(window);
+        let had_keys = std::mem::replace(&mut self.row_had_keys, has_keys);
+        if let Some(row) = row.filter(|_| has_keys && !had_keys) {
+            self.reveal(row);
+        }
+        let rows = cx.processor(|this: &mut Self, rows: Range<usize>, window, cx| this.render_rows(rows, window, cx));
         div()
             .debug_selector(|| "json-tree".into())
             .flex_initial()
@@ -379,14 +638,22 @@ impl Render for JsonPane {
                     .id("json-rows")
                     .flex_initial()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .restrict_scroll_to_axis()
                     .track_scroll(&self.scroll)
                     .py(px(PADDING))
                     .font_family(MONO)
                     .text_size(px(TEXT_SIZE))
                     .line_height(px(LINE_HEIGHT))
-                    .child(lazy_rows(self.rows.len(), rows))
+                    .on_key_down(cx.listener(Self::row_key))
+                    // In a low window the panel scrolls too: not with the tree, but once that is at its end.
+                    .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+                        let at = this.scroll.offset().y;
+                        if at < px(0.) && at > -this.scroll.max_offset().y {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(lazy_rows(self.rows.len(), rows).focused_from(move |_, _| row))
                     .scrollbars()
                     .handle(&self.scroll),
             )

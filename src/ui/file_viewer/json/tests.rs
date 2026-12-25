@@ -295,12 +295,13 @@ fn a_row_has_the_start_of_what_is_long_on_one_line() {
         read,
         &format!(
             r#"["{}","a\tb\u0001", {{ "a" :{}1 }}]"#,
-            "あ".repeat(400),
+            "あ".repeat(700),
             "\n ".repeat(9)
         ),
     );
     assert_eq!(long.drawn_value(1), format!("\"{}…\"", "あ".repeat(DRAWN_CHARACTERS)));
-    assert_eq!(long.copied(1), "あ".repeat(400));
+    assert_eq!(long.told_value(1), format!("\"{}\"", "あ".repeat(700)));
+    assert_eq!(long.copied(1), "あ".repeat(700));
     assert_eq!(long.drawn_value(2), r#""a\tb\u0001""#);
     assert_eq!(long.drawn_value(3), r#"{ "a" : 1 }"#);
 }

@@ -260,7 +260,7 @@ pub(super) struct Files {
     picks: TextPicks,
     /// The text shown, which takes Ctrl+C once it is clicked.
     text_focus: Option<FocusHandle>,
-    /// The folders over the list or the file, and the rows of the list.
+    /// The folders over the list or the file, the rows of the list, and the parts of what a file is drawn as.
     pub(super) stops: Stops,
 }
 
@@ -301,7 +301,7 @@ impl Files {
     fn read_view(&mut self, cx: &mut Context<Root>) {
         let path = self.key(false).map(|key| key.path.clone()).unwrap_or_default();
         let text = self.shown.as_ref().map(|shown| &shown.text);
-        self.view.read(&path, text, cx);
+        self.view.read(&path, text, &self.stops, cx);
     }
 
     fn creating(&self) -> bool {

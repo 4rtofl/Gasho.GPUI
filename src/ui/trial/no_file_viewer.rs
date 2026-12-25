@@ -7,6 +7,7 @@
 use gpui::{AnyElement, Context, Entity, Pixels, SharedString, Size, Window};
 
 use super::super::input::TextInput;
+use super::super::tab_stops::Stops;
 use super::super::{Detail, Root};
 use super::OpenFile;
 
@@ -52,7 +53,7 @@ pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Context<Root
 pub(in crate::ui) struct PanelView;
 
 impl PanelView {
-    pub(in crate::ui) fn read(&mut self, _path: &str, _text: Option<&SharedString>, _: &mut Context<Root>) {}
+    pub(in crate::ui) fn read(&mut self, _path: &str, _text: Option<&SharedString>, _: &Stops, _: &mut Context<Root>) {}
 
     pub(in crate::ui) fn is_drawn(&self) -> bool {
         false

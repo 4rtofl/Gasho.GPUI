@@ -360,7 +360,8 @@ impl Root {
     }
 
     fn viewed_file_read(&mut self, stop: &Arc<AtomicBool>, read: Result<Contents, String>, cx: &mut Context<Self>) {
-        let Some(viewer) = self.file_viewer_of(stop) else {
+        let stops = self.detail_ref().map(|detail| detail.viewer_stops.clone());
+        let (Some(viewer), Some(stops)) = (self.file_viewer_of(stop), stops) else {
             return;
         };
         viewer.stage = match read {
@@ -370,7 +371,7 @@ impl Root {
             Ok(Contents::Json(document)) => {
                 let text = document.text();
                 let text = (text.len() <= MAX_TEXT).then(|| Box::new(TextPane::new(text, cx)));
-                Stage::Drawn(View::json(document, cx), text)
+                Stage::Drawn(View::json(document, stops, true, cx), text)
             }
             Ok(Contents::Refused(why)) => Stage::Said(why.into()),
             Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),

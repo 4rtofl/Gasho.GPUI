@@ -5,8 +5,11 @@
 //! JSON, and JSONL (a JSON on each line), read into where each value is in the text. The tree of the values
 //! (`json_pane.rs`) shows and copies them as they are written there, so that a number keeps all its digits.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
+use gasho_gpui::file_text::normalize_newlines;
+use gasho_gpui::palette::fold;
 use serde::{Deserialize, Serialize};
 
 use super::formats::{Contents, MAX_TEXT};
@@ -19,7 +22,11 @@ const MAX_VALUES: usize = 600_000;
 /// The rows that are open at first, at most, unless the outermost values are more.
 const FIRST_ROWS: usize = 100;
 /// The most characters of a name or a value that are drawn: more than a row has room for.
-const DRAWN_CHARACTERS: usize = 300;
+const DRAWN_CHARACTERS: usize = 600;
+/// The most characters of either that its tooltip says.
+const TOLD_CHARACTERS: usize = 1000;
+/// How many characters before what is found are seen with it, where the start of the text is not.
+const BEFORE_FOUND: usize = 8;
 
 /// A text that is JSON or JSONL, with where its values are.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,13 +86,11 @@ pub(super) fn read_lines(bytes: Vec<u8>) -> Contents {
 }
 
 fn contents(bytes: Vec<u8>, lines: bool) -> Contents {
-    let Some(text) = String::from_utf8(bytes).ok().filter(|text| !text.contains('\0')) else {
+    let Some(text) = decoded(bytes, lines).filter(|text| !text.contains('\0')) else {
         return Contents::Unknown;
     };
-    let text = match text.strip_prefix('\u{feff}') {
-        Some(rest) => rest.to_owned(),
-        None => text,
-    };
+    // The lines are those of the text shown, which a CR alone ends too.
+    let text = normalize_newlines(text.strip_prefix('\u{feff}').unwrap_or(&text)).into_owned();
     if text.trim().is_empty() && text.len() <= MAX_TEXT {
         return Contents::Text(text);
     }
@@ -116,9 +121,22 @@ fn contents(bytes: Vec<u8>, lines: bool) -> Contents {
     }
 }
 
+/// The text `bytes` are, if they are one. The last character of a JSONL (`lines`) may be there in part, as a log is
+/// written in pieces of so many bytes: it is left out.
+fn decoded(mut bytes: Vec<u8>, lines: bool) -> Option<String> {
+    let cut = (std::str::from_utf8(&bytes).err()).filter(|error| lines && error.error_len().is_none());
+    if let Some(cut) = cut {
+        bytes.truncate(cut.valid_up_to());
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// What JSON has for blank between its values.
+const BLANK: [char; 4] = [' ', '\t', '\n', '\r'];
+
 /// The line, from 1, that `at` is on. The end of the text is on the last line with something on it.
 fn line_at(text: &str, at: usize) -> usize {
-    let at = at.min(text.trim_end().len());
+    let at = at.min(text.trim_end_matches(BLANK).len());
     1 + text.as_bytes()[..at].iter().filter(|&&byte| byte == b'\n').count()
 }
 
@@ -481,7 +499,7 @@ impl Tree {
     }
 
     /// The first value that has a row. What holds all of a JSON has none: its values are the outermost rows.
-    fn first(&self) -> usize {
+    pub(super) fn first(&self) -> usize {
         usize::from(!self.lines && !self.nodes.is_empty() && self.holds(0))
     }
 
@@ -534,8 +552,7 @@ impl Tree {
 
     /// The values that hold it, the innermost first.
     pub(super) fn holders(&self, place: usize) -> impl Iterator<Item = usize> {
-        let parent = move |place: usize| self.nodes[place].parent.map(|parent| parent as usize);
-        std::iter::successors(parent(place), move |&place| parent(place))
+        std::iter::successors(self.parent(place), move |&place| self.parent(place))
     }
 
     pub(super) fn kind(&self, place: usize) -> Kind {
@@ -559,8 +576,8 @@ impl Tree {
             .unwrap_or_default()
     }
 
-    /// Its name in the object that holds it.
-    fn name(&self, place: usize) -> Option<impl Iterator<Item = char>> {
+    /// Its name in the object that holds it, as it is written between its quotes.
+    fn written_name(&self, place: usize) -> Option<&str> {
         let name = self.nodes[place].name as usize;
         let rest = self.text.get(name + 1..).filter(|_| name > 0)?;
         let mut escaped = false;
@@ -569,7 +586,12 @@ impl Tree {
             escaped = byte == b'\\' && !escaped;
             ends
         });
-        Some(characters(&rest[..end.unwrap_or(rest.len())], true))
+        Some(&rest[..end.unwrap_or(rest.len())])
+    }
+
+    /// Its name in the object that holds it.
+    fn name(&self, place: usize) -> Option<impl Iterator<Item = char>> {
+        self.written_name(place).map(|name| characters(name, true))
     }
 
     /// What the value says: the characters of a string, and any other as it is written.
@@ -580,9 +602,19 @@ impl Tree {
         characters(string.unwrap_or(written), string.is_some())
     }
 
-    /// Its name, as a row shows it.
+    /// Its name, as a row shows it: an empty one as it is written, to be seen.
     pub(super) fn drawn_name(&self, place: usize) -> Option<String> {
-        self.name(place).map(drawn)
+        self.name_of(place, DRAWN_CHARACTERS)
+    }
+
+    /// Its name, as the tooltip of its row says it.
+    pub(super) fn told_name(&self, place: usize) -> Option<String> {
+        self.name_of(place, TOLD_CHARACTERS)
+    }
+
+    fn name_of(&self, place: usize, most: usize) -> Option<String> {
+        let name = drawn(self.name(place)?, true, most);
+        Some(if name.is_empty() { "\"\"".into() } else { name })
     }
 
     /// What tells it from the others that have no name: its number in the list that holds it, or that of its line.
@@ -593,20 +625,50 @@ impl Tree {
 
     /// The value on one line, as a row shows it.
     pub(super) fn drawn_value(&self, place: usize) -> String {
+        self.value_of(place, DRAWN_CHARACTERS)
+    }
+
+    /// The value, as the tooltip of its row says it.
+    pub(super) fn told_value(&self, place: usize) -> String {
+        self.value_of(place, TOLD_CHARACTERS)
+    }
+
+    fn value_of(&self, place: usize, most: usize) -> String {
         match self.kind(place) {
-            Kind::Text => format!("\"{}\"", drawn(self.said(place))),
+            Kind::Text => format!("\"{}\"", drawn(self.said(place), true, most)),
             _ => {
                 let mut blank = false;
-                drawn(self.said(place).filter_map(move |c| {
+                let on_one_line = self.said(place).filter_map(move |c| {
                     let after_blank = std::mem::replace(&mut blank, c.is_whitespace());
                     match (after_blank, blank) {
                         (true, true) => None,
                         (false, true) => Some(' '),
                         _ => Some(c),
                     }
-                }))
+                });
+                drawn(on_one_line, false, most)
             }
         }
+    }
+
+    /// Its name from a little before where `query` is in it, when that is not in the first `room` ([`width`]) of it.
+    pub(super) fn name_from(&self, place: usize, query: &str, room: f32) -> Option<String> {
+        let start = start_to_see(self.name(place)?, query, room)?;
+        Some(format!(
+            "…{}",
+            drawn(self.name(place)?.skip(start), true, DRAWN_CHARACTERS)
+        ))
+    }
+
+    /// As [`Tree::name_from`], what a value that holds none says.
+    pub(super) fn value_from(&self, place: usize, query: &str, room: f32) -> Option<String> {
+        if self.holds(place) {
+            return None;
+        }
+        let start = start_to_see(self.said(place), query, room)?;
+        let quoted = self.kind(place) == Kind::Text;
+        let rest = drawn(self.said(place).skip(start), quoted, DRAWN_CHARACTERS);
+        Some(format!("…{rest}{}", if quoted { "\"" } else { "" }))
     }
 
     /// How many values it holds: `[2]`, `{3}`.
@@ -647,24 +709,71 @@ impl Tree {
         self.said(place).collect()
     }
 
-    /// The values that have `query` in their name, or, holding none, in what they say, whatever the case of either.
+    /// The values that have `query` in their name, or, holding none, in what they say, as the app's other searches find
+    /// it (`palette.rs`).
     pub(super) fn find(&self, query: &str) -> Vec<usize> {
-        let query: String = query.chars().flat_map(char::to_lowercase).collect();
+        let query = fold(query);
         if query.is_empty() {
             return Vec::new();
         }
+        // A row shows a line break as it is written, and so it may be typed.
+        let as_written = query.contains('\\');
         let mut text = String::new();
         let mut has_query = |characters: &mut dyn Iterator<Item = char>| {
             text.clear();
-            text.extend(characters.flat_map(char::to_lowercase));
-            text.contains(&query)
+            text.extend(characters);
+            fold(&text).contains(&query)
         };
         (0..self.nodes.len())
             .filter(|&place| {
+                let holds = self.holds(place);
                 self.name(place).is_some_and(|mut name| has_query(&mut name))
-                    || !self.holds(place) && has_query(&mut self.said(place))
+                    || !holds && has_query(&mut self.said(place))
+                    || as_written && (self.written_name(place)).is_some_and(|name| has_query(&mut name.chars()))
+                    || as_written && !holds && has_query(&mut self.written(place).chars())
             })
             .collect()
+    }
+
+    /// Where the values that hold others, and the one at `also`, are in `now`, the same file read again: those of the
+    /// same names and numbers all the way to them.
+    pub(super) fn places_in(&self, now: &Tree, also: usize) -> HashMap<usize, usize> {
+        let step = self.step(also);
+        let mut places_now = HashMap::new();
+        for place in 0..now.nodes.len() {
+            if now.holds(place) || now.step(place) == step {
+                places_now.insert((now.parent(place), now.step(place)), place);
+            }
+        }
+        let mut places: HashMap<usize, usize> = HashMap::new();
+        for place in (0..self.nodes.len()).filter(|&place| self.holds(place) || place == also) {
+            let parent = match self.parent(place) {
+                Some(parent) => match places.get(&parent) {
+                    Some(&parent) => Some(parent),
+                    None => continue,
+                },
+                None => None,
+            };
+            if let Some(&now) = places_now.get(&(parent, self.step(place))) {
+                places.insert(place, now);
+            }
+        }
+        places
+    }
+
+    fn parent(&self, place: usize) -> Option<usize> {
+        self.nodes[place].parent.map(|parent| parent as usize)
+    }
+
+    /// What tells it from the others in what holds it: its name, or else its number.
+    fn step(&self, place: usize) -> Result<&str, u32> {
+        let node = &self.nodes[place];
+        match self.written_name(place) {
+            Some(name) => Ok(name),
+            // What holds all of a JSON is the one there is, whatever line it starts on.
+            None if node.parent.is_none() && !self.lines => Err(0),
+            None => Err(node.number),
+        }
     }
 
     /// What the tests know a row by: `items[0].id = 1`, and `2:id = 1` on the second line of JSONL.
@@ -734,15 +843,17 @@ fn code_unit(text: &str) -> u32 {
     u32::from_str_radix(digits, 16).unwrap_or(0xfffd)
 }
 
-/// The start of `characters` on one line, its control characters as JSON writes them.
-fn drawn(characters: impl Iterator<Item = char>) -> String {
+/// The first `most` of `characters` on one line, the control characters as JSON writes them. So are, in what is `quoted`,
+/// the quotes, and the `\` that would be taken for the start of one.
+fn drawn(characters: impl Iterator<Item = char>, quoted: bool, most: usize) -> String {
     let mut drawn = String::new();
     for (i, c) in characters.enumerate() {
-        if i == DRAWN_CHARACTERS {
+        if i == most {
             drawn.push('…');
             break;
         }
         match c {
+            '"' | '\\' if quoted => drawn.extend(['\\', c]),
             '\n' => drawn.push_str("\\n"),
             '\r' => drawn.push_str("\\r"),
             '\t' => drawn.push_str("\\t"),
@@ -753,4 +864,28 @@ fn drawn(characters: impl Iterator<Item = char>) -> String {
         }
     }
     drawn
+}
+
+/// How wide `text` is drawn, in the size of its letters: a half-width one is 0.6 of it in the app's monospaced font.
+pub(super) fn width(text: impl IntoIterator<Item = char>) -> f32 {
+    text.into_iter().map(|c| if c.is_ascii() { 0.6 } else { 1. }).sum()
+}
+
+/// The place in `characters` of the first to be seen for `query` to be, when it is not in the first `room` of them.
+fn start_to_see(characters: impl Iterator<Item = char>, query: &str, room: f32) -> Option<usize> {
+    let query = fold(query);
+    let (mut folded, mut seen) = (String::new(), 0.);
+    for (i, c) in characters.enumerate() {
+        if c.is_ascii() {
+            folded.push(c.to_ascii_lowercase());
+        } else {
+            folded.push_str(&fold(c.encode_utf8(&mut [0; 4])));
+        }
+        seen += width([c]);
+        if folded.ends_with(&query) {
+            let before = query.chars().count() + BEFORE_FOUND;
+            return (seen > room).then(|| (i + 1).saturating_sub(before));
+        }
+    }
+    None
 }

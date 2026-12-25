@@ -9,10 +9,11 @@ use gpui::{AnyElement, AnyView, App, Context, Div, Entity, SharedString, div, pr
 
 use super::super::Root;
 use super::super::input::TextInput;
+use super::super::tab_stops::Stops;
 use super::super::theme::{AMBER_400, RADIUS_XL, SURFACE, TwText, border, rgb};
 use super::formats::{Contents, Format};
 use super::json::{Document, Tree};
-use super::json_pane::JsonPane;
+use super::json_pane::{JsonPane, Place};
 
 /// The formats of `formats.rs` that the file panel reads too. It has the text already, of 1MB at most, and reads it in
 /// the app: these take no longer than the text is long, and nothing in it crashes them.
@@ -26,8 +27,9 @@ pub(super) struct View {
 }
 
 impl View {
-    pub(super) fn json(document: Document, cx: &mut App) -> Self {
-        let pane = cx.new(|cx| JsonPane::new(Tree::new(document), cx));
+    /// `stops`: the parts the keys come to where it is shown.
+    pub(super) fn json(document: Document, stops: Stops, in_viewer: bool, cx: &mut App) -> Self {
+        let pane = cx.new(|cx| JsonPane::new(Tree::new(document), Place { stops, in_viewer }, cx));
         Self {
             field: Some(pane.read(cx).search().clone()),
             drawn: pane.into(),
@@ -64,8 +66,15 @@ pub(in crate::ui) struct PanelView {
 }
 
 impl PanelView {
-    /// The panel has the text of the file at `path`, or none. The same as before is left as it is open.
-    pub(in crate::ui) fn read(&mut self, path: &str, text: Option<&SharedString>, cx: &mut Context<Root>) {
+    /// The panel, the parts of which that the keys come to are `stops`, has the text of the file at `path`, or none. The
+    /// same as before is left as it is open, and so is as much as there is of it in the same file written since.
+    pub(in crate::ui) fn read(
+        &mut self,
+        path: &str,
+        text: Option<&SharedString>,
+        stops: &Stops,
+        cx: &mut Context<Root>,
+    ) {
         let format = Format::of(path).filter(|format| PANEL_FORMATS.contains(&format.id));
         let Some((format, text)) = format.zip(text) else {
             *self = Self::default();
@@ -75,8 +84,17 @@ impl PanelView {
         if self.of.as_ref().is_some_and(same) {
             return;
         }
+        let before = (self.view())
+            .filter(|_| self.of.as_ref().is_some_and(|(read_path, _)| read_path == path))
+            .and_then(|view| view.drawn().downcast::<JsonPane>().ok());
         self.read = match (format.read)(text.as_bytes().to_vec()) {
-            Contents::Json(document) => Some(Ok(View::json(document, cx))),
+            Contents::Json(document) => match before {
+                Some(pane) => {
+                    pane.update(cx, |pane, cx| pane.read_again(Tree::new(document), cx));
+                    self.read.take()
+                }
+                None => Some(Ok(View::json(document, stops.clone(), false, cx))),
+            },
             Contents::OnlyText { why, .. } => Some(Err(why.into())),
             _ => None,
         };
