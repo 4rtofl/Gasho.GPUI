@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 #[cfg(feature = "canary")]
-use gasho_gpui::state::ANTIGRAVITY;
+use gasho_gpui::state::{ANTIGRAVITY, QWEN};
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
 use serde_json::{Value, json};
 
@@ -36,7 +36,10 @@ fn form<'a>(app: &'a mut TestAppContext, url: &str) -> (Entity<Root>, &'a mut Vi
             json!({
                 "id": id, "name": id, "connected": true, "canLaunch": true, "daemonVersion": "1.99.0",
                 "folders": ["/repo"], "canLaunchOrchestration": takes, "canLaunchAgentModel": takes,
-                "agents": {"codex": agent("gpt-6", "GPT-6"), "antigravity": agent("gemini-4-pro", "Gemini 4 Pro")},
+                "agents": {
+                    "codex": agent("gpt-6", "GPT-6"), "antigravity": agent("gemini-4-pro", "Gemini 4 Pro"),
+                    "qwen": agent("qwen4-coder", "Qwen4 Coder")
+                },
                 "modelCatalog": [
                     {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)"},
                     {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5"}
@@ -129,6 +132,38 @@ fn the_form_has_the_switch_off_only_where_gasho_daemon_takes_orchestration() {
     settle(&root, cx);
     assert!(cx.debug_bounds(SWITCH).is_some());
     assert!(!on(&root, cx));
+}
+
+// 完了の条件 1 for Qwen Code, which gasho-daemon starts no orchestrator of: the switch is not there, and what was
+// switched on for another agent is not asked for.
+#[cfg(feature = "canary")]
+#[test]
+fn qwen_code_has_no_switch_and_starts_without_orchestration_also_once_it_was_on() {
+    let (url, next) = ws_hub(&["session.launch"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = form(&mut app, &url);
+    press(&root, cx, SWITCH);
+    assert!(cx.debug_bounds(MODELS).is_some());
+
+    root.update(cx, |root, cx| root.pick_launch_agent(QWEN, cx));
+    settle(&root, cx);
+    assert!(cx.debug_bounds("launch").is_some());
+    assert!(cx.debug_bounds(SWITCH).is_none());
+    assert!(cx.debug_bounds(MODELS).is_none());
+    assert!(stops_between(&root, cx).is_empty(), "nor does Tab come to them");
+    let mut want = as_before();
+    want["agent"] = json!(QWEN);
+    let (sent, id) = launched(&root, cx, &next);
+    assert_eq!(sent, want);
+
+    // Another agent has it as it was left.
+    refused(&root, cx, &id);
+    root.update(cx, |root, cx| root.pick_launch_agent(CODEX, cx));
+    settle(&root, cx);
+    assert!(cx.debug_bounds(SWITCH).is_some());
+    want["agent"] = json!(CODEX);
+    want["orchestration"] = json!(true);
+    assert_eq!(launched(&root, cx, &next).0, want);
 }
 
 // 完了の条件 2.
@@ -232,6 +267,21 @@ fn trusting_the_folder_keeps_orchestration_and_the_model_and_changing_them_takes
     assert!(!asked(&root, cx));
 }
 
+/// What Tab comes to in the form after the agent and before the folder.
+#[cfg(feature = "canary")]
+fn stops_between(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<Stop> {
+    root.read_with(cx, |root, cx| {
+        let stops: Vec<Stop> = (root.dialog_stops(cx).expect("the form is open").into_iter())
+            .map(|(stop, _)| stop)
+            .collect();
+        let at = |control: Control| {
+            let control = Stop::Control(control);
+            stops.iter().position(|stop| *stop == control).unwrap()
+        };
+        stops[at(Control::LaunchAgent) + 1..at(Control::LaunchFolder)].to_vec()
+    })
+}
+
 // Tab goes through them after the agent and before the folder, as they show; not to the model while it is off.
 #[cfg(feature = "canary")]
 #[test]
@@ -239,22 +289,10 @@ fn tab_comes_to_the_switch_and_then_the_model() {
     let (url, _next) = ws_hub(&["session.launch"]);
     let mut app = TestAppContext::single();
     let (root, cx) = form(&mut app, &url);
-    let between = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, cx| {
-            let stops: Vec<Stop> = (root.dialog_stops(cx).expect("the form is open").into_iter())
-                .map(|(stop, _)| stop)
-                .collect();
-            let at = |control: Control| {
-                let control = Stop::Control(control);
-                stops.iter().position(|stop| *stop == control).unwrap()
-            };
-            stops[at(Control::LaunchAgent) + 1..at(Control::LaunchFolder)].to_vec()
-        })
-    };
-    assert_eq!(between(&root, cx), [Stop::Control(Control::LaunchOrchestration)]);
+    assert_eq!(stops_between(&root, cx), [Stop::Control(Control::LaunchOrchestration)]);
     press(&root, cx, SWITCH);
     assert_eq!(
-        between(&root, cx),
+        stops_between(&root, cx),
         [
             Stop::Control(Control::LaunchOrchestration),
             Stop::Control(Control::LaunchModel)

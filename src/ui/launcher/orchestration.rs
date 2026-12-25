@@ -3,12 +3,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! orchestration (4rtofl/Gasho.Epic#1735), Gasho Canary's: the launch form's 「オーケストレーション」, which starts the
-//! session as an orchestrator, and the model that one starts with, where gasho-daemon takes it
-//! ([`MachineInfo::can_launch_orchestration`]). The orchestrator's agent and account are the form's own.
+//! session as an orchestrator, and the model that one starts with, where gasho-daemon takes it ([`can_orchestrate`]).
+//! The orchestrator's agent and account are the form's own.
 
 use gasho_gpui::launch::{Orchestration, form_account};
 use gasho_gpui::state::MachineInfo;
-use gasho_gpui::trial::orchestration::{ModelChoice, commander};
+use gasho_gpui::trial::orchestration::{ModelChoice, can_orchestrate, commander};
 use gasho_gpui::usage::now_ms;
 use gpui::{Context, Div, Stateful, div, prelude::*};
 
@@ -43,7 +43,7 @@ pub(in crate::ui) fn asked(live: &Live, launcher: &Launcher, machine: &MachineIn
 }
 
 pub(in crate::ui) fn stops(live: &Live, launcher: &Launcher, machine: &MachineInfo) -> Vec<(Stop, bool)> {
-    if !machine.can_launch_orchestration {
+    if !can_orchestrate(machine, launcher.effective_agent(machine, live)) {
         return vec![];
     }
     let free = !launcher.busy();
@@ -55,7 +55,7 @@ pub(in crate::ui) fn stops(live: &Live, launcher: &Launcher, machine: &MachineIn
 }
 
 pub(in crate::ui) fn render(live: &Live, launcher: &Launcher, machine: &MachineInfo, drawn: &Drawn) -> Option<Div> {
-    if !machine.can_launch_orchestration {
+    if !can_orchestrate(machine, launcher.effective_agent(machine, live)) {
         return None;
     }
     let (on, free) = (launcher.orchestration.on, !drawn.busy);
