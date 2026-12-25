@@ -336,6 +336,8 @@ fn a_character_the_font_has_of_no_shape_is_told_apart_unless_it_has_none_in_any_
         ("CB", &[true][..]),
         // A joiner, and a mark of the direction.
         ("\u{200d}A\u{200e}", &[true; 3][..]),
+        // What a picture leaves in a text it is copied from.
+        ("A\u{fffc}", &[true; 2][..]),
         // One the font lacks, and what says that it is drawn in color.
         ("☀\u{fe0f}", &[false, true][..]),
         // One of Thai, which is set as two.

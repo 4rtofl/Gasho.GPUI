@@ -1965,12 +1965,17 @@ mod window {
         let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &["", "A"]));
         tab_until(&root, cx, |at| at == "viewer:close");
         let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
-        cx.simulate_event(ScrollEvent {
-            position: pane.center(),
-            delta: ScrollDelta::Pixels(point(px(0.), px(-1000.))),
-            ..ScrollEvent::default()
-        });
-        redraw(&root, cx);
+        let mut scroll = |x: f32, y: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: pane.center(),
+                delta: ScrollDelta::Pixels(point(px(x), px(y))),
+                ..ScrollEvent::default()
+            });
+            redraw(&root, cx);
+            font_scrolled(&root, cx)
+        };
+        assert_eq!(scroll(-1000., 0.), px(0.), "a move across is none down");
+        assert!(scroll(0., -1000.) > px(0.));
         let field = |cx: &mut VisualTestContext| cx.debug_bounds("font-field").expect("the field is drawn");
         assert!(field(cx).bottom() < pane.top(), "it is scrolled out of view");
 
