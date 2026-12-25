@@ -6,7 +6,8 @@
 //! that rises from 200 Hz, at half the loudest, and at a twentieth of it from the middle on.
 
 use super::super::formats::{Contents, Format};
-use super::{MAX_PEAKS, PART, RUN, drawn, samples, tell_one_length};
+use super::mend::mend;
+use super::{MAX_PEAKS, PART, RUN, drawn, samples};
 
 const FILES: [(&str, &[u8]); 4] = [
     ("tone.mp3", include_bytes!("../../../../tests/fixtures/audio/tone.mp3")),
@@ -123,7 +124,7 @@ fn an_m4a_that_tells_the_length_of_each_packet_is_read_as_one_that_tells_it_once
     bytes.splice(table..table + 16, lengths);
     assert_eq!(read("a.m4a", &bytes, 1), read("a.m4a", tone, 1));
 
-    tell_one_length(&mut bytes);
+    mend(&mut bytes);
     assert_eq!(
         bytes[table - 4..table + 8],
         [1, PACKETS, 1024].map(u32::to_be_bytes).concat(),
