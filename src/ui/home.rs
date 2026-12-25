@@ -43,6 +43,7 @@ use super::badge;
 use super::focus_ring::{self, FocusRingExt};
 use super::heatmap::activity_heatmap;
 use super::icons::icon;
+use super::info_tip::{InfoTip, info_tip_at};
 use super::pages;
 use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
@@ -97,6 +98,9 @@ const TILE_IDS: [&str; 12] = [
 const HEATMAP: &str = "token-heatmap";
 /// What the heatmap shows, rather than what kind of chart it is.
 const HEATMAP_TITLE: &str = "トークンの使用量";
+const BREAKDOWN_TITLE: &str = "トークンの内訳（過去24時間）";
+/// The widest the bubble of a tile's 「i」 is.
+const TIP_WIDTH: f32 = 250.;
 
 /// The tiles that take the focus themselves, before the handle they are moved by: the number tiles with a trend, and
 /// the heatmap.
@@ -635,11 +639,27 @@ pub fn render_home(
             reduced,
         ),
     ));
+    // What the numbers of the tile `id` are, beside its title while it has any.
+    let tip = |id: &'static str, title: &str, says: &'static str| {
+        let focus = buttons.borrow_mut().button(id, format!("info-tip-{id}"), cx);
+        info_tip_at(id, title, says, Some(&focus), cx).max_width(TIP_WIDTH)
+    };
+    let breakdown_tip = (tokens.total > 0).then(|| {
+        tip(
+            "token-breakdown",
+            BREAKDOWN_TITLE,
+            "キャッシュからの読み込みは、それまでの会話を毎回読み直した分です。",
+        )
+    });
+    let used = (live.machines.token_days.iter())
+        .flat_map(|machines| machines.values())
+        .any(|days| days.iter().any(|day| day.1 > 0));
+    let heatmap_tip = used.then(|| tip(HEATMAP, HEATMAP_TITLE, dashboard::heatmap_note(&live.machines.list)));
     tiles.push((
         Size::Medium,
         false,
         "token-breakdown",
-        tile(Some(("cpu", "トークンの内訳（過去24時間）")))
+        tipped_tile(("cpu", BREAKDOWN_TITLE), breakdown_tip)
             .child(render_breakdown(&tokens, tile_inner(Size::Medium)))
             .into_any_element(),
     ));
@@ -647,7 +667,7 @@ pub fn render_home(
         Size::Large,
         false,
         HEATMAP,
-        tile(Some(("calendar-days", HEATMAP_TITLE)))
+        tipped_tile(("calendar-days", HEATMAP_TITLE), heatmap_tip)
             .debug_selector(|| format!("home-titled-{HEATMAP_TITLE}"))
             .child(render_heatmap(live, now, |days, end| {
                 activity_heatmap(days, end, root.home_tiles.cards[HEATMAP].clone(), reduced)
@@ -855,20 +875,27 @@ pub fn render_home(
 
 /// A tile under its title, if it has one.
 fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
-    tile_surface().p_4().when_some(title, |b, (name, title)| {
-        b.child(
-            div()
-                .mb_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(NEUTRAL_100())
-                .child(icon(name, 16., NEUTRAL_500()))
-                .child(title),
-        )
-    })
+    match title {
+        Some(title) => tipped_tile(title, None),
+        None => tile_surface().p_4(),
+    }
+}
+
+/// A tile under its icon and title, beside which the 「i」 `tip` says more of it.
+fn tipped_tile((name, title): (&'static str, &'static str), tip: Option<InfoTip>) -> gpui::Div {
+    tile_surface().p_4().child(
+        div()
+            .mb_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(NEUTRAL_100())
+            .child(icon(name, 16., NEUTRAL_500()))
+            .child(title)
+            .children(tip),
+    )
 }
 
 /// The fill of a meter, `share` of its track, which moves as the share changes.
@@ -1745,13 +1772,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                 ),
             )
     }));
-    let kinds = div().flex().flex_col().gap_3().child(whole).child(legend).child(
-        div()
-            .text_size(px(11.))
-            .leading_relaxed()
-            .text_color(MUTED_FG())
-            .child("キャッシュからの読み込みは、それまでの会話を毎回読み直した分です。"),
-    );
+    let kinds = div().flex().flex_col().gap_3().child(whole).child(legend);
     // Side by side from 576 wide (`@xl`).
     div()
         .grid()
@@ -1762,8 +1783,8 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// The heatmap of the tokens per day, which `draw` draws from the days up to today, with the note on how the days are
-/// told; or why there is none yet.
+/// The heatmap of the tokens per day, which `draw` draws from the days up to today; or why there is none yet. How the
+/// days are told is said by the 「i」 beside its title.
 fn render_heatmap(
     live: &Live,
     now: f64,
@@ -1780,19 +1801,7 @@ fn render_heatmap(
             "日ごとのトークン数を送る gasho-daemon がありません。gasho-daemon を更新すると、ここに出ます。"
         });
     }
-    div()
-        .flex()
-        .flex_col()
-        .child(draw(days, token_day_of(now)))
-        .child(
-            div()
-                .debug_selector(|| "heatmap-note".into())
-                .mt_2()
-                .text_size(px(11.))
-                .text_color(MUTED_FG())
-                .child(dashboard::heatmap_note(&live.machines.list)),
-        )
-        .into_any_element()
+    draw(days, token_day_of(now))
 }
 
 /// The key a row of a session's screen operations in a row is kept open by: its first call, which stays as later ones

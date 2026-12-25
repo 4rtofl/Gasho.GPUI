@@ -1118,7 +1118,7 @@ impl Root {
         }
         self.sync_comment_field(window, cx);
         if self.page_select_open() && !self.browser.focus.is_focused(window) {
-            self.end_select(false, cx);
+            self.answer_select(false);
         }
         if self.browser.editing && !self.browser.address.focus_handle(cx).is_focused(window) {
             self.browser.editing = false;
