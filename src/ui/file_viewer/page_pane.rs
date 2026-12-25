@@ -892,10 +892,12 @@ mod tests {
         assert_eq!(wait(&mut pane), [0]);
         assert_eq!(pane.said(0).as_deref(), Some("描いています…"));
         // From where it is white to the bottom of the box, on a page 12 pixels down.
-        let white = pane.white(0).expect("nothing is drawn there");
+        let [white] = pane.white(0)[..] else {
+            panic!("{:?}", pane.white(0));
+        };
         assert_eq!((white.y, white.y + white.height), (under.y as f32, 2988.));
         draw(&mut pane, under);
-        assert!(pane.white(0).is_none() && pane.said(0).is_none());
+        assert!(pane.white(0).is_empty() && pane.said(0).is_none());
         // Nor of a part that could not be drawn, out of the box.
         pane.failed.push((0, under.scale, "だめだった。"));
         assert_eq!(pane.said(0), None);
@@ -907,7 +909,7 @@ mod tests {
         pane.drawn.clear();
         draw(&mut pane, page);
         pane.view.zoom = Zoom::At(5.);
-        assert!(pane.white(0).is_none() && pane.said(0).is_none());
+        assert!(pane.white(0).is_empty() && pane.said(0).is_none());
     }
 
     #[test]
@@ -918,23 +920,19 @@ mod tests {
             panic!("{:?}", pane.near(0.));
         };
         pane.failed.push((0, above.scale, "だめだった。"));
-        let said_on = |pane: &PagePane| pane.said_on(&pane.layout().unwrap(), 0).map(|(_, on, room)| (on, room));
-        // The one with more of it in the box.
+        let said_on = |pane: &PagePane| pane.said_on(0).map(|(_, on, room)| (on, room));
         let (on, room) = said_on(&pane).expect("both are white");
-        assert_eq!((on.y, on.height, room), (under.y as f32, 2988. - under.y as f32, 48.));
+        assert_eq!((on.y, on.height, room), (2388., 600., 48.));
 
+        // Only the end of the one above: a line, less than one, and what two zooms round otherwise.
         draw(&mut pane, under);
-        let end = 12. + above.height as f32;
-        pane.scroll.set_offset(point(px(0.), px(30. - end)));
-        let (on, room) = said_on(&pane).expect("a line of it is seen");
-        assert!(
-            (on.height - 30.).abs() < 0.1 && (room - 5.).abs() < 0.1,
-            "{on:?} {room}"
-        );
-        pane.scroll.set_offset(point(px(0.), px(10. - end)));
-        assert!(pane.said(0).is_some() && said_on(&pane).is_none(), "no line of it is");
-
-        // Beside each other: one letter over the other in a narrow one.
+        for (seen, is_said) in [(30., true), (10., false), (1., false)] {
+            let end = 12. + above.height as f32;
+            pane.scroll.set_offset(point(px(0.), px(seen - end)));
+            let on = said_on(&pane).map(|(on, room)| (on.height.round(), room.round()));
+            assert_eq!(on, is_said.then_some((30., 5.)), "{seen}");
+        }
+        // Of one beside the other, too narrow for more than a letter to a line.
         for (seen, is_said) in [(200., true), (40., false)] {
             pane.drawn.clear();
             pane.scroll
@@ -945,16 +943,44 @@ mod tests {
             let on = said_on(&pane).map(|(on, _)| on.width.round());
             assert_eq!(on, is_said.then_some(seen), "{seen}");
         }
+    }
 
-        // All of a page as narrow, also where the screen's pixels round its width otherwise.
-        for (device, zoom, points, wide) in [(1., 1., 60., 80.), (1.25, 0.33, 200., 88.)] {
-            pane.sheets = Sheets::new(vec![PageSize {
-                width: points,
-                height: 200.,
-            }]);
-            (pane.view.zoom, pane.view.device) = (Zoom::At(zoom), device);
-            pane.failed = vec![(0, pane.near(0.)[0].scale, "だめだった。")];
-            assert_eq!(said_on(&pane).map(|(on, _)| on.width.round()), Some(wide), "{points}");
+    #[test]
+    fn why_a_page_is_not_drawn_again_is_said_under_what_was_drawn_for_another_zoom() {
+        let mut pane = pane(1, 1., 0.);
+        let scale = pane.near(0.)[0].scale;
+        pane.failed.push((0, scale, "だめだった。"));
+        // The top of it, 355 pixels high here. Then all of it, which nothing is white under.
+        for (height, on_top, room) in [(1065, 355., 48.), (3300, 0., 12.)] {
+            let larger = Part {
+                page: 0,
+                scale: scale * 3.,
+                x: 0,
+                y: 0,
+                width: 2400,
+                height,
+            };
+            pane.drawn.clear();
+            draw(&mut pane, larger);
+            let (_, on, is) = pane.said_on(0).expect("it is said");
+            assert_eq!((on.y.round(), (on.y + on.height).round(), is), (on_top, 588., room));
+        }
+    }
+
+    #[test]
+    fn what_is_said_of_a_page_is_said_in_full_or_not_at_all() {
+        let mut pane = pane(1, 1., 0.);
+        // A business card.
+        pane.sheets = Sheets::new(vec![PageSize {
+            width: 258.,
+            height: 156.,
+        }]);
+        // Of 172 by 104 pixels, for four lines of ten letters; and of 86 by 52.
+        for (zoom, room) in [(0.5, Some(12.)), (0.25, None)] {
+            pane.view.zoom = Zoom::At(zoom);
+            pane.failed = vec![(0, pane.near(0.)[0].scale, why_not(&Failure::TimedOut))];
+            assert!(pane.said(0).is_some());
+            assert_eq!(pane.said_on(0).map(|(_, _, room)| room.round()), room, "{zoom}");
         }
     }
 

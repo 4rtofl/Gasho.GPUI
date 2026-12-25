@@ -434,6 +434,28 @@ mod tests {
     }
 
     #[test]
+    fn what_covers_leave_of_an_area_is_all_that_is_beside_them() {
+        let rect = |[x, y, width, height]: [f32; 4]| Rect { x, y, width, height };
+        let area = rect([10., 10., 100., 200.]);
+        let left = |covers: &[[f32; 4]]| area.left_by(covers.iter().copied().map(rect));
+        assert_eq!(left(&[]), [area]);
+        assert_eq!(left(&[[200., 0., 50., 50.]]), [area], "one that is not over it");
+        assert_eq!(left(&[[0., 0., 500., 60.]]), [rect([10., 60., 100., 150.])]);
+        // In a corner: under it and beside it, each as far as it goes.
+        let corner = [0., 0., 40., 60.];
+        let (under, beside) = (rect([10., 60., 100., 150.]), rect([40., 10., 70., 200.]));
+        assert_eq!(left(&[corner]), [under, beside]);
+        // And in the one opposite.
+        let opposite = [40., 60., 100., 200.];
+        assert_eq!(
+            left(&[corner, opposite]),
+            [rect([10., 60., 30., 150.]), rect([40., 10., 70., 50.])]
+        );
+        // All of it, but for what two zooms round otherwise.
+        assert_eq!(left(&[[0., 0., 109., 500.]]), []);
+    }
+
+    #[test]
     fn what_is_seen_of_a_page_is_what_of_it_is_in_the_box() {
         let sheets = Sheets::new(vec![A4; 3]);
         let layout = at(&sheets, 2.);
