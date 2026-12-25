@@ -471,6 +471,11 @@ fn reports_device_api_authentication_and_json_errors() {
             403,
             Error::Other("Gasho サーバーが 403 を返しました: access denied".into()),
         ),
+        // Told apart: the device is gone (4rtofl/Gasho.Epic#1753).
+        (
+            404,
+            Error::NotFound("Gasho サーバーが 404 を返しました: access denied".into()),
+        ),
     ] {
         let server = Server::start(move |_| Reply::json(status, r#"{"error":"access denied"}"#));
         let agent = hub::agent();
