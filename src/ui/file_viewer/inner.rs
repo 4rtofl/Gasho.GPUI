@@ -109,7 +109,7 @@ pub(in crate::ui) fn close_inner(detail: &mut Detail) -> bool {
         holder.pressed |= viewing.open.take().is_some_and(|closed| closed.pressed);
         viewing.open = Some(holder);
     }
-    viewing.back = match &viewing.open {
+    viewing.to_focus = match &viewing.open {
         Some(FileViewer {
             stage: Stage::Archive(pane),
             ..
@@ -250,6 +250,8 @@ impl Root {
             holder.pressed |= pressed;
         }
         viewing.image = Some(key.clone());
+        // The other buttons go with what was said while it was read.
+        viewing.to_focus = Some("close".into());
         detail.media.make_mut().insert(key.clone(), MediaEntry::Loaded(image));
         detail.attached = Some(AttachedViewer::new(key, name, true));
     }

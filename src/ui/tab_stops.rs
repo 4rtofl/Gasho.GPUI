@@ -561,16 +561,18 @@ impl Root {
     }
 
     /// Moves the focus to the first control of an image or a file as it opens over the window, and back to what had it as
-    /// it closes, as gasho-web's dialog does; as one opened from another file closes, to what opened it there.
+    /// it closes, as gasho-web's dialog does; as one opened from another file comes or closes, to a control there.
     pub(super) fn sync_viewer_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = window.focused(cx).unwrap_or_else(|| self.focus.clone());
+        // What is over the Viewer keeps the keys until it closes.
+        let covered = self.palette.is_some() || self.modal_open();
         let Some(detail) = self.detail_mut() else {
             return;
         };
         if detail.viewing() {
             if detail.viewer_opener.is_some() {
-                if let Some(opener) = super::trial::inner_file_opener(detail) {
-                    window.focus(&detail.viewer_stops.get(opener, cx), cx);
+                if !covered && let Some(control) = super::trial::file_viewer_focus(detail) {
+                    window.focus(&detail.viewer_stops.get(control, cx), cx);
                 }
                 return;
             }

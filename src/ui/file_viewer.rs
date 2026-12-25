@@ -73,8 +73,8 @@ pub(super) struct FileViewing {
     under: Vec<FileViewer>,
     /// The image opened from the file open, by its key among the images of the conversation.
     image: Option<String>,
-    /// The control to give the keys back to, as what was opened from it closes.
-    back: Option<SharedString>,
+    /// The control to give the keys to: the one that opened what has closed, or the first of an image that has come.
+    to_focus: Option<SharedString>,
     panel: Option<PanelFile>,
 }
 
@@ -228,12 +228,12 @@ pub(super) fn close(detail: &mut Detail) {
     close_image(detail);
     detail.file_viewing.open = None;
     detail.file_viewing.under.clear();
-    detail.file_viewing.back = None;
+    detail.file_viewing.to_focus = None;
 }
 
-/// The control in the Viewer that a file closed since was opened by, once.
-pub(super) fn back(detail: &mut Detail) -> Option<SharedString> {
-    detail.file_viewing.back.take()
+/// The control in the Viewer to give the keys to, once: [`FileViewing::to_focus`].
+pub(super) fn take_focus(detail: &mut Detail) -> Option<SharedString> {
+    detail.file_viewing.to_focus.take()
 }
 
 impl Root {

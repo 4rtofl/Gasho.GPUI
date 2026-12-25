@@ -36,9 +36,10 @@ pub(in crate::ui) fn close_inner_file(detail: &mut Detail) -> bool {
     viewer::close_inner(detail)
 }
 
-/// The control of the Viewer such a file was opened by, once it has closed.
-pub(in crate::ui) fn inner_file_opener(detail: &mut Detail) -> Option<SharedString> {
-    viewer::back(detail)
+/// The control of the Viewer to give the keys to, once: the one such a file was opened by, as it closes, or the first
+/// of such an image, as it comes.
+pub(in crate::ui) fn file_viewer_focus(detail: &mut Detail) -> Option<SharedString> {
+    viewer::take_focus(detail)
 }
 
 pub(in crate::ui) fn file_viewer(

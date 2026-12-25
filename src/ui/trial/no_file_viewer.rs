@@ -28,7 +28,7 @@ pub(in crate::ui) fn close_inner_file(_: &mut Detail) -> bool {
     false
 }
 
-pub(in crate::ui) fn inner_file_opener(_: &mut Detail) -> Option<SharedString> {
+pub(in crate::ui) fn file_viewer_focus(_: &mut Detail) -> Option<SharedString> {
     None
 }
 
