@@ -35,7 +35,8 @@ const OLD: &[u8] = include_bytes!("../../../../tests/fixtures/font/old.ttf");
 const CYRILLIC: &[u8] = include_bytes!("../../../../tests/fixtures/font/cyrillic.ttf");
 /// With two letters of Hebrew, after a sign and two marks that go on a letter.
 const MARKS: &[u8] = include_bytes!("../../../../tests/fixtures/font/marks.ttf");
-/// With images of 8px as well: one of nothing for the space, one beside the outline of A, and one alone for B.
+/// With images of 8px as well: one of nothing for the space, one beside the outline of A, and one alone for B, which is
+/// also what C, of no shape, and B are set as together.
 const IMAGES: &[u8] = include_bytes!("../../../../tests/fixtures/font/images.ttf");
 /// With an A of 1000 lines, B, and an f that has colors in an SVG as well.
 const DECORATED: &[u8] = include_bytes!("../../../../tests/fixtures/font/decorated.ttf");
@@ -328,18 +329,18 @@ fn a_letter_with_a_mark_the_font_lacks_is_told_apart_whatever_table_the_font_has
 
 // As some fonts have the kanji and the signs they were not drawn for.
 #[test]
-fn a_character_the_font_has_of_no_shape_is_told_apart_unless_it_is_a_space() {
-    // The images it has are told of no more, one of which was all of its B.
-    let mut bytes = IMAGES.to_vec();
-    let table = (bytes.windows(4).position(|tag| tag == b"EBLC")).expect("it has images");
-    bytes[table..table + 4].copy_from_slice(b"EBLX");
-    let drawn = |typed: &str| -> Vec<bool> {
-        let line = &font(&bytes, typed).specimen.lines[0];
-        line.glyphs.iter().map(|glyph| glyph.outline.is_some()).collect()
-    };
-    assert_eq!(drawn("A B"), [true, true, false]);
-    // A joiner and a mark of the direction are of no shape in any font.
-    assert!(!drawn("\u{200d}A\u{200e}").contains(&false));
+fn a_character_the_font_has_of_no_shape_is_told_apart_unless_it_has_none_in_any_font() {
+    for (text, expected) in [
+        ("A C", &[true, true, false][..]),
+        // Drawn as an image with the next, as the digits of the fonts of emoji are.
+        ("CB", &[true][..]),
+        // A joiner, and a mark of the direction.
+        ("\u{200d}A\u{200e}", &[true; 3][..]),
+    ] {
+        let line = &font(IMAGES, text).specimen.lines[0];
+        let drawn: Vec<bool> = line.glyphs.iter().map(|glyph| glyph.outline.is_some()).collect();
+        assert_eq!(drawn, expected, "{text:?}");
+    }
 }
 
 // Condition 5.
