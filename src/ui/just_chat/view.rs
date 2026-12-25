@@ -10,6 +10,7 @@
 
 use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::local_time;
+use gasho_gpui::plugin::installed_builtin;
 use gasho_gpui::state::agent_name;
 use gpui::Div;
 
@@ -72,7 +73,13 @@ pub(super) fn by_day<T>(chats: Vec<(f64, T)>, now: f64, offset: i64) -> Vec<(Day
 
 pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Context<Root>) -> AnyElement {
     let state = &live.chat;
-    let enabled = JUST_CHAT.installed(&live.machines.plugins).is_some();
+    let plugins = &live.machines.plugins;
+    if state.snapshot
+        && let Err(why) = installed_builtin(plugins, JUST_CHAT.id(), JUST_CHAT.api())
+    {
+        let name = plugins.iter().find(|info| info.id == JUST_CHAT.id());
+        return stopped_page(name.map_or("Just Chat", PluginInfo::name), why, &state.stops, cx);
+    }
     let online = state.snapshot && matches!(live.link, Link::Online);
     let narrow = sidebar::is_narrow(window_width);
     let wide = window_width >= reply_card::WIDE;
@@ -85,35 +92,35 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
         Page::Chat(key) => state.chat(key).map(|chat| (key, chat)),
         _ => None,
     };
-    let main = if !enabled && state.snapshot {
-        notice("Just Chat の組み込み画面を利用できません。")
-    } else {
-        match (&state.page, open) {
-            // The chat open and the list go on showing while the connection is lost.
-            (_, Some((key, chat))) => chat_view(root, live, key, chat, online, narrow, wide, cx),
-            _ if !online && live.list_unread => {
-                let unread = div().debug_selector(|| "chat-list-unread".into());
-                notice_of(unread.child(pages::LIST_UNREAD)).into_any_element()
-            }
-            _ if !online => notice("Gasho サーバーへの接続を待っています…"),
-            (Page::Chat(key), None) => {
-                let waiting = machine(live, &key.machine)
-                    .is_some_and(|m| can_start(m) && source_problem(live, m).is_none())
-                    && !state.lists.contains_key(&key.machine);
-                note(if waiting {
-                    "読み込み中…"
-                } else {
-                    "このチャットは見つかりません。削除されたか、その working server がオフラインです。"
-                })
-            }
-            (Page::New, _) => start_screen(live, online, narrow, cx),
-            (Page::Latest | Page::List, _) if !all_read => note("読み込み中…"),
-            (Page::Latest | Page::List, _) => start_screen(live, online, narrow, cx),
+    let main = match (&state.page, open) {
+        // The chat open and the list go on showing while the connection is lost.
+        (_, Some((key, chat))) => chat_view(root, live, key, chat, online, narrow, wide, cx),
+        _ if !online && live.list_unread => {
+            let unread = div().debug_selector(|| "chat-list-unread".into());
+            notice_of(unread.child(pages::LIST_UNREAD)).into_any_element()
         }
+        _ if !online => notice("Gasho サーバーへの接続を待っています…"),
+        (Page::Chat(key), None) => {
+            let waiting = machine(live, &key.machine)
+                .is_some_and(|m| can_start(m) && source_problem(live, m).is_none())
+                && !state.lists.contains_key(&key.machine);
+            note(if waiting {
+                "読み込み中…"
+            } else {
+                "このチャットは見つかりません。削除されたか、その working server がオフラインです。"
+            })
+        }
+        (Page::New, _) => start_screen(live, online, narrow, cx),
+        (Page::Latest | Page::List, _) if !all_read => note("読み込み中…"),
+        (Page::Latest | Page::List, _) => start_screen(live, online, narrow, cx),
     };
     // Narrow, the right is shown in the list's place while a chat is open or a new one is being started.
     let main_alone = open.is_some() || state.page == Page::New;
-    let chats = if enabled { listed(live) } else { Vec::new() };
+    let chats = if JUST_CHAT.installed(plugins).is_some() {
+        listed(live)
+    } else {
+        Vec::new()
+    };
     div()
         .flex()
         .size_full()
@@ -124,6 +131,53 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
         .when(!narrow || main_alone, |b| {
             b.child(div().flex().flex_col().flex_1().min_w_0().min_h_0().child(main))
         })
+        .into_any_element()
+}
+
+/// The Chat while its plugin does not run, `why`, as gasho-web's `Still` in the place of a plugin's page that is not
+/// there: without the list, which would say that there are no chats, and what starts one. They are there again once it
+/// runs.
+fn stopped_page(name: &str, why: &str, stops: &Stops, cx: &Context<Root>) -> AnyElement {
+    let plugins = div()
+        .id("chat-plugins")
+        .debug_selector(|| "chat-plugins".into())
+        .relative()
+        .underline()
+        .cursor_pointer()
+        .hover_now(|b| b.text_color(FOREGROUND()))
+        .on_click(cx.listener(|root, _, _, cx| root.go(Route::Plugins, cx)))
+        .child("プラグインの画面");
+    div()
+        .debug_selector(|| "chat-stopped".into())
+        .mx_auto()
+        .w_full()
+        .max_w(px(768.))
+        .p_6()
+        .tw_text_sm()
+        .text_color(MUTED_FG())
+        .child(
+            div()
+                .mb_2()
+                .tw_text_xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(FOREGROUND())
+                .child(name.to_owned()),
+        )
+        .child(why.to_owned())
+        .child(
+            div()
+                .mt_2()
+                .flex()
+                .flex_wrap()
+                .child(link(
+                    plugins,
+                    &stops.stop("chat-plugins", cx),
+                    act(cx, |root, _, cx| root.go(Route::Plugins, cx)),
+                ))
+                // In two, for a narrow window to break it between them.
+                .child("で、入っているプラグインと、")
+                .child("その状態を見られます。"),
+        )
         .into_any_element()
 }
 

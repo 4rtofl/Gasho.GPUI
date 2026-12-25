@@ -1747,6 +1747,62 @@ mod tests {
         }
     }
 
+    // 4rtofl/Gasho.GPUI#866 (10): stopped by gasho-hub while its screen is open, the Chat says why and what to do, once,
+    // as gasho-web's page of a plugin does, in the place of its list, which would say that there are no chats. Updated, it
+    // has them again. With a gasho-hub that runs the one of the old make still (6), it goes on as before.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stopped_by_gasho_hub_the_chat_says_why_in_the_place_of_its_list() {
+        use crate::ui::detail::layer_tests::Written;
+        use gasho_gpui::plugin::OLD_MAKE_NOTE;
+
+        let old = json!({ "id": "just-chat", "enabled": true, "hash": "h", "daemon": { "machine": { "state": "running" } },
+            "manifest": { "name": "Just Chat", "version": "1.3.0", "api": "1.30", "web": { "js": "web.js" },
+                "daemon": { "js": "daemon.js" } } });
+        let stopped = |why: &str| {
+            json!({ "id": "just-chat", "enabled": true, "error": why,
+                "manifest": { "name": "Just Chat", "version": "1.3.0", "api": "1.30" } })
+        };
+        let updated = json!({ "id": "just-chat", "enabled": true, "hash": "i",
+            "daemon": { "machine": { "state": "running" } },
+            "manifest": { "name": "Just Chat", "version": "1.5.0", "api": "2.2",
+                "wasm": { "api": "2.2", "daemon": "daemon.wasm" } } });
+        for (width, page, list) in [
+            (1200., Page::Latest, true),
+            (402., Page::List, true),
+            (402., Page::New, false),
+        ] {
+            let written = std::sync::Arc::new(Written::default());
+            let mut app =
+                gpui::TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+            let (root, cx) = chat_window(&mut app, width, page);
+            let shows = |plugin: &Value, cx: &mut gpui::VisualTestContext| {
+                root.update(cx, |root, _| {
+                    let live = root.chat_live().unwrap();
+                    live.link = Link::Online;
+                    live.machines.plugins = vec![serde_json::from_value(plugin.clone()).unwrap()];
+                });
+                written.clear();
+                redraw(&root, cx);
+                ["chat-stopped", "chat-new", "chat-row/machine/new"].map(|id| cx.debug_bounds(id).is_some())
+            };
+            assert_eq!(shows(&old, cx), [false, list, list], "{width}");
+            for why in [OLD_MAKE_NOTE, "ほかのわけ。"] {
+                assert_eq!(shows(&stopped(why), cx), [true, false, false], "{width}: {why}");
+                assert!(written.drew(why), "{width}: {why}");
+                assert!(!written.drew("チャットはまだありません。"));
+            }
+            assert_eq!(shows(&updated, cx), [false, list, list], "{width}: updated");
+
+            shows(&stopped(OLD_MAKE_NOTE), cx);
+            let link = cx.debug_bounds("chat-plugins").expect("the link").center();
+            cx.simulate_click(link, gpui::Modifiers::none());
+            root.update(cx, |root, _| {
+                assert_eq!(root.chat_live().unwrap().route, Route::Plugins)
+            });
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[gpui::test]
     fn a_narrow_window_shows_the_list_or_the_chat_and_the_arrow_goes_back_to_the_list(app: &mut gpui::TestAppContext) {

@@ -5,6 +5,7 @@
 //! The views at the end of the latest reply's card and of the conversation in a window (4rtofl/Gasho.GPUI#844), their
 //! parts answered for by the test.
 
+use super::pages::view_of;
 use super::*;
 
 /// The plugin ok, whose view of `place` its daemon part draws.
@@ -198,5 +199,64 @@ fn a_view_with_nothing_in_it_takes_no_room(app: &mut TestAppContext) {
         redraw(&root, cx);
         assert!(cx.debug_bounds("reply-card-end").is_none());
         assert_eq!(cx.debug_bounds("reply-card").unwrap().size, plain);
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#853 (12): while the working server is away, the conversation says so under the views at its ends,
+/// and they do not say it again: their trees stay, and nothing in them is pressed. Why their part does not run on a
+/// working server that is there, they say.
+#[test]
+fn the_views_at_the_ends_leave_it_to_the_conversation_to_say_it_is_offline() {
+    let offline = "working server がオフラインです。つながると、続きから使えます。";
+    let starting = "起動しています…";
+    for (place, shown) in [
+        ("replyCardEnd", "reply-card-end"),
+        ("conversationEnd", "conversation-end"),
+    ] {
+        let (written, mut app) = written();
+        let (root, cx, sent) = rested(&mut app, place);
+        let wire = next(&sent);
+        draws(&root, &wire, lines(2), cx);
+        // It is as high as what it shows a frame after it shows it.
+        let size = |cx: &mut VisualTestContext| {
+            for _ in 0..3 {
+                redraw(&root, cx);
+            }
+            cx.debug_bounds(shown).expect("the view is drawn").size
+        };
+        let before = size(cx);
+        assert!(written.drew("続ける"), "{place}");
+        let view = view_of(&root, &wire, cx);
+        let stands = |connected: bool, state: &str, cx: &mut VisualTestContext| {
+            written.clear();
+            root.update(cx, |root, cx| {
+                let mut plugin = ok(place);
+                plugin["daemon"] = json!({"m1": {"state": state}});
+                let machines = &mut root.live_mut().unwrap().machines;
+                machines.list[0].connected = connected;
+                machines.list[0].plugin_api = None;
+                machines.plugins = serde_json::from_value(json!([plugin])).unwrap();
+                root.plugin_views_changed(cx);
+            });
+            size(cx)
+        };
+        // The lines of its tree are the frame before's, laid out no more: it is as high as with them alone.
+        assert_eq!(stands(false, "offline", cx), before, "{place}");
+        assert!(view.read_with(cx, |view, _| view.away), "{place}");
+        assert!(!written.drew(offline), "{place}");
+        let (end, note) = (
+            cx.debug_bounds(shown).unwrap(),
+            cx.debug_bounds("offline-note").unwrap(),
+        );
+        assert!(note.top() >= end.bottom(), "{place}: {note:?} under {end:?}");
+        let at = control(&view, "button", "b1", cx).center();
+        cx.simulate_click(at, Modifiers::none());
+        redraw(&root, cx);
+        let told = std::iter::from_fn(&sent).any(|wire| wire["type"] == "plugin.view.event");
+        assert!(!told, "{place}");
+
+        assert!(stands(true, "old", cx).height > before.height, "{place}");
+        assert!(written.drew(starting), "{place}");
+        assert!(cx.debug_bounds("offline-note").is_none(), "{place}");
     }
 }

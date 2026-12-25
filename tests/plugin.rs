@@ -7,11 +7,12 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use gasho_gpui::plugin::{
-    ABSORBED_NOTE, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, PluginTab, SettingKind,
-    Tone, UpdateAll, UpdateTarget, WASM_API, WEB_PART_NOTE, api_supported, available, by_genre, compare_versions,
-    enabled_themes, filter_entries, genre_name, genre_of, installed, installed_builtin, monogram, not_in_catalog,
-    old_daemons_note, old_daemons_note_of_all, parse_number, permissions_text, plugin_entries, plugin_note,
-    setting_text, setting_value, status_of, step_number, tab_counts, update_targets, updates_of,
+    ABSORBED_NOTE, ABSORBED_PLUGINS, COMPONENT_VIEWS_NOTE, CatalogPlugin, OLD_MAKE_NOTE, PluginCatalog,
+    PluginDaemonState, PluginGenre, PluginInfo, PluginTab, SettingKind, Tone, UpdateAll, UpdateTarget, WASM_API,
+    api_supported, available, by_genre, compare_versions, enabled_themes, filter_entries, genre_name, genre_of,
+    installed, installed_builtin, monogram, not_in_catalog, old_daemons_note, old_daemons_note_of_all, parse_number,
+    permissions_text, plugin_entries, plugin_note, setting_text, setting_value, status_of, step_number, tab_counts,
+    update_targets, updates_of,
 };
 use gasho_gpui::state::{ClientToHub, HubToClient, MachineInfo, Machines};
 use serde_json::{Value, json};
@@ -784,7 +785,7 @@ fn a_card_tile_has_the_letters_of_the_name() {
 fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
     let (mut infos, catalog) = grid_fixture();
     infos[0].error = Some("読めません".into());
-    infos[0].manifest.daemon = Some(json!({}));
+    infos[0].manifest.wasm = serde_json::from_value(json!({"api": "2.0", "daemon": "daemon.wasm"})).unwrap();
     infos[0].daemon = serde_json::from_value(json!({"m1": {"state": "failed"}, "m2": {"state": "old"}})).unwrap();
     infos[0].dev = true;
     let entries = plugin_entries(&infos, Some(&catalog), &HashSet::new());
@@ -802,7 +803,7 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
             ("GashoPlugins の一覧にありません。".to_owned(), Tone::Warning),
             ("注意".to_owned(), Tone::Warning),
             ("開発中（リンクで入れたもの）".to_owned(), Tone::Muted),
-            (WEB_PART_NOTE.to_owned(), Tone::Muted),
+            (COMPONENT_VIEWS_NOTE.to_owned(), Tone::Muted),
         ]
     );
     let old = entries.iter().find(|e| e.id == "old").unwrap();
@@ -963,7 +964,7 @@ fn the_commands_of_the_parts_of_plugin_api_2_are_said_only_when_they_ask_to_run_
 }
 
 // Gasho Canary draws the views of a plugin's parts of plugin API 2 (the trial feature wasm-plugins): its card does not
-// say that what it adds to the screens does not run here (WEB_PART_NOTE). Gasho draws none, and says it as before.
+// say that what it adds to the screens does not run here. Gasho draws none, and says it (COMPONENT_VIEWS_NOTE).
 #[test]
 fn only_gasho_canary_draws_the_views_of_the_parts_of_plugin_api_2() {
     let plugin = |wasm: Value| {
@@ -988,6 +989,182 @@ fn only_gasho_canary_draws_the_views_of_the_parts_of_plugin_api_2() {
     let mut disabled = drawn.clone();
     disabled.enabled = false;
     assert!(!gasho_gpui::trial::draws_plugin_views(&disabled));
+}
+
+/// The manifests of the old make (4rtofl/Gasho.GPUI#866, as gasho-hub's `ErrOldMake`): a part of plugin API 1, and no
+/// view of a component.
+fn of_the_old_make() -> [Value; 5] {
+    [
+        json!({"version": "1.0.0", "api": "1.7", "web": {"js": "web.js"}}),
+        json!({"version": "1.0.0", "api": "1.0", "daemon": {"js": "daemon.js"}}),
+        json!({"version": "1.0.0", "api": "1.31", "web": {"js": "web.js"}, "daemon": {"js": "daemon.js"},
+            "wasm": {"api": "2.1", "daemon": "daemon.wasm"}}),
+        json!({"version": "1.0.0", "api": "1.21", "web": {"js": "web.js"},
+            "wasm": {"api": "2.0", "daemon": "daemon.wasm", "contributes": {"page": []}}}),
+        json!({"version": "1.0.0", "api": "1.6", "web": {"js": "web.js"}, "theme": {"background": "#000"}}),
+    ]
+}
+
+/// Those that are not: with no part of plugin API 1, or with one beside the view of a component.
+fn not_of_the_old_make() -> [Value; 4] {
+    [
+        json!({"version": "1.0.0", "api": "1.6", "theme": {"background": "#000"}}),
+        json!({"version": "1.0.0", "api": "1.21", "wasm": {"api": "2.0", "daemon": "daemon.wasm"}}),
+        json!({"version": "1.0.0", "api": "2.2", "wasm": {"api": "2.2", "hub": "hub.wasm",
+            "contributes": {"page": [{"id": "main", "label": "画面"}]}}}),
+        json!({"version": "1.1.0", "api": "1.31", "web": {"js": "web.js"}, "daemon": {"js": "daemon.js"},
+            "wasm": {"api": "2.1", "hub": "hub.wasm", "contributes": {"sessionCategories": [{"id": "sessions"}]}}}),
+    ]
+}
+
+/// What the plugins screen tells of the only plugin `info`, with `catalog` read, and whether it offers an update.
+fn told(info: &PluginInfo, catalog: Option<&PluginCatalog>) -> (Vec<(String, Tone)>, bool) {
+    let infos = std::slice::from_ref(info);
+    let entries = plugin_entries(infos, catalog, &HashSet::new());
+    let entry = entries.iter().find(|e| e.id == info.id).unwrap();
+    let note = plugin_note(infos, info);
+    let status = status_of(entry, &["m1"], false, note.as_deref(), false);
+    (status, entry.can_update())
+}
+
+// 4rtofl/Gasho.GPUI#866 (1): a plugin of the old make says once that it is to be updated: by this app, of a gasho-hub
+// that says nothing, whatever its daemon part does; by gasho-hub's words alone, where it says why.
+#[test]
+fn a_plugin_of_the_old_make_says_once_that_it_is_to_be_updated() {
+    assert_eq!(
+        OLD_MAKE_NOTE,
+        "このプラグインは古い作り（web.js・daemon.js）なので、動かせません。新しいバージョンに更新してください。"
+    );
+    let once = [(OLD_MAKE_NOTE.to_owned(), Tone::Error)];
+    for manifest in of_the_old_make() {
+        for daemon in [
+            json!({}),
+            json!({"m1": {"state": "running"}}),
+            json!({"m1": {"state": "failed", "error": "落ちた"}}),
+        ] {
+            let info = info(json!({"id": "p", "enabled": true, "hash": "a", "manifest": manifest, "daemon": daemon}));
+            assert_eq!(told(&info, None).0, once, "{manifest} {daemon}");
+        }
+    }
+    // As the gasho-hub that runs none of them tells of it: with none of its parts, and why.
+    let bare = json!({"id": "p", "version": "1.0.0", "api": "1.7"});
+    let stopped = |why: &str, manifest: &Value| {
+        let info = info(json!({"id": "p", "enabled": true, "manifest": manifest, "error": why}));
+        told(&info, None).0
+    };
+    assert_eq!(stopped(OLD_MAKE_NOTE, &bare), once);
+    let other = "gasho-plugin.json が読めません。";
+    for manifest in of_the_old_make() {
+        assert_eq!(
+            stopped(other, &manifest),
+            [(other.to_owned(), Tone::Error)],
+            "{manifest}"
+        );
+    }
+}
+
+// 4rtofl/Gasho.GPUI#866 (1): the gasho-hub that runs none of the old make lists one with no part and no hash, and with why:
+// that is said once. Of one whose parts Gasho took in, which has no newer version, only that it is to be removed.
+#[test]
+fn what_a_gasho_hub_stopped_says_one_thing_to_do() {
+    let stopped = |id: &str| {
+        let info = info(json!({"id": id, "enabled": true, "values": {}, "error": OLD_MAKE_NOTE,
+            "manifest": {"id": id, "name": id, "version": "1.0.0", "api": "1.7"}}));
+        told(&info, None).0
+    };
+    assert_eq!(stopped("git"), [(OLD_MAKE_NOTE.to_owned(), Tone::Error)]);
+    for id in ABSORBED_PLUGINS {
+        assert_eq!(stopped(id), [(ABSORBED_NOTE.to_owned(), Tone::Warning)], "{id}");
+    }
+}
+
+// 4rtofl/Gasho.GPUI#866 (6): the built-in Chat goes on with a just-chat of the old make that gasho-hub runs still: nothing
+// tells to update it, and how its daemon part stands is told as before. Stopped by gasho-hub, it says so.
+#[test]
+fn just_chat_that_gasho_hub_runs_still_is_not_told_to_be_updated() {
+    let just_chat = |of: Value| {
+        let mut of = of;
+        of["id"] = json!("just-chat");
+        of["enabled"] = json!(true);
+        of["manifest"] = json!({"version": "1.3.0", "api": "1.30", "web": {"js": "web.js"},
+            "daemon": {"js": "daemon.js"}, "wasm": {"api": "2.0", "daemon": "daemon.wasm"}});
+        told(&info(of), None).0
+    };
+    let running = json!({"hash": "a", "daemon": {"m1": {"state": "running"}}});
+    assert!(just_chat(running).is_empty());
+    let failed = json!({"hash": "a", "daemon": {"m1": {"state": "failed", "error": "落ちた"}}});
+    assert_eq!(
+        just_chat(failed),
+        [("working server で動かせていません。".to_owned(), Tone::Error)]
+    );
+    let stopped = just_chat(json!({"error": OLD_MAKE_NOTE}));
+    assert_eq!(stopped, [(OLD_MAKE_NOTE.to_owned(), Tone::Error)]);
+}
+
+// 4rtofl/Gasho.GPUI#866 (2): it is updated as any other, and then says nothing.
+#[test]
+fn a_plugin_of_the_old_make_is_updated_and_says_nothing_then() {
+    let newer = PluginCatalog {
+        checked_at: Some(1.),
+        plugins: vec![CatalogPlugin {
+            api: "2.2".into(),
+            ..plugin("p", "2.0.0", None)
+        }],
+        ..PluginCatalog::default()
+    };
+    for manifest in of_the_old_make() {
+        let old = info(json!({"id": "p", "enabled": true, "manifest": manifest}));
+        assert!(told(&old, Some(&newer)).1, "{manifest}");
+    }
+    let updated = info(
+        json!({"id": "p", "enabled": true, "manifest": {"version": "2.0.0", "api": "2.2",
+        "wasm": {"api": "2.2", "hub": "hub.wasm", "contributes": {"page": [{"id": "main"}]}}}}),
+    );
+    assert_eq!(told(&updated, Some(&newer)), (vec![], false));
+}
+
+// 4rtofl/Gasho.GPUI#866 (3): the others say what they did, and one whose parts Gasho took in is to be removed, not
+// updated.
+#[test]
+fn the_other_plugins_say_what_they_did() {
+    for manifest in not_of_the_old_make() {
+        let info = info(json!({"id": "p", "enabled": true, "hash": "a", "manifest": manifest}));
+        assert!(told(&info, None).0.is_empty(), "{manifest}");
+    }
+    let absorbed = info(json!({"id": "pondering", "enabled": true, "manifest": of_the_old_make()[0]}));
+    assert_eq!(told(&absorbed, None).0, [(ABSORBED_NOTE.to_owned(), Tone::Warning)]);
+}
+
+// 4rtofl/Gasho.GPUI#866 (5): none of this repository's plugins is of web.js or daemon.js.
+#[test]
+fn no_plugin_of_this_repository_is_of_the_old_make() {
+    let plugins = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("plugins");
+    let mut read = 0;
+    for folder in std::fs::read_dir(plugins).unwrap() {
+        let folder = folder.unwrap().path();
+        for part in ["web.js", "daemon.js"] {
+            assert!(!folder.join(part).exists(), "{} has {part}", folder.display());
+        }
+        let Ok(manifest) = std::fs::read_to_string(folder.join("gasho-plugin.json")) else {
+            continue;
+        };
+        let manifest: Value = serde_json::from_str(&manifest).unwrap();
+        assert!(
+            manifest.get("web").is_none() && manifest.get("daemon").is_none(),
+            "{manifest}"
+        );
+        for part in ["daemon", "hub", "app"] {
+            if let Some(file) = manifest["wasm"].get(part) {
+                assert!(
+                    folder.join(file.as_str().unwrap()).exists(),
+                    "{} has {file}",
+                    folder.display()
+                );
+            }
+        }
+        read += 1;
+    }
+    assert!(read > 0);
 }
 
 /// The working servers a plugin's newer version is weighed against (4rtofl/Gasho.GPUI#853 (6)).

@@ -998,6 +998,11 @@ fn detail_body(
     // manifest's settings alone, those a browser keeps among them, and not at Just Chat's own).
     let to_settings = info.is_some_and(|i| i.enabled && has_settings(i));
     let permissions = permission_names(&e.permissions);
+    // Told of without them, it would be said to ask for nothing and to run in the screens alone.
+    let told = !info.is_some_and(PluginInfo::told_without_parts);
+    let in_app = info.is_some_and(|i| i.manifest.wasm.as_ref().is_some_and(|w| w.app.is_some()));
+    // One of the old make is said not to run, whatever a gasho-hub from before does with its daemon.js.
+    let states = info.filter(|i| e.daemon && !i.of_the_old_make());
     let id = e.id.clone();
     let mut lines: Vec<(String, gpui::Rgba)> = Vec::new();
     if let Some(error) = &state.error {
@@ -1048,6 +1053,7 @@ fn detail_body(
         .when(!lines.is_empty(), |b| {
             b.child(
                 div()
+                    .debug_selector(|| "plugin-detail-status".into())
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -1055,50 +1061,58 @@ fn detail_body(
                     .children(lines.into_iter().map(|(t, c)| div().text_color(rgb(c)).child(t))),
             )
         })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .rounded(px(RADIUS_XL))
-                .border_1()
-                .border_color(border())
-                .text_size(px(13.))
-                .child(
-                    div()
-                        .px(px(14.))
-                        .py(px(10.))
-                        .child(
-                            div()
-                                .mb_1()
-                                .tw_text_xs()
-                                .text_color(MUTED_FG())
-                                .child("Gasho に頼む操作"),
-                        )
-                        .map(|b| {
-                            if permissions.is_empty() {
-                                b.child(
-                                    div()
-                                        .text_color(MUTED_FG())
-                                        .child("セッションや worktree を操作しません"),
-                                )
-                            } else {
-                                b.children(permissions.into_iter().map(|p| div().child(p)))
-                            }
-                        }),
-                )
-                .child(
-                    div()
-                        .px(px(14.))
-                        .py(px(10.))
-                        .border_t_1()
-                        .border_color(border())
-                        .child(div().mb_0p5().tw_text_xs().text_color(MUTED_FG()).child("動く場所"))
-                        .child(runs_on_text(e.runs_on)),
-                )
-                .when_some(info.filter(|_| e.daemon), |b, info| {
-                    b.child(machine_states(info, machines))
-                }),
-        )
+        .when(told || states.is_some(), |b| {
+            let asks = || {
+                div()
+                    .debug_selector(|| "plugin-detail-asks".into())
+                    .px(px(14.))
+                    .py(px(10.))
+                    .child(
+                        div()
+                            .mb_1()
+                            .tw_text_xs()
+                            .text_color(MUTED_FG())
+                            .child("Gasho に頼む操作"),
+                    )
+                    .map(|b| {
+                        if permissions.is_empty() {
+                            b.child(
+                                div()
+                                    .text_color(MUTED_FG())
+                                    .child("セッションや worktree を操作しません"),
+                            )
+                        } else {
+                            b.children(permissions.into_iter().map(|p| div().child(p)))
+                        }
+                    })
+            };
+            let runs_on = || {
+                div()
+                    .debug_selector(|| "plugin-detail-runs-on".into())
+                    .px(px(14.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(border())
+                    .child(div().mb_0p5().tw_text_xs().text_color(MUTED_FG()).child("動く場所"))
+                    .child(runs_on_text(e.runs_on, in_app))
+            };
+            b.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .rounded(px(RADIUS_XL))
+                    .border_1()
+                    .border_color(border())
+                    .text_size(px(13.))
+                    .children(told.then(asks))
+                    .children(told.then(runs_on))
+                    .children(states.map(|info| {
+                        div()
+                            .debug_selector(|| "plugin-detail-machines".into())
+                            .child(machine_states(info, machines))
+                    })),
+            )
+        })
         // What its own part draws of its settings (plugin API 2).
         .children(settings)
         .when(to_settings, |b| {
@@ -1232,15 +1246,16 @@ fn detail_actions(e: &PluginEntry, info: &PluginInfo, state: &CardState, cx: &Co
     .render("plugin-detail-actions")
 }
 
-/// The detail's 「動く場所」, in gasho-web's words.
-fn runs_on_text(runs_on: RunsOn) -> &'static str {
-    match runs_on {
-        RunsOn::Screens => "画面の中だけ",
-        RunsOn::Machines => "画面と、すべての working server",
-        RunsOn::Hub => "画面と、Gasho サーバー",
-        RunsOn::HubAndMachines => "画面と、Gasho サーバーと、すべての working server",
-        RunsOn::Unknown => "画面のほかでも動くことがあります",
-    }
+/// The detail's 「動く場所」, in gasho-web's words; and, of a plugin with a part that runs in Gasho Canary (`in_app`), that
+/// it runs in the screens too.
+fn runs_on_text(runs_on: RunsOn, in_app: bool) -> String {
+    let parts = match runs_on {
+        RunsOn::Screens => return "画面の中だけ".into(),
+        RunsOn::Machines => "すべての working server",
+        RunsOn::Hub => "Gasho サーバー",
+        RunsOn::HubAndMachines => "Gasho サーバーと、すべての working server",
+    };
+    format!("{}{parts}", if in_app { "画面と、" } else { "" })
 }
 
 /// How the part on the working servers stands on each of them: it runs on every one while the plugin is enabled.
@@ -1518,6 +1533,43 @@ mod tests {
         redraw(&root, cx);
         assert!(!root.read_with(cx, |root, _| root.modal_open()), "nothing to say first");
         assert_eq!(sent().expect("it is added")["plugin"], "none");
+    }
+
+    // 4rtofl/Gasho.GPUI#866 (8), as gasho-web's: before a plugin is added, it is said what it can do; and whose rights its
+    // commands have, of one that may run some; and where its part on the working servers runs, of one that has it.
+    #[test]
+    fn what_a_plugin_can_do_is_said_before_it_is_added() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        root.update(cx, |root, _| {
+            live(root).machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "runs", "name": "Runs", "version": "1.0.0", "api": "1.0", "daemon": true,
+                    "wasm": {"api": "2.0", "permissions": ["process"], "commands": ["git"]}},
+                {"id": "asks", "name": "Asks", "version": "1.0.0", "api": "1.0", "daemon": false,
+                    "wasm": {"api": "2.0", "permissions": ["session.input"], "commands": []}}]}))
+            .unwrap();
+        });
+        redraw(&root, cx);
+        let can = "入れると、すぐに有効になります。コマンド・リポジトリのファイル・GitHub・セッションについて、\
+                   できるのは上に挙げたことだけです。セッションと worktree の一覧は、どのプラグインも読めます。";
+        let commands = "コマンドは、working server を動かしている人の権限で動きます。";
+        let machines =
+            "working server で動く部分は、すべての working server で動かします（あとから登録したものでも）。";
+        for (id, said, other, daemon) in [
+            ("runs", format!("{can}{commands}"), can.to_owned(), true),
+            ("asks", can.to_owned(), format!("{can}{commands}"), false),
+        ] {
+            written.clear();
+            root.update(cx, |root, cx| root.grid_install(id, false, false, cx));
+            redraw(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id} asks first");
+            assert!(written.drew(&said) && !written.drew(&other), "{id}");
+            assert_eq!(written.drew(machines), daemon, "{id}");
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+        }
     }
 
     // 4rtofl/Gasho.GPUI#853 (6): the dialog before a plugin is added, and 「すべて更新」's, tell that a working server's
@@ -1989,10 +2041,10 @@ mod tests {
         );
     }
 
-    // 4rtofl/Gasho.GPUI#809 (5, 6), as gasho-web's: 「動く場所」 says where a plugin's parts run. An installed one's
-    // manifest tells: on the working servers its `daemon` or `wasm.daemon` (as gasho-hub's `HasDaemonPart`), on gasho-hub
-    // its `wasm.hub`. The catalog says `daemon` alone, not where the parts of plugin API 2 (`wasm`) run, so of one only it
-    // has, with `wasm` and no `daemon`, it is not said that it runs in the screen alone.
+    // 4rtofl/Gasho.GPUI#809 (5, 6), 4rtofl/Gasho.GPUI#866 (8), as gasho-web's: 「動く場所」 says where a plugin's parts run.
+    // An installed one's manifest tells: on the working servers its `daemon` or `wasm.daemon` (as gasho-hub's
+    // `HasDaemonPart`), on gasho-hub its `wasm.hub`, and in the app besides them its `wasm.app`. The catalog says `daemon`
+    // alone: one only it has, with parts of plugin API 2 (`wasm`) and no `daemon`, runs on gasho-hub.
     #[test]
     fn where_a_plugin_runs_is_said_by_its_parts() {
         let written = std::sync::Arc::new(Written::default());
@@ -2009,7 +2061,13 @@ mod tests {
                 {"id": "wasm-daemon", "enabled": true, "manifest": {"name": "wasm-daemon", "version": "1.0.0",
                     "wasm": {"api": "2.0", "daemon": "daemon.wasm"}}},
                 {"id": "hub", "enabled": true, "manifest": {"name": "hub", "version": "1.0.0",
+                    "wasm": {"api": "2.0", "hub": "hub.wasm"}}},
+                {"id": "app-daemon", "enabled": true, "manifest": {"name": "app-daemon", "version": "1.0.0",
+                    "wasm": {"api": "2.0", "daemon": "daemon.wasm", "app": "app.wasm"}}},
+                {"id": "app-hub", "enabled": true, "manifest": {"name": "app-hub", "version": "1.0.0",
                     "wasm": {"api": "2.0", "hub": "hub.wasm", "app": "app.wasm"}}},
+                {"id": "app-both", "enabled": true, "manifest": {"name": "app-both", "version": "1.0.0",
+                    "wasm": {"api": "2.0", "hub": "hub.wasm", "daemon": "daemon.wasm", "app": "app.wasm"}}},
                 {"id": "both", "enabled": true, "manifest": {"name": "both", "version": "1.0.0",
                     "wasm": {"api": "2.0", "hub": "hub.wasm", "daemon": "daemon.wasm"}}}
             ]))
@@ -2026,13 +2084,16 @@ mod tests {
         for (id, said) in [
             ("screen", SCREEN),
             ("app", SCREEN),
-            ("daemon", "画面と、すべての working server"),
-            ("wasm-daemon", "画面と、すべての working server"),
-            ("hub", "画面と、Gasho サーバー"),
-            ("both", "画面と、Gasho サーバーと、すべての working server"),
+            ("daemon", "すべての working server"),
+            ("wasm-daemon", "すべての working server"),
+            ("hub", "Gasho サーバー"),
+            ("both", "Gasho サーバーと、すべての working server"),
+            ("app-daemon", "画面と、すべての working server"),
+            ("app-hub", "画面と、Gasho サーバー"),
+            ("app-both", "画面と、Gasho サーバーと、すべての working server"),
             ("listed", SCREEN),
-            ("listed-daemon", "画面と、すべての working server"),
-            ("listed-wasm", "画面のほかでも動くことがあります"),
+            ("listed-daemon", "すべての working server"),
+            ("listed-wasm", "Gasho サーバー"),
         ] {
             written.clear();
             cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
@@ -2040,6 +2101,113 @@ mod tests {
             assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
             assert!(written.drew(said), "{id}: {said}");
             assert_eq!(written.drew(SCREEN), said == SCREEN, "{id}: {SCREEN}");
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#866 (1, 2): the card of a plugin of the old make has a line that says why and 「更新」, and its
+    // detail says it whole. Updated, neither says anything of it.
+    #[test]
+    fn a_plugin_of_the_old_make_is_told_to_be_updated_until_it_is() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        // Whether the card has a line, whether the detail has, whether that text is drawn, and whether the newer version
+        // is offered.
+        let shown = |version: &str, mut manifest: serde_json::Value, cx: &mut VisualTestContext| {
+            manifest["name"] = json!("a");
+            manifest["version"] = json!(version);
+            root.update(cx, |root, _| {
+                live(root).machines.plugins =
+                    serde_json::from_value(json!([{"id": "a", "enabled": true, "manifest": manifest}])).unwrap();
+            });
+            written.clear();
+            redraw(&root, cx);
+            let card = cx.debug_bounds("plugin-card-status-a").is_some();
+            cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail("a", window, cx)));
+            redraw(&root, cx);
+            let detail = cx.debug_bounds("plugin-detail-status").is_some();
+            // Laid out once for both, which write it alike.
+            let texts = [plugin::OLD_MAKE_NOTE, "v1.1.0 に更新"].map(|text| written.drew(text));
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+            (card, detail, texts)
+        };
+        let old = json!({"api": "1.0", "web": {"js": "web.js"}});
+        assert_eq!(shown("1.0.0", old, cx), (true, true, [true, true]));
+        let component = json!({"api": "1.21", "wasm": {"api": "2.0", "daemon": "daemon.wasm"}});
+        assert_eq!(shown("1.1.0", component, cx), (false, false, [false, false]));
+    }
+
+    // 4rtofl/Gasho.GPUI#866 (7): of a plugin gasho-hub does not run, whose manifest it tells with none of its parts and
+    // permissions, the detail does not say what it asks of Gasho, nor where it runs. Of any other it does.
+    #[test]
+    fn the_detail_of_a_plugin_gasho_hub_stopped_does_not_say_what_it_does() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        for (id, hash, error, says) in [
+            ("stopped", None, Some(plugin::OLD_MAKE_NOTE), false),
+            ("runs", Some("a"), None, true),
+            ("unsaid", None, None, true),
+            ("kept", Some("a"), Some("読めません。"), true),
+        ] {
+            root.update(cx, |root, _| {
+                live(root).machines.plugins = serde_json::from_value(json!([{"id": id, "enabled": true, "hash": hash,
+                    "error": error, "manifest": {"name": id, "version": "1.0.0", "api": "1.7"}}]))
+                .unwrap();
+            });
+            cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
+            redraw(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            for row in ["plugin-detail-asks", "plugin-detail-runs-on"] {
+                assert_eq!(cx.debug_bounds(row).is_some(), says, "{id}: {row}");
+            }
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#866 (9): of a plugin of the old make, said not to run, the detail does not say how it stands on the
+    // working servers, whatever a gasho-hub from before tells. Of Just Chat, which goes on, and of any other it does.
+    #[test]
+    fn the_detail_of_the_old_make_does_not_say_how_it_stands_on_the_working_servers() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        let old = json!({"web": {"js": "web.js"}, "daemon": {"js": "daemon.js"},
+            "wasm": {"api": "2.0", "daemon": "daemon.wasm"}});
+        let component = json!({"wasm": {"api": "2.0", "daemon": "daemon.wasm"}});
+        for (id, manifest, error, says) in [
+            ("git", &old, None, false),
+            ("git", &old, Some(plugin::OLD_MAKE_NOTE), false),
+            ("just-chat", &old, None, true),
+            ("git", &component, None, true),
+        ] {
+            let mut manifest = manifest.clone();
+            manifest["name"] = json!(id);
+            manifest["version"] = json!("1.0.0");
+            manifest["api"] = json!("1.30");
+            root.update(cx, |root, _| {
+                live(root).machines.plugins = serde_json::from_value(json!([{"id": id, "enabled": true, "hash": "a",
+                    "error": error, "manifest": manifest, "daemon": {"m1": {"state": "running"}}}]))
+                .unwrap();
+            });
+            cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
+            redraw(&root, cx);
+            assert!(
+                cx.debug_bounds("plugin-detail-runs-on").is_some(),
+                "{id}'s detail is open"
+            );
+            assert_eq!(
+                cx.debug_bounds("plugin-detail-machines").is_some(),
+                says,
+                "{id} {manifest}"
+            );
             root.update(cx, |root, cx| root.close_modal(cx));
             redraw(&root, cx);
         }

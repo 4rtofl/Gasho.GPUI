@@ -945,7 +945,7 @@ fn nothing_behind_a_dialog_takes_the_keys(app: &mut TestAppContext) {
         session.permission_requests = serde_json::from_value(json!([{"id": "p1", "toolName": "AskUserQuestion",
             "input": "{}", "questions": [{"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}]}]))
         .unwrap();
-        // On the pages of its turns, the question takes the place of the message box.
+        // On the pages of its turns, the question is over the message box.
         let transcript = &mut root.detail_mut().unwrap().transcript;
         transcript.turns = serde_json::from_value(json!([{"index": 0, "uuid": "u1", "prompt": "こんにちは"}])).unwrap();
         root.sync_forms(cx);

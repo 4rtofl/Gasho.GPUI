@@ -18,6 +18,9 @@ use super::panels::drawn_on;
 use super::view::{PluginView, fitted};
 use super::{Screen, Views};
 
+/// The slots of the views in the conversation, which itself says under them that its working server is offline.
+pub(super) const IN_CONVERSATION: [&str; 2] = ["reply-card-end", "conversation-end"];
+
 /// Their keys in gasho-plugin.json `wasm.contributes`.
 const REPLY: &str = "replyCardEnd";
 const CONVERSATION: &str = "conversationEnd";
