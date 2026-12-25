@@ -277,17 +277,50 @@ fn the_lines_a_diff_removes_and_adds_have_colors_of_their_own() {
 fn what_a_syntax_names_in_its_own_way_has_its_color_too() {
     let swift = "func main() {\n    do { try a() } catch { }\n}\n";
     let json = "{\"key\": \"text\"}\n";
+    let yaml = "on: text\n\"a b\": true\nc: \"d\"\n";
+    let toml = "\"a b\" = \"c\"\n";
+    let rust = "macro_rules! mine { () => {} }\nfn main() { println!(\"{}\", String::new()); }\n";
+    let ts = "class Dog extends Animal {}\nrun(new Map(), Math.PI, `a ${name} b`);\n";
+    let python = "class Dog(Animal):\n    def run(self): print(1)\n";
+    let css = "a:hover { color: red; width: 1.5px; }\n";
     for (extension, code, piece, is) in [
-        ("swift", swift, "main", Kind::Function),
-        ("swift", swift, "do", Kind::Keyword),
-        ("swift", swift, "catch", Kind::Keyword),
-        ("go", "func (f *Foo) Do() {}\n", "Foo", Kind::Type),
-        ("sh", "cat <<END\nsome text\nEND\n", "some text", Kind::String),
-        ("json", json, "\"key\"", Kind::Tag),
-        ("json", json, "\"text\"", Kind::String),
+        ("swift", swift, "main", Some(Kind::Function)),
+        ("swift", swift, "do", Some(Kind::Keyword)),
+        ("swift", swift, "catch", Some(Kind::Keyword)),
+        ("go", "func (f *Foo) Do() {}\n", "Foo", Some(Kind::Type)),
+        ("go", "func f() { a.Do() }\n", "Do", Some(Kind::Function)),
+        ("sh", "cat <<END\nsome text\nEND\n", "some text", Some(Kind::String)),
+        ("json", json, "\"key\"", Some(Kind::Tag)),
+        ("json", json, "\"text\"", Some(Kind::String)),
+        // A key is a key whatever it is written as, and its value has no color but by what it is.
+        ("yml", yaml, "on", Some(Kind::Tag)),
+        ("yml", yaml, "text", None),
+        ("yml", yaml, "\"a b\"", Some(Kind::Tag)),
+        ("yml", yaml, "true", Some(Kind::Constant)),
+        ("yml", yaml, "\"d\"", Some(Kind::String)),
+        ("toml", toml, "\"a b\"", Some(Kind::Tag)),
+        ("toml", toml, "\"c\"", Some(Kind::String)),
+        ("rs", rust, "mine", Some(Kind::Function)),
+        ("rs", rust, "main", Some(Kind::Function)),
+        ("rs", rust, "println!", Some(Kind::Function)),
+        ("rs", rust, "String", Some(Kind::Type)),
+        ("ts", ts, "Dog", Some(Kind::Type)),
+        ("ts", ts, "Animal", Some(Kind::Type)),
+        ("ts", ts, "run", Some(Kind::Function)),
+        ("ts", ts, "Map", Some(Kind::Type)),
+        ("ts", ts, "PI", Some(Kind::Constant)),
+        ("ts", ts, "name", None),
+        ("py", python, "Animal", Some(Kind::Type)),
+        ("py", python, "run", Some(Kind::Function)),
+        ("py", python, "print", Some(Kind::Function)),
+        ("css", css, "hover", Some(Kind::Tag)),
+        ("css", css, "color", Some(Kind::Tag)),
+        ("css", css, "red", Some(Kind::Constant)),
+        ("css", css, "1.5", Some(Kind::Constant)),
+        ("html", "<p title=\"a\"></p>\n", "title", Some(Kind::Tag)),
     ] {
         let colors = read(of_file(&format!("a.{extension}")), code);
-        assert_eq!(kind(&colors, piece), Some(is), "{extension}: {piece}");
+        assert_eq!(kind(&colors, piece), is, "{extension}: {piece}");
     }
 }
 

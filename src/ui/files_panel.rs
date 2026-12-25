@@ -254,7 +254,7 @@ pub(super) struct Files {
     focus_new_file: bool,
     scroll: ScrollHandle,
     /// What is picked of the text shown, to be copied.
-    pick: Pick,
+    pub(super) pick: Pick,
     /// What is picked of the Markdown shown, to be copied.
     picks: TextPicks,
     /// The text shown, which takes Ctrl+C once it is clicked.

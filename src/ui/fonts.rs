@@ -229,7 +229,10 @@ impl MonoText {
             let own = colors(before + i);
             let runs = cjk_in_sans(&line, in_colors(&line, &style.to_run(line.len()), &own));
             #[cfg(all(test, target_os = "linux"))]
-            laid_out::add(&line, (!own.is_empty()).then_some(&runs[..]));
+            {
+                laid_out::add(&line, (!own.is_empty()).then_some(&runs[..]));
+                laid_out::add_painted(&line, origin);
+            }
             // As wide as it was laid out in one color, for its rows to break at the same places.
             let shaped = window
                 .text_system()
@@ -319,12 +322,18 @@ pub(super) mod laid_out {
     use std::cell::RefCell;
 
     use gpui::{Hsla, SharedString, TextRun};
+    #[cfg(feature = "canary")]
+    use gpui::{Pixels, Point};
 
     /// A text's pieces, each with its color; none where it is all in the window's.
     pub(in crate::ui) type Pieces = Vec<(String, Hsla)>;
 
     thread_local! {
         static SEEN: RefCell<Option<Vec<(SharedString, Pieces)>>> = const { RefCell::new(None) };
+    }
+    #[cfg(feature = "canary")]
+    thread_local! {
+        static PAINTED: RefCell<Option<Vec<(SharedString, Point<Pixels>)>>> = const { RefCell::new(None) };
     }
 
     pub(super) fn add(text: &SharedString, runs: Option<&[TextRun]>) {
@@ -345,6 +354,23 @@ pub(super) mod laid_out {
     /// What was laid out since the last call, in order; nothing the first time, from which on it is kept.
     pub(in crate::ui) fn take() -> Vec<(SharedString, Pieces)> {
         SEEN.with_borrow_mut(|seen| seen.replace(Vec::new()))
+            .unwrap_or_default()
+    }
+
+    #[cfg(feature = "canary")]
+    pub(super) fn add_painted(line: &SharedString, at: Point<Pixels>) {
+        PAINTED.with_borrow_mut(|painted| {
+            if let Some(painted) = painted {
+                painted.push((line.clone(), at));
+            }
+        });
+    }
+
+    /// The lines painted a line at a time since the last call, with the top left of each; kept as [`take`]'s are.
+    #[cfg(feature = "canary")]
+    pub(in crate::ui) fn take_painted() -> Vec<(SharedString, Point<Pixels>)> {
+        PAINTED
+            .with_borrow_mut(|painted| painted.replace(Vec::new()))
             .unwrap_or_default()
     }
 

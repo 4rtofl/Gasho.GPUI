@@ -257,6 +257,46 @@ fn a_long_file_whose_lines_are_wrapped_has_the_colors_of_those_in_view() {
     }
 }
 
+// Each row of a line that is wrapped moves those under it down.
+#[test]
+fn the_lines_in_their_colors_are_where_they_were_laid_out() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, _| root.files.wrap = true);
+    let long = "long words 長い文 ".repeat(12);
+    let line = |i: usize| {
+        format!(
+            "key-{i} = \"text\" # {}\n",
+            if i % 10 == 0 { &long[..] } else { "short" }
+        )
+    };
+    let text: String = (0..6000).map(line).collect();
+    open(&root, cx, "big.toml", &text);
+    cx.run_until_parked();
+    let at = cx.debug_bounds("panel-file-text").expect("the file's text").origin + point(px(40.), px(40.));
+    cx.simulate_event(ScrollEvent {
+        position: at,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-20_000.))),
+        ..ScrollEvent::default()
+    });
+    cx.run_until_parked();
+    laid_out::take_painted();
+    root.update(cx, |_, cx| cx.notify());
+    let painted = laid_out::take_painted();
+    let wrapped = painted.iter().filter(|(line, _)| line.ends_with(&long[..])).count();
+    assert!(wrapped > 1 && painted.len() > 10, "{painted:?}");
+    for (line, at) in painted {
+        let start = text.find(&line[..]).expect("a line of the file");
+        let place = root.read_with(cx, |root, _| root.files.pick.place_in(0, start));
+        // Half of a line under its top.
+        let place = place.expect("the file's text is drawn") - point(px(0.), px(10.));
+        assert!(
+            (at.x - place.x).abs() < px(0.5) && (at.y - place.y).abs() < px(0.5),
+            "{line:?} at {at:?}, laid out at {place:?}"
+        );
+    }
+}
+
 #[test]
 fn a_file_read_again_keeps_its_colors_and_a_changed_one_those_above_the_change() {
     let mut app = TestAppContext::single();
@@ -321,6 +361,39 @@ fn a_long_code_block_is_in_its_colors_where_it_is_in_view_alone() {
     reply(&root, cx, &format!("前の文\n\n{text}"));
     let lines = lines_in_view();
     assert!((10..100).contains(&lines.len()), "{lines:?}");
+}
+
+// On the web, the languages of the blocks out of view would keep the screens waiting as a conversation opens.
+#[test]
+fn a_code_block_is_read_once_it_comes_in_view() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let (first, last) = ("# first\nkey = 1", "# last\nkey = 2");
+    root.update(cx, |root, _| {
+        root.detail_mut().expect("the session is open").scroll_to_bottom()
+    });
+    let between = "文\n\n".repeat(200);
+    let text = format!("```toml\n{first}\n```\n\n{between}```toml\n{last}\n```");
+    reply(&root, cx, &text);
+    cx.run_until_parked();
+    let read = |cx: &mut VisualTestContext, code: &str| {
+        root.read_with(cx, |root, _| {
+            let detail = root.detail_ref().expect("the session is open");
+            let blocks = detail.transcript_cache.code_colors.blocks.borrow();
+            let mut colors = blocks.values().map(|block| block.coloring.colors.borrow());
+            colors.any(|colors| colors.text()[..] == *code && colors.line(0).count() > 0)
+        })
+    };
+    assert!(read(cx, last), "it is in view");
+    assert!(!read(cx, first), "it is above what is in view");
+
+    root.update(cx, |root, cx| {
+        let detail = root.detail_mut().expect("the session is open");
+        detail.scroll.set_offset(point(px(0.), px(0.)));
+        root.parts.conversation.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    assert!(read(cx, first), "scrolled to");
 }
 
 // The page turned back to, and the session come back to.
@@ -390,6 +463,23 @@ fn a_code_block_that_is_closed_keeps_its_colors() {
     cx.run_until_parked();
     let note = [(0..8, Kind::Comment.color())];
     assert_eq!(draw_block(&blocks, &root, cx, "toml", "# a note\n"), note);
+    assert_eq!(draw_block(&blocks, &root, cx, "toml", "# a note"), note);
+}
+
+// What came of the fence is the block's until the rest of it comes.
+#[test]
+fn a_code_block_whose_closing_fence_comes_in_parts_keeps_its_colors() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors::default());
+    for text in ["# a note\n", "# a note\n`", "# a note\n``"] {
+        for _ in 0..2 {
+            draw_block(&blocks, &root, cx, "toml", text);
+            cx.run_until_parked();
+            blocks.sweep(0);
+        }
+    }
+    let note = [(0..8, Kind::Comment.color())];
     assert_eq!(draw_block(&blocks, &root, cx, "toml", "# a note"), note);
 }
 
