@@ -5482,8 +5482,8 @@ impl Root {
     }
 
     /// Ctrl+C (⌘C) copies what is picked of the conversation, a card or a file's Markdown, before what has the keys
-    /// takes them: the page's selection is the one copied, once its text was pressed. The terminal keeps its Ctrl+C, an
-    /// interrupt.
+    /// takes them: the page's selection is the one copied, once its text was pressed. Over them lies the file open in
+    /// the Viewer, and what is picked of it alone is copied. The terminal keeps its Ctrl+C, an interrupt.
     fn copy_picked(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -5496,7 +5496,12 @@ impl Root {
         {
             return;
         }
-        let Some(text) = self.picked_text() else {
+        let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
+            trial::picked_of_viewed_file(self)
+        } else {
+            self.picked_text()
+        };
+        let Some(text) = picked else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -7344,6 +7349,9 @@ impl Root {
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
+            _ if viewing
+                && self.field_in_focus(window, cx).is_none()
+                && trial::viewed_file_key(self, keystroke, window, cx) => {}
             "escape" if self.accounts.open => self.close_accounts(cx),
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"

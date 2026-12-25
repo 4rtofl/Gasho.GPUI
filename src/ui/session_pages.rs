@@ -946,7 +946,8 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
-        if detail.paging.keyed.as_deref() == Some(id.as_str()) {
+        // Under an image or a file open over the window it is not seen, and takes the keys once that is closed.
+        if detail.viewing() || detail.paging.keyed.as_deref() == Some(id.as_str()) {
             return;
         }
         let form = detail.forms.iter().find(|f| f.permission_id == id);

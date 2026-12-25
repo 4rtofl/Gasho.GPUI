@@ -869,7 +869,8 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
                 file
             }
         });
-    super::tooltip::cover(file_viewer_drawn, cx);
+    // The palette opens over the Viewer, and what is in it says its tooltips.
+    super::tooltip::cover(file_viewer_drawn && root.palette.is_none(), cx);
     div()
         .relative()
         .size_full()

@@ -4,7 +4,7 @@
 
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
-use gpui::{AnyElement, Context, Pixels, Size, Window};
+use gpui::{AnyElement, Context, Keystroke, Pixels, Size, Window};
 
 use super::super::{Detail, Root};
 use super::OpenFile;
@@ -20,6 +20,14 @@ pub(in crate::ui) fn viewing_file(_: &Detail) -> bool {
 
 pub(in crate::ui) fn file_text_focused(_: &Detail, _: &Window) -> bool {
     false
+}
+
+pub(in crate::ui) fn viewed_file_key(_: &mut Root, _: &Keystroke, _: &Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn picked_of_viewed_file(_: &Root) -> Option<String> {
+    None
 }
 
 pub(in crate::ui) fn close_file(_: &mut Detail) {}

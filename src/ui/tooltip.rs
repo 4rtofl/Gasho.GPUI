@@ -52,14 +52,14 @@ impl Render for Tip {
     }
 }
 
-/// Whether the Viewer of a file lies over the whole window. A tooltip comes by the bounds of its part, whatever lies over
+/// Whether the Viewer of a file lies over the whole window, and nothing over it. A tooltip comes by the bounds of its part, whatever lies over
 /// the part: one waiting to come as the Viewer opens (the pointer rested on the file for less than 500ms) would be drawn
 /// over the Viewer.
 struct Covered(bool);
 
 impl Global for Covered {}
 
-/// Tells that the Viewer lies over the window, or no more: [`text`] says nothing then.
+/// Tells that the Viewer lies over the window (`covered`), or no more: [`text`] says nothing then.
 pub(in crate::ui) fn cover(covered: bool, cx: &mut App) {
     if covered != is_covered(cx) {
         cx.set_global(Covered(covered));
@@ -93,7 +93,8 @@ pub(in crate::ui) fn text_on_viewer(
     said(label.into(), true)
 }
 
-fn said(label: SharedString, on_viewer: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+/// [`text`] for a part that is drawn on the Viewer (`on_viewer`), as [`text_on_viewer`], or not.
+pub(in crate::ui) fn said(label: SharedString, on_viewer: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
         if !on_viewer && is_covered(cx) {
             return cx.new(|_| Nothing).into();

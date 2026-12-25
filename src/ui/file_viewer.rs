@@ -28,22 +28,27 @@ use gasho_gpui::file_text::{format_bytes, is_markdown};
 use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
-use gpui::{AnyElement, Context, FontWeight, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba};
+use gpui::{
+    AnyElement, Context, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
+};
 
-use self::formats::{Contents, Format, kind};
-use self::text::TextPane;
+use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
+use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
-use super::files_panel::view_options;
+use super::files_panel::view_options_on_viewer;
 use super::tab_stops::act;
-use super::theme::{MUTED_FG, RADIUS_XL, RED_400, SURFACE, TwText, border, rgb};
+use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
-use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip};
+use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip, window_controls};
 
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
-const TOO_LARGE: &str = "大きすぎるので、中身は表示しません。表示できるのは 50MB までです。";
+const TOO_LARGE: &str =
+    "50MB を超える大きなファイルなので、中身は表示しません。「保存」を押すと、この端末に保存できます。";
 const NOT_SHOWN: &str = "この形式の中身は表示できません。";
+const NOT_READ_AS_TEXT: &str =
+    "UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。";
 const OFFLINE: &str = "working server がオフラインなので、ファイルを読めません。つながってから、開き直してください。";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
@@ -128,12 +133,12 @@ impl FileViewer {
 
 /// The format that reads the file `name` of `size` bytes, or why what is in it is not shown.
 fn format_for(name: &str, size: u64) -> Result<&'static Format, &'static str> {
-    if size > MAX_BYTES {
-        return Err(TOO_LARGE);
-    }
     match Format::of(name) {
-        Some(format) if size > format.max_bytes => Err(format.too_large),
-        Some(format) => Ok(format),
+        Some(format) if size <= format.max_bytes.min(MAX_BYTES) => Ok(format),
+        // A text's is what is tried of any file no other format takes.
+        Some(format) if format.id == "text" && is_text_name(name) => Err(LARGE_TEXT),
+        _ if size > MAX_BYTES => Err(TOO_LARGE),
+        Some(format) => Err(format.too_large),
         None => Err(NOT_SHOWN),
     }
 }
@@ -194,6 +199,15 @@ pub(super) fn is_open(detail: &Detail) -> bool {
 /// Whether the text of the file open in the Viewer has the keys.
 pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
     matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
+}
+
+/// What is picked of the text of the file open in the Viewer.
+pub(super) fn picked_text(root: &Root) -> Option<String> {
+    let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
+    match &viewer.stage {
+        Stage::Text(pane) => pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap),
+        _ => None,
+    }
 }
 
 pub(super) fn close(detail: &mut Detail) {
@@ -319,6 +333,7 @@ impl Root {
         viewer.stage = match read {
             Ok(Contents::Text(text)) if text.is_empty() => Stage::Said("空のファイルです。".into()),
             Ok(Contents::Text(text)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok(Contents::Unknown) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
             Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),
             Err(why) => Stage::Said(why.into()),
         };
@@ -515,6 +530,12 @@ pub(super) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>)
     )
 }
 
+/// What is dimmer than the white of the text on the dark the Viewer lays over the window, which is dark in every theme:
+/// a theme's own colors are for its ground, and a light one's are not read there.
+fn dim() -> Rgba {
+    rgba(0xffffffa1)
+}
+
 /// The Viewer over the whole window, as an image opens (`attached_image.rs`): the file's name and the close button above
 /// the box of what is in it (70 % of the window high), and under it the file's kind and size, and what can be done with
 /// it. The keys come to its buttons as to the image's. `window`: the window's size, which the box and the margins follow.
@@ -547,6 +568,8 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .items_center()
                 .gap_1()
                 .px(px(if wide { 12. } else { 8. }))
+                // It ends where the window's own buttons begin, which are drawn over it.
+                .when(window_controls::shown(), |b| b.pr(px(window_controls::WIDTH + 8.)))
                 .py(px(6.))
                 .child(
                     div()
@@ -622,7 +645,8 @@ fn render_stage(
         .overflow_hidden()
         .rounded(px(RADIUS_XL))
         .border_1()
-        .border_color(border());
+        .border_color(border())
+        .text_color(FOREGROUND());
     let said = match &viewer.stage {
         Stage::Text(pane) => {
             return stage
@@ -667,7 +691,7 @@ fn render_info(
             .tooltip(tooltip::text_on_viewer(
                 "この端末に読み取り専用で保存して、OS が決めているアプリで開く",
             ))
-            .child(icon("external-link", 14., MUTED_FG()))
+            .child(icon("external-link", 14., dim()))
             .child(if viewer.opening {
                 "開いています…"
             } else {
@@ -689,7 +713,7 @@ fn render_info(
         } else {
             "この端末に保存する"
         }))
-        .child(icon("download", 14., MUTED_FG()))
+        .child(icon("download", 14., dim()))
         .child(if saving_it {
             div().debug_selector(|| "file-viewer-saving".into()).child("保存中…")
         } else {
@@ -711,11 +735,12 @@ fn render_info(
         .gap_y_2()
         .tw_text_xs()
         .tabular_nums()
-        .text_color(MUTED_FG())
+        .text_color(dim())
         .child(div().debug_selector(move || selector).child(facts))
         // It goes to the right by itself, and the buttons with it.
         .when(text, |b| {
-            b.child(view_options(&root.files, is_markdown(&viewer.name), cx))
+            let markdown = is_markdown(&viewer.name);
+            b.child(view_options_on_viewer(&root.files, markdown, &detail.viewer_stops, cx))
         })
         .child(
             div()
@@ -732,7 +757,8 @@ fn render_info(
 fn render_outcome(detail: &Detail, viewer: &FileViewer) -> Option<impl IntoElement + use<>> {
     let (said, color) = match (&detail.error, &detail.notice) {
         _ if !viewer.pressed => return None,
-        (Some(error), _) => (error.clone(), rgb(RED_400)),
+        // `text-red-400`.
+        (Some(error), _) => (error.clone(), rgba(0xff6467ff)),
         (None, Some(notice)) => (notice.clone(), rgba(0xffffffd9)),
         (None, None) => return None,
     };
