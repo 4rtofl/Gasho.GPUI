@@ -47,10 +47,18 @@ pub(in crate::ui) fn card(page: &Page, cx: &Context<Root>) -> Div {
         .children(BuiltinTheme::ALL.map(|theme| choice(theme, theme == in_use, page, cx)));
     headed(
         KEY.to_owned(),
-        (Some("palette"), "テーマ", None),
-        "画面全体の配色です。選ぶまでは、有効にしているテーマのプラグインの配色になります。".into(),
+        (Some("palette"), "テーマ"),
+        Some(
+            concat!(
+                "画面全体の配色です。選ぶまでは、有効にしているテーマのプラグインの配色になります。",
+                "この端末だけの設定です。"
+            )
+            .into(),
+        ),
         None,
         notes(error(page.settings.theme_error.as_ref())),
+        page.settings,
+        cx,
     )
     .child(div().flex().flex_col().px_4().pb_4().child(choices))
 }
