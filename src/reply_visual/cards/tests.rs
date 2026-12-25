@@ -226,9 +226,10 @@ fn the_sides_and_the_sliders_fit_their_room() {
     let (picture, rest) = layout::beside(700.);
     assert!((picture + rest + layout::BESIDE - 700.).abs() < 0.01);
     assert!((picture / rest - 1.22).abs() < 0.01);
-    assert_eq!(layout::bars(600.), 36);
-    for room in [190f32, 220., 280., 400.] {
-        assert!(layout::bars(room) as f32 * 7. - 4. + 60. <= room, "{room}");
+    assert_eq!(layout::bars(600., 30.), 36);
+    for (room, value) in [(190f32, 30.), (220., 60.), (280., 60.), (280., 130.), (400., 200.)] {
+        let bars = layout::bars(room, value) as f32 * 7. - 4.;
+        assert!(bars + layout::SLIDER_VALUE + value <= room, "{value} in {room}");
     }
     // Two in a row, or one where they would be too narrow, and beside a picture.
     assert_eq!(layout::each(600., false), 288.);

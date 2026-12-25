@@ -21,6 +21,7 @@ use gpui::{
 
 use super::card::Card;
 use super::parts::{Ui, color, number, wave};
+use super::picture::wide;
 use super::touch::{FINGER, touched};
 use crate::ui::anim::{HoverColorsExt, mix_oklab};
 use crate::ui::focus_ring::FocusRingExt;
@@ -132,6 +133,11 @@ fn thumb(ui: &Ui, id: &SharedString, slider: &Slider, step: f64, wide: f32) -> i
         }))
 }
 
+/// The most stops of a slider: egpui goes from one to the next, by the keys, in numbers of f32.
+const STOPS: f64 = 1e6;
+/// The size of a slider's value.
+const VALUE: f32 = 16.;
+
 pub(super) fn slider(ui: &Ui, slider: &Slider) -> AnyElement {
     let (min, max) = (slider.min, slider.max.max(slider.min));
     let step = if slider.step > 0. {
@@ -139,11 +145,17 @@ pub(super) fn slider(ui: &Ui, slider: &Slider) -> AnyElement {
     } else {
         (max - min) / 100.
     };
-    // egpui counts in f32: the slider goes by the number of the step, which the value is made of.
+    // egpui counts in f32: the slider goes by the number of the step, which the value is made of, or of several at a
+    // time where there are more than f32 tells apart.
     let steps = if step > 0. { (max - min) / step } else { 0. };
+    let each = step * (steps / STOPS).ceil().max(1.);
+    let steps = if step > 0. { (max - min) / each } else { 0. };
     let (id, _) = ui.id(&slider.name);
     let (card, name) = (ui.card.clone(), slider.name.clone());
-    let bars = layout::bars(ui.room.get());
+    // As wide as its longest value, so that it stays as it is while it is moved.
+    let unit = slider.unit.as_deref();
+    let longest = wide(&with_unit(min, unit)).max(wide(&with_unit(max, unit))) as f32 * VALUE;
+    let bars = layout::bars(ui.room.get(), longest);
     let holder = ui.md.detail.figures.stop(id.clone(), ui.md.cx);
     let wave = wave(
         ui,
@@ -152,7 +164,7 @@ pub(super) fn slider(ui: &Ui, slider: &Slider) -> AnyElement {
             .max(steps.max(1.) as f32)
             .step(1.)
             .value(if step > 0. {
-                ((slider.value - min) / step) as f32
+                ((slider.value - min) / each) as f32
             } else {
                 0.
             })
@@ -162,7 +174,7 @@ pub(super) fn slider(ui: &Ui, slider: &Slider) -> AnyElement {
             .label(slider.label.to_string())
             .disabled(ui.sent || steps <= 0.)
             .on_change(move |at, _, cx| {
-                let value = snap(min + f64::from(*at) * step, min, max, step);
+                let value = snap(min + f64::from(*at) * each, min, max, step);
                 card.change(cx, |state| state.set(&name, value));
             }),
     );
@@ -175,8 +187,10 @@ pub(super) fn slider(ui: &Ui, slider: &Slider) -> AnyElement {
             div()
                 .min_w_0()
                 .flex()
+                // Under it where there is no room beside it.
+                .flex_wrap()
                 .items_center()
-                .gap(px(18.))
+                .gap_x(px(layout::SLIDER_VALUE))
                 .child(
                     ui.held(holder.around(div().id(id.clone())))
                         .relative()
@@ -194,12 +208,12 @@ pub(super) fn slider(ui: &Ui, slider: &Slider) -> AnyElement {
                         }),
                 )
                 .child(
-                    div()
+                    ui.mark(div(), format!("g2-at-{}", slider.name))
                         .flex_none()
                         .whitespace_nowrap()
-                        .text_size(px(16.))
+                        .text_size(px(VALUE))
                         .font_weight(FontWeight::BOLD)
-                        .child(with_unit(slider.value, slider.unit.as_deref())),
+                        .child(with_unit(slider.value, unit)),
                 ),
         )
         .into_any_element()

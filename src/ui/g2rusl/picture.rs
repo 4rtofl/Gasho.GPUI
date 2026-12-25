@@ -562,7 +562,7 @@ impl Look {
 }
 
 /// How wide `text` is about, to its size.
-fn wide(text: &str) -> f64 {
+pub(super) fn wide(text: &str) -> f64 {
     text.chars().map(|c| if c as u32 > 255 { 1. } else { 0.6 }).sum()
 }
 
