@@ -957,6 +957,52 @@ mod window {
         assert!(!drawn(cx, "file-viewer"), "Esc closes it all the same");
     }
 
+    // As the Viewer's own buttons: Tab comes to each control of the sound, in the order they are drawn, and the keys press
+    // what it comes to. The mouse leaves the keys to the sound.
+    #[test]
+    fn tab_comes_to_the_controls_of_a_sound_and_the_keys_press_them() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        assert_eq!(
+            tooltip::said_over(cx, "player-play").map(|(said, _)| said),
+            Some("再生".to_owned())
+        );
+        assert_eq!(at(&root, cx), "viewer:close", "the first of its buttons");
+
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:play");
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        assert_eq!(at(&root, cx), "viewer:play", "it keeps the keys");
+        press_and_let_go(&root, cx, "space");
+        assert!(stopped(), "Space presses it once");
+
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:volume");
+        press_and_let_go(&root, cx, "home");
+        press_and_let_go(&root, cx, "space");
+        assert_eq!(hear(&root, cx, 1.), 0.);
+        assert!(drawn(cx, "player-time 0:02 / 0:10"), "it plays, with no volume");
+
+        for speed in ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), format!("viewer:speed {speed}"));
+        }
+        press_and_let_go(&root, cx, "enter");
+        hear(&root, cx, 2.);
+        assert!(drawn(cx, "player-time 0:06 / 0:10"), "twice as fast");
+        for button in ["viewer:open-elsewhere", "viewer:save", "viewer:close"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), button);
+        }
+
+        click(&root, cx, "player-speed 1×");
+        press_and_let_go(&root, cx, "space");
+        assert!(stopped(), "Space pauses it after the mouse has pressed a speed");
+        close(&root, cx);
+    }
+
     // Condition 3 of #729.
     #[test]
     fn closing_the_viewer_stops_the_sound() {
