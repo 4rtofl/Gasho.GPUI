@@ -5,6 +5,7 @@
 //! Gasho's side of [`super`]: none of the trial features.
 
 use egpui::SidebarLook;
+use gasho_gpui::launch::Orchestration;
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -13,12 +14,13 @@ use gpui::{
     StatefulInteractiveElement, Window,
 };
 
-use super::super::dialogs::Menu;
+use super::super::dialogs::{Menu, Stop};
 use super::super::input::TextInput;
+use super::super::launcher::Drawn;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::Settings;
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
+use super::super::{Detail, Launcher, Live, Root, SidebarState, sidebar, tooltip};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -157,5 +159,20 @@ pub(in crate::ui) fn tab_item_tiles(_: &Root, _back: bool, _: &mut Window, _: &m
 pub(in crate::ui) const ITEM_LOOK: bool = false;
 
 pub(in crate::ui) fn item_look_card(_: &SidebarState, _: &Settings, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+/// The launch form offers no orchestration, whatever the working server takes (no orchestration)…
+pub(in crate::ui) fn launch_options(_: &Live, _: &Launcher, _: &MachineInfo, _: &Drawn) -> Option<Div> {
+    None
+}
+
+/// …which Tab does not come to…
+pub(in crate::ui) fn launch_option_stops(_: &Live, _: &Launcher, _: &MachineInfo) -> Vec<(Stop, bool)> {
+    Vec::new()
+}
+
+/// …and its launch asks for none.
+pub(in crate::ui) fn launch_orchestration(_: &Live, _: &Launcher, _: &MachineInfo) -> Option<Orchestration> {
     None
 }

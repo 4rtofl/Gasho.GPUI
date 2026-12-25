@@ -407,6 +407,7 @@ impl Root {
             name: None,
             agent: Some(agent.to_owned()),
             account: launch_account(machine, agent, account.as_deref()),
+            orchestration: None,
         };
         let key = target.key.clone();
         match live.send(&launch.message(&request_id, false, &live.machines)) {

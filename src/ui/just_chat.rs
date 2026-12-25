@@ -402,6 +402,7 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool) -> C
         profile: Some(SessionProfile::Chat),
         account: None,
         tables,
+        orchestration: false,
     }
 }
 

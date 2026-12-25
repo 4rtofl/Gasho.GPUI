@@ -5,17 +5,19 @@
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
 use egpui::SidebarLook;
+use gasho_gpui::launch::Orchestration;
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
 
-use super::super::dialogs::Menu;
+use super::super::dialogs::{Menu, Stop};
 use super::super::input::TextInput;
+use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Settings, item_look};
 use super::super::sidebar::{add_repo, tiles};
-use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, week_pace};
+use super::super::{Detail, Launcher, Live, Root, SidebarState, dialogs, question_bubble, scheduled, week_pace};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -175,4 +177,29 @@ pub(in crate::ui) const ITEM_LOOK: bool = true;
 
 pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
+}
+
+/// 「オーケストレーション」 of the launch form on `machine`, over its folder, with the orchestrator's model while it is
+/// on (orchestration, 4rtofl/Gasho.Epic#1735)…
+pub(in crate::ui) fn launch_options(
+    live: &Live,
+    launcher: &Launcher,
+    machine: &MachineInfo,
+    drawn: &Drawn,
+) -> Option<Div> {
+    launcher::orchestration::render(live, launcher, machine, drawn)
+}
+
+/// …what Tab comes to of it, each with whether it can be used now…
+pub(in crate::ui) fn launch_option_stops(live: &Live, launcher: &Launcher, machine: &MachineInfo) -> Vec<(Stop, bool)> {
+    launcher::orchestration::stops(live, launcher, machine)
+}
+
+/// …and what the form's launch asks for of it: none while it is off.
+pub(in crate::ui) fn launch_orchestration(
+    live: &Live,
+    launcher: &Launcher,
+    machine: &MachineInfo,
+) -> Option<Orchestration> {
+    launcher::orchestration::asked(live, launcher, machine)
 }
