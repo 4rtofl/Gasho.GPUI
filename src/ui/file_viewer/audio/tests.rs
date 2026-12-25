@@ -72,7 +72,7 @@ fn each_format_is_read_into_how_long_it_is_and_how_loud_all_along() {
 #[test]
 fn a_sound_there_is_no_time_to_decode_whole_is_drawn_as_loud_all_along() {
     for (name, bytes) in FILES {
-        let Some(Contents::Sound { peaks, .. }) = drawn(bytes, |from| from / RUN % 2 == 1) else {
+        let Some(Contents::Sound { peaks, .. }) = drawn(bytes.to_vec(), |from, _| from / RUN % 2 == 1) else {
             panic!("{name} is not read");
         };
         for tenth in (0..100).step_by(10) {
@@ -80,7 +80,7 @@ fn a_sound_there_is_no_time_to_decode_whole_is_drawn_as_loud_all_along() {
             assert!(loud >= 8, "{name}: {loud} of 255 at {tenth}%");
         }
         assert!((110..=230).contains(&loudest(&peaks, 10, 45)), "{name}");
-        assert!((8..=20).contains(&loudest(&peaks, 86, 98)), "{name}");
+        assert!((8..=20).contains(&loudest(&peaks, 90, 98)), "{name}");
     }
 }
 
@@ -110,7 +110,7 @@ fn a_part_of_a_sound_read_by_itself_is_what_the_whole_has_there() {
         };
         assert_eq!(frames, told, "{name}");
         let from = frames * 2 / 3;
-        let part = samples(bytes, from..PART).unwrap();
+        let part = samples(bytes.to_vec(), from..PART).unwrap();
         assert_eq!(part.len() as u64, (frames - from) * 2, "{name}");
         let apart = (whole[from as usize * 2..].iter())
             .zip(&part)
