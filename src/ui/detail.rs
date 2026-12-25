@@ -4823,6 +4823,17 @@ pub(super) mod layer_tests {
         redraw(&root, cx);
         assert!(cx.debug_bounds("sent-slot").is_none());
         assert!(cx.debug_bounds("file-chip").is_some(), "it is still saved");
+        assert!(cx.debug_bounds("sent-said").is_some(), "why it is not shown is said");
+        // Of several, why is said once, and not in a cell for each.
+        let paths = ["/repo/b.heic", "/repo/c.HEIF", "/repo/d.heic"];
+        root.update(cx, |root, _| {
+            sending(root, true, &paths.map(|path| (path, "file")), vec![])
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-grid").is_none());
+        let heics = paths.map(|path| serde_json::from_value(serde_json::json!({"path": path, "kind": "file"})));
+        let heics: [SentFile; 3] = heics.map(|heic| heic.expect("a file sent"));
+        assert_eq!(all_never_said(&heics.each_ref()).len(), 1);
         assert!(not_drawn("image/heic").contains("この OS では表示できません"));
         // So is an AVIF, which gasho-daemon lists as an image.
         root.update(cx, |root, _| {

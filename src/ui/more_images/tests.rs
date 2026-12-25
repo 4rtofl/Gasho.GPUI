@@ -104,6 +104,42 @@ fn an_avif_whose_colors_are_not_known_is_said_not_to_be_read() {
     assert!(said_broken("image/avif", &file));
 }
 
+/// A word of metadata with nothing in it (ITU-T T.35), at which rav1d would stop the app.
+#[test]
+fn an_avif_with_broken_metadata_is_drawn() {
+    let mut file = PLAIN_AVIF.to_vec();
+    let find = |name: &[u8; 4]| file.windows(4).position(|at| at == name).expect("its box");
+    let (places, data) = (find(b"iloc"), find(b"mdat"));
+    // How long its picture is, and what it is in.
+    for size in [places + 22, data - 4] {
+        file[size + 3] += 4;
+    }
+    // After the mark of a picture, of 2 bytes, and the header of the sequence, which says how long it is.
+    let header = data + 4 + 2;
+    let after = header + 2 + usize::from(file[header + 1]);
+    file.splice(after..after, [0x2a, 2, 4, 0x80]);
+    assert_seen(&image("image/avif", &file), (48, 32), [RED, GREEN, BLUE, YELLOW]);
+}
+
+/// What rav1d is given of an AVIF.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn rav1d_is_given_the_parts_a_picture_is_made_of() {
+    let mark: &[u8] = &[0x12, 0];
+    let header: &[u8] = &[0x0a, 1, 7];
+    let metadata: &[u8] = &[0x2a, 2, 4, 0x80];
+    let extended: &[u8] = &[0x36, 0, 1, 7];
+    // How long it is takes two bytes, and of the last is not said.
+    let long: &[u8] = &[&[0x32_u8, 0x80, 1][..], &[7; 128]].concat();
+    let last: &[u8] = &[0x30, 7];
+    let parts = [mark, header, metadata, extended, long, last].concat();
+    assert_eq!(avif::pictured(&parts), [mark, header, extended, long, last].concat());
+    // Up to where they break: at a part longer than what there is, and at one whose length has no end.
+    assert_eq!(avif::pictured(&[0x12, 0, 0x32, 9, 7]), mark);
+    assert_eq!(avif::pictured(&[mark, &[0x32], &[0xff; 20]].concat()), mark);
+    assert!(avif::pictured(b"").is_empty());
+}
+
 /// Neither is a broken file: one whose main brand is that of any image in boxes, and one in tiles that is see-through. The
 /// alpha of that is in tiles too, which macOS alone draws.
 #[test]
@@ -242,7 +278,6 @@ fn the_smaller_copies_and_the_masks_of_a_tiff_are_not_counted_as_pages() {
     for little in [true, false] {
         let file = tiff_of(little, &[&page, &copy, &another, &mask], &[90; 64]);
         assert_eq!(tiff::pages(&file), 2);
-        assert_eq!(tiff::size(&file), Some((8, 8)));
         assert_seen(&image("image/tiff", &file), (8, 8), [[90, 90, 90, 255]; 4]);
     }
 }
@@ -331,6 +366,20 @@ fn said_broken(mime: &str, bytes: &[u8]) -> bool {
         }
         _ => false,
     }
+}
+
+/// One of more pixels than are drawn is made smaller, though neither of its sides is too long.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_picture_is_made_smaller_to_fit_in_the_pixels_drawn() {
+    assert_eq!(pixels::longest_side(48, 32), 48);
+    assert_eq!(pixels::longest_side(20_000, 10), pixels::MAX_SIDE);
+    let side = pixels::longest_side(16_320, 12_240);
+    assert!(side < 16_320 && side * side * 3 / 4 < pixels::MAX_PIXELS);
+    assert!(
+        side * side * 3 / 4 > pixels::MAX_PIXELS / 2,
+        "no smaller than it has to be"
+    );
 }
 
 /// A picture that is see-through all over is not taken for one cut short.

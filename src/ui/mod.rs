@@ -12608,6 +12608,34 @@ mod tests {
         });
     }
 
+    /// A TIFF offered as a file and opened, then sent again under its name: it is not opened as it was.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_reads_again_a_tiff_offered_as_a_file_that_is_sent_again() {
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let offered = |uuid: &str| {
+                    hub_event(json!({
+                        "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+                        "entries": [{"uuid": uuid, "role": "assistant", "blocks": [{
+                            "type": "tool_use", "id": uuid, "name": "SendUserFile",
+                            "sent": {"files": [{"path": "/a.tiff", "kind": "file"}], "attach": true}
+                        }]}]
+                    }))
+                };
+                root.ws_event(numbered_snapshot(true), cx);
+                root.ws_event(offered("a"), cx);
+                assert!(media_asked(root).is_empty(), "it is not opened yet");
+                let broken = MediaEntry::Unsupported("image/tiff".into());
+                (root.detail_mut().unwrap().media.make_mut()).insert("/a.tiff".into(), broken);
+                root.ws_event(offered("b"), cx);
+                assert!(!root.detail_ref().unwrap().media.contains_key("/a.tiff"));
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     // As gasho-web's `Picture`, which reads again once connected: it may have failed only because a server was away.
     #[test]
     fn an_image_that_could_not_be_read_is_read_again_once_gasho_hub_or_the_working_server_is_back() {
