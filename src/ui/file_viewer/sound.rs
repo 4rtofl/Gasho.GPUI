@@ -221,8 +221,8 @@ fn waveform(peaks: Rc<[u8]>, played: f32) -> impl IntoElement {
 }
 
 impl Root {
-    /// Gives the keys to what plays the sound, or the video, as it opens: the Viewer opened with them on what closes it, which Space
-    /// would press. They stay where the keys themselves have taken them, which is shown.
+    /// Gives the keys to what plays the sound, or the video, as it opens: the Viewer opened with them on what closes it,
+    /// which Space would press. They stay where the keys themselves have taken them, which is shown.
     pub(in crate::ui) fn sync_viewed_sound_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_mut() else {
             return;

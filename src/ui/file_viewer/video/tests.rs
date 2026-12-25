@@ -539,13 +539,13 @@ mod window {
     use std::time::Duration;
 
     use gasho_gpui::state::TranscriptEntry;
-    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point};
+    use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
     use serde_json::json;
 
-    use super::super::super::super::Root;
     use super::super::super::super::test_hub::{Reply, Server};
+    use super::super::super::super::{Root, window_controls};
     use super::super::super::output::DEVICE;
-    use super::super::super::playback::Shared;
+    use super::super::super::playback::{Shared, lock};
     use super::super::super::reader::Failure;
     use super::super::super::tests::window::{
         PLAYED, click, close, device, drawn, hear, no_text, redraw, said, sent, stopped, window,
@@ -849,14 +849,14 @@ mod window {
         assert!(!drawn(cx, "file-viewer-close"), "it alone is shown");
 
         // Its controls go once the mouse is still, and come back as it moves.
-        assert!(drawn(cx, "player-play"));
+        assert!(drawn(cx, "file-viewer-full-controls"));
         cx.executor().advance_clock(STILL);
         redraw(&root, cx);
-        assert!(!drawn(cx, "player-play"));
+        assert!(!drawn(cx, "file-viewer-full-controls"));
         let middle = cx.debug_bounds("file-viewer-full").unwrap().center();
         cx.simulate_mouse_move(middle, None, Modifiers::none());
         redraw(&root, cx);
-        assert!(drawn(cx, "player-play"));
+        assert!(drawn(cx, "file-viewer-full-controls"));
 
         // Pressed there, a control does what it does, and the picture under it nothing.
         click(&root, cx, "player-play");
@@ -876,5 +876,124 @@ mod window {
         cx.update(|window, _| window.toggle_fullscreen());
         redraw(&root, cx);
         assert!(!drawn(cx, "file-viewer-full") && drawn(cx, "file-viewer-close"));
+
+        // Right after it was put back, it takes the whole screen again, and keeps it.
+        click(&root, cx, "player-full-screen");
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!full(cx));
+        click(&root, cx, "player-full-screen");
+        cx.executor().advance_clock(Duration::from_secs(5));
+        redraw(&root, cx);
+        assert!(full(cx) && drawn(cx, "file-viewer-full"));
+    }
+
+    // Without Esc: its session is left, or another file is opened.
+    #[test]
+    fn a_window_a_video_took_the_whole_screen_with_is_put_back_however_it_closes() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        click(&root, cx, "player-full-screen");
+        assert!(full(cx));
+        root.update(cx, |root, _| {
+            super::super::super::close(root.detail_mut().expect("the session is open"));
+        });
+        redraw(&root, cx);
+        assert!(!full(cx) && !drawn(cx, "file-viewer"));
+
+        // One that took the whole screen already keeps it.
+        cx.update(|window, _| window.toggle_fullscreen());
+        sent(&root, cx, "/repo/a.webm");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "player-full-screen");
+        assert!(drawn(cx, "file-viewer-full"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(full(cx) && !drawn(cx, "file-viewer-full"));
+    }
+
+    #[test]
+    fn the_keys_reach_the_controls_of_a_full_screen_that_were_out_of_sight() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        click(&root, cx, "player-full-screen");
+        let focused = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let id = root.read(cx).detail_ref()?.viewer_stops.focused_id(window)?;
+                Some(id.to_string())
+            })
+        };
+        let gone = |cx: &mut VisualTestContext| {
+            cx.executor().advance_clock(STILL);
+            redraw(&root, cx);
+            assert!(!drawn(cx, "file-viewer-full-controls"));
+        };
+        gone(cx);
+        cx.simulate_keystrokes("tab");
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-full-controls"), "a key shows them");
+        assert_eq!(focused(cx).as_deref(), Some("play"));
+        cx.simulate_keystrokes("shift-tab");
+        assert_eq!(
+            focused(cx).as_deref(),
+            Some("full-screen"),
+            "nothing under it is reached"
+        );
+        cx.simulate_keystrokes("tab");
+        gone(cx);
+        assert_eq!(focused(cx).as_deref(), Some("play"), "it keeps the keys");
+        cx.simulate_keystrokes("enter");
+        redraw(&root, cx);
+        assert!(stopped());
+
+        // The mouse over where they are presses the picture, not them.
+        click(&root, cx, "player-play");
+        assert!(!stopped());
+        let speed = cx.debug_bounds("player-speed 2×").unwrap().center();
+        gone(cx);
+        cx.simulate_click(speed, Modifiers::none());
+        redraw(&root, cx);
+        assert!(stopped(), "pressed, the picture pauses it");
+        assert_eq!(
+            root.update(cx, |root, _| lock(&root.viewed_video().unwrap().playback).speed),
+            1.
+        );
+    }
+
+    #[test]
+    fn the_controls_of_a_full_screen_stay_while_it_is_dragged_along() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        click(&root, cx, "player-full-screen");
+        let middle = cx.debug_bounds("file-viewer-progress").unwrap().center();
+        cx.simulate_mouse_down(middle, MouseButton::Left, Modifiers::none());
+        cx.executor().advance_clock(STILL);
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-full-controls"));
+        cx.simulate_mouse_up(middle, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert!(hear(&root, cx, 0.5) > 0.05, "let go, it plays on");
+        cx.executor().advance_clock(STILL);
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-full-controls"));
+    }
+
+    // Windows' own buttons are the app's, over all the rest.
+    #[test]
+    fn nothing_of_the_window_is_over_a_video_on_the_whole_screen() {
+        window_controls::show_for_test(true);
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        assert!(drawn(cx, "window-controls"));
+        click(&root, cx, "player-full-screen");
+        assert!(drawn(cx, "file-viewer-full") && !drawn(cx, "window-controls"));
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(drawn(cx, "window-controls"));
+        window_controls::show_for_test(false);
     }
 }
