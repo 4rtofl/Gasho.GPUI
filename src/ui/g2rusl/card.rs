@@ -12,7 +12,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use g2rusl::tree::{NodeId, Press};
 use g2rusl::{Live, Now, Program, Refused, State, Tree, Value};
 use gasho_gpui::reply_visual::cards::follow::Follow;
 use gasho_gpui::reply_visual::cards::layout;
-use gpui::{App, EntityId, SharedString, WeakEntity, Window};
+use gpui::{App, ElementId, EntityId, SharedString, WeakEntity, Window};
 use web_time::Instant;
 
 use super::controls::{Slid, Written};
@@ -115,6 +115,8 @@ pub(in crate::ui) struct Card {
     widths: RefCell<HashMap<SharedString, f32>>,
     /// It is seen: drawn where the conversation shows it, in the window at the front.
     pub(super) seen: Cell<bool>,
+    /// In how many places it is shown ([`Shown`]).
+    shown: Cell<usize>,
     redrawn: Cell<Option<Instant>>,
     /// The parts folded and unfolded by hand, by their order.
     pub(super) unfolded: RefCell<HashMap<usize, bool>>,
@@ -184,6 +186,7 @@ impl Card {
             root: RefCell::default(),
             widths: RefCell::default(),
             seen: Cell::default(),
+            shown: Cell::default(),
             redrawn: Cell::default(),
             unfolded: RefCell::default(),
             chases: RefCell::default(),
@@ -269,23 +272,40 @@ impl Card {
     /// Changes its values by `change`, and shows what they give at once. A change its text cannot go on with is not
     /// made, and the card says so. One a message was sent from does not change.
     pub(super) fn change(&self, cx: &mut App, change: impl FnOnce(&mut State) -> Result<(), Refused>) {
-        self.change_and_play(None, cx, change);
+        self.change_and_play(|_, was_off| was_off, cx, change);
+    }
+
+    /// Goes back to the first values. No sound is turned on by that, whatever the text says of it, and the one played
+    /// stops: as when it was made, each is off until it is pressed.
+    pub(super) fn reset(&self, cx: &mut App) {
+        if let Some(name) = player::playing(&self.key) {
+            self.play(&name, false, cx);
+        }
+        self.change_and_play(
+            |_, _| false,
+            cx,
+            |state| {
+                state.reset();
+                Ok(())
+            },
+        );
     }
 
     /// Plays its sound `name` from its start, or stops it.
     pub(super) fn play(&self, name: &str, on: bool, cx: &mut App) {
-        self.change_and_play(on.then_some(name), cx, |state| state.set(name, on));
+        let asked = |sound: &str, was_off: bool| was_off || on && sound == name;
+        self.change_and_play(asked, cx, |state| state.set(name, on));
         if !on {
             // Stopped even where its text cannot go on with that.
             player::leave(self);
         }
     }
 
-    /// As [`Self::change`], by a press on the sound `pressed` where it is one. A sound is also turned on by another
-    /// control of its value.
+    /// As [`Self::change`]. Of a sound that is on after it, `asked` says whether it is to be played, by its name and
+    /// whether it was off before: a sound is also turned on by another control of its value.
     fn change_and_play(
         &self,
-        pressed: Option<&str>,
+        asked: impl Fn(&str, bool) -> bool,
         cx: &mut App,
         change: impl FnOnce(&mut State) -> Result<(), Refused>,
     ) {
@@ -309,7 +329,7 @@ impl Card {
             before
         };
         let was_off = |name: &str| before.get(name) == Some(&Value::Flag(false));
-        player::follow(self, |name| pressed == Some(name) || was_off(name), cx);
+        player::follow(self, |name| asked(name, was_off(name)), cx);
         self.redraw(cx);
     }
 
@@ -366,6 +386,27 @@ impl Card {
     pub(super) fn redraw_next(&self, cx: &mut App) {
         if let Some(view) = self.view.get() {
             cx.defer(move |cx| cx.notify(view));
+        }
+    }
+
+    /// It is shown at `place` in this frame: told in each, as its layer is drawn. It is seen no more once a frame goes by
+    /// without that, whatever took its place: another page, another session, or what it was scrolled out for.
+    pub(super) fn show(self: &Rc<Self>, place: SharedString, window: &mut Window, cx: &mut App) {
+        let came = window.with_global_id(ElementId::Name(place), |id, window| {
+            window.with_element_state(id, |before: Option<Shown>, _| {
+                match before.filter(|before| before.0.as_ptr() == Rc::as_ptr(self)) {
+                    Some(before) => (false, before),
+                    None => (true, Shown::new(self)),
+                }
+            })
+        });
+        // What held a part of it while it was not shown may have been let go since, with nothing here to hear of it.
+        if came && self.shown.get() == 1 {
+            self.slid.replace(None);
+            self.pressing.replace(None);
+            for pulled in self.pulled.borrow().values() {
+                pulled.let_go(cx);
+            }
         }
     }
 
@@ -463,6 +504,28 @@ impl Card {
         inner.error = Some(why.into());
         // What was pulled is at its end: made anew, it is back at its start.
         self.pulled.borrow_mut().clear();
+    }
+}
+
+/// A place a card is shown at, kept by the window from one frame to the next: dropped with the first frame that does
+/// not have it.
+struct Shown(Weak<Card>);
+
+impl Shown {
+    fn new(card: &Rc<Card>) -> Self {
+        card.shown.set(card.shown.get() + 1);
+        Self(Rc::downgrade(card))
+    }
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        if let Some(card) = self.0.upgrade() {
+            card.shown.set(card.shown.get().saturating_sub(1));
+            if card.shown.get() == 0 {
+                card.seen.set(false);
+            }
+        }
     }
 }
 
@@ -621,6 +684,11 @@ pub(super) mod seen {
 
         pub(in crate::ui::g2rusl) fn is_seen(&self) -> bool {
             self.seen.get()
+        }
+
+        /// When its pull requests were asked for last.
+        pub(in crate::ui::g2rusl) fn asked_at(&self) -> Option<Instant> {
+            self.live.asked_at.get()
         }
 
         pub(in crate::ui::g2rusl) fn tree_json(&self) -> String {

@@ -61,6 +61,9 @@ pub(super) const WIDE: f32 = 640.;
 
 /// How long a message sent again is waited for (`sendCommand`'s `160_000`).
 const RESEND_WAIT: Duration = Duration::from_secs(160);
+/// Why a message sent again is taken not to have been: none of these says that it did not come there.
+pub(super) const NO_ANSWER: &str = "応答がありませんでした。";
+pub(super) const CONNECTION_LOST: &str = "送れたかどうか分かりません。会話に出ていなければ、もう一度押してください。";
 
 /// What the cards of the open session say of it.
 #[derive(Clone, Debug, PartialEq)]
@@ -1064,10 +1067,8 @@ impl Root {
         // `sendCommand`'s timeout: no answer by then, and the card says so.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESEND_WAIT).await;
-            this.update(cx, |this, cx| {
-                this.resend_failed(&request_id, "応答がありませんでした。", cx)
-            })
-            .ok();
+            this.update(cx, |this, cx| this.resend_failed(&request_id, NO_ANSWER, cx))
+                .ok();
         })
         .detach();
         cx.notify();
@@ -1114,11 +1115,7 @@ impl Root {
     pub(super) fn resends_lost(&mut self, cx: &mut Context<Self>) {
         let lost: Vec<String> = self.resends.keys().cloned().collect();
         for request_id in lost {
-            self.resend_failed(
-                &request_id,
-                "送れたかどうか分かりません。会話に出ていなければ、もう一度押してください。",
-                cx,
-            );
+            self.resend_failed(&request_id, CONNECTION_LOST, cx);
         }
     }
 

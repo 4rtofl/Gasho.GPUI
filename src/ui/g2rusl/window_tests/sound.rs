@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::super::player::{TICK, turned_on};
 use super::*;
-use crate::ui::Route;
 use crate::ui::sound_output::{DEVICE, Shared, lock};
 
 /// A sound of half a second, whose card tells where it is, and which a square of its drawing turns on too.
@@ -41,6 +40,16 @@ state high = false
 const ON_AT_FIRST: &str = r#"state on = 1 == 1
 <Card title="はじめから">
   <Sound bind={on} label="鳴らす" loop><Note pitch={440} length={1} /></Sound>
+</Card>"#;
+
+/// A sound that is on or off by the first value FIRST, of a card that goes back to its first values.
+const RESETS: &str = r#"state on = FIRST
+state high = 440
+<Card title="戻す">
+  <Text>{`${high} Hz、${on ? "再生中" : "停止中"}`}</Text>
+  <Slider bind={high} label="高さ" min={220} max={880} step={220} unit="Hz" />
+  <Sound bind={on} label="鳴らす" loop><Note pitch={high} length={1} /></Sound>
+  <Reset>戻す</Reset>
 </Card>"#;
 
 const SENDS: &str = r#"state on = false
@@ -137,6 +146,48 @@ fn a_card_with_a_sound_is_silent_until_it_is_pressed() {
     click(&root, cx, "g2-on");
     assert_eq!(opened(), 1, "one press plays it");
     assert!(is_heard(&hear(&root, cx, 0.2)));
+}
+
+// 完了の条件 1: going back to the first values turns no sound on, whatever the text says of it, and stops the one played.
+#[test]
+fn a_card_that_goes_back_to_its_first_values_is_silent() {
+    fn raise(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        let slider = shown(cx, "g2-slider-high");
+        cx.simulate_click(point(slider.right() - px(1.), slider.center().y), Modifiers::none());
+        look(root, cx);
+    }
+    let is_silent_at = |high: &str| {
+        let words = words();
+        assert!(words.contains(high) && words.contains("停止中"), "{words}");
+        assert!(turned_on(&the_card().tree()).is_empty());
+    };
+    for first in ["false", "!false"] {
+        let source = RESETS.replace("FIRST", first);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &source);
+        raise(&root, cx);
+        is_silent_at("880 Hz");
+        click(&root, cx, "g2-reset");
+        look(&root, cx);
+        is_silent_at("440 Hz");
+        // Nor as another value changes after that.
+        raise(&root, cx);
+        is_silent_at("880 Hz");
+        assert_eq!(opened(), 0, "{first}");
+
+        click(&root, cx, "g2-on");
+        assert!(is_heard(&hear(&root, cx, 0.2)));
+        click(&root, cx, "g2-reset");
+        is_silent_at("440 Hz");
+        let out = hear(&root, cx, 0.5);
+        assert!(!is_heard(&out[RATE as usize / 20..]), "{first}");
+        assert!(let_go());
+        assert_eq!(opened(), 1);
+
+        click(&root, cx, "g2-on");
+        assert_eq!(opened(), 2, "one press plays it again");
+        assert!(is_heard(&hear(&root, cx, 0.2)));
+    }
 }
 
 // 完了の条件 2

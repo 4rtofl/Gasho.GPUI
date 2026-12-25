@@ -115,11 +115,15 @@ pub fn picture_top(column: f32, picture: f32, seen: (f32, f32), edge: f32) -> f3
     (seen.0 + edge).min(seen.1 - edge - picture).clamp(0., room)
 }
 
-/// How many bars a slider has in `room`, beside its value: each is 7px wide with the room after it.
-pub fn bars(room: f32) -> usize {
-    /// The room of the value at its right.
-    const VALUE: f32 = 78.;
-    (((room - VALUE + 4.) / 7.).max(0.) as usize).clamp(12, 36)
+/// The room between a slider and its value.
+pub const SLIDER_VALUE: f32 = 18.;
+
+/// How many bars a slider has in `room`, beside its value, which is up to `value` wide: each is 7px wide with the room
+/// after it.
+pub fn bars(room: f32, value: f32) -> usize {
+    /// The least room of the value: a short one leaves the bars as many as beside others.
+    const VALUE: f32 = 60.;
+    (((room - SLIDER_VALUE - value.max(VALUE) + 4.) / 7.).max(0.) as usize).clamp(12, 36)
 }
 
 /// How wide each of what is slid or written in is in a row of `room`: two beside each other where there is room for

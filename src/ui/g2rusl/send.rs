@@ -21,17 +21,38 @@ use crate::ui::Root;
 use crate::ui::anim::{HoverColorsExt, mix_oklab};
 use crate::ui::focus_ring::FocusRingExt;
 use crate::ui::icons::icon;
+use crate::ui::reply_card::{CONNECTION_LOST, NO_ANSWER};
 use crate::ui::tab_stops::BUTTON_KEYS;
 use crate::ui::theme::rgb;
 
 const NOT_CONNECTED: &str = "接続していないため、送れませんでした。";
+/// The message may have come to the session: the card can be sent from again, once the conversation was looked at.
+const MAYBE: &str = "届いたかどうか分かりません。会話に出ていなければ、もう一度送ってください。";
+/// What is said where a message was sent and no answer came: here, and by gasho-hub of its working server.
+const UNANSWERED: [&str; 4] = [
+    CONNECTION_LOST,
+    NO_ANSWER,
+    "working server から応答がありません。",
+    "working server との接続が切れました。",
+];
 pub(super) const SENT: &str = "送りました";
 /// The green of what was sent.
 pub(super) const DONE: u32 = 0x10b981;
 
+/// What a card says of its message not known to have been sent, for `error`.
+pub(super) fn why(error: &str) -> &str {
+    if UNANSWERED.contains(&error) { MAYBE } else { error }
+}
+
 /// Sends `text` to the session `card` is in, as a message written there.
 fn send_words(root: &WeakEntity<Root>, card: &Card, text: &Arc<str>, cx: &mut App) {
     if card.is_sent() {
+        return;
+    }
+    // What the person wrote may be in it, which no check of the card's text knows of.
+    if let Some(why) = g2rusl::refused_send(text) {
+        card.not_sent(why);
+        card.redraw(cx);
         return;
     }
     card.sending(text.clone());
@@ -143,10 +164,7 @@ pub(super) fn reset(ui: &Ui, reset: &Reset) -> AnyElement {
     };
     let label = SharedString::from(reset.label.to_string());
     pressed(ui, id, selector, reset.enabled, look, label, move |cx| {
-        card.change(cx, |state| {
-            state.reset();
-            Ok(())
-        });
+        card.reset(cx);
     })
 }
 

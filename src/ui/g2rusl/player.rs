@@ -97,6 +97,11 @@ pub(super) fn plays(key: &Key, name: &str) -> bool {
     on(key, |_, on| *on.sound.name == *name).unwrap_or(false)
 }
 
+/// The name of the sound of the card `key` that is played.
+pub(super) fn playing(key: &Key) -> Option<Arc<str>> {
+    on(key, |_, on| on.sound.name.clone())
+}
+
 /// Where the sound of the card `key` is, in seconds, while one of it is played.
 pub(super) fn at(key: &Key) -> Option<f64> {
     on(key, |player, _| lock(&player.heard).synth.at(AHEAD))
