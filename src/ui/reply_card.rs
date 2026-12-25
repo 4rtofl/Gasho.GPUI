@@ -54,7 +54,8 @@ use super::stepper::StepperState;
 use super::tab_stops::act;
 use super::theme::*;
 use super::tooltip;
-use super::{Detail, Live, Pending, PendingState, Root, Screen, trial};
+use super::trial;
+use super::{Detail, Live, Pending, PendingState, Root, Screen};
 
 /// The window's width from which Tailwind's `sm:` holds.
 pub(super) const WIDE: f32 = 640.;

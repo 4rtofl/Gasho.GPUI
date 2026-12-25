@@ -35,7 +35,8 @@ use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, act};
 use super::theme::*;
 use super::touch::ScrollsAcross as _;
-use super::{Detail, MediaEntry, Root, trial};
+use super::trial;
+use super::{Detail, MediaEntry, Root};
 
 /// How long a copy button says it copied (`useCopy`).
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1800);
