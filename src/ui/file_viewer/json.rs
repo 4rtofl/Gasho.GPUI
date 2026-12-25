@@ -32,6 +32,8 @@ const BEFORE_FOUND: usize = 8;
 const CUT: f32 = 1.;
 /// What is searched for is looked for in so many characters at once.
 const LOOKED_IN: usize = 4096;
+/// What is looked through away from the window, in bytes.
+const LONG: usize = 100_000;
 
 /// A text that is JSON or JSONL, with where its values are.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -679,6 +681,11 @@ impl Tree {
         })
     }
 
+    /// Whether it says so much that [`Tree::locate`] may take longer than a frame.
+    pub(super) fn is_long(&self, place: usize) -> bool {
+        !self.holds(place) && self.written(place).len() > LONG
+    }
+
     /// How many values it holds: `[2]`, `{3}`.
     pub(super) fn drawn_count(&self, place: usize) -> Option<String> {
         let count = self.nodes[place].count;
@@ -884,14 +891,20 @@ fn drawn(characters: impl Iterator<Item = char>, quoted: bool, most: usize) -> S
 }
 
 /// How wide `text` is drawn at most, in the size of its letters: a half-width one is 0.6 of it or a little more (Menlo's
-/// is 0.602) in the app's monospaced fonts.
+/// is 0.602) in the app's monospaced fonts, and an emoji 1.36 on macOS.
 pub(super) fn width(text: impl IntoIterator<Item = char>) -> f32 {
-    text.into_iter().map(|c| if c.is_ascii() { 0.605 } else { 1. }).sum()
+    let wide = |c| match c {
+        '\0'..='\x7f' => 0.605,
+        '\u{231a}'..='\u{23ff}' | '\u{2600}'..='\u{27bf}' | '\u{2b1b}'..='\u{2b55}' | '\u{1f000}'..='\u{1faff}' => 1.4,
+        _ => 1.,
+    };
+    text.into_iter().map(wide).sum()
 }
 
 /// Whether a row `room` wide ([`width`]) has less than all of what `drawn` is the start of.
 pub(super) fn is_cut(drawn: &str, room: f32) -> bool {
-    width(drawn.chars()) > room || drawn.trim_end_matches('"').ends_with('…')
+    let ends = drawn.trim_end_matches('"').ends_with('…') && drawn.chars().count() > DRAWN_CHARACTERS;
+    ends || width(drawn.chars()) > room
 }
 
 /// What is searched for in a name or in what a value says, and what is around it.

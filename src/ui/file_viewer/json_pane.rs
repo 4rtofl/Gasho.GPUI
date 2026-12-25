@@ -13,8 +13,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyView, App, Bounds, ClipboardItem, Context, Entity, Focusable, KeyDownEvent, Pixels, Render,
-    ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, div, point, prelude::*, px, relative, size,
+    AnyElement, AnyView, App, Bounds, ClipboardItem, Context, Entity, Focusable, KeyDownEvent, MouseButton, Pixels,
+    Render, ScrollEvent, ScrollHandle, SharedString, Subscription, Task, Window, div, point, prelude::*, px, relative,
+    size,
 };
 
 use super::super::anim::{GroupHoverExt, HoverColorsExt};
@@ -51,12 +52,17 @@ const MARK: f32 = 14.;
 const GAP: f32 = 6.;
 /// At the ends of a row.
 const ROW_PADDING: f32 = 12.;
+/// The width of what copies a row, over the end of it: the value alone, and the way to it too.
+const COPIES: [f32; 2] = [90., 168.];
 
 // The parts the keys come to, by their ids among the stops of where the tree is.
 const SEARCH: &str = "json-search";
+const PREVIOUS: &str = "json-previous";
+const NEXT: &str = "json-next";
 const ROW: &str = "json-row";
 const COPY_PATH: &str = "json-copy-path";
 const COPY_VALUE: &str = "json-copy-value";
+const PARTS: [&str; 6] = [SEARCH, PREVIOUS, NEXT, ROW, COPY_PATH, COPY_VALUE];
 
 /// What is said of a line of JSONL that is no JSON.
 const BROKEN: &str = "JSON として読めません";
@@ -99,6 +105,9 @@ pub(super) struct JsonPane {
     found: Option<Vec<usize>>,
     at: usize,
     shown: Shown,
+    locating: Option<Task<()>>,
+    /// The row to bring into view once the tree is as high as its rows now need.
+    showing: Option<usize>,
     /// What was opened to show what is found, not by the person.
     opened: Vec<usize>,
     /// The value whose row the keys come to.
@@ -132,6 +141,8 @@ impl JsonPane {
             found: None,
             at: 0,
             shown: Shown::default(),
+            locating: None,
+            showing: None,
             opened: Vec::new(),
             had_keys: None,
             copied: None,
@@ -248,6 +259,7 @@ impl JsonPane {
         let Ok(row) = self.rows.binary_search(&value) else {
             return;
         };
+        self.showing = Some(row);
         let top = px(PADDING + row as f32 * ROW_HEIGHT);
         let height = self.scroll.bounds().size.height;
         let offset = self.scroll.offset();
@@ -262,10 +274,29 @@ impl JsonPane {
     }
 
     /// Has the row of the value found show what is found, where that is past what the row has room for.
-    fn see_found(&mut self, cx: &App) {
-        let query = self.search.read(cx).text();
-        let found = (self.found_value()).and_then(|value| self.tree.locate(value, query));
-        self.shown.found = found;
+    fn see_found(&mut self, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).text().to_owned();
+        self.shown.found = None;
+        self.locating = None;
+        if let Some(value) = self.found_value() {
+            let tree = self.tree.clone();
+            if tree.is_long(value) {
+                let found = cx
+                    .background_executor()
+                    .spawn(async move { tree.locate(value, &query) });
+                self.locating = Some(cx.spawn(async move |this, cx| {
+                    let found = found.await;
+                    this.update(cx, |this, cx| {
+                        this.shown.found = found;
+                        this.fit_found(this.row_width());
+                        cx.notify();
+                    })
+                    .ok();
+                }));
+            } else {
+                self.shown.found = tree.locate(value, &query);
+            }
+        }
         self.fit_found(self.row_width());
     }
 
@@ -316,6 +347,11 @@ impl JsonPane {
             _ => width(self.tree.drawn_count(value).unwrap_or_default().chars()),
         };
         (row - self.indent(value, row) - ROW_PADDING - MARK - 3. * GAP) / TEXT_SIZE - name - said
+    }
+
+    /// The width of what copies the row, which is over the end of it.
+    fn copies(&self, value: usize) -> f32 {
+        COPIES[usize::from(self.tree.holders(value).next().is_some())]
     }
 
     /// Opens or closes what holds others.
@@ -473,8 +509,8 @@ impl JsonPane {
                     .child(search_bar(SEARCH, &self.search, on_clear)),
             )
             .children(found)
-            .child(step("json-previous", "chevron-up", "前へ", -1))
-            .child(step("json-next", "chevron-down", "次へ", 1))
+            .child(step(PREVIOUS, "chevron-up", "前へ", -1))
+            .child(step(NEXT, "chevron-down", "次へ", 1))
     }
 
     fn render_rows(&self, rows: Range<usize>, window: &Window, cx: &Context<Self>) -> Vec<AnyElement> {
@@ -503,9 +539,13 @@ impl JsonPane {
             });
         let width_now = self.row_width();
         let label = self.label(value);
-        let value_room = self.value_room(value, label.as_deref().unwrap_or_default(), width_now);
+        // Of each, what the copy buttons are over is for the tooltip to say too.
+        let copies = self.copies(value);
+        let value_room = self.value_room(value, label.as_deref().unwrap_or_default(), width_now)
+            - (copies - ROW_PADDING) / TEXT_SIZE;
+        let name_room = (width_now - self.indent(value, width_now) - MARK - GAP - copies) / TEXT_SIZE;
         let name = label.map(|label| {
-            let cut = is_cut(&label, self.name_room(value, width_now));
+            let cut = is_cut(&label, self.name_room(value, width_now).min(name_room));
             let color = if tree.number(value).is_some() {
                 MUTED_FG()
             } else {
@@ -678,6 +718,12 @@ impl Render for JsonPane {
         if let Some(row) = row.filter(|_| has_keys.is_some() && has_keys != had_keys) {
             self.reveal(row);
         }
+        if let Some(row) = self.showing.take() {
+            cx.on_next_frame(window, move |this, _, cx| {
+                this.reveal(row);
+                cx.notify();
+            });
+        }
         let rows = cx.processor(|this: &mut Self, rows: Range<usize>, window, cx| {
             let row = this.row_width();
             if this.shown.row != row {
@@ -693,6 +739,16 @@ impl Render for JsonPane {
             .flex()
             .flex_col()
             .text_color(FOREGROUND())
+            // The keys stay in the tree, which the file panel would take from it.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, _| {
+                    let keyed = this.place.stops.focused_id(window);
+                    if keyed.is_some_and(|id| PARTS.contains(&id.as_str())) {
+                        window.prevent_default();
+                    }
+                }),
+            )
             .child(self.render_search(cx))
             .child(
                 div()
