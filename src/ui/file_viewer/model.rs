@@ -233,8 +233,20 @@ impl Shape {
         if !radius.is_finite() {
             return Err(BROKEN.into());
         }
-        // A single point has none.
-        let radius = if radius > 0. { radius } else { 1. };
+        // All of its triangles on lines or in points, nothing of it is seen from anywhere.
+        let wide = |triangle: &[u32; 3]| {
+            let [a, b, c] = triangle.map(|corner| self.points[corner as usize]);
+            let [u, v]: [[f64; 3]; 2] = [b, c].map(|corner| from_fn(|axis| (corner[axis] - a[axis]) / radius));
+            let area: [f64; 3] = from_fn(|axis| {
+                let (next, last) = ((axis + 1) % 3, (axis + 2) % 3);
+                u[next] * v[last] - u[last] * v[next]
+            });
+            let squared = |way: [f64; 3]| way.iter().map(|side| side * side).sum::<f64>();
+            squared(area).sqrt() > (squared(u) + squared(v)) * ROUNDING
+        };
+        if !self.triangles.iter().any(wide) {
+            return Err(EMPTY.into());
+        }
         let middle: [f64; 3] = from_fn(|axis| low[axis] + size[axis] / 2.);
         let looks = &self.looks;
         let round = looks.iter().any(|look| look.normal != UNPAINTED.normal);

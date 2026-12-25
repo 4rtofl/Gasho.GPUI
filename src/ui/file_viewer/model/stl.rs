@@ -50,20 +50,25 @@ fn read_text(text: &[u8], shape: &mut Shape, known: &mut Known) -> Read<()> {
     let mut corners = Vec::new();
     let mut ended = false;
     for mut words in lines(text) {
-        let Some(word) = words.next() else {
-            continue;
-        };
-        if word.eq_ignore_ascii_case(b"vertex") {
-            corners.push(three(&mut words).ok_or(BROKEN)?.map(|at| at as f32));
-        } else if word.eq_ignore_ascii_case(b"endfacet") {
-            let triangle: [[f32; 3]; 3] = corners.as_slice().try_into().map_err(|_| BROKEN)?;
-            add(triangle, shape, known)?;
-            corners.clear();
-        } else if word.eq_ignore_ascii_case(b"endsolid") {
-            ended = true;
-        } else if word.eq_ignore_ascii_case(b"solid") {
-            // There may be more than one.
-            ended = false;
+        // A whole triangle may be on one line.
+        while let Some(word) = words.next() {
+            if word.eq_ignore_ascii_case(b"vertex") {
+                corners.push(three(&mut words).ok_or(BROKEN)?.map(|at| at as f32));
+            } else if word.eq_ignore_ascii_case(b"endfacet") {
+                let triangle: [[f32; 3]; 3] = corners.as_slice().try_into().map_err(|_| BROKEN)?;
+                add(triangle, shape, known)?;
+                corners.clear();
+            } else if word.eq_ignore_ascii_case(b"endsolid") {
+                ended = true;
+                // Its name, which may be any words.
+                break;
+            } else if word.eq_ignore_ascii_case(b"solid") {
+                // There may be more than one.
+                ended = false;
+                break;
+            } else if word.starts_with(b"#") {
+                break;
+            }
         }
     }
     // Without its end, the rest of it is missing.

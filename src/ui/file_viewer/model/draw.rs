@@ -145,7 +145,26 @@ fn reach([width, height]: [f32; 2]) -> f32 {
 pub(in crate::ui::file_viewer) struct Frame {
     pub(in crate::ui::file_viewer) width: usize,
     pub(in crate::ui::file_viewer) height: usize,
-    pub(in crate::ui::file_viewer) smooth: usize,
+    smooth: usize,
+    /// The sample its middle is in.
+    middle: [f32; 2],
+}
+
+impl Frame {
+    /// Of a box of `size` in the window, each of whose pixels is `scale` across in it.
+    pub(in crate::ui::file_viewer) fn new(size: [f32; 2], scale: f32, smooth: usize) -> Self {
+        let [width, height] = size.map(|side| (side * scale).round() as usize);
+        // In the middle of a sample, for what is thinner than one not to be between two, as a plate is from its edge.
+        // Of a picture of however many, it is the one nearest to the same place of the window, for the model not to move
+        // as a finer one takes the place of a rough one.
+        let middle = size.map(|side| (((side / 2.).floor() + 0.5) * scale * smooth as f32).ceil() - 0.5);
+        Self {
+            width,
+            height,
+            smooth,
+            middle,
+        }
+    }
 }
 
 /// Where the points of a model are in the samples of a picture.
@@ -168,8 +187,7 @@ impl Camera {
             pitch: view.pitch.sin_cos(),
             reach: reach(size) * view.zoom,
             about: view.about,
-            // In the middle of a sample, for what is thinner than one not to be between two, as a plate is from its edge.
-            middle: size.map(|side| (side / 2.).floor() + 0.5),
+            middle: frame.middle,
         }
     }
 
@@ -245,7 +263,32 @@ pub(in crate::ui::file_viewer) fn draw(
         let drawn: Vec<bool> = bands.into_iter().map(|band| band.join().unwrap_or(false)).collect();
         drawn.into_iter().all(|drawn| drawn)
     });
-    drawn.then_some(picture)
+    if !drawn {
+        return None;
+    }
+    color_beside(&mut picture, frame.width);
+    Some(picture)
+}
+
+/// Gives a pixel nothing is drawn on the color of one beside it, as it goes on hiding nothing. Of a picture that is shown
+/// larger than it is, the pixels go over into one another, and black would be seen around the model.
+fn color_beside(picture: &mut [u8], width: usize) {
+    let pixels = picture.as_chunks_mut::<4>().0;
+    let height = pixels.len() / width;
+    for y in 0..height {
+        for x in 0..width {
+            if pixels[y * width + x][3] > 0 {
+                continue;
+            }
+            let beside = (y.saturating_sub(1)..height.min(y + 2))
+                .flat_map(|y| (x.saturating_sub(1)..width.min(x + 2)).map(move |x| y * width + x))
+                .find(|&at| pixels[at][3] > 0);
+            if let Some(at) = beside {
+                let [blue, green, red, _] = pixels[at];
+                pixels[y * width + x] = [blue, green, red, 0];
+            }
+        }
+    }
 }
 
 /// The triangles something may be seen through, how near each is and its paint: the farthest first, for each to be drawn
@@ -468,6 +511,12 @@ impl Band {
             let sharp = paint.sharp && shown.width == picture.whole.width;
             (shown, sharp, Spread::<2>::new(corners, places))
         });
+        // Of what no light changes, a black of its own is as it is told. Black all over, it is seen as any other.
+        let own_black = paint.unlit
+            && (picture.is_some()
+                || numbers
+                    .iter()
+                    .any(|&number| model.colors.get(number).is_some_and(|color| *color != WHITE)));
         let near = Spread::<1>::new(corners, corners.map(|corner| [corner[2]]));
         let (farthest, nearest) = least_and_most(corners.map(|corner| corner[2]));
         for row in rows {
@@ -493,8 +542,7 @@ impl Band {
                 if paint.hides == Hides::Evenly {
                     color[3] = paint.color[3];
                 }
-                // Also of what no light changes, but for a picture on it, which has a black of its own.
-                if !paint.unlit || picture.is_none() {
+                if !own_black {
                     let most = color[0].max(color[1]).max(color[2]);
                     let back = (BLACK - most * (BLACK / 127.5)).max(0.);
                     for channel in &mut color[..3] {

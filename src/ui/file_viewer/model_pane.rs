@@ -14,8 +14,8 @@ use gasho_gpui::dashboard::grouped;
 use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
 use gpui::{
     Bounds, Context, CursorStyle, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    PinchEvent, Pixels, Point, RenderImage, ScrollEvent, SharedString, Task, TouchPhase, canvas, div, img, prelude::*,
-    px,
+    PinchEvent, Pixels, Point, RenderImage, ScrollEvent, SharedString, Size, Task, TouchPhase, canvas, div, img,
+    prelude::*, px,
 };
 use image::{Frame as ImageFrame, RgbaImage};
 
@@ -48,10 +48,11 @@ const VIEWS: [(&str, &str, &str, View); 3] = [
     ),
 ];
 
-/// A picture of the model: how it is looked at, and how finely.
+/// A picture of the model: how it is looked at, in how large a box, and how finely.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Look {
     view: View,
+    size: Size<Pixels>,
     frame: Frame,
 }
 
@@ -116,15 +117,11 @@ impl ModelPane {
 
     /// The rough picture to draw of it as it is looked at now, and the fine one, once the box is laid out.
     fn looks(&self) -> Option<[Look; 2]> {
-        let (bounds, device) = self.stage?;
-        let frame = |scale: f32| Frame {
-            width: (f32::from(bounds.size.width) * scale).round() as usize,
-            height: (f32::from(bounds.size.height) * scale).round() as usize,
-            smooth: 1,
-        };
-        let mut fine = frame(device);
+        let (Bounds { size, .. }, device) = self.stage?;
+        let frame = |scale: f32, smooth: usize| Frame::new([size.width.into(), size.height.into()], scale, smooth);
+        let mut fine = frame(device, 1);
         let rough = if self.model.count() > MANY {
-            frame(device.min(1.))
+            frame(device.min(1.), 1)
         } else {
             fine
         };
@@ -132,9 +129,19 @@ impl ModelPane {
             return None;
         }
         if fine.width * fine.height * 4 <= MOST_SAMPLES {
-            fine.smooth = 2;
+            fine = frame(device, 2);
         }
-        Some([rough, fine].map(|frame| Look { view: self.view, frame }))
+        let view = self.view;
+        Some([rough, fine].map(|frame| Look { view, size, frame }))
+    }
+
+    /// How large the picture that is there is shown, which was drawn for a box of `size`. As the window is made larger or
+    /// smaller, the box is another until it is drawn again: the model is as large and in as good a shape as it will be.
+    fn shown(&self, size: Size<Pixels>) -> Size<Pixels> {
+        let least = |size: Size<Pixels>| size.width.min(size.height);
+        let now = self.stage.map_or(size, |(bounds, _)| bounds.size);
+        let grown = least(now) / least(size);
+        size.map(|side| side * grown)
     }
 
     /// The picture to draw next, when the one that is there is not what is to be seen.
@@ -216,14 +223,25 @@ impl ModelPane {
             } else {
                 CursorStyle::OpenHand
             })
-            .children(self.drawn.as_ref().map(|(_, picture)| {
-                img(picture.clone())
-                    .debug_selector(|| "file-viewer-model-drawn".into())
+            .children(self.drawn.as_ref().map(|(look, picture)| {
+                let Size { width, height } = self.shown(look.size);
+                div()
                     .absolute()
                     .size_full()
-                    // What the box hides, it cuts off straight: its corners are round, in a border of 1.
-                    .rounded(px(RADIUS_XL - 1.))
-                    .object_fit(ObjectFit::Fill)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .overflow_hidden()
+                    .child(
+                        img(picture.clone())
+                            .debug_selector(|| "file-viewer-model-drawn".into())
+                            .flex_none()
+                            .w(width)
+                            .h(height)
+                            // What the box hides, it cuts off straight: its corners are round, in a border of 1.
+                            .rounded(px(RADIUS_XL - 1.))
+                            .object_fit(ObjectFit::Fill),
+                    )
             }))
             .child(
                 canvas(

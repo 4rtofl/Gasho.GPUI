@@ -49,6 +49,7 @@ struct Document {
     meshes: Vec<Mesh>,
     skins: Vec<Skin>,
     accessors: Vec<Accessor>,
+    buffers: Vec<Buffer>,
     buffer_views: Vec<BufferView>,
     materials: Vec<Material>,
     textures: Vec<Texture>,
@@ -161,6 +162,13 @@ struct SparseValues {
     buffer_view: usize,
     #[serde(default)]
     byte_offset: usize,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Buffer {
+    /// Where it is, when it is not the bytes of this file.
+    uri: Option<IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -583,7 +591,9 @@ impl<'a> Glb<'a> {
     /// The bytes of a view, and how far apart what is in it is, when that is not how long it is.
     fn view(&self, view: usize) -> Read<(&'a [u8], Option<usize>)> {
         let view = get(&self.document.buffer_views, view)?;
-        if view.buffer != 0 {
+        // The first alone may be the bytes after the JSON.
+        let first = self.document.buffers.first();
+        if view.buffer != 0 || first.is_some_and(|buffer| buffer.uri.is_some()) {
             return Err("中身の一部が別のファイルにあるので、表示できません。".into());
         }
         let bytes = piece(self.bytes, view.byte_offset, 1, view.byte_length).ok_or(BROKEN)?;
@@ -768,7 +778,9 @@ impl<'a> Glb<'a> {
             None => false,
         };
         // Its corners may be a few of a list that many primitives have in common: those of its triangles are added alone.
-        let mut added = vec![None; points.count];
+        let least = corners.iter().copied().min().unwrap_or(0);
+        let most = corners.iter().copied().max().unwrap_or(0);
+        let mut added = vec![None; most - least + 1];
         for at in 0..count {
             // Each goes around the same way.
             let mut triangle = match mode {
@@ -782,7 +794,7 @@ impl<'a> Glb<'a> {
             let mut numbers = [0; 3];
             for (number, corner) in numbers.iter_mut().zip(triangle) {
                 let corner = corners[corner];
-                *number = match added[corner] {
+                *number = match added[corner - least] {
                     Some(number) => number,
                     None => {
                         let place = place(corner)?;
@@ -792,7 +804,7 @@ impl<'a> Glb<'a> {
                             point = from_fn(|axis| point[axis] + by[axis] * weight);
                         }
                         let number = shape.corner(moved(&place, point), look(corner, &place)?)?;
-                        added[corner] = Some(number);
+                        added[corner - least] = Some(number);
                         number
                     }
                 };

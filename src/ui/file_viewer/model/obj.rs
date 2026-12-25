@@ -92,14 +92,12 @@ fn join(bytes: &mut [u8]) {
     }
 }
 
-/// `1`, `1/2`, `1/2/3` or `1//3`: where it is, where it is on a picture and which way it faces.
+/// `1`, `1/2`, `1/2/3` or `1//3`: where it is, where it is on a picture and which way it faces. Without that, or with a
+/// number that none has, it is flat.
 fn corner(word: &[u8], points: usize, normals: usize) -> Option<Corner> {
     let mut numbers = std::str::from_utf8(word).ok()?.split('/');
     let point = numbered(numbers.next()?, points)?;
-    let normal = match numbers.nth(1) {
-        Some(number) if !number.is_empty() => Some(numbered(number, normals)?),
-        _ => None,
-    };
+    let normal = numbers.nth(1).and_then(|number| numbered(number, normals));
     Some((point, normal))
 }
 
@@ -150,6 +148,11 @@ fn cut(face: &[[f64; 3]]) -> Vec<[usize; 3]> {
     let mut triangles = Vec::with_capacity(face.len().saturating_sub(2));
     while left.len() > 3 {
         let count = left.len();
+        // Two in one place, one after the other, are one corner: neither turns.
+        if let Some(twice) = (0..count).find(|&at| face[left[at]] == face[left[(at + 1) % count]]) {
+            left.remove(twice);
+            continue;
+        }
         let about = |at: usize| [left[(at + count - 1) % count], left[at], left[(at + 1) % count]];
         let outward = |least: f64, side: f64| {
             (0..count).find(|&at| {
@@ -164,10 +167,16 @@ fn cut(face: &[[f64; 3]]) -> Vec<[usize; 3]> {
             })
         };
         // One on a side of the triangle is within it too: past it, the face turns inward. Where that leaves no corner,
-        // those may be cut off that hardly turn. A face that crosses itself may have none of either.
+        // those may be cut off that hardly turn. A face that crosses itself may have none of either: the one goes that
+        // changes it the least.
+        let turned = |at: usize| {
+            let [a, b, c] = about(at);
+            turn(a, b, c).abs()
+        };
         let at = outward(rounding, -rounding)
             .or_else(|| outward(0., rounding))
-            .unwrap_or(1);
+            .or_else(|| (0..count).min_by(|&a, &b| turned(a).total_cmp(&turned(b))))
+            .unwrap_or(0);
         triangles.push(about(at));
         left.remove(at);
     }
