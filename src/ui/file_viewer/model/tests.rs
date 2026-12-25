@@ -452,6 +452,18 @@ fn a_file_is_read_as_other_programs_write_it() {
             12,
         ),
         (
+            "Tinkercad's",
+            "obj",
+            z_up("Object Export From Tinkercad Server 2015").into(),
+            12,
+        ),
+        (
+            "Cura's",
+            "obj",
+            z_up("URANIUM OBJ EXPORT Fri 25 Dec 2026 12:00:00").into(),
+            12,
+        ),
+        (
             "a normal of no numbers, and a face of two corners",
             "obj",
             format!("{corners}vn -nan(ind) -nan(ind) -nan(ind)\nf 1//1 2//1 4//1\nf 1 2\n").into(),
@@ -596,6 +608,26 @@ fn a_part_takes_the_corners_of_its_own_triangles_alone() {
     });
     // Three of each half, and four of the sheet behind.
     assert_eq!((model.points.len(), model.count()), (10, 4));
+}
+
+// Condition 1: as three.js writes a building put together of many parts, each of which names the one list of them all. It
+// took longer than a file is read for when the whole list was read for each.
+#[test]
+fn a_list_that_many_parts_have_in_common_is_read_soon() {
+    let glb = sheets_of(&png(), |lists, document| {
+        let mut points = SHEET.to_vec();
+        points.resize(300_000, [9.; 3]);
+        let points = lists.floats(&points);
+        let part = &mut document["meshes"][0]["primitives"][0];
+        part["attributes"] = json!({"POSITION": points, "NORMAL": points});
+        let parts = vec![part.clone(); 2000];
+        document["meshes"][0]["primitives"] = parts.into();
+    });
+    let begun = Instant::now();
+    let model = model("glb", &glb);
+    let taken = begun.elapsed();
+    assert_eq!((model.size, model.count()), ([2., 1., 1.], 4002));
+    assert!(taken < Duration::from_secs(10), "{taken:?}");
 }
 
 // Condition 5: without the way its surface faces at each corner, there is room for as many as an stl has.
@@ -800,6 +832,21 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
         assert!(
             red == 255 && green.abs_diff(188) <= 1 && blue == 0,
             "{view:?}: {red} {green} {blue}"
+        );
+    }
+    // Black, it would not be seen on the dark of the window. A picture has black of its own.
+    for (picture, seen) in [(None, 70..85), (Some(json!({"index": 0})), 0..1)] {
+        let glb = sheets_of(&gray(2, |_, _| false), |_, document| {
+            document["materials"][0] = json!({"extensions": {"KHR_materials_unlit": {}}});
+            document["materials"][0]["pbrMetallicRoughness"] = match picture {
+                Some(picture) => json!({"baseColorTexture": picture}),
+                None => json!({"baseColorFactor": [0, 0, 0, 1]}),
+            };
+        });
+        let [red, green, blue, hides] = Drawn::new(&model("glb", &glb), View::FRONT).at(100, 50);
+        assert!(
+            seen.contains(&red) && red == green && green == blue && hides == 255,
+            "{red} {green} {blue}, {hides}, not {seen:?}"
         );
     }
     // Glass, whatever its color says of how much it hides, which counts for nothing without `alphaMode`. Where a picture
