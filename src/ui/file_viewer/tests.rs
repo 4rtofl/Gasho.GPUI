@@ -1514,6 +1514,14 @@ mod window {
         });
         let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("file-viewer-picked-text").unwrap().top());
         let first = top(cx);
+        let text = cx.debug_bounds("file-viewer-picked-text").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: text.origin + point(px(5.), px(5.)),
+            delta: ScrollDelta::Pixels(point(px(-30.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(top(cx), first, "a move across does not scroll it down");
         tab(&root, cx, false);
         tab(&root, cx, false);
         assert_eq!(at(&root, cx), "viewer:picked");
