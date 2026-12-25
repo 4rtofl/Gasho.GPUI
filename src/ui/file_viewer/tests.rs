@@ -2243,6 +2243,16 @@ mod window {
             assert!(drawn(cx, "file-viewer-place 1 / 3"), "the panel has the way back to it");
             close(&root, cx);
             asked("text");
+
+            // Not over its text being edited.
+            root.update(cx, |root, cx| {
+                root.open_file("a.PDF".into(), cx);
+                read(root, cx);
+                root.edit_panel_file(cx);
+            });
+            redraw(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.panel_file_input().is_some()));
+            assert!(!drawn(cx, "file-viewer"));
         }
 
         #[test]
@@ -2339,6 +2349,10 @@ mod window {
             asked("broken");
             redraw(&root, cx);
             assert!(asked("broken").is_empty(), "it is not tried again and again");
+            click(&root, cx, "file-viewer-zoom-in");
+            assert_eq!(asked("broken").len(), 1, "it is tried for another zoom");
+            click(&root, cx, "file-viewer-zoom-out");
+            assert!(asked("broken").is_empty(), "nor back at the first");
             scroll(&root, cx, -9000., Modifiers::none());
             assert!(drawn(cx, "file-viewer-place 3 / 3"));
             assert!(
