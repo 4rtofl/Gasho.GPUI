@@ -13,7 +13,7 @@ license = "MPL-2.0"
 [dependencies]
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
-egpui = "0.3.5"
+egpui = "0.3.7"
 gpui = "0.3.0"
 # The words a double click picks in the conversation (src/ui/conversation_pick.rs), by ICU's dictionary in Chinese and
 # Japanese as Chromium's, and the characters a field's keys go over and delete (src/text_edit.rs): the version and the
@@ -116,7 +116,7 @@ embed-resource = "3.0.12"
 
 [dev-dependencies]
 # The tests read what egpui's hover colors were lit as (`egpui::hover::seen`) and how many frames they asked for.
-egpui = { version = "0.3.5", features = ["test-support"] }
+egpui = { version = "0.3.7", features = ["test-support"] }
 gpui = { version = "0.3.0", features = ["test-support"] }
 # The tests look for the app's symbols in the fonts of the web's app (src/ui/fonts.rs): the version already in Cargo.lock.
 ttf-parser = "0.25"
