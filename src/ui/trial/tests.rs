@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use gasho_gpui::attachment::base64_encode;
 #[cfg(not(feature = "canary"))]
 use gasho_gpui::worktree;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -381,8 +382,9 @@ fn gasho_canary_registers_repositories_in_the_sidebar_s_panel() {
 }
 
 /// What a GIF of two frames that Claude sent has, where the OS asks for less motion: a part drawn over the
-/// conversation, a button in the conversation, and buttons under it in the viewer.
-fn gif_sent(app: &mut TestAppContext) -> [bool; 3] {
+/// conversation, a button in the conversation, and buttons under it in the viewer, as an image the user sent and in the
+/// panel.
+fn gif_sent(app: &mut TestAppContext) -> [bool; 5] {
     const PATH: &str = "/repo/a.gif";
     let (root, cx) = window(app);
     root.update(cx, |root, cx| {
@@ -411,7 +413,26 @@ fn gif_sent(app: &mut TestAppContext) -> [bool; 3] {
     root.update(cx, |root, cx| root.open_viewer(vec![PATH.into()], 0, cx));
     settle(&root, cx);
     assert!(drawn(cx, "viewer-picture"), "the GIF is in the viewer");
-    [over, button, drawn(cx, "frame-toggle")]
+    let in_viewer = drawn(cx, "frame-toggle");
+    root.update(cx, |root, cx| {
+        root.close_viewer(cx);
+        root.open_attached_image(PATH.into(), "a.gif".into(), cx);
+    });
+    settle(&root, cx);
+    assert!(root.read_with(cx, |root, _| root.detail_ref().is_some_and(|detail| detail.viewing())));
+    let attached = drawn(cx, "frame-toggle");
+    root.update(cx, |root, cx| {
+        root.close_viewer(cx);
+        root.open_file("pics/a.gif".into(), cx);
+        let file = json!({
+            "path": "pics/a.gif", "size": 1, "mtime": 0, "writable": true,
+            "image": {"mime": "image/gif", "data": base64_encode(&gif(&[10, 10]))}
+        });
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+    });
+    settle(&root, cx);
+    assert!(drawn(cx, "panel-picture"), "the GIF is in the panel");
+    [over, button, in_viewer, attached, drawn(cx, "frame-toggle")]
 }
 
 /// Gasho: 完了の条件 7 of 4rtofl/Gasho.GPUI#694. A GIF that Claude sent stands at its first frame, painted with the
@@ -420,7 +441,7 @@ fn gif_sent(app: &mut TestAppContext) -> [bool; 3] {
 #[test]
 fn gasho_shows_a_gif_s_first_frame_with_no_buttons() {
     let mut app = TestAppContext::single();
-    assert_eq!(gif_sent(&mut app), [false; 3]);
+    assert_eq!(gif_sent(&mut app), [false; 5]);
 }
 
 /// Gasho Canary: it has them.
@@ -428,5 +449,5 @@ fn gasho_shows_a_gif_s_first_frame_with_no_buttons() {
 #[test]
 fn gasho_canary_plays_a_gif() {
     let mut app = TestAppContext::single();
-    assert_eq!(gif_sent(&mut app), [true; 3]);
+    assert_eq!(gif_sent(&mut app), [true; 5]);
 }

@@ -3582,7 +3582,7 @@ mod layer_tests {
 
     /// The window narrowed to a phone's screen, and the list opened there: it is a sheet, drawn at once still below
     /// the window.
-    fn sheet_opened(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(super) fn sheet_opened(root: &Entity<Root>, cx: &mut VisualTestContext) {
         cx.simulate_resize(gpui::size(px(600.), px(900.)));
         cx.run_until_parked();
         let toggle = cx.debug_bounds("turn-list-toggle").expect("一覧");
@@ -3591,7 +3591,7 @@ mod layer_tests {
     }
 
     /// The window drawn `by` later.
-    fn later(root: &Entity<Root>, cx: &mut VisualTestContext, by: Duration) {
+    pub(super) fn later(root: &Entity<Root>, cx: &mut VisualTestContext, by: Duration) {
         cx.executor().advance_clock(by);
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
@@ -5573,32 +5573,31 @@ mod content_tests {
         assert!(before.bottom() <= answer.top() && answer.bottom() <= after.top());
     }
 
-    // 4rtofl/Gasho.Epic#1271: the layer draws an image that moves over the page, so what lies over the page's end is
-    // drawn there after it, and is pressed as before.
+    /// A window on the first of `pages` pages, on which Claude sent a GIF that stands still until it is played.
     #[cfg(feature = "canary")]
-    #[test]
-    fn the_way_to_the_latest_page_is_drawn_after_an_image_that_moves() {
+    fn on_a_page_with_a_gif(app: &mut TestAppContext, pages: usize) -> (Entity<Root>, &mut VisualTestContext) {
         use super::super::{MediaEntry, tests::gif};
 
-        let mut app = TestAppContext::single();
         let image = gpui::Image::from_bytes(gpui::ImageFormat::Gif, gif(&[10, 10]));
         let sent = json!({"type": "tool_use", "id": "f1", "name": "SendUserFile", "input": "{}",
             "sent": {"files": [{"path": "/repo/a.gif", "kind": "image"}]}});
-        let (root, cx) = window(
-            &mut app,
-            json!([
-                {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "撮って"}]},
-                {"uuid": "e1", "role": "assistant", "blocks": [sent]},
-                {"uuid": "e2", "role": "user", "blocks": [{"type": "text", "text": "次"}]},
-                {"uuid": "e3", "role": "assistant", "blocks": [{"type": "text", "text": "はい。"}]}
-            ]),
-            json!([
-                {"index": 0, "uuid": "e0", "prompt": "撮って", "endTs": "2026-12-13T03:10:00Z"},
-                {"index": 2, "uuid": "e2", "prompt": "次", "endTs": "2026-12-13T03:20:00Z"}
-            ]),
-            json!([]),
-            16,
-        );
+        let text = |text: &str| json!({"type": "text", "text": text});
+        let entries: Vec<Value> = (0..pages)
+            .flat_map(|page| {
+                let answer = if page == 0 { sent.clone() } else { text("はい。") };
+                [
+                    json!({"uuid": format!("e{}", 2 * page), "role": "user", "blocks": [text("撮って")]}),
+                    json!({"uuid": format!("e{}", 2 * page + 1), "role": "assistant", "blocks": [answer]}),
+                ]
+            })
+            .collect();
+        let turns: Vec<Value> = (0..pages)
+            .map(|page| {
+                json!({"index": 2 * page, "uuid": format!("e{}", 2 * page), "prompt": "撮って",
+                    "endTs": format!("2026-12-13T03:{}:00Z", 10 + page)})
+            })
+            .collect();
+        let (root, cx) = window(app, entries.into(), turns.into(), json!([]), 16);
         root.update(cx, |root, cx| {
             super::super::anim::set_motion_reduced(cx, true);
             let image = image.to_image_data(cx.svg_renderer()).expect("a GIF");
@@ -5610,6 +5609,16 @@ mod content_tests {
             root.go_page(0, cx);
         });
         cx.run_until_parked();
+        (root, cx)
+    }
+
+    // 4rtofl/Gasho.Epic#1271: the layer draws an image that moves over the page, so what lies over the page's end is
+    // drawn there after it, and is pressed as before.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_way_to_the_latest_page_is_drawn_after_an_image_that_moves() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = on_a_page_with_a_gif(&mut app, 2);
         let ids = root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).laid_out_ids());
         assert_eq!(ids.len(), 2, "{ids:?}");
         assert!(ids[0].starts_with("play-"), "{ids:?}");
@@ -5622,6 +5631,31 @@ mod content_tests {
         cx.simulate_click(pill, Modifiers::none());
         cx.run_until_parked();
         assert!(cx.debug_bounds("page-latest").is_none());
+    }
+
+    // In a narrow window the list of the turns comes up over the page's end: it is pressed there, and not the way to the
+    // latest page behind it, which the layer draws.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_sheet_over_the_way_to_the_latest_page_is_what_is_pressed() {
+        use super::layer_tests::{later, sheet_opened};
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = on_a_page_with_a_gif(&mut app, 12);
+        sheet_opened(&root, cx);
+        later(&root, cx, Duration::from_secs(5));
+        let pill = cx.debug_bounds("page-latest").expect("it is behind the sheet").center();
+        let sheet = cx.debug_bounds("turn-sheet").expect("the sheet");
+        assert!(sheet.contains(&pill), "{sheet:?} {pill:?}");
+        cx.simulate_mouse_down(pill, MouseButton::Left, Modifiers::none());
+        let grabbed = root.read_with(cx, |root, _| {
+            let detail = root.detail_ref().expect("the session is open");
+            detail.paging.sheet.grab.is_some()
+        });
+        assert!(grabbed, "the sheet is pressed");
+        cx.simulate_mouse_up(pill, MouseButton::Left, Modifiers::none());
+        let page = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(12));
+        assert_ne!(page, 11, "the latest page");
     }
 
     // The px sizes of gasho-web's pages stay as they are at any text size picked; the page's lines are 1.8 times

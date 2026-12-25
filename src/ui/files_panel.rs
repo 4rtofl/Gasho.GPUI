@@ -2537,6 +2537,7 @@ fn image_preview(
             let root = cx.entity().downgrade();
             let dragging = files.image_drag.is_some();
             stage
+                .debug_selector(|| "panel-picture".into())
                 .child(
                     canvas(
                         move |bounds, _, cx| {

@@ -556,12 +556,70 @@ fn space_plays_an_image_opened_by_the_pointer_and_presses_no_button() {
     cx.simulate_keystrokes(".");
     assert!(says(cx, "2 / 3"));
     press_and_let_go(&root, cx, "space");
-    assert!(
-        root.read_with(cx, |root, _| root.detail_ref().is_some_and(|detail| detail.viewing())),
-        "still open"
-    );
+    let open = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| root.detail_ref().is_some_and(|detail| detail.viewing()))
+    };
+    assert!(open(&root, cx), "still open");
     pass(cx, 200);
     assert!(says(cx, "3 / 3"), "played");
+    press_and_let_go(&root, cx, "space");
+
+    // The pointer used again, it is so wherever the keys had brought the focus.
+    tab_to(&root, cx, "viewer:frame-next");
+    press_and_let_go(&root, cx, "space");
+    assert!(says(cx, "1 / 3"), "the button the keys came to");
+    press(cx, "frame-toggle");
+    press_and_let_go(&root, cx, "space");
+    pass(cx, 1000);
+    assert!(says(cx, "1 / 3"), "stopped, and not gone on by the button");
+    tab_to(&root, cx, "viewer:close");
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+    assert!(!open(&root, cx));
+    press(cx, "sent-slot");
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:close");
+    press_and_let_go(&root, cx, "space");
+    assert!(open(&root, cx), "opened by the pointer after the keys had been there");
+}
+
+// The keys do nothing to an image the viewer went on from, while the next one is read.
+#[test]
+fn an_image_the_viewer_went_on_from_is_not_moved_by_the_keys() {
+    const READING: &str = "/repo/b.png";
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, true, vec![gif]);
+    root.update(cx, |root, _| {
+        let detail = root.detail_mut().expect("the session is open");
+        detail.media.make_mut().insert(READING.into(), MediaEntry::Loading(0));
+    });
+    open_viewer(&root, cx, &[path, READING]);
+    assert!(says(cx, "1 / 3"));
+    cx.simulate_keystrokes("right");
+    redraw(&root, cx);
+    assert_eq!(viewed(&root, cx), Some(1));
+    cx.simulate_keystrokes(".");
+    cx.simulate_keystrokes("left");
+    redraw(&root, cx);
+    assert_eq!(viewed(&root, cx), Some(0));
+    assert!(says(cx, "1 / 3"));
+}
+
+// The arrows go nowhere from an image alone, which stays where it was stopped.
+#[test]
+fn the_arrows_leave_an_image_alone_where_it_was_stopped() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, true, vec![gif]);
+    open_viewer(&root, cx, &[path]);
+    cx.simulate_keystrokes(".");
+    cx.simulate_keystrokes("right");
+    redraw(&root, cx);
+    assert!(says(cx, "2 / 3"));
 }
 
 // The button over an image in the conversation, where the OS asks for less motion, is one of its controls.
@@ -637,7 +695,8 @@ fn the_squares_behind_an_image_of_the_panel_are_painted_at_once() {
     assert!(quads < 1000, "{quads}");
 }
 
-/// The conversation of [`window`], in one page where `paged`, with 60 paragraphs before the images sent and after them.
+/// The conversation of [`window`], with 60 paragraphs before the images sent and after them; or, where `paged`, in one
+/// page, whose answer they are, before the images alone.
 fn between_texts(root: &Entity<Root>, cx: &mut VisualTestContext, paged: bool) {
     root.update(cx, |root, _| {
         let transcript = &mut root.detail_mut().expect("the session is open").transcript;
@@ -649,7 +708,9 @@ fn between_texts(root: &Entity<Root>, cx: &mut VisualTestContext, paged: bool) {
             .expect("an entry")
         };
         transcript.entries.insert(0, said("before"));
-        transcript.entries.push(said("after"));
+        if !paged {
+            transcript.entries.push(said("after"));
+        }
         let asked = json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": "撮って"}]});
         (transcript.entries).insert(0, serde_json::from_value(asked).expect("an entry"));
         if paged {
@@ -731,7 +792,7 @@ fn an_image_played_is_not_kept_once_the_conversation_is_left() {
     assert!(shown.upgrade().is_none());
 }
 
-// gpui reads on for ever in a GIF that does not say where it ends, or that goes wrong between two frames.
+// gpui reads on for ever in a GIF that does not say where it ends, or that goes wrong between two frames or in one.
 #[test]
 fn a_gif_cut_short_or_gone_wrong_shows_the_frames_whole_in_it() {
     let mut app = TestAppContext::single();
@@ -743,6 +804,8 @@ fn a_gif_cut_short_or_gone_wrong_shows_the_frames_whole_in_it() {
         bytes[place] = byte;
         bytes
     };
+    let mut vast = whole.clone();
+    vast[6..10].fill(0xff);
     for (bytes, frames, how) in [
         (whole.clone(), Some(3), "whole"),
         (whole[..at(3)].to_vec(), Some(3), "with no end"),
@@ -750,6 +813,8 @@ fn a_gif_cut_short_or_gone_wrong_shows_the_frames_whole_in_it() {
         (with(at(3), 0x99), Some(3), "with something else in its end's place"),
         (with(at(1) + 1, 0x99), Some(1), "with an extension of no known kind"),
         (with(at(2) + 18, 0), Some(2), "with a frame whose codes have no size"),
+        (with(at(1) + 20, 0x3c), Some(1), "with a frame of a code there is not"),
+        (vast, None, "of more than the memory there is"),
         (whole[..at(0) + 4].to_vec(), None, "cut in its first frame"),
         (whole[..at(0)].to_vec(), None, "of no frame"),
         (whole[..8].to_vec(), None, "cut in its head"),
