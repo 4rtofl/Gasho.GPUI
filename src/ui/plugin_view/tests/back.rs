@@ -330,12 +330,21 @@ fn nothing_is_pressed_while_the_part_does_not_run() {
         cx.simulate_input("書きかけ");
         wait(&root, 500, cx);
         settled(&root, &sent, &shown, cx);
+        // Text that stays as it was is not written down again: where it is drawn tells that it is.
+        let line: &'static str = Box::leak(format!("{}-why", first["instance"].as_str().unwrap()).into_boxed_str());
+        let before = control(&view, "button", "go", cx);
+        assert!(cx.debug_bounds(line).is_none(), "{why}");
 
         written.clear();
         says(&root, stops, cx);
         redraw(&root, cx);
         assert!(written.says(why), "{why}, by the hub part: {by_hub}");
-        assert!(written.drew("go"), "its tree stays");
+        let over = cx.debug_bounds(line).expect("it says why");
+        let under = control(&view, "button", "go", cx);
+        assert!(
+            under.top() > before.top() && under.top() >= over.bottom(),
+            "its tree stays under why"
+        );
         for (what, key) in [("select", "c"), ("checkbox", "b"), ("button", "go")] {
             let at = control(&view, what, key, cx);
             part_tests::click(&root, at, cx);
@@ -353,11 +362,9 @@ fn nothing_is_pressed_while_the_part_does_not_run() {
         redraw(&root, cx);
         let told = settled(&root, &sent, &shown, cx);
         assert_eq!(told, [("typed".to_owned(), json!("書きかけ"))]);
-        written.clear();
-        view.update(cx, |_, cx| cx.notify());
-        redraw(&root, cx);
-        assert!(written.drew("go") && !written.says(why), "{why}");
+        assert!(cx.debug_bounds(line).is_none(), "{why}");
         let at = control(&view, "button", "go", cx);
+        assert_eq!(at, before, "{why}");
         part_tests::click(&root, at, cx);
         assert_eq!(event(&sent)["event"]["action"], "go");
     }
