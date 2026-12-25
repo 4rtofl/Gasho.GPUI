@@ -200,12 +200,17 @@ impl Layout<'_> {
         from
     }
 
-    /// The page being read, scrolled `down`: the one under a line that goes from the top of the box, at the first page,
-    /// to its bottom, at the last. So each page has its turn, also the last ones where many fit in the box.
+    /// The page being read, scrolled `down`: the one under a line in the middle of the box, which starts at its top where
+    /// the pages do, and goes to its bottom where they end. So each page has its turn, also where many fit in the box.
     pub(super) fn current(&self, down: f32) -> usize {
         let most = self.content().1 - self.height;
-        let along = if most > 0. { (down / most).clamp(0., 1.) } else { 0. };
-        self.page_at(down + self.height * along)
+        if most <= 0. {
+            return self.page_at(down);
+        }
+        // Within half a box of an end, or half the way there.
+        let near = self.height.min(most) / 2.;
+        let from = |end: f32| (end / near).clamp(0., 1.) / 2.;
+        self.page_at(down + self.height * (0.5 + from(down) - from(most - down)))
     }
 
     /// Scrolled by `scrolled` in `before`, how far to scroll here for what was at `at` in the box to stay there: as far

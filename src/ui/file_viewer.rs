@@ -498,7 +498,9 @@ impl Root {
             Some(panel) if panel.path == path => Some(panel.at),
             _ => None,
         };
-        let shown = shown && Format::of(path).is_none_or(|format| matches!(format.reads, Reads::Whole(_)));
+        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
+        let paged = Format::of(path).is_some_and(|format| text.is_some_and(|text| format.is_in(text)));
+        let shown = shown && !paged;
         let full = (!shown && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();
