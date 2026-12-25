@@ -89,9 +89,16 @@ fn gasho_asks_for_a_file_in_no_encoding() {
             hub_event(json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.csv", "file": file}));
         root.update(cx, |root, cx| root.ws_event(event, cx));
         cx.run_until_parked();
-        assert!(!drawn(cx, "file-encoding-field"));
+        assert!(!drawn(cx, "file-encoding-field") && !drawn(cx, "file-unshown"));
         assert_eq!(drawn(cx, "edit-panel-file"), edited, "{told}");
     }
+    root.update(cx, |root, cx| {
+        root.ask_reply_file("/repo/a.svg".into(), "a.svg".into(), cx);
+    });
+    assert_eq!(
+        next(),
+        json!({"type": "file.get", "machine": "m1", "sessionId": "s1", "path": "a.svg"})
+    );
 }
 
 /// The ids of the items the open session's 「＋」 has.

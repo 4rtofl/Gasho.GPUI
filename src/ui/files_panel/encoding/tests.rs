@@ -4,29 +4,43 @@
 
 //! The conditions 1 to 5 of 4rtofl/Gasho.GPUI#696, on a.csv open in the files' panel.
 
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
+use std::time::Duration;
+
+use gpui::{Entity, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::CHOICES;
 use crate::ui::parts::window_for_test;
+use crate::ui::tab_stops::session_tests::{at, press_and_let_go, tab_to};
 use crate::ui::test_hub::ws_hub;
 use crate::ui::tests::{connect_for_test, hub_event, root_for_test};
-use crate::ui::{Root, Screen};
+use crate::ui::tooltip::said_over;
+use crate::ui::{Root, Screen, SidePanel};
 
-/// `can`: the working server's gasho-daemon reads a file in the encoding asked for.
+/// The working server m1 with the session `session`. `can`: its gasho-daemon reads a file in the encoding asked for.
+fn machine(connected: bool, can: bool, session: Value) -> Value {
+    let mut listed = json!({"cwd": "/repo", "managed": true, "status": "idle"});
+    listed
+        .as_object_mut()
+        .unwrap()
+        .extend(session.as_object().unwrap().clone());
+    json!({"id": "m1", "name": "box", "connected": connected, "canReadFileEncodings": can, "sessions": [listed]})
+}
+
+fn list(root: &mut Root, machine: Value) {
+    let Screen::Connected(live) = &mut root.screen else {
+        unreachable!("the tests' window is connected")
+    };
+    live.machines.list = serde_json::from_value(json!([machine])).unwrap();
+}
+
 fn window<'a>(app: &'a mut TestAppContext, url: &str, can: bool) -> (Entity<Root>, &'a mut VisualTestContext) {
     let (root, cx) = window_for_test(app, |cx| {
         let mut root = root_for_test("m1", "s1", cx);
-        let Screen::Connected(live) = &mut root.screen else {
-            unreachable!("the tests' window is connected")
-        };
-        live.machines.list = serde_json::from_value(json!([{
-            "id": "m1", "name": "box", "connected": true, "canReadFileEncodings": can,
-            "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
-        }]))
-        .unwrap();
+        list(&mut root, machine(true, can, json!({"sessionId": "s1"})));
         root
     });
+    cx.update(|window, _| window.activate_window());
     cx.simulate_resize(size(px(1400.), px(900.)));
     root.update(cx, |root, cx| {
         connect_for_test(root, url, cx);
@@ -40,7 +54,16 @@ fn window<'a>(app: &'a mut TestAppContext, url: &str, can: bool) -> (Entity<Root
 fn answer(root: &Entity<Root>, cx: &mut VisualTestContext, file: Value) {
     let mut told = json!({"path": "a.csv", "size": 9, "mtime": 0, "hash": "h1", "writable": false});
     told.as_object_mut().unwrap().extend(file.as_object().unwrap().clone());
-    let event = hub_event(json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.csv", "file": told}));
+    let event =
+        hub_event(json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": told["path"], "file": told}));
+    root.update(cx, |root, cx| root.ws_event(event, cx));
+    cx.run_until_parked();
+}
+
+/// gasho-hub tells of the working server.
+fn told(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool, can: bool) {
+    let machine = machine(connected, can, json!({"sessionId": "s1"}));
+    let event = hub_event(json!({"type": "machine", "machine": machine}));
     root.update(cx, |root, cx| root.ws_event(event, cx));
     cx.run_until_parked();
 }
@@ -60,17 +83,20 @@ fn named(root: &Entity<Root>, cx: &mut VisualTestContext) -> &'static str {
     root.read_with(cx, |root, _| CHOICES[root.files.shown_encoding()].1)
 }
 
+fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
+    let bounds = cx
+        .debug_bounds(selector.to_owned().leak())
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    cx.simulate_click(bounds.center(), Modifiers::none());
+    root.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+}
+
 /// Picks `label` in the field's list.
 fn pick(root: &Entity<Root>, cx: &mut VisualTestContext, label: &str) {
     let at = CHOICES.iter().position(|(_, l)| *l == label).unwrap();
-    for selector in ["file-encoding-field".to_owned(), format!("file-encoding-option-{at}")] {
-        let bounds = cx
-            .debug_bounds(selector.clone().leak())
-            .unwrap_or_else(|| panic!("{selector} is drawn"));
-        cx.simulate_click(bounds.center(), Modifiers::none());
-        root.update(cx, |_, cx| cx.notify());
-        cx.run_until_parked();
-    }
+    click(root, cx, "file-encoding-field");
+    click(root, cx, &format!("file-encoding-option-{at}"));
 }
 
 #[test]
@@ -85,6 +111,8 @@ fn a_shift_jis_file_shows_its_text_and_its_encoding_and_is_not_edited() {
     assert_eq!(named(&root, cx), "Shift_JIS");
     assert!(drawn(cx, "file-view-only"));
     assert!(!drawn(cx, "edit-panel-file"));
+    let (crlf, _) = said_over(cx, "panel-file-crlf").expect("what CRLF is");
+    assert_eq!(crlf, "改行が CRLF のファイルです。", "nothing of a save");
 }
 
 #[test]
@@ -94,6 +122,8 @@ fn another_encoding_picked_reads_the_file_again_in_it() {
     let (root, cx) = window(&mut app, &url, true);
     next();
     answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
+    // The one the field shows is picked already: it is not read again, and the next asked for is the one after it.
+    pick(&root, cx, "Shift_JIS");
     pick(&root, cx, "EUC-JP");
     assert_eq!(next()["encoding"], "EUC-JP");
     assert_eq!(named(&root, cx), "EUC-JP", "while it is read");
@@ -119,12 +149,39 @@ fn another_encoding_picked_reads_the_file_again_in_it() {
 }
 
 #[test]
+fn an_encoding_is_picked_for_one_file_and_kept_as_clear_gives_its_session_a_new_id() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
+    pick(&root, cx, "EUC-JP");
+    next();
+    for (path, encoding) in [("b.csv", "auto"), ("a.csv", "EUC-JP")] {
+        root.update(cx, |root, cx| root.open_file(path.into(), cx));
+        let asked = next();
+        assert_eq!((&asked["path"], &asked["encoding"]), (&json!(path), &json!(encoding)));
+    }
+
+    root.update(cx, |root, cx| {
+        list(
+            root,
+            machine(true, true, json!({"sessionId": "s2", "previousSessionIds": ["s1"]})),
+        );
+        root.follow_cleared(cx);
+    });
+    let asked = next();
+    assert_eq!((&asked["sessionId"], &asked["path"]), (&json!("s2"), &json!("a.csv")));
+    assert_eq!(asked["encoding"], "EUC-JP");
+}
+
+#[test]
 fn a_utf_8_file_is_edited_and_has_no_encoding_in_its_line() {
     let (url, next) = ws_hub(&["file.get"]);
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, &url, true);
     next();
-    for writable in [true, false] {
+    for writable in [false, true] {
         answer(
             &root,
             cx,
@@ -137,6 +194,13 @@ fn a_utf_8_file_is_edited_and_has_no_encoding_in_its_line() {
         assert!(!drawn(cx, "file-encoding-field"));
         assert!(!drawn(cx, "file-view-only"));
     }
+    click(&root, cx, "edit-panel-file");
+    assert!(root.read_with(cx, |root, _| root.files.draft().is_some()));
+
+    // Written in another encoding meanwhile, it can no longer be saved: its line says so.
+    answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
+    assert!(drawn(cx, "file-view-only"));
+    assert!(!drawn(cx, "file-encoding-field"), "while it is edited");
 }
 
 /// gasho-daemon does not tell UTF-16 without a byte order mark from a binary file.
@@ -149,38 +213,167 @@ fn what_is_not_told_to_be_a_text_can_be_read_in_an_encoding_picked() {
     answer(&root, cx, json!({"binary": true, "writable": true}));
     assert_eq!(named(&root, cx), "自動");
     assert!(!drawn(cx, "file-view-only"));
+    assert!(drawn(cx, "file-unshown"), "it says to pick another");
     pick(&root, cx, "UTF-16LE");
     assert_eq!(next()["encoding"], "UTF-16LE");
+    answer(&root, cx, json!({"text": "日本語", "encoding": "UTF-16LE"}));
+    assert!(!drawn(cx, "file-unshown"));
 
     answer(&root, cx, json!({"tooLarge": true}));
     assert!(!drawn(cx, "file-encoding-field"), "one that is not read");
+    assert!(!drawn(cx, "file-unshown"));
 }
 
-/// gasho-hub, started again, tells that a working server is back before what its gasho-daemon can do.
+/// A text read in UTF-16 that is in another encoding has no line breaks: one line, which would hold the window up for
+/// seconds as it is laid out.
+#[test]
+fn a_text_of_one_very_long_line_is_not_laid_out() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    answer(&root, cx, json!({"text": "亜".repeat(30_000), "encoding": "UTF-16LE"}));
+    assert!(drawn(cx, "file-unshown"));
+    assert!(!drawn(cx, "panel-file-text"));
+    assert!(drawn(cx, "file-encoding-field"), "another can be picked");
+
+    answer(&root, cx, json!({"text": "亜\n".repeat(300), "encoding": "Shift_JIS"}));
+    assert!(!drawn(cx, "file-unshown"));
+    assert!(drawn(cx, "panel-file-text"));
+}
+
+#[test]
+fn the_keys_come_to_the_field_and_pick_another_encoding() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
+    tab_to(&root, cx, "files:file-encoding");
+    press_and_let_go(&root, cx, "enter");
+    assert!(drawn(cx, "file-encoding-list"));
+    press_and_let_go(&root, cx, "escape");
+    assert!(!drawn(cx, "file-encoding-list"));
+    for key in ["enter", "down", "enter"] {
+        press_and_let_go(&root, cx, key);
+    }
+    assert_eq!(next()["encoding"], "EUC-JP");
+    answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
+    assert_eq!(at(&root, cx), "files:file-encoding");
+}
+
+#[test]
+fn what_is_picked_of_a_markdown_goes_as_another_encoding_is_picked() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    root.update(cx, |root, cx| root.open_file("notes.md".into(), cx));
+    next();
+    answer(
+        &root,
+        cx,
+        json!({"path": "notes.md", "text": "abc def", "encoding": "Shift_JIS"}),
+    );
+    cx.executor().advance_clock(Duration::from_secs(1));
+    root.update(cx, |root, cx| root.parts.redraw_dock(cx));
+    cx.run_until_parked();
+    let picked = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.files.picked_text());
+    let word = root
+        .read_with(cx, |root, _| root.files.picks.place_in("abc def", 1))
+        .expect("its text is drawn");
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position: word,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
+    assert_eq!(picked(cx).as_deref(), Some("abc"));
+    // By the keys: a press of the mouse outside the text lets go of it by itself.
+    cx.update(|window, cx| {
+        let field = root.read(cx).files.stops.get("file-encoding", cx);
+        window.focus(&field, cx);
+    });
+    press_and_let_go(&root, cx, "down");
+    assert_eq!(next()["encoding"], "EUC-JP");
+    assert_eq!(picked(cx), None);
+}
+
+/// In a narrow window, whose panel is in the conversation's place, the field pressed keeps the keys.
+#[test]
+fn the_list_opened_in_a_narrow_window_takes_the_keys() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    cx.simulate_resize(size(px(700.), px(900.)));
+    answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
+    click(&root, cx, "file-encoding-field");
+    assert!(drawn(cx, "file-encoding-list"));
+    assert!(said_over(cx, "file-encoding-field").is_none(), "nothing over the list");
+    press_and_let_go(&root, cx, "escape");
+    assert!(!drawn(cx, "file-encoding-list"));
+    assert!(root.read_with(cx, |root, _| matches!(root.panel, SidePanel::File { .. })));
+    for key in ["enter", "down", "enter"] {
+        press_and_let_go(&root, cx, key);
+    }
+    assert_eq!(next()["encoding"], "EUC-JP");
+}
+
+/// gasho-hub, started again, tells that a working server is back before what its gasho-daemon can do: a file asked for
+/// in between was asked for in no encoding.
 #[test]
 fn a_file_read_before_its_working_server_says_it_takes_encodings_is_read_again_once_it_does() {
+    for answered in [true, false] {
+        let (url, next) = ws_hub(&["file.get"]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &url, false);
+        assert_eq!(next().get("encoding"), None);
+        if answered {
+            answer(&root, cx, json!({"binary": true}));
+            told(&root, cx, true, true);
+        } else {
+            // Asked for again only once the first is answered: gasho-daemon's answers come in any order.
+            told(&root, cx, true, true);
+            answer(&root, cx, json!({"binary": true}));
+        }
+        assert!(root.read_with(cx, |root, _| root.files.loading), "{answered}");
+        assert_eq!(next()["encoding"], "auto", "{answered}");
+        answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
+        assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
+        assert!(!root.read_with(cx, |root, _| root.files.loading), "{answered}");
+    }
+}
+
+/// The text shown stays where it was scrolled to: it is not asked for in no encoding meanwhile, which has none.
+#[test]
+fn a_text_shown_stays_until_its_working_server_says_again_that_it_takes_encodings() {
     let (url, next) = ws_hub(&["file.get"]);
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, &url, true);
     next();
     answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
-    let told = |cx: &mut VisualTestContext, connected: bool, can: bool| {
-        let event = hub_event(json!({"type": "machine", "machine": {
-            "id": "m1", "name": "box", "connected": connected, "canReadFileEncodings": can,
-            "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
-        }}));
-        root.update(cx, |root, cx| root.ws_event(event, cx));
-        cx.run_until_parked();
-    };
-    told(cx, false, false);
-    told(cx, true, false);
-    assert_eq!(next().get("encoding"), None);
-    told(cx, true, true);
-    assert_eq!(next()["encoding"], "auto");
-    // The answer to the first, then to the second.
-    answer(&root, cx, json!({"binary": true}));
-    answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
+    told(&root, cx, false, false);
+    told(&root, cx, true, false);
     assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
+    told(&root, cx, true, true);
+    assert_eq!(next()["encoding"], "auto");
+}
+
+/// The answer comes to the panel too, when the same file is open in it.
+#[test]
+fn an_image_of_a_reply_is_asked_for_in_its_own_encoding() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    root.update(cx, |root, cx| {
+        root.ask_reply_file("/repo/a.svg".into(), "a.svg".into(), cx);
+    });
+    let asked = next();
+    assert_eq!((&asked["path"], &asked["encoding"]), (&json!("a.svg"), &json!("auto")));
 }
 
 #[test]
@@ -191,6 +384,7 @@ fn a_working_server_that_takes_no_encoding_is_asked_for_none_and_offers_none() {
     assert_eq!(next().get("encoding"), None);
     answer(&root, cx, json!({"binary": true}));
     assert!(!drawn(cx, "file-encoding-field"));
+    assert!(!drawn(cx, "file-unshown"), "it says what it said before");
     answer(&root, cx, json!({"text": "日本語", "writable": true}));
     assert!(!drawn(cx, "file-encoding-field"));
     assert!(drawn(cx, "edit-panel-file"));
