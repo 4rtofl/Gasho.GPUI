@@ -9,7 +9,7 @@ use std::time::Duration;
 use gpui::{Entity, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
-use super::CHOICES;
+use super::{CHOICES, taken};
 use crate::ui::parts::window_for_test;
 use crate::ui::tab_stops::session_tests::{at, press_and_let_go, tab_to};
 use crate::ui::test_hub::ws_hub;
@@ -130,6 +130,9 @@ fn another_encoding_picked_reads_the_file_again_in_it() {
     answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
     assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
     assert_eq!(named(&root, cx), "EUC-JP");
+    // The answer to an image of a reply that is this file.
+    answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
+    assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
 
     // Read again, it is read in the one picked.
     root.update(cx, |root, cx| root.reload_panel(cx));
@@ -146,6 +149,8 @@ fn another_encoding_picked_reads_the_file_again_in_it() {
 
     pick(&root, cx, "自動");
     assert_eq!(next()["encoding"], "auto");
+    assert!(drawn(cx, "file-view-only"), "while it is read");
+    assert!(!drawn(cx, "edit-panel-file"));
 }
 
 #[test]
@@ -191,6 +196,7 @@ fn a_utf_8_file_is_edited_and_has_no_encoding_in_its_line() {
             drawn(cx, "edit-panel-file"),
             "not pressed when it cannot be written, as before"
         );
+        assert!(drawn(cx, "panel-file-text"));
         assert!(!drawn(cx, "file-encoding-field"));
         assert!(!drawn(cx, "file-view-only"));
     }
@@ -236,10 +242,19 @@ fn a_text_of_one_very_long_line_is_not_laid_out() {
     assert!(drawn(cx, "file-unshown"));
     assert!(!drawn(cx, "panel-file-text"));
     assert!(drawn(cx, "file-encoding-field"), "another can be picked");
+    // Nor while its working server, back, is yet to say that it takes encodings.
+    told(&root, cx, false, false);
+    told(&root, cx, true, false);
+    assert!(drawn(cx, "file-unshown"));
+    assert!(drawn(cx, "file-encoding-field"));
 
-    answer(&root, cx, json!({"text": "亜\n".repeat(300), "encoding": "Shift_JIS"}));
-    assert!(!drawn(cx, "file-unshown"));
-    assert!(drawn(cx, "panel-file-text"));
+    // The other is in UTF-16, by its byte order mark.
+    let marked = format!("\u{feff}{}", "a".repeat(70_000));
+    for (text, encoding) in [("亜\n".repeat(300), "Shift_JIS"), (marked, "UTF-16LE")] {
+        answer(&root, cx, json!({"text": text, "encoding": encoding}));
+        assert!(!drawn(cx, "file-unshown"), "{encoding}");
+        assert!(drawn(cx, "panel-file-text"), "{encoding}");
+    }
 }
 
 #[test]
@@ -347,6 +362,32 @@ fn a_file_read_before_its_working_server_says_it_takes_encodings_is_read_again_o
     }
 }
 
+#[test]
+fn only_the_file_asked_for_in_no_encoding_is_read_again() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, false);
+    next();
+    told(&root, cx, true, true);
+    // Another opened before it is answered: that one is asked for in an encoding.
+    root.update(cx, |root, cx| root.open_file("b.csv".into(), cx));
+    assert_eq!(next()["encoding"], "auto");
+    answer(
+        &root,
+        cx,
+        json!({"path": "b.csv", "text": "日本語", "encoding": "Shift_JIS"}),
+    );
+    assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
+    assert!(!root.read_with(cx, |root, _| root.files.loading));
+
+    // An image is read in none.
+    root.update(cx, |root, cx| root.open_file("a.png".into(), cx));
+    answer(&root, cx, json!({"path": "a.png", "tooLarge": true}));
+    told(&root, cx, true, false);
+    told(&root, cx, true, true);
+    assert!(!root.read_with(cx, |root, _| root.files.loading));
+}
+
 /// The text shown stays where it was scrolled to: it is not asked for in no encoding meanwhile, which has none.
 #[test]
 fn a_text_shown_stays_until_its_working_server_says_again_that_it_takes_encodings() {
@@ -360,6 +401,16 @@ fn a_text_shown_stays_until_its_working_server_says_again_that_it_takes_encoding
     assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
     told(&root, cx, true, true);
     assert_eq!(next()["encoding"], "auto");
+
+    root.update(cx, |root, _| {
+        let mut back = machine(true, true, json!({}));
+        back["sessions"] = json!([]);
+        list(root, back);
+        let Screen::Connected(live) = &root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        assert!(taken(live), "before it lists the session");
+    });
 }
 
 /// The answer comes to the panel too, when the same file is open in it.
