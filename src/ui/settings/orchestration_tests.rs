@@ -125,10 +125,10 @@ mod canary {
     }
 
     /// The settings with nothing set, on a hub that tells what it is sent.
-    fn connected<'a>(
-        app: &'a mut TestAppContext,
+    fn connected(
+        app: &mut TestAppContext,
         kept: Value,
-    ) -> (Entity<Root>, &'a mut VisualTestContext, impl Fn() -> Value + use<>) {
+    ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value + use<>) {
         let (url, next) = ws_hub(&["orchestration.set"]);
         let (root, cx) = window(app, json!({"orchestration": kept}), true);
         root.update(cx, |root, cx| connect_for_test(root, &url, cx));
