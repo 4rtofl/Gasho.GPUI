@@ -549,6 +549,8 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
+    use gpui::ScrollDelta;
+
     use super::*;
 
     /// `pages` pages of 600 by 800 points in a box of 1000 by 600, scrolled `down`.
@@ -572,6 +574,8 @@ mod tests {
             drawing: None,
             drawn: Vec::new(),
             failed: Vec::new(),
+            swiped: None,
+            pinched: 1.,
         }
     }
 
@@ -659,6 +663,85 @@ mod tests {
                 pane.said(1),
                 Some(format!("このページは、この倍率では表示できません。{why}"))
             );
+        }
+    }
+
+    #[test]
+    fn what_is_white_of_a_page_drawn_in_parts_says_why() {
+        // The box is over the end of one part and the start of the one under it.
+        let mut pane = pane(1, 5., 2400.);
+        let [above, under] = pane.near(0.)[..] else {
+            panic!("{:?}", pane.near(0.));
+        };
+        draw(&mut pane, above);
+        pane.drawing = Some(drawing(under, true));
+        assert_eq!(pane.said(0).as_deref(), Some("描いています…"));
+        // From where it is white to the bottom of the box, on a page 12 pixels down.
+        let white = pane.white(0).expect("nothing is drawn there");
+        assert_eq!((white.y, white.y + white.height), (under.y as f32, 2988.));
+        draw(&mut pane, under);
+        assert!(pane.white(0).is_none() && pane.said(0).is_none());
+        // What was drawn for another zoom shows it too.
+        pane.scroll.set_offset(point(px(0.), px(0.)));
+        pane.view.zoom = Zoom::At(1.);
+        let page = pane.near(0.)[0];
+        pane.drawn.clear();
+        draw(&mut pane, page);
+        pane.view.zoom = Zoom::At(5.);
+        assert!(pane.white(0).is_none() && pane.said(0).is_none());
+    }
+
+    #[test]
+    fn a_key_pressed_while_a_swipe_still_scrolls_does_not_zoom() {
+        let mut pane = pane(1, 1., 0.);
+        let start = Instant::now();
+        let mut zooms = |delta: ScrollDelta, held: bool, after: u64| {
+            let event = ScrollEvent {
+                delta,
+                ..ScrollEvent::default()
+            };
+            pane.zooms(&event, held, start + Duration::from_millis(after))
+        };
+        let swipe = ScrollDelta::Pixels(point(px(0.), px(-20.)));
+        assert!(!zooms(swipe, false, 0));
+        for after in [16, 32, 100, 180] {
+            assert!(!zooms(swipe, true, after), "{after}");
+        }
+        // Another swipe, begun with the key, until it ends.
+        assert!(zooms(swipe, true, 1000));
+        assert!(zooms(swipe, false, 1016));
+        assert!(!zooms(swipe, false, 2000));
+        // A mouse's wheel does not go on by itself.
+        let wheel = ScrollDelta::Lines(point(0., -3.));
+        assert!(zooms(wheel, true, 2016) && !zooms(wheel, false, 2032));
+    }
+
+    #[test]
+    fn a_page_grows_as_much_as_the_fingers_that_pinch_it_part() {
+        // To twice as far: gpui tells how much farther than at first on Linux, and than before elsewhere.
+        let steps = if cfg!(target_os = "linux") {
+            [0.25, 0.25, 0.5]
+        } else {
+            [0.25, 0.2, 1. / 3.]
+        };
+        let mut pane = pane(1, 1., 0.);
+        for _ in 0..2 {
+            let start = PinchEvent {
+                phase: TouchPhase::Started,
+                ..PinchEvent::default()
+            };
+            assert_eq!(pane.pinched(&start), 1.);
+            let grown: f32 = steps
+                .into_iter()
+                .map(|delta| {
+                    let event = PinchEvent {
+                        delta,
+                        ..PinchEvent::default()
+                    };
+                    pane.pinched(&event)
+                })
+                .product();
+            assert!((grown - 2.).abs() < 0.001, "{grown}");
         }
     }
 }
