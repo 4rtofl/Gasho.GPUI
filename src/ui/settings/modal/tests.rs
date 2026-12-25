@@ -219,11 +219,14 @@ fn c1_on_a_device_used_by_touch_they_fill_the_window_however_wide(app: &mut Test
     touch::set_for_test(false);
 }
 
+/// One way to close them.
+type Close = fn(&Entity<Root>, &mut VisualTestContext);
+
 #[gpui::test]
 fn c2_esc_a_press_outside_and_the_close_button_go_back_to_the_screen_they_were_opened_from(app: &mut TestAppContext) {
     let (root, cx) = window(app, unset());
     root.update(cx, |root, cx| root.set_value(INPUT, "書きかけ", cx));
-    let close: [(&str, fn(&Entity<Root>, &mut VisualTestContext)); 3] = [
+    let close: [(&str, Close); 3] = [
         ("Esc", |root, cx| press_and_let_go(root, cx, "escape")),
         ("a press outside", |root, cx| {
             cx.simulate_click(point(px(20.), px(450.)), Modifiers::none());
