@@ -2487,7 +2487,7 @@ mod home_window_tests {
     use serde_json::json;
 
     use super::super::detail::layer_tests::Written;
-    use super::super::parts::window_for_test;
+    use super::super::parts::{painted_boxes, window_for_test};
     use super::super::tests::root_for_test;
     use super::*;
     use gasho_gpui::state::MachineHookEvent;
@@ -2788,6 +2788,98 @@ mod home_window_tests {
             ),
             (px(16.), px(8.), px(8.), px(8.))
         );
+    }
+
+    /// Two notifications in a window lower than the page, and where their cards overlap.
+    fn stacked_notifications(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, Point<Pixels>) {
+        let (root, cx) = home(app, true);
+        cx.simulate_resize(size(px(1280.), px(480.)));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.notifications = ["n1", "n2"]
+                .map(|id| {
+                    serde_json::from_value(json!({
+                        "id": id, "machine": "m1", "sessionId": "s1", "at": now(), "kind": "done", "title": id
+                    }))
+                    .unwrap()
+                })
+                .to_vec();
+        });
+        redraw(&root, cx);
+        // They come in, and then stay where they are.
+        for _ in 0..2 {
+            cx.executor().advance_clock(std::time::Duration::from_secs(3));
+            redraw(&root, cx);
+        }
+        let middle = cx.debug_bounds("notification-n1").expect("the card is drawn").center();
+        root.update(cx, |root, _| {
+            root.home_scroll
+                .set_offset(gpui::point(px(0.), (px(240.) - middle.y).min(px(0.))));
+        });
+        redraw(&root, cx);
+        let (over, behind) = (card(cx, "notification-n1"), card(cx, "notification-n2"));
+        let at = over.center();
+        assert!(behind.contains(&at), "{behind:?} is behind {over:?}");
+        assert!(at.y < px(480.), "{at:?} is in the window");
+        (root, cx, at)
+    }
+
+    fn card(cx: &mut VisualTestContext, id: &'static str) -> gpui::Bounds<Pixels> {
+        cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} is drawn"))
+    }
+
+    // 4rtofl/Gasho.GPUI#872, 完了の条件 1.
+    #[test]
+    fn the_wheel_over_a_notification_scrolls_the_home() {
+        let mut app = TestAppContext::single();
+        let (root, cx, at) = stacked_notifications(&mut app);
+        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.home_scroll.offset().y);
+        let from = offset(cx);
+        cx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-30.))),
+            ..Default::default()
+        });
+        assert_eq!(offset(cx), from - px(30.));
+    }
+
+    // 4rtofl/Gasho.GPUI#872, 完了の条件 2.
+    #[test]
+    fn only_the_notification_over_the_others_is_hovered_and_dragged_where_they_overlap() {
+        use gpui::{Modifiers, MouseButton, point};
+
+        let mut app = TestAppContext::single();
+        let (root, cx, at) = stacked_notifications(&mut app);
+        let ids = ["notification-n1", "notification-n2"];
+        // Whether the border of each card is lit (neutral-700).
+        let lit = |cx: &mut VisualTestContext| {
+            let boxes = painted_boxes(cx);
+            ids.map(|id| {
+                let card = card(cx, id);
+                let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+                let drawn = boxes.iter().find(|b| {
+                    b.sides == [true; 4]
+                        && near(b.bounds.left(), card.left())
+                        && near(b.bounds.right(), card.right())
+                        && near(b.bounds.top(), card.top())
+                });
+                drawn.unwrap_or_else(|| panic!("{id} is painted")).border == 0x404040ff
+            })
+        };
+        assert_eq!(lit(cx), [false, false]);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(lit(cx), [true, false]);
+
+        let from = ids.map(|id| card(cx, id).left());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at + point(px(20.), px(0.)), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(ids.map(|id| card(cx, id).left()), [from[0] + px(20.), from[1]]);
+        cx.simulate_mouse_up(at + point(px(20.), px(0.)), MouseButton::Left, Modifiers::none());
     }
 
     // The operations of screens are senju's, Gasho Canary's.

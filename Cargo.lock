@@ -1579,9 +1579,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "egpui"
-version = "0.3.6"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a60cc18f890ac69c2357b6280b524d1e238db5d15c851fb414e4e6e4ef19b55c"
+checksum = "37c571031740b5f6cca70f5eecc688eb35565780e06b2c877a5b6de16cc3c139"
 dependencies = [
  "gpui",
  "image",
