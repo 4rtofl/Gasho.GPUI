@@ -1600,7 +1600,6 @@ mod tests {
         });
     }
 
-    // FitAddon's `proposeDimensions`, from the width and height in whole pixels: 2 columns and a row at least.
     /// Each run of the terminal's text, with its color and its ground's.
     #[cfg(feature = "canary")]
     fn colored(root: &Entity<Root>, cx: &VisualTestContext) -> Vec<(String, u32, u32)> {
@@ -1637,6 +1636,7 @@ mod tests {
         assert_eq!(super::over_colors(), said);
     }
 
+    // FitAddon's `proposeDimensions`, from the width and height in whole pixels: 2 columns and a row at least.
     #[test]
     fn fitaddon_fits_as_many_cells_as_go_in() {
         let cell = size(px(7.8), px(15.));
