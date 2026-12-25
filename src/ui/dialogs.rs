@@ -659,8 +659,8 @@ fn offer_combobox(machine: String, window: &mut Window, cx: &mut Context<Root>) 
                 c.option_text_active = FOREGROUND().into();
                 c.match_text = FOREGROUND().into();
                 c.match_underline = MUTED_FG().into();
-                c.description = MUTED_FG().into();
-                c.aside = MUTED_FG().into();
+                c.description = MUTED_ON_GRAY().into();
+                c.aside = MUTED_ON_GRAY().into();
                 c.empty = MUTED_FG().into();
             })
     })
@@ -2762,7 +2762,7 @@ fn cvp_item(on: bool, highlighted: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
                     .debug_selector(|| "menu-account-cvp-note".into())
                     .text_size(px(11.))
                     .line_height(px(16.))
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child("Opus・Sonnet・Mythos のセッションのモデル名に「CVP」と出す"),
             ),
         )
@@ -3058,7 +3058,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                                     .truncate()
                                     .text_size(px(11.))
                                     .line_height(px(16.))
-                                    .text_color(MUTED_FG())
+                                    .text_color(MUTED_ON_GRAY())
                                     .child(if can {
                                         provider.how()
                                     } else {

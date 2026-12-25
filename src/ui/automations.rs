@@ -124,6 +124,7 @@ impl Automations {
         let search = cx.new(|cx| {
             TextInput::new(false, "", "自動処理の名前や出来事で絞る", cx)
                 .search()
+                .on_gray()
                 .pass_tab()
         });
         cx.observe(&search, |this, _, cx| {

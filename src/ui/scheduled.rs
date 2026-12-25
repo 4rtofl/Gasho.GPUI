@@ -160,7 +160,7 @@ pub(super) fn render(
                         format!("{}に送信", send_at_label(at, clock))
                     })
                     .children(m.error.clone().filter(|_| failed))
-                    .child(div().truncate().text_color(MUTED_FG()).child(m.text.clone())),
+                    .child(div().truncate().text_color(MUTED_ON_GRAY()).child(m.text.clone())),
             )
             .child(link(
                 format!("scheduled-edit-{id}").into(),

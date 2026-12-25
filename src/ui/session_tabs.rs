@@ -1659,7 +1659,7 @@ fn render_history(
                                     .truncate()
                                     .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
                             )
-                            .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(second)),
+                            .child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(second)),
                     )
                     .when(resuming == Some(c.session_id.as_str()), |b| {
                         b.child(loader(
@@ -2094,7 +2094,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                     .child(repo.path.clone()),
             )
             .when(!detail.is_empty(), |b| {
-                b.child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(detail))
+                b.child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(detail))
             })
     };
     let rows = repos.iter().enumerate().map(|(i, repo)| {

@@ -34,7 +34,7 @@ fn colors(look: Look) -> (Rgba, Rgba, Rgba) {
         Look::IssueOpen | Look::PrOpen => (rgb(EMERALD), alpha(EMERALD, 0x24), rgb(EMERALD_300)),
         Look::IssueDone | Look::PrMerged => (rgb(VIOLET_400), alpha(VIOLET, 0x29), rgb(VIOLET_300)),
         Look::PrClosed => (rgb(RED_400), alpha(RED_400, 0x21), rgb(RED_300)),
-        Look::IssueNotPlanned | Look::PrDraft => (SUBTLE_FG(), overlay(0x0f), MUTED_FG()),
+        Look::IssueNotPlanned | Look::PrDraft => (SUBTLE_FG(), overlay(0x0f), MUTED_ON_GRAY()),
     }
 }
 

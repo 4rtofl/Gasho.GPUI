@@ -686,7 +686,7 @@ impl Drawing<'_> {
                                     .child(title.clone()),
                             )
                             .when_some(subtitle.clone(), |b, s| {
-                                b.child(div().tw_text_xs().text_color(MUTED_FG()).truncate().child(s))
+                                b.child(div().tw_text_xs().text_color(MUTED_ON_GRAY()).truncate().child(s))
                             }),
                     )
                     .child(

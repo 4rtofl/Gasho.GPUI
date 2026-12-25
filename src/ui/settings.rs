@@ -1262,7 +1262,7 @@ fn model_cards(
                         .children(
                             model
                                 .description
-                                .map(|d| div().tw_text_xs().text_color(MUTED_FG()).child(d)),
+                                .map(|d| div().tw_text_xs().text_color(MUTED_ON_GRAY()).child(d)),
                         ),
                 )
                 .child(div().mt(px(2.)).flex_none().size_4().rounded_full().when_else(

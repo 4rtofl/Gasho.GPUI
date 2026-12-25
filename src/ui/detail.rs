@@ -1537,6 +1537,7 @@ fn render_sent_prompts(
                 .bg(SURFACE())
                 .shadow(TwShadow::Xl.layers());
             let centered_list = list.clone();
+            let ink = MUTED_ON_GRAY();
             // `animate-in fade-in-0 zoom-in-95`, as a menu of gasho-web comes in.
             let mut menu = enter::panel(
                 "sent-prompts-menu-enter",
@@ -1626,7 +1627,7 @@ fn render_sent_prompts(
                             .children(
                                 times[index]
                                     .clone()
-                                    .map(|time| div().flex_none().tabular_nums().text_color(MUTED_FG()).child(time)),
+                                    .map(|time| div().flex_none().tabular_nums().text_color(ink).child(time)),
                             )
                     }))
                     .scrollbars()
@@ -2293,7 +2294,7 @@ fn render_entry(
                             .flex()
                             .justify_end()
                             .text_size(chat_px(10., scale))
-                            .text_color(MUTED_FG())
+                            .text_color(MUTED_ON_GRAY())
                             .child(div().whitespace_nowrap().child(t))
                     })),
             )
@@ -2594,7 +2595,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                         .flex()
                         .justify_end()
                         .text_size(chat_px(10., scale))
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(div().min_w_0().text_right().child(state)),
                 ),
         )
@@ -2669,7 +2670,7 @@ fn shell_card(
                         .tw_text_xs_by(scale)
                         .leading_relaxed()
                         .when(stdout.is_empty() && stderr.is_empty(), |b| {
-                            b.child(div().text_color(MUTED_FG()).child("（出力なし）"))
+                            b.child(div().text_color(MUTED_ON_GRAY()).child("（出力なし）"))
                         })
                         .when(!stdout.is_empty(), |b| {
                             b.child(div().child(picks.mono_block(format!("{key}-stdout"), stdout)))
@@ -2691,7 +2692,7 @@ fn shell_card(
                         .pt_1()
                         .pb_2()
                         .text_size(chat_px(10., scale))
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(footer),
                 )
             }),
@@ -3696,7 +3697,7 @@ fn file_chip(
                     .flex_none()
                     .whitespace_nowrap()
                     .text_size(chat_px(11., scale))
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child("保存中…"),
             )
         })
@@ -3850,7 +3851,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
         .border_1()
         .border_color(fold_border())
         .tw_text_xs_by(scale)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .map(|b| {
             if cell {
                 b.h(px(slot_height(true, narrow)))

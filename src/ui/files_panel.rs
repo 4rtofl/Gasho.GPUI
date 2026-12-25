@@ -53,8 +53,9 @@ use super::{
     scrollbar::{ScrollbarsExt, vertical_bar_room},
     tab_stops::{LINK_KEYS, Stops, act},
     theme::{
-        AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
-        RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, alpha, border, border_hover, edge, soft,
+        AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, PRIMARY,
+        PRIMARY_FG, RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, alpha, border, border_hover, edge,
+        soft,
     },
     tooltip,
 };
@@ -1670,7 +1671,7 @@ fn folder_row(
                 })
                 .when_some(metadata, |b, metadata| {
                     b.child(
-                        message(metadata, MUTED_FG())
+                        message(metadata, MUTED_ON_GRAY())
                             .debug_selector({
                                 let id = format!("file-facts/{next_path}");
                                 move || id

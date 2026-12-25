@@ -184,7 +184,7 @@ pub(super) fn render(
         .bg(SECONDARY())
         .text_size(px(if emoji { 22. } else { 16. }))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .child(glyph);
     let server_focus = focus.get(&Control::ReactionServer).filter(|_| d.picks_server(live));
     let server = server_focus.map(|focus| {

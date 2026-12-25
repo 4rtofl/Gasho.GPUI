@@ -564,7 +564,7 @@ impl Md<'_> {
                             .truncate()
                             .font_family(MONO)
                             .text_size(px(11. * scale))
-                            .text_color(MUTED_FG())
+                            .text_color(MUTED_ON_GRAY())
                             .child(self.piece(
                                 mono_text(lang.to_owned()),
                                 Mark::new(

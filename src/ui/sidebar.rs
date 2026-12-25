@@ -34,8 +34,8 @@ use super::session_tabs::Unread;
 use super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stop, Stops, act, on_keys};
 use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RED_200,
-    RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, Tint, TwShadow, TwText, UNKNOWN_DOT,
-    alpha, dot, status_dot,
+    RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, SUBTLE_ON_GRAY, StatusDot, Tint, TwShadow, TwText,
+    UNKNOWN_DOT, alpha, dot, status_dot,
 };
 use super::{Command, Live, Root, Route, Screen, SidebarState, settings, touch, trial, window_controls};
 use sorting::SortList;
@@ -1513,7 +1513,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                                 .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
-                                .text_color(SUBTLE_FG())
+                                .text_color(SUBTLE_ON_GRAY())
                                 .child(description),
                         )
                     }),

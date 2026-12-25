@@ -29,9 +29,9 @@ use super::super::icons::icon;
 use super::super::reactions::{self, Listed, Reactions, STACK_MAX};
 use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
-    FOREGROUND, HIGHLIGHT, MUTED_FG, NEUTRAL_100, NEUTRAL_400, NEUTRAL_500, RADIUS_2XL, RADIUS_MD, RADIUS_XL,
-    SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SURFACE, Shade, TwShadow, TwText, alpha, border, rgb,
-    shadow,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_100, NEUTRAL_400, RADIUS_2XL, RADIUS_MD, RADIUS_XL,
+    SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, Shade, TwShadow, TwText, alpha,
+    border, rgb, shadow,
 };
 use super::super::{Live, Root, SidebarState, tooltip, touch};
 use super::{item_row, row_text, slot};
@@ -243,7 +243,7 @@ fn stack(list: &[Listed<'_>], reactions: &Reactions, cx: &Context<Root>) -> gpui
         })
         .colors(|c| {
             c.circle = SECONDARY().into();
-            c.text = MUTED_FG().into();
+            c.text = MUTED_ON_GRAY().into();
             c.border = SIDEBAR_BG().into();
             c.dot = rgb(SKY_400).into();
             c.more_hover_text = FOREGROUND().into();
@@ -345,7 +345,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                             .truncate()
                             .tw_text_xs()
                             .tabular_nums()
-                            .text_color(NEUTRAL_500())
+                            .text_color(SUBTLE_ON_GRAY())
                             .child(note),
                     ),
             )
@@ -449,7 +449,7 @@ pub(in crate::ui) fn row_glyph(text: &str, emoji: bool, dim: bool) -> gpui::Div 
         .justify_center()
         .rounded_full()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .line_height(gpui::relative(1.))
         .when(emoji, |b| b.text_size(px(15.)))
         .when(!emoji, |b| b.text_size(px(10.)).bg(SECONDARY()))

@@ -25,8 +25,8 @@ use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
-    FOREGROUND, HIGHLIGHT, MUTED_FG, NEUTRAL_600, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED,
-    TwShadow, TwText, border, is_light,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_600, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE,
+    SURFACE_RAISED, TwShadow, TwText, border, is_light,
 };
 use super::super::{Root, tooltip, touch, trial};
 
@@ -222,7 +222,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                             div()
                                 .debug_selector(move || selector)
                                 .tw_text_xs()
-                                .text_color(MUTED_FG())
+                                .text_color(MUTED_ON_GRAY())
                                 .child(format!(" · {}", choice.machine_name)),
                         )
                     })

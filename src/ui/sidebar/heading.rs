@@ -25,7 +25,7 @@ use super::super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Turn}
 use super::super::dialogs::{Dialog, Menu, RepoUnregister};
 use super::super::icons::icon;
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, TwText, alpha};
+use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, SUBTLE_ON_GRAY, TwText, alpha};
 use super::super::{LaunchPlacement, Live, Root, Screen, SidebarState, tooltip, touch};
 use super::sorting::SortList;
 use super::{Look, item_row, slot};
@@ -166,7 +166,7 @@ pub(super) fn render(
                             .min_w_0()
                             .flex_shrink(2.)
                             .truncate()
-                            .text_color(SUBTLE_FG())
+                            .text_color(SUBTLE_ON_GRAY())
                             .child(description),
                     )
                 })

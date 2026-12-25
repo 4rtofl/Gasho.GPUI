@@ -1080,7 +1080,7 @@ pub(super) fn menu_description(text: SharedString) -> impl IntoElement {
     div()
         .text_size(px(12.))
         .line_height(px(12. * 20. / 14.))
-        .text_color(SUBTLE_FG())
+        .text_color(SUBTLE_ON_GRAY())
         .child(text)
 }
 
@@ -1322,7 +1322,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
             .size(px(16.))
             .child(icon(name, 16., ink))
     };
-    let gray: Hsla = NEUTRAL_500().into();
+    let gray: Hsla = SUBTLE_ON_GRAY().into();
     let ink: Hsla = NEUTRAL_100().into();
     div()
         .id(("model-row", at))

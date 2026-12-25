@@ -25,8 +25,8 @@ use super::super::search_bar::{SearchBar, search_bar};
 use super::super::sidebar::{button_row, item_row, slot};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
-    EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
-    SUBTLE_FG, TwText, VIOLET_600,
+    EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, MUTED_ON_GRAY, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600,
+    SECONDARY, SKY_600, SUBTLE_FG, SUBTLE_ON_GRAY, TwText, VIOLET_600,
 };
 use super::super::touch;
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
@@ -554,7 +554,7 @@ fn list_row(row: &Row, page: &Page, cx: &Context<Root>) -> AnyElement {
                     div()
                         .truncate()
                         .tw_text_xs()
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(row.value.clone()),
                 ),
         )
@@ -682,7 +682,7 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
                                 .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
-                                .text_color(SUBTLE_FG())
+                                .text_color(SUBTLE_ON_GRAY())
                                 .child(row.value.clone()),
                         ),
                 )

@@ -29,7 +29,8 @@ use super::icons::icon;
 use super::input::TextInput;
 use super::scrollbar::{ListScroll, list_scrollbars};
 use super::theme::{
-    FOREGROUND, HIGHLIGHT, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, TwShadow, TwText, border, status_dot,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG, SURFACE, TwShadow, TwText, border,
+    status_dot,
 };
 use super::{PaletteEntry, Root};
 
@@ -396,7 +397,7 @@ fn render_row(entry: &PaletteEntry, row: usize, over: &Slots, cx: &Context<Root>
         .colors(|c| {
             c.title = FOREGROUND().into();
             c.title_selected = FOREGROUND().into();
-            c.description = MUTED_FG().into();
+            c.description = MUTED_ON_GRAY().into();
         })
         .metrics(|m| {
             m.padding_x = px(10.);

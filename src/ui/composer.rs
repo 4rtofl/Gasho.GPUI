@@ -702,12 +702,12 @@ fn card_button(
     let b = match look {
         Look::Primary => b.bg(PRIMARY()).text_color(PRIMARY_FG()),
         Look::Secondary => b.bg(overlay(0x14)).text_color(FOREGROUND()),
-        Look::Quiet => b.text_color(MUTED_FG()),
+        Look::Quiet => b.text_color(MUTED_ON_GRAY()),
         Look::Deny => b.text_color(DESTRUCTIVE_ON_RED()),
         Look::Refuse => b.bg(alpha(RED_500, 0x26)).text_color(rgb(RED_300)),
         Look::Write => (b.flex().items_center().min_h(px(36.)))
             .font_weight(FontWeight::NORMAL)
-            .text_color(MUTED_FG()),
+            .text_color(MUTED_ON_GRAY()),
     };
     let b = b.hover_now(move |b| match look {
         _ if !enabled => b,
@@ -802,7 +802,7 @@ fn answer_error_note(detail: &Detail, request: &PermissionRequestInfo, index: us
         div()
             .debug_selector(move || format!("answer-error-{index}"))
             .tw_text_xs()
-            .text_color(DESTRUCTIVE())
+            .text_color(DESTRUCTIVE_ON_RED())
             // On lines of its own, where it is longer than the row of the buttons.
             .when(touch::on(), |b| b.max_w_full())
             .child(error.clone()),
@@ -956,7 +956,7 @@ fn render_terminal_answer(
                                         .flex_col()
                                         .gap(px(2.))
                                         .tw_text_xs()
-                                        .text_color(MUTED_FG())
+                                        .text_color(MUTED_ON_GRAY())
                                         .children(question.options.iter().map(|option| {
                                             div()
                                                 .flex()
@@ -1109,7 +1109,7 @@ fn render_permission(
         .items_center()
         .gap_1()
         .tw_text_xs()
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .cursor_pointer()
         .hover_now(|b| b.text_color(FOREGROUND()))
         .child(chevron(
@@ -1117,7 +1117,7 @@ fn render_permission(
             Turn::Quarter,
             input_open,
             14.,
-            MUTED_FG(),
+            MUTED_ON_GRAY(),
             Tween::TRANSITION,
         ))
         .child("入力");
@@ -1170,7 +1170,7 @@ fn render_permission(
                                             .flex_1()
                                             .truncate()
                                             .tw_text_xs()
-                                            .text_color(MUTED_FG())
+                                            .text_color(MUTED_ON_GRAY())
                                             .child(mono_text(clip(&summary, 200))),
                                     )
                                 }),
@@ -1220,7 +1220,7 @@ fn render_permission(
                     .px_3()
                     .pt_2()
                     .tw_text_xs()
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child("この working server の gasho-daemon は古いため、Gasho からは答えられません。ターミナルか公式アプリで答えてください。"),
             )
         })
@@ -1401,9 +1401,9 @@ fn render_questions(
         .hover_colors(if can_stop {
             HoverColors::default()
                 .bg(gpui::transparent_black(), alpha(RED_500, 0x1a))
-                .text(NEUTRAL_500(), rgb(RED_300))
+                .text(SUBTLE_ON_GRAY(), rgb(RED_300))
         } else {
-            HoverColors::default().text(NEUTRAL_500(), NEUTRAL_500())
+            HoverColors::default().text(SUBTLE_ON_GRAY(), SUBTLE_ON_GRAY())
         })
         .focus_ring(Some(&controls.stop.handle))
         .ring_color(overlay(0x66));
@@ -1480,7 +1480,7 @@ fn render_questions(
                     .px(px(14.))
                     .pb_1()
                     .text_size(px(12.))
-                    .text_color(NEUTRAL_500())
+                    .text_color(SUBTLE_ON_GRAY())
                     .child(AS_MESSAGE),
             )
         })
@@ -1523,9 +1523,9 @@ fn render_questions(
                         .when(!touch::on(), |b| b.truncate())
                         .text_size(px(12.))
                         .map(|said| match detail.answers.get(&request.id) {
-                            Some(Answer::Failed(error)) => said.text_color(DESTRUCTIVE()).child(error.clone()),
+                            Some(Answer::Failed(error)) => said.text_color(DESTRUCTIVE_ON_RED()).child(error.clone()),
                             Some(Answer::Sent { .. }) => said.text_color(rgb(SKY_300)).child("送りました"),
-                            _ => said.text_color(NEUTRAL_500()).child(format!(
+                            _ => said.text_color(SUBTLE_ON_GRAY()).child(format!(
                                 "{} / {} 問に答えました",
                                 form.draft.answered(),
                                 questions.len()
@@ -1625,7 +1625,7 @@ fn render_question(
                             .child(option.label.clone()),
                     )
                     .when_some(option.description.clone(), |b, description| {
-                        b.child(div().text_size(px(12.)).text_color(NEUTRAL_500()).child(description))
+                        b.child(div().text_size(px(12.)).text_color(SUBTLE_ON_GRAY()).child(description))
                     }),
             )
             .hover_now(move |b| if on { b } else { b.bg(overlay(0x0a)) })
@@ -1725,7 +1725,7 @@ fn render_question(
                     b.child(
                         div()
                             .text_size(px(11.5))
-                            .text_color(NEUTRAL_500())
+                            .text_color(SUBTLE_ON_GRAY())
                             .child("いくつでも選べます"),
                     )
                 }),
@@ -2006,7 +2006,7 @@ fn render_plan(
                 .px_3()
                 .pt_1()
                 .tw_text_xs()
-                .text_color(MUTED_FG())
+                .text_color(MUTED_ON_GRAY())
                 .child(format!("{speaker} が計画を立てました。この計画で進めますか？")),
         )
         .child(
@@ -2211,7 +2211,7 @@ fn render_background(
                         } else {
                             "すべて止める"
                         },
-                        NEUTRAL_500(),
+                        SUBTLE_ON_GRAY(),
                         "バックグラウンドで動いているものを、すべて止めます",
                     )
                     .debug_selector(|| "stop-all".into());
@@ -2290,7 +2290,7 @@ fn render_background(
                                     task_line(task, now)
                                         .id(("background-task-note", i))
                                         .tw_text_xs()
-                                        .text_color(NEUTRAL_500())
+                                        .text_color(SUBTLE_ON_GRAY())
                                         .when_some(command, |b, command| b.tooltip(tooltip::text(command))),
                                 ),
                         )
@@ -3095,7 +3095,7 @@ fn slash_row(skill: &SkillInfo, row: usize, at: usize, typed: usize) -> AnyEleme
                     .min_w_0()
                     .truncate()
                     .text_size(px(12.5))
-                    .text_color(NEUTRAL_500())
+                    .text_color(SUBTLE_ON_GRAY())
                     .child(description),
             )
         })
@@ -3343,7 +3343,7 @@ fn render_attachments(detail: &Detail, cx: &Context<Root>) -> PromptChips {
             c.thumbnail_background = overlay(0x12).into();
             c.icon = NEUTRAL_500().into();
             c.name = NEUTRAL_200().into();
-            c.size = NEUTRAL_500().into();
+            c.size = SUBTLE_ON_GRAY().into();
         })
         .metrics(|m| {
             m.radius = Some(12.);

@@ -43,8 +43,8 @@ use super::palette;
 use super::skeleton::{Round, skeleton};
 use super::tab_stops::{self, KeyedExt, Stops, act};
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RED_300, RED_400,
-    SURFACE, SURFACE_HOVER, Shade, TwShadow, TwText, alpha, border,
+    AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG,
+    RED_300, RED_400, SURFACE, SURFACE_HOVER, Shade, TwShadow, TwText, alpha, border,
 };
 use super::tooltip;
 use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen, trial};
@@ -1723,7 +1723,7 @@ fn render_row(
                 .colors(|c| {
                     c.title = FOREGROUND().into();
                     c.title_selected = FOREGROUND().into();
-                    c.description = MUTED_FG().into();
+                    c.description = MUTED_ON_GRAY().into();
                 })
                 .metrics(|m| {
                     m.padding_x = px(12.);
@@ -1746,7 +1746,7 @@ fn render_row(
                 );
             }
             if let Some(right) = right {
-                line = line.trailing(div().tw_text_xs().text_color(MUTED_FG()).child(right.clone()));
+                line = line.trailing(div().tw_text_xs().text_color(MUTED_ON_GRAY()).child(right.clone()));
             }
             if let Some(action) = action.clone() {
                 let root = cx.entity().downgrade();
@@ -1903,7 +1903,7 @@ fn render_row(
                     div()
                         .tw_text_xs()
                         .when(*mono, |b| b.font_family(MONO))
-                        .when(!*mono || plain, |b| b.text_color(MUTED_FG()))
+                        .when(!*mono || plain, |b| b.text_color(MUTED_ON_GRAY()))
                         .child(line.clone())
                 }))
                 .into_any_element()

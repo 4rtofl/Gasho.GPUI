@@ -146,7 +146,7 @@ pub(super) fn render(
                             .flex()
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(MUTED_FG())
+                            .text_color(MUTED_ON_GRAY())
                             .children(
                                 "いまの様子"
                                     .chars()
@@ -490,7 +490,7 @@ fn awaited(awaiting: &SessionAwaiting, scale: f32) -> gpui::Div {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child(TERMS[at])
                     .child(div().h_0().overflow_hidden().invisible().child(TERMS[1 - at])),
             )
@@ -604,7 +604,7 @@ pub(super) fn background_list(
                 .py(px(1.))
                 .text_size(px(10.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(MUTED_FG())
+                .text_color(MUTED_ON_GRAY())
                 .tabular_nums()
                 .child(live.background.len().to_string()),
         );

@@ -15,7 +15,7 @@ use gpui::{AnyElement, BoxShadow, Div, Hsla, SharedString, div, hsla, prelude::*
 use super::ScrollFocus;
 use super::anim::{lit_along, mix_oklab};
 use super::icons::icon;
-use super::theme::{BACKGROUND, RADIUS_2XL, SUBTLE_FG, alpha, css_shadow, with_ring};
+use super::theme::{BACKGROUND, RADIUS_2XL, SUBTLE_FG, SUBTLE_ON_GRAY, alpha, css_shadow, with_ring};
 use super::tooltip;
 
 /// The accent of a single series (`CHART_BLUE`).
@@ -135,7 +135,7 @@ fn styled_tile(
             c.label = subtle.into();
             c.value = rgb(VALUE).into();
             c.sub = subtle.into();
-            c.flat = subtle.into();
+            c.flat = SUBTLE_ON_GRAY().into();
             c.flat_background = overlay(0x0f).into();
             edit(c);
             c.cursor_line = Hsla::from(overlay(0xff)).opacity(0.2);

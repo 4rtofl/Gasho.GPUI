@@ -24,8 +24,8 @@ use super::fonts::cjk_in_sans;
 use super::md_input::{self, DisplayLine};
 use super::theme::NEUTRAL_500;
 use super::theme::{
-    BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, RING, SUBTLE_FG, SURFACE, TwText, alpha,
-    border, border_hover, input_border, with_ring,
+    BACKGROUND, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_MD, RADIUS_XL, RING, SUBTLE_FG,
+    SUBTLE_ON_GRAY, SURFACE, TwText, alpha, border, border_hover, input_border, with_ring,
 };
 
 mod touch_menu;
@@ -228,6 +228,8 @@ pub struct TextInput {
     read_only: bool,
     // The question card owns the Tab order because it also contains buttons and choices.
     question: bool,
+    /// It lies on a gray ground, which its placeholder is told apart from in Light ([`SUBTLE_ON_GRAY`]).
+    on_gray: bool,
     /// Tab in it is left to the window ([`Self::pass_tab`]).
     pass_tab: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
@@ -891,6 +893,7 @@ impl TextInput {
             enter_sends: false,
             read_only: false,
             question: false,
+            on_gray: false,
             pass_tab: false,
             intercept: false,
             markdown: false,
@@ -974,6 +977,13 @@ impl TextInput {
     pub fn question(mut self) -> Self {
         self.send_with_modifier = true;
         self.question = true;
+        self.on_gray = true;
+        self
+    }
+
+    /// For a field on a gray ground.
+    pub fn on_gray(mut self) -> Self {
+        self.on_gray = true;
         self
     }
 
@@ -1899,10 +1909,11 @@ impl TextInput {
         let text = self.buffer.text();
         if text.is_empty() {
             let placeholder = self.placeholder.clone();
-            let color = if self.search || self.palette_box {
-                MUTED_FG()
-            } else {
-                SUBTLE_FG()
+            let color = match (self.search || self.palette_box, self.on_gray) {
+                (true, false) => MUTED_FG(),
+                (true, true) => MUTED_ON_GRAY(),
+                (false, false) => SUBTLE_FG(),
+                (false, true) => SUBTLE_ON_GRAY(),
             };
             let mut runs = vec![run(placeholder.len(), color)];
             if self.palette_box {

@@ -32,8 +32,8 @@ use super::super::input::{InputEvent, TextInput};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::theme::{
-    EMERALD_400, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, NEUTRAL_400, RADIUS_LG, RADIUS_MD, RADIUS_XL, RED_300,
-    SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
+    EMERALD_400, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_400, RADIUS_LG, RADIUS_MD, RADIUS_XL,
+    RED_300, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
 };
 use super::super::tooltip;
 use super::super::touch;
@@ -610,7 +610,7 @@ fn panel(state: &SidebarState, live: &Live, ordered: bool, cx: &Context<Root>) -
                     .rounded(px(ROW_RADIUS))
                     .cursor_pointer()
                     .text_size(px(13.))
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .when(active == Some(Pick::Clone), |b| b.bg(HIGHLIGHT()))
                     .hover_now(|b| b.bg(HIGHLIGHT()))
                     .on_mouse_move(highlights(Pick::Clone, cx))
@@ -689,7 +689,7 @@ fn folder(path: String) -> Div {
         .text_ellipsis_start()
         .font_family(MONO)
         .tw_text_xs()
-        .text_color(SUBTLE_FG())
+        .text_color(SUBTLE_ON_GRAY())
         .child(mono_text(path))
 }
 
@@ -817,7 +817,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
                         .whitespace_nowrap()
                         .pl_1()
                         .tw_text_xs()
-                        .text_color(SUBTLE_FG())
+                        .text_color(SUBTLE_ON_GRAY())
                         .child("登録しました"),
                 )
                 .child(

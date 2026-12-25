@@ -2752,7 +2752,7 @@ fn controls(
                             div()
                                 .tw_text_xs()
                                 .line_height(gpui::relative(1.5))
-                                .text_color(MUTED_FG())
+                                .text_color(MUTED_ON_GRAY())
                                 .line_clamp(2)
                                 .text_ellipsis()
                                 .child(preview_prompt(turn)),
@@ -3150,7 +3150,7 @@ fn turn_list(
                                             .justify_end()
                                             .font_family(MONO)
                                             .tw_text_xs()
-                                            .text_color(MUTED_FG())
+                                            .text_color(MUTED_ON_GRAY())
                                             .child((i + 1).to_string()),
                                     )
                                     .child(div().flex_none().w(px(12.)).flex().justify_center().child(tick_mark(
@@ -3181,7 +3181,7 @@ fn turn_list(
                                                 div()
                                                     .truncate()
                                                     .tw_text_xs()
-                                                    .text_color(MUTED_FG())
+                                                    .text_color(MUTED_ON_GRAY())
                                                     .child(turn.prompt.clone()),
                                             ),
                                     )
@@ -3197,10 +3197,9 @@ fn turn_list(
                                                 .child(state.label()),
                                         )
                                     })
-                                    .children(
-                                        timestamp(turn.ts.as_deref(), clock)
-                                            .map(|at| div().flex_none().tw_text_xs().text_color(MUTED_FG()).child(at)),
-                                    ),
+                                    .children(timestamp(turn.ts.as_deref(), clock).map(|at| {
+                                        div().flex_none().tw_text_xs().text_color(MUTED_ON_GRAY()).child(at)
+                                    })),
                                 Some(pick),
                             )
                             .button_outline(),
