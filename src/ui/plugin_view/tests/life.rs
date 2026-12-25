@@ -280,6 +280,50 @@ fn a_view_stays_while_its_working_server_is_away() {
     assert_eq!(told["event"]["value"]["val"], "書きかけ");
 }
 
+/// 4rtofl/Gasho.GPUI#853 (6): over the tree left while its part does not run, the view says why: the working server is
+/// away, or is there and starts it, or has a gasho-daemon too old for it.
+#[test]
+fn a_view_says_why_its_part_does_not_run() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
+    says(&root, json!({"type": "plugins", "plugins": [placed("p", on_m1())]}), cx);
+    redraw(&root, cx);
+    open_panel(&root, "1", cx);
+    draws_2_2(&root, &render(&sent), cx);
+    redraw(&root, cx);
+    let offline = "working server がオフラインです。つながると、続きから使えます。";
+    let starting = "起動しています…";
+    let old = "この working server の gasho-daemon は古いので、このプラグインを動かせません。gasho-daemon を更新してください。";
+    for (state, connected, api, said) in [
+        // As it connects again: told of by no gasho-daemon yet, then started.
+        ("offline", false, None, offline),
+        ("old", true, None, starting),
+        ("offline", false, None, offline),
+        ("stopped", true, Some("1.31"), starting),
+        // Updated to a version for a newer gasho-daemon.
+        ("old", true, Some("1.31"), old),
+        ("stopped", true, Some("1.31"), starting),
+    ] {
+        written.clear();
+        root.update(cx, |root, cx| {
+            let machines = &mut root.live_mut().unwrap().machines;
+            machines.list[0].connected = connected;
+            machines.list[0].plugin_api = api.map(str::to_owned);
+            machines.plugins = serde_json::from_value(json!([placed("p", json!({"m1": {"state": state}}))])).unwrap();
+            root.plugin_views_changed(cx);
+        });
+        redraw(&root, cx);
+        for text in [offline, starting, old] {
+            assert_eq!(
+                written.drew(text),
+                text == said,
+                "{state}, {connected}, {api:?}: {text}"
+            );
+        }
+    }
+    quiet(&sent);
+}
+
 /// 4rtofl/Gasho.GPUI#861 (7): the keys of the buttons of a page, and its dialog, work as those of the bubble do; the
 /// dialog, which nothing could close, and the keys give way while the working server is away.
 #[test]

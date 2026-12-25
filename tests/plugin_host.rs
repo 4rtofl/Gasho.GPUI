@@ -17,7 +17,7 @@ use gasho_gpui::config::{Config, Device};
 use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::plugin::PluginInfo;
-use gasho_gpui::plugin_host::{Kept, MOST_KEPT, Now, Ran, asset_of, keep, relays};
+use gasho_gpui::plugin_host::{Away, Kept, MOST_KEPT, Now, Ran, asset_of, keep, relays};
 use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
 
@@ -207,4 +207,28 @@ fn a_component_that_ran_is_away_until_it_is_back() {
     assert!(!stands(json!({"state": "offline"}), true, false));
     // Seen first while it is away, a plugin with no web part has nothing else to run there.
     assert!(stands(json!({"state": "offline"}), false, false));
+}
+
+/// 4rtofl/Gasho.GPUI#853 (6): a component is away because its working server is, because it starts there, or because the
+/// gasho-daemon there is too old for it: this one once the gasho-daemon has told of its plugins, which start until then.
+#[test]
+fn a_component_that_is_away_says_why() {
+    let running = on_m1(json!({"state": "running", "wasm": true}), true);
+    let mut ran = Ran::default();
+    let mut why = |state: &str, connected: bool, api: Option<&str>| {
+        let machine = json!({"id": "m1", "name": "box", "connected": connected, "sessions": [], "pluginApi": api});
+        let plugins = on_m1(json!({"state": state}), true);
+        ran.told(&running);
+        ran.told(&plugins);
+        ran.why_away(&plugins[0], &serde_json::from_value(machine).unwrap())
+    };
+    for state in ["offline", "old", "stopped"] {
+        assert_eq!(why(state, false, None), Some(Away::Offline), "{state}");
+    }
+    assert_eq!(why("offline", true, Some("1.31")), Some(Away::Offline));
+    assert_eq!(why("stopped", true, None), Some(Away::Starting));
+    assert_eq!(why("stopped", true, Some("1.31")), Some(Away::Starting));
+    assert_eq!(why("old", true, None), Some(Away::Starting));
+    assert_eq!(why("old", true, Some("1.31")), Some(Away::Old));
+    assert_eq!(why("failed", true, Some("1.31")), None);
 }
