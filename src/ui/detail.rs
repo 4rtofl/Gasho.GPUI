@@ -555,7 +555,7 @@ fn fold_ground() -> gpui::Rgba {
 }
 
 /// `bg-primary/10`: the ground of what the person sent.
-fn bubble_ground() -> gpui::Rgba {
+pub(super) fn bubble_ground() -> gpui::Rgba {
     alpha(PRIMARY(), 0x1a)
 }
 

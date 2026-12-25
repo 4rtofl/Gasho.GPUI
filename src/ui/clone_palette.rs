@@ -30,7 +30,7 @@ use gasho_gpui::folders::{
 use gasho_gpui::motion::{Tween, ease};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, ScrollHandle,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Rgba, ScrollHandle,
     SharedString, Size, Task, Window, deferred, div, point, prelude::*, px, rgba,
 };
 
@@ -51,6 +51,12 @@ use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen, trial};
 
 /// The one colour besides black and greys: the mark of the row picked, what goes on, and the steps done (`ACCENT`).
 pub(super) const ACCENT: Shade = EMERALD_400;
+
+/// The words of a step not come to yet, and of a working server that cannot clone now (`text-neutral-600`).
+pub(super) fn dimmed() -> Rgba {
+    NEUTRAL_600()
+}
+
 /// The steps under the list.
 pub(super) const STEPS: [&str; 4] = ["リポジトリ", "置き場所", "名前", "clone"];
 const TYPE_TO_CLONE: &str = "owner/name か URL を入れると、そのまま clone できます。";
@@ -1481,9 +1487,7 @@ pub(super) fn render(
                         .when(now, |b| {
                             b.font_weight(gpui::FontWeight::SEMIBOLD).text_color(FOREGROUND())
                         })
-                        .when(!now, |b| {
-                            b.text_color(rgb(if done { MUTED_FG() } else { NEUTRAL_600() }))
-                        })
+                        .when(!now, |b| b.text_color(rgb(if done { MUTED_FG() } else { dimmed() })))
                         .when(done, |b| b.child(icon("check-bold", 12., rgb(ACCENT))))
                         .child(*label),
                 )
@@ -1673,13 +1677,13 @@ fn render_row(
             let key = key.clone();
             let dim = *dim;
             let mut heading = SpotlightSearchHeading::new(label.clone())
-                .colors(move |c| c.text = rgb(if dim { NEUTRAL_600() } else { MUTED_FG() }).into())
+                .colors(move |c| c.text = rgb(if dim { dimmed() } else { MUTED_FG() }).into())
                 .metrics(|m| {
                     m.padding_x = px(12.);
                     m.weight = FontWeight::NORMAL;
                 });
             if *server {
-                heading = heading.leading(icon("server", 13., rgb(if dim { NEUTRAL_600() } else { MUTED_FG() })));
+                heading = heading.leading(icon("server", 13., rgb(if dim { dimmed() } else { MUTED_FG() })));
             }
             if let Some(right) = right {
                 heading = heading.trailing(div().text_color(MUTED_FG()).child(right.clone()));

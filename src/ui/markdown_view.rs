@@ -247,15 +247,20 @@ fn heading(level: u8) -> Heading {
     }
 }
 
+/// The words that are quieter than the text: a list's numbers, a quote, what is struck.
+pub(super) fn quiet() -> gpui::Rgba {
+    MUTED_FG()
+}
+
 /// The marker of a list's item, and its color: `1. ` in the muted color, `• ` in the text's (`list-disc`); none for a
 /// task, nor for any item of a bulleted task list (`contains-task-list`, no `list-disc`). An ordered list's
 /// `marker:text-muted-foreground` reaches the markers of every list in it (`numbered`) too.
 fn marker(list: &List, item: usize, numbered: bool) -> Option<(String, Option<gpui::Rgba>)> {
     match (list.items[item].checked, list.ordered) {
         (Some(_), _) => None,
-        (None, true) => Some((format!("{}. ", list.start as usize + item), Some(MUTED_FG()))),
+        (None, true) => Some((format!("{}. ", list.start as usize + item), Some(quiet()))),
         (None, false) if list.has_tasks() => None,
-        (None, false) => Some(("• ".to_owned(), numbered.then_some(MUTED_FG()))),
+        (None, false) => Some(("• ".to_owned(), numbered.then_some(quiet()))),
     }
 }
 
@@ -280,7 +285,7 @@ impl Md<'_> {
                     .text_size(px(look.size * self.scale))
                     .line_height(relative(look.leading))
                     .font_weight(look.weight)
-                    .when(look.muted, |h| h.text_color(MUTED_FG()))
+                    .when(look.muted, |h| h.text_color(quiet()))
                     .child(self.text(key, spans, &path.inside(key.to_owned(), Kind::Block)));
                 Flowed::new(heading, look.top, look.bottom)
             }
@@ -312,7 +317,7 @@ impl Md<'_> {
                     .border_l_2()
                     .border_color(border())
                     .pl(px(12.))
-                    .text_color(MUTED_FG());
+                    .text_color(quiet());
                 Flowed::new(quote, top.max(8.), bottom.max(8.))
             }
             Block::Table(table) => Flowed::new(self.table(key, table, path), 12., 12.),
@@ -1246,7 +1251,7 @@ impl Built<'_> {
                 Inline::Strike(children) => self.add(
                     children,
                     HighlightStyle {
-                        color: Some(MUTED_FG().into()),
+                        color: Some(quiet().into()),
                         strikethrough: Some(StrikethroughStyle {
                             thickness: px(1.),
                             color: None,

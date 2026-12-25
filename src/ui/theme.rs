@@ -870,8 +870,10 @@ mod tests {
         use gasho_gpui::turns::TurnState;
 
         use super::super::bubble::GROUND;
+        use super::super::detail::bubble_ground;
         use super::super::graph_panel::head_background;
         use super::super::session_pages::turn_color;
+        use super::super::{clone_palette, markdown_view};
 
         set(&builtin::BuiltinTheme::Light.values());
         let read = |name: &str, text: Rgba, ground: Rgba| {
@@ -884,7 +886,15 @@ mod tests {
         // A row picked in a list of the sidebar's color, the darkest a row gets.
         let rows = [0x0a, 0x14].map(|over| drawn_on(SURFACE(), overlay(over)));
         let plain = [HIGHLIGHT(), SECONDARY(), NEUTRAL_900(), head_background()];
-        for ground in [&cards[..], &chips, &rows, &plain].concat() {
+        // What the person sent, and what lies sunk: a plan or a question's own answer in the panel of what is asked, what
+        // a command printed in what the person sent.
+        let sent = drawn_on(BACKGROUND(), bubble_ground());
+        let sunk = [(SURFACE(), 0x33), (SURFACE(), 0x4d), (sent, 0x40)].map(|(on, deep)| drawn_on(on, well(deep)));
+        for ground in [&[BACKGROUND(), SURFACE(), CARD(), sent][..], &sunk].concat() {
+            read("a list's number and a quote", markdown_view::quiet(), ground);
+        }
+        read("a step not come to yet", clone_palette::dimmed(), SURFACE());
+        for ground in [&cards[..], &chips, &rows, &plain, &[sent], &sunk].concat() {
             read("muted-foreground", MUTED_ON_GRAY(), ground);
             read("neutral-500", SUBTLE_ON_GRAY(), ground);
             read("destructive", DESTRUCTIVE_ON_RED(), ground);
