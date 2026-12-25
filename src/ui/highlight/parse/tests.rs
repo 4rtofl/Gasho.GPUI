@@ -283,6 +283,8 @@ fn what_a_syntax_names_in_its_own_way_has_its_color_too() {
     let ts = "class Dog extends Animal {}\nrun(new Map(), Math.PI, `a ${name} b`);\n";
     let python = "class Dog(Animal):\n    def run(self): print(1)\n";
     let css = "a:hover { color: red; width: 1.5px; }\n";
+    let html = "<p title=\"a\">&amp;</p>\n";
+    let doc = "/** @param {string} name a */\n";
     for (extension, code, piece, is) in [
         ("swift", swift, "main", Some(Kind::Function)),
         ("swift", swift, "do", Some(Kind::Keyword)),
@@ -317,7 +319,13 @@ fn what_a_syntax_names_in_its_own_way_has_its_color_too() {
         ("css", css, "color", Some(Kind::Tag)),
         ("css", css, "red", Some(Kind::Constant)),
         ("css", css, "1.5", Some(Kind::Constant)),
-        ("html", "<p title=\"a\"></p>\n", "title", Some(Kind::Tag)),
+        ("html", html, "title", Some(Kind::Tag)),
+        // The signs and the names in a constant and in a comment are of it.
+        ("html", html, "&amp;", Some(Kind::Constant)),
+        ("py", "a = 0x1f\n", "0x1f", Some(Kind::Constant)),
+        ("ts", doc, "@param", Some(Kind::Keyword)),
+        ("ts", doc, "{string}", Some(Kind::Type)),
+        ("ts", doc, " name a */", Some(Kind::Comment)),
     ] {
         let colors = read(of_file(&format!("a.{extension}")), code);
         assert_eq!(kind(&colors, piece), is, "{extension}: {piece}");

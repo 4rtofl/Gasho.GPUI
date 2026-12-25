@@ -365,35 +365,42 @@ fn a_long_code_block_is_in_its_colors_where_it_is_in_view_alone() {
 
 // On the web, the languages of the blocks out of view would keep the screens waiting as a conversation opens.
 #[test]
-fn a_code_block_is_read_once_it_comes_in_view() {
-    let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app);
-    let (first, last) = ("# first\nkey = 1", "# last\nkey = 2");
-    root.update(cx, |root, _| {
-        root.detail_mut().expect("the session is open").scroll_to_bottom()
-    });
-    let between = "文\n\n".repeat(200);
-    let text = format!("```toml\n{first}\n```\n\n{between}```toml\n{last}\n```");
-    reply(&root, cx, &text);
-    cx.run_until_parked();
-    let read = |cx: &mut VisualTestContext, code: &str| {
-        root.read_with(cx, |root, _| {
-            let detail = root.detail_ref().expect("the session is open");
-            let blocks = detail.transcript_cache.code_colors.blocks.borrow();
-            let mut colors = blocks.values().map(|block| block.coloring.colors.borrow());
-            colors.any(|colors| colors.text()[..] == *code && colors.line(0).count() > 0)
-        })
-    };
-    assert!(read(cx, last), "it is in view");
-    assert!(!read(cx, first), "it is above what is in view");
+fn a_code_block_out_of_view_is_read_with_the_others_or_waits_until_it_is_in_view() {
+    for wait in [false, true] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app);
+        let (first, last) = ("# first\nkey = 1", "# last\nkey = 2");
+        root.update(cx, |root, _| {
+            let detail = root.detail_mut().expect("the session is open");
+            detail.transcript_cache.code_colors = Rc::new(BlockColors {
+                wait,
+                ..BlockColors::default()
+            });
+            detail.scroll_to_bottom();
+        });
+        let between = "文\n\n".repeat(200);
+        let text = format!("```toml\n{first}\n```\n\n{between}```toml\n{last}\n```");
+        reply(&root, cx, &text);
+        cx.run_until_parked();
+        let read = |cx: &mut VisualTestContext, code: &str| {
+            root.read_with(cx, |root, _| {
+                let detail = root.detail_ref().expect("the session is open");
+                let blocks = detail.transcript_cache.code_colors.blocks.borrow();
+                let mut colors = blocks.values().map(|block| block.coloring.colors.borrow());
+                colors.any(|colors| colors.text()[..] == *code && colors.line(0).count() > 0)
+            })
+        };
+        assert!(read(cx, last), "it is in view");
+        assert_eq!(read(cx, first), !wait, "it is above what is in view");
 
-    root.update(cx, |root, cx| {
-        let detail = root.detail_mut().expect("the session is open");
-        detail.scroll.set_offset(point(px(0.), px(0.)));
-        root.parts.conversation.update(cx, |_, cx| cx.notify());
-    });
-    cx.run_until_parked();
-    assert!(read(cx, first), "scrolled to");
+        root.update(cx, |root, cx| {
+            let detail = root.detail_mut().expect("the session is open");
+            detail.scroll.set_offset(point(px(0.), px(0.)));
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+        });
+        cx.run_until_parked();
+        assert!(read(cx, first), "scrolled to");
+    }
 }
 
 // The page turned back to, and the session come back to.
@@ -437,7 +444,7 @@ fn draw_block(
     lang: &str,
     text: &str,
 ) -> Vec<(Range<usize>, Hsla)> {
-    root.update(cx, |_, cx| blocks.draw(lang, &text.to_owned().into(), cx)(0))
+    root.update(cx, |_, cx| blocks.draw(lang, &text.to_owned().into(), cx)(0, cx))
 }
 
 #[test]
@@ -507,7 +514,7 @@ fn a_code_block_in_view_in_two_places_waits_for_the_lines_of_both() {
     let text: SharedString = toml(1024).into();
     root.update(cx, |_, cx| {
         for line in [3, 9] {
-            blocks.draw("toml", &text, cx)(line);
+            blocks.draw("toml", &text, cx)(line, cx);
         }
     });
     let in_view = || {
