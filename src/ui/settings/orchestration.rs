@@ -11,6 +11,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, MachineInfo, QWEN, RESULT_LOST, agent_name};
+use gasho_gpui::trial::orchestration::orchestrates;
 use gasho_gpui::trial::orchestration::settings::{
     self as kept, Candidate, Commander, Defaults, Known, LEVELS, MAX_CANDIDATES, MAX_NOTE, MAX_ROLE_NAME, MAX_ROLES,
     MAX_TAG, MAX_TAGS, ModelRef, RECOMMENDED, Role, Standing,
@@ -781,7 +782,7 @@ const AGENTS: [&str; 4] = [CLAUDE, CODEX, ANTIGRAVITY, QWEN];
 fn commander_row(drawn: &Drawn) -> Div {
     let mut picks: Vec<Option<Commander>> = vec![None];
     let mut options = vec![SelectOption::new("決めない（開始画面で選ぶ）")];
-    for agent in AGENTS {
+    for agent in AGENTS.into_iter().filter(|agent| orchestrates(agent)) {
         let of_agent: Vec<&Known> = drawn.known.iter().filter(|k| k.of.agent == agent).collect();
         if of_agent.is_empty() {
             continue;

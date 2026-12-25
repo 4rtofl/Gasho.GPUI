@@ -12,10 +12,14 @@ use crate::state::{CLAUDE, MachineInfo, Machines, OTHER_AGENTS, QWEN};
 
 pub mod settings;
 
-/// Whether gasho-daemon starts an orchestrator of `agent` on `machine`: none of Qwen Code, which work can still be given
-/// to.
+/// Whether an orchestrator can be of `agent`: not of Qwen Code, which work can still be given to.
+pub fn orchestrates(agent: &str) -> bool {
+    agent != QWEN
+}
+
+/// Whether gasho-daemon starts an orchestrator of `agent` on `machine`.
 pub fn can_orchestrate(machine: &MachineInfo, agent: &str) -> bool {
-    machine.can_launch_orchestration && agent != QWEN
+    machine.can_launch_orchestration && orchestrates(agent)
 }
 
 /// A model the orchestrator can start with.
@@ -35,7 +39,7 @@ pub fn commander(machines: &Machines, machine: &MachineInfo) -> Option<(Form, Op
     let set = machines.server.as_ref()?.orchestration.as_ref()?.commander.as_ref()?;
     let agent = std::iter::once(CLAUDE)
         .chain(OTHER_AGENTS)
-        .find(|&agent| agent == set.agent && machine.usable(agent))?;
+        .find(|&agent| agent == set.agent && orchestrates(agent) && machine.usable(agent))?;
     let account = match set.account.as_deref() {
         Some(id) => Some(launch_account(machine, agent, Some(id))?),
         None => None,

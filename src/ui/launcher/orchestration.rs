@@ -7,8 +7,8 @@
 //! The orchestrator's agent and account are the form's own.
 
 use gasho_gpui::launch::{Orchestration, form_account};
-use gasho_gpui::state::MachineInfo;
-use gasho_gpui::trial::orchestration::{ModelChoice, can_orchestrate, commander};
+use gasho_gpui::state::{CLAUDE, MachineInfo};
+use gasho_gpui::trial::orchestration::{ModelChoice, can_orchestrate, commander, orchestrates};
 use gasho_gpui::usage::now_ms;
 use gpui::{Context, Div, Stateful, div, prelude::*};
 
@@ -113,7 +113,8 @@ pub(in crate::ui) fn menu_item(lit: bool) -> Hovered<Stateful<Div>> {
 }
 
 impl Root {
-    /// Opens the launch form on the folder of the worktree `key`, with orchestration on.
+    /// Opens the launch form on the folder of the worktree `key`, with orchestration on: of Claude Code, where a session
+    /// is of an agent that cannot be the orchestrator unless another is picked.
     pub(in crate::ui) fn open_orchestration(&mut self, key: &str, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -124,6 +125,12 @@ impl Root {
         };
         let (machine, folder) = (target.machine_id.clone(), target.path.clone());
         self.open_launcher(&machine, &folder, LaunchPlacement::Modal, cx);
+        if let Screen::Connected(live) = &self.screen
+            && let Some(launcher) = &live.launcher
+            && selected_machine(live, launcher).is_some_and(|m| !orchestrates(launcher.effective_agent(m, live)))
+        {
+            self.pick_launch_agent(CLAUDE, cx);
+        }
         self.toggle_orchestration(cx);
     }
 
