@@ -7,6 +7,7 @@
 //! apart from those of the session's screen, which may be open on the same session. Of a long conversation only what is
 //! in view is drawn; the page before what was read is read as its top comes into view.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -26,6 +27,7 @@ use gpui::{
 };
 
 use super::super::anim::HoverColorsExt;
+use super::super::composer::bubble::Said;
 use super::super::detail::{COLUMN, CallShown, FoldPart, UnsentView, fold_text, image_mark, tool_label};
 use super::super::icons::icon;
 use super::super::input::TextInput;
@@ -63,6 +65,8 @@ struct Sent {
     text: String,
     /// How many entries the conversation had as it was sent.
     after: u64,
+    /// When it was sent (ms since the epoch).
+    at: f64,
     /// When the session took it (ms since the epoch).
     taken: Option<f64>,
 }
@@ -108,7 +112,11 @@ pub(in crate::ui) struct Talk {
     sent: Vec<Sent>,
     sends: u64,
     /// What came of what was sent last, and whether it failed.
-    said: Option<(String, bool)>,
+    pub(super) said: Option<(String, bool)>,
+    /// What the bubble over the box says, or said last, as it goes.
+    pub(super) last_said: RefCell<Option<Said>>,
+    /// Whether its working server was connected and what its session was at, as told last.
+    seen: Option<(bool, SessionStatus)>,
 }
 
 impl Talk {
@@ -134,6 +142,8 @@ impl Talk {
             sent: Vec::new(),
             sends: 0,
             said: None,
+            last_said: RefCell::default(),
+            seen: None,
         }
     }
 
@@ -236,14 +246,15 @@ impl Talk {
         }
     }
 
-    /// `text` is sent: its number.
-    pub(in crate::ui) fn send(&mut self, text: String) -> u64 {
+    /// `text` is sent at `at`: its number.
+    pub(in crate::ui) fn send(&mut self, text: String, at: f64) -> u64 {
         self.sends += 1;
         self.said = None;
         self.sent.push(Sent {
             n: self.sends,
             text,
             after: self.transcript.total,
+            at,
             taken: None,
         });
         // What the person sent is brought into view.
@@ -275,6 +286,43 @@ impl Talk {
         self.said = Some((words, failed));
     }
 
+    /// What came of what was sent last was seen, or is closed: it is no longer said.
+    pub(in crate::ui) fn say_no_more(&mut self) {
+        self.said = None;
+    }
+
+    /// Its session goes on: what the last message came with is no longer said. Why one was not sent is, until it is read.
+    pub(in crate::ui) fn goes_on(&mut self) {
+        self.said.take_if(|(_, failed)| !*failed);
+    }
+
+    /// Its working server is `connected` or not, and its session at `status`.
+    pub(in crate::ui) fn sees(&mut self, connected: bool, status: SessionStatus) {
+        let now = (connected, status);
+        if self.seen.replace(now).is_some_and(|before| before != now) {
+            self.goes_on();
+        }
+    }
+
+    /// Whether the conversation has each of the messages sent.
+    fn recorded(&self) -> Vec<bool> {
+        let sent: Vec<_> = (self.sent.iter())
+            .map(|sent| PendingRef {
+                text: &sent.text,
+                files: &[],
+                after: sent.after,
+            })
+            .collect();
+        match_recorded(&sent, &self.transcript.entries, self.transcript.start)
+    }
+
+    /// When the last of the messages sent that the conversation has by now was sent, of those still shown as sent.
+    pub(in crate::ui) fn delivered(&self) -> Option<f64> {
+        (self.sent.iter().zip(self.recorded()))
+            .filter_map(|(sent, recorded)| recorded.then_some(sent.at))
+            .reduce(f64::max)
+    }
+
     /// The messages sent and not recorded yet, and whether each was taken; and what came of what was sent last.
     #[cfg(all(test, target_os = "linux"))]
     pub(in crate::ui) fn sent_for_test(&self) -> (Vec<(String, bool)>, Option<String>) {
@@ -290,15 +338,7 @@ impl Talk {
             self.items_of = self.transcript.revision;
             self.items = transcript_group::group(&self.transcript.entries).into();
         }
-        let sent: Vec<_> = (self.sent.iter())
-            .map(|sent| PendingRef {
-                text: &sent.text,
-                files: &[],
-                after: sent.after,
-            })
-            .collect();
-        let recorded = match_recorded(&sent, &self.transcript.entries, self.transcript.start);
-        let mut recorded = recorded.into_iter();
+        let mut recorded = self.recorded().into_iter();
         let idle = status == SessionStatus::Idle && waiting == 0;
         self.sent.retain(|sent| {
             let recorded = recorded.next().unwrap_or(false);
@@ -400,7 +440,7 @@ impl ListScroll for Scrolled {
     }
 }
 
-pub(super) fn note(words: impl Into<SharedString>) -> Div {
+fn note(words: impl Into<SharedString>) -> Div {
     div().tw_text_xs().text_color(MUTED_FG()).child(words.into())
 }
 
@@ -443,6 +483,13 @@ impl Drawing {
         framed().w_full().child(note(why)).into_any_element()
     }
 
+    /// The session `named` by the parts of the view's conversation, by the id it goes on under (`/clear`): they name it by
+    /// the old one until the view is drawn anew, which waits while its part is away.
+    fn talks_with(&self, named: &SessionRef) -> SessionRef {
+        let talk = self.kept.talk.borrow();
+        talk.as_ref().map_or(named, |talk| &talk.session).clone()
+    }
+
     /// The conversation of the node `id`.
     pub(super) fn transcript(self: &Rc<Self>, id: NodeId, session: &SessionRef, cx: &App) -> AnyElement {
         if self.tree.talk().is_none_or(|talk| talk.transcript != Some(id)) {
@@ -451,7 +498,7 @@ impl Drawing {
         let Some(live) = self.live(cx) else {
             return div().into_any_element();
         };
-        let session = match talkable(live, session) {
+        let session = match talkable(live, &self.talks_with(session)) {
             Ok((_, session)) => session,
             Err(why) => return self.not_shown(why),
         };
@@ -809,7 +856,7 @@ impl Drawing {
         let Some(live) = self.live(cx) else {
             return div().into_any_element();
         };
-        let of = session;
+        let of = &self.talks_with(session);
         let (machine, session) = match talkable(live, of) {
             Ok(found) => found,
             Err(why) => return self.not_shown(why),
@@ -851,12 +898,10 @@ impl Drawing {
         let act = usable.then_some(move || if stops { Act::Interrupt } else { Act::Send });
         let button = self.keyed(button, ("send", id), super::BUTTON_KEYS, act, cx);
         let stop = self.kept.stops.stop(field_stop(self.tree.state_key(id)), cx);
-        let line = match (&talk.said, machine.connected, session.pending_inputs) {
-            (Some((words, true)), ..) => Some(note(words.clone()).text_color(rgb(RED_400))),
-            (Some((words, false)), ..) => Some(note(words.clone()).text_color(rgb(AMBER_400))),
-            (None, false, _) => Some(note("working server がオフラインです。")),
-            (None, true, 0) => pickers.as_ref().and_then(|pickers| pickers.note.clone()).map(note),
-            (None, true, waiting) => Some(note(format!("送信待ち {waiting} 件。作業が終わったら順に送ります。"))),
+        let line = match (machine.connected, session.pending_inputs) {
+            (false, _) => Some(note("working server がオフラインです。")),
+            (true, 0) => pickers.as_ref().and_then(|pickers| pickers.note.clone()).map(note),
+            (true, waiting) => Some(note(format!("送信待ち {waiting} 件。作業が終わったら順に送ります。"))),
         };
         let frame = div()
             .w_full()
@@ -865,34 +910,41 @@ impl Drawing {
             .border_1()
             .border_color(border())
             .bg(BACKGROUND());
+        let message_box = match pickers {
+            Some(pickers) => frame
+                .flex_col()
+                .child(stop.drawn(div().id(self.id("field", id))).w_full().child(input))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .pl(px(6.))
+                        .children(self.pickers(id, &pickers, machine.connected, cx))
+                        .child(div().flex_1())
+                        .child(button),
+                )
+                .into_any_element(),
+            None => stop
+                .drawn(frame.id(self.id("field", id)))
+                .items_end()
+                .child(div().flex_1().min_w_0().child(input))
+                .child(button)
+                .into_any_element(),
+        };
         let shown = in_column(div())
             .flex()
             .flex_col()
             .gap(px(6.))
-            .child(match pickers {
-                Some(pickers) => frame
+            // The bubble has the gap under it itself, while it is there.
+            .child(
+                div()
+                    .flex()
                     .flex_col()
-                    .child(stop.drawn(div().id(self.id("field", id))).w_full().child(input))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .pl(px(6.))
-                            .children(self.pickers(id, &pickers, machine.connected, cx))
-                            .child(div().flex_1())
-                            .child(button),
-                    )
-                    .into_any_element(),
-                None => stop
-                    .drawn(frame.id(self.id("field", id)))
-                    .items_end()
-                    .child(div().flex_1().min_w_0().child(input))
-                    .child(button)
-                    .into_any_element(),
-            })
-            .children(line)
-            .children(talk.unsent.map(|unsent| self.unsent(id, unsent, cx)));
+                    .child(self.said_over(id, talk, cx))
+                    .child(message_box),
+            )
+            .children(line);
         div()
             .min_w_0()
             .w_full()
@@ -1068,7 +1120,7 @@ mod tests {
         let mut talk = talk();
         talk.follow(true);
         talk.take(&page(0, 1, 1), true);
-        let n = talk.send("進めて".into());
+        let n = talk.send("進めて".into(), 0.);
         let sent = |talk: &mut Talk, now: f64| {
             talk.lay(SessionStatus::Idle, 0, now);
             talk.rows.iter().filter(|row| matches!(row, Row::Sent(_))).count()
@@ -1082,11 +1134,11 @@ mod tests {
         talk.take(&serde_json::from_value(said).unwrap(), true);
         assert_eq!(sent(&mut talk, 2.), 0);
 
-        let n = talk.send("/clear".into());
+        let n = talk.send("/clear".into(), 0.);
         talk.answered(n, &ok, 10.);
         assert_eq!(sent(&mut talk, 20.), 1);
         assert_eq!(sent(&mut talk, 10. + TAKEN + 1.), 0, "a command is never recorded");
-        let n = talk.send("だめ".into());
+        let n = talk.send("だめ".into(), 0.);
         let refused: CommandResult = serde_json::from_value(json!({"ok": false, "error": "e"})).unwrap();
         assert_eq!(talk.answered(n, &refused, 0.).as_deref(), Some("だめ"));
         assert_eq!(talk.said, Some(("e".into(), true)));

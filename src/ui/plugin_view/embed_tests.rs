@@ -299,7 +299,7 @@ fn a_message_with_no_answer_is_said_to_be_sent_or_not(app: &mut TestAppContext) 
     });
     redraw(&root, cx);
     assert_eq!(typed(&view, cx), "");
-    assert!(cx.debug_bounds("plugin-view-unsent").is_some());
+    assert!(cx.debug_bounds("plugin-view-bubble").is_some());
     root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
     redraw(&root, cx);
     assert_eq!(typed(&view, cx), "");
@@ -449,7 +449,7 @@ fn what_came_of_a_session_is_not_said_of_the_one_shown_since() {
     redraw(&root, cx);
     assert_eq!(talk(&view, cx), (Vec::new(), None));
     assert!(!written.drew("止められませんでした。"));
-    assert!(cx.debug_bounds("plugin-view-unsent").is_none());
+    assert!(cx.debug_bounds("plugin-view-bubble").is_none());
 }
 
 /// 4rtofl/Gasho.GPUI#841 (4): a message refused where its box is no longer shown is not dropped without a word: it is in
@@ -505,6 +505,10 @@ fn what_is_written_in_a_message_box_goes_on_as_its_session_is_cleared(app: &mut 
     cx.simulate_input("書きかけ");
     clears(&root, cx);
     assert_eq!(typed(&view, cx), "書きかけ");
+    assert!(
+        cx.debug_bounds("plugin-view-send").is_some(),
+        "the box stays, though its part names the session by the old id"
+    );
     // One it drew before it knew, then.
     for id in ["s2", "s9"] {
         goes_to(&root, &view, &sent, id, cx);
@@ -1314,3 +1318,6 @@ fn what_is_picked_belongs_to_the_session(app: &mut TestAppContext) {
 
 /// What may not have been sent from a view's message box (4rtofl/Gasho.GPUI#861).
 mod unsent;
+
+/// The bubble over a view's message box (4rtofl/Gasho.GPUI#861).
+mod said;

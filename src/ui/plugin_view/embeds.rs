@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use gasho_gpui::attachment::{AttachmentQueue, validate_send};
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_tree::{Dropped, NodeId, Part, SessionRef, Tree, ViewState};
 use gasho_gpui::state::{ClientToHub, CommandResult, HubToClient, NOT_CONNECTED};
@@ -19,7 +20,7 @@ use super::super::pickers::{self, Pick, Switches};
 use super::super::plugin_tree_view::{
     By, Carried, Kept, Shell, Talk, Way, carried_on, may_not_send, not_sent, page_of, talkable,
 };
-use super::super::{Link, Loading, MAX_INPUT, Picks, Root, Screen, over_limit, terminal};
+use super::super::{Link, Loading, Picks, Root, Screen, over_limit, terminal};
 use super::view::Said;
 use super::{PluginView, Views, plugin};
 
@@ -39,7 +40,7 @@ pub(super) enum Errand {
     /// Stops the session of the conversation.
     Interrupt(Sender),
     /// Of the messages to the session that may not have been sent, puts the oldest back in the view's message box, or
-    /// forgets it.
+    /// forgets all.
     PutBack(SessionRef),
     ForgetUnsent(SessionRef),
     OpenSession(SessionRef),
@@ -319,6 +320,7 @@ impl PluginView {
                     let input = cx.new(|cx| TextInput::new(true, &draft, placeholder, cx).prompt().pass_tab());
                     self.box_said = Some(cx.subscribe(&input, |view, _, event: &InputEvent, cx| match event {
                         InputEvent::Submit => view.send_message(cx),
+                        InputEvent::Edited => view.box_rewritten(cx),
                         _ => cx.notify(),
                     }));
                     talk.input = Some(input);
@@ -418,15 +420,18 @@ impl PluginView {
         }
         cx.notify();
         if over_limit(&text) {
-            talk.say(format!("長すぎて送れません（{MAX_INPUT} 文字まで）。"), true);
+            if let Err(why) = validate_send(&text, &AttachmentQueue::default(), true) {
+                talk.say(why.into(), true);
+            }
             return;
         }
         let text = text.trim().to_owned();
+        let at = gasho_gpui::usage::now_ms();
         let message = Message {
-            n: talk.send(text.clone()),
+            n: talk.send(text.clone(), at),
             text,
             after: talk.transcript().total,
-            at: gasho_gpui::usage::now_ms(),
+            at,
         };
         let from = Sender::of(talk);
         drop(kept);
@@ -766,7 +771,11 @@ impl Root {
             let ask = {
                 let mut talk = view.read(cx).kept.talk.borrow_mut();
                 let Some(talk) = talk.as_mut() else { continue };
-                let online = hub && talkable(live, &talk.session).is_ok_and(|(machine, _)| machine.connected);
+                let of = talkable(live, &talk.session).ok();
+                if let Some((machine, session)) = of {
+                    talk.sees(machine.connected, session.status);
+                }
+                let online = hub && of.is_some_and(|(machine, _)| machine.connected);
                 talk.follow(online)
             };
             asks.extend(ask.map(|ask| (view.clone(), ask)));

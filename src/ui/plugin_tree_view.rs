@@ -42,6 +42,7 @@ use gasho_gpui::plugin_tree::{
 use gpui::{AnyElement, App, Div, Entity, Pixels, Rgba, SharedString, Window, div, prelude::*, px};
 
 use super::anim::{HoverColorsExt, Hovered, Motion};
+use super::composer::bubble::Source;
 use super::detail::place;
 use super::icons::{self, icon};
 use super::pickers;
@@ -105,9 +106,10 @@ pub(super) enum Act {
     /// What is written in the message box sent, or its session stopped.
     Send,
     Interrupt,
-    /// The oldest message that may not have been sent put back in the box, or no longer told of.
+    /// The oldest message that may not have been sent put back in the box.
     PutBack,
-    CloseUnsent,
+    /// The bubble over the box closed, which tells of this.
+    CloseSaid(Source),
     /// What its session is switched to with the next message picked.
     Switch(pickers::Pick),
     OpenSession(SessionRef),

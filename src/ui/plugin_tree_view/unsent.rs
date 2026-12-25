@@ -2,59 +2,51 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! What the message box of a view says of what may not have been sent from it, as the session's own box does: all of how
-//! that looks is here.
+//! What the message box of a view says of what was sent from it: in the bubble over the session's own box
+//! ([`super::super::composer::bubble`]), which looks, comes and goes here as it does there.
 
-use gpui::{AnyElement, App, FontWeight, div, prelude::*, px};
+use gpui::{App, IntoElement, div, prelude::*};
 
-use super::super::detail::UnsentView;
+use super::super::composer::bubble::{Press, Said, Source, over_box};
 use super::super::tab_stops::BUTTON_KEYS;
-use super::super::theme::*;
-use super::super::unknown_sent;
-use super::talk::note;
+use super::talk::Talk;
 use super::{Act, Drawing, NodeId};
 
-impl Drawing {
-    /// Under the message box `id`: that what was sent last may not have been, with what puts it back in the box and what
-    /// closes this.
-    pub(super) fn unsent(&self, id: NodeId, unsent: UnsentView, cx: &App) -> AnyElement {
-        let put_back = if unsent.count > 1 {
-            format!("入力欄に戻す（残り {} 件）", unsent.count)
-        } else {
-            "入力欄に戻す".to_owned()
+impl Talk {
+    /// What the bubble over its message box says: what was not sent, what may not have been, then what the last message
+    /// comes with. What the session's state is, is said under the box.
+    pub(in crate::ui) fn bubble(&self) -> Option<Said> {
+        let said = |source, failed: bool| {
+            let (words, _) = self.said.as_ref().filter(|(_, was)| *was == failed)?;
+            Some(Said::plain(source, words.clone()))
         };
-        let can_put_back = unsent.can_put_back;
-        let put_back = div()
-            .id(self.id("put-back", id))
-            .font_weight(FontWeight::MEDIUM)
-            .underline()
-            .when_else(can_put_back, |b| b.cursor_pointer(), |b| b.opacity(0.5))
-            .child(put_back);
-        let close = div()
-            .id(self.id("close-unsent", id))
-            .font_weight(FontWeight::MEDIUM)
-            .underline()
-            .cursor_pointer()
-            .child("閉じる");
-        let buttons = div()
-            .flex()
-            .flex_wrap()
-            .gap(px(12.))
-            .child(self.keyed(
-                put_back,
+        said(Source::Failed, true)
+            .or_else(|| self.unsent.map(Said::unsent))
+            .or_else(|| said(Source::Notice, false))
+    }
+}
+
+impl Drawing {
+    /// The bubble over the message box `id` of `talk`, in the room it has while there is something to say.
+    pub(super) fn said_over(&self, id: NodeId, talk: &Talk, cx: &App) -> impl IntoElement + use<> {
+        let said = talk.bubble();
+        let shown = said.is_some();
+        // Of the session: what was said of another is not seen to go.
+        let of = &talk.session;
+        let key = format!("{}-{}-{}", self.id("said", id), of.machine, of.session_id).into();
+        let bubble = over_box(key, said, &talk.last_said, |press, button, enabled| match press {
+            Press::PutBack => self.keyed(
+                button,
                 ("putback", id),
                 BUTTON_KEYS,
-                can_put_back.then_some(|| Act::PutBack),
+                enabled.then_some(|| Act::PutBack),
                 cx,
-            ))
-            .child(self.changes(close, ("closeunsent", id), || Act::CloseUnsent, cx));
-        note(unknown_sent(unsent.unread))
-            .debug_selector(|| "plugin-view-unsent".into())
-            .text_color(rgb(AMBER_400))
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(buttons)
-            .into_any_element()
+            ),
+            Press::Close(source) => self.changes(button, ("closesaid", id), move || Act::CloseSaid(source), cx),
+        });
+        div()
+            .id(self.id("over", id))
+            .when(shown, |b| b.debug_selector(|| "plugin-view-bubble".into()))
+            .child(bubble)
     }
 }
