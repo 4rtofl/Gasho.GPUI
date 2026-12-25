@@ -49,6 +49,8 @@ mod pages;
 mod panels;
 /// The places of plugin API 2.2 (4rtofl/Gasho.GPUI#852).
 mod places;
+/// Going elsewhere from the view of a plugin's settings (4rtofl/Gasho.GPUI#852).
+mod settings;
 /// The tiles of the home (4rtofl/Gasho.GPUI#844).
 mod tiles;
 /// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
