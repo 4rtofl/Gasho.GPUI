@@ -7,12 +7,12 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
 use gpui::{
-    AnyElement, Context, ObjectFit, PinchEvent, Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, Task, canvas,
-    div, img, point, prelude::*, px, rgb,
+    AnyElement, Context, ObjectFit, PinchEvent, Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, Task,
+    TouchPhase, canvas, div, img, point, prelude::*, px, rgb,
 };
 use image::{Frame, RgbaImage};
 
@@ -24,7 +24,7 @@ use super::super::tab_stops::{Stops, act};
 use super::super::theme::{MUTED_FG, SURFACE, TwText, border};
 use super::super::tooltip;
 use super::Stage;
-use super::page_layout::{Layout, MAX_ZOOM, MIN_ZOOM, Sheets, Spot, next_zoom};
+use super::page_layout::{Layout, MAX_ZOOM, MIN_ZOOM, Rect, Sheets, Spot, next_zoom};
 use super::pages::{PageSize, Pages, Part};
 use super::reader::{Failure, WITHIN};
 
@@ -33,6 +33,8 @@ const DRAWN: f32 = 0.5;
 const KEPT: f32 = 1.;
 /// How long a page is drawn before it says so.
 const SLOW: Duration = Duration::from_secs(1);
+/// What a trackpad scrolls comes closer together than this until the swipe ends.
+const SWIPE: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Zoom {
@@ -72,6 +74,10 @@ pub(super) struct PagePane {
     drawn: Vec<(Part, Arc<RenderImage>)>,
     /// The pages that could not be drawn, at which scale, and why.
     failed: Vec<(usize, f32, &'static str)>,
+    /// Whether the last swipe on a trackpad zooms, and when it last did or scrolled.
+    swiped: Option<(bool, Instant)>,
+    /// How far apart the fingers that pinch are, to how far they were at first.
+    pinched: f32,
 }
 
 fn why_not(failure: &Failure) -> &'static str {
@@ -103,6 +109,8 @@ impl PagePane {
             drawing: None,
             drawn: Vec::new(),
             failed: Vec::new(),
+            swiped: None,
+            pinched: 1.,
         }
     }
 
@@ -147,6 +155,32 @@ impl PagePane {
             y: 0.,
         };
         self.look(View { zoom, ..self.view }, top);
+    }
+
+    /// Whether `event` zooms the pages, with the key for that `held` or not. A swipe on a trackpad goes on for a while
+    /// after the fingers are off it: it does until its end what it began with, whatever is pressed meanwhile.
+    fn zooms(&mut self, event: &ScrollEvent, held: bool, now: Instant) -> bool {
+        if !event.delta.precise() {
+            return held;
+        }
+        let goes_on = self.swiped.filter(|(_, last)| now.duration_since(*last) < SWIPE);
+        let zooms = goes_on.map_or(held, |(zooms, _)| zooms);
+        self.swiped = Some((zooms, now));
+        zooms
+    }
+
+    /// How many times as large `event` makes the pages. Its delta is of how far apart the fingers were before, but on
+    /// Linux of how far they were at first.
+    fn pinched(&mut self, event: &PinchEvent) -> f32 {
+        if !cfg!(target_os = "linux") {
+            return 1. + event.delta;
+        }
+        if event.phase == TouchPhase::Started {
+            self.pinched = 1.;
+        }
+        let before = self.pinched;
+        self.pinched = (before + event.delta).max(0.01);
+        self.pinched / before
     }
 
     /// The parts within `margin` of the box, to be drawn the first one first.
@@ -203,6 +237,7 @@ impl PagePane {
                 .collect::<Vec<_>>()
         });
         let root = cx.entity().downgrade();
+        let (wide, high) = layout.map(|layout| layout.overflows()).unwrap_or_default();
         let mut scroller = div()
             .id("file-viewer-pages")
             .debug_selector(|| "file-viewer-pages".into())
@@ -214,13 +249,17 @@ impl PagePane {
                 div()
                     .relative()
                     .flex_none()
-                    .w(px(width))
-                    .h(px(height))
+                    // Those that fit are as large as the box as it is now, which the bars come over otherwise while it
+                    // is made smaller.
+                    .map(|pages| if wide { pages.w(px(width)) } else { pages.w_full() })
+                    .map(|pages| if high { pages.h(px(height)) } else { pages.h_full() })
                     .children(pages.into_iter().flatten())
                     .children(layout.map(|layout| self.bar_rooms(&layout)).into_iter().flatten())
                     // Before the box they are in, which the wheel otherwise scrolls.
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                        if event.modifiers.control || event.modifiers.secondary(cx) {
+                        let held = event.modifiers.control || event.modifiers.secondary(cx);
+                        let now = cx.background_executor().now();
+                        if this.viewed_pages().is_some_and(|pane| pane.zooms(event, held, now)) {
                             let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
                             // A trackpad's pinch comes as one of its own, on every OS: with Ctrl too, this is a wheel.
                             this.zoom_viewed_pages(wheel_factor(up, false), event.position, cx);
@@ -228,12 +267,13 @@ impl PagePane {
                         }
                     }))
                     .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
-                        this.zoom_viewed_pages(1. + event.delta, event.position, cx);
+                        let factor = this.viewed_pages().map_or(1., |pane| pane.pinched(event));
+                        this.zoom_viewed_pages(factor, event.position, cx);
                         cx.stop_propagation();
                     })),
             );
         // Aslant too, over a page wider than the box.
-        scroller.style().allow_concurrent_scroll = Some(true);
+        scroller.style().allow_concurrent_scroll = Some(wide);
         div()
             .relative()
             .flex_1()
@@ -262,7 +302,7 @@ impl PagePane {
         // No further than the pages go, which these would otherwise make longer.
         let left = self.scrolled().x.clamp(0., width - layout.width);
         let top = self.scrolled().y.clamp(0., height - layout.height);
-        let (across, down) = (width > layout.width, height > layout.height);
+        let (across, down) = layout.overflows();
         let room = |side: &'static str, x: f32, y: f32, width: f32, height: f32| {
             div()
                 .debug_selector(move || format!("file-viewer-bar-room {side}"))
@@ -285,16 +325,28 @@ impl PagePane {
         right.into_iter().chain(under)
     }
 
+    /// Where the page `page` is white in the box, from the page's top left corner: the first of its parts there that
+    /// nothing drawn shows, for another zoom either.
+    fn white(&self, page: usize) -> Option<Rect> {
+        let layout = self.layout()?;
+        let seen = layout.seen(page, self.scrolled());
+        let drawn: Vec<Part> = self.drawn.iter().map(|(part, _)| *part).collect();
+        (self.near(0.).into_iter())
+            .filter(|part| part.page == page)
+            .map(|part| layout.on_page(&part).within(seen))
+            .find(|area| !layout.shows(&drawn, page, *area))
+    }
+
     /// Why the page `page` is white, or not drawn again as it is zoomed.
     fn said(&self, page: usize) -> Option<String> {
-        let drawn = self.drawn.iter().any(|(part, _)| part.page == page);
         if let Some((_, _, why)) = self.failed.iter().find(|(failed, ..)| *failed == page) {
+            let drawn = self.drawn.iter().any(|(part, _)| part.page == page);
             let zoomed = if drawn { "、この倍率では" } else { "" };
             return Some(format!("このページは{zoomed}表示できません。{why}"));
         }
         // They are drawn one after another: it can be another that takes long.
         let slow = self.drawing.as_ref().is_some_and(|drawing| drawing.slow);
-        (slow && !drawn).then(|| "描いています…".to_owned())
+        (slow && self.white(page).is_some()).then(|| "描いています…".to_owned())
     }
 
     /// A sheet of white, with what is drawn of the page and what is said of it.
@@ -304,17 +356,18 @@ impl PagePane {
         let mut drawn: Vec<_> = self.drawn.iter().filter(|(part, _)| part.page == page).collect();
         // Over what is stretched until it is there.
         drawn.sort_by_key(|(part, _)| part.scale == scale);
-        // At the top of what is in the box, however far down the page that is.
-        let seen = layout.seen(page, self.scrolled());
-        let room = if drawn.is_empty() { 48. } else { 12. };
+        // Where it is white in the box, or else at the top of what is in it, however far down the page that is.
+        let white = self.white(page);
+        let room = if white.is_some() { 48. } else { 12. };
+        let on = white.unwrap_or_else(|| layout.seen(page, self.scrolled()));
         let said = self.said(page).map(|said| {
             let selector = format!("file-viewer-page {} {said}", page + 1);
             div()
                 .debug_selector(move || selector)
                 .absolute()
-                .left(px(seen.x))
-                .top(px(seen.y))
-                .w(px(seen.width))
+                .left(px(on.x))
+                .top(px(on.y))
+                .w(px(on.width))
                 .bg(rgb(0xffffff))
                 .px_6()
                 .py(px(room))

@@ -46,6 +46,19 @@ pub(super) struct Rect {
     pub(super) height: f32,
 }
 
+impl Rect {
+    /// What of it is in `other`.
+    pub(super) fn within(self, other: Self) -> Self {
+        let side = |start: f32, long: f32, from: f32, room: f32| {
+            let first = start.clamp(from, from + room);
+            (first, (start + long).clamp(first, from + room) - first)
+        };
+        let (x, width) = side(self.x, self.width, other.x, other.width);
+        let (y, height) = side(self.y, self.height, other.y, other.height);
+        Self { x, y, width, height }
+    }
+}
+
 /// How far what is `long` from `start` is from the box that has `room` from `from`, in such boxes: 0 in it.
 fn away(start: f32, long: f32, from: f32, room: f32) -> f32 {
     (from - (start + long)).max(start - (from + room)).max(0.) / room
@@ -185,13 +198,13 @@ impl Layout<'_> {
     /// What of `page` is in the box scrolled by `scrolled`, from the page's top left corner.
     pub(super) fn seen(&self, page: usize, scrolled: Spot) -> Rect {
         let sheet = self.page(page);
-        let side = |start: f32, long: f32, from: f32, room: f32| {
-            let first = (from - start).clamp(0., long);
-            (first, (from + room - start).clamp(first, long) - first)
+        let in_box = Rect {
+            x: scrolled.x - sheet.x,
+            y: scrolled.y - sheet.y,
+            width: self.width,
+            height: self.height,
         };
-        let (x, width) = side(sheet.x, sheet.width, scrolled.x, self.width);
-        let (y, height) = side(sheet.y, sheet.height, scrolled.y, self.height);
-        Rect { x, y, width, height }
+        in_box.within(Rect { x: 0., y: 0., ..sheet })
     }
 
     /// Whether `over` shows all that `part` does of their page, but for what two zooms round otherwise.
@@ -202,6 +215,26 @@ impl Layout<'_> {
             [-on_page.x, -on_page.y, right.min(page.width), bottom.min(page.height)]
         };
         over.page == part.page && std::iter::zip(edges(over), edges(part)).all(|(over, part)| over >= part - 2.)
+    }
+
+    /// Whether what is `drawn` for one zoom shows all of `area` of `page`, but for what two zooms round otherwise.
+    pub(super) fn shows(&self, drawn: &[Part], page: usize, area: Rect) -> bool {
+        drawn.iter().any(|one| {
+            // They are side by side.
+            let shown: f32 = drawn
+                .iter()
+                .filter(|part| part.page == page && part.scale == one.scale)
+                .map(|part| self.on_page(part).within(area))
+                .map(|part| part.width * part.height)
+                .sum();
+            area.width * area.height - shown <= 2. * (area.width + area.height)
+        })
+    }
+
+    /// Whether the pages are wider than the box, and higher: not by what a width that fits it is rounded by.
+    pub(super) fn overflows(&self) -> (bool, bool) {
+        let (width, height) = self.content();
+        (width > self.width + 0.5, height > self.height + 0.5)
     }
 
     /// Which of `drawn`, in the order they were drawn, are of use with the pages scrolled by `scrolled`: those within
