@@ -20,6 +20,7 @@ use gasho_gpui::hub;
 use gpui::{Context, ImageFormat, Task};
 
 use super::super::attached_image::AttachedViewer;
+use super::super::tab_stops::Stops;
 use super::super::{Detail, MediaEntry, Root, decoded};
 use super::formats::Format;
 use super::local::local_name;
@@ -152,13 +153,16 @@ impl Root {
             ),
             (None, Err(why)) => (Stage::Said(why.into()), Task::ready(())),
         };
-        let Some(viewing) = self.detail_mut().map(|detail| &mut detail.file_viewing) else {
+        let Some(detail) = self.detail_mut() else {
             return;
         };
+        let viewing = &mut detail.file_viewing;
         // Closed meanwhile, the file that holds it leaves it nothing to go back to.
         let Some(holder) = viewing.open.take() else {
             return;
         };
+        // As when one opens from the conversation: where the code of the Markdown before it was scrolled to is not its.
+        detail.viewer_stops = Stops::default();
         viewing.under.push(holder);
         viewing.open = Some(FileViewer {
             path,
