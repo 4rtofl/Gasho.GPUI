@@ -12,12 +12,11 @@ use std::sync::atomic::AtomicBool;
 
 use gpui::{
     App, AvailableSpace, BorderStyle, Bounds, Context, Div, Element, ElementId, Entity, EntityInputHandler,
-    FillOptions, FillRule, Focusable, FontWeight, GlobalElementId, InspectorElementId, LayoutId, PathBuilder,
-    PathStyle, Pixels, Point, Render, ScrollHandle, SharedString, Style, Subscription, Task, Window, div, point,
-    prelude::*, px, relative, size,
+    FillOptions, FillRule, Focusable, FontWeight, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId,
+    PathBuilder, PathStyle, Pixels, Point, Render, ScrollHandle, SharedString, Style, Subscription, Task, Window, div,
+    point, prelude::*, px, relative, size,
 };
 
-use super::super::focus_ring::focus_visible;
 use super::super::input::{InputEvent, TextInput};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::reveal;
@@ -25,6 +24,7 @@ use super::super::theme::{FOREGROUND, MUTED_FG, TwText};
 use super::super::touch::ScrollsDown as _;
 use super::font::{Font, Glyph, Line, Segment, Specimen, Wrap};
 use super::formats::{Contents, Format};
+use super::text::scroll_by;
 use super::{NOT_SHOWN, reader};
 
 /// The sizes the specimen is shown at, in px.
@@ -63,7 +63,7 @@ pub(super) struct FontPane {
     /// The text `specimen` is of, or that is being read: the font's own characters when there is none.
     text: String,
     reading: Option<Task<()>>,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     /// Where the field was drawn last, and whether it had the keys then.
     field_at: ScrollHandle,
     typing: bool,
@@ -230,7 +230,7 @@ impl Render for FontPane {
         let focus = self.field.read(cx).focus_handle(cx);
         let typing = focus.is_focused(window);
         // What is pressed stays under the pointer, which may go on to pick more of it.
-        let reached = typing && !self.typing && focus_visible(&focus, window, cx);
+        let reached = typing && !self.typing && window.last_input_was_keyboard();
         let shown = if mem::take(&mut self.follows) {
             self.cursor_row(window, cx)
         } else {
@@ -252,6 +252,18 @@ impl Render for FontPane {
             .flex()
             .flex_col()
             .text_color(FOREGROUND())
+            // The field, of one line, leaves them: they scroll what it is in, as a page in a browser.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let keystroke = &event.keystroke;
+                if matches!(keystroke.key.as_str(), "pageup" | "pagedown")
+                    && !keystroke.modifiers.modified()
+                    && !this.field.read(cx).is_composing()
+                    && scroll_by(&this.scroll, &keystroke.key)
+                {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .child(
                 div()
                     .id("font-scroll")

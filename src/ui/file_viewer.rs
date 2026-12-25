@@ -31,8 +31,8 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px,
-    rgba,
+    AnyElement, App, Context, Entity, FontWeight, Pixels, Rgba, ScrollHandle, SharedString, Size, Task, Window, div,
+    prelude::*, px, rgba,
 };
 
 use self::font_pane::FontPane;
@@ -55,6 +55,8 @@ const TOO_LARGE: &str =
 const NOT_SHOWN: &str = "この形式の中身は表示できません。";
 const NOT_READ_AS_TEXT: &str =
     "UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。";
+/// The font among the parts of the Viewer the keys come to, called as the links of a Markdown are: Space presses none.
+const FONT: &str = "file-viewer-font";
 const OFFLINE: &str = "working server がオフラインなので、ファイルを読めません。つながってから、開き直してください。";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
@@ -401,6 +403,15 @@ impl Root {
         }
     }
 
+    /// What scrolls what is in the file open in the Viewer.
+    fn viewed_scroll(&self, cx: &App) -> Option<ScrollHandle> {
+        match &self.detail_ref()?.file_viewing.open.as_ref()?.stage {
+            Stage::Text(pane) => Some(pane.scroll.clone()),
+            Stage::Font(pane, _) => Some(pane.read(cx).scroll.clone()),
+            _ => None,
+        }
+    }
+
     fn save_viewed_file(&mut self, cx: &mut Context<Self>) {
         let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) else {
             return;
@@ -721,7 +732,11 @@ fn render_stage(
                 .bg(SURFACE())
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
-        Stage::Font(pane, _) => return stage.bg(SURFACE()).child(pane.clone()),
+        Stage::Font(pane, _) => {
+            // Pressed, it has the keys, as a text does: Space then scrolls it and presses no button.
+            let pressed = detail.viewer_stops.get(FONT, cx).tab_stop(false);
+            return stage.bg(SURFACE()).track_focus(&pressed).child(pane.clone());
+        }
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };
