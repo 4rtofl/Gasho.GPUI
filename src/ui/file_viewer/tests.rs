@@ -1462,6 +1462,32 @@ mod window {
         );
     }
 
+    #[test]
+    fn the_tab_of_the_sheet_shown_stays_in_view_as_the_window_is_made_narrower() {
+        fn forty_one_sheets() -> Command {
+            sh(r#"cat > /dev/null
+                names=$(printf '"2026年の%s月",' $(seq 40))
+                printf '{"sheet":{"names":[%s"計"],"table":{"rows":["\177題"],"widths":[194],' "$names"
+                printf '"merged":[],"cut":false}}}'"#)
+        }
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, forty_one_sheets);
+        for _ in 0..3 {
+            tab(&root, cx, false);
+        }
+        assert_eq!(at(&root, cx), "viewer:sheets");
+        press_and_let_go(&root, cx, "end");
+        settle(&root, cx);
+        for width in [1400., 800.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            redraw(&root, cx);
+            let [stage, tabs] = ["file-viewer-stage", "file-viewer-sheets"].map(|name| cx.debug_bounds(name).unwrap());
+            assert!(tabs.left() < stage.left(), "there is no room for them all: {width}");
+            assert!(tabs.right() <= stage.right(), "the last is in view: {width}");
+        }
+    }
+
     // 「保存」 gives up the focus as the working server goes offline: the window has the keys then.
     #[test]
     fn the_keys_go_from_cell_to_cell_once_the_button_they_were_on_is_disabled() {
