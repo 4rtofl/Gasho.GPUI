@@ -1869,9 +1869,12 @@ mod window {
 
         point_at(&root, cx, "json-row items[1] = {2}");
         click(&root, cx, "json-copy-value items[1]");
-        assert!(drawn(cx, "json-row items[1].id = 2"));
+        assert_eq!(at(&root, cx), "viewer:json-copy-value");
+        click(&root, cx, "json-row items[0] = {2}");
+        assert_eq!(at(&root, cx), "viewer:json-row", "the row pressed after it");
+        assert!(!drawn(cx, id));
         press_and_let_go(&root, cx, "enter");
-        assert!(!drawn(cx, "json-row items[1].id = 2"), "the row copied has the keys");
+        assert!(drawn(cx, id), "and not copied");
 
         search(&root, cx);
         cx.simulate_input("id");
@@ -1974,6 +1977,12 @@ mod window {
         tab_to(&root, cx, "files:json-row");
         press_and_let_go(&root, cx, "left");
         assert_eq!(page(cx), 1);
+        search(&root, cx);
+        cx.simulate_input("name");
+        redraw(&root, cx);
+        tab_to(&root, cx, "files:json-next");
+        press_and_let_go(&root, cx, "left");
+        assert_eq!(page(cx), 1, "nor from what goes through those found");
         let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
         cx.update(|window, cx| window.focus(&message, cx));
         redraw(&root, cx);
