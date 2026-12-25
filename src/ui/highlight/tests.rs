@@ -267,7 +267,7 @@ fn the_lines_in_their_colors_are_where_they_were_laid_out() {
     let line = |i: usize| {
         format!(
             "key-{i} = \"text\" # {}\n",
-            if i % 10 == 0 { &long[..] } else { "short" }
+            if i.is_multiple_of(10) { &long[..] } else { "short" }
         )
     };
     let text: String = (0..6000).map(line).collect();
@@ -400,6 +400,38 @@ fn a_code_block_out_of_view_is_read_with_the_others_or_waits_until_it_is_in_view
         });
         cx.run_until_parked();
         assert!(read(cx, first), "scrolled to");
+    }
+}
+
+// Scrolled past many, what is in view is not kept waiting for them.
+#[test]
+fn the_code_blocks_painted_last_are_read_first() {
+    // Those not painted come last, or not at all.
+    for (wait, order) in [(false, "07256431"), (true, "0725")] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app);
+        let blocks = BlockColors {
+            wait,
+            ..BlockColors::default()
+        };
+        let codes: Vec<SharedString> = (0..8).map(|block| format!("# {block}").into()).collect();
+        root.update(cx, |_, cx| {
+            let drawn: Vec<_> = codes.iter().map(|code| blocks.draw("toml", code, cx)).collect();
+            for painted in [5, 2, 7, 0] {
+                drawn[painted](0, cx);
+            }
+        });
+        let mut read = String::new();
+        while cx.executor().tick() {
+            for block in blocks.blocks.borrow().values() {
+                let colors = block.coloring.colors.borrow();
+                let block = &colors.text()[2..];
+                if colors.line(0).count() > 0 && !read.contains(block) {
+                    read += block;
+                }
+            }
+        }
+        assert_eq!(read, order);
     }
 }
 
