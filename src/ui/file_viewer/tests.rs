@@ -1641,6 +1641,24 @@ mod window {
         assert!(drawn(cx, seen));
     }
 
+    #[test]
+    fn the_pointer_has_the_number_that_what_copies_a_row_is_over() {
+        const DEEP: usize = 12;
+        let list = format!("[{}\"needle\"]", "0,".repeat(100));
+        let text = format!("{}{list}{}", r#"{"a":"#.repeat(DEEP), "}".repeat(DEEP));
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(900.), px(900.)));
+        read_in_panel(&root, cx, "a.json", &text);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        let number: &'static str = format!("json-name {}[100]", ["a"; DEEP].join(".")).leak();
+        let said = tooltip::said_over(cx, number).map(|(said, _)| said);
+        assert_eq!(said.as_deref(), Some("100"));
+    }
+
     // The tree is as high as its rows until there are more than it has room for.
     #[test]
     fn what_is_found_is_seen_in_a_low_window_as_the_tree_gets_higher_for_it() {

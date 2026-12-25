@@ -571,8 +571,10 @@ impl JsonPane {
             };
             let label = self.shown.name.clone().filter(|_| found).unwrap_or(label);
             let told = tree.clone();
+            let named = tree.clone();
             div()
                 .id("json-name")
+                .debug_selector(move || format!("json-name {}", named.known_place(value)))
                 .flex_none()
                 .max_w(relative(MOST_NAME))
                 .truncate()
