@@ -66,6 +66,11 @@ pub(in crate::ui) fn sends_later(_: &Detail) -> bool {
     false
 }
 
+/// The message box does no command itself (no slash-commands): each is sent, and gasho-daemon refuses it or not.
+pub(in crate::ui) fn take_command(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
 /// Where the clone's screen says a repository it could not register can be.
 pub(in crate::ui) const REGISTER_HINT: &str =
     "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
@@ -255,7 +260,7 @@ pub(in crate::ui) fn input_answered(
     false
 }
 
-pub(in crate::ui) fn input_recorded(_: &mut Root, _: &(String, String), _request: &str) {}
+pub(in crate::ui) fn input_settled(_: &mut Root, _: &(String, String), _request: &str, _sent: bool) {}
 
 pub(in crate::ui) fn input_lost(_: &mut Root, _: &(String, String), _request: &str) {}
 

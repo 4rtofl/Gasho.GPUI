@@ -168,7 +168,7 @@ fn lines(session: &SessionInfo, now: &SessionInfo, machine_name: &str, can_resum
             agent_name(agent)
         ),
         _ if can_resume => format!("会話の記録は {machine_name} に残ります。タブの左の過去の会話から開き直せます。"),
-        _ => format!("会話の記録は {machine_name} に残ります。端末で {RESUME} を使うと開き直せます。"),
+        _ => format!("会話の記録は {machine_name} に残ります。ターミナルで {RESUME} を使うと開き直せます。"),
     };
     (what, kept)
 }
@@ -383,7 +383,7 @@ mod tests {
             (
                 "「作業」の Claude Code を終了し、Gasho の一覧から外します。作業の途中で止まります。送信待ちの 2 件は送りません。"
                     .to_owned(),
-                "会話の記録は box に残ります。端末で claude --resume を使うと開き直せます。".to_owned()
+                "会話の記録は box に残ります。ターミナルで claude --resume を使うと開き直せます。".to_owned()
             )
         );
         let waiting = session(json!({"sessionId": "s1", "cwd": "/repo", "status": "waiting"}));
