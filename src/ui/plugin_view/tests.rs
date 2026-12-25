@@ -105,9 +105,23 @@ pub(super) fn part_runs(root: &Entity<Root>, runs: bool, cx: &mut VisualTestCont
 
 /// The bubble opened on the view of `plugin`, as its item of the menu of the text picked is pressed.
 pub(super) fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+    in_bubble_as(root, plugin, of_s1(), cx)
+}
+
+/// A view of the settings of `plugin`. Its place in the plugin's detail comes with the pages of plugins
+/// (4rtofl/Gasho.GPUI#843): the bubble draws it here, over that.
+pub(super) fn settings_of(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+    let open = ViewOpen {
+        slot: "settings".into(),
+        ..of_s1()
+    };
+    in_bubble_as(root, plugin, open, cx)
+}
+
+fn in_bubble_as(root: &Entity<Root>, plugin: &str, open: ViewOpen, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let view = root.update(cx, |root, cx| {
         let item = item(root, plugin);
-        root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
+        root.show_menu(vec![item], open, point(px(500.), px(200.)), cx);
         root.open_bubble_item(0, cx);
         let live = root.live_mut().unwrap();
         let instance = live.plugin_views.bubble.view().unwrap().to_owned();
