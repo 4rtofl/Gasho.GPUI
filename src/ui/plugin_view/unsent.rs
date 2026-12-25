@@ -33,8 +33,13 @@ impl Root {
             if !there {
                 continue;
             }
-            let list = self.unsent.entry(key(&session)).or_default();
+            let key = key(&session);
+            let waited = (self.pending_inputs.get(&key).into_iter().flatten())
+                .map(|pending| pending.request_id.clone())
+                .collect();
+            let list = self.unsent.entry(key).or_default();
             list.push(Unsent {
+                waited,
                 text: message.text,
                 attachments: AttachmentQueue::default(),
                 thumbs: HashMap::new(),
@@ -86,7 +91,6 @@ impl Root {
             count: list.len(),
             // The box of a view takes no files.
             can_put_back: !first.text.is_empty(),
-            unread: first.after < talk.transcript().start,
         })
     }
 

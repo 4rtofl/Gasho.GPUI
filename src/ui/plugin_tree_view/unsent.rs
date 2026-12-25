@@ -7,10 +7,10 @@
 
 use gpui::{AnyElement, App, FontWeight, div, prelude::*, px};
 
+use super::super::composer::bubble::UNSENT;
 use super::super::detail::UnsentView;
 use super::super::tab_stops::BUTTON_KEYS;
 use super::super::theme::*;
-use super::super::unknown_sent;
 use super::talk::note;
 use super::{Act, Drawing, NodeId};
 
@@ -48,7 +48,7 @@ impl Drawing {
                 cx,
             ))
             .child(self.changes(close, ("closeunsent", id), || Act::CloseUnsent, cx));
-        note(unknown_sent(unsent.unread))
+        note(UNSENT)
             .debug_selector(|| "plugin-view-unsent".into())
             .text_color(rgb(AMBER_400))
             .flex()
