@@ -2048,7 +2048,9 @@ impl PluginView {
         });
         // A part that starts is waited for: nothing went wrong.
         let color = if why == STARTING { MUTED_FG() } else { rgb(RED_400) };
+        let instance = self.instance.clone();
         div()
+            .debug_selector(move || format!("{instance}-why"))
             .flex()
             .flex_wrap()
             .items_center()
