@@ -26,7 +26,8 @@ const SYMBOLS: &[u8] = include_bytes!("../../../../tests/fixtures/font/symbols.t
 const LETTERED_ICONS: &[u8] = include_bytes!("../../../../tests/fixtures/font/lettered-icons.ttf");
 /// With letters, and icons where a CJK font has more kanji (U+F900), as the second Nerd Fonts.
 const NERD: &[u8] = include_bytes!("../../../../tests/fixtures/font/nerd.ttf");
-/// With letters alone, which only a table for the old Mac (cmap 6) tells the glyphs of.
+/// With letters alone, which only a table for the old Mac (cmap 6) tells the glyphs of. It has one for the code 0 too,
+/// which what is not in the Mac's characters is taken for as the text is set.
 const OLD: &[u8] = include_bytes!("../../../../tests/fixtures/font/old.ttf");
 /// With letters of Cyrillic, and an A and a zero of kanji alone of those a specimen has, as a part of a font split for
 /// the web.
@@ -279,7 +280,7 @@ fn a_text_read_from_right_to_left_is_kept_in_the_order_it_is_read() {
 // Condition 3.
 #[test]
 fn a_character_the_font_lacks_is_told_apart_and_is_no_glyph_of_the_font() {
-    for (kind, file) in [("ttf", TTF), ("otf", OTF), ("woff2", WOFF2)] {
+    for (kind, file) in [("ttf", TTF), ("otf", OTF), ("woff2", WOFF2), ("an old table", OLD)] {
         let read = font(file, "B漢A");
         let line = &read.specimen.lines[0];
         let has: Vec<bool> = line.glyphs.iter().map(|glyph| glyph.outline.is_some()).collect();
