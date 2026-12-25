@@ -2808,8 +2808,11 @@ mod home_window_tests {
                 .to_vec();
         });
         redraw(&root, cx);
-        // How high the cards are is known once they were drawn.
-        redraw(&root, cx);
+        // They come in, and then stay where they are.
+        for _ in 0..2 {
+            cx.executor().advance_clock(std::time::Duration::from_secs(3));
+            redraw(&root, cx);
+        }
         let middle = cx.debug_bounds("notification-n1").expect("the card is drawn").center();
         root.update(cx, |root, _| {
             root.home_scroll
