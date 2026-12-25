@@ -48,6 +48,8 @@ use super::{Detail, INPUT, PAGE_QUERY, Root, Screen, SidePanel, enter, icons::ic
 
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
+/// How wide a window has room for wider margins (gasho-web's `sm:`), and a book's contents beside its chapter.
+const WIDE: f32 = 640.;
 const TOO_LARGE: &str =
     "50MB を超える大きなファイルなので、中身は表示しません。「保存」を押すと、この端末に保存できます。";
 const NOT_SHOWN: &str = "この形式の中身は表示できません。";
@@ -603,8 +605,7 @@ fn dim() -> Rgba {
 pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Context<Root>) -> Option<AnyElement> {
     let detail = root.detail_ref()?;
     let viewer = detail.file_viewing.open.as_ref()?;
-    // gasho-web's `sm:`, from 640px on: wider margins.
-    let wide = window.width >= px(640.);
+    let wide = window.width >= px(WIDE);
     let close = div()
         .id("file-viewer-close")
         .debug_selector(|| "file-viewer-close".into())
@@ -716,7 +717,7 @@ fn render_stage(
         Stage::Book(pane) => {
             return stage
                 .bg(SURFACE())
-                .child(pane.render(window.width >= px(640.), detail, cx));
+                .child(pane.render(window.width >= px(WIDE), detail, cx));
         }
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),

@@ -20,7 +20,7 @@ use gasho_gpui::config::CHAT_TEXT_MIN;
 use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::markdown::Block;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FontWeight, ImageFormat, KeyDownEvent, MouseButton,
+    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FontWeight, ImageFormat, Keystroke, MouseButton,
     MouseDownEvent, Pixels, RenderImage, ScrollHandle, SharedString, SvgRenderer, Task, Window, canvas, div, img,
     point, prelude::*, px,
 };
@@ -38,7 +38,8 @@ use super::super::{Detail, Root, icons::icon, tooltip};
 use super::epub::{Book, Chapter, Part, TocEntry};
 use super::formats::{Contents, Format};
 use super::reader;
-use super::{FileViewer, NOT_SHOWN, Stage};
+use super::text::scroll_by;
+use super::{FileViewer, NOT_SHOWN, Stage, WIDE};
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use column::MADE;
 use column::{Extent, Heights, column};
@@ -276,7 +277,7 @@ impl BookPane {
         }
     }
 
-    /// Whether the text pressed has the keys, which copy what is picked of it.
+    /// Whether the text pressed has the keys.
     pub(super) fn is_focused(&self, window: &Window) -> bool {
         self.focus.is_focused(window)
     }
@@ -370,9 +371,8 @@ impl BookPane {
             .flex()
             .flex_col()
             .text_color(FOREGROUND())
-            // Around all of it: what had the keys may go with a chapter, and the keys of what is not drawn go nowhere.
+            // Around all of it: a chapter whose text was pressed may go, and the keys of what is not drawn go nowhere.
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.viewed_book_key(event, cx)))
             .children(title)
             .child(shown.flex_1().min_h_0())
             .child(self.render_ways(wide, detail, cx))
@@ -817,18 +817,35 @@ impl Root {
         cx.notify();
     }
 
-    /// Ctrl+C (⌘C) copies what is picked of the chapter.
-    fn viewed_book_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let modifiers = event.keystroke.modifiers;
-        if event.keystroke.key != "c" || !modifiers.secondary(cx) || modifiers.alt || modifiers.shift {
-            return;
-        }
+    /// The keys that scroll a page in a browser scroll the chapter, or the contents shown in its place, and Ctrl+C (⌘C)
+    /// copies what is picked of it, whatever of the Viewer has the focus: whether `keystroke` was one of them.
+    pub(in crate::ui) fn viewed_book_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // The text itself has the keys once it is pressed.
+        let on_button = (self.detail_ref()).is_some_and(|detail| detail.viewer_stops.focused(window));
+        let narrow = window.viewport_size().width < px(WIDE);
         let Some(pane) = self.viewed_book() else {
-            return;
+            return false;
         };
-        pane.copying.set(true);
-        cx.notify();
-        cx.stop_propagation();
+        let modifiers = keystroke.modifiers;
+        let taken = if keystroke.key == "c" && modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift {
+            pane.copying.set(true);
+            true
+        } else if narrow && pane.toc_open {
+            scroll_by(&pane.toc_scroll, keystroke, on_button)
+        } else if let Shown::Read(chapter) = &pane.chapter {
+            scroll_by(&chapter.scroll, keystroke, on_button)
+        } else {
+            false
+        };
+        if taken {
+            cx.notify();
+        }
+        taken
     }
 
     /// What stops the reading of the chapter gone to, while it is read.
