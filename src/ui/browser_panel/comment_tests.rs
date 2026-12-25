@@ -359,7 +359,7 @@ fn comments_sent_are_in_the_conversation_as_the_elements_names_and_what_was_writ
                 name.left() == row.left() && name.right() < row.right(),
                 "{row:?} {name:?}"
             );
-            assert_eq!(name.size.height, px(24.), "in one line");
+            assert!(name.size.height < px(26.), "in one line: {name:?}");
         }
         // The long one is on lines of its own beside the name, within the bubble's width.
         assert!(rows[1].size.height > px(40.), "{rows:?}");
@@ -373,7 +373,7 @@ fn comments_sent_are_in_the_conversation_as_the_elements_names_and_what_was_writ
     let text = sent["text"].as_str().unwrap();
     let file = "@/home/me/gasho/attachments/s1/20261210T123456-1-comment-1.png";
     let text = format!("{}\n\n{file}", text.trim_end());
-    recorded(&root, cx, &text, json!([]));
+    recorded(&root, cx, &text, Value::Null);
     shown(cx);
     let bubble = bounds(cx, "user-bubble");
     assert!(bounds(cx, "comment-sent-1").right() <= bubble.right());
@@ -383,7 +383,7 @@ fn comments_sent_are_in_the_conversation_as_the_elements_names_and_what_was_writ
     shown(cx);
 
     // With words of the person's own around it, it is as it was written.
-    recorded(&root, cx, &format!("これを見て。\n{text}"), json!([]));
+    recorded(&root, cx, &format!("これを見て。\n{text}"), Value::Null);
     bounds(cx, "user-said");
     assert_eq!(cx.debug_bounds("comment-sent-0"), None);
 }

@@ -9,8 +9,8 @@
 //! itself and what is done in it. Where a place of the window is in the page is told by [`Root::browser_space`] alone.
 //!
 //! The comments on the page's elements (4rtofl/Gasho.GPUI#817) are in `pick`, which finds the element under the mouse,
-//! `comments`, which keeps and sends them, and `bubble` and `stack`, which draw them; `attach` puts the page's image in
-//! the message box, and `console` shows its Console.
+//! `comments`, which keeps and sends them, and `bubble` and `stack`, which draw them; `sent` draws those sent, in the
+//! conversation. `attach` puts the page's image in the message box, and `console` shows its Console.
 
 mod attach;
 mod bubble;
@@ -22,6 +22,7 @@ mod look;
 mod page;
 mod pick;
 mod select;
+pub(super) mod sent;
 mod stack;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

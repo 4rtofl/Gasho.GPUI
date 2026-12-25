@@ -13,6 +13,7 @@ use gpui::{
     StatefulInteractiveElement, Window,
 };
 
+use super::super::conversation_pick::TextPicks;
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
@@ -227,3 +228,8 @@ pub(in crate::ui) fn input_recorded(_: &mut Root, _: &(String, String), _request
 pub(in crate::ui) fn input_lost(_: &mut Root, _: &(String, String), _request: &str) {}
 
 pub(in crate::ui) fn input_refused(_: &mut Root, _: &CommandResult, _: &mut Context<Root>) {}
+
+/// Each message the person sent is as it is written.
+pub(in crate::ui) fn comments_sent(_key: &str, _text: &str, _: &TextPicks, _scale: f32) -> Option<AnyElement> {
+    None
+}
