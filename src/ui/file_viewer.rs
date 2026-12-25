@@ -32,7 +32,9 @@ use gasho_gpui::file_text::{format_bytes, is_markdown};
 use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
-use gpui::{AnyElement, Context, FontWeight, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba};
+use gpui::{
+    AnyElement, Context, FontWeight, KeyDownEvent, Pixels, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
+};
 
 use self::formats::{Contents, Format, kind};
 use self::grid::TablePane;
@@ -50,6 +52,8 @@ use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, tooltip};
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
 const TOO_LARGE: &str = "大きすぎるので、中身は表示しません。表示できるのは 50MB までです。";
 const NOT_SHOWN: &str = "この形式の中身は表示できません。";
+/// The id of the table shown among the stops of the Viewer.
+const TABLE: &str = "table";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -196,11 +200,10 @@ pub(super) fn is_open(detail: &Detail) -> bool {
     detail.file_viewing.open.is_some()
 }
 
-/// Whether the text of the file open in the Viewer, or a cell of its table, has the keys.
+/// Whether the text of the file open in the Viewer has the keys.
 pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
     match detail.file_viewing.open.as_ref().map(|viewer| &viewer.stage) {
         Some(Stage::Text(pane)) => pane.is_focused(window),
-        Some(Stage::Sheets(pane)) => pane.table().is_some_and(|table| table.is_focused(window)),
         _ => false,
     }
 }
@@ -336,11 +339,17 @@ impl Root {
             Ok((Contents::Text(text), _)) if text.is_empty() => Stage::Said("空のファイルです。".into()),
             Ok((Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
             Ok((Contents::Sheet { names, table }, bytes)) => {
-                Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table, cx)))
+                Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table)))
             }
             Ok((Contents::Unknown, _)) => Stage::Said(NOT_SHOWN.into()),
             Ok((Contents::Refused(why), _)) | Err(why) => Stage::Said(why.into()),
         };
+        // Ctrl+C copies the cell picked from then on, and not what was picked under the Viewer before.
+        if matches!(viewer.stage, Stage::Sheets(_)) {
+            self.let_go_of_text(cx);
+            self.let_go_of_card(cx);
+            self.let_go_of_file_text(cx);
+        }
         cx.notify();
     }
 
@@ -596,6 +605,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                         .children(render_outcome(detail, viewer)),
                 ),
         );
+    let table = detail.viewer_stops.get(TABLE, cx);
     Some(
         enter::backdrop(
             "file-viewer-backdrop",
@@ -608,6 +618,9 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .flex()
                 .flex_col()
                 .text_color(rgba(0xffffffff))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    this.viewed_table_key(event, &table, window, cx)
+                }))
                 .child(enter::fade_in("file-viewer-enter", shown)),
             rgba(0x000000e6),
         )
@@ -640,7 +653,7 @@ fn render_stage(
                 .bg(SURFACE())
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
-        Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
+        Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };

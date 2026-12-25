@@ -11,11 +11,12 @@ mod number_format;
 mod tests;
 mod xls;
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
-use calamine::{DataType, Dimensions, Reader, SheetVisible, Xls, XlsError, Xlsx, XlsxError};
+use calamine::{DataType, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, Xlsx, XlsxError};
 
-use self::number_format::{NumberFormat, built_in};
+use self::number_format::{NumberFormat, built_in, serial};
 use super::formats::Contents;
 use super::table::{Merged, Table, TableBuilder};
 
@@ -58,14 +59,14 @@ fn names(sheets: Vec<(usize, String)>) -> Vec<String> {
     sheets.into_iter().map(|(_, name)| name).collect()
 }
 
-/// What a cell shows, `number` showing the numbers and the dates, and whether it is one of them.
-fn shown_value(value: &impl DataType, number: impl Fn(f64) -> String) -> (String, bool) {
-    let shown = value.get_datetime().map(|date| date.as_f64());
-    if let Some(value) = shown
+/// What a cell with `value` shows by its format, and whether it is a number or a date.
+fn shown_value(value: &impl DataType, format: &NumberFormat, from_1904: bool) -> (String, bool) {
+    let number = (value.get_datetime().map(|date| date.as_f64()))
         .or(value.get_float())
         .or(value.get_int().map(|value| value as f64))
-    {
-        return (number(value), true);
+        .or_else(|| serial(value.get_datetime_iso()?, from_1904));
+    if let Some(number) = number {
+        return (format.show(number, from_1904), true);
     }
     let text = if let Some(value) = value.get_bool() {
         if value { "TRUE" } else { "FALSE" }.to_owned()
@@ -74,7 +75,10 @@ fn shown_value(value: &impl DataType, number: impl Fn(f64) -> String) -> (String
     } else if let Some(date) = value.get_datetime_iso() {
         date.replace('T', " ")
     } else {
-        value.get_string().unwrap_or_default().to_owned()
+        value
+            .get_string()
+            .map(|text| format.show_text(text))
+            .unwrap_or_default()
     };
     (text, false)
 }
@@ -108,13 +112,14 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         .map(|style| NumberFormat::new(style.number_format.as_ref().map_or("General", code)))
         .collect();
     let unformatted = NumberFormat::new("General");
-    // The cells with nothing to show, which may be of formulas without a result.
+    // There are cells without a value, which may be of formulas without a result.
     let mut blank = false;
     while let Some((cell, style)) = cells.next_cell_with_style_id().map_err(why)? {
         let format = formats.get(style).unwrap_or(&unformatted);
         let (row, column) = cell.get_position();
-        let (text, number) = shown_value(cell.get_value(), |value| format.show(value, from_1904));
-        blank |= text.is_empty();
+        let (text, number) = shown_value(cell.get_value(), format, from_1904);
+        // Not one whose result is a text without letters, as `=IF(A1="","",A1)` often has.
+        blank |= cell.get_value().is_empty();
         if !table.put(row as usize, column as usize, &text, number) {
             blank = false;
             break;
@@ -125,14 +130,20 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     // says more than an empty cell.
     if blank {
         let mut cells = book.worksheet_cells_reader(name).map_err(why)?;
+        // The formulas of the row `at`, which are put in it at once: it may have thousands of them.
+        let (mut at, mut formulas) = (0, BTreeMap::new());
         while let Some(cell) = cells.next_cell_with_formula().map_err(why)? {
-            if let Some(formula) = cell.formula
-                && shown_value(&cell.value, |value| value.to_string()).0.is_empty()
-                && !table.put(cell.pos.0 as usize, cell.pos.1 as usize, &format!("={formula}"), false)
-            {
+            let Some(formula) = cell.formula.filter(|_| cell.value.is_empty()) else {
+                continue;
+            };
+            let (row, column) = (cell.pos.0 as usize, cell.pos.1 as usize);
+            if row != at && !table.fill(at, &std::mem::take(&mut formulas)) {
                 break;
             }
+            at = row;
+            formulas.insert(column, format!("={formula}"));
         }
+        table.fill(at, &formulas);
     }
     Ok((names(sheets), table.done()))
 }
@@ -140,10 +151,25 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
 /// The code of a cell's format. calamine gives those a file names by their number alone as Excel in English shows them,
 /// and none for those of Japanese.
 fn code(format: &calamine::NumberFormat) -> &str {
-    match (format.format_id, format.format_code.as_str()) {
-        (Some(id @ 14), "mm-dd-yy") | (Some(id @ 22), "m/d/yy h:mm") | (Some(id), "General") => built_in(id),
-        (_, code) => code,
-    }
+    let code = format.format_code.as_str();
+    let Some(id) = format.format_id else {
+        return code;
+    };
+    let in_english = match id {
+        14 => "mm-dd-yy",
+        22 => "m/d/yy h:mm",
+        37 => "#,##0 ;(#,##0)",
+        38 => "#,##0 ;[Red](#,##0)",
+        39 => "#,##0.00;(#,##0.00)",
+        40 => "#,##0.00;[Red](#,##0.00)",
+        41 => r#"_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)"#,
+        42 => r#"_($* #,##0_);_($* (#,##0);_($* "-"_);_(@_)"#,
+        43 => r#"_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)"#,
+        44 => r#"_($* #,##0.00_);_($* (#,##0.00);_($* "-"??_);_(@_)"#,
+        47 => "mmss.0",
+        _ => "General",
+    };
+    if code == in_english { built_in(id) } else { code }
 }
 
 fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
@@ -154,6 +180,10 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     let mut book: Xls<_> = Xls::new(Cursor::new(bytes)).map_err(why)?;
     let sheets = shown(book.sheets_metadata());
     let (place, name) = sheets.get(sheet).ok_or(BROKEN)?;
+    // The cells of a chart are the numbers it draws, which Excel does not show.
+    if book.sheets_metadata()[*place].typ == SheetType::ChartSheet {
+        return Ok((names(sheets), Table::default()));
+    }
     let from_1904 = book.has_1904_epoch();
     let cells = book.worksheet_range(name).map_err(why)?;
     let formats = xls::Formats::read(bytes, *place);
@@ -161,7 +191,7 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     let (top, left) = cells.start().unwrap_or_default();
     for (row, column, value) in cells.used_cells() {
         let (row, column) = (top + row as u32, left + column as u32);
-        let (text, number) = shown_value(value, |value| formats.show(row, column, value, from_1904));
+        let (text, number) = shown_value(value, formats.of_cell(row, column), from_1904);
         if !table.put(row as usize, column as usize, &text, number) {
             break;
         }

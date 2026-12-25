@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The formats of the numbers of an xls file. calamine keeps no more of them than which are dates, so the records that
-//! say them (MS-XLS) are read here.
+//! The formats of the cells of an xls file. calamine keeps no more of them than which are dates, so the records that say
+//! them (MS-XLS) are read here.
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
@@ -19,14 +19,23 @@ const FORMULA: u16 = 0x0006;
 const NUMBER: u16 = 0x0203;
 const RK: u16 = 0x027E;
 const MUL_RK: u16 = 0x00BD;
+const LABEL_SST: u16 = 0x00FD;
+const LABEL: u16 = 0x0204;
+const RICH_STRING: u16 = 0x00D6;
 
-/// The formats of the cells of a sheet that have a number.
-#[derive(Default)]
+/// The version a file of Excel 97 and later says in its first record. An older one has its texts otherwise.
+const EXCEL_97: u16 = 0x0600;
+
+/// The kinds of cells, by their row and column.
+type Kinds = HashMap<(u32, u32), u16>;
+
+/// The formats of the cells of a sheet that have a number or a text.
 pub(super) struct Formats {
     /// Of each kind of cell the file has.
     kinds: Vec<NumberFormat>,
-    /// The kind of each cell, by its row and column.
-    cells: HashMap<(u32, u32), u16>,
+    cells: Kinds,
+    /// Of a cell of no kind.
+    general: NumberFormat,
 }
 
 impl Formats {
@@ -37,20 +46,29 @@ impl Formats {
             let mut book = file.open_stream("Workbook").or_else(|_| file.open_stream("Book"))?;
             book.read_to_end(&mut stream)
         });
-        match read {
-            Ok(_) => Self::of(&stream, sheet).unwrap_or_default(),
-            Err(_) => Self::default(),
+        let (kinds, cells) = (read.ok()).and_then(|_| Self::of(&stream, sheet)).unwrap_or_default();
+        Self {
+            kinds,
+            cells,
+            general: NumberFormat::new("General"),
         }
     }
 
-    fn of(stream: &[u8], sheet: usize) -> Option<Self> {
+    fn of(stream: &[u8], sheet: usize) -> Option<(Vec<NumberFormat>, Kinds)> {
         let mut codes = HashMap::new();
+        let mut version = EXCEL_97;
         let mut kinds = Vec::new();
         let mut sheets = Vec::new();
         for (record, data) in records(stream) {
             match record {
+                BOF => version = u16_at(data, 0)?,
                 FORMAT => {
-                    codes.insert(u16_at(data, 0)?, code(data));
+                    let code = if version == EXCEL_97 {
+                        code(data)
+                    } else {
+                        old_code(data)
+                    };
+                    codes.insert(u16_at(data, 0)?, code);
                 }
                 XF => kinds.push(u16_at(data, 2)?),
                 BOUND_SHEET => sheets.push(u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as usize),
@@ -62,27 +80,19 @@ impl Formats {
             Some(Some(code)) => NumberFormat::new(code),
             _ => NumberFormat::new(built_in(u32::from(*id))),
         });
-        Some(Self {
-            kinds: kinds.collect(),
-            cells: cells(stream.get(*sheets.get(sheet)?..)?),
-        })
+        Some((kinds.collect(), cells(stream.get(*sheets.get(sheet)?..)?)))
     }
 
-    pub(super) fn show(&self, row: u32, column: u32, value: f64, from_1904: bool) -> String {
-        let kind = self
-            .cells
-            .get(&(row, column))
-            .and_then(|&kind| self.kinds.get(usize::from(kind)));
-        match kind {
-            Some(format) => format.show(value, from_1904),
-            None => NumberFormat::new("General").show(value, from_1904),
-        }
+    pub(super) fn of_cell(&self, row: u32, column: u32) -> &NumberFormat {
+        let kind = self.cells.get(&(row, column));
+        kind.and_then(|&kind| self.kinds.get(usize::from(kind)))
+            .unwrap_or(&self.general)
     }
 }
 
 /// The kind of each cell of the sheet whose records `stream` starts with.
-fn cells(stream: &[u8]) -> HashMap<(u32, u32), u16> {
-    let mut cells = HashMap::new();
+fn cells(stream: &[u8]) -> Kinds {
+    let mut cells = Kinds::new();
     // A chart in the sheet has records of its own, between a BOF and an EOF.
     let mut depth = 0;
     for (record, data) in records(stream) {
@@ -90,7 +100,7 @@ fn cells(stream: &[u8]) -> HashMap<(u32, u32), u16> {
             BOF => depth += 1,
             EOF => depth -= 1,
             _ if depth != 1 => {}
-            FORMULA | NUMBER | RK => {
+            FORMULA | NUMBER | RK | LABEL_SST | LABEL | RICH_STRING => {
                 if let (Some(row), Some(column), Some(kind)) = (u16_at(data, 0), u16_at(data, 2), u16_at(data, 4)) {
                     cells.insert((u32::from(row), u32::from(column)), kind);
                 }
@@ -129,8 +139,7 @@ fn u16_at(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(data.get(at..at + 2)?.try_into().ok()?))
 }
 
-/// The code of a format: after its number, how many characters it has, whether they are of two bytes, and them. None
-/// of a file older than Excel 97's, which has them otherwise.
+/// The code of a format: after its number, how many characters it has, whether they are of two bytes, and them.
 fn code(data: &[u8]) -> Option<String> {
     let count = usize::from(u16_at(data, 2)?);
     let text = data.get(5..)?;
@@ -143,4 +152,38 @@ fn code(data: &[u8]) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// The code of a format of a file older than Excel 97's: after its number, how many bytes it has, and them, in the
+/// encoding of the Windows it was written on. That of Japanese is taken, Shift_JIS, of which formats have few letters.
+fn old_code(data: &[u8]) -> Option<String> {
+    let mut text = data.get(3..3 + usize::from(*data.get(2)?))?;
+    let mut code = String::new();
+    while let [first, rest @ ..] = text {
+        text = rest;
+        if first.is_ascii() {
+            code.push(char::from(*first));
+            continue;
+        }
+        let second = rest.first().copied().unwrap_or_default();
+        let letter = match (*first, second) {
+            (0x94, 0x4E) => '年',
+            (0x8C, 0x8E) => '月',
+            (0x93, 0xFA) => '日',
+            (0x8E, 0x9E) => '時',
+            (0x95, 0xAA) => '分',
+            (0x95, 0x62) => '秒',
+            (0x89, 0x7E) => '円',
+            (0x90, 0xE7) => '千',
+            (0x95, 0x53) => '百',
+            (0x96, 0x9C) => '万',
+            (0x89, 0xAD) => '億',
+            // Halfwidth Katakana, of one byte.
+            (0xA1..=0xDF, _) => continue,
+            _ => char::REPLACEMENT_CHARACTER,
+        };
+        code.push(letter);
+        text = rest.get(1..).unwrap_or_default();
+    }
+    Some(code)
 }
