@@ -755,6 +755,17 @@ mod tests {
         assert_eq!((table.row_count(), table.widths().len()), (1, columns));
         let answer = serde_json::to_vec(&table).unwrap().len();
         assert!(answer < MAX + 100_000, "{answer}");
+
+        // The one row under a heading is all there is to see too.
+        let mut table = TableBuilder {
+            max_size: 100,
+            ..TableBuilder::headed()
+        };
+        table.put(0, 0, "n", false);
+        let columns = (0..).take_while(|&column| table.put(1, column, "a", false)).count();
+        assert!(columns > 10);
+        let table = table.done();
+        assert_eq!((table.row_count(), table.widths().len()), (2, columns));
     }
 
     #[test]

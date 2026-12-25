@@ -1247,6 +1247,23 @@ mod tests {
         assert!((95.4..102.).contains(&room), "{room}");
     }
 
+    // The window goes on being drawn as the rows of a long table are put in order.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_rows_are_put_in_order_away_from_the_window() {
+        let mut cells = TableBuilder::headed();
+        for (row, text) in ["n", "2", "1"].into_iter().enumerate() {
+            cells.put(row, 0, text, row > 0);
+        }
+        let mut cx = gpui::TestAppContext::single();
+        let pane = cx.new(|_| TablePane::new(cells.done(), None, Keys::default()));
+        let rows = |cx: &gpui::TestAppContext| pane.read_with(cx, |pane, _| [0, 1].map(|row| pane.rows.at(row)));
+        pane.update(&mut cx, |pane, cx| pane.sort_by(0, cx));
+        assert_eq!(rows(&cx), [1, 2]);
+        cx.run_until_parked();
+        assert_eq!(rows(&cx), [2, 1]);
+    }
+
     // All of a file may be on one line. Finding each name from the start of the line would take minutes.
     #[test]
     fn a_heading_of_very_many_columns_is_laid_out_at_once() {

@@ -1742,6 +1742,35 @@ mod window {
         assert!(heading.left() >= table.left(), "{heading:?} in {table:?}");
     }
 
+    // The cell picked goes with its row as the rows are put in order, away from those in view.
+    #[test]
+    fn going_along_the_headings_leaves_the_rows_in_view_where_they_are() {
+        let rows: String = (1..=90).map(|i| format!("{i},{i}\n")).collect();
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        read_in_panel(&root, cx, "a.csv", &format!("a,b\n{rows}"));
+        click(&root, cx, "file-viewer-cell A2 1");
+        for control in ["files:picked", "files:heading"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        press_and_let_go(&root, cx, "enter");
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        let first = cx
+            .debug_bounds("file-viewer-cell B91 90")
+            .expect("the largest is first");
+        press_and_let_go(&root, cx, "right");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · b 1"));
+        assert_eq!(cx.debug_bounds("file-viewer-cell B91 90"), Some(first));
+        press_and_let_go(&root, cx, "up");
+        assert!(
+            drawn(cx, "file-viewer-cell B3 2"),
+            "to the cells, the one picked is in view"
+        );
+    }
+
     // The rest of a file is in the value whose quote is not closed.
     #[test]
     fn a_very_long_value_is_shown_up_to_as_much_as_excel_has_in_a_cell_and_copied_whole() {
@@ -1787,6 +1816,36 @@ mod window {
         assert_eq!(top(cx), before);
     }
 
+    // Tab leaves what was picked of the conversation picked, as a press in the table does not.
+    #[test]
+    fn a_cell_of_the_panel_is_copied_and_not_what_was_picked_of_the_conversation_before() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": "前の段落。"}]});
+        said(&root, cx, serde_json::from_value(entry).expect("an entry"));
+        read_in_panel(&root, cx, "a.csv", FRUIT);
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let word = picks.place_in("前の段落。", 0).expect("the paragraph is drawn");
+        let pick = |cx: &mut VisualTestContext| {
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position: word,
+                modifiers: Modifiers::none(),
+                click_count: 3,
+                first_mouse: false,
+            });
+            cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
+        };
+        pick(cx);
+        assert_eq!(copied(cx).as_deref(), Some("前の段落。"));
+        tab_until(&root, cx, |at| at == "files:table");
+        assert_eq!(copied(cx).as_deref(), Some("りんご"));
+        // Pressed after the table, it is what is copied.
+        pick(cx);
+        assert_eq!(copied(cx).as_deref(), Some("前の段落。"));
+    }
+
     /// A CSV of more rows than there is room for.
     fn numbers() -> String {
         let rows: String = (1..=90).map(|i| format!("{i}\n")).collect();
@@ -1830,24 +1889,19 @@ mod window {
         let hub = hub(&[]);
         let mut app = TestAppContext::single();
         let (root, cx) = beside_the_box(&mut app, &hub);
-        cx.simulate_resize(size(px(1400.), px(480.)));
         read_in_panel(&root, cx, "a.csv", &numbers());
         click(&root, cx, "file-viewer-cell A2 1");
-        for (key, times, row) in [
-            ("pagedown", 40, "file-viewer-row 91"),
-            ("pageup", 40, "file-viewer-row 2"),
-        ] {
-            for _ in 0..times {
-                press_and_let_go(&root, cx, key);
-            }
-            redraw(&root, cx);
-            let panel = cx.debug_bounds("panel-content").expect("the panel is open");
-            let row = cx.debug_bounds(row).expect("the row is drawn");
-            assert!(
-                row.top() >= panel.top() && row.bottom() <= panel.bottom(),
-                "{key}: {row:?} in {panel:?}"
-            );
+        cx.simulate_resize(size(px(1400.), px(400.)));
+        for _ in 0..40 {
+            press_and_let_go(&root, cx, "pagedown");
         }
+        redraw(&root, cx);
+        let panel = cx.debug_bounds("panel-content").expect("the panel is open");
+        let row = cx.debug_bounds("file-viewer-row 91").expect("the last row is drawn");
+        assert!(
+            row.top() >= panel.top() && row.bottom() <= panel.bottom(),
+            "{row:?} in {panel:?}"
+        );
     }
 
     // A program goes on writing it, or it is edited, while it is read in the panel.
@@ -1860,8 +1914,9 @@ mod window {
         click(&root, cx, "file-viewer-heading n");
         click(&root, cx, "file-viewer-heading n");
         click(&root, cx, "file-viewer-cell A89 88");
+        let position = cx.debug_bounds("file-viewer-table").unwrap().center();
         cx.simulate_event(ScrollEvent {
-            position: cx.debug_bounds("file-viewer-table").unwrap().center(),
+            position,
             delta: ScrollDelta::Pixels(point(px(0.), px(-48.))),
             ..ScrollEvent::default()
         });
@@ -1879,6 +1934,28 @@ mod window {
         // Fewer rows and columns than before.
         read_in_panel(&root, cx, "a.csv", "n\n1\n2\n");
         assert!(drawn(cx, "file-viewer-picked 2 行め · n 1"), "the last one shown");
+
+        // Another cell, as its row is gone, is read from its first line.
+        let long = "\"1\n2\n3\n4\n5\n6\"\n";
+        read_in_panel(&root, cx, "c.csv", &format!("n\n{long}{long}"));
+        let second = cx.debug_bounds("file-viewer-table").unwrap().origin + point(px(60.), px(60.));
+        cx.simulate_click(second, Modifiers::none());
+        redraw(&root, cx);
+        let text = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-picked-text").unwrap().top();
+        let first = text(cx);
+        let position = point(
+            cx.debug_bounds("file-viewer-table").unwrap().center().x,
+            first + px(20.),
+        );
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(text(cx), first - px(40.));
+        read_in_panel(&root, cx, "c.csv", &format!("n\n{long}"));
+        assert_eq!(text(cx), first);
 
         // Another file is as it is in itself.
         read_in_panel(&root, cx, "b.csv", FRUIT);

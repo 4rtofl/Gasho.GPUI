@@ -49,6 +49,7 @@ fn an_amount_below_zero_is_a_number_wherever_its_sign_is() {
         sorted(&["$5.00", "($1,234.00)", "$(6.00)", "(7)"])[0],
         ["($1,234.00)", "(7)", "$(6.00)", "$5.00"]
     );
+    assert_eq!(sorted(&["1,200", "▲ 300", "500"])[0], ["▲ 300", "500", "1,200"]);
 }
 
 #[test]
@@ -73,6 +74,11 @@ fn rows_alike_stay_as_they_are_in_the_file() {
     let sort = |descending| order(&table, Sort { column: 0, descending });
     assert_eq!(sort(false), [2, 4, 1, 3]);
     assert_eq!(sort(true), [1, 3, 2, 4]);
+    // However each is written.
+    assert_eq!(
+        sorted(&["1,200", "1.0", "1", "1200"]),
+        [["1.0", "1", "1,200", "1200"], ["1,200", "1200", "1.0", "1"]]
+    );
 }
 
 #[test]
@@ -103,6 +109,9 @@ fn a_number_may_have_commas_a_currency_and_a_percent_sign_and_a_date_is_none() {
         ("$1,000", 1000.),
         ("¥ 1,000", 1000.),
         ("￥-5", -5.),
+        ("△5%", -5.),
+        ("▲ 1,234.5", -1234.5),
+        ("\u{2212}5", -5.),
         ("-3.2%", -3.2),
         ("007", 7.),
     ] {
