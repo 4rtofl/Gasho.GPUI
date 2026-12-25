@@ -26,6 +26,7 @@ mod lists;
 mod long;
 mod talk;
 mod texts;
+mod unsent;
 mod windows;
 
 use std::collections::{HashMap, HashSet};
@@ -104,6 +105,9 @@ pub(super) enum Act {
     /// What is written in the message box sent, or its session stopped.
     Send,
     Interrupt,
+    /// The oldest message that may not have been sent put back in the box, or no longer told of.
+    PutBack,
+    CloseUnsent,
     /// What its session is switched to with the next message picked.
     Switch(pickers::Pick),
     OpenSession(SessionRef),

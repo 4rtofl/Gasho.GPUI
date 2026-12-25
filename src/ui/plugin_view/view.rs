@@ -279,7 +279,7 @@ pub(in crate::ui) struct PluginView {
     /// The button whose key is held down for it.
     pub(super) holding: Option<Holding>,
     /// The field to type in at once: it appeared with its last tree.
-    autofocus: Option<String>,
+    pub(super) autofocus: Option<String>,
     /// What was pressed and has been waiting for its answer for a while; and the waits for that.
     pub(super) slow: HashSet<String>,
     slow_waits: HashMap<String, Task<()>>,
@@ -1704,6 +1704,8 @@ impl PluginView {
             Act::ReadOn => self.read_on(cx),
             Act::Send => self.send_message(cx),
             Act::Interrupt => self.interrupt(cx),
+            Act::PutBack => self.of_unsent(Errand::PutBack, cx),
+            Act::CloseUnsent => self.of_unsent(Errand::ForgetUnsent, cx),
             Act::Switch(pick) => {
                 self.close_list(cx);
                 if let Some(talk) = tree.talk() {

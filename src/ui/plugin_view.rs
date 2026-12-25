@@ -70,6 +70,7 @@ pub(super) mod tiles;
 mod told;
 #[cfg(all(test, target_os = "linux"))]
 mod typing_tests;
+mod unsent;
 mod view;
 
 /// The app parts of the plugins, and their answers.

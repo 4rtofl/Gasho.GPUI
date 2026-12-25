@@ -5,6 +5,9 @@
 //! What a view holds of the app's own (terminals, conversations, the rows of sessions and worktrees), and the parts
 //! things are dragged to (4rtofl/Gasho.GPUI#841).
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gasho_gpui::state::ServerInfo;
 use gasho_gpui::ws;
 use gpui::{
@@ -281,11 +284,10 @@ fn a_view_s_message_box_sends_to_its_session() {
 }
 
 /// 4rtofl/Gasho.GPUI#841 (4), as 4rtofl/Gasho.Epic#1561 has it of a session's own box: one the connection ended before
-/// the answer of may have been sent. It is said so, and neither comes back to the box nor is sent again.
-#[test]
-fn a_message_with_no_answer_is_said_to_be_sent_or_not() {
-    let (written, mut app) = written();
-    let (root, cx, sent) = embedding(&mut app);
+/// the answer of may have been sent. It is said so, and neither comes back to the box by itself nor is sent again.
+#[gpui::test]
+fn a_message_with_no_answer_is_said_to_be_sent_or_not(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
     let view = showing(&root, &sent, of(&[message_input("i", "s2")]), cx);
     let at = control(&view, "field", "i", cx);
     click(&root, at, cx);
@@ -297,7 +299,7 @@ fn a_message_with_no_answer_is_said_to_be_sent_or_not() {
     });
     redraw(&root, cx);
     assert_eq!(typed(&view, cx), "");
-    assert!(written.drew("接続が切れたので、送れたかが分かりません。会話で確かめてください。"));
+    assert!(cx.debug_bounds("plugin-view-unsent").is_some());
     root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
     redraw(&root, cx);
     assert_eq!(typed(&view, cx), "");
@@ -447,7 +449,7 @@ fn what_came_of_a_session_is_not_said_of_the_one_shown_since() {
     redraw(&root, cx);
     assert_eq!(talk(&view, cx), (Vec::new(), None));
     assert!(!written.drew("止められませんでした。"));
-    assert!(!written.drew("接続が切れたので、送れたかが分かりません。会話で確かめてください。"));
+    assert!(cx.debug_bounds("plugin-view-unsent").is_none());
 }
 
 /// 4rtofl/Gasho.GPUI#841 (4): a message refused where its box is no longer shown is not dropped without a word: it is in
@@ -622,6 +624,34 @@ fn a_session_s_row_shows_it_and_opens_it() {
     let at = control(&view, "session", "s", cx);
     click(&root, at, cx);
     assert_eq!(open_session(&root, cx).as_deref(), Some("s2"));
+}
+
+/// 4rtofl/Gasho.GPUI#841 (6): the row of a session an error stopped says so as soon as that is told, as the app's own do. A
+/// view with no such row is not drawn again for it.
+#[gpui::test]
+fn the_row_of_a_session_an_error_stopped_says_so(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    root.update(cx, |root, _| {
+        let sessions = &mut root.live_mut().unwrap().machines.list[0].sessions;
+        sessions[1].status = serde_json::from_value(json!("idle")).unwrap();
+    });
+    let view = showing(&root, &sent, of(&[on_session("s", "session-item", "s2")]), cx);
+    let drawn_again = Rc::new(Cell::new(0));
+    let count = drawn_again.clone();
+    cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)).detach());
+    let fails = |cx: &mut VisualTestContext| {
+        drawn_again.set(0);
+        let failure = json!({"machine": "m1", "sessionId": "s2", "event": "StopFailure"});
+        says(&root, json!({"type": "event", "event": failure}), cx);
+        redraw(&root, cx);
+        drawn_again.get()
+    };
+    assert!(cx.debug_bounds("status-failed").is_none());
+    assert!(fails(cx) > 0);
+    assert!(cx.debug_bounds("status-failed").is_some());
+
+    shows(&root, &view, &sent, of(&[text("t", "行の無い画面")]), cx);
+    assert_eq!(fails(cx), 0);
 }
 
 fn worktree_item(key: &str, path: &str) -> Value {
@@ -1157,6 +1187,110 @@ fn a_message_box_picks_the_model_and_the_effort_level() {
     assert_eq!((model, effort), (json!("sonnet"), Value::Null));
 }
 
+/// The default of the working server of [`that_switches`] is Sonnet 5.5, as Claude Code's list says it where there is one
+/// (`catalog`), or /model alone; and s2 uses `model`.
+fn defaults_to_sonnet(root: &Entity<Root>, model: &str, catalog: bool, cx: &mut VisualTestContext) {
+    root.update(cx, |root, _| {
+        let machine = &mut root.live_mut().unwrap().machines.list[0];
+        let default = json!({"id": "default", "name": "Sonnet 5.5"});
+        machine.models.push(serde_json::from_value(default).unwrap());
+        machine.models_at = Some(gasho_gpui::usage::now_ms());
+        let levels = json!(["low", "medium", "high"]);
+        let listed = json!([
+            {"value": "default", "resolvedModel": "claude-sonnet-5-5", "displayName": "Default (recommended)",
+             "effortLevels": levels},
+            {"value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5", "effortLevels": levels},
+            {"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5",
+             "effortLevels": levels},
+        ]);
+        machine.model_catalog = catalog.then(|| serde_json::from_value(listed).unwrap());
+    });
+    uses(root, model, cx);
+}
+
+/// The session s2 uses `model` from now on, by Claude Code's name for it.
+fn uses(root: &Entity<Root>, model: &str, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        let machine = &mut root.live_mut().unwrap().machines.list[0];
+        let session = machine.sessions.iter_mut().find(|s| s.session_id == "s2").unwrap();
+        session.model = Some(model.into());
+        cx.notify();
+    });
+}
+
+/// 4rtofl/Gasho.GPUI#851 (28): the lists of a message box say what those of the app's own do (4rtofl/Gasho.Epic#1444):
+/// the model the default stands for has the badge of that, with no line of the default besides, and each line is its name
+/// alone, that of what the session uses now too.
+#[test]
+fn the_lists_of_a_message_box_are_names_with_the_badge_of_the_default() {
+    for model in ["Opus 5.5", "Sonnet 5.5 (default)"] {
+        for catalog in [false, true] {
+            let (seen, mut app) = written();
+            let (root, cx, sent) = embedding(&mut app);
+            that_switches(&root, cx);
+            defaults_to_sonnet(&root, model, catalog, cx);
+            let shown = of_2(&[message_input_2("i", json!({"pickers": true}))]);
+            let view = showing(&root, &sent, shown, cx);
+            let of = format!("{model}, by Claude Code's list: {catalog}");
+
+            seen.clear();
+            let button = control(&view, "model", "i", cx);
+            click(&root, button, cx);
+            let row = |row: &'static str, cx: &mut VisualTestContext| {
+                let at = cx.debug_bounds(row).expect("its list is open");
+                assert_eq!(at.size.height, px(32.), "{of}: {row}");
+                at
+            };
+            row("choice-0", cx);
+            let sonnet = row("choice-1", cx);
+            assert!(cx.debug_bounds("choice-2").is_none(), "{of}");
+            let badge = cx.debug_bounds("choice-default-1").expect("the badge on Sonnet");
+            assert!(badge.left() > sonnet.left() && badge.right() < sonnet.right(), "{of}");
+            assert!(badge.top() >= sonnet.top() && badge.bottom() <= sonnet.bottom(), "{of}");
+            assert!(cx.debug_bounds("choice-default-0").is_none(), "{of}");
+            assert!(seen.drew("既定"), "{of}");
+
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+            assert!(cx.debug_bounds("choice-0").is_none(), "{of}");
+            let button = control(&view, "effort", "i", cx);
+            click(&root, button, cx);
+            for level in ["choice-0", "choice-1", "choice-2"] {
+                row(level, cx);
+            }
+        }
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#851 (28): from a session on its default, the model that stands for is not switched to, though it was
+/// picked while the session used another; from another, that model itself is sent.
+#[test]
+fn a_message_box_does_not_switch_a_session_on_its_default_to_the_model_of_that() {
+    for (model, to) in [("Sonnet 5.5 (default)", Value::Null), ("Opus 5.5", json!("sonnet"))] {
+        for catalog in [false, true] {
+            let mut app = TestAppContext::single();
+            let (root, cx, sent) = embedding(&mut app);
+            that_switches(&root, cx);
+            defaults_to_sonnet(&root, "Opus 5.5", catalog, cx);
+            let shown = of_2(&[message_input_2("i", json!({"pickers": true}))]);
+            let view = showing(&root, &sent, shown, cx);
+            let button = control(&view, "model", "i", cx);
+            click(&root, button, cx);
+            let sonnet = cx.debug_bounds("choice-1").expect("its list is open");
+            click(&root, sonnet, cx);
+
+            uses(&root, model, cx);
+            redraw(&root, cx);
+            let field = control(&view, "field", "i", cx);
+            click(&root, field, cx);
+            cx.simulate_input("進めて");
+            cx.simulate_keystrokes("enter");
+            let wire = next(&sent, "session.input");
+            assert_eq!(wire["model"], to, "{model}, by Claude Code's list: {catalog}");
+        }
+    }
+}
+
 /// What is picked in a view's message box is what the session's own screen has picked, open or not.
 #[gpui::test]
 fn what_is_picked_belongs_to_the_session(app: &mut TestAppContext) {
@@ -1177,3 +1311,6 @@ fn what_is_picked_belongs_to_the_session(app: &mut TestAppContext) {
     let picked = root.read_with(cx, |root, _| root.detail_ref().unwrap().picks.model.clone());
     assert_eq!(picked.as_deref(), Some("sonnet"));
 }
+
+/// What may not have been sent from a view's message box (4rtofl/Gasho.GPUI#861).
+mod unsent;
