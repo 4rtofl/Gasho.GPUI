@@ -11,8 +11,6 @@ settings-title = Settings
 settings-none-found = No matching settings.
 # Over the agents, each with the model and Effort its new sessions start with.
 settings-agents-heading = Defaults for new sessions
-# Beside a heading: the settings under it are kept on the Gasho server.
-settings-every-device = Same on every device
 
 ## 一般
 
@@ -24,7 +22,7 @@ settings-general-value-off = Send with Ctrl+Enter: Off
 settings-general-words = send with Ctrl+Enter new line break Return
 
 settings-ctrl-enter-send = Send with Ctrl+Enter
-settings-ctrl-enter-send-description = When on, Enter starts a new line in the message box, and Ctrl+Enter (⌘+Enter on macOS) sends. When off, Enter sends, and Shift+Enter starts a new line.
+settings-ctrl-enter-send-description = When on, Enter starts a new line in the message box, and Ctrl+Enter (⌘+Enter on macOS) sends. When off, Enter sends, and Shift+Enter starts a new line. This setting is for this device only.
 settings-ctrl-enter-send-not-saved = Couldn’t save how messages are sent. { $error }
 
 ## 表示
@@ -34,11 +32,20 @@ settings-display = Display
 settings-display-value = Conversation text { $size }px
 # What 「設定を探す」 finds 「表示」 by, never shown.
 settings-display-words = conversation text size font sample reset to default
-# Beside a heading: the settings under it are kept on this device.
-settings-this-device = This device only
+
+settings-theme = Theme
+settings-theme-description = The colors of the whole screen. Until you pick a theme, the colors are those of the theme plugin you have enabled. This setting is for this device only.
+# Gasho's own theme. The others go by their names, the same in every language.
+settings-theme-gasho = Gasho (default)
+settings-theme-not-saved = Couldn’t save the theme. { $error }
+# On the card of a theme plugin, on the plugins screen.
+settings-theme-plugin-note = You can pick a theme in Settings, under “Display”.
+# What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
+settings-theme-words = theme color scheme colors
 
 settings-text-size = Conversation text size
-settings-text-size-description = The text of the conversation on the session screen. The message box stays the same.
+# In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
+settings-text-size-description = The text of the conversation on the session screen. The message box stays the same. This setting is for this device only.
 # Right after the size, such as 14px.
 settings-text-size-standard = { " " }(default)
 settings-text-size-reset = Reset to default
@@ -53,6 +60,11 @@ settings-sample-cause = The cause was the condition that disables the button. An
 settings-sample-trimmed = Spaces before and after the address are now removed before the check
 settings-sample-tested = Added a test of `LoginForm`
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+# What it is read out as.
+settings-about = About { $title }
+
 ## 通知
 
 settings-notifications = Notifications
@@ -66,14 +78,14 @@ settings-notifications-off = Off
 settings-notifications-words = bell desktop notifications notify on this device notifications on Home done waiting for you ready for input error
 
 settings-notify = Notify on this device
-settings-notify-description = While Gasho is running, system notifications show only the session’s name and the kind of notification, never what the conversation says. This device isn’t notified while Gasho is in front.
+settings-notify-description = While Gasho is running, system notifications show only the session’s name and the kind of notification, never what the conversation says. This device isn’t notified while Gasho is in front. This setting is for this device only.
 settings-notify-choose = Turn this on to choose what you’re notified about.
 settings-notify-not-saved = Couldn’t save the notification settings. { $error }
 # { $why }: what the OS says.
 settings-notify-not-shown = Couldn’t show a notification on this device: { $why }
 
 settings-home-notify = Notifications on Home
-settings-home-notify-description = The kinds shown in the list on Home, in the number beside “Home”, and on the bells in the sidebar and the tabs. The same on every device. Notifications of the kinds you turn off are still kept. “Notify on this device” decides which ones reach this device.
+settings-home-notify-description = The kinds shown in the list on Home, in the number beside “Home”, and on the bells in the sidebar and the tabs. Notifications of the kinds you turn off are still kept. “Notify on this device” decides which ones reach this device. The same on every device.
 
 # The kinds of notification, and when each comes (src/notify.rs).
 settings-notify-done = Done
@@ -98,15 +110,15 @@ settings-qwen-words = default agent model Effort no thinking
 
 settings-default-agent = Make this the default agent
 # 「＋」 is the button that starts a session.
-settings-default-agent-claude = “+” starts Claude Code. This turns off when you make another agent the default.
-settings-default-agent-other = “+” starts { $agent }, or Claude Code on a working server that can’t use { $agent }. Turn this off to go back to Claude Code.
+settings-default-agent-claude = “+” starts Claude Code. This turns off when you make another agent the default. The same on every device.
+settings-default-agent-other = “+” starts { $agent }, or Claude Code on a working server that can’t use { $agent }. Turn this off to go back to Claude Code. The same on every device.
 
-settings-claude-model-description = The model for new Claude Code sessions, whether started from the screen, a plugin, or gasho-daemon session launch. After a session starts, you can switch its model in the message box. Not used when you reopen or fork a session.
-settings-claude-effort-description = The Effort for new Claude Code sessions. If the model doesn’t have it, the session starts with the closest one the model has. Not used when you reopen or fork a session.
+settings-claude-model-description = The model for new Claude Code sessions, whether started from the screen, a plugin, or gasho-daemon session launch. After a session starts, you can switch its model in the message box. Not used when you reopen or fork a session. The same on every device.
+settings-claude-effort-description = The Effort for new Claude Code sessions. If the model doesn’t have it, the session starts with the closest one the model has. Not used when you reopen or fork a session. The same on every device.
 # Of an agent whose gasho-daemon leaves out an Effort the model does not have (Codex).
-settings-agent-model-description = The model and Effort for new { $agent } sessions, whether started from the screen, a plugin, or gasho-daemon session launch. If { $agent } on the working server doesn’t have one of them, the session starts without it and says so on the screen. Not used when you reopen or fork a session.
+settings-agent-model-description = The model and Effort for new { $agent } sessions, whether started from the screen, a plugin, or gasho-daemon session launch. If { $agent } on the working server doesn’t have one of them, the session starts without it and says so on the screen. Not used when you reopen or fork a session. The same on every device.
 # Of one whose gasho-daemon takes a near one instead (Antigravity, Qwen Code).
-settings-agent-model-description-near = The model and Effort for new { $agent } sessions, whether started from the screen, a plugin, or gasho-daemon session launch. If { $agent } on the working server doesn’t have the model, the session starts without it. If the model doesn’t have the Effort, the closest one is used. Either way, the screen says so. Not used when you reopen or fork a session.
+settings-agent-model-description-near = The model and Effort for new { $agent } sessions, whether started from the screen, a plugin, or gasho-daemon session launch. If { $agent } on the working server doesn’t have the model, the session starts without it. If the model doesn’t have the Effort, the closest one is used. Either way, the screen says so. Not used when you reopen or fork a session. The same on every device.
 
 # Under 「既定」 among the models: what the agent itself is set to is used.
 settings-model-own = As set in { $agent } on the working server
@@ -155,7 +167,7 @@ settings-sidebar-words = worktree headings your own statuses sidebar items reord
 
 # How the items show: with their names, or as tiles with their icon alone.
 settings-item-look = How sidebar items show
-settings-item-look-description = How the items at the top of the sidebar show, from Home to Settings.
+settings-item-look-description = How the items at the top of the sidebar show, from Home to Settings. This setting is for this device only.
 settings-item-look-names = With names
 # Beside 名前も出す.
 settings-item-look-standard = (default)
@@ -165,7 +177,7 @@ settings-item-look-not-saved = Couldn’t save how sidebar items show. { $error 
 settings-item-look-words = how sidebar items show with names icons only tiles
 
 settings-items = Sidebar items
-settings-items-description = Drag or use ↑↓ to reorder. Turn off an item a plugin added to hide it from the sidebar; you can still open it from “More tools” above “Settings”.
+settings-items-description = Drag or use ↑↓ to reorder. Turn off an item a plugin added to hide it from the sidebar; you can still open it from “More tools” above “Settings”. The same on every device.
 settings-items-reset = Restore original order
 settings-items-drag = Drag to reorder
 # { $item }: the item's name.
@@ -184,14 +196,13 @@ settings-items-more-empty = Appears only when items are hidden
 settings-items-last = Always last
 
 settings-headings = Worktree headings
-# 「手で決めた状態」 is one of the ways to group the worktrees, in the menu of their list in the sidebar.
-settings-headings-description = The headings used when the sidebar groups worktrees by “Your own statuses”. The same on every device.
+# 「手で決めた状態」 is one of the ways to group the worktrees, in the menu of their list in the sidebar, and 「その他」
+# the last heading, of the worktrees put under none.
+settings-headings-description = The headings used when the sidebar groups worktrees by “Your own statuses”. To see them in this order, open the ▤ menu of the sidebar’s worktree list and group by “Your own statuses”. Drag a worktree onto a heading to put it there. Worktrees you haven’t put under a heading, and those whose heading was deleted, are listed under “Other” at the end. The headings, and the worktrees under them, are the same on every device.
 settings-headings-count = { $count ->
     [one] { $count } heading
    *[other] { $count } headings
 }
-# 「その他」 is the last heading, of the worktrees put under none.
-settings-headings-help = To see the headings in this order, open the ▤ menu of the sidebar’s worktree list and group by “Your own statuses”. Drag a worktree onto a heading to put it there. Worktrees you haven’t put under a heading, and those whose heading was deleted, are listed under “Other” at the end. The headings, and the worktrees under them, are the same on every device.
 settings-headings-none = No headings yet. Every worktree is listed under “Other”.
 settings-headings-add = Add heading
 settings-headings-delete = Delete
@@ -205,15 +216,12 @@ settings-move-down = Move down
 settings-plugins = Plugins
 # What 「設定を探す」 finds 「プラグイン」 by, besides the plugins' names and their settings', never shown.
 settings-plugins-words = plugin settings
-# Under a plugin's name.
-settings-plugin-description = The plugin’s settings.
 
 ## バージョン
 
 settings-versions = Versions
 # What 「設定を探す」 finds 「バージョン」 by, never shown.
 settings-versions-words = versions gasho-hub gasho-daemon gasho-gpui plugin API copy update
-settings-versions-description = The versions of Gasho running now. When you report a problem, copy them all and paste them in.
 settings-versions-hub = Gasho server (gasho-hub)
 settings-versions-build = App build
 settings-versions-plugin-api = Plugin API

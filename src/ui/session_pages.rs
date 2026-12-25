@@ -11,6 +11,7 @@
 //! `components/skill-tags.tsx` shows them (4rtofl/Gasho.Epic#322, #405).
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::automation::{Automation, AutomationRun, event_text, month_day_time};
 use gasho_gpui::i18n;
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
@@ -1190,7 +1191,7 @@ pub(super) fn render(
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| this.swipe_pages(event, window, cx)))
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 // A swipe sideways does not scroll it down, as a browser's.
                 .restrict_scroll_to_axis()
                 .child(column(
@@ -2976,7 +2977,7 @@ pub(super) fn turn_sheet(
     // The list shows the times of day only, which a later time does not change.
     let clock = Clock::new(now_ms());
     let list = turn_list(&pages.turns, &states, detail, query.clone(), Some(layer), &clock, cx);
-    let most = window.viewport_size().height * 0.75;
+    let most = super::touch::room(window).height * 0.75;
     // `y: "100%"`, of its own height as it was laid out last; before that, of the most it can be, which is below the
     // window too.
     let down = sheet.tall.get().unwrap_or(most) * sheet.down.value(now) + px(sheet.pulled.value(now));
@@ -2996,7 +2997,7 @@ pub(super) fn turn_sheet(
                     this.let_go_turn_sheet(event.position, window, cx);
                 }),
             )
-            .child(
+            .child(super::touch::to_edges(
                 div()
                     .id("turn-sheet-backdrop")
                     .debug_selector(|| "turn-sheet-backdrop".into())
@@ -3008,7 +3009,8 @@ pub(super) fn turn_sheet(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| this.close_turn_list(window, cx)),
                     ),
-            )
+                px(0.),
+            ))
             .child(
                 div()
                     .absolute()
@@ -3108,7 +3110,7 @@ fn turn_list(
                 .track_scroll(&paging.list_scroll)
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .px(px(6.))
                 .pb_2()
                 .children(rows.into_iter().map(|i| {
@@ -4459,19 +4461,19 @@ mod layer_tests {
         assert_eq!(row.size.width, card.size.width - px(2.));
     }
 
-    // gasho-web's session screen says these under what is over the page's foot, the box or the card in its place.
+    // 4rtofl/Gasho.GPUI#882: in the one bubble over the card, as over the box.
     #[test]
-    fn the_session_s_state_and_the_inputs_that_may_not_have_been_sent_are_under_the_card_too() {
+    fn the_session_s_state_and_the_inputs_that_may_not_have_been_sent_are_over_the_card_too() {
         let mut cx = TestAppContext::single();
         let (root, cx) = paged_with(
             &mut cx,
             json!({"status": "waiting", "permissionRequests": [{"id": "p1", "toolName": "Bash", "input": "{}"}]}),
         );
-        fn under(cx: &mut VisualTestContext, name: &'static str) -> bool {
+        fn over(cx: &mut VisualTestContext, name: &'static str) -> bool {
             cx.run_until_parked();
             let card = cx.debug_bounds("carded-box").expect("the card");
             cx.debug_bounds(name)
-                .is_some_and(|line| line.top() >= card.bottom() && line.size.height > px(0.))
+                .is_some_and(|mark| mark.bottom() < card.top() && mark.size.height > px(0.))
         }
         let change = |cx: &mut VisualTestContext, change: &dyn Fn(&mut Live)| {
             root.update(cx, |root, cx| {
@@ -4481,19 +4483,23 @@ mod layer_tests {
                 cx.notify();
             });
         };
-        assert!(!under(cx, "session-status") && !under(cx, "composer-unsent"));
+        assert!(!over(cx, "bubble-state") && !over(cx, "bubble-unsent"));
 
         change(cx, &|live| live.machines.list[0].connected = false);
-        assert!(under(cx, "session-status"), "the working server is offline");
+        assert!(over(cx, "bubble-state"), "the working server is offline");
         change(cx, &|live| {
             live.machines.list[0].connected = true;
             live.machines.list[0].sessions[0].pending_inputs = 1;
         });
-        assert!(under(cx, "session-status"), "an input waits");
+        assert!(over(cx, "bubble-state"), "an input waits");
         change(cx, &|live| {
             live.detail.as_mut().unwrap().error = Some("できない理由".into());
         });
-        assert!(!under(cx, "session-status"), "the error in its place, said by the card");
+        assert!(
+            !over(cx, "bubble-state") && over(cx, "bubble-failed"),
+            "the error in its place"
+        );
+        change(cx, &|live| live.detail.as_mut().unwrap().error = None);
 
         root.update(cx, |root, cx| {
             root.sending_inputs
@@ -4501,7 +4507,7 @@ mod layer_tests {
             root.clear_inflight_inputs();
             cx.notify();
         });
-        assert!(under(cx, "composer-unsent"));
+        assert!(over(cx, "bubble-unsent"));
     }
 
     // gasho-web's `placeholder`: what sending does on the page shown.
@@ -4646,7 +4652,9 @@ mod layer_tests {
         // Not among what waits, as it shows as its page.
         root.read_with(cx, |root, _| {
             let pending = &root.pending_inputs[&("m1".to_owned(), "s1".to_owned())];
-            assert!(super::super::composer::waiting_rows(pending, None, gasho_gpui::state::CLAUDE, 4).is_empty());
+            assert!(
+                super::super::composer::waiting_rows(pending, None, gasho_gpui::state::CLAUDE, 4, false).is_empty()
+            );
         });
 
         // Typed into the session: Claude is to work on it.

@@ -8,22 +8,16 @@
 
 composer-model-default-on = nanpa wan ({ $model })
 composer-model-default-note = lawa sona nanpa wan pi ilo Claude Code. ona li pona
-# { $ago }: how long ago, such as 3 hours ago.
-composer-model-default-note-checked = lawa sona nanpa wan pi ilo Claude Code. ona li pona (mi lukin: { $ago })
 composer-model-opus-note = tawa pali suli, tawa pali ale
 composer-model-fable-note = tawa pali pi wawa mute
 composer-model-sonnet-note = tawa pali lili pona
 composer-model-haiku-note = tawa toki seme lili. ona li tawa wawa
 composer-model-now = lawa sona pi tenpo ni
-composer-model-now-note = tenpo pali ni li kepeken e lawa sona ni
 composer-model-api-note = lawa sona API (sina ken ala ante e ona)
 
 ## Other models, the effort level and the tools, over their buttons (src/ui/pickers.rs)
 
 composer-model-others = lawa sona ante
-# A badge on what the session uses now, and on a tool it has on.
-composer-now = tenpo ni
-composer-tool-on-now = open
 composer-switches-on-send = sina pana la mi ante
 # { $names }: the model and the effort level picked, or one of them.
 composer-switches-on-send-to = sina pana la mi ante tawa { $names }
@@ -35,8 +29,6 @@ composer-effort-max = o sona pi suli ale
 composer-effort-and-ultracode = Effort en Ultracode
 composer-tools-heading = ilo luka
 composer-tools-both = Ultracode en Fast
-composer-ultracode-note = pali ale la jan ilo mute li pali (tenpo pali ni taso)
-composer-fast-note = toki li kama wawa (tenpo pali ni taso. ona li kepeken e mani)
 
 ## The message box
 
@@ -62,15 +54,13 @@ composer-hint-send = { $keys }: o pana
 composer-hint-run = { $keys }: o pali e nimi lawa
 composer-hint-break = { $keys }: linja sin
 composer-hint-not-started-here = ilo Gasho li open ala e tenpo pali ni. tan ni la sina ken ala pana
-composer-not-sent = mi ken ala pana. toki sina li lon poki sitelen.
-composer-too-long = toki li suli ike
+composer-too-long = toki li suli ike. ona li ken jo e sitelen 20,000 taso.
 composer-waiting-to-send = pana kama { $count }. pali li pini la mi pana e ona kepeken nasin.
-composer-question-not-arrived = toki seme ni li kama ala tawa ilo Gasho. o pana e sona lon ilo sitelen anu ilo Anthropic. (toki seme la ilo gasho-daemon li open sin anu tenpo li pini anu tenpo pali li open lon nanpa pini la ni li kama)
-composer-waiting-elsewhere = ona li awen e sina. o pana e sona lon ilo sitelen anu ilo Anthropic.
-# After a note that a message may not have been sent: two buttons.
+composer-waiting-elsewhere = sina ken ala pana e sona lon ilo Gasho. o pana e ona lon ilo sitelen anu ilo Anthropic.
+composer-unsent = linja li pakala. mi sona ala e ni: wile pini sina li kama ala kama.
+# After it, the button that does so.
 composer-unsent-put-back = o tawa poki sitelen
 composer-unsent-put-back-of = o tawa poki sitelen (awen { $count })
-composer-unsent-dismiss = o len
 
 ## Attachments (src/attachment.rs)
 
@@ -101,6 +91,7 @@ composer-waiting-until-done = pali li pini la mi pana
 # { $turn }: the number of the turn it will begin.
 composer-waiting-until-done-turn = pali li pini la mi pana · ona li kama nanpa { $turn }
 composer-waiting-for-step = wan pali ni li pini la ona li kama · sina ken ala weka e ona
+composer-waiting-until-step = wan pali ni li pini la ona li kama
 composer-waiting-for-answer = sina pana e sona la ona li kama
 composer-waiting-to-join = ona li kama lon pali pi wile pini
 
@@ -111,6 +102,7 @@ composer-schedule = o pana lon tenpo kama
 # { $date }: a month and a day (time-month-day). This is the { $time } of the texts below.
 composer-schedule-at = { $date }, { $hour }:{ $minute }
 composer-schedule-sends = mi pana lon { $time }
+composer-schedule-sends-note = mi pana lon { $time }. sina len e ilo Gasho la mi awen pana.
 composer-schedule-failed = mi ken ala pana lon { $time }
 composer-schedule-change = o ante
 composer-schedule-cancel = o pana ala
@@ -124,7 +116,6 @@ composer-schedule-not-canceled = mi ken ala weka e ona.
 # The dialog that picks the time.
 composer-schedule-heading = pana lon tenpo kama
 composer-schedule-edit-heading = o ante e tenpo pana
-composer-schedule-note = tenpo ni la ilo gasho-daemon li pana e toki tawa tenpo pali ni. sina len e ilo Gasho la ona li awen pana.
 composer-schedule-time = tenpo
 composer-schedule-pick-later = sina ken ala wile e tenpo pini.
 composer-schedule-confirm = o pona
@@ -172,7 +163,7 @@ composer-question-bubble = ✋toki seme
 
 composer-terminal-badge = o pana e sona lon ilo sitelen
 composer-terminal-expired = tenpo pi toki seme li pini. ilo Gasho li ken ala pana e sona. o pana e ona lon ilo sitelen.
-composer-terminal-undelivered = toki seme ni li kama ala tawa ilo Gasho. o pana e sona lon ilo sitelen.
+composer-terminal-undelivered = toki seme ni li kama ala tawa ilo Gasho. tan ni la sina ken ala pana e sona lon ilo Gasho. o pana e ona lon ilo sitelen.
 composer-terminal-unanswerable = ilo Gasho li ken ala pana e sona tawa toki seme ni. o pana e ona lon ilo sitelen.
 # Over the command.
 composer-terminal-attach = o pali e nimi lawa ni lon ilo pali. ilo sitelen pi tenpo pali ni li open (Ctrl+]: o tawa selo).

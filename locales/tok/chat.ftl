@@ -50,7 +50,9 @@ chat-keep-session = o awen e tenpo pali lon kulupu
 
 # { $server }: a working server's name.
 chat-server-outdated = ilo gasho-daemon lon { $server } li ken ala open e toki musi. o sin e ilo gasho-daemon.
-chat-server-part-stopped = { $server } la wan daemon pi ilo Just Chat li pali ala.
+chat-server-part-stopped = ilo Just Chat li pali ala lon { $server }.
+# The button beside it, in the band over the page.
+chat-open-plugins = o open e lipu pi ilo sin
 chat-server-cannot = ilo pali ni li ken ala open e toki musi.
 chat-no-server = ilo pali ala li ken open e toki musi. o sin e ilo gasho-daemon.
 chat-daemon-cannot = ilo gasho-daemon ni li ken ala open e toki musi.

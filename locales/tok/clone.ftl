@@ -7,10 +7,7 @@
 ## The form that starts a session
 
 clone-launch-title = o open e tenpo pali sin
-clone-launch-note = tenpo pali li open lon ilo pali. sina ken sitelen tan ilo Gasho.
-# { $command }: claude --remote-control, in the font of code.
-clone-launch-note-claude = { $command } li open lon ilo pali. sina ken sitelen tan ilo Gasho, li ken lawa tan ilo Anthropic.
-clone-launch-no-server = ilo pali ala li ken open. ilo pali o linja, o ken pali e ilo sitelen pi tenpo pali (o lukin e ilo sitelen lon doctor pi ilo gasho-daemon).
+clone-launch-no-server = ilo pali ala li ken open e tenpo pali. ilo pali o linja, o ken pali e ilo sitelen pi tenpo pali (o lukin e ilo sitelen lon doctor pi ilo gasho-daemon).
 # Over the field that picks one.
 clone-launch-server = ilo pali
 clone-launch-name = nimi (ken)

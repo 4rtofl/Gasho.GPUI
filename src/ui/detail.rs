@@ -6,6 +6,7 @@
 //! column in the middle, the message box floating under it, and the footer.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
 use gasho_gpui::i18n;
@@ -456,7 +457,6 @@ pub struct UnsentView {
     pub count: usize,
     /// The first has a text, or files the box takes now: 入力欄に戻す is enabled.
     pub can_put_back: bool,
-    pub unread: bool,
 }
 
 /// What the "/" list shows (gasho-web's `matches` and `commandsNote`): the skills the name typed could be, each with
@@ -484,8 +484,7 @@ pub struct View<'a> {
     /// The emoji the ":" list shows, while it shows, and how long the name typed is (to underline it in theirs).
     pub emoji: Option<(Vec<emoji::Match>, usize)>,
     pub pending: &'a [Pending],
-    /// The inputs of the open session that may not have been sent ([`super::Unsent`]): how many, whether the first has
-    /// a text to put back, and whether it was sent before the first entry of the conversation read.
+    /// The inputs of the open session that may not have been sent ([`super::Unsent`]).
     pub unsent: Option<UnsentView>,
     pub outside_banner: Option<OutsideBanner>,
     /// The field of the list of the turns: the conversation shows a turn at a time where it has its turns (the session
@@ -660,7 +659,10 @@ pub(super) fn render_conversation(
             )
         });
     if paged {
-        return conversation.child(composer);
+        return match super::touch::prompt::area() {
+            Some(area) => conversation.relative().child(area).child(composer),
+            None => conversation.child(composer),
+        };
     }
     let known = detail.composer_height;
     let root = cx.entity().downgrade();
@@ -703,7 +705,10 @@ pub(super) fn render_conversation(
             .absolute()
             .inset_0(),
         );
-    conversation.relative().child(footer)
+    conversation
+        .relative()
+        .children(super::touch::prompt::area())
+        .child(footer)
 }
 
 /// How far the conversation goes on under the message box's top: [`PAGE_UNDER_COMPOSER`] while it is shown in pages
@@ -1147,7 +1152,7 @@ fn render_transcript(
         .track_scroll(&detail.scroll)
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .flex()
         .flex_col()
         .items_center()
@@ -1406,7 +1411,8 @@ fn render_sent_prompts(
                     .bounds_for_item(row)
                     .expect("sent prompt is a transcript row");
                 (row.top() - viewport.top(), row.bottom() - viewport.top())
-            });
+            })
+            .filter(|_| !super::touch::prompt::fills());
             if reading.is_none() && open {
                 let root = root.clone();
                 cx.defer(move |cx| {
@@ -1513,7 +1519,9 @@ fn render_sent_prompts(
             window.defer_draw(
                 overlay,
                 point(bounds.left() + (bounds.size.width - width) / 2., pill_top),
-                1,
+                // On a device used by touch, what opens over the message box reaches it once the keyboard is up, and is
+                // drawn over it.
+                if super::touch::on() { 0 } else { 1 },
                 None,
             );
 
@@ -1523,13 +1531,13 @@ fn render_sent_prompts(
             // Radix's menu, `sideOffset={6}` under the pill and `align="center"` on it, kept 12px inside the window
             // (`collisionPadding={12}`): `w-[min(36rem,calc(100vw-24px))]`,
             // `max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))]`.
-            let window_size = window.viewport_size();
-            let menu_width = px(576.).min(window_size.width - px(24.)).max(px(0.));
+            let seen = super::touch::visible(window);
+            let menu_width = px(576.).min(seen.size.width - px(24.)).max(px(0.));
             let menu_top = pill_top + pill_height + px(6.);
-            let max_height = px(384.).min(window_size.height - menu_top - px(12.)).max(px(0.));
+            let max_height = px(384.).min(seen.bottom() - menu_top - px(12.)).max(px(0.));
             let menu_left = (bounds.left() + (bounds.size.width - menu_width) / 2.)
-                .min(window_size.width - px(12.) - menu_width)
-                .max(px(12.));
+                .min(seen.right() - px(12.) - menu_width)
+                .max(seen.left() + px(12.));
             let current = sent.len() - 1 - active;
             let dismiss_root = root.clone();
             let face = div()
@@ -1555,10 +1563,11 @@ fn render_sent_prompts(
                         }
                     })
                     .id("sent-prompts-menu")
+                    .debug_selector(|| "sent-prompts-menu".into())
                     .flex()
                     .flex_col()
                     .max_h(max_height)
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&list)
                     .p_1p5()
                     // The face draws the border: this keeps its place.
@@ -2656,7 +2665,7 @@ fn shell_card(
                     div()
                         .id(SharedString::from(key.to_owned()))
                         .max_h(px(320.))
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .track_scroll(&scroll)
                         .px(px(14.))
                         .py(px(10.))
@@ -2764,7 +2773,7 @@ fn render_compaction(
                     .id(SharedString::from(format!("{key}-body")))
                     .debug_selector(|| "compaction-summary".into())
                     .max_h(px(384.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&scroll)
                     .px(px(14.))
                     .py(px(10.))
@@ -2828,6 +2837,11 @@ pub(super) fn result_label(content: &str, is_error: bool) -> String {
     } else {
         i18n::text_with("conversation-tool-result", count)
     }
+}
+
+/// How many calls the line they are folded into stands for: "ツール 1234 回", its digits not grouped as a result's length is.
+fn calls_label(count: usize) -> String {
+    i18n::text_with("conversation-tools", [("count", i18n::plain(count))])
 }
 
 /// A labelled part of a fold: a call's input, or its result.
@@ -3087,7 +3101,7 @@ fn tools_fold(
                         .debug_selector(|| "tools-count".into())
                         .flex_none()
                         .tabular_nums()
-                        .child(i18n::text_with("conversation-tools", [("count", calls.len().into())])),
+                        .child(calls_label(calls.len())),
                 )
                 .when_some(latest.filter(|_| !open), |b, latest| {
                     b.child(
@@ -3308,7 +3322,7 @@ pub(super) fn fold_text(id: String, text: &str, picks: &TextPicks, scale: f32) -
     div()
         .id(id)
         .max_h(px(320.))
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&scroll)
         .font_family(MONO)
         .text_size(chat_px(11., scale))
@@ -4119,15 +4133,18 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         });
     enter::backdrop(
         "viewer-backdrop",
-        div()
-            .id("viewer")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .flex_col()
-            .text_color(rgb(0xffffff))
-            .child(enter::fade_in("viewer-enter", shown)),
+        super::touch::to_edges(
+            div()
+                .id("viewer")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .text_color(rgb(0xffffff))
+                .child(enter::fade_in("viewer-enter", shown)),
+            px(0.),
+        ),
         rgba(0x000000e6),
     )
 }
@@ -5232,6 +5249,12 @@ pub(super) mod layer_tests {
             self.0.lock().expect("not poisoned").iter().any(|line| line == text)
         }
 
+        /// Whether a line with `part` in it was drawn.
+        #[cfg(feature = "canary")]
+        pub(in crate::ui) fn says(&self, part: &str) -> bool {
+            (self.0.lock().expect("not poisoned").iter()).any(|line| line.contains(part))
+        }
+
         /// Forgets what was drawn so far.
         pub(in crate::ui) fn clear(&self) {
             self.0.lock().expect("not poisoned").clear();
@@ -5900,6 +5923,7 @@ mod tests {
             ]
         );
         assert_eq!(parts(1)[1].0, "結果（1,234 文字）");
+        assert_eq!(calls_label(1234), "ツール 1234 回");
         assert_eq!(parts(2)[1], ("エラー（0 文字）".into(), "（出力なし）".into(), true));
         // An input cut short is shown as it is, and a call without its result says so.
         assert_eq!(

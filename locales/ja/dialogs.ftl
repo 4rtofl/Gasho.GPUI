@@ -62,7 +62,7 @@ dialogs-repo-unregister-failed = 登録を外せませんでした。
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = サイドバーで、ブランチ名の代わりにこの名前を出します。どの端末にも同じ名前が出ます。名前を消すと、ブランチ名に戻ります。
+dialogs-worktree-name-note = 名前を消すと、ブランチ名に戻ります。
 dialogs-worktree-name-clear = 名前を消す
 dialogs-worktree-names-title = { $count } 件の worktree の名前を変更
 dialogs-worktree-names-note = 今の名前（名前が無ければブランチ名）の中の検索文字列を、すべて置換文字列に置き換えます。
@@ -110,8 +110,8 @@ dialogs-bulk-remove-running = 削除しています…（{ $done }/{ $of }）
 ## Ending the Claude Code of the conversations opened outside Gasho
 
 dialogs-end-outside-title = この worktree の会話を Gasho に移しますか？
-dialogs-end-outside-note = Gasho の外（Orca や端末）で開いている次の会話の Claude Code を終了します。
-dialogs-end-outside-working = Gasho の外（Orca や端末）で開いている次の会話の Claude Code を終了します。作業中の会話は、作業が途中で止まります。
+dialogs-end-outside-note = Gasho の外（Orca やターミナル）で開いている次の会話の Claude Code を終了します。
+dialogs-end-outside-working = Gasho の外（Orca やターミナル）で開いている次の会話の Claude Code を終了します。作業中の会話は、作業が途中で止まります。
 dialogs-end-outside-kept = 会話の記録は { $server } に残ります。タブの左の過去の会話から、続けたい会話を Gasho で開き直せます。
 dialogs-end-outside-run = 終了する
 dialogs-end-outside-running = 終了しています…
@@ -158,7 +158,7 @@ dialogs-session-remove-does-claude = 「{ $name }」の Claude Code を終了し
 dialogs-session-remove-stops = 作業の途中で止まります。
 dialogs-session-remove-unsent = 送信待ちの { $count } 件は送りません。
 dialogs-session-remove-kept = 会話の記録は { $server } に残ります。タブの左の過去の会話から開き直せます。
-dialogs-session-remove-kept-terminal = 会話の記録は { $server } に残ります。端末で { $command } を使うと開き直せます。
+dialogs-session-remove-kept-terminal = 会話の記録は { $server } に残ります。ターミナルで { $command } を使うと開き直せます。
 dialogs-session-remove-kept-codex = 会話は Codex に残り、{ $server } の codex resume で開けます。
 dialogs-session-remove-kept-agent = 会話は { $server } の { $agent } に残ります。タブの左の過去の会話から開き直せます（送った画像は戻りません）。
 

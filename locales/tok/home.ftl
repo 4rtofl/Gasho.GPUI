@@ -50,9 +50,6 @@ home-session-tokens-without = tenpo pali ni li kepeken e nimi lili ni (jan ilo l
 # What a waiting session waits for, where there is little room, and in words.
 home-needs-permission = wile ken
 home-needs-answer = wile sona
-home-waits-for-answer = ona li awen e sona pana sina
-home-waits-for-plan = ona li wile e ni: sina ken e nasin pali
-home-waits = ona li wile e sina
 
 ## The notifications
 
@@ -73,7 +70,7 @@ home-tokens-output = pana
 home-tokens-cache-write = pana tawa poki awen
 home-tokens-cache-read = lukin tan poki awen
 home-tokens-cache-read-note = lukin tan poki awen li ni: tenpo ale la jan ilo li lukin sin e toki pini.
-home-heatmap = sitelen pi nimi lili
+home-heatmap = mute kepeken pi nimi lili
 home-heatmap-loading = mi lukin…
 home-heatmap-none = jan ilo li kepeken ala e nimi lili. sina kepeken e ona lon tenpo pali Gasho la mute pi tenpo suno ale li kama lon ni.
 home-heatmap-outdated = ilo gasho-daemon ala li pana e mute pi nimi lili. sina sin e ilo gasho-daemon la ona li kama lon ni.

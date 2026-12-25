@@ -62,7 +62,7 @@ dialogs-repo-unregister-failed = pakala. mi awen jo e ona.
 
 ## Naming a worktree, and several at once
 
-dialogs-worktree-name-note = nimi ni li lon poka. nimi palisa li len. nimi li sama lon ilo ale. nimi li weka la nimi palisa li kama sin.
+dialogs-worktree-name-note = nimi li weka la nimi palisa li kama sin.
 dialogs-worktree-name-clear = o weka e nimi
 dialogs-worktree-names-title = o ante e nimi pi worktree { $count }
 dialogs-worktree-names-note = toki alasa li lon nimi la toki sin li kama lon ma ona (nimi li lon ala la mi lukin e nimi palisa).

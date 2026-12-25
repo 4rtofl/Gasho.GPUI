@@ -10,6 +10,7 @@
 
 use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
 use gasho_gpui::i18n;
@@ -28,8 +29,9 @@ use super::super::sidebar::{button_row, item_row, slot};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
     EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
-    SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600, border,
+    SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600,
 };
+use super::super::touch;
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::{
     EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_model_name, offers, scrolled_page, sections,
@@ -79,14 +81,6 @@ impl Category {
     }
 }
 
-/// Where a category's settings are kept, beside its heading: this device only, or gasho-hub (the same for every one).
-pub(super) fn this_device() -> SharedString {
-    i18n::text("settings-this-device").into()
-}
-pub(super) fn every_device() -> SharedString {
-    i18n::text("settings-every-device").into()
-}
-
 /// neutral-600: the tiles of 「一般」 and 「バージョン」.
 const NEUTRAL_600: u32 = 0x525252;
 
@@ -120,7 +114,6 @@ pub(super) struct Row {
     pub(super) value: String,
     /// 「既定」 on the default agent's row.
     default: bool,
-    pub(super) scope: Option<SharedString>,
     /// What else it is found by, besides its settings' names: the plugins' names and settings.
     words: String,
 }
@@ -164,8 +157,9 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     let default_agent = server
         .and_then(|s| s.default_agent.as_deref())
         .filter(|_| shows_default_agent(live));
-    // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's.
-    let general = gasho_gpui::trial::CTRL_ENTER_SEND.then(|| Row {
+    // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's, and
+    // not on a device used by touch, whose return key always breaks the line.
+    let general = (gasho_gpui::trial::CTRL_ENTER_SEND && !touch::on()).then(|| Row {
         id: Category::General,
         name: i18n::text("settings-general").into(),
         icon: "settings",
@@ -177,7 +171,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         })
         .into(),
         default: false,
-        scope: Some(this_device()),
         words: String::new(),
     });
     let mut rows: Vec<Row> = general.into_iter().collect();
@@ -189,8 +182,11 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: SKY_600,
             value: i18n::text_with("settings-display-value", [("size", size.into())]),
             default: false,
-            scope: Some(this_device()),
-            words: super::super::trial::language_words(),
+            words: [
+                super::super::trial::theme_words(),
+                super::super::trial::language_words(),
+            ]
+            .join(" "),
         },
         Row {
             id: Category::Notify,
@@ -206,7 +202,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                 i18n::text("settings-notifications-off").into()
             },
             default: false,
-            scope: None,
             words: String::new(),
         },
     ]);
@@ -223,7 +218,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: ORANGE_700,
             value: defaults_text(CLAUDE, model.as_deref(), effort),
             default: default_agent == Some(CLAUDE),
-            scope: Some(every_device()),
             words: String::new(),
         });
     }
@@ -255,7 +249,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                         },
                         value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort.as_deref()),
                         default: default_agent == Some(agent),
-                        scope: Some(every_device()),
                         words: String::new(),
                     }
                 }),
@@ -279,8 +272,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: VIOLET_600,
             value,
             default: false,
-            // With the card of how the items show, which this device keeps, each card says where it is kept.
-            scope: (!super::super::trial::ITEM_LOOK).then(every_device),
             words: if super::super::trial::ITEM_LOOK {
                 i18n::text("settings-item-look-words").into()
             } else {
@@ -297,7 +288,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             tile: FUCHSIA_700,
             value: i18n::dotted(plugins.iter().map(|p| p.name())),
             default: false,
-            scope: None,
             words: plugins
                 .iter()
                 .flat_map(|p| {
@@ -314,7 +304,6 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         tile: NEUTRAL_600,
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
         default: false,
-        scope: None,
         words: String::new(),
     });
     rows
@@ -489,19 +478,12 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
         )));
     }
     items.push(
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x_3()
-            .gap_y_1()
-            .child(
-                div()
-                    .tw_text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(shown.name.clone()),
-            )
-            .children(shown.scope.clone().map(scope_chip)),
+        div().flex().flex_wrap().items_center().gap_x_3().gap_y_1().child(
+            div()
+                .tw_text_xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(shown.name.clone()),
+        ),
     );
     let before = items.len();
     items.extend(sections(page, shown.id, cx));
@@ -519,7 +501,7 @@ fn list(page: &Page, rows: &[Row], cx: &Context<Root>) -> AnyElement {
         .flex_1()
         .min_w_0()
         .h_full()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(
             div()
                 .mx_auto()
@@ -738,6 +720,7 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
         .flex()
         .flex_col()
         .gap_1()
+        .children(touch::across("settings-across"))
         .children(
             groups(&found, !query.trim().is_empty())
                 .into_iter()
@@ -817,22 +800,6 @@ fn none_found() -> Div {
         .child(i18n::text("settings-none-found"))
 }
 
-/// Where a category's settings are kept, as a chip beside its heading, or beside a section's title where its category's
-/// sections are kept in different places (gasho-web's `ScopeChip`).
-pub(super) fn scope_chip(scope: SharedString) -> Div {
-    div()
-        .flex_none()
-        .font_weight(FontWeight::NORMAL)
-        .px(px(10.))
-        .py(px(2.))
-        .rounded_full()
-        .border_1()
-        .border_color(border())
-        .tw_text_xs()
-        .text_color(MUTED_FG())
-        .child(scope)
-}
-
 /// A link back, over a page: to the list (「設定」) or to the screen the settings were opened from (「戻る」), a button
 /// the keys come to by `focus` that does `back` (gasho-web's `button`).
 fn back(
@@ -876,7 +843,6 @@ mod tests {
             tile: 0,
             value: value.to_owned(),
             default: false,
-            scope: None,
             words: String::new(),
         }
     }
@@ -1034,11 +1000,11 @@ mod tests {
         });
     }
 
-    // Gasho Canary has 「言語」 in 「表示」 (display-language), and Gasho has not; there 「表示」 is found by its words in
-    // the language used too.
+    // Gasho Canary has 「テーマ」 and 「言語」 in 「表示」 (theme-setting, display-language), and Gasho has not; there 「表示」
+    // is found by its words in the language used too.
     #[cfg(target_os = "linux")]
     #[test]
-    fn the_languages_are_found_in_display() {
+    fn the_themes_and_the_languages_are_found_in_display() {
         use gasho_gpui::i18n::{ENGLISH, JAPANESE, use_language_on_this_thread};
 
         use super::super::super::{Screen, tests::root_for_test};
@@ -1053,12 +1019,22 @@ mod tests {
                     let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
                     ids(&search(&rows, query)).contains(&Category::Display)
                 };
-                for query in ["言語", "Language", "English", "日本語", "toki pona"] {
+                for query in [
+                    "テーマ",
+                    "配色",
+                    "ayu",
+                    "言語",
+                    "Language",
+                    "English",
+                    "日本語",
+                    "toki pona",
+                ] {
                     assert_eq!(in_display(query), cfg!(feature = "canary"), "{query}");
                 }
                 assert!(in_display("会話の文字の大きさ") && !in_display("text size"));
                 use_language_on_this_thread(&ENGLISH);
                 assert!(in_display("text size") && !in_display("会話の文字の大きさ"));
+                assert_eq!(in_display("color scheme"), cfg!(feature = "canary"));
                 use_language_on_this_thread(&JAPANESE);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
@@ -1157,9 +1133,9 @@ mod tests {
         let shown: [(Category, Vec<String>); 8] = [
             (
                 Category::Display,
-                // 「言語」 is Gasho Canary's alone (display-language).
+                // 「テーマ」 and 「言語」 are Gasho Canary's alone (theme-setting, display-language).
                 if cfg!(feature = "canary") {
-                    vec!["language".into(), key(Section::Text)]
+                    vec!["theme".into(), "language".into(), key(Section::Text)]
                 } else {
                     vec![key(Section::Text)]
                 },

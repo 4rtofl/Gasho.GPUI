@@ -8,8 +8,6 @@
 
 accounts-title = nimi jan
 # Under the title, on the accounts' screen.
-accounts-note = ni li nimi jan pi ilo pali ale: Claude Code, Codex, Antigravity, linja API.
-accounts-note-two-agents = ni li nimi jan pi ilo pali ale: Claude Code, Codex.
 accounts-no-machines = ilo pali li lon ala.
 accounts-awaiting-machines = mi awen e kulupu pi ilo pali…
 accounts-no-agents = mi lukin ala e ilo Claude Code, li lukin ala e ilo Codex.

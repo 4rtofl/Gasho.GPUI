@@ -9,6 +9,7 @@
 
 use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -775,7 +776,7 @@ pub(in crate::ui) fn small_note(text: impl Into<SharedString>) -> Div {
 }
 
 pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Root>) -> AnyElement {
-    let window_size = window.viewport_size();
+    let window_size = super::touch::room(window);
     let sidebar_width = px(if root.sidebar.collapsed {
         sidebar::COLLAPSED
     } else {
@@ -826,7 +827,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                         .id("account-list")
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .px_3()
                         .pb_3()
                         .child(panel(root, live, &root.parts.overlays_motion, cx))
@@ -839,15 +840,10 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
 /// The accounts' screen (gasho-web's `AccountsView`, `#/accounts`): the list of the popover, under its title, as a
 /// narrow window's drawer opens it. `narrow`: gasho-web's below `md`, with less room round it.
 pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<Root>) -> AnyElement {
-    let note = i18n::text(if unified() {
-        "accounts-note"
-    } else {
-        "accounts-note-two-agents"
-    });
     div()
         .id("accounts-page")
         .size_full()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(
             // `mx-auto flex max-w-2xl flex-col gap-4 p-4 md:p-6`.
             div()
@@ -863,13 +859,9 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
                 .child(
                     div()
                         .debug_selector(|| "accounts-title".into())
-                        .child(
-                            div()
-                                .tw_text_xl()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(i18n::text("accounts-title")),
-                        )
-                        .child(div().text_color(MUTED_FG()).child(note)),
+                        .tw_text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(i18n::text("accounts-title")),
                 )
                 .child(panel(root, live, &root.parts.root_motion, cx)),
         )

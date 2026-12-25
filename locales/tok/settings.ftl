@@ -11,8 +11,6 @@ settings-title = nasin ilo
 settings-none-found = nasin ala li sama.
 # Over the agents, each with the model and Effort its new sessions start with.
 settings-agents-heading = nanpa wan pi tenpo pali sin
-# Beside a heading: the settings under it are kept on the Gasho server.
-settings-every-device = sama lon ilo ale
 
 ## 一般
 
@@ -24,7 +22,7 @@ settings-general-value-off = o pana kepeken Ctrl+Enter: lape
 settings-general-words = o pana kepeken Ctrl+Enter linja sin
 
 settings-ctrl-enter-send = o pana kepeken Ctrl+Enter
-settings-ctrl-enter-send-description = open la Enter li pali e linja sin, Ctrl+Enter li pana (macOS la ⌘+Enter). lape la Enter li pana, Shift+Enter li pali e linja sin.
+settings-ctrl-enter-send-description = open la Enter li pali e linja sin, Ctrl+Enter li pana (macOS la ⌘+Enter). lape la Enter li pana, Shift+Enter li pali e linja sin. nasin ni li lon ilo ni taso.
 settings-ctrl-enter-send-not-saved = mi ken ala awen e nasin pana. { $error }
 
 ## 表示
@@ -34,11 +32,20 @@ settings-display = lukin
 settings-display-value = sitelen toki { $size }px
 # What 「設定を探す」 finds 「表示」 by, never shown.
 settings-display-words = suli pi sitelen toki ijo lukin nanpa wan
-# Beside a heading: the settings under it are kept on this device.
-settings-this-device = ilo ni taso
+
+settings-theme = nasin kule
+settings-theme-description = ni li kule pi lipu ale. sina wile ala e nasin la kule li tan ilo sin open pi nasin kule. nasin ni li lon ilo ni taso.
+# Gasho's own theme. The others go by their names, the same in every language.
+settings-theme-gasho = Gasho (nanpa wan)
+settings-theme-not-saved = mi ken ala awen e nasin kule. { $error }
+# On the card of a theme plugin, on the plugins screen.
+settings-theme-plugin-note = sina ken ante e nasin kule lon “lukin” pi nasin ilo.
+# What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
+settings-theme-words = nasin kule kule
 
 settings-text-size = suli pi sitelen toki
-settings-text-size-description = ni li sitelen toki lon tenpo pali. sitelen lon poki sitelen li ante ala.
+# In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
+settings-text-size-description = ni li sitelen toki lon tenpo pali. sitelen lon poki sitelen li ante ala. nasin ni li lon ilo ni taso.
 # Right after the size, such as 14px.
 settings-text-size-standard = { " " }(nanpa wan)
 settings-text-size-reset = o tawa nanpa wan
@@ -53,6 +60,11 @@ settings-sample-cause = tan li ni: ijo li lape e nena. **ala** li lon poka pi ni
 settings-sample-trimmed = tenpo ni la ilo li weka e ala lon poka, li lukin e nimi
 settings-sample-tested = mi sin e lukin 1 tawa `LoginForm`
 
+## The 「i」 beside a title (src/ui/info_tip.rs), of the other screens too
+
+# What it is read out as.
+settings-about = sona: { $title }
+
 ## 通知
 
 settings-notifications = toki kama
@@ -63,7 +75,7 @@ settings-notifications-off = lape
 settings-notifications-words = ilo kalama toki kama tawa ilo ni toki kama lon tomo pini wile e sina awen pakala
 
 settings-notify = o toki tawa ilo ni
-settings-notify-description = ilo Gasho li pali la OS li pana e nimi pi tenpo pali e nasin pi toki kama. ona li pana ala e toki sina. sina lukin e ilo Gasho la toki li kama ala tawa ilo ni.
+settings-notify-description = ilo Gasho li pali la OS li pana e nimi pi tenpo pali e nasin pi toki kama. ona li pana ala e toki sina. sina lukin e ilo Gasho la toki li kama ala tawa ilo ni. nasin ni li lon ilo ni taso.
 settings-notify-choose = ni li open la sina ken wile e nasin pi toki kama.
 settings-notify-not-saved = mi ken ala awen e nasin pi toki kama. { $error }
 # { $why }: what the OS says.
@@ -95,15 +107,15 @@ settings-qwen-words = jan ilo nanpa wan lawa sona Effort sona ala
 
 settings-default-agent = ni o jan ilo nanpa wan
 # 「＋」 is the button that starts a session.
-settings-default-agent-claude = “＋” li open e ilo Claude Code. jan ilo ante li kama nanpa wan la ni li lape.
-settings-default-agent-other = “＋” li open e ilo { $agent }. ilo pali li ken ala kepeken e ilo { $agent } la ilo Claude Code li open. sina lape e ni la ilo Claude Code li kama nanpa wan.
+settings-default-agent-claude = “＋” li open e ilo Claude Code. jan ilo ante li kama nanpa wan la ni li lape. nasin ni li sama lon ilo ale.
+settings-default-agent-other = “＋” li open e ilo { $agent }. ilo pali li ken ala kepeken e ilo { $agent } la ilo Claude Code li open. sina lape e ni la ilo Claude Code li kama nanpa wan. nasin ni li sama lon ilo ale.
 
-settings-claude-model-description = ni li lawa sona pi tenpo pali sin Claude Code (tan ilo Gasho, tan ilo sin, tan gasho-daemon session launch). ona li open la poki sitelen li ken ante e lawa sona pi tenpo pali ona taso. toki li open sin anu kama tu la ni li pali ala.
-settings-claude-effort-description = ni li Effort pi tenpo pali sin Claude Code. lawa sona li jo ala e Effort ni la mi kepeken e Effort poka. toki li open sin anu kama tu la ni li pali ala.
+settings-claude-model-description = ni li lawa sona pi tenpo pali sin Claude Code (tan ilo Gasho, tan ilo sin, tan gasho-daemon session launch). ona li open la poki sitelen li ken ante e lawa sona pi tenpo pali ona taso. toki li open sin anu kama tu la ni li pali ala. nasin ni li sama lon ilo ale.
+settings-claude-effort-description = ni li Effort pi tenpo pali sin Claude Code. lawa sona li jo ala e Effort ni la mi kepeken e Effort poka. toki li open sin anu kama tu la ni li pali ala. nasin ni li sama lon ilo ale.
 # Of an agent whose gasho-daemon leaves out an Effort the model does not have (Codex).
-settings-agent-model-description = ni li lawa sona li Effort pi tenpo pali sin { $agent } (tan ilo Gasho, tan ilo sin, tan gasho-daemon session launch). ilo { $agent } lon ilo pali li jo ala e ona la mi kepeken ala e ona, li toki e ni tawa sina. toki li open sin anu kama tu la ni li pali ala.
+settings-agent-model-description = ni li lawa sona li Effort pi tenpo pali sin { $agent } (tan ilo Gasho, tan ilo sin, tan gasho-daemon session launch). ilo { $agent } lon ilo pali li jo ala e ona la mi kepeken ala e ona, li toki e ni tawa sina. toki li open sin anu kama tu la ni li pali ala. nasin ni li sama lon ilo ale.
 # Of one whose gasho-daemon takes a near one instead (Antigravity, Qwen Code).
-settings-agent-model-description-near = ni li lawa sona li Effort pi tenpo pali sin { $agent } (tan ilo Gasho, tan ilo sin, tan gasho-daemon session launch). ilo { $agent } lon ilo pali li jo ala e lawa sona la mi kepeken ala e ona. lawa sona li jo ala e Effort la mi kepeken e Effort poka. mi toki e ni tawa sina. toki li open sin anu kama tu la ni li pali ala.
+settings-agent-model-description-near = ni li lawa sona li Effort pi tenpo pali sin { $agent } (tan ilo Gasho, tan ilo sin, tan gasho-daemon session launch). ilo { $agent } lon ilo pali li jo ala e lawa sona la mi kepeken ala e ona. lawa sona li jo ala e Effort la mi kepeken e Effort poka. mi toki e ni tawa sina. toki li open sin anu kama tu la ni li pali ala. nasin ni li sama lon ilo ale.
 
 # Under 「既定」 among the models: what the agent itself is set to is used.
 settings-model-own = sama nasin pi ilo { $agent } lon ilo pali
@@ -146,7 +158,7 @@ settings-sidebar-words = nimi kulupu worktree kulupu pi wile sina ijo poka o ant
 
 # How the items show: with their names, or as tiles with their icon alone.
 settings-item-look = nasin lukin pi ijo poka
-settings-item-look-description = ijo tan “tomo” tawa “nasin ilo” li lon sewi poka. ni li nasin lukin ona.
+settings-item-look-description = ijo tan “tomo” tawa “nasin ilo” li lon sewi poka. ni li nasin lukin ona. nasin ni li lon ilo ni taso.
 settings-item-look-names = sitelen en nimi
 # Beside 名前も出す.
 settings-item-look-standard = (nanpa wan)
@@ -156,7 +168,7 @@ settings-item-look-not-saved = mi ken ala awen e nasin lukin pi ijo poka. { $err
 settings-item-look-words = nasin lukin pi ijo poka sitelen en nimi sitelen taso supa
 
 settings-items = ijo poka
-settings-items-description = o ante e nasin kepeken luka anu ↑↓. ilo sin li pana e ijo la sina ken len e ona. ijo len li lon “ilo ante” lon sewi pi “nasin ilo”.
+settings-items-description = o ante e nasin kepeken luka anu ↑↓. ilo sin li pana e ijo la sina ken len e ona. ijo len li lon “ilo ante” lon sewi pi “nasin ilo”. nasin ni li sama lon ilo ale.
 settings-items-reset = o tawa nasin open
 settings-items-drag = o ante e nasin kepeken luka
 # { $item }: the item's name.
@@ -172,11 +184,10 @@ settings-items-more-empty = ijo len li lon ala la ni li lon ala
 settings-items-last = ni li lon pini lon tenpo ale
 
 settings-headings = nimi kulupu worktree
-# 「手で決めた状態」 is one of the ways to group the worktrees, in the menu of their list in the sidebar.
-settings-headings-description = ni li nimi kulupu pi “kulupu pi wile sina” tawa worktree lon poka. ona li sama lon ilo ale.
+# 「手で決めた状態」 is one of the ways to group the worktrees, in the menu of their list in the sidebar, and 「その他」
+# the last heading, of the worktrees put under none.
+settings-headings-description = ni li nimi kulupu pi “kulupu pi wile sina” tawa worktree lon poka. nena ▤ lon kulupu worktree lon poka la o wile e “kulupu pi wile sina”. nimi kulupu li kama lon nasin ni. sina tawa e worktree tawa nimi kulupu kepeken luka la ona li kama lon kulupu ni. worktree li lon ala kulupu, anu kulupu ona li weka la ona li lon “ante” lon pini. nimi kulupu en worktree ona li sama lon ilo ale.
 settings-headings-count = { $count }
-# 「その他」 is the last heading, of the worktrees put under none.
-settings-headings-help = nena ▤ lon kulupu worktree lon poka la o wile e “kulupu pi wile sina”. nimi kulupu li kama lon nasin ni. sina tawa e worktree tawa nimi kulupu kepeken luka la ona li kama lon kulupu ni. worktree li lon ala kulupu, anu kulupu ona li weka la ona li lon “ante” lon pini. nimi kulupu en worktree ona li sama lon ilo ale.
 settings-headings-none = nimi kulupu li lon ala. worktree ale li lon “ante”.
 settings-headings-add = o sin e nimi kulupu
 settings-headings-delete = o weka
@@ -190,15 +201,12 @@ settings-move-down = o tawa anpa
 settings-plugins = ilo sin
 # What 「設定を探す」 finds 「プラグイン」 by, besides the plugins' names and their settings', never shown.
 settings-plugins-words = nasin pi ilo sin
-# Under a plugin's name.
-settings-plugin-description = ni li nasin pi ilo sin.
 
 ## バージョン
 
 settings-versions = nanpa ilo
 # What 「設定を探す」 finds 「バージョン」 by, never shown.
 settings-versions-words = nanpa ilo gasho-hub gasho-daemon gasho-gpui API pi ilo sin o pali sama o sin
-settings-versions-description = ni li nanpa pi ilo Gasho pi tenpo ni. sina toki e pakala la o pali sama e ale, o pana e ona.
 settings-versions-hub = ilo lawa Gasho (gasho-hub)
 settings-versions-build = nanpa pi sitelen ilo
 settings-versions-plugin-api = API pi ilo sin

@@ -9,6 +9,7 @@
 //! opens the list. Under the step now, what the agent waits for and what it does then (`gasho-daemon session wait`).
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 
 use gasho_gpui::i18n;
 use gasho_gpui::motion::{self, Ping, Tween};
@@ -181,7 +182,7 @@ fn aside(
                 .mb(px(-10.))
                 .min_h_0()
                 .overflow_x_hidden()
-                .overflow_y_scroll()
+                .scroll_down()
                 .p(px(10.))
                 .child(list(key, steps, awaiting, drawn, cx))
                 .scrollbars(),

@@ -6,15 +6,17 @@
 //! the pages.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::edition;
 use gasho_gpui::hub::ProtocolMismatch;
 use gasho_gpui::i18n;
 use gasho_gpui::worktree::WorktreeEntry;
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use std::borrow::Cow;
 use std::time::Duration;
 
 use super::anim::{HoverColorsExt, Hovered, spinner};
+use super::devices::device_gone;
 use super::icons::icon;
 use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
@@ -59,7 +61,7 @@ pub(super) fn render_worktree(
                     .id("worktree-page")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .child(
                         div()
                             .mx_auto()
@@ -116,7 +118,7 @@ pub(super) fn render_worktree(
                 .id("worktree-page")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .child(
                     div()
                         .mx_auto()
@@ -211,7 +213,7 @@ pub(super) fn render_session_not_shown(
                 .debug_selector(|| "session-not-shown".into())
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .child(
                     div()
                         .mx_auto()
@@ -262,16 +264,8 @@ fn worktree_place(entry: &WorktreeEntry) -> String {
     }
 }
 
-/// Tailwind 4's amber-500 at 30%, 40% and 10%: the border, a button's border and the ground of a band above the page.
-const BAND_BORDER: u32 = 0xfe9a004d;
-pub(super) const BAND_BUTTON_BORDER: u32 = 0xfe9a0066;
-pub(super) const BAND_BG: u32 = 0xfe9a001a;
-/// amber-200: a band's text.
-pub(super) const BAND_TEXT: u32 = 0xfee685;
-/// amber-100: a band's buttons.
-pub(super) const BAND_BUTTON: u32 = 0xfef3c6;
-
-/// A band above the page, as gasho-web's notices (`App.tsx`): 16 from the sides, 12 while the window is `narrow`.
+/// A band above the page, as gasho-web's notices (`App.tsx`): 16 from the sides, 12 while the window is `narrow`. Its
+/// ground and its line are those of any card: what it tells of colors only its icon (4rtofl/Gasho.Epic#1753).
 pub(super) fn band(narrow: bool) -> Div {
     div()
         .flex_none()
@@ -285,13 +279,21 @@ pub(super) fn band(narrow: bool) -> Div {
         })
         .py_2()
         .border_b_1()
-        .border_color(rgba(BAND_BORDER))
-        .bg(rgba(BAND_BG))
+        .border_color(border())
+        .bg(SURFACE())
+        .text_color(FOREGROUND())
         .tw_text_xs()
 }
 
-/// What is said when gasho-hub and this app do not go together, as gasho-web's `MISMATCH_TEXT`. This app is updated
-/// from its releases, not from the 端末 screen as gasho-web is.
+/// A [`band`] of something that went wrong or is to be seen to, `id` its selector, after an amber icon.
+fn warning_band(id: &'static str, narrow: bool) -> Div {
+    band(narrow)
+        .debug_selector(move || id.into())
+        .child(icon("circle-alert", 15., rgb(AMBER_400)).debug_selector(move || format!("{id}-icon")))
+}
+
+/// What is said when gasho-hub and this app do not go together, as gasho-web's `MISMATCH_TEXT`. This app's
+/// newer version is got from its releases here, as a build that does not look for one has none in the 端末 screen.
 fn protocol_text(mismatch: ProtocolMismatch) -> Cow<'static, str> {
     i18n::text(match mismatch {
         ProtocolMismatch::HubTooOld(_) => "app-hub-outdated",
@@ -309,11 +311,10 @@ fn band_button(id: &'static str, label: &str) -> Hovered<Stateful<Div>> {
         .py_1()
         .rounded(px(RADIUS_MD))
         .border_1()
-        .border_color(rgba(BAND_BUTTON_BORDER))
+        .border_color(input_border())
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(BAND_BUTTON))
         .cursor_pointer()
-        .hover_now(|b| b.bg(rgba(BAND_BG)))
+        .hover_now(|b| b.bg(SURFACE_HOVER()))
         .child(i18n::text(label))
 }
 
@@ -336,15 +337,13 @@ pub(super) fn render_protocol(
             .then(|| band_button(id, "app-open-devices").on_click(cx.listener(|this, _, _, cx| this.open_updates(cx)))),
         ProtocolMismatch::HubTooNew(_) => Some(releases_button(id)),
     };
-    band(narrow)
+    warning_band("protocol", narrow)
         .flex_wrap()
         .gap_y_1()
-        .debug_selector(|| "protocol".into())
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_color(rgb(BAND_TEXT))
                 .debug_selector(|| "protocol-text".into())
                 .child(protocol_text(mismatch)),
         )
@@ -370,33 +369,34 @@ fn list_unread_text(received: bool, beside: bool) -> String {
 /// this app's releases alone: without the list, the 端末 screen does not know what to update gasho-hub from.
 pub(super) fn render_list_unread(live: &Live, narrow: bool) -> impl IntoElement + use<> {
     let beside = live.protocol.is_some();
-    band(narrow)
+    warning_band("list-unread", narrow)
         .flex_wrap()
         .gap_y_1()
-        .debug_selector(|| "list-unread".into())
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_color(rgb(BAND_TEXT))
                 .child(list_unread_text(live.machines.received, beside)),
         )
         .children((!beside).then(|| releases_button("list-unread-action")))
 }
 
 /// What happened after the screen it belonged to went away, or a request that failed, until it is closed: one at a
-/// time, as gasho-web's `showNotice`.
+/// time, as gasho-web's `showNotice`. One with something to do next has a button that does it.
 pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
-    band(narrow)
-        .debug_selector(|| "notice".into())
+    let action = (notice.as_ref() == device_gone()).then(|| {
+        band_button("notice-action", "devices-reload")
+            .on_click(cx.listener(|this, _, _, cx| this.read_devices_again(cx)))
+    });
+    warning_band("notice", narrow)
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_color(rgb(BAND_TEXT))
                 .debug_selector(|| "notice-text".into())
                 .child(notice),
         )
+        .children(action)
         .child(
             div()
                 .id("notice-close")
@@ -408,12 +408,24 @@ pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Roo
                 .justify_center()
                 .rounded(px(RADIUS_MD))
                 .cursor_pointer()
-                .hover_now(|b| b.bg(rgba(BAND_BG)))
-                .child(icon("x", 14., rgb(BAND_BUTTON)))
+                .hover_now(|b| b.bg(SURFACE_HOVER()))
+                .child(icon("x", 14., MUTED_FG()))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.notice = None;
                     cx.notify();
                 })),
+        )
+}
+
+/// The band that tells Just Chat does not run on the working server its chats start on (`text`), until it does. Its
+/// button opens the plugins, where it is seen to.
+#[cfg(feature = "just-chat")]
+pub(super) fn render_chat_stopped(text: String, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    warning_band("chat-stopped", narrow)
+        .child(div().flex_1().min_w_0().child(text))
+        .child(
+            band_button("chat-stopped-action", "chat-open-plugins")
+                .on_click(cx.listener(|this, _, _, cx| this.go(Route::Plugins, cx))),
         )
 }
 

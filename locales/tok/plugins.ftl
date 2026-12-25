@@ -153,6 +153,7 @@ plugins-part-none = ilo sin ni li jo ala e component tawa ilo Gasho (app).
 plugins-part-newer-api = ilo Gasho ni li ken kepeken e wan app pi API { $api } anu pini (ilo sin ni: { $wanted }).
 plugins-part-disabled = { $name } li lape.
 plugins-part-unavailable = ilo ni li ken ala kepeken e wan app.
+plugins-part-not-here = lipu ni la wan app pi ilo sin li ken ala pali.
 plugins-part-no-wasmtime = mi ken ala open e wasmtime: { $error }
 plugins-part-no-thread = mi ken ala pali e linja pali pi ilo sin: { $error }
 plugins-part-no-runtime = mi ken ala pali e ma pali pi ilo sin: { $error }
@@ -176,6 +177,13 @@ plugins-view-missing = view ni li lon ala. o open sin e ona.
 plugins-view-unknown-part = nanpa Gasho ni li ken ala sitelen e wan ni
 plugins-view-bad-tree = nasin pi wan lipu li pakala.
 plugins-view-no-part = wan pi ilo sin li pana e lipu ni. ona li pali ala lon tenpo ni.
+plugins-view-server-missing = ilo pali pi lipu ni li lon ala.
+plugins-view-server-offline = { $server } li linja ala. tan ni la mi ken ala pana e lipu ni.
+# { $why }: one of the two after it, plugins-state-off and the others like it, or what failed.
+plugins-view-unusable = mi ken ala kepeken e { $plugin } lon { $server }. tan ni la mi ken ala pana e lipu ni ({ $why }).
+plugins-view-why-old = nanpa ona li ken ala pana e lipu ni
+plugins-view-why-not-there = ona li lon ala
+plugins-view-too-many = lipu open pi ilo sin li mute ike. o len e lipu ante.
 plugins-view-timed-out = ona li wile e tenpo mute ike. tan ni la mi pini e pali ona.
 # In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
 plugins-view-session = tenpo pali { $id }

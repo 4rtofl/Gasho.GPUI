@@ -6,16 +6,16 @@ SPDX-License-Identifier: MPL-2.0
 
 # アプリの自己更新
 
-配ったアプリは、自分の新しいリリースを見つけ、押されたら自分を置き換えて開き直します（[4rtofl/Gasho.Epic#998](https://github.com/4rtofl/Gasho.Epic/issues/998)）。処理は `src/self_update.rs` とその下、帯は `src/ui/update_band.rs` にあります。ページの中で動く wasm32 のアプリ（[web-host.md](web-host.md)）には、この機能はありません。
+配ったアプリは、自分の新しいリリースを見つけ、押されたら自分を置き換えて開き直します（[4rtofl/Gasho.Epic#998](https://github.com/4rtofl/Gasho.Epic/issues/998)）。知らせと操作は、端末の画面の「GPUI」のカードにあります（[4rtofl/Gasho.Epic#1752](https://github.com/4rtofl/Gasho.Epic/issues/1752)）。処理は `src/self_update.rs` とその下、カードの中身は `src/ui/app_update.rs` にあります。ページの中で動く wasm32 のアプリ（[web-host.md](web-host.md)）には、この機能はありません。
 
 ## 流れ
 
-1. **調べる**：起動したときと 1 時間ごとに、最新のリリースの `manifest.json` を読みます。Gasho は `https://gasho.4rtofl.org/gpui/stable/latest.json`、Gasho Canary は `https://gasho.4rtofl.org/gpui/latest.json` です。Gasho のものは、4rtofl/Gasho.Epic の `stable.json` の `gpui` が指すリリースで、`gpui` が無いあいだは 404 です（[infra/install](../infra/install/README.md)）。今の版より新しければ帯を出します。同じ版・古い版・形の崩れた版と、自分の OS と形の項目が崩れているもの、読めなかったとき（404、オフライン）は何も出さず、次の回でまた調べます。ほかの項目の形は見ません
-2. **落として確かめる**：「更新して開き直す」を押すと、アプリの横の `.gasho-gpui-update/`（Gasho Canary は `.gasho-gpui-canary-update/`）に落とします。大きさと SHA-256 を確かめてから展開し、中の実行ファイルに、どのアプリのどの版かを答えさせます（60 秒まで）。アーカイブの外を指すパスとリンクは断ります。どれかが合わなければ、置き換えずに帯で伝えます
+1. **調べる**：起動したときと 1 時間ごとに、最新のリリースの `manifest.json` を読みます。Gasho は `https://gasho.4rtofl.org/gpui/stable/latest.json`、Gasho Canary は `https://gasho.4rtofl.org/gpui/latest.json` です。Gasho のものは、4rtofl/Gasho.Epic の `stable.json` の `gpui` が指すリリースで、`gpui` が無いあいだは 404 です（[infra/install](../infra/install/README.md)）。今の版より新しければ、カードに「<版> に更新」のボタンを、サイドバーの「端末」に「更新」の印を出します。同じ版・古い版・形の崩れた版と、自分の OS と形の項目が崩れているもの、読めなかったとき（404、オフライン）は何も出さず、次の回でまた調べます。ほかの項目の形は見ません
+2. **落として確かめる**：「<版> に更新」を押し、確認で「更新する」を押すと、アプリの横の `.gasho-gpui-update/`（Gasho Canary は `.gasho-gpui-canary-update/`）に落とします。大きさと SHA-256 を確かめてから展開し、中の実行ファイルに、どのアプリのどの版かを答えさせます（60 秒まで）。アーカイブの外を指すパスとリンクは断ります。進み具合はカードに出します。どれかが合わなければ、置き換えずにカードで伝え、「もう一度」のボタンを出します
 3. **置き換える**：同じ実行ファイルを更新用のプロセスとして起動し、アプリは終わります。更新用のプロセスは、今の版を `.gasho-gpui-update/` の下に移し、新しい版を置いて起動します。macOS の `.app` は、まるごと入れ替えます
 4. **見届ける**：新しい版は、ウィンドウを開いたら更新用のプロセスに知らせます。60 秒のうちに知らせが来ないとき、知らせてから 5 秒のうちに落ちたときは、前の版に戻して開き直します。前の版は、次に開いたアプリが消します
 
-書きかけの文や保存していないファイルの変更があるときは、置き換える前に帯で尋ねます。見るのは、次のものです（`src/ui/update_band.rs` の `something_written`）。
+書きかけの文や保存していないファイルの変更があるときは、置き換える前に止まり、カードに「開き直す」のボタンを出します。無ければ、準備ができしだい開き直します。見るのは、次のものです（`src/ui/app_update.rs` の `something_written`）。
 
 - 入力欄の文と添付、ほかのセッションに残した下書き、送っている途中の文、送れたかが分からない文
 - 許可のカードに書いた文（質問への自由記述の回答、計画の「直してほしいところ」、画面の操作を断る理由）
@@ -31,7 +31,7 @@ SPDX-License-Identifier: MPL-2.0
 
 ## 手で更新するとき
 
-次のときは、アプリは自分を置き換えず、帯のボタンでリリースのページを開きます。
+次のときは、アプリは自分を置き換えず、カードの「リリースを開く」でリリースのページを開きます。
 
 - パッケージマネージャーの置き場（Homebrew・Nix・Snap・Scoop など）にある
 - アプリのあるフォルダーに書けない
@@ -46,7 +46,7 @@ SPDX-License-Identifier: MPL-2.0
 | --- | --- |
 | `--self-update-identify` | `{"app":"gasho-gpui","version":"1.2.3"}` を標準出力に書いて終わる。ウィンドウは開かない |
 | `--self-update-started <ファイル>` | ふつうに開き、ウィンドウが開いたら、そのファイルに上と同じ JSON を書く |
-| `--self-update-back <版> <理由>` | 更新できずに戻った版として開き、帯で伝える。理由は `not-started` か `not-put` |
+| `--self-update-back <版> <理由>` | 更新できずに戻った版として開き、カードで伝える。理由は `not-started` か `not-put` |
 
 `--self-update-replace <ファイル>` は、同じ版どうしで使います。アーカイブの中の実行ファイルの名前（`gasho-gpui`・`gasho-gpui.exe`）と、`.app` が 1 つだけ一番上にあることも変えません。
 

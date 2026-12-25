@@ -52,6 +52,9 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | もう一度（やり直す） | `o pali sin` | |
 | 再読み込み | `o lukin sin` | |
 | コピー | `o pali sama` | 同じものを作る |
+| 切り取り | `o pali sama, o weka` | 同じものを作ってから消す |
+| 貼り付け | `o pana lon ni` | ここに置く。送信の `o pana` だけにしない |
+| すべて選択 | `o wile e ale` | |
 | 探す・絞り込む | `o alasa` | |
 | 添付する | `o jo e lipu` | ファイルを持つ。`o pana` にしない |
 | 答える（質問に） | `o pana e sona` | |
@@ -98,6 +101,8 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | セッション | `tenpo pali` | 作業の時間 |
 | 会話 | `toki` | |
 | 言語 | `nasin toki` | 話し方。言語の名前は `toki Inli`（英語）のように書く |
+| テーマ・配色 | `nasin kule` | 色のしかた |
+| 説明（題の横の「i」） | `sona` | |
 | チャット（Just Chat） | `toki musi` | 気楽な話 |
 | 指示 | `wile` | してほしいこと |
 | 発言・コメント | `toki lili` | |

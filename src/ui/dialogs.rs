@@ -10,6 +10,7 @@
 //! (`views/devices.tsx`), which `devices` opens and answers.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -47,14 +48,14 @@ use super::session_tabs::{pings, session_dot};
 use super::theme::*;
 use super::{
     CLONE_QUERY, DEVICE_NAME, FORK_NAME, LaunchPlacement, Live, NAMES_REPLACE, NAMES_SEARCH, REACTION_NAME, Root,
-    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, trial,
+    Route, SESSION_NAME, Screen, ScrollFocus, WORKTREE_NAME, failed, touch, trial,
 };
 
 pub(super) mod account_add;
 mod bulk_remove;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(feature = "canary")]
 mod plugin_button;
 mod plugin_confirm;
 mod reaction;
@@ -71,9 +72,10 @@ pub(super) mod switch_account;
 #[cfg(all(test, target_os = "linux"))]
 mod text_tests;
 use super::accounts::unified::{self, Provider};
+use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
-#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+#[cfg(feature = "canary")]
 pub use plugin_button::PluginButtonAsk;
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
@@ -154,7 +156,7 @@ pub enum Dialog {
     SwitchAccount(SwitchAccount),
     /// Asking the person before a button of a plugin's view with `confirm` does what it does (the trial feature
     /// wasm-plugins, 4rtofl/Gasho.Epic#1177).
-    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[cfg(feature = "canary")]
     PluginButton(PluginButtonAsk),
 }
 
@@ -404,7 +406,7 @@ impl Dialog {
             Self::ScreenGrant(d) => d.busy.is_some(),
             #[cfg(feature = "canary")]
             Self::SwitchAccount(d) => d.busy.is_some(),
-            #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+            #[cfg(feature = "canary")]
             Self::PluginButton(_) => false,
             Self::Plugin(_) | Self::PluginDetail(_) => false,
         }
@@ -461,7 +463,7 @@ impl Dialog {
             #[cfg(feature = "canary")]
             Self::SwitchAccount(d) => d.connection_lost(),
             // Nothing is asked of gasho-hub until the person says yes.
-            #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+            #[cfg(feature = "canary")]
             Self::PluginButton(_) => {}
             Self::Plugin(_) | Self::PluginDetail(_) => {}
         }
@@ -474,6 +476,8 @@ impl Dialog {
 pub enum Control {
     /// The ✕ at the top.
     Close,
+    /// The 「i」 beside the title, or beside the launch form's 「フォルダー」.
+    Tip,
     /// The launch form's fields that pick: the working server, the agent, the account and the folder.
     LaunchMachine,
     LaunchAgent,
@@ -593,6 +597,12 @@ impl DialogFocus {
         self.lists.values().map(|list| list.combobox.read(cx).search_input())
     }
 
+    /// The repository last picked of those offered to register with `machine`.
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    pub(super) fn offered_picked(&self, machine: &str, cx: &App) -> Option<SharedString> {
+        self.lists[machine].combobox.read(cx).value().cloned()
+    }
+
     /// The field of a folder to register that has the focus.
     pub(super) fn focused_repo_field(&self, window: &Window, cx: &App) -> Option<&Entity<TextInput>> {
         self.repo_fields
@@ -658,6 +668,24 @@ fn offer_combobox(machine: String, window: &mut Window, cx: &mut Context<Root>) 
                 c.empty = MUTED_FG().into();
             })
     })
+}
+
+/// Over the search box at the top of `list`, drawn by egpui: its menu, on a device used by touch.
+fn search_menu(list: &Entity<Combobox>, cx: &App) -> impl IntoElement + use<> {
+    let search = list.read(cx).search_input().clone();
+    let offers = touch::menu::offers_of(&search);
+    let over = div().debug_selector(|| "repos-search".into()).h(px(40.));
+    let focus = move |window: &mut Window, cx: &mut App| {
+        let focus = search.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    };
+    let id = "repos-search-menu";
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .child(touch::menu::field(id, over, focus, offers))
 }
 
 /// The stop Tab goes to from the one at `at` (Shift+Tab: back), round the ends and past those that cannot be used now:
@@ -742,7 +770,7 @@ impl Dialog {
 
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
     fn confirms(&self) -> bool {
-        #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+        #[cfg(feature = "canary")]
         if matches!(self, Self::PluginButton(_)) {
             return true;
         }
@@ -773,6 +801,7 @@ impl Dialog {
         let mut stops = vec![];
         match self {
             Self::Repos(d) => {
+                stops.push(control(Control::Tip, true));
                 stops.push(control(Control::Close, d.busy.is_empty()));
                 for m in &live.machines.list {
                     let busy = d.busy_with(&m.id).is_some();
@@ -870,6 +899,7 @@ impl Dialog {
             Self::SessionRename(d) if d.notice.is_some() => stops.push(control(Control::Cancel, true)),
             Self::SessionRename(d) => {
                 let field = inputs[SESSION_NAME].read(cx);
+                stops.push(control(Control::Tip, true));
                 stops.push((Stop::Field(SESSION_NAME), d.busy.is_none()));
                 stops.push(control(Control::Cancel, d.busy.is_none()));
                 stops.push(control(
@@ -917,7 +947,7 @@ impl Dialog {
                 stops.push(control(Control::Cancel, true));
                 stops.push(control(Control::Confirm, true));
             }
-            #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+            #[cfg(feature = "canary")]
             Self::PluginButton(_) => {
                 stops.push(control(Control::Cancel, true));
                 stops.push(control(Control::Confirm, true));
@@ -1025,11 +1055,29 @@ impl Menu {
 
 /// A label over what it names.
 pub fn field_label(label: impl Into<SharedString>) -> gpui::Div {
+    under_label(div().child(label.into()))
+}
+
+/// [`field_label`], with the 「i」 that says more of what it names.
+pub(super) fn tipped_label(label: impl Into<SharedString>, tip: InfoTip) -> gpui::Div {
+    // As high as without the 「i」.
+    under_label(
+        div()
+            .h(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(label.into())
+            .child(tip),
+    )
+}
+
+fn under_label(label: gpui::Div) -> gpui::Div {
     div()
         .flex()
         .flex_col()
         .gap(px(6.))
-        .child(div().tw_text_xs().text_color(MUTED_FG()).child(label.into()))
+        .child(label.tw_text_xs().text_color(MUTED_FG()))
 }
 
 /// A box in a color at 10%, for what is said of a result.
@@ -1070,7 +1118,14 @@ pub fn modal_at(
         .items_center()
         .justify_center()
         .p_4()
-        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_modal(cx)))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if !super::info_tip::pressed_away(cx) {
+                    this.close_modal(cx);
+                }
+            }),
+        )
         .child(enter::panel(
             SharedString::from(format!("{id}-enter")),
             div().w(px(width)).max_w_full().max_h_full().flex().flex_col(),
@@ -1084,7 +1139,7 @@ pub fn modal_at(
                 .id(id)
                 .occlude()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .when_some(scroll, |b, scroll| b.track_scroll(scroll))
                 .p_5()
                 // The face draws the border: this keeps its place.
@@ -1099,7 +1154,7 @@ pub fn modal_at(
         ));
     deferred(enter::backdrop(
         SharedString::from(format!("{id}-backdrop")),
-        overlay,
+        touch::to_edges(overlay, px(16.)),
         rgba(BACKDROP),
     ))
     .with_priority(priority)
@@ -1119,6 +1174,9 @@ pub(super) const MODAL_PRIORITY: usize = 2;
 /// past conversations of a session's tabs, which are not on that screen. Once egpui's split button can be given the
 /// priority of its menu, this can be [`MODAL_PRIORITY`] again, with [`MENU_PRIORITY`] given to the menu.
 pub(super) const PLUGIN_DETAIL_PRIORITY: usize = 1;
+
+/// The widest the bubble of a 「i」 is in a dialog.
+pub(super) const DIALOG_TIP: f32 = 300.;
 
 /// Where a menu is drawn, and the list of a [`select`](super::select): over the dialogs, as one can be opened in them.
 pub(super) const MENU_PRIORITY: usize = MODAL_PRIORITY + 1;
@@ -1243,9 +1301,22 @@ fn press_on<V: 'static, E: StatefulInteractiveElement + Styled + IntoElement>(
     })
 }
 
+/// What a dialog is, and the 「i」 that says more of it where there is more to say.
+fn tipped_title(text: impl Into<SharedString>, tip: Option<InfoTip>) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .tw_text_base()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(div().debug_selector(|| "dialog-title".into()).child(text.into()))
+        .children(tip)
+}
+
+/// A dialog's title, with the 「i」 that says more of it (`tip`) where there is more to say, and the ✕.
 fn title(
     text: impl Into<SharedString>,
-    description: impl Into<SharedString>,
+    tip: Option<InfoTip>,
     busy: bool,
     focus: Option<&ScrollFocus>,
     cx: &Context<Root>,
@@ -1255,21 +1326,7 @@ fn title(
         .items_start()
         .justify_between()
         .gap_3()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .tw_text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(text.into()),
-                )
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child(description.into())),
-        )
+        .child(div().flex_1().min_w_0().child(tipped_title(text, tip)))
         .child(pressable(
             div()
                 .id("dialog-close")
@@ -1449,7 +1506,7 @@ pub fn render(
         // Drawn by [`super::clone_palette::render`], over the screen as the command palette is.
         Dialog::ClonePalette(_) => gpui::Empty.into_any_element(),
         Dialog::Plugin(d) => modal("plugin-confirm", 448., plugin_confirm::render(d, focus, cx), None, cx),
-        #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+        #[cfg(feature = "canary")]
         Dialog::PluginButton(d) => modal("plugin-button", 448., plugin_button::render(d, focus, cx), None, cx),
         // Drawn by `plugins_grid`, which knows how its plugin stands.
         Dialog::PluginDetail(_) => div().into_any_element(),
@@ -1487,7 +1544,16 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
         .gap_5()
         .child(title(
             i18n::text("dialogs-repos-title"),
-            i18n::text("dialogs-repos-note"),
+            Some(
+                info_tip_at(
+                    "repos",
+                    &i18n::text("dialogs-repos-title"),
+                    i18n::text("dialogs-repos-note"),
+                    focus.get(&Control::Tip),
+                    cx,
+                )
+                .max_width(DIALOG_TIP),
+            ),
             !d.busy.is_empty(),
             focus.get(&Control::Close),
             cx,
@@ -1560,7 +1626,7 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                             move || id
                         })
                         .max_h(px(184.))
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .flex()
                         .flex_col()
                         .rounded(px(RADIUS_XL))
@@ -1666,6 +1732,7 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                 // Its combobox is made as the dialog is kept in step, before it is drawn.
                 (Some(_), None) => div().into_any_element(),
                 (Some(_), Some(list)) => {
+                    let search = list.combobox.read(cx).search_input().focus_handle(cx);
                     // Tab goes on through the dialog from the search box, which keeps the keys it is given.
                     div()
                         .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -1675,7 +1742,18 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
                                 cx.stop_propagation();
                             }
                         }))
-                        .child(list.combobox.clone())
+                        .child(
+                            div()
+                                .debug_selector(|| "repos-offered".into())
+                                .relative()
+                                .child(touch::typed(
+                                    list.combobox.clone(),
+                                    move |window, _| search.is_focused(window),
+                                    |bounds, _| bounds,
+                                ))
+                                .children(touch::across_over("offered-across"))
+                                .when(touch::on(), |b| b.child(search_menu(&list.combobox, cx))),
+                        )
                         .into_any_element()
                 }
             };
@@ -1777,6 +1855,7 @@ fn render_worktree_name(
         )
         .child(
             div()
+                .debug_selector(|| "worktree-name-says".into())
                 .mt_2()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
@@ -1913,6 +1992,7 @@ fn render_worktree_names(
         )
         .child(
             div()
+                .debug_selector(|| "worktree-names-says".into())
                 .mt_2()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
@@ -1941,7 +2021,7 @@ fn render_worktree_names(
                 .id("worktree-names-plan")
                 .mt_3()
                 .max_h(px(256.))
-                .overflow_y_scroll()
+                .scroll_down()
                 .p_1()
                 .flex()
                 .flex_col()
@@ -2045,6 +2125,7 @@ fn render_worktree_remove(
             div()
                 .mt_2()
                 .flex()
+                .debug_selector(|| "confirm-says".into())
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()
@@ -2078,7 +2159,7 @@ fn render_worktree_remove(
                     .flex_col()
                     // gasho-web's `max-h-48`: the rest scrolls.
                     .max_h(px(192.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .p_1()
                     .rounded(px(RADIUS_LG))
                     .border_1()
@@ -2202,7 +2283,7 @@ fn render_end_outside(d: &EndOutside, focus: &DialogFocus, layer: &Slots, cx: &C
                 .id("end-outside-list")
                 .mt_3()
                 .max_h(px(240.))
-                .overflow_y_scroll()
+                .scroll_down()
                 .flex()
                 .flex_col()
                 .p_1()
@@ -3160,32 +3241,36 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             .anchor(open.anchor)
             .position(open.at)
             .snap_to_window_with_margin(px(8.))
-            .child(enter::panel(
-                open.entrance(),
-                div().min_w(px(208.)).max_w(px(288.)).flex().flex_col(),
-                div()
-                    .rounded(px(RADIUS_XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(SURFACE())
-                    .shadow(TwShadow::Xl.layers()),
-                div()
-                    .id("context-menu")
-                    .occlude()
-                    .p(px(6.))
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .tw_text_sm()
-                    .text_color(FOREGROUND())
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
-                    // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        if !*hovered && let Some(open) = this.menu.as_mut().filter(|o| o.highlight.is_some()) {
-                            open.highlight = None;
-                            cx.notify();
-                        }
-                    }))
-                    .child(content),
+            .child(touch::fit(
+                enter::panel(
+                    open.entrance(),
+                    div().min_w(px(208.)).max_w(px(288.)).flex().flex_col(),
+                    div()
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE())
+                        .shadow(TwShadow::Xl.layers()),
+                    div()
+                        .id("context-menu")
+                        .debug_selector(|| "context-menu".into())
+                        .occlude()
+                        .p(px(6.))
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .tw_text_sm()
+                        .text_color(FOREGROUND())
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
+                        // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
+                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                            if !*hovered && let Some(open) = this.menu.as_mut().filter(|o| o.highlight.is_some()) {
+                                open.highlight = None;
+                                cx.notify();
+                            }
+                        }))
+                        .child(content),
+                ),
+                8.,
             )),
     )
     .with_priority(MENU_PRIORITY)
@@ -4566,7 +4651,7 @@ impl Root {
             // Answered in `plugins`, which waits for every plugin's command.
             Dialog::Plugin(_) | Dialog::PluginDetail(_) => return,
             // Answered in `plugin_view`, as the view's other events.
-            #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+            #[cfg(feature = "canary")]
             Dialog::PluginButton(_) => return,
             #[cfg(feature = "canary")]
             Dialog::Schedule(d) => match d.answered(request_id, result) {
@@ -4853,6 +4938,7 @@ mod root_tests {
                 assert_eq!(
                     root.dialog_stops(cx).unwrap(),
                     vec![
+                        control(Control::Tip, true),
                         control(Control::Close, true),
                         control(Control::Unregister(m("m1"), m("/r1")), true),
                         // The repositories offered are found from their search box, which Tab goes to once.
@@ -4870,12 +4956,12 @@ mod root_tests {
                 let field = root.dialog_focus.repo_fields[&m("m1")].clone();
                 field.update(cx, |field, cx| field.set_text("/r3", cx));
                 let stops = root.dialog_stops(cx).unwrap();
-                assert_eq!(stops[4], control(Control::Register(m("m1")), true));
-                assert_eq!(stops[7], control(Control::Register(m("m3")), false), "its own field");
+                assert_eq!(stops[5], control(Control::Register(m("m1")), true));
+                assert_eq!(stops[8], control(Control::Register(m("m3")), false), "its own field");
 
                 // Each control gets its focus, kept while it shows.
                 root.sync_dialog_focus(cx);
-                assert_eq!(root.dialog_focus.controls.len(), 5);
+                assert_eq!(root.dialog_focus.controls.len(), 6);
                 let close = root.dialog_focus.controls[&Control::Close].handle.clone();
                 root.sync_dialog_focus(cx);
                 assert_eq!(root.dialog_focus.controls[&Control::Close].handle, close);

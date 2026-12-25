@@ -2,26 +2,28 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! No updates of the app by itself (`update_band.rs`) in a page: the program is the page's, which the app that shows it
+//! No updates of the app by itself (`app_update.rs`) in a page: the program is the page's, which the app that shows it
 //! brings (docs/web-host.md).
 
-use gpui::{Context, Empty};
+use gpui::Context;
 
 use super::Root;
-use super::tab_stops::Stops;
+use super::devices::AppUpdate;
 
 /// No update was put in, and none did not go through.
 pub enum Back {}
 
 #[derive(Default)]
-pub(super) struct Updates {
-    /// Of a band that is not drawn: none has the keys.
-    pub(super) stops: Stops,
-}
+pub(super) struct Updates;
 
 impl Updates {
     pub(super) fn of_this_build(_: Option<Back>) -> Self {
-        Self::default()
+        Self
+    }
+
+    /// None is known of.
+    pub(super) fn newer(&self) -> bool {
+        false
     }
 }
 
@@ -29,8 +31,11 @@ impl Root {
     /// Nothing is looked for.
     pub(super) fn watch_updates(&mut self, _: &mut Context<Self>) {}
 
-    /// No band.
-    pub(super) fn render_update(&self, _: &Context<Self>) -> Option<Empty> {
-        None
+    /// The card has this app's version only.
+    pub(super) fn app_update(&self, _: &Context<Self>) -> AppUpdate {
+        AppUpdate::default()
     }
+
+    /// None is offered, and so none is asked for.
+    pub(super) fn start_update(&mut self, _: &mut Context<Self>) {}
 }

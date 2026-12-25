@@ -40,7 +40,7 @@ reactions-not-found = Reaction ni li lon ala. ken la ona li weka. ken la ilo pal
 reactions-chat-preparing = mi pali e toki…
 reactions-chat-failed = mi ken ala pali e toki.
 reactions-offline = { $server } li linja ala. ona li linja la sina ken awen toki.
-reactions-intro-draft = toki ni la o wile e ni: seme li pali lon tenpo seme. o sitelen sama ni: “lipu PR lon 4rtofl/Gasho.Epic li kama jo e wile ante la o pali e /auto-review-triage lon worktree ona”.
+reactions-intro-draft = toki ni la o toki e ni: ona li pali e seme lon tenpo seme. o sitelen sama ni: “lukin li kama lon lipu PR la o pona e pakala ona lon poki worktree”.
 reactions-intro = toki ni la sina ken ante e ijo kama, e wile, e toki pana, li ken lape e ona. ona li pali la pini li kama lon ni.
 reactions-pause = o lape
 reactions-resume = o kama pali
@@ -55,8 +55,7 @@ reactions-delete-note = toki ona li weka.
 
 ## Its dialog
 
-reactions-new-note = o wile e sitelen pilin e nimi. ona li lon poka, li lon kulupu. ona li lon la toki ona li wile sona e ni: seme li pali lon tenpo seme.
-reactions-edit-note = o ante e sitelen pilin e nimi. ona li lon poka, li lon kulupu.
+reactions-new-note = ona li lon la o toki e ni lon toki ona: ona li pali e seme lon tenpo seme.
 reactions-emoji = sitelen pilin
 reactions-no-emoji = sitelen pilin ala (sitelen nanpa 1 pi nimi ona)
 reactions-create = o pali

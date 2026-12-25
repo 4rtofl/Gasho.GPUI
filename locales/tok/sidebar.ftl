@@ -106,6 +106,7 @@ sidebar-launch-failed = mi ken ala open.
 
 sidebar-state-resuming = kama pali
 sidebar-state-waiting = wile e sina
+sidebar-state-failed = pakala
 
 ## Why a worktree cannot be named so, or deleted, or a repository removed (src/worktree.rs)
 

@@ -14,6 +14,11 @@ devices-browsers = ilo lipu
 devices-add-machine = o kama jo e ilo pali
 devices-add-browser = o kama jo e ilo lipu
 devices-shown-once-connected = mi linja tawa ilo lawa Gasho la ona li kama lon ni.
+# In the band over the page, and its button.
+devices-gone = ilo li lon ala. ken la ilo Gasho li jo ala e ona tan pali sina lon lipu ante.
+# Beside the version on the card of the app itself.
+devices-this-app = ilo Gasho ni
+devices-reload = o lukin sin e kulupu
 devices-no-machines = ilo pali li lon ala
 devices-no-senju = Senju li lon ala
 
@@ -46,6 +51,8 @@ devices-checking = mi alasa e nanpa sin
 devices-update-out = { $version } li lon
 # { $names }: "Gasho server · 2 working servers", or one of the two.
 devices-can-update = sina ken sin e { $names }
+# { $app }: the app itself, by its name in Latin letters.
+devices-can-update-app = sina ken sin e { $app }
 devices-update-by-command = { $names } la o pali e nimi lawa lon ilo ona. ni li sin e ona
 devices-machine-count = ilo pali { $count }
 devices-updated-to = { $version } li lon tenpo ni
@@ -120,6 +127,7 @@ devices-update-machine-title = sina wile ala wile sin e ilo gasho-daemon lon “
 devices-revert-machine-title = sina wile ala wile kepeken sin e ilo gasho-daemon { $version } lon “{ $name }”?
 devices-update-hub-title = sina wile ala wile sin e ilo lawa Gasho tawa { $version }?
 devices-revert-hub-title = sina wile ala wile kepeken sin e ilo lawa Gasho { $version }?
+devices-update-app-title = sina wile ala wile sin e ilo GPUI tawa { $version }?
 devices-update-all-title = sina wile ala wile sin e ijo { $count }?
 # { $version }: the one all of them go to.
 devices-update-all-title-to = sina wile ala wile sin e ijo { $count } tawa { $version }?
@@ -138,12 +146,10 @@ devices-inputs-wait = wile { $count } li awen e tenpo pana. ona ale li pana la m
 # As devices-inputs-wait, of one of the working servers 「すべて更新」 updates.
 devices-inputs-wait-one = wile { $count } li awen e tenpo pana. ona ale li pana la mi ante. 5 min li pini, ona li awen la mi sin ala e ilo pali ni.
 devices-requests-wait = wile ken { $count } li awen e sina. ilo li open sin la ilo Gasho li ken ala pana e sona. o pana e ona lon ilo sitelen anu ilo Anthropic.
-devices-hub-switches = { $version } li lon ilo. mi ante tawa ona, li open sin e ilo lawa Gasho.
-devices-hub-installs = mi kama jo e { $version }, li lukin e ni: ona li ken ala ken open, li ken ala ken open e poki sona (poki sona sama). ona li ken la mi ante, li open sin e ilo lawa Gasho. pakala li lon la mi ante e ala.
-devices-hub-drains = pali ale pi tenpo ni (pana tawa tenpo pali, open, ilo sin) li pini la mi open sin. tenpo ni la pali sin li ken ala kama. 2 min li pini, pali li awen la mi sin ala.
-devices-hub-restart = ona li open sin la (tenpo lili) sina ken ala linja tawa Gasho. tenpo pali li awen pali lon ilo pali.
-devices-hub-goes-back = nanpa sin li open pona ala la (ona li pini lon insa pi 1 min) nanpa pini li kama sin.
-devices-hub-reloads = lipu open li linja sin la ona li lukin sin e lipu sin. toki sina li lon poki sitelen la ona li wile sona e ni: ona o lukin sin anu seme.
+devices-hub-restart = ona li open sin la (tenpo lili) sina ken ala linja tawa Gasho. tenpo pali li awen pali.
+# Of the Gasho server's update, and of this app's.
+devices-goes-back = nanpa sin li open pona ala la nanpa pini li kama sin.
+devices-app-installs = mi kama jo e nanpa sin, li lukin e ona, li open sin e ilo Gasho.
 devices-update-all-note = mi sin e ona tan sewi tawa anpa. tenpo pali li pini ala. sina tawa lipu ante la mi sin ala e ante.
 
 ## Why an update did not go
@@ -159,8 +165,6 @@ devices-gave-up = mi sin tawa { $version }. 10 min li pini, taso ona li pini ala
 
 ## The dialogs that rename a device and take its registration back
 
-devices-rename-machine-note = ni li ante e nimi lon lipu ilo, lon poka. nimi li sama lon ilo ale.
-devices-rename-note = ni li ante e nimi lon lipu ilo. nimi li sama lon ilo ale.
 devices-unregistering = mi jo ala e ona…
 devices-unregister-this-title = sina wile ala wile e ni: ilo Gasho li jo ala e ilo ni?
 devices-unregister-this-note = sina kepeken e ilo ni (“{ $name }”) lon tenpo ni. ilo Gasho li jo ala e ona la lipu pi kama jo li kama. sina ken kepeken sin e ona lon pini pi kama jo sin.

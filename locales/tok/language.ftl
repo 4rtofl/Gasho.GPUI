@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = nasin toki
-language-description = sitelen pi ilo Gasho li kepeken e nasin toki ni. toki sina li ante ala.
+language-description = sitelen pi ilo Gasho li kepeken e nasin toki ni. toki sina li ante ala. nasin ni li lon ilo ni taso.
 language-search = o alasa e nasin toki
 language-none-found = mi lukin ala e ona
 language-of-os = sama OS

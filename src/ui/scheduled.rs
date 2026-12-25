@@ -23,7 +23,8 @@ use super::dialogs::{Dialog, SchedulePick};
 use super::icons::icon;
 use super::plus_menu::PlusItem;
 use super::theme::*;
-use super::{Detail, INPUT, Root, Screen};
+use super::touch::ScrollsDown as _;
+use super::{Detail, INPUT, Root, Screen, touch};
 
 /// A `schedule.create` or `schedule.cancel` the open session waits the answer to.
 pub(super) struct Waiting {
@@ -219,7 +220,19 @@ pub(super) fn render(
             .flex()
             .flex_col()
             .gap_1()
-            .children(rows)
+            .map(|b| match touch::prompt::share(None) {
+                None => b.children(rows),
+                Some(room) => b.child(
+                    div()
+                        .id("scheduled-scroll")
+                        .max_h(room)
+                        .scroll_down()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .children(rows.map(|row| row.flex_none())),
+                ),
+            })
             .children(chosen)
             .into_any_element(),
     )
@@ -550,7 +563,10 @@ mod window_tests {
         root.read_with(cx, |root, cx| {
             let detail = root.detail_ref().expect("the session is open");
             assert!(detail.scheduling.is_empty(), "not asked of the working server");
-            assert_eq!(detail.error.as_deref(), Some("入力が長すぎます"));
+            assert_eq!(
+                detail.error.as_deref(),
+                Some("入力が長すぎます。20,000 文字までにしてください。")
+            );
             assert_eq!(root.inputs[INPUT].read(cx).text(), long);
         });
         send_later(&root, &long[..long.len() - "あ".len()], cx);
