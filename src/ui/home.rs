@@ -2913,6 +2913,7 @@ mod tile_sort_tests {
             panel_flags: Default::default(),
             outside_dismissed: Default::default(),
             theme: Default::default(),
+            picked_theme: None,
             reactions_opened: Default::default(),
             reactions_last: None,
             session_header_hidden: false,

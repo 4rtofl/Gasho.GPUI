@@ -22,7 +22,7 @@ use super::super::session_tabs::{Unread, session_status_dot};
 use super::super::settings::Category;
 use super::super::tests::root_for_test;
 #[cfg(not(feature = "canary"))]
-use super::super::theme::{Ping, StatusDot};
+use super::super::theme::{BACKGROUND, Ping, StatusDot, rgb};
 use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, ws};
 
 /// A window on the session s1 of m1, whose gasho-daemon pins tabs, switches accounts, keeps messages to send later and
@@ -86,6 +86,36 @@ fn gasho_has_none_of_the_trial_features() {
     assert!(drawn(cx, "tab-label-s2"), "session-tab-pin: s2 shows as any other tab");
     assert!(drawn(cx, "tab-close-s2"));
     assert!(!drawn(cx, "reactions-heading"), "reactions");
+}
+
+/// Gasho: the window is drawn in the colors of the theme plugin enabled, and 設定 › 表示 has no themes to pick from
+/// (theme-setting); one Gasho Canary's settings had picked does nothing.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_draws_with_the_theme_plugin_enabled() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let ayu = include_str!("../../../tests/fixtures/themes/ayu-dark.json");
+    let ayu: serde_json::Value = serde_json::from_str(ayu).expect("the manifest of ayu-dark");
+    for (enabled, background) in [(true, 0x10141c), (false, 0x0a0a0a)] {
+        let plugins = json!({"type": "plugins", "plugins": [
+            {"id": "ayu-dark", "enabled": enabled, "hash": "h", "manifest": ayu}
+        ]});
+        let event = ws::Event::Message(serde_json::from_value(plugins).expect("the plugins"));
+        root.update(cx, |root, cx| root.ws_event(event, cx));
+        assert_eq!(BACKGROUND(), rgb(background), "ayu-dark enabled: {enabled}");
+    }
+
+    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    cx.run_until_parked();
+    assert!(drawn(cx, "chat-text-size"), "「表示」 is the first category");
+    assert!(!drawn(cx, "settings-card-theme"));
+
+    let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
+        "server": "http://127.0.0.1:7742", "theme": {"background": "#10141c"}, "pickedTheme": "vscode-dark-2026"
+    }))
+    .expect("the settings");
+    assert_eq!(super::theme_at_start(Some(&saved)), saved.theme);
 }
 
 /// The route and whether the launch form is open, after `key` is pressed in the message box.
