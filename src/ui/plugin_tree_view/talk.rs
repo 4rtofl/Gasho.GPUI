@@ -76,6 +76,8 @@ enum Row {
 
 /// The conversation of a view, as read, and what is sent from its message box.
 pub(in crate::ui) struct Talk {
+    /// What tells it from another, of the same session too: what is sent from it keeps this, for its answer.
+    pub(in crate::ui) mark: Rc<()>,
     pub(in crate::ui) session: SessionRef,
     /// The view has its `transcript`: its entries are read.
     pub(in crate::ui) reads: bool,
@@ -105,6 +107,7 @@ impl Talk {
         let list = ListState::new(0, ListAlignment::Bottom, px(AHEAD));
         list.set_follow_mode(FollowMode::Tail);
         Self {
+            mark: Rc::new(()),
             transcript: Transcript::new(&session.machine, &session.session_id),
             session,
             reads: false,
@@ -226,8 +229,7 @@ impl Talk {
             }
             return None;
         }
-        let why = result.error.clone().unwrap_or_else(|| "送れませんでした。".into());
-        self.said = Some((why, true));
+        self.said = Some((not_sent(result), true));
         Some(self.sent.remove(at).text)
     }
 
@@ -302,6 +304,11 @@ impl Talk {
         self.rows = rows;
         self.ids = ids;
     }
+}
+
+/// Why a message was not taken.
+pub(in crate::ui) fn not_sent(result: &CommandResult) -> String {
+    result.error.clone().unwrap_or_else(|| "送れませんでした。".into())
 }
 
 /// Whether the page `message` is the one asked for: the `older` one, before the entry `start`, or the latest.

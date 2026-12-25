@@ -43,7 +43,7 @@ use super::{Live, Root, Screen};
 pub(super) use board::{By, Carried, Way, carried_on};
 pub(super) use kept::{Kept, Open, Shell};
 use long::{LONG, Long};
-pub(super) use talk::{Talk, may_not_send, page_of, talkable};
+pub(super) use talk::{Talk, may_not_send, not_sent, page_of, talkable};
 pub(super) use texts::data_image;
 
 /// How high a terminal is (gasho-web's `h-72`).
