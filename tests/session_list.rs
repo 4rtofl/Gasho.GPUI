@@ -57,7 +57,7 @@ fn machines() -> Vec<MachineInfo> {
 }
 
 fn listed(tree: &Tree) -> Vec<Category> {
-    categories(tree, &worktrees(&machines()))
+    categories(tree, &worktrees(&machines()), &HashMap::new())
 }
 
 /// The ids of the categories with those of their sessions.
@@ -117,6 +117,20 @@ fn what_a_tree_says_wrong_is_left_out() {
         [("a", vec!["s1"]), ("d", vec!["s3"]), (OTHER, vec!["s4", "s2"])]
     );
     assert_eq!((got[0].title.as_str(), got[1].title.chars().count()), ("二 行", 80));
+}
+
+/// 4rtofl/Gasho.GPUI#853 (9): a session the tree has by the id it had before /clear is in the same place under its new
+/// one, not in 「その他」, and once where the tree has both.
+#[test]
+fn a_session_stays_in_its_category_under_a_new_id() {
+    let mut machines = machines();
+    machines[0].sessions[1].session_id = "s9".into();
+    machines[0].sessions[1].previous_session_ids = vec!["s0".into(), "s2".into()];
+    let of = |groups| categories(&tree(groups, None), &worktrees(&machines), &moved(&machines));
+    let got = of(&[("a", "Gasho", &["s1", "s2", "s3"]), ("b", "登録だけ", &["s4", "s9"])]);
+    assert_eq!(ids(&got), [("a", vec!["s1", "s9", "s3"]), ("b", vec!["s4"])]);
+    assert_eq!(got[0].sessions[1].key, key("m1", "s9"));
+    assert_eq!(got[0].sessions[1].description.as_deref(), Some("main"));
 }
 
 /// 4rtofl/Gasho.GPUI#852 (16): what a group says after its title and under the pointer, each on one line and cut as
