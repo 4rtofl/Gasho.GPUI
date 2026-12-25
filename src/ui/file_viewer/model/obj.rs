@@ -64,7 +64,7 @@ pub(super) fn read(mut bytes: Vec<u8>) -> Read<Model> {
         }
     }
     shape.paint(PLAIN);
-    shape.finish(false)
+    shape.finish(false, turned)
 }
 
 /// Makes a line that ends in a `\` one with the next, which it goes on in. One of names alone does not go on: that may be

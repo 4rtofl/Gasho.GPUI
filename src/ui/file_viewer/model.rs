@@ -34,7 +34,7 @@ const ROUNDING: f64 = 1e-6;
 
 const BROKEN: &str = "ファイルが壊れているので、開けませんでした。";
 const EMPTY: &str = "3D の形（面）が入っていないので、表示できません。";
-const TOO_FINE: &str = "形が細かすぎるので、表示できません。";
+pub(super) const TOO_FINE: &str = "形が細かすぎるので、表示できません。";
 
 /// What is read of a file, or why it is not, as the Viewer says it.
 type Read<T> = Result<T, String>;
@@ -46,6 +46,9 @@ pub(super) struct Model {
     pub(super) size: [f64; 3],
     /// The file measures it in meters: an stl and an obj do not say in what.
     pub(super) meters: bool,
+    /// z is up in the file: an stl and an obj do not say which way is, and are read as the programs mean it that write
+    /// them.
+    pub(super) z_up: bool,
     /// Some of its pictures could not be read.
     pub(super) pictures_missing: bool,
     /// The corners of the triangles, from the middle of the model, which is within 1 of it.
@@ -106,6 +109,15 @@ enum Hides {
     From(f32),
     /// As much as it says.
     Partly,
+    /// As much as its color says, whatever its picture and its corners do.
+    Evenly,
+}
+
+impl Hides {
+    /// Whether something is seen through it.
+    fn partly(self) -> bool {
+        matches!(self, Self::Partly | Self::Evenly)
+    }
 }
 
 /// The one color of a model whose file tells none.
@@ -191,7 +203,7 @@ impl Shape {
     }
 
     /// The model, once all of it is read and painted.
-    fn finish(self, meters: bool) -> Read<Model> {
+    fn finish(self, meters: bool, z_up: bool) -> Read<Model> {
         if self.triangles.is_empty() {
             return Err(EMPTY.into());
         }
@@ -221,6 +233,7 @@ impl Shape {
             // Of a floor that a node turned, a height is left that is none.
             size: size.map(|side| if side < longest * ROUNDING { 0. } else { side }),
             meters,
+            z_up,
             pictures_missing: false,
             points: self
                 .points
@@ -249,6 +262,13 @@ impl Model {
     /// How many triangles its surface is made of.
     pub(super) fn count(&self) -> usize {
         self.triangles.len()
+    }
+
+    /// How far it reaches from its middle along each axis, as its points are kept.
+    pub(super) fn half(&self) -> [f32; 3] {
+        let whole = self.size.iter().map(|side| side * side).sum::<f64>().sqrt();
+        self.size
+            .map(|side| if whole > 0. { (side / whole) as f32 } else { 0. })
     }
 
     /// What it takes of [`MOST`].

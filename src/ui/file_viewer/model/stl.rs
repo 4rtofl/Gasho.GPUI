@@ -43,7 +43,7 @@ pub(super) fn read(bytes: &[u8]) -> Read<Model> {
         None => return Err(BROKEN.into()),
     }
     shape.paint(PLAIN);
-    shape.finish(false)
+    shape.finish(false, true)
 }
 
 fn read_text(text: &[u8], shape: &mut Shape, known: &mut Known) -> Read<()> {

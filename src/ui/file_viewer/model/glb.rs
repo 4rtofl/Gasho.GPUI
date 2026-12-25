@@ -18,7 +18,8 @@ use super::{
 };
 
 /// The extensions read, and those that change nothing of the shape and its colors. A file that needs another is refused.
-const KNOWN: [&str; 5] = [
+const KNOWN: [&str; 6] = [
+    "EXT_texture_avif",
     "EXT_texture_webp",
     "KHR_lights_punctual",
     "KHR_mesh_quantization",
@@ -26,6 +27,9 @@ const KNOWN: [&str; 5] = [
     "KHR_texture_transform",
 ];
 const KNOWN_MATERIALS: &str = "KHR_materials_";
+/// Tells where there is another of what a node is of. A file is refused for it also when it says that it can be read
+/// without, as Blender does: one would be there for all.
+const MANY_OF_ONE: &str = "EXT_mesh_gpu_instancing";
 /// How much is seen through what all of the light goes through: what is left is what glass shows of itself.
 const CLEAR: f64 = 0.75;
 /// The most pixels of a picture that are read, of a larger one those at even steps: beside it, as it is in the file, there
@@ -35,6 +39,7 @@ const MOST_PIXELS: usize = 1 << 25;
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Document {
+    extensions_used: Vec<String>,
     extensions_required: Vec<String>,
     scene: usize,
     scenes: Vec<Scene>,
@@ -173,6 +178,8 @@ struct MaterialExtensions {
 #[serde(rename_all = "camelCase", default)]
 struct Transmission {
     transmission_factor: f32,
+    /// Where on it the light does, which is not read.
+    transmission_texture: Option<IgnoredAny>,
 }
 
 #[derive(Default, Deserialize)]
@@ -409,7 +416,7 @@ pub(super) fn read(bytes: &[u8]) -> Read<Model> {
             glb.add(primitive, weights, place, bones.as_deref(), &mut shape, &mut images)?;
         }
     }
-    let mut model = shape.finish(true)?;
+    let mut model = shape.finish(true, false)?;
     glb.paste(&images, &mut model);
     Ok(model)
 }
@@ -446,7 +453,8 @@ impl<'a> Glb<'a> {
         let unknown = document
             .extensions_required
             .iter()
-            .find(|name| !KNOWN.contains(&name.as_str()) && !name.starts_with(KNOWN_MATERIALS));
+            .find(|name| !KNOWN.contains(&name.as_str()) && !name.starts_with(KNOWN_MATERIALS))
+            .or_else(|| document.extensions_used.iter().find(|name| *name == MANY_OF_ONE));
         if let Some(name) = unknown {
             return Err(format!("{name} を使うファイルには対応していないので、表示できません。"));
         }
@@ -729,14 +737,19 @@ impl<'a> Glb<'a> {
         let [red, green, blue, hides] = color.map(f64::from);
         let extensions = material.map(|material| &material.extensions);
         let mode = material.and_then(|material| material.alpha_mode.as_deref());
-        // What is cut through is there or not.
+        // What is cut through is there or not. Of what a picture tells to be glass in places, it is not known where: it
+        // may be a lamp's, all but its bulb.
         let clear = extensions
             .and_then(|extensions| extensions.transmission.as_ref())
-            .filter(|_| mode != Some("MASK"))
+            .filter(|through| mode != Some("MASK") && through.transmission_texture.is_none())
             .map_or(0., |through| {
                 f64::from(through.transmission_factor).clamp(0., 1.) * CLEAR
             });
-        let hides = hides * (1. - clear);
+        // Without a mode, how much its color hides counts for nothing.
+        let hides = match mode {
+            Some("BLEND" | "MASK") => hides * (1. - clear),
+            _ => 1. - clear,
+        };
         let mut paint = Paint {
             color: [on_screen(red), on_screen(green), on_screen(blue), hides.clamp(0., 1.)]
                 .map(|channel| channel as f32),
@@ -747,7 +760,7 @@ impl<'a> Glb<'a> {
             hides: match mode {
                 Some("MASK") => Hides::From(material.and_then(|material| material.alpha_cutoff).unwrap_or(0.5)),
                 Some("BLEND") => Hides::Partly,
-                _ if clear > 0. => Hides::Partly,
+                _ if clear > 0. => Hides::Evenly,
                 _ => Hides::All,
             },
             unlit: extensions.is_some_and(|extensions| extensions.unlit.is_some()),

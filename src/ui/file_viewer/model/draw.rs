@@ -10,13 +10,14 @@ use std::array::from_fn;
 use std::f32::consts::FRAC_PI_2;
 use std::iter::successors;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use super::{Hides, Model, Paint, Picture, Pixels, WHITE, Wrap, dot, minus, unit};
 
 /// How much of the box a model fills at most, before it is zoomed.
 const FILLED: f32 = 0.95;
 const MOST_ZOOM: f32 = 50.;
-/// How far it is turned by a drag of one pixel, in radians.
+/// How far it is turned by a drag of one pixel before it is zoomed, in radians.
 const TURN: f32 = 0.01;
 /// Where the light comes from: over the left shoulder of who looks at it.
 const LIGHT: [f32; 3] = [-0.45, 0.65, 0.61];
@@ -25,7 +26,7 @@ const SHADE: f32 = 0.3;
 /// What is seen of black, as its surface gives back some of the light: on the dark of the window it would tell no form.
 const BLACK: f32 = 0.3 * 255.;
 /// How many triangles are drawn before it is looked whether the picture is still wanted.
-const LOOK: usize = 4096;
+const LOOK: usize = 256;
 /// What hides at least this much hides all, but for rounding.
 const SOLID: f32 = 254.5 / 255.;
 
@@ -70,37 +71,64 @@ impl View {
         }
     }
 
-    /// Turned by a drag of so many pixels to the right and down: what is in front goes with the pointer.
+    /// Whether anything of a model of `size` is seen from here: a sheet is not, from its edge.
+    pub(in crate::ui::file_viewer) fn shows(&self, size: [f64; 3]) -> bool {
+        let [_, _, near] = self.ways();
+        // Along the axis it is seen along, nothing is seen of how large it is.
+        let along = (1..3).fold(0, |most, axis| {
+            if near[axis].abs() > near[most].abs() {
+                axis
+            } else {
+                most
+            }
+        });
+        size[(along + 1) % 3] > 0. && size[(along + 2) % 3] > 0.
+    }
+
+    /// Turned by a drag of so many pixels to the right and down: what is in front goes with the pointer, as fast however
+    /// far it is zoomed.
     pub(in crate::ui::file_viewer) fn turned(self, [right, down]: [f32; 2]) -> Self {
+        let turn = TURN / self.zoom;
         Self {
-            yaw: self.yaw + right * TURN,
-            pitch: (self.pitch + down * TURN).clamp(-FRAC_PI_2, FRAC_PI_2),
+            yaw: self.yaw + right * turn,
+            pitch: (self.pitch + down * turn).clamp(-FRAC_PI_2, FRAC_PI_2),
             ..self
         }
     }
 
     /// Zoomed by `factor` about `at`, so far to the right of the middle of a box of `size` and down from it. It does not
-    /// get smaller than it fits, nor leaves the box.
-    pub(in crate::ui::file_viewer) fn zoomed(self, factor: f32, at: [f32; 2], size: [f32; 2]) -> Self {
+    /// get smaller than it fits, nor leaves the box. The model reaches `half` from its middle along each axis.
+    pub(in crate::ui::file_viewer) fn zoomed(self, factor: f32, at: [f32; 2], size: [f32; 2], half: [f32; 3]) -> Self {
         let zoom = (self.zoom * factor).clamp(1., MOST_ZOOM);
-        // What is there stays there, as what is in the middle goes toward it.
-        let nearer = (1. / self.zoom - 1. / zoom) / reach(size);
-        let toward = self.unturned([at[0] * nearer, -at[1] * nearer]);
-        let about: [f32; 3] = from_fn(|axis| self.about[axis] + toward[axis]);
-        let (far, most) = (dot(about, about).sqrt(), 1. - 1. / zoom);
-        let about = if far > most {
-            about.map(|side| side * (most / far))
-        } else {
-            about
-        };
+        let scale = reach(size) * self.zoom;
+        let [right, up, near] = self.ways();
+        let under: [f32; 3] = from_fn(|axis| self.about[axis] + (right[axis] * at[0] - up[axis] * at[1]) / scale);
+        // What is there is taken to be where the block about the model is met: deeper in it, it would be turned about
+        // what is behind it. Past the block, it is the nearest of it.
+        let (mut from, mut to) = (f32::NEG_INFINITY, f32::INFINITY);
+        for axis in 0..3 {
+            let [a, b] = [-half[axis], half[axis]].map(|end| (end - under[axis]) / near[axis]);
+            from = from.max(a.min(b));
+            to = to.min(a.max(b));
+        }
+        let nearer = if from <= to { to } else { 0. };
+        let there: [f32; 3] = from_fn(|axis| (under[axis] + near[axis] * nearer).clamp(-half[axis], half[axis]));
+        // It stays there, as what is in the middle goes toward it.
+        let about = from_fn(|axis| {
+            let most = half[axis] * (1. - 1. / zoom);
+            (there[axis] + (self.about[axis] - there[axis]) * (self.zoom / zoom)).clamp(-most, most)
+        });
         Self { zoom, about, ..self }
     }
 
-    /// The way in the model that is seen as one so far to the right and up.
-    fn unturned(&self, [right, up]: [f32; 2]) -> [f32; 3] {
+    /// The ways in the model that are seen as to the right, up and near.
+    fn ways(&self) -> [[f32; 3]; 3] {
         let ((sin, cos), (dip, level)) = (self.yaw.sin_cos(), self.pitch.sin_cos());
-        let near = -dip * up;
-        [cos * right - sin * near, level * up, sin * right + cos * near]
+        [
+            [cos, 0., sin],
+            [sin * dip, level, -cos * dip],
+            [-sin * level, dip, cos * level],
+        ]
     }
 }
 
@@ -162,13 +190,15 @@ impl Camera {
 }
 
 /// `model` drawn as `view`: its pixels from the top left, each blue, green, red and how much it hides. None once it is
-/// `unwanted`.
+/// `unwanted`, or when it is not done by `until`.
 pub(in crate::ui::file_viewer) fn draw(
     model: &Model,
     view: View,
     frame: Frame,
     unwanted: &AtomicBool,
+    until: Instant,
 ) -> Option<Vec<u8>> {
+    let given_up = &|| unwanted.load(Ordering::Relaxed) || Instant::now() >= until;
     // One is left to the window.
     let threads = std::thread::available_parallelism().map_or(1, |all| (all.get() - 1).clamp(1, 8));
     let camera = &Camera::new(view, frame);
@@ -199,7 +229,7 @@ pub(in crate::ui::file_viewer) fn draw(
                         at * rows * frame.smooth,
                         pixels.len() / (frame.width * 4) * frame.smooth,
                     );
-                    let drawn = band.draw(model, camera, samples, seen_through, unwanted);
+                    let drawn = band.draw(model, camera, samples, seen_through, given_up);
                     if drawn {
                         band.average(frame.smooth, pixels);
                     }
@@ -222,7 +252,7 @@ fn seen_through<'a>(model: &'a Model, camera: &Camera, samples: &[[f32; 3]]) -> 
     for part in &model.parts {
         let triangles = &model.triangles[start..start + part.count];
         start += part.count;
-        if part.paint.hides == Hides::Partly {
+        if part.paint.hides.partly() {
             found.extend(triangles.iter().filter_map(|triangle| {
                 let corners = triangle.map(|corner| samples[corner as usize]);
                 let (_, back) = facing(corners)?;
@@ -347,25 +377,25 @@ impl Band {
         }
     }
 
-    /// Draws what of the model is in these rows; false when it stopped as `unwanted`.
+    /// Draws what of the model is in these rows; false when it is `given_up` before.
     fn draw(
         &mut self,
         model: &Model,
         camera: &Camera,
         samples: &[[f32; 3]],
         seen_through: &[(f32, &Paint, [u32; 3])],
-        unwanted: &AtomicBool,
+        given_up: &impl Fn() -> bool,
     ) -> bool {
         let mut start = 0;
         for part in &model.parts {
             let triangles = &model.triangles[start..start + part.count];
             start += part.count;
             // Of a paint something may be seen through, what hides all is drawn here all the same.
-            if part.paint.hides == Hides::Partly && part.paint.color[3] < SOLID {
+            if part.paint.hides.partly() && part.paint.color[3] < SOLID {
                 continue;
             }
             for some in triangles.chunks(LOOK) {
-                if unwanted.load(Ordering::Relaxed) {
+                if given_up() {
                     return false;
                 }
                 for triangle in some {
@@ -374,7 +404,7 @@ impl Band {
             }
         }
         for some in seen_through.chunks(LOOK) {
-            if unwanted.load(Ordering::Relaxed) {
+            if given_up() {
                 return false;
             }
             for (_, paint, triangle) in some {
@@ -405,6 +435,10 @@ impl Band {
             return;
         };
         let behind = camera.behind(paint, back);
+        // What of a back hides all is left for later too: here, it would be seen through the front.
+        if behind > 0. && paint.hides.partly() && !seen_through {
+            return;
+        }
         // Its color, how much it hides, and how much light it has.
         let shades: [[f32; 5]; 3] = numbers.map(|number| {
             let normal = model.normals.get(number).filter(|normal| **normal != [0.; 3]);
@@ -450,6 +484,9 @@ impl Band {
                     let picture = picture.at(place.at(x, y), paint.wrap, *sharp);
                     color = from_fn(|channel| color[channel] * picture[channel]);
                 }
+                if paint.hides == Hides::Evenly {
+                    color[3] = paint.color[3];
+                }
                 if !paint.unlit {
                     let most = color[0].max(color[1]).max(color[2]);
                     let back = (BLACK - most * (BLACK / 127.5)).max(0.);
@@ -458,7 +495,7 @@ impl Band {
                     }
                 }
                 match paint.hides {
-                    Hides::Partly if seen_through => {
+                    Hides::Partly | Hides::Evenly if seen_through => {
                         // The front of what has one side is seen in place of its back, and not over it.
                         let under = if behind == 0. && self.nearest[at] == BACK {
                             self.nearest[at] = f32::NEG_INFINITY;
@@ -472,7 +509,7 @@ impl Band {
                         }
                         continue;
                     }
-                    Hides::Partly if color[3] < SOLID => continue,
+                    Hides::Partly | Hides::Evenly if color[3] < SOLID => continue,
                     Hides::From(least) if color[3] < least => continue,
                     _ => {}
                 }

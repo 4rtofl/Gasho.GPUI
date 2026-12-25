@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use gasho_gpui::dashboard::grouped;
 use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
@@ -23,13 +24,16 @@ use super::super::theme::RADIUS_XL;
 use super::super::tooltip;
 use super::super::{Detail, Root};
 use super::Stage;
-use super::model::Model;
 use super::model::draw::{Frame, View, draw};
+use super::model::{Model, TOO_FINE};
 
 /// A model of more triangles is drawn with no more pixels than the window's as it is moved, whatever the screen's.
 const MANY: usize = 100_000;
 /// The most samples a fine picture has: beyond, one to a pixel.
 const MOST_SAMPLES: usize = 16_000_000;
+/// How long a picture is drawn at most: triangles as large as the box, a million of them one over another, would keep the
+/// processor busy for as long as the model is open.
+const LONGEST: Duration = Duration::from_secs(20);
 
 /// The ways to look at it that a button goes back to.
 const VIEWS: [(&str, &str, &str, View); 3] = [
@@ -155,6 +159,14 @@ impl ModelPane {
         self.drawn.as_ref().map(|(look, _)| look.view)
     }
 
+    /// Whether the picture that is there is the fine one of how it is looked at.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn is_drawn_finely(&self) -> bool {
+        self.looks()
+            .zip(self.drawn.as_ref())
+            .is_some_and(|([_, fine], (drawn, _))| *drawn == fine)
+    }
+
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn is_drawing(&self) -> bool {
         self.drawing.is_some()
@@ -238,6 +250,7 @@ impl ModelPane {
     pub(super) fn render_options(&self, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
         let size = self.size();
         let count = format!("三角形 {} 個", grouped(self.model.count() as u64));
+        let up = if self.model.z_up { "z" } else { "y" };
         let (size_selector, count_selector) =
             (format!("file-viewer-size {size}"), format!("file-viewer-count {count}"));
         div()
@@ -252,9 +265,10 @@ impl ModelPane {
                     .id("file-viewer-size")
                     .debug_selector(move || size_selector)
                     .when(!self.model.meters, |b| {
-                        b.tooltip(tooltip::text_on_viewer(
-                            "このファイルには長さの単位が書かれていない。3D プリントのソフトの多くは mm と読む",
-                        ))
+                        b.tooltip(tooltip::text_on_viewer(format!(
+                            "このファイルには、長さの単位も上の向きも書かれていない。3D プリントのソフトの多くは、単位を \
+                             mm と読む。上の向きは {up} として表示している"
+                        )))
                     })
                     .child(size),
             )
@@ -272,7 +286,13 @@ impl ModelPane {
                     .gap(px(6.))
                     .children(VIEWS.map(|(id, name, tip, view)| {
                         let named = SharedString::from(format!("file-viewer-{id}"));
-                        let button = panel_button(named.clone(), true)
+                        let shows = view.shows(self.model.size);
+                        let tip = if shows {
+                            tip
+                        } else {
+                            "厚みの無い形なので、この向きからは見えない"
+                        };
+                        let button = panel_button(named.clone(), shows)
                             .debug_selector(move || named.into())
                             .tooltip(tooltip::text_on_viewer(tip))
                             .child(name);
@@ -280,7 +300,7 @@ impl ModelPane {
                             this.change_viewed_model(cx, |pane| pane.view = view);
                         });
                         (detail.viewer_stops.stop(id, cx))
-                            .button(button, Some(press))
+                            .button(button, shows.then_some(press))
                             .button_outline()
                     })),
             )
@@ -341,7 +361,9 @@ impl Root {
             if let Some((bounds, _)) = pane.stage {
                 let at = at - bounds.center();
                 let size = [bounds.size.width.into(), bounds.size.height.into()];
-                pane.view = pane.view.zoomed(factor, [at.x.into(), at.y.into()], size);
+                pane.view = pane
+                    .view
+                    .zoomed(factor, [at.x.into(), at.y.into()], size, pane.model.half());
             }
         });
     }
@@ -364,7 +386,7 @@ impl Root {
         let asked = unwanted.clone();
         let drawn = cx.background_executor().spawn(async move {
             let Frame { width, height, .. } = look.frame;
-            let pixels = draw(&model, look.view, look.frame, &asked)?;
+            let pixels = draw(&model, look.view, look.frame, &asked, Instant::now() + LONGEST)?;
             let picture = RgbaImage::from_raw(width as u32, height as u32, pixels)?;
             Some(Arc::new(RenderImage::new([ImageFrame::new(picture)])))
         });
@@ -386,15 +408,21 @@ impl Root {
         let Some(pane) = self.viewed_model() else {
             return;
         };
-        let stopped = pane
-            .drawing
-            .take()
-            .is_some_and(|drawing| drawing.unwanted.load(Ordering::Relaxed));
+        let Some(drawing) = pane.drawing.take() else {
+            return;
+        };
         match drawn {
             Some(picture) => pane.drawn = Some((look, picture)),
-            None if stopped => {}
-            // Nor could it be the next time.
-            None => return,
+            None if drawing.unwanted.load(Ordering::Relaxed) => {}
+            // Nor could it be the next time. The rough one is there.
+            None if drawing.fine => return,
+            None => {
+                if let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) {
+                    viewer.stage = Stage::Said(TOO_FINE.into());
+                    cx.notify();
+                }
+                return;
+            }
         }
         self.draw_viewed_model(cx);
         cx.notify();
