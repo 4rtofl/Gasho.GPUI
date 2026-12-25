@@ -253,7 +253,7 @@ pub(super) struct Files {
     /// `FolderPanel`).
     new_file_focus: Option<FocusHandle>,
     focus_new_file: bool,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     /// What is picked of the text shown, to be copied.
     pick: Pick,
     /// What is picked of the Markdown shown, to be copied.

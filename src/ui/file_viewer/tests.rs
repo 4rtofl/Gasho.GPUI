@@ -9,8 +9,10 @@ use std::path::Path;
 
 use merman::svg::TextStyle;
 use resvg::tiny_skia::Pixmap;
-use resvg::usvg::WriteOptions;
+use resvg::usvg::fontdb::Database;
+use resvg::usvg::{Group, Node, Tree, WriteOptions};
 
+use super::super::fonts::DEJAVU_SANS_FILE;
 use super::formats::{Contents, Format, kind};
 use super::local::{downloads_of, is_program, keep, keep_in, local_name, place_among, sweep};
 use super::{MAX_BYTES, TOO_LARGE, format_for, mermaid, too_large};
@@ -388,10 +390,82 @@ fn an_emoji_of_several_characters_in_a_diagram_is_drawn_as_the_first_of_them() {
         ("👍🏽 可", "👍 可"),
         ("🇯🇵 日本", "JP 日本"),
         ("1️⃣ 手順", "1 手順"),
+        ("⚙\u{fe0f} 設定", "⚙ 設定"),
         ("🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} 旗", "🏴 旗"),
     ] {
         assert_eq!(letters(text, "sans-serif"), letters(drawn, "sans-serif"), "{text}");
         assert_eq!(mermaid::width(text, &style), mermaid::width(drawn, &style), "{text}");
+    }
+}
+
+/// `text` with the attributes `on` made shapes of where the OS has DejaVu Sans alone: it has `✔`, and no letter of
+/// Japanese.
+fn shaped_by_dejavu(text: &str, on: &str) -> Tree {
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 40"><text y="20" font-size="14" {on}>{text}</text></svg>"#
+    );
+    let load = |fonts: &mut Database| fonts.load_font_data(DEJAVU_SANS_FILE.to_vec());
+    mermaid::shaped_in(&svg, load).unwrap()
+}
+
+fn letters_by_dejavu(text: &str) -> String {
+    shaped_by_dejavu(text, "").to_string(&WriteOptions::default())
+}
+
+// Condition 8: the line was drawn in the other font, wider than it was measured, where that has all of its letters, and
+// with a box in place of the letter where the two make another number of shapes of it, as of an arrow.
+#[test]
+fn a_letter_of_another_font_leaves_those_beside_it_as_they_are() {
+    let outline = |svg: &str| {
+        let (_, path) = svg.split_once(r#" d=""#).expect("its letters are shapes");
+        path.split_once('"').expect("the end of the shapes").0.to_owned()
+    };
+    let alone = letters_by_dejavu("abc");
+    let beside = letters_by_dejavu("abc ✔");
+    assert!(beside.contains(&outline(&alone)), "{beside}");
+    assert_ne!(beside, letters_by_dejavu("abc \u{f8ff}"), "it is no box");
+
+    for (text, drawn) in [
+        ("a -> ✔", "a → ✔"),
+        ("a => b ✔ c", "a ⇒ b ✔ c"),
+        // A voiced sound mark written by itself, as the names of files on macOS have it.
+        ("✔ か\u{3099}", "✔ が"),
+        ("か\u{3099} ✔", "が ✔"),
+    ] {
+        assert_eq!(letters_by_dejavu(text), letters_by_dejavu(drawn), "{text}");
+    }
+    // Nor does one a mark is put on, or one no font has, take the diagram away.
+    for text in ["✔\u{301} a", "✔\u{3099}✔ a", "한글 ✔", "✔✔ ☑", "नमस्ते ✔"] {
+        assert!(letters_by_dejavu(text).contains("<path"), "{text}");
+    }
+}
+
+// The middle of a line is elsewhere in each font.
+#[test]
+fn a_letter_of_another_font_stands_on_the_line_of_those_beside_it() {
+    fn tops(group: &Group, found: &mut Vec<f32>) {
+        for node in group.children() {
+            match node {
+                Node::Group(group) => tops(group, found),
+                Node::Text(text) => tops(text.flattened(), found),
+                Node::Path(path) => found.push(path.abs_bounding_box().top()),
+                Node::Image(_) => {}
+            }
+        }
+    }
+    let above = |on: &str| {
+        let mut found = Vec::new();
+        tops(shaped_by_dejavu("a ✔", on).root(), &mut found);
+        let [letter, other] = found[..] else {
+            panic!("{on}: {found:?}")
+        };
+        letter - other
+    };
+    let plain = above("");
+    for name in ["central", "middle"] {
+        // As the messages and the actors of a sequence diagram have them.
+        let on = format!(r#"dominant-baseline="{name}" alignment-baseline="{name}""#);
+        assert!((above(&on) - plain).abs() < 0.01, "{name}: {} for {plain}", above(&on));
     }
 }
 
@@ -563,13 +637,13 @@ mod window {
     use std::process::Command;
     use std::rc::Rc;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
         Entity, Focusable, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta,
-        ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+        ScrollEvent, ScrollHandle, TestAppContext, VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
@@ -2296,7 +2370,10 @@ mod window {
 
     /// The person picks where the picture is saved: what is there then.
     fn saved(root: &Entity<Root>, cx: &mut VisualTestContext, button: &'static str) -> Vec<u8> {
-        let folder = std::env::temp_dir().join(format!("gasho-diagram-{}-{button}", std::process::id()));
+        // One for each: the tests go on beside each other.
+        static SAVED: AtomicUsize = AtomicUsize::new(0);
+        let number = SAVED.fetch_add(1, Ordering::Relaxed);
+        let folder = std::env::temp_dir().join(format!("gasho-diagram-{}-{number}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("a.png");
         click(root, cx, button);
@@ -2483,15 +2560,15 @@ mod window {
     /// Higher than its text.
     const TALL: &str = "flowchart TD\n  A --> B --> C --> D --> E --> F --> G --> H\n";
 
-    /// Claude says a diagram, [`TALL`], and the person `after` it, each on a line of its own.
-    fn replied_with_a_tall_one(root: &Entity<Root>, cx: &mut VisualTestContext, before: usize, after: usize) {
+    /// Claude says `text`, and the person `before` and `after` it, each on a line of its own.
+    fn said_around(root: &Entity<Root>, cx: &mut VisualTestContext, before: usize, text: &str, after: usize) {
         let entry = |value: serde_json::Value| -> TranscriptEntry { serde_json::from_value(value).expect("an entry") };
         let said = |i: usize| {
             entry(
                 json!({"uuid": format!("u{i}"), "role": "user", "blocks": [{"type": "text", "text": format!("{i} 行目")}]}),
             )
         };
-        let reply = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": fenced(TALL)}]});
+        let reply = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]});
         root.update(cx, |root, _| {
             let detail = root.detail_mut().expect("the session is open");
             let before = (0..before).map(said).chain(std::iter::once(entry(reply)));
@@ -2514,7 +2591,7 @@ mod window {
         let hub = hub(&[]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
-        replied_with_a_tall_one(&root, cx, 60, 0);
+        said_around(&root, cx, 60, &fenced(TALL), 0);
         draw_once(&root, cx, |root| root.detail_mut().unwrap().scroll_to_bottom());
         redraw(&root, cx);
         assert!(drawn(cx, "diagram-picture"));
@@ -2531,7 +2608,7 @@ mod window {
         let hub = hub(&[]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
-        replied_with_a_tall_one(&root, cx, 0, 60);
+        said_around(&root, cx, 0, &fenced(TALL), 60);
         redraw(&root, cx);
         let top = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, _| {
@@ -2556,13 +2633,149 @@ mod window {
         assert!((top(cx) - before).abs() < px(1.), "{:?} from {before:?}", top(cx));
     }
 
+    /// How far what is seen of what `scroll` scrolls is from its end.
+    fn from_end(scroll: &ScrollHandle) -> Pixels {
+        scroll.max_offset().y + scroll.offset().y
+    }
+
+    // A reply is one row: what is under its diagram is read as what is in the rows after it. So it is in a Markdown.
+    #[test]
+    fn what_is_read_under_a_diagram_of_the_same_text_stays_in_place_as_it_is_drawn() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
+        let text = format!("{}{}", fenced(TALL), "\n\n続きです。".repeat(80));
+        let conversation = |root: &Root| root.detail_ref().unwrap().scroll.clone();
+        let panel = |root: &Root| root.files.scroll.clone();
+        let viewer = |root: &Root| match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
+            Stage::Text(pane) => pane.scroll.clone(),
+            _ => panic!("a text is open"),
+        };
+        let stays = |cx: &mut VisualTestContext, scroll: ScrollHandle| {
+            redraw(&root, cx);
+            assert!(drawn(cx, "diagram-picture"));
+            draw_once(&root, cx, |_| {
+                scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(400.)))
+            });
+            // Its text again, until it is read.
+            draw_once(&root, cx, |root| {
+                root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+            });
+            assert!(!drawn(cx, "diagram-picture"));
+            draw_once(&root, cx, |_| {
+                scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(400.)))
+            });
+            redraw(&root, cx);
+            assert!(drawn(cx, "diagram-picture"));
+            assert!((from_end(&scroll) - px(400.)).abs() < px(1.), "{:?}", from_end(&scroll));
+        };
+        said_around(&root, cx, 0, &text, 0);
+        let scroll = root.read_with(cx, |root, _| conversation(root));
+        stays(cx, scroll);
+
+        said_around(&root, cx, 0, "図はありません。", 0);
+        read_in_panel(&root, cx, "a.md", &text);
+        let scroll = root.read_with(cx, |root, _| panel(root));
+        stays(cx, scroll);
+
+        read_in_panel(&root, cx, "a.txt", "a");
+        READER.set(Some(|| {
+            let text = format!("{}{}", fenced(TALL), "\n\n続きです。".repeat(80));
+            reads(super::super::formats::text, &text)
+        }));
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        READER.set(Some(|| reads(mermaid::read, TALL)));
+        root.update(cx, |root, _| {
+            root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+        });
+        let scroll = root.read_with(cx, |root, _| viewer(root));
+        stays(cx, scroll);
+    }
+
+    // The conversation is by the panel, which has its own.
+    #[test]
+    fn the_conversation_stays_where_it_is_as_a_diagram_of_the_panel_is_drawn() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        said_around(&root, cx, 60, "図はありません。", 0);
+        read_in_panel(&root, cx, "a.txt", "a");
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(60.)))
+        });
+        redraw(&root, cx);
+        assert_eq!(from_end(&scroll), px(60.));
+        read_in_panel(&root, cx, "a.md", &fenced(FLOW));
+        assert!(drawn(cx, "diagram-picture"));
+        assert_eq!(from_end(&scroll), px(60.));
+    }
+
+    // Its text may be much higher than it is: the diagram asked for went out of view above.
+    #[test]
+    fn a_diagram_shown_again_from_under_its_text_is_in_view() {
+        fn many() -> String {
+            let arrows: String = (0..60).map(|i| format!("  A --> B{i}\n")).collect();
+            format!("flowchart LR\n{arrows}")
+        }
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, &many()));
+        said_around(&root, cx, 0, &fenced(&many()), 60);
+        redraw(&root, cx);
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), px(0.))));
+        click(&root, cx, "diagram-source-1");
+        let tools = cx.debug_bounds("diagram-source-0").expect("the tools are drawn").top();
+        let middle = scroll.bounds().center().y;
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(scroll.offset() - point(px(0.), tools - middle))
+        });
+        redraw(&root, cx);
+        let before = cx.debug_bounds("diagram-source-0").expect("the tools are drawn").top();
+        assert!((before - middle).abs() < px(1.), "{before:?} at {middle:?}");
+        click(&root, cx, "diagram-source-0");
+        let after = cx.debug_bounds("diagram-source-0").expect("the tools are drawn").top();
+        assert!((after - before).abs() < px(1.), "{after:?} from {before:?}");
+        let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+        assert!(picture.bottom() > scroll.bounds().top(), "{picture:?}");
+    }
+
+    // What the person says is as wide as what is in it.
+    #[test]
+    fn a_diagram_the_person_says_is_as_large_as_there_is_room_for() {
+        const WIDE: &str = "flowchart LR\n  A[注文を受け付ける] --> B[在庫を確かめる] --> C[倉庫へ送る] --> D[出荷する] --> E[知らせる]\n";
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, WIDE));
+        let entry = json!({"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": fenced(WIDE)}]});
+        said(&root, cx, serde_json::from_value(entry).expect("an entry"));
+        for width in [1400., 760.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            redraw(&root, cx);
+            let bubble = cx.debug_bounds("user-bubble").expect("the bubble is drawn");
+            let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+            let tools = cx.debug_bounds("diagram-source-0").expect("the tools are drawn");
+            let row = cx.debug_bounds("user-row").expect("the row is drawn");
+            // The row leaves 15 % free, and the bubble and the frame of the diagram have sides.
+            assert!(
+                picture.size.width > row.size.width * 0.85 - px(80.),
+                "{picture:?} in {row:?}"
+            );
+            assert!(picture.left() >= bubble.left() && picture.right() <= bubble.right());
+            assert!(picture.bottom() < tools.top() && tools.top() < picture.bottom() + px(40.));
+            assert!(tools.bottom() < bubble.bottom());
+        }
+    }
+
     // There may be any number of them in a conversation, each some megabytes as it is painted.
     #[test]
     fn a_diagram_is_painted_only_while_it_is_near_what_is_seen() {
         let hub = hub(&[]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
-        replied_with_a_tall_one(&root, cx, 0, 100);
+        said_around(&root, cx, 0, &fenced(TALL), 100);
         redraw(&root, cx);
         let scrolled_to = |cx: &mut VisualTestContext, end: bool| {
             draw_once(&root, cx, |root| {
@@ -2648,6 +2861,32 @@ mod window {
                 "{notice:?}"
             );
         });
+    }
+
+    // Shown as its text, the diagram is not there to say it.
+    #[test]
+    fn what_came_of_saving_a_diagram_shown_as_its_text_meanwhile_is_said_by_the_conversation() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        for (name, text) in [("a.mmd", FLOW.to_owned()), ("a.md", fenced(FLOW))] {
+            read_in_panel(&root, cx, name, &text);
+            root.update(cx, |root, _| root.detail_mut().unwrap().notice = None);
+            click(&root, cx, "diagram-save");
+            click(&root, cx, "file-source-1");
+            let file = std::env::temp_dir().join(format!("gasho-diagram-{}-{name}.png", std::process::id()));
+            cx.simulate_new_path_selection(|_| Some(file.clone()));
+            redraw(&root, cx);
+            let _ = std::fs::remove_file(file);
+            let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
+            assert!(
+                notice
+                    .as_deref()
+                    .is_some_and(|notice| notice.starts_with("保存しました: ")),
+                "{name}: {notice:?}"
+            );
+            click(&root, cx, "file-source-0");
+        }
     }
 
     // The conversation is not there to say it where the panel takes its place.

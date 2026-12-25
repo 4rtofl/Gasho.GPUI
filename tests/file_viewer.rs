@@ -207,6 +207,8 @@ fn a_very_large_diagram_is_answered_in_time() {
             started.elapsed()
         );
         if !read.status.success() {
+            let said = String::from_utf8_lossy(&read.stderr);
+            assert!(said.contains("memory allocation of"), "{kind}: {read:?}");
             continue;
         }
         let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();

@@ -345,6 +345,11 @@ pub(super) fn options() -> usvg::Options<'static> {
 
 /// The SVG `svg` with its letters laid out in Gen Interface JP, and in the OS's fonts where it lacks one.
 pub(super) fn shaped(svg: &str) -> Option<usvg::Tree> {
+    shaped_in(svg, fontdb::Database::load_system_fonts)
+}
+
+/// [`shaped`], the OS's fonts being what `load` brings.
+pub(super) fn shaped_in(svg: &str, load: impl FnOnce(&mut fontdb::Database)) -> Option<usvg::Tree> {
     let svg = &plain(svg);
     let mut fonts = fontdb::Database::new();
     for file in GEN_INTERFACE_JP_FILES {
@@ -352,7 +357,7 @@ pub(super) fn shaped(svg: &str) -> Option<usvg::Tree> {
     }
     let lacks = |c: char| FACES[0].glyph_index(c).is_none() && !takes_no_room(c);
     if svg.chars().any(lacks) {
-        fonts.load_system_fonts();
+        load(&mut fonts);
     }
     let options = usvg::Options {
         font_resolver: usvg::FontResolver {
