@@ -7,7 +7,7 @@
 //! ([`MachineInfo::can_launch_orchestration`]).
 
 use crate::launch::{Orchestration, launch_account};
-use crate::model::{Listed, catalog_choices, own_choices, session_choices};
+use crate::model::{Choice, Listed, catalog_choices, own_choices, session_choices};
 use crate::state::{CLAUDE, MachineInfo, Machines, OTHER_AGENTS};
 
 pub mod settings;
@@ -166,13 +166,13 @@ pub fn model_choices(
             .and_then(|s| s.agent_defaults.as_ref()?.get(agent))
             .and_then(|default| default.model.as_deref());
         let own = (machine.agents.get(agent)).filter(|_| machine.can_launch_agent_model);
-        let own = own.map(|info| own_choices(&info.models, None)).unwrap_or_default();
-        (own.into_iter().map(|c| (c.id, c.name)).collect(), set)
+        (own.map(|info| own_choices(&info.models, None)).unwrap_or_default(), set)
     };
-    // Claude Code's own default says itself which model it is ("既定（Opus 5.5）").
-    let default = match listed.iter().find(|(id, _)| Some(id.as_str()) == set) {
-        Some((id, name)) if id == "default" => name.clone(),
-        Some((_, name)) => format!("既定（{name}）"),
+    // Claude Code's own default is marked on the model it stands for, or has a row that says itself which it is.
+    let is_set = |c: &&Choice| Some(c.id.as_str()) == set || c.default && set == Some("default");
+    let default = match listed.iter().find(is_set) {
+        Some(c) if c.id == "default" => c.name.clone(),
+        Some(c) => format!("既定（{}）", c.name),
         None => "既定".to_owned(),
     };
     let mut choices = vec![ModelChoice {
@@ -182,15 +182,18 @@ pub fn model_choices(
     choices.extend(
         listed
             .into_iter()
-            .filter(|(id, _)| agent != CLAUDE || id != "default")
-            .map(|(id, name)| ModelChoice { id: Some(id), name }),
+            .filter(|c| agent != CLAUDE || c.id != "default")
+            .map(|c| ModelChoice {
+                id: Some(c.id),
+                name: c.name,
+            }),
     );
     if choices.len() > 1 { choices } else { vec![] }
 }
 
-/// The ids and names of Claude Code's models for `account` (none: the default one), its own default ("default") among
-/// them.
-fn claude_models(machine: &MachineInfo, account: Option<&str>, now: f64) -> Vec<(String, String)> {
+/// Claude Code's models for `account` (none: the default one), with the one its own default stands for marked, or that
+/// default ("default") among them.
+fn claude_models(machine: &MachineInfo, account: Option<&str>, now: f64) -> Vec<Choice> {
     let account = account.and_then(|id| {
         let accounts = &machine.agent_accounts(CLAUDE)?.accounts;
         accounts.iter().find(|a| a.id == id)
@@ -202,7 +205,7 @@ fn claude_models(machine: &MachineInfo, account: Option<&str>, now: f64) -> Vec<
         Some(account) => account.model_catalog.as_deref(),
         None => machine.model_catalog.as_deref(),
     };
-    let choices = match catalog.filter(|c| !c.is_empty()) {
+    match catalog.filter(|c| !c.is_empty()) {
         Some(catalog) => {
             let Listed { mut top, more } = catalog_choices(catalog, None, None, true);
             top.extend(more);
@@ -220,6 +223,5 @@ fn claude_models(machine: &MachineInfo, account: Option<&str>, now: f64) -> Vec<
                 None,
             )
         }
-    };
-    choices.into_iter().map(|c| (c.id, c.name)).collect()
+    }
 }
