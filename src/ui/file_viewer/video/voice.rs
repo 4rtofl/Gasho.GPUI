@@ -12,7 +12,7 @@ use opus_pure::{MAX_PACKET_SAMPLES, OpusDecoder};
 use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia::core::units::{Duration, Timestamp};
 
-use super::super::audio::sides;
+use super::super::audio::{MAX_RATE, sides};
 use super::SOUND_PART;
 
 /// How long before a part gone to it is decoded from, in seconds: a packet needs some of what is in the one before.
@@ -74,7 +74,7 @@ impl Voice {
             .map_err(|_| not_played(name))?;
         let rate = (decoder.codec_params().sample_rate)
             .or(params.sample_rate)
-            .filter(|&rate| rate > 0)
+            .filter(|rate| (1..=MAX_RATE).contains(rate))
             .ok_or_else(|| not_played(name))?;
         Ok(Self::new(Codec::Symphonia(decoder), rate, packets, length))
     }

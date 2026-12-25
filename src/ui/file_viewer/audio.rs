@@ -40,7 +40,7 @@ const DRAWN_WITHIN: Duration = Duration::from_secs(3);
 /// those before them.
 const RUN: u64 = 20_000;
 /// The most frames a second a sound has: a file that tells more is broken, and 20ms of it would fill the app's memory.
-const MAX_RATE: u32 = 768_000;
+pub(super) const MAX_RATE: u32 = 768_000;
 /// The frames of each packet of an AAC sound, as an m4a's.
 const AAC_FRAMES: u64 = 1024;
 /// The ticks a second the packets of an mp3 are measured in: a whole number of them is a frame at any rate of an mp3.

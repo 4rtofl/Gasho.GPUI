@@ -45,6 +45,9 @@ impl Pipe {
 #[derive(Clone)]
 pub(super) struct File {
     pipe: Arc<Mutex<Pipe>>,
+    /// What it starts with instead of what the app's does, up to the byte `after` of that ([`File::after`]).
+    head: Arc<[u8]>,
+    after: u64,
     size: u64,
     at: u64,
     /// The block read last, and where it is.
@@ -56,10 +59,22 @@ impl File {
     pub(super) fn new(pipe: Arc<Mutex<Pipe>>, size: u64) -> Self {
         Self {
             pipe,
+            head: Arc::default(),
+            after: 0,
             size,
             at: 0,
             from: 0,
             block: Vec::new(),
+        }
+    }
+
+    /// The one that starts with `head`, and goes on as this does from its byte `after`.
+    pub(super) fn after(&self, head: Arc<[u8]>, after: u64) -> Self {
+        Self {
+            size: head.len() as u64 + self.size.saturating_sub(after),
+            head,
+            after,
+            ..Self::new(self.pipe.clone(), 0)
         }
     }
 
@@ -84,10 +99,18 @@ impl Read for File {
         if left == 0 || into.is_empty() {
             return Ok(0);
         }
+        let head = self.head.len() as u64;
+        if self.at < head {
+            let left = &self.head[self.at as usize..];
+            let count = left.len().min(into.len());
+            into[..count].copy_from_slice(&left[..count]);
+            self.at += count as u64;
+            return Ok(count);
+        }
         let end = self.from + self.block.len() as u64;
         if !(self.from..end).contains(&self.at) {
             let mut pipe = self.pipe.lock().unwrap_or_else(PoisonError::into_inner);
-            self.block = pipe.read(self.at, left.min(BLOCK))?;
+            self.block = pipe.read(self.at - head + self.after, left.min(BLOCK))?;
             self.from = self.at;
         }
         let block = &self.block[(self.at - self.from) as usize..];

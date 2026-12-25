@@ -2,20 +2,25 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! A webm, by symphonia. It goes on from a place in the file, and does not tell which coded pictures need no other: those
-//! are looked for from a little before the place gone to, and from further before it while there is none.
+//! A webm. Symphonia tells its tracks and takes the packets out of its clusters, each of which has a few seconds of them.
+//! The cluster it goes on from is found here, by the index of the file or by what its clusters tell: symphonia takes the
+//! times in the one it goes to for times from the start of the file, and without an index goes through all that is
+//! before. Which coded pictures need no other is not told: they are looked for in the cluster gone to, and in those
+//! before it while there is none.
 
-use std::io::{Seek, SeekFrom};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use symphonia::core::codecs::CodecParameters;
 use symphonia::core::codecs::audio::well_known::{CODEC_ID_OPUS, CODEC_ID_VORBIS};
 use symphonia::core::codecs::video::well_known::{
     CODEC_ID_AV1, CODEC_ID_H264, CODEC_ID_HEVC, CODEC_ID_VP8, CODEC_ID_VP9,
 };
-use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
+use symphonia::core::formats::{FormatOptions, FormatReader};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::packet::Packet;
-use symphonia::core::units::{TimeBase, Timestamp};
+use symphonia::core::units::TimeBase;
 use symphonia::default::formats::MkvReader;
 
 use super::file::File;
@@ -24,19 +29,46 @@ use super::picture::Turn;
 use super::voice::{self, Packets, Voice};
 use super::vp9::{Vp9, is_key};
 
-/// How far back, in seconds, a picture that needs no other is looked for at first.
+/// The ids of its elements that are looked for in the file.
+const SEGMENT: u64 = 0x1853_8067;
+const PLACES: u64 = 0x114d_9b74;
+const INFO: u64 = 0x1549_a966;
+const TRACKS: u64 = 0x1654_ae6b;
+const INDEX: u64 = 0x1c53_bb6b;
+const CLUSTER: u64 = 0x1f43_b675;
+/// A segment that does not tell how long it is.
+const ENDLESS: [u8; 12] = [0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff];
+/// The bytes a cluster tells when it starts in, at most.
+const START: u64 = 32;
+/// How many bytes are looked for a cluster in at once.
+const LOOKED: u64 = 64 * 1024;
+/// A cluster this near in the file before the one looked for does as well: what is between them is gone through.
+const NEAR: u64 = 4 * 1024 * 1024;
+/// How far back, in seconds, a picture that needs no other is looked for once it is not in the cluster before.
 const BACK: f64 = 2.;
-/// How much of the end of a file is looked at for how long it is.
+/// How far apart in time, in seconds, a sound and the pictures beside it in the file may be.
+const APART: f64 = 0.5;
+/// How much of the end of a file is looked at first for how long it is.
 const END: u64 = 4 * 1024 * 1024;
 
 pub(super) fn open(file: &File) -> Result<Movie, String> {
-    let reader = reader(file).ok_or(BROKEN)?;
+    let mut webm = Webm::open(file.clone()).ok_or(BROKEN)?;
+    let reader = webm.reader(webm.known[0]).ok_or(BROKEN)?;
+    let info = reader.media_info();
+    webm.tick = info.time_base.ok_or(BROKEN)?;
+    webm.end = (info.duration)
+        .map(|duration| duration.get() as i64)
+        .filter(|&end| end > 0)
+        .or_else(|| webm.last())
+        .ok_or(BROKEN)?;
+    let length = seconds(webm.end, webm.tick);
+    let webm = Rc::new(RefCell::new(webm));
     let mut pictures = Err(NO_PICTURE.to_owned());
     let mut sound = None;
     for track in reader.tracks() {
         let coded = || {
             Some(Coded {
-                file: file.clone(),
+                webm: webm.clone(),
                 track: track.id,
                 tick: track.time_base?,
                 reader: None,
@@ -59,13 +91,6 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
         }
     }
     let pictures = pictures?;
-    let info = reader.media_info();
-    let tick = info.time_base.unwrap_or(pictures.tick);
-    let length = (info.duration)
-        .map(|duration| seconds(duration.get() as i64, tick))
-        .filter(|length| *length > 0.)
-        .or_else(|| end(&mut file.clone()).map(|ticks| seconds(ticks, tick)))
-        .ok_or(BROKEN)?;
     let voice = sound.map(|(params, packets)| {
         let packets = Box::new(packets);
         match params.codec {
@@ -82,20 +107,212 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     })
 }
 
-fn reader(file: &File) -> Option<MkvReader<'static>> {
-    let mut file = file.clone();
-    file.seek(SeekFrom::Start(0)).ok()?;
-    let source = MediaSourceStream::new(Box::new(file), Default::default());
-    MkvReader::try_new(source, FormatOptions::default()).ok()
-}
-
 fn seconds(ticks: i64, tick: TimeBase) -> f64 {
     ticks as f64 * f64::from(tick.numer.get()) / f64::from(tick.denom.get())
 }
 
+fn ticks(seconds: f64, tick: TimeBase) -> i64 {
+    (seconds * f64::from(tick.denom.get()) / f64::from(tick.numer.get())).floor() as i64
+}
+
+/// Where a cluster is in the file, and when it starts, in the ticks of the file: that of an index is told when a picture
+/// in it is shown.
+#[derive(Clone, Copy)]
+struct Cluster {
+    from: u64,
+    start: i64,
+}
+
+/// The file, and where in it its clusters are.
+struct Webm {
+    file: File,
+    /// What symphonia is to have read before a cluster.
+    head: Arc<[u8]>,
+    /// Where what is in its segment starts: the places it tells of are from there.
+    segment: u64,
+    /// Where its index is, until it is read.
+    index: Option<u64>,
+    /// The first cluster, then those of the index and those found, by when they start.
+    known: Vec<Cluster>,
+    /// How long a tick of the file lasts, and the one it ends at.
+    tick: TimeBase,
+    end: i64,
+}
+
+impl Webm {
+    fn open(mut file: File) -> Option<Self> {
+        let header = element(&mut file, 0)?.end?;
+        let segment = element(&mut file, header).filter(|segment| segment.id == SEGMENT)?;
+        // What is in it before its clusters, then what it tells is somewhere else.
+        let (mut here, mut told) = (Vec::new(), Vec::new());
+        let mut at = segment.from;
+        let first = loop {
+            let next = element(&mut file, at)?;
+            if next.id == CLUSTER {
+                break at;
+            }
+            let end = next.end?;
+            if next.id == PLACES {
+                let mut of = 0;
+                for (id, value) in elements(&file.part(next.from, end - next.from)?, &[0x4dbb]) {
+                    match id {
+                        0x53ab => of = whole(value),
+                        0x53ac => told.push((of as u64, segment.from.saturating_add(whole(value) as u64))),
+                        _ => {}
+                    }
+                }
+            }
+            here.push((next.id, at));
+            at = end;
+        };
+        here.append(&mut told);
+        let place = |id: u64| here.iter().find(|(of, _)| *of == id).map(|(_, at)| *at);
+
+        let mut head = file.part(0, header)?;
+        head.extend_from_slice(&ENDLESS);
+        for id in [INFO, TRACKS] {
+            let at = place(id)?;
+            let end = element(&mut file, at).filter(|found| found.id == id)?.end?;
+            head.append(&mut file.part(at, end.checked_sub(at)?)?);
+        }
+        let index = place(INDEX);
+        let mut webm = Self {
+            file,
+            head: head.into(),
+            segment: segment.from,
+            index,
+            known: Vec::new(),
+            tick: TimeBase::default(),
+            end: 0,
+        };
+        let start = webm.start(first).unwrap_or(0);
+        webm.known.push(Cluster { from: first, start });
+        Some(webm)
+    }
+
+    /// Reads it from `cluster` on.
+    fn reader(&self, cluster: Cluster) -> Option<MkvReader<'static>> {
+        let file = self.file.after(self.head.clone(), cluster.from);
+        let source = MediaSourceStream::new(Box::new(file), Default::default());
+        MkvReader::try_new(source, FormatOptions::default()).ok()
+    }
+
+    /// When the cluster at `from` starts, if there is one.
+    fn start(&mut self, from: u64) -> Option<i64> {
+        let left = self.file.size().checked_sub(from)?;
+        start(&self.file.part(from, left.min(START))?)
+    }
+
+    /// The first cluster from `from` on, before `until`.
+    fn next(&mut self, mut from: u64, until: u64) -> Option<Cluster> {
+        while from < until {
+            let left = self.file.size().checked_sub(from)?;
+            let bytes = self.file.part(from, left.min(LOOKED + START))?;
+            let looked = LOOKED.min(until - from).min(bytes.len() as u64);
+            let found = (0..looked).find_map(|at| Some((at, start(&bytes[at as usize..])?)));
+            if let Some((at, start)) = found {
+                return Some(Cluster { from: from + at, start });
+            }
+            from += LOOKED;
+        }
+        None
+    }
+
+    /// The last cluster that starts at `ticks` or before, or one before it and near it in the file: the first one when
+    /// there is none.
+    fn cluster(&mut self, ticks: i64) -> Cluster {
+        self.read_index();
+        let after = (self.known.partition_point(|known| known.start <= ticks)).max(1);
+        let mut last = self.known[after - 1];
+        if after > 1 && self.start(last.from).is_none() {
+            // The index is not of this file, as after it was cut.
+            self.known.truncate(1);
+            return self.cluster(ticks);
+        }
+        // It is before this place, where one starts then.
+        let (mut until, mut then) =
+            (self.known.get(after)).map_or((self.file.size(), self.end), |next| (next.from, next.start));
+        let mut tries = 0;
+        while until.saturating_sub(last.from) > NEAR {
+            let across = until - last.from;
+            tries += 1;
+            let along = if tries % 3 == 0 || then <= last.start {
+                // Whatever the times tell, what is left is halved in the end.
+                across / 2
+            } else {
+                // As far along as it is in time, and a little before.
+                let share = (ticks as f64 - last.start as f64) / (then as f64 - last.start as f64);
+                ((share.clamp(0., 1.) * across as f64) as u64).saturating_sub(NEAR)
+            };
+            let from = last.from + along.max(1);
+            match self.next(from, until) {
+                Some(found) => {
+                    self.keep(found);
+                    if found.start <= ticks {
+                        last = found;
+                    } else {
+                        (until, then) = (from, found.start);
+                    }
+                }
+                None => until = from,
+            }
+        }
+        last
+    }
+
+    fn keep(&mut self, found: Cluster) {
+        if !self.known.iter().any(|known| known.from == found.from) {
+            let after = self.known.partition_point(|known| known.start <= found.start);
+            self.known.insert(after.max(1), found);
+        }
+    }
+
+    /// Adds the clusters of its index to those known.
+    fn read_index(&mut self) {
+        let Some(index) = (self.index.take()).and_then(|at| element(&mut self.file, at)) else {
+            return;
+        };
+        let bytes = (index.end)
+            .filter(|_| index.id == INDEX)
+            .and_then(|end| self.file.part(index.from, end - index.from));
+        let first = self.known[0];
+        let mut shown = 0;
+        for (id, value) in elements(&bytes.unwrap_or_default(), &[0xbb, 0xb7]) {
+            match id {
+                0xb3 => shown = whole(value),
+                0xf1 => self.known.push(Cluster {
+                    from: self.segment.saturating_add(whole(value) as u64),
+                    start: shown,
+                }),
+                _ => {}
+            }
+        }
+        self.known
+            .retain(|known| known.from >= first.from && known.start >= first.start);
+        // The first one stays so: those that start as it does were after it.
+        self.known.sort_by_key(|known| known.start);
+    }
+
+    /// The tick the last of what is in it is at, for one that does not tell how long it is, as a browser records one:
+    /// looked for in its last cluster.
+    fn last(&mut self) -> Option<i64> {
+        let size = self.file.size();
+        let mut looked = END;
+        loop {
+            let from = size.saturating_sub(looked);
+            let bytes = self.file.part(from, size - from)?;
+            let last = (0..bytes.len()).rev().find_map(|at| last(&bytes[at..]));
+            if last.is_some() || from == 0 {
+                return last;
+            }
+            looked = looked.saturating_mul(4);
+        }
+    }
+}
+
 /// What a track has coded.
 struct Coded {
-    file: File,
+    webm: Rc<RefCell<Webm>>,
     track: u32,
     /// How long a tick, which its times are told in, lasts.
     tick: TimeBase,
@@ -106,35 +323,12 @@ struct Coded {
 }
 
 impl Coded {
-    fn ticks(&self, seconds: f64) -> i64 {
-        (seconds * f64::from(self.tick.denom.get()) / f64::from(self.tick.numer.get())).floor() as i64
-    }
-
-    /// Goes to the first packet that ends at `ticks` or after. Symphonia goes by the index of the clusters when there is
-    /// one, which is not trusted to come to a packet at or before `ticks`: from the start of the file, the packets are
-    /// gone through to it.
-    fn read_from(&mut self, ticks: i64) {
+    /// Goes to the first packet of `cluster` or after it that is `to` be.
+    fn start(&mut self, cluster: Cluster, to: impl Fn(&Packet) -> bool) {
         self.held = None;
-        self.reader = reader(&self.file).and_then(|mut opened| {
-            if ticks <= 0 {
-                return Some(opened);
-            }
-            let to = SeekTo::Timestamp {
-                ts: Timestamp::new(ticks),
-                track_id: self.track,
-            };
-            if matches!(opened.seek(SeekMode::Accurate, to), Ok(at) if at.actual_ts.get() <= ticks) {
-                return Some(opened);
-            }
-            let mut started = reader(&self.file)?;
-            self.held = loop {
-                let packet = started.next_packet().ok()??;
-                if packet.track_id == self.track && packet.pts.get() + packet.dur.get() as i64 >= ticks {
-                    break Some(packet);
-                }
-            };
-            Some(started)
-        });
+        self.reader = self.webm.borrow().reader(cluster);
+        let first = std::iter::from_fn(|| self.packet()).find(to);
+        self.held = first;
     }
 
     /// The next packet of the track: none at its end, and where the file is cut.
@@ -151,43 +345,48 @@ impl Coded {
         }
     }
 
-    /// When the last picture that needs no other is shown, of those at `at` or before and after `from`; from the start
-    /// of the file, the first one when there is none before `at`.
-    fn key(&mut self, from: i64, at: i64) -> Option<i64> {
-        self.read_from(from);
-        let mut key = None;
+    /// When the last picture that needs no other is shown, of those up to `until`, or else, of the `whole` of the file,
+    /// the first one after it; and when the first of all those is.
+    fn key(&mut self, until: i64, whole: bool) -> (Option<i64>, Option<i64>) {
+        let (mut key, mut first) = (None, None);
         while let Some(packet) = self.packet() {
             let shown = packet.pts.get();
-            if shown > at && (key.is_some() || from > 0) {
+            if shown > until && (key.is_some() || !whole) {
                 break;
             }
+            first = first.or(Some(shown));
             if is_key(&packet.data) {
                 key = Some(shown);
             }
         }
-        key
+        (key, first)
     }
 }
 
 impl movie::Samples for Coded {
     fn go_to(&mut self, at: f64) -> Result<(), String> {
-        let wanted = self.ticks(at + SAME);
+        let (tick, start) = {
+            let webm = self.webm.borrow();
+            (webm.tick, webm.known[0].from)
+        };
+        let mut until = ticks(at + SAME, self.tick);
+        let mut from = ticks(at + SAME, tick);
         let mut back = 0.;
-        let key = loop {
-            let from = self.ticks(at - back).max(0);
-            match self.key(from, wanted) {
-                Some(key) => break key,
-                None if from == 0 => return Err(BROKEN.into()),
-                None => back = if back == 0. { BACK } else { back * 2. },
+        let (cluster, key) = loop {
+            let cluster = self.webm.borrow_mut().cluster(from);
+            let whole = cluster.from == start;
+            self.start(cluster, |_| true);
+            match self.key(until, whole) {
+                (Some(key), _) => break (cluster, key),
+                (None, _) if whole => return Err(BROKEN.into()),
+                (None, first) => {
+                    until = first.map_or(until, |first| first.saturating_sub(1));
+                    from = cluster.start.saturating_sub(1).saturating_sub(ticks(back, tick));
+                    back = (back * 2.).max(BACK);
+                }
             }
         };
-        self.read_from(key);
-        while let Some(packet) = self.packet() {
-            if packet.pts.get() >= key {
-                self.held = Some(packet);
-                break;
-            }
-        }
+        self.start(cluster, |packet| packet.pts.get() >= key);
         Ok(())
     }
 
@@ -204,7 +403,15 @@ impl movie::Samples for Coded {
 
 impl Packets for Coded {
     fn go_to(&mut self, at: f64) {
-        self.read_from(self.ticks(at));
+        let cluster = {
+            let mut webm = self.webm.borrow_mut();
+            let from = ticks(at - APART, webm.tick);
+            webm.cluster(from)
+        };
+        let at = ticks(at, self.tick);
+        self.start(cluster, |packet| {
+            at <= 0 || packet.pts.get().saturating_add_unsigned(packet.dur.get()) >= at
+        });
     }
 
     fn next(&mut self) -> Option<voice::Packet> {
@@ -216,47 +423,83 @@ impl Packets for Coded {
     }
 }
 
-/// The ticks at which the last picture or packet is, of a file that does not tell how long it is, as a browser records
-/// one: looked for in its last cluster.
-fn end(file: &mut File) -> Option<i64> {
-    const CLUSTER: [u8; 4] = [0x1f, 0x43, 0xb6, 0x75];
-    let length = file.size().min(END);
-    let bytes = file.part(file.size() - length, length)?;
-    let cluster = bytes.windows(CLUSTER.len()).rposition(|four| four == CLUSTER)?;
-    let mut rest = &bytes[cluster + CLUSTER.len()..];
-    number(&mut rest, true)?;
-    let mut start = 0;
-    let mut last = None;
-    // Its elements: an id, a size, and what is in it.
-    while let Some((id, size)) = number(&mut rest, false).zip(number(&mut rest, true)) {
-        // A group of blocks: they are in it as they are in a cluster.
-        if id == 0xa0 {
-            continue;
-        }
-        let Some((element, after)) = usize::try_from(size).ok().and_then(|size| rest.split_at_checked(size)) else {
-            break;
-        };
-        rest = after;
-        match id {
-            // When the cluster starts.
-            0xe7 => start = (element.iter()).fold(0_i64, |start, &byte| (start << 8) | i64::from(byte)),
-            // A block: its track, and when it is from there.
-            0xa3 | 0xa1 => {
-                let mut block = element;
-                number(&mut block, true)?;
-                let &[high, low, ..] = block else { break };
-                last = last.max(Some(start.saturating_add(i64::from(i16::from_be_bytes([high, low])))));
+/// An element of the file: where what is in it starts, and where it ends, unless that is not told.
+struct Element {
+    id: u64,
+    from: u64,
+    end: Option<u64>,
+}
+
+/// The element at `at` in `file`.
+fn element(file: &mut File, at: u64) -> Option<Element> {
+    // The id takes 4 bytes at most, and the size 8.
+    let bytes = file.part(at, file.size().checked_sub(at)?.min(12))?;
+    let mut rest = &bytes[..];
+    let id = number(&mut rest, false)?;
+    let told = rest.len();
+    let size = number(&mut rest, true)?;
+    let from = at + (bytes.len() - rest.len()) as u64;
+    let not_told = size + 1 == 1 << (7 * (told - rest.len()));
+    Some(Element {
+        id,
+        from,
+        end: if not_told { None } else { from.checked_add(size) },
+    })
+}
+
+/// The elements in `bytes`, up to where they are cut, with those in each of `groups` in its place: the id of each, and
+/// what is in it.
+fn elements<'a>(mut bytes: &'a [u8], groups: &'a [u64]) -> impl Iterator<Item = (u64, &'a [u8])> {
+    std::iter::from_fn(move || {
+        loop {
+            let (id, size) = (number(&mut bytes, false)?, number(&mut bytes, true)?);
+            if groups.contains(&id) {
+                continue;
             }
-            _ => {}
+            let (element, after) = bytes.split_at_checked(usize::try_from(size).ok()?)?;
+            bytes = after;
+            return Some((id, element));
         }
-    }
-    last
+    })
+}
+
+/// When the cluster `bytes` start with starts, in the file's ticks: none when they start with none, as where what is
+/// coded only has the same bytes as its id.
+fn start(bytes: &[u8]) -> Option<i64> {
+    // A sum of what is in it may come before.
+    let (id, start) = in_cluster(bytes)?.find(|(id, _)| *id != 0xbf)?;
+    (id == 0xe7 && (1..=8).contains(&start.len())).then(|| whole(start))
+}
+
+/// The tick the last block of the cluster `bytes` start with is at.
+fn last(bytes: &[u8]) -> Option<i64> {
+    let start = start(bytes)?;
+    (in_cluster(bytes)?.filter(|(id, _)| matches!(*id, 0xa3 | 0xa1)))
+        .filter_map(|(_, mut block)| {
+            // Its track, then when it is from the start of the cluster.
+            number(&mut block, true)?;
+            let from_start = i16::from_be_bytes(*block.first_chunk::<2>()?);
+            Some(start.saturating_add(i64::from(from_start)))
+        })
+        .max()
+}
+
+/// What is in the cluster `bytes` start with, a group of blocks being those in it.
+fn in_cluster(bytes: &[u8]) -> Option<impl Iterator<Item = (u64, &[u8])>> {
+    let mut rest = bytes.strip_prefix(&(CLUSTER as u32).to_be_bytes())?;
+    number(&mut rest, true)?;
+    Some(elements(rest, &[0xa0]))
+}
+
+/// The whole number `bytes` are.
+fn whole(bytes: &[u8]) -> i64 {
+    (bytes.iter()).fold(0, |number, &byte| (number << 8) | i64::from(byte))
 }
 
 /// The next number of `bytes`, whose first byte tells how many it takes by the first bit set, which is no part of a
 /// `size`.
 fn number(bytes: &mut &[u8], size: bool) -> Option<u64> {
-    let first = *bytes.first()?;
+    let first = *bytes.first().filter(|first| **first != 0)?;
     let length = first.leading_zeros() as usize + 1;
     let (number, rest) = bytes.split_at_checked(length)?;
     *bytes = rest;
