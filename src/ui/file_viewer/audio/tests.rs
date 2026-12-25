@@ -158,6 +158,28 @@ fn a_part_of_a_sound_read_by_itself_is_what_the_whole_has_there() {
     }
 }
 
+// As `cat` joins a recording of two channels, a silent one here, and one of one.
+#[test]
+fn an_mp3_whose_channels_change_on_the_way_is_heard_to_its_end() {
+    const PACKET: usize = 1152 * 2;
+    let (name, tone) = FILES[0];
+    // Of as many bits and frames a second as the tone.
+    let mut silent = vec![0; 182];
+    silent[..4].copy_from_slice(&[0xff, 0xfb, 0x40, 0]);
+    let joined = [silent.repeat(20), tone.to_vec()].concat();
+    let [Contents::Samples(joined), Contents::Samples(alone)] = [&joined, tone].map(|bytes| read(name, bytes, 1))
+    else {
+        panic!("one is not read");
+    };
+    assert_eq!(joined.len(), alone.len() + 20 * PACKET);
+    // The first packets of the tone need those before them.
+    let apart = (joined[30 * PACKET..].iter())
+        .zip(&alone[10 * PACKET..])
+        .map(|(joined, alone)| joined.abs_diff(*alone))
+        .max();
+    assert!(apart <= Some(1), "{apart:?}");
+}
+
 // Condition 5.
 #[test]
 fn a_broken_file_is_refused() {
