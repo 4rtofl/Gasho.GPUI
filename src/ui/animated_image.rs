@@ -254,13 +254,14 @@ pub(super) fn sent(
             move |slot, window, cx| {
                 let picture = picture_bounds(natural, slot, cell);
                 let reduced = motion_reduced(cx);
+                // First: another image sent under the same path is not asked to play, as the one before it was.
+                let frame = playback.advance(&of, cx.background_executor().now(), reduced);
                 let mut button =
                     (playback.has_button(cx)).then(|| play_button(key, playback.plays(reduced), &stop, over, toggle));
                 if let Some(button) = &mut button {
                     button.layout_as_root(size(px(BUTTON), px(BUTTON)).into(), window, cx);
                     button.prepaint_at(button_at(picture, slot), window, cx);
                 }
-                let frame = playback.advance(&of, cx.background_executor().now(), reduced);
                 (frame, picture, button)
             },
             move |_, (frame, picture, button), window, cx| {

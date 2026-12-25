@@ -609,6 +609,14 @@ impl Root {
                 .is_some_and(|focus| focus.contains_focused(window, cx))
     }
 
+    /// The image shown, where one of the buttons under it has the focus: it takes the keys as they go, while the file is
+    /// read again.
+    pub(super) fn panel_image_of_button(&self, window: &Window) -> Option<FocusHandle> {
+        let button = self.files.stops.focused_id(window)?;
+        let image = self.files.image_focus.clone()?;
+        (button.starts_with("frame-") && image.is_rendered(window)).then_some(image)
+    }
+
     /// Opens the image `by` steps from the open one in its folder (-1: the one before), if there is one.
     /// Whether the image shown goes on to other images of its folder: ← → are its keys then, also at the first or the
     /// last, where they go nowhere (gasho-web's `aria-keyshortcuts`, which `SessionPages` leaves the keys to).
