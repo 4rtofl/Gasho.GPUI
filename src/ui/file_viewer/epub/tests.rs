@@ -16,6 +16,7 @@ use gasho_gpui::markdown::{Block, Inline, List, ListItem, Table};
 
 use super::super::formats::Contents;
 use super::chapter::{Flow, flows, parted};
+use super::drawing::alone;
 use super::picture::{in_time, widest};
 use super::xml::parse;
 use super::{
@@ -345,6 +346,11 @@ fn the_text_is_put_together_as_a_browser_does() {
             "<p><ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>の<ruby>点<rt>﹅</rt></ruby></p>",
             vec![p("漢字（かんじ）の点")],
         ),
+        // But for one without a reading between them.
+        (
+            "<p><ruby>食<rt>た</rt>べ<rt></rt>物<rt>もの</rt></ruby></p>",
+            vec![p("食（た）べ物（もの）")],
+        ),
         ("<p>x<sup>2</sup> H<sub>2</sub>O <sup>*</sup></p>", vec![p("x² H₂O *")]),
         // Not read as one with what it is after: 10a+b, eT.
         (
@@ -370,6 +376,13 @@ fn the_text_is_put_together_as_a_browser_does() {
         (
             "<p>1<sup>ère</sup> A<sup>TM</sup> b<sup>注</sup> c<sup>[1,2]</sup></p>",
             vec![p("1ère ATM b注 c[¹,²]")],
+        ),
+        // The number of a note, which pandoc and others have the styles of the book raise.
+        (
+            r##"<p>1990<a href="#n" class="footnote-ref" role="doc-noteref">1</a>
+                1991<a href="n.xhtml#n" epub:type="noteref">12</a> 1992<a role="doc-noteref"><sup>3</sup></a>
+                a<a epub:type="noteref">注一</a> b<a href="#c">4</a></p>"##,
+            vec![p("1990¹ 1991¹² 1992³ a注一 b4")],
         ),
         ("<p><q>a <q>b</q></q> <q>朝だ</q></p>", vec![p("“a ‘b’” 「朝だ」")]),
         // For a reader that does not know what the first is in.
@@ -492,6 +505,18 @@ fn the_cells_of_a_table_are_under_their_columns() {
     assert_eq!(
         blocks("<table><tr><td><h2>a</h2><p>b</p></td></tr></table>"),
         [h(2, "a"), p("b")]
+    );
+    // What is right of the last column there may be is in that one.
+    let cells: String = (0..102).map(|i| format!("<td>{i}</td>")).collect();
+    let wide = blocks(&format!("<table><tr>{cells}</tr></table>"));
+    let [Block::Table(table)] = &wide[..] else {
+        panic!("{wide:?}")
+    };
+    let words = |i: usize| Inline::Text(i.to_string());
+    assert_eq!(table.head.len(), 100);
+    assert_eq!(
+        table.head[99],
+        [words(99), Inline::Break, words(100), Inline::Break, words(101)]
     );
 }
 
@@ -785,10 +810,40 @@ fn the_items_of_a_list_have_the_numbers_the_book_gives_them() {
             lettered(4, &[["iv. ", "z"]])
         ]
     );
+    // One that is hidden is none, and has no number.
+    assert_eq!(
+        blocks(r#"<ol><li>a</li><li hidden="">b</li><li>c</li></ol>"#),
+        [list(true, vec![vec![p("a")], vec![p("c")]])]
+    );
     // The lines of a table of contents have their numbers in them.
     assert_eq!(
         blocks(r#"<nav><ol><li><a href="b.xhtml">1. b</a></li></ol></nav>"#),
         [list(false, vec![vec![p("1. b")]])]
+    );
+}
+
+#[test]
+fn the_tasks_of_a_list_are_said_to_be_done_or_not() {
+    let item = |checked, blocks| ListItem { checked, blocks };
+    let list = |items| {
+        Block::List(List {
+            ordered: false,
+            start: 1,
+            loose: false,
+            items,
+        })
+    };
+    // As pandoc writes them, and as GitHub does.
+    assert_eq!(
+        blocks(
+            r#"<ul><li><label><input type="checkbox" checked=""/>a</label></li><ul><li>b</li></ul>
+                <li><input type="checkbox"/> c</li><li>d <input type="checkbox"/></li></ul>"#
+        ),
+        [list(vec![
+            item(Some(true), vec![p("a"), list(vec![item(None, vec![p("b")])])]),
+            item(Some(false), vec![p("c")]),
+            item(None, vec![p("d")]),
+        ])]
     );
 }
 
@@ -908,6 +963,56 @@ fn a_drawing_in_a_page_is_drawn_and_an_object_is_what_it_leads_to() {
     let drawn = picture(&chapter.images[0]);
     assert_eq!(drawn.dimensions(), (80, 40));
     assert_eq!(drawn.get_pixel(40, 20).0.map(|color| color > 127), [true, false, false]);
+    // Whatever the page calls them.
+    let page = r#"<html xmlns:s="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/1999/xlink"><s:svg width="40"
+        height="20" xml:space="preserve"><s:rect width="1" height="1"/><s:image x:type="simple" x:href="b.png"
+        width="40" height="20"/></s:svg></html>"#;
+    let chapter = chapter_of(page, &[("b.png", &red(40, 20))]);
+    let drawn = picture(chapter.images.first().expect("it is drawn"));
+    assert_eq!(drawn.get_pixel(40, 20).0.map(|color| color > 127), [true, false, false]);
+}
+
+// What draws an SVG leaves out the HTML in it, which has the words of a diagram as Mermaid writes it.
+#[test]
+fn the_words_in_the_boxes_of_a_drawing_are_drawn() {
+    let svg = |label: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><path d="M0 0H120V80H0Z" fill="white"/><g transform="translate(10,10)">{label}</g></svg>"#
+        )
+    };
+    let label = |html: &str| {
+        svg(&format!(
+            r#"<foreignObject width="100" height="60"><div xmlns="http://www.w3.org/1999/xhtml">{html}</div></foreignObject>"#
+        ))
+    };
+    let words = |svg: &str| {
+        let alone = alone(svg, &mut |_| None);
+        let parts: Vec<String> = (alone.split("<text ").skip(1))
+            .map(|text| {
+                let (start, rest) = text.split_once('>').unwrap();
+                let (words, _) = rest.split_once("</text>").unwrap();
+                format!("{start}: {words}")
+            })
+            .collect();
+        assert!(!alone.contains("<div"), "{alone}");
+        parts
+    };
+    let at = |y: &str, words: &str| format!(r#"x="50" y="{y}" dy="0.35em" text-anchor="middle": {words}"#);
+    assert_eq!(words(&label("<span><p>a &lt; b</p></span>")), [at("30", "a &lt; b")]);
+    assert_eq!(words(&label("<p>a<br/>b</p>")), [at("18", "a"), at("42", "b")]);
+    // As wide as its box: six letters of 16px there.
+    assert_eq!(
+        words(&label("一二三四五六七八")),
+        [at("18", "一二三四五六"), at("42", "七八")]
+    );
+    assert!(words(&label(" ")).is_empty());
+    // What a drawing has for those that do not know HTML is drawn already.
+    let other = r#"<switch><foreignObject width="9" height="9"><p>a</p></foreignObject><text x="1">a</text></switch>"#;
+    assert_eq!(words(&svg(other)), [r#"x="1": a"#]);
+
+    // Also where there is nothing else.
+    let page = r#"<svg width="100" height="60"><foreignObject width="100" height="60"><p>a</p></foreignObject></svg>"#;
+    assert_eq!(chapter_of(page, &[]).images.len(), 1);
 }
 
 #[test]
@@ -1043,6 +1148,16 @@ fn a_drawing_that_takes_too_long_to_draw_is_left_out_alone() {
         ]
     );
     assert_eq!(chapter.note.as_deref(), Some(MANY_PICTURES));
+    // Those that take too long go on, side by side, with all they take of the process's memory: two at most.
+    let page = r#"<img src="slow.svg"/><img src="too.svg"/><img src="b.png"/><p>a</p>"#;
+    let bytes = book_of(
+        &[("a.xhtml", page.as_bytes())],
+        &[("slow.svg", slow), ("too.svg", slow), ("b.png", &red(20, 20))],
+    );
+    let mut files = Files::open(bytes).unwrap();
+    let chapter = read_chapter(&mut files, "a.xhtml", &HashSet::new(), usize::MAX, within);
+    assert_eq!((chapter.images.len(), chapter.parts.len()), (0, 4));
+    assert_eq!(chapter.note.as_deref(), Some(MANY_PICTURES));
     // Nor is one that what draws it panics at.
     let panicked = in_time(Duration::from_secs(60), || -> u8 {
         panic!("a drawing that cannot be drawn")
@@ -1138,6 +1253,9 @@ fn what_html_lets_a_page_leave_out_does_not_lose_its_text() {
         blocks("<html><head><title>x</title><body><p>a</p></body></html>"),
         [p("a")]
     );
+    // Places that are not closed, more of them than elements are read in each other.
+    let places: String = (0..300).map(|i| format!(r#"<a name="p{i}"><p>{i}</p>"#)).collect();
+    assert_eq!(blocks(&places), read);
     // As Word writes it.
     let word = r#"<p>a</p><![if !supportLists]><p>b<o:p></o:p>c</p><![endif]><?xml:namespace prefix="o" /><p>d</p>"#;
     assert_eq!(blocks(word), [p("a"), p("bc"), p("d")]);

@@ -1840,15 +1840,15 @@ mod window {
         let link = |name: &str| format!(r#"<p><a href="https://example.com/{name}">{name}</a></p>"#);
         let text = |count: usize| -> String {
             (0..count)
-                .map(|i| format!("<p>{}</p>", "段落".repeat(i % 7 * 40 + 1)))
+                .map(|i| format!("<p>{}</p>", "段落".repeat(i % 7 * 10 + 1)))
                 .collect()
         };
         let (first, middle, last) = (link("first"), link("middle"), link("last"));
         let chapter = format!(
             "{first}<pre>let a = 1;</pre>{}{middle}{}{last}{}",
-            text(300),
-            text(300),
-            text(100)
+            text(150),
+            text(150),
+            text(50)
         );
         book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
     }
@@ -2080,7 +2080,7 @@ mod window {
             assert!(at.starts_with(start) && at.ends_with(end), "{at}, not {start}…{end}");
             assert!(seen, "{at} is not in view");
         };
-        let [first, code, middle, last] = [0, 1, 302, 603].map(|part| format!("file-viewer-book-0-{part}-"));
+        let [first, code, middle, last] = [0, 1, 152, 303].map(|part| format!("file-viewer-book-0-{part}-"));
         let link =
             |cx: &mut VisualTestContext, back, part: &str| is(go(cx, back), &format!("viewer:{part}"), "-link-0");
         tab_until(&root, cx, |at| at == "viewer:book-entry-2");
@@ -2098,7 +2098,7 @@ mod window {
 
         // On a link Space scrolls the text; out of view, it keeps the keys, and Tab goes on from it.
         let place = |cx: &mut VisualTestContext| {
-            let part = cx.debug_bounds("file-viewer-book-part 0 302").expect("it is drawn");
+            let part = cx.debug_bounds("file-viewer-book-part 0 152").expect("it is drawn");
             part.top()
         };
         let before = place(cx);
@@ -2114,6 +2114,60 @@ mod window {
         link(cx, false, &last);
         wheel(&root, cx, -10_000_000.);
         link(cx, true, &middle);
+    }
+
+    // As that of a Markdown: not from the contents beside it, however many they are.
+    #[test]
+    fn tab_goes_on_from_the_text_of_a_chapter_once_it_is_pressed() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, linked_book);
+        click(&root, cx, "file-viewer-book-part 0 3");
+        tab(&root, cx, false);
+        assert!(at(&root, cx).starts_with("viewer:file-viewer-book-0-0-"));
+        // A chapter without a link or a code.
+        click(&root, cx, "file-viewer-book-entry 章 2");
+        click(&root, cx, "file-viewer-book-part 1 0");
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:book-previous");
+        click(&root, cx, "file-viewer-book-part 1 0");
+        tab(&root, cx, true);
+        assert_eq!(at(&root, cx), "viewer:book-entry-2");
+    }
+
+    // As `the_palette_closed_over_the_viewer_gives_it_the_keys_back`, wherever the text is read meanwhile.
+    #[test]
+    fn the_palette_closed_over_a_book_gives_a_link_out_of_view_the_keys_back_and_leaves_the_text_there() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, linked_book);
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        let palette = |cx: &mut VisualTestContext| {
+            for is_open in [true, false] {
+                cx.simulate_keystrokes("ctrl-k");
+                settle(&root, cx);
+                redraw(&root, cx);
+                assert_eq!(root.read_with(cx, |root, _| root.palette.is_some()), is_open);
+            }
+        };
+        let [first, middle] = [0, 152].map(|part| format!("viewer:file-viewer-book-0-{part}-"));
+        let top = |cx: &mut VisualTestContext| {
+            let part = cx.debug_bounds("file-viewer-book-part 0 8").expect("it is in view");
+            f32::from(part.top())
+        };
+        tab_until(&root, cx, |at| at.starts_with(&first));
+        wheel(&root, cx, 400.);
+        let before = top(cx);
+        palette(cx);
+        assert!(at(&root, cx).starts_with(&first));
+        let after = top(cx);
+        assert!((after - before).abs() <= 1., "{after}, not {before}");
+        // One that nothing else has drawn.
+        tab_until(&root, cx, |at| at.starts_with(&middle));
+        wheel(&root, cx, 5000.);
+        palette(cx);
+        assert!(at(&root, cx).starts_with(&middle));
     }
 
     #[test]
