@@ -53,6 +53,13 @@ extern "C" {
     #[wasm_bindgen(method, catch)]
     fn notify(this: &GashoHost, notice: &Object) -> Result<Promise, JsValue>;
 
+    /// None in a page from before it was asked to.
+    #[wasm_bindgen(method, getter, js_name = allowNotifications)]
+    fn can_allow_notifications(this: &GashoHost) -> Option<Function>;
+
+    #[wasm_bindgen(method, catch, js_name = allowNotifications)]
+    fn allow_notifications(this: &GashoHost) -> Result<Promise, JsValue>;
+
     #[wasm_bindgen(method, catch, js_name = onNotificationOpened)]
     fn on_notification_opened(this: &GashoHost, callback: &Function) -> Result<(), JsValue>;
 
@@ -214,6 +221,15 @@ pub async fn share_file(url: &str, headers: &[(&str, &str)], name: &str) -> Resu
 pub async fn notify(id: &str, title: &str, body: &str) -> Result<(), String> {
     let notice = object(&[("id", id.into()), ("title", title.into()), ("body", body.into())]);
     settled(host()?.notify(&notice)).await.map(drop)
+}
+
+/// Has the page ask the person to allow the notifications, where it knows how to: why not, once they are not allowed.
+pub async fn allow_notifications() -> Result<(), String> {
+    let host = host()?;
+    if host.can_allow_notifications().is_none() {
+        return Ok(());
+    }
+    settled(host.allow_notifications()).await.map(drop)
 }
 
 /// Has `opened` called with the id of each notification pressed, for as long as the app runs: at once with one pressed

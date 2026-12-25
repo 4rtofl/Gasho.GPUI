@@ -4,12 +4,20 @@
 
 //! Which part draws a view of a plugin of plugin API 2 (4rtofl/Gasho.Epic#1177): the contribution's `parts`, in their
 //! order, skipping one that cannot draw here and now. The app part (app.wasm, run by this app: src/app_part.rs) while
-//! the trial feature wasm-plugins is built in (Gasho Canary), when this app can run it; the daemon part on a working server that runs
-//! its component; the hub part while gasho-hub runs it (4rtofl/Gasho.Epic#1176). A view whose part fails to start goes
-//! to the next ([`ViewParts::next`]).
+//! the trial feature wasm-plugins is built in (Gasho Canary), when this app can run it (never on the web, which has no
+//! wasmtime); the daemon part on a working server that runs its component (of a session's or a worktree's view, on its
+//! own alone); the hub part while gasho-hub runs it (4rtofl/Gasho.Epic#1176). A view whose part fails to start goes
+//! to the next ([`ViewParts::next_source`]).
+//!
+//! And what the screens' host of the views (src/ui/plugin_view.rs) keeps to itself of one, with no window: what it is
+//! opened with ([`ViewOpen`], WIT's `view-context`), what it is told apart from the others by ([`ViewKey`]), its renders
+//! ([`Renders`]) and its events ([`Events`]) on their way, and what a handler asks of the screen ([`ScreenAction`]).
 
-use crate::app_part;
-use crate::plugin::{Contribution, PartKind, PluginDaemonState, PluginInfo};
+use std::collections::{BTreeMap, VecDeque};
+
+use serde_json::{Map, Value, json};
+
+use crate::plugin::{Contribution, PartKind, PluginDaemonState, PluginInfo, SettingKind};
 use crate::state::MachineInfo;
 
 /// The places a plugin's views can show in, as gasho-plugin.json `wasm.contributes` names them, with the place's slot
@@ -46,8 +54,20 @@ impl Source {
 /// Why none of a view's parts can draw it.
 pub const NO_PART: &str = "この画面を出せる部分が、いま動いていません。";
 
+/// Whether this app runs `info`'s app part.
+#[cfg(not(target_family = "wasm"))]
+fn runs_app_part(info: &PluginInfo) -> bool {
+    crate::app_part::why_not_run(info).is_none()
+}
+
+/// There is no wasmtime on the web: no app part runs, and the view goes to the next of its parts.
+#[cfg(target_family = "wasm")]
+fn runs_app_part(_: &PluginInfo) -> bool {
+    false
+}
+
 /// The parts that can draw a contribution, in its order, as they stand: `machine` is the working server the view is
-/// for (the session's), whose daemon part comes before any other's.
+/// for (the session's, the worktree's), whose daemon part alone draws it; with none, the first that runs it does.
 pub fn sources(
     info: &PluginInfo,
     contribution: &Contribution,
@@ -60,7 +80,7 @@ pub fn sources(
     let mut out = Vec::new();
     for part in parts {
         let source = match part {
-            PartKind::App if wasm_on && app_part::why_not_run(info).is_none() => Some(Source::App),
+            PartKind::App if wasm_on && runs_app_part(info) => Some(Source::App),
             PartKind::Daemon => daemon_machine(info, machines, machine).map(Source::Daemon),
             PartKind::Hub if info.hub.as_ref().is_some_and(|h| h.state == PluginDaemonState::Running) => {
                 Some(Source::Hub)
@@ -76,24 +96,76 @@ pub fn sources(
     out
 }
 
-/// The working server whose daemon part (its component) draws: `machine` when it runs there, else the first connected
-/// one that runs it.
+/// The working server whose daemon part (its component) draws: `machine`, while it runs there; with none, the first
+/// connected one that runs it.
 fn daemon_machine(info: &PluginInfo, machines: &[MachineInfo], machine: Option<&str>) -> Option<String> {
-    let runs = |id: &str| {
-        machines.iter().any(|m| m.id == id && m.connected)
-            && info
-                .daemon
-                .get(id)
-                .is_some_and(|d| d.wasm && d.state == PluginDaemonState::Running)
-    };
-    if let Some(m) = machine.filter(|m| runs(m)) {
-        return Some(m.to_owned());
-    }
     machines
         .iter()
+        .filter(|m| m.connected && machine.is_none_or(|of| of == m.id))
         .map(|m| m.id.as_str())
-        .find(|m| runs(m))
+        .find(|id| {
+            info.daemon
+                .get(*id)
+                .is_some_and(|d| d.wasm && d.state == PluginDaemonState::Running)
+        })
         .map(str::to_owned)
+}
+
+/// Why none of the parts of a view for `machine` can draw it, as [`sources`] found none: what is wrong with its daemon
+/// part there, for a view a daemon part draws.
+pub fn no_part(
+    info: &PluginInfo,
+    contribution: &Contribution,
+    place_part: PartKind,
+    machines: &[MachineInfo],
+    machine: Option<&str>,
+) -> String {
+    let by_daemon = match &contribution.parts {
+        Some(parts) => parts.contains(&PartKind::Daemon),
+        None => place_part == PartKind::Daemon,
+    };
+    let Some(machine) = machine.filter(|_| by_daemon) else {
+        return NO_PART.to_owned();
+    };
+    let Some(server) = machines.iter().find(|m| m.id == machine) else {
+        return "この画面の working server が見つかりません。".to_owned();
+    };
+    if !server.connected {
+        return format!("{} につながっていないので、この画面を出せません。", server.name);
+    }
+    let why = match info.daemon.get(machine) {
+        // Its daemon.js, of plugin API 1.
+        Some(daemon) if daemon.state == PluginDaemonState::Running => "画面を出せない版が動いています".to_owned(),
+        Some(daemon) => daemon.error.clone().unwrap_or_else(|| daemon.state.label().to_owned()),
+        None => "入っていません".to_owned(),
+    };
+    format!(
+        "{} で {} を使えないので、この画面を出せません（{why}）。",
+        server.name,
+        info.name()
+    )
+}
+
+/// The values of `info`'s settings of scope "app" (each app keeps its own; this one keeps none yet): their defaults.
+pub fn app_settings(info: &PluginInfo) -> Map<String, Value> {
+    let mut out = Map::new();
+    for (key, setting) in &info.manifest.settings {
+        if setting.scope != "app" {
+            continue;
+        }
+        let value = match &setting.kind {
+            SettingKind::Boolean { default } => default.map(Value::Bool),
+            SettingKind::Number { default, .. } => default.and_then(serde_json::Number::from_f64).map(Value::Number),
+            SettingKind::String { default, .. } | SettingKind::Select { default, .. } => {
+                default.clone().map(Value::String)
+            }
+            SettingKind::Unknown => None,
+        };
+        if let Some(v) = value {
+            out.insert(key.clone(), v);
+        }
+    }
+    out
 }
 
 /// A contribution of a place, of a plugin: what lists it (an item of the selection's menu).
@@ -157,6 +229,52 @@ impl ViewParts {
     }
 }
 
+/// Whether the app part of a view's plugin could draw it. One that could not, before anything was drawn, is passed over
+/// from then on, however the working servers come and go, until the plugin has other files.
+#[derive(Debug, Default)]
+pub struct AppTries {
+    /// The plugin's files (`PluginInfo.hash`), as the view's parts were picked last…
+    hash: Option<String>,
+    /// …and as the part that draws it was asked last.
+    asked: Option<String>,
+    /// Those whose app part could not draw it.
+    failed: Option<Option<String>>,
+}
+
+impl AppTries {
+    /// The parts to draw the view with, of `sources`, those that can ([`sources`]) with the plugin's files `hash`.
+    /// `drawn`: one of them drew it before.
+    pub fn pick(&self, hash: Option<&str>, mut sources: Vec<Source>, drawn: bool) -> Vec<Source> {
+        let failed = self.failed.as_ref().is_some_and(|failed| failed.as_deref() == hash);
+        // Alone, with nothing drawn, it is there to be asked again.
+        if failed && (drawn || sources.len() > 1) {
+            sources.retain(|source| *source != Source::App);
+        }
+        sources
+    }
+
+    /// Its parts were picked with the plugin's files `hash`.
+    pub fn files(&mut self, hash: Option<String>) {
+        self.hash = hash;
+    }
+
+    pub fn asked(&mut self) {
+        self.asked.clone_from(&self.hash);
+    }
+
+    /// `source`, asked last, drew the view (`drew`) or could not. `drawn`: one drew it before.
+    pub fn answered(&mut self, source: Option<&Source>, drew: bool, drawn: bool) {
+        if source != Some(&Source::App) {
+            return;
+        }
+        if drew {
+            self.failed = None;
+        } else if !drawn {
+            self.failed = Some(self.asked.clone());
+        }
+    }
+}
+
 /// What a view of the place "answerSelection" is opened with: the text picked in a reply, the reply's text, and what is
 /// before and after the text picked in it (its first place there).
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -202,28 +320,88 @@ pub fn answer_pick(entries: &[crate::state::TranscriptEntry], selected: &str) ->
     })
 }
 
-/// Where a view is opened, and with what: the place's slot, the contribution's id, the session it is for (its working
-/// server and its id) and the pick.
+/// What a view shows for.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ViewFor {
+    /// The whole of Gasho: a page, a tile of the home, a plugin's settings.
+    #[default]
+    Gasho,
+    Session {
+        machine: String,
+        session_id: String,
+    },
+    /// The worktree whose top folder is `path`.
+    Worktree {
+        machine: String,
+        path: String,
+    },
+}
+
+impl ViewFor {
+    /// The working server it is on, whose daemon part alone draws it.
+    pub fn machine(&self) -> Option<&str> {
+        match self {
+            Self::Gasho => None,
+            Self::Session { machine, .. } | Self::Worktree { machine, .. } => Some(machine),
+        }
+    }
+}
+
+/// A file attached in the conversation, for the view that shows it (attachment-viewer).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ViewAttachment {
+    pub name: String,
+    pub url: String,
+    pub media_type: Option<String>,
+}
+
+/// Where a view is opened, and with what (WIT's `view-context`): each place fills what is its own and leaves the rest
+/// (`..ViewOpen::default()`). `id`, `narrow` and `settings` are filled in by the host of the views.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ViewOpen {
+    /// The place's slot ([`slot`]).
     pub slot: String,
+    /// The contribution's id.
     pub id: String,
-    pub session: Option<(String, String)>,
+    pub view_for: ViewFor,
+    /// The arguments it was opened with (`open-page`, `open-panel`, `open-worktree-view`).
+    pub params: BTreeMap<String, String>,
+    /// answer-selection: the text picked, and the reply around it.
     pub pick: Option<AnswerPick>,
+    /// reply-card-end: the reply the view follows.
+    pub reply: Option<String>,
+    /// file-viewer: the file shown, an absolute path on the working server.
+    pub file_path: Option<String>,
+    pub attachment: Option<ViewAttachment>,
     /// The width this app shows the view in is a phone's.
     pub narrow: bool,
+    /// The plugin's settings of scope "app" ([`app_settings`]).
+    pub settings: Map<String, Value>,
 }
 
 impl ViewOpen {
     /// As protocol's `PluginViewContext`, for `plugin.view.render` (its daemon part's, its hub part's).
-    pub fn to_json(&self) -> serde_json::Value {
-        let mut v = serde_json::json!({
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({
             "slot": self.slot,
             "id": self.id,
-            "app": {"kind": "gpui", "revision": crate::plugin_tree::REVISION, "narrow": self.narrow, "settings": {}},
+            "app": {
+                "kind": "gpui",
+                "revision": crate::plugin_tree::REVISION,
+                "narrow": self.narrow,
+                "settings": self.settings,
+            },
         });
-        if let Some((_, session)) = &self.session {
-            v["sessionId"] = session.clone().into();
+        if !self.params.is_empty() {
+            v["params"] = json!(self.params);
+        }
+        match &self.view_for {
+            ViewFor::Gasho => {}
+            ViewFor::Session { session_id, .. } => v["sessionId"] = session_id.clone().into(),
+            ViewFor::Worktree { path, .. } => v["worktree"] = path.clone().into(),
+        }
+        if let Some(reply) = &self.reply {
+            v["replyText"] = reply.clone().into();
         }
         if let Some(p) = &self.pick {
             v["selectedText"] = p.selected.clone().into();
@@ -231,31 +409,210 @@ impl ViewOpen {
             v["textBefore"] = p.before.clone().into();
             v["textAfter"] = p.after.clone().into();
         }
+        if let Some(path) = &self.file_path {
+            v["filePath"] = path.clone().into();
+        }
+        if let Some(a) = &self.attachment {
+            v["attachment"] = json!({"name": a.name, "url": a.url});
+            if let Some(kind) = &a.media_type {
+                v["attachment"]["mediaType"] = kind.clone().into();
+            }
+        }
         v
     }
+}
 
-    /// As the app part's view-context: the session as the app parts read it of `machines`.
-    pub fn to_context(
-        &self,
-        machines: &[MachineInfo],
-        settings: &serde_json::Map<String, serde_json::Value>,
-    ) -> gasho_wasm_host::core::ViewContext {
-        let session = self.session.as_ref().and_then(|(machine, id)| {
-            app_part::servers_of(machines, None)
-                .sessions
-                .into_iter()
-                .find(|s| &s.machine == machine && &s.id == id)
-        });
-        gasho_wasm_host::core::ViewContext {
-            slot: self.slot.clone(),
-            id: self.id.clone(),
-            session,
-            selected_text: self.pick.as_ref().map(|p| p.selected.clone()),
-            reply_text: self.pick.as_ref().map(|p| p.reply.clone()),
-            text_before: self.pick.as_ref().map(|p| p.before.clone()),
-            text_after: self.pick.as_ref().map(|p| p.after.clone()),
-            app: app_part::app_info(self.narrow, settings),
-            ..Default::default()
+/// What a view is told apart from the others open by: the same plugin's same contribution, for the same thing and with
+/// the same arguments, is one view, wherever it is asked for again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ViewKey {
+    pub plugin: String,
+    pub slot: String,
+    pub id: String,
+    pub view_for: ViewFor,
+    pub params: BTreeMap<String, String>,
+}
+
+impl ViewKey {
+    pub fn new(plugin: &str, open: &ViewOpen) -> Self {
+        Self {
+            plugin: plugin.to_owned(),
+            slot: open.slot.clone(),
+            id: open.id.clone(),
+            view_for: open.view_for.clone(),
+            params: open.params.clone(),
         }
+    }
+}
+
+/// The renders of a view asked of its part, one at a time: however many times it is to be drawn again while one is on
+/// its way, it is asked once more, after that one's answer.
+#[derive(Debug, Default)]
+pub struct Renders {
+    last: u64,
+    sent: Option<u64>,
+    again: bool,
+}
+
+impl Renders {
+    /// The view is to be drawn (again): the number of the render to ask for, or none while one is on its way.
+    pub fn ask(&mut self) -> Option<u64> {
+        if self.sent.is_some() {
+            self.again = true;
+            return None;
+        }
+        self.last += 1;
+        self.sent = Some(self.last);
+        self.sent
+    }
+
+    /// The render `n` was answered: whether the view is to be drawn again since. None for one no longer waited for.
+    pub fn answered(&mut self, n: u64) -> Option<bool> {
+        if self.sent != Some(n) {
+            return None;
+        }
+        self.sent = None;
+        Some(std::mem::take(&mut self.again))
+    }
+
+    /// No answer comes to the one on its way (the connection ended, another part draws the view).
+    pub fn lost(&mut self) {
+        self.sent = None;
+        self.again = false;
+    }
+
+    pub fn waiting(&self) -> bool {
+        self.sent.is_some()
+    }
+}
+
+/// The events of a view sent to its part, one at a time and in order. A press (a button, a row, a form sent) while
+/// another is not answered yet is none; what changed (a field's text, a box checked) waits for its turn, the newest of a
+/// node's alone.
+#[derive(Debug, Default)]
+pub struct Events {
+    last: u64,
+    /// The number of the one on its way, and whether it is a press.
+    sent: Option<(u64, bool)>,
+    waiting: VecDeque<(Value, bool)>,
+}
+
+impl Events {
+    /// Whether a press is not answered yet: the view's buttons cannot be pressed meanwhile.
+    pub fn pressing(&self) -> bool {
+        self.sent.is_some_and(|(_, press)| press) || self.waiting.iter().any(|(_, press)| *press)
+    }
+
+    /// A press: whether it is taken.
+    pub fn press(&mut self, event: Value) -> bool {
+        if self.pressing() {
+            return false;
+        }
+        self.waiting.push_back((event, true));
+        true
+    }
+
+    pub fn change(&mut self, event: Value) {
+        let of = |e: &Value| (e["action"].clone(), e["key"].clone());
+        if let Some((last, false)) = self.waiting.back_mut()
+            && of(last) == of(&event)
+        {
+            *last = event;
+        } else {
+            self.waiting.push_back((event, false));
+        }
+    }
+
+    /// The next to send, with its number, unless one is on its way.
+    pub fn next_to_send(&mut self) -> Option<(u64, Value)> {
+        if self.sent.is_some() {
+            return None;
+        }
+        let (event, press) = self.waiting.pop_front()?;
+        self.last += 1;
+        self.sent = Some((self.last, press));
+        Some((self.last, event))
+    }
+
+    /// The event `n` was answered: whether it was waited for.
+    pub fn answered(&mut self, n: u64) -> bool {
+        let waited = self.sent.is_some_and(|(sent, _)| sent == n);
+        if waited {
+            self.sent = None;
+        }
+        waited
+    }
+
+    /// No answer comes, and what waited is not sent.
+    pub fn lost(&mut self) {
+        self.sent = None;
+        self.waiting.clear();
+    }
+}
+
+/// What a handler asks of the screen (protocol's `PluginScreenAction`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScreenAction {
+    OpenPage {
+        page: String,
+        params: BTreeMap<String, String>,
+    },
+    /// `replace`: in the place of the panel open (`replace-panel`).
+    OpenPanel {
+        panel: String,
+        params: BTreeMap<String, String>,
+        replace: bool,
+    },
+    ClosePanel,
+    OpenSession {
+        machine: String,
+        session_id: String,
+    },
+    OpenWorktreeView {
+        machine: String,
+        path: String,
+        view: String,
+        params: BTreeMap<String, String>,
+    },
+    OpenUrl(String),
+    Toast(String),
+    CopyText(String),
+}
+
+impl ScreenAction {
+    /// None for one this app does not know (a newer plugin API's).
+    pub fn from_json(v: &Value) -> Option<Self> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let params = || {
+            (v.get("params").and_then(Value::as_object).into_iter().flatten())
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                .collect()
+        };
+        Some(match v.get("type")?.as_str()? {
+            "open-page" => Self::OpenPage {
+                page: s("page"),
+                params: params(),
+            },
+            kind @ ("open-panel" | "replace-panel") => Self::OpenPanel {
+                panel: s("panel"),
+                params: params(),
+                replace: kind == "replace-panel",
+            },
+            "close-panel" => Self::ClosePanel,
+            "open-session" => Self::OpenSession {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+            },
+            "open-worktree-view" => Self::OpenWorktreeView {
+                machine: s("machine"),
+                path: s("path"),
+                view: s("view"),
+                params: params(),
+            },
+            "open-url" => Self::OpenUrl(s("url")),
+            "toast" => Self::Toast(s("message")),
+            "copy-text" => Self::CopyText(s("text")),
+            _ => return None,
+        })
     }
 }
