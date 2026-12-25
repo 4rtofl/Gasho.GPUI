@@ -168,7 +168,8 @@ pub(in crate::ui) struct PluginView {
     renders: Renders,
     /// The part that draws it is lost (it runs no more, the connection to gasho-hub ended), or has not drawn it since.
     pub(super) silent: bool,
-    /// The connection to gasho-hub ended, and it was not drawn since: what the person changes waits until then.
+    /// The connection to gasho-hub, or the app part that draws it, ended, and it was not drawn since: what the person
+    /// changes waits until then.
     pub(super) lost: bool,
     pub(super) events: Events,
     pub(super) tree: Option<Rc<Tree>>,
@@ -428,6 +429,11 @@ impl PluginView {
         cx.notify();
     }
 
+    /// Whether a render of it is on its way.
+    pub(super) fn drawing(&self) -> bool {
+        self.renders.waiting()
+    }
+
     /// To be drawn (again): the number of the render to ask its part for, unless one is on its way.
     pub(super) fn ask(&mut self, narrow: bool, session: String) -> Option<u64> {
         let n = self.renders.ask()?;
@@ -680,6 +686,13 @@ impl PluginView {
         self.kept.carried.take();
         self.trouble = Some(why);
         cx.notify();
+    }
+
+    /// The app part that draws it ended, and is to start again as it is drawn: what the person does waits until then.
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn part_ended(&mut self) {
+        self.lost = true;
+        self.renders.lost();
     }
 
     /// The connection to gasho-hub ended: what was pressed is lost with it, and what changed is told once it is back.

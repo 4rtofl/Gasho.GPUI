@@ -435,6 +435,11 @@ fn leave_part(live: &Live, view: &PluginView) {
     }
 }
 
+/// Whether what is asked of the part that draws `view` reaches it now: an app part runs here.
+fn reaches(live: &Live, view: &PluginView) -> bool {
+    matches!(live.link, Link::Online) || view.parts.current() == Some(&Source::App)
+}
+
 /// The views' trees.
 impl Root {
     /// The parts that can draw the view as the working servers and the plugins stand now, from the first of them; one
@@ -615,11 +620,11 @@ impl Root {
         let Some(view) = live.plugin_views.get(instance).cloned() else {
             return;
         };
-        let online = matches!(live.link, Link::Online);
+        let online = reaches(live, view.read(cx));
         let waited = view.read(cx).away || view.read(cx).lost;
         let next = view.update(cx, |view, cx| {
             let next = view.tree_said(n, tree, cx);
-            view.lost &= !online;
+            view.lost &= !online || view.drawing();
             next
         });
         if let Some(held) = live.plugin_views.open.get_mut(instance) {
@@ -721,7 +726,7 @@ impl Root {
             view.update(cx, |view, _| view.lose_events());
             return;
         }
-        let online = matches!(live.link, Link::Online);
+        let online = reaches(live, view.read(cx));
         let next = view.update(cx, |view, _| match (view.lost, online) {
             (false, _) => view.events.next_to_send(),
             // Once it is drawn again.

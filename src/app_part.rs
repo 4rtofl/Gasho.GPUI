@@ -674,8 +674,8 @@ impl Job {
         // A panic of the host on its thread ends the part, not the app.
         let why = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.serve(&mut rx, &pending)))
             .unwrap_or_else(|_| PANICKED.to_owned());
+        let why = ended(&self.status, why);
         log_line(&self.ctx, "warn", &format!("its app part stopped: {why}"));
-        *self.status.lock().unwrap() = PartStatus::Failed(why.clone());
         // What it was doing, what was asked meanwhile, and what is asked after, gets why.
         pending.fail_all(&why);
         rx.close();
@@ -789,6 +789,17 @@ impl Job {
         }
         Ok(loaded.component)
     }
+}
+
+/// A part ended because of `why`, unless its status says why already: the reason it says from now on. It is said before
+/// what the part was doing is answered, so that who gets that answer finds that the part is to start again.
+fn ended(status: &Mutex<PartStatus>, why: String) -> String {
+    let mut status = status.lock().unwrap();
+    if let PartStatus::Failed(why) = &*status {
+        return why.clone();
+    }
+    *status = PartStatus::Failed(why.clone());
+    why
 }
 
 fn log_line(ctx: &PartCtx, level: &str, line: &str) {
@@ -907,7 +918,7 @@ impl Serve<'_> {
                 match self.ui.render(a, instance, *view).await {
                     Ok(tree) => pending.render(id, tree.of_view()),
                     Err(e) => {
-                        pending.render(id, Err(self.why(&e)));
+                        pending.render(id, Err(ended(&self.status, self.why(&e))));
                         return Err(e);
                     }
                 }
@@ -928,7 +939,7 @@ impl Serve<'_> {
                     Ok(Some(r)) => pending.event(id, r.map(|()| asked.taken()).map_err(|e| visible(ctx, e))),
                     Ok(None) => pending.event(id, Err(NO_VIEW.into())),
                     Err(e) => {
-                        pending.event(id, Err(self.why(&e)));
+                        pending.event(id, Err(ended(&self.status, self.why(&e))));
                         return Err(e);
                     }
                 }
