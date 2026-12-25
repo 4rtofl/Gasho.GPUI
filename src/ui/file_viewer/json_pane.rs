@@ -682,15 +682,12 @@ impl JsonPane {
     }
 
     /// `label` by the pointer, over the Viewer too when the tree is in it.
-    fn tip(&self, label: impl Fn() -> SharedString + 'static) -> Box<dyn Fn(&mut Window, &mut App) -> AnyView> {
-        let in_viewer = self.place.within.is_none();
-        Box::new(move |window, cx| {
-            if in_viewer {
-                tooltip::text_on_viewer(label())(window, cx)
-            } else {
-                tooltip::text(label())(window, cx)
-            }
-        })
+    fn tip<F: Fn() -> SharedString + 'static>(
+        &self,
+        label: F,
+    ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static + use<F> {
+        let on_viewer = self.place.within.is_none();
+        move |window, cx| tooltip::said(label(), on_viewer)(window, cx)
     }
 }
 
