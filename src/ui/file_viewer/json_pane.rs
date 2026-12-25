@@ -377,11 +377,10 @@ impl JsonPane {
             .or((!self.rows.is_empty()).then_some(0))
     }
 
-    /// The part the mouse pressed takes the keys, unless another of the tree has them: in the Viewer, its 「閉じる」 has
-    /// them from the start.
+    /// The part the mouse pressed takes the keys from what had them, as 「閉じる」 of the Viewer has from the start. The
+    /// search keeps them, for more to be typed.
     fn take_keys(&self, part: &'static str, window: &mut Window, cx: &mut App) {
-        let keyed = self.place.stops.focused_id(window);
-        if !keyed.is_some_and(|id| PARTS.contains(&id.as_str())) {
+        if (self.place.stops.focused_id(window)).is_none_or(|id| id.as_str() != SEARCH) {
             window.focus(&self.place.stops.get(part, cx), cx);
         }
     }
@@ -408,11 +407,6 @@ impl JsonPane {
             "end" => self.rows.len(),
             "pageup" => row.saturating_sub(page),
             "pagedown" => row + page,
-            // Nothing here, nor in the conversation by the panel, which would go to another page.
-            "left" | "right" => {
-                cx.stop_propagation();
-                return;
-            }
             _ => return,
         };
         let to = to.min(self.rows.len() - 1);
@@ -760,6 +754,13 @@ impl Render for JsonPane {
             .flex()
             .flex_col()
             .text_color(FOREGROUND())
+            // They do nothing here, nor in the conversation by the panel, which would go to another page.
+            .on_key_down(|event: &KeyDownEvent, _, cx| {
+                let keystroke = &event.keystroke;
+                if !keystroke.modifiers.modified() && matches!(keystroke.key.as_str(), "left" | "right") {
+                    cx.stop_propagation();
+                }
+            })
             // The keys stay in the tree, which the file panel would take from it.
             .on_mouse_down(
                 MouseButton::Left,
