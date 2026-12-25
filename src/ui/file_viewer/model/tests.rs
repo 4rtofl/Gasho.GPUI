@@ -265,11 +265,7 @@ struct Drawn(Vec<u8>);
 
 impl Drawn {
     fn new(model: &Model, view: View) -> Self {
-        let frame = Frame {
-            width: WIDTH,
-            height: HEIGHT,
-            smooth: 2,
-        };
+        let frame = Frame::new([WIDTH as f32, HEIGHT as f32], 1., 2);
         Self(draw(model, view, frame, &AtomicBool::new(false), later()).unwrap())
     }
 
@@ -469,7 +465,19 @@ fn a_file_is_read_as_other_programs_write_it() {
             format!("{corners}vn -nan(ind) -nan(ind) -nan(ind)\nf 1//1 2//1 4//1\nf 1 2\n").into(),
             13,
         ),
+        (
+            "normals that are not there",
+            "obj",
+            format!("{corners}f 1/1/1 2/1/0 4/1/9\n").into(),
+            13,
+        ),
         ("an stl of solid with more after it", "stl", longer, 12),
+        (
+            "an stl of a triangle to a line",
+            "stl",
+            stl_text().replace("\n    ", " ").replace("endloop\n", "endloop").into(),
+            12,
+        ),
     ] {
         let model = model(format, &bytes);
         is_the_block(name, &model);
@@ -490,7 +498,7 @@ fn a_file_is_read_as_other_programs_write_it() {
 #[test]
 fn a_glb_is_read_whichever_way_it_tells_its_corners() {
     type Change = fn(&mut Lists, &mut Value);
-    let ways: [(&str, Change); 10] = [
+    let ways: [(&str, Change); 11] = [
         ("a list", |_, _| {}),
         ("a strip", |lists, document| {
             let front = &mut document["meshes"][0]["primitives"][0];
@@ -525,6 +533,20 @@ fn a_glb_is_read_whichever_way_it_tells_its_corners() {
                 "indices": {"bufferView": which, "componentType": 5121},
                 "values": {"bufferView": what}
             }}));
+            document["meshes"][0]["primitives"][0]["attributes"]["POSITION"] = json!(points);
+        }),
+        ("one in place of another", |lists, document| {
+            let mut points = SHEET;
+            points[2] = [0.; 3];
+            let points = lists.floats(&points);
+            let which = lists.view(&[2]);
+            let what: Vec<u8> = SHEET[2].iter().flat_map(|side| side.to_le_bytes()).collect();
+            let what = lists.view(&what);
+            lists.accessors[points]["sparse"] = json!({
+                "count": 1,
+                "indices": {"bufferView": which, "componentType": 5121},
+                "values": {"bufferView": what}
+            });
             document["meshes"][0]["primitives"][0]["attributes"]["POSITION"] = json!(points);
         }),
         ("a node in another", |lists, document| {
@@ -834,19 +856,26 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
             "{view:?}: {red} {green} {blue}"
         );
     }
-    // Black, it would not be seen on the dark of the window. A picture has black of its own.
-    for (picture, seen) in [(None, 70..85), (Some(json!({"index": 0})), 0..1)] {
-        let glb = sheets_of(&gray(2, |_, _| false), |_, document| {
+    // Black all over, it would not be seen on the dark of the window. A picture has a black of its own, and so have the
+    // colors of corners.
+    for (black, seen) in [("all over", 70..85), ("in a picture", 0..1), ("at its corners", 0..1)] {
+        let glb = sheets_of(&gray(2, |_, _| false), |lists, document| {
             document["materials"][0] = json!({"extensions": {"KHR_materials_unlit": {}}});
-            document["materials"][0]["pbrMetallicRoughness"] = match picture {
-                Some(picture) => json!({"baseColorTexture": picture}),
-                None => json!({"baseColorFactor": [0, 0, 0, 1]}),
-            };
+            let surface = &mut document["materials"][0]["pbrMetallicRoughness"];
+            match black {
+                "all over" => *surface = json!({"baseColorFactor": [0, 0, 0, 1]}),
+                "in a picture" => *surface = json!({"baseColorTexture": {"index": 0}}),
+                _ => {
+                    *surface = json!({});
+                    let colors = lists.floats(&[[0f32; 3]; 4]);
+                    document["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = json!(colors);
+                }
+            }
         });
         let [red, green, blue, hides] = Drawn::new(&model("glb", &glb), View::FRONT).at(100, 50);
         assert!(
             seen.contains(&red) && red == green && green == blue && hides == 255,
-            "{red} {green} {blue}, {hides}, not {seen:?}"
+            "{black}: {red} {green} {blue}, {hides}"
         );
     }
     // Glass, whatever its color says of how much it hides, which counts for nothing without `alphaMode`. Where a picture
@@ -1165,14 +1194,54 @@ fn an_stl_is_of_one_color_which_the_light_tells_the_sides_of_apart() {
     }
 }
 
+// Condition 2: as a model of many triangles is let go of, on a screen of two pixels to the window's.
+#[test]
+fn a_fine_picture_is_where_the_rough_one_was() {
+    let block = model("stl", &stl(""));
+    for size in [[200., 100.], [201., 101.], [200.6, 100.4]] {
+        // Where the middle of what is drawn is, in the window.
+        let middle = |scale: f32, smooth: usize| {
+            let frame = Frame::new(size, scale, smooth);
+            let view = View::FRONT.turned([40., 30.]);
+            let drawn = draw(&block, view, frame, &AtomicBool::new(false), later()).unwrap();
+            let mut sum = [0f64; 3];
+            for (at, pixel) in drawn.as_chunks::<4>().0.iter().enumerate() {
+                let hides = f64::from(pixel[3]);
+                sum[0] += hides * ((at % frame.width) as f64 + 0.5);
+                sum[1] += hides * ((at / frame.width) as f64 + 0.5);
+                sum[2] += hides;
+            }
+            [0, 1].map(|axis| sum[axis] / sum[2] / f64::from(scale))
+        };
+        let (rough, fine) = (middle(1., 1), middle(2., 2));
+        for axis in 0..2 {
+            assert!(
+                (rough[axis] - fine[axis]).abs() < 0.25,
+                "{size:?}: {rough:?} to {fine:?}"
+            );
+        }
+    }
+}
+
+// A rough picture is shown larger than it is, and goes over into what is beside the model: that is of its color, and not
+// black, which would be seen around it on a light ground.
+#[test]
+fn what_is_beside_a_model_in_a_rough_picture_has_its_color() {
+    let frame = Frame::new([WIDTH as f32, HEIGHT as f32], 1., 1);
+    let sheets = red_sheet(|_, _| {});
+    let drawn = draw(&sheets, View::FRONT, frame, &AtomicBool::new(false), later()).unwrap();
+    let at = |x: usize| <[u8; 4]>::try_from(&drawn[(50 * WIDTH + x) * 4..][..4]).unwrap();
+    let left = (0..WIDTH).find(|&x| at(x)[3] > 0).unwrap();
+    let [blue, green, red, _] = at(left);
+    assert!(red > 128);
+    assert_eq!(at(left - 1), [blue, green, red, 0]);
+    assert_eq!(at(left - 2), [0; 4]);
+}
+
 // Condition 5: what is no longer to be seen is not drawn to its end, nor what takes too long.
 #[test]
 fn a_picture_that_is_unwanted_is_left() {
-    let frame = Frame {
-        width: WIDTH,
-        height: HEIGHT,
-        smooth: 1,
-    };
+    let frame = Frame::new([WIDTH as f32, HEIGHT as f32], 1., 1);
     let block = model("stl", &stl(""));
     assert_eq!(draw(&block, View::FRONT, frame, &AtomicBool::new(true), later()), None);
     let now = Instant::now();
@@ -1204,6 +1273,19 @@ fn a_broken_file_is_refused() {
             BROKEN,
         ),
         ("an obj of no numbers", "obj", b"v a b c\n".to_vec(), BROKEN),
+        // Of a line, nothing is seen from anywhere.
+        (
+            "an obj of lines",
+            "obj",
+            b"v 0 0 0\nv 1 0 0\nv 3 0 0\nf 1 2 3\nf 1 2 1\n".to_vec(),
+            EMPTY,
+        ),
+        (
+            "an obj of a line aslant",
+            "obj",
+            b"v 0 0 0\nv 0.1 0.2 0.3\nv 0.7 1.4 2.1\nf 1 2 3\n".to_vec(),
+            EMPTY,
+        ),
         ("another file", "glb", b"PK\x03\x04".to_vec(), BROKEN),
         ("nodes in a circle", "glb", glb(&looped, b""), BROKEN),
         ("a glb of nothing", "glb", glb(&json!({}), b""), EMPTY),
@@ -1214,6 +1296,22 @@ fn a_broken_file_is_refused() {
     for end in 0..whole.len() {
         assert_eq!(read("glb", &whole[..end]), Contents::Refused(BROKEN.into()), "{end}");
     }
+    let mut elsewhere = glb(
+        &json!({
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+            "bufferViews": [{"buffer": 0, "byteLength": 36}],
+            "buffers": [{"uri": "model.bin", "byteLength": 36}],
+        }),
+        b"",
+    );
+    // Without the bytes after the JSON, which are none.
+    elsewhere.truncate(elsewhere.len() - 8);
+    let length = elsewhere.len() as u32;
+    elsewhere[8..12].copy_from_slice(&length.to_le_bytes());
+    assert!(matches!(read("glb", &elsewhere), Contents::Refused(why) if why.contains("別のファイル")));
     let needs = json!({"extensionsRequired": ["KHR_draco_mesh_compression"]});
     assert!(matches!(read("glb", &glb(&needs, b"")), Contents::Refused(why) if why.contains("KHR_draco")));
     // Blender does not tell that it is needed: without it, one alone is there of many.
@@ -1224,11 +1322,7 @@ fn a_broken_file_is_refused() {
 // Condition 6: whichever byte is another, it is refused or drawn, without a panic.
 #[test]
 fn a_file_with_a_byte_changed_is_refused_or_drawn() {
-    let frame = Frame {
-        width: 20,
-        height: 10,
-        smooth: 1,
-    };
+    let frame = Frame::new([20., 10.], 1., 1);
     for (format, bytes) in [
         ("stl", stl("")),
         ("stl", stl_text().into()),
@@ -1258,6 +1352,17 @@ fn an_obj_whose_face_is_an_l_leaves_its_corner_out() {
     }
 }
 
+/// How large the triangles of a model are together, as its file measures it.
+fn area(model: &Model) -> f64 {
+    let areas = model.triangles.iter().map(|triangle| {
+        let [a, b, c] = triangle.map(|corner| model.points[corner as usize]);
+        let (u, v) = (minus(b, a), minus(c, a));
+        (dot(u, u) * dot(v, v) - dot(u, v).powi(2)).max(0.).sqrt() / 2.
+    });
+    let radius = model.size.iter().map(|side| side * side).sum::<f64>().sqrt() / 2.;
+    f64::from(areas.sum::<f32>()) * radius * radius
+}
+
 // Nor is it filled where a corner lies on a side but for rounding, as in one that is neither upright nor level.
 #[test]
 fn an_l_that_is_turned_by_any_angle_leaves_its_corner_out() {
@@ -1265,15 +1370,16 @@ fn an_l_that_is_turned_by_any_angle_leaves_its_corner_out() {
     let text = "v -5.966534 -7.930065 -1.230666\nv 0 0 0\nv 5.966534 7.930065 1.230666\n\
         v -0.634868 13.652104 -3.635519\nv -7.23627 19.374143 -8.501705\nv -13.202804 11.444078 -9.732372\n\
         v -6.601402 5.722039 -4.866186\nv -12.567936 -2.208026 -6.096852\nf 1 2 3 4 5 6 7 8\n";
-    let face = model("obj", text.as_bytes());
-    let areas = face.triangles.iter().map(|triangle| {
-        let [a, b, c] = triangle.map(|corner| face.points[corner as usize]);
-        let (u, v) = (minus(b, a), minus(c, a));
-        (dot(u, u) * dot(v, v) - dot(u, v).powi(2)).max(0.).sqrt() / 2.
-    });
-    let radius = face.size.iter().map(|side| side * side).sum::<f64>().sqrt() / 2.;
-    let area = f64::from(areas.sum::<f32>()) * radius * radius;
+    let area = area(&model("obj", text.as_bytes()));
     assert!((area - 300.).abs() < 1., "{area}");
+}
+
+// Nor where corners one after another are in one place, as those of a curve told in few digits.
+#[test]
+fn an_l_with_corners_in_one_place_leaves_its_corner_out() {
+    let text = "v 0 0 0\nv 3 0 0\nv 3 4 0\nv 2 4 0\nv 1 4 0\nv 1 2 0\nv 0 2 0\nf 1 1 2 3 4 5 5 6 7\n";
+    let area = area(&model("obj", text.as_bytes()));
+    assert!((area - 10.).abs() < 0.01, "{area}");
 }
 
 // The window has what the process read, to the last bit.

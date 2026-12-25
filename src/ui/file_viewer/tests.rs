@@ -469,8 +469,8 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PinchEvent, Pixels, PlatformInput, ScrollDelta,
-        ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, Window, point, px, size,
+        Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, PinchEvent, Pixels, PlatformInput,
+        ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, Window, point, px, size,
     };
     use serde_json::json;
 
@@ -1359,6 +1359,40 @@ mod window {
         cx.simulate_event(pinched(-0.5));
         redraw(&root, cx);
         assert_eq!(looked_at(&root, cx).0, View::SIDE);
+    }
+
+    // Stretched to the box, the model would be out of shape until it is drawn again.
+    #[test]
+    fn a_model_keeps_its_shape_as_the_window_is_made_wider() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        cx.simulate_resize(size(px(900.), px(500.)));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        let bounds = |cx: &mut VisualTestContext| {
+            ["file-viewer-model-drawn", "file-viewer-model"].map(|part| cx.debug_bounds(part).unwrap())
+        };
+        let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+        let shape = |of: Bounds<Pixels>| of.size.width / of.size.height;
+        for wide in [1200., 800.] {
+            let [before, _] = bounds(cx);
+            // The window has drawn itself, and no new picture is there.
+            cx.simulate_resize(size(px(wide), px(500.)));
+            let [picture, within] = bounds(cx);
+            assert!((shape(within) - shape(before)).abs() > 0.1);
+            assert!(
+                (shape(picture) - shape(before)).abs() < 0.01,
+                "{picture:?}, not as {before:?}"
+            );
+            assert!(
+                near(picture.center().x, within.center().x) && near(picture.center().y, within.center().y),
+                "{picture:?} in {within:?}"
+            );
+            redraw(&root, cx);
+            let [picture, within] = bounds(cx);
+            assert!(near(picture.size.width, within.size.width) && near(picture.size.height, within.size.height));
+        }
     }
 
     // As a touchpad's tap, which is over before the window has drawn that the button went down.
