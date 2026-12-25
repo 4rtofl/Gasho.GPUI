@@ -7,7 +7,7 @@
 ## The card in 設定 › 表示
 
 language = 言語
-language-description = Gasho の画面の文字に使う言語です。会話の中身は変わりません。
+language-description = Gasho の画面の文字に使う言語です。会話の中身は変わりません。この端末だけの設定です。
 language-search = 言語を探す
 language-none-found = 見つかりません
 language-of-os = OS の設定に合わせる

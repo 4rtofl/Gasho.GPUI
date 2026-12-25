@@ -131,7 +131,7 @@ pub(in crate::ui) fn words() -> String {
         .join(" ")
 }
 
-/// The card, first in 「表示」.
+/// The card, under 「テーマ」 in 「表示」.
 pub(in crate::ui) fn language_card(page: &Page, cx: &Context<Root>) -> Div {
     let beside = body_width(page) >= BESIDE;
     let body = if beside {
@@ -149,6 +149,8 @@ pub(in crate::ui) fn language_card(page: &Page, cx: &Context<Root>) -> Div {
             body.child(languages(page, beside, cx))
                 .child(looked_at(page, beside, cx)),
         ),
+        page.settings,
+        cx,
     )
 }
 

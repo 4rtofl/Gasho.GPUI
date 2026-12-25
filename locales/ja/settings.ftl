@@ -11,11 +11,10 @@ settings-display = 表示
 settings-display-value = 会話の文字 { $size }px
 # What 「設定を探す」 finds 「表示」 by, never shown.
 settings-display-words = 会話の文字の大きさ 見本 標準に戻す
-# Beside a heading: the settings under it are kept on this device.
-settings-this-device = この端末だけ
 
 settings-text-size = 会話の文字の大きさ
-settings-text-size-description = セッション画面の会話の文字です。入力欄の文字は変わりません。
+# In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
+settings-text-size-description = セッション画面の会話の文字です。入力欄の文字は変わりません。この端末だけの設定です。
 # Right after the size, such as 14px.
 settings-text-size-standard = （標準）
 settings-text-size-reset = 標準に戻す

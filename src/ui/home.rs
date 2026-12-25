@@ -22,13 +22,13 @@ use gasho_gpui::config;
 use gasho_gpui::dashboard::{
     self, MemoryLevel, OperationRow, SCREEN_OPERATIONS_ICON, StatusSummary, TokenTrend, Trend, compact, home_order,
     memory_meter, operation_icon, operation_text, recent_operations, sent_trend, session_label, share, summary_of,
-    token_day_of, token_trend_of, usage_total, waiting_text,
+    token_day_of, token_trend_of, usage_total,
 };
 use gasho_gpui::local_time;
 use gasho_gpui::motion::Tween;
 use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp, session_cvp};
 use gasho_gpui::state::{
-    GashoNotification, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo, SessionStatus, TokenDay,
+    GashoNotification, MachineHookEvent, MachineInfo, MachineList, Machines, SessionInfo, TokenDay,
 };
 use gasho_gpui::usage::relative_time;
 use gasho_gpui::worktree::basename;
@@ -43,6 +43,7 @@ use super::badge;
 use super::focus_ring::{self, FocusRingExt};
 use super::heatmap::activity_heatmap;
 use super::icons::icon;
+use super::info_tip::{InfoTip, info_tip_at};
 use super::pages;
 use super::screens::{self, SenjuOps};
 use super::scrollbar::ScrollbarsExt;
@@ -95,6 +96,11 @@ const TILE_IDS: [&str; 12] = [
 ];
 
 const HEATMAP: &str = "token-heatmap";
+/// What the heatmap shows, rather than what kind of chart it is.
+const HEATMAP_TITLE: &str = "トークンの使用量";
+const BREAKDOWN_TITLE: &str = "トークンの内訳（過去24時間）";
+/// The widest the bubble of a tile's 「i」 is.
+const TIP_WIDTH: f32 = 250.;
 
 /// The tiles that take the focus themselves, before the handle they are moved by: the number tiles with a trend, and
 /// the heatmap.
@@ -633,11 +639,27 @@ pub fn render_home(
             reduced,
         ),
     ));
+    // What the numbers of the tile `id` are, beside its title while it has any.
+    let tip = |id: &'static str, title: &str, says: &'static str| {
+        let focus = buttons.borrow_mut().button(id, format!("info-tip-{id}"), cx);
+        info_tip_at(id, title, says, Some(&focus), cx).max_width(TIP_WIDTH)
+    };
+    let breakdown_tip = (tokens.total > 0).then(|| {
+        tip(
+            "token-breakdown",
+            BREAKDOWN_TITLE,
+            "キャッシュからの読み込みは、それまでの会話を毎回読み直した分です。",
+        )
+    });
+    let used = (live.machines.token_days.iter())
+        .flat_map(|machines| machines.values())
+        .any(|days| days.iter().any(|day| day.1 > 0));
+    let heatmap_tip = used.then(|| tip(HEATMAP, HEATMAP_TITLE, dashboard::heatmap_note(&live.machines.list)));
     tiles.push((
         Size::Medium,
         false,
         "token-breakdown",
-        tile(Some(("cpu", "トークンの内訳（過去24時間）")))
+        tipped_tile(("cpu", BREAKDOWN_TITLE), breakdown_tip)
             .child(render_breakdown(&tokens, tile_inner(Size::Medium)))
             .into_any_element(),
     ));
@@ -645,7 +667,8 @@ pub fn render_home(
         Size::Large,
         false,
         HEATMAP,
-        tile(Some(("calendar-days", "トークンのヒートマップ")))
+        tipped_tile(("calendar-days", HEATMAP_TITLE), heatmap_tip)
+            .debug_selector(|| format!("home-titled-{HEATMAP_TITLE}"))
             .child(render_heatmap(live, now, |days, end| {
                 activity_heatmap(days, end, root.home_tiles.cards[HEATMAP].clone(), reduced)
             }))
@@ -852,20 +875,27 @@ pub fn render_home(
 
 /// A tile under its title, if it has one.
 fn tile(title: Option<(&'static str, &'static str)>) -> gpui::Div {
-    tile_surface().p_4().when_some(title, |b, (name, title)| {
-        b.child(
-            div()
-                .mb_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(NEUTRAL_100())
-                .child(icon(name, 16., NEUTRAL_500()))
-                .child(title),
-        )
-    })
+    match title {
+        Some(title) => tipped_tile(title, None),
+        None => tile_surface().p_4(),
+    }
+}
+
+/// A tile under its icon and title, beside which the 「i」 `tip` says more of it.
+fn tipped_tile((name, title): (&'static str, &'static str), tip: Option<InfoTip>) -> gpui::Div {
+    tile_surface().p_4().child(
+        div()
+            .mb_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(NEUTRAL_100())
+            .child(icon(name, 16., NEUTRAL_500()))
+            .child(title)
+            .children(tip),
+    )
 }
 
 /// The fill of a meter, `share` of its track, which moves as the share changes.
@@ -880,7 +910,7 @@ pub(super) fn meter_fill(id: SharedString, share: f32, color: impl Tint) -> Tran
 
 /// A state as a session card shows it, laid out `over` [`Root`]'s layer: gasho-web's `StatusBadge`, or "オフライン" while
 /// the working server is not connected.
-fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElement {
+fn status_badge(machines: &Machines, machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElement {
     if !machine.connected {
         return div()
             .flex_none()
@@ -889,7 +919,7 @@ fn status_badge(machine: &MachineInfo, s: &SessionInfo, over: &Slots) -> AnyElem
             .into_any_element();
     }
     let ping = SharedString::from(format!("home-ping-{}-{}", machine.id, s.session_id));
-    badge::status_badge(ping, s, over)
+    badge::status_badge(ping, s, machines.stopped_by_error(machine, s), over)
 }
 
 fn chip(label: impl Into<SharedString>, ground: Rgba, color: impl Tint) -> impl IntoElement {
@@ -1000,7 +1030,19 @@ fn render_sessions<'a>(
                     .borrow_mut()
                     .button("sessions", format!("card-{}-{}", m.id, s.session_id), cx);
                 let strip = grants.and_then(|ops| screens::grants_strip(ops, m, s, cx));
-                session_card(m, s, now, card_width, over, fast, cvp, strip, &focus, cx)
+                session_card(
+                    &live.machines,
+                    m,
+                    s,
+                    now,
+                    card_width,
+                    over,
+                    fast,
+                    cvp,
+                    strip,
+                    &focus,
+                    cx,
+                )
             }),
         ))
         // `mt-3 text-xs text-muted-foreground hover:text-foreground`.
@@ -1040,6 +1082,7 @@ fn render_sessions<'a>(
 /// `SessionCard`).
 #[allow(clippy::too_many_arguments)]
 fn session_card(
+    machines: &Machines,
     machine: &MachineInfo,
     s: &SessionInfo,
     now: f64,
@@ -1051,7 +1094,6 @@ fn session_card(
     focus: &ScrollFocus,
     cx: &Context<Root>,
 ) -> AnyElement {
-    let waiting = machine.connected && s.status == SessionStatus::Waiting;
     let repo = s
         .github
         .as_ref()
@@ -1065,22 +1107,19 @@ fn session_card(
     let tokens = s.tokens.as_ref().map(usage_total).filter(|t| *t > 0);
     let (machine_id, session_id) = (machine.id.clone(), s.session_id.clone());
     let muted = MUTED_FG();
-    // `rounded-xl ring-1`, waiting in amber: of the card, or of the box round it and its strip.
+    // `rounded-xl ring-1`, the same whatever the state, which its badge alone says (4rtofl/Gasho.Epic#1753): of the
+    // card, or of the box round it and its strip.
     let face = |b: gpui::Stateful<gpui::Div>| {
-        b.rounded(px(RADIUS_XL)).border_1().map(|b| {
-            if waiting {
-                b.bg(alpha(AMBER, 0x0f))
-                    .border_color(alpha(AMBER, 0x66))
-                    .hover_now(|b| b.border_color(alpha(AMBER, 0x99)))
-            } else {
-                b.bg(white(0x08))
-                    .border_color(white(0x0f))
-                    .hover_now(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
-            }
-        })
+        b.rounded(px(RADIUS_XL))
+            .border_1()
+            .bg(white(0x08))
+            .border_color(white(0x0f))
+            .hover_now(|b| b.bg(white(0x0d)).border_color(white(0x1f)))
     };
+    let selector = s.session_id.clone();
     let card = div()
         .id(SharedString::from(format!("card-{}-{}", machine.id, s.session_id)))
+        .debug_selector(move || format!("home-card-{selector}"))
         .min_w_0()
         .flex()
         .flex_col()
@@ -1104,7 +1143,7 @@ fn session_card(
                 .gap_2()
                 .tw_text_xs()
                 .text_color(muted)
-                .child(status_badge(machine, s, over))
+                .child(status_badge(machines, machine, s, over))
                 .child(
                     div().flex_none().child(
                         s.last_activity_at
@@ -1129,9 +1168,6 @@ fn session_card(
                 )
                 .child(div().w_full().truncate().tw_text_xs().text_color(muted).child(place)),
         )
-        .when(waiting, |b| {
-            b.child(div().tw_text_xs().text_color(rgb(AMBER_400)).child(waiting_text(s)))
-        })
         .child(
             div()
                 .mt_auto()
@@ -1736,13 +1772,7 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
                 ),
             )
     }));
-    let kinds = div().flex().flex_col().gap_3().child(whole).child(legend).child(
-        div()
-            .text_size(px(11.))
-            .leading_relaxed()
-            .text_color(MUTED_FG())
-            .child("キャッシュからの読み込みは、それまでの会話を毎回読み直した分です。"),
-    );
+    let kinds = div().flex().flex_col().gap_3().child(whole).child(legend);
     // Side by side from 576 wide (`@xl`).
     div()
         .grid()
@@ -1753,8 +1783,8 @@ fn render_breakdown(tokens: &dashboard::TokenTrend, width: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// The heatmap of the tokens per day, which `draw` draws from the days up to today, with the note on how the days are
-/// told; or why there is none yet.
+/// The heatmap of the tokens per day, which `draw` draws from the days up to today; or why there is none yet. How the
+/// days are told is said by the 「i」 beside its title.
 fn render_heatmap(
     live: &Live,
     now: f64,
@@ -1771,19 +1801,7 @@ fn render_heatmap(
             "日ごとのトークン数を送る gasho-daemon がありません。gasho-daemon を更新すると、ここに出ます。"
         });
     }
-    div()
-        .flex()
-        .flex_col()
-        .child(draw(days, token_day_of(now)))
-        .child(
-            div()
-                .debug_selector(|| "heatmap-note".into())
-                .mt_2()
-                .text_size(px(11.))
-                .text_color(MUTED_FG())
-                .child(dashboard::heatmap_note(&live.machines.list)),
-        )
-        .into_any_element()
+    draw(days, token_day_of(now))
 }
 
 /// The key a row of a session's screen operations in a row is kept open by: its first call, which stays as later ones
@@ -2487,7 +2505,7 @@ mod home_window_tests {
     use serde_json::json;
 
     use super::super::detail::layer_tests::Written;
-    use super::super::parts::window_for_test;
+    use super::super::parts::{painted_boxes, window_for_test};
     use super::super::tests::root_for_test;
     use super::*;
     use gasho_gpui::state::MachineHookEvent;
@@ -2527,6 +2545,62 @@ mod home_window_tests {
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
+    }
+
+    /// The home with one session, s1, of `status`, and the height of its card.
+    fn card_height(root: &Entity<Root>, cx: &mut VisualTestContext, status: &str) -> f32 {
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.list = vec![
+                serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true, "sessions": [{
+                    "sessionId": "s1", "cwd": "/repo", "managed": true, "status": status, "model": "Opus 5.5",
+                    "waitingFor": (status == "waiting").then_some("permission prompt")
+                }]}))
+                .unwrap(),
+            ]
+            .into();
+        });
+        redraw(root, cx);
+        cx.debug_bounds("home-card-s1")
+            .expect("the card is drawn")
+            .size
+            .height
+            .into()
+    }
+
+    // 4rtofl/Gasho.Epic#1753: the badge says the state, and no line under it says it again.
+    #[test]
+    fn a_card_that_waits_or_that_an_error_stopped_has_no_line_of_its_state() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, false);
+        let idle = card_height(&root, cx, "idle");
+        assert!(cx.debug_bounds("status-failed").is_none());
+        assert_eq!(card_height(&root, cx, "waiting"), idle);
+
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            live.machines.apply(gasho_gpui::state::HubToClient::Event {
+                event: MachineHookEvent {
+                    machine: "m1".into(),
+                    session_id: "s1".into(),
+                    event: "StopFailure".into(),
+                    ..Default::default()
+                },
+            });
+        });
+        assert_eq!(card_height(&root, cx, "idle"), idle);
+        assert!(cx.debug_bounds("status-failed").is_some(), "its badge says 「エラー」");
+    }
+
+    #[test]
+    fn the_tile_of_the_days_is_titled_by_what_it_shows() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = home(&mut app, false);
+        assert!(cx.debug_bounds("home-titled-トークンの使用量").is_some());
     }
 
     // gasho-web's `focus-visible:ring-2` on a number tile, in place of `TILE`'s ring: only where a key gave it the focus.
@@ -2790,6 +2864,98 @@ mod home_window_tests {
         );
     }
 
+    /// Two notifications in a window lower than the page, and where their cards overlap.
+    fn stacked_notifications(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, Point<Pixels>) {
+        let (root, cx) = home(app, true);
+        cx.simulate_resize(size(px(1280.), px(480.)));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            live.machines.notifications = ["n1", "n2"]
+                .map(|id| {
+                    serde_json::from_value(json!({
+                        "id": id, "machine": "m1", "sessionId": "s1", "at": now(), "kind": "done", "title": id
+                    }))
+                    .unwrap()
+                })
+                .to_vec();
+        });
+        redraw(&root, cx);
+        // They come in, and then stay where they are.
+        for _ in 0..2 {
+            cx.executor().advance_clock(std::time::Duration::from_secs(3));
+            redraw(&root, cx);
+        }
+        let middle = cx.debug_bounds("notification-n1").expect("the card is drawn").center();
+        root.update(cx, |root, _| {
+            root.home_scroll
+                .set_offset(gpui::point(px(0.), (px(240.) - middle.y).min(px(0.))));
+        });
+        redraw(&root, cx);
+        let (over, behind) = (card(cx, "notification-n1"), card(cx, "notification-n2"));
+        let at = over.center();
+        assert!(behind.contains(&at), "{behind:?} is behind {over:?}");
+        assert!(at.y < px(480.), "{at:?} is in the window");
+        (root, cx, at)
+    }
+
+    fn card(cx: &mut VisualTestContext, id: &'static str) -> gpui::Bounds<Pixels> {
+        cx.debug_bounds(id).unwrap_or_else(|| panic!("{id} is drawn"))
+    }
+
+    // 4rtofl/Gasho.GPUI#872, 完了の条件 1.
+    #[test]
+    fn the_wheel_over_a_notification_scrolls_the_home() {
+        let mut app = TestAppContext::single();
+        let (root, cx, at) = stacked_notifications(&mut app);
+        let offset = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.home_scroll.offset().y);
+        let from = offset(cx);
+        cx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-30.))),
+            ..Default::default()
+        });
+        assert_eq!(offset(cx), from - px(30.));
+    }
+
+    // 4rtofl/Gasho.GPUI#872, 完了の条件 2.
+    #[test]
+    fn only_the_notification_over_the_others_is_hovered_and_dragged_where_they_overlap() {
+        use gpui::{Modifiers, MouseButton, point};
+
+        let mut app = TestAppContext::single();
+        let (root, cx, at) = stacked_notifications(&mut app);
+        let ids = ["notification-n1", "notification-n2"];
+        // Whether the border of each card is lit (neutral-700).
+        let lit = |cx: &mut VisualTestContext| {
+            let boxes = painted_boxes(cx);
+            ids.map(|id| {
+                let card = card(cx, id);
+                let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+                let drawn = boxes.iter().find(|b| {
+                    b.sides == [true; 4]
+                        && near(b.bounds.left(), card.left())
+                        && near(b.bounds.right(), card.right())
+                        && near(b.bounds.top(), card.top())
+                });
+                drawn.unwrap_or_else(|| panic!("{id} is painted")).border == 0x404040ff
+            })
+        };
+        assert_eq!(lit(cx), [false, false]);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(lit(cx), [true, false]);
+
+        let from = ids.map(|id| card(cx, id).left());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        cx.simulate_mouse_move(at + point(px(20.), px(0.)), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(ids.map(|id| card(cx, id).left()), [from[0] + px(20.), from[1]]);
+        cx.simulate_mouse_up(at + point(px(20.), px(0.)), MouseButton::Left, Modifiers::none());
+    }
+
     // The operations of screens are senju's, Gasho Canary's.
     #[cfg(feature = "canary")]
     #[test]
@@ -2913,6 +3079,7 @@ mod tile_sort_tests {
             panel_flags: Default::default(),
             outside_dismissed: Default::default(),
             theme: Default::default(),
+            picked_theme: None,
             reactions_opened: Default::default(),
             reactions_last: None,
             session_header_hidden: false,

@@ -11,11 +11,10 @@ settings-display = Display
 settings-display-value = Conversation text { $size }px
 # What 「設定を探す」 finds 「表示」 by, never shown.
 settings-display-words = conversation text size font sample reset to default
-# Beside a heading: the settings under it are kept on this device.
-settings-this-device = This device only
 
 settings-text-size = Conversation text size
-settings-text-size-description = The text of the conversation on the session screen. The message box stays the same.
+# In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
+settings-text-size-description = The text of the conversation on the session screen. The message box stays the same. This setting is for this device only.
 # Right after the size, such as 14px.
 settings-text-size-standard = { " " }(default)
 settings-text-size-reset = Reset to default

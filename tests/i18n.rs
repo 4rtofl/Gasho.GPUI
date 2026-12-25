@@ -12,7 +12,7 @@ const BOTH: [&Language; 2] = [&ENGLISH, &JAPANESE];
 #[test]
 fn a_text_with_no_translation_is_in_english() {
     assert_eq!(ONE_TEXT.text("settings-display"), "HaSta");
-    assert_eq!(ONE_TEXT.text("settings-this-device"), "This device only");
+    assert_eq!(ONE_TEXT.text("settings-text-size"), "Conversation text size");
     assert_eq!(
         ONE_TEXT.text_with("settings-display-value", [("size", 14.into())]),
         "Conversation text 14px"
@@ -64,11 +64,10 @@ fn english_is_used_where_the_os_s_language_is_not_among_them() {
 fn the_display_settings_say_in_japanese_what_they_said() {
     for (id, said) in [
         ("settings-display", "表示"),
-        ("settings-this-device", "この端末だけ"),
         ("settings-text-size", "会話の文字の大きさ"),
         (
             "settings-text-size-description",
-            "セッション画面の会話の文字です。入力欄の文字は変わりません。",
+            "セッション画面の会話の文字です。入力欄の文字は変わりません。この端末だけの設定です。",
         ),
         ("settings-text-size-standard", "（標準）"),
         ("settings-text-size-reset", "標準に戻す"),
