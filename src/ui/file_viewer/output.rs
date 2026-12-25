@@ -22,6 +22,7 @@ use system::play;
 mod tests;
 
 const NO_DEVICE: &str = "音を出す機器が見つかりません。";
+const BUSY: &str = "音を出す機器を、ほかのアプリが使っています。";
 
 /// Why a device there is does not play, as it says it.
 fn not_played(why: impl std::fmt::Display) -> String {
