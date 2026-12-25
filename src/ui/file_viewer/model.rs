@@ -27,7 +27,9 @@ use super::formats::Contents;
 /// (`reader.rs`), less a little. A million triangles fit, also when no two have a corner in common.
 const MOST: usize = 49_000_000;
 /// What a part takes of it.
-const PART: usize = 120;
+const PART: usize = 150;
+/// How much shorter than the longest side of a model another is that only rounding made.
+const ROUNDING: f64 = 1e-6;
 
 const BROKEN: &str = "ファイルが壊れているので、開けませんでした。";
 const EMPTY: &str = "3D の形（面）が入っていないので、表示できません。";
@@ -79,7 +81,11 @@ struct Paint {
     picture: Option<usize>,
     /// What is past the sides of the picture, across and down.
     wrap: [Wrap; 2],
+    /// The pixels of the picture, where it is seen large, do not go over into one another.
+    sharp: bool,
     hides: Hides,
+    /// It is on both sides of the surface, and not only on that from which its corners go around to the left.
+    both_sides: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -104,7 +110,10 @@ const PLAIN: Paint = Paint {
     color: [0.72, 0.76, 0.82, 1.],
     picture: None,
     wrap: [Wrap::Repeat; 2],
+    sharp: false,
     hides: Hides::All,
+    // An stl and an obj go around either way.
+    both_sides: true,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -192,6 +201,7 @@ impl Shape {
             high = from_fn(|axis| high[axis].max(point[axis]));
         }
         let size: [f64; 3] = from_fn(|axis| high[axis] - low[axis]);
+        let longest = size.iter().fold(0f64, |longest, side| longest.max(*side));
         let radius = size.iter().map(|side| side * side).sum::<f64>().sqrt() / 2.;
         if !radius.is_finite() {
             return Err(BROKEN.into());
@@ -203,8 +213,9 @@ impl Shape {
         let round = looks.iter().any(|look| look.normal != UNPAINTED.normal);
         let placed = self.parts.iter().any(|part| part.paint.picture.is_some());
         let colored = looks.iter().any(|look| look.color != WHITE);
-        let model = Model {
-            size,
+        let mut model = Model {
+            // Of a floor that a node turned, a height is left that is none.
+            size: size.map(|side| if side < longest * ROUNDING { 0. } else { side }),
             meters,
             pictures_missing: false,
             points: self
@@ -219,6 +230,10 @@ impl Shape {
             parts: self.parts,
             pictures: Vec::new(),
         };
+        if model.bytes() > MOST {
+            // Of so many triangles, each is too small for the way it faces at its corners to tell.
+            model.normals = Vec::new();
+        }
         if model.bytes() > MOST {
             return Err(TOO_FINE.into());
         }
@@ -254,16 +269,26 @@ pub(super) fn read_stl(bytes: Vec<u8>) -> Contents {
 }
 
 pub(super) fn read_obj(bytes: Vec<u8>) -> Contents {
-    contents(obj::read(&bytes))
+    // What a compiler makes has the same extension, and is no text.
+    if bytes.contains(&0) {
+        return Contents::Unknown;
+    }
+    contents(obj::read(bytes))
 }
 
 pub(super) fn read_glb(bytes: Vec<u8>) -> Contents {
     contents(glb::read(&bytes))
 }
 
+/// A text without the mark that some programs, as PowerShell, write before one in UTF-8.
+fn unmarked(text: &[u8]) -> &[u8] {
+    text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text)
+}
+
 /// The lines of a text, each as its words.
 fn lines(text: &[u8]) -> impl Iterator<Item = impl Iterator<Item = &[u8]>> {
-    text.split(|&byte| byte == b'\n' || byte == b'\r')
+    unmarked(text)
+        .split(|&byte| byte == b'\n' || byte == b'\r')
         .map(|line| line.split(u8::is_ascii_whitespace).filter(|word| !word.is_empty()))
 }
 

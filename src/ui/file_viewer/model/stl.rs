@@ -8,7 +8,7 @@
 use std::array::from_fn;
 use std::collections::HashMap;
 
-use super::{BROKEN, Model, PLAIN, Read, Shape, UNPAINTED, lines, three};
+use super::{BROKEN, Model, PLAIN, Read, Shape, UNPAINTED, lines, three, unmarked};
 
 /// Before the triangles of one in bytes: 80 bytes of anything, and how many they are.
 const HEAD: usize = 84;
@@ -25,20 +25,22 @@ pub(super) fn read(bytes: &[u8]) -> Read<Model> {
         let count = u32::from_le_bytes(count.try_into().ok()?) as usize;
         count.checked_mul(TRIANGLE)?.checked_add(HEAD)
     });
-    let solid = bytes
+    let solid = unmarked(bytes)
         .trim_ascii_start()
         .get(..5)
         .is_some_and(|word| word.eq_ignore_ascii_case(b"solid"));
-    // One in bytes may begin with that word too, and is told by its length.
-    if solid && end != Some(bytes.len()) {
-        read_text(bytes, &mut shape, &mut known)?;
-    } else {
-        let triangles = end.and_then(|end| bytes.get(HEAD..end)).ok_or(BROKEN)?;
-        for triangle in triangles.as_chunks::<TRIANGLE>().0 {
-            let number = |at: usize| f32::from_le_bytes(from_fn(|byte| triangle[at + byte]));
-            let corners = from_fn(|corner| from_fn(|axis| number(12 + corner * 12 + axis * 4)));
-            add(corners, &mut shape, &mut known)?;
+    match end.and_then(|end| bytes.get(HEAD..end)) {
+        // One in bytes may begin with the word of a text too. A text is none of these: any four of its letters are a
+        // number of more triangles than a file has room for.
+        Some(triangles) => {
+            for triangle in triangles.as_chunks::<TRIANGLE>().0 {
+                let number = |at: usize| f32::from_le_bytes(from_fn(|byte| triangle[at + byte]));
+                let corners = from_fn(|corner| from_fn(|axis| number(12 + corner * 12 + axis * 4)));
+                add(corners, &mut shape, &mut known)?;
+            }
         }
+        None if solid => read_text(bytes, &mut shape, &mut known)?,
+        None => return Err(BROKEN.into()),
     }
     shape.paint(PLAIN);
     shape.finish(false)
@@ -59,6 +61,9 @@ fn read_text(text: &[u8], shape: &mut Shape, known: &mut Known) -> Read<()> {
             corners.clear();
         } else if word.eq_ignore_ascii_case(b"endsolid") {
             ended = true;
+        } else if word.eq_ignore_ascii_case(b"solid") {
+            // There may be more than one.
+            ended = false;
         }
     }
     // Without its end, the rest of it is missing.

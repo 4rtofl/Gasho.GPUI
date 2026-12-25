@@ -12,11 +12,8 @@ use std::collections::HashMap;
 use serde::Deserialize;
 
 use super::{
-    BROKEN, Hides, MOST, Model, PART, Paint, Picture, Pixels, Read, Shape, TOO_FINE, UNPAINTED, WHITE, Wrap, unit,
+    BROKEN, Hides, Look, MOST, Model, PART, Paint, Picture, Pixels, Read, Shape, TOO_FINE, UNPAINTED, WHITE, Wrap, unit,
 };
-
-/// The most pixels its pictures have in all: more than the box shows of a model.
-const MOST_PIXELS: usize = 4_000_000;
 
 /// The extensions read, and those that change nothing of the shape and its colors. A file that needs another is refused.
 const KNOWN: [&str; 5] = [
@@ -56,6 +53,8 @@ struct Scene {
 struct Node {
     children: Vec<usize>,
     mesh: Option<usize>,
+    /// How much its mesh is changed to each of its other shapes, when not as the mesh says.
+    weights: Option<Vec<f64>>,
     skin: Option<usize>,
     matrix: Option<Matrix>,
     translation: Option<[f64; 3]>,
@@ -67,6 +66,7 @@ struct Node {
 #[serde(default)]
 struct Mesh {
     primitives: Vec<Primitive>,
+    weights: Vec<f64>,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +76,9 @@ struct Primitive {
     indices: Option<usize>,
     material: Option<usize>,
     mode: Option<u32>,
+    /// The other shapes it is changed to: by how much, of each of what its corners have.
+    #[serde(default)]
+    targets: Vec<HashMap<String, usize>>,
 }
 
 #[derive(Deserialize)]
@@ -139,15 +142,43 @@ struct BufferView {
 #[serde(rename_all = "camelCase", default)]
 struct Material {
     pbr_metallic_roughness: Surface,
+    extensions: MaterialExtensions,
+    emissive_factor: [f32; 3],
+    emissive_texture: Option<TextureUse>,
     alpha_mode: Option<String>,
     alpha_cutoff: Option<f32>,
+    double_sided: bool,
+}
+
+#[derive(Default, Deserialize)]
+struct MaterialExtensions {
+    /// The other way to tell a material, which some programs wrote alone before.
+    #[serde(rename = "KHR_materials_pbrSpecularGlossiness")]
+    glossiness: Option<Surface>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Surface {
+    #[serde(alias = "diffuseFactor")]
     base_color_factor: Option<[f32; 4]>,
+    #[serde(alias = "diffuseTexture")]
     base_color_texture: Option<TextureUse>,
+}
+
+impl Material {
+    /// Its color, and the picture on it.
+    fn color(&self) -> ([f32; 4], Option<&TextureUse>) {
+        let surface = self.extensions.glossiness.as_ref();
+        let surface = surface.unwrap_or(&self.pbr_metallic_roughness);
+        let color = surface.base_color_factor.unwrap_or([1.; 4]);
+        // One that is black is seen by the light it gives off, if it does.
+        if color[..3] == [0.; 3] && self.emissive_factor != [0.; 3] {
+            let [red, green, blue] = self.emissive_factor;
+            return ([red, green, blue, color[3]], self.emissive_texture.as_ref());
+        }
+        (color, surface.base_color_texture.as_ref())
+    }
 }
 
 #[derive(Deserialize)]
@@ -197,6 +228,7 @@ struct WebpTexture {
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Sampler {
+    mag_filter: Option<u32>,
     wrap_s: Option<u32>,
     wrap_t: Option<u32>,
 }
@@ -212,6 +244,15 @@ type Matrix = [f64; 16];
 
 fn times(a: &Matrix, b: &Matrix) -> Matrix {
     from_fn(|at| (0..4).map(|k| a[k * 4 + at % 4] * b[at / 4 * 4 + k]).sum())
+}
+
+/// Whether what is moved by it is seen as in a mirror.
+fn mirrors(by: &Matrix) -> bool {
+    let turned = |at: usize| {
+        let (u, v) = ((at + 1) % 3, (at + 2) % 3);
+        by[at] * (by[4 + u] * by[8 + v] - by[4 + v] * by[8 + u])
+    };
+    turned(0) + turned(1) + turned(2) < 0.
 }
 
 fn moved(by: &Matrix, [x, y, z]: [f64; 3]) -> [f64; 3] {
@@ -344,8 +385,10 @@ pub(super) fn read(bytes: &[u8]) -> Read<Model> {
             Some(skin) => Some(glb.bones(skin, &nodes)?),
             None => None,
         };
-        for primitive in &get(&glb.document.meshes, mesh)?.primitives {
-            glb.add(primitive, place, bones.as_deref(), &mut shape, &mut images)?;
+        let mesh = get(&glb.document.meshes, mesh)?;
+        let weights = node.weights.as_ref().unwrap_or(&mesh.weights);
+        for primitive in &mesh.primitives {
+            glb.add(primitive, weights, place, bones.as_deref(), &mut shape, &mut images)?;
         }
     }
     let mut model = shape.finish(true)?;
@@ -518,10 +561,12 @@ impl<'a> Glb<'a> {
         }
     }
 
-    /// Adds the triangles of a primitive of a node that is at `place`, or whose skin has `bones`.
+    /// Adds the triangles of a primitive of a node that is at `place`, or whose skin has `bones`, changed to its other
+    /// shapes by `weights`.
     fn add(
         &self,
         primitive: &Primitive,
+        weights: &[f64],
         place: &Matrix,
         bones: Option<&[Matrix]>,
         shape: &mut Shape,
@@ -532,9 +577,16 @@ impl<'a> Glb<'a> {
         if !(4..=6).contains(&mode) {
             return Ok(());
         }
-        let Some(points) = self.attribute::<3>(primitive, "POSITION", &["VEC3"])? else {
+        let Some(mut points) = self.attribute::<3>(primitive, "POSITION", &["VEC3"])? else {
             return Ok(());
         };
+        for (target, weight) in primitive.targets.iter().zip(weights) {
+            if let Some(&by) = target.get("POSITION").filter(|_| *weight != 0.) {
+                for (point, by) in points.iter_mut().zip(self.numbers::<3>(by, &["VEC3"])?) {
+                    *point = from_fn(|axis| point[axis] + by[axis] * weight);
+                }
+            }
+        }
         let normals = self.attribute::<3>(primitive, "NORMAL", &["VEC3"])?;
         let colors = self.attribute::<4>(primitive, "COLOR_0", &["VEC3", "VEC4"])?;
         let joints = self.attribute::<4>(primitive, "JOINTS_0", &["VEC4"])?;
@@ -544,7 +596,7 @@ impl<'a> Glb<'a> {
             Some(material) => Some(get(&self.document.materials, material)?),
             None => None,
         };
-        let texture = material.and_then(|material| material.pbr_metallic_roughness.base_color_texture.as_ref());
+        let (color, texture) = material.map_or(([1.; 4], None), Material::color);
         let transform = texture.and_then(|texture| texture.extensions.transform.as_ref());
         let places = match texture {
             Some(texture) => {
@@ -554,22 +606,30 @@ impl<'a> Glb<'a> {
             None => None,
         };
 
-        let first = shape.points.len();
-        for (at, point) in points.iter().enumerate() {
-            let skinned = match bound {
-                Some(((bones, joints), weights)) => {
-                    let mut skinned: Matrix = [0.; 16];
-                    for (joint, weight) in get(joints, at)?.iter().zip(get(weights, at)?) {
-                        if *weight != 0. {
-                            let bone = get(bones, *joint as usize)?;
-                            skinned = from_fn(|at| skinned[at] + bone[at] * weight);
-                        }
-                    }
-                    Some(skinned)
-                }
-                None => None,
+        // Where the corner `at` is put.
+        let place = |at: usize| -> Read<Matrix> {
+            let Some(((bones, joints), weights)) = bound else {
+                return Ok(*place);
             };
-            let place = skinned.as_ref().unwrap_or(place);
+            let (joints, weights) = (get(joints, at)?, get(weights, at)?);
+            // They are 1 in all, but for rounding and for those past the first four. A corner that has none goes with
+            // the first joint.
+            let all: f64 = weights.iter().sum();
+            let weights = if all > 0. {
+                weights.map(|weight| weight / all)
+            } else {
+                [1., 0., 0., 0.]
+            };
+            let mut skinned: Matrix = [0.; 16];
+            for (joint, weight) in joints.iter().zip(weights) {
+                if weight != 0. {
+                    let bone = get(bones, *joint as usize)?;
+                    skinned = from_fn(|at| skinned[at] + bone[at] * weight);
+                }
+            }
+            Ok(skinned)
+        };
+        let look = |at: usize, place: &Matrix| -> Read<Look> {
             let mut look = UNPAINTED;
             if let Some(normals) = &normals {
                 look.normal = moved_normal(place, *get(normals, at)?);
@@ -582,52 +642,80 @@ impl<'a> Glb<'a> {
             if let Some(places) = &places {
                 look.place = transformed(transform, *get(places, at)?);
             }
-            shape.corner(moved(place, *point), look)?;
-        }
+            Ok(look)
+        };
 
-        let corners: Vec<u32> = match primitive.indices {
+        let corners: Vec<usize> = match primitive.indices {
             Some(accessor) => self
                 .numbers::<1>(accessor, &["SCALAR"])?
                 .into_iter()
-                .map(|[corner]| corner as u32)
+                .map(|[corner]| corner as usize)
                 .collect(),
-            None => (0..points.len() as u32).collect(),
+            None => (0..points.len()).collect(),
         };
-        if corners.iter().any(|&corner| corner as usize >= points.len()) {
+        if corners.iter().any(|&corner| corner >= points.len()) {
             return Err(BROKEN.into());
         }
         let count = match mode {
             4 => corners.len() / 3,
             _ => corners.len().saturating_sub(2),
         };
+        let mirrored = match corners.first() {
+            Some(&corner) => mirrors(&place(corner)?),
+            None => false,
+        };
+        // Its corners may be a few of a list that many primitives have in common: those of its triangles are added alone.
+        let mut added = vec![None; points.len()];
         for at in 0..count {
-            let triangle = match mode {
+            // Each goes around the same way.
+            let mut triangle = match mode {
                 4 => [at * 3, at * 3 + 1, at * 3 + 2],
-                5 => [at, at + 1, at + 2],
+                5 => [at, at + 1 + at % 2, at + 2 - at % 2],
                 _ => [0, at + 1, at + 2],
             };
-            shape.triangle(triangle.map(|corner| first as u32 + corners[corner]))?;
+            if mirrored {
+                triangle.swap(1, 2);
+            }
+            let mut numbers = [0; 3];
+            for (number, corner) in numbers.iter_mut().zip(triangle) {
+                let corner = corners[corner];
+                *number = match added[corner] {
+                    Some(number) => number,
+                    None => {
+                        let place = place(corner)?;
+                        let number = shape.corner(moved(&place, points[corner]), look(corner, &place)?)?;
+                        added[corner] = Some(number);
+                        number
+                    }
+                };
+            }
+            shape.triangle(numbers)?;
         }
         if count > 0 {
             // Without the places of its corners, a picture is on none of them.
             let texture = texture.filter(|_| places.is_some());
-            shape.paint(self.paint(material, texture, images)?);
+            shape.paint(self.paint(material, color, texture, images)?);
         }
         Ok(())
     }
 
-    /// The paint of a material, and which of the file's images is on it: added to `images`, unless it is there.
-    fn paint(&self, material: Option<&Material>, texture: Option<&TextureUse>, images: &mut Vec<usize>) -> Read<Paint> {
-        let surface = material.map(|material| &material.pbr_metallic_roughness);
-        let [red, green, blue, hides] = surface
-            .and_then(|surface| surface.base_color_factor)
-            .unwrap_or([1.; 4])
-            .map(f64::from);
+    /// The paint of a material of `color`, and which of the file's images is on it: added to `images`, unless it is
+    /// there.
+    fn paint(
+        &self,
+        material: Option<&Material>,
+        color: [f32; 4],
+        texture: Option<&TextureUse>,
+        images: &mut Vec<usize>,
+    ) -> Read<Paint> {
+        let [red, green, blue, hides] = color.map(f64::from);
         let mut paint = Paint {
             color: [on_screen(red), on_screen(green), on_screen(blue), hides.clamp(0., 1.)]
                 .map(|channel| channel as f32),
             picture: None,
             wrap: [Wrap::Repeat; 2],
+            sharp: false,
+            both_sides: material.is_some_and(|material| material.double_sided),
             hides: match material.and_then(|material| material.alpha_mode.as_deref()) {
                 Some("MASK") => Hides::From(material.and_then(|material| material.alpha_cutoff).unwrap_or(0.5)),
                 Some("BLEND") => Hides::Partly,
@@ -638,6 +726,7 @@ impl<'a> Glb<'a> {
             let texture = get(&self.document.textures, texture.index)?;
             if let Some(sampler) = texture.sampler {
                 let sampler = get(&self.document.samplers, sampler)?;
+                paint.sharp = sampler.mag_filter == Some(9728);
                 paint.wrap = [sampler.wrap_s, sampler.wrap_t].map(|wrap| match wrap {
                     Some(33071) => Wrap::Clamp,
                     Some(33648) => Wrap::Mirror,
@@ -663,7 +752,7 @@ impl<'a> Glb<'a> {
 
     /// Reads the `images` the paints of `model` name, as large as there is room for.
     fn paste(&self, images: &[usize], model: &mut Model) {
-        let room = (MOST.saturating_sub(model.bytes() + PART * images.len()) / 4).min(MOST_PIXELS);
+        let room = MOST.saturating_sub(model.bytes() + PART * images.len()) / 4;
         for &image in images {
             let picture = self.picture(image);
             model.pictures_missing |= picture.is_none();

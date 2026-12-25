@@ -13,13 +13,15 @@ use gasho_gpui::dashboard::grouped;
 use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
 use gpui::{
     Bounds, Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, PinchEvent,
-    Pixels, Point, RenderImage, ScrollEvent, Task, canvas, div, img, prelude::*, px,
+    Pixels, Point, RenderImage, ScrollEvent, SharedString, Task, canvas, div, img, prelude::*, px,
 };
 use image::{Frame as ImageFrame, RgbaImage};
 
-use super::super::Root;
 use super::super::dock_panel::panel_button;
+use super::super::tab_stops::act;
+use super::super::theme::RADIUS_XL;
 use super::super::tooltip;
+use super::super::{Detail, Root};
 use super::Stage;
 use super::model::Model;
 use super::model::draw::{Frame, View, draw};
@@ -31,20 +33,10 @@ const MOST_SAMPLES: usize = 16_000_000;
 
 /// The ways to look at it that a button goes back to.
 const VIEWS: [(&str, &str, &str, View); 3] = [
+    ("front", "正面", "正面の向きと、全体が収まる大きさに戻す", View::FRONT),
+    ("top", "上", "上から見る向きにして、全体が収まる大きさに戻す", View::TOP),
     (
-        "file-viewer-front",
-        "正面",
-        "正面の向きと、全体が収まる大きさに戻す",
-        View::FRONT,
-    ),
-    (
-        "file-viewer-top",
-        "上",
-        "上から見る向きにして、全体が収まる大きさに戻す",
-        View::TOP,
-    ),
-    (
-        "file-viewer-side",
+        "side",
         "横",
         "右から見る向きにして、全体が収まる大きさに戻す",
         View::SIDE,
@@ -60,6 +52,8 @@ struct Look {
 
 struct Drawing {
     look: Look,
+    /// It is the fine one.
+    fine: bool,
     /// Set once it is of no use, to stop it.
     unwanted: Arc<AtomicBool>,
     _drawing: Task<()>,
@@ -82,7 +76,8 @@ pub(super) struct ModelPane {
     drawing: Option<Drawing>,
 }
 
-/// `length` with four digits that tell something, or all of those before the point: 12.5, 0.01235, 1235.
+/// `length` with four digits that tell something, or two after the point, but no finer than a file knows it: 12.5,
+/// 0.01235, 255.04.
 fn length(length: f64) -> String {
     if length == 0. {
         return "0".into();
@@ -90,7 +85,8 @@ fn length(length: f64) -> String {
     if !(1e-6..1e9).contains(&length) {
         return format!("{length:.3e}");
     }
-    let decimals = (3. - length.log10().floor()).max(0.) as usize;
+    let before = length.log10().floor();
+    let decimals = (3. - before).max((6. - before).min(2.)).max(0.) as usize;
     let digits = format!("{length:.decimals$}");
     if decimals == 0 {
         return digits;
@@ -101,8 +97,8 @@ fn length(length: f64) -> String {
 impl ModelPane {
     pub(super) fn new(model: Model) -> Self {
         Self {
+            view: View::first(model.size),
             model: Arc::new(model),
-            view: View::FRONT,
             stage: None,
             drag: None,
             drawn: None,
@@ -143,6 +139,16 @@ impl ModelPane {
         }
     }
 
+    fn is_fine(&self, look: Look) -> bool {
+        self.looks().is_some_and(|[rough, _]| look != rough)
+    }
+
+    /// Whether the picture being drawn is of no more use. A rough one is shown all the same: what is moved without a stop
+    /// would otherwise not be seen to move.
+    fn outdated(&self) -> bool {
+        (self.drawing.as_ref()).is_some_and(|drawing| drawing.fine && self.wanted() != Some(drawing.look))
+    }
+
     /// How the picture that is there looks at it.
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn drawn_view(&self) -> Option<View> {
@@ -180,6 +186,8 @@ impl ModelPane {
                     .debug_selector(|| "file-viewer-model-drawn".into())
                     .absolute()
                     .size_full()
+                    // What the box hides, it cuts off straight: its corners are round, in a border of 1.
+                    .rounded(px(RADIUS_XL - 1.))
                     .object_fit(ObjectFit::Fill)
             }))
             .child(
@@ -230,7 +238,7 @@ impl ModelPane {
     }
 
     /// Under the box: how large the model is, how many triangles it is made of, and the ways to look at it.
-    pub(super) fn render_options(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
+    pub(super) fn render_options(&self, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
         let size = self.size();
         let count = format!("三角形 {} 個", grouped(self.model.count() as u64));
         let (size_selector, count_selector) =
@@ -247,7 +255,7 @@ impl ModelPane {
                     .id("file-viewer-size")
                     .debug_selector(move || size_selector)
                     .when(!self.model.meters, |b| {
-                        b.tooltip(tooltip::text(
+                        b.tooltip(tooltip::text_on_viewer(
                             "このファイルには長さの単位が書かれていない。3D プリントのソフトの多くは mm と読む",
                         ))
                     })
@@ -266,13 +274,17 @@ impl ModelPane {
                     .items_center()
                     .gap(px(6.))
                     .children(VIEWS.map(|(id, name, tip, view)| {
-                        panel_button(id, true)
-                            .debug_selector(move || id.into())
-                            .tooltip(tooltip::text(tip))
-                            .child(name)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.change_viewed_model(cx, |pane| pane.view = view);
-                            }))
+                        let named = SharedString::from(format!("file-viewer-{id}"));
+                        let button = panel_button(named.clone(), true)
+                            .debug_selector(move || named.into())
+                            .tooltip(tooltip::text_on_viewer(tip))
+                            .child(name);
+                        let press = act(cx, move |this, _, cx| {
+                            this.change_viewed_model(cx, |pane| pane.view = view);
+                        });
+                        (detail.viewer_stops.stop(id, cx))
+                            .button(button, Some(press))
+                            .button_outline()
                     })),
             )
     }
@@ -329,15 +341,13 @@ impl Root {
         let Some(pane) = self.viewed_model() else {
             return;
         };
-        let next = pane.wanted();
         if let Some(drawing) = &pane.drawing {
-            // A rough one is shown all the same: what is moved without a stop would otherwise not be seen to move.
-            if drawing.look.frame.smooth > 1 && next != Some(drawing.look) {
+            if pane.outdated() {
                 drawing.unwanted.store(true, Ordering::Relaxed);
             }
             return;
         }
-        let Some(look) = next else {
+        let Some(look) = pane.wanted() else {
             return;
         };
         let (model, unwanted) = (pane.model.clone(), Arc::new(AtomicBool::new(false)));
@@ -355,6 +365,7 @@ impl Root {
         });
         pane.drawing = Some(Drawing {
             look,
+            fine: pane.is_fine(look),
             unwanted,
             _drawing: drawing,
         });

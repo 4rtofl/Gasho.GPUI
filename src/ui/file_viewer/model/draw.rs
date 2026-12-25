@@ -24,6 +24,8 @@ const LIGHT: [f32; 3] = [-0.45, 0.65, 0.61];
 const SHADE: f32 = 0.3;
 /// How many triangles are drawn before it is looked whether the picture is still wanted.
 const LOOK: usize = 4096;
+/// What hides at least this much hides all, but for rounding.
+const SOLID: f32 = 254.5 / 255.;
 
 /// The way a model is looked at.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,6 +54,19 @@ impl View {
         yaw: -FRAC_PI_2,
         ..Self::FRONT
     };
+
+    /// How a model of `size` is looked at first: from the front, or, where next to nothing of it is seen from there, as
+    /// of a floor, from where the most is.
+    pub(in crate::ui::file_viewer) fn first([width, height, depth]: [f64; 3]) -> Self {
+        let (top, side) = (width * depth, height * depth);
+        if width * height * 100. >= top.max(side) {
+            Self::FRONT
+        } else if top >= side {
+            Self::TOP
+        } else {
+            Self::SIDE
+        }
+    }
 
     /// Turned by a drag of so many pixels to the right and down: what is in front goes with the pointer.
     pub(in crate::ui::file_viewer) fn turned(self, [right, down]: [f32; 2]) -> Self {
@@ -149,6 +164,7 @@ pub(in crate::ui::file_viewer) fn draw(
     });
 
     let samples = &samples;
+    let seen_through = &seen_through(model, samples);
     let mut picture = vec![0; frame.width * frame.height * 4];
     let rows = frame.height.div_ceil(threads);
     let drawn = std::thread::scope(|scope| {
@@ -162,7 +178,7 @@ pub(in crate::ui::file_viewer) fn draw(
                         at * rows * frame.smooth,
                         pixels.len() / (frame.width * 4) * frame.smooth,
                     );
-                    let drawn = band.draw(model, camera, samples, unwanted);
+                    let drawn = band.draw(model, camera, samples, seen_through, unwanted);
                     if drawn {
                         band.average(frame.smooth, pixels);
                     }
@@ -175,6 +191,25 @@ pub(in crate::ui::file_viewer) fn draw(
         drawn.into_iter().all(|drawn| drawn)
     });
     drawn.then_some(picture)
+}
+
+/// The triangles something may be seen through, how near each is and its paint: the farthest first, for each to be drawn
+/// over those behind it.
+fn seen_through<'a>(model: &'a Model, samples: &[[f32; 3]]) -> Vec<(f32, &'a Paint, [u32; 3])> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    for part in &model.parts {
+        let triangles = &model.triangles[start..start + part.count];
+        start += part.count;
+        if part.paint.hides == Hides::Partly {
+            found.extend(triangles.iter().map(|triangle| {
+                let near: f32 = triangle.iter().map(|&corner| samples[corner as usize][2]).sum();
+                (near, &part.paint, *triangle)
+            }));
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    found
 }
 
 /// Rows of samples.
@@ -239,8 +274,9 @@ fn across(corners: [[f32; 3]; 3], y: f32) -> (f32, f32) {
     (left, right)
 }
 
-/// Which way a triangle faces, of its two sides the one that is seen; none when it is seen from its edge, or is none.
-fn facing([a, b, c]: [[f32; 3]; 3]) -> Option<[f32; 3]> {
+/// Which way a triangle faces, of its two sides the one that is seen, and whether that is its back, from which its
+/// corners go around to the right; none when it is seen from its edge, or is none.
+fn facing([a, b, c]: [[f32; 3]; 3]) -> Option<([f32; 3], bool)> {
     let seen = |[x, y, z]: [f32; 3]| [x, -y, z];
     let (u, v) = (seen(minus(b, a)), seen(minus(c, a)));
     let normal = unit([
@@ -251,9 +287,9 @@ fn facing([a, b, c]: [[f32; 3]; 3]) -> Option<[f32; 3]> {
     if normal[2] == 0. {
         None
     } else if normal[2] < 0. {
-        Some(normal.map(|side| -side))
+        Some((normal.map(|side| -side), true))
     } else {
-        Some(normal)
+        Some((normal, false))
     }
 }
 
@@ -286,45 +322,67 @@ impl Band {
     }
 
     /// Draws what of the model is in these rows; false when it stopped as `unwanted`.
-    fn draw(&mut self, model: &Model, camera: &Camera, samples: &[[f32; 3]], unwanted: &AtomicBool) -> bool {
-        // What something is seen through is drawn over the rest.
-        for seen_through in [false, true] {
-            let mut start = 0;
-            for part in &model.parts {
-                let triangles = &model.triangles[start..start + part.count];
-                start += part.count;
-                if (part.paint.hides == Hides::Partly) != seen_through {
-                    continue;
+    fn draw(
+        &mut self,
+        model: &Model,
+        camera: &Camera,
+        samples: &[[f32; 3]],
+        seen_through: &[(f32, &Paint, [u32; 3])],
+        unwanted: &AtomicBool,
+    ) -> bool {
+        let mut start = 0;
+        for part in &model.parts {
+            let triangles = &model.triangles[start..start + part.count];
+            start += part.count;
+            // Of a paint something may be seen through, what hides all is drawn here all the same.
+            if part.paint.hides == Hides::Partly && part.paint.color[3] < SOLID {
+                continue;
+            }
+            for some in triangles.chunks(LOOK) {
+                if unwanted.load(Ordering::Relaxed) {
+                    return false;
                 }
-                for some in triangles.chunks(LOOK) {
-                    if unwanted.load(Ordering::Relaxed) {
-                        return false;
-                    }
-                    for corners in some {
-                        let corners = corners.map(|corner| corner as usize);
-                        self.triangle(
-                            model,
-                            camera,
-                            &part.paint,
-                            corners,
-                            corners.map(|corner| samples[corner]),
-                        );
-                    }
+                for triangle in some {
+                    self.triangle(model, camera, samples, &part.paint, *triangle, false);
                 }
+            }
+        }
+        for some in seen_through.chunks(LOOK) {
+            if unwanted.load(Ordering::Relaxed) {
+                return false;
+            }
+            for (_, paint, triangle) in some {
+                self.triangle(model, camera, samples, paint, *triangle, true);
             }
         }
         true
     }
 
-    /// Draws the triangle between the points `numbers`, which are at `corners`.
-    fn triangle(&mut self, model: &Model, camera: &Camera, paint: &Paint, numbers: [usize; 3], corners: [[f32; 3]; 3]) {
+    /// Draws a triangle: where it hides all, or, `over` that, where something is seen through it.
+    fn triangle(
+        &mut self,
+        model: &Model,
+        camera: &Camera,
+        samples: &[[f32; 3]],
+        paint: &Paint,
+        triangle: [u32; 3],
+        seen_through: bool,
+    ) {
+        let numbers = triangle.map(|corner| corner as usize);
+        let corners = numbers.map(|corner| samples[corner]);
         let (high, low) = least_and_most(corners.map(|corner| corner[1]));
         let rows = first(high).max(self.top)..first(low).min(self.top + self.rows);
         if rows.is_empty() {
             return;
         }
-        let Some(facing) = facing(corners) else {
+        let Some((facing, back)) = facing(corners) else {
             return;
+        };
+        // The back of what has a paint on its front alone is behind all the rest: seen where there is nothing else.
+        let behind = if back && !paint.both_sides {
+            camera.reach * 4.
+        } else {
+            0.
         };
         let shades: [[f32; 4]; 3] = numbers.map(|number| {
             let normal = model.normals.get(number).filter(|normal| **normal != [0.; 3]);
@@ -347,8 +405,10 @@ impl Band {
         let shade = (shades[0] != shades[1] || shades[0] != shades[2]).then(|| Spread::<4>::new(corners, shades));
         let picture = paint.picture.map(|picture| {
             let places = numbers.map(|number| model.places[number]);
-            let picture = model.pictures[picture].shown(places, corners);
-            (picture, Spread::<2>::new(corners, places))
+            let picture = &model.pictures[picture];
+            let shown = picture.shown(places, corners);
+            let sharp = paint.sharp && shown.width == picture.whole.width;
+            (shown, sharp, Spread::<2>::new(corners, places))
         });
         let near = Spread::<1>::new(corners, corners.map(|corner| [corner[2]]));
         let (farthest, nearest) = least_and_most(corners.map(|corner| corner[2]));
@@ -360,20 +420,21 @@ impl Band {
                 let x = column as f32 + 0.5;
                 let at = start + column;
                 // Of one seen almost from its edge, what is past its corners by rounding is far off.
-                let near = near.at(x, y)[0].clamp(farthest, nearest);
+                let near = near.at(x, y)[0].clamp(farthest, nearest) - behind;
                 if near <= self.nearest[at] {
                     continue;
                 }
                 let mut color = shade.as_ref().map_or(shades[0], |shade| shade.at(x, y));
-                if let Some((picture, place)) = &picture {
-                    let picture = picture.at(place.at(x, y), paint.wrap);
+                if let Some((picture, sharp, place)) = &picture {
+                    let picture = picture.at(place.at(x, y), paint.wrap, *sharp);
                     color = from_fn(|channel| color[channel] * picture[channel]);
                 }
                 match paint.hides {
-                    Hides::Partly => {
+                    Hides::Partly if seen_through => {
                         self.colors[at] = over(self.colors[at], color);
                         continue;
                     }
+                    Hides::Partly if color[3] < SOLID => continue,
                     Hides::From(least) if color[3] < least => continue,
                     _ => {}
                 }
@@ -444,9 +505,17 @@ impl Pixels {
         Some(Self { width, height, colors })
     }
 
-    /// Its color at a place, between the pixels about it, each channel up to 1.
-    fn at(&self, [u, v]: [f32; 2], wrap: [Wrap; 2]) -> [f32; 4] {
-        let (x, y) = (u * self.width as f32 - 0.5, v * self.height as f32 - 0.5);
+    /// Its color at a place, each channel up to 1: between the pixels about it, or, `sharp`, that of the one it is in.
+    fn at(&self, [u, v]: [f32; 2], wrap: [Wrap; 2], sharp: bool) -> [f32; 4] {
+        let (x, y) = (u * self.width as f32, v * self.height as f32);
+        if sharp {
+            let (column, row) = (
+                wrap[0].within(x.floor(), self.width),
+                wrap[1].within(y.floor(), self.height),
+            );
+            return self.colors[row * self.width + column].map(|channel| f32::from(channel) / 255.);
+        }
+        let (x, y) = (x - 0.5, y - 0.5);
         let (left, top) = (x.floor(), y.floor());
         let (right, down) = (x - left, y - top);
         let columns = [left, left + 1.].map(|at| wrap[0].within(at, self.width));

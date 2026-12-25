@@ -7,22 +7,24 @@
 
 use std::collections::HashMap;
 
-use super::{BROKEN, Look, Model, PLAIN, Read, Shape, UNPAINTED, lines, three, unit};
+use super::{BROKEN, Look, Model, PLAIN, Read, Shape, UNPAINTED, lines, three, unit, unmarked};
 
 /// A corner of a face, by the numbers of where it is and of which way it faces, from 0.
 type Corner = (usize, Option<usize>);
 
-pub(super) fn read(bytes: &[u8]) -> Read<Model> {
+pub(super) fn read(mut bytes: Vec<u8>) -> Read<Model> {
+    join(&mut bytes);
     let mut points = Vec::new();
     let mut normals = Vec::new();
     let mut shape = Shape::default();
     let mut known: HashMap<Corner, u32> = HashMap::new();
-    for mut words in lines(bytes) {
+    for mut words in lines(&bytes) {
         match words.next() {
             Some(b"v") => points.push(three(&mut words).ok_or(BROKEN)?),
             Some(b"vn") => {
-                let normal = three(&mut words).ok_or(BROKEN)?.map(|side| side as f32);
-                normals.push(unit(normal).unwrap_or_default());
+                // One of no numbers, as some programs write of a triangle that is none, tells nothing.
+                let normal = three(&mut words).and_then(|normal| unit(normal.map(|side| side as f32)));
+                normals.push(normal.unwrap_or_default());
             }
             Some(b"f") => {
                 let mut face = Vec::new();
@@ -44,8 +46,9 @@ pub(super) fn read(bytes: &[u8]) -> Read<Model> {
                         }
                     });
                 }
+                // One of two corners, or of one, has nothing between them.
                 if face.len() < 3 {
-                    return Err(BROKEN.into());
+                    continue;
                 }
                 for triangle in cut(&face) {
                     shape.triangle(triangle.map(|corner| numbers[corner]))?;
@@ -56,6 +59,19 @@ pub(super) fn read(bytes: &[u8]) -> Read<Model> {
     }
     shape.paint(PLAIN);
     shape.finish(false)
+}
+
+/// Makes a line that ends in a `\` one with the next, which it goes on in. In a comment, that is the end of a path.
+fn join(bytes: &mut [u8]) {
+    let mut start = 0;
+    while let Some(length) = bytes[start..].iter().position(|&byte| byte == b'\n') {
+        let line = &mut bytes[start..=start + length];
+        start += length + 1;
+        let end = line.trim_ascii_end().len();
+        if line[..end].ends_with(b"\\") && !unmarked(line).trim_ascii_start().starts_with(b"#") {
+            line[end - 1..].fill(b' ');
+        }
+    }
 }
 
 /// `1`, `1/2`, `1/2/3` or `1//3`: where it is, where it is on a picture and which way it faces.

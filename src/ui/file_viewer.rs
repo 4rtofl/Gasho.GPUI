@@ -641,7 +641,7 @@ fn render_info(
 ) -> impl IntoElement + use<> {
     let options = match &viewer.stage {
         Stage::Text(_) => Some(view_options(&root.files, is_markdown(&viewer.name), cx).into_any_element()),
-        Stage::Model(pane) => Some(pane.render_options(cx).into_any_element()),
+        Stage::Model(pane) => Some(pane.render_options(detail, cx).into_any_element()),
         _ => None,
     };
     let options_shown = options.is_some();
