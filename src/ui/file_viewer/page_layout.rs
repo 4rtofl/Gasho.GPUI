@@ -489,6 +489,26 @@ mod tests {
     }
 
     #[test]
+    fn of_what_is_drawn_as_the_pages_are_zoomed_on_and_on_the_last_is_kept_and_what_is_all_there_is() {
+        let sheets = Sheets::new(vec![A4]);
+        let layout = at(&sheets, 4.);
+        // The corner of the page, ever less of it.
+        let corners = [1.25, 1.5, 1.75, 2., 2.5].map(|zoom| Part {
+            width: 800,
+            height: 800,
+            ..whole(&sheets, 0, zoom)
+        });
+        let of_use = |drawn: &[Part]| {
+            let wanted = layout.parts(Spot::default(), 0.5, 1.);
+            layout.of_use(drawn, &wanted, Spot::default(), 1., 1.)
+        };
+        assert_eq!(of_use(&corners), [true, false, true, true, true]);
+        let mut drawn = vec![whole(&sheets, 0, 1.)];
+        drawn.extend(corners);
+        assert_eq!(of_use(&drawn), [true, false, false, true, true, true]);
+    }
+
+    #[test]
     fn what_covers_leave_of_an_area_is_all_that_is_beside_them() {
         let rect = |[x, y, width, height]: [f32; 4]| Rect { x, y, width, height };
         let area = rect([10., 10., 100., 200.]);

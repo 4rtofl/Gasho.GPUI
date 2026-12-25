@@ -101,6 +101,16 @@ fn pdf(pages: &[(u32, u32, String)]) -> Vec<u8> {
     )
 }
 
+/// A PDF of one page, whose dictionary has `entry` too.
+fn pdf_that_says(entry: &str, width: u32, height: u32, contents: &str) -> Vec<u8> {
+    let file = String::from_utf8(pdf(&[(width, height, contents.into())])).unwrap();
+    // As long as what it takes the place of, for the rest of the file to be where its table says.
+    let resources = "/Resources << /Font << /F1 3 0 R >> >>";
+    assert!(entry.len() <= resources.len(), "{entry}");
+    let entry = format!("{entry:0$}", resources.len());
+    file.replace(resources, &entry).into_bytes()
+}
+
 /// The app, with a PDF open to have its pages drawn.
 struct Drawer {
     app: Child,
@@ -206,12 +216,8 @@ fn a_page_longer_than_14400_points_is_drawn_to_its_end() {
 #[test]
 fn a_page_whose_unit_is_more_than_a_point_is_as_large_as_it_says() {
     let of_unit = |unit: &str, height: u32| {
-        let file = String::from_utf8(pdf(&[(100, height, "0 g 10 10 10 10 re f".into())])).unwrap();
-        // As long as what it takes the place of, for the rest of the file to be where its table says.
-        let resources = "/Resources << /Font << /F1 3 0 R >> >>";
-        let unit = format!("/UserUnit {unit}");
-        let unit = format!("{unit:0$}", resources.len());
-        Drawer::open(file.replace(resources, &unit).as_bytes())
+        let square = "0 g 10 10 10 10 re f";
+        Drawer::open(&pdf_that_says(&format!("/UserUnit {unit}"), 100, height, square))
     };
     let (mut drawer, opened) = of_unit("2.5", 200);
     assert_eq!(opened, json!({"Ok": [{"width": 250., "height": 500.}]}));
@@ -231,6 +237,33 @@ fn a_page_whose_unit_is_more_than_a_point_is_as_large_as_it_says() {
     let end = drawer.draw(0, 1., [0, 99_800, 200, 200]);
     assert!(end[100][100] > 250 && end[100][30] < 5 && end[30][100] < 5 && end[180][100] < 5);
     drawer.close();
+}
+
+#[test]
+fn a_page_that_is_cropped_and_turned_is_drawn_so() {
+    // 60 by 100 points are left of the page, with a square of 10 at 10 from their left and 25 from their top.
+    for (turned, [width, height], [left, top]) in [
+        (0, [60, 100], [10, 25]),
+        (90, [100, 60], [65, 10]),
+        (180, [60, 100], [40, 65]),
+        (270, [100, 60], [25, 40]),
+    ] {
+        let entry = format!("/CropBox [20 30 80 130] /Rotate {turned}");
+        let (mut drawer, opened) = Drawer::open(&pdf_that_says(&entry, 100, 200, "0 g 30 95 10 10 re f"));
+        let size = json!({"width": width as f32, "height": height as f32});
+        assert_eq!(opened, json!({"Ok": [size]}), "{turned}");
+        let drawn = drawer.draw(0, 1., [0, 0, width, height]);
+        for (y, row) in drawn.iter().enumerate() {
+            for (x, dark) in row.iter().enumerate() {
+                let black = (left..left + 10).contains(&x) && (top..top + 10).contains(&y);
+                assert!(
+                    if black { *dark > 250 } else { *dark < 5 },
+                    "{turned}: {x}, {y}: {dark}"
+                );
+            }
+        }
+        drawer.close();
+    }
 }
 
 #[test]
