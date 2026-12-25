@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! code-highlight (4rtofl/Gasho.Epic#1274): a code in the files panel and in the conversation, its comments, its
-//! strings, its keywords and so on each in a color. A code is drawn at once in one color; once it is in view it is read
-//! away from the screens from its top, and what shows it is drawn again once the lines in view have their colors.
+//! strings, its keywords and so on each in a color. A code is drawn at once in one color; it is read away from the
+//! screens from its top, and what shows it is drawn again once the lines in view have their colors.
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
@@ -13,7 +13,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui::{Context, Hsla, Priority, SharedString, Task};
+use gpui::{App, Context, Hsla, Priority, SharedString, Task, WeakEntity};
 
 use super::Root;
 use super::fonts::LineColors;
@@ -49,54 +49,83 @@ fn in_color((range, kind): (Range<usize>, Kind)) -> (Range<usize>, Hsla) {
     (range, kind.color())
 }
 
-/// A code with its colors, which are read while it is drawn.
+/// A code with its colors, which are read while it is drawn; a clone is of the same.
+#[derive(Clone)]
 struct Coloring {
     colors: Rc<RefCell<Colors>>,
     /// The first of its lines painted since what shows it was last told to be drawn again, and the line after the last of
     /// them: it can be in view in two places, one of which is drawn without the other.
     in_view: Rc<Cell<(usize, usize)>>,
+    /// Whether it is read once it is in view, and not as it is drawn.
+    waits: bool,
     reading: Rc<Cell<bool>>,
     /// Reads the code; it ends with this.
-    task: Option<Task<()>>,
+    task: Rc<RefCell<Option<Task<()>>>>,
+    root: WeakEntity<Root>,
+    /// Tells what shows it to be drawn again.
+    drawn_again: fn(&mut Root, &mut Context<Root>),
 }
 
 /// The lines in view while none is.
 const NONE_IN_VIEW: (usize, usize) = (usize::MAX, 0);
 
 impl Coloring {
-    fn new(colors: Colors) -> Self {
+    fn new(
+        colors: Colors,
+        waits: bool,
+        root: WeakEntity<Root>,
+        drawn_again: fn(&mut Root, &mut Context<Root>),
+    ) -> Self {
         Self {
             colors: Rc::new(RefCell::new(colors)),
             in_view: Rc::new(Cell::new(NONE_IN_VIEW)),
+            waits,
             reading: Rc::default(),
-            task: None,
+            task: Rc::default(),
+            root,
+            drawn_again,
         }
     }
 
-    /// `text` is drawn: reads what is left of it once some of it is painted, telling `drawn_again` of the lines in view as
-    /// they are. The blocks of a conversation out of view, which are drawn with the rest of it, wait until they are in
-    /// view: on the web, the first lines in each language keep the one thread for long.
-    fn go_on(&mut self, text: &SharedString, drawn_again: fn(&mut Root, &mut Context<Root>), cx: &Context<Root>) {
+    /// `text` is drawn.
+    fn draw(&self, text: &SharedString, cx: &App) {
         self.colors.borrow_mut().set_text(text.clone());
-        // One that is reading goes on with the new text by itself.
+        if !self.waits {
+            self.read_on(cx);
+        }
+    }
+
+    /// Reads what is left of it. A code in view comes before those that are not.
+    fn read_on(&self, cx: &App) {
+        // One that is reading goes on with a new text by itself.
         if self.reading.get() || self.colors.borrow().next_step().is_none() {
             return;
         }
         self.reading.set(true);
-        let (colors, in_view, reading) = (self.colors.clone(), self.in_view.clone(), self.reading.clone());
-        self.task = Some(cx.spawn(async move |root, cx| {
+        let Self {
+            colors,
+            in_view,
+            waits,
+            reading,
+            root,
+            drawn_again,
+            ..
+        } = self.clone();
+        let task = cx.spawn(async move |cx| {
             loop {
-                // What was told to be drawn again starts another task as it is.
-                if in_view.get() == NONE_IN_VIEW {
+                let out_of_view = in_view.get() == NONE_IN_VIEW;
+                // Painted again, it is read on.
+                if waits && out_of_view {
                     break;
                 }
                 let step = colors.borrow().next_step();
                 let Some(step) = step else {
                     break;
                 };
+                let priority = if out_of_view { Priority::Low } else { Priority::Medium };
                 let read = cx
                     .background_executor()
-                    .spawn_with_priority(Priority::Low, async move { step.run() })
+                    .spawn_with_priority(priority, async move { step.run() })
                     .await;
                 let lines = read.lines();
                 let changed = colors.borrow_mut().take(read);
@@ -109,24 +138,28 @@ impl Coloring {
                 }
             }
             reading.set(false);
-        }));
+        });
+        *self.task.borrow_mut() = Some(task);
     }
 
     /// The colors of the lines of a text drawn, the first of which is its line `first` (from 0).
     fn lines_from(&self, first: usize) -> LineColors {
-        let (colors, in_view) = (self.colors.clone(), self.in_view.clone());
-        Rc::new(move |line: usize| {
+        let coloring = self.clone();
+        Rc::new(move |line: usize, cx: &mut App| {
             let line = first + line;
-            let (start, end) = in_view.get();
-            in_view.set((start.min(line), end.max(line + 1)));
-            colors.borrow().line(line).map(in_color).collect()
+            let (start, end) = coloring.in_view.get();
+            coloring.in_view.set((start.min(line), end.max(line + 1)));
+            if coloring.waits {
+                coloring.read_on(cx);
+            }
+            coloring.colors.borrow().line(line).map(in_color).collect()
         })
     }
 
     /// It is not drawn now: its reading ends, and goes on from there once it is drawn again.
-    fn pause(&mut self) {
+    fn pause(&self) {
         if self.reading.replace(false) {
-            self.task = None;
+            *self.task.borrow_mut() = None;
         }
     }
 }
@@ -149,15 +182,13 @@ impl FileColors {
         let of_path =
             |coloring: &Coloring| matches!(coloring.colors.borrow().language(), Language::OfFile(p) if p == path);
         let at = files.iter().position(of_path).unwrap_or_else(|| {
-            files.insert(
-                0,
-                Coloring::new(Colors::new(Language::OfFile(path.to_owned()), text.clone())),
-            );
+            let colors = Colors::new(Language::OfFile(path.to_owned()), text.clone());
+            files.insert(0, Coloring::new(colors, false, cx.weak_entity(), |_, cx| cx.notify()));
             files.truncate(KEPT_FILES);
             0
         });
         files[..=at].rotate_right(1);
-        files[0].go_on(text, |_, cx| cx.notify(), cx);
+        files[0].draw(text, cx);
     }
 
     /// The lines of the text drawn from its line `first` (from 0) on, `drawn`, in their colors.
@@ -170,7 +201,7 @@ impl FileColors {
 
     /// The panel shows another file, or none.
     pub(super) fn pause(&self) {
-        self.files.borrow_mut().iter_mut().for_each(Coloring::pause);
+        self.files.borrow().iter().for_each(Coloring::pause);
     }
 }
 
@@ -179,8 +210,10 @@ const KEPT_BLOCKS: usize = 1024 * 1024;
 
 /// The colors of the code blocks drawn ([`TranscriptCache`](super::detail::TranscriptCache)), and of those drawn last
 /// before them.
-#[derive(Default)]
 pub(super) struct BlockColors {
+    /// Whether those out of view, which are drawn with the rest of a conversation, wait to be read until they are in
+    /// view.
+    wait: bool,
     hasher: RandomState,
     /// By the length of the code, and the hash of it and its language.
     blocks: RefCell<HashMap<(usize, u64), Block>>,
@@ -195,18 +228,32 @@ struct Block {
     went_on: bool,
 }
 
+impl Default for BlockColors {
+    fn default() -> Self {
+        Self {
+            // On the web, the first lines read in each language keep the one thread, which draws the screens, for long.
+            wait: cfg!(target_family = "wasm"),
+            hasher: RandomState::default(),
+            blocks: RefCell::default(),
+            frame: Cell::default(),
+        }
+    }
+}
+
 impl BlockColors {
     /// The colors of the lines of `text`, a code block's as it is drawn, in the language `lang` it is said to be in.
     pub(super) fn draw(&self, lang: &str, text: &SharedString, cx: &Context<Root>) -> LineColors {
         let mut blocks = self.blocks.borrow_mut();
         let lang = parse::language_of(lang);
         let key = (text.len(), self.hasher.hash_one((lang, text.as_ref())));
-        let mut coloring = match blocks.remove(&key) {
+        let coloring = match blocks.remove(&key) {
             Some(block) => block.coloring,
-            None => written_on(&mut blocks, lang, text)
-                .unwrap_or_else(|| Coloring::new(Colors::new(Language::Named(lang.to_owned()), text.clone()))),
+            None => written_on(&mut blocks, lang, text).unwrap_or_else(|| {
+                let colors = Colors::new(Language::Named(lang.to_owned()), text.clone());
+                Coloring::new(colors, self.wait, cx.weak_entity(), Root::code_read)
+            }),
         };
-        coloring.go_on(text, Root::code_read, cx);
+        coloring.draw(text, cx);
         let colors = coloring.lines_from(0);
         let block = Block {
             coloring,
@@ -263,8 +310,19 @@ fn written_on(blocks: &mut HashMap<(usize, u64), Block>, lang: &str, text: &Shar
         return blocks.remove(&before).map(|block| block.coloring);
     }
     block.went_on = true;
-    let colors = block.coloring.colors.borrow().clone();
-    Some(Coloring::new(colors))
+    let Coloring {
+        colors,
+        waits,
+        root,
+        drawn_again,
+        ..
+    } = &block.coloring;
+    Some(Coloring::new(
+        colors.borrow().clone(),
+        *waits,
+        root.clone(),
+        *drawn_again,
+    ))
 }
 
 impl Root {

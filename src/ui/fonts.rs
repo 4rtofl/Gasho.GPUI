@@ -180,9 +180,9 @@ pub fn mono_text(text: impl Into<SharedString>) -> MonoText {
     }
 }
 
-/// The pieces of a line of a text (from 0) with a color of their own, by their bytes in it.
+/// The pieces of a line of a text (from 0) with a color of their own, by their bytes in it, asked for as it is painted.
 #[cfg(feature = "canary")]
-pub type LineColors = Rc<dyn Fn(usize) -> Vec<(Range<usize>, Hsla)>>;
+pub type LineColors = Rc<dyn Fn(usize, &mut App) -> Vec<(Range<usize>, Hsla)>>;
 
 pub struct MonoText {
     text: SharedString,
@@ -226,7 +226,7 @@ impl MonoText {
                 break;
             }
             let line = SharedString::from(line.to_owned());
-            let own = colors(before + i);
+            let own = colors(before + i, cx);
             let runs = cjk_in_sans(&line, in_colors(&line, &style.to_run(line.len()), &own));
             #[cfg(all(test, target_os = "linux"))]
             {
@@ -331,9 +331,12 @@ pub(super) mod laid_out {
     thread_local! {
         static SEEN: RefCell<Option<Vec<(SharedString, Pieces)>>> = const { RefCell::new(None) };
     }
+    /// Lines, with the top left of each.
+    #[cfg(feature = "canary")]
+    type Painted = Vec<(SharedString, Point<Pixels>)>;
     #[cfg(feature = "canary")]
     thread_local! {
-        static PAINTED: RefCell<Option<Vec<(SharedString, Point<Pixels>)>>> = const { RefCell::new(None) };
+        static PAINTED: RefCell<Option<Painted>> = const { RefCell::new(None) };
     }
 
     pub(super) fn add(text: &SharedString, runs: Option<&[TextRun]>) {
@@ -366,9 +369,9 @@ pub(super) mod laid_out {
         });
     }
 
-    /// The lines painted a line at a time since the last call, with the top left of each; kept as [`take`]'s are.
+    /// The lines painted a line at a time since the last call; kept as [`take`]'s are.
     #[cfg(feature = "canary")]
-    pub(in crate::ui) fn take_painted() -> Vec<(SharedString, Point<Pixels>)> {
+    pub(in crate::ui) fn take_painted() -> Painted {
         PAINTED
             .with_borrow_mut(|painted| painted.replace(Vec::new()))
             .unwrap_or_default()

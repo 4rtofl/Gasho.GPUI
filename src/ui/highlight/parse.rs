@@ -62,7 +62,7 @@ enum Says {
     Is(Kind),
     /// The scope around it tells what it is.
     AsAround,
-    /// It has the text's own color, whatever is around it.
+    /// It has the text's own color, whatever is around it but for [`WHOLE`].
     Plain,
     /// A keyword where it is written as a word (`not`, `#include`): one of signs alone (`==`, F#'s `(`) has the text's
     /// own color.
@@ -132,6 +132,10 @@ static KEYS: LazyLock<[Scope; 2]> = LazyLock::new(|| {
     ["meta.mapping.key.json", "meta.tag.key.toml"].map(|key| Scope::new(key).expect("a scope's name"))
 });
 
+/// What is of one kind, the signs and the names in it too: `0x1f`, `&amp;`, a comment with `@param {string} name`.
+static WHOLE: LazyLock<[Scope; 2]> =
+    LazyLock::new(|| ["comment", "constant"].map(|whole| Scope::new(whole).expect("a scope's name")));
+
 /// The colon after a key of YAML's. The key itself is told of by what it is written as: a string, a number, or a word
 /// that is a constant elsewhere (`on`).
 static YAML_COLON: LazyLock<Scope> =
@@ -139,25 +143,18 @@ static YAML_COLON: LazyLock<Scope> =
 
 /// What `text` is, in the scopes `scopes`, the outermost first.
 fn kind_of(scopes: &[Scope], text: &str) -> Option<Kind> {
+    let is_in = |of: &[Scope]| scopes.iter().any(|around| of.iter().any(|of| of.is_prefix_of(*around)));
     for scope in scopes.iter().rev() {
         let says = SCOPES
             .iter()
             .find(|(start, _)| start.is_prefix_of(*scope))
             .map_or(Says::AsAround, |(_, says)| *says);
         match says {
-            Says::Is(Kind::String)
-                if (scopes.iter()).any(|around| KEYS.iter().any(|key| key.is_prefix_of(*around))) =>
-            {
-                return Some(Kind::Tag);
-            }
+            Says::Is(Kind::String) if is_in(KEYS.as_slice()) => return Some(Kind::Tag),
             Says::Is(kind) => return Some(kind),
-            Says::AsAround => {}
-            Says::Plain => return None,
-            Says::Word => {
-                return text
-                    .contains(|c: char| c.is_ascii_alphabetic())
-                    .then_some(Kind::Keyword);
-            }
+            Says::Word if text.contains(|c: char| c.is_ascii_alphabetic()) => return Some(Kind::Keyword),
+            Says::Plain | Says::Word if !is_in(WHOLE.as_slice()) => return None,
+            Says::AsAround | Says::Plain | Says::Word => {}
         }
     }
     None
