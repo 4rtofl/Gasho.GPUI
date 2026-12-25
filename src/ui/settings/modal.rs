@@ -273,7 +273,16 @@ fn over(held: Div, full: bool, cx: &Context<Root>) -> AnyElement {
         })
         .text_color(FOREGROUND())
         .tw_text_sm()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                // Pressed on none of its controls, the one that had the keys gives them up, as on a screen.
+                if !window.default_prevented() {
+                    window.focus(&this.focus, cx);
+                }
+            }),
+        );
     let overlay = div()
         .id("settings-modal-overlay")
         .occlude()

@@ -847,6 +847,7 @@ pub(super) fn back(
     div().flex().child(pressable(
         div()
             .id(id)
+            .debug_selector(move || id.to_owned())
             .flex()
             .items_center()
             .gap_1()
@@ -1159,8 +1160,10 @@ mod tests {
             cx.simulate_resize(size(px(width), px(1400.)));
             for (category, cards) in &shown {
                 let category = *category;
-                root.update(cx, |root, cx| root.pick_settings_category(category, cx));
-                cx.run_until_parked();
+                for _ in 0..2 {
+                    root.update(cx, |root, cx| root.pick_settings_category(category, cx));
+                    cx.run_until_parked();
+                }
                 let at = format!("{category:?} at {width}px");
                 for name in cards {
                     let card = bounds(cx, format!("settings-card-{name}"));
