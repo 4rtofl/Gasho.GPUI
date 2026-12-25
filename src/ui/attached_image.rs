@@ -7,6 +7,7 @@
 //! image-preview.tsx). It is read through gasho-hub's `/media/` and kept with the images Claude sent, so that once read
 //! it opens again while the working server is away. Closing it leaves the conversation where it was.
 
+use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::image_view::{Point, Size, View, WHEEL_LINE, changed, fit_view, movable, move_view, wheel_factor};
 use gpui::{
     Bounds, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent,
@@ -396,7 +397,7 @@ pub(super) fn render(
                 .id("attached-viewer-body")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .px(px(if wide { 16. } else { 8. }))
                 .pb(px(if wide { 16. } else { 8. }))
                 .child(div().flex().flex_col().gap_2().child(stage).children(info))
@@ -404,15 +405,18 @@ pub(super) fn render(
         );
     enter::backdrop(
         "attached-viewer-backdrop",
-        div()
-            .id("attached-viewer")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .flex_col()
-            .text_color(rgba(0xffffffff))
-            .child(enter::fade_in("attached-viewer-enter", shown)),
+        super::touch::to_edges(
+            div()
+                .id("attached-viewer")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .text_color(rgba(0xffffffff))
+                .child(enter::fade_in("attached-viewer-enter", shown)),
+            px(0.),
+        ),
         rgba(0x000000e6),
     )
 }
