@@ -9,7 +9,8 @@ use std::time::Duration;
 use gpui::{Entity, Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
-use super::{CHOICES, taken};
+use super::super::Write;
+use super::{CHOICES, taken, unshown};
 use crate::ui::parts::window_for_test;
 use crate::ui::tab_stops::session_tests::{at, press_and_let_go, tab_to};
 use crate::ui::test_hub::ws_hub;
@@ -127,6 +128,8 @@ fn another_encoding_picked_reads_the_file_again_in_it() {
     pick(&root, cx, "EUC-JP");
     assert_eq!(next()["encoding"], "EUC-JP");
     assert_eq!(named(&root, cx), "EUC-JP", "while it is read");
+    click(&root, cx, "file-encoding-field");
+    assert!(!drawn(cx, "file-encoding-list"), "none is picked meanwhile");
     answer(&root, cx, json!({"text": "日本語", "encoding": "EUC-JP"}));
     assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
     assert_eq!(named(&root, cx), "EUC-JP");
@@ -180,6 +183,27 @@ fn an_encoding_is_picked_for_one_file_and_kept_as_clear_gives_its_session_a_new_
     assert_eq!(asked["encoding"], "EUC-JP");
 }
 
+/// Read in the one picked for the file that was there, it could not be saved.
+#[test]
+fn a_file_made_anew_is_read_in_no_encoding_picked_before() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    answer(&root, cx, json!({"text": "ﾆ・ﾜｸ・", "encoding": "Shift_JIS"}));
+    pick(&root, cx, "EUC-JP");
+    next();
+    root.update(cx, |root, cx| {
+        root.open_folder(String::new(), cx);
+        let folder = root.files.key(true).expect("the folder").clone();
+        let path = "a.csv".to_owned();
+        root.files.writes.insert("make".into(), Write::Create { folder, path });
+        let made = json!({"ok": true, "written": {"hash": "h0", "size": 0, "mtime": 1}});
+        root.panel_file_result("make", &serde_json::from_value(made).unwrap(), cx);
+    });
+    assert_eq!(next()["encoding"], "auto");
+}
+
 #[test]
 fn a_utf_8_file_is_edited_and_has_no_encoding_in_its_line() {
     let (url, next) = ws_hub(&["file.get"]);
@@ -222,6 +246,8 @@ fn what_is_not_told_to_be_a_text_can_be_read_in_an_encoding_picked() {
     assert!(drawn(cx, "file-unshown"), "it says to pick another");
     pick(&root, cx, "UTF-16LE");
     assert_eq!(next()["encoding"], "UTF-16LE");
+    let said = root.read_with(cx, |root, _| unshown(&root.files, true));
+    assert_eq!(said, Some("読み込み中…"), "not that it is no text in UTF-16LE");
     answer(&root, cx, json!({"text": "日本語", "encoding": "UTF-16LE"}));
     assert!(!drawn(cx, "file-unshown"));
 
@@ -278,7 +304,7 @@ fn the_keys_come_to_the_field_and_pick_another_encoding() {
 }
 
 #[test]
-fn what_is_picked_of_a_markdown_goes_as_another_encoding_is_picked() {
+fn what_is_picked_of_a_markdown_goes_as_it_is_read_in_another_encoding() {
     let (url, next) = ws_hub(&["file.get"]);
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, &url, true);
@@ -313,7 +339,31 @@ fn what_is_picked_of_a_markdown_goes_as_another_encoding_is_picked() {
     });
     press_and_let_go(&root, cx, "down");
     assert_eq!(next()["encoding"], "EUC-JP");
+    answer(
+        &root,
+        cx,
+        json!({"path": "notes.md", "text": "ghi jkl", "encoding": "EUC-JP"}),
+    );
     assert_eq!(picked(cx), None);
+}
+
+/// The field has the one the file is read in again, and another is picked instead.
+#[test]
+fn a_read_that_failed_leaves_the_encoding_picked_in_the_field() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &url, true);
+    next();
+    answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
+    pick(&root, cx, "EUC-JP");
+    next();
+    let failed = json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.csv", "error": "読めません。"});
+    root.update(cx, |root, cx| root.ws_event(hub_event(failed), cx));
+    cx.run_until_parked();
+    assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
+    assert_eq!(named(&root, cx), "EUC-JP");
+    pick(&root, cx, "Shift_JIS");
+    assert_eq!(next()["encoding"], "Shift_JIS");
 }
 
 /// In a narrow window, whose panel is in the conversation's place, the field pressed keeps the keys.
@@ -396,11 +446,20 @@ fn a_text_shown_stays_until_its_working_server_says_again_that_it_takes_encoding
     let (root, cx) = window(&mut app, &url, true);
     next();
     answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
-    told(&root, cx, false, false);
-    told(&root, cx, true, false);
-    assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
-    told(&root, cx, true, true);
-    assert_eq!(next()["encoding"], "auto");
+    // The working server alone was away, or gasho-hub too, whose first message has all it knows.
+    let back = machine(true, false, json!({"sessionId": "s1"}));
+    for back in [
+        json!({"type": "machine", "machine": back}),
+        json!({"type": "snapshot", "machines": [back]}),
+    ] {
+        told(&root, cx, false, false);
+        root.update(cx, |root, cx| root.ws_event(hub_event(back), cx));
+        cx.run_until_parked();
+        assert_eq!(text(&root, cx).as_deref(), Some("日本語"));
+        told(&root, cx, true, true);
+        assert_eq!(next()["encoding"], "auto");
+        answer(&root, cx, json!({"text": "日本語", "encoding": "Shift_JIS"}));
+    }
 
     root.update(cx, |root, _| {
         let mut back = machine(true, true, json!({}));
