@@ -338,6 +338,8 @@ fn a_character_the_font_has_of_no_shape_is_told_apart_unless_it_has_none_in_any_
         ("\u{200d}A\u{200e}", &[true; 3][..]),
         // What a picture leaves in a text it is copied from.
         ("A\u{fffc}", &[true; 2][..]),
+        // An A and its accent, which are set as the one character they make: the font has that of no shape.
+        ("A\u{300}", &[false][..]),
         // One the font lacks, and what says that it is drawn in color.
         ("☀\u{fe0f}", &[false, true][..]),
         // One of Thai, which is set as two.
