@@ -501,28 +501,39 @@ fn tab_stops_only_at_a_number_tile_with_a_line() {
     }
 }
 
+/// The color of the page's focus outline.
+fn page_outline(cx: &mut VisualTestContext) -> Hsla {
+    cx.update(|_, cx| cx.global::<egpui::Theme>().indicator_active)
+}
+
+/// The focus rings painted around the parts of a figure at `figure`.
+fn rings_in(cx: &mut VisualTestContext, figure: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+    let page = page_outline(cx);
+    // A part's own ring is a white seen through (`ring-white/30`, `/40`); the page's is the theme's.
+    let is_ring = |color: Hsla| color == page || (color.l == 1. && (0.25..0.45).contains(&color.a));
+    let around = figure.dilate(px(8.));
+    let mut rings = Vec::new();
+    for (bounds, quad) in quads(cx) {
+        // gpui paints a border in strips of the whole box, and one without round corners as a ground of its color.
+        let ring = if quad.border_widths.top.0 > 0. {
+            is_ring(quad.border_color)
+        } else {
+            quad.background.as_solid() == Some(page)
+        };
+        let within = around.contains(&bounds.origin) && around.contains(&bounds.bottom_right());
+        if ring && within && !rings.contains(&bounds) {
+            rings.push(bounds);
+        }
+    }
+    rings
+}
+
 /// The most focus rings seen at once around the parts of the figure of `block`, as Tab goes round the window.
 fn focus_rings(block: &Value, selector: &'static str) -> usize {
     let mut most = 0;
     tab_round(block, |root, cx| {
-        let page = cx.update(|_, cx| cx.global::<egpui::Theme>().indicator_active);
-        // A part's own ring is a white seen through (`ring-white/30`, `/40`); the page's is the theme's.
-        let is_ring = |color: Hsla| color == page || (color.l == 1. && (0.25..0.45).contains(&color.a));
-        let around = drawn(root, cx, selector).dilate(px(8.));
-        let mut rings = Vec::new();
-        for (bounds, quad) in quads(cx) {
-            // gpui paints a border in strips of the whole box, and one without round corners as a ground of its color.
-            let ring = if quad.border_widths.top.0 > 0. {
-                is_ring(quad.border_color)
-            } else {
-                quad.background.as_solid() == Some(page)
-            };
-            let within = around.contains(&bounds.origin) && around.contains(&bounds.bottom_right());
-            if ring && within && !rings.contains(&bounds) {
-                rings.push(bounds);
-            }
-        }
-        most = most.max(rings.len());
+        let figure = drawn(root, cx, selector);
+        most = most.max(rings_in(cx, figure).len());
     });
     most
 }
@@ -537,6 +548,47 @@ fn a_figure_s_part_has_one_focus_ring_and_the_area_chart_none() {
         {"date": "2026-12-01", "value": 1}, {"date": "2026-12-02", "value": 3}
     ]}});
     assert_eq!(focus_rings(&area, "figure-interactive-area-chart"), 0);
+}
+
+// gasho-web's `<a>` has no `outline-none`: the browser's outline is all that tells where the focus is.
+#[test]
+fn the_link_under_a_candlestick_chart_has_one_focus_ring() {
+    let block = json!({"component": "candlestick-chart", "symbol": "XMPL", "bars": [
+        {"time": "2026-12-01", "open": 1, "high": 2, "low": 0.5, "close": 1.5},
+        {"time": "2026-12-02", "open": 1.5, "high": 2, "low": 1, "close": 1.8}
+    ]});
+    let mut most = 0;
+    tab_round(&block, |root, cx| {
+        let figure = drawn(root, cx, "figure-candlestick-chart");
+        // The link is the only stop in the line under the chart.
+        let mut rings = rings_in(cx, figure);
+        rings.retain(|ring| ring.top() > figure.bottom() - px(40.));
+        most = most.max(rings.len());
+    });
+    assert_eq!(most, 1);
+}
+
+// gasho-web's box of the rows (`tabIndex={0}`) has no `outline-none` either. Its table cuts all of the outline but the
+// bottom, over the line of 「さらに表示」.
+#[cfg(feature = "canary")]
+#[test]
+fn the_box_of_a_long_table_s_rows_shows_the_focus_at_its_bottom() {
+    let rows: Vec<_> = (1..=30).map(|i| json!({"name": format!("見本 {i}")})).collect();
+    let block = json!({"component": "data-table",
+        "columns": [{"key": "name", "label": "名前", "type": "text"}], "rows": rows});
+    let mut most = 0;
+    tab_round(&block, |root, cx| {
+        // Tall enough for the table and what is under it.
+        cx.simulate_resize(size(px(1400.), px(2000.)));
+        let table = drawn(root, cx, "figure-data-table");
+        let page = page_outline(cx);
+        let lines = quads(cx).into_iter().filter(|(bounds, quad)| {
+            let thin = (bounds.size.height - px(2.)).abs() <= px(0.5) && bounds.size.width > table.size.width * 0.9;
+            thin && table.contains(&bounds.center()) && quad.background.as_solid() == Some(page)
+        });
+        most = most.max(lines.count());
+    });
+    assert_eq!(most, 1);
 }
 
 /// Two series of bars, the first with a name of `label`.
