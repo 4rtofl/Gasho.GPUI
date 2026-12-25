@@ -31,7 +31,7 @@ use super::reader::{Failure, WITHIN};
 /// How far around the box the pages are drawn, and how far what was drawn is kept, in boxes.
 const DRAWN: f32 = 0.5;
 const KEPT: f32 = 1.;
-/// How long a page is drawn before it says so.
+/// How long a page is white in the box before it says that it is being drawn.
 const SLOW: Duration = Duration::from_secs(1);
 /// What a trackpad scrolls comes closer together than this until the swipe ends.
 const SWIPE: Duration = Duration::from_millis(150);
@@ -58,9 +58,14 @@ struct Drawing {
     part: Part,
     /// Set while it is out of view, or keeps what is in view waiting.
     unwanted: Arc<AtomicBool>,
-    /// It has taken [`SLOW`].
-    slow: bool,
     _drawing: Task<()>,
+}
+
+/// A page white in the box.
+struct Wait {
+    page: usize,
+    /// It has been for [`SLOW`].
+    slow: bool,
     _slow: Task<()>,
 }
 
@@ -72,8 +77,9 @@ pub(super) struct PagePane {
     pages: Option<Pages>,
     drawing: Option<Drawing>,
     drawn: Vec<(Part, Arc<RenderImage>)>,
-    /// The pages that could not be drawn, at which scale, and why.
+    /// The pages that could not be drawn, at which scale the last time, and why.
     failed: Vec<(usize, f32, &'static str)>,
+    waits: Vec<Wait>,
     /// Whether the last swipe on a trackpad zooms, and when it last did or scrolled.
     swiped: Option<(bool, Instant)>,
     /// How far apart the fingers that pinch are, to how far they were at first.
@@ -109,6 +115,7 @@ impl PagePane {
             drawing: None,
             drawn: Vec::new(),
             failed: Vec::new(),
+            waits: Vec::new(),
             swiped: None,
             pinched: 1.,
         }
@@ -158,12 +165,14 @@ impl PagePane {
     }
 
     /// Whether `event` zooms the pages, with the key for that `held` or not. A swipe on a trackpad goes on for a while
-    /// after the fingers are off it: it does until its end what it began with, whatever is pressed meanwhile.
+    /// after the fingers are off it: it does until its end what it began with, whatever is pressed meanwhile. Linux does
+    /// not tell where one starts.
     fn zooms(&mut self, event: &ScrollEvent, held: bool, now: Instant) -> bool {
         if !event.delta.precise() {
             return held;
         }
-        let goes_on = self.swiped.filter(|(_, last)| now.duration_since(*last) < SWIPE);
+        let goes_on = (self.swiped)
+            .filter(|(_, last)| event.touch_phase != TouchPhase::Started && now.duration_since(*last) < SWIPE);
         let zooms = goes_on.map_or(held, |(zooms, _)| zooms);
         self.swiped = Some((zooms, now));
         zooms
@@ -196,7 +205,20 @@ impl PagePane {
 
     /// Whether `part` is still to be drawn.
     fn lacks(&self, part: &Part) -> bool {
-        !self.has(part) && !self.failed.iter().any(|(page, ..)| *page == part.page)
+        let failed = |(page, scale, _): &(usize, f32, _)| *page == part.page && *scale == part.scale;
+        !self.has(part) && !self.failed.iter().any(failed)
+    }
+
+    /// Which of what is `wanted` to draw now: what is in the box first, and there last what could not be drawn for
+    /// another zoom, which can take as long again.
+    fn next(&self, wanted: &[Part]) -> Option<Part> {
+        let in_box = self.near(0.);
+        let failed = |part: &Part| self.failed.iter().any(|(page, ..)| *page == part.page);
+        wanted
+            .iter()
+            .filter(|part| self.lacks(part))
+            .min_by_key(|part| (!in_box.contains(part), failed(part)))
+            .copied()
     }
 
     /// Whether what is being drawn is none of what is `wanted`, or is out of the box, where another part waits for it.
@@ -213,11 +235,27 @@ impl PagePane {
             return;
         };
         let device = self.view.device;
-        let scale = layout.scale(device);
         let drawn: Vec<Part> = self.drawn.iter().map(|(part, _)| *part).collect();
         let mut of_use = layout.of_use(&drawn, wanted, self.scrolled(), KEPT, device).into_iter();
         self.drawn.retain(|_| of_use.next().unwrap_or_default());
-        self.failed.retain(|(_, at, _)| *at == scale);
+    }
+
+    /// Goes on with the wait of each page white in the box, and `start`s that of each that was not.
+    fn count_waits(&mut self, mut start: impl FnMut(usize) -> Task<()>) {
+        let in_box = self.layout().map(|layout| layout.pages(self.scrolled().y, 0.));
+        let white: Vec<usize> = (in_box.into_iter().flatten())
+            .filter(|page| self.white(*page).is_some())
+            .collect();
+        self.waits.retain(|wait| white.contains(&wait.page));
+        for page in white {
+            if !self.waits.iter().any(|wait| wait.page == page) {
+                self.waits.push(Wait {
+                    page,
+                    slow: false,
+                    _slow: start(page),
+                });
+            }
+        }
     }
 
     /// The page being read, of how many.
@@ -254,23 +292,7 @@ impl PagePane {
                     .map(|pages| if wide { pages.w(px(width)) } else { pages.w_full() })
                     .map(|pages| if high { pages.h(px(height)) } else { pages.h_full() })
                     .children(pages.into_iter().flatten())
-                    .children(layout.map(|layout| self.bar_rooms(&layout)).into_iter().flatten())
-                    // Before the box they are in, which the wheel otherwise scrolls.
-                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                        let held = event.modifiers.control || event.modifiers.secondary(cx);
-                        let now = cx.background_executor().now();
-                        if this.viewed_pages().is_some_and(|pane| pane.zooms(event, held, now)) {
-                            let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
-                            // A trackpad's pinch comes as one of its own, on every OS: with Ctrl too, this is a wheel.
-                            this.zoom_viewed_pages(wheel_factor(up, false), event.position, cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .on_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
-                        let factor = this.viewed_pages().map_or(1., |pane| pane.pinched(event));
-                        this.zoom_viewed_pages(factor, event.position, cx);
-                        cx.stop_propagation();
-                    })),
+                    .children(layout.map(|layout| self.bar_rooms(&layout)).into_iter().flatten()),
             );
         // Aslant too, over a page wider than the box.
         scroller.style().allow_concurrent_scroll = Some(wide);
@@ -281,6 +303,32 @@ impl PagePane {
             .flex()
             .flex_col()
             .child(scroller.scrollbars().handle(&self.scroll))
+            .child(
+                // Over the box and its bars: what is over it has the wheel before it, which it otherwise scrolls with.
+                div()
+                    .absolute()
+                    .inset_0()
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                        let held = event.modifiers.control || event.modifiers.secondary(cx);
+                        let now = cx.background_executor().now();
+                        if this.viewed_pages().is_some_and(|pane| pane.zooms(event, held, now)) {
+                            let up = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y);
+                            // A trackpad's pinch comes as one of its own, on every OS: with Ctrl too, this is a wheel.
+                            this.zoom_viewed_pages(wheel_factor(up, false), event.position, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    // `on_pinch` hears of none from a key's press until the pointer moves.
+                    .capture_pinch(cx.listener(|this, event: &PinchEvent, _, cx| {
+                        let pane = this.viewed_pages();
+                        let Some(pane) = pane.filter(|pane| pane.scroll.bounds().contains(&event.position)) else {
+                            return;
+                        };
+                        let factor = pane.pinched(event);
+                        this.zoom_viewed_pages(factor, event.position, cx);
+                        cx.stop_propagation();
+                    })),
+            )
             .child(
                 canvas(
                     move |_, window, cx| {
@@ -339,13 +387,14 @@ impl PagePane {
 
     /// Why the page `page` is white, or not drawn again as it is zoomed.
     fn said(&self, page: usize) -> Option<String> {
-        if let Some((_, _, why)) = self.failed.iter().find(|(failed, ..)| *failed == page) {
+        let scale = self.layout()?.scale(self.view.device);
+        let failed = |(failed, at, _): &&(usize, f32, _)| *failed == page && *at == scale;
+        if let Some((_, _, why)) = self.failed.iter().find(failed) {
             let drawn = self.drawn.iter().any(|(part, _)| part.page == page);
             let zoomed = if drawn { "、この倍率では" } else { "" };
             return Some(format!("このページは{zoomed}表示できません。{why}"));
         }
-        // They are drawn one after another: it can be another that takes long.
-        let slow = self.drawing.as_ref().is_some_and(|drawing| drawing.slow);
+        let slow = self.waits.iter().any(|wait| wait.page == page && wait.slow);
         (slow && self.white(page).is_some()).then(|| "描いています…".to_owned())
     }
 
@@ -533,11 +582,24 @@ impl Root {
         };
         let wanted = pane.near(DRAWN);
         pane.let_go(&wanted);
+        pane.count_waits(|page| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SLOW).await;
+                this.update(cx, |this, cx| {
+                    this.change_viewed_pages(cx, |pane| {
+                        if let Some(wait) = pane.waits.iter_mut().find(|wait| wait.page == page) {
+                            wait.slow = true;
+                        }
+                    });
+                })
+                .ok();
+            })
+        });
         if let Some(drawing) = &pane.drawing {
             drawing.unwanted.store(pane.keeps_waiting(&wanted), Ordering::Relaxed);
             return;
         }
-        let next = wanted.into_iter().find(|part| pane.lacks(part));
+        let next = pane.next(&wanted);
         let Some((part, mut pages)) = next.zip(pane.pages.take_if(|_| next.is_some())) else {
             return;
         };
@@ -556,23 +618,10 @@ impl Root {
             this.update(cx, |this, cx| this.viewed_part_drawn(&stop, pages, part, drawn, cx))
                 .ok();
         });
-        let slow = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SLOW).await;
-            this.update(cx, |this, cx| {
-                this.change_viewed_pages(cx, |pane| {
-                    if let Some(drawing) = &mut pane.drawing {
-                        drawing.slow = true;
-                    }
-                });
-            })
-            .ok();
-        });
         pane.drawing = Some(Drawing {
             part,
             unwanted,
-            slow: false,
             _drawing: drawing,
-            _slow: slow,
         });
     }
 
@@ -593,7 +642,10 @@ impl Root {
             Ok(image) => pane.drawn.push((part, image)),
             // It went out of view.
             Err(Failure::Stopped) => {}
-            Err(failure) => pane.failed.push((part.page, part.scale, why_not(&failure))),
+            Err(failure) => {
+                pane.failed.retain(|(page, ..)| *page != part.page);
+                pane.failed.push((part.page, part.scale, why_not(&failure)));
+            }
         }
         self.draw_viewed_pages(cx);
         cx.notify();

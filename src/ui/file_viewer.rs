@@ -624,7 +624,8 @@ fn render_stage(
                 .bg(SURFACE())
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
-        Stage::Pages(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
+        // gpui cuts what is in it to a rectangle: without this, the paper comes out of the round corners.
+        Stage::Pages(pane) => return stage.bg(SURFACE()).p(px(4.)).child(pane.render(cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };
