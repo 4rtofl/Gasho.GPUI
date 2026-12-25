@@ -191,7 +191,7 @@ impl Root {
                 }
             }
             Said::Invalidate { plugin, instance } => {
-                self.plugin_view_invalidated(&plugin, &instance, &Source::App, cx);
+                self.plugin_view_invalidated(&plugin, &instance, &Source::App, false, cx);
             }
             Said::Refresh(plugin) => self.draw_plugin_views(
                 |view| view.key.plugin == plugin && view.parts.current() == Some(&Source::App),
@@ -261,7 +261,7 @@ impl Root {
         if ended {
             // It starts again with none of its views.
             if let Some(view) = live.plugin_views.get(instance).cloned() {
-                view.update(cx, |view, _| view.made_anew());
+                view.update(cx, |view, _| view.made_anew_by(n));
             }
             for other in self.app_views_ended(plugin_id, |view| view.instance != instance && !view.lost, cx) {
                 self.draw_plugin_view(&other, cx);

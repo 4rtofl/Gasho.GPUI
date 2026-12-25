@@ -410,6 +410,29 @@ fn a_notice_stays_while_its_view_cannot_be_told() {
     }
 }
 
+/// The plugin p, on m1, with the files `hash`.
+fn files(hash: &str) -> Value {
+    let mut plugin = placed("p", on_m1());
+    plugin["hash"] = json!(hash);
+    json!({"type": "plugins", "plugins": [plugin]})
+}
+
+/// gasho-hub says that the part of `view` no longer has it.
+fn anew(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+    let instance = view.read_with(cx, |view, _| view.instance.clone());
+    let message =
+        json!({"type": "plugin.view.invalidate", "machine": "m1", "plugin": "p", "instance": instance, "anew": true});
+    says(root, message, cx);
+}
+
+/// The render asked for, with which nothing else of the views is sent.
+fn render_alone(sent: &impl Fn() -> Option<Value>) -> Value {
+    let wire = sent().expect("it is asked for again");
+    assert_eq!(wire["type"], "plugin.view.render", "{wire}");
+    quiet(sent);
+    wire
+}
+
 /// The parts the person can change, which tell the view's part so; as `given` gives them, or as it is told.
 fn told_tree(given: bool) -> Value {
     let option = |value: &str| json!({"value": value, "label": value, "disabled": false});
@@ -459,11 +482,6 @@ fn all_that_the_part_does_not_give_is_told_again_once_it_is_back() {
         Fails,
         Files,
     }
-    let files = |hash: &str| {
-        let mut plugin = placed("p", on_m1());
-        plugin["hash"] = json!(hash);
-        json!({"type": "plugins", "plugins": [plugin]})
-    };
     for by in [By::Goes(Goes::Machine), By::Goes(Goes::Hub), By::Fails, By::Files] {
         for knows in [false, true] {
             let mut app = TestAppContext::single();
@@ -515,6 +533,56 @@ fn all_that_the_part_does_not_give_is_told_again_once_it_is_back() {
             assert_eq!(typed(&view, "own", cx), "い");
         }
     }
+}
+
+/// 4rtofl/Gasho.GPUI#861 (16): the part of before still draws the view as the plugin has other files, until the new one
+/// runs: that is told what the person made of the view once it has drawn it, whatever the one before was told.
+#[gpui::test]
+fn the_new_version_is_told_once_it_draws_the_view(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    let shown = told_tree(true);
+    let view = showing(&root, &sent, shown.clone(), cx);
+    says(&root, files("h1"), cx);
+    settled(&root, &sent, &shown, cx);
+    does(&root, &view, "t", |id| vec![Act::PickTab(id, "y".into())], cx);
+    does(&root, &view, "b", |id| vec![Act::Check(id)], cx);
+    let made = [("tab".to_owned(), json!("y")), ("checked".to_owned(), json!(true))];
+    assert_eq!(settled(&root, &sent, &shown, cx), made);
+
+    says(&root, files("h2"), cx);
+    let by_the_one_before = render_alone(&sent);
+    draws(&root, &by_the_one_before, shown.clone(), cx);
+    settled(&root, &sent, &shown, cx);
+
+    anew(&root, &view, cx);
+    let by_the_new_one = render_alone(&sent);
+    draws(&root, &by_the_new_one, shown.clone(), cx);
+    assert_eq!(settled(&root, &sent, &shown, cx), made);
+    // Drawn again as its part asks by itself, it is told nothing.
+    invalidate(&root, &view, cx);
+    assert!(settled(&root, &sent, &shown, cx).is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#861 (16): the answer to a render asked for before the part was made anew is of the one before, or of
+/// one with no such view yet: nothing is told with that, but with the tree asked for after it.
+#[gpui::test]
+fn the_answer_on_its_way_as_the_part_is_made_anew_is_not_the_new_one_s(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    let shown = told_tree(true);
+    let view = showing(&root, &sent, shown.clone(), cx);
+    settled(&root, &sent, &shown, cx);
+    does(&root, &view, "t", |id| vec![Act::PickTab(id, "y".into())], cx);
+    let made = [("tab".to_owned(), json!("y"))];
+    assert_eq!(settled(&root, &sent, &shown, cx), made);
+
+    invalidate(&root, &view, cx);
+    let on_its_way = render_alone(&sent);
+    anew(&root, &view, cx);
+    quiet(&sent);
+    draws(&root, &on_its_way, shown.clone(), cx);
+    let by_the_new_one = render_alone(&sent);
+    draws(&root, &by_the_new_one, shown.clone(), cx);
+    assert_eq!(settled(&root, &sent, &shown, cx), made);
 }
 
 /// 4rtofl/Gasho.GPUI#861 (7, 14): a yes to a question whose part went meanwhile does nothing, also where that would only

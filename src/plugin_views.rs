@@ -702,6 +702,11 @@ impl Renders {
     pub fn waiting(&self) -> bool {
         self.sent.is_some()
     }
+
+    /// The number of the next render to be asked for: not of the one on its way.
+    pub fn to_come(&self) -> u64 {
+        self.last + 1
+    }
 }
 
 /// The events of a view sent to its part, one at a time and in order, each of a part of its tree (by its name). A press (a
