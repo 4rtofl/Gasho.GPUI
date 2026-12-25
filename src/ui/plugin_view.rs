@@ -89,7 +89,7 @@ use gasho_gpui::plugin_drafts::Owner;
 use gasho_gpui::plugin_host::{Away, Ran};
 use gasho_gpui::plugin_views::{self, Contributed, Source, Tone, ViewKey, ViewOpen, ViewParts};
 use gasho_gpui::state::{ClientToHub, HubToClient, RESULT_LOST};
-use gpui::{App, AppContext, Context, Entity, FocusHandle, KeyDownEvent, Subscription, Window};
+use gpui::{App, AppContext, Context, Entity, FocusHandle, Focusable, KeyDownEvent, Subscription, Window};
 use serde_json::{Value, json};
 
 use super::dialogs::{Dialog, PluginButtonAsk};
@@ -230,6 +230,12 @@ impl Views {
         self.bubble.focused(window, cx)
             || self.pages.focused(window)
             || self.all().any(|view| view.read(cx).focused(window, cx))
+    }
+
+    /// Whether the person types in a view: a text field of it, or its terminal, has the focus.
+    pub(super) fn typed_in(&self, window: &Window, cx: &App) -> bool {
+        (self.fields()).any(|field| field.read(cx).focus_handle(cx).is_focused(window))
+            || (self.terminals()).any(|(_, focus)| focus.is_focused(window))
     }
 
     /// What draws the views over [`Root`], once one was opened.

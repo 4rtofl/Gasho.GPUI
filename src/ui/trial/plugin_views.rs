@@ -132,6 +132,11 @@ pub(in crate::ui) fn plugin_views_focused(root: &Root, window: &Window, cx: &App
     views(root).is_some_and(|views| views.focused(window, cx))
 }
 
+/// Whether the person types in a view: in a text field of it, or in its terminal.
+pub(in crate::ui) fn plugin_views_typed_in(root: &Root, window: &Window, cx: &App) -> bool {
+    views(root).is_some_and(|views| views.typed_in(window, cx))
+}
+
 /// `shell`, around the whole window, takes the keys that press the views' buttons before what has the focus.
 pub(in crate::ui) fn take_plugin_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
     shell

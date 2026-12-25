@@ -932,15 +932,17 @@ impl Root {
             .is_some_and(|d| d.toggled.contains(&format!("revise-{permission_id}")))
     }
 
-    /// A card over the pages' message box takes the keys as it shows, unless something is being written there: a
-    /// question's first option has the focus, for ↑↓ to move among the options and Enter to answer; for the others, the
-    /// window has them in place of the box. Not behind the dialog of a plugin's view: once that closes.
+    /// A card over the pages' message box takes the keys as it shows, unless something is being written there, or the
+    /// person types in a plugin's view: a question's first option has the focus, for ↑↓ to move among the options and
+    /// Enter to answer; for the others, the window has them in place of the box. Not behind the dialog of a plugin's
+    /// view: once that closes.
     pub(super) fn focus_keyed_card(&mut self, window: &mut Window, cx: &mut gpui::App) {
         if super::trial::plugin_dialog_open(self) {
             return;
         }
         let empty = self.nothing_written(cx) && self.detail_ref().is_none_or(|detail| detail.attachments.is_empty());
         let in_box = self.focus(INPUT, cx).is_focused(window);
+        let in_view = super::trial::plugin_views_typed_in(self, window, cx);
         let own = self.focus.clone();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -972,7 +974,7 @@ impl Root {
             .and_then(|q| q.options.first().and_then(|o| o.first()))
             .map(|o| o.handle.clone());
         detail.paging.keyed = Some(id);
-        if !empty {
+        if !empty || in_view {
             return;
         }
         if let Some(first) = first {

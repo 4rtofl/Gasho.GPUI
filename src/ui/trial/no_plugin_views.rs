@@ -109,6 +109,10 @@ pub(in crate::ui) fn plugin_views_focused(_: &Root, _: &Window, _: &App) -> bool
     false
 }
 
+pub(in crate::ui) fn plugin_views_typed_in(_: &Root, _: &Window, _: &App) -> bool {
+    false
+}
+
 pub(in crate::ui) fn take_plugin_keys<E: InteractiveElement>(shell: E, _: &Entity<Root>, _: &Window) -> E {
     shell
 }
