@@ -304,6 +304,40 @@ fn a_tall_page_shows_its_start_until_the_rest_is_asked_for() {
     assert_eq!(bounds(cx, PAGE).size.height, px(400.));
 }
 
+// The way back to the latest page of the conversation lies over the page of an earlier one, and is pressed there.
+#[test]
+fn the_way_back_to_the_latest_page_stays_over_a_page() {
+    let mut app = TestAppContext::single();
+    let mut entries = with_card();
+    let next = json!({"uuid": "u2", "role": "user", "blocks": [{"type": "text", "text": "次"}]});
+    entries.as_array_mut().unwrap().push(next);
+    let (root, cx) = window(&mut app, entries, true);
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.detail.as_mut().unwrap().transcript.turns = serde_json::from_value(json!([
+            {"index": 0, "uuid": "u1", "prompt": "画面を見せて"},
+            {"index": 2, "uuid": "u2", "prompt": "次"}
+        ]))
+        .unwrap();
+        root.go_page(0, cx);
+    });
+    let hub = hub(&root, cx, &["html.open", "html.input"]);
+    let asked = open(&root, cx, &hub);
+    tell(&root, cx, one_page(900.));
+    tell(&root, cx, frame(1, "p1", &asked, 900.));
+    click(&root, cx, "html-rest");
+    let (page, latest) = (bounds(cx, PAGE), bounds(cx, "page-latest"));
+    assert!(page.contains(&latest.center()), "{latest:?} is over {page:?}");
+    assert_eq!(bounds(cx, "html-latest-over"), latest);
+    click(&root, cx, "page-latest");
+    assert!(!in_page(&root, cx), "the press is not the page's");
+    root.read_with(cx, |root, _| {
+        assert_eq!(root.detail_ref().unwrap().paging.current(2), 1);
+    });
+}
+
 // 4
 #[test]
 fn the_wheel_over_a_page_in_the_conversation_is_the_conversation_s() {
