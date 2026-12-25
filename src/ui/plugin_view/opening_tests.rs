@@ -10,13 +10,14 @@ use gpui::{Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContex
 use serde_json::{Value, json};
 
 use super::super::Root;
+use super::super::dialogs::Dialog;
 use super::super::tab_stops::session_tests::redraw;
 use super::PluginView;
 use super::part_tests::{click, event, part, showing, shows, text};
-use super::tests::{bubble_open, control, draws, kept_by, opened, part_runs, place, window, written};
+use super::tests::{bubble_open, control, draws, kept_by, opened, part_runs, place, settings_of, window, written};
 use super::typing_tests::{asks, button, fails, field, focus, focused, of, row, typed, values, wait, with};
 
-fn popover(key: &str, children: &[usize], more: Value) -> Value {
+pub(super) fn popover(key: &str, children: &[usize], more: Value) -> Value {
     let val = json!({"label": key, "style": "secondary", "disabled": false, "stayOpen": false, "children": children});
     part(key, "popover", with(val, more))
 }
@@ -34,7 +35,7 @@ fn picker(options: &[Value], more: Value) -> Value {
     part("p", "picker", with(val, more))
 }
 
-fn dialog(key: &str, children: &[usize], actions: &[usize], more: Value) -> Value {
+pub(super) fn dialog(key: &str, children: &[usize], actions: &[usize], more: Value) -> Value {
     let val = json!({"title": key, "wide": false, "children": children, "actions": actions});
     part(key, "dialog", with(val, more))
 }
@@ -56,12 +57,12 @@ fn item(action: &str, more: Value) -> Value {
     )
 }
 
-fn shortcut(key: &str, hold: u32) -> Value {
+pub(super) fn shortcut(key: &str, hold: u32) -> Value {
     json!({"shortcut": {"key": key, "holdMs": hold}})
 }
 
 /// The keys `keys`, each pressed and let go.
-fn keys(root: &Entity<Root>, keys: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn keys(root: &Entity<Root>, keys: &'static str, cx: &mut VisualTestContext) {
     for key in keys.split(' ') {
         cx.simulate_keystrokes(key);
         goes_up(root, key, cx);
@@ -79,7 +80,7 @@ fn go_to(root: &Entity<Root>, view: &Entity<PluginView>, what: &str, key: &str, 
 }
 
 /// The keys go to what is around all of `view`.
-fn go_around(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+pub(super) fn go_around(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         let focus = view.read(cx).focus.clone();
         window.focus(&focus, cx);
@@ -88,12 +89,12 @@ fn go_around(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTest
 }
 
 /// Whether the dialog of `view` has the keys.
-fn in_dialog(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn in_dialog(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> bool {
     cx.update(|window, cx| view.read(cx).dialog_focus.contains_focused(window, cx))
 }
 
 /// The key `key` goes down, and does not go up.
-fn goes_down(root: &Entity<Root>, key: &'static str, again: bool, cx: &mut VisualTestContext) {
+pub(super) fn goes_down(root: &Entity<Root>, key: &'static str, again: bool, cx: &mut VisualTestContext) {
     cx.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse(key).unwrap(),
         is_held: again,
@@ -116,7 +117,7 @@ fn says_up(key: &'static str, cx: &mut VisualTestContext) {
 }
 
 /// The popovers of `view` that are open.
-fn popovers(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> usize {
+pub(super) fn popovers(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> usize {
     view.read_with(cx, |view, _| view.kept.popovers.borrow().len())
 }
 
@@ -1021,4 +1022,131 @@ fn a_field_and_a_select_in_a_card_are_pressed_alone(app: &mut TestAppContext) {
     keys(&root, "down enter", cx);
     let (action, value) = event(&root, &sent, cx);
     assert_eq!((action.as_str(), value), ("color", json!({"tag": "text", "val": "青"})));
+}
+
+/// The detail of the plugin p, open with a view of its settings that shows `shown`.
+fn in_detail(
+    root: &Entity<Root>,
+    sent: &impl Fn() -> Option<Value>,
+    shown: Value,
+    cx: &mut VisualTestContext,
+) -> Entity<PluginView> {
+    let view = settings_of(root, "p", cx);
+    draws(root, &sent().unwrap(), shown, cx);
+    root.update(cx, |root, cx| root.open_dialog(Dialog::PluginDetail("p".into()), cx));
+    redraw(root, cx);
+    redraw(root, cx);
+    view
+}
+
+fn detail_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+    root.update(cx, |root, _| {
+        matches!(root.live_mut().unwrap().dialog, Some(Dialog::PluginDetail(_)))
+    })
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): what opens in the view of a plugin's settings, which is in the plugin's detail, closes alone:
+/// on a press beside it, and on Esc, which closes the detail only after that. Tab goes round in it.
+#[gpui::test]
+fn what_opens_in_the_settings_closes_before_the_detail(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let tree = || {
+        of(&[
+            button("do", json!({})),
+            button("undo", json!({})),
+            popover("more", &[0, 1], json!({})),
+            picker(&[option("a", json!({})), option("b", json!({}))], json!({})),
+            button("other", json!({})),
+            row(&[4, 2, 3]),
+        ])
+    };
+    let view = in_detail(&root, &sent, tree(), cx);
+    let open = |cx: &mut VisualTestContext| popovers(&view, cx) == 1 || picking(&view, cx);
+    for (what, key) in [("popover", "more"), ("picker", "p")] {
+        let opens = control(&view, what, key, cx);
+        click(&root, opens, cx);
+        assert!(open(cx), "{what}");
+        let other = control(&view, "button", "other", cx);
+        click(&root, other, cx);
+        assert!(!open(cx) && detail_open(&root, cx), "a press beside {what}");
+        assert_eq!(event(&root, &sent, cx).0, "other");
+        draws(&root, &sent().unwrap(), tree(), cx);
+        redraw(&root, cx);
+
+        click(&root, opens, cx);
+        assert!(open(cx));
+        for _ in 0..3 {
+            keys(&root, "tab", cx);
+            let inside = cx.update(|window, cx| view.read(cx).window_in_focus(window, cx).is_some());
+            assert!(inside, "Tab stays in {what}");
+        }
+        keys(&root, "escape", cx);
+        assert!(!open(cx) && detail_open(&root, cx), "Esc in {what}");
+    }
+    keys(&root, "escape", cx);
+    assert!(!detail_open(&root, cx));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (6): the dialog of the view of a plugin's settings is over the plugin's detail and has the keys;
+/// the detail stays as it closes, and has them again.
+#[test]
+fn a_dialog_of_the_settings_is_over_the_detail() {
+    let (seen, mut app) = written();
+    let (root, cx, sent) = window(&mut app);
+    let tree = with_dialog("聞く", json!({"onClose": "close"}));
+    let view = in_detail(&root, &sent, tree.clone(), cx);
+    assert!(seen.drew("聞く"));
+    assert!(focused(&view, "t", cx));
+    wait(&root, 500, cx);
+    let act = control(&view, "button", "do", cx);
+    click(&root, act, cx);
+    assert_eq!(event(&root, &sent, cx).0, "do");
+    draws(&root, &sent().unwrap(), tree, cx);
+    redraw(&root, cx);
+
+    keys(&root, "escape", cx);
+    assert_eq!(event(&root, &sent, cx).0, "close");
+    assert!(detail_open(&root, cx));
+    draws(&root, &sent().unwrap(), of(&[text("t", "済み"), row(&[0])]), cx);
+    redraw(&root, cx);
+    assert!(!in_dialog(&view, cx) && detail_open(&root, cx));
+    keys(&root, "escape", cx);
+    assert!(!detail_open(&root, cx));
+}
+
+/// 4rtofl/Gasho.GPUI#851 (5): while the detail of a plugin is open, the keys press the buttons of its settings alone, also
+/// where a view behind it has the same key.
+#[gpui::test]
+fn the_keys_press_the_buttons_of_the_settings_alone(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let behind = opened(&root, "q", cx);
+    let keyed = [
+        button("a-behind", shortcut("a", 0)),
+        button("b-behind", shortcut("b", 0)),
+        row(&[0, 1]),
+    ];
+    draws(&root, &sent().unwrap(), of(&keyed), cx);
+    let tree = || {
+        of(&[
+            button("a", shortcut("a", 0)),
+            button("h", shortcut("h", 300)),
+            row(&[0, 1]),
+        ])
+    };
+    let view = in_detail(&root, &sent, tree(), cx);
+    go_around(&root, &view, cx);
+    // Its room is kept until the screen is drawn again, as a key comes.
+    let with_behind = |cx: &mut VisualTestContext| place(&root, &behind, cx);
+    with_behind(cx);
+    keys(&root, "b", cx);
+    assert_eq!(sent(), None);
+    with_behind(cx);
+    keys(&root, "a", cx);
+    assert_eq!(event(&root, &sent, cx).0, "a");
+    draws(&root, &sent().unwrap(), tree(), cx);
+    redraw(&root, cx);
+    goes_down(&root, "h", false, cx);
+    assert_eq!(sent(), None);
+    wait(&root, 300, cx);
+    assert_eq!(event(&root, &sent, cx).0, "h");
 }

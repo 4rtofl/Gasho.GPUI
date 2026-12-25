@@ -12,7 +12,7 @@ use std::sync::Arc;
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use futures::future::{Either, select};
-use gasho_gpui::app_part::{self, AppHub, AppPartOptions, AppParts, EVENT_WAIT, RENDER_WAIT};
+use gasho_gpui::app_part::{self, AppHub, AppPartOptions, AppParts, EVENT_WAIT, PartStatus, RENDER_WAIT};
 use gasho_gpui::plugin_host::Now;
 use gasho_gpui::plugin_views::{Source, ViewOpen};
 use gasho_gpui::state::{ClientToHub, HubToClient};
@@ -20,6 +20,7 @@ use gpui::{Context, Task};
 use serde_json::Value;
 
 use super::super::Root;
+use super::view::PluginView;
 use super::{NO_ANSWER, plugin};
 
 /// What an app part says to the screen.
@@ -115,6 +116,11 @@ fn folders() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
     Some((base.join("components"), base.join("data")))
 }
 
+/// Whether the part of `plugin` was started, and ended by itself.
+fn ended(parts: &AppParts, plugin: &str) -> bool {
+    matches!(parts.status(plugin), Some(PartStatus::Failed(_)))
+}
+
 /// `answer`, or why there is none once `wait` went by.
 async fn within<T>(
     answer: oneshot::Receiver<Result<T, String>>,
@@ -200,7 +206,7 @@ impl Root {
     }
 
     /// The plugins or the working servers changed: the app parts running are told, and stop with their plugins. Those
-    /// started again, in another version, whose views are to be made again.
+    /// started again, in another version or as they had ended, whose views are to be made again.
     pub(super) fn app_parts_changed(&mut self) -> Vec<String> {
         let mut again = Vec::new();
         let Some(live) = self.live_mut() else { return again };
@@ -216,9 +222,10 @@ impl Root {
                 continue;
             };
             let component = app_part::app_component(info).map(|(sha256, _)| sha256.to_owned());
+            let ended = ended(&parts, &id);
             if parts.ensure(info).is_ok()
                 && let Some(component) = component
-                && live.plugin_views.apps.started.insert(id.clone(), component.clone()) != Some(component)
+                && (live.plugin_views.apps.started.insert(id.clone(), component.clone()) != Some(component) || ended)
             {
                 again.push(id);
             }
@@ -240,6 +247,7 @@ impl Root {
         let parts = self.app_parts(cx).ok_or("この機械では app の部分を動かせません。")?;
         let live = self.live_mut().ok_or(app_part::STOPPED)?;
         let info = plugin(live, plugin_id).ok_or(app_part::STOPPED)?;
+        let ended = ended(&parts, plugin_id);
         parts.ensure(info)?;
         let component = app_part::app_component(info).map(|(sha256, _)| sha256.to_owned());
         let mut context = open.to_context(&live.machines.list);
@@ -249,6 +257,15 @@ impl Root {
         let answer = parts.render(plugin_id, instance, context);
         if let Some(component) = component {
             (live.plugin_views.apps.started).insert(plugin_id.to_owned(), component);
+        }
+        if ended {
+            // It starts again with none of its views.
+            if let Some(view) = live.plugin_views.get(instance).cloned() {
+                view.update(cx, |view, _| view.made_anew());
+            }
+            for other in self.app_views_ended(plugin_id, |view| view.instance != instance && !view.lost, cx) {
+                self.draw_plugin_view(&other, cx);
+            }
         }
         let instance = instance.to_owned();
         cx.spawn(async move |root, cx| {
@@ -275,12 +292,64 @@ impl Root {
             return;
         };
         let answer = parts.event(plugin, instance, event);
-        let instance = instance.to_owned();
+        let (plugin, instance) = (plugin.to_owned(), instance.to_owned());
+        // They stop with the screen, whatever is still to be answered.
+        let parts = Arc::downgrade(&parts);
         cx.spawn(async move |root, cx| {
             let said = within(answer, EVENT_WAIT, cx).await;
-            root.update(cx, |root, cx| root.plugin_event_said(&instance, n, said, cx))
-                .ok();
+            let ended = said.is_err() && parts.upgrade().is_some_and(|parts| ended(&parts, &plugin));
+            root.update(cx, |root, cx| {
+                root.app_part_event_said(&plugin, &instance, n, said, ended, cx)
+            })
+            .ok();
         })
         .detach();
+    }
+
+    /// The event `n` of the view `instance` was answered by the app part of `plugin`, or by why that `ended`: all its
+    /// views are drawn again then, which starts it.
+    pub(super) fn app_part_event_said(
+        &mut self,
+        plugin: &str,
+        instance: &str,
+        n: u64,
+        said: Result<Vec<Value>, String>,
+        ended: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let again = if ended {
+            self.app_views_ended(plugin, |_| true, cx)
+        } else {
+            Vec::new()
+        };
+        self.plugin_event_said(instance, n, said, cx);
+        for instance in again {
+            self.draw_plugin_view(&instance, cx);
+        }
+    }
+
+    /// The app part of `plugin` ended: its views `which` says, by instance, have nothing to come from it.
+    fn app_views_ended(
+        &mut self,
+        plugin: &str,
+        which: impl Fn(&PluginView) -> bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        let Some(live) = self.live_mut() else { return Vec::new() };
+        let views: Vec<_> = (live.plugin_views.all())
+            .filter(|view| {
+                let view = view.read(cx);
+                view.key.plugin == plugin && view.asked && view.parts.current() == Some(&Source::App) && which(view)
+            })
+            .cloned()
+            .collect();
+        (views.into_iter())
+            .map(|view| {
+                view.update(cx, |view, _| {
+                    view.part_ended();
+                    view.instance.clone()
+                })
+            })
+            .collect()
     }
 }

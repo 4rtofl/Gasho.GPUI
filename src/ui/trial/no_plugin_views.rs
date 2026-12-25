@@ -16,6 +16,7 @@ use super::super::dock_panel::Heading;
 use super::super::home::TileOrder;
 use super::super::input::TextInput;
 use super::super::session_tabs::TabSort;
+use super::super::sidebar::TopBar;
 use super::super::sidebar::items::Item;
 use super::super::sidebar::sorting::SortList;
 use super::super::tab_stops::Stops;
@@ -123,6 +124,14 @@ pub(in crate::ui) fn tab_plugin_views(_: &Root, _: bool, _: &mut Window, _: &mut
     false
 }
 
+pub(in crate::ui) fn tab_plugin_window(_: &Root, _: bool, _: &mut Window, _: &mut App) -> bool {
+    false
+}
+
+pub(in crate::ui) fn escape_plugin_settings(_: &Root, _: &mut Context<Root>) -> bool {
+    false
+}
+
 pub(in crate::ui) fn escape_plugin_views(_: &mut Root, _: &Window, _: &mut Context<Root>) -> bool {
     false
 }
@@ -134,7 +143,7 @@ pub(in crate::ui) fn plugin_view_focus_lost(_: &Root, _: &mut Window, _: &mut Co
 pub(in crate::ui) fn reveal_in_plugin_views(_: &Root, _: &Window, _: &App) {}
 
 /// No page of a plugin's: no panel beside one, no item in the sidebar, and no view of a plugin's settings.
-pub(in crate::ui) fn plugin_panel_bar(_: &Root, _: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn plugin_panel_bar(_: &Root, _: &Context<Root>) -> Option<TopBar> {
     None
 }
 

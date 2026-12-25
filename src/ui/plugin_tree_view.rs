@@ -51,7 +51,7 @@ pub(super) use board::{By, Carried, Pull, Pulled, Way, carried_on, wide};
 pub(super) use kept::{Kept, Open, Shell};
 pub(super) use layout::Placed;
 use long::{LONG, Long};
-pub(super) use talk::{Talk, may_not_send, page_of, talkable};
+pub(super) use talk::{Talk, may_not_send, not_sent, page_of, talkable};
 pub(super) use texts::data_image;
 pub(super) use windows::{Pick, WINDOW_PRIORITY, opener_of, window_stop};
 
@@ -155,6 +155,8 @@ pub(super) struct Drawing {
     pub(super) key: SharedString,
     /// The plugin it is of, and the app, for what is the app's own.
     pub(super) plugin: String,
+    /// It is drawn in the detail of that plugin.
+    pub(super) in_detail: bool,
     pub(super) root: Option<Entity<Root>>,
     pub(super) act: OnAct,
     /// ms since the epoch, and the seconds east of UTC, for its times.

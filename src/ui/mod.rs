@@ -7072,11 +7072,11 @@ impl Root {
     /// What the top bar of a narrow window shows, as gasho-web's: the heading of the panel that takes the page's place;
     /// the session on the page, if Gasho started it; or the logo.
     fn top_bar(&self, live: &Live, cx: &Context<Self>) -> sidebar::TopBar {
-        if let Some(heading) = self.panel_alone().then(|| self.panel_bar(cx)).flatten() {
-            return sidebar::TopBar::Panel(heading);
+        if let Some(bar) = self.panel_alone().then(|| self.panel_bar(cx)).flatten() {
+            return bar;
         }
-        if let Some(heading) = trial::plugin_panel_bar(self, cx) {
-            return sidebar::TopBar::Panel(heading);
+        if let Some(bar) = trial::plugin_panel_bar(self, cx) {
+            return bar;
         }
         match live.open_session() {
             Some((machine, session)) if matches!(live.route, Route::Session { .. }) && session.managed => {
@@ -7186,8 +7186,12 @@ impl Root {
 
     /// [`Self::keys_owned`], by what is not a plugin's: over the dialog of one of its views too.
     fn own_keys(&self) -> bool {
+        self.modal_open() || self.keys_over_dialogs()
+    }
+
+    /// [`Self::own_keys`], by what is open over a dialog too.
+    fn keys_over_dialogs(&self) -> bool {
         self.palette.is_some()
-            || self.modal_open()
             || self.menu.is_some()
             || self.popover.is_some()
             || self.sidebar.menu_open()
@@ -7282,6 +7286,8 @@ impl Root {
                 if self.sidebar.more_open && !m.modified() && self.more_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
+            // What is open in the settings of a plugin's detail closes before that.
+            "escape" if self.modal_open() && trial::escape_plugin_settings(self, cx) => {}
             "escape" if self.modal_open() => self.close_modal(cx),
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),

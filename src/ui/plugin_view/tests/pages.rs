@@ -281,6 +281,34 @@ fn a_page_s_panel_is_beside_it_or_alone_in_a_narrow_window(app: &mut TestAppCont
     assert_eq!(panel_now(cx), None);
 }
 
+/// 4rtofl/Gasho.GPUI#852 (7): another panel that a page, or its panel, asks for with `open-panel` takes the place of the
+/// one open, as one that a press leads to does: back goes to the page alone, and then past it.
+#[gpui::test]
+fn another_panel_asked_for_beside_a_page_leaves_no_place_to_go_back_to(app: &mut TestAppContext) {
+    let (root, cx, _) = with(app, json!([kanban()]));
+    let before = root.update(cx, |root, _| live(root).route.clone());
+    go(&root, page("kanban", "board", &[]), cx);
+    let from = root.update(cx, |root, cx| {
+        live(root).plugin_views.all().next().unwrap().read(cx).key.clone()
+    });
+    let panel_now = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, _| match &live(root).route {
+            Route::Plugin(place) => place.panel.as_ref().map(|panel| panel.params.clone()),
+            route => panic!("{route:?}"),
+        })
+    };
+    for n in ["1", "2", "3"] {
+        let open = json!({"type": "open-panel", "panel": "card", "params": {"n": n}});
+        root.update(cx, |root, cx| root.do_on_screen(&from, &[open], cx));
+        redraw(&root, cx);
+        assert_eq!(panel_now(cx), Some(params(&[("n", n)])));
+    }
+    root.update(cx, |root, cx| root.travel(Way::Back, cx));
+    assert_eq!(panel_now(cx), None);
+    root.update(cx, |root, cx| root.travel(Way::Back, cx));
+    assert_eq!(root.update(cx, |root, _| live(root).route.clone()), before);
+}
+
 /// 4rtofl/Gasho.GPUI#843 (5): in a narrow window, whose panel is in the page's place, the keys go to the panel that a
 /// button of the page opened, and Esc goes back to the page.
 #[gpui::test]

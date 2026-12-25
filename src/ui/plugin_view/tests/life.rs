@@ -5,6 +5,7 @@
 //! How a view goes on while it shows (4rtofl/Gasho.GPUI#861, 5 to 8): as what it is for changes, as its session goes on
 //! under another id, while its working server is away, and with nothing in it.
 
+use gasho_gpui::state::RESULT_LOST;
 use gpui::{KeyUpEvent, Keystroke};
 
 use super::super::super::trail::Way;
@@ -16,7 +17,7 @@ use super::told::draws_2_2;
 use super::*;
 
 /// The next event sent, past the rest.
-fn event(sent: &impl Fn() -> Option<Value>) -> Value {
+pub(super) fn event(sent: &impl Fn() -> Option<Value>) -> Value {
     loop {
         let wire = sent().expect("an event is sent");
         if wire["type"] == "plugin.view.event" {
@@ -26,7 +27,7 @@ fn event(sent: &impl Fn() -> Option<Value>) -> Value {
 }
 
 /// Everything sent that is not told yet: no render, no event and no view closed among them.
-fn quiet(sent: &impl Fn() -> Option<Value>) {
+pub(super) fn quiet(sent: &impl Fn() -> Option<Value>) {
     while let Some(wire) = sent() {
         let kind = wire["type"].as_str().unwrap_or_default();
         assert!(!kind.starts_with("plugin.view."), "{wire}");
@@ -278,6 +279,50 @@ fn a_view_stays_while_its_working_server_is_away() {
     let told = event(&sent);
     assert_eq!(told["event"]["action"], "typed");
     assert_eq!(told["event"]["value"]["val"], "書きかけ");
+}
+
+/// 4rtofl/Gasho.GPUI#853 (6): over the tree left while its part does not run, the view says why: the working server is
+/// away, or is there and starts it, or has a gasho-daemon too old for it.
+#[test]
+fn a_view_says_why_its_part_does_not_run() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
+    says(&root, json!({"type": "plugins", "plugins": [placed("p", on_m1())]}), cx);
+    redraw(&root, cx);
+    open_panel(&root, "1", cx);
+    draws_2_2(&root, &render(&sent), cx);
+    redraw(&root, cx);
+    let offline = "working server がオフラインです。つながると、続きから使えます。";
+    let starting = "起動しています…";
+    let old = "この working server の gasho-daemon は古いので、このプラグインを動かせません。gasho-daemon を更新してください。";
+    for (state, connected, api, said) in [
+        // As it connects again: told of by no gasho-daemon yet, then started.
+        ("offline", false, None, offline),
+        ("old", true, None, starting),
+        ("offline", false, None, offline),
+        ("stopped", true, Some("1.31"), starting),
+        // Updated to a version for a newer gasho-daemon.
+        ("old", true, Some("1.31"), old),
+        ("stopped", true, Some("1.31"), starting),
+    ] {
+        written.clear();
+        root.update(cx, |root, cx| {
+            let machines = &mut root.live_mut().unwrap().machines;
+            machines.list[0].connected = connected;
+            machines.list[0].plugin_api = api.map(str::to_owned);
+            machines.plugins = serde_json::from_value(json!([placed("p", json!({"m1": {"state": state}}))])).unwrap();
+            root.plugin_views_changed(cx);
+        });
+        redraw(&root, cx);
+        for text in [offline, starting, old] {
+            assert_eq!(
+                written.drew(text),
+                text == said,
+                "{state}, {connected}, {api:?}: {text}"
+            );
+        }
+    }
+    quiet(&sent);
 }
 
 /// 4rtofl/Gasho.GPUI#861 (7): the keys of the buttons of a page, and its dialog, work as those of the bubble do; the
@@ -595,7 +640,8 @@ fn what_changes_while_the_connection_is_lost_is_told_once_it_is_back(app: &mut T
         change(&root, &view, what, cx);
     }
     quiet(&sent);
-    assert!(view.read_with(cx, |view, _| view.kept.failures.borrow().is_empty()));
+    let failed = view.read_with(cx, |view, _| view.kept.failures.borrow().clone());
+    assert_eq!(failed, [(kept_by(&view, "go", cx), RESULT_LOST.to_owned())].into());
 
     root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
     assert_eq!(

@@ -25,7 +25,7 @@ enum How {
 const HOWS: [How; 2] = [How::Answer, How::Later];
 
 /// What is sent of `kind` next, past the rest.
-fn next_of(sent: &impl Fn() -> Option<Value>, kind: &str) -> Value {
+pub(super) fn next_of(sent: &impl Fn() -> Option<Value>, kind: &str) -> Value {
     loop {
         let wire = sent().unwrap_or_else(|| panic!("{kind} is sent"));
         if wire["type"] == kind {

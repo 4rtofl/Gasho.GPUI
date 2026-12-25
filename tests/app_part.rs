@@ -439,6 +439,32 @@ fn a_part_that_spins_or_traps_ends_with_why_and_starts_again() {
     assert!(wait(run.parts.render("probe", "v1", view("ok", &[]))).is_ok());
 }
 
+/// 4rtofl/Gasho.GPUI#853 (1): a part that traps as it handles has ended by the time its answer is there; started again,
+/// it takes what is done in each of its views once they are drawn.
+#[test]
+fn a_part_that_traps_as_it_handles_goes_on_once_its_views_are_drawn_again() {
+    let Some(bytes) = probe() else { return };
+    let info = info(&sha256_hex(&bytes));
+    let run = run_in(dir("handle-trap"), bytes);
+    run.parts.ensure(&info).unwrap();
+    let views = ["v1", "v2"];
+    for view_id in views {
+        wait(run.parts.render("probe", view_id, view("ok", &[]))).unwrap();
+    }
+    for _ in 0..3 {
+        let why = does(&run, "v1", "trap").unwrap_err();
+        assert_eq!(run.parts.status("probe"), Some(PartStatus::Failed(why.clone())));
+        assert_eq!(does(&run, "v2", "go"), Err(why), "until it is started");
+        run.parts.ensure(&info).unwrap();
+        for view_id in views {
+            wait(run.parts.render("probe", view_id, view("ok", &[]))).unwrap();
+        }
+        for view_id in views {
+            assert_eq!(does(&run, view_id, "go").unwrap().len(), 1, "{view_id}");
+        }
+    }
+}
+
 #[test]
 fn the_part_reads_its_own_state_and_the_working_servers() {
     let Some(bytes) = probe() else { return };

@@ -10,8 +10,8 @@ use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::plugin_tree::Target;
 use gasho_gpui::plugin_views::PagePanel;
 
-use super::super::super::SidePanel;
 use super::super::super::trail::Way;
+use super::super::super::{SidePanel, sidebar};
 use super::pages::{go, page, render, view_of, with};
 use super::panels::on_session;
 use super::*;
@@ -34,7 +34,7 @@ fn panels() -> Value {
 }
 
 /// A button of revision 2, by the key `key`, whose press does `press`.
-fn pressing(label: &str, key: &str, press: Value) -> Value {
+pub(super) fn pressing(label: &str, key: &str, press: Value) -> Value {
     json!({"key": key, "part": {"tag": "button", "val": {"label": label, "style": "secondary", "press": press,
         "disabled": false, "busy": false}}})
 }
@@ -421,6 +421,35 @@ fn the_header_of_a_panel_beside_the_session_has_its_top_where_the_close_button_h
             "{part:?} in {bar:?}"
         );
     }
+}
+
+/// 4rtofl/Gasho.GPUI#852 (7): the top bar of a narrow window is as high over a plugin's panel as over the rest, with a
+/// header of one line too; and higher where what is at the end of the header goes under its title.
+#[gpui::test]
+fn the_top_bar_is_higher_only_where_the_header_of_a_panel_goes_on(app: &mut TestAppContext) {
+    let (root, cx, sent) = with(app, json!([panels()]));
+    let at = bounds("meta-plugin-kit-list", cx).unwrap();
+    click(&root, at, cx);
+    cx.simulate_resize(size(px(390.), px(800.)));
+    let high = |cx: &mut VisualTestContext| {
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(bounds("top-bar-panel", cx).is_some());
+        bounds("top-bar", cx).unwrap().size.height
+    };
+    let bar = px(sidebar::TOP_BAR);
+    assert_eq!(high(cx), bar, "its label");
+    let wire = render_last(&sent);
+    let header = json!({"title": "PR", "subtitle": "main へ", "actions": [0]});
+    draws(&root, &wire, header, json!([action("足す", "add")]), cx);
+    assert_eq!(high(cx), bar, "a header of one line");
+    let view = view_of(&root, &wire, cx);
+    invalidate(&root, &view, cx);
+    let header = json!({"title": "とても長い題の Pull request ".repeat(8), "actions": [0, 1]});
+    let nodes = json!([action("取り込む", "merge"), action("閉じる", "close")]);
+    draws(&root, &render_last(&sent), header, nodes, cx);
+    let high = high(cx);
+    assert!(high > bar, "{high:?}");
 }
 
 /// 4rtofl/Gasho.GPUI#852 (15): a title and what is said under it go on in the next lines over a page and the screen of a

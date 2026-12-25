@@ -52,10 +52,11 @@ impl File {
     }
 }
 
-/// Where the next line of a hunk is on both sides, and how many of its lines are still to come.
+/// Where the next line of a hunk is on both sides (none past the last number there is), and how many of its lines are
+/// still to come.
 struct Hunk {
-    old: u32,
-    new: u32,
+    old: Option<u32>,
+    new: Option<u32>,
     old_left: u32,
     new_left: u32,
 }
@@ -76,8 +77,8 @@ impl Hunk {
         let (new, new_left) = side(parts.next()?, '+')?;
         parts.next().filter(|end| *end == "@@")?;
         Some(Hunk {
-            old,
-            new,
+            old: Some(old),
+            new: Some(new),
             old_left,
             new_left,
         })
@@ -86,6 +87,13 @@ impl Hunk {
     fn done(&self) -> bool {
         self.old_left == 0 && self.new_left == 0
     }
+}
+
+/// The number of the line at `next`, which the one after it is at then.
+fn number(next: &mut Option<u32>) -> Option<u32> {
+    let number = *next;
+    *next = number.and_then(|number| number.checked_add(1));
+    number
 }
 
 /// The path of a `---` or `+++` line: without its `a/` or `b/` and what follows a tab; none for `/dev/null`.
@@ -196,19 +204,17 @@ pub fn read(diff: &str) -> Vec<File> {
         let numbered = hunk.as_mut();
         match line.as_bytes().first() {
             Some(b'+') => {
-                let new = numbered.map(|hunk| {
+                let new = numbered.and_then(|hunk| {
                     hunk.new_left = hunk.new_left.saturating_sub(1);
-                    hunk.new += 1;
-                    hunk.new - 1
+                    number(&mut hunk.new)
                 });
                 file.added += 1;
                 push(&mut file, LineKind::Added, None, new, &line[1..]);
             }
             Some(b'-') => {
-                let old = numbered.map(|hunk| {
+                let old = numbered.and_then(|hunk| {
                     hunk.old_left = hunk.old_left.saturating_sub(1);
-                    hunk.old += 1;
-                    hunk.old - 1
+                    number(&mut hunk.old)
                 });
                 file.removed += 1;
                 push(&mut file, LineKind::Removed, old, None, &line[1..]);
@@ -219,9 +225,7 @@ pub fn read(diff: &str) -> Vec<File> {
                     Some(hunk) => {
                         hunk.old_left = hunk.old_left.saturating_sub(1);
                         hunk.new_left = hunk.new_left.saturating_sub(1);
-                        hunk.old += 1;
-                        hunk.new += 1;
-                        (Some(hunk.old - 1), Some(hunk.new - 1))
+                        (number(&mut hunk.old), number(&mut hunk.new))
                     }
                     None => (None, None),
                 };
