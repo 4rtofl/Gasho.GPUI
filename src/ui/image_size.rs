@@ -4,17 +4,27 @@
 
 //! How much an image holds once it is decoded, told from its headers alone. gpui decodes an image to four bytes a pixel,
 //! and all the frames of a moving one at once, however large its headers say it is: one of a few bytes from a page or a
-//! comment can ask for all the memory there is. One of more than [`MOST`] is not decoded.
+//! comment can ask for all the memory there is. One of more than [`MOST`] is not decoded in Gasho Canary.
 
+use gasho_gpui::trial;
 use gpui::ImageFormat;
 
 /// The most an image may hold decoded, its frames together: 256 MiB.
 const MOST: u64 = 256 << 20;
 
+/// `bytes`, an image of `format`, to be decoded: [`bounded`] in Gasho Canary, and in Gasho as they are.
+pub(super) fn to_decode(format: ImageFormat, bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if trial::BOUNDED_READING {
+        bounded(format, bytes)
+    } else {
+        Some(bytes)
+    }
+}
+
 /// `bytes`, an image of `format`, as it may be decoded: a GIF that moves for too long as its first frame alone. None
 /// where it holds too much, or nothing, or does not say how large it is. An SVG is left to its renderer, which bounds
 /// what it draws.
-pub(super) fn bounded(format: ImageFormat, mut bytes: Vec<u8>) -> Option<Vec<u8>> {
+fn bounded(format: ImageFormat, mut bytes: Vec<u8>) -> Option<Vec<u8>> {
     let size = match format {
         ImageFormat::Png => png(&bytes),
         ImageFormat::Jpeg => jpeg(&bytes),
@@ -272,6 +282,23 @@ mod tests {
 
     fn fits(format: ImageFormat, bytes: Vec<u8>) -> bool {
         bounded(format, bytes.clone()).is_some_and(|kept| kept == bytes)
+    }
+
+    /// 4rtofl/Gasho.GPUI#840: Gasho Canary alone leaves out what holds too much; Gasho decodes an image as it did.
+    #[test]
+    fn gasho_decodes_an_image_however_large_it_says_it_is() {
+        for (format, bytes) in [
+            (ImageFormat::Png, png(8192, 8193)),
+            (ImageFormat::Png, b"not one".to_vec()),
+            (ImageFormat::Gif, gif(1000, 1000, 70)),
+        ] {
+            let decoded = to_decode(format, bytes.clone());
+            if cfg!(feature = "canary") {
+                assert_eq!(decoded, bounded(format, bytes));
+            } else {
+                assert_eq!(decoded, Some(bytes));
+            }
+        }
     }
 
     /// 4rtofl/Gasho.GPUI#840: one from a page or a comment that says it is huge is not decoded.

@@ -31,6 +31,7 @@ use super::super::select::{SelectOption, select};
 use super::super::sidebar::items::Item;
 use super::super::tab_stops::Stops;
 use super::super::theme::*;
+use super::super::touch::ScrollsDown as _;
 use super::super::{Command, Live, Root, Route, Screen, resize_edge};
 use super::view::{PluginView, fitted};
 use super::{Views, plugin};
@@ -120,9 +121,9 @@ impl One {
 pub(super) struct Plan {
     title: String,
     views: Vec<One>,
-    /// The working servers to pick from, by id and name, while there are several, and the one picked.
+    /// The working servers to pick from, by id and name, while there are several, and the one shown.
     machines: Vec<(String, String)>,
-    picked: Option<String>,
+    shown: Option<String>,
     /// Why there is nothing to show.
     pub(super) why: Option<String>,
 }
@@ -131,6 +132,8 @@ pub(super) struct Plan {
 pub(super) struct Placed {
     of: Of,
     pub(super) plan: Plan,
+    /// The working server the person picked, which is shown whenever it is there.
+    picked: Option<String>,
     /// The views of the plan, in its order, each with what is over it.
     pub(super) views: Vec<(Option<SharedString>, Entity<PluginView>)>,
     /// Where [`Root`] keeps its room, and what scrolls it there.
@@ -144,11 +147,28 @@ impl Placed {
         Self {
             of,
             plan: Plan::default(),
+            picked: None,
             views: Vec::new(),
             spot: Spot::default(),
             scroll: ScrollHandle::new(),
             stops: Stops::default(),
         }
+    }
+
+    /// `of`, open in the place of `before`: of the same working server, when it is the same page with other params.
+    fn after(before: Option<Self>, of: Of) -> Self {
+        let same = before.filter(|placed| placed.of.plugin == of.plugin && placed.of.id == of.id);
+        let mut placed = Self::new(of);
+        if let Some(before) = same {
+            placed.picked = before.picked;
+            placed.plan.shown = before.plan.shown;
+        }
+        placed
+    }
+
+    /// The working servers to show, the first of them that is there: the one the person picked, and then the one shown.
+    fn stays(&self) -> [Option<&str>; 2] {
+        [self.picked.as_deref(), self.plan.shown.as_deref()]
     }
 
     /// Whether the select of the working server is drawn.
@@ -162,7 +182,7 @@ impl Placed {
             let options = (self.plan.machines.iter())
                 .map(|(_, name)| SelectOption::new(name.clone()))
                 .collect();
-            let picked = (self.plan.machines.iter()).position(|(id, _)| Some(id) == self.plan.picked.as_ref());
+            let picked = (self.plan.machines.iter()).position(|(id, _)| Some(id) == self.plan.shown.as_ref());
             let root = root.clone();
             let pick = move |i: usize, _: &mut Window, cx: &mut App| {
                 root.update(cx, |root, cx| root.pick_page_machine(at, i, cx)).ok();
@@ -306,8 +326,8 @@ fn open_at(live: &Live, at: At) -> Option<Of> {
     }
 }
 
-/// What `at` shows of `of`, with the working server `picked` before.
-fn plan(live: &Live, at: At, of: &Of, picked: Option<&str>) -> Plan {
+/// What `at` shows of `of`, on the first of the working servers `stays` that is there, else on the first there is.
+fn plan(live: &Live, at: At, of: &Of, stays: [Option<&str>; 2]) -> Plan {
     let info = plugin(live, &of.plugin);
     let name = info.map_or(of.plugin.as_str(), |info| info.name());
     let none = |why: String| Plan {
@@ -349,11 +369,12 @@ fn plan(live: &Live, at: At, of: &Of, picked: Option<&str>) -> Plan {
                 }));
             }
             DrawnOn::Machines { machines, each: false } => {
-                let machine = (machines.iter().find(|id| Some(id.as_str()) == picked))
+                let there = |stays: &str| machines.iter().find(|id| *id == stays);
+                let machine = (stays.into_iter().flatten().find_map(there))
                     .or(machines.iter().find(|id| !away(id)))
                     .or(machines.first())
                     .cloned();
-                plan.picked.clone_from(&machine);
+                plan.shown.clone_from(&machine);
                 plan.machines = (machines.into_iter())
                     .map(|id| {
                         let name = name_of(&id);
@@ -419,18 +440,18 @@ impl Root {
         let mut kept: Vec<Entity<PluginView>> = Vec::new();
         if let Some(of) = open_at(live, at) {
             // The same place with other params goes on, but for one of the first parts, which is made anew.
-            let mut placed = before
-                .filter(|placed| {
-                    placed.of == of
-                        || ((&placed.of.plugin, &placed.of.id) == (&of.plugin, &of.id)
-                            && old.iter().any(|view| view.read(cx).goes_on()))
-                })
-                .unwrap_or_else(|| Placed::new(of.clone()));
-            placed.of = of;
+            let goes_on = |placed: &Placed| {
+                (&placed.of.plugin, &placed.of.id) == (&of.plugin, &of.id)
+                    && old.iter().any(|view| view.read(cx).goes_on())
+            };
+            let mut placed = match before {
+                Some(placed) if placed.of == of || goes_on(&placed) => Placed { of, ..placed },
+                before => Placed::after(before, of),
+            };
             if matches!(at, At::Tile(_)) {
                 placed.scroll = home;
             }
-            placed.plan = plan(live, at, &placed.of, placed.plan.picked.as_deref());
+            placed.plan = plan(live, at, &placed.of, placed.stays());
             placed.views.clear();
             for one in &placed.plan.views {
                 // Changed in its plugin's new version, it is another view.
@@ -480,7 +501,7 @@ impl Root {
         // One gone back to, whose plugin was gone already, says so.
         let gone = (live.plugin_views.pages.page.as_ref())
             .filter(|placed| placed.plan.why.is_none() && open_at(live, At::Page).as_ref() == Some(&placed.of))
-            .is_some_and(|placed| plan(live, At::Page, &placed.of, None).why.is_some());
+            .is_some_and(|placed| plan(live, At::Page, &placed.of, [None; 2]).why.is_some());
         if gone {
             self.replacing(cx, |root, cx| root.go(Route::Home, cx));
         }
@@ -494,7 +515,7 @@ impl Root {
             return;
         };
         if let Some((id, _)) = placed.plan.machines.get(i) {
-            placed.plan.picked = Some(id.clone());
+            placed.picked = Some(id.clone());
             self.sync_plugin_places([at], cx);
         }
     }
@@ -504,9 +525,7 @@ impl Root {
 fn stale(live: &Live, at: At) -> bool {
     match (open_at(live, at), live.plugin_views.pages.at(at)) {
         (None, None) => false,
-        (Some(of), Some(placed)) if placed.of == of => {
-            plan(live, at, &of, placed.plan.picked.as_deref()) != placed.plan
-        }
+        (Some(of), Some(placed)) if placed.of == of => plan(live, at, &of, placed.stays()) != placed.plan,
         _ => true,
     }
 }
@@ -730,7 +749,7 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
         let scrolled = div()
             .id(at.id())
             .size_full()
-            .overflow_y_scroll()
+            .scroll_down()
             .track_scroll(&placed.scroll)
             .text_color(FOREGROUND())
             .child(content)

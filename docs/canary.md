@@ -70,10 +70,11 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | qwen-code | 定数 `OTHER_AGENTS`・`offers_agent` | Qwen Code のセッション |
 | chat-attachments | 定数 `CHAT_ATTACHMENTS` | Just Chat の入力欄へのファイルの添付 |
 | ctrl-enter-send | 定数 `CTRL_ENTER_SEND` | 設定の「一般」の「Ctrl+Enter で送信する」 |
+| touch | 定数 `TOUCH` | 指で使う端末（iPhone）で、画面を見えている範囲に収め、長押しでメニューを開き、入力欄に触れたときだけキーボードを出す。改行キーはいつも改行するので、「Ctrl+Enter で送信する」は出さない。指で使う端末でなければ、Canary でも今と同じ |
 | github-ref-cards | 定数 `GITHUB_REF_CARDS` | 返答の Issue・PR の番号のリンクと、ポインターを置くと出るカード |
 | session-stopped-reaction | `stopped_trigger`・`stopped_conditions`・`stopped_event`・定数 `STOPPED_FOLDER` | セッションが質問で止まったとき・ターンを終えたときに動く Reaction の、きっかけ・条件・フォルダー・起動の記録の文。Gasho では「この版の Gasho では読めないきっかけ」になる |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |
-| wasm-plugins | Canary だけのモジュール（`plugin_tree` と `plugin_tree/`・`unified_diff`・`plugin_views`・`plugin_host`・`plugin_drafts`・`session_list`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/sidebar/plugin_list.rs`・`ui/plugin_tree_view.rs` と `ui/plugin_tree_view/`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し、セッションの右のパネルとそれを開く上のボタン、worktree のタブ、サイドバーから開くページとその右のパネル、プラグインの詳細の中の設定、ホームのタイル、いちばん新しい返答のカードの終わり、会話の終わり）と、サイドバーの worktree の一覧に代わる、プラグインの分け方のセッションの一覧と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く |
+| wasm-plugins | Canary だけのモジュール（`plugin_tree` と `plugin_tree/`・`unified_diff`・`plugin_views`・`plugin_host`・`plugin_drafts`・`session_list`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/sidebar/plugin_list.rs`・`ui/plugin_tree_view.rs` と `ui/plugin_tree_view/`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る）・定数 `BOUNDED_READING` | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し、セッションの右のパネルとそれを開く上のボタン、worktree のタブ、サイドバーから開くページとその右のパネル、プラグインの詳細の中の設定、ホームのタイル、いちばん新しい返答のカードの終わり、会話の終わり）と、サイドバーの worktree の一覧に代わる、プラグインの分け方のセッションの一覧と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く。プラグインが出す文と画像のための上限（Markdown の 1 行の印は 100、入れ子は 32 段、画像はデコードして 256 MB）は、同じ読み方をする返答にもかかる |
 
 gasho-daemon は、どちらのアプリにも同じ `can*` を送ります。Gasho が出さないものは、Gasho の側で出しません（Qwen Code は、gasho-daemon が見つければいつも知らせるので、Gasho は一覧から外します）。
 

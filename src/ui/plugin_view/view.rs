@@ -18,7 +18,9 @@ use gasho_gpui::plugin_tree::{
     Confirm, FieldKind, MenuEntry, NodeId, Part, Press, Sent, SessionRef, Target, Tree, ViewState, WorktreeRef, event,
     number_text,
 };
-use gasho_gpui::plugin_views::{Contributed, Events, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen, ViewParts};
+use gasho_gpui::plugin_views::{
+    AppTries, Contributed, Events, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen, ViewParts,
+};
 use gpui::{
     AnyElement, AnyView, App, Canvas, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     MouseButton, MouseDownEvent, Pixels, ScrollHandle, StyleRefinement, Subscription, Task, WeakEntity, Window, canvas,
@@ -39,6 +41,7 @@ use super::super::plugin_tree_view::{
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
+use super::super::touch::{self, ScrollsDown as _};
 use super::super::{INPUT, MediaEntry, Root, Screen, decoded};
 use super::Drafts;
 use super::embeds::Errand;
@@ -157,6 +160,7 @@ pub(in crate::ui) struct PluginView {
     pub(super) item: Contributed,
     pub(super) open: ViewOpen,
     pub(super) parts: ViewParts,
+    pub(super) tries: AppTries,
     /// Whether the part that draws it was asked for it, and is to be told once it closes.
     pub(super) asked: bool,
     renders: Renders,
@@ -261,6 +265,7 @@ impl PluginView {
             item,
             open,
             parts: ViewParts::new(Vec::new()),
+            tries: AppTries::default(),
             asked: false,
             renders: Renders::default(),
             silent: false,
@@ -395,6 +400,7 @@ impl PluginView {
         self.open.narrow = narrow;
         self.session = session;
         self.asked = true;
+        self.tries.asked();
         Some(n)
     }
 
@@ -409,7 +415,9 @@ impl PluginView {
             // An image it could not read meanwhile is read again.
             (self.kept.images.borrow_mut()).retain(|_, image| !matches!(image, MediaEntry::Failed));
         }
-        match tree.and_then(|(tree, revision)| Tree::read(&tree, revision)) {
+        let tree = tree.and_then(|(tree, revision)| Tree::read(&tree, revision));
+        (self.tries).answered(self.parts.current(), tree.is_ok(), self.tree.is_some());
+        match tree {
             Ok(tree) => {
                 self.trouble = None;
                 self.silent = false;
@@ -1603,7 +1611,7 @@ impl PluginView {
             .w_full()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
+            .scroll_down()
             .track_scroll(&self.scroll)
             .child(drawn)
             .scrollbars()
@@ -1647,7 +1655,7 @@ impl PluginView {
             slow: self.slow.clone(),
             holding: self.holding.as_ref().map(|holding| (holding.of.clone(), holding.ms)),
             focused: self.kept.focused(tree, window, cx),
-            window_height: window.viewport_size().height,
+            window_height: touch::room(window).height,
             columns,
             worktree: self.worktree(),
             on_screen: self.on_screen.clone(),
@@ -1746,7 +1754,7 @@ impl Render for PluginView {
         if self.holding.is_some() && (window.context_stack().iter()).any(|context| context.contains("TextInput")) {
             self.holding = None;
         }
-        let lines_high = window.viewport_size().height * 0.6;
+        let lines_high = touch::room(window).height * 0.6;
         if self.tree.as_ref().is_some_and(|tree| tree.revision >= 2) {
             for field in self.fields.values() {
                 (field.input).update(cx, |input, _| input.set_max_height(lines_high));

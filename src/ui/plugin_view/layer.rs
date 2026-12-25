@@ -22,6 +22,7 @@ use super::super::parts::drawn_at;
 use super::super::plugin_tree_view::WINDOW_PRIORITY;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::touch::{self, ScrollsDown as _};
 use super::super::{Root, Screen, enter};
 use super::opening::enter as give_keys;
 use super::pages;
@@ -230,7 +231,7 @@ impl Layer {
         let named =
             |what: &str| SharedString::from(format!("plugin-dialog-{what}-{}-{}", showing.instance, showing.key));
         let width = if wide {
-            px(WIDE).min(window.viewport_size().width - px(EDGES))
+            px(WIDE).min(touch::room(window).width - px(EDGES))
         } else {
             px(WIDTH)
         };
@@ -400,7 +401,7 @@ fn in_room(view: &Entity<PluginView>, cx: &Context<Layer>) -> AnyElement {
         let scrolled: AnyElement = div()
             .id(gpui::SharedString::from(format!("plugin-room-{instance}")))
             .size_full()
-            .overflow_y_scroll()
+            .scroll_down()
             .track_scroll(&scroll)
             .child(shown)
             .scrollbars()

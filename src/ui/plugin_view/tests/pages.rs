@@ -343,8 +343,8 @@ fn a_plugin_s_detail_has_the_view_of_its_settings(app: &mut TestAppContext) {
     assert_eq!(sent().unwrap()["type"], "plugin.view.close");
 }
 
-/// 4rtofl/Gasho.GPUI#861: a button of the settings with a `confirm` asks over the plugin's detail, which stays open under
-/// that with its view: a no goes back to it, and a yes does what was asked about.
+/// 4rtofl/Gasho.GPUI#843 (6): a button of the settings with a `confirm` asks over the plugin's detail, which stays open
+/// under that with its view: a no goes back to it, with what is written there, and a yes does once what was asked about.
 #[test]
 fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
     let (written, mut app) = written();
@@ -357,10 +357,14 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
     let wire = render(&sent);
     let shown = json!({"key": "b1", "part": {"tag": "button", "val": {"label": "記録を消す", "style": "primary",
         "icon": null, "disabled": false, "action": "clear", "confirm": "本当に消しますか？"}}});
-    draws(&root, &wire, tree("設定", &[shown]), cx);
+    draws(&root, &wire, tree("設定", &[field("name"), shown]), cx);
     redraw(&root, cx);
     redraw(&root, cx);
     let view = view_of(&root, &wire, cx);
+    let at = control(&view, "field", "name", cx);
+    cx.simulate_click(at.center(), Modifiers::none());
+    redraw(&root, cx);
+    cx.simulate_input("書きかけ");
     let press = |cx: &mut VisualTestContext| {
         written.clear();
         let at = control(&view, "button", "b1", cx);
@@ -377,10 +381,34 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
     };
     let in_detail = |cx: &mut VisualTestContext| {
         redraw(&root, cx);
+        assert_eq!(
+            view.read_with(cx, |view, cx| view.fields()[0].read(cx).text().to_owned()),
+            "書きかけ"
+        );
+        let focus = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
+        assert!(
+            cx.update(|window, cx| focus.contains_focused(window, cx)),
+            "the keys go on in it"
+        );
         root.update(
             cx,
             |root, _| matches!(&live(root).dialog, Some(Dialog::PluginDetail(id)) if id == "kanban"),
         )
+    };
+    // How many times what the button does was sent, each event answered.
+    let cleared = |cx: &mut VisualTestContext| {
+        let mut times = 0;
+        while let Some(wire) = sent() {
+            assert_ne!(wire["type"], "plugin.view.close");
+            // Drawn again after each event.
+            if wire["type"] != "plugin.view.event" {
+                continue;
+            }
+            times += usize::from(wire["event"]["action"] == "clear");
+            let result = json!({"type": "plugin.view.result", "requestId": wire["requestId"], "screen": []});
+            says(&root, result, cx);
+        }
+        times
     };
 
     press(cx);
@@ -389,22 +417,18 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
         .expect("the button that says no");
     cx.simulate_click(no.center(), Modifiers::none());
     assert!(in_detail(cx));
-    let focus = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
-    assert!(
-        cx.update(|window, cx| focus.contains_focused(window, cx)),
-        "the keys go on in it"
-    );
-    assert_eq!(sent(), None, "neither asked again, closed nor pressed");
+    assert_eq!(cleared(cx), 0);
+
+    press(cx);
+    cx.simulate_keystrokes("escape");
+    assert!(in_detail(cx), "Esc says no");
+    assert_eq!(cleared(cx), 0);
 
     press(cx);
     // From 「やめる」, which has the keys as it opens, to the button that says yes.
     cx.simulate_keystrokes("tab enter");
     assert!(in_detail(cx));
-    let event = sent().expect("what was asked about is done");
-    assert_eq!(
-        (&event["instance"], &event["event"]["action"]),
-        (&wire["instance"], &json!("clear"))
-    );
+    assert_eq!(cleared(cx), 1);
     cx.simulate_keystrokes("escape");
     redraw(&root, cx);
     assert!(!root.read_with(cx, |root, _| root.modal_open()));
@@ -457,6 +481,68 @@ fn the_daemon_part_s_page_is_of_the_working_server_picked_or_of_each(app: &mut T
     let [on_box, on_rack] = ["plugin-page-on-box", "plugin-page-on-rack"]
         .map(|id| cx.debug_bounds(id).expect("each has its name over its view"));
     assert!(on_box.bottom() < on_rack.top(), "{on_box:?} over {on_rack:?}");
+}
+
+/// The working server `at` of the list goes, or comes back.
+fn connected(root: &Entity<Root>, at: usize, is: bool, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        live(root).machines.list[at].connected = is;
+        cx.notify();
+    });
+    redraw(root, cx);
+    redraw(root, cx);
+}
+
+/// 4rtofl/Gasho.GPUI#843 (8): the working server picked stays the page's as the page is opened with other params, and as
+/// it is back from a while away, when another is shown.
+#[gpui::test]
+fn the_working_server_picked_stays_the_page_s(app: &mut TestAppContext) {
+    let (root, cx, sent) = with(app, json!([logs("pick")]));
+    two_machines(&root, cx);
+    go(&root, page("logs", "all", &[]), cx);
+    assert_eq!(render(&sent)["machine"], "m1");
+    let picker = cx.debug_bounds("plugin-machine-plugin-page-field").expect("the select");
+    cx.simulate_click(picker.center(), Modifiers::none());
+    redraw(&root, cx);
+    let rack = cx.debug_bounds("plugin-machine-plugin-page-option-1").expect("rack");
+    cx.simulate_click(rack.center(), Modifiers::none());
+    redraw(&root, cx);
+    let on_rack = render(&sent);
+    assert_eq!(on_rack["machine"], "m2");
+    let open = json!([{"type": "open-page", "page": "all", "params": {"n": "2"}}]);
+    asks(&root, &on_rack, open, &sent, cx);
+    let opened = render(&sent);
+    assert_eq!(
+        (&opened["machine"], &opened["view"]["params"]),
+        (&json!("m2"), &json!({"n": "2"}))
+    );
+    for _ in 0..2 {
+        connected(&root, 1, false, cx);
+        assert_eq!(render(&sent)["machine"], "m1", "the one there is");
+        connected(&root, 1, true, cx);
+        assert_eq!(render(&sent)["machine"], "m2", "the one picked");
+    }
+    // Another page is of the first again.
+    go(&root, Route::Home, cx);
+    go(&root, page("logs", "all", &[]), cx);
+    assert_eq!(render(&sent)["machine"], "m1");
+}
+
+/// 4rtofl/Gasho.GPUI#843 (8): with none picked, the working server shown stays the page's as the one before comes back,
+/// and as the page is opened with other params.
+#[gpui::test]
+fn the_working_server_shown_stays_the_page_s_with_none_picked(app: &mut TestAppContext) {
+    let (root, cx, sent) = with(app, json!([logs("pick")]));
+    two_machines(&root, cx);
+    go(&root, page("logs", "all", &[]), cx);
+    assert_eq!(render(&sent)["machine"], "m1");
+    connected(&root, 0, false, cx);
+    assert_eq!(render(&sent)["machine"], "m2");
+    connected(&root, 0, true, cx);
+    let again = std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.render");
+    assert_eq!(again, None, "m2's stays");
+    go(&root, page("logs", "all", &[("n", "2")]), cx);
+    assert_eq!(render(&sent)["machine"], "m2");
 }
 
 /// 4rtofl/Gasho.GPUI#843 (9): while this app's own Chat is there, the page of the plugin just-chat has no item.

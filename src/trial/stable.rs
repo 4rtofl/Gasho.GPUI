@@ -52,6 +52,9 @@ pub const REACTIONS: bool = false;
 /// ctrl-enter-send: neither the settings' 「一般」 nor the choice saved is seen, and Enter sends.
 pub const CTRL_ENTER_SEND: bool = false;
 
+/// touch: a device used by touch is drawn and pressed as any other.
+pub const TOUCH: bool = false;
+
 /// cvp-model-label: no 「CVP」 after a model, and no account is set as in the Cyber Verification Program from the list.
 pub const CVP_MODEL_LABEL: bool = false;
 
@@ -60,6 +63,10 @@ pub const MODEL_CATALOG: bool = false;
 
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;
+
+/// wasm-plugins: a text is read as Markdown whatever its marks are and however deep they go, and an image is decoded
+/// however large it says it is.
+pub const BOUNDED_READING: bool = false;
 
 /// session-stopped-reaction: an automation that starts when a session stopped is one of an event not known…
 pub fn stopped_trigger(_state: Option<&str>) -> &'static str {

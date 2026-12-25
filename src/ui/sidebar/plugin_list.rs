@@ -13,11 +13,13 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use gasho_gpui::plugin_tree::SessionRef;
 use gasho_gpui::session_list::{Category, Listed, Mode};
 use gasho_gpui::state::{MachineInfo, SessionInfo, SessionStatus, display_name};
 use gasho_gpui::worktree::{self, grouping::Group};
 use gpui::{
-    AnyElement, Context, Div, HoverListenerMode, MouseButton, MouseDownEvent, SharedString, div, prelude::*, px,
+    AnyElement, Context, Div, HoverListenerMode, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div,
+    prelude::*, px,
 };
 
 use super::super::accounts::account_name;
@@ -30,7 +32,7 @@ use super::super::session_tabs::{Unread, agent_mark, other_account, session_stat
 use super::super::sortable::previewed;
 use super::super::tab_stops::{BUTTON_KEYS, KeyedExt, act};
 use super::super::theme::{MUTED_FG, RADIUS_LG, SKY_400, SUBTLE_FG, rgb, status_dot};
-use super::super::{LaunchPlacement, Live, Root, Route, Screen, tooltip, trial};
+use super::super::{LaunchPlacement, Live, Root, Route, Screen, tooltip, touch, trial};
 use super::sorting::{GroupDrop, SortList, group_drop, heading_id, items_by_group, with_rows};
 use super::{
     Look, SidebarLook, count, heading, item_row, lit_icon, section_button, slot, sortable, title_bar, title_frame,
@@ -330,8 +332,8 @@ pub(in crate::ui) fn rows(
         };
         let stop = state.stops.stop_in(row_id(&listed.key), &state.list_scroll, cx);
         let to = listed.session.clone();
+        let held = listed.session.clone();
         let row = div()
-            .relative()
             .flex_none()
             .flex()
             .flex_col()
@@ -342,8 +344,12 @@ pub(in crate::ui) fn rows(
                     this.pick_session(&to.machine, &to.session_id, cx)
                 }),
             ))
-            .child(row)
-            .focus_ring(Some(&stop.focus));
+            .child(row);
+        let row = touch::held(
+            row.relative(),
+            cx.listener(move |this, at: &Point<Pixels>, _, cx| this.open_menu(menu_of(&held), *at, cx)),
+        )
+        .focus_ring(Some(&stop.focus));
         Some(match sorted {
             Some(sorted) => sortable(
                 state,
@@ -398,6 +404,7 @@ pub(in crate::ui) fn rows(
                 }
             }))
             .on_mouse_down_out(cx.listener(|this, _, _, _| this.sidebar.focused = None))
+            .children(touch::across("sidebar-across"))
             .children(groups)
             .child(state.reveal.open_in_view(open.as_deref(), &state.list_scroll))
             .into_any_element(),
@@ -421,6 +428,14 @@ fn heading_of(live: &Live, category: &Category, folded: bool) -> Group {
         folded,
         waiting: category.sessions.iter().filter(waits).count(),
         rows: Vec::new(),
+    }
+}
+
+/// What a right click, or a long press, on the row of `session` opens.
+fn menu_of(session: &SessionRef) -> Menu {
+    Menu::Session {
+        machine: session.machine.clone(),
+        session_id: session.session_id.clone(),
     }
 }
 
@@ -528,13 +543,7 @@ fn session_row(
         }))
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                let menu = Menu::Session {
-                    machine: menu.machine.clone(),
-                    session_id: menu.session_id.clone(),
-                };
-                this.open_menu(menu, event.position, cx);
-            }),
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| this.open_menu(menu_of(&menu), event.position, cx)),
         )
         .into_any_element()
 }

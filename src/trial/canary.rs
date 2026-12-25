@@ -59,6 +59,10 @@ pub const REACTIONS: bool = true;
 /// box puts in a line break with Enter and sends with Ctrl+Enter (⌘+Enter).
 pub const CTRL_ENTER_SEND: bool = true;
 
+/// touch (4rtofl/Gasho.Epic#1662): on a device used by touch, the screens lie in what is seen of the window, a long
+/// press opens what a right click opens, and the keyboard comes as a field is touched.
+pub const TOUCH: bool = true;
+
 /// cvp-model-label (4rtofl/Gasho.Epic#1069): 「CVP」 after the model of a session in the Cyber Verification Program
 /// (an Opus, a Sonnet or a Mythos), and an account of Claude Code set as in it from its 「…」 in the one list of accounts.
 pub const CVP_MODEL_LABEL: bool = true;
@@ -73,6 +77,11 @@ pub const MODEL_CATALOG: bool = true;
 /// links, and the pointer resting on one opens its card, where gasho-daemon reads GitHub
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
 pub const GITHUB_REF_CARDS: bool = true;
+
+/// wasm-plugins (4rtofl/Gasho.GPUI#840): what a plugin's view shows comes from pages and comments of anyone's, so how
+/// many marks a line of Markdown has, how deep they go ([`crate::markdown`]) and how much an image holds decoded are
+/// bounded. A reply is read by the same code, and bounded with them.
+pub const BOUNDED_READING: bool = true;
 
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
 /// ([`crate::automation::AutomationTrigger::Session`]): how it stops…

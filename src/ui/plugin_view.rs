@@ -443,6 +443,7 @@ impl Root {
                 Some(info) => {
                     let sources =
                         plugin_views::sources(info, &item.contribution, item.place_part, true, machines, machine);
+                    let sources = (of.tries).pick(info.hash.as_deref(), sources, of.tree.is_some());
                     let why = sources
                         .is_empty()
                         .then(|| plugin_views::no_part(info, &item.contribution, item.place_part, machines, machine));
@@ -451,6 +452,8 @@ impl Root {
                 None => (Vec::new(), Some(plugin_views::NO_PART.to_owned())),
             }
         };
+        let files = info.and_then(|info| info.hash.clone());
+        view.update(cx, |view, _| view.tries.files(files));
         if sources.is_empty() && away {
             if view.read(cx).parts.current().is_some() || !view.read(cx).away {
                 view.update(cx, |view, cx| view.went_away(cx));

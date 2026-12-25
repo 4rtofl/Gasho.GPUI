@@ -21,6 +21,7 @@ use super::super::dialogs::MODAL_PRIORITY;
 use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable};
 use super::super::theme::*;
+use super::super::touch::ScrollsDown as _;
 use super::Layer;
 
 /// The most notices shown at once: the newest.
@@ -170,7 +171,7 @@ impl Notices {
                     .id(id("-detail"))
                     .mt(px(2.))
                     .max_h(px(128.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .tw_text_xs()
                     .text_color(MUTED_FG())
                     .child(detail)
