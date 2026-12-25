@@ -16,7 +16,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 use super::super::formats::{Contents, Format};
-use super::{BROKEN, BROKEN_FILE, Listing, NO_FILE, PASSWORD, SPLIT, UNSUPPORTED, read, take};
+use super::{BROKEN, BROKEN_FILE, Listing, NO_FILE, PASSWORD, SPLIT, TOO_MUCH_MEMORY, UNSUPPORTED, read, take};
 
 const FOLDERS: [&str; 3] = ["folders.zip", "folders.tar.gz", "folders.7z"];
 
@@ -456,6 +456,15 @@ fn the_last_part_of_a_zip_split_in_parts_is_not_said_to_be_broken() {
     let end = bytes.windows(4).position(|part| part == b"PK\x05\x06").unwrap();
     (bytes[end + 4], bytes[end + 6]) = (1, 1);
     assert_eq!(read(bytes, 0), Contents::Refused(SPLIT.into()));
+}
+
+// Its file is said to be 1 GiB, with a dictionary of 4 GiB.
+#[test]
+fn a_7z_that_takes_too_much_memory_is_not_said_to_be_broken() {
+    let bytes = fixture("large-dictionary.7z");
+    let listing = listed("large-dictionary.7z", &bytes);
+    assert_eq!(seen(&listing), ["a.bin 1073741824"]);
+    assert_eq!(taken(&bytes, &listing, "a.bin"), Err(TOO_MUCH_MEMORY));
 }
 
 // Condition 7.

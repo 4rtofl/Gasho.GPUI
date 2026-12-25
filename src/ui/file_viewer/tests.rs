@@ -1789,6 +1789,29 @@ mod window {
         }
     }
 
+    // A picture saved from a page often has the extension of another format.
+    #[test]
+    fn an_image_opens_as_what_it_is_whatever_its_extension() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(concat!(
+                r#"cat > /dev/null
+                case $1 in
+                  take) cat '"#,
+                env!("CARGO_MANIFEST_DIR"),
+                r#"/tests/fixtures/archive/shot.png' ;;
+                  *) printf '%s' '{"archive":{"files":1,"size":98,"cut":false,"rows":[
+                    {"name":"shot.jpg","depth":0,"modified":null,"file":{"part":0,"size":98}}]}}' ;;
+                esac"#
+            ))
+        });
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "file-viewer-entry shot.jpg");
+        assert!(drawn(cx, "attached-viewer-stage"));
+    }
+
     // The window's dark ground, which fades in as the Viewer opens over the conversation, stays as the image takes the
     // list's place and as the list comes back: the conversation would flash between them.
     #[test]
@@ -1887,7 +1910,7 @@ mod window {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = archive_open(&mut app, &hub);
-        cx.simulate_resize(size(px(1400.), px(220.)));
+        cx.simulate_resize(size(px(1400.), px(260.)));
         redraw(&root, cx);
         assert!(list_scrolled(&root, cx).1 > px(0.), "it is higher than its box");
         click(&root, cx, "file-viewer-entry shot.png");
