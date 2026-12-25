@@ -67,11 +67,9 @@ pub(in crate::ui) fn watch_buttons(root: &Entity<Root>) -> Option<AnyElement> {
     Some(viewer::watch_buttons(root))
 }
 
-/// The key that closed the Viewer, kept down, does nothing to what was under it.
+/// The key that opened the Viewer or closed it, kept down, does nothing more.
 pub(in crate::ui) fn watch_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
-    shell
-        .capture_key_down(window.listener_for(root, Root::key_after_viewer))
-        .capture_key_up(window.listener_for(root, Root::key_let_go))
+    shell.capture_key_down(window.listener_for(root, Root::key_around_viewer))
 }
 
 /// The file panel opens the file at `path` of the session's folder…

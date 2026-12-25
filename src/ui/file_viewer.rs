@@ -29,8 +29,8 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, KeyUpEvent, Keystroke, MouseDownEvent,
-    MouseUpEvent, Pixels, Rgba, SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
+    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels, Rgba,
+    SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
@@ -38,12 +38,12 @@ use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
-use super::focus_ring::{Acts, acted, note_press};
+use super::focus_ring::{Acts, acted, kept_down, note_press};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
-use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, window_controls};
+use super::{Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, window_controls};
 
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
@@ -72,10 +72,11 @@ pub(super) fn watch_buttons(root: &Entity<Root>) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |_, (), window, _| {
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase.capture() {
                     note_press(event, cx);
-                    root.update(cx, |root, cx| root.press_around_viewer(event, cx)).ok();
+                    root.update(cx, |root, cx| root.button_around_viewer(event, window, cx))
+                        .ok();
                 }
             });
             // Files of another app are dropped with no button pressed here.
@@ -98,10 +99,8 @@ pub(super) struct FileViewing {
     panel: Option<PanelFile>,
     /// How much the person had done ([`Acts`]) as the file panel was asked for its file.
     asked_after: usize,
-    /// What was pressed last while the Viewer was open, until its key is let go of, or another or the mouse is pressed.
-    key: Option<Keystroke>,
-    /// The Viewer that was open, if one was, as the last click began but the second of a double click: its `stop`.
-    clicked: Option<Arc<AtomicBool>>,
+    /// The Viewer that was open, if one was, as the last press of a key or the mouse began: its `stop`.
+    at_press: Option<Arc<AtomicBool>>,
 }
 
 /// The file opened last in the file panel.
@@ -320,7 +319,8 @@ impl Root {
             saved: None,
             _reading: reading,
         });
-        // They are drawn over the Viewer: the bubble, and the card of a number, open or about to be.
+        // They are drawn over the Viewer: the usage details, the bubble, and the card of a number, open or about to be.
+        self.close_popover(cx);
         self.close_bubble(cx);
         rich_text::close_card(cx);
         tooltip::cover(true, cx);
@@ -485,40 +485,34 @@ impl Root {
         .detach();
     }
 
-    /// The mouse is pressed in the window, before anything drawn takes it. The second click of a double click whose first
-    /// opened the Viewer, or closed it, presses nothing of what that brought under the pointer.
-    fn press_around_viewer(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+    /// The mouse is pressed in the window, before anything drawn takes it.
+    fn button_around_viewer(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.press_around_viewer(event.click_count > 1, cx);
+        // As in a page, the focus leaves the button it was on, no longer ringed: Space, to go on in the text, would press
+        // it. What is pressed takes the focus where it has one of its own.
+        let on_a_button = (self.detail_ref()).is_some_and(|d| is_open(d) && d.viewer_stops.focused(window));
+        if on_a_button && self.field_in_focus(window, cx).is_none() {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// A key is pressed in the window, before anything takes it.
+    pub(super) fn key_around_viewer(&mut self, _: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.press_around_viewer(kept_down(cx), cx);
+    }
+
+    /// Something is pressed, or is still what was (`again`): the second click of a double click, or a key kept down. What
+    /// opened the Viewer, or closed it, does nothing more to what that brought: Enter would go on to close it, and Esc
+    /// to stop the session.
+    fn press_around_viewer(&mut self, again: bool, cx: &mut Context<Self>) {
         let Some(viewing) = self.detail_mut().map(|detail| &mut detail.file_viewing) else {
             return;
         };
-        viewing.key = None;
         let open = viewing.open.as_ref().map(|viewer| &viewer.stop);
-        if event.click_count < 2 {
-            viewing.clicked = open.cloned();
-        } else if viewing.clicked.as_ref().map(Arc::as_ptr) != open.map(Arc::as_ptr) {
+        if !again {
+            viewing.at_press = open.cloned();
+        } else if viewing.at_press.as_ref().map(Arc::as_ptr) != open.map(Arc::as_ptr) {
             cx.stop_propagation();
-        }
-    }
-
-    /// A key is pressed in the window, before anything takes it. The one that closed the Viewer does nothing more until
-    /// it is let go of: Esc would go on to stop the session, and Enter to send what is written. `is_held` does not tell
-    /// it is kept down on X11, nor of Esc on macOS.
-    pub(super) fn key_after_viewer(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(viewing) = self.detail_mut().map(|detail| &mut detail.file_viewing) else {
-            return;
-        };
-        if viewing.open.is_some() {
-            viewing.key = Some(event.keystroke.clone());
-        } else if viewing.key.as_ref() == Some(&event.keystroke) {
-            cx.stop_propagation();
-        } else {
-            viewing.key = None;
-        }
-    }
-
-    pub(super) fn key_let_go(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut() {
-            (detail.file_viewing.key).take_if(|pressed| pressed.key == event.keystroke.key);
         }
     }
 
@@ -601,7 +595,9 @@ impl Root {
                 // what is written in it.
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
-                    && !this.keys_owned()
+                    // The usage details only show, and close as it opens.
+                    && this.popover.is_none_or(|popover| popover == Popover::Usage)
+                    && !this.keys_owned_beside_popover()
                     && !cx.has_active_drag()
                     && !this.written_in_bubble(cx)
                     && this

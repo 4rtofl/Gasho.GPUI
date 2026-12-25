@@ -17,8 +17,8 @@
 use gpui::{
     AbsoluteLength, AnyElement, App, BorderStyle, Bounds, Corners, CornersRefinement, Edges, Element, ElementId,
     FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement, Interactivity, IntoElement,
-    LayoutId, MouseDownEvent, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement, StyleRefinement, Styled,
-    Window, point, px, quad, transparent_black,
+    Keystroke, LayoutId, MouseDownEvent, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement, StyleRefinement,
+    Styled, Window, point, px, quad, transparent_black,
 };
 
 use super::theme::alpha;
@@ -50,9 +50,25 @@ pub(super) fn acted(cx: &mut App) {
     cx.default_global::<Acts>().0 += 1;
 }
 
+/// The key pressed last in the window, until it is let go of or a button of the pointer is pressed, and whether the
+/// window was last told of it as it was only kept down.
+#[derive(Default)]
+struct Down {
+    key: Option<Keystroke>,
+    kept: bool,
+}
+
+impl Global for Down {}
+
+/// Whether the key the window is being told of was pressed before, and is only kept down.
+pub(super) fn kept_down(cx: &App) -> bool {
+    cx.try_global::<Down>().is_some_and(|down| down.kept)
+}
+
 /// A button of the pointer is pressed in the window.
 pub(super) fn note_press(event: &MouseDownEvent, cx: &mut App) {
     cx.set_global(LastInput::Pointer);
+    cx.default_global::<Down>().key = None;
     egpui::focus::note_mouse_down(cx);
     // The second press of a double click is still of what the first was.
     if event.click_count < 2 {
@@ -66,8 +82,23 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
     root.capture_any_mouse_down(|event, _, cx| note_press(event, cx))
         .capture_key_down(|event, _, cx| {
             cx.set_global(LastInput::Keyboard);
-            if !event.is_held {
+            let (key, with_command) = (&event.keystroke, event.keystroke.modifiers.platform);
+            let down = cx.default_global::<Down>();
+            // `is_held` is never set on X11, nor of Esc on macOS, which sets it of a key pressed with ⌘.
+            down.kept = event.is_held || (!with_command && down.key.as_ref() == Some(key));
+            down.key = Some(key.clone());
+            if !kept_down(cx) {
                 acted(cx);
+            }
+        })
+        .capture_key_up(|event, _, cx| {
+            let down = &mut cx.default_global::<Down>().key;
+            down.take_if(|key| key.key == event.keystroke.key);
+        })
+        // macOS tells of no key let go of while ⌘ is down.
+        .on_modifiers_changed(|event, _, cx| {
+            if event.modifiers.platform {
+                cx.default_global::<Down>().key = None;
             }
         })
         // egpui's components keep this for themselves, to draw their outlines.

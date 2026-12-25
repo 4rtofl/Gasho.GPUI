@@ -7259,10 +7259,14 @@ impl Root {
     /// filter, the accounts or the drawer), and are not the screen's shortcuts: gasho-web's `useShortcuts` leaves the
     /// keys pressed in a dialog or a menu to it.
     fn keys_owned(&self) -> bool {
+        self.popover.is_some() || self.keys_owned_beside_popover()
+    }
+
+    /// As [`Self::keys_owned`], by any of them but a popover.
+    fn keys_owned_beside_popover(&self) -> bool {
         self.palette.is_some()
             || self.modal_open()
             || self.menu.is_some()
-            || self.popover.is_some()
             || self.sidebar.menu_open()
             || self.reactions.more_open
             || self.sidebar.drawer
