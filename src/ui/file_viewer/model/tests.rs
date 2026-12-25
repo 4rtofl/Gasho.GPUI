@@ -152,7 +152,9 @@ impl Lists {
         document["asset"] = json!({"version": "2.0"});
         document["accessors"] = self.accessors.into();
         document["bufferViews"] = self.views.into();
-        document["buffers"] = json!([{"byteLength": self.binary.len()}]);
+        if document["buffers"].is_null() {
+            document["buffers"] = json!([{"byteLength": self.binary.len()}]);
+        }
         glb(&document, &self.binary)
     }
 }
@@ -478,6 +480,13 @@ fn a_file_is_read_as_other_programs_write_it() {
             stl_text().replace("\n    ", " ").replace("endloop\n", "endloop").into(),
             12,
         ),
+        (
+            "an stl with remarks",
+            "stl",
+            (stl_text().replace("  facet", "// The next vertex ring\n  facet") + "This solid was made by hand\n")
+                .into(),
+            12,
+        ),
     ] {
         let model = model(format, &bytes);
         is_the_block(name, &model);
@@ -498,7 +507,7 @@ fn a_file_is_read_as_other_programs_write_it() {
 #[test]
 fn a_glb_is_read_whichever_way_it_tells_its_corners() {
     type Change = fn(&mut Lists, &mut Value);
-    let ways: [(&str, Change); 11] = [
+    let ways: [(&str, Change); 13] = [
         ("a list", |_, _| {}),
         ("a strip", |lists, document| {
             let front = &mut document["meshes"][0]["primitives"][0];
@@ -548,6 +557,14 @@ fn a_glb_is_read_whichever_way_it_tells_its_corners() {
                 "values": {"bufferView": what}
             });
             document["meshes"][0]["primitives"][0]["attributes"]["POSITION"] = json!(points);
+        }),
+        ("a stride of none", |lists, _| {
+            for view in &mut lists.views {
+                view["byteStride"] = json!(0);
+            }
+        }),
+        ("the name of the file its bytes were in", |_, document| {
+            document["buffers"] = json!([{"uri": "model.bin"}]);
         }),
         ("a node in another", |lists, document| {
             let points = lists.floats(&SHEET.map(|[x, y, z]| [x - 0.5, y, z]));
@@ -617,8 +634,14 @@ fn a_glb_is_read_whichever_way_it_tells_its_corners() {
 #[test]
 fn a_part_takes_the_corners_of_its_own_triangles_alone() {
     let model = red_sheet(|lists, document| {
-        let halves = [lists.corners(&SQUARE[..3]), lists.corners(&SQUARE[3..])];
-        let part = document["meshes"][0]["primitives"][0].clone();
+        // After four that are another's.
+        let points = lists.floats(&[[[9.; 3]; 4], SHEET].concat());
+        let halves = [&SQUARE[..3], &SQUARE[3..]].map(|half| {
+            let corners: Vec<u16> = half.iter().map(|corner| corner + 4).collect();
+            lists.corners(&corners)
+        });
+        let mut part = document["meshes"][0]["primitives"][0].clone();
+        part["attributes"] = json!({"POSITION": points});
         document["meshes"][0]["primitives"] = halves
             .map(|corners| {
                 let mut part = part.clone();
@@ -630,6 +653,7 @@ fn a_part_takes_the_corners_of_its_own_triangles_alone() {
     });
     // Three of each half, and four of the sheet behind.
     assert_eq!((model.points.len(), model.count()), (10, 4));
+    assert_eq!(model.size, [2., 1., 1.]);
 }
 
 // Condition 1: as three.js writes a building put together of many parts, each of which names the one list of them all. It
@@ -1230,12 +1254,17 @@ fn what_is_beside_a_model_in_a_rough_picture_has_its_color() {
     let frame = Frame::new([WIDTH as f32, HEIGHT as f32], 1., 1);
     let sheets = red_sheet(|_, _| {});
     let drawn = draw(&sheets, View::FRONT, frame, &AtomicBool::new(false), later()).unwrap();
-    let at = |x: usize| <[u8; 4]>::try_from(&drawn[(50 * WIDTH + x) * 4..][..4]).unwrap();
-    let left = (0..WIDTH).find(|&x| at(x)[3] > 0).unwrap();
-    let [blue, green, red, _] = at(left);
+    let at = |x: usize, y: usize| drawn.as_chunks::<4>().0[y * WIDTH + x];
+    let left = (0..WIDTH).find(|&x| at(x, 50)[3] > 0).unwrap();
+    let top = (0..HEIGHT).find(|&y| at(100, y)[3] > 0).unwrap();
+    let [blue, green, red, _] = at(left, 50);
     assert!(red > 128);
-    assert_eq!(at(left - 1), [blue, green, red, 0]);
-    assert_eq!(at(left - 2), [0; 4]);
+    for beside in [at(left - 1, 50), at(100, top - 1), at(left - 1, top - 1)] {
+        assert_eq!(beside, [blue, green, red, 0]);
+    }
+    for beyond in [at(left - 2, 50), at(100, top - 2)] {
+        assert_eq!(beyond, [0; 4]);
+    }
 }
 
 // Condition 5: what is no longer to be seen is not drawn to its end, nor what takes too long.
@@ -1374,12 +1403,25 @@ fn an_l_that_is_turned_by_any_angle_leaves_its_corner_out() {
     assert!((area - 300.).abs() < 1., "{area}");
 }
 
-// Nor where corners one after another are in one place, as those of a curve told in few digits.
+// Nor where corners one after another are in one place, as those of a curve told in few digits, or where its side goes to
+// a corner and back.
 #[test]
-fn an_l_with_corners_in_one_place_leaves_its_corner_out() {
-    let text = "v 0 0 0\nv 3 0 0\nv 3 4 0\nv 2 4 0\nv 1 4 0\nv 1 2 0\nv 0 2 0\nf 1 1 2 3 4 5 5 6 7\n";
-    let area = area(&model("obj", text.as_bytes()));
-    assert!((area - 10.).abs() < 0.01, "{area}");
+fn an_l_that_goes_back_the_way_it_came_leaves_its_corner_out() {
+    let corners = "v 0 0 0\nv 3 0 0\nv 3 4 0\nv 2 4 0\nv 1 4 0\nv 1 2 0\nv 0 2 0\nv 0 4 0\n";
+    for face in ["1 1 2 3 4 5 5 6 7", "1 2 3 4 5 8 5 6 7", "1 2 8 8 2 3 4 5 6 7 7"] {
+        let area = area(&model("obj", format!("{corners}f {face}\n").as_bytes()));
+        assert!((area - 10.).abs() < 0.01, "{face}: {area}");
+    }
+}
+
+// Which side of it is its inside is not told.
+#[test]
+fn a_face_that_crosses_itself_is_made_of_triangles_all_the_same() {
+    let corners = "v 0 0 0\nv 1 0 0\nv 1 2 0\nv 2 2 0\nv 2 1 0\nv 0 1 0\n";
+    for (face, count) in [("1 4 2 6", 2), ("1 2 3 4 5 6", 4)] {
+        let model = model("obj", format!("{corners}f {face}\n").as_bytes());
+        assert_eq!(model.count(), count, "{face}");
+    }
 }
 
 // The window has what the process read, to the last bit.
