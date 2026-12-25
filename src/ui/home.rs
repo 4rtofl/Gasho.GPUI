@@ -1626,10 +1626,12 @@ fn render_notifications(
             m.drag_elastic = 0.35;
             m.drag_distance = 3.;
             m.drag_throw = true;
+            m.padding = 12.;
             m.icon_gap = 10.;
             m.description_line_height = Some(1.375);
             m.description_lines = Some(2);
             m.title_ellipsis = true;
+            m.title_fills = false;
             m.focus_as_border = true;
             m.actions_gap = 12.;
             m.toggle_from = 2;
