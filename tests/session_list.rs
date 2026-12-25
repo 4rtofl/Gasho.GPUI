@@ -305,7 +305,7 @@ fn a_hub_part_that_does_not_run_is_said() {
     }
     assert_eq!(why(&of, &late, "x").as_deref(), Some("まだ起動していません"));
     assert_eq!(starting(&of), late);
-    assert_eq!(starting(&[failed.clone()]), none);
+    assert_eq!(starting(std::slice::from_ref(&failed)), none);
 
     // The one shown last is waited for first; and the list of another that runs shows.
     let other = |hub| plugin("a", "A", hub);
@@ -328,7 +328,10 @@ fn a_hub_part_that_does_not_run_is_said() {
         failed: None,
         forget: true,
     };
-    assert_eq!(mode(true, &[off.clone()], None, Some(&last), &none), forgotten);
+    assert_eq!(
+        mode(true, std::slice::from_ref(&off), None, Some(&last), &none),
+        forgotten
+    );
     assert_eq!(why(&[off], &none, "x"), None);
 }
 
