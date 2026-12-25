@@ -532,7 +532,8 @@ fn first_row(view: &Entity<PluginView>, cx: &mut VisualTestContext) -> (usize, P
         .expect("a row is in view")
 }
 
-/// Scrolled to `to`, and drawn there.
+/// Scrolled to `to`, and drawn there: the view is told, as by the wheel, for what scrolls in it not to be drawn from the
+/// cache where it was.
 fn scrolls_to(
     root: &Entity<Root>,
     view: &Entity<PluginView>,
@@ -541,6 +542,7 @@ fn scrolls_to(
     cx: &mut VisualTestContext,
 ) {
     scroll.set_offset(point(px(0.), to));
+    view.update(cx, |_, cx| cx.notify());
     place(root, view, cx);
     place(root, view, cx);
 }

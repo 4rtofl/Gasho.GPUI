@@ -32,13 +32,12 @@ use gasho_wasm_host::bindings::import::types::PluginError;
 use gasho_wasm_host::cache::{self, ComponentCache};
 use gasho_wasm_host::core::{Agent, AgentModel, AppInfo, Core, Session, ViewContext, WorkingServer, Worktree};
 use gasho_wasm_host::engine::HostEngine;
+use gasho_wasm_host::errors::Why;
 use gasho_wasm_host::screens::{Later, Screen};
 use gasho_wasm_host::views::{self, Drawn, Event, Ui};
 use gasho_wasm_host::wasmtime::component::{Accessor, Linker};
 use gasho_wasm_host::wasmtime::{self, Store};
-use gasho_wasm_host::watch::{
-    COPIED_TOO_MUCH, HANDLE_LIMIT, MEMORY_EXCEEDED, RENDER_LIMIT, TIMED_OUT, Watch, copied_too_much,
-};
+use gasho_wasm_host::watch::{HANDLE_LIMIT, RENDER_LIMIT, Watch};
 use serde_json::{Map, Value};
 
 pub use imports::{AppHub, CALL_WAIT, NO_ANSWER, NOT_SENT, Servers};
@@ -675,9 +674,9 @@ impl Job {
         let pending = Pending::default();
         // A panic of the host on its thread ends the part, not the app.
         let why = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.serve(&mut rx, &pending)))
-            .unwrap_or_else(|_| PANICKED.to_owned());
-        let why = ended(&self.status, why);
-        log_line(&self.ctx, "warn", &format!("its app part stopped: {why}"));
+            .unwrap_or_else(|_| PANICKED.into());
+        log_line(&self.ctx, "warn", &format!("its app part stopped: {}", why.logged));
+        let why = ended(&self.status, why.said);
         // What it was doing, what was asked meanwhile, and what is asked after, gets why.
         pending.fail_all(&why);
         rx.close();
@@ -686,18 +685,18 @@ impl Job {
         }
     }
 
-    fn serve(&self, rx: &mut mpsc::UnboundedReceiver<Req>, pending: &Pending) -> String {
+    fn serve(&self, rx: &mut mpsc::UnboundedReceiver<Req>, pending: &Pending) -> Why {
         // Its timers, and its WASI's files and sockets (refused, but asked through tokio's IO), as gasho-daemon's.
         let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(rt) => rt,
-            Err(e) => return format!("プラグインを動かす仕組みを作れません：{e}"),
+            Err(e) => return format!("プラグインを動かす仕組みを作れません：{e}").into(),
         };
         let component = match self.component() {
             Ok(c) => c,
-            Err(why) => return why,
+            Err(why) => return why.into(),
         };
         if let Err(e) = make_private_dir(&self.data_dir) {
-            return e;
+            return e.into();
         }
         rt.block_on(async {
             let ctx = self.ctx.clone();
@@ -708,7 +707,7 @@ impl Job {
                 Arc::new(move |stream, line| hub.log(&id, stream, line)),
             ) {
                 Ok(w) => w,
-                Err(e) => return format!("{e:#}"),
+                Err(e) => return format!("{e:#}").into(),
             };
             let mut store = Store::new(
                 self.engine.engine(),
@@ -720,24 +719,13 @@ impl Job {
             let watch = Watch::new();
             watch.install(&mut store, |s: &mut PartState| &mut s.core.limits);
             let exceeded = store.data().core.limits.exceeded();
-            let why = |e: &wasmtime::Error| -> String {
-                if exceeded.load(Ordering::Relaxed) {
-                    MEMORY_EXCEEDED.into()
-                } else if watch.cut() {
-                    TIMED_OUT.into()
-                } else if copied_too_much(e) {
-                    COPIED_TOO_MUCH.into()
-                } else {
-                    format!("{e:#}")
-                }
-            };
             let pre = match self.linker.instantiate_pre(&component) {
                 Ok(p) => p,
-                Err(e) => return format!("component を始められませんでした：{e:#}"),
+                Err(e) => return Why::not_started(&e, false, false),
             };
             let instance = match pre.instantiate_async(&mut store).await {
                 Ok(i) => i,
-                Err(e) => return format!("component を始められませんでした：{}", why(&e)),
+                Err(e) => return Why::not_started(&e, exceeded.load(Ordering::Relaxed), watch.cut()),
             };
             let guests = lifecycle::GuestIndices::new(&pre)
                 .and_then(|i| i.load(&mut store, &instance))
@@ -747,7 +735,7 @@ impl Job {
                 });
             let (lifecycle, ui) = match guests {
                 Ok(g) => g,
-                Err(e) => return format!("component の形が違います：{e:#}"),
+                Err(e) => return format!("component の形が違います：{e:#}").into(),
             };
             let serve = Serve {
                 lifecycle,
@@ -843,19 +831,11 @@ struct Serve<'p> {
 }
 
 impl Serve<'_> {
-    fn why(&self, e: &wasmtime::Error) -> String {
-        if self.exceeded.load(Ordering::Relaxed) {
-            MEMORY_EXCEEDED.into()
-        } else if self.watch.cut() {
-            TIMED_OUT.into()
-        } else if copied_too_much(e) {
-            COPIED_TOO_MUCH.into()
-        } else {
-            format!("{e:#}")
-        }
+    fn why(&self, e: &wasmtime::Error) -> Why {
+        Why::ended(e, self.exceeded.load(Ordering::Relaxed), self.watch.cut())
     }
 
-    async fn run(self, mut store: Store<PartState>, rx: &mut mpsc::UnboundedReceiver<Req>) -> String {
+    async fn run(self, mut store: Store<PartState>, rx: &mut mpsc::UnboundedReceiver<Req>) -> Why {
         let ctx = store.data().ctx.clone();
         let me = &self;
         let ctx = &ctx;
@@ -907,7 +887,7 @@ impl Serve<'_> {
             )
             .await;
         match r {
-            Ok(Ok(why)) => why,
+            Ok(Ok(why)) => why.into(),
             Ok(Err(e)) | Err(e) => self.why(&e),
         }
     }
@@ -924,7 +904,7 @@ impl Serve<'_> {
                 match self.ui.render(a, instance, *view).await {
                     Ok(tree) => pending.render(id, tree.of_view()),
                     Err(e) => {
-                        pending.render(id, Err(ended(&self.status, self.why(&e))));
+                        pending.render(id, Err(ended(&self.status, self.why(&e).said)));
                         return Err(e);
                     }
                 }
@@ -945,7 +925,7 @@ impl Serve<'_> {
                     Ok(Some(r)) => pending.event(id, r.map(|()| asked.taken()).map_err(|e| visible(ctx, e))),
                     Ok(None) => pending.event(id, Err(NO_VIEW.into())),
                     Err(e) => {
-                        pending.event(id, Err(ended(&self.status, self.why(&e))));
+                        pending.event(id, Err(ended(&self.status, self.why(&e).said)));
                         return Err(e);
                     }
                 }
