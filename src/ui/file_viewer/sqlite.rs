@@ -11,7 +11,7 @@ mod tests;
 
 use gasho_gpui::file_text::format_bytes;
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, Error, MAIN_DB};
+use rusqlite::{Connection, Error, MAIN_DB, Row};
 use serde::{Deserialize, Serialize};
 
 use super::formats::{self, Contents, MAX_TEXT};
@@ -140,8 +140,13 @@ fn names(db: &Connection) -> rusqlite::Result<Vec<String>> {
         WHERE schema = 'main' AND type IN ('table', 'virtual') AND substr(name, 1, 7) <> 'sqlite_'
         ORDER BY name LIMIT {MAX_TABLES}"
     ))?;
-    let names = statement.query_map([], |row| row.get(0))?;
+    let names = statement.query_map([], |row| name_at(row, 0))?;
     names.collect()
+}
+
+/// The name at `column` of `row`, as far as it is UTF-8: SQLite keeps any other as it was given.
+fn name_at(row: &Row<'_>, column: usize) -> rusqlite::Result<String> {
+    Ok(String::from_utf8_lossy(row.get_ref(column)?.as_bytes()?).into_owned())
 }
 
 /// The columns `SELECT *` answers of a table, in their order.
@@ -149,8 +154,8 @@ fn columns(db: &Connection, table: &str) -> rusqlite::Result<Vec<Column>> {
     let mut statement = db.prepare("SELECT name, type FROM pragma_table_xinfo(?1) WHERE hidden <> 1 ORDER BY cid")?;
     let columns = statement.query_map([table], |row| {
         Ok(Column {
-            name: row.get(0)?,
-            kind: row.get(1)?,
+            name: name_at(row, 0)?,
+            kind: name_at(row, 1)?,
         })
     })?;
     columns.collect()
@@ -213,9 +218,9 @@ fn order(name: &str, sort: Sort) -> String {
     )
 }
 
-/// `name` as SQL names a table or a column.
+/// `name` as SQL names a table or a column. In double quotes, SQLite would take that of no column for a text.
 fn quoted(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
+    format!("`{}`", name.replace('`', "``"))
 }
 
 fn put(table: &mut TableBuilder, row: usize, column: usize, value: ValueRef<'_>) -> bool {

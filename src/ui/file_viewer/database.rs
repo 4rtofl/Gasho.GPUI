@@ -24,13 +24,15 @@ use super::super::theme::{FOREGROUND, MUTED_FG, SURFACE_RAISED, TwText, border};
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
 use super::formats::Format;
-use super::grid::{Keys, TablePane, nearest, with_commas};
+use super::grid::{Keys, TablePane, name_said, nearest, with_commas};
 use super::reader;
 use super::sqlite::{Ask, DatabaseTable};
 use super::table::TableBuilder;
 
 /// How high a table is in the list, and what the list is called among what the keys come to.
 const LISTED: f32 = 32.;
+/// The most the rows that are read take together, in bytes: past it, only those of the table shown are kept.
+const MAX_KEPT: usize = 96 * 1024 * 1024;
 const TABLES: &str = "tables";
 const NO_TABLES: &str = "表がありません。";
 const UNREAD: &str = "この表の行は、読み取れませんでした。";
@@ -118,18 +120,32 @@ impl DatabasePane {
             left.update(cx, |left, _| left.leave());
         }
         self.shown = table;
+        let panes = || self.panes.iter().enumerate();
+        let kept: usize = panes()
+            .filter_map(|(_, pane)| pane.as_ref())
+            .map(|pane| pane.read(cx).size())
+            .sum();
+        if kept > MAX_KEPT {
+            for pane in panes()
+                .filter(|(i, _)| *i != table)
+                .filter_map(|(_, pane)| pane.as_ref())
+            {
+                pane.update(cx, |pane, _| pane.let_go());
+            }
+        }
         if let Some(DatabaseTable {
             rows: Some(rows),
             columns,
             ..
         }) = self.tables.get(table)
+            && !columns.is_empty()
             && self.panes[table].is_none()
         {
             let mut heading = TableBuilder::headed();
             for (i, column) in columns.iter().enumerate() {
                 heading.put(0, i, &column.name, false);
             }
-            let kinds = columns.iter().map(|column| column.kind.clone().into()).collect();
+            let kinds = columns.iter().map(|column| name_said(&column.kind).into()).collect();
             let format = self.format;
             let read = Box::new(move |sort, part| reader::command(format, Ask { table, sort, part }.number()));
             let pane = TablePane::in_parts(
@@ -231,15 +247,16 @@ impl DatabasePane {
 
 /// The table `table`, the `i`th of the list: pressed, its rows are shown.
 fn table_row(table: &DatabaseTable, i: usize, picked: bool, root: &WeakEntity<Root>) -> AnyElement {
+    let name = SharedString::from(name_said(&table.name));
     let count = table.rows.map(|rows| format!("{} 行", with_commas(rows)));
     let root = root.clone();
     div()
         .id(("file-viewer-database-table", i))
         .debug_selector(|| {
             let count = count.as_deref().unwrap_or_default();
-            format!("file-viewer-database-table {} {count}", table.name)
+            format!("file-viewer-database-table {name} {count}")
         })
-        .tooltip(tooltip::text_on_viewer(table.name.clone()))
+        .tooltip(tooltip::text_on_viewer(name.clone()))
         .w_full()
         .h(px(LISTED))
         .flex()
@@ -250,13 +267,7 @@ fn table_row(table: &DatabaseTable, i: usize, picked: bool, root: &WeakEntity<Ro
         .text_color(if picked { FOREGROUND() } else { MUTED_FG() })
         .when(picked, |b| b.bg(SURFACE_RAISED()))
         .hover_now(|b| b.text_color(FOREGROUND()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(SharedString::from(table.name.clone())),
-        )
+        .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| {
             div()
                 .flex_none()

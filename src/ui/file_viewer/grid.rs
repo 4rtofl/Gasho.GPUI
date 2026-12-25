@@ -248,7 +248,8 @@ impl TablePane {
     fn picked_cell(&self) -> table::Cell<'_> {
         let picked = self.picked();
         let Some(row) = self.rows.at(picked.top) else {
-            return table::Cell::default();
+            let parts = self.parts.as_ref();
+            return parts.and_then(|parts| parts.let_go_of(&picked)).unwrap_or_default();
         };
         let at = (row, picked.left);
         let mut kept = self.drawn.picked.borrow_mut();
@@ -864,7 +865,11 @@ impl Grid {
         let kind = kind(&self.kinds, column).cloned();
         // Beside a type, a name starts where the others do.
         let at_right = kind.is_none() && self.places.numbers.get(column).copied().unwrap_or_default();
-        let cut = text_width(&name) >= MAX_WIDTH;
+        let kind_cut = (kind.as_ref()).is_some_and(|kind| pixels(text_width(kind)) > MAX_KIND);
+        let cut = (kind_cut || text_width(&name) >= MAX_WIDTH).then(|| match &kind {
+            Some(kind) => format!("{} {kind}", name_said(&name)),
+            None => name_said(&name),
+        });
         let arrow = self.sort.filter(|sort| sort.column == column).map(|sort| {
             let name = if sort.descending { "arrow-down" } else { "arrow-up" };
             icon(name, ARROW, FOREGROUND())
@@ -895,9 +900,7 @@ impl Grid {
                     .child(kind)
             }))
             .children(arrow)
-            .when(cut, |b| {
-                b.tooltip(tooltip::said(name_said(&name).into(), self.on_viewer))
-            });
+            .when_some(cut, |b, said| b.tooltip(tooltip::said(said.into(), self.on_viewer)));
         if column == self.picked.left {
             place(stop.button(heading, Some(press)).inset(), at, window, cx)
         } else {

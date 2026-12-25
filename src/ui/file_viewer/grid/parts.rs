@@ -20,7 +20,7 @@ use super::super::reader::{self, Failure};
 use super::super::sheets::Reading;
 use super::super::sort::Sort;
 use super::super::sqlite::UNREAD;
-use super::super::table::{PART, Table};
+use super::super::table::{Cell, Merged, PART, Table};
 use super::{Keys, Places, Rows, TablePane};
 
 /// How many rows above and below those in view are read before they are scrolled to.
@@ -42,8 +42,22 @@ pub(super) struct Parts {
     reading: Option<Reading>,
     /// Another order was asked for since the rows there are were read: they are read anew in it, from the first.
     anew: bool,
+    /// Where the cell picked is, its text and whether that is said in place of a value, once its row was let go of.
+    picked: Option<((usize, usize), String, bool)>,
     /// Why some of the rows are not shown.
     pub(super) said: Option<SharedString>,
+}
+
+impl Parts {
+    /// The cell `picked`, whose row was let go of.
+    pub(super) fn let_go_of(&self, picked: &Merged) -> Option<Cell<'_>> {
+        let (_, text, said) = (self.picked.as_ref()).filter(|(at, ..)| *at == (picked.top, picked.left))?;
+        Some(Cell {
+            text,
+            said: *said,
+            ..Cell::default()
+        })
+    }
 }
 
 /// The parts that are read, by their numbers: which of the table's rows each is. One that could not be read has none.
@@ -86,6 +100,7 @@ impl TablePane {
                 bytes,
                 reading: None,
                 anew: false,
+                picked: None,
                 said: None,
             }),
             // No other is read whole, and the rows are put into this one while nothing else has it.
@@ -99,6 +114,22 @@ impl TablePane {
         if let Some(parts) = &mut self.parts {
             parts.reading = None;
         }
+    }
+
+    /// Lets go of its rows, but for the text of the cell picked: those in view are read again as it is drawn.
+    pub(in crate::ui::file_viewer) fn let_go(&mut self) {
+        let picked = self.picked();
+        let cell = self.picked_cell();
+        let kept = ((picked.top, picked.left), cell.text.to_owned(), cell.said);
+        let (Rows::Read(shown), Some(parts)) = (&mut self.rows, &mut self.parts) else {
+            return;
+        };
+        parts.picked = Some(kept);
+        Rc::make_mut(shown).0.clear();
+        Arc::make_mut(&mut self.table).keep_heading();
+        // They are of other rows from now on.
+        self.drawn.spans.borrow_mut().clear();
+        *self.drawn.picked.borrow_mut() = None;
     }
 
     /// Reads the rows in the order asked for now: false of a table that is not read a part at a time.
@@ -150,7 +181,7 @@ impl TablePane {
     }
 
     fn part_read(&mut self, part: usize, read: Result<Contents, Failure>, cx: &mut Context<Self>) {
-        let (Rows::Read(shown), Some(parts)) = (&mut self.rows, &mut self.parts) else {
+        let Some(parts) = &mut self.parts else {
             return;
         };
         parts.reading = None;
@@ -163,24 +194,23 @@ impl TablePane {
             Ok(Contents::Refused(why)) => (Table::default(), Some(why.into())),
             Ok(_) | Err(_) => (Table::default(), Some(UNREAD.into())),
         };
-        let shown = Rc::make_mut(shown);
-        let table = Arc::make_mut(&mut self.table);
+        if anew || self.table.size() + rows.size() > MAX_KEPT {
+            self.let_go();
+        }
+        let (Rows::Read(shown), Some(parts)) = (&mut self.rows, &mut self.parts) else {
+            return;
+        };
         if anew {
             // Until now, the rows were those of the order before.
             parts.said = None;
+            parts.picked = None;
             self.picked.0 = 0;
             self.text_scroll.set_offset(Point::default());
             self.scroll.set_offset(point(self.scroll.offset().x, px(0.)));
             self.drawn.left.set(0.);
         }
-        if anew || table.size() + rows.size() > MAX_KEPT {
-            table.keep_heading();
-            shown.0.clear();
-            // They are of other rows now.
-            self.drawn.spans.borrow_mut().clear();
-            *self.drawn.picked.borrow_mut() = None;
-        }
-        shown.0.insert(part, table.append(rows));
+        let rows = Arc::make_mut(&mut self.table).append(rows);
+        Rc::make_mut(shown).0.insert(part, rows);
         parts.said = said.or(parts.said.take());
         let places = Places::of(&self.table, self.places.rows, &self.kinds);
         let offset = self.scroll.offset();
