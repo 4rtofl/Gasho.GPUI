@@ -13,7 +13,7 @@ license = "MPL-2.0"
 [dependencies]
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
-egpui = "0.3.5"
+egpui = "0.3.7"
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
@@ -108,7 +108,7 @@ embed-resource = "3.0.12"
 
 [dev-dependencies]
 # The tests read what egpui's hover colors were lit as (`egpui::hover::seen`) and how many frames they asked for.
-egpui = { version = "0.3.5", features = ["test-support"] }
+egpui = { version = "0.3.7", features = ["test-support"] }
 gpui = { version = "0.3.0", features = ["test-support"] }
 # The tests look for the app's symbols in the fonts of the web's app (src/ui/fonts.rs): the version already in Cargo.lock.
 ttf-parser = "0.25"
@@ -149,6 +149,3 @@ strip = "none"
 # wasm-bindgen reads what the linker would strip; scripts/web.ts drops the rest with wasm-opt.
 [profile.web.package.gasho-gpui]
 strip = "none"
-
-[patch.crates-io]
-egpui = { git = "https://github.com/4rtofl/EGPUI", rev = "b3efc2583a1b24f2077d82de9d558db7940b8e28" }
