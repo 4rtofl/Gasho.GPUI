@@ -1080,6 +1080,10 @@ impl UpdateAll {
 pub const WEB_PART_NOTE: &str =
     "画面に足す部分は、Gasho のデスクトップ版では動きません（ブラウザーの Gasho で使えます）。";
 
+/// What it says instead of one with no web part, whose views are of components alone (plugin API 2,
+/// `wasm.contributes`): only Gasho Canary draws those (4rtofl/Gasho.GPUI#852 (10)).
+pub const COMPONENT_VIEWS_NOTE: &str = "画面に足す部分は、この Gasho では動きません（Gasho Canary で使えます）。";
+
 /// The tabs of the grid of cards (gasho-web's `PluginTab`): what is installed, the catalog (installed or not), and what
 /// can be updated now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1329,7 +1333,7 @@ pub enum Tone {
 
 /// What is to know of a plugin, most pressing first (gasho-web's `statusOf`): why it cannot be used, what stands in its
 /// way, that it is disabled or being developed. A card shows the first; the detail shows them all. `machines`: the ids
-/// of the working servers; `note`: [`plugin_note`]'s; `web_unused`: its web part is not run here.
+/// of the working servers; `note`: [`plugin_note`]'s; `web_unused`: what it adds to the screens is not shown here.
 pub fn status_of(
     entry: &PluginEntry,
     machines: &[&str],
@@ -1373,7 +1377,12 @@ pub fn status_of(
         out.push(("開発中（リンクで入れたもの）".into(), Tone::Muted));
     }
     if web_unused && info.enabled {
-        out.push((WEB_PART_NOTE.into(), Tone::Muted));
+        let note = if info.manifest.web.is_some() {
+            WEB_PART_NOTE
+        } else {
+            COMPONENT_VIEWS_NOTE
+        };
+        out.push((note.into(), Tone::Muted));
     }
     out
 }

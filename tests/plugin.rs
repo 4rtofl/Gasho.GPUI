@@ -964,7 +964,8 @@ fn the_commands_of_the_parts_of_plugin_api_2_are_said_only_when_they_ask_to_run_
 }
 
 // Gasho Canary draws the views of a plugin's parts of plugin API 2 (the trial feature wasm-plugins): its card does not
-// say that what it adds to the screens does not run here (WEB_PART_NOTE). Gasho draws none, and says it as before.
+// say that what it adds to the screens does not run here. Gasho draws none, and says it (WEB_PART_NOTE,
+// COMPONENT_VIEWS_NOTE).
 #[test]
 fn only_gasho_canary_draws_the_views_of_the_parts_of_plugin_api_2() {
     let plugin = |wasm: Value| {

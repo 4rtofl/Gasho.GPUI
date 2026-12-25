@@ -1163,7 +1163,7 @@ mod tests {
     }
 
     /// 4rtofl/Gasho.GPUI#852 (10): where this app draws no view of a plugin's (Gasho), a plugin of components alone that
-    /// adds one to a screen says that this does not run here, as one with a web part does. In Gasho Canary it does not.
+    /// adds one to a screen says that this does not run here. In Gasho Canary it does not.
     #[test]
     fn a_plugin_of_components_alone_says_that_its_views_are_not_drawn_here() {
         let unused = |id: &str, manifest: Value| {
