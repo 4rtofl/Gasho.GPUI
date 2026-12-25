@@ -10,7 +10,6 @@ use gasho_gpui::file_text::format_bytes;
 use gasho_gpui::motion::{Tween, ease};
 use gpui::{
     AnimationExt, AnyElement, Context, Div, FontWeight, SharedString, Stateful, Window, div, prelude::*, px, relative,
-    rgba,
 };
 
 use super::super::anchored_list::{AnchoredList, Side};
@@ -27,8 +26,6 @@ use super::{Open, View, page, select};
 const MENU: f32 = 264.;
 /// What the bar has beside the address: its buttons, and the gaps.
 const BESIDE_ADDRESS: f32 = 156.;
-/// The text of a menu's items, as the other menus have it.
-const MENU_FG: u32 = 0xf5f5f5;
 
 /// What is under the bars.
 pub(super) enum Body<'a> {
@@ -662,12 +659,12 @@ pub(super) fn menu_row(id: String, name: &'static str, label: SharedString, enab
         .text_size(px(13.5))
         .line_height(px(20.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(MENU_FG))
+        .text_color(NEUTRAL_100())
         .when(enabled, |b| b.cursor_pointer())
         .when(!enabled, |b| b.opacity(0.4))
         .child(icon(name, 16., SUBTLE_FG()))
         .child(div().flex_1().min_w_0().truncate().child(label))
-        .hover_now(move |b| if enabled { b.bg(rgba(0xffffff0f)) } else { b })
+        .hover_now(move |b| if enabled { b.bg(SURFACE_HOVER()) } else { b })
 }
 
 /// 「その他」: how wide the page is laid out, and what is done with it.
@@ -683,7 +680,7 @@ fn menu(root: &Root, url: Option<String>, cx: &Context<Root>) -> impl IntoElemen
         rows.push(
             menu_row(format!("browser-width-{id}"), name, label.into(), true)
                 .when_some(wide.filter(|_| !picked), |b, wide| b.child(note(wide.into())))
-                .when(picked, |b| b.child(icon("check", 16., rgb(MENU_FG))))
+                .when(picked, |b| b.child(icon("check", 16., NEUTRAL_100())))
                 .on_click(cx.listener(move |root, _, _, cx| root.pick_page_width(width, cx)))
                 .into_any_element(),
         );
@@ -714,7 +711,7 @@ fn menu(root: &Root, url: Option<String>, cx: &Context<Root>) -> impl IntoElemen
             "cookie と保存したデータを消す".into(),
             true,
         )
-        .text_color(rgb(RED_400))
+        .text_color(DESTRUCTIVE())
         .on_click(cx.listener(|root, _, _, cx| root.ask_browser_data(cx)))
         .into_any_element(),
     );
