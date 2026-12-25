@@ -2140,7 +2140,7 @@ dependencies = [
 [[package]]
 name = "gasho-wasm-host"
 version = "0.1.0"
-source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=9724e001c2f3debee62f41fab0de18773802a6cf#9724e001c2f3debee62f41fab0de18773802a6cf"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=97722526891b4c5e5a999853ec8cdeabea7d38a7#97722526891b4c5e5a999853ec8cdeabea7d38a7"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
