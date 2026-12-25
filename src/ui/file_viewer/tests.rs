@@ -1683,22 +1683,19 @@ mod window {
 
     // As with the mouse alone: Tab goes on from the folder, not from the first button of the Viewer.
     #[test]
-    fn a_folder_folded_by_the_mouse_takes_the_keys_from_a_file_in_it() {
+    fn a_folder_folded_by_the_mouse_takes_the_keys_from_the_row_that_had_them() {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, archive);
         cx.update(|window, _| window.activate_window());
         sent(&root, cx, "/repo/a.zip");
         click(&root, cx, "sent-file-chip");
-        for (control, after) in [
-            ("viewer:archive-row-3", "viewer:archive-row-2"),
-            ("viewer:archive-save-3", "viewer:archive-row-2"),
-            ("viewer:archive-row-4", "viewer:archive-row-4"),
-        ] {
+        // Two of the file in it, which go with it, and one of a file after it.
+        for control in ["viewer:archive-row-3", "viewer:archive-save-3", "viewer:archive-row-4"] {
             tab_to(&root, cx, control);
             click(&root, cx, "file-viewer-entry images");
             assert!(!drawn(cx, "file-viewer-entry shot.png"));
-            assert_eq!(at(&root, cx), after, "from {control}");
+            assert_eq!(at(&root, cx), "viewer:archive-row-2", "from {control}");
             click(&root, cx, "file-viewer-entry images");
         }
     }
