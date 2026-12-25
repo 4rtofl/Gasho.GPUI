@@ -9,7 +9,9 @@
 use std::array::from_fn;
 use std::collections::HashMap;
 
+use image::GenericImageView;
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
 use super::{
     BROKEN, Hides, Look, MOST, Model, PART, Paint, Picture, Pixels, Read, Shape, TOO_FINE, UNPAINTED, WHITE, Wrap, unit,
@@ -24,6 +26,11 @@ const KNOWN: [&str; 5] = [
     "KHR_texture_transform",
 ];
 const KNOWN_MATERIALS: &str = "KHR_materials_";
+/// How much is seen through what all of the light goes through: what is left is what glass shows of itself.
+const CLEAR: f64 = 0.75;
+/// The most pixels of a picture that are read, of a larger one those at even steps: beside it, as it is in the file, there
+/// is no room for as many more.
+const MOST_PIXELS: usize = 1 << 25;
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -155,6 +162,17 @@ struct MaterialExtensions {
     /// The other way to tell a material, which some programs wrote alone before.
     #[serde(rename = "KHR_materials_pbrSpecularGlossiness")]
     glossiness: Option<Surface>,
+    #[serde(rename = "KHR_materials_unlit")]
+    unlit: Option<IgnoredAny>,
+    #[serde(rename = "KHR_materials_transmission")]
+    transmission: Option<Transmission>,
+}
+
+/// How much of the light goes through it, as through glass.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Transmission {
+    transmission_factor: f32,
 }
 
 #[derive(Default, Deserialize)]
@@ -709,6 +727,16 @@ impl<'a> Glb<'a> {
         images: &mut Vec<usize>,
     ) -> Read<Paint> {
         let [red, green, blue, hides] = color.map(f64::from);
+        let extensions = material.map(|material| &material.extensions);
+        let mode = material.and_then(|material| material.alpha_mode.as_deref());
+        // What is cut through is there or not.
+        let clear = extensions
+            .and_then(|extensions| extensions.transmission.as_ref())
+            .filter(|_| mode != Some("MASK"))
+            .map_or(0., |through| {
+                f64::from(through.transmission_factor).clamp(0., 1.) * CLEAR
+            });
+        let hides = hides * (1. - clear);
         let mut paint = Paint {
             color: [on_screen(red), on_screen(green), on_screen(blue), hides.clamp(0., 1.)]
                 .map(|channel| channel as f32),
@@ -716,11 +744,13 @@ impl<'a> Glb<'a> {
             wrap: [Wrap::Repeat; 2],
             sharp: false,
             both_sides: material.is_some_and(|material| material.double_sided),
-            hides: match material.and_then(|material| material.alpha_mode.as_deref()) {
+            hides: match mode {
                 Some("MASK") => Hides::From(material.and_then(|material| material.alpha_cutoff).unwrap_or(0.5)),
                 Some("BLEND") => Hides::Partly,
+                _ if clear > 0. => Hides::Partly,
                 _ => Hides::All,
             },
+            unlit: extensions.is_some_and(|extensions| extensions.unlit.is_some()),
         };
         if let Some(texture) = texture {
             let texture = get(&self.document.textures, texture.index)?;
@@ -788,13 +818,16 @@ impl<'a> Glb<'a> {
 
     fn picture(&self, image: usize) -> Option<Pixels> {
         let view = self.document.images.get(image)?.buffer_view?;
-        let picture = image::load_from_memory(self.view(view).ok()?.0).ok()?.into_rgba8();
-        let (width, height) = picture.dimensions();
-        (width > 0 && height > 0).then(|| Pixels {
-            width: width as usize,
-            height: height as usize,
-            colors: picture.pixels().map(|pixel| pixel.0).collect(),
-        })
+        let picture = image::load_from_memory(self.view(view).ok()?.0).ok()?;
+        let sides = <[u32; 2]>::from(picture.dimensions());
+        let left = |step: u32| sides.map(|side| side.div_ceil(step) as usize);
+        let step = (1..).find(|&step| left(step).iter().product::<usize>() <= MOST_PIXELS)?;
+        let [width, height] = left(step);
+        let mut colors = Vec::with_capacity(width * height);
+        for y in (0..sides[1]).step_by(step as usize) {
+            colors.extend((0..sides[0]).step_by(step as usize).map(|x| picture.get_pixel(x, y).0));
+        }
+        (!colors.is_empty()).then_some(Pixels { width, height, colors })
     }
 }
 

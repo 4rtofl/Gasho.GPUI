@@ -22,6 +22,8 @@ const TURN: f32 = 0.01;
 const LIGHT: [f32; 3] = [-0.45, 0.65, 0.61];
 /// How light it is where none comes.
 const SHADE: f32 = 0.3;
+/// What is seen of black, as its surface gives back some of the light: on the dark of the window it would tell no form.
+const BLACK: f32 = 0.3 * 255.;
 /// How many triangles are drawn before it is looked whether the picture is still wanted.
 const LOOK: usize = 4096;
 /// What hides at least this much hides all, but for rounding.
@@ -34,8 +36,8 @@ pub(in crate::ui::file_viewer) struct View {
     yaw: f32,
     pitch: f32,
     zoom: f32,
-    /// How far its middle is from the box's, to the right and down. 1 is as far as it reaches before it is zoomed.
-    pan: [f32; 2],
+    /// The place in it that is in the middle of the box, about which it is turned.
+    about: [f32; 3],
 }
 
 impl View {
@@ -43,7 +45,7 @@ impl View {
         yaw: 0.,
         pitch: 0.,
         zoom: 1.,
-        pan: [0.; 2],
+        about: [0.; 3],
     };
     pub(in crate::ui::file_viewer) const TOP: Self = Self {
         pitch: FRAC_PI_2,
@@ -55,11 +57,11 @@ impl View {
         ..Self::FRONT
     };
 
-    /// How a model of `size` is looked at first: from the front, or, where next to nothing of it is seen from there, as
-    /// of a floor, from where the most is.
+    /// How a model of `size` is looked at first: from the front, or, where little of it is seen from there, as of a plate
+    /// that lies, from where the most is.
     pub(in crate::ui::file_viewer) fn first([width, height, depth]: [f64; 3]) -> Self {
         let (top, side) = (width * depth, height * depth);
-        if width * height * 100. >= top.max(side) {
+        if width * height * 10. >= top.max(side) {
             Self::FRONT
         } else if top >= side {
             Self::TOP
@@ -81,13 +83,24 @@ impl View {
     /// get smaller than it fits, nor leaves the box.
     pub(in crate::ui::file_viewer) fn zoomed(self, factor: f32, at: [f32; 2], size: [f32; 2]) -> Self {
         let zoom = (self.zoom * factor).clamp(1., MOST_ZOOM);
-        let by = zoom / self.zoom;
-        let reach = reach(size);
-        let pan = from_fn(|axis| {
-            let at = at[axis] / reach;
-            (at - (at - self.pan[axis]) * by).clamp(1. - zoom, zoom - 1.)
-        });
-        Self { zoom, pan, ..self }
+        // What is there stays there, as what is in the middle goes toward it.
+        let nearer = (1. / self.zoom - 1. / zoom) / reach(size);
+        let toward = self.unturned([at[0] * nearer, -at[1] * nearer]);
+        let about: [f32; 3] = from_fn(|axis| self.about[axis] + toward[axis]);
+        let (far, most) = (dot(about, about).sqrt(), 1. - 1. / zoom);
+        let about = if far > most {
+            about.map(|side| side * (most / far))
+        } else {
+            about
+        };
+        Self { zoom, about, ..self }
+    }
+
+    /// The way in the model that is seen as one so far to the right and up.
+    fn unturned(&self, [right, up]: [f32; 2]) -> [f32; 3] {
+        let ((sin, cos), (dip, level)) = (self.yaw.sin_cos(), self.pitch.sin_cos());
+        let near = -dip * up;
+        [cos * right - sin * near, level * up, sin * right + cos * near]
     }
 }
 
@@ -109,24 +122,26 @@ struct Camera {
     /// The sine and the cosine of each.
     yaw: (f32, f32),
     pitch: (f32, f32),
-    /// How many samples a model reaches from its middle, which is here.
+    /// How many samples a model reaches from its middle.
     reach: f32,
+    /// The place in it that is in the middle of the picture, which is here.
+    about: [f32; 3],
     middle: [f32; 2],
 }
 
 impl Camera {
     fn new(view: View, frame: Frame) -> Self {
         let size = [frame.width, frame.height].map(|side| (side * frame.smooth) as f32);
-        let reach = reach(size);
         Self {
             yaw: view.yaw.sin_cos(),
             pitch: view.pitch.sin_cos(),
-            reach: reach * view.zoom,
-            middle: from_fn(|axis| size[axis] / 2. + view.pan[axis] * reach),
+            reach: reach(size) * view.zoom,
+            about: view.about,
+            middle: size.map(|side| side / 2.),
         }
     }
 
-    /// `point` as it is seen: to the right, up and near.
+    /// The way `[x, y, z]` in the model as it is seen: to the right, up and near.
     fn turned(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
         let ((sin, cos), (dip, level)) = (self.yaw, self.pitch);
         let (x, z) = (cos * x + sin * z, cos * z - sin * x);
@@ -135,8 +150,14 @@ impl Camera {
 
     /// The sample `point` is in, to the right and down, and how near it is.
     fn sample(&self, point: [f32; 3]) -> [f32; 3] {
-        let [x, y, z] = self.turned(point).map(|side| side * self.reach);
+        let [x, y, z] = self.turned(minus(point, self.about)).map(|side| side * self.reach);
         [self.middle[0] + x, self.middle[1] - y, z]
+    }
+
+    /// How much farther a triangle is than where it is, when its `back` is seen: that of what has a paint on its front
+    /// alone is behind all the rest, seen where there is nothing else.
+    fn behind(&self, paint: &Paint, back: bool) -> f32 {
+        if back && !paint.both_sides { self.reach * 4. } else { 0. }
     }
 }
 
@@ -164,7 +185,7 @@ pub(in crate::ui::file_viewer) fn draw(
     });
 
     let samples = &samples;
-    let seen_through = &seen_through(model, samples);
+    let seen_through = &seen_through(model, camera, samples);
     let mut picture = vec![0; frame.width * frame.height * 4];
     let rows = frame.height.div_ceil(threads);
     let drawn = std::thread::scope(|scope| {
@@ -195,22 +216,27 @@ pub(in crate::ui::file_viewer) fn draw(
 
 /// The triangles something may be seen through, how near each is and its paint: the farthest first, for each to be drawn
 /// over those behind it.
-fn seen_through<'a>(model: &'a Model, samples: &[[f32; 3]]) -> Vec<(f32, &'a Paint, [u32; 3])> {
+fn seen_through<'a>(model: &'a Model, camera: &Camera, samples: &[[f32; 3]]) -> Vec<(f32, &'a Paint, [u32; 3])> {
     let mut found = Vec::new();
     let mut start = 0;
     for part in &model.parts {
         let triangles = &model.triangles[start..start + part.count];
         start += part.count;
         if part.paint.hides == Hides::Partly {
-            found.extend(triangles.iter().map(|triangle| {
-                let near: f32 = triangle.iter().map(|&corner| samples[corner as usize][2]).sum();
-                (near, &part.paint, *triangle)
+            found.extend(triangles.iter().filter_map(|triangle| {
+                let corners = triangle.map(|corner| samples[corner as usize]);
+                let (_, back) = facing(corners)?;
+                let near = corners.iter().map(|corner| corner[2]).sum::<f32>() / 3.;
+                Some((near - camera.behind(&part.paint, back), &part.paint, *triangle))
             }));
         }
     }
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
     found
 }
+
+/// How near what is seen at a sample is where that is the back alone of what is seen through and has one side.
+const BACK: f32 = f32::MIN;
 
 /// Rows of samples.
 struct Band {
@@ -378,13 +404,9 @@ impl Band {
         let Some((facing, back)) = facing(corners) else {
             return;
         };
-        // The back of what has a paint on its front alone is behind all the rest: seen where there is nothing else.
-        let behind = if back && !paint.both_sides {
-            camera.reach * 4.
-        } else {
-            0.
-        };
-        let shades: [[f32; 4]; 3] = numbers.map(|number| {
+        let behind = camera.behind(paint, back);
+        // Its color, how much it hides, and how much light it has.
+        let shades: [[f32; 5]; 3] = numbers.map(|number| {
             let normal = model.normals.get(number).filter(|normal| **normal != [0.; 3]);
             // The side that is seen is lit, whichever the file says it is.
             let normal = normal.map_or(facing, |normal| {
@@ -396,13 +418,11 @@ impl Band {
                 }
             });
             let color = model.colors.get(number).copied().unwrap_or(WHITE);
-            let light = light(normal);
-            from_fn(|channel| {
-                let amount = paint.color[channel] * f32::from(color[channel]);
-                if channel < 3 { amount * light } else { amount / 255. }
-            })
+            let light = if paint.unlit { 1. } else { light(normal) };
+            let [red, green, blue, hides] = from_fn(|channel| paint.color[channel] * f32::from(color[channel]));
+            [red, green, blue, hides / 255., light]
         });
-        let shade = (shades[0] != shades[1] || shades[0] != shades[2]).then(|| Spread::<4>::new(corners, shades));
+        let shade = (shades[0] != shades[1] || shades[0] != shades[2]).then(|| Spread::<5>::new(corners, shades));
         let picture = paint.picture.map(|picture| {
             let places = numbers.map(|number| model.places[number]);
             let picture = &model.pictures[picture];
@@ -424,14 +444,32 @@ impl Band {
                 if near <= self.nearest[at] {
                     continue;
                 }
-                let mut color = shade.as_ref().map_or(shades[0], |shade| shade.at(x, y));
+                let [red, green, blue, hides, light] = shade.as_ref().map_or(shades[0], |shade| shade.at(x, y));
+                let mut color = [red, green, blue, hides];
                 if let Some((picture, sharp, place)) = &picture {
                     let picture = picture.at(place.at(x, y), paint.wrap, *sharp);
                     color = from_fn(|channel| color[channel] * picture[channel]);
                 }
+                if !paint.unlit {
+                    let most = color[0].max(color[1]).max(color[2]);
+                    let back = (BLACK - most * (BLACK / 127.5)).max(0.);
+                    for channel in &mut color[..3] {
+                        *channel = (*channel + back) * light;
+                    }
+                }
                 match paint.hides {
                     Hides::Partly if seen_through => {
-                        self.colors[at] = over(self.colors[at], color);
+                        // The front of what has one side is seen in place of its back, and not over it.
+                        let under = if behind == 0. && self.nearest[at] == BACK {
+                            self.nearest[at] = f32::NEG_INFINITY;
+                            [0; 4]
+                        } else {
+                            self.colors[at]
+                        };
+                        self.colors[at] = over(under, color);
+                        if behind > 0. {
+                            self.nearest[at] = BACK;
+                        }
                         continue;
                     }
                     Hides::Partly if color[3] < SOLID => continue,

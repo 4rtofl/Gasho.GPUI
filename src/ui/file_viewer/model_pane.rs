@@ -169,7 +169,7 @@ impl ModelPane {
 
     pub(super) fn render(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
         let root = cx.entity().downgrade();
-        let dragged = self.drag.is_some().then(|| root.clone());
+        let dragged = root.clone();
         div()
             .id("file-viewer-model")
             .debug_selector(|| "file-viewer-model".into())
@@ -198,12 +198,10 @@ impl ModelPane {
                             let _ = root.update(cx, |this, cx| this.viewed_model_laid_out(bounds, device, cx));
                         });
                     },
-                    // Wherever the pointer goes in the window, until the button is let go of.
+                    // Wherever the pointer goes in the window, until the button is let go of: that may come before the
+                    // window has drawn that it went down.
                     move |_, _, window, _| {
-                        let Some(root) = dragged else {
-                            return;
-                        };
-                        let moved = root.clone();
+                        let moved = dragged.clone();
                         window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                             if phase.bubble() {
                                 let _ = moved.update(cx, |this, cx| this.drag_viewed_model(event, cx));
@@ -211,8 +209,7 @@ impl ModelPane {
                         });
                         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                             if phase.bubble() && event.button == MouseButton::Left {
-                                let _ =
-                                    root.update(cx, |this, cx| this.change_viewed_model(cx, |pane| pane.drag = None));
+                                let _ = dragged.update(cx, |this, cx| this.let_go_of_viewed_model(cx));
                             }
                         });
                     },
@@ -313,7 +310,20 @@ impl Root {
         }
     }
 
+    fn viewed_model_dragged(&mut self) -> bool {
+        self.viewed_model().is_some_and(|pane| pane.drag.is_some())
+    }
+
+    fn let_go_of_viewed_model(&mut self, cx: &mut Context<Self>) {
+        if self.viewed_model_dragged() {
+            self.change_viewed_model(cx, |pane| pane.drag = None);
+        }
+    }
+
     fn drag_viewed_model(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !self.viewed_model_dragged() {
+            return;
+        }
         self.change_viewed_model(cx, |pane| {
             // Let go of outside the window.
             if event.pressed_button != Some(MouseButton::Left) {

@@ -433,11 +433,12 @@ impl Root {
                     return;
                 };
                 panel.at = PanelFileAt::Readable;
-                // Not over what was opened meanwhile.
+                // Not over what was opened meanwhile, nor over what is being written in the file.
                 if matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     && this.palette.is_none()
                     && this.menu.is_none()
                     && !this.modal_open()
+                    && this.panel_file_input().is_none()
                     && this.detail_ref().is_some_and(|detail| !detail.viewing())
                 {
                     this.open_file_viewer(full, remote_file_name(&path).to_owned(), Some(size), cx);

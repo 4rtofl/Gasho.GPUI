@@ -8,7 +8,7 @@
 use std::array::from_fn;
 use std::collections::HashMap;
 
-use super::{BROKEN, Model, PLAIN, Read, Shape, UNPAINTED, lines, three, unmarked};
+use super::{BROKEN, Model, PLAIN, Read, Shape, UNPAINTED, lines, three, unmarked, upright};
 
 /// Before the triangles of one in bytes: 80 bytes of anything, and how many they are.
 const HEAD: usize = 84;
@@ -76,9 +76,9 @@ fn read_text(text: &[u8], shape: &mut Shape, known: &mut Known) -> Read<()> {
 
 fn add(corners: [[f32; 3]; 3], shape: &mut Shape, known: &mut Known) -> Read<()> {
     let mut triangle = [0; 3];
-    for (number, [x, y, z]) in triangle.iter_mut().zip(corners) {
+    for (number, corner) in triangle.iter_mut().zip(corners) {
         // -0 is 0.
-        let point = [x, z, -y].map(|at| at + 0.);
+        let point = upright(corner).map(|at| at + 0.);
         let bits = point.map(f32::to_bits);
         *number = match known.get(&bits) {
             Some(&number) => number,

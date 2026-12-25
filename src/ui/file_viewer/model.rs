@@ -17,6 +17,7 @@ mod stl;
 mod tests;
 
 use std::array::from_fn;
+use std::ops::Neg;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -27,7 +28,7 @@ use super::formats::Contents;
 /// (`reader.rs`), less a little. A million triangles fit, also when no two have a corner in common.
 const MOST: usize = 49_000_000;
 /// What a part takes of it.
-const PART: usize = 150;
+const PART: usize = 160;
 /// How much shorter than the longest side of a model another is that only rounding made.
 const ROUNDING: f64 = 1e-6;
 
@@ -86,6 +87,8 @@ struct Paint {
     hides: Hides,
     /// It is on both sides of the surface, and not only on that from which its corners go around to the left.
     both_sides: bool,
+    /// No light changes it.
+    unlit: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -114,6 +117,7 @@ const PLAIN: Paint = Paint {
     hides: Hides::All,
     // An stl and an obj go around either way.
     both_sides: true,
+    unlit: false,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -296,6 +300,11 @@ fn lines(text: &[u8]) -> impl Iterator<Item = impl Iterator<Item = &[u8]>> {
 fn three<'a>(words: &mut impl Iterator<Item = &'a [u8]>) -> Option<[f64; 3]> {
     let mut number = || std::str::from_utf8(words.next()?).ok()?.parse::<f64>().ok();
     Some([number()?, number()?, number()?])
+}
+
+/// A place of a program that has z up, with y up.
+fn upright<T: Neg<Output = T>>([x, y, z]: [T; 3]) -> [T; 3] {
+    [x, z, -y]
 }
 
 fn minus(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
