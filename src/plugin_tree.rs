@@ -705,6 +705,19 @@ impl Tree {
         Ok(Tree { nodes })
     }
 
+    /// What the button `id` asks the person before its event is sent (its `confirm`): none for one that does not ask,
+    /// that asks nothing, or that cannot be pressed.
+    pub fn confirm_of(&self, id: NodeId) -> Option<&str> {
+        match self.nodes.get(id).map(|n| &n.part) {
+            Some(Part::Button {
+                confirm: Some(text),
+                disabled: false,
+                ..
+            }) if !text.is_empty() => Some(text),
+            _ => None,
+        }
+    }
+
     /// The root: the last node.
     pub fn root(&self) -> Option<NodeId> {
         self.nodes.len().checked_sub(1)

@@ -12,6 +12,8 @@ mod data_table;
 #[cfg(all(test, target_os = "linux"))]
 mod window_tests;
 
+pub(super) use data_table::searched as table_searched;
+
 use std::time::Duration;
 
 use gasho_gpui::reply_visual::{LANG, Read, Visual};

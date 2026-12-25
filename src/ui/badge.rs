@@ -12,8 +12,10 @@ use gasho_gpui::worktree::shown_status;
 use gpui::{AnyElement, ElementId, Rgba, SharedString, div, prelude::*, px};
 
 use super::anim::Slots;
+use super::icons::icon;
 use super::theme::{
-    AMBER, AMBER_400, EMERALD, EMERALD_400, NEUTRAL_300, NEUTRAL_400, NEUTRAL_800, Ping, alpha, state_dot,
+    AMBER, AMBER_400, EMERALD, EMERALD_400, NEUTRAL_300, NEUTRAL_400, NEUTRAL_800, Ping, RED_200, RED_400, RED_500,
+    alpha, state_dot,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +23,7 @@ pub(super) enum Tone {
     Neutral,
     Success,
     Warning,
+    Danger,
 }
 
 impl Tone {
@@ -30,6 +33,7 @@ impl Tone {
             Self::Neutral => (NEUTRAL_800(), NEUTRAL_300(), NEUTRAL_400()),
             Self::Success => (alpha(EMERALD, 0x1a), rgb(EMERALD_400), rgb(EMERALD)),
             Self::Warning => (alpha(AMBER, 0x1a), rgb(AMBER_400), rgb(AMBER)),
+            Self::Danger => (alpha(RED_500, 0x29), rgb(RED_200), rgb(RED_400)),
         }
     }
 }
@@ -59,10 +63,17 @@ pub(super) fn badge(
 
 /// A session's state as gasho-web's `StatusBadge` shows it: working and idle by a dot 10 across alone, in a place as
 /// high as a badge, which pings while the session works; waiting for an answer, a state not known and a session coming
-/// back by their words in a badge, whose dot pings while the session waits or comes back. Its dots ping `over` the
-/// layer of the cached view it is in; `id` names them.
-pub(super) fn status_badge(id: impl Into<ElementId>, s: &SessionInfo, over: &Slots) -> AnyElement {
+/// back by their words in a badge, whose dot pings while the session waits or comes back. One an error stopped
+/// (`failed`, [`Machines::stopped_by_error`](gasho_gpui::state::Machines::stopped_by_error)) is told by a badge too,
+/// with the mark of an error for its dot. Its dots ping `over` the layer of the cached view it is in; `id` names them.
+pub(super) fn status_badge(id: impl Into<ElementId>, s: &SessionInfo, failed: bool, over: &Slots) -> AnyElement {
     let id = id.into();
+    if failed {
+        let mark = icon("circle-alert", 12., Tone::Danger.colors().2).debug_selector(|| "status-failed".into());
+        return badge(id, Tone::Danger, None, "エラー".into(), None)
+            .dot_element(mark)
+            .into_any_element();
+    }
     let words = |tone, ping, words: &'static str| {
         badge(id.clone(), tone, Some(ping), words.into(), Some(over)).into_any_element()
     };

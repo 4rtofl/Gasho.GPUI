@@ -61,6 +61,7 @@ pub fn shown() -> bool {
 
 /// Whether the system's titlebar is hidden: on Windows, where the app's is always [`shown`]. Elsewhere [`VARIABLE`]
 /// draws the app's under the system's, which is kept.
+#[cfg(not(target_family = "wasm"))]
 pub fn hides_system_titlebar() -> bool {
     cfg!(target_os = "windows") && shown()
 }

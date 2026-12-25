@@ -6,6 +6,7 @@
 //! column in the middle, the message box floating under it, and the footer.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
 use gasho_gpui::image_view::{self, is_attached_image};
@@ -34,7 +35,9 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use web_time::Instant;
 
 use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
@@ -450,7 +453,6 @@ pub struct UnsentView {
     pub count: usize,
     /// The first has a text, or files the box takes now: 入力欄に戻す is enabled.
     pub can_put_back: bool,
-    pub unread: bool,
 }
 
 /// What the "/" list shows (gasho-web's `matches` and `commandsNote`): the skills the name typed could be, each with
@@ -478,8 +480,7 @@ pub struct View<'a> {
     /// The emoji the ":" list shows, while it shows, and how long the name typed is (to underline it in theirs).
     pub emoji: Option<(Vec<emoji::Match>, usize)>,
     pub pending: &'a [Pending],
-    /// The inputs of the open session that may not have been sent ([`super::Unsent`]): how many, whether the first has
-    /// a text to put back, and whether it was sent before the first entry of the conversation read.
+    /// The inputs of the open session that may not have been sent ([`super::Unsent`]).
     pub unsent: Option<UnsentView>,
     pub outside_banner: Option<OutsideBanner>,
     /// The field of the list of the turns: the conversation shows a turn at a time where it has its turns (the session
@@ -654,7 +655,10 @@ pub(super) fn render_conversation(
             )
         });
     if paged {
-        return conversation.child(composer);
+        return match super::touch::prompt::area() {
+            Some(area) => conversation.relative().child(area).child(composer),
+            None => conversation.child(composer),
+        };
     }
     let known = detail.composer_height;
     let root = cx.entity().downgrade();
@@ -676,7 +680,8 @@ pub(super) fn render_conversation(
                 .left_0()
                 .right(px(THICKNESS))
                 .bottom_0()
-                .block_mouse_except_scroll(),
+                .block_mouse_except_scroll()
+                .on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation)),
         )
         .child(behind_composer())
         .child(composer)
@@ -696,7 +701,10 @@ pub(super) fn render_conversation(
             .absolute()
             .inset_0(),
         );
-    conversation.relative().child(footer)
+    conversation
+        .relative()
+        .children(super::touch::prompt::area())
+        .child(footer)
 }
 
 /// How far the conversation goes on under the message box's top: [`PAGE_UNDER_COMPOSER`] while it is shown in pages
@@ -855,7 +863,7 @@ pub(super) fn render_transcript_area(
             )
             .into_any_element()
         }
-        None => render_transcript(detail, view, files, scale, clock, cx).into_any_element(),
+        None => render_transcript(detail, view, files, offline(live), scale, clock, cx).into_any_element(),
     }
 }
 
@@ -949,6 +957,9 @@ enum InPlace {
     /// Why the latest page could not be read, with a button to ask for it again.
     Failed(String),
     Note(&'static str),
+    /// Not asked for while the working server is offline, which the note at the end of the conversation says
+    /// ([`offline_note`]): it is read once that connects.
+    Offline,
 }
 
 fn in_place_of_entries(detail: &Detail, online: bool, pending: bool) -> Option<InPlace> {
@@ -957,11 +968,11 @@ fn in_place_of_entries(detail: &Detail, online: bool, pending: bool) -> Option<I
     if let Some(error) = detail.transcript_error.as_ref().filter(|_| none) {
         return Some(InPlace::Failed(format!("会話を読み込めませんでした：{error}")));
     }
+    if !transcript.loaded && detail.loading.is_none() && !online {
+        return Some(InPlace::Offline);
+    }
     Some(InPlace::Note(
-        if !transcript.loaded && detail.loading.is_none() && !online {
-            // Not asked for while offline: it is read once the working server connects.
-            "working server がオフラインなので、会話を読めません。つながったら読み込みます。"
-        } else if !transcript.loaded || (detail.loading.is_some() && none) {
+        if !transcript.loaded || (detail.loading.is_some() && none) {
             "読み込み中…"
         } else if none && !pending {
             "まだ会話がありません"
@@ -969,6 +980,43 @@ fn in_place_of_entries(detail: &Detail, online: bool, pending: bool) -> Option<I
             return None;
         },
     ))
+}
+
+/// The name of the open session's working server while that is offline.
+pub(super) fn offline(live: &Live) -> Option<&str> {
+    let (machine, _) = live.open_session().filter(|(machine, _)| !machine.connected)?;
+    Some(&machine.name)
+}
+
+/// What the conversation says of its working server, `name`, being offline.
+fn offline_said(name: &str) -> String {
+    format!("working server「{name}」がオフラインです。つながったら、続きを読み込みます。")
+}
+
+/// [`offline_said`] at the end of the conversation, shown whole or a turn at a time: the one place of the session's
+/// screen that says it (4rtofl/Gasho.Epic#1751).
+pub(super) fn offline_note(name: &str) -> gpui::Div {
+    div()
+        .debug_selector(|| "offline-note".into())
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .px(px(14.))
+        .py(px(10.))
+        .rounded(px(14.))
+        .border_1()
+        .border_color(border())
+        .bg(SURFACE())
+        .text_size(px(13.))
+        .line_height(px(20.))
+        .text_color(MUTED_FG())
+        .child(
+            div()
+                .flex_none()
+                .mt(px(2.))
+                .child(icon("circle-alert", 16., MUTED_FG())),
+        )
+        .child(div().min_w_0().child(offline_said(name)))
 }
 
 /// Why the conversation could not be read, while entries are on screen: an older page, or the conversation read again.
@@ -1016,6 +1064,7 @@ fn render_transcript(
     detail: &Detail,
     view: &TranscriptView<'_>,
     files: Files,
+    offline: Option<&str>,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
@@ -1088,7 +1137,7 @@ fn render_transcript(
                     |this, _, cx| this.reload(cx),
                 )),
             Some(InPlace::Note(said)) => note(said),
-            None => div(),
+            Some(InPlace::Offline) | None => div(),
         }
     };
     let entries = &transcript.entries;
@@ -1136,7 +1185,7 @@ fn render_transcript(
         .track_scroll(&detail.scroll)
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .flex()
         .flex_col()
         .items_center()
@@ -1256,6 +1305,7 @@ fn render_transcript(
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
+        .children(offline.map(|name| column(offline_note(name)).flex_none()))
         // `pb-12` under the rows, and the message box over the end of the conversation.
         .child(div().flex_none().h(px(32.) + detail.composer_height))
         .scrollbars()
@@ -1399,7 +1449,8 @@ fn render_sent_prompts(
                     .bounds_for_item(row)
                     .expect("sent prompt is a transcript row");
                 (row.top() - viewport.top(), row.bottom() - viewport.top())
-            });
+            })
+            .filter(|_| !super::touch::prompt::fills());
             if reading.is_none() && open {
                 let root = root.clone();
                 cx.defer(move |cx| {
@@ -1506,7 +1557,9 @@ fn render_sent_prompts(
             window.defer_draw(
                 overlay,
                 point(bounds.left() + (bounds.size.width - width) / 2., pill_top),
-                1,
+                // On a device used by touch, what opens over the message box reaches it once the keyboard is up, and is
+                // drawn over it.
+                if super::touch::on() { 0 } else { 1 },
                 None,
             );
 
@@ -1516,13 +1569,13 @@ fn render_sent_prompts(
             // Radix's menu, `sideOffset={6}` under the pill and `align="center"` on it, kept 12px inside the window
             // (`collisionPadding={12}`): `w-[min(36rem,calc(100vw-24px))]`,
             // `max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))]`.
-            let window_size = window.viewport_size();
-            let menu_width = px(576.).min(window_size.width - px(24.)).max(px(0.));
+            let seen = super::touch::visible(window);
+            let menu_width = px(576.).min(seen.size.width - px(24.)).max(px(0.));
             let menu_top = pill_top + pill_height + px(6.);
-            let max_height = px(384.).min(window_size.height - menu_top - px(12.)).max(px(0.));
+            let max_height = px(384.).min(seen.bottom() - menu_top - px(12.)).max(px(0.));
             let menu_left = (bounds.left() + (bounds.size.width - menu_width) / 2.)
-                .min(window_size.width - px(12.) - menu_width)
-                .max(px(12.));
+                .min(seen.right() - px(12.) - menu_width)
+                .max(seen.left() + px(12.));
             let current = sent.len() - 1 - active;
             let dismiss_root = root.clone();
             let face = div()
@@ -1548,10 +1601,11 @@ fn render_sent_prompts(
                         }
                     })
                     .id("sent-prompts-menu")
+                    .debug_selector(|| "sent-prompts-menu".into())
                     .flex()
                     .flex_col()
                     .max_h(max_height)
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&list)
                     .p_1p5()
                     // The face draws the border: this keeps its place.
@@ -2658,7 +2712,7 @@ fn shell_card(
                     div()
                         .id(SharedString::from(key.to_owned()))
                         .max_h(px(320.))
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .track_scroll(&scroll)
                         .px(px(14.))
                         .py(px(10.))
@@ -2762,7 +2816,7 @@ fn render_compaction(
                     .id(SharedString::from(format!("{key}-body")))
                     .debug_selector(|| "compaction-summary".into())
                     .max_h(px(384.))
-                    .overflow_y_scroll()
+                    .scroll_down()
                     .track_scroll(&scroll)
                     .px(px(14.))
                     .py(px(10.))
@@ -2846,13 +2900,14 @@ impl<'a> FoldPart<'a> {
 }
 
 /// A call's tool and what it worked on, on one line of a fold. A long name (an MCP tool's) is cut with "…" too: what it
-/// worked on first, as it takes only the room the name leaves, then the name, once nothing of the other is left.
+/// worked on first, as it takes only the room the name leaves, then the name, once nothing of the other is left. What
+/// is said in place of a tool's name ([`turns::plan_line`]) is in the conversation's letters.
 pub(super) fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
     [
         div()
             .min_w_0()
             .truncate()
-            .font_family(MONO)
+            .when(name.is_ascii(), |b| b.font_family(MONO))
             .font_weight(FontWeight::MEDIUM)
             .text_color(alpha(FOREGROUND(), 0xe6))
             .child(name.to_owned()),
@@ -2887,9 +2942,10 @@ impl<'a> CallShown<'a> {
             TranscriptBlock::ToolUse {
                 name, input, summary, ..
             } => Self {
-                name,
+                name: turns::plan_line(name).unwrap_or(name),
                 summary: match skills.then(|| turns::skill_line(name, input)).flatten() {
                     Some(line) => line.into(),
+                    None if turns::plan_line(name).is_some() => "".into(),
                     None => summary.as_deref().map_or_else(|| tool_summary(input), Cow::Borrowed),
                 },
                 input,
@@ -3293,7 +3349,7 @@ pub(super) fn fold_text(id: String, text: &str, picks: &TextPicks, scale: f32) -
     div()
         .id(id)
         .max_h(px(320.))
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&scroll)
         .font_family(MONO)
         .text_size(chat_px(11., scale))
@@ -3427,6 +3483,31 @@ pub(super) fn markdown_body(
     picks: &TextPicks,
     cx: &Context<Root>,
 ) -> AnyElement {
+    markdown_in(key, blocks, detail, scale, picks, None, cx)
+}
+
+/// As [`markdown_body`], in the Viewer, where `within` scrolls it.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn markdown_body_on_viewer(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    picks: &TextPicks,
+    within: &ScrollHandle,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_in(key, blocks, detail, 1., picks, Some(within), cx)
+}
+
+fn markdown_in(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    scale: f32,
+    picks: &TextPicks,
+    on_viewer: Option<&ScrollHandle>,
+    cx: &Context<Root>,
+) -> AnyElement {
     markdown_view::body(
         key,
         blocks,
@@ -3442,6 +3523,7 @@ pub(super) fn markdown_body(
             pictures: None,
             layer: None,
             picks,
+            on_viewer,
             cx,
         },
     )
@@ -3477,6 +3559,7 @@ pub(super) fn reply_body(
             }),
             layer,
             picks: &detail.text_picks,
+            on_viewer: None,
             cx,
         },
     )
@@ -4101,15 +4184,18 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         });
     enter::backdrop(
         "viewer-backdrop",
-        div()
-            .id("viewer")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .flex_col()
-            .text_color(rgb(0xffffff))
-            .child(enter::fade_in("viewer-enter", shown)),
+        super::touch::to_edges(
+            div()
+                .id("viewer")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .text_color(rgb(0xffffff))
+                .child(enter::fade_in("viewer-enter", shown)),
+            px(0.),
+        ),
         rgba(0x000000e6),
     )
 }
@@ -4386,7 +4472,12 @@ mod history_tests {
         let note = |text| Some(InPlace::Note(text));
         assert_eq!(
             said(&detail, false, false),
-            note("working server がオフラインなので、会話を読めません。つながったら読み込みます。")
+            Some(InPlace::Offline),
+            "the note at the end of the conversation says it"
+        );
+        assert_eq!(
+            offline_said("作業機"),
+            "working server「作業機」がオフラインです。つながったら、続きを読み込みます。"
         );
         assert_eq!(said(&detail, true, false), note("読み込み中…"));
         detail.loading = Some(Loading::Last);
@@ -4796,6 +4887,10 @@ pub(super) mod layer_tests {
         cx.simulate_click(image.center(), Modifiers::none());
         redraw(&root, cx);
         assert!(attached(&root, cx), "the image opens");
+        let collapsed = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.collapsed);
+        let before = collapsed(cx);
+        cx.simulate_keystrokes("ctrl-b");
+        assert_ne!(collapsed(cx), before, "the screen's keys go on as they did");
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert!(!attached(&root, cx), "Esc closes it");
@@ -5213,6 +5308,12 @@ pub(super) mod layer_tests {
         /// Whether `text` was drawn, as a line or as lines cut where it wraps.
         pub(in crate::ui) fn drew(&self, text: &str) -> bool {
             self.0.lock().expect("not poisoned").iter().any(|line| line == text)
+        }
+
+        /// Whether a line with `part` in it was drawn.
+        #[cfg(feature = "canary")]
+        pub(in crate::ui) fn says(&self, part: &str) -> bool {
+            (self.0.lock().expect("not poisoned").iter()).any(|line| line.contains(part))
         }
 
         /// Forgets what was drawn so far.
@@ -5898,6 +5999,26 @@ mod tests {
             unreachable!();
         };
         assert!(std::ptr::eq(shown.result.unwrap().0, content.as_str()));
+    }
+
+    // 4rtofl/Gasho.Epic#1751, 完了の条件 5: in the conversation shown whole too.
+    #[test]
+    fn a_plan_s_fold_says_that_it_was_put_forward_and_not_its_input() {
+        let entries: Vec<TranscriptEntry> = serde_json::from_value(serde_json::json!([
+            {"uuid": "a1", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t0", "name": "Bash", "input": "{\"command\":\"ls\"}"},
+                {"type": "tool_use", "id": "t1", "name": "ExitPlanMode", "input": "{\"plan\":\"# 計画\"}"}
+            ]}
+        ]))
+        .unwrap();
+        let items = transcript_group::group(&entries);
+        let [Item::ToolRun { calls, .. }] = items.as_slice() else {
+            panic!("expected one run of calls: {items:?}");
+        };
+        for skills in [true, false] {
+            let shown = CallShown::of(&calls[1], &entries, skills);
+            assert_eq!((shown.name, &*shown.summary), ("計画を出した", ""));
+        }
     }
 
     // gasho-web's `callParts` and `skillLine`, on the pages.

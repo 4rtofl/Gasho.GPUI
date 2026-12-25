@@ -4,6 +4,7 @@
 
 //! Gasho's side of [`crate::trial`]: none of the trial features.
 
+use crate::automation::{PR_WORKTREE, UNREADABLE_TRIGGER};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
@@ -51,6 +52,9 @@ pub const REACTIONS: bool = false;
 /// ctrl-enter-send: neither the settings' 「一般」 nor the choice saved is seen, and Enter sends.
 pub const CTRL_ENTER_SEND: bool = false;
 
+/// touch: a device used by touch is drawn and pressed as any other.
+pub const TOUCH: bool = false;
+
 /// cvp-model-label: no 「CVP」 after a model, and no account is set as in the Cyber Verification Program from the list.
 pub const CVP_MODEL_LABEL: bool = false;
 
@@ -60,8 +64,20 @@ pub const MODEL_CATALOG: bool = false;
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;
 
-/// wasm-plugins: no plugin's view is offered nor drawn, no app part is run (Gasho is built without wasmtime), and no
-/// command runs a component: the app starts, whatever its arguments.
-pub fn wasm_check(_args: &[String]) -> Option<i32> {
+/// session-stopped-reaction: an automation that starts when a session stopped is one of an event not known…
+pub fn stopped_trigger(_state: Option<&str>) -> &'static str {
+    UNREADABLE_TRIGGER
+}
+
+/// …with no conditions said…
+pub fn stopped_conditions(_folder: &str, _state: Option<&str>, _body: Option<&str>) -> Vec<String> {
+    Vec::new()
+}
+
+/// …its folder said as that of any other…
+pub const STOPPED_FOLDER: &str = PR_WORKTREE;
+
+/// …and a run of it has no words of its own: its event is written as gasho-daemon told it.
+pub fn stopped_event(_state: Option<&str>, _name: Option<&str>) -> Option<String> {
     None
 }

@@ -35,7 +35,7 @@ pub(super) use screen::{intro, render};
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
-use gasho_gpui::automation::{Automation, AutomationFolder, AutomationRun, by_run, month_day_time};
+use gasho_gpui::automation::{Automation, AutomationFolder, AutomationRun, AutomationTrigger, by_run, month_day_time};
 use gasho_gpui::state::{
     ClientToHub, CommandResult, MachineInfo, NOT_CONNECTED, RESULT_LOST, SessionInfo, SessionStatus,
 };
@@ -177,13 +177,19 @@ pub(super) fn stack_tip(a: &Automation, offset: i64) -> String {
     }
 }
 
-/// Why ▷ cannot run a Reaction now; none when it can (gasho-web's `cannotRunText`). A draft has nothing to do yet, and
-/// one that starts in the pull request's worktree has no pull request to run for.
+/// Why ▷ cannot run a Reaction now; none when it can (gasho-web's `cannotRunText`). A draft has nothing to do yet, one
+/// that starts in the pull request's worktree has no pull request to run for, and one that starts in the folder of the
+/// session that stopped has no such session.
 pub(super) fn cannot_run(a: &Automation) -> Option<&'static str> {
     if a.draft {
         return Some("いつ何をするかが決まると動かせます");
     }
     if matches!(a.folder, Some(AutomationFolder::Worktree)) {
+        if matches!(a.trigger, Some(AutomationTrigger::Session { .. })) {
+            return Some(
+                "止まったセッションのフォルダーで動く Reaction は、止まったセッションが決まらないので、今すぐは動かせません",
+            );
+        }
         return Some("PR のブランチの worktree で動く Reaction は、動かす PR が決まらないので、今すぐは動かせません");
     }
     None
@@ -500,6 +506,16 @@ impl Reactions {
         let session = &detail.transcript.session_id;
         detail.transcript.machine == r.machine.id
             && (self.chats.get(&r.key()) == Some(session) || r.chat_session().is_some_and(|s| s.session_id == *session))
+    }
+
+    /// Whether the conversation open is the one the screen shows, in a window `narrow` or not: not beside the records,
+    /// behind the list, or before its Reaction is listed.
+    pub(super) fn conversation_visible(&self, live: &Live, narrow: bool) -> bool {
+        shown(live)
+            && self
+                .picked(&listed(live), narrow)
+                .zip(live.detail.as_ref())
+                .is_some_and(|(r, detail)| self.shows(&r, detail))
     }
 
     /// The Reactions seen for the first time are taken as read now: what they posted before is not new. Whether that
@@ -1053,7 +1069,7 @@ impl Root {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gasho_gpui::automation::{AutomationEvent, AutomationTrigger};
+    use gasho_gpui::automation::AutomationEvent;
 
     fn automation(id: &str, name: &str) -> Automation {
         serde_json::from_value(serde_json::json!({"id": id, "name": name, "enabled": true})).unwrap()
@@ -1138,6 +1154,13 @@ mod tests {
         assert_eq!(cannot_run(&a), None);
         a.folder = Some(AutomationFolder::Worktree);
         assert!(cannot_run(&a).is_some_and(|why| why.contains("worktree")));
+        // It starts in the folder of the session that stopped, and ▷ has none.
+        a.trigger = Some(AutomationTrigger::Session {
+            folder: "/w".into(),
+            state: None,
+            body: None,
+        });
+        assert!(cannot_run(&a).is_some_and(|why| why.contains("止まったセッション")));
     }
 
     #[test]

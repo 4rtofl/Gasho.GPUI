@@ -22,13 +22,13 @@ use super::super::conversation_pick::Path;
 use super::super::detail::VisualTurn;
 use super::super::dock_panel::panel_button;
 use super::super::files_panel::view_toggle;
-use super::super::focus_ring::FocusRingExt;
+use super::super::focus_ring::Ringed;
 use super::super::icons::icon;
 use super::super::markdown_view::Md;
-use super::super::tab_stops::{BUTTON_KEYS, act};
-use super::super::theme::{MUTED_FG, RADIUS_XL, border, rgb};
+use super::super::tab_stops::act;
+use super::super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE_RAISED, TwText, border, rgb};
+use super::super::tooltip;
 use super::diagram::{self, Drawing, Reading, read_apart};
-use super::diagram_pane::tool_tip;
 use super::mermaid::GROUND;
 use super::views::only_text;
 
@@ -190,17 +190,26 @@ fn ask(code: &str, cx: &Context<Root>) -> impl IntoElement + use<> {
 /// Under the diagram: how it is shown, and what can be done with it.
 fn tools(key: &str, code: &str, source: bool, drawing: &Arc<Drawing>, md: &Md) -> impl IntoElement + use<> {
     let code = SharedString::from(code.to_owned());
-    let toggle = view_toggle(&format!("{key}-diagram"), "diagram-source", source, |half, source| {
-        let code = code.clone();
-        let id = format!("{key}-diagram-source-{source}");
-        pressed(half, id, md, move |root, cx| root.show_fence(&code, source, cx))
-    });
-    // The Viewer's Markdown is `file-viewer` (`text.rs`).
-    let on_viewer = key.starts_with("file-viewer-");
+    let inks = [FOREGROUND(), MUTED_FG(), SURFACE_RAISED()];
+    let toggle = view_toggle(
+        &format!("{key}-diagram"),
+        "diagram-source",
+        source,
+        inks,
+        |half, source| {
+            let code = code.clone();
+            let id = format!("{key}-diagram-source-{source}");
+            pressed(half, id, md, move |root, cx| root.show_fence(&code, source, cx))
+                // Their box cuts what is drawn out of it.
+                .inset()
+                .into_any_element()
+        },
+    );
+    let on_viewer = md.on_viewer.is_some();
     let button = |name: &'static str, tip: &'static str, mark: &'static str, label: &'static str| {
         panel_button(SharedString::from(format!("{key}-{name}")), true)
             .debug_selector(move || name.into())
-            .tooltip(tool_tip(tip, on_viewer))
+            .tooltip(tooltip::said(tip.into(), on_viewer))
             .child(icon(mark, 14., MUTED_FG()))
             .child(label)
     };
@@ -218,14 +227,21 @@ fn tools(key: &str, code: &str, source: bool, drawing: &Arc<Drawing>, md: &Md) -
         .items_center()
         .justify_end()
         .gap(px(6.))
+        .tw_text_xs()
         .text_color(MUTED_FG())
         .child(toggle)
-        .child(pressed(large, format!("{key}-diagram-large"), md, move |root, cx| {
-            root.open_diagram(opened.clone(), NAME.into(), cx);
-        }))
-        .child(pressed(save, format!("{key}-diagram-save"), md, move |root, cx| {
-            root.save_fence(saved.clone(), cx);
-        }))
+        .child(
+            pressed(large, format!("{key}-diagram-large"), md, move |root, cx| {
+                root.open_diagram(opened.clone(), NAME.into(), cx);
+            })
+            .button_outline(),
+        )
+        .child(
+            pressed(save, format!("{key}-diagram-save"), md, move |root, cx| {
+                root.save_fence(saved.clone(), cx);
+            })
+            .button_outline(),
+        )
 }
 
 /// `button`, which the keys come to as to the others of the text (`id`), doing `f`.
@@ -234,11 +250,9 @@ fn pressed(
     id: String,
     md: &Md,
     f: impl Fn(&mut Root, &mut Context<Root>) + 'static,
-) -> AnyElement {
-    let stop = md.detail.stops.stop(id, md.cx);
-    stop.presses(button, BUTTON_KEYS, act(md.cx, move |root, _, cx| f(root, cx)))
-        .focus_ring(Some(&stop.focus))
-        .into_any_element()
+) -> Ringed<Hovered<Stateful<Div>>> {
+    md.stop(id)
+        .button(button, Some(act(md.cx, move |root, _, cx| f(root, cx))))
 }
 
 impl Root {

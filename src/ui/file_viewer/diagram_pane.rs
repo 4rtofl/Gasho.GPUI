@@ -12,9 +12,9 @@ use gasho_gpui::image_view::{
     Point, Size, View, WHEEL_LINE, changed, fit_scale, fit_view, movable, move_view, wheel_factor,
 };
 use gpui::{
-    AnyView, App, Bounds, Context, CursorStyle, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, PinchEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Task, WeakEntity,
-    Window, canvas, div, img, prelude::*, px,
+    App, Bounds, Context, CursorStyle, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, PinchEvent, Pixels, Render, RenderImage, ScrollEvent, SharedString, Task, WeakEntity, Window, canvas,
+    div, img, prelude::*, px,
 };
 
 use super::super::Root;
@@ -257,7 +257,7 @@ impl DiagramPane {
             Err(said) => (said, rgb(RED_400)),
         });
         let on_viewer = self.large.is_none();
-        let tip = |label: &'static str| tool_tip(label, on_viewer);
+        let tip = |label: &'static str| tooltip::said(label.into(), on_viewer);
         let large = self.large.clone().map(|root| {
             panel_button("diagram-large", true)
                 .debug_selector(|| "diagram-large".into())
@@ -436,18 +436,6 @@ impl Render for DiagramPane {
             .flex_col()
             .child(self.render_tools(cx))
             .child(self.render_stage(cx))
-    }
-}
-
-/// What a tool of a diagram says of itself: over the Viewer where it is `on_viewer`, and nothing under it elsewhere.
-pub(super) fn tool_tip(label: &'static str, on_viewer: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let (elsewhere, over) = (tooltip::text(label), tooltip::text_on_viewer(label));
-    move |window, cx| {
-        if on_viewer {
-            over(window, cx)
-        } else {
-            elsewhere(window, cx)
-        }
     }
 }
 

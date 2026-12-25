@@ -430,16 +430,6 @@ pub fn waiting_label(waiting_for: Option<&str>) -> Option<String> {
     }
 }
 
-/// What a session waits for, on its card.
-pub fn waiting_text(s: &SessionInfo) -> String {
-    match s.permission_requests.last().map(|r| r.tool_name.as_str()) {
-        Some("AskUserQuestion") => return "質問への回答を待っています".into(),
-        Some("ExitPlanMode") => return "計画の承認を待っています".into(),
-        _ => {}
-    }
-    waiting_label(s.waiting_for.as_deref()).unwrap_or_else(|| "確認を待っています".into())
-}
-
 /// The operations the home screen lists, by the event gasho-hub records, with the icon each shows.
 pub const OPERATION_ICONS: &[(&str, &str)] = &[
     ("Gasho:session.launch", "rocket"),

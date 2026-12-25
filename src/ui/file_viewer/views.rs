@@ -9,16 +9,19 @@
 use std::sync::Arc;
 
 use gasho_gpui::file_text::base_name;
-use gpui::{AnyElement, AnyView, App, Context, Div, Entity, SharedString, WeakEntity, div, prelude::*, px};
+use gpui::{
+    AnyElement, AnyView, App, Context, Div, Entity, ScrollHandle, SharedString, WeakEntity, div, prelude::*, px,
+};
 
 use super::super::Root;
 use super::super::input::TextInput;
+use super::super::tab_stops::Stops;
 use super::super::theme::{AMBER_400, MUTED_FG, RADIUS_XL, SURFACE, TwText, border, rgb};
 use super::diagram::{Drawing, Reading, read_apart};
 use super::diagram_pane::DiagramPane;
 use super::formats::{Contents, Format};
 use super::json::{Document, Tree};
-use super::json_pane::JsonPane;
+use super::json_pane::{JsonPane, Place};
 use super::mermaid;
 
 /// The formats of `formats.rs` that the file panel reads too. It has the text already, of 1MB at most, and reads it in
@@ -31,14 +34,22 @@ pub(super) struct View {
     drawn: AnyView,
     /// The field it has.
     field: Option<Entity<TextInput>>,
+    /// What it scrolls by; none of a diagram, which is moved.
+    scroll: Option<ScrollHandle>,
 }
 
 impl View {
-    pub(super) fn json(document: Document, cx: &mut App) -> Self {
-        let pane = cx.new(|cx| JsonPane::new(Tree::new(document), cx));
+    pub(super) fn json(document: Document, place: Place, cx: &mut App) -> Self {
+        let pane = cx.new(|cx| JsonPane::new(Tree::new(document), place, cx));
+        Self::tree(&pane, cx)
+    }
+
+    fn tree(pane: &Entity<JsonPane>, cx: &App) -> Self {
+        let tree = pane.read(cx);
         Self {
-            field: Some(pane.read(cx).search().clone()),
-            drawn: pane.into(),
+            field: Some(tree.search().clone()),
+            scroll: Some(tree.scroll().clone()),
+            drawn: pane.clone().into(),
         }
     }
 
@@ -51,6 +62,7 @@ impl View {
     ) -> Self {
         Self {
             field: None,
+            scroll: None,
             drawn: cx.new(|cx| DiagramPane::new(drawing, name, large, cx)).into(),
         }
     }
@@ -62,6 +74,10 @@ impl View {
 
     pub(super) fn field(&self) -> Option<&Entity<TextInput>> {
         self.field.as_ref()
+    }
+
+    pub(super) fn scroll(&self) -> Option<&ScrollHandle> {
+        self.scroll.as_ref()
     }
 }
 
@@ -82,13 +98,24 @@ pub(in crate::ui) struct PanelView {
     /// The file's path and its text, as they were read.
     of: Option<(String, SharedString)>,
     read: Option<Result<View, SharedString>>,
+    /// The tree of that file drawn last, also while its text is no JSON: written in parts, or saved with a mistake.
+    tree: Option<Entity<JsonPane>>,
     /// While it is read by a process of its own. What was read of the same file before is shown until then.
     reading: Option<Reading>,
 }
 
 impl PanelView {
-    /// The panel has the text of the file at `path`, or none. The same as before is left as it is open.
-    pub(in crate::ui) fn read(&mut self, path: &str, text: Option<&SharedString>, cx: &mut Context<Root>) {
+    /// The panel, the parts of which that the keys come to are `stops` and which scrolls by `scroll`, has the text of the
+    /// file at `path`, or none. The same as before is left as it is open, and so is as much as there is of it in the same
+    /// file written since.
+    pub(in crate::ui) fn read(
+        &mut self,
+        path: &str,
+        text: Option<&SharedString>,
+        stops: &Stops,
+        scroll: &ScrollHandle,
+        cx: &mut Context<Root>,
+    ) {
         let format = Format::of(path).filter(|format| PANEL_FORMATS.contains(&format.id));
         let Some((format, text)) = format.zip(text) else {
             *self = Self::default();
@@ -98,12 +125,33 @@ impl PanelView {
         if self.of.as_ref().is_some_and(same) {
             return;
         }
+        if self.of.as_ref().is_some_and(|(read_path, _)| read_path != path) {
+            self.tree = None;
+        }
         if format.id == mermaid::FORMAT {
             self.read_diagram(path, text, cx);
         } else {
             self.reading = None;
             self.read = match (format.read)(text.as_bytes().to_vec()) {
-                Contents::Json(document) => Some(Ok(View::json(document, cx))),
+                Contents::Json(document) => {
+                    let tree = Tree::new(document);
+                    let pane = match self.tree.take() {
+                        Some(pane) => {
+                            pane.update(cx, |pane, cx| pane.read_again(tree, cx));
+                            pane
+                        }
+                        None => {
+                            let place = Place {
+                                stops: stops.clone(),
+                                within: Some(scroll.clone()),
+                            };
+                            cx.new(|cx| JsonPane::new(tree, place, cx))
+                        }
+                    };
+                    let view = View::tree(&pane, cx);
+                    self.tree = Some(pane);
+                    Some(Ok(view))
+                }
                 Contents::OnlyText { why, .. } => Some(Err(why.into())),
                 _ => None,
             };

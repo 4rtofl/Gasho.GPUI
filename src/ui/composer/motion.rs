@@ -10,7 +10,7 @@
 //! the scale keeps, and what it holds keeps its size, so that its text is not laid out again.
 
 use std::f32::consts::TAU;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gasho_gpui::motion::{Tween, ease};
 use gpui::{
@@ -18,6 +18,7 @@ use gpui::{
     GlobalElementId, Hsla, InspectorElementId, LayoutId, Pixels, RenderOnce, Rgba, Svg, Transformation, Window, canvas,
     div, percentage, point, prelude::*, px, relative, rgba, size,
 };
+use web_time::Instant;
 
 use super::super::anim::{Motion, Slots, Timing};
 use super::super::icons::icon;

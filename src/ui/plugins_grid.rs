@@ -10,12 +10,13 @@
 //! enable it, with removing beside it. A removal waits while 「元に戻す」 is offered and is never sent if it is pressed.
 
 use crate::ui::theme::rgb;
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
 use gasho_gpui::motion::Spring;
-use gasho_gpui::plugin::{self, PluginCatalog, PluginEntry, PluginInfo, PluginTab, Tone};
+use gasho_gpui::plugin::{self, PluginCatalog, PluginEntry, PluginInfo, PluginTab, RunsOn, Tone};
 use gasho_gpui::state::{ClientToHub, MachineInfo};
 use gpui::Focusable;
 use gpui::{
@@ -25,7 +26,7 @@ use gpui::{
 
 use super::anim::{self, HoverColorsExt, Hovered, Slots, Timing, Way, swap};
 use super::devices::row;
-use super::dialogs::{Dialog, PluginAsk, modal};
+use super::dialogs::{Dialog, PLUGIN_DETAIL_PRIORITY, PluginAsk, modal_at};
 use super::focus_ring::FocusRingExt;
 use super::gauge::Pick;
 use super::icons::icon;
@@ -295,9 +296,6 @@ struct CardState {
 fn card_state(e: &PluginEntry, live: &Live, plugins: &Plugins) -> CardState {
     let machines: Vec<&str> = live.machines.list.iter().map(|m| m.id.as_str()).collect();
     let missing = plugin::not_in_catalog(&live.machines.plugins, live.machines.catalog.as_ref()).contains(&e.id);
-    let note = e
-        .info
-        .and_then(|info| plugin::plugin_note(&live.machines.plugins, info));
     let all_failure = plugins
         .all
         .as_ref()
@@ -308,7 +306,9 @@ fn card_state(e: &PluginEntry, live: &Live, plugins: &Plugins) -> CardState {
         busy: plugins.pending.get(&e.id).map(|p| p.op),
         done: plugins.grid.done.get(&e.id).map(|(installed, _)| *installed),
         error: plugins.errors.get(&e.id).cloned().or(all_failure),
-        status: plugin::status_of(e, &machines, missing, note.as_deref(), e.info.is_some_and(web_unused)),
+        status: super::trial::plugin_status(e, &live.machines.plugins, |note| {
+            plugin::status_of(e, &machines, missing, note, e.info.is_some_and(web_unused))
+        }),
         updating_all: plugins.updating_all(),
     }
 }
@@ -354,7 +354,7 @@ pub(super) fn render(
         .collect()
     };
     if let Some(toast) = &plugins.grid.removal.toast {
-        let beside = f32::from(window.viewport_size().width) - width;
+        let beside = f32::from(super::touch::room(window).width) - width;
         toast.update(cx, |toast, cx| toast.set_beside(beside, cx));
     }
     let cx: &Context<Root> = cx;
@@ -366,7 +366,7 @@ pub(super) fn render(
     let targets = plugins.update_targets(live);
     let (all_label, running) = update_all_label(plugins, targets.len());
     let all_enabled = online && !running;
-    let desktop = window.viewport_size().width >= px(DESKTOP);
+    let desktop = super::touch::room(window).width >= px(DESKTOP);
     // `max-w-[1080px] md:px-7`.
     let inner = width.min(1080.) - if desktop { 56. } else { 32. };
     let columns = columns(inner, desktop);
@@ -392,7 +392,7 @@ pub(super) fn render(
         .size_full()
         .flex_1()
         .min_w_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(
             div()
                 .w_full()
@@ -712,8 +712,10 @@ fn plugin_card(
     let permissions = permission_names(&e.permissions);
     let count = permissions.len();
     let peek = (count > 0).then(|| {
+        let selector = SharedString::from(format!("plugin-card-peek-{}", e.id));
         let chip = row()
-            .id(SharedString::from(format!("plugin-card-peek-{}", e.id)))
+            .id(selector.clone())
+            .debug_selector(move || selector.to_string())
             .h_6()
             .gap_1()
             .px_2()
@@ -940,13 +942,15 @@ pub(super) fn detail(live: &Live, plugins: &Plugins, id: &str, desktop: bool, cx
         Some(focus) => body.track_focus(focus),
         None => body,
     };
+    // At the priority of the menu of its split button, which holds 「外す」.
     if desktop {
-        modal("plugin-detail", 560., body, None, cx)
+        modal_at("plugin-detail", 560., body, None, PLUGIN_DETAIL_PRIORITY, cx)
     } else {
         let close = cx.weak_entity();
         sheet(
             "plugin-detail",
             div().p_5().child(body),
+            PLUGIN_DETAIL_PRIORITY,
             Rc::new(move |_, cx| {
                 close.update(cx, |this, cx| this.close_modal(cx)).ok();
             }),
@@ -1068,11 +1072,7 @@ fn detail_body(
                         .border_t_1()
                         .border_color(border())
                         .child(div().mb_0p5().tw_text_xs().text_color(MUTED_FG()).child("動く場所"))
-                        .child(if e.daemon {
-                            "画面と、すべての working server"
-                        } else {
-                            "画面の中だけ"
-                        }),
+                        .child(runs_on_text(e.runs_on)),
                 )
                 .when_some(info.filter(|_| e.daemon), |b, info| {
                     b.child(machine_states(info, machines))
@@ -1209,6 +1209,17 @@ fn detail_actions(e: &PluginEntry, info: &PluginInfo, state: &CardState, cx: &Co
     .render("plugin-detail-actions")
 }
 
+/// The detail's 「動く場所」, in gasho-web's words.
+fn runs_on_text(runs_on: RunsOn) -> &'static str {
+    match runs_on {
+        RunsOn::Screens => "画面の中だけ",
+        RunsOn::Machines => "画面と、すべての working server",
+        RunsOn::Hub => "画面と、Gasho サーバー",
+        RunsOn::HubAndMachines => "画面と、Gasho サーバーと、すべての working server",
+        RunsOn::Unknown => "画面のほかでも動くことがあります",
+    }
+}
+
 /// How the part on the working servers stands on each of them: it runs on every one while the plugin is enabled.
 fn machine_states(info: &PluginInfo, machines: &[MachineInfo]) -> Div {
     let line = || div().px(px(14.)).py(px(10.)).border_t_1().border_color(border());
@@ -1341,6 +1352,59 @@ mod tests {
         );
     }
 
+    // Themes are picked in the settings (theme-setting, 4rtofl/Gasho.Epic#1255): the cards of the theme plugins, added or
+    // not, say so first, and not which of two enabled is in use.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn the_cards_of_theme_plugins_say_where_themes_are_picked(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let theme = |id: &str, enabled: bool| {
+                json!({"id": id, "enabled": enabled, "hash": "h", "manifest": {
+                    "id": id, "name": id, "version": "1.0.0", "api": "1.6", "theme": {"background": "#10141c"}}})
+            };
+            live.machines.plugins = serde_json::from_value(json!([
+                theme("ayu-dark", true),
+                theme("mono", true),
+                theme("off", false),
+                {"id": "a", "enabled": true, "manifest": {"name": "a", "version": "1.0.0"}}
+            ]))
+            .unwrap();
+            live.machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "ayu-dark", "version": "1.0.0", "api": "1.6"},
+                {"id": "mono", "version": "1.0.0", "api": "1.6"},
+                {"id": "off", "version": "1.0.0", "api": "1.6"},
+                {"id": "a", "version": "1.0.0", "api": "1.0"},
+                {"id": "vscode-dark-2026", "version": "1.0.4", "api": "1.6", "genre": "theme"}
+            ]}))
+            .unwrap();
+        });
+        let status = |id: &str| {
+            root.read_with(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let machines = &live.machines;
+                let entries = plugin::plugin_entries(&machines.plugins, machines.catalog.as_ref(), &HashSet::new());
+                let entry = entries.iter().find(|e| e.id == id).unwrap();
+                card_state(entry, live, &root.plugins)
+                    .status
+                    .into_iter()
+                    .map(|(text, _)| text)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let picked = "テーマは設定の「表示」で選べます。";
+        for id in ["ayu-dark", "mono", "vscode-dark-2026"] {
+            assert_eq!(status(id), [picked], "{id}");
+        }
+        assert_eq!(status("off"), [picked, "無効にしています。"]);
+        assert_eq!(status("a"), Vec::<String>::new());
+    }
+
     fn live(root: &mut Root) -> &mut Live {
         match &mut root.screen {
             Screen::Connected(live) => live,
@@ -1374,16 +1438,28 @@ mod tests {
                 {"id": "both", "name": "Both", "version": "1.0.0", "api": "1.0", "permissions": ["terminal"],
                     "wasm": {"api": "2.0", "permissions": ["terminal", "session.input"], "commands": ["unused"]}},
                 {"id": "one", "name": "One", "version": "1.0.0", "api": "1.0", "permissions": ["session.launch"]},
+                {"id": "newer", "name": "Newer", "version": "1.0.0", "api": "1.0", "wasm": {"api": "2.1",
+                    "permissions": ["github.read", "github.write", "files.read", "session.read", "session.ask", "future"]}},
                 {"id": "none", "name": "None", "version": "1.0.0", "api": "1.0",
                     "wasm": {"api": "2.0", "permissions": [], "commands": ["unused"]}}]}))
             .unwrap();
             super::super::sidebar::heading::tests::connect(root, "plugin.install", cx)
         });
         redraw(&root, cx);
-        let asks: [(&str, &[&str], &[&str]); 3] = [
+        // Those of plugin API 2.1, and one this app does not know (4rtofl/Gasho.GPUI#838).
+        let newer = [
+            "github.read",
+            "github.write",
+            "files.read",
+            "session.read",
+            "session.ask",
+            "future",
+        ];
+        let asks: [(&str, &[&str], &[&str]); 4] = [
             ("word", &["process"], &["claude", "git"]),
             ("both", &["terminal", "session.input"], &[]),
             ("one", &["session.launch"], &[]),
+            ("newer", &newer, &[]),
         ];
         for (id, permissions, commands) in asks {
             root.update(cx, |root, cx| root.grid_install(id, false, false, cx));
@@ -1393,7 +1469,10 @@ mod tests {
                 cx.debug_bounds(format!("plugin-confirm-{kind}-{name}").leak())
                     .is_some()
             };
-            for permission in ["process", "terminal", "session.input", "session.launch"] {
+            for permission in ["process", "terminal", "session.input", "session.launch"]
+                .into_iter()
+                .chain(newer)
+            {
                 assert_eq!(
                     drawn("permission", permission),
                     permissions.contains(&permission),
@@ -1577,6 +1656,44 @@ mod tests {
         assert_eq!(sent(), None);
     }
 
+    // 4rtofl/Gasho.GPUI#846 (12): 「入れる」 of the detail goes as the plugin is added, with the focus the press gave it.
+    // The detail keeps the keys: Esc closes it, and Tab goes on in it.
+    #[gpui::test]
+    fn the_detail_keeps_the_keys_once_its_plugin_is_added(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        root.update(cx, |root, _| {
+            live(root).machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "a", "version": "1.0.0", "api": "1.0"}, {"id": "new", "version": "1.0.0", "api": "1.0"}]}))
+            .unwrap();
+        });
+        cx.update(|window, _| window.activate_window());
+        root.update(cx, |root, cx| root.open_dialog(Dialog::PluginDetail("new".into()), cx));
+        redraw(&root, cx);
+        let button = cx.debug_bounds("plugin-detail-install").expect("「入れる」 is drawn");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        let on =
+            |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).plugins.grid.stops.focused_id(window));
+        assert_eq!(on(cx).as_deref(), Some("detail-install"), "pressed, it has the focus");
+
+        root.update(cx, |root, _| {
+            let added = json!({"id": "new", "enabled": true, "manifest": {"name": "new", "version": "1.0.0"}});
+            (live(root).machines.plugins).push(serde_json::from_value(added).unwrap());
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("plugin-detail-install").is_none(), "added, it is gone");
+        assert!(cx.debug_bounds("plugin-detail-actions").is_some());
+        let detail = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
+        assert!(
+            cx.update(|window, cx| detail.contains_focused(window, cx)),
+            "the detail has the keys"
+        );
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!root.read_with(cx, |root, _| root.modal_open()), "Esc closes it");
+    }
+
     // 4rtofl/Gasho.Epic#1239 (6-8), as the `title` of the line in gasho-web's `PluginCard`: cut short on the card, all of
     // it shows once the pointer has rested on it.
     #[gpui::test]
@@ -1711,5 +1828,193 @@ mod tests {
             Spring::SNAPPY.set_off(-6., 0., 0.).value(0.05),
             "coming, 50ms in",
         );
+    }
+
+    // 4rtofl/Gasho.GPUI#809 (5, 6), as gasho-web's: 「動く場所」 says where a plugin's parts run. An installed one's
+    // manifest tells: on the working servers its `daemon` or `wasm.daemon` (as gasho-hub's `HasDaemonPart`), on gasho-hub
+    // its `wasm.hub`. The catalog says `daemon` alone, not where the parts of plugin API 2 (`wasm`) run, so of one only it
+    // has, with `wasm` and no `daemon`, it is not said that it runs in the screen alone.
+    #[test]
+    fn where_a_plugin_runs_is_said_by_its_parts() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        root.update(cx, |root, _| {
+            let live = live(root);
+            live.machines.plugins = serde_json::from_value(json!([
+                {"id": "screen", "enabled": true, "manifest": {"name": "screen", "version": "1.0.0"}},
+                {"id": "app", "enabled": true, "manifest": {"name": "app", "version": "1.0.0",
+                    "wasm": {"api": "2.0", "app": "app.wasm"}}},
+                {"id": "daemon", "enabled": true, "manifest": {"name": "daemon", "version": "1.0.0",
+                    "daemon": {"entry": "daemon.js"}}},
+                {"id": "wasm-daemon", "enabled": true, "manifest": {"name": "wasm-daemon", "version": "1.0.0",
+                    "wasm": {"api": "2.0", "daemon": "daemon.wasm"}}},
+                {"id": "hub", "enabled": true, "manifest": {"name": "hub", "version": "1.0.0",
+                    "wasm": {"api": "2.0", "hub": "hub.wasm", "app": "app.wasm"}}},
+                {"id": "both", "enabled": true, "manifest": {"name": "both", "version": "1.0.0",
+                    "wasm": {"api": "2.0", "hub": "hub.wasm", "daemon": "daemon.wasm"}}}
+            ]))
+            .unwrap();
+            live.machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "listed", "version": "1.0.0", "api": "1.0"},
+                {"id": "listed-daemon", "version": "1.0.0", "api": "1.0", "daemon": true},
+                {"id": "listed-wasm", "version": "1.0.0", "api": "1.0", "daemon": false,
+                    "wasm": {"api": "2.0", "permissions": [], "commands": []}}]}))
+            .unwrap();
+        });
+        redraw(&root, cx);
+        const SCREEN: &str = "画面の中だけ";
+        for (id, said) in [
+            ("screen", SCREEN),
+            ("app", SCREEN),
+            ("daemon", "画面と、すべての working server"),
+            ("wasm-daemon", "画面と、すべての working server"),
+            ("hub", "画面と、Gasho サーバー"),
+            ("both", "画面と、Gasho サーバーと、すべての working server"),
+            ("listed", SCREEN),
+            ("listed-daemon", "画面と、すべての working server"),
+            ("listed-wasm", "画面のほかでも動くことがあります"),
+        ] {
+            written.clear();
+            cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail(id, window, cx)));
+            redraw(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert!(written.drew(said), "{id}: {said}");
+            assert_eq!(written.drew(SCREEN), said == SCREEN, "{id}: {SCREEN}");
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#809 (7), 4rtofl/Gasho.Epic#1546 (5): the detail's ▾ opens its menu over the dialog, where the
+    // pointer presses 「外す」: the detail closes, and 「元に戻す」 is offered. A menu drawn under the dialog is not pressed:
+    // the dialog's panel, drawn over it, takes the press.
+    #[test]
+    fn remove_in_the_detail_s_menu_is_pressed_over_the_dialog() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        // The menu comes at once.
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail("a", window, cx)));
+        redraw(&root, cx);
+        let button = cx.debug_bounds("plugin-detail-actions").expect("the button is drawn");
+        // The ▾, at the button's right end.
+        cx.simulate_click(
+            gpui::point(button.right() - px(12.), button.center().y),
+            gpui::Modifiers::none(),
+        );
+        redraw(&root, cx);
+        assert!(
+            root.read_with(cx, |root, _| root.modal_open()),
+            "the ▾ leaves the detail open"
+        );
+        // a has an update: the menu, above the button with its right edge on the button's (`align="end"`,
+        // `sideOffset={8}`), has 「無効にする」 and then 「外す」, each 32 high (`py-1.5`, 20 a line), in 6 of padding.
+        let remove = gpui::point(button.right() - px(40.), button.top() - px(8. + 6. + 16.));
+        written.clear();
+        cx.simulate_click(remove, gpui::Modifiers::none());
+        redraw(&root, cx);
+        let (open, waiting) = root.read_with(cx, |root, _| {
+            let waiting = root.plugins.grid.removal.waiting.as_ref().map(|(id, _)| id.clone());
+            (root.modal_open(), waiting)
+        });
+        assert!(!open, "the detail closes");
+        assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
+        assert!(written.drew("元に戻す"), "「元に戻す」 is offered");
+    }
+
+    // 4rtofl/Gasho.GPUI#809 (7), by the keys as by Radix's menu: the menu the ▾ opened has the keys, though gpui counts
+    // its focus in the detail only once it is drawn. Esc closes it alone; ↓ goes to 「無効にする」 and on to 「外す」, and
+    // Enter picks it: the detail closes, and 「元に戻す」 is offered.
+    #[test]
+    fn remove_in_the_detail_s_menu_is_picked_by_the_keys() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|window, _| window.activate_window());
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail("a", window, cx)));
+        redraw(&root, cx);
+        let button = cx.debug_bounds("plugin-detail-actions").expect("the button is drawn");
+        let open_menu = |cx: &mut VisualTestContext| {
+            cx.simulate_click(
+                gpui::point(button.right() - px(12.), button.center().y),
+                gpui::Modifiers::none(),
+            );
+            redraw(&root, cx);
+        };
+        // Esc closes the menu alone: the detail stays.
+        open_menu(cx);
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(
+            root.read_with(cx, |root, _| root.modal_open()),
+            "Esc leaves the detail open"
+        );
+        open_menu(cx);
+        written.clear();
+        for key in ["down", "down", "enter"] {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+        }
+        let (open, waiting) = root.read_with(cx, |root, _| {
+            let waiting = root.plugins.grid.removal.waiting.as_ref().map(|(id, _)| id.clone());
+            (root.modal_open(), waiting)
+        });
+        assert!(!open, "the detail closes");
+        assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
+        assert!(written.drew("元に戻す"), "「元に戻す」 is offered");
+    }
+
+    // 4rtofl/Gasho.GPUI#809 (7), by the keys alone: Tab comes to the ▾ after the main action, Enter opens the menu on its
+    // first row, which has the keys though it is not drawn yet, ↓ goes on to 「外す」, and Enter picks it.
+    #[test]
+    fn remove_in_the_detail_s_menu_is_reached_by_tab() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|window, _| window.activate_window());
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_plugin_detail("a", window, cx)));
+        redraw(&root, cx);
+        let main = cx
+            .update(|_, cx| super::super::split_button::main_focus("plugin-detail-actions", cx))
+            .expect("the button is drawn");
+        for _ in 0..6 {
+            if cx.update(|window, _| main.is_focused(window)) {
+                break;
+            }
+            cx.simulate_keystrokes("tab");
+            redraw(&root, cx);
+        }
+        assert!(
+            cx.update(|window, _| main.is_focused(window)),
+            "Tab comes to the main action"
+        );
+        cx.simulate_keystrokes("tab");
+        redraw(&root, cx);
+        // gpui clicks the ▾ as Enter is let go.
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        redraw(&root, cx);
+        assert!(
+            root.read_with(cx, |root, _| root.modal_open()),
+            "the ▾ leaves the detail open"
+        );
+        written.clear();
+        for key in ["down", "enter"] {
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
+        }
+        let (open, waiting) = root.read_with(cx, |root, _| {
+            let waiting = root.plugins.grid.removal.waiting.as_ref().map(|(id, _)| id.clone());
+            (root.modal_open(), waiting)
+        });
+        assert!(!open, "the detail closes");
+        assert_eq!(waiting.as_deref(), Some("a"), "a waits to be removed");
+        assert!(written.drew("元に戻す"), "「元に戻す」 is offered");
     }
 }

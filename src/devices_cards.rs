@@ -6,7 +6,7 @@
 //! part (the Gasho server, each working server's gasho-daemon) stands with its updates, the sentence at the top that
 //! says it of all of them at once, the mark at the right of each card, and the notes a card shows only when something
 //! is to be done about it (failed, went back by itself, not updatable from Gasho, not answering, not logged in).
-//! gasho-web's own card is not here: this app has none.
+//! This app's own update (src/ui/app_update.rs) is told of in the sentence alone here.
 
 use crate::bulk_update::version_key;
 use crate::state::{
@@ -390,6 +390,9 @@ pub struct SummaryOf<'a> {
     pub db_failing: bool,
     /// The Gasho server's version.
     pub version: Option<&'a str>,
+    /// This app, unless it is the latest. It is none of `parts`: 「すべて更新」 does not update it, as that would end the
+    /// app before the rest.
+    pub app: Option<&'a Part>,
 }
 
 /// `name` and the words after it, with a space between when the name ends in Latin letters or digits (「Web を」).
@@ -433,8 +436,8 @@ fn says(mark: SummaryMark, title: impl Into<String>, sub: Option<String>, update
 /// The sentence at the top, of everything at once, the first of these that holds (gasho-web's `summarize`):
 /// 「すべて更新」 runs; a part does not answer after its restart; an update runs; the Gasho server cannot be reached; a
 /// part could not be updated; an agent is not logged in; the Gasho server cannot write its database; the latest
-/// versions are being looked up; there are updates; ones to install by a command; some were updated (by this app, or
-/// on trial); and else whether all are the latest.
+/// versions are being looked up; there are updates; ones to install by a command; a newer version of this app is out;
+/// some were updated (by this app, or on trial); and else whether all are the latest.
 pub fn summarize(o: &SummaryOf, t: &impl Times) -> Summary {
     use SummaryMark::{Busy, Done, Latest, Off, Up, Warn};
     let parts = o.parts;
@@ -494,7 +497,9 @@ pub fn summarize(o: &SummaryOf, t: &impl Times) -> Summary {
         );
     }
     let update = parts.iter().any(|p| p.to.is_some());
-    let not_updated: Vec<&NotUpdated> = parts.iter().filter_map(|p| p.not_updated.as_ref()).collect();
+    let not_updated: Vec<&NotUpdated> = (parts.iter().chain(o.app))
+        .filter_map(|p| p.not_updated.as_ref())
+        .collect();
     if !not_updated.is_empty() {
         let title = highest(not_updated.iter().filter_map(|n| n.version.as_deref())).map_or_else(
             || "更新できなかったものがあります".to_owned(),
@@ -532,6 +537,10 @@ pub fn summarize(o: &SummaryOf, t: &impl Times) -> Summary {
     }
     if let Some(to) = highest(manual.filter_map(|p| p.manual.as_deref())) {
         return says(Up, format!("{to} が出ています"), manual_sub, false, true);
+    }
+    if let Some((app, to)) = o.app.and_then(|app| Some((app, app.to.as_deref()?))) {
+        let sub = then(&app.name, "を更新できます");
+        return says(Up, format!("{to} が出ています"), Some(sub), false, true);
     }
     let updated = parts.iter().filter(|p| p.updated.is_some());
     if let Some(to) = highest(updated.clone().filter_map(|p| p.updated.as_deref())) {

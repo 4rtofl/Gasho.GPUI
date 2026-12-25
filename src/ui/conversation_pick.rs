@@ -685,6 +685,17 @@ impl TextPicks {
         (self.state.borrow().drawn.iter()).any(|piece| piece.shown().contains(&position))
     }
 
+    /// Picks the whole of the text drawn.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn all(&self) {
+        let mut state = self.state.borrow_mut();
+        let ends = (state.drawn.first().zip(state.drawn.last()))
+            .map(|(first, last)| (Spot::new(&first.key, 0), Spot::new(&last.key, last.text.len())));
+        state.ends = ends;
+        state.unit = Unit::Character;
+        state.base = None;
+    }
+
     /// Moves the pick's end to `position` while it is dragged. Whether what is picked changed.
     pub(super) fn drag(&self, position: Point<Pixels>) -> bool {
         let mut state = self.state.borrow_mut();
@@ -1045,6 +1056,25 @@ impl<E: Laid> Element for Picked<E> {
 }
 
 impl Root {
+    /// A press on what lies over the conversation, which the mouse finds first ([`super::parts`]): the message box, the
+    /// cards over it and the way to the latest message. gpui tells what is painted last of a press first, so the press
+    /// is stopped here before what is hidden under them takes it, and does what one in the conversation does besides.
+    pub(super) fn press_over_conversation(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if super::trial::press_beside_plugin_views(self, event.click_count, cx) {
+            return;
+        }
+        self.let_go_of_text(cx);
+        if self.terminal_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     /// A press in the cards over the message box starts picking their text, as [`Root::press_text`] does the
     /// conversation's; in a field of theirs, the field picks its own.
     pub(super) fn press_card_text(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
