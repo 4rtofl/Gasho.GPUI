@@ -75,7 +75,11 @@ fn window(app: &mut TestAppContext, entries: Value, draws: bool) -> (Entity<Root
 fn hub(root: &Entity<Root>, cx: &mut VisualTestContext, kinds: &'static [&'static str]) -> impl Fn() -> Value + use<> {
     let next = connected(root, cx, kinds);
     root.update(cx, |root, cx| root.html_window_changed(true, 1., cx));
-    next
+    move || {
+        let told = next();
+        println!("told gasho-hub: {told}");
+        told
+    }
 }
 
 fn machine(draws: bool, connected: bool) -> Value {
@@ -395,6 +399,9 @@ fn the_page_in_the_panel_scrolls_by_itself() {
         frame(1, "p1", &there, there["height"].as_f64().unwrap() as f32),
     );
     wheel(&root, cx, "html-panel-page", -50.);
+    // It waits for the frame the mouse's move went with.
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
     let told = loop {
         let told = hub();
         if told["input"]["type"] == "wheel" {
@@ -656,6 +663,11 @@ fn a_card_is_used_by_the_keyboard_alone() {
     tab_to(&root, cx, &stop("rest"));
     press_and_let_go(&root, cx, "enter");
     assert_eq!(bounds(cx, PAGE).size.height, px(900.));
+    // The keys stay where the one pressed was.
+    assert_eq!(at(&root, cx), stop("rest"));
+    press_and_let_go(&root, cx, "enter");
+    assert_eq!(bounds(cx, PAGE).size.height, px(400.));
+    assert_eq!(at(&root, cx), stop("rest"));
 
     tab_to(&root, cx, &stop("side"));
     press_and_let_go(&root, cx, "enter");
