@@ -40,6 +40,12 @@ web-time = "1.1"
 # What Gasho does itself on a computer, and asks the page for on the web (src/web_host.rs, docs/web-host.md): HTTP, the
 # WebSocket and the desktop notifications; and the app parts and the app's own updates, which do not run there.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The Excel files Gasho Canary's Viewer shows (src/ui/file_viewer/excel.rs; the Viewer is not on the web), and `cfb`, at the
+# version calamine brings, for the formats of an xls, which calamine does not tell. An old one has them in an
+# encoding it says the number of: `codepage`, at calamine's version too, tells which.
+calamine = { version = "0.40.0", optional = true }
+cfb = { version = "0.17", optional = true }
+codepage = { version = "0.1.3", optional = true }
 # flate2, sha2, tar and zip check and unpack the app's own updates (src/self_update.rs), as Gasho.Installer does: flate2 and
 # sha2 at the versions gpui 0.3.0 already brings in Cargo.lock.
 flate2 = "1.1"
@@ -126,7 +132,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio", "dep:calamine", "dep:cfb", "dep:codepage"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

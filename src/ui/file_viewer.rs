@@ -10,10 +10,14 @@
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
 //! bytes are read into what is shown by a process of its own (`reader.rs`). Closing the Viewer stops both.
 
+mod excel;
 mod formats;
+mod grid;
 mod local;
 mod memory;
 mod reader;
+mod sheets;
+mod table;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -29,10 +33,13 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
+    AnyElement, App, Context, FontWeight, KeyDownEvent, Pixels, Rgba, SharedString, Size, Task, Window, div,
+    prelude::*, px, rgba,
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
+use self::grid::TablePane;
+use self::sheets::SheetsPane;
 use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -51,6 +58,10 @@ const NOT_SHOWN: &str = "この形式の中身は表示できません。";
 const NOT_READ_AS_TEXT: &str =
     "UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。";
 const OFFLINE: &str = "working server がオフラインなので、ファイルを読めません。つながってから、開き直してください。";
+/// The id of the table shown among the stops of the Viewer.
+const TABLE: &str = "table";
+/// The text of the cell picked in it.
+const PICKED: &str = "picked";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -109,6 +120,7 @@ struct FileViewer {
 enum Stage {
     Reading,
     Text(Box<TextPane>),
+    Sheets(Box<SheetsPane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
 }
@@ -218,11 +230,13 @@ pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
     matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
 }
 
-/// What is picked of the text of the file open in the Viewer.
+/// What is picked of the text of the file open in the Viewer, or the text of the cell picked of its table.
 pub(super) fn picked_text(root: &Root) -> Option<String> {
     let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
     match &viewer.stage {
         Stage::Text(pane) => pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap),
+        // An empty cell leaves what was copied before.
+        Stage::Sheets(pane) => Some(pane.table()?.picked_text().to_owned()).filter(|text| !text.is_empty()),
         _ => None,
     }
 }
@@ -297,7 +311,7 @@ impl Root {
             let Ok(Some(format)) = this.update(cx, |this, cx| this.viewed_file_sized(&stop, size, cx)) else {
                 return;
             };
-            let command = reader::command(format);
+            let command = reader::command(format, 0);
             let stopped = stop.clone();
             let read = cx
                 .background_executor()
@@ -305,10 +319,14 @@ impl Root {
                     let bytes = remote
                         .read(format.max_bytes, &stopped)
                         .map_err(|error| error.to_string())?;
-                    reader::read(command, bytes, reader::WITHIN, &stopped).map_err(|failure| failure.said().to_owned())
+                    let bytes = Arc::new(bytes);
+                    reader::read(command, bytes.clone(), reader::WITHIN, &stopped)
+                        .map(|contents| (contents, bytes))
+                        .map_err(|failure| failure.said().to_owned())
                 })
                 .await;
-            this.update(cx, |this, cx| this.viewed_file_read(&stop, read, cx)).ok();
+            this.update(cx, |this, cx| this.viewed_file_read(&stop, format, read, cx))
+                .ok();
         })
     }
 
@@ -347,16 +365,28 @@ impl Root {
         }
     }
 
-    fn viewed_file_read(&mut self, stop: &Arc<AtomicBool>, read: Result<Contents, String>, cx: &mut Context<Self>) {
+    /// Shows what the file, whose bytes come with it, was read into by `format`, or why it was not.
+    fn viewed_file_read(
+        &mut self,
+        stop: &Arc<AtomicBool>,
+        format: &'static Format,
+        read: Result<(Contents, Arc<Vec<u8>>), String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
         };
         viewer.stage = match read {
-            Ok(Contents::Text(text)) if nothing_in(&viewer.name, &text) => Stage::Said("空のファイルです。".into()),
-            Ok(Contents::Text(text)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
-            Ok(Contents::Unknown) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
-            Ok(Contents::Unknown) => Stage::Said(NOT_SHOWN.into()),
-            Err(why) => Stage::Said(why.into()),
+            Ok((Contents::Text(text), _)) if nothing_in(&viewer.name, &text) => {
+                Stage::Said("空のファイルです。".into())
+            }
+            Ok((Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok((Contents::Sheet { names, table }, bytes)) => {
+                Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table)))
+            }
+            Ok((Contents::Unknown, _)) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
+            Ok((Contents::Unknown, _)) => Stage::Said(NOT_SHOWN.into()),
+            Ok((Contents::Refused(why), _)) | Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
     }
@@ -366,6 +396,18 @@ impl Root {
             Stage::Text(pane) => Some(pane.as_mut()),
             _ => None,
         }
+    }
+
+    fn viewed_sheets(&mut self) -> Option<&mut SheetsPane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Sheets(pane) => Some(pane.as_mut()),
+            _ => None,
+        }
+    }
+
+    /// The table shown, whatever file it is of.
+    fn viewed_table(&mut self) -> Option<&mut TablePane> {
+        self.viewed_sheets()?.table_mut()
     }
 
     fn save_viewed_file(&mut self, cx: &mut Context<Self>) {
@@ -642,6 +684,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .children(render_outcome(detail, viewer))
                 .scrollbars(),
         );
+    let [table, picked] = [TABLE, PICKED].map(|stop| detail.viewer_stops.get(stop, cx));
     Some(
         enter::backdrop(
             "file-viewer-backdrop",
@@ -654,6 +697,9 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .flex()
                 .flex_col()
                 .text_color(rgba(0xffffffff))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    this.viewed_table_key(event, &table, &picked, window, cx)
+                }))
                 .child(enter::fade_in("file-viewer-enter", shown)),
             rgba(0x000000e6),
         )
@@ -688,6 +734,7 @@ fn render_stage(
                 .bg(SURFACE())
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
+        Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };
