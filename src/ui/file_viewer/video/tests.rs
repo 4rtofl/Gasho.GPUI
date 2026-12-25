@@ -15,7 +15,7 @@ use super::movie::{BROKEN, Decoder, Pictures, Sample, Samples};
 use super::picture::{Decoded, Plane, Turn, bgra, fitted};
 use super::reading::{By, Picture, Reading, Why};
 use super::source::{BLOCK, Parts, Source};
-use super::{SOUND_PART, WITHIN, vp9};
+use super::{SOUND_PART, Step, WITHIN, Way, vp9};
 
 const MP4: &[u8] = include_bytes!("../../../../tests/fixtures/video/colors.mp4");
 const TURNED: &[u8] = include_bytes!("../../../../tests/fixtures/video/turned.mp4");
@@ -23,6 +23,9 @@ const HEVC: &[u8] = include_bytes!("../../../../tests/fixtures/video/hevc.mov");
 const OPUS: &[u8] = include_bytes!("../../../../tests/fixtures/video/opus.webm");
 /// In fragments of a second, which tell nowhere how long it is; its pictures are VP9's, which every OS plays.
 const FRAGMENTS: &[u8] = include_bytes!("../../../../tests/fixtures/video/fragments.mp4");
+/// The same, but that its first second is in the tables at its start, and that each picture is shown 0.2 seconds after it
+/// is decoded.
+const TABLES: &[u8] = include_bytes!("../../../../tests/fixtures/video/tables.mp4");
 /// Of one whose sound starts at its third second, what is after 1.5 seconds: what is before is in it all the same, and
 /// its list of edits leaves it out.
 const CUT: &[u8] = include_bytes!("../../../../tests/fixtures/video/cut.mp4");
@@ -233,11 +236,26 @@ fn a_video_in_fragments_is_played_long_before_it_is_all_read() {
     let size = video.len() as u64;
     let (parts, asked) = parts(video);
     let (mut reading, facts) = read_parts(parts, size).unwrap();
-    assert!((102.9..104.5).contains(&facts.length), "{} s", facts.length);
+    assert!((104.5..104.8).contains(&facts.length), "{} s", facts.length);
     let picture = reading.picture(Some(1.55), 0., WITHIN).unwrap().expect("a picture");
     assert_eq!(color(&picture), "green");
     let asked = asked.load(Ordering::Relaxed);
     assert!(asked < size / 8, "{asked} bytes of {size}");
+}
+
+// As ffmpeg gives one that is told `frag_keyframe` alone.
+#[test]
+fn the_fragments_of_a_video_go_on_from_what_its_tables_have() {
+    let (mut reading, facts) = read(TABLES).unwrap();
+    assert!(near(facts.length, 3.2), "{} s", facts.length);
+    let mut next = 0.2;
+    let mut shown = reading.picture(Some(0.), 0., WITHIN).unwrap();
+    while let Some(picture) = shown {
+        assert!(near(picture.at, next), "{} for {next}", picture.at);
+        next += 0.1;
+        shown = reading.picture(None, 0., WITHIN).unwrap();
+    }
+    assert!(near(next, 3.2), "it ends at {next}");
 }
 
 // As a camera that has been on for an hour gives one: nothing was shown for that hour.
@@ -278,7 +296,8 @@ fn recorded(seconds: usize, apart: usize) -> Vec<u8> {
     let segment = at(&[0x18, 0x53, 0x80, 0x67])[0] + 4;
     video[segment..segment + 8].copy_from_slice(&[1, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
     let seeks = at(&[0x11, 0x4d, 0x9b, 0x74])[0];
-    video[seeks..seeks + 2].copy_from_slice(&[0xec, video[seeks + 4] + 3]);
+    let size = video[seeks + 4] + 3;
+    video[seeks..seeks + 2].copy_from_slice(&[0xec, size]);
     let duration = at(&[0x44, 0x89, 0x88])[0];
     video[duration..duration + 2].copy_from_slice(&[0xec, 0x89]);
     for second in 0..seconds {
@@ -539,8 +558,8 @@ fn a_picture_is_as_wide_as_the_file_tells_and_not_as_it_is_coded() {
     }
 }
 
-/// A hundred pictures of a second, of which every fiftieth needs no other, by a decoder that cannot decode the sixth,
-/// nor what needs it.
+/// A hundred pictures of a second, of which every fiftieth needs no other, by a decoder that cannot decode the sixth nor
+/// the one after sixty, nor what needs them.
 struct Damaged {
     next: usize,
     lost: bool,
@@ -566,7 +585,7 @@ impl Samples for Damaged {
 
 impl Decoder for Damaged {
     fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
-        self.lost = sample.at == 5. || (self.lost && !sample.key);
+        self.lost = sample.at == 5. || sample.at == 60. || (self.lost && !sample.key);
         if self.lost {
             return Err(BROKEN.into());
         }
@@ -598,8 +617,81 @@ fn a_picture_that_cannot_be_decoded_ends_no_more_than_those_that_need_it() {
     while let Some(picture) = pictures.next(0.).unwrap() {
         shown.push(picture.at);
     }
-    let told: Vec<f64> = (0..5).chain(50..100).map(f64::from).collect();
+    let told: Vec<f64> = (0..5).chain(50..60).map(f64::from).collect();
     assert_eq!(shown, told);
+}
+
+/// A window as macOS has it: it is the whole screen from when it starts to go there until it is back, takes a second each
+/// way, and takes no notice of what it is asked meanwhile.
+struct Slow {
+    full: bool,
+    /// How many more looks at it it moves for, and whether back.
+    moves: usize,
+    back: bool,
+}
+
+impl Slow {
+    fn turn(&mut self) {
+        if self.moves == 0 {
+            *self = Self {
+                full: true,
+                moves: 20,
+                back: self.full,
+            };
+        }
+    }
+
+    /// Looks at it `looks` times: what came of it, unless it is to be looked at further.
+    fn looked(&mut self, way: &mut Way, wanted: bool, looks: usize) -> Step {
+        for _ in 0..looks {
+            if self.moves > 0 {
+                self.moves -= 1;
+                self.full = self.moves > 0 || !self.back;
+            }
+            match way.next(self.full, wanted) {
+                Step::Turn => self.turn(),
+                Step::Wait => {}
+                end => return end,
+            }
+        }
+        Step::Wait
+    }
+}
+
+#[test]
+fn a_window_that_turns_slowly_ends_as_it_was_asked_to_be_last() {
+    let there = || {
+        let mut window = Slow {
+            full: false,
+            moves: 0,
+            back: false,
+        };
+        window.turn();
+        (window, Way::new(false))
+    };
+    // Put back while it still goes there.
+    let (mut window, mut way) = there();
+    assert_eq!(window.looked(&mut way, true, 5), Step::Wait);
+    assert_eq!(window.looked(&mut way, false, 100), Step::End);
+    assert!(!window.full);
+    // Asked for again while it goes back.
+    for looks in [1, 10, 20] {
+        let (mut window, mut way) = there();
+        assert_eq!(window.looked(&mut way, true, 30), Step::Wait);
+        assert_eq!(window.looked(&mut way, false, looks), Step::Wait);
+        assert_eq!(window.looked(&mut way, true, 90), Step::Wait, "after {looks}");
+        assert!(window.full && window.moves == 0, "after {looks}");
+    }
+    // The person has the OS put it back.
+    let (mut window, mut way) = there();
+    assert_eq!(window.looked(&mut way, true, 30), Step::Wait);
+    window.turn();
+    assert_eq!(window.looked(&mut way, true, 30), Step::PutBack);
+    // It was the whole screen before the video was.
+    let (mut window, mut way) = (there().0, Way::new(true));
+    assert_eq!(window.looked(&mut way, true, 30), Step::Wait);
+    assert_eq!(window.looked(&mut way, false, 30), Step::End);
+    assert!(window.full);
 }
 
 #[test]
@@ -669,7 +761,7 @@ mod window {
         PLAYED, click, close, device, drawn, hear, no_text, redraw, said, sent, stopped, window,
     };
     use super::super::reading::APART;
-    use super::super::{STILL, h264};
+    use super::super::{LOOK, STILL, h264};
     use super::*;
 
     /// A gasho-hub whose `/media/` has `video` at any path that ends as `name`, `size` bytes in all, and gives as much
@@ -775,6 +867,12 @@ mod window {
         let line = cx.debug_bounds("file-viewer-progress").expect("the line is drawn");
         let at = point(line.left() + line.size.width * along, line.center().y);
         cx.simulate_click(at, Modifiers::none());
+        redraw(root, cx);
+    }
+
+    /// Has the window looked at, which is to be as large as the video in it is.
+    fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(LOOK * 3);
         redraw(root, cx);
     }
 
@@ -1117,7 +1215,7 @@ mod window {
         click(&root, cx, "player-play");
         assert!(stopped());
         cx.simulate_keystrokes("escape");
-        redraw(&root, cx);
+        settle(&root, cx);
         assert!(!full(cx) && !drawn(cx, "file-viewer-full"));
         assert!(drawn(cx, "file-viewer-video") && drawn(cx, "file-viewer-close"));
         cx.simulate_keystrokes("escape");
@@ -1128,17 +1226,22 @@ mod window {
         sent(&root, cx, "/repo/a.webm");
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "player-full-screen");
+        settle(&root, cx);
+        // Paused too, where nothing else draws it again.
+        click(&root, cx, "player-play");
+        assert!(stopped());
         cx.update(|window, _| window.toggle_fullscreen());
-        redraw(&root, cx);
+        settle(&root, cx);
         assert!(!drawn(cx, "file-viewer-full") && drawn(cx, "file-viewer-close"));
 
-        // Right after it was put back, it takes the whole screen again, and keeps it.
+        // It takes the whole screen again, also before the window is put back, and keeps it.
         click(&root, cx, "player-full-screen");
+        settle(&root, cx);
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
-        assert!(!full(cx));
+        assert!(!drawn(cx, "file-viewer-full"));
         click(&root, cx, "player-full-screen");
-        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.executor().advance_clock(Duration::from_secs(10));
         redraw(&root, cx);
         assert!(full(cx) && drawn(cx, "file-viewer-full"));
     }
@@ -1154,19 +1257,17 @@ mod window {
         root.update(cx, |root, _| {
             super::super::super::close(root.detail_mut().expect("the session is open"));
         });
-        redraw(&root, cx);
+        settle(&root, cx);
         assert!(!full(cx) && !drawn(cx, "file-viewer"));
 
         // One that took the whole screen already keeps it.
-        cx.executor().advance_clock(Duration::from_secs(1));
-        redraw(&root, cx);
         cx.update(|window, _| window.toggle_fullscreen());
         sent(&root, cx, "/repo/a.webm");
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "player-full-screen");
         assert!(drawn(cx, "file-viewer-full"));
         cx.simulate_keystrokes("escape");
-        redraw(&root, cx);
+        settle(&root, cx);
         assert!(full(cx) && !drawn(cx, "file-viewer-full"));
     }
 
@@ -1236,6 +1337,23 @@ mod window {
         cx.executor().advance_clock(STILL);
         redraw(&root, cx);
         assert!(!drawn(cx, "file-viewer-full-controls"));
+    }
+
+    // It is drawn over all the rest, and was as long as the mouse was where the button is.
+    #[test]
+    fn what_a_control_of_a_full_screen_says_of_itself_goes_with_it() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        click(&root, cx, "player-full-screen");
+        let play = cx.debug_bounds("player-play").unwrap().center();
+        cx.simulate_mouse_move(play, None, Modifiers::none());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        redraw(&root, cx);
+        assert!(drawn(cx, "tooltip"));
+        cx.executor().advance_clock(STILL);
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-full-controls") && !drawn(cx, "tooltip"));
     }
 
     // Windows' own buttons are the app's, over all the rest.
