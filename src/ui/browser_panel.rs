@@ -17,7 +17,7 @@ mod tests;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gasho_gpui::browser::input::{Button, Pace};
 use gasho_gpui::browser::recent::{self, Recent};
@@ -30,6 +30,7 @@ use gpui::{
     App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, Pixels, RenderImage, ScrollHandle, Task,
     Window, WindowVisibility, prelude::*,
 };
+use web_time::Instant;
 
 use super::dialogs::{BrowserData, Dialog};
 use super::input::{InputEvent, TextInput};

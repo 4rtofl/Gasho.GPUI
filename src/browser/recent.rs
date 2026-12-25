@@ -75,6 +75,14 @@ pub fn load(path: &Path) -> Vec<Recent> {
         .unwrap_or_default()
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn save(path: &Path, list: &[Recent]) -> io::Result<()> {
     crate::config::write_private(path, &serde_json::to_vec_pretty(list)?)
+}
+
+/// The web has no files, and its page keeps the settings alone: the pages are offered while the app runs, and [`load`]
+/// finds none as it starts.
+#[cfg(target_family = "wasm")]
+pub fn save(_path: &Path, _list: &[Recent]) -> io::Result<()> {
+    Ok(())
 }

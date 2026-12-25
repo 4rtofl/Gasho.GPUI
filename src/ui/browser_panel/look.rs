@@ -19,6 +19,7 @@ use super::super::dock_panel::panel_button;
 use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::touch::{ScrollsAcross as _, ScrollsDown as _};
 use super::super::{Root, tooltip, window_controls};
 use super::{Open, View, page, select};
 
@@ -196,7 +197,7 @@ pub(in crate::ui) fn render(root: &mut Root, window: &mut Window, cx: &mut Conte
                             .id("browser-over")
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
+                            .scroll_down()
                             .track_scroll(&root.browser.list_scroll)
                             .child(over)
                             .scrollbars()
@@ -292,7 +293,7 @@ fn tabs(root: &Root, alone: bool, layer: &Slots, cx: &Context<Root>) -> impl Int
                 .flex()
                 .items_center()
                 .gap_1()
-                .overflow_x_scroll()
+                .scroll_across()
                 .track_scroll(&root.browser.tabs_scroll)
                 .children(list),
         )
