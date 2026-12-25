@@ -1126,6 +1126,25 @@ mod window {
         );
     }
 
+    #[test]
+    fn the_row_being_typed_is_seen_of_a_field_taller_than_the_pane() {
+        let hub = hub(&[("a.ttf", "font")]);
+        let mut app = TestAppContext::single();
+        // What is typed is not read, which leaves the field as it is.
+        let (root, cx) = font_opened(&mut app, &hub, || reads_font(SAMPLE, &[""]));
+        click(&root, cx, "font-field");
+        cx.write_to_clipboard(ClipboardItem::new_string("あ".repeat(400)));
+        cx.simulate_keystrokes("ctrl-v");
+        type_text(&root, cx, "");
+        cx.simulate_resize(size(px(1000.), px(230.)));
+        redraw(&root, cx);
+        type_text(&root, cx, "あ");
+        let field = cx.debug_bounds("font-field").expect("the field is drawn");
+        let pane = cx.debug_bounds("font-pane").expect("the font is drawn");
+        assert!(field.size.height > pane.size.height, "{field:?} in {pane:?}");
+        assert!(field.bottom() < pane.bottom() + px(1.), "{field:?} in {pane:?}");
+    }
+
     // A file opened by the keys leaves what was picked of the conversation picked.
     #[test]
     fn what_is_picked_in_the_field_of_a_font_is_copied_before_what_is_of_the_conversation() {
