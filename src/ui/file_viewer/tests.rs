@@ -703,12 +703,13 @@ mod window {
         Ok(())
     }
 
-    /// The device plays `seconds` of the sound: how loud it was. The window then has the time to look at where it is.
+    /// The device, which holds 80ms of the sound, is given `seconds` more of it: how loud they are. The window then has
+    /// the time to look at where it is.
     fn hear(root: &Entity<Root>, cx: &mut VisualTestContext, seconds: f32) -> f32 {
         let mut out = vec![0.; (seconds * 8000.) as usize * 2];
         PLAYED.with_borrow(|played| {
             let (playback, _) = played.as_ref().expect("the device was given a sound");
-            lock(playback).fill(&mut out, 2, 8000);
+            lock(playback).fill(&mut out, 2, 8000, 640);
         });
         for _ in 0..2 {
             cx.executor().advance_clock(TICK);
@@ -770,6 +771,8 @@ mod window {
 
         assert_eq!(hear(&root, cx, 10.), 0.25);
         assert!(drawn(cx, "player-time 0:10 / 0:10"));
+        assert!(!stopped(), "the device is still to play the end of it");
+        assert_eq!(hear(&root, cx, 0.02), 0.);
         assert!(stopped(), "it ends");
         assert_eq!(
             hub.routes().iter().filter(|route| route.starts_with("GET")).count(),

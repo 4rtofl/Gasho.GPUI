@@ -5,6 +5,7 @@
 //! Condition 2 of 4rtofl/Gasho.GPUI#729 on the sound a device is given; the window's buttons are tried in
 //! `file_viewer/tests.rs`.
 
+use std::collections::VecDeque;
 use std::f64::consts::TAU;
 
 use super::super::audio::PART;
@@ -30,7 +31,7 @@ fn heard(playback: &mut Playback, rate: u32, seconds: f64) -> Vec<f32> {
     let mut left = Vec::new();
     let mut block = [0.; 256];
     while playback.playing && (left.len() as f64) < seconds * f64::from(rate) {
-        playback.fill(&mut block, 2, rate);
+        playback.fill(&mut block, 2, rate, 0);
         left.extend(block.chunks(2).map(|frame| frame[0]));
     }
     left
@@ -50,7 +51,7 @@ fn loudest(sound: &[f32]) -> f32 {
 fn a_sound_is_played_as_it_is_from_where_it_was_left() {
     let mut playback = tone(8000, 4);
     let mut out = vec![0.; 16_000];
-    playback.fill(&mut out, 2, 8000);
+    playback.fill(&mut out, 2, 8000, 0);
     for (i, frame) in out.chunks(2).enumerate() {
         let side = ((TAU * 440. * i as f64 / 8000.).sin() * 0.5) as f32;
         assert!((frame[0] - side).abs() < 0.001 && frame[0] == frame[1], "frame {i}");
@@ -59,7 +60,7 @@ fn a_sound_is_played_as_it_is_from_where_it_was_left() {
 
     playback.pause();
     let at = playback.at();
-    playback.fill(&mut out, 2, 8000);
+    playback.fill(&mut out, 2, 8000, 0);
     assert_eq!(loudest(&out), 0.);
     assert_eq!(playback.at(), at);
 
@@ -75,6 +76,38 @@ fn a_sound_is_played_as_it_is_from_where_it_was_left() {
     assert_eq!(playback.at(), 4.);
     playback.play();
     assert_eq!(playback.at(), 0., "it starts again");
+}
+
+/// How many frames of a sound of 8,000, none of them silent, are heard from a device that holds 640 of them (80ms) and is
+/// let go once the sound no longer plays: it ended, or `then` was done to it with half of them given.
+fn heard_from_a_device(then: Option<fn(&mut Playback)>) -> usize {
+    let mut playback = Playback::new(8000, 8000);
+    playback.keep(0, vec![16_384; 16_000]);
+    playback.play();
+    let mut held = VecDeque::from([0.; 640]);
+    let mut block = [0.; 160 * 2];
+    let mut heard = 0;
+    for given in 0..100 {
+        if let Some(then) = then.filter(|_| given == 25) {
+            then(&mut playback);
+        }
+        playback.fill(&mut block, 2, 8000, held.len());
+        if !playback.playing {
+            return heard;
+        }
+        held.extend(block.chunks(2).map(|frame| frame[0]));
+        heard += held.drain(..160).filter(|side| *side != 0.).count();
+    }
+    panic!("it still plays");
+}
+
+#[test]
+fn a_sound_plays_until_the_device_has_played_its_end_and_stops_at_once_when_told_to() {
+    let whole = heard_from_a_device(None);
+    assert!((7980..=8000).contains(&whole), "{whole} frames");
+    // What the device holds is not waited for.
+    assert_eq!(heard_from_a_device(Some(Playback::pause)), 4000 - 640);
+    assert_eq!(heard_from_a_device(Some(|playback| playback.seek(1.))), 4000 - 640);
 }
 
 #[test]
@@ -109,7 +142,7 @@ fn a_device_plays_a_sound_of_other_frames_a_second_as_high_and_as_long() {
     for channels in [1, 6] {
         let mut playback = tone(8000, 1);
         let mut out = vec![0.; 800 * channels];
-        playback.fill(&mut out, channels, 8000);
+        playback.fill(&mut out, channels, 8000, 0);
         assert!((0.49..0.51).contains(&loudest(&out)), "{channels}");
     }
 }
@@ -121,10 +154,10 @@ fn a_sound_waits_for_a_part_still_being_read_and_keeps_few_of_them() {
     let mut out = vec![0.; 2000];
     playback.play();
     assert_eq!(playback.wanted(), Some(0));
-    playback.fill(&mut out, 2, PART as u32);
+    playback.fill(&mut out, 2, PART as u32, 0);
     assert_eq!((loudest(&out), playback.at()), (0., 0.), "it waits");
     playback.keep(0, part());
-    playback.fill(&mut out, 2, PART as u32);
+    playback.fill(&mut out, 2, PART as u32, 0);
     assert_eq!(loudest(&out), 0.5);
     assert_eq!(playback.wanted(), Some(1), "the next is read ahead");
     playback.keep(1, part());
