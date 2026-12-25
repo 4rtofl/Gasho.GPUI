@@ -46,6 +46,10 @@ const LEADING: f32 = 1.625;
 /// The room on each side of a table's cell (`px-2.5`).
 const CELL_X: f32 = 10.;
 
+/// How much wider than its text a cell of a book's table is, for a word to fit whichever way its width and its cell's room
+/// are rounded to the screen's pixels.
+const CELL_SPARE: f32 = 2.;
+
 /// How Markdown looks where it is drawn: as gasho-web's `MarkdownText` draws it, or in a card of a reply, as the card's
 /// `MarkdownBlocks` does (`components/ui/ai-response.tsx`), which a card's parser reads ([`gasho_gpui::markdown::card`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -910,7 +914,7 @@ impl TableFit {
         let mut head_style = style.clone();
         head_style.font_weight = FontWeight::MEDIUM;
         let mut fits = vec![Fit::default(); self.aligns.len()];
-        let cell_x = self.look.cell_x();
+        let room = 2. * self.look.cell_x() + if self.look == TableLook::Book { CELL_SPARE } else { 0. };
         let rows = std::iter::once((&self.head, true)).chain(self.rows.iter().map(|row| (row, false)));
         for (row, head) in rows {
             for ((fit, cell), c) in fits.iter_mut().zip(row).zip(0..) {
@@ -930,8 +934,8 @@ impl TableFit {
                 } else {
                     words(&cell.inlines.text).into_iter().map(wide).fold(0., f32::max)
                 };
-                fit.min = fit.min.max(min + 2. * cell_x);
-                fit.max = fit.max.max(max + 2. * cell_x);
+                fit.min = fit.min.max(min + room);
+                fit.max = fit.max.max(max + room);
             }
         }
         fits
@@ -956,6 +960,8 @@ impl TableFit {
     fn build(&self, fits: &[Fit]) -> AnyElement {
         let narrowest: f32 = fits.iter().map(|fit| fit.min).sum();
         let figure = self.look == TableLook::Figure;
+        // Cells whose factors are less than 1 together give up only as much of the room that there is not.
+        let shrink = if self.look == TableLook::Book { 1000. } else { 1. };
         let row = |cells: &[TableCell], head: bool, r: usize| {
             let last = !head && r == self.rows.len();
             div()
@@ -991,7 +997,7 @@ impl TableFit {
                                 })
                                 .child(self.cell(cell, r, c));
                             cell_box.style().flex_grow = Some(fit.max);
-                            cell_box.style().flex_shrink = Some((fit.max - fit.min) / fit.max);
+                            cell_box.style().flex_shrink = Some(shrink * (fit.max - fit.min) / fit.max);
                             cell_box
                         }),
                 )
