@@ -41,8 +41,10 @@ pub(super) struct Playback {
     /// Of 100.
     pub(super) volume: u16,
     pub(super) speed: f64,
-    /// The frame it is at, which goes on by the speed.
+    /// The frame it is taken from next, which goes on by the speed.
     at: f64,
+    /// The frame that is heard: those between them are ready, or held by the device.
+    heard: f64,
     /// The frame after the last one taken: what is taken next goes on from it.
     follows: i64,
     /// What is taken, at the speed picked and at its own frames a second. The device is between its frames `TAPS / 2 - 1`
@@ -51,10 +53,8 @@ pub(super) struct Playback {
     along: f64,
     /// The silent frames the device was given after its end.
     after: usize,
-    /// The frames of the sound the device was given since it was taken elsewhere, and how long those it had yet to play
-    /// last, in seconds, as it was given the last ones.
+    /// The frames of the sound the device was given since it was taken elsewhere.
     given: usize,
-    unheard: f64,
 }
 
 impl Playback {
@@ -69,12 +69,12 @@ impl Playback {
             volume: 100,
             speed: 1.,
             at: 0.,
+            heard: 0.,
             follows: 0,
             ready: VecDeque::new(),
             along: 0.,
             after: 0,
             given: 0,
-            unheard: 0.,
         };
         playback.go_to(0);
         playback
@@ -92,7 +92,7 @@ impl Playback {
 
     /// Where it is, in seconds.
     pub(super) fn at(&self) -> f64 {
-        self.at / f64::from(self.rate)
+        self.heard / f64::from(self.rate)
     }
 
     /// Plays from what was heard last, or from its start once it ended: what the device had yet to play as it was let go
@@ -100,10 +100,8 @@ impl Playback {
     pub(super) fn play(&mut self) {
         if self.at >= self.frames as f64 {
             self.go_to(0);
-        } else if self.given > 0 {
-            let ready = self.ready.len() as f64 - (TAPS / 2 - 1) as f64 - self.along;
-            let back = (ready + self.unheard * f64::from(self.rate)) * self.speed;
-            self.go_to((self.at - back).max(0.).round() as u64);
+        } else {
+            self.go_to(self.heard.round() as u64);
         }
         self.failed = None;
         self.playing = true;
@@ -138,11 +136,11 @@ impl Playback {
 
     fn go_to(&mut self, frame: u64) {
         let frame = frame.min(self.frames);
-        self.at = frame as f64;
+        (self.at, self.heard) = (frame as f64, frame as f64);
         self.follows = frame as i64;
         self.along = 0.;
         self.after = 0;
-        (self.given, self.unheard) = (0, 0.);
+        self.given = 0;
         self.ready.clear();
         self.ready.extend([[0.; 2]; TAPS / 2 - 1]);
     }
@@ -185,12 +183,13 @@ impl Playback {
         out.fill(0.);
         if self.after > 0 && self.after >= held {
             self.playing = false;
+            self.heard = self.frames as f64;
+        }
+        if !self.playing || self.dragged {
+            return;
         }
         let volume = f32::from(self.volume) / 100.;
         for frame in out.chunks_exact_mut(channels.max(1)) {
-            if !self.playing || self.dragged {
-                return;
-            }
             let Some(sides) = self.next(rate.max(1)) else {
                 if self.at < self.frames as f64 {
                     return;
@@ -199,7 +198,6 @@ impl Playback {
                 continue;
             };
             self.given += 1;
-            self.unheard = held.min(self.given) as f64 / f64::from(rate.max(1));
             let [left, right] = sides.map(|side| side * volume);
             match frame {
                 [one] => *one = (left + right) / 2.,
@@ -207,6 +205,21 @@ impl Playback {
                 [] => {}
             }
         }
+        self.hear(rate, held);
+    }
+
+    /// Tells what is heard as the device, of `rate` frames a second, has yet to play `held` of those it was given. It does
+    /// not go back as the speed changes.
+    fn hear(&mut self, rate: u32, held: usize) {
+        let held = held.min(self.given + self.after).saturating_sub(self.after);
+        let held = held as f64 * f64::from(self.rate) / f64::from(rate.max(1));
+        let ready = if self.at < self.frames as f64 {
+            self.ready.len() as f64 - (TAPS / 2 - 1) as f64 - self.along
+        } else {
+            0.
+        };
+        let heard = self.at.min(self.frames as f64) - (ready + held) * self.speed;
+        self.heard = self.heard.max(heard);
     }
 
     fn next(&mut self, rate: u32) -> Option<Frame> {

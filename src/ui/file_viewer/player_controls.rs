@@ -210,6 +210,7 @@ where
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, _| {
+            let under = hitbox.clone();
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase.bubble() && event.button == MouseButton::Left && hitbox.is_hovered(window) {
                     pressed.set(true);
@@ -217,7 +218,14 @@ where
                 }
             });
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if !phase.capture() || !moved.get() {
+                if !moved.get() {
+                    // One pressed elsewhere does not move what this lies over.
+                    if phase.bubble() && event.pressed_button.is_some() && under.is_hovered(window) {
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+                if !phase.capture() {
                     return;
                 }
                 if event.pressed_button == Some(MouseButton::Left) {
@@ -229,8 +237,9 @@ where
                     moved_let_go(window, cx);
                 }
             });
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                if phase.capture() && event.button == MouseButton::Left && released.replace(false) {
+            // Whatever the button: macOS tells the left one let go with Ctrl held down as the right one.
+            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                if phase.capture() && released.replace(false) {
                     let_go(window, cx);
                 }
             });
