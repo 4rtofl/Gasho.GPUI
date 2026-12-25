@@ -491,9 +491,12 @@ impl Setter<'_> {
         } else {
             self.alone(c)
         };
-        // One that is broken is told as the line is set.
-        !self.lacks(c.encode_utf8(&mut [0; 4]), glyph)
-            && (self.draw(glyph)).map_or(true, |(outline, colored)| !outline.is_empty() || colored)
+        !self.lacks(c.encode_utf8(&mut [0; 4]), glyph) && self.shows(glyph)
+    }
+
+    /// Whether `glyph` is of any shape or color. One that is broken is told as the line is set.
+    fn shows(&self, glyph: GlyphId) -> bool {
+        (self.draw(glyph)).map_or(true, |(outline, colored)| !outline.is_empty() || colored)
     }
 
     /// What `c` is set as with nothing beside it.
@@ -561,7 +564,8 @@ impl Setter<'_> {
                 let next = starts.get(starts.partition_point(|&at| at <= cluster));
                 let of = &text[cluster..next.copied().unwrap_or(run.text.end)];
                 // What stands for the characters the font lacks can be drawn as anything, or nothing.
-                let mut outline = if self.lacks(of, GlyphId::new(info.glyph_id)) {
+                let glyph = GlyphId::new(info.glyph_id);
+                let mut outline = if self.lacks(of, glyph) {
                     None
                 } else {
                     Some(self.outline(info.glyph_id)?)
@@ -569,6 +573,7 @@ impl Setter<'_> {
                 // Some fonts have those they lack as glyphs of no shape. A space is one too, and so is a part of a sign that
                 // another part draws.
                 if outline.is_some_and(|at| self.outlines[at].is_empty())
+                    && !self.shows(glyph)
                     && of.chars().next().is_some_and(|c| !is_blank(c) && !self.has(c))
                 {
                     outline = None;
