@@ -413,7 +413,7 @@ fn a_view_its_app_part_could_not_draw_stays_with_its_daemon_part(app: &mut TestA
             let sources = vec![Source::App, Source::Daemon("m1".into())];
             view.part_changed(ViewParts::new(sources), None, cx);
             view.tries.files(Some("h1".into()));
-            view.ask(false).unwrap()
+            view.ask(false, String::new()).unwrap()
         });
         root.plugin_tree_said(&instance, n, Err("動かせません".into()), cx);
     });

@@ -13,9 +13,13 @@ use std::sync::LazyLock;
 
 use ::markdown::{ParseOptions, mdast};
 
-use crate::trial;
-
 pub mod card;
+
+/// wasm-plugins (4rtofl/Gasho.GPUI#840, docs/canary.md): whether how much is read is bounded, in Gasho Canary alone: how
+/// many marks a line of Markdown has, how deep they go and how much an image holds decoded. What a plugin's view shows
+/// comes from pages and comments of anyone's; a reply is read by the same code, and bounded with it. It is here, not in
+/// `trial`: this file is of none of the app's state.
+pub const BOUNDED: bool = cfg!(feature = "canary");
 
 /// What becomes of the raw HTML in a text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -140,7 +144,7 @@ pub fn parse(text: &str, html: Html) -> Vec<Block> {
             open: None,
         }];
     }
-    if trial::BOUNDED_READING && over_marked(text) {
+    if BOUNDED && over_marked(text) {
         return as_written(text);
     }
     parse_gfm(text, html)
@@ -299,7 +303,7 @@ fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
         let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(&source, &options) else {
             return as_written(text);
         };
-        let nodes = if trial::BOUNDED_READING {
+        let nodes = if BOUNDED {
             shallow(root.children, 0)
         } else {
             root.children
