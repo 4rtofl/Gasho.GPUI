@@ -364,6 +364,126 @@ fn a_value_given_while_a_text_is_converted_waits_for_it(app: &mut TestAppContext
     assert_eq!(typed(&view, "t", cx), "別の値");
 }
 
+/// What the IME converts in the field `t` is `text` now.
+fn converts(root: &Entity<Root>, view: &Entity<PluginView>, text: &str, cx: &mut VisualTestContext) {
+    let input = view.read_with(cx, |view, _| view.field_for_test("t"));
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            input.replace_and_mark_text_in_range(None, text, None, window, cx);
+        });
+    });
+    redraw(root, cx);
+}
+
+/// 4rtofl/Gasho.GPUI#851 (7, 8): what a form sent goes from its field while the IME converts what was typed after it: once
+/// that is done or given up, and not before; what goes on being converted is all that is kept and sent next.
+#[gpui::test]
+fn what_was_sent_goes_once_the_ime_is_done(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let tree = || {
+        of(&[
+            field("t", json!({"keepDraft": true, "onChange": "typed"})),
+            form(1, &[submit("send", json!({}))], json!({"reset": true})),
+        ])
+    };
+    let typed_is = |text: &str| ("typed".to_owned(), json!({"tag": "text", "val": text}));
+    let sends = |view: &Entity<PluginView>, text: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("enter");
+        assert_eq!(event(&root, &sent, cx), typed_is(text));
+        draws(&root, &sent().unwrap(), tree(), cx);
+        // The answer comes in the middle of the next word.
+        converts(&root, view, "つづ", cx);
+        assert_eq!(event(&root, &sent, cx), ("send".into(), values(&[("t", text)])));
+        draws(&root, &sent().unwrap(), tree(), cx);
+        assert_eq!(
+            typed(view, "t", cx),
+            format!("{text}つづ"),
+            "nothing goes from under it"
+        );
+        converts(&root, view, "つづき", cx);
+        assert_eq!(typed(view, "t", cx), format!("{text}つづき"));
+    };
+    let cursor = |view: &Entity<PluginView>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, cx| view.field_for_test("t").read(cx).cursor())
+    };
+    let view = showing(&root, &sent, tree(), cx);
+    let owner = view.read_with(cx, |view, _| view.owner());
+    let keys = |cx: &mut VisualTestContext| root.update(cx, |root, _| root.plugin_draft_keys(&owner));
+    let input = view.read_with(cx, |view, _| view.field_for_test("t"));
+    focus(&root, &view, "t", cx);
+
+    // It is given up.
+    cx.simulate_input("一つめ");
+    sends(&view, "一つめ", cx);
+    assert_eq!(keys(cx), ["t"]);
+    converts(&root, &view, "", cx);
+    assert_eq!(typed(&view, "t", cx), "");
+    assert!(keys(cx).is_empty());
+    wait(&root, 600, cx);
+    assert_eq!(sent(), None, "its part has what it gave");
+
+    // It is taken as it is, which the field does not say.
+    cx.simulate_input("二つめ");
+    sends(&view, "二つめ", cx);
+    cx.update(|window, cx| input.update(cx, |input, cx| input.unmark_text(window, cx)));
+    redraw(&root, cx);
+    assert_eq!(typed(&view, "t", cx), "つづき");
+    assert_eq!(cursor(&view, cx), "つづき".len());
+
+    // It is converted.
+    sends(&view, "つづき", cx);
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| input.replace_text_in_range(None, "続き", window, cx));
+    });
+    redraw(&root, cx);
+    assert_eq!(typed(&view, "t", cx), "続き");
+    assert_eq!(cursor(&view, cx), "続き".len());
+    cx.simulate_input("。");
+    wait(&root, 600, cx);
+    assert_eq!(event(&root, &sent, cx), typed_is("続き。"));
+    draws(&root, &sent().unwrap(), tree(), cx);
+
+    // What waits as a draft is what is left alone.
+    root.update(cx, |root, cx| root.close_bubble(cx));
+    cx.run_until_parked();
+    while sent().is_some() {}
+    let view = showing(&root, &sent, tree(), cx);
+    assert_eq!(typed(&view, "t", cx), "続き。");
+}
+
+/// 4rtofl/Gasho.GPUI#851 (7, 8): a view closed in the middle of that tells and keeps what was typed after what was sent.
+#[gpui::test]
+fn a_view_closed_as_the_ime_converts_keeps_what_was_not_sent(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let tree = || {
+        of(&[
+            field("t", json!({"keepDraft": true, "onChange": "typed"})),
+            form(1, &[submit("send", json!({}))], json!({"reset": true})),
+        ])
+    };
+    let view = showing(&root, &sent, tree(), cx);
+    focus(&root, &view, "t", cx);
+    cx.simulate_input("一つめ");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(event(&root, &sent, cx).0, "typed");
+    draws(&root, &sent().unwrap(), tree(), cx);
+    converts(&root, &view, "つづ", cx);
+    assert_eq!(event(&root, &sent, cx).0, "send");
+    draws(&root, &sent().unwrap(), tree(), cx);
+    converts(&root, &view, "つづき", cx);
+    root.update(cx, |root, cx| root.close_bubble(cx));
+    cx.run_until_parked();
+    let wires: Vec<Value> = std::iter::from_fn(&sent).collect();
+    let told: Vec<&Value> = wires
+        .iter()
+        .filter(|wire| wire["type"] == "plugin.view.event")
+        .collect();
+    assert_eq!(told.len(), 1, "{wires:?}");
+    assert_eq!(told[0]["event"]["value"], json!({"tag": "text", "val": "つづき"}));
+    let view = showing(&root, &sent, tree(), cx);
+    assert_eq!(typed(&view, "t", cx), "つづき");
+}
+
 /// 4rtofl/Gasho.GPUI#851 (8): a draft comes back as the view opens again, goes once another value is given for its field,
 /// and once its form was sent; also where that is answered after the view closed.
 #[gpui::test]
