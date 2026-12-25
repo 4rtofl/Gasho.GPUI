@@ -811,12 +811,11 @@ pub(super) fn catalog_status(catalog: Option<&PluginCatalog>) -> Option<Div> {
     })
 }
 
-/// Whether the screen tells that what `info` adds to the screens does not run here: it has a web part, or views of plugin
-/// API 2 that this app does not draw ([`gasho_gpui::trial::misses_plugin_views`]), it is not built into this app, and
-/// this app draws no view of its parts of plugin API 2 (Gasho Canary does, [`gasho_gpui::trial::draws_plugin_views`]).
-/// Not of one of the old make, which runs nowhere and is to be updated.
+/// Whether the screen tells that what `info` adds to the screens does not run here, but in Gasho Canary: it has views of
+/// plugin API 2 that this app does not draw ([`gasho_gpui::trial::misses_plugin_views`]; Gasho Canary has none of those),
+/// and it is not built into this app. Not of one of the old make, which runs nowhere and is to be updated.
 pub(super) fn web_unused(info: &PluginInfo) -> bool {
-    (info.manifest.web.is_some() || gasho_gpui::trial::misses_plugin_views(info))
+    gasho_gpui::trial::misses_plugin_views(info)
         && !info.of_the_old_make()
         && !super::builtin_plugins::is_builtin(&info.id)
         && !gasho_gpui::trial::draws_plugin_views(info)
