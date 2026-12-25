@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! What a device used by touch, an iPhone, asks of the screens (4rtofl/Gasho.Epic#1662, the trial feature touch): they
+//! What a device used by touch, a phone, asks of the screens (4rtofl/Gasho.Epic#1662, the trial feature touch): they
 //! lie in what is seen of the window, which the status bar, the home indicator and the keyboard hide the edges of
 //! ([`visible`]); the field typed in is brought into it ([`typed`]); a long press opens what a right click opens
 //! ([`held`]), and on a field its menu ([`menu`]); a list scrolls down only as the finger moves down ([`ScrollsDown`],
@@ -27,10 +27,16 @@ pub(super) mod row;
 #[cfg(all(test, target_os = "linux", feature = "canary"))]
 mod tests;
 
-/// Whether the app is on a device used by touch: in the browser of one alone, and in Gasho Canary alone. In a test, only
-/// once [`set_for_test`] asked for it.
+/// Whether the app is on a device used by touch: on Android, or in the browser of one, and in Gasho Canary alone. In a
+/// test, only once [`set_for_test`] asked for it.
 pub(super) fn on() -> bool {
-    gasho_gpui::trial::TOUCH && used_by_touch()
+    by_touch(gasho_gpui::trial::TOUCH, cfg!(target_os = "android"), used_by_touch)
+}
+
+/// [`on`] in an app with the trial feature touch or not (`trial`), on Android or elsewhere (`android`), where `finger`
+/// tells whether the first pointer is one.
+fn by_touch(trial: bool, android: bool, finger: impl FnOnce() -> bool) -> bool {
+    trial && (android || finger())
 }
 
 #[cfg(test)]

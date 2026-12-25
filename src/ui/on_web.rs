@@ -11,8 +11,7 @@ use gpui::Context;
 
 use super::{Root, SentFile, decode_thumbnail};
 
-/// Takes what the page tells for as long as the app runs: the settings it could not keep, and the notifications
-/// pressed.
+/// Takes what the page tells for as long as the app runs: the settings it could not keep.
 pub(super) fn follow(cx: &mut Context<Root>) {
     let unsaved = config::tell_unsaved();
     cx.spawn(async move |this, cx| {
@@ -20,23 +19,6 @@ pub(super) fn follow(cx: &mut Context<Root>) {
             let told = this.update(cx, |this, cx| {
                 this.notice = Some(format!("設定を保存できませんでした。{why}").into());
                 cx.notify();
-            });
-            if told.is_err() {
-                return;
-            }
-        }
-    })
-    .detach();
-
-    let (tell, pressed) = async_channel::unbounded();
-    web_host::on_notification_opened(move |id| {
-        tell.try_send(id).ok();
-    });
-    cx.spawn(async move |this, cx| {
-        while let Ok(id) = pressed.recv().await {
-            let told = this.update(cx, |this, cx| {
-                this.pressed_notification = Some(id);
-                this.open_pressed_notification(cx);
             });
             if told.is_err() {
                 return;

@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! No updates of the app by itself (`update_band.rs`) in a page: the program is the page's, which the app that shows it
-//! brings (docs/web-host.md).
+//! No updates of the app by itself (`update_band.rs`) in a page nor on Android: the program is the page's, which the app
+//! that shows it brings (docs/web-host.md), or the one of the app of Android that holds this library
+//! (docs/android-host.md).
 
 use gpui::{Context, Empty};
 

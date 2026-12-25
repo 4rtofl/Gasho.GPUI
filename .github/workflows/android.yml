@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Checks that the library of Gasho Canary, with the screens, builds for Android (aarch64-linux-android), whose app holds
+# it (docs/android-host.md, 4rtofl/Gasho.GPUI#902). The program (src/main.rs) is not for Android. Not a required check.
+name: Android
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# As ci.yml's: a newer push to a pull request makes its older run useless, and on main each commit has its own.
+concurrency:
+  group: android-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  clippy:
+    name: clippy (android-arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-clippy
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: rustup target add aarch64-linux-android
+      # aws-lc's C is built with the runner's own NDK, for Android 8.0 (API 26) and later, as gpui-mobile's apps.
+      - name: clippy
+        run: |
+          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android26-clang"
+          export CXX_aarch64_linux_android="$bin/aarch64-linux-android26-clang++"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          cargo clippy --lib --locked --features canary --target aarch64-linux-android -- -D warnings

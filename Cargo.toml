@@ -15,8 +15,6 @@ async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
 egpui = "0.3.5"
 gpui = "0.3.0"
-# Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
-gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
 # The words a double click picks in the conversation (src/ui/conversation_pick.rs), by ICU's dictionary in Chinese and
 # Japanese as Chromium's, and the characters a field's keys go over and delete (src/text_edit.rs): the version and the
 # data gpui 0.3.0 already brings in Cargo.lock (it breaks lines with it).
@@ -37,9 +35,26 @@ vt100 = "0.18.1"
 # GPUI's clock: std's on a computer, and the browser's on the web, where std has none.
 web-time = "1.1"
 
-# What Gasho does itself on a computer, and asks the page for on the web (src/web_host.rs, docs/web-host.md): HTTP, the
-# WebSocket and the desktop notifications; and the app parts and the app's own updates, which do not run there.
+# The platform the program starts the screens on (src/main.rs): it has none for Android, whose app gives its own
+# (docs/android-host.md).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
+gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
+
+# What Gasho does itself on a computer and on Android, and asks the page for on the web (src/web_host.rs,
+# docs/web-host.md): HTTP and the WebSocket.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
+# already brings in Cargo.lock.
+polling = "3.12"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+ureq = "3"
+webpki-roots = "1"
+
+# What it does on a computer alone: the desktop notifications, which a page and the app of Android show
+# (docs/android-host.md), and the app parts and the app's own updates, which do not run there.
+[target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
 # flate2, sha2, tar and zip check and unpack the app's own updates (src/self_update.rs), as Gasho.Installer does: flate2 and
 # sha2 at the versions gpui 0.3.0 already brings in Cargo.lock.
 flate2 = "1.1"
@@ -52,19 +67,12 @@ futures = { version = "0.3", optional = true }
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "c2bc7c0781adb3318ecfa786a1ec6cbf3d1aa3fc", optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
-# The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
-# already brings in Cargo.lock.
-polling = "3.12"
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 # The runtime an app part's store runs on, a thread of its own each (src/app_part.rs): wasmtime-wasi's files, sockets
 # and timers need tokio's. The version and the features gasho-wasm-host already brings in Cargo.lock. Gasho Canary's
 # alone.
 tokio = { version = "1", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
-tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
-ureq = "3"
-webpki-roots = "1"
 # Only deflate: what the release's zips are written with (scripts/pack.ts, and macOS's ditto).
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2"] }
 

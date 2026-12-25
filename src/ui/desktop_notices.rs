@@ -7,7 +7,7 @@
 
 use std::cell::LazyCell;
 use std::collections::HashSet;
-#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+#[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
 use std::pin::Pin;
 
 use gasho_gpui::notify::{self, Notice};
@@ -16,7 +16,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{App, Context};
 
 use super::Root;
-#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+#[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
 use super::Screen;
 
 /// Shows a notification on the desktop, and calls back once it is clicked. The tests keep what they are given instead.
@@ -41,30 +41,34 @@ pub(super) fn os(cx: &mut Context<Root>) -> Show {
     Box::new(move |notice, clicked| desktop.show(notice, clicked))
 }
 
-/// Has the page ask the person to allow the notifications: why not, once they refused. The tests answer instead.
-#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+/// Has the page, or Android, ask the person to allow the notifications: why not, once they refused. The tests answer
+/// instead.
+#[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
 pub(super) type Allow = Box<dyn Fn() -> Pin<Box<dyn Future<Output = Result<(), String>>>>>;
 
-/// The page's `allowNotifications` (docs/web-host.md); the desktop, on which only the tests come here, asks for nothing.
-#[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+/// The page's `allowNotifications` (docs/web-host.md), and the like of the app of Android that holds this library
+/// (docs/android-host.md); the desktop, on which only the tests come here, asks for nothing.
+#[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
 pub(super) fn page() -> Allow {
     Box::new(|| {
         #[cfg(target_family = "wasm")]
         let allowed = gasho_gpui::web_host::allow_notifications();
-        #[cfg(not(target_family = "wasm"))]
+        #[cfg(target_os = "android")]
+        let allowed = gasho_gpui::android_host::allow_notifications();
+        #[cfg(not(any(target_family = "wasm", target_os = "android")))]
         let allowed = std::future::ready(Ok(()));
         Box::pin(allowed)
     })
 }
 
-/// Whether the app runs in a page.
-pub(super) const ON_WEB: bool = cfg!(target_family = "wasm");
+/// Whether the app runs on a phone's platform, in a page or on Android, whose one window alone says whether it is used.
+pub(super) const ONE_WINDOW: bool = cfg!(any(target_family = "wasm", target_os = "android"));
 
-/// Whether the app is in front, where it shows no notification. On the web that is whether its window is used
+/// Whether the app is in front, where it shows no notification. With [`ONE_WINDOW`] that is whether its window is used
 /// (`Root::window_active`): gpui_platform_web 0.3.0 has its window as the active one until it is closed, also while the
-/// page is not seen.
-pub(super) fn in_front(on_web: bool, window_active: bool, cx: &App) -> bool {
-    if on_web {
+/// page is not seen, and gpui-mobile has none on Android.
+pub(super) fn in_front(one_window: bool, window_active: bool, cx: &App) -> bool {
+    if one_window {
         window_active
     } else {
         cx.active_window().is_some()
@@ -76,6 +80,33 @@ pub(super) fn in_front(on_web: bool, window_active: bool, cx: &App) -> bool {
 pub(super) fn known_before(message: &HubToClient, machines: &Machines) -> Option<HashSet<String>> {
     (matches!(message, HubToClient::Snapshot { .. }) && machines.received)
         .then(|| machines.notifications.iter().map(|n| n.id.clone()).collect())
+}
+
+/// Opens the session of each notification pressed, as the page or the app of Android that holds this library tells it,
+/// for as long as the app runs.
+#[cfg(any(target_family = "wasm", target_os = "android"))]
+pub(super) fn follow_pressed(cx: &mut Context<Root>) {
+    #[cfg(target_os = "android")]
+    use gasho_gpui::android_host as host;
+    #[cfg(target_family = "wasm")]
+    use gasho_gpui::web_host as host;
+
+    let (tell, pressed) = async_channel::unbounded();
+    host::on_notification_opened(move |id| {
+        tell.try_send(id).ok();
+    });
+    cx.spawn(async move |this, cx| {
+        while let Ok(id) = pressed.recv().await {
+            let told = this.update(cx, |this, cx| {
+                this.pressed_notification = Some(id);
+                this.open_pressed_notification(cx);
+            });
+            if told.is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
 }
 
 impl Root {
@@ -104,9 +135,9 @@ impl Root {
         }
     }
 
-    /// Opens the session of the notification pressed on the web, told by its id alone, once gasho-hub told of it: the
+    /// Opens the session of the notification pressed on a phone, told by its id alone, once gasho-hub told of it: the
     /// app may have started for it.
-    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
     pub(super) fn open_pressed_notification(&mut self, cx: &mut Context<Self>) {
         let (Some(id), Screen::Connected(live)) = (&self.pressed_notification, &self.screen) else {
             return;
@@ -118,10 +149,10 @@ impl Root {
         self.open_notification(&notification.id, &notification.machine, &notification.session_id, cx);
     }
 
-    /// Has the page ask the person to allow the notifications, where they are on, as they are turned on: the first one
-    /// comes while the app is not in front, too late to ask. And as the app opens registered: an iPhone forgets what it
-    /// allowed once the app is removed, and its Keychain keeps the settings.
-    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    /// Has the page, or Android, ask the person to allow the notifications, where they are on, as they are turned on: the
+    /// first one comes while the app is not in front, too late to ask. And as the app opens registered: an iPhone forgets
+    /// what it allowed once the app is removed, and its Keychain keeps the settings.
+    #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
     pub(super) fn ask_to_allow_notices(&mut self, cx: &mut Context<Self>) {
         if !self.notify.enabled {
             return;

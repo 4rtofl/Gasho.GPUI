@@ -53,7 +53,7 @@ struct Field {
     /// Its text as its part has it: what is typed is said as the person leaves the field, once.
     told: String,
     /// The text it was made with, before anything was written in it.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     given: String,
     _said: Subscription,
 }
@@ -230,7 +230,7 @@ impl PluginView {
 
     /// Whether something is written in one of its fields: other than what the field was made with, and than what the
     /// plugin has of it by now. A search is not looked at.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(super) fn written(&self, cx: &App) -> bool {
         let Some(tree) = &self.tree else { return false };
         tree.nodes.iter().enumerate().any(|(id, node)| {
@@ -273,7 +273,7 @@ impl PluginView {
             let Part::Field {
                 kind,
                 placeholder,
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(not(any(target_family = "wasm", target_os = "android")))]
                 value,
                 ..
             } = &node.part
@@ -292,7 +292,7 @@ impl PluginView {
                 });
                 Field {
                     // One that went and came back has what was written in it before, which the plugin may not have.
-                    #[cfg(not(target_family = "wasm"))]
+                    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
                     given: if text == *value {
                         input.read(cx).text().to_owned()
                     } else {

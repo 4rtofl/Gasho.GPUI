@@ -4,15 +4,16 @@
 
 //! What the app does on Android, with a host that keeps what it is asked in the shell's place (4rtofl/Gasho.GPUI#902).
 
+use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
+use std::task::{Context, Poll, Waker};
 
 use serde_json::{Value, json};
 
 use super::{Allowed, Host, Opened};
 use crate::config::Config;
 use crate::config::android as kept;
-use crate::http::block_on;
 use crate::notify::{Notice, android::Desktop};
 
 #[derive(Default)]
@@ -74,6 +75,14 @@ fn fake() -> &'static Fake {
     &FAKE
 }
 
+/// What `future` ends with: nothing here is waited for.
+fn settled<F: Future>(future: F) -> F::Output {
+    match pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(output) => output,
+        Poll::Pending => panic!("it waits"),
+    }
+}
+
 #[test]
 fn a_notification_is_shown_by_the_host_asked_once() {
     let host = fake();
@@ -120,7 +129,7 @@ fn the_settings_saved_are_read_back_through_the_host() {
 
     let mut next = config;
     next.chat_text_size = Some(18);
-    block_on(kept::store(&path, &next)).unwrap();
+    settled(kept::store(&path, &next)).unwrap();
     assert_eq!(kept::load(&path).unwrap(), Some(next.clone()));
 
     // What the host could not keep is said, and what it kept is still there.
@@ -139,7 +148,7 @@ fn the_host_names_the_phone_shows_the_badge_and_says_which_notification_was_pres
     super::set_badge(0).unwrap();
     assert_eq!(*host.badge.lock().unwrap(), [2, 0]);
     assert_eq!(
-        block_on(super::allow_notifications()),
+        settled(super::allow_notifications()),
         Err("許されていません".to_owned())
     );
 

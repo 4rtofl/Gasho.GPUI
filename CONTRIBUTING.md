@@ -107,6 +107,12 @@ node scripts/check-web.ts --web web --size 440x956 --scale 3 --only sessions   #
 
 egpui 0.3.5 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
 
+### Android のアプリが使う lib
+
+画面は lib（`src/ui`。入口は `src/app.rs`）にあり、デスクトップとページの bin（`src/main.rs`）と、Android のアプリ（Gasho.Android）が呼びます。Android のアプリに頼むことは [docs/android-host.md](docs/android-host.md) にあります。
+
+手元では組みません。PR と main への push の `.github/workflows/android.yml` の `clippy (android-arm64)` が、Gasho Canary の lib を、CI の機械の NDK で、Android 向け（`aarch64-linux-android`）に警告なしで組めることを確かめます。必須のチェックには入っていないので、結果は自分で確かめます。Android だけの分かれ目（通知と設定の保存）は、Linux などの `cargo test` でも、偽の殻を渡して確かめます（`src/android_host/tests.rs`）。
+
 ### 前の会話を読み込んだときの表示位置
 
 前の範囲を先頭に足したときに表示位置を合わせる処理（`src/ui/detail.rs` の `AnchorElement` と `prepend_anchor`）は、ウィンドウを描かない試験では確かめられません。この処理や会話の行の組み立てを変えたときは、上のコマンドに加えて、アプリで次を確かめます。

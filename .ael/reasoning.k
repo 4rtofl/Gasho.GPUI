@@ -56,6 +56,32 @@ ael.Decision("page_does_the_io") {
     }
 }
 
+ael.Decision("screens_in_the_library") {
+    title = "画面をライブラリに入れる"
+    statement = "画面（src/ui）をライブラリの crate のモジュールにし、gpui の Application を受け取って始める入口（src/app.rs の run）だけを公開する。バイナリは、それを呼ぶだけにする。"
+    description = "4rtofl/Gasho.Epic#1767、4rtofl/Gasho.GPUI#902。画面のファイルは動かさず、画面の中の `gasho_gpui::…` の書き方も変えない（lib.rs の `extern crate self as gasho_gpui`）。画面を小さな crate に分けることは、4rtofl/Gasho.Epic#1322 で決める。"
+    rationale = "Android のアプリは cdylib の android_main から画面を始めるので、バイナリの中の画面を呼べない。1 つのコードを使えば、デスクトップ・iPhone・Android の表示に差が出ない。"
+    governs = [ref.component("ui"), ref.component("library")]
+    motivated_by = [ref.requirement("runs_in_an_android_app")]
+    rejected_alternatives = {
+        a_crate_of_the_screens = "画面を別の crate に移すと約 16 万行のファイルが動き、core の分離（4rtofl/Gasho.Epic#1729）や、開いている PR とぶつかる。"
+        screens_written_again_for_android = "Gasho.Mobile の画面のように、デスクトップに追いつけない。"
+    }
+}
+
+ael.Decision("android_shell_keeps_and_tells") {
+    title = "Android の保存と通知は殻に頼む"
+    statement = "Android では、端末の名前・設定の保存・通知・バッジを、殻が渡す Rust の trait（android_host::Host）に頼む。通信はデスクトップと同じものを使い、ライブラリは gpui-mobile にも JNI にも依らない。"
+    description = "4rtofl/Gasho.Epic#1767、4rtofl/Gasho.GPUI#902。約束の正は docs/android-host.md。"
+    rationale = "設定の置き場と通知は、Android では Context と許可が要り、アプリの殻しか扱えない。trait にすれば、偽のホストを渡して、デスクトップの cargo test で確かめられ、殻の作りを変えてもライブラリは変わらない。"
+    governs = [ref.component("android_host"), ref.component("local_config"), ref.component("platform")]
+    motivated_by = [ref.requirement("runs_in_an_android_app"), ref.invariant("android_asks_the_shell")]
+    rejected_alternatives = {
+        jni_in_the_library = "ライブラリが Android の Activity と gpui-mobile の版に結び付き、デスクトップの CI で確かめられない。"
+        the_desktop_s_ways = "notify-rust は Android では D-Bus の側が選ばれて動かず、設定の置き場も、デスクトップのフォルダーの決まりでは決まらない。"
+    }
+}
+
 ael.Decision("state_without_io") {
     title = "状態は通信をしない"
     statement = "画面に出す状態と設定は、届いたメッセージを当てて値を求めるだけで、自分では gasho-hub と通信しない。"

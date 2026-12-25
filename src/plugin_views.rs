@@ -5,7 +5,7 @@
 //! Which part draws a view of a plugin of plugin API 2 (4rtofl/Gasho.Epic#1177): the contribution's `parts`, in their
 //! order, skipping one that cannot draw here and now. The app part (app.wasm, run by this app: src/app_part.rs) while
 //! the trial feature wasm-plugins is built in (Gasho Canary), when this app can run it (never on the web, which has no
-//! wasmtime); the daemon part on a working server that runs its component (of a session's or a worktree's view, on its
+//! wasmtime, nor on Android); the daemon part on a working server that runs its component (of a session's or a worktree's view, on its
 //! own alone); the hub part while gasho-hub runs it (4rtofl/Gasho.Epic#1176). A view whose part fails to start goes
 //! to the next ([`ViewParts::next_source`]).
 //!
@@ -55,13 +55,14 @@ impl Source {
 pub const NO_PART: &str = "この画面を出せる部分が、いま動いていません。";
 
 /// Whether this app runs `info`'s app part.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn runs_app_part(info: &PluginInfo) -> bool {
     crate::app_part::why_not_run(info).is_none()
 }
 
-/// There is no wasmtime on the web: no app part runs, and the view goes to the next of its parts.
-#[cfg(target_family = "wasm")]
+/// There is no wasmtime on the web, and none is built in on Android yet: no app part runs, and the view goes to the next
+/// of its parts.
+#[cfg(any(target_family = "wasm", target_os = "android"))]
 fn runs_app_part(_: &PluginInfo) -> bool {
     false
 }

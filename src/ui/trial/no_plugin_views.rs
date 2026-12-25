@@ -23,7 +23,7 @@ impl PluginViews {
     }
 
     /// Nothing is written in a view.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(in crate::ui) fn written(&self, _: &App) -> bool {
         false
     }

@@ -7,14 +7,14 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 use std::fs;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 use std::io;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 use std::path::Path;
 use std::path::PathBuf;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,12 @@ use crate::worktree::grouping::Grouping;
 mod page;
 #[cfg(target_family = "wasm")]
 pub use page::{inherit, load, path, save, store, tell_unsaved};
+
+/// On Android, the app that holds this library does.
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod android;
+#[cfg(target_os = "android")]
+pub use android::{inherit, load, path, save, store};
 
 /// Names the file in place of the one under the platform's configuration folder.
 pub const PATH_VAR: &str = "GASHO_GPUI_CONFIG";
@@ -236,7 +242,7 @@ pub fn resolve_path(os: &str, var: impl Fn(&str) -> Option<OsString>) -> Option<
 }
 
 /// The file for this machine.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub fn path() -> io::Result<PathBuf> {
     resolve_path(std::env::consts::OS, |name| std::env::var_os(name)).ok_or_else(|| {
         io::Error::new(
@@ -249,7 +255,7 @@ pub fn path() -> io::Result<PathBuf> {
 /// Gasho Canary's first run on a machine where Gasho was used: while it has no file of its own at `own`, it starts from
 /// a copy of Gasho's beside it ([`crate::edition::INHERITS`]), so that it is paired with the same gasho-hub. Once its
 /// own is there, nothing is copied again, and Gasho's file is never changed. Gasho copies nothing. Whether it copied.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub fn inherit(own: &Path) -> io::Result<bool> {
     let Some(from) = crate::edition::INHERITS else {
         return Ok(false);
@@ -265,7 +271,7 @@ pub fn inherit(own: &Path) -> io::Result<bool> {
 }
 
 /// `None` when there is no file yet.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub fn load(path: &Path) -> io::Result<Option<Config>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
@@ -276,7 +282,7 @@ pub fn load(path: &Path) -> io::Result<Option<Config>> {
 
 /// Writes `config`, readable by the user alone on Unix: the token lets anyone holding it act as this device. It goes to a
 /// file beside the one at `path`, renamed over it once whole and on the disk: cut short, the file is as it was.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -306,7 +312,7 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
 }
 
 /// The file `path` leads to through symbolic links, there or not: a rename over `path` would replace the link.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn follow_links(path: &Path) -> io::Result<PathBuf> {
     // Links that go around fail here, and end below.
     if let Err(e) = fs::metadata(path)
@@ -322,7 +328,7 @@ fn follow_links(path: &Path) -> io::Result<PathBuf> {
 }
 
 // Only the folders it creates get 0700: one that is there already (a GASHO_GPUI_CONFIG in /tmp) belongs to others too.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn create_dir(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
@@ -333,7 +339,7 @@ fn create_dir(dir: &Path) -> io::Result<()> {
 
 /// [`save`] for the steps that go on once `config` is kept: written on return, or why it could not be, on the web too,
 /// where [`save`] does not wait for the page.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub async fn store(path: &Path, config: &Config) -> io::Result<()> {
     save(path, config)
 }
