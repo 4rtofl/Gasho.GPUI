@@ -354,13 +354,15 @@ fn the_text_is_put_together_as_a_browser_does() {
             vec![p("10^(2.5) t_(0.025) e^(−λt) x_(αβ) 1990¹⁻³")],
         ),
         (
-            "<p>１０<sup>２</sup> 10<sup>\u{2011}3</sup> 10<sup>2N</sup> x<sub>1c</sub> a<sup>see 12</sup></p>",
-            vec![p("１０² 10⁻³ 10^(2N) x_(1c) asee 12")],
+            "<p>１０<sup>２</sup> 10<sup>\u{2011}3</sup> 10<sup>2N</sup> x<sub>1c</sub> a<sup>See 12</sup></p>",
+            vec![p("１０² 10⁻³ 10^(2N) x_(1c) aSee 12")],
         ),
-        // A formula as KaTeX draws it, for the eyes alone, beside what it is.
+        // A formula as KaTeX draws it, beside its MathML or without.
         (
-            r#"<p><math><mi>y</mi></math><span class="katex-html" aria-hidden="true">y</span></p>"#,
-            vec![p("y")],
+            r#"<p><span class="katex"><span class="katex-mathml"><math><mi>y</mi></math></span><span
+                class="katex-html" aria-hidden="true">y</span></span>, <span class="katex"><span class="katex-html"
+                aria-hidden="true">z</span></span></p>"#,
+            vec![p("y, z")],
         ),
         (
             "<p>1<sup>ère</sup> A<sup>TM</sup> b<sup>注</sup> c<sup>[1,2]</sup></p>",
