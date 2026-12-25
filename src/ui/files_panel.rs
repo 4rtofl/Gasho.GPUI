@@ -611,8 +611,10 @@ impl Root {
                 .is_some_and(|focus| focus.is_focused(window))
     }
 
+    /// Whether the panel's image has the keys. One that turned out to be a text is not drawn as an image, and has none.
     pub(super) fn panel_image_focused(&self, window: &Window) -> bool {
         matches!(&self.panel, SidePanel::File { path } if is_previewed_image(path))
+            && self.files.file.as_ref().is_none_or(|file| file.text.is_none())
             && self
                 .files
                 .image_focus
