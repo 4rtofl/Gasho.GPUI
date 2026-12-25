@@ -181,9 +181,9 @@ pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings,
 }
 
 /// The button of the session's header that opens the IntegratedBrowser beside the conversation (integrated-browser,
-/// 4rtofl/Gasho.Epic#1554).
+/// 4rtofl/Gasho.Epic#1554), where it is for this device.
 pub(in crate::ui) fn browser_button(panel: &SidePanel, cx: &Context<Root>) -> Option<AnyElement> {
-    Some(browser_panel::header_button(*panel == SidePanel::Browser, cx).into_any_element())
+    browser_panel::offered().then(|| browser_panel::header_button(*panel == SidePanel::Browser, cx).into_any_element())
 }
 
 /// How wide the panel open is at the most: a page has more to show than the rest, and has what the conversation leaves.

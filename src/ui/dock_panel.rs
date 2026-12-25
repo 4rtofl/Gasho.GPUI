@@ -105,6 +105,10 @@ impl Root {
         if self.panel_session().is_none() {
             return;
         }
+        #[cfg(feature = "canary")]
+        if panel == SidePanel::Browser && !super::browser_panel::offered() {
+            return;
+        }
         let from = self.place();
         if self.panel != panel {
             if self.panel == SidePanel::Terminal {

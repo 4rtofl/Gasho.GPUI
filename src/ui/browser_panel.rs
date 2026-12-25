@@ -38,6 +38,12 @@ use super::{Link, Root, Screen, SidePanel};
 pub(super) use look::{header_button, render};
 use page::PageInput;
 
+/// Whether the browser is for this device: not for one used by touch, an iPhone, whose screens have none
+/// (4rtofl/Gasho.Epic#1554). The button is drawn by it, and [`Root::open_panel`] opens the panel by it.
+pub(super) fn offered() -> bool {
+    !super::touch::on()
+}
+
 /// How long the panel's size is to have stayed the same for the page to be laid out in it.
 const SETTLED: Duration = Duration::from_millis(80);
 /// How long the ports and the selected text are waited for (docs/browser.md).
