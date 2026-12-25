@@ -13,14 +13,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gasho_gpui::github_refs::{self, Reading};
+use gasho_gpui::github_refs::{self, Paragraph, Reading};
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::reply_visual;
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, SharedString, StrikethroughStyle,
-    StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
+    InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, SharedString,
+    StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
@@ -34,6 +34,7 @@ use super::rich_text::{CODE_ROOM, Inlines, Link, Piece, RichText, Title, rich_te
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, act};
 use super::theme::*;
+use super::touch::ScrollsAcross as _;
 use super::{Detail, MediaEntry, Root};
 
 /// How long a copy button says it copied (`useCopy`).
@@ -82,6 +83,8 @@ pub(super) struct Md<'a> {
     pub(super) layer: Option<&'a Slots>,
     /// Its text is picked out with the mouse: where its pieces of text say they are drawn.
     pub(super) picks: &'a TextPicks,
+    /// It is in the Viewer, over the conversation, and this scrolls it: Tab comes to its links and its code there.
+    pub(super) on_viewer: Option<&'a ScrollHandle>,
     pub(super) cx: &'a Context<'a, Root>,
 }
 
@@ -343,8 +346,16 @@ impl Md<'_> {
     /// The focus of each of the links of `inlines`, drawn as `id`.
     fn link_stops(&self, id: &str, inlines: &Inlines) -> Vec<Stop> {
         (0..inlines.links.len())
-            .map(|n| self.detail.stops.stop(format!("{id}-link-{n}"), self.cx))
+            .map(|n| self.stop(format!("{id}-link-{n}")))
             .collect()
+    }
+
+    /// The control `id` of the text, among those of what it is drawn in.
+    fn stop(&self, id: String) -> Stop {
+        match self.on_viewer {
+            Some(within) => self.detail.viewer_stops.stop_in(id, within, self.cx),
+            None => self.detail.stops.stop(id, self.cx),
+        }
     }
 
     /// The text of a paragraph or a heading. With [`Pictures`], the images that are pictures are cut out of it, each on a
@@ -360,8 +371,7 @@ impl Md<'_> {
         let Some(pictures) = self.pictures else {
             return self.rich_piece(id(0), self.text_inlines(spans), path);
         };
-        let reading = self.reading();
-        let mut cuts = cut_at_pictures(spans, self.look, reading.as_ref(), &|url| {
+        let mut cuts = cut_at_pictures(spans, self.look, self.reading(), &|url| {
             self.picture(url, pictures.online).is_some()
         });
         if let [Cut::Text(_)] = cuts.as_slice()
@@ -393,15 +403,13 @@ impl Md<'_> {
     }
 
     /// How the numbers of issues and pull requests are read in it: only in a reply, with the trial feature.
-    fn reading(&self) -> Option<Reading> {
-        (self.reply && self.github_refs).then(|| Reading {
-            home: self.detail.github.clone(),
-        })
+    fn reading(&self) -> Option<&Reading> {
+        (self.reply && self.github_refs).then_some(&self.detail.reading)
     }
 
     /// The text of `spans` as it is drawn here, without its pictures.
     pub(super) fn text_inlines(&self, spans: &[Inline]) -> Inlines {
-        inlines_with(spans, self.look, self.reading().as_ref())
+        inlines_with(spans, self.look, self.reading())
     }
 
     /// What the image at `src` shows as a picture, or none where it is its link: neither on the web nor an image on the
@@ -487,11 +495,7 @@ impl Md<'_> {
         let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
         let group = SharedString::from(format!("{key}-copy"));
         let color = if copied { rgb(EMERALD) } else { MUTED_FG() };
-        let stops = &self.detail.stops;
-        let (copy_stop, code_stop) = (
-            stops.stop(format!("copy-{key}"), self.cx),
-            stops.stop(format!("{key}-code"), self.cx),
-        );
+        let (copy_stop, code_stop) = (self.stop(format!("copy-{key}")), self.stop(format!("{key}-code")));
         let button = copy_stop
             .presses(
                 div().id(SharedString::from(format!("copy-{key}"))),
@@ -588,7 +592,7 @@ impl Md<'_> {
                     .debug_selector(|| "code-scroll".into())
                     .rounded_b(px(RADIUS_XL))
                     .flex()
-                    .overflow_x_scroll()
+                    .scroll_across()
                     .map(sideways_only)
                     .child(
                         div()
@@ -677,7 +681,7 @@ impl Md<'_> {
             .id(SharedString::from(format!("{key}-table")))
             .min_w_0()
             .flex()
-            .overflow_x_scroll()
+            .scroll_across()
             .map(sideways_only)
             .rounded(px(RADIUS_LG))
             .border_1()
@@ -733,7 +737,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
                 .id(SharedString::from(format!("{key}-table")))
                 .min_w_0()
                 .flex()
-                .overflow_x_scroll()
+                .scroll_across()
                 .map(sideways_only)
                 .text_size(px(12.5))
                 .child(TableFit {
@@ -773,7 +777,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
 
 /// A box that scrolls sideways (`overflow-x-auto`) only for a sideways scroll: the wheel scrolls what it is in. It
 /// takes the trackpad's swipes ([`takes_swipes`]).
-pub(super) fn sideways_only(mut scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+fn sideways_only(mut scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
     scroll.style().restrict_scroll_to_axis = Some(true);
     takes_swipes(scroll)
 }
@@ -787,7 +791,12 @@ impl Global for SwipeTaken {}
 /// A box that scrolls sideways takes the trackpad's swipes over it: the pages do not flip under it
 /// ([`swipe_taken`]). It hears the scroll before what it is in does.
 pub(super) fn takes_swipes(scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
-    scroll.on_scroll(|event, _, cx| cx.set_global(SwipeTaken(Some(event.position))))
+    scroll.on_scroll(|event, _, cx| take_swipe(event, cx))
+}
+
+/// Takes `event`, which scrolled a box sideways, from the pages ([`takes_swipes`]).
+pub(super) fn take_swipe(event: &ScrollEvent, cx: &mut App) {
+    cx.set_global(SwipeTaken(Some(event.position)));
 }
 
 /// Whether a box that scrolls sideways took `event` ([`takes_swipes`]), which is heard after it.
@@ -1100,7 +1109,7 @@ fn inlines_in(spans: &[Inline], look: Look) -> Inlines {
 fn inlines_with(spans: &[Inline], look: Look, refs: Option<&Reading>) -> Inlines {
     let mut built = Built {
         look,
-        refs,
+        numbers: refs.map(Paragraph::new),
         ..Built::default()
     };
     built.add(spans, HighlightStyle::default());
@@ -1127,7 +1136,7 @@ pub(super) fn cut_at_pictures(
 ) -> Vec<Cut> {
     let mut built = Built {
         look,
-        refs,
+        numbers: refs.map(Paragraph::new),
         picture: Some(picture),
         ..Built::default()
     };
@@ -1151,8 +1160,8 @@ struct Built<'p> {
     broken: bool,
     look: Look,
     titles: Vec<Title>,
-    /// The numbers of issues and pull requests are read, and are links with their cards.
-    refs: Option<&'p Reading>,
+    /// The numbers of issues and pull requests are read, with the text before them, and are links with their cards.
+    numbers: Option<Paragraph<'p>>,
 }
 
 impl Built<'_> {
@@ -1198,18 +1207,21 @@ impl Built<'_> {
         for span in spans {
             let start = self.text.len();
             match span {
-                Inline::Text(text) => match self.refs.filter(|_| !self.in_link) {
-                    Some(refs) => self.push_refs(text, style, refs),
-                    None => self.push(text, style, false),
-                },
+                Inline::Text(text) if self.in_link => {
+                    self.unread(text);
+                    self.push(text, style, false);
+                }
+                Inline::Text(text) => self.push_refs(text, style),
                 Inline::Break if self.text.is_empty() && matches!(self.cuts.last(), Some(Cut::Picture(_))) => {
                     self.cuts.push(Cut::Break);
                 }
                 Inline::Break => {
+                    self.unread("\n");
                     self.text.push('\n');
                     self.broken = true;
                 }
                 Inline::Code(code) => {
+                    self.unread(code);
                     self.push(CODE_ROOM, style, false);
                     let code_style = HighlightStyle {
                         color: Some(FOREGROUND().into()),
@@ -1250,10 +1262,13 @@ impl Built<'_> {
                 ),
                 Inline::Link { label, url } => {
                     let in_link = std::mem::replace(&mut self.in_link, true);
-                    let peek = self.refs.and_then(|_| github_refs::of_url(url));
+                    let peek = self.numbers.as_ref().and_then(|_| github_refs::of_url(url));
                     match markdown::safe_href(url) {
                         Some(href) if peek.is_some() => {
                             self.add(label, underlined(style, Some(self.decoration())));
+                            if let (Some(numbers), Some(key)) = (&mut self.numbers, &peek) {
+                                numbers.linked(key);
+                            }
                             self.peek_link(start, &href, peek);
                         }
                         Some(href) => {
@@ -1273,12 +1288,14 @@ impl Built<'_> {
                     self.broken = false;
                 }
                 Inline::Image { url, .. } if !self.in_link && self.picture.is_some_and(|picture| picture(url)) => {
+                    self.unread("\n");
                     self.cut();
                     self.cuts.push(Cut::Picture(url.clone()));
                 }
                 // `ImageLink`: underlined in the text's color; in a card, a link as any other (`Link`).
                 Inline::Image { alt, url } => {
                     let label = markdown::image_label(alt, url);
+                    self.unread(&label);
                     match markdown::safe_href(url) {
                         Some(href) => {
                             let card = self.look == Look::Card;
@@ -1319,10 +1336,19 @@ impl Built<'_> {
         }
     }
 
-    /// `text`, its numbers of issues and pull requests links with their cards, underlined as the other links are.
-    fn push_refs(&mut self, text: &str, style: HighlightStyle, refs: &Reading) {
+    /// `text` is not read for numbers, but it may name the repository of those after it.
+    fn unread(&mut self, text: &str) {
+        if let Some(numbers) = &mut self.numbers {
+            numbers.skip(text);
+        }
+    }
+
+    /// `text`, its numbers of issues and pull requests, where they are read, links with their cards, underlined as the
+    /// other links are.
+    fn push_refs(&mut self, text: &str, style: HighlightStyle) {
         let mut at = 0;
-        for found in github_refs::find(text, refs.home.as_ref()) {
+        let found = self.numbers.as_mut().map(|numbers| numbers.text(text));
+        for found in found.unwrap_or_default() {
             self.push(&text[at..found.range.start], style, false);
             let start = self.text.len();
             self.push(
@@ -1645,6 +1671,7 @@ mod tests {
                 owner: "4rtofl".into(),
                 name: "Gasho.Epic".into(),
             }),
+            repos: vec![],
         };
         let card = |text: &str| match markdown::card::parse(text).as_slice() {
             [Block::Paragraph(spans)] => spans.clone(),
@@ -1717,6 +1744,56 @@ mod tests {
         );
     }
 
+    // 4rtofl/Gasho.GPUI#905: a repository's name before a number is read also where it is bold, inline code or a link's
+    // text, which are drawn as pieces of their own; the numbers in inline code stay as written.
+    #[test]
+    fn a_repository_s_name_in_a_piece_of_its_own_names_the_number_after_it() {
+        let repo = |name: &str| Home {
+            owner: "4rtofl".into(),
+            name: name.into(),
+        };
+        let reading = Reading {
+            home: Some(repo("Gasho.Epic")),
+            repos: vec![repo("Gasho.Hub")],
+        };
+        let peeks = |text: &str| -> Vec<(String, Option<String>)> {
+            links_of(&inlines_with(&spans_of(text), Look::Text, Some(&reading)))
+                .into_iter()
+                .map(|(written, _, peek)| (written, peek))
+                .collect()
+        };
+        let link = |written: &str, named: &str| (written.to_owned(), Some(named.to_owned()));
+        for text in [
+            "**Hub** の #73",
+            "`Hub` の #73",
+            "*Gasho.Hub* の **#73**",
+            "**Hub の PR** #73",
+            "**Hub**#73",
+        ] {
+            assert_eq!(peeks(text), [link("#73", "4rtofl/Gasho.Hub#73")], "{text}");
+        }
+        assert_eq!(
+            peeks("**Hub** の **#73**・**#74** と #75"),
+            [
+                link("#73", "4rtofl/Gasho.Hub#73"),
+                link("#74", "4rtofl/Gasho.Hub#74"),
+                link("#75", "4rtofl/Gasho.Epic#75"),
+            ]
+        );
+        assert_eq!(
+            peeks("[Hub](https://github.com/4rtofl/Gasho.Hub) の #73"),
+            [("Hub".to_owned(), None), link("#73", "4rtofl/Gasho.Hub#73")]
+        );
+        assert_eq!(
+            peeks("[#1](https://github.com/rust-lang/rust/issues/1)、#2"),
+            [link("#1", "rust-lang/rust#1"), link("#2", "rust-lang/rust#2")]
+        );
+        assert_eq!(peeks("**Bug**#73"), [link("#73", "4rtofl/Gasho.Epic#73")]);
+        assert!(peeks("`Hub の #73`").is_empty());
+        // A line's end ends what a name is of.
+        assert_eq!(peeks("Hub\n#73"), [link("#73", "4rtofl/Gasho.Epic#73")]);
+    }
+
     #[test]
     fn a_text_is_cut_where_its_images_are_pictures_without_the_breaks_before_them() {
         assert_eq!(cut("前\n![図](a.png)\n後"), ["前", "<a.png>", "↵", "後"]);
@@ -1783,7 +1860,7 @@ mod window_tests {
         let (root, cx) = window_for_test(&mut app, |cx| root_for_test("m1", "s1", cx));
         root.update(cx, |root, cx| {
             if let Some(detail) = root.detail_mut() {
-                detail.github = Some(gasho_gpui::github_refs::Home {
+                detail.reading.home = Some(gasho_gpui::github_refs::Home {
                     owner: "4rtofl".into(),
                     name: "Gasho.Epic".into(),
                 });
@@ -1803,6 +1880,7 @@ mod window_tests {
                     pictures: None,
                     layer: None,
                     picks: &detail.text_picks,
+                    on_viewer: None,
                     cx: &*cx,
                 };
                 md.text_inlines(&spans).links.len()

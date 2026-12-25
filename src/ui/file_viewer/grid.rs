@@ -3,45 +3,53 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A table in the Viewer and in the file panel, as Excel shows a sheet: the names of the columns and the numbers of the
-//! rows stay as the cells scroll, a press picks a cell, whose whole text is above them, and Ctrl+C (⌘C) copies it. Only
-//! the cells in view are made each frame: a sheet may have a million rows.
+//! rows stay as the cells scroll, a press or an arrow key picks a cell, whose whole text is above them, and Ctrl+C (⌘C)
+//! copies it. Only the cells in view are made each frame: a sheet may have a million rows.
 //!
 //! The columns of a table with a heading are named by it, and a press of a name puts the rows in the order of its
 //! column (`sort.rs`). Here a row is told by its place among those shown, unless it is said to be the table's.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, Div, Element, ElementId, FocusHandle,
-    FontWeight, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, Pixels,
-    Point, Render, Rgba, ScrollHandle, SharedString, Style, Task, WeakEntity, Window, div, fill, point, prelude::*, px,
-    relative, size,
+    AnyElement, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Div, Element,
+    ElementId, Entity, FontWeight, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId, MouseButton,
+    MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, ScrollHandle, SharedString, Style, Task, WeakEntity,
+    Window, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::super::anim::HoverColorsExt;
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE};
+use super::super::focus_ring::FocusRingExt;
 use super::super::icons::icon;
-use super::super::scrollbar::ScrollbarsExt;
+use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
+use super::super::tab_stops::{Stop, Stops};
 use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, SURFACE, SURFACE_RAISED, TwText, alpha, border};
+use super::super::touch::ScrollsDown as _;
 use super::sort::{Sort, order};
-use super::table::{Merged, Table, column_name, text_width};
+use super::table::{Merged, Span, Table, around, column_name, column_width, text_width, width_up_to};
 
 const ROW_HEIGHT: f32 = 24.;
-/// How wide a halfwidth character is taken to be at [`TEXT_SIZE`]: a little more than a digit of Gen Interface JP is
-/// (8.105), as a number cut short reads as another.
-const CHARACTER: f32 = 8.2;
 /// What a cell has on each side of its text.
 const PADDING: f32 = 8.;
-const NARROWEST: f32 = 56.;
+/// How many lines there is room for of the text of the cell picked, over the table.
+const TEXT_LINES: f32 = 2.;
+/// The most columns the text of a cell is drawn over beside its own.
+const DRAWN_OVER: usize = 100;
+/// The width of the narrowest letters (`i`), in that of the size of them all.
+const NARROWEST_LETTER: f32 = 0.25;
 /// The arrow beside the name of the column the rows are in the order of, and what is between them.
 const ARROW: f32 = 14.;
 const ARROW_GAP: f32 = 4.;
-/// More columns than a table has: Excel has 16,384.
-const COLUMNS: usize = 1 << 20;
-/// The most characters of a cell that are drawn: more than the widest column has room for.
-const DRAWN_CHARACTERS: usize = 400;
+
+/// The id of the table among the stops of where it is shown…
+const TABLE: &str = "table";
+/// …and that of the text of the cell picked in it.
+const PICKED: &str = "picked";
 
 pub(super) struct TablePane {
     table: Arc<Table>,
@@ -49,11 +57,41 @@ pub(super) struct TablePane {
     rows: Rows,
     sort: Option<Sort>,
     sorting: Option<Task<()>>,
-    /// The row and the column of the cell pressed last, the first one before that.
+    /// The row and the column of the cell pressed last or the keys came to, the first one before that.
     picked: (usize, usize),
-    /// Takes Ctrl+C once a cell is pressed.
-    focus: FocusHandle,
+    /// How far the text of that cell is scrolled, over the table.
+    text_scroll: ScrollHandle,
+    keys: Keys,
     scroll: ScrollHandle,
+    drawn: Rc<Drawn>,
+}
+
+/// The parts the keys come to where a table is shown, in the Viewer or in the file panel, with those of the table among
+/// them.
+#[derive(Clone, Default)]
+pub(super) struct Keys {
+    pub(super) stops: Stops,
+    /// What the file panel scrolls by; none in the Viewer.
+    pub(super) within: Option<ScrollHandle>,
+}
+
+impl Keys {
+    fn stop(&self, id: impl Into<SharedString>, cx: &App) -> Stop {
+        match &self.within {
+            Some(within) => self.stops.stop_in(id, within, cx),
+            None => self.stops.stop(id, cx),
+        }
+    }
+
+    /// Where the keys come to the table.
+    pub(super) fn table(&self, cx: &App) -> Stop {
+        self.stop(TABLE, cx)
+    }
+}
+
+/// Whether a part of a table has the focus, of those `stops` is of.
+pub(super) fn have_keys(stops: &Stops, window: &Window) -> bool {
+    (stops.focused_id(window)).is_some_and(|id| [TABLE, PICKED].contains(&id.as_str()))
 }
 
 /// Which of the table's rows each row shown is.
@@ -66,6 +104,13 @@ struct Rows {
 }
 
 impl Rows {
+    fn of(table: &Table) -> Self {
+        Self {
+            first: table.first_row(),
+            order: None,
+        }
+    }
+
     fn at(&self, shown: usize) -> usize {
         match &self.order {
             Some(order) => order.get(shown).copied().unwrap_or(self.first),
@@ -82,41 +127,143 @@ impl Rows {
     }
 }
 
+/// Where the person was in a table: the cell picked, and how far it was scrolled.
+pub(super) type Place = ((usize, usize), Point<Pixels>);
+
+/// What drawing the table leaves for a press in it, and for drawing it again.
+#[derive(Default)]
+struct Drawn {
+    view: Cell<Option<View>>,
+    /// Where the cells of the table's rows in view are in them.
+    spans: RefCell<HashMap<usize, Rc<[Span]>>>,
+    /// How much further it was asked to scroll down than it did: so far down that f32 tells no single pixels, a slow
+    /// scroll would not move it at all.
+    left: Cell<f64>,
+}
+
+/// Where the first cell in view would be, and how far the table is scrolled there. In f64, as the last rows of a long
+/// table are further down than f32 tells the pixels of.
+#[derive(Clone, Copy)]
+struct View {
+    origin: Point<Pixels>,
+    left: f32,
+    top: f64,
+}
+
 impl TablePane {
-    pub(super) fn new(table: Table, cx: &App) -> Self {
+    /// The table, as it was left at `place`.
+    pub(super) fn new(table: Table, place: Option<Place>, keys: Keys) -> Self {
+        let (picked, offset) = place.unwrap_or_default();
+        let scroll = ScrollHandle::new();
+        scroll.set_offset(offset);
         Self {
             places: Rc::new(Places::new(&table)),
-            rows: Rows {
-                first: table.first_row(),
-                order: None,
-            },
+            rows: Rows::of(&table),
             table: Arc::new(table),
             sort: None,
             sorting: None,
-            picked: (0, 0),
-            focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
+            picked,
+            text_scroll: ScrollHandle::new(),
+            keys,
+            scroll,
+            drawn: Rc::default(),
         }
     }
 
-    /// Has the keys once a cell is pressed.
-    pub(super) fn focus(&self) -> &FocusHandle {
-        &self.focus
+    pub(super) fn place(&self) -> Place {
+        (self.picked, self.scroll.offset())
     }
 
-    fn picked_text(&self) -> &str {
-        self.table.cell(self.rows.at(self.picked.0), self.picked.1).text
+    /// About how much memory it takes, in bytes.
+    pub(super) fn size(&self) -> usize {
+        self.table.size()
+    }
+
+    /// The cells merged with the one picked, or that one alone.
+    fn picked(&self) -> Merged {
+        self.table.merged_with(self.picked.0, self.picked.1)
+    }
+
+    /// The text of that cell, which Ctrl+C (⌘C) copies wherever in the Viewer the focus is.
+    pub(super) fn picked_text(&self) -> &str {
+        let picked = self.picked();
+        self.table.cell(self.rows.at(picked.top), picked.left).text
     }
 
     /// Picks the cell at `position` of the window.
     fn press(&mut self, position: Point<Pixels>) {
-        let bounds = self.scroll.bounds();
-        if bounds.contains(&position)
-            && let Some((row, column)) = self.places.cell_at(position - bounds.origin, self.scroll.offset())
-        {
-            let merged = self.table.merged().iter().find(|merged| merged.has(row, column));
-            self.picked = merged.map_or((row, column), |merged| (merged.top, merged.left));
+        if let Some(cell) = (self.drawn.view.get()).and_then(|view| self.places.cell_at(position, view)) {
+            self.pick(cell);
         }
+    }
+
+    fn pick(&mut self, cell: (usize, usize)) {
+        let before = self.picked();
+        self.picked = cell;
+        // Another cell is read from its first line.
+        if self.picked() != before {
+            self.text_scroll.set_offset(Point::default());
+        }
+    }
+
+    /// Scrolls the text of the cell picked by `key`: false where all of it is in view, or for a key that scrolls none.
+    fn scroll_text(&self, key: &str) -> bool {
+        let most = self.text_scroll.max_offset().y;
+        let down = match key {
+            "up" => px(-LINE_HEIGHT),
+            "down" => px(LINE_HEIGHT),
+            "pageup" => px(-TEXT_LINES * LINE_HEIGHT),
+            "pagedown" => px(TEXT_LINES * LINE_HEIGHT),
+            "home" => -most,
+            "end" => most,
+            _ => return false,
+        };
+        let mut offset = self.text_scroll.offset();
+        offset.y = (offset.y - down).clamp(-most.max(px(0.)), px(0.));
+        self.text_scroll.set_offset(offset);
+        most > px(0.)
+    }
+
+    /// Picks the cell `key` goes to from the one picked, and scrolls it into view: false for a key that goes to none.
+    fn go(&mut self, key: &str) -> bool {
+        let view = self.scroll.bounds().size;
+        // One row fewer than there is room for, to go on reading from.
+        let page = ((f32::from(view.height) / ROW_HEIGHT) as usize)
+            .saturating_sub(3)
+            .max(1);
+        let (from, (row, column)) = (self.picked(), self.picked);
+        let (row, column) = match key {
+            "up" => (from.top.saturating_sub(1), column),
+            "down" => (from.bottom + 1, column),
+            "left" => (row, from.left.saturating_sub(1)),
+            "right" => (row, from.right + 1),
+            "pageup" => (from.top.saturating_sub(page), column),
+            "pagedown" => (from.bottom + page, column),
+            "home" => (row, 0),
+            "end" => (row, usize::MAX),
+            _ => return false,
+        };
+        let columns = self.places.lefts.len() - 1;
+        self.pick((
+            row.min(self.places.rows.saturating_sub(1)),
+            column.min(columns.saturating_sub(1)),
+        ));
+        let (cell, lefts) = (self.picked(), &self.places.lefts);
+        let down = |row: usize| row as f64 * f64::from(ROW_HEIGHT);
+        let offset = self.scroll.offset();
+        let left = nearest(
+            -f64::from(offset.x),
+            f64::from(lefts[cell.left])..f64::from(lefts[cell.right + 1]),
+            f64::from(f32::from(view.width) - self.places.gutter - THICKNESS),
+        );
+        let top = nearest(
+            -f64::from(offset.y),
+            down(cell.top)..down(cell.bottom + 1),
+            f64::from(f32::from(view.height) - ROW_HEIGHT - THICKNESS),
+        );
+        self.scroll.set_offset(point(px(-left as f32), px(-top as f32)));
+        self.drawn.left.set(0.);
+        true
     }
 
     /// The name of `column` is pressed: the rows are put in order away from the window, as a long table takes longer
@@ -144,32 +291,55 @@ impl TablePane {
         self.rows.order = order.map(Rc::from);
         self.picked.0 = self.rows.place(picked);
         self.scroll.set_offset(point(self.scroll.offset().x, px(0.)));
+        self.drawn.left.set(0.);
         cx.notify();
     }
 
-    /// Ctrl+C (⌘C) copies the text of the cell picked.
-    fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    /// The arrows, Page Up and Page Down, Home and End pick another cell, whatever part around the table has the focus,
+    /// which the table then takes. On the text of the cell picked, they scroll it where it has more lines than there is
+    /// room for. Whether `event` was one of them.
+    pub(super) fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (key, modifiers) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
+        if modifiers.modified() {
+            return false;
+        }
+        if !(self.keys.stop(PICKED, cx).focus.is_focused(window) && self.scroll_text(key)) {
+            if !self.go(key) {
+                return false;
+            }
+            window.focus(&self.keys.table(cx).focus, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Ctrl+C (⌘C) with the focus in the table copies the text of the cell picked, and an empty one leaves what was
+    /// copied before. Whether `event` was that.
+    fn copy(&self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
         let modifiers = event.keystroke.modifiers;
         if event.keystroke.key != "c" || !modifiers.secondary(cx) || modifiers.alt || modifiers.shift {
-            return;
+            return false;
         }
-        cx.write_to_clipboard(ClipboardItem::new_string(self.picked_text().to_owned()));
-        cx.stop_propagation();
+        let text = self.picked_text();
+        if !text.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        }
+        true
     }
 
     /// The cell picked: where it is, and its whole text.
-    fn render_picked(&self) -> impl IntoElement + use<> {
-        let (row, column) = self.picked;
-        let number = self.rows.at(row) + 1;
+    fn render_picked(&self, cx: &App) -> impl IntoElement + use<> {
+        let picked = self.picked();
+        let number = self.rows.at(picked.top) + 1;
         let address = if self.table.is_headed() {
-            format!("{number} 行め · {}", heading_name(&self.table, column))
+            format!("{number} 行め · {}", heading_name(&self.table, picked.left))
         } else {
-            format!("{}{number}", column_name(column))
+            format!("{}{number}", column_name(picked.left))
         };
         let text = SharedString::from(self.picked_text().to_owned());
-        let selector = format!("file-viewer-picked {address} {text}");
-        div()
-            .debug_selector(move || selector)
+        let stop = self.keys.stop(PICKED, cx);
+        stop.drawn(div().id("file-viewer-picked"))
+            .debug_selector(|| format!("file-viewer-picked {address} {text}"))
             .flex_none()
             .flex()
             .gap_3()
@@ -189,28 +359,32 @@ impl TablePane {
             // Of one height, for the cells not to move as they are picked.
             .child(
                 div()
-                    // Another cell is read from its first line.
-                    .id(("file-viewer-picked-text", number * COLUMNS + column))
+                    .id("file-viewer-picked-text")
+                    .track_focus(&stop.focus.clone().tab_stop(!text.is_empty()))
                     .flex_1()
                     .min_w_0()
-                    .h(px(2. * LINE_HEIGHT))
-                    .overflow_y_scroll()
-                    .child(text),
+                    .h(px(TEXT_LINES * LINE_HEIGHT))
+                    .scroll_down()
+                    .track_scroll(&self.text_scroll)
+                    .child(div().debug_selector(|| "file-viewer-picked-text".into()).child(text))
+                    .scrollbars()
+                    .handle(&self.text_scroll)
+                    .focus_ring(Some(&stop.focus)),
             )
     }
 }
 
 impl Render for TablePane {
-    /// In a column that it fills, or takes no more than the height of.
+    /// In a column that it fills, or takes no more than the height of: ringed while the keys brought the focus to it,
+    /// which what it is in takes.
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let cut = self.table.is_cut().then(|| {
             let said = format!(
                 "大きいので、{} 行めまで表示しています。",
                 with_commas(self.table.row_count())
             );
-            let selector = format!("file-viewer-cut {said}");
             div()
-                .debug_selector(move || selector)
+                .debug_selector(|| format!("file-viewer-cut {said}"))
                 .flex_none()
                 .px_3()
                 .py(px(6.))
@@ -223,7 +397,6 @@ impl Render for TablePane {
         let cells = div()
             .id("file-viewer-table")
             .debug_selector(|| "file-viewer-table".into())
-            .track_focus(&self.focus)
             .flex_1()
             .min_h_0()
             .overflow_scroll()
@@ -231,19 +404,19 @@ impl Render for TablePane {
             .track_scroll(&self.scroll)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus, cx);
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     this.press(event.position);
                     cx.notify();
                 }),
             )
-            .on_key_down(cx.listener(Self::key_down))
             .child(Grid {
                 table: self.table.clone(),
                 places: self.places.clone(),
                 rows: self.rows.clone(),
                 sort: self.sort,
-                picked: self.picked,
+                picked: self.picked(),
+                scroll: self.scroll.clone(),
+                drawn: self.drawn.clone(),
                 pane: cx.weak_entity(),
             })
             .scrollbars()
@@ -259,10 +432,31 @@ impl Render for TablePane {
             .text_color(FOREGROUND())
             .tabular_nums()
             // A heading may have no rows under it.
-            .when(self.places.rows > 0, |b| b.child(self.render_picked()))
+            .when(self.places.rows > 0, |b| b.child(self.render_picked(cx)))
             .child(cells)
             .children(cut)
+            .focus_ring(Some(&self.keys.table(cx).focus))
+            .inset()
     }
+}
+
+/// The table `pane` where nothing around it takes the focus for it: a press in it brings the keys to `stop`, its own
+/// ([`Keys::table`]), as Tab does.
+pub(super) fn with_keys(pane: &Entity<TablePane>, stop: &Stop) -> impl IntoElement + use<> {
+    let keyed = pane.clone();
+    stop.drawn(div().id("file-viewer-keyed-table"))
+        .track_focus(&stop.focus)
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .on_key_down(move |event, window, cx| {
+            if keyed.update(cx, |pane, cx| pane.key_down(event, window, cx) || pane.copy(event, cx)) {
+                cx.stop_propagation();
+            }
+        })
+        .child(pane.clone())
 }
 
 /// What the heading of `table` names the column `column`: its letter, as Excel's, where the heading has nothing.
@@ -272,6 +466,16 @@ fn heading_name(table: &Table, column: usize) -> String {
         column_name(column)
     } else {
         name.to_owned()
+    }
+}
+
+/// How far to scroll from `at` for what is at `there` to be in the `room` there is, as little as brings it in: to its
+/// start, where it is larger than that.
+fn nearest(at: f64, there: Range<f64>, room: f64) -> f64 {
+    if there.start < at || there.end - there.start > room {
+        there.start
+    } else {
+        at.max(there.end - room)
     }
 }
 
@@ -285,6 +489,11 @@ fn with_commas(number: usize) -> String {
         said.push(digit);
     }
     said
+}
+
+/// `width`, in hundredths of the size of the letters, in whole pixels.
+fn pixels(width: usize) -> f32 {
+    (width as f32 * TEXT_SIZE / 100.).ceil()
 }
 
 /// Where the cells of a table are, from the left of the first column and the top of the first row shown.
@@ -301,19 +510,18 @@ impl Places {
     fn new(table: &Table) -> Self {
         let mut lefts = vec![0.];
         for (column, width) in table.widths().iter().enumerate() {
-            let mut text = *width as f32 * CHARACTER;
+            let mut width = pixels(column_width(*width));
             if table.is_headed() {
-                let name = text_width(table.cell(0, column).text) as f32 * CHARACTER;
-                text = text.max(name + ARROW_GAP + ARROW);
+                // Its letters are heavier than those of the cells, and a little wider.
+                let name = text_width(table.cell(0, column).text) * 104 / 100;
+                width = width.max(pixels(around(name)) + ARROW_GAP + ARROW);
             }
-            let width = (text + 2. * PADDING + 1.).max(NARROWEST);
-            lefts.push((lefts[lefts.len() - 1] + width).round());
+            lefts.push(lefts[lefts.len() - 1] + width);
         }
-        let digits = table.row_count().to_string().len() as f32;
         Self {
             lefts,
             rows: table.row_count() - table.first_row(),
-            gutter: (digits * CHARACTER + 2. * PADDING).round().max(40.),
+            gutter: pixels(around(text_width(&table.row_count().to_string()))).max(40.),
         }
     }
 
@@ -338,15 +546,15 @@ impl Places {
         first..((bottom / height).ceil().max(0.) as usize).clamp(first, self.rows)
     }
 
-    /// The cell at `position` of the box that shows the table, scrolled by `offset`: none where the names of the
-    /// columns or the numbers of the rows are, nor past the last cell.
-    fn cell_at(&self, position: Point<Pixels>, offset: Point<Pixels>) -> Option<(usize, usize)> {
-        let (x, y) = (position.x - px(self.gutter), position.y - px(ROW_HEIGHT));
-        if x < px(0.) || y < px(0.) {
+    /// The cell at `position` of the window, in which the table is drawn at `view`: none where the names of the columns
+    /// or the numbers of the rows are, nor past the last cell.
+    fn cell_at(&self, position: Point<Pixels>, view: View) -> Option<(usize, usize)> {
+        let at = position - view.origin;
+        if at.x < px(0.) || at.y < px(0.) {
             return None;
         }
-        let x = f32::from(x - offset.x);
-        let row = ((f64::from(y) - f64::from(offset.y)) / f64::from(ROW_HEIGHT)) as usize;
+        let x = f32::from(at.x) + view.left;
+        let row = ((f64::from(at.y) + view.top) / f64::from(ROW_HEIGHT)) as usize;
         let column = self.lefts[1..].partition_point(|&right| right <= x);
         (row < self.rows && column + 1 < self.lefts.len()).then_some((row, column))
     }
@@ -359,7 +567,9 @@ struct Grid {
     places: Rc<Places>,
     rows: Rows,
     sort: Option<Sort>,
-    picked: (usize, usize),
+    picked: Merged,
+    scroll: ScrollHandle,
+    drawn: Rc<Drawn>,
     /// Whose rows a press of a column's name puts in order.
     pane: WeakEntity<TablePane>,
 }
@@ -379,22 +589,63 @@ struct InView {
 }
 
 impl Grid {
-    /// The cells merged with the one picked, or that one alone.
-    fn picked(&self) -> Merged {
-        let (row, column) = self.picked;
-        let merged = self.table.merged().iter().find(|merged| merged.has(row, column));
-        merged.copied().unwrap_or(Merged {
-            top: row,
-            left: column,
-            bottom: row,
-            right: column,
-        })
+    /// Where the cells of the rows `rows` are in them, kept as long as these are in view.
+    fn spans(&self, rows: &Range<usize>) -> Vec<Rc<[Span]>> {
+        let rows: Vec<usize> = rows.clone().map(|row| self.rows.at(row)).collect();
+        let mut kept = self.drawn.spans.borrow_mut();
+        kept.retain(|row, _| rows.contains(row));
+        let spans = |row| kept.entry(row).or_insert_with(|| self.table.spans(row).into()).clone();
+        rows.into_iter().map(spans).collect()
     }
 
-    /// The name the heading gives the column `column`, over the texts of it: pressed, it puts the rows in order.
-    fn column_heading(&self, column: usize, picked: bool) -> impl Styled + IntoElement + use<> {
+    /// The last column the text in `column` is drawn over, in the row `row` whose cells are `spans`: its own, or one
+    /// after it, as long as they have no text and it is wider than those before. Under a heading, that of another column
+    /// would name it.
+    fn last_under(&self, row: usize, column: usize, spans: &[Span], merged: &[Merged]) -> usize {
+        let goes_on = |span: &&Span| !span.number && !self.table.is_headed();
+        let Some(span) = spans.get(column).filter(goes_on) else {
+            return column;
+        };
+        let (text, lefts) = (self.table.at(self.rows.at(row), span).text, &self.places.lefts);
+        let free = |column: usize| {
+            column + 1 < lefts.len()
+                && spans.get(column).is_none_or(Span::is_empty)
+                && !merged.iter().any(|merged| merged.has(row, column))
+        };
+        if !free(column + 1) {
+            return column;
+        }
+        let widest = lefts[lefts.len().min(column + DRAWN_OVER) - 1] - lefts[column];
+        let width = pixels(around(width_up_to(text, (widest / TEXT_SIZE * 100.) as usize)));
+        let mut last = column;
+        while lefts[last + 1] - lefts[column] < width && last < column + DRAWN_OVER && free(last + 1) {
+            last += 1;
+        }
+        last
+    }
+
+    /// What a scroll of `delta` moves the table less than it says, for the next one to make up for: before the scroller
+    /// moves it.
+    fn keep_left(scroll: &ScrollHandle, left: &Cell<f64>, delta: Point<Pixels>) {
+        if delta.y.abs() <= delta.x.abs() {
+            return;
+        }
+        let mut offset = scroll.offset();
+        let (mut at, before) = (f32::from(offset.y), f32::from(offset.y));
+        at += left.get() as f32;
+        if at != before {
+            offset.y = px(at);
+            scroll.set_offset(offset);
+        }
+        let made_up = f64::from(at) - f64::from(before);
+        let moved = f64::from(at + f32::from(delta.y)) - f64::from(at);
+        left.set(left.get() - made_up + f64::from(delta.y) - moved);
+    }
+
+    /// The name the heading gives the column `column`, `width` wide, over the texts of it: pressed, it puts the rows in
+    /// order.
+    fn column_heading(&self, column: usize, width: Pixels, picked: bool) -> impl Styled + IntoElement + use<> {
         let name = heading_name(&self.table, column);
-        let selector = format!("file-viewer-heading {name}");
         let numbers = self.table.cell(self.table.first_row(), column).number;
         let arrow = self.sort.filter(|sort| sort.column == column).map(|sort| {
             let name = if sort.descending { "arrow-down" } else { "arrow-up" };
@@ -403,13 +654,13 @@ impl Grid {
         let pane = self.pane.clone();
         heading(picked)
             .id(("file-viewer-heading", column))
-            .debug_selector(move || selector)
+            .debug_selector(|| format!("file-viewer-heading {name}"))
             .gap(px(ARROW_GAP))
             .px(px(PADDING))
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .hover_now(|b| b.text_color(FOREGROUND()))
-            .child(cell_text(&name).when(numbers, |b| b.text_right()))
+            .child(cell_text(&name, width).when(numbers, |b| b.text_right()))
             .children(arrow)
             .on_click(move |_, _, cx| {
                 pane.update(cx, |pane, cx| pane.sort_by(column, cx)).ok();
@@ -437,11 +688,12 @@ fn place(element: impl Styled + IntoElement, at: Bounds<Pixels>, window: &mut Wi
     element
 }
 
-/// The text of a cell on one line, cut where the cell ends.
-fn cell_text(text: &str) -> Div {
+/// The text of a cell `width` wide on one line, cut where the cell ends: a text may be much longer than what is drawn.
+fn cell_text(text: &str, width: Pixels) -> Div {
+    let most = (f32::from(width) / (NARROWEST_LETTER * TEXT_SIZE)) as usize + 1;
     let line: String = text
         .chars()
-        .take(DRAWN_CHARACTERS)
+        .take(most)
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     div().flex_1().min_w_0().truncate().child(line)
@@ -470,8 +722,9 @@ impl Element for Grid {
             flex_shrink: 0.,
             ..Style::default()
         };
-        style.size.width = px(self.places.gutter + self.places.width()).into();
-        style.size.height = px(ROW_HEIGHT * (self.places.rows + 1) as f32).into();
+        // The bars are drawn over the end of what they scroll, which is then under neither.
+        style.size.width = px(self.places.gutter + self.places.width() + THICKNESS).into();
+        style.size.height = px(ROW_HEIGHT * (self.places.rows + 1) as f32 + THICKNESS).into();
         style.min_size.width = relative(1.).into();
         (window.request_layout(style, [], cx), ())
     }
@@ -488,14 +741,13 @@ impl Element for Grid {
         let places = self.places.clone();
         let view = window.content_mask().bounds;
         let (gutter, head) = (px(places.gutter), px(ROW_HEIGHT));
-        // Where the first cell in view would be drawn, and how far the table is scrolled: in f64, as the last rows of a
-        // long one are further than f32 tells the pixels of.
         let origin = point(
             view.left().max(bounds.left()) + gutter,
             view.top().max(bounds.top()) + head,
         );
         let left = f32::from((view.left() - bounds.left()).max(px(0.)));
         let top = f64::from((view.top() - bounds.top()).max(px(0.)));
+        self.drawn.view.set(Some(View { origin, left, top }));
         let columns = places.columns_between(left, left + f32::from(view.right() - origin.x).max(0.));
         let rows = places.rows_between(top, top + f64::from(view.bottom() - origin.y).max(0.));
         let x = |column: usize| origin.x + px(places.lefts[column] - left);
@@ -531,56 +783,70 @@ impl Element for Grid {
             ));
         }
 
+        // Those a text of the rows in view may come to, and those in view.
         let merged: Vec<Merged> = (self.table.merged().iter())
-            .filter(|merged| {
-                merged.top < rows.end
-                    && merged.bottom >= rows.start
-                    && merged.left < columns.end
-                    && merged.right >= columns.start
-            })
+            .filter(|merged| merged.top < rows.end && merged.bottom >= rows.start)
+            .filter(|merged| merged.left < columns.end && merged.right + DRAWN_OVER >= columns.start)
             .copied()
             .collect();
+        let spans = self.spans(&rows);
         let cells = window.with_content_mask(Some(cells_mask), |window| {
             let mut cells = Vec::new();
-            for row in rows.clone() {
+            for (row, spans) in rows.clone().zip(&spans) {
                 let table_row = self.rows.at(row);
-                let shown = self.table.cells(table_row).enumerate();
-                for (column, cell) in shown.take(columns.end).skip(columns.start) {
-                    if cell.text.is_empty() || merged.iter().any(|merged| merged.has(row, column)) {
+                // A text before the first column in view may go on into it.
+                let before = (spans.iter().take(columns.start).enumerate().rev())
+                    .take(DRAWN_OVER)
+                    .find(|(_, span)| !span.is_empty())
+                    .map(|(column, _)| column)
+                    .filter(|&column| self.last_under(row, column, spans, &merged) >= columns.start);
+                for column in before.into_iter().chain(columns.clone()) {
+                    let Some(span) = spans.get(column).filter(|span| !span.is_empty()) else {
+                        continue;
+                    };
+                    if merged.iter().any(|merged| merged.has(row, column)) {
                         continue;
                     }
-                    let at = Merged {
+                    let cell = self.table.at(table_row, span);
+                    let last = self.last_under(row, column, spans, &merged);
+                    let mut at = area(&Merged {
                         top: row,
                         left: column,
                         bottom: row,
-                        right: column,
-                    };
-                    let selector = format!(
-                        "file-viewer-cell {}{} {}",
-                        column_name(column),
-                        table_row + 1,
-                        cell.text
-                    );
+                        right: last,
+                    });
                     let element = div()
-                        .debug_selector(move || selector)
+                        .debug_selector(|| {
+                            let address = format!("{}{}", column_name(column), table_row + 1);
+                            format!("file-viewer-cell {address} {}", cell.text)
+                        })
                         .flex()
                         .items_center()
                         .px(px(PADDING))
-                        .child(cell_text(cell.text).when(cell.number, |b| b.text_right()));
-                    cells.push(place(element, area(&at), window, cx));
+                        // Over the lines between the columns it goes on over, but not over those around it.
+                        .when(last > column, |b| b.bg(SURFACE()))
+                        .child(cell_text(cell.text, at.size.width).when(cell.number, |b| b.text_right()));
+                    if last > column {
+                        at.size = at.size - size(px(1.), px(1.));
+                    }
+                    cells.push(place(element, at, window, cx));
                 }
             }
-            for merged in &merged {
-                let cell = self.table.cell(merged.top, merged.left);
-                let selector = format!(
-                    "file-viewer-cell {}{} {}",
-                    column_name(merged.left),
-                    merged.top + 1,
-                    cell.text
-                );
+            for merged in merged.iter().filter(|merged| merged.right >= columns.start) {
+                let at = area(merged);
+                let cell = match merged.top.checked_sub(rows.start).and_then(|row| spans.get(row)) {
+                    Some(spans) => {
+                        let span = spans.get(merged.left);
+                        span.map(|span| self.table.at(merged.top, span)).unwrap_or_default()
+                    }
+                    None => self.table.cell(merged.top, merged.left),
+                };
                 // Excel merges cells to have a text in the middle of them.
                 let element = div()
-                    .debug_selector(move || selector)
+                    .debug_selector(|| {
+                        let address = format!("{}{}", column_name(merged.left), merged.top + 1);
+                        format!("file-viewer-cell {address} {}", cell.text)
+                    })
                     .flex()
                     .items_center()
                     .px(px(PADDING))
@@ -588,37 +854,40 @@ impl Element for Grid {
                     .border_r_1()
                     .border_b_1()
                     .border_color(border())
-                    .child(cell_text(cell.text).text_center());
-                cells.push(place(element, area(merged), window, cx));
+                    .child(cell_text(cell.text, at.size.width).text_center());
+                cells.push(place(element, at, window, cx));
             }
             let ring = div().border_2().border_color(PRIMARY()).bg(alpha(PRIMARY(), 0x14));
-            cells.push(place(ring, area(&self.picked()), window, cx));
+            cells.push(place(ring, area(&self.picked), window, cx));
             cells
         });
 
-        let picked = self.picked();
+        let picked = self.picked;
         let names = window.with_content_mask(Some(names_mask), |window| {
             let names = columns.clone().map(|column| {
                 let at = Bounds::from_corners(point(x(column), origin.y - head), point(x(column + 1), origin.y));
                 let picked = (picked.left..=picked.right).contains(&column);
                 if self.table.is_headed() {
-                    return place(self.column_heading(column, picked), at, window, cx);
+                    return place(self.column_heading(column, at.size.width, picked), at, window, cx);
                 }
                 let name = column_name(column);
-                let selector = format!("file-viewer-column {name}");
-                let heading = heading(picked).justify_center().child(name);
-                place(heading.debug_selector(move || selector), at, window, cx)
+                let heading = heading(picked)
+                    .justify_center()
+                    .debug_selector(|| format!("file-viewer-column {name}"))
+                    .child(name);
+                place(heading, at, window, cx)
             });
             names.collect::<Vec<_>>()
         });
         let numbers = window.with_content_mask(Some(numbers_mask), |window| {
             let numbers = rows.clone().map(|row| {
                 let number = (self.rows.at(row) + 1).to_string();
-                let selector = format!("file-viewer-row {number}");
                 let at = Bounds::from_corners(point(origin.x - gutter, y(row)), point(origin.x, y(row + 1)));
-                let heading = heading((picked.top..=picked.bottom).contains(&row));
-                let heading = heading.justify_center().child(number);
-                place(heading.debug_selector(move || selector), at, window, cx)
+                let heading = heading((picked.top..=picked.bottom).contains(&row))
+                    .justify_center()
+                    .debug_selector(|| format!("file-viewer-row {number}"))
+                    .child(number);
+                place(heading, at, window, cx)
             });
             numbers.collect::<Vec<_>>()
         });
@@ -665,6 +934,13 @@ impl Element for Grid {
             });
         }
         in_view.corner.paint(window, cx);
+        let (scroll, drawn, line_height) = (self.scroll.clone(), self.drawn.clone(), window.line_height());
+        window.on_mouse_event(move |event: &ScrollEvent, phase, _, _| {
+            // Told before the scroller, which it is in.
+            if phase == DispatchPhase::Bubble && scroll.bounds().contains(&event.position) {
+                Self::keep_left(&scroll, &drawn.left, event.delta.pixel_delta(line_height));
+            }
+        });
     }
 }
 
@@ -673,19 +949,19 @@ mod tests {
     use super::super::table::TableBuilder;
     use super::*;
 
-    /// Two columns, 56 and 140 wide, and `rows` rows beside a gutter.
-    fn places(rows: usize) -> Places {
+    /// Two columns, 56 and 139 wide, and `rows` rows beside a gutter.
+    fn table(rows: usize) -> Table {
         let mut table = TableBuilder::default();
         table.put(0, 1, "123456789012345", true);
         table.put(rows - 1, 0, "end", false);
-        Places::new(&table.done())
+        table.done()
     }
 
     // Condition 6.
     #[test]
     fn only_the_rows_and_columns_in_view_are_made() {
-        let places = places(100_000);
-        assert_eq!(places.lefts, [0., 56., 196.]);
+        let places = Places::new(&table(100_000));
+        assert_eq!(places.lefts, [0., 56., 195.]);
         // From the middle of row 50,001 on, 240 high.
         let top = 50_000.5 * f64::from(ROW_HEIGHT);
         assert_eq!(places.rows_between(top, top + 240.), 50_000..50_011);
@@ -700,19 +976,140 @@ mod tests {
 
     #[test]
     fn the_cell_pressed_is_the_one_drawn_there_however_far_the_table_is_scrolled() {
-        let places = places(100_000);
-        let at = |x: f32, y: f32| point(px(places.gutter + x), px(ROW_HEIGHT + y));
-        let still = Point::default();
-        assert_eq!(places.cell_at(at(55., 23.), still), Some((0, 0)));
-        assert_eq!(places.cell_at(at(56., 24.), still), Some((1, 1)));
-        let scrolled = point(px(-50.), px(-24. * 90_000.));
-        assert_eq!(places.cell_at(at(5., 30.), scrolled), Some((90_001, 0)));
-        assert_eq!(places.cell_at(at(6., 30.), scrolled), Some((90_001, 1)));
+        let places = Places::new(&table(100_000));
+        // Where the window has the first cell in view: with the whole Viewer scrolled, not where the table starts.
+        let origin = point(px(140.), px(70.));
+        let cell_at = |x: f32, y: f32, left: f32, top: f64| {
+            places.cell_at(origin + point(px(x), px(y)), View { origin, left, top })
+        };
+        assert_eq!(cell_at(55., 23., 0., 0.), Some((0, 0)));
+        assert_eq!(cell_at(56., 24., 0., 0.), Some((1, 1)));
+        let far = 24. * 90_000.;
+        assert_eq!(cell_at(5., 30., 50., far), Some((90_001, 0)));
+        assert_eq!(cell_at(6., 30., 50., far), Some((90_001, 1)));
         // The name of a column, the number of a row, and past the last cell.
-        assert_eq!(places.cell_at(at(10., -1.), scrolled), None);
-        assert_eq!(places.cell_at(at(-1., 10.), scrolled), None);
-        assert_eq!(places.cell_at(at(196., 0.), still), None);
-        assert_eq!(places.cell_at(at(0., 24. * 100_000.), still), None);
+        assert_eq!(cell_at(10., -1., 50., far), None);
+        assert_eq!(cell_at(-1., 10., 50., far), None);
+        assert_eq!(cell_at(195., 0., 0., 0.), None);
+        assert_eq!(cell_at(0., 24., 0., 24. * 99_999.), None);
+    }
+
+    #[test]
+    fn the_keys_go_from_cell_to_cell_and_past_merged_ones() {
+        let title = Merged {
+            top: 1,
+            left: 0,
+            bottom: 2,
+            right: 1,
+        };
+        let mut cells = TableBuilder::new([title]);
+        cells.put(1, 0, "title", false);
+        cells.put(0, 2, "c1", false);
+        cells.put(9, 1, "b10", false);
+        let mut pane = TablePane::new(cells.done(), Some(((0, 1), Point::default())), Keys::default());
+        for (key, picked) in [
+            ("down", (1, 0)),
+            // In the column it came from.
+            ("down", (3, 1)),
+            ("up", (1, 0)),
+            ("right", (2, 2)),
+            ("left", (1, 0)),
+            ("up", (0, 1)),
+            ("up", (0, 1)),
+            ("home", (0, 0)),
+            ("left", (0, 0)),
+            ("end", (0, 2)),
+            ("right", (0, 2)),
+        ] {
+            assert!(pane.go(key));
+            let cell = pane.picked();
+            assert_eq!((cell.top, cell.left), picked, "{key}");
+        }
+        for _ in 0..20 {
+            assert!(pane.go("pagedown"));
+        }
+        assert_eq!(pane.picked, (9, 2));
+        assert!(!pane.go("enter"));
+    }
+
+    #[test]
+    fn a_cell_is_scrolled_into_view_as_little_as_that_takes() {
+        assert_eq!(nearest(100., 120.0..144., 200.), 100.);
+        assert_eq!(nearest(100., 72.0..96., 200.), 72.);
+        assert_eq!(nearest(100., 288.0..312., 200.), 112.);
+        // Larger than the room, from its start.
+        assert_eq!(nearest(100., 120.0..500., 200.), 120.);
+    }
+
+    // Past 2^24 px down, at row 699,051, an f32 tells every other pixel.
+    #[test]
+    fn a_slow_scroll_moves_a_long_table_however_far_down_it_is() {
+        let (scroll, left) = (ScrollHandle::new(), Cell::new(0.));
+        let start = -20_000_000.;
+        scroll.set_offset(point(px(0.), px(start)));
+        for _ in 0..10 {
+            let delta = point(px(0.), px(-1.));
+            Grid::keep_left(&scroll, &left, delta);
+            // As the scroller then moves it.
+            scroll.set_offset(scroll.offset() + delta);
+        }
+        let moved = f64::from(scroll.offset().y) - f64::from(start);
+        assert!((moved + left.get() + 10.).abs() < 0.001, "{moved} and {}", left.get());
+        assert!(moved <= -8., "{moved}");
+    }
+
+    #[test]
+    fn a_text_goes_on_over_the_cells_without_one_up_to_the_next_that_has_one() {
+        let merged = Merged {
+            top: 3,
+            left: 2,
+            bottom: 3,
+            right: 3,
+        };
+        let long = "とても長い文字がここに入っています";
+        let mut cells = TableBuilder::new([merged]);
+        for (row, column, text, number) in [
+            (0, 0, long, false),
+            (1, 0, long, false),
+            (1, 2, "c2", false),
+            (2, 0, "12345678901234567890123456789", true),
+            (3, 1, long, false),
+            (3, 2, "merged", false),
+            (4, 0, "short", false),
+            (4, 5, "f5", false),
+        ] {
+            cells.put(row, column, text, number);
+        }
+        let cells = cells.done();
+        let mut places = Places::new(&cells);
+        places.lefts = (0..7).map(|column| column as f32 * 56.).collect();
+        let grid = Grid {
+            picked: cells.merged_with(0, 0),
+            rows: Rows::of(&cells),
+            sort: None,
+            table: Arc::new(cells),
+            places: Rc::new(places),
+            scroll: ScrollHandle::new(),
+            drawn: Rc::default(),
+            pane: WeakEntity::new_invalid(),
+        };
+        // 17 letters of 12.125px, and 17px beside them: over four columns.
+        for (row, column, last) in [(0, 0, 3), (1, 0, 1), (2, 0, 0), (3, 1, 1), (4, 0, 0), (4, 5, 5)] {
+            let spans = grid.table.spans(row);
+            assert_eq!(grid.last_under(row, column, &spans, &[merged]), last, "{row}, {column}");
+        }
+    }
+
+    // In the heading's own weight, with the arrow beside it: `customer_name` is drawn 95.4px wide.
+    #[test]
+    fn a_column_has_room_for_its_name_and_the_arrow_beside_it() {
+        let mut cells = TableBuilder::headed();
+        cells.put(0, 0, "customer_name", false);
+        cells.put(1, 0, "a", false);
+        let places = Places::new(&cells.done());
+        assert_eq!(places.rows, 1);
+        let room = places.width() - 2. * PADDING - 1. - ARROW_GAP - ARROW;
+        assert!((95.4..102.).contains(&room), "{room}");
     }
 
     #[test]

@@ -8,7 +8,8 @@
 //! A row is one string of its cells, not a string a cell: a sheet has millions of them, which the window takes in and
 //! lets go of at once.
 
-use std::collections::HashSet;
+use std::collections::BTreeMap;
+use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
@@ -21,8 +22,15 @@ const NUMBER: char = '\u{80}';
 const MAX_ROWS: usize = 56 * 1024 * 1024;
 /// The most merged cells of a table.
 const MAX_MERGED: usize = 100_000;
-/// The widest a column is told to be. The window draws none wider.
-const MAX_WIDTH: usize = 60;
+/// The widest a column is told to be for its texts.
+const MAX_WIDTH: usize = 4000;
+/// The room for a text in the narrowest column, and what a column has beside that room: 8px on each side, and the line
+/// after it.
+const NARROWEST: usize = 312;
+const AROUND: usize = 136;
+/// The widest text its column makes room for where it is the first of its row, with no text beside it. A longer one, as
+/// a title or a note is, goes on over the empty columns after its own, as Excel draws it.
+const MAX_FIRST: usize = 1200;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,7 +41,7 @@ pub(super) struct Table {
     headed: bool,
     /// Each with its cells up to the last that has a text.
     rows: Vec<String>,
-    /// How wide the texts of each column are: in halfwidth characters, up to [`MAX_WIDTH`].
+    /// How wide the texts of each column are: in hundredths of the size of their letters.
     widths: Vec<usize>,
     merged: Vec<Merged>,
     /// It has more rows, which were too much to answer.
@@ -60,6 +68,19 @@ pub(super) struct Cell<'a> {
     pub(super) text: &'a str,
     /// Drawn at the right of its cell, as Excel draws a number.
     pub(super) number: bool,
+}
+
+/// Where the text of a cell is in its row, and whether it is a number.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Span {
+    text: Range<usize>,
+    pub(super) number: bool,
+}
+
+impl Span {
+    pub(super) fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
 }
 
 impl Table {
@@ -92,27 +113,58 @@ impl Table {
         &self.merged
     }
 
+    /// The cells merged with the one at `row` and `column`, or that one alone.
+    pub(super) fn merged_with(&self, row: usize, column: usize) -> Merged {
+        let merged = self.merged.iter().find(|merged| merged.has(row, column));
+        merged.copied().unwrap_or(Merged {
+            top: row,
+            left: column,
+            bottom: row,
+            right: column,
+        })
+    }
+
     /// About how much memory it takes, in bytes.
     pub(super) fn size(&self) -> usize {
         self.rows.iter().map(|row| row.len() + size_of::<String>()).sum()
     }
 
-    /// The cells of the row `row` from its first, up to the last that has a text.
-    pub(super) fn cells(&self, row: usize) -> impl Iterator<Item = Cell<'_>> {
-        cells(self.rows.get(row).map_or("", String::as_str))
+    fn row(&self, row: usize) -> &str {
+        self.rows.get(row).map_or("", String::as_str)
+    }
+
+    /// Where the cells of the row `row` are, from its first up to the last that has a text: finding one goes through all
+    /// the texts before it, which may be long.
+    pub(super) fn spans(&self, row: usize) -> Vec<Span> {
+        spans(self.row(row)).collect()
+    }
+
+    /// The cell at `span` of the row `row`.
+    pub(super) fn at(&self, row: usize, span: &Span) -> Cell<'_> {
+        Cell {
+            text: self.row(row).get(span.text.clone()).unwrap_or_default(),
+            number: span.number,
+        }
     }
 
     pub(super) fn cell(&self, row: usize, column: usize) -> Cell<'_> {
-        self.cells(row).nth(column).unwrap_or_default()
+        cells(self.row(row)).nth(column).unwrap_or_default()
     }
 }
 
-fn cells(row: &str) -> impl Iterator<Item = Cell<'_>> {
+fn spans(row: &str) -> impl Iterator<Item = Span> {
     let marks = row.match_indices([TEXT, NUMBER]);
     let ends = row.match_indices([TEXT, NUMBER]).skip(1).map(|(at, _)| at);
-    marks.zip(ends.chain([row.len()])).map(|((at, mark), end)| Cell {
-        text: &row[at + mark.len()..end],
+    marks.zip(ends.chain([row.len()])).map(|((at, mark), end)| Span {
+        text: at + mark.len()..end,
         number: mark.starts_with(NUMBER),
+    })
+}
+
+fn cells(row: &str) -> impl Iterator<Item = Cell<'_>> {
+    spans(row).map(move |span| Cell {
+        text: &row[span.text],
+        number: span.number,
     })
 }
 
@@ -124,8 +176,6 @@ fn push(row: &mut String, text: &str, number: bool) {
 /// Makes a [`Table`] of its cells, given a row after another.
 pub(super) struct TableBuilder {
     table: Table,
-    /// The merged cells of more columns than one, whose text widens none of them.
-    wide: HashSet<(usize, usize)>,
     /// How many cells the last row has.
     columns: usize,
     /// The bytes of the rows, as JSON, and the most there may be.
@@ -148,12 +198,9 @@ impl TableBuilder {
     }
 
     pub(super) fn new(merged: impl IntoIterator<Item = Merged>) -> Self {
-        let merged: Vec<Merged> = merged.into_iter().take(MAX_MERGED).collect();
-        let wide = merged.iter().filter(|m| m.right > m.left).map(|m| (m.top, m.left));
         Self {
-            wide: wide.collect(),
             table: Table {
-                merged,
+                merged: merged.into_iter().take(MAX_MERGED).collect(),
                 ..Table::default()
             },
             columns: 0,
@@ -164,22 +211,27 @@ impl TableBuilder {
 
     /// Puts `text` in a cell. False once the table is as large as one may be: no more is taken.
     pub(super) fn put(&mut self, row: usize, column: usize, text: &str, number: bool) -> bool {
-        if text.is_empty() {
+        if self.table.cut {
+            return false;
+        }
+        // Nothing is left of one of the marks alone ([`push`]).
+        if text.chars().all(|c| [TEXT, NUMBER].contains(&c)) {
             return true;
         }
         let rows = &mut self.table.rows;
         let new_rows = (row + 1).saturating_sub(rows.len());
         let first = if new_rows > 0 { 0 } else { self.columns };
-        // `"…",` around a row, and a mark before each cell without a text.
-        self.size += new_rows * 3 + (column + 1).saturating_sub(first) + 1 + json_len(text);
-        if self.size > self.max_size {
+        // `"…",` around a row, and a mark before each cell, that of a number longer than the other.
+        let more = new_rows * 3 + (column + 1).saturating_sub(first) + usize::from(number) + json_len(text);
+        if self.size + more > self.max_size {
             self.table.cut = true;
-            // The row that does not fit, unless it is the only one.
-            if new_rows == 0 && rows.len() > 1 {
-                rows.pop();
+            // The row that does not fit, unless it is the only one with a cell.
+            if new_rows == 0 && rows[..rows.len() - 1].iter().any(|row| !row.is_empty()) {
+                self.drop_last_row();
             }
             return false;
         }
+        self.size += more;
         if new_rows > 0 {
             rows.resize(row + 1, String::new());
             self.columns = 0;
@@ -190,44 +242,186 @@ impl TableBuilder {
             push(last, text, number);
             self.columns = column + 1;
         } else {
-            replace(&mut rows[row], column, text, number);
-        }
-        if self.table.widths.len() <= column {
-            self.table.widths.resize(column + 1, 0);
-        }
-        if !self.wide.contains(&(row, column)) {
-            let width = &mut self.table.widths[column];
-            *width = (*width).max(text_width(text));
+            // Files seldom have their cells out of order.
+            rows[row] = with_texts(&rows[row], [(column, text, number)]);
         }
         true
     }
 
-    pub(super) fn done(mut self) -> Table {
-        // A merged cell reaches no further than the texts do, nor does one with none of them.
-        let (rows, columns) = (self.table.rows.len(), self.table.widths.len());
-        self.table.merged.retain(|m| m.top < rows && m.left < columns);
-        for merged in &mut self.table.merged {
+    fn drop_last_row(&mut self) {
+        if let Some(row) = self.table.rows.pop() {
+            self.size = self.size.saturating_sub(3 + json_len(&row));
+        }
+    }
+
+    /// Whether the table was cut before the row `row`.
+    pub(super) fn ends_before(&self, row: usize) -> bool {
+        self.table.cut && row >= self.table.rows.len()
+    }
+
+    /// Puts `texts`, by their columns, in the cells of a row, in place of what they had, all at once, after every
+    /// [`TableBuilder::put`]. Where the table is too large with them, its last rows go for those before to have theirs.
+    pub(super) fn fill(&mut self, row: usize, texts: &BTreeMap<usize, String>) {
+        if texts.is_empty() || self.ends_before(row) {
+            return;
+        }
+        let made = {
+            let texts = texts.iter().map(|(column, text)| (*column, text.as_str(), false));
+            with_texts(self.table.row(row), texts)
+        };
+        let new_rows = (row + 1).saturating_sub(self.table.rows.len());
+        self.size += new_rows * 3 + json_len(&made).saturating_sub(json_len(self.table.row(row)));
+        if new_rows > 0 {
+            self.table.rows.resize(row + 1, String::new());
+        }
+        self.table.rows[row] = made;
+        while self.size > self.max_size && !self.table.rows.is_empty() {
+            self.table.cut = true;
+            self.drop_last_row();
+        }
+    }
+
+    pub(super) fn done(self) -> Table {
+        let mut table = self.table;
+        table.widths = widths(&table.rows, &table.merged, table.headed);
+        // The rows with a cell may all have been too large.
+        if table.widths.is_empty() {
+            table.rows.clear();
+        }
+        // A merged cell reaches no further than the columns there are, nor does one with none of them.
+        let (rows, columns) = (table.rows.len(), table.widths.len());
+        table.merged.retain(|m| m.top < rows && m.left < columns);
+        for merged in &mut table.merged {
             merged.bottom = merged.bottom.min(rows - 1);
             merged.right = merged.right.min(columns - 1);
         }
-        self.table
+        table
     }
 }
 
-/// Puts `text` in a cell of a row that has cells after it: files seldom have their cells out of order.
-fn replace(row: &mut String, column: usize, text: &str, number: bool) {
-    let mut made = String::with_capacity(row.len() + text.len() + 2);
-    let mut old = cells(row);
-    for _ in 0..column {
-        let cell = old.next().unwrap_or_default();
-        push(&mut made, cell.text, cell.number);
+/// How wide the texts of each column of `rows` are, and of as many empty columns after them as the texts drawn over more
+/// columns than their own take: none where the columns have names (`headed`), as each text is under its own.
+fn widths(rows: &[String], merged: &[Merged], headed: bool) -> Vec<usize> {
+    let mut merged = merged.to_vec();
+    merged.sort_by_key(|merged| merged.top);
+    let mut merged = merged.into_iter().peekable();
+    // Those that have begun, by their first columns.
+    let mut begun = BTreeMap::new();
+    let mut widths: Vec<usize> = Vec::new();
+    // The widest text of those that go on over the columns after their own, up to the next that has a text.
+    let mut over: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    let mut over_merged = Vec::new();
+    for (row, texts) in rows.iter().enumerate() {
+        while let Some(merged) = merged.next_if(|merged| merged.top <= row) {
+            begun.insert(merged.left, merged);
+        }
+        let mut texts = cells(texts)
+            .enumerate()
+            .filter(|(_, cell)| !cell.text.is_empty())
+            .peekable();
+        let mut first = true;
+        while let Some((column, cell)) = texts.next() {
+            if widths.len() <= column {
+                widths.resize(column + 1, 0);
+            }
+            let width = text_width(cell.text);
+            let next = texts.peek().map_or(usize::MAX, |(next, _)| *next);
+            match merged_at(&mut begun, row, column) {
+                // Only the first of the cells merged is drawn.
+                Some(merged) if (merged.top, merged.left) != (row, column) => {}
+                Some(merged) if merged.right > column => {
+                    over_merged.push((column, merged.right, width, cell.number));
+                }
+                None if !headed && first && next > column + 1 && !cell.number && width > MAX_FIRST => {
+                    let widest = over.entry((column, next)).or_default();
+                    *widest = (*widest).max(width);
+                }
+                _ => widths[column] = widths[column].max(width),
+            }
+            first = false;
+        }
     }
-    old.next();
-    push(&mut made, text, number);
+    let texts = widths.len();
+    // From the last column: how wide one is counts for the texts of those before it.
+    for ((column, next), width) in over.into_iter().rev() {
+        if next == usize::MAX && column + 1 < texts {
+            make_room(&mut widths, column, usize::MAX, width);
+        } else if room(&widths, column, next, width) < width + AROUND {
+            widths[column] = widths[column].max(width);
+        }
+    }
+    for (left, right, width, number) in over_merged {
+        let room = make_room(&mut widths, left, right + 1, width);
+        // Cut short, a number reads as another.
+        if number && room < width + AROUND {
+            let last = right.min(widths.len() - 1);
+            widths[last] = widths[last].max(NARROWEST) + width + AROUND - room;
+        }
+    }
+    widths
+}
+
+/// The cells merged with the one at `row` and `column`, of those `begun`, which loses the ones that end before the row.
+fn merged_at(begun: &mut BTreeMap<usize, Merged>, row: usize, column: usize) -> Option<Merged> {
+    while let Some((&left, merged)) = begun.range(..=column).next_back() {
+        if merged.bottom >= row {
+            return Some(*merged).filter(|merged| merged.has(row, column));
+        }
+        begun.remove(&left);
+    }
+    None
+}
+
+/// How wide the columns from `left` up to `end` are together, or as many of them as have room for a text `width` wide.
+fn room(widths: &[usize], left: usize, end: usize, width: usize) -> usize {
+    let mut room = 0;
+    for column in &widths[left..end.min(widths.len())] {
+        if room >= width + AROUND {
+            break;
+        }
+        room += column_width(*column);
+    }
+    room
+}
+
+/// As [`room`], with as many empty columns more after the last as the text needs, up to `end`.
+fn make_room(widths: &mut Vec<usize>, left: usize, end: usize, width: usize) -> usize {
+    let mut room = room(widths, left, end, width);
+    while room < width + AROUND && widths.len() < end {
+        widths.push(0);
+        room += column_width(0);
+    }
+    room
+}
+
+/// How wide a column is whose texts are `width` wide.
+pub(super) fn column_width(width: usize) -> usize {
+    around(width.max(NARROWEST))
+}
+
+/// How wide a text `width` wide is with what a column has beside it.
+pub(super) fn around(width: usize) -> usize {
+    width + AROUND
+}
+
+/// `row` with `texts`, each after its column and in their order, in place of what these cells had.
+fn with_texts<'a>(row: &str, texts: impl IntoIterator<Item = (usize, &'a str, bool)>) -> String {
+    let mut made = String::with_capacity(row.len());
+    let mut old = cells(row);
+    let mut at = 0;
+    for (column, text, number) in texts {
+        for _ in at..column {
+            let cell = old.next().unwrap_or_default();
+            push(&mut made, cell.text, cell.number);
+        }
+        old.next();
+        push(&mut made, text, number);
+        at = column + 1;
+    }
     for cell in old {
         push(&mut made, cell.text, cell.number);
     }
-    *row = made;
+    made
 }
 
 /// How long `text` is in JSON.
@@ -241,21 +435,49 @@ fn json_len(text: &str) -> usize {
         .sum()
 }
 
-/// How wide `text` is on one line, in halfwidth characters, up to [`MAX_WIDTH`].
+/// How wide `text` is on one line, in hundredths of the size of its letters, up to [`MAX_WIDTH`]: no less than it is
+/// drawn, as a number cut short reads as another.
 pub(super) fn text_width(text: &str) -> usize {
+    width_up_to(text, MAX_WIDTH)
+}
+
+pub(super) fn width_up_to(text: &str, max: usize) -> usize {
     let mut width = 0;
     for c in text.chars() {
-        width += if is_fullwidth(c) { 2 } else { 1 };
-        if width >= MAX_WIDTH {
-            return MAX_WIDTH;
+        width += char_width(c);
+        if width >= max {
+            return max;
         }
     }
     width
 }
 
-/// Whether `c` is drawn about as wide as it is high: the letters of Chinese, Japanese and Korean, and emoji.
-fn is_fullwidth(c: char) -> bool {
-    c >= '\u{1100}' && !('\u{1200}'..'\u{2e80}').contains(&c) && !('\u{ff61}'..'\u{ffe0}').contains(&c)
+/// How wide Gen Interface JP draws each character from the space to `~`, its digits as wide as each other (`tnum`).
+#[rustfmt::skip]
+const ASCII: [u8; 95] = [
+    27, 29, 47, 64, 65, 99, 65, 30, 40, 40, 65, 65, 27, 65, 27, 37, // space to /
+    65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 27, 27, 65, 65, 65, 52, // 0 to ?
+    97, 69, 66, 74, 73, 61, 60, 75, 75, 27, 58, 68, 57, 91, 76, 77, // @ to O
+    64, 77, 65, 65, 65, 75, 69, 99, 69, 68, 63, 40, 37, 40, 48, 46, // P to _
+    33, 57, 62, 58, 62, 59, 38, 62, 60, 25, 25, 55, 25, 88, 60, 60, // ` to o
+    62, 62, 38, 53, 33, 60, 57, 82, 55, 57, 56, 40, 34, 40, 65,     // p to ~
+];
+
+fn char_width(c: char) -> usize {
+    match c {
+        ' '..='~' => usize::from(ASCII[c as usize - ' ' as usize]),
+        // Drawn as a space.
+        '\0'..' ' => 27,
+        ..'\u{2000}' => 75,
+        // Halfwidth Katakana.
+        '\u{ff61}'..='\u{ffdc}' => 51,
+        // The letters of Chinese, Japanese and Korean.
+        '\u{2e80}'..='\u{fe0f}' | '\u{20000}'.. => 97,
+        // Emoji, of a font of their own.
+        '\u{1f000}'..'\u{20000}' => 130,
+        // `▲`, `→`, `①`, `（`: some are wider than their letters are high.
+        _ => 105,
+    }
 }
 
 /// The name of the column `column`, from 0: A to Z, then AA…
@@ -274,7 +496,7 @@ mod tests {
     use super::*;
 
     fn texts(table: &Table, row: usize) -> Vec<&str> {
-        table.cells(row).map(|cell| cell.text).collect()
+        table.spans(row).iter().map(|span| table.at(row, span).text).collect()
     }
 
     #[test]
@@ -307,22 +529,186 @@ mod tests {
         assert!(!table.is_cut());
     }
 
+    const TITLE: Merged = Merged {
+        top: 0,
+        left: 0,
+        bottom: 0,
+        right: 9,
+    };
+
     #[test]
-    fn a_merged_cell_widens_no_column_and_ends_where_the_texts_do() {
-        let title = Merged {
-            top: 0,
-            left: 0,
-            bottom: 0,
-            right: 9,
-        };
-        let away = Merged { top: 50, ..title };
-        let mut table = TableBuilder::new([title, away]);
-        table.put(0, 0, "とても長い、表の題", false);
+    fn a_merged_cell_widens_no_column_and_ends_where_its_text_does() {
+        let away = Merged { top: 50, ..TITLE };
+        let mut table = TableBuilder::new([TITLE, away]);
+        table.put(0, 0, "表の題", false);
         table.put(1, 0, "日付", false);
         table.put(1, 1, "1234", true);
         let table = table.done();
-        assert_eq!(table.widths(), [4, 4]);
-        assert_eq!(table.merged(), [Merged { right: 1, ..title }]);
+        assert_eq!(table.widths(), [2 * 97, 4 * 65]);
+        assert_eq!(table.merged(), [Merged { right: 1, ..TITLE }]);
+    }
+
+    // The total of an invoice, merged over columns with nothing else in them, was as wide as the first of these.
+    #[test]
+    fn the_text_of_a_merged_cell_has_room_past_the_columns_with_texts() {
+        let total = Merged {
+            top: 1,
+            left: 1,
+            bottom: 1,
+            right: 3,
+        };
+        let mut table = TableBuilder::new([total]);
+        table.put(0, 0, "品名", false);
+        table.put(1, 1, "¥1,234,567,890", true);
+        let table = table.done();
+        assert_eq!(table.merged(), [Merged { right: 3, ..total }]);
+        let room: usize = table.widths()[1..=3].iter().map(|width| column_width(*width)).sum();
+        assert!(room >= text_width("¥1,234,567,890") + AROUND, "{room}");
+
+        // Of two narrow columns, a number still has its room, and a text is cut.
+        for (number, widths) in [(true, true), (false, false)] {
+            let mut table = TableBuilder::new([Merged { right: 1, ..TITLE }]);
+            let text = "123456789012345";
+            table.put(0, 0, text, number);
+            table.put(1, 0, "a", false);
+            table.put(1, 1, "b", false);
+            let table = table.done();
+            let room: usize = table.widths().iter().map(|width| column_width(*width)).sum();
+            assert_eq!(room >= text_width(text) + AROUND, widths, "{room}");
+        }
+    }
+
+    // A title in the first cell had its column as wide as it is, and the table beside it out of view.
+    #[test]
+    fn a_long_text_first_in_its_row_goes_on_over_the_empty_columns_after_its_own() {
+        let title = "2026年度 第3四半期 部門別の売上の実績（単位は千円）";
+        let with = |cells: &[(usize, usize, &str)]| {
+            let mut table = TableBuilder::default();
+            table.put(0, 0, title, false);
+            for (row, column, text) in cells {
+                table.put(*row, *column, text, false);
+            }
+            table.done().widths().to_vec()
+        };
+        let room = |widths: &[usize]| widths.iter().map(|width| column_width(*width)).sum::<usize>();
+        // Over as many empty columns as it needs…
+        let widths = with(&[(1, 0, "No."), (1, 1, "部門")]);
+        assert_eq!(widths[..2], [text_width("No."), 2 * 97]);
+        assert!(room(&widths) >= text_width(title) + AROUND, "{widths:?}");
+        // …up to the next text, where these have room for it.
+        let day = "作成日";
+        let widths = with(&[(0, 8, day), (1, 0, "No.")]);
+        assert_eq!((widths[0], widths.len()), (text_width("No."), 9));
+        assert_eq!(with(&[(0, 2, day), (1, 0, "No.")])[0], text_width(title));
+        // With a text beside it, and in the last column that has one, its column is as wide as it is.
+        assert_eq!(with(&[(0, 1, day)])[0], text_width(title));
+        assert_eq!(with(&[]), [text_width(title)]);
+    }
+
+    // As Gen Interface JP draws them at 12.5px, read off the font: a column as wide as this many halfwidth characters
+    // cut them.
+    #[test]
+    fn a_text_is_taken_to_be_as_wide_as_it_is_drawn() {
+        for (text, drawn) in [
+            ("▲12.3%", 52.6),
+            ("1000%", 44.7),
+            ("SUMMARY", 65.1),
+            ("CUSTOMER_NAME", 113.5),
+            ("★★★★☆", 65.3),
+            ("①②③④⑤⑥", 71.4),
+        ] {
+            let width = text_width(text) as f64 * 12.5 / 100.;
+            assert!((drawn..drawn * 1.12).contains(&width), "{text}: {width}");
+        }
+        // Not twice as wide as its letters.
+        assert_eq!(text_width("りんご"), 3 * 97);
+        assert_eq!(text_width(&"あ".repeat(100)), MAX_WIDTH);
+    }
+
+    #[test]
+    fn a_row_left_without_texts_is_filled_at_once() {
+        let mut table = TableBuilder::default();
+        table.put(0, 1, "b1", false);
+        table.put(1, 0, "a2", false);
+        table.fill(0, &BTreeMap::from([(0, "=B1".into()), (3, "=A1".into())]));
+        table.fill(3, &BTreeMap::from([(1, "=A2".into())]));
+        let table = table.done();
+        assert_eq!(texts(&table, 0), ["=B1", "b1", "", "=A1"]);
+        assert_eq!(texts(&table, 1), ["a2"]);
+        assert_eq!(texts(&table, 3), ["", "=A2"]);
+    }
+
+    #[test]
+    fn a_table_too_large_with_the_texts_it_is_filled_with_has_fewer_rows_that_are_whole() {
+        // Of five bytes a row: 20 rows, the last of which has no room left.
+        let mut table = TableBuilder {
+            max_size: 99,
+            ..TableBuilder::default()
+        };
+        let rows = (0..).take_while(|&row| table.put(row, 0, "a", false)).count();
+        assert_eq!(rows, 19);
+        assert!(table.ends_before(19) && !table.ends_before(18));
+        let formula = "=".repeat(24);
+        table.fill(0, &BTreeMap::from([(1, formula.clone())]));
+        table.fill(2, &BTreeMap::from([(1, formula.clone())]));
+        // Past the rows left.
+        assert!(table.ends_before(9));
+        table.fill(9, &BTreeMap::from([(1, formula.clone())]));
+        let table = table.done();
+        assert!(table.is_cut());
+        assert_eq!(table.row_count(), 9);
+        for (row, cells) in [(0, vec!["a", &formula]), (1, vec!["a"]), (2, vec!["a", &formula])] {
+            assert_eq!(texts(&table, row), cells);
+        }
+    }
+
+    #[test]
+    fn a_text_under_merged_cells_makes_no_column_wider() {
+        let merged = |rows: Range<usize>, columns: Range<usize>| Merged {
+            top: rows.start,
+            left: columns.start,
+            bottom: rows.end - 1,
+            right: columns.end - 1,
+        };
+        let mut table = TableBuilder::new([merged(2..4, 0..4), merged(0..2, 1..3)]);
+        let long = "a".repeat(30);
+        for (row, column, text) in [
+            (0, 1, "a"),
+            (1, 2, long.as_str()),
+            (2, 0, "b"),
+            (3, 1, long.as_str()),
+            (4, 3, "c"),
+        ] {
+            table.put(row, column, text, false);
+        }
+        assert_eq!(table.done().widths(), [0, 0, 0, text_width("c")]);
+    }
+
+    // The window draws a table that is not empty, which has a column then.
+    #[test]
+    fn a_table_cut_at_its_first_row_with_a_cell_has_what_fits_of_it_or_is_empty() {
+        let small = || TableBuilder {
+            max_size: 100,
+            ..TableBuilder::default()
+        };
+        let mut table = small();
+        let text = "a".repeat(60);
+        assert!(table.put(1, 0, &text, false) && !table.put(1, 1, &text, false));
+        let table = table.done();
+        assert!(table.is_cut());
+        assert_eq!(table.row_count(), 2);
+        assert_eq!(texts(&table, 1), [text]);
+
+        let mut table = small();
+        table.fill(1, &BTreeMap::from([(0, "=".repeat(200))]));
+        assert!(table.done().is_empty());
+    }
+
+    #[test]
+    fn a_text_of_the_marks_alone_makes_no_cell() {
+        let mut table = TableBuilder::default();
+        assert!(table.put(0, 0, "\u{7f}", false) && table.put(1, 2, "\u{80}\u{7f}", true));
+        assert!(table.done().is_empty());
     }
 
     // An answer longer than the Viewer takes would show nothing at all.

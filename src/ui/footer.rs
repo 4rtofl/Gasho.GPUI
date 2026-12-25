@@ -23,6 +23,7 @@ use super::anim::HoverColorsExt;
 use super::stat_card::CHART_BLUE;
 use super::theme::*;
 use super::tooltip;
+use super::touch::{self, ScrollsDown as _};
 use super::trial;
 use super::{Link, Live, Popover, Root, reads_agy_usage};
 
@@ -186,17 +187,17 @@ fn known_usage<'a>(live: &'a Live, machine: &MachineInfo, session: &SessionInfo)
 /// The limits of the session's plan, as the footer and the details show them: of the Claude.ai plan in a session of
 /// Claude Code (`view`), of the plan Codex uses in a session of Codex, and in a session of Antigravity those of its
 /// model's group, as `agy usage` told them of its account (4rtofl/Gasho.Epic#1053).
-struct Limits<'a> {
+pub(super) struct Limits<'a> {
     claude: bool,
     /// When gasho-daemon read Antigravity's, in a session of Antigravity whose account's are read.
     agy_at: Option<f64>,
     known: Option<&'a MachineUsage>,
     view: Option<LimitsView>,
-    rows: Vec<LimitRow>,
+    pub(super) rows: Vec<LimitRow>,
 }
 
 impl<'a> Limits<'a> {
-    fn of(live: &'a Live, machine: &MachineInfo, session: &SessionInfo) -> Self {
+    pub(super) fn of(live: &'a Live, machine: &MachineInfo, session: &SessionInfo) -> Self {
         if reads_agy_usage(machine, session) {
             let known = live
                 .machines
@@ -653,12 +654,16 @@ fn render_details(
                 .into_any_element()
         })
     };
+    let bottom = line(phone).0 + DETAILS_OFFSET;
     let panel = div()
         .id("usage-details")
         .debug_selector(|| "usage-details".into())
         .w(px(320.))
         // `max-w-[calc(100vw-24px)]`: a phone's footer is as wide as the window.
         .when(phone, |b| b.max_w(px(view.room.width - 2. * DETAILS_MARGIN)))
+        .when(touch::on(), |b| {
+            b.max_h(touch::at_most(f32::MAX, bottom + DETAILS_MARGIN)).scroll_down()
+        })
         .flex()
         .flex_col()
         .gap_3()
@@ -678,7 +683,7 @@ fn render_details(
         .children(limits_part)
         // The Claude.ai plan's section says it under its notes.
         .when(!limits.claude, |b| b.children(offline));
-    let bottom = px(line(phone).0 + DETAILS_OFFSET);
+    let bottom = px(bottom);
     deferred(if phone {
         div()
             .absolute()

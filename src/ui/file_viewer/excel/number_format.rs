@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! A number as Excel in Japanese shows it by its cell's format: `yyyy"年"m"月"d"日"`, `0.0%`, `"¥"#,##0`. The colors a
-//! format asks for are not kept, and a fraction (`# ?/?`) is shown as a number is without a format.
+//! A number, or a text, as Excel in Japanese shows it by its cell's format: `yyyy"年"m"月"d"日"`, `0.0%`, `"¥"#,##0`,
+//! `@"様"`. The colors a format asks for are not kept: where one alone tells a negative number (`0;[Red]0`), it has its
+//! minus. A fraction (`# ?/?`) is shown as a number is without a format.
 
 /// The code of the format a file names by its number alone, as Excel in Japanese shows it.
 pub(super) fn built_in(id: u32) -> &'static str {
@@ -26,8 +27,8 @@ pub(super) fn built_in(id: u32) -> &'static str {
         20 => "h:mm",
         21 => "h:mm:ss",
         22 => "yyyy/m/d h:mm",
-        27..=29 | 36 | 50 | 54 | 57 => "[$-411]ge.m.d",
-        51 | 58 => "[$-411]ggge\"年\"m\"月\"d\"日\"",
+        27 | 36 | 50 | 57 => "[$-411]ge.m.d",
+        28 | 29 | 51 | 54 | 58 => "[$-411]ggge\"年\"m\"月\"d\"日\"",
         30 => "m/d/yy",
         31 => "yyyy\"年\"m\"月\"d\"日\"",
         32 => "h\"時\"mm\"分\"",
@@ -87,7 +88,32 @@ enum Token {
 struct Section {
     /// `[>=100]`.
     condition: Option<(Compare, f64)>,
+    /// `?/?` or `?/8`.
+    fraction: bool,
+    /// `[Red]`.
+    colored: bool,
+    /// `[$-411]`: a date is written as in Japanese, whatever the language of Excel is.
+    japanese: bool,
+    /// `[$-ja-JP-x-gannen]`: the first year of an era is written 元年, and not 1年.
+    gannen: bool,
     tokens: Vec<Token>,
+}
+
+impl Section {
+    /// Whether nothing but its color tells its numbers, which are negative, from those of `positive`.
+    fn says_by_color(&self, positive: &Section) -> bool {
+        let literals = |section: &Section| -> String {
+            let literals = section.tokens.iter().filter_map(|token| match token {
+                Token::Literal(text) => Some(text.as_str()),
+                _ => None,
+            });
+            literals.collect()
+        };
+        let of_positive = literals(positive);
+        let mut own = literals(self);
+        own.retain(|c| !c.is_whitespace() && !of_positive.contains(c));
+        self.colored && own.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,10 +139,13 @@ impl Compare {
     }
 }
 
-/// How the numbers of a cell are shown.
+/// How the number or the text of a cell is shown.
 #[derive(Debug, Clone)]
 pub(super) struct NumberFormat {
+    /// For the numbers: at least one.
     sections: Vec<Section>,
+    /// For a text, which is shown as it is without.
+    text: Option<Vec<Token>>,
 }
 
 impl NumberFormat {
@@ -132,45 +161,90 @@ impl NumberFormat {
             code
         };
         let mut sections = sections(code);
-        // The fourth, and one with `@`, are for texts, which are shown as they are.
+        // The fourth is for texts, or else the last, where it has `@`.
+        let has_text = |section: &Section| section.tokens.contains(&Token::Text);
+        let text = if sections.len() > 3 {
+            Some(sections.swap_remove(3).tokens)
+        } else {
+            sections
+                .pop_if(|section| has_text(section))
+                .map(|section| section.tokens)
+        };
         sections.truncate(3);
-        sections.retain(|section| !section.tokens.contains(&Token::Text));
+        sections.retain(|section| !has_text(section));
         if sections.is_empty() {
+            // A number in a cell for texts is shown as one of them.
+            let number = |token: &Token| match token {
+                Token::Text => Token::General,
+                token => token.clone(),
+            };
             sections.push(Section {
-                condition: None,
-                tokens: vec![Token::General],
+                tokens: text.iter().flatten().map(number).collect(),
+                ..Section::default()
             });
         }
-        Self { sections }
+        Self { sections, text }
+    }
+
+    /// `text` as the cell shows it.
+    pub(super) fn show_text(&self, text: &str) -> String {
+        let Some(tokens) = &self.text else {
+            return text.to_owned();
+        };
+        let written = |tokens: &[Token]| -> String {
+            let written = tokens.iter().map(|token| match token {
+                Token::Literal(more) => more.as_str(),
+                Token::Text | Token::General => text,
+                _ => "",
+            });
+            written.collect()
+        };
+        let is_text = |token: &Token| matches!(token, Token::Text | Token::General);
+        let first = tokens.iter().position(is_text).unwrap_or(tokens.len());
+        let end = tokens.iter().rposition(is_text).map_or(first, |last| last + 1);
+        // Without what Excel leaves around it, but with the spaces the text has itself.
+        written(&tokens[..first]).trim_start().to_owned()
+            + &written(&tokens[first..end])
+            + written(&tokens[end..]).trim_end()
     }
 
     /// `value` as the cell shows it. `from_1904`: the days of the file's dates are counted from 1904, and not 1900.
     pub(super) fn show(&self, value: f64, from_1904: bool) -> String {
         let (section, signed) = self.section(value);
         let shown = if section.tokens.iter().any(is_date) {
-            show_date(&section.tokens, value, from_1904)
+            show_date(section, value, from_1904, signed)
         } else {
-            show_number(&section.tokens, value, signed)
+            show_number(section, value, signed)
         };
         // What Excel leaves around a number to line it up with the others of its column.
         shown.trim().to_owned()
     }
 
     /// The section for `value`, and whether a minus is put before a negative number: one of a section of its own has
-    /// what that section says.
+    /// what that section says, unless this is a color alone.
     fn section(&self, value: f64) -> (&Section, bool) {
         let sections = &self.sections;
-        if sections.iter().any(|section| section.condition.is_some()) {
-            let holds = |section: &&Section| match section.condition {
-                Some((compare, with)) => compare.holds(value, with),
-                None => true,
+        // The third has what the first two leave, whatever condition it says.
+        if sections.iter().take(2).any(|section| section.condition.is_some()) {
+            let place = |value: f64| {
+                let holds = |(at, section): (usize, &Section)| match section.condition {
+                    Some((compare, with)) => compare.holds(value, with),
+                    None => at > 0 || value > 0.,
+                };
+                sections.iter().enumerate().position(holds).unwrap_or(0)
             };
-            let section = sections.iter().find(holds).unwrap_or(&sections[0]);
-            let negatives = matches!(section.condition, Some((Compare::Less | Compare::AtMost, with)) if with <= 0.);
-            return (section, !negatives);
+            let at = place(value);
+            let section = &sections[at];
+            let negatives = match section.condition {
+                Some((Compare::Less | Compare::AtMost, with)) => with <= 0.,
+                Some(_) => false,
+                // What the first leaves to the second: `[>=0]#,##0;▲#,##0`.
+                None => at == 1 && matches!(sections[0].condition, Some((Compare::Greater | Compare::AtLeast, 0.))),
+            };
+            return (section, !negatives || section.says_by_color(&sections[place(-value)]));
         }
         match sections.len() {
-            2.. if value < 0. => (&sections[1], false),
+            2.. if value < 0. => (&sections[1], sections[1].says_by_color(&sections[0])),
             3.. if value == 0. => (&sections[2], false),
             _ => (&sections[0], true),
         }
@@ -207,7 +281,10 @@ fn sections(code: &str) -> Vec<Section> {
                 let (inside, rest) = left[1..].split_once(']').unwrap_or((&left[1..], ""));
                 (bracket(inside, section), rest)
             }
-            _ => token(left, &section.tokens),
+            _ => {
+                section.fraction |= c == '/' && section.tokens.last().is_some_and(is_digit);
+                token(left, &section.tokens)
+            }
         };
         left = rest;
         match (token, section.tokens.last_mut()) {
@@ -223,11 +300,15 @@ fn sections(code: &str) -> Vec<Section> {
 }
 
 /// What is in brackets: `$¥-411`, a currency's sign before the language; `h`, all the hours; `>=100`, a condition of
-/// the section. The rest (`Red`, `DBNum1`) changes nothing here.
+/// the section; `Red`, its color. The rest (`DBNum1`) changes nothing here.
 fn bracket(inside: &str, section: &mut Section) -> Option<Token> {
     if let Some(currency) = inside.strip_prefix('$') {
-        let sign = currency.split('-').next().unwrap_or_default();
-        return (!sign.is_empty()).then(|| Token::Literal(sign.to_owned()));
+        let (sign, language) = currency.split_once('-').unwrap_or((currency, ""));
+        // Its number has the calendar and the digits before the language.
+        section.japanese |= language.starts_with("ja")
+            || u32::from_str_radix(language, 16).is_ok_and(|language| language & 0xffff == 0x411);
+        section.gannen |= language.contains("gannen");
+        return (!sign.is_empty()).then(|| literal(sign));
     }
     let first = inside.chars().next()?.to_ascii_lowercase();
     if matches!(first, 'h' | 'm' | 's') && inside.chars().all(|c| c.eq_ignore_ascii_case(&first)) {
@@ -243,17 +324,25 @@ fn bracket(inside: &str, section: &mut Section) -> Option<Token> {
     ] {
         if let Some(with) = inside.strip_prefix(sign) {
             section.condition = with.trim().parse().ok().map(|with| (compare, with));
-            break;
+            return None;
         }
     }
+    let color = inside.to_ascii_lowercase();
+    section.colored |= color.starts_with("color")
+        || ["black", "blue", "cyan", "green", "magenta", "red", "white", "yellow"].contains(&color.as_str());
     None
+}
+
+/// `text` as it is, but for a `\`, which is how Excel in Japanese writes the sign of the yen: its fonts draw it as one.
+fn literal(text: &str) -> Token {
+    Token::Literal(text.replace('\\', "¥"))
 }
 
 /// The token `left` starts with, after those `before` it, and what is left after it.
 fn token<'a>(left: &'a str, before: &[Token]) -> (Option<Token>, &'a str) {
     let c = left.chars().next().unwrap_or_default();
     let after = &left[c.len_utf8()..];
-    let literal = |text: &str| Some(Token::Literal(text.to_owned()));
+    let literal = |text: &str| Some(literal(text));
     // The character after `c`, and what is left after both.
     let next = || {
         let end = after.chars().next().map_or(0, char::len_utf8);
@@ -386,17 +475,12 @@ fn is_digit(token: &Token) -> bool {
     matches!(token, Token::Digit(_))
 }
 
-fn show_number(tokens: &[Token], value: f64, signed: bool) -> String {
-    let minus = if signed && value < 0. { "-" } else { "" };
-    // `?/?`, or `?/8`.
-    let fraction = |pair: &[Token]| {
-        is_digit(&pair[0])
-            && matches!(&pair[1], Token::Literal(text) if text.starts_with('/')
-                && text[1..].chars().all(|c| c.is_ascii_digit()))
-    };
-    if tokens.windows(2).any(fraction) {
+fn show_number(section: &Section, value: f64, signed: bool) -> String {
+    if section.fraction {
         return general(value);
     }
+    let tokens = &section.tokens[..];
+    let minus = if signed && value < 0. { "-" } else { "" };
     let literals = |tokens: &[Token], number: &str| -> String {
         let shown = tokens.iter().map(|token| match token {
             Token::Literal(text) => text.as_str(),
@@ -420,11 +504,15 @@ fn show_number(tokens: &[Token], value: f64, signed: bool) -> String {
     let point = tokens[..end].iter().position(|token| *token == Token::Point);
     let whole = &tokens[..point.unwrap_or(end)];
     let part = point.map_or(&[][..], |point| &tokens[point + 1..end]);
-    let last = tokens[..end].iter().rposition(is_digit).unwrap_or(first);
     let last_whole = whole.iter().rposition(is_digit).unwrap_or(0);
-    // A comma between the digits groups them by three; one after them all divides by a thousand.
+    // A comma between the digits groups them by three; one after them all, before or after the point, divides by a
+    // thousand.
     let grouped = whole.iter().take(last_whole).skip(first).any(|t| *t == Token::Comma);
-    let thousands = tokens[last..end].iter().filter(|token| **token == Token::Comma).count();
+    let after_digits = |tokens: &[Token]| {
+        let after = tokens.iter().rev().take_while(|token| !is_digit(token));
+        after.filter(|token| **token == Token::Comma).count()
+    };
+    let thousands = after_digits(whole) + after_digits(part);
     let percents = tokens.iter().filter(|token| **token == Token::Percent).count();
     let mut value = value.abs() * 100f64.powi(percents as i32) / 1000f64.powi(thousands as i32);
     let decimals = part.iter().filter(|token| is_digit(token)).count();
@@ -615,14 +703,77 @@ const ERAS: [(i64, usize, i64, [&str; 3]); 5] = [
     (1868, 1, 25, ["M", "明", "明治"]),
 ];
 
-fn show_date(tokens: &[Token], value: f64, from_1904: bool) -> String {
+/// The number of the day and the time `iso`, `2026-12-22T13:05:09`, or of one of them, counted from 1900 as Excel does.
+pub(super) fn serial(iso: &str, from_1904: bool) -> Option<f64> {
+    let (date, time) = match iso.split_once(['T', ' ']) {
+        Some((date, time)) => (Some(date), Some(time)),
+        None if iso.contains(':') => (None, Some(iso)),
+        None => (Some(iso), None),
+    };
+    let numbers = |text: &str, sign: char| -> Option<[f64; 3]> {
+        let mut numbers = text.split(sign).map(|number| number.parse().ok());
+        let first = [numbers.next()??, numbers.next()??, numbers.next().unwrap_or(Some(0.))?];
+        numbers.next().is_none().then_some(first)
+    };
+    let time = match time {
+        Some(time) => {
+            // Without the time zone, whose time it is.
+            let time = time.split(['Z', '+', '-']).next()?;
+            let [hours, minutes, seconds] = numbers(time, ':')?;
+            (hours * 3600. + minutes * 60. + seconds) / 86400.
+        }
+        None => 0.,
+    };
+    let Some(date) = date else {
+        return Some(time);
+    };
+    let [year, month, day] = numbers(date, '-')?;
+    if !(1900. ..=9999.).contains(&year) || !(1. ..=12.).contains(&month) || !(1. ..=31.).contains(&day) {
+        return None;
+    }
+    let days = days(year as i64, month as i64, day as i64) + 25569;
+    // Excel has a February 29 in 1900, which had none.
+    let days = if days > 60 { days } else { days - 1 };
+    Some(days as f64 - if from_1904 { 1462. } else { 0. } + time)
+}
+
+/// The days from 1970-01-01 to a date: [`civil`] the other way round.
+fn days(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let of_era = year.rem_euclid(400);
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    year.div_euclid(400) * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
+}
+
+fn show_date(section: &Section, value: f64, from_1904: bool, signed: bool) -> String {
+    let tokens = &section.tokens[..];
     let fraction = tokens.iter().find_map(|token| match token {
         Token::SecondFraction(run) => Some(*run),
         _ => None,
     });
     let step = 10i64.pow(3 - fraction.unwrap_or(0).min(3) as u32);
-    let Some(at) = moment(value, from_1904, step) else {
+    let is_time = |token: &Token| {
+        matches!(
+            token,
+            Token::Hour(_) | Token::Minute(_) | Token::Second(_) | Token::Elapsed(..) | Token::AmPm { .. }
+        )
+    };
+    // Where the days are counted from 1904, what is before the first has a minus. Excel shows none of it from 1900.
+    let before = from_1904 && value < 0.;
+    let after = if before { -value } else { value };
+    // The end of a day, 23:59:59.997, is of the next day once its time is rounded, which only a time shown is.
+    let after = if tokens.iter().any(is_time) {
+        after
+    } else {
+        after.floor()
+    };
+    let Some(at) = moment(after, from_1904, step) else {
         return general(value);
+    };
+    let minus = if before && signed && (at.days, at.milliseconds) != (0, 0) {
+        "-"
+    } else {
+        ""
     };
     let half = tokens.iter().any(|token| matches!(token, Token::AmPm { .. }));
     let seconds = at.milliseconds / 1000;
@@ -640,6 +791,14 @@ fn show_date(tokens: &[Token], value: f64, from_1904: bool) -> String {
             number.to_string()
         }
     };
+    let weekday = |run: usize| {
+        let name = WEEKDAYS_IN_JAPANESE[at.weekday];
+        if run == 3 {
+            name.to_owned()
+        } else {
+            format!("{name}曜日")
+        }
+    };
     let shown = tokens.iter().map(|token| match token {
         Token::Literal(text) => text.clone(),
         Token::Point => ".".into(),
@@ -651,12 +810,13 @@ fn show_date(tokens: &[Token], value: f64, from_1904: bool) -> String {
         Token::Month(4) => MONTHS[at.month - 1].into(),
         Token::Month(5..) => MONTHS[at.month - 1][..1].into(),
         Token::Month(run) => padded(at.month as i64, *run),
+        Token::Day(run @ 3..) if section.japanese => weekday(*run),
         Token::Day(3) => short(WEEKDAYS[at.weekday]),
         Token::Day(4..) => WEEKDAYS[at.weekday].into(),
         Token::Day(run) => padded(at.day, *run),
-        Token::Weekday(3) => WEEKDAYS_IN_JAPANESE[at.weekday].into(),
-        Token::Weekday(_) => format!("{}曜日", WEEKDAYS_IN_JAPANESE[at.weekday]),
+        Token::Weekday(run) => weekday(*run),
         Token::Era(run) => era[(*run).min(3) - 1].into(),
+        Token::EraYear(_) if section.gannen && at.year == *first_year => "元".into(),
         Token::EraYear(run) => padded(at.year - first_year + 1, *run),
         Token::Hour(run) if half => padded((hour + 11) % 12 + 1, *run),
         Token::Hour(run) => padded(hour, *run),
@@ -669,13 +829,17 @@ fn show_date(tokens: &[Token], value: f64, from_1904: bool) -> String {
         Token::Elapsed('h', run) => padded(all_seconds / 3600, *run),
         Token::Elapsed('m', run) => padded(all_seconds / 60, *run),
         Token::Elapsed(_, run) => padded(all_seconds, *run),
+        Token::AmPm { short: false } if section.japanese => {
+            let name = if hour < 12 { "午前" } else { "午後" };
+            name.into()
+        }
         Token::AmPm { short } => {
             let name = if hour < 12 { "AM" } else { "PM" };
             name[..if *short { 1 } else { 2 }].into()
         }
         Token::Digit(_) | Token::Exponent(_) | Token::General | Token::Text => String::new(),
     });
-    shown.collect()
+    minus.to_owned() + &shown.collect::<String>()
 }
 
 #[cfg(test)]
@@ -718,6 +882,17 @@ mod tests {
             ],
         );
         shows("[$-411]ge.m.d", &[(NOW, "R8.12.22")]);
+        shows(
+            "[$-ja-JP-x-gannen]ggge\"年\"m\"月\"d\"日\";@",
+            &[
+                (43600., "令和元年5月15日"),
+                (43585., "平成31年4月30日"),
+                (NOW, "令和8年12月22日"),
+            ],
+        );
+        // 23:59:59.997, the last moment of a day in many databases.
+        shows("yyyy/m/d", &[(46022.99999996528, "2025/12/31")]);
+        shows("yyyy/m/d h:mm:ss", &[(46022.99999996528, "2026/1/1 0:00:00")]);
         shows("d-mmm-yy", &[(NOW, "22-Dec-26")]);
         shows("dddd, mmmm dd, yyyy", &[(NOW, "Tuesday, December 22, 2026")]);
         shows("[$-F800]dddd\\,\\ mmmm\\ dd\\,\\ yyyy", &[(NOW, "2026年12月22日")]);
@@ -726,6 +901,9 @@ mod tests {
         shows("m/d h:mm", &[(NOW, "12/22 13:05")]);
         shows("mm:ss", &[(NOW, "05:09")]);
         shows("h:mm AM/PM", &[(NOW, "1:05 PM"), (0.5, "12:00 PM"), (0., "12:00 AM")]);
+        shows("[$-411]AM/PM h:mm;@", &[(NOW, "午後 1:05"), (0.25, "午前 6:00")]);
+        shows("[$-ja-JP]dddd", &[(NOW, "火曜日")]);
+        shows("[$-409]h:mm AM/PM", &[(NOW, "1:05 PM")]);
         shows("[h]:mm:ss", &[(1.5, "36:00:00"), (0.25, "6:00:00")]);
         shows("[mm]:ss.0", &[(0.0625 + 0.25 / 86400., "90:00.3")]);
         // 13:00, whose part of a day is a little less than it.
@@ -733,6 +911,11 @@ mod tests {
         // No date of Excel's.
         shows("yyyy/m/d", &[(-1., "-1"), (3e6, "3000000")]);
         assert_eq!(NumberFormat::new("yyyy/m/d").show(44916., true), "2026/12/22");
+        // Files count from 1904 for their times to go below 0.
+        for code in ["h:mm", "[h]:mm", "[h]:mm;-[h]:mm", "[h]:mm;[Red][h]:mm"] {
+            assert_eq!(NumberFormat::new(code).show(-0.5 / 24., true), "-0:30", "{code}");
+        }
+        assert_eq!(NumberFormat::new("h:mm").show(0., true), "0:00");
     }
 
     #[test]
@@ -750,6 +933,73 @@ mod tests {
             &[(1234.5, "$1,234.50"), (-1234.5, "$(1,234.50)"), (0., "$-")],
         );
         shows("#,##0\"円\"", &[(1980., "1,980円")]);
+        // Excel in Japanese writes its sign of the yen as this one, which its fonts draw as that.
+        shows("\"\\\"#,##0;\"\\\"\\-#,##0", &[(1980., "¥1,980"), (-1980., "¥-1,980")]);
+        shows("\\\\#,##0", &[(1980., "¥1,980")]);
+        shows("[$\\-411]#,##0", &[(1980., "¥1,980")]);
+    }
+
+    #[test]
+    fn the_formats_a_file_names_by_number_are_those_of_excel_in_japanese() {
+        for (id, shown) in [
+            (14, "2026/12/22"),
+            (27, "R8.12.22"),
+            (28, "令和8年12月22日"),
+            (29, "令和8年12月22日"),
+            (31, "2026年12月22日"),
+            (33, "13時05分09秒"),
+            (36, "R8.12.22"),
+            (54, "令和8年12月22日"),
+            (55, "2026年12月"),
+            (57, "R8.12.22"),
+            (58, "令和8年12月22日"),
+        ] {
+            assert_eq!(NumberFormat::new(built_in(id)).show(NOW, false), shown, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_text_is_shown_as_its_format_writes_it() {
+        for (code, text, shown) in [
+            ("@\"様\"", "田中", "田中様"),
+            ("General;General;General;\"→ \"@", "田中", "→ 田中"),
+            ("0;-0;0;@\" 御中\"", "田中商店", "田中商店 御中"),
+            // What is left around a text is not kept, and the spaces it has itself are.
+            ("#,##0_);(#,##0);\"-\"_);_(@_)", "  内訳 ", "  内訳 "),
+            (";;;", "見えない", ""),
+            (";;", "見える", "見える"),
+            ("yyyy/m/d", "未定", "未定"),
+            ("General", "田中", "田中"),
+            ("@", "0012", "0012"),
+        ] {
+            assert_eq!(NumberFormat::new(code).show_text(text), shown, "{code}");
+        }
+        // A number in a cell for texts.
+        shows("@\"様\"", &[(5., "5様")]);
+        shows(";;;", &[(5., ""), (-5., ""), (0., "")]);
+    }
+
+    #[test]
+    fn a_date_written_in_words_is_the_number_excel_keeps() {
+        for (iso, number) in [
+            ("2026-12-22T13:05:09", NOW),
+            ("2026-12-22", 46378.),
+            ("2026-12-22T13:05:09.000Z", NOW),
+            ("2026-12-22T13:05:09+09:00", NOW),
+            ("2026-12-22T13:05:09-05:00", NOW),
+            ("1900-03-01", 61.),
+            ("1900-02-28", 59.),
+            ("1900-01-01", 1.),
+            ("2000-02-29", 36585.),
+            ("18:00:00", 0.75),
+        ] {
+            let read = serial(iso, false).unwrap_or(f64::NAN);
+            assert!((read - number).abs() < 1e-6, "{iso}: {read}");
+        }
+        assert_eq!(serial("2026-12-22", true), Some(44916.));
+        for iso in ["", "T", "12月22日", "2026-13-01", "2026-12-22-1", "1:2:3:4", "-1-1-1"] {
+            assert_eq!(serial(iso, false), None, "{iso}");
+        }
     }
 
     #[test]
@@ -781,6 +1031,7 @@ mod tests {
         shows("000-0000", &[(1500001., "150-0001"), (600001., "060-0001")]);
         shows("#,##0,", &[(1234567., "1,235")]);
         shows("0.0,,\"M\"", &[(12345678., "12.3M")]);
+        shows("#,##0,.0", &[(1234567., "1,234.6")]);
         shows(
             "0.00E+00",
             &[(12345., "1.23E+04"), (0.00099999, "1.00E-03"), (0., "0.00E+00")],
@@ -790,12 +1041,38 @@ mod tests {
             "[>=1000]#,##0\"以上\";[<0]\"負\"0;0",
             &[(1500., "1,500以上"), (5., "5"), (-5., "負5")],
         );
+        // What is left to the second section is of the negative numbers, which it marks itself.
+        shows("[>=0]#,##0;▲#,##0", &[(1500., "1,500"), (-1500., "▲1,500")]);
+        shows("[Blue][>0]0.0%;[Red]▲0.0%", &[(0.5, "50.0%"), (-0.5, "▲50.0%")]);
+        shows("[>=100]0;0\"未満\"", &[(-5., "-5未満")]);
+        shows("#,##0;[<0]\"▲\"#,##0", &[(5., "5"), (0., "0"), (-5., "▲5")]);
+        shows("General;[=0]\"-\"", &[(5., "5"), (0., "-"), (-5., "-5")]);
+        shows(
+            "#,##0;\"▲\"#,##0;[=0]\"-\"",
+            &[(5., "5"), (0., "-"), (-1234., "▲1,234")],
+        );
+        // Red in Excel, which is not kept.
+        shows("#,##0;[Red]#,##0", &[(980., "980"), (-980., "-980")]);
+        shows("\"¥\"#,##0_);[Red]\"¥\"#,##0", &[(-980., "-¥980")]);
+        shows("[Blue]0.0%;[Red]0.0%", &[(-0.031, "-3.1%")]);
+        shows("[>=0]0;[Color10]0", &[(-5., "-5")]);
+        shows("0_);[Red]\\(0\\)", &[(-5., "(5)")]);
+        shows("[Blue]\"↑\"0.0%;[Red]\"↓\"0.0%", &[(0.031, "↑3.1%"), (-0.031, "↓3.1%")]);
+        shows("0\"円\";[Red]0\"円不足\"", &[(-5., "5円不足")]);
+        shows("0\"円\";[Red]0\"円\"", &[(-5., "-5円")]);
+        shows("[<0][Red]\"▲\"0;0", &[(-5., "▲5"), (5., "5")]);
+        shows("[<0][Red]0;0", &[(-5., "-5"), (5., "5")]);
+        shows("0;0", &[(-5., "5")]);
         shows("0;;", &[(3., "3"), (-3., ""), (0., "")]);
         shows("\"なし\"", &[(3., "なし")]);
         shows("General\"件\"", &[(3., "3件"), (-3., "-3件")]);
         // A fraction is not written as one.
         shows("# ?/?", &[(0.5, "0.5")]);
         shows("0/8", &[(0.5, "0.5")]);
+        // A `/` written as a text is one.
+        shows("0\"/10\"", &[(8., "8/10")]);
+        shows("0000\"/\"00\"/\"00", &[(20261222., "2026/12/22")]);
+        shows("0000\\/00\\/00", &[(20261222., "2026/12/22")]);
     }
 
     #[test]
@@ -847,6 +1124,7 @@ mod tests {
             for value in [0., -1.5, 1e300, 1e-300, f64::NAN, f64::INFINITY, 46378.5] {
                 NumberFormat::new(code).show(value, false);
             }
+            NumberFormat::new(code).show_text("text");
         }
         for id in 0..70 {
             NumberFormat::new(built_in(id)).show(NOW, false);

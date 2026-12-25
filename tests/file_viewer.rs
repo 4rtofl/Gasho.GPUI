@@ -66,7 +66,7 @@ fn answers_the_rows_of_a_csv_and_of_a_tsv_as_a_table() {
         assert_eq!(
             String::from_utf8(read.stdout).unwrap(),
             "{\"table\":{\"headed\":true,\"rows\":[\"\u{7f}a\u{7f}b\",\"\u{80}1\u{7f}x\\ny\"],\
-             \"widths\":[1,3],\"merged\":[],\"cut\":false}}",
+             \"widths\":[65,139],\"merged\":[],\"cut\":false}}",
             "{format}"
         );
     }

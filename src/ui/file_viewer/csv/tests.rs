@@ -24,7 +24,7 @@ fn tables(text: &str) -> [(&'static str, Table); 2] {
 }
 
 fn row(table: &Table, row: usize) -> Vec<&str> {
-    table.cells(row).map(|cell| cell.text).collect()
+    table.spans(row).iter().map(|span| table.at(row, span).text).collect()
 }
 
 // Conditions 2 and 7.
