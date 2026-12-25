@@ -35,7 +35,11 @@ pub(in crate::ui) fn face(label: SharedString) -> Div {
         .child(label)
 }
 
-struct Tip(SharedString);
+struct Tip {
+    label: SharedString,
+    /// Of a part of the Viewer.
+    on_viewer: bool,
+}
 
 /// gpui puts a tooltip 1 to the right of the pointer and 1 below it, over the pointer: a browser's `title`, below it.
 const UNDER_POINTER: f32 = 20.;
@@ -44,11 +48,17 @@ const UNDER_POINTER: f32 = 20.;
 const MAX_WIDTH: f32 = 480.;
 
 impl Render for Tip {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let room = super::touch::room(window).width - px(16.);
-        div()
-            .pt(px(UNDER_POINTER))
-            .child(face(self.0.clone()).whitespace_normal().max_w(room.min(px(MAX_WIDTH))))
+        // gpui keeps one that has come until the pointer leaves its part, though the Viewer has opened over it.
+        let covered = !self.on_viewer && is_covered(cx);
+        div().when(!covered, |b| {
+            b.pt(px(UNDER_POINTER)).child(
+                face(self.label.clone())
+                    .whitespace_normal()
+                    .max_w(room.min(px(MAX_WIDTH))),
+            )
+        })
     }
 }
 
@@ -101,7 +111,8 @@ pub(in crate::ui) fn said(label: SharedString, on_viewer: bool) -> impl Fn(&mut 
         }
         #[cfg(all(test, target_os = "linux"))]
         SAID.set(Some(label.clone()));
-        cx.new(|_| Tip(label.clone())).into()
+        let label = label.clone();
+        cx.new(|_| Tip { label, on_viewer }).into()
     }
 }
 

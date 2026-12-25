@@ -30,6 +30,9 @@ pub(in crate::ui) fn picked_of_viewed_file(_: &Root) -> Option<String> {
     None
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub(in crate::ui) fn told_of_file(_: &mut Detail, _path: &str) {}
+
 pub(in crate::ui) fn close_file(_: &mut Detail) {}
 
 pub(in crate::ui) fn file_viewer(

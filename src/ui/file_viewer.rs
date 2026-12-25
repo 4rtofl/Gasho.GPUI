@@ -144,11 +144,19 @@ fn nothing_in(name: &str, text: &str) -> bool {
 fn format_for(name: &str, size: u64) -> Result<&'static Format, &'static str> {
     match Format::of(name) {
         Some(format) if size <= format.max_bytes.min(MAX_BYTES) => Ok(format),
-        // A text's is what is tried of any file no other format takes.
-        Some(format) if format.id == "text" && is_text_name(name) => Err(LARGE_TEXT),
-        _ if size > MAX_BYTES => Err(TOO_LARGE),
-        Some(format) => Err(format.too_large),
+        Some(format) => Err(too_large(format, name, size)),
+        None if size > MAX_BYTES => Err(TOO_LARGE),
         None => Err(NOT_SHOWN),
+    }
+}
+
+/// What is said of the file `name` of `size` bytes, which is more than `format` reads.
+fn too_large(format: &Format, name: &str, size: u64) -> &'static str {
+    // A text's is what is tried of any file no other format takes.
+    match format.id {
+        "text" if is_text_name(name) => LARGE_TEXT,
+        "text" if size > MAX_BYTES => TOO_LARGE,
+        _ => format.too_large,
     }
 }
 
@@ -377,7 +385,7 @@ impl Root {
         if viewer.opening || !viewer.opens_elsewhere() {
             return;
         }
-        let (name, stop) = (viewer.name.clone(), viewer.stop.clone());
+        let (path, name, stop) = (viewer.path.clone(), viewer.name.clone(), viewer.stop.clone());
         let Some(remote) = self.remote(&viewer.path) else {
             return;
         };
@@ -406,6 +414,7 @@ impl Root {
                 if let Some(detail) =
                     (this.detail_mut()).filter(|detail| detail.transcript.is_for(&machine, &session_id))
                 {
+                    told_of(detail, &path);
                     match kept {
                         // Nothing tells whether an app opened it: there may be none for it.
                         Ok(file) => {
@@ -625,15 +634,12 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .scroll_down()
                 .px(px(if wide { 16. } else { 8. }))
                 .pb(px(if wide { 16. } else { 8. }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(render_stage(root, detail, viewer, window, cx))
-                        .child(render_info(root, detail, viewer, online, cx))
-                        .children(render_outcome(detail, viewer)),
-                )
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(render_stage(root, detail, viewer, window, cx))
+                .child(render_info(root, detail, viewer, online, cx))
+                .children(render_outcome(detail, viewer))
                 .scrollbars(),
         );
     Some(
@@ -665,9 +671,10 @@ fn render_stage(
 ) -> impl IntoElement + use<> {
     let stage = div()
         .debug_selector(|| "file-viewer-stage".into())
-        .flex_none()
         .w_full()
         .h(window.height * 0.7)
+        // Less in a window too low for it and what is under it: what holds them would scroll along with what is in it.
+        .min_h(px(120.))
         .flex()
         .flex_col()
         .overflow_hidden()
@@ -757,6 +764,7 @@ fn render_info(
         .button_outline();
     div()
         .flex()
+        .flex_none()
         .flex_wrap()
         .items_center()
         .gap_x_3()
@@ -781,6 +789,13 @@ fn render_info(
         )
 }
 
+/// What the conversation is about to say is what came of the file at `path`: the Viewer says it under that file alone.
+pub(super) fn told_of(detail: &mut Detail, path: &str) {
+    if let Some(viewer) = &mut detail.file_viewing.open {
+        viewer.pressed = viewer.path == path;
+    }
+}
+
 /// What came of 「保存」 or 「別のアプリで開く」, which the conversation says under the Viewer.
 fn render_outcome(detail: &Detail, viewer: &FileViewer) -> Option<impl IntoElement + use<>> {
     let (said, color) = match (&detail.error, &detail.notice) {
@@ -794,6 +809,7 @@ fn render_outcome(detail: &Detail, viewer: &FileViewer) -> Option<impl IntoEleme
     Some(
         div()
             .debug_selector(move || selector)
+            .flex_none()
             .tw_text_xs()
             .text_color(color)
             .child(said),

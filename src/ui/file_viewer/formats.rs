@@ -20,7 +20,7 @@ pub(super) struct Format {
     /// What names it to the process that reads it.
     pub(super) id: &'static str,
     /// Whether it reads the file of this name, by its extension.
-    takes: fn(&str) -> bool,
+    pub(super) takes: fn(&str) -> bool,
     /// The largest file it reads, and what is said of a larger one.
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
@@ -81,8 +81,13 @@ pub(super) fn extension(name: &str) -> Option<&str> {
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.
 pub(super) fn kind(name: &str) -> String {
     match extension(name) {
-        // What follows the last dot of a sentence is no extension.
-        Some(extension) if extension.chars().count() <= 12 && !extension.contains(' ') => {
+        // What follows the last dot of a sentence is no extension, nor is a number, as of a log kept from before:
+        // 「1 ファイル」 would tell how many files there are.
+        Some(extension)
+            if extension.chars().count() <= 12
+                && !extension.contains(' ')
+                && !extension.chars().all(|c| c.is_ascii_digit()) =>
+        {
             format!("{} ファイル", extension.to_uppercase())
         }
         _ => "ファイル".into(),

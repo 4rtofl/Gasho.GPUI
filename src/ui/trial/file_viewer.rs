@@ -42,6 +42,11 @@ pub(in crate::ui) fn picked_of_viewed_file(root: &Root) -> Option<String> {
     viewer::picked_text(root)
 }
 
+/// The conversation is about to say what came of saving the file at `path`.
+pub(in crate::ui) fn told_of_file(detail: &mut Detail, path: &str) {
+    viewer::told_of(detail, path);
+}
+
 pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
 }

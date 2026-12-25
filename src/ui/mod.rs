@@ -5604,6 +5604,7 @@ impl Root {
                             && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
                         {
                             detail.saving_file = None;
+                            trial::told_of_file(detail, &path);
                             detail.error = Some(format!("保存先ダイアログを開けませんでした: {e}").into());
                             cx.notify();
                         }
@@ -5635,6 +5636,7 @@ impl Root {
                     && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
                 {
                     detail.saving_file = None;
+                    trial::told_of_file(detail, &path);
                     match result {
                         Ok(_) => {
                             detail.error = None;
