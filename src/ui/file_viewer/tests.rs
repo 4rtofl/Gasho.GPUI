@@ -1298,16 +1298,30 @@ mod window {
         let at = at.map(|side| side.round());
         cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
         redraw(&root, cx);
+        // The Viewer alone is drawn again for it, and not what is behind: a panel lays all lines of a file out anew.
+        let (all, viewer) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let (of_all, of_viewer) = (all.clone(), viewer.clone());
+        let telling = cx.update(|_, cx| {
+            let overlays = root.read(cx).parts.overlays.clone();
+            [
+                cx.observe(&root, move |_, _| of_all.set(of_all.get() + 1)),
+                cx.observe(&overlays, move |_, _| of_viewer.set(of_viewer.get() + 1)),
+            ]
+        });
         cx.simulate_mouse_move(at + point(px(60.), px(20.)), MouseButton::Left, Modifiers::none());
-        redraw(&root, cx);
+        let turning = viewer.get();
+        cx.run_until_parked();
         let turned = View::FRONT.turned([60., 20.]);
         assert_eq!(looked_at(&root, cx), (turned, Some(turned)));
+        assert!(
+            turning > 0 && viewer.get() > turning,
+            "as it is turned, and as the picture is there"
+        );
+        assert_eq!(all.get(), 0);
         // macOS tells where the pointer is again and again as a button is held: nothing is made anew for that.
-        let told = Rc::new(Cell::new(0));
-        let count = told.clone();
-        let telling = cx.update(|_, cx| cx.observe(&root, move |_, _| count.set(count.get() + 1)));
+        viewer.set(0);
         cx.simulate_mouse_move(at + point(px(60.), px(20.)), MouseButton::Left, Modifiers::none());
-        assert_eq!(told.get(), 0);
+        assert_eq!((all.get(), viewer.get()), (0, 0));
         drop(telling);
         cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
         redraw(&root, cx);

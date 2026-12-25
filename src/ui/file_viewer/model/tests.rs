@@ -483,7 +483,10 @@ fn a_file_is_read_as_other_programs_write_it() {
         (
             "an stl with remarks",
             "stl",
-            (stl_text().replace("  facet", "// The next vertex ring\n  facet") + "This solid was made by hand\n")
+            (stl_text()
+                .replace("  facet", "// The next vertex ring\n  facet")
+                .replace("\n    endloop", " # the last vertex\n    endloop")
+                + "This solid was made by hand\n")
                 .into(),
             12,
         ),
