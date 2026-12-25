@@ -273,6 +273,39 @@ fn a_broken_database_is_refused_and_one_broken_in_a_table_has_the_others() {
     assert_eq!(read(&broken, asked.number()), Contents::Refused(UNREAD.into()));
 }
 
+// Of a tool that gave SQLite its names in Shift_JIS, as it keeps them as they are.
+#[test]
+fn a_name_that_is_no_utf_8_leaves_the_rest_of_the_database_to_be_read() {
+    let mut bytes = database(
+        "CREATE TABLE a (v); CREATE TABLE users (id, zzzz, v kkkk); INSERT INTO users VALUES (1, 'x', 'y');
+        CREATE TABLE yyyy (v);",
+    );
+    for name in [b"zzzz", b"kkkk", b"yyyy"] {
+        for at in 0..bytes.len() - name.len() {
+            if bytes[at..].starts_with(name) {
+                bytes[at..at + name.len()].copy_from_slice(b"\x96\xbc\x91O");
+            }
+        }
+    }
+    let name = "\u{fffd}\u{fffd}\u{fffd}O";
+    let told = tables(&bytes);
+    let names: Vec<_> = told.iter().map(|table| (table.name.as_str(), table.rows)).collect();
+    // By it, SQLite has no such table.
+    assert_eq!(names, [("a", Some(0)), ("users", Some(1)), (name, None)]);
+    let columns: Vec<_> = (told[1].columns.iter())
+        .map(|column| (column.name.as_str(), column.kind.as_str()))
+        .collect();
+    assert_eq!(columns, [("id", ""), (name, ""), ("v", name)]);
+    assert_eq!(texts(&rows(&bytes, 1, None, 0), 1), ["x"]);
+    // Nor such a column, which is not to be taken for a text.
+    let asked = Ask {
+        table: 1,
+        sort: Sort::pressed(None, 1),
+        part: 0,
+    };
+    assert_eq!(read(&bytes, asked.number()), Contents::Refused(UNREAD.into()));
+}
+
 #[test]
 fn a_database_nothing_is_written_in_has_no_tables() {
     let none = Contents::Tables {

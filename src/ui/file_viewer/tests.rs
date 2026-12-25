@@ -2903,13 +2903,45 @@ mod window {
 
         close(&root, cx);
         READER.set(Some(|| {
-            sh(r#"cat > /dev/null; printf '{"tables":{"tables":[{"name":"a","rows":null,"columns":[]}],"wal":false}}'"#)
+            sh(r#"cat > /dev/null
+                printf '{"tables":{"tables":[{"name":"a","rows":null,"columns":[{"name":"v","kind":""}]},'
+                printf '{"name":"b","rows":3,"columns":[]}],"wal":false}}'"#)
         }));
         click(&root, cx, "sent-file-chip");
-        assert!(drawn(
-            cx,
-            "file-viewer-database-said この表の行は、読み取れませんでした。"
-        ));
+        for table in ["file-viewer-database-table a ", "file-viewer-database-table b 3 行"] {
+            click(&root, cx, table);
+            press_and_let_go(&root, cx, "right");
+            assert!(drawn(
+                cx,
+                "file-viewer-database-said この表の行は、読み取れませんでした。"
+            ));
+        }
+    }
+
+    // What made the table may have been written over lines, and have a type as long as a sentence.
+    #[test]
+    fn the_names_and_the_types_are_on_one_line_and_said_whole_where_they_are_cut() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (_, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                if [ "$PART" = 0 ]; then
+                    printf '{"tables":{"tables":[{"name":"a\\nb","rows":0,"columns":['
+                    printf '{"name":"c","kind":"VARCHAR(255) CHARACTER SET\\nutf8mb4 COLLATE utf8mb4_bin"}]}],"wal":false}}'
+                else
+                    printf '{"rows":{"rows":[],"widths":[],"merged":[],"cut":false}}'
+                fi"#)
+        });
+        for (part, whole) in [
+            ("file-viewer-database-table a b 0 行", "a b"),
+            (
+                "file-viewer-heading c VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+                "c VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+            ),
+        ] {
+            let said = tooltip::said_over(cx, part).map(|(said, _)| said);
+            assert_eq!(said.as_deref(), Some(whole));
+        }
     }
 
     #[test]

@@ -272,6 +272,29 @@ mod tests {
         assert_eq!(first(&cx), "up", "all of it is read");
     }
 
+    // The tables take much memory together, and so do the rows of one that is scrolled through.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_cell_picked_has_its_text_after_its_row_is_let_go_of() {
+        let mut cx = gpui::TestAppContext::single();
+        let pane = cx.new(|_| pane());
+        pane.update(&mut cx, |pane, cx| pane.read_in_view(cx));
+        cx.run_until_parked();
+        pane.update(&mut cx, |pane, _| {
+            assert_eq!(pane.rows.at(0), Some(1));
+            // Again before the row is read again, too.
+            for _ in 0..2 {
+                pane.let_go();
+                assert_eq!((pane.rows.at(0), pane.picked_text()), (None, "file"));
+            }
+        });
+        pane.update(&mut cx, |pane, cx| pane.read_in_view(cx));
+        cx.run_until_parked();
+        pane.read_with(&cx, |pane, _| {
+            assert_eq!((pane.rows.at(0), pane.picked_text()), (Some(1), "file"));
+        });
+    }
+
     // Further down, the numbers of the first column may be longer, and the column wider.
     #[test]
     fn the_columns_in_view_stay_where_they_are_as_those_before_them_get_wider() {
