@@ -640,8 +640,11 @@ fn what_changes_while_the_connection_is_lost_is_told_once_it_is_back(app: &mut T
         change(&root, &view, what, cx);
     }
     quiet(&sent);
-    let failed = view.read_with(cx, |view, _| view.kept.failures.borrow().clone());
-    assert_eq!(failed, [(kept_by(&view, "go", cx), RESULT_LOST.to_owned())].into());
+    let failed: Vec<_> = view.read_with(cx, |view, _| {
+        let failures = view.kept.failures.borrow();
+        (failures.iter()).map(|(of, why)| (of.clone(), why.clone())).collect()
+    });
+    assert_eq!(failed, [(kept_by(&view, "go", cx), RESULT_LOST.to_owned())]);
 
     root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
     assert_eq!(

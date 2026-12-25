@@ -284,8 +284,9 @@ fn what_waited_goes_with_what_the_plugin_opened(app: &mut TestAppContext) {
 /// is pressed or picked; then the view goes on.
 #[test]
 fn nothing_is_pressed_while_the_part_does_not_run() {
-    let select = json!({"name": "c", "label": "c", "value": "x", "disabled": false, "onChange": "c",
-        "options": ["x", "y"].map(|value| json!({"value": value, "label": value, "disabled": false}))});
+    let options = ["x", "y"].map(|value| json!({"value": value, "label": value, "disabled": false}));
+    let select =
+        json!({"name": "c", "label": "c", "value": "x", "disabled": false, "onChange": "c", "options": options});
     let checkbox = json!({"name": "b", "label": "b", "checked": false, "switch": false, "disabled": false,
         "onChange": "b"});
     let shown = of(&[
@@ -704,10 +705,11 @@ fn a_view_closed_while_its_working_server_is_away_is_told_closed(app: &mut TestA
 
 /// 4rtofl/Gasho.GPUI#861 (15): the bubble closes as a panel takes the place of the conversation in a narrow window; it
 /// stays with the conversation beside one.
-#[gpui::test]
-fn the_bubble_closes_as_a_panel_takes_the_conversation_s_place(app: &mut TestAppContext) {
+#[test]
+fn the_bubble_closes_as_a_panel_takes_the_conversation_s_place() {
     for (width, stays) in [(1400., true), (500., false)] {
-        let (root, cx, _) = window(app);
+        let mut app = TestAppContext::single();
+        let (root, cx, _) = window(&mut app);
         cx.simulate_resize(gpui::size(px(width), px(900.)));
         redraw(&root, cx);
         in_bubble(&root, "p", cx);
