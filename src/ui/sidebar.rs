@@ -969,10 +969,11 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
 /// What the top bar shows beside the button that opens the sidebar, as gasho-web's on a phone.
 pub enum TopBar {
     Logo,
-    /// The session on the page: its name and its state, and, at the bar's right, the header's toggle.
+    /// The session on the page: its name and its state (none is said while it waits for an answer or is offline), and,
+    /// at the bar's right, the header's toggle.
     Session {
         name: SharedString,
-        state: AnyElement,
+        state: Option<AnyElement>,
         toggle: AnyElement,
     },
     /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]).
@@ -1051,7 +1052,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name),
             )
-            .child(div().debug_selector(|| "top-bar-state".into()).flex_none().child(state)),
+            .children(state.map(|state| div().debug_selector(|| "top-bar-state".into()).flex_none().child(state))),
             Some(toggle),
         ),
         TopBar::Panel(heading) => (bar.child(heading), None),
