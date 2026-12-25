@@ -120,6 +120,17 @@ impl Hides {
     }
 }
 
+impl Paint {
+    /// Whether anything is seen of what is painted with it.
+    fn shows(&self) -> bool {
+        match self.hides {
+            Hides::From(least) => self.color[3] >= least,
+            Hides::Partly => self.color[3] > 0.,
+            Hides::All | Hides::Evenly => true,
+        }
+    }
+}
+
 /// The one color of a model whose file tells none.
 const PLAIN: Paint = Paint {
     color: [0.72, 0.76, 0.82, 1.],

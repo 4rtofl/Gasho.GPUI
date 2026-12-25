@@ -9,7 +9,8 @@
 use std::array::from_fn;
 use std::collections::HashMap;
 
-use image::GenericImageView;
+use gasho_gpui::file_text::decode_base64;
+use image::{DynamicImage, GenericImageView};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -18,11 +19,12 @@ use super::{
 };
 
 /// The extensions read, and those that change nothing of the shape and its colors. A file that needs another is refused.
-const KNOWN: [&str; 6] = [
+const KNOWN: [&str; 7] = [
     "EXT_texture_avif",
     "EXT_texture_webp",
     "KHR_lights_punctual",
     "KHR_mesh_quantization",
+    "KHR_node_visibility",
     "KHR_texture_basisu",
     "KHR_texture_transform",
 ];
@@ -72,6 +74,27 @@ struct Node {
     translation: Option<[f64; 3]>,
     rotation: Option<[f64; 4]>,
     scale: Option<[f64; 3]>,
+    extensions: NodeExtensions,
+}
+
+#[derive(Default, Deserialize)]
+struct NodeExtensions {
+    #[serde(rename = "KHR_node_visibility")]
+    visibility: Option<Visibility>,
+}
+
+/// Whether a node is seen, and those in it.
+#[derive(Deserialize)]
+struct Visibility {
+    visible: Option<bool>,
+}
+
+/// A node of the scene, by its number.
+struct Placed {
+    node: usize,
+    place: Matrix,
+    /// Neither it nor one it is in is hidden.
+    shown: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -262,6 +285,8 @@ struct Sampler {
 #[serde(rename_all = "camelCase", default)]
 struct Image {
     buffer_view: Option<usize>,
+    /// Where it is, when it is not in the bytes: in a file beside this one, which is not read, or in this itself.
+    uri: Option<String>,
 }
 
 /// One column after another, as glTF writes it.
@@ -401,11 +426,15 @@ pub(super) fn read(bytes: &[u8]) -> Read<Model> {
     let mut shape = Shape::default();
     let mut images = Vec::new();
     let nodes = glb.nodes()?;
-    for (node, place) in &nodes {
+    for Placed { node, place, shown } in &nodes {
         let node = get(&glb.document.nodes, *node)?;
-        let Some(mesh) = node.mesh else {
+        let Some(mesh) = node.mesh.filter(|_| *shown) else {
             continue;
         };
+        // One made no size at all is hidden too. A skin puts its mesh where its bones are.
+        if node.skin.is_none() && (0..12).all(|at| at % 4 == 3 || place[at] == 0.) {
+            continue;
+        }
         let bones = match node.skin {
             Some(skin) => Some(glb.bones(skin, &nodes)?),
             None => None,
@@ -465,34 +494,40 @@ impl<'a> Glb<'a> {
     }
 
     /// The nodes of its scene, and where each is.
-    fn nodes(&self) -> Read<Vec<(usize, Matrix)>> {
+    fn nodes(&self) -> Read<Vec<Placed>> {
         let roots = self.document.scenes.get(self.document.scene);
         let whole = from_fn(|at| if at.is_multiple_of(5) { 1. } else { 0. });
         let roots = roots.into_iter().flat_map(|scene| &scene.nodes);
-        let mut left: Vec<(usize, Matrix)> = roots.map(|&root| (root, whole)).collect();
+        let mut left: Vec<(usize, Matrix, bool)> = roots.map(|&root| (root, whole, true)).collect();
         let mut met = vec![false; self.document.nodes.len()];
         let mut nodes = Vec::new();
-        while let Some((at, parent)) = left.pop() {
+        while let Some((at, parent, shown)) = left.pop() {
             let node = get(&self.document.nodes, at)?;
             // A node is the child of one other at most, or they would go around in a circle.
             if std::mem::replace(&mut met[at], true) {
                 return Err(BROKEN.into());
             }
             let place = times(&parent, &node.local());
-            left.extend(node.children.iter().map(|&child| (child, place)));
-            nodes.push((at, place));
+            let visible = node
+                .extensions
+                .visibility
+                .as_ref()
+                .and_then(|visibility| visibility.visible);
+            let shown = shown && visible.unwrap_or(true);
+            left.extend(node.children.iter().map(|&child| (child, place, shown)));
+            nodes.push(Placed { node: at, place, shown });
         }
         Ok(nodes)
     }
 
     /// Where each joint of a skin takes what is bound to it.
-    fn bones(&self, skin: usize, nodes: &[(usize, Matrix)]) -> Read<Vec<Matrix>> {
+    fn bones(&self, skin: usize, nodes: &[Placed]) -> Read<Vec<Matrix>> {
         let skin = get(&self.document.skins, skin)?;
         let bound = match skin.inverse_bind_matrices {
             Some(accessor) => Some(self.numbers::<16>(accessor, &["MAT4"])?),
             None => None,
         };
-        let places: HashMap<usize, &Matrix> = nodes.iter().map(|(node, place)| (*node, place)).collect();
+        let places: HashMap<usize, &Matrix> = nodes.iter().map(|placed| (placed.node, &placed.place)).collect();
         skin.joints
             .iter()
             .enumerate()
@@ -623,6 +658,10 @@ impl<'a> Glb<'a> {
             None => None,
         };
         let (color, texture) = material.map_or(([1.; 4], None), Material::color);
+        // A box that something may run into is there, and not to be seen.
+        if !self.paint(material, color, None, images)?.shows() {
+            return Ok(());
+        }
         let transform = texture.and_then(|texture| texture.extensions.transform.as_ref());
         let places = match texture {
             Some(texture) => {
@@ -830,18 +869,27 @@ impl<'a> Glb<'a> {
     }
 
     fn picture(&self, image: usize) -> Option<Pixels> {
-        let view = self.document.images.get(image)?.buffer_view?;
-        let picture = image::load_from_memory(self.view(view).ok()?.0).ok()?;
-        let sides = <[u32; 2]>::from(picture.dimensions());
-        let left = |step: u32| sides.map(|side| side.div_ceil(step) as usize);
-        let step = (1..).find(|&step| left(step).iter().product::<usize>() <= MOST_PIXELS)?;
-        let [width, height] = left(step);
-        let mut colors = Vec::with_capacity(width * height);
-        for y in (0..sides[1]).step_by(step as usize) {
-            colors.extend((0..sides[0]).step_by(step as usize).map(|x| picture.get_pixel(x, y).0));
-        }
-        (!colors.is_empty()).then_some(Pixels { width, height, colors })
+        let image = self.document.images.get(image)?;
+        let within = |uri: &String| decode_base64(uri.strip_prefix("data:")?.split_once(";base64,")?.1);
+        let picture = match image.buffer_view {
+            Some(view) => image::load_from_memory(self.view(view).ok()?.0),
+            None => image::load_from_memory(&image.uri.as_ref().and_then(within)?),
+        };
+        thinned(&picture.ok()?, MOST_PIXELS)
     }
+}
+
+/// The pixels of a picture: of one of more than `most`, those at even steps.
+pub(super) fn thinned(picture: &DynamicImage, most: usize) -> Option<Pixels> {
+    let sides = <[u32; 2]>::from(picture.dimensions());
+    let left = |step: u32| sides.map(|side| side.div_ceil(step) as usize);
+    let step = (1..).find(|&step| left(step).iter().product::<usize>() <= most)?;
+    let [width, height] = left(step);
+    let mut colors = Vec::with_capacity(width * height);
+    for y in (0..sides[1]).step_by(step as usize) {
+        colors.extend((0..sides[0]).step_by(step as usize).map(|x| picture.get_pixel(x, y).0));
+    }
+    (!colors.is_empty()).then_some(Pixels { width, height, colors })
 }
 
 /// How a screen shows an amount of light, both up to 1.

@@ -100,6 +100,9 @@ impl View {
     /// get smaller than it fits, nor leaves the box. The model reaches `half` from its middle along each axis.
     pub(in crate::ui::file_viewer) fn zoomed(self, factor: f32, at: [f32; 2], size: [f32; 2], half: [f32; 3]) -> Self {
         let zoom = (self.zoom * factor).clamp(1., MOST_ZOOM);
+        if zoom == self.zoom {
+            return self;
+        }
         let scale = reach(size) * self.zoom;
         let [right, up, near] = self.ways();
         let under: [f32; 3] = from_fn(|axis| self.about[axis] + (right[axis] * at[0] - up[axis] * at[1]) / scale);
@@ -165,7 +168,8 @@ impl Camera {
             pitch: view.pitch.sin_cos(),
             reach: reach(size) * view.zoom,
             about: view.about,
-            middle: size.map(|side| side / 2.),
+            // In the middle of a sample, for what is thinner than one not to be between two, as a plate is from its edge.
+            middle: size.map(|side| (side / 2.).floor() + 0.5),
         }
     }
 
@@ -475,7 +479,9 @@ impl Band {
                 let at = start + column;
                 // Of one seen almost from its edge, what is past its corners by rounding is far off.
                 let near = near.at(x, y)[0].clamp(farthest, nearest) - behind;
-                if near <= self.nearest[at] {
+                // The back of what is seen through and has one side is seen where there is nothing else.
+                let hidden = behind > 0. && seen_through && self.nearest[at] > BACK;
+                if near <= self.nearest[at] || hidden {
                     continue;
                 }
                 let [red, green, blue, hides, light] = shade.as_ref().map_or(shades[0], |shade| shade.at(x, y));

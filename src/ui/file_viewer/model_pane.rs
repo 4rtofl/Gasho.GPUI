@@ -172,6 +172,11 @@ impl ModelPane {
         self.drawing.is_some()
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn is_drawing_finely(&self) -> bool {
+        self.drawing.as_ref().is_some_and(|drawing| drawing.fine)
+    }
+
     /// How deep, how wide and how high it is.
     fn size(&self) -> String {
         let [width, height, depth] = self.model.size.map(length);
@@ -250,7 +255,15 @@ impl ModelPane {
     pub(super) fn render_options(&self, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
         let size = self.size();
         let count = format!("三角形 {} 個", grouped(self.model.count() as u64));
-        let up = if self.model.z_up { "z" } else { "y" };
+        let tip = if self.model.meters {
+            "glTF の決まりで、長さを m と読んでいる。ソフトによっては、mm の数のまま書き出している".to_owned()
+        } else {
+            let up = if self.model.z_up { "z" } else { "y" };
+            format!(
+                "このファイルには、長さの単位も上の向きも書かれていない。3D プリントのソフトの多くは、単位を mm と読む。\
+                 上の向きは {up} として表示している"
+            )
+        };
         let (size_selector, count_selector) =
             (format!("file-viewer-size {size}"), format!("file-viewer-count {count}"));
         div()
@@ -264,12 +277,7 @@ impl ModelPane {
                 div()
                     .id("file-viewer-size")
                     .debug_selector(move || size_selector)
-                    .when(!self.model.meters, |b| {
-                        b.tooltip(tooltip::text_on_viewer(format!(
-                            "このファイルには、長さの単位も上の向きも書かれていない。3D プリントのソフトの多くは、単位を \
-                             mm と読む。上の向きは {up} として表示している"
-                        )))
-                    })
+                    .tooltip(tooltip::text_on_viewer(tip))
                     .child(size),
             )
             .child(div().debug_selector(move || count_selector).child(count))
@@ -341,14 +349,19 @@ impl Root {
     }
 
     fn drag_viewed_model(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        if !self.viewed_model_dragged() {
+        let Some(last) = self.viewed_model().and_then(|pane| pane.drag) else {
+            return;
+        };
+        // macOS tells where the pointer is again and again as the button is held.
+        if event.pressed_button == Some(MouseButton::Left) && event.position == last {
             return;
         }
         self.change_viewed_model(cx, |pane| {
             // Let go of outside the window.
             if event.pressed_button != Some(MouseButton::Left) {
                 pane.drag = None;
-            } else if let Some(last) = pane.drag.replace(event.position) {
+            } else {
+                pane.drag = Some(event.position);
                 let by = event.position - last;
                 pane.view = pane.view.turned([by.x.into(), by.y.into()]);
             }
@@ -357,15 +370,19 @@ impl Root {
 
     /// Zooms the model by `factor` about `at`, in the window.
     fn zoom_viewed_model(&mut self, factor: f32, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.change_viewed_model(cx, |pane| {
-            if let Some((bounds, _)) = pane.stage {
-                let at = at - bounds.center();
-                let size = [bounds.size.width.into(), bounds.size.height.into()];
-                pane.view = pane
-                    .view
-                    .zoomed(factor, [at.x.into(), at.y.into()], size, pane.model.half());
-            }
-        });
+        let Some(pane) = self.viewed_model() else {
+            return;
+        };
+        let Some((bounds, _)) = pane.stage else {
+            return;
+        };
+        let at = at - bounds.center();
+        let size = [bounds.size.width.into(), bounds.size.height.into()];
+        let view = (pane.view).zoomed(factor, [at.x.into(), at.y.into()], size, pane.model.half());
+        // The wheel may have turned to the side alone.
+        if view != pane.view {
+            self.change_viewed_model(cx, |pane| pane.view = view);
+        }
     }
 
     /// Draws the next picture of the model, unless one is being drawn.
