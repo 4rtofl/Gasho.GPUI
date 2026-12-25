@@ -184,6 +184,11 @@ pub(in crate::ui) fn move_file_encodings(files: &mut Files, machine: &str, from:
     encoding::move_picked(files, machine, from, to);
 }
 
+/// …the one picked, forgotten as the file is made anew…
+pub(in crate::ui) fn forget_file_encoding(files: &mut Files, machine: &str, session_id: &str, path: &str) {
+    encoding::forget(files, machine, session_id, path);
+}
+
 /// …whether its text is not UTF-8, which is not edited…
 pub(in crate::ui) fn file_view_only(files: &Files) -> bool {
     encoding::view_only(files)

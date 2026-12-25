@@ -49,7 +49,7 @@ impl Files {
     }
 
     /// The one of [`CHOICES`] in the field: what the text shown was read in, or the one picked while the file is read
-    /// in it and when it was no text in it.
+    /// in it, when that failed and when it was no text in it.
     fn shown_encoding(&self) -> usize {
         let picked = self.picked_encoding();
         let read = self
@@ -57,7 +57,11 @@ impl Files {
             .as_ref()
             .and_then(|file| file.encoding.as_deref())
             .and_then(|read| CHOICES.iter().position(|(name, _)| *name == read));
-        let shown = if self.loading { picked.or(read) } else { read.or(picked) };
+        let shown = if self.loading || self.error.is_some() {
+            picked.or(read)
+        } else {
+            read.or(picked)
+        };
         shown.unwrap_or(AUTO)
     }
 }
@@ -68,8 +72,6 @@ impl Root {
             return;
         };
         self.files.encodings.picked.insert(key, choice);
-        self.files.pick.ends = None;
-        self.files.picks = TextPicks::default();
         self.reload_panel(cx);
     }
 }
@@ -124,7 +126,8 @@ pub(in crate::ui) fn told(root: &mut Root, cx: &mut Context<Root>) {
     }
 }
 
-/// Whether the panel does not show the answer that came for the file open.
+/// Whether the panel does not show the answer that came for the file open. What is picked of the text shown goes as one
+/// read in another encoding takes its place.
 pub(in crate::ui) fn passed_over(root: &mut Root, file: Option<&FileContent>, cx: &mut Context<Root>) -> bool {
     let read = file.and_then(|file| file.encoding.as_deref());
     let picked = root.files.picked_encoding().filter(|&choice| choice != AUTO);
@@ -133,6 +136,11 @@ pub(in crate::ui) fn passed_over(root: &mut Root, file: Option<&FileContent>, cx
     {
         // An image of a reply that is the same file ([`of_reply_file`]).
         return true;
+    }
+    let shown = root.files.file.as_ref().and_then(|file| file.encoding.as_deref());
+    if file.is_some() && read != shown {
+        root.files.pick.ends = None;
+        root.files.picks = TextPicks::default();
     }
     // To a read in no encoding ([`told`]): the file is asked for again.
     let again = root.files.encodings.again.take();
@@ -147,6 +155,15 @@ pub(in crate::ui) fn passed_over(root: &mut Root, file: Option<&FileContent>, cx
 /// Moves the encodings picked for the files of the session `from` of `machine` to its new ID `to`.
 pub(in crate::ui) fn move_picked(files: &mut Files, machine: &str, from: &str, to: &str) {
     move_kept(&mut files.encodings.picked, machine, from, to);
+}
+
+/// Forgets the encoding picked for the file at `path`, which was made anew: one read in another than UTF-8 is not saved.
+pub(in crate::ui) fn forget(files: &mut Files, machine: &str, session_id: &str, path: &str) {
+    files.encodings.picked.remove(&FileKey {
+        machine: machine.to_owned(),
+        session_id: session_id.to_owned(),
+        path: path.to_owned(),
+    });
 }
 
 /// Whether the field has the focus: in a narrow window too, where the panel around it takes none.
@@ -168,18 +185,21 @@ pub(in crate::ui) fn view_only(files: &Files) -> bool {
     }
 }
 
-/// Why the file is not shown, where its line has the field (`offered`: the working server reads in the encoding picked).
+/// Why the file is not shown, where its line has the field (`offered`: the working server reads in the encoding picked):
+/// nothing yet of the one picked last, while the file is read in it.
 pub(in crate::ui) fn unshown(files: &Files, offered: bool) -> Option<&'static str> {
     let file = files.file.as_ref()?;
-    let (Some(text), Some(shown)) = (&file.text, &files.shown) else {
-        return offered.then_some(
+    let why = if let (Some(text), Some(shown)) = (&file.text, &files.shown) {
+        let unmarked =
+            (file.encoding.as_deref()).is_some_and(|read| read.starts_with("UTF-16")) && !text.starts_with('\u{feff}');
+        (unmarked && shown.lines().lines.iter().any(|line| line.len() > MAX_UTF_16_LINE))
+            .then_some("1 行が長すぎるので、表示しません。文字コードが違うときは、上の欄で選び直せます。")
+    } else {
+        offered.then_some(
             "テキストとして読めないので、表示しません。上の欄で文字コードを選び直すと、読めることがあります。",
-        );
+        )
     };
-    let unmarked =
-        (file.encoding.as_deref()).is_some_and(|read| read.starts_with("UTF-16")) && !text.starts_with('\u{feff}');
-    (unmarked && shown.lines().lines.iter().any(|line| line.len() > MAX_UTF_16_LINE))
-        .then_some("1 行が長すぎるので、表示しません。文字コードが違うときは、上の欄で選び直せます。")
+    why.map(|why| if files.loading { "読み込み中…" } else { why })
 }
 
 /// What the file's line has of its encoding: the field (`offered`: the working server reads in the one picked), which

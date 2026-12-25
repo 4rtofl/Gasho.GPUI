@@ -170,6 +170,8 @@ pub(in crate::ui) fn file_answer_passed_over(_: &mut Root, _: Option<&FileConten
 /// …or picked…
 pub(in crate::ui) fn move_file_encodings(_: &mut Files, _machine: &str, _from: &str, _to: &str) {}
 
+pub(in crate::ui) fn forget_file_encoding(_: &mut Files, _machine: &str, _session_id: &str, _path: &str) {}
+
 /// …so any text shown is UTF-8…
 pub(in crate::ui) fn file_view_only(_: &Files) -> bool {
     false

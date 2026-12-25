@@ -1011,6 +1011,7 @@ impl Root {
         match self.files.writes.remove(request_id) {
             Some(Write::Create { folder, path }) if self.files.key(true) == Some(&folder) => {
                 if result.ok {
+                    trial::forget_file_encoding(&mut self.files, &folder.machine, &folder.session_id, &path);
                     self.open_file(path, cx);
                     // gasho-web's `NewFileForm`: the editor opens at once, empty, to save over the version made.
                     if let Some(key) = self.files.key(false).cloned() {
