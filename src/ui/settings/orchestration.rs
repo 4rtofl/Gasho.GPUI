@@ -35,9 +35,12 @@ use super::items::step_button;
 use super::{Page, SETTINGS_TIMEOUT, Settings, agent_effort, card, headed, heading_button, notes};
 
 const ROLES: &str = "役割を受け持つモデル";
-const ROLES_ABOUT: &str = "司令塔が任せる作業の役割です。上の候補から順に、最初に使えるモデルが受け持ちます。";
+const ROLES_ABOUT: &str = concat!(
+    "司令塔が任せる作業の役割です。上の候補から順に、最初に使えるモデルが受け持ちます。",
+    "どの端末でも同じです。"
+);
 const MODELS: &str = "モデルの特徴";
-const MODELS_ABOUT: &str = "司令塔が、作業を任せるモデルを選ぶときに読みます。";
+const MODELS_ABOUT: &str = "司令塔が、作業を任せるモデルを選ぶときに読みます。どの端末でも同じです。";
 const COMMANDER: &str = "司令塔";
 const COMMANDER_ABOUT: &str = "開始画面で「オーケストレーション」をオンにしたとき、最初に選ぶモデル";
 const ASK_RESET: &str =
@@ -618,10 +621,12 @@ pub(in crate::ui) fn cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
             return vec![card(
                 "orchestration-update".to_owned(),
                 "更新が要ります".into(),
-                Some(update.into()),
                 None,
                 None,
+                notes([div().tw_text_xs().text_color(MUTED_FG()).child(update)]),
                 None,
+                settings,
+                cx,
             )];
         }
     };
@@ -763,10 +768,12 @@ fn roles_card(drawn: &Drawn) -> Div {
     let roles = drawn.set.roles_over(drawn.defaults);
     headed(
         "orchestration-roles".to_owned(),
-        (Some("workflow"), ROLES, None),
-        ROLES_ABOUT.into(),
+        (Some("workflow"), ROLES),
+        Some(ROLES_ABOUT.into()),
         reset,
         notes(asked.into_iter().chain(drawn.unkept_at(&Place::Roles))),
+        drawn.settings,
+        cx,
     )
     .child(commander_row(drawn).mx_2())
     .child(line())
@@ -1463,10 +1470,12 @@ fn models_card(drawn: &Drawn) -> Div {
     let last = more.is_none();
     headed(
         "orchestration-models".to_owned(),
-        (Some("tag"), MODELS, None),
-        MODELS_ABOUT.into(),
+        (Some("tag"), MODELS),
+        Some(MODELS_ABOUT.into()),
         None,
         notes(drawn.unkept_at(&Place::Models)),
+        drawn.settings,
+        drawn.cx,
     )
     .child(rows(shown.into_iter().map(|of| model_row(of, set(of), drawn))).when(last, |b| b.pb_2()))
     .children(more.map(foot))

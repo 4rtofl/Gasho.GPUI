@@ -188,6 +188,12 @@ mod canary {
             assert!(drawn(cx, shown), "{shown}");
         }
         assert!(!drawn(cx, "orchestration-reset"), "there is nothing to put back");
+        // What the cards are is told by the 「i」 beside their titles.
+        for id in ["orchestration-roles", "orchestration-models"] {
+            let title = cx.debug_bounds(format!("settings-title-{id}").leak()).unwrap();
+            let tip = cx.debug_bounds(format!("info-tip-settings-{id}").leak()).unwrap();
+            assert!(title.right() < tip.left() && title.top() < tip.bottom(), "{id}");
+        }
         // The roles come first.
         let top = |cx: &mut VisualTestContext, id| cx.debug_bounds(id).unwrap().top();
         assert!(top(cx, ROLE) < top(cx, "settings-card-orchestration-models"));
@@ -542,6 +548,8 @@ mod canary {
             let mut app = TestAppContext::single();
             let (_, cx) = window(&mut app, server, defaults);
             assert!(drawn(cx, "settings-card-orchestration-update"));
+            assert!(drawn(cx, "settings-notes"), "on the screen, not behind an 「i」");
+            assert!(!drawn(cx, "info-tip-settings-orchestration-update"));
             assert!(!drawn(cx, "settings-card-orchestration-roles"));
             assert!(!drawn(cx, "settings-card-orchestration-models"));
         }
