@@ -150,6 +150,11 @@ pub(in crate::ui) fn not_drawn(_mime: &str) -> Option<&'static str> {
     None
 }
 
+/// Why an image is not drawn is on one line.
+pub(in crate::ui) fn on_lines(said: Div) -> Div {
+    said
+}
+
 pub(in crate::ui) fn image_note(_: &Arc<RenderImage>) -> Option<String> {
     None
 }

@@ -12,6 +12,8 @@ use std::ops::Range;
 const KIND: usize = 254;
 /// Of its bits, a smaller copy of another image (1), and a mask of another (4): neither is a page.
 const NO_PAGE: usize = 1 | 4;
+#[cfg(not(target_os = "macos"))]
+const WIDTH: usize = 256;
 
 /// The most tags looked at of an image, and the most images of a file: a broken one may say there are any number, over
 /// the same bytes.
@@ -108,7 +110,6 @@ pub(super) fn pages(bytes: &[u8]) -> usize {
 /// How wide and how high the first image is.
 #[cfg(not(target_os = "macos"))]
 pub(super) fn size(bytes: &[u8]) -> Option<(usize, usize)> {
-    const WIDTH: usize = 256;
     const HEIGHT: usize = 257;
 
     let tiff = Tiff::of(bytes)?;
@@ -123,8 +124,9 @@ pub(super) struct Samples {
     pub bytes: usize,
     /// Whether the colors are multiplied by their alpha.
     pub multiplied: bool,
-    /// Whether gpui mixes up the pixels: they have samples that it leaves out, and each is written as how it differs from
-    /// the one before, which gpui then does not find.
+    /// Whether gpui mixes up the pixels: they have samples that it leaves out, and either each is written as how it
+    /// differs from the one before, which gpui then does not find, or they are in tiles side by side, which gpui then
+    /// writes over each other.
     pub mixed: bool,
 }
 
@@ -134,6 +136,7 @@ pub(super) fn samples(bytes: &[u8]) -> Option<Samples> {
     const SAMPLES: usize = 277;
     /// `PlanarConfiguration`: whether the samples of each kind are together (2), apart from the others.
     const PLANAR: usize = 284;
+    const TILE_WIDTH: usize = 322;
     /// 1 where each is written as it is.
     const PREDICTOR: usize = 317;
     /// `ExtraSamples`: of each sample that is no color, whether it is an alpha that the colors are multiplied by (1), one
@@ -144,9 +147,11 @@ pub(super) fn samples(bytes: &[u8]) -> Option<Samples> {
     let tags = tiff.images().next()?;
     let one = |name| tiff.tag(&tags, name).map_or(1, |(_, first)| first);
     let (extra, alpha) = tiff.tag(&tags, EXTRA).unwrap_or_default();
+    let tiled = (tiff.tag(&tags, TILE_WIDTH)).is_some_and(|(_, tile)| tile < one(WIDTH));
+    let left_out = one(PLANAR) != 2 && extra > usize::from(matches!(alpha, 1 | 2));
     Some(Samples {
         bytes: one(SAMPLES).saturating_mul(one(BITS).div_ceil(8)),
         multiplied: alpha == 1,
-        mixed: one(PREDICTOR) != 1 && one(PLANAR) != 2 && extra > usize::from(matches!(alpha, 1 | 2)),
+        mixed: left_out && (tiled || one(PREDICTOR) != 1),
     })
 }

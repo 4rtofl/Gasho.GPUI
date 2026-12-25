@@ -301,7 +301,7 @@ pub(super) fn render(
                 .text_center()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(why),
+                .child(trial::on_lines(div()).child(why)),
         ),
         (None, _) => stage,
     };

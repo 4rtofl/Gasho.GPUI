@@ -2539,7 +2539,11 @@ fn image_preview(
             .justify_center()
             .px(px(56.))
             .py(px(24.))
-            .child(notice(text, MUTED_FG()).text_center())
+            .child(trial::on_lines(
+                notice(text, MUTED_FG())
+                    .text_center()
+                    .debug_selector(|| "panel-image-said".into()),
+            ))
     };
     let stage = match (&files.image, said) {
         (_, Some(said)) => saying(stage, said.into()),

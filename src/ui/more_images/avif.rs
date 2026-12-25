@@ -37,16 +37,26 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Pixels, String> {
     };
     let mut pixels = if let Some(grid) = file.grid_config() {
         // A picture in tiles, row by row, as phones write a large one. The last ones may reach past its edges.
-        let first = Frame::decode(&file.tile_data(0).map_err(said)?)?;
         let (columns, rows) = (usize::from(grid.columns), usize::from(grid.rows));
+        if file.grid_tile_count() < columns * rows {
+            return Err(format!("it has {} of {columns} × {rows} tiles", file.grid_tile_count()));
+        }
+        let first = Frame::decode(&file.tile_data(0).map_err(said)?)?;
         let whole = |size: u32, tile: usize, tiles: usize| if size == 0 { tile * tiles } else { size as usize };
         let mut pixels = Pixels::new(
             whole(grid.output_width, first.width, columns),
             whole(grid.output_height, first.height, rows),
         )?;
-        for tile in 0..(columns * rows).min(file.grid_tile_count()) {
-            let frame = Frame::decode(&file.tile_data(tile).map_err(said)?)?;
+        for tile in 0..columns * rows {
             let at = (tile % columns * first.width, tile / columns * first.height);
+            // A broken file may have any number of them out of the picture.
+            if at.0 >= pixels.width || at.1 >= pixels.height {
+                continue;
+            }
+            let frame = Frame::decode(&file.tile_data(tile).map_err(said)?)?;
+            if (frame.width, frame.height) != (first.width, first.height) {
+                return Err("its tiles are not all of one size".into());
+            }
             frame.paint(coding, &mut pixels, at)?;
         }
         pixels

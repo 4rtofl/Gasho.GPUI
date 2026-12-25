@@ -67,7 +67,10 @@ impl Kind {
             if has(&[b"avif", b"avis"]) {
                 return Some(Self::Avif);
             }
-            if has(&[b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"mif1", b"msf1"]) {
+            // The last two are those of any image in boxes.
+            if has(&[b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx"])
+                || (mime != AVIF && has(&[b"mif1", b"msf1"]))
+            {
                 return Some(Self::Heic);
             }
         }

@@ -17,7 +17,7 @@ use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, RenderImage, ScrollHandle,
-    SvgRenderer, Window,
+    Styled, SvgRenderer, Window,
 };
 
 use super::super::dialogs::Menu;
@@ -161,6 +161,12 @@ pub(in crate::ui) fn read_image(mime: &str, bytes: &[u8], svg: &SvgRenderer) -> 
 /// Why an image kept as one of type `mime` is not drawn.
 pub(in crate::ui) fn not_drawn(mime: &str) -> Option<&'static str> {
     more_images::not_drawn(mime)
+}
+
+/// `said`, why an image is not drawn, on as many lines as it takes in a narrow place: gpui's text is as wide as its one
+/// line at the least.
+pub(in crate::ui) fn on_lines(said: Div) -> Div {
+    said.min_w_0()
 }
 
 /// What is said of `image` beside its size: which page it is of a TIFF that has others, and that it is drawn smaller.

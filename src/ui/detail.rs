@@ -3641,7 +3641,7 @@ pub(super) fn render_sent(
                 .tw_text_xs_by(scale)
                 .text_color(MUTED_FG())
                 .child(icon("image-off", 14., MUTED_FG()))
-                .child(said)
+                .child(trial::on_lines(div()).child(said))
         }))
         .when(online && shown.len() == 1, |b| b.child(picture(0, shown[0], false)))
         .when(online && shown.len() > 1, |b| {
@@ -4054,7 +4054,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             .text_center()
             .tw_text_sm()
             .text_color(rgba(0xffffffb3))
-            .child(text)
+            .child(trial::on_lines(div()).child(text))
     };
     let stage = match (detail.media.get(&path), viewer.stage) {
         (Some(MediaEntry::Loaded(image)), Some(bounds)) => {
