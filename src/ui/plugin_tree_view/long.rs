@@ -33,6 +33,18 @@ pub(in crate::ui) struct Heights {
     guess: Option<Pixels>,
 }
 
+impl Heights {
+    /// Of how many rows it is.
+    pub(super) fn count(&self) -> usize {
+        self.of.len()
+    }
+
+    /// Only the rows that are `there` are kept.
+    pub(super) fn retain(&mut self, there: impl Fn(&str) -> bool) {
+        self.of.retain(|row, _| there(row));
+    }
+}
+
 type MakeRow = dyn Fn(&Rc<Drawing>, usize, &App) -> AnyElement;
 
 pub(super) struct Long {

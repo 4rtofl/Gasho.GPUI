@@ -713,12 +713,14 @@ impl PluginView {
         if before == now {
             return;
         }
+        self.kept.leave(|of| of.is_none());
         let at = self.places.remove(&now).unwrap_or_default();
         if self.places.len() == MOST_PLACES {
             self.places.clear();
         }
         self.places.insert(before, self.scroll.offset().y);
         self.scroll.set_offset(point(px(0.), at));
+        self.kept.returns(None, &self.scroll, at);
         // As high as it comes out, for it to scroll there at once.
         self.height.set(None);
     }
@@ -824,6 +826,7 @@ impl PluginView {
                 .chain(self.message_box(&tree))
                 .collect(),
         );
+        self.kept.return_scrolls(self.tree.as_deref(), &tree);
         for image in self.kept.follow(&tree) {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
@@ -1694,12 +1697,13 @@ impl Render for PluginView {
             move |bounds, window, cx| {
                 let now = Some(bounds.size.height);
                 let grown = height.replace(now) != now;
+                let settles = kept.settle();
                 kept.width.set(Some(bounds.size.width));
                 // Its times are all drawn by now, those of the rows made as they came into view too.
                 window.defer(cx, move |_, cx| {
                     view.update(cx, |view, cx| {
                         view.wait_for_times(cx);
-                        if grown {
+                        if grown || settles {
                             cx.notify();
                         }
                     })
