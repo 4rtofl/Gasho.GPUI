@@ -1438,8 +1438,9 @@ mod window {
         assert_eq!(looked_at(&root, cx), (View::FRONT, Some(View::FRONT)));
 
         // Nor does a pinch need the pointer moved after a key.
+        let over = cx.debug_bounds("file-viewer-model").unwrap().center();
         cx.simulate_event(PinchEvent {
-            position: cx.debug_bounds("file-viewer-model").unwrap().center(),
+            position: over,
             delta: 1.,
             ..PinchEvent::default()
         });
