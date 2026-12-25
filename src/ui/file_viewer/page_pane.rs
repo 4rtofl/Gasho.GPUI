@@ -974,8 +974,8 @@ mod tests {
         let mut pane = pane(1, 1., 0.);
         let scale = pane.near(0.)[0].scale;
         pane.failed.push((0, scale, "だめだった。"));
-        // The top of it, 355 pixels high here. Then all of it, which nothing is white under.
-        for (height, on_top, room) in [(1065, 355., 48.), (3300, 0., 12.)] {
+        // The top of it, 355 pixels high here. Then all of it but 10 pixels, too few for a line, and all of it.
+        for (height, on_top, room) in [(1065, 355., 48.), (1734, 0., 12.), (3300, 0., 12.)] {
             let larger = Part {
                 page: 0,
                 scale: scale * 3.,
@@ -989,23 +989,45 @@ mod tests {
             let (_, on, is) = pane.said_on(0).expect("it is said");
             assert_eq!((on.y.round(), (on.y + on.height).round(), is), (on_top, 588., room));
         }
+
+        // While it is being drawn, what was drawn can be read.
+        pane.failed.clear();
+        for (height, is_said) in [(1065, true), (1734, false)] {
+            pane.drawn.clear();
+            let larger = Part {
+                page: 0,
+                scale: scale * 3.,
+                x: 0,
+                y: 0,
+                width: 2400,
+                height,
+            };
+            draw(&mut pane, larger);
+            wait(&mut pane);
+            assert_eq!(pane.said(0).as_deref(), Some("描いています…"));
+            assert_eq!(pane.said_on(0).is_some(), is_said, "{height}");
+        }
     }
 
     #[test]
-    fn what_is_said_of_a_page_is_said_in_full_or_not_at_all() {
+    fn what_is_said_of_a_page_is_said_in_full_or_in_short() {
         let mut pane = pane(1, 1., 0.);
         // A business card.
         pane.sheets = Sheets::new(vec![PageSize {
             width: 258.,
             height: 156.,
         }]);
-        // Of 172 by 104 pixels, for four lines of ten letters; and of 86 by 52.
-        for (zoom, room) in [(0.5, Some(12.)), (0.25, None)] {
+        // Of 172 by 104 pixels, for four lines of ten letters; and of 86 by 52, for two of four.
+        for (zoom, in_full, room) in [(0.5, true, 12.), (0.25, false, 6.)] {
             pane.view.zoom = Zoom::At(zoom);
             pane.failed = vec![(0, pane.near(0.)[0].scale, why_not(&Failure::TimedOut))];
-            assert!(pane.said(0).is_some());
-            assert_eq!(pane.said_on(0).map(|(_, _, room)| room.round()), room, "{zoom}");
+            let (said, _, is) = pane.said_on(0).expect("it is said");
+            assert_eq!((Some(&said) == pane.said(0).as_ref(), is.round()), (in_full, room));
         }
+        assert_eq!(pane.said_on(0).map(|(said, ..)| said).as_deref(), Some("描けません"));
+        pane.failed.clear();
+        wait(&mut pane);
+        assert_eq!(pane.said_on(0).map(|(said, ..)| said).as_deref(), Some("描画中…"));
     }
 
     #[test]
