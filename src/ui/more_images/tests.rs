@@ -10,6 +10,7 @@ use super::*;
 const CROPPED_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/cropped.avif");
 const DEEP_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/deep.avif");
 const GRAY_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/gray.avif");
+const PLAIN_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/plain.avif");
 const TILES_CLEAR_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/tiles-clear.avif");
 const PNG_ICO: &[u8] = include_bytes!("../../../tests/fixtures/images/png.ico");
 const CLEAR_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/clear.avif");
@@ -85,18 +86,15 @@ fn an_avif_is_drawn_in_its_colors_however_they_are_kept() {
     assert_seen(&image("image/avif", GRAY_AVIF), (48, 32), [dark, light, dark, light]);
 }
 
-/// The picture's own word on its colors is taken where the file has none.
-#[cfg(not(target_os = "macos"))]
+/// Where neither the file nor its picture says how its colors were made, they are of BT.601; the picture alone says that
+/// they do not go from end to end.
 #[test]
-fn an_avif_that_says_nothing_of_its_colors_is_drawn_as_its_picture_says() {
-    let mut file = DEEP_AVIF.to_vec();
-    let at = file.windows(4).position(|name| name == b"colr").expect("its colors");
-    file[at..at + 4].copy_from_slice(b"free");
-    assert_seen(&image("image/avif", &file), (48, 32), [RED, GREEN, BLUE, YELLOW]);
+fn an_avif_that_does_not_say_how_its_colors_were_made_is_drawn_in_them() {
+    assert_seen(&image("image/avif", PLAIN_AVIF), (48, 32), [RED, GREEN, BLUE, YELLOW]);
 }
 
-/// Neither is a broken file: one whose main brand is that of any image in boxes, and one in tiles that is see-through,
-/// whose alpha is in tiles too. That is drawn on macOS alone.
+/// Neither is a broken file: one whose main brand is that of any image in boxes, and one in tiles that is see-through. The
+/// alpha of that is in tiles too, which macOS alone draws.
 #[test]
 fn an_avif_of_another_brand_or_of_tiles_that_are_see_through_is_drawn() {
     let mut file = CLEAR_AVIF.to_vec();
@@ -386,13 +384,14 @@ fn a_file_is_told_by_what_it_starts_with() {
     assert_eq!(of(b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom"), None);
     assert_eq!(of(b"\0\0\0\x18ftyp"), None);
     // One gpui reads is left to it, but for one of another name.
-    for (own, format) in [
-        (&b"\x89PNG\r\n\x1a\n"[..], ImageFormat::Png),
+    let others: [(&[u8], ImageFormat); 5] = [
+        (b"\x89PNG\r\n\x1a\n", ImageFormat::Png),
         (b"\xff\xd8\xff\xe0", ImageFormat::Jpeg),
         (b"GIF89a", ImageFormat::Gif),
         (b"RIFF\0\0\0\0WEBPVP8 ", ImageFormat::Webp),
         (b"BM\0\0", ImageFormat::Bmp),
-    ] {
+    ];
+    for (own, format) in others {
         assert_eq!(Kind::of(format.mime_type(), own), None);
         assert_eq!(Kind::of("image/heic", own), Some(Kind::Own(format)));
     }
