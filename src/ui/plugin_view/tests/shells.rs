@@ -10,6 +10,7 @@ use super::super::embed_tests::{self, next};
 use super::super::part_tests::{self, part};
 use super::pages::view_of;
 use super::panels::{on_session, placed, route, screen};
+use super::questions::{asks_a_question, leaves_unanswered};
 use super::*;
 
 /// [`screen`] with the plugin p, which may open terminals; and what is sent of those too.
@@ -242,4 +243,26 @@ fn a_terminal_does_not_take_the_keys_from_a_button(app: &mut TestAppContext) {
         cx,
     );
     assert!(cx.update(|window, _| focus.is_focused(window)));
+}
+
+/// 4rtofl/Gasho.GPUI#853 (13): nor does a question of the agent's take the keys from the terminal: what is typed next,
+/// Space and Enter too, goes to the shell, and does not answer.
+#[gpui::test]
+fn a_question_does_not_take_the_keys_from_a_terminal(app: &mut TestAppContext) {
+    let (root, cx, sent) = with_shells(app);
+    let first = opens(&root, &sent, cx);
+    has(&root, &first, 2, &[shell(2, "s1")], cx);
+    shell_opens(&root, &sent, ("s1", "t1"), cx);
+    cx.simulate_input("l");
+    assert_eq!(typed(&sent), ("t1".into(), "l".into()));
+
+    asks_a_question(&root, cx);
+    assert!(in_terminal(&root, cx));
+    for (key, data) in [("s", "s"), ("space", " "), ("enter", "\r")] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(typed(&sent), ("t1".into(), data.into()));
+    }
+    redraw(&root, cx);
+    assert!(in_terminal(&root, cx));
+    leaves_unanswered(&root, cx);
 }

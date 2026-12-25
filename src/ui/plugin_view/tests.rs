@@ -57,6 +57,8 @@ mod pages;
 mod panels;
 /// The places of plugin API 2.2 (4rtofl/Gasho.GPUI#852).
 mod places;
+/// What the agent asks while a view is typed in (4rtofl/Gasho.GPUI#853).
+mod questions;
 /// What opens in the view of a plugin's settings, in the plugin's detail (4rtofl/Gasho.GPUI#851).
 mod settings;
 /// The keys of the terminals in the views (4rtofl/Gasho.GPUI#853).
