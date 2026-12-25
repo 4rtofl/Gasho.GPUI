@@ -3710,8 +3710,11 @@ impl Root {
                 }
                 #[cfg(feature = "just-chat")]
                 if live.route == Route::JustChat {
-                    let input =
-                        live.chat.conversation_visible(live) && live.detail.as_ref().is_some_and(|d| !d.viewing());
+                    // As of a session below: what is open over the window has the keys.
+                    if live.detail.as_ref().is_some_and(Detail::viewing) {
+                        return &[];
+                    }
+                    let input = live.chat.conversation_visible(live) && live.detail.is_some();
                     return match (live.chat.editing, input) {
                         (true, true) => &[RENAME, INPUT],
                         (true, false) => &[RENAME],

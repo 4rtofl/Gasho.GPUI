@@ -141,6 +141,12 @@ struct Killed(String);
 
 impl gpui::Global for Killed {}
 
+/// How many times the person changed what is in a field, whichever it is.
+#[derive(Default)]
+pub(super) struct Edits(pub(super) usize);
+
+impl gpui::Global for Edits {}
+
 /// The arrow macOS's Ctrl+N or Ctrl+P stands for, with Shift kept (NSTextView's `moveDown:` and `moveUp:`).
 fn arrow_of(keystroke: &Keystroke) -> Option<Keystroke> {
     let m = keystroke.modifiers;
@@ -1601,7 +1607,7 @@ impl TextInput {
         }
         if edited {
             self.layout = None;
-            cx.emit(InputEvent::Edited);
+            self.edited(cx);
         }
         cx.stop_propagation();
         self.changed(cx);
@@ -1750,7 +1756,7 @@ impl TextInput {
         self.layout = None;
         self.visual_line = None;
         if self.buffer.version() != before {
-            cx.emit(InputEvent::Edited);
+            self.edited(cx);
         }
         self.changed(cx);
     }
@@ -1764,6 +1770,12 @@ impl TextInput {
         self.follow_cursor |= self.room.is_none_or(|was| room < was);
         self.room = Some(room);
         cx.notify();
+    }
+
+    /// The person changed what is in the field.
+    fn edited(&self, cx: &mut Context<Self>) {
+        cx.default_global::<Edits>().0 += 1;
+        cx.emit(InputEvent::Edited);
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -1956,7 +1968,7 @@ impl TextInput {
         if self.buffer.version() != before {
             self.layout = None;
             self.visual_line = None;
-            cx.emit(InputEvent::Edited);
+            self.edited(cx);
         }
         self.changed(cx);
     }
@@ -1977,7 +1989,7 @@ impl TextInput {
         if self.buffer.version() != before {
             self.layout = None;
             self.visual_line = None;
-            cx.emit(InputEvent::Edited);
+            self.edited(cx);
         }
         self.changed(cx);
     }

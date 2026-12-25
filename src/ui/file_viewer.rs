@@ -40,13 +40,12 @@ use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
 use super::focus_ring::watch_input;
+use super::input::Edits;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
-use super::{
-    Detail, INPUT, PAGE_QUERY, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, trial, window_controls,
-};
+use super::{Detail, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, window_controls};
 
 /// The largest file whose contents are read, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
@@ -57,8 +56,8 @@ const NOT_READ_AS_TEXT: &str =
     "UTF-8 のテキストとして読めないので、中身は表示できません。文字コードが違うか、テキストではありません。";
 const OFFLINE: &str = "working server がオフラインなので、ファイルを読めません。つながってから、開き直してください。";
 
-/// How often it is looked whether the button of the pointer that is held was let go of.
-const HELD_CHECK: Duration = Duration::from_millis(50);
+/// How often it is looked whether what is dragged was let go of.
+const DRAG_CHECK: Duration = Duration::from_millis(50);
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -70,10 +69,15 @@ pub(crate) fn clear_unused_files() {
     std::thread::spawn(local::clear_unused);
 }
 
-/// Whether a button of the pointer is held.
+/// Whether a button of the pointer, pressed in the window, is held.
 struct Held(bool);
 
 impl Global for Held {}
+
+/// Whether something may be dragged in the window: a button is held, or files of another app are over it.
+fn dragging(cx: &App) -> bool {
+    cx.has_active_drag() || cx.try_global::<Held>().is_some_and(|held| held.0)
+}
 
 /// Keeps [`Held`], wherever in the window the button is pressed and let go of, before anything drawn takes either.
 pub(super) fn watch_buttons() -> AnyElement {
@@ -92,8 +96,8 @@ pub(super) fn watch_buttons() -> AnyElement {
             });
             // Let go of out of the window, it may not be heard to be.
             window.on_mouse_event(|event: &MouseMoveEvent, phase, _, cx| {
-                if phase.capture() {
-                    keep(event.pressed_button.is_some(), cx);
+                if phase.capture() && event.pressed_button.is_none() {
+                    keep(false, cx);
                 }
             });
             window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
@@ -108,13 +112,16 @@ pub(super) fn watch_buttons() -> AnyElement {
     .into_any_element()
 }
 
+/// How many times the person changed what is in a field, and what the plugins' bubble shows.
+type UnderWay = (usize, Option<String>);
+
 /// What the open session has of the Viewer.
 #[derive(Default)]
 pub(super) struct FileViewing {
     open: Option<FileViewer>,
     panel: Option<PanelFile>,
     /// What the person had under way as the file panel was asked for its file ([`Root::under_way`]).
-    under_way: Vec<String>,
+    under_way: UnderWay,
 }
 
 /// The file opened last in the file panel.
@@ -513,16 +520,10 @@ impl Root {
         }
     }
 
-    /// What the person has under way in the conversation: what its fields have (the message box, the box that narrows the
-    /// turns, the cards' and those of the plugins' views), and what the plugins' bubble shows.
-    fn under_way(&self, cx: &App) -> Vec<String> {
-        [&self.inputs[INPUT], &self.inputs[PAGE_QUERY]]
-            .into_iter()
-            .chain(self.form_fields())
-            .chain(trial::plugin_view_fields(self))
-            .map(|field| field.read(cx).text().to_owned())
-            .chain(self.bubble_shown(cx).map(|(shown, _)| shown))
-            .collect()
+    /// What tells whether the person went on to something since: typed in any field, or opened the plugins' bubble.
+    fn under_way(&self, cx: &App) -> UnderWay {
+        let edits = cx.try_global::<Edits>().map_or(0, |edits| edits.0);
+        (edits, self.bubble_shown(cx).map(|(shown, _)| shown))
     }
 
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
@@ -561,8 +562,8 @@ impl Root {
         cx.spawn(async move |this, cx| {
             let (size, full) = size.await;
             // Over the window, the Viewer would keep from what is dragged where it is let go of.
-            while cx.try_read_global(|held: &Held, _| held.0).unwrap_or(false) {
-                cx.background_executor().timer(HELD_CHECK).await;
+            while this.read_with(cx, |_, cx| dragging(cx)).unwrap_or(false) {
+                cx.background_executor().timer(DRAG_CHECK).await;
             }
             this.update(cx, |this, cx| {
                 // The next session may have a file at the same place in its folder.
