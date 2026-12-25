@@ -2529,6 +2529,51 @@ mod home_window_tests {
         cx.run_until_parked();
     }
 
+    // gasho-web keeps the 53 weeks, and scrolls sideways through them from the latest.
+    #[test]
+    fn the_heatmap_keeps_a_year_of_weeks_where_they_do_not_fit() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        for (width, fit) in [(1800., true), (1300., false), (1100., false)] {
+            cx.simulate_resize(gpui::size(px(width), px(3000.)));
+            redraw(&root, cx);
+            let room = cx.debug_bounds("activity-heatmap-room").expect("the heatmap is drawn");
+            let weeks = cx.debug_bounds("activity-heatmap-weeks").expect("the heatmap is drawn");
+            // 53 cells of 11px or more, 3px apart, and 1px on each side.
+            assert!(weeks.size.width >= px(53. * 14. - 3. + 2.), "{weeks:?} at {width}px");
+            assert_eq!(
+                weeks.size.width <= room.size.width,
+                fit,
+                "{weeks:?} in {room:?} at {width}px"
+            );
+            if !fit {
+                assert!((weeks.right() - room.right()).abs() <= px(0.5), "{weeks:?} in {room:?}");
+            }
+        }
+    }
+
+    // Its line counts the 53 weeks too: the day with the most is in the first of them, out of the room.
+    #[test]
+    fn the_heatmap_s_line_says_a_year_where_its_weeks_do_not_fit() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = home(&mut app, true);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let days = live.machines.token_days.as_mut().expect("the days of `home`");
+            let first = TokenDay(token_day_of(now() - 360. * DAY), 80_000);
+            days.get_mut("m1").expect("the machine of `home`").push(first);
+        });
+        cx.simulate_resize(gpui::size(px(1100.), px(3000.)));
+        written.clear();
+        redraw(&root, cx);
+        for line in ["過去1年で 10.7万 トークン", "8万"] {
+            assert!(written.drew(line), "{line}");
+        }
+    }
+
     // gasho-web's `focus-visible:ring-2` on a number tile, in place of `TILE`'s ring: only where a key gave it the focus.
     #[test]
     fn a_number_tile_is_keyed_only_by_a_key_s_focus() {
