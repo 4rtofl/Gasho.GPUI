@@ -228,7 +228,8 @@ fn the_pages_of_a_tiff_that_go_round_are_counted_once() {
     assert_eq!(tiff::pages(b""), 1);
 }
 
-/// A TIFF of one image after another, each with the numbers of its tags, over the bytes of `pixels`.
+/// A TIFF of one image after another, each with the numbers of its tags, over the bytes of `pixels`. A tag that is there
+/// many times in a row has all those numbers.
 fn tiff_of(little: bool, images: &[&[(u16, u32)]], pixels: &[u8]) -> Vec<u8> {
     let two = |n: u16| if little { n.to_le_bytes() } else { n.to_be_bytes() };
     let four = |n: u32| if little { n.to_le_bytes() } else { n.to_be_bytes() };
@@ -237,21 +238,30 @@ fn tiff_of(little: bool, images: &[&[(u16, u32)]], pixels: &[u8]) -> Vec<u8> {
     file.extend(four(8 + pixels.len() as u32));
     file.extend(pixels);
     for (i, tags) in images.iter().enumerate() {
+        let tags: Vec<_> = tags.chunk_by(|(tag, _), (next, _)| tag == next).collect();
+        let after = file.len() + 2 + tags.len() * 12 + 4;
+        let mut apart = Vec::new();
         file.extend(two(tags.len() as u16));
-        for (tag, number) in *tags {
-            // One number of 2 bytes at the start of its place, or of 4 where it is longer.
-            file.extend(two(*tag));
-            file.extend(two(if *number > 0xffff { 4 } else { 3 }));
-            file.extend(four(1));
-            if *number > 0xffff {
-                file.extend(four(*number));
+        for numbers in tags {
+            let (tag, number) = numbers[0];
+            let long = number > 0xffff || numbers.len() > 1;
+            file.extend(two(tag));
+            file.extend(two(if long { 4 } else { 3 }));
+            file.extend(four(numbers.len() as u32));
+            // One number of 2 bytes at the start of its place, or of 4 where it is longer; many are after the tags.
+            if numbers.len() > 1 {
+                file.extend(four((after + apart.len()) as u32));
+                apart.extend(numbers.iter().flat_map(|(_, number)| four(*number)));
+            } else if long {
+                file.extend(four(number));
             } else {
-                file.extend(two(*number as u16));
+                file.extend(two(number as u16));
                 file.extend([0, 0]);
             }
         }
-        let next = file.len() as u32 + 4;
+        let next = (after + apart.len()) as u32;
         file.extend(four(if i + 1 < images.len() { next } else { 0 }));
+        file.extend(apart);
     }
     file
 }
@@ -269,6 +279,20 @@ fn tags_of(width: u32, height: u32, samples: u32) -> Vec<(u16, u32)> {
         (278, height),
         (279, width.saturating_mul(height).saturating_mul(samples)),
     ]
+}
+
+/// The tags of an image of 8 by 8, of `samples` bytes a pixel, in tiles of `width` by `height`: those of each color
+/// together where it is of more than one of `planes`.
+#[cfg(not(target_os = "macos"))]
+fn tiled(width: u32, height: u32, samples: u32, planes: u32) -> Vec<(u16, u32)> {
+    let tiles = (8_u32.div_ceil(width) * 8_u32.div_ceil(height) * planes) as usize;
+    let long = width.saturating_mul(height).saturating_mul(samples / planes);
+    let tags = tags_of(8, 8, samples).into_iter();
+    tags.filter(|(tag, _)| !matches!(*tag, 273 | 278 | 279))
+        .chain([(284, if planes > 1 { 2 } else { 1 }), (322, width), (323, height)])
+        .chain(std::iter::repeat_n((324, 8), tiles))
+        .chain(std::iter::repeat_n((325, long), tiles))
+        .collect()
 }
 
 /// What macOS writes of a picture that is see-through: the colors multiplied by their alpha.
@@ -326,22 +350,24 @@ fn a_tiff_gpui_would_draw_in_other_colors_is_said_not_to_be_read() {
     };
     assert!(said_broken("image/tiff", &differing(0)));
     assert_eq!(seen(&image("image/tiff", &differing(2))).0, (8, 8));
-    // So of numbers with a point (3); but not where the samples of each kind are together.
-    let refused = |more: &[(u16, u32)]| {
-        let tags = [tags_of(8, 8, 4), vec![(338, 0)], more.to_vec()].concat();
-        tiff::left_multiplied(&tiff_of(true, &[&tags], &[1; 256])).is_err()
-    };
-    assert!(refused(&[(317, 3)]));
-    assert!(!refused(&[(317, 2), (284, 2)]) && !refused(&[]));
-    // And of tiles side by side that go past the image, or whose lights or bytes are to be turned.
-    assert!(refused(&[(322, 3)]) && refused(&[(322, 4), (262, 0)]));
-    assert!(!refused(&[(322, 16)]) && !refused(&[(322, 3), (284, 2)]) && !refused(&[(322, 4)]));
-    let deep = |little| {
-        let tags = [tags_of(8, 8, 4), vec![(338, 0), (322, 4), (258, 16)]].concat();
+    let multiplied = |little, tags: Vec<(u16, u32)>, more: &[(u16, u32)]| {
+        let tags = [tags, vec![(338, 0)], more.to_vec()].concat();
         tiff::left_multiplied(&tiff_of(little, &[&tags], &[1; 512]))
     };
+    let refused = |tags, more: &[(u16, u32)]| multiplied(true, tags, more).is_err();
+    // So of numbers with a point (3); but not where the samples of each kind are together.
+    let strip = || tags_of(8, 8, 4);
+    assert!(refused(strip(), &[(317, 3)]) && !refused(strip(), &[]));
+    assert!(!refused(tiled(8, 8, 4, 4), &[(317, 2)]));
+    // And of tiles side by side that go past the image, or whose bytes are to be turned.
+    assert!(refused(tiled(3, 8, 4, 1), &[]));
+    assert!(!refused(tiled(16, 8, 4, 1), &[]) && !refused(tiled(4, 8, 4, 1), &[]) && !refused(tiled(3, 8, 4, 4), &[]));
+    let deep = |little| multiplied(little, tiled(4, 8, 4, 1), &[(258, 16)]);
     assert_eq!(deep(cfg!(target_endian = "little")), Ok(false));
     assert!(deep(cfg!(target_endian = "big")).is_err());
+    // One left out beside an alpha.
+    let beside = [tags_of(8, 8, 5), vec![(338, 1), (317, 2)]].concat();
+    assert!(tiff::left_multiplied(&tiff_of(true, &[&beside], &[1; 320])).is_err());
 }
 
 /// gpui takes the bits of each byte from the highest, whatever the file says. Those of a JPEG are never the other way round.
@@ -362,21 +388,33 @@ fn a_tiff_of_bits_the_other_way_round_is_said_not_to_be_read() {
 #[cfg(not(target_os = "macos"))]
 #[test]
 fn a_tiff_whose_tiles_would_take_the_app_down_is_not_given_to_gpui() {
-    let given = |more: &[(u16, u32)]| {
-        let tags = [tags_of(8, 8, 3), more.to_vec()].concat();
-        tiff::left_multiplied(&tiff_of(true, &[&tags], &[1; 192])).is_ok()
+    let given = |tags: Vec<(u16, u32)>| tiff::left_multiplied(&tiff_of(true, &[&tags], &[1; 192])).is_ok();
+    assert!(!given(tiled(16, 16, 3, 3)));
+    assert!(given(tiled(16, 8, 3, 3)) && given(tiled(16, 16, 3, 1)));
+    assert!(!given(tiled(u32::MAX, 16, 3, 1)));
+
+    // Of a BigTIFF, gpui goes on 8 bytes too early after a tag of a kind it does not know (99): the width of its tiles is
+    // then one that is not among its tags.
+    let tag = |tag: u16, kind: u16, number: u64| {
+        let (one, number) = (1_u64.to_le_bytes(), number.to_le_bytes());
+        [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &one, &number].concat()
     };
-    assert!(!given(&[(284, 2), (322, 16), (323, 16)]));
-    assert!(given(&[(284, 2), (322, 16), (323, 8)]) && given(&[(284, 1), (322, 16), (323, 16)]));
-    assert!(!given(&[(322, u32::MAX), (323, 16)]));
-    // gpui takes the last of a tag that is there twice, and all there are.
-    assert!(!given(&[(322, 16), (322, u32::MAX)]) && given(&[(322, u32::MAX), (322, 16)]));
-    assert!(!given(&[(322, 16); 300]));
-    // Also where the last, how high its tiles are, is told as bytes of any kind (7), which gpui takes for a number.
-    let tags = [tags_of(8, 8, 3), vec![(284, 2), (322, 16), (323, 16)]].concat();
-    let mut file = tiff_of(true, &[&tags], &[1; 192]);
-    let kind = file.len() - 4 - 12 + 2;
-    file[kind] = 7;
+    let short = |(name, number): (u16, u32)| tag(name, 3, number.into());
+    let mut tags: Vec<_> = tiled(16, 16, 3, 1)
+        .into_iter()
+        .filter(|(tag, _)| *tag != 322)
+        .map(short)
+        .collect();
+    tags.push(tag(65_000, 99, 322 | (4 << 16) | (1 << 32)));
+    tags.push([0, u32::MAX, 0, 0, 0].map(u32::to_le_bytes).concat());
+    let start = [&b"II"[..], &[43, 0, 8, 0, 0, 0], &16_u64.to_le_bytes()].concat();
+    let file = [
+        start,
+        (tags.len() as u64).to_le_bytes().to_vec(),
+        tags.concat(),
+        vec![0; 8],
+    ]
+    .concat();
     assert!(tiff::left_multiplied(&file).is_err());
 }
 
