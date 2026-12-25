@@ -858,13 +858,13 @@ fn only_a_page_of_the_web_is_opened_in_the_browser_of_the_device() {
         click(&root, cx, "browser-open-outside");
         assert_eq!(cx.opened_url(), None, "{url}");
         assert!(
-            root.read_with(cx, |root, _| root.browser.menu),
+            root.read_with(cx, |root, _| root.browser.menu == Some(BarMenu::More)),
             "{url} is not to be pressed"
         );
     }
     for url in ["http://localhost:3000/list?key=1#top", "https://example.com/"] {
         tell(&root, cx, state(json!([{"id": "t1", "url": url, "title": ""}]), "t1"));
-        if !root.read_with(cx, |root, _| root.browser.menu) {
+        if !root.read_with(cx, |root, _| root.browser.menu == Some(BarMenu::More)) {
             click(&root, cx, "browser-more");
         }
         click(&root, cx, "browser-open-outside");
