@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use gasho_gpui::schedule::{self, Clock};
 use gasho_gpui::state::{ClientToHub, CommandResult};
+use gasho_gpui::usage::now_ms;
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
@@ -218,6 +219,11 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                 .child(Select::new("schedule-time", time_focus, options, selected, pick)),
         );
     let past = d.at < earliest;
+    let said = if past {
+        "過ぎた日時は選べません。".to_owned()
+    } else {
+        says(d.at, now_ms() as i64, d.clock)
+    };
     let ready = d.ready();
     let confirm = if busy { "変更しています…" } else { "確定" };
     div()
@@ -230,7 +236,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
             } else {
                 "メッセージを予約"
             },
-            "選んだ日時に、gasho-daemon がこのセッションへ送ります。画面を閉じていても送られます。",
+            None,
             busy,
             focus.get(&Control::Close),
             cx,
@@ -241,12 +247,11 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
             div()
                 .mt_3()
                 .tw_text_sm()
-                .debug_selector(|| "schedule-says".into())
-                .child(if past {
-                    "過ぎた日時は選べません。".to_owned()
-                } else {
-                    format!("{}に送信", schedule::send_at_label(d.at, d.clock))
-                }),
+                .debug_selector({
+                    let said = said.clone();
+                    move || format!("schedule-says-{said}")
+                })
+                .child(said),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
         .child(
@@ -270,6 +275,14 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                     |this, window, cx| this.confirm_schedule(window, cx),
                 )),
         )
+}
+
+/// When the message goes, which it does with the screen closed too.
+fn says(at: i64, now: i64, clock: Clock) -> String {
+    format!(
+        "{}。画面を閉じていても送られます。",
+        schedule::sending_label(at, now, clock)
+    )
 }
 
 impl Root {
@@ -351,6 +364,16 @@ mod tests {
         d.at = schedule::on_day(earliest - 2 * 3_600_000, today + 3, JST);
         d.pick_day(today);
         assert_eq!(d.at, earliest);
+    }
+
+    // 4rtofl/Gasho.Epic#1754: on the line of when it goes, in place of a description under the title.
+    #[test]
+    fn it_says_when_the_message_goes_and_that_the_screen_may_be_closed() {
+        let said = says(NOW, NOW - 11_408_000, JST);
+        assert_eq!(
+            said,
+            "12月17日 9時07分に送信（3時間10分後）。画面を閉じていても送られます。"
+        );
     }
 
     #[test]

@@ -3108,8 +3108,7 @@ mod tests {
         );
     }
 
-    /// The pages of s1 in the window of [`panel_window`], Claude asking for the permission p1: its card takes the place
-    /// of the message box.
+    /// The pages of s1 in the window of [`panel_window`], Claude asking for the permission p1 over the message box.
     fn asking_window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = panel_window(app, true);
         root.update(cx, |root, _| {

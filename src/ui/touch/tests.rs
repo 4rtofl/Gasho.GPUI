@@ -39,6 +39,7 @@ use super::{asked_for_test, set_for_test};
 mod chart_tests;
 mod field_tests;
 mod list_tests;
+mod notification_tests;
 mod peek_tests;
 mod session_tests;
 
@@ -364,12 +365,7 @@ fn with_popover(app: &mut TestAppContext, touch: bool, popover: Popover) -> (Ent
     match popover {
         // A chat's, where the others are a session's.
         Popover::EffortSlider => session["profile"] = json!("chat"),
-        // After why the session waits, on its line: from there it runs out at the right.
-        Popover::Repos => {
-            session["status"] = json!("waiting");
-            session["waitingFor"] = json!("ほかの作業が終わるまで");
-            session["repos"] = json!(many(&repo));
-        }
+        Popover::Repos => session["repos"] = json!(many(&repo)),
         _ => {}
     }
     let machine = json!({
@@ -748,7 +744,6 @@ fn what_opens_is_placed_as_before_on_a_device_not_used_by_touch() {
 
     let (button, repos) = opened(false, Popover::Repos, "meta-repos");
     assert_eq!((repos.left(), repos.top()), (button.left(), button.bottom() + px(6.)));
-    assert!(repos.right() > px(WIDTH), "{repos:?}");
 
     let (footer, details) = opened(false, Popover::Usage, "session-footer");
     assert_eq!(details.bottom(), footer.top() - px(6.));

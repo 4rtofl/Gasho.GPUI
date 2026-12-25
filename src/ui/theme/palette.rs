@@ -5,14 +5,15 @@
 //! The colors a theme plugin (P16) sets: gasho-web's theme variables (`--background` … of `apps/web/src/index.css`'s
 //! `.dark`) and the steps of Tailwind CSS's neutral gray (`--color-neutral-*`), read as the screen is drawn. Each is
 //! Gasho's own until a theme plugin is enabled, as gasho-web's `plugins/theme.ts` sets the enabled theme's values over
-//! its own CSS variables. The colors Tailwind's other classes draw with (emerald-400, …) are not a theme's, and stay
-//! the constants of [`super`].
+//! its own CSS variables. Gasho Canary's are those of the theme picked in its settings instead (`theme/builtin.rs`). The
+//! colors Tailwind's other classes draw with (emerald-400, …) are not a theme's, and stay the constants of [`super`].
 //!
 //! The functions keep the names of the constants they took the place of, so that `FOREGROUND()` reads as the
 //! `text-foreground` it is.
 
 use std::collections::BTreeMap;
 
+#[cfg(any(test, not(feature = "canary")))]
 use gasho_gpui::plugin::{PluginInfo, enabled_themes};
 use gpui::{Rgba, rgba};
 
@@ -73,16 +74,41 @@ variables! {
 
 const COUNT: usize = NAMES.len();
 
+/// The color of each of a theme's variables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui) struct ThemeColors([u32; COUNT]);
+
+impl ThemeColors {
+    /// Those of the theme's `values` (by name, as a theme plugin's manifest has them) over Gasho's own colors, which
+    /// those it leaves out keep, as gasho-web sets the values of the enabled theme over its own CSS variables. The names
+    /// it does not know and the values it cannot read as a color leave Gasho's own.
+    pub(in crate::ui) fn of(values: &BTreeMap<String, String>) -> Self {
+        let mut colors = DEFAULTS;
+        for (name, value) in values {
+            if let Some(i) = NAMES.iter().position(|n| n == name)
+                && let Some(color) = parse(value)
+            {
+                colors[i] = color;
+            }
+        }
+        Self(colors)
+    }
+
+    pub(in crate::ui) fn get(self, var: Var) -> Rgba {
+        rgba(self.0[var as usize])
+    }
+}
+
 // The colors in use. The app draws on one thread, and reads them there: they are the process's. Each test has its own
 // (its own thread), so that one that sets a theme does not change the colors another draws with.
 #[cfg(not(test))]
-static IN_USE: std::sync::RwLock<[u32; COUNT]> = std::sync::RwLock::new(DEFAULTS);
+static IN_USE: std::sync::RwLock<ThemeColors> = std::sync::RwLock::new(ThemeColors(DEFAULTS));
 #[cfg(test)]
 thread_local! {
-    static IN_USE: std::cell::Cell<[u32; COUNT]> = const { std::cell::Cell::new(DEFAULTS) };
+    static IN_USE: std::cell::Cell<ThemeColors> = const { std::cell::Cell::new(ThemeColors(DEFAULTS)) };
 }
 
-fn in_use() -> [u32; COUNT] {
+fn in_use() -> ThemeColors {
     #[cfg(not(test))]
     let colors = *IN_USE.read().unwrap_or_else(std::sync::PoisonError::into_inner);
     #[cfg(test)]
@@ -90,7 +116,7 @@ fn in_use() -> [u32; COUNT] {
     colors
 }
 
-fn put(colors: [u32; COUNT]) {
+fn put(colors: ThemeColors) {
     #[cfg(not(test))]
     {
         *IN_USE.write().unwrap_or_else(std::sync::PoisonError::into_inner) = colors;
@@ -101,12 +127,13 @@ fn put(colors: [u32; COUNT]) {
 
 /// The color of `var` now.
 pub(in crate::ui) fn color(var: Var) -> Rgba {
-    rgba(in_use()[var as usize])
+    in_use().get(var)
 }
 
 /// The values of the theme to use of `plugins`, by name, as gasho-web's `enabledThemes(plugins)[0]`
 /// ([`enabled_themes`]). Empty when none is: Gasho's own colors. Only the values that are text are kept, as only they
 /// are a CSS value.
+#[cfg(any(test, not(feature = "canary")))]
 pub fn of_plugins(plugins: &[PluginInfo]) -> BTreeMap<String, String> {
     enabled_themes(plugins)
         .first()
@@ -120,19 +147,10 @@ pub fn of_plugins(plugins: &[PluginInfo]) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-/// Draws with the theme's `values` (by name, as [`of_plugins`] gives them) over Gasho's own colors, which those it
-/// leaves out keep, as gasho-web sets the values of the enabled theme over its own CSS variables. The names it does
-/// not know and the values it cannot read as a color leave Gasho's own. Whether a color changed: the windows are drawn
-/// again then.
+/// Draws with the theme's `values` ([`ThemeColors::of`]). Whether a color changed: the windows are drawn again then
+/// ([`super::draw_with`]).
 pub fn set(values: &BTreeMap<String, String>) -> bool {
-    let mut colors = DEFAULTS;
-    for (name, value) in values {
-        if let Some(i) = NAMES.iter().position(|n| n == name)
-            && let Some(color) = parse(value)
-        {
-            colors[i] = color;
-        }
-    }
+    let colors = ThemeColors::of(values);
     let changed = colors != in_use();
     put(colors);
     changed
