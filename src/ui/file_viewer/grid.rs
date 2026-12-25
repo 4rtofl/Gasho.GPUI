@@ -29,8 +29,8 @@ use super::table::{Merged, Span, Table, around, column_name, column_width, text_
 const ROW_HEIGHT: f32 = 24.;
 /// What a cell has on each side of its text.
 const PADDING: f32 = 8.;
-/// More columns than a table has: Excel has 16,384.
-const COLUMNS: usize = 1 << 20;
+/// How many lines there is room for of the text of the cell picked, over the table.
+const TEXT_LINES: f32 = 2.;
 /// The most columns the text of a cell is drawn over beside its own.
 const DRAWN_OVER: usize = 100;
 /// The width of the narrowest letters (`i`), in that of the size of them all.
@@ -41,6 +41,8 @@ pub(super) struct TablePane {
     places: Rc<Places>,
     /// The row and the column of the cell pressed last or the keys came to, the first one before that.
     picked: (usize, usize),
+    /// How far the text of that cell is scrolled, over the table.
+    text_scroll: ScrollHandle,
     scroll: ScrollHandle,
     drawn: Rc<Drawn>,
 }
@@ -78,6 +80,7 @@ impl TablePane {
             places: Rc::new(Places::new(&table)),
             table: Rc::new(table),
             picked,
+            text_scroll: ScrollHandle::new(),
             scroll,
             drawn: Rc::default(),
         }
@@ -105,8 +108,34 @@ impl TablePane {
     /// Picks the cell at `position` of the window.
     fn press(&mut self, position: Point<Pixels>) {
         if let Some(cell) = (self.drawn.view.get()).and_then(|view| self.places.cell_at(position, view)) {
-            self.picked = cell;
+            self.pick(cell);
         }
+    }
+
+    fn pick(&mut self, cell: (usize, usize)) {
+        if self.picked != cell {
+            // Another cell is read from its first line.
+            self.text_scroll.set_offset(Point::default());
+        }
+        self.picked = cell;
+    }
+
+    /// Scrolls the text of the cell picked by `key`: false where all of it is in view, or for a key that scrolls none.
+    fn scroll_text(&self, key: &str) -> bool {
+        let most = self.text_scroll.max_offset().y;
+        let down = match key {
+            "up" => px(-LINE_HEIGHT),
+            "down" => px(LINE_HEIGHT),
+            "pageup" => px(-TEXT_LINES * LINE_HEIGHT),
+            "pagedown" => px(TEXT_LINES * LINE_HEIGHT),
+            "home" => -most,
+            "end" => most,
+            _ => return false,
+        };
+        let mut offset = self.text_scroll.offset();
+        offset.y = (offset.y - down).clamp(-most.max(px(0.)), px(0.));
+        self.text_scroll.set_offset(offset);
+        most > px(0.)
     }
 
     /// Picks the cell `key` goes to from the one picked, and scrolls it into view: false for a key that goes to none.
@@ -129,10 +158,10 @@ impl TablePane {
             _ => return false,
         };
         let columns = self.places.lefts.len() - 1;
-        self.picked = (
+        self.pick((
             row.min(self.places.rows.saturating_sub(1)),
             column.min(columns.saturating_sub(1)),
-        );
+        ));
         let (cell, lefts) = (self.picked(), &self.places.lefts);
         let down = |row: usize| row as f64 * f64::from(ROW_HEIGHT);
         let offset = self.scroll.offset();
@@ -151,8 +180,15 @@ impl TablePane {
         true
     }
 
-    /// The table as the element `id`, which is ringed while the keys brought the focus to `focus`.
-    pub(super) fn render(&self, id: ElementId, focus: &FocusHandle, cx: &Context<Root>) -> impl IntoElement + use<> {
+    /// The table as the element `id`, which is ringed while the keys brought the focus to `focus`, as the text of the
+    /// cell picked is while they brought it to `text_focus`.
+    pub(super) fn render(
+        &self,
+        id: ElementId,
+        focus: &FocusHandle,
+        text_focus: &FocusHandle,
+        cx: &Context<Root>,
+    ) -> impl IntoElement + use<> {
         let picked = self.picked();
         let address = format!("{}{}", column_name(picked.left), picked.top + 1);
         let text = SharedString::from(self.picked_text().to_owned());
@@ -169,14 +205,17 @@ impl TablePane {
             // Of one height, for the cells not to move as they are picked.
             .child(
                 div()
-                    // Another cell is read from its first line.
-                    .id(("file-viewer-picked-text", picked.top * COLUMNS + picked.left))
+                    .id("file-viewer-picked-text")
+                    .track_focus(&text_focus.clone().tab_stop(!text.is_empty()))
                     .flex_1()
                     .min_w_0()
-                    .h(px(2. * LINE_HEIGHT))
+                    .h(px(TEXT_LINES * LINE_HEIGHT))
                     .scroll_down()
-                    .child(text)
-                    .scrollbars(),
+                    .track_scroll(&self.text_scroll)
+                    .child(div().debug_selector(|| "file-viewer-picked-text".into()).child(text))
+                    .scrollbars()
+                    .handle(&self.text_scroll)
+                    .focus_ring(Some(text_focus)),
             );
         let cut = self.table.is_cut().then(|| {
             let said = format!(
@@ -250,11 +289,13 @@ fn nearest(at: f64, there: Range<f64>, room: f64) -> f64 {
 
 impl Root {
     /// Ctrl+C (⌘C) copies the text of the cell picked, and the arrows, Page Up and Page Down, Home and End pick another,
-    /// wherever in the Viewer the focus is: `focus`, the table's, then takes it.
+    /// wherever in the Viewer the focus is: `focus`, the table's, then takes it. On the text of the cell picked, which
+    /// has `text_focus`, they scroll it where it has more lines than there is room for.
     pub(super) fn viewed_table_key(
         &mut self,
         event: &KeyDownEvent,
         focus: &FocusHandle,
+        text_focus: &FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -268,6 +309,8 @@ impl Root {
             if !text.is_empty() {
                 cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
             }
+        } else if !modifiers.modified() && text_focus.is_focused(window) && pane.scroll_text(key) {
+            cx.notify();
         } else if !modifiers.modified() && pane.go(key) {
             window.focus(focus, cx);
             cx.notify();

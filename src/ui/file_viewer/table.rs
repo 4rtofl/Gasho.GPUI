@@ -205,8 +205,8 @@ impl TableBuilder {
         let more = new_rows * 3 + (column + 1).saturating_sub(first) + usize::from(number) + json_len(text);
         if self.size + more > self.max_size {
             self.table.cut = true;
-            // The row that does not fit, unless it is the only one.
-            if new_rows == 0 && rows.len() > 1 {
+            // The row that does not fit, unless it is the only one with a cell.
+            if new_rows == 0 && rows[..rows.len() - 1].iter().any(|row| !row.is_empty()) {
                 self.drop_last_row();
             }
             return false;
@@ -264,6 +264,10 @@ impl TableBuilder {
     pub(super) fn done(self) -> Table {
         let mut table = self.table;
         table.widths = widths(&table.rows, &table.merged);
+        // The rows with a cell may all have been too large.
+        if table.widths.is_empty() {
+            table.rows.clear();
+        }
         // A merged cell reaches no further than the columns there are, nor does one with none of them.
         let (rows, columns) = (table.rows.len(), table.widths.len());
         table.merged.retain(|m| m.top < rows && m.left < columns);

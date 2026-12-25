@@ -100,11 +100,19 @@ struct Section {
 }
 
 impl Section {
-    /// Whether nothing but its color says that the numbers it shows are negative.
-    fn says_by_color(&self) -> bool {
-        let marks = ['-', '−', '－', '(', '（', '▲', '△', '▼', '▽', '負'];
-        let marked = |token: &Token| matches!(token, Token::Literal(text) if text.contains(marks));
-        self.colored && !self.tokens.iter().any(marked)
+    /// Whether nothing but its color tells its numbers, which are negative, from those of `positive`.
+    fn says_by_color(&self, positive: &Section) -> bool {
+        let literals = |section: &Section| -> String {
+            let literals = section.tokens.iter().filter_map(|token| match token {
+                Token::Literal(text) => Some(text.as_str()),
+                _ => None,
+            });
+            literals.collect()
+        };
+        let of_positive = literals(positive);
+        let mut own = literals(self);
+        own.retain(|c| !c.is_whitespace() && !of_positive.contains(c));
+        self.colored && own.is_empty()
     }
 }
 
@@ -204,7 +212,7 @@ impl NumberFormat {
     pub(super) fn show(&self, value: f64, from_1904: bool) -> String {
         let (section, signed) = self.section(value);
         let shown = if section.tokens.iter().any(is_date) {
-            show_date(section, value, from_1904)
+            show_date(section, value, from_1904, signed)
         } else {
             show_number(section, value, signed)
         };
@@ -218,11 +226,14 @@ impl NumberFormat {
         let sections = &self.sections;
         // The third has what the first two leave, whatever condition it says.
         if sections.iter().take(2).any(|section| section.condition.is_some()) {
-            let holds = |(at, section): (usize, &Section)| match section.condition {
-                Some((compare, with)) => compare.holds(value, with),
-                None => at > 0 || value > 0.,
+            let place = |value: f64| {
+                let holds = |(at, section): (usize, &Section)| match section.condition {
+                    Some((compare, with)) => compare.holds(value, with),
+                    None => at > 0 || value > 0.,
+                };
+                sections.iter().enumerate().position(holds).unwrap_or(0)
             };
-            let at = sections.iter().enumerate().position(holds).unwrap_or(0);
+            let at = place(value);
             let section = &sections[at];
             let negatives = match section.condition {
                 Some((Compare::Less | Compare::AtMost, with)) => with <= 0.,
@@ -230,10 +241,10 @@ impl NumberFormat {
                 // What the first leaves to the second: `[>=0]#,##0;▲#,##0`.
                 None => at == 1 && matches!(sections[0].condition, Some((Compare::Greater | Compare::AtLeast, 0.))),
             };
-            return (section, !negatives || section.says_by_color());
+            return (section, !negatives || section.says_by_color(&sections[place(-value)]));
         }
         match sections.len() {
-            2.. if value < 0. => (&sections[1], sections[1].says_by_color()),
+            2.. if value < 0. => (&sections[1], sections[1].says_by_color(&sections[0])),
             3.. if value == 0. => (&sections[2], false),
             _ => (&sections[0], true),
         }
@@ -296,7 +307,7 @@ fn bracket(inside: &str, section: &mut Section) -> Option<Token> {
         // Its number has the calendar and the digits before the language.
         section.japanese |= language.starts_with("ja")
             || u32::from_str_radix(language, 16).is_ok_and(|language| language & 0xffff == 0x411);
-        section.gannen |= language.ends_with("gannen");
+        section.gannen |= language.contains("gannen");
         return (!sign.is_empty()).then(|| literal(sign));
     }
     let first = inside.chars().next()?.to_ascii_lowercase();
@@ -706,7 +717,9 @@ pub(super) fn serial(iso: &str, from_1904: bool) -> Option<f64> {
     };
     let time = match time {
         Some(time) => {
-            let [hours, minutes, seconds] = numbers(time.trim_end_matches('Z'), ':')?;
+            // Without the time zone, whose time it is.
+            let time = time.split(['Z', '+', '-']).next()?;
+            let [hours, minutes, seconds] = numbers(time, ':')?;
             (hours * 3600. + minutes * 60. + seconds) / 86400.
         }
         None => 0.,
@@ -732,7 +745,7 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
     year.div_euclid(400) * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
 }
 
-fn show_date(section: &Section, value: f64, from_1904: bool) -> String {
+fn show_date(section: &Section, value: f64, from_1904: bool, signed: bool) -> String {
     let tokens = &section.tokens[..];
     let fraction = tokens.iter().find_map(|token| match token {
         Token::SecondFraction(run) => Some(*run),
@@ -745,14 +758,22 @@ fn show_date(section: &Section, value: f64, from_1904: bool) -> String {
             Token::Hour(_) | Token::Minute(_) | Token::Second(_) | Token::Elapsed(..) | Token::AmPm { .. }
         )
     };
+    // Where the days are counted from 1904, what is before the first has a minus. Excel shows none of it from 1900.
+    let before = from_1904 && value < 0.;
+    let after = if before { -value } else { value };
     // The end of a day, 23:59:59.997, is of the next day once its time is rounded, which only a time shown is.
-    let shown = if tokens.iter().any(is_time) {
-        value
+    let after = if tokens.iter().any(is_time) {
+        after
     } else {
-        value.floor()
+        after.floor()
     };
-    let Some(at) = moment(shown, from_1904, step) else {
+    let Some(at) = moment(after, from_1904, step) else {
         return general(value);
+    };
+    let minus = if before && signed && (at.days, at.milliseconds) != (0, 0) {
+        "-"
+    } else {
+        ""
     };
     let half = tokens.iter().any(|token| matches!(token, Token::AmPm { .. }));
     let seconds = at.milliseconds / 1000;
@@ -818,7 +839,7 @@ fn show_date(section: &Section, value: f64, from_1904: bool) -> String {
         }
         Token::Digit(_) | Token::Exponent(_) | Token::General | Token::Text => String::new(),
     });
-    shown.collect()
+    minus.to_owned() + &shown.collect::<String>()
 }
 
 #[cfg(test)]

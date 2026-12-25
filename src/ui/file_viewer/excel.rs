@@ -11,10 +11,10 @@ mod number_format;
 mod tests;
 mod xls;
 
-use std::collections::BTreeMap;
-use std::io::Cursor;
+use std::collections::{BTreeMap, HashSet};
+use std::io::{Cursor, Read as _};
 
-use calamine::{DataType, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, Xlsx, XlsxError};
+use calamine::{DataType, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions, Xlsx, XlsxError};
 
 use self::number_format::{NumberFormat, built_in, serial};
 use super::formats::Contents;
@@ -22,6 +22,10 @@ use super::table::{Merged, Table, TableBuilder};
 
 const LOCKED: &str = "パスワードなどで保護されているので、開けません。";
 const BROKEN: &str = "ファイルを開けませんでした。壊れているか、Excel のファイルではありません。";
+
+/// The numbers old files have for the encoding of their texts, where Excel in Japanese wrote them.
+const SHIFT_JIS: u16 = 932;
+const SHIFT_JIS_OF_A_MAC: u16 = 10001;
 
 /// What an xls file starts with, as other files of Office before 2007 and those with a password do.
 const COMPOUND_FILE: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
@@ -69,7 +73,7 @@ fn shown_value(value: &impl DataType, format: &NumberFormat, from_1904: bool) ->
         return (format.show(number, from_1904), true);
     }
     let text = if let Some(value) = value.get_bool() {
-        if value { "TRUE" } else { "FALSE" }.to_owned()
+        format.show_text(if value { "TRUE" } else { "FALSE" })
     } else if let Some(error) = value.get_error() {
         error.to_string()
     } else if let Some(date) = value.get_datetime_iso() {
@@ -108,8 +112,14 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         Err(XlsxError::NotAWorksheet(_)) => return Ok((names(sheets), table.done())),
         Err(error) => return Err(why(error)),
     };
+    let gannen = gannen_formats(bytes);
     let formats: Vec<NumberFormat> = (cells.styles().iter())
-        .map(|style| NumberFormat::new(style.number_format.as_ref().map_or("General", code)))
+        .map(|style| match &style.number_format {
+            Some(format) if format.format_id.is_some_and(|id| gannen.contains(&id)) => {
+                NumberFormat::new(&format!("[$-ja-JP-x-gannen]{}", code(format)))
+            }
+            format => NumberFormat::new(format.as_ref().map_or("General", code)),
+        })
         .collect();
     let unformatted = NumberFormat::new("General");
     // There are cells without a value, which may be of formulas without a result.
@@ -150,6 +160,30 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     Ok((names(sheets), table.done()))
 }
 
+/// The numbers of the formats of an xlsx which write the first year of an era as 元年. Excel says it in an attribute
+/// calamine does not read, `x16r2:formatCode16="[$-ja-JP-x-gannen]ggge…"`, beside `formatCode="[$]ggge…"` for older ones.
+fn gannen_formats(bytes: &[u8]) -> HashSet<u32> {
+    let mut styles = Vec::new();
+    if let Ok(mut file) = zip::ZipArchive::new(Cursor::new(bytes))
+        && let Ok(part) = file.by_name("xl/styles.xml")
+    {
+        // The formats are what it starts with. What was read before an error is as good.
+        part.take(1 << 20).read_to_end(&mut styles).ok();
+    }
+    (String::from_utf8_lossy(&styles).split('<'))
+        .filter(|element| element.starts_with("numFmt "))
+        .filter(|element| attribute(element, "formatCode16=").is_some_and(|code| code.contains("gannen")))
+        .filter_map(|element| attribute(element, "numFmtId=")?.parse().ok())
+        .collect()
+}
+
+/// What `element` has after `name`, in quotes.
+fn attribute<'a>(element: &'a str, name: &str) -> Option<&'a str> {
+    let (_, value) = element.split_once(name)?;
+    let quote = value.chars().next()?;
+    value.strip_prefix(quote)?.split(quote).next()
+}
+
 /// The code of a cell's format. calamine gives those a file names by their number alone as Excel in English shows them,
 /// and none for those of Japanese.
 fn code(format: &calamine::NumberFormat) -> &str {
@@ -179,7 +213,15 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
         XlsError::Password => LOCKED,
         _ => BROKEN,
     };
-    let mut book: Xls<_> = Xls::new(Cursor::new(bytes)).map_err(why)?;
+    let stream = xls::stream(bytes);
+    let mut code_page = xls::code_page(&stream).unwrap_or(SHIFT_JIS);
+    let mut options = XlsOptions::default();
+    if code_page == SHIFT_JIS_OF_A_MAC {
+        // calamine reads no file that says this one.
+        code_page = SHIFT_JIS;
+        options.force_codepage = Some(SHIFT_JIS);
+    }
+    let mut book: Xls<_> = Xls::new_with_options(Cursor::new(bytes), options).map_err(why)?;
     let sheets = shown(book.sheets_metadata());
     let (place, name) = sheets.get(sheet).ok_or(BROKEN)?;
     // The cells of a chart are the numbers it draws, which Excel does not show.
@@ -188,7 +230,7 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     }
     let from_1904 = book.has_1904_epoch();
     let cells = book.worksheet_range(name).map_err(why)?;
-    let formats = xls::Formats::read(bytes, *place);
+    let formats = xls::Formats::read(&stream, code_page, *place);
     let mut table = TableBuilder::new(merged(book.merge_cells_by_sheet_name(name).map_err(why)?));
     let (top, left) = cells.start().unwrap_or_default();
     for (row, column, value) in cells.used_cells() {

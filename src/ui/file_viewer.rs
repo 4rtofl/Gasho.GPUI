@@ -54,6 +54,8 @@ const TOO_LARGE: &str = "大きすぎるので、中身は表示しません。�
 const NOT_SHOWN: &str = "この形式の中身は表示できません。";
 /// The id of the table shown among the stops of the Viewer.
 const TABLE: &str = "table";
+/// The text of the cell picked in it.
+const PICKED: &str = "picked";
 
 /// Reads a file and ends the process, when the app was started for that rather than to show its window (`reader.rs`).
 pub(crate) fn read_if_asked() {
@@ -605,7 +607,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                         .children(render_outcome(detail, viewer)),
                 ),
         );
-    let table = detail.viewer_stops.get(TABLE, cx);
+    let [table, picked] = [TABLE, PICKED].map(|stop| detail.viewer_stops.get(stop, cx));
     Some(
         enter::backdrop(
             "file-viewer-backdrop",
@@ -619,7 +621,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .flex_col()
                 .text_color(rgba(0xffffffff))
                 .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    this.viewed_table_key(event, &table, window, cx)
+                    this.viewed_table_key(event, &table, &picked, window, cx)
                 }))
                 .child(enter::fade_in("file-viewer-enter", shown)),
             rgba(0x000000e6),

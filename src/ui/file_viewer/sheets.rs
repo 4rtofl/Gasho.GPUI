@@ -128,7 +128,8 @@ impl SheetsPane {
         }
     }
 
-    /// The table and the tabs under it: a press in them brings the keys to the table, and Tab to it and to the tabs.
+    /// The table and the tabs under it: a press in them brings the keys to the table, and Tab to it, to the text of the
+    /// cell picked and to the tabs.
     pub(super) fn render(&self, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
         let said = |said: SharedString| -> AnyElement {
             div()
@@ -148,7 +149,12 @@ impl SheetsPane {
         let focus = detail.viewer_stops.get(super::TABLE, cx);
         let sheet = match self.sheets.get(self.shown) {
             Some(Sheet::Read(pane)) => pane
-                .render(("file-viewer-sheet", self.shown).into(), &focus, cx)
+                .render(
+                    ("file-viewer-sheet", self.shown).into(),
+                    &focus,
+                    &detail.viewer_stops.get(super::PICKED, cx),
+                    cx,
+                )
                 .into_any_element(),
             Some(Sheet::Empty) => said(EMPTY.into()),
             Some(Sheet::Said(why)) => said(why.clone()),

@@ -8,8 +8,6 @@
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 
-use encoding_rs::{BIG5, EUC_KR, Encoding, GBK, SHIFT_JIS, WINDOWS_1252};
-
 use super::number_format::{NumberFormat, built_in};
 
 const BOF: u16 = 0x0809;
@@ -41,15 +39,28 @@ pub(super) struct Formats {
     general: NumberFormat,
 }
 
+/// The records of the file `bytes`; none of them where it is not as it should be.
+pub(super) fn stream(bytes: &[u8]) -> Vec<u8> {
+    let mut stream = Vec::new();
+    let read = cfb::CompoundFile::open(Cursor::new(bytes)).and_then(|mut file| {
+        let mut book = file.open_stream("Workbook").or_else(|_| file.open_stream("Book"))?;
+        book.read_to_end(&mut stream)
+    });
+    read.map(|_| stream).unwrap_or_default()
+}
+
+/// The number of the encoding the file of the records `stream` says its texts are in, unless they are in UTF-16.
+pub(super) fn code_page(stream: &[u8]) -> Option<u16> {
+    let mut records = records(stream).take_while(|(record, _)| *record != EOF);
+    let (_, data) = records.find(|(record, _)| *record == CODE_PAGE)?;
+    u16_at(data, 0)
+}
+
 impl Formats {
-    /// Those of the sheet `sheet`, from 0, of the file `bytes`; none of them where the file is not as it should be.
-    pub(super) fn read(bytes: &[u8], sheet: usize) -> Self {
-        let mut stream = Vec::new();
-        let read = cfb::CompoundFile::open(Cursor::new(bytes)).and_then(|mut file| {
-            let mut book = file.open_stream("Workbook").or_else(|_| file.open_stream("Book"))?;
-            book.read_to_end(&mut stream)
-        });
-        let (kinds, cells) = (read.ok()).and_then(|_| Self::of(&stream, sheet)).unwrap_or_default();
+    /// Those of the sheet `sheet`, from 0, of the file of the records `stream`, whose texts are in the encoding
+    /// `code_page`; none of them where the file is not as it should be.
+    pub(super) fn read(stream: &[u8], code_page: u16, sheet: usize) -> Self {
+        let (kinds, cells) = Self::of(stream, code_page, sheet).unwrap_or_default();
         Self {
             kinds,
             cells,
@@ -57,15 +68,14 @@ impl Formats {
         }
     }
 
-    fn of(stream: &[u8], sheet: usize) -> Option<(Vec<NumberFormat>, Kinds)> {
+    fn of(stream: &[u8], code_page: u16, sheet: usize) -> Option<(Vec<NumberFormat>, Kinds)> {
         let mut codes = HashMap::new();
-        let (mut version, mut code_page) = (EXCEL_97, 932);
+        let mut version = EXCEL_97;
         let mut kinds = Vec::new();
         let mut sheets = Vec::new();
         for (record, data) in records(stream) {
             match record {
                 BOF => version = u16_at(data, 0)?,
-                CODE_PAGE => code_page = u16_at(data, 0)?,
                 FORMAT => {
                     let code = if version == EXCEL_97 {
                         code(data)
@@ -159,16 +169,9 @@ fn code(data: &[u8]) -> Option<String> {
 }
 
 /// The code of a format of a file older than Excel 97's: after its number, how many bytes it has, and them, in the
-/// encoding `code_page` of the Windows it was written on.
+/// encoding `code_page`.
 fn old_code(data: &[u8], code_page: u16) -> Option<String> {
     let text = data.get(3..3 + usize::from(*data.get(2)?))?;
-    let encoding = match code_page {
-        // That of Windows, and of a Mac.
-        932 | 10001 => SHIFT_JIS,
-        936 => GBK,
-        949 => EUC_KR,
-        950 => BIG5,
-        _ => Encoding::for_label(format!("windows-{code_page}").as_bytes()).unwrap_or(WINDOWS_1252),
-    };
+    let encoding = codepage::to_encoding(code_page)?;
     Some(encoding.decode_without_bom_handling(text).0.into_owned())
 }
