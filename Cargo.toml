@@ -149,3 +149,6 @@ strip = "none"
 # wasm-bindgen reads what the linker would strip; scripts/web.ts drops the rest with wasm-opt.
 [profile.web.package.gasho-gpui]
 strip = "none"
+
+[patch.crates-io]
+egpui = { git = "https://github.com/4rtofl/EGPUI", rev = "b3efc2583a1b24f2077d82de9d558db7940b8e28" }
