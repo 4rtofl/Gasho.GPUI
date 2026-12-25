@@ -115,6 +115,8 @@ pub(super) struct VideoPane {
     /// Where it is, or its volume, is being dragged along.
     held: Rc<Cell<bool>>,
     volume_held: Rc<Cell<bool>>,
+    /// Its picture was pressed since it opened: the second press of a double click that opened it does not count.
+    pressed: Rc<Cell<bool>>,
 }
 
 /// It is shown over the whole screen, until this is dropped.
@@ -295,6 +297,7 @@ impl VideoPane {
             opened: true,
             held: Rc::default(),
             volume_held: Rc::default(),
+            pressed: Rc::default(),
         }
     }
 
@@ -561,7 +564,7 @@ impl VideoPane {
 
     /// The picture it is at, as large as there is room for it, on black: pressed, it plays and pauses.
     fn pictures(&self, slow: bool, press: &OnPress, cx: &Context<Root>) -> Stateful<Div> {
-        let press = press.clone();
+        let (press, pressed) = (press.clone(), self.pressed.clone());
         let within = self.within.clone();
         let resized = cx.weak_entity();
         let seen = self.full.as_ref().map(|full| full.seen.clone());
@@ -575,7 +578,12 @@ impl VideoPane {
             .w_full()
             .bg(rgba(0x000000ff))
             .cursor_pointer()
-            .on_click(move |_, window, cx| press(Press::PlayOrPause, window, cx))
+            .on_click(move |event, window, cx| {
+                if event.click_count() == 1 || pressed.get() {
+                    pressed.set(true);
+                    press(Press::PlayOrPause, window, cx);
+                }
+            })
             .child(
                 canvas(
                     move |bounds, window, cx| {
