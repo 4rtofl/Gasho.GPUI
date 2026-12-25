@@ -16,8 +16,8 @@ use gasho_gpui::trial::orchestration::settings::{
     MAX_TAG, MAX_TAGS, ModelRef, RECOMMENDED, Role, Standing,
 };
 use gpui::{
-    AnyElement, App, Context, CursorStyle, Div, Entity, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels,
-    Point, SharedString, Stateful, Subscription, Svg, Window, div, prelude::*, px,
+    App, Context, CursorStyle, Div, Entity, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, Stateful, Subscription, Svg, Window, div, prelude::*, px,
 };
 
 use super::super::accounts::{primary_button, small_button};
