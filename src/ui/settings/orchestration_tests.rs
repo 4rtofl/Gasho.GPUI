@@ -14,9 +14,13 @@ use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
 #[cfg(feature = "canary")]
+use super::super::tab_stops::session_tests::tab_until;
+#[cfg(feature = "canary")]
 use super::super::test_hub::ws_hub;
 #[cfg(feature = "canary")]
 use super::super::tests::{connect_for_test, hub_event};
+#[cfg(feature = "canary")]
+use super::super::touch::set_for_test;
 use super::super::{Root, Route, Screen, parts::window_for_test, tests::root_for_test};
 use super::Category;
 
@@ -175,8 +179,8 @@ mod canary {
             "orchestration-role-実装",
             "orchestration-role-effort-設計-recommended",
             "orchestration-role-effort-実装-recommended",
-            // Folded, who takes it shows.
-            "orchestration-chip-設計-codex//gpt-6.3-astra",
+            // Folded, who takes it now shows.
+            "orchestration-takes-設計-codex//gpt-6.3-astra",
             "settings-card-orchestration-models",
             "orchestration-model-claude//opus",
             "orchestration-model-claude//haiku",
@@ -191,30 +195,91 @@ mod canary {
         assert!(drawn(cx, "orchestration-candidate-codex//gpt-6.3-astra"));
     }
 
-    // Folded, a role says at which level it is worked on also while that is left to the orchestrator.
+    // Folded, a role says at which level it is worked on, also while that is left to the orchestrator, and whether the
+    // level was set.
     #[test]
-    fn a_role_left_at_the_recommended_effort_says_which_it_is() {
-        let label = |role: Value, set: Value, narrow: bool| {
+    fn a_role_says_the_effort_it_is_worked_on_at_and_whether_it_was_set() {
+        let label = |recommended: Value, set: Value| {
+            let role = json!({"name": "実装", "recommended": recommended, "candidates": []});
             let defaults = serde_json::from_value(json!({"roles": [role]})).unwrap();
             let set: Settings = serde_json::from_value(set).unwrap();
-            role_effort(&set.roles_over(&defaults)[0], narrow)
+            let role = &set.roles_over(&defaults)[0];
+            role_effort(role, &role.effort)
         };
-        let role = |recommended: Value| json!({"name": "実装", "recommended": recommended, "candidates": []});
-        let low = role(json!({"effort": "low"}));
-        assert_eq!(label(low.clone(), json!({}), false), "推奨（Low）");
-        assert_eq!(label(low, json!({}), true), "推奨（Low）");
-        let hard = role(json!({"effort": "medium", "hard": "xhigh"}));
-        assert_eq!(
-            label(hard.clone(), json!({}), false),
-            "推奨（Medium、難しい作業は xHigh）"
-        );
-        assert_eq!(label(hard.clone(), json!({}), true), "推奨（Medium〜xHigh）");
+        let hard = json!({"effort": "medium", "hard": "xhigh"});
+        assert_eq!(label(json!({"effort": "low"}), json!({})), "Low");
+        assert_eq!(label(hard.clone(), json!({})), "Medium〜xHigh");
         let fixed = json!({"roles": [{"name": "実装", "effort": "high"}]});
-        assert_eq!(label(hard, fixed, false), "High", "a level set is that alone");
+        assert_eq!(label(hard, fixed), "High", "a level set is that alone");
         // A role gasho-daemon recommends none for.
-        assert_eq!(label(role(Value::Null), json!({}), false), "推奨");
-        let without = json!({"name": "軽量作業", "candidates": []});
-        assert_eq!(label(without, json!({}), false), "推奨");
+        assert_eq!(label(Value::Null, json!({})), "推奨");
+
+        let mut app = TestAppContext::single();
+        let high = json!({"roles": [{"name": "実装", "effort": "high"}]});
+        let (_, cx) = window(&mut app, json!({"orchestration": high}), true);
+        assert!(drawn(cx, "orchestration-role-effort-set-実装"));
+        assert!(!drawn(cx, "orchestration-role-effort-set-設計"));
+    }
+
+    // Read down, the names, the models that take the roles and the levels are each in a column, the orchestrator's too;
+    // in a window too narrow for them, a role's model is under its name.
+    #[test]
+    fn the_roles_are_in_columns() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        let at = |cx: &mut VisualTestContext, id: &'static str| cx.debug_bounds(id).expect(id);
+        let (design, build) = (
+            "orchestration-takes-設計-codex//gpt-6.3-astra",
+            "orchestration-takes-実装-claude//opus",
+        );
+        let levels = [
+            "orchestration-role-effort-設計-recommended",
+            "orchestration-role-effort-実装-recommended",
+        ];
+        let model = at(cx, design);
+        assert_eq!(model.left(), at(cx, build).left());
+        assert_eq!(model.left(), at(cx, "orchestration-commander-field").left());
+        assert_eq!(at(cx, levels[0]).left(), at(cx, levels[1]).left());
+        assert!(model.right() <= at(cx, levels[0]).left());
+        let row = |cx: &mut VisualTestContext, id| at(cx, id).size.height;
+        assert_eq!(row(cx, ROLE), row(cx, "orchestration-role-実装"));
+        assert!(model.left() > at(cx, "orchestration-role-name-設計").right());
+
+        cx.simulate_resize(size(px(480.), px(3000.)));
+        settle(&root, cx);
+        let (name, model) = (at(cx, "orchestration-role-name-設計"), at(cx, design));
+        assert_eq!(model.left(), name.left());
+        assert!(model.top() >= name.bottom());
+        assert!(model.right() <= at(cx, levels[0]).left());
+    }
+
+    // What changes a candidate shows under the pointer, and also where there is none: as Tab comes to it, and by touch.
+    #[test]
+    fn what_changes_a_candidate_is_there_for_the_keys_and_for_touch() {
+        let shown = |cx: &mut VisualTestContext, key: &str| {
+            let id: &'static str = format!("orchestration-controls-shown-{key}").leak();
+            drawn(cx, id)
+        };
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, json!({}));
+        press(&root, cx, ROLE);
+        assert!(!shown(cx, ASTRA));
+        tab_until(&root, cx, |at| at == format!("settings:orchestration-up-{ASTRA}"));
+        settle(&root, cx);
+        assert!(shown(cx, ASTRA));
+        assert!(!shown(cx, "claude//opus"), "the others stay quiet");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(
+            next()["settings"]["roles"][0]["candidates"][0]["model"],
+            json!("gpt-6.3-astra")
+        );
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        set_for_test(true);
+        press(&root, cx, ROLE);
+        assert!(shown(cx, ASTRA) && shown(cx, "claude//opus"));
+        set_for_test(false);
     }
 
     // 完了の条件 2.
@@ -260,9 +325,11 @@ mod canary {
 
         press(&root, cx, "orchestration-edit-claude//opus");
         type_in(&root, cx, 0, "設計、レビュー");
-        type_in(&root, cx, 1, "大事な変更に");
+        // The note is one line, as gasho-hub keeps it.
+        type_in(&root, cx, 1, "大事な\n変更に");
         press(&root, cx, "orchestration-model-save");
-        let opus_is = json!({"agent": "claude", "model": "opus", "tags": ["設計", "レビュー"], "note": "大事な変更に"});
+        let opus_is =
+            json!({"agent": "claude", "model": "opus", "tags": ["設計", "レビュー"], "note": "大事な 変更に"});
         sends(&root, cx, json!({"models": [opus_is], "roles": [own]}));
 
         // The role of one's own was opened as it was made.
@@ -397,11 +464,22 @@ mod canary {
     fn a_candidate_that_no_working_server_can_use_says_why() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
-        assert!(drawn(cx, "orchestration-chip-unusable-設計-antigravity//gemini-4-neon"));
         press(&root, cx, ROLE);
         assert!(drawn(cx, "orchestration-why-antigravity//gemini-4-neon"));
         assert!(!drawn(cx, "orchestration-why-codex//gpt-6.3-astra"));
         assert!(!drawn(cx, "orchestration-why-claude//opus"));
+    }
+
+    // Folded, a role says so only where none of its candidates can be used: with another to take it, it goes on.
+    #[test]
+    fn only_a_role_no_model_can_take_warns() {
+        let neon = json!([{"agent": "antigravity", "model": "gemini-4-neon"}]);
+        let set = json!({"roles": [{"name": "実装", "candidates": neon}]});
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, json!({"orchestration": set}), true);
+        assert!(drawn(cx, "orchestration-none-実装"));
+        assert!(!drawn(cx, "orchestration-none-設計"));
+        assert!(drawn(cx, "orchestration-takes-設計-codex//gpt-6.3-astra"));
     }
 
     // Logged in and its list not read yet, an agent's models are not said to be unusable: it is said that it is not
@@ -425,8 +503,7 @@ mod canary {
         assert!(!drawn(cx, "orchestration-why-codex//gpt-6.3-astra"));
         // Folded, it still takes the role.
         press(&root, cx, ROLE);
-        assert!(drawn(cx, "orchestration-chip-設計-codex//gpt-6.3-astra"));
-        assert!(!drawn(cx, "orchestration-chip-unusable-設計-codex//gpt-6.3-astra"));
+        assert!(drawn(cx, "orchestration-takes-設計-codex//gpt-6.3-astra"));
     }
 
     // 完了の条件 7.
