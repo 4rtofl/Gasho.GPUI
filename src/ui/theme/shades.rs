@@ -71,6 +71,11 @@ pub fn over_shadow(color: impl Tint, alpha: u8) -> Rgba {
     super::alpha(color, if is_light() { 0xff } else { alpha })
 }
 
+/// `color` at `alpha` of 255, for words to be fainter than the others.
+pub fn faint(color: impl Tint, alpha: u8) -> Rgba {
+    super::alpha(color, alpha)
+}
+
 /// The `color` of a deep shadow, as black as a dark ground needs for it to be seen, and in Light two fifths of that.
 pub fn shadow(color: impl Into<Hsla>) -> Hsla {
     let color = color.into();

@@ -870,6 +870,7 @@ mod tests {
         use gasho_gpui::turns::TurnState;
 
         use super::super::bubble::GROUND;
+        use super::super::graph_panel::head_background;
         use super::super::session_pages::turn_color;
 
         set(&builtin::BuiltinTheme::Light.values());
@@ -882,7 +883,7 @@ mod tests {
         let chips = cards.map(|card| drawn_on(card, overlay(0x0f)));
         // A row picked in a list of the sidebar's color, the darkest a row gets.
         let rows = [0x0a, 0x14].map(|over| drawn_on(SURFACE(), overlay(over)));
-        let plain = [HIGHLIGHT(), SECONDARY(), NEUTRAL_900()];
+        let plain = [HIGHLIGHT(), SECONDARY(), NEUTRAL_900(), head_background()];
         for ground in [&cards[..], &chips, &rows, &plain].concat() {
             read("muted-foreground", MUTED_ON_GRAY(), ground);
             read("neutral-500", SUBTLE_ON_GRAY(), ground);
@@ -908,6 +909,11 @@ mod tests {
             for ground in [&[BACKGROUND(), SURFACE(), NEUTRAL_900()][..], &rows].concat() {
                 read(&format!("{state:?}"), text, drawn_on(ground, mark));
             }
+        }
+        for ground in [BACKGROUND(), SURFACE()] {
+            read("a line's number", faint(MUTED_FG(), 0x80), ground);
+            read("a hint", faint(MUTED_FG(), 0xcc), ground);
+            read("amber-100", faint(AMBER_100, 0xb3), drawn_on(ground, soft(AMBER)));
         }
         // The bubbles are dark in Light too.
         for (name, text) in [

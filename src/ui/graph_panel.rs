@@ -620,7 +620,7 @@ fn commits(graph: &GitGraph, columns: Columns, cx: &Context<Root>) -> Div {
 
 /// The ground of the head's rows: `bg-emerald-500/[0.07]` over the panel's, as the one color it comes to. The middle of
 /// a merge's dot and the end of a line that fades out are drawn in it, over what they are to hide.
-fn head_background() -> Rgba {
+pub(super) fn head_background() -> Rgba {
     BACKGROUND().blend(Rgba {
         a: 0.07,
         ..rgb(EMERALD)
