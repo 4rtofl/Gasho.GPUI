@@ -78,11 +78,6 @@ pub const MODEL_CATALOG: bool = true;
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
 pub const GITHUB_REF_CARDS: bool = true;
 
-/// wasm-plugins (4rtofl/Gasho.GPUI#840): what a plugin's view shows comes from pages and comments of anyone's, so how
-/// many marks a line of Markdown has, how deep they go ([`crate::markdown`]) and how much an image holds decoded are
-/// bounded. A reply is read by the same code, and bounded with them.
-pub const BOUNDED_READING: bool = true;
-
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
 /// ([`crate::automation::AutomationTrigger::Session`]): how it stops…
 pub fn stopped_trigger(state: Option<&str>) -> &'static str {
