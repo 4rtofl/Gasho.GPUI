@@ -818,9 +818,12 @@ mod tests {
     }
 
     /// Draws `part` in no time.
+    fn image() -> Arc<RenderImage> {
+        Arc::new(RenderImage::new([Frame::new(RgbaImage::new(1, 1))]))
+    }
+
     fn draw(pane: &mut PagePane, part: Part) {
-        let image = RenderImage::new([Frame::new(RgbaImage::new(1, 1))]);
-        pane.drawn.push((part, Arc::new(image)));
+        pane.drawn.push((part, image()));
     }
 
     fn drawing(part: Part) -> Drawing {
@@ -1046,6 +1049,54 @@ mod tests {
         pane.failed.clear();
         wait(&mut pane);
         assert_eq!(pane.said_on(0).map(|(said, ..)| said).as_deref(), Some("描画中…"));
+    }
+
+    #[test]
+    fn a_part_that_was_drawn_is_drawn_again_though_another_of_its_page_could_not_be() {
+        let mut pane = pane(1, 5., 2400.);
+        let wanted = pane.near(0.);
+        let [above, under] = wanted[..] else {
+            panic!("{wanted:?}");
+        };
+        pane.drew(above, image());
+        pane.gave_up(under, &Failure::TimedOut);
+        assert_eq!(pane.next(&wanted), None);
+        // The pages were scrolled away, and back to where only the one drawn is.
+        pane.drawn.clear();
+        assert_eq!(pane.next(&wanted), Some(above));
+        pane.scroll.set_offset(point(px(0.), px(-1200.)));
+        assert_eq!(pane.said(0), None);
+        assert_eq!(wait(&mut pane), [0]);
+        assert_eq!(pane.said(0).as_deref(), Some("描いています…"));
+        // It takes longer this time, and is tried no more.
+        pane.gave_up(above, &Failure::TimedOut);
+        assert_eq!(pane.next(&wanted), None);
+        let said = pane.said(0).expect("it is white");
+        assert!(said.starts_with("このページは表示できません。"), "{said}");
+    }
+
+    #[test]
+    fn a_turn_back_makes_a_page_as_small_as_it_was_as_wide_as_the_box() {
+        let mut pane = pane(1, 1., 0.);
+        let zoom = |pane: &PagePane| pane.layout().expect("it is laid out").zoom;
+        let smaller = |pane: &mut PagePane| {
+            for _ in 0..50 {
+                pane.zoom_by(1. / 1.1, point(px(0.), px(0.)));
+            }
+            zoom(pane)
+        };
+        assert_eq!(smaller(&mut pane), MIN_ZOOM);
+        // 8000 pixels wide, in a box of 1000.
+        pane.sheets = Sheets::new(vec![PageSize {
+            width: 6000.,
+            height: 4000.,
+        }]);
+        pane.view.zoom = Zoom::Width(1.);
+        let fits = zoom(&pane);
+        assert!(fits < MIN_ZOOM);
+        pane.zoom_by(1.5, point(px(0.), px(0.)));
+        assert!(zoom(&pane) > fits);
+        assert_eq!(smaller(&mut pane), fits);
     }
 
     #[test]

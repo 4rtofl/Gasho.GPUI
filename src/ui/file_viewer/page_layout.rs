@@ -394,6 +394,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_page_being_read_is_the_one_in_the_middle_of_the_box_once_away_from_the_ends() {
+        let sheets = Sheets::new(vec![A4; 500]);
+        let layout = at(&sheets, 1.);
+        let most = layout.content().1 - layout.height;
+        // The middle is three pixels into the second page, and three from the end of the last but one.
+        assert_eq!(layout.current(850.), 1);
+        assert_eq!(layout.current(most - 850.), 498);
+    }
+
     // Condition 3.
     #[test]
     fn only_what_is_near_the_box_is_drawn_and_what_is_in_it_first() {

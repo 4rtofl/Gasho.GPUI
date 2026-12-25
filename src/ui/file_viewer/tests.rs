@@ -2255,6 +2255,26 @@ mod window {
             assert!(!drawn(cx, "file-viewer"));
         }
 
+        // As what Git LFS leaves where it has not fetched the file, and an empty one.
+        #[test]
+        fn a_text_that_is_a_pdf_by_its_name_alone_stays_in_the_panel() {
+            let hub = hub(&[("a.pdf", "")]);
+            for text in ["version https://git-lfs.github.com/spec/v1\n", ""] {
+                let mut app = TestAppContext::single();
+                let (root, cx) = window(&mut app, &hub, no_text);
+                let file = json!({"path": "a.pdf", "size": 4, "mtime": 1, "text": text, "writable": true});
+                root.update(cx, |root, cx| {
+                    root.open_file("a.pdf".into(), cx);
+                    root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                    cx.notify();
+                });
+                redraw(&root, cx);
+                assert!(drawn(cx, "panel-content"));
+                assert!(!drawn(cx, "file-viewer"), "{text:?}");
+                assert!(!drawn(cx, "panel-file-viewer"), "{text:?}");
+            }
+        }
+
         #[test]
         fn a_page_wider_than_the_box_is_moved_aslant_and_leaves_the_bars_their_room() {
             let hub = hub(&[("a.PDF", "%PDF")]);
