@@ -7222,6 +7222,8 @@ impl Root {
                 if self.sidebar.more_open && !m.modified() && self.more_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if !m.modified() && trial::model_picker_key(self, &keystroke.key, window, cx) => {}
             "escape" if self.dialog_open() => self.close_modal(cx),
             "escape" if trial::escape_settings_modal(self, window, cx) => {}
             "escape" if viewing => self.close_viewer(cx),

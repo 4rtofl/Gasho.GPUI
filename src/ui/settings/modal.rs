@@ -15,6 +15,7 @@ use gpui::{
     MouseUpEvent, Point, Window, canvas, deferred, div, prelude::*, px, rgba, transparent_black,
 };
 
+use self::model_picker::Picker;
 use super::nav::{self, Row};
 use super::{Category, Page, scrolled_page, sections};
 use crate::ui::anim::HoverColorsExt;
@@ -22,7 +23,7 @@ use crate::ui::dialogs::BACKDROP;
 use crate::ui::icons::icon;
 use crate::ui::input::TextInput;
 use crate::ui::scrollbar::ScrollbarsExt;
-use crate::ui::tab_stops::{BUTTON_KEYS, act, pressable, round_until};
+use crate::ui::tab_stops::{BUTTON_KEYS, act, pressable, reveal, round_until};
 use crate::ui::theme::{
     FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, border,
 };
@@ -31,6 +32,8 @@ use crate::ui::{
     HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, Screen, enter, focus_ring, touch, window_controls,
 };
 
+pub(in crate::ui) mod defaults;
+mod model_picker;
 mod prices;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -62,6 +65,8 @@ pub(in crate::ui) struct Modal {
 struct Open {
     /// The category drawn last, which the scroll is of.
     drawn: Option<Category>,
+    /// The list of the models open in 「既定」.
+    picker: Option<Picker>,
 }
 
 impl Root {
@@ -127,6 +132,7 @@ impl Root {
     pub(in crate::ui) fn sync_settings_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let category = self.settings.category();
         let left = self.focus.is_focused(window) || self.settings_focused(window, cx);
+        let covered = self.dialog_open() || self.palette.is_some();
         let modal = &mut self.settings.modal;
         let Some(open) = &mut modal.open else {
             if let Some(opener) = modal.opener.take().filter(|_| left) {
@@ -141,6 +147,9 @@ impl Root {
             modal.opener = Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
             window.focus(&self.focus, cx);
         }
+        if another || covered {
+            open.picker = None;
+        }
         if another {
             self.top_of_settings(cx);
         }
@@ -150,6 +159,9 @@ impl Root {
     pub(in crate::ui) fn escape_settings_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.settings_modal_open() {
             return false;
+        }
+        if self.close_model_picker(window, cx) {
+            return true;
         }
         // The IME's own, if it did not take it.
         if self.settings_inputs().any(|input| input.read(cx).is_composing()) {
@@ -176,7 +188,11 @@ impl Root {
         if !self.settings_modal_open() || self.dialog_open() || self.palette.is_some() || self.menu.is_some() {
             return false;
         }
+        self.close_model_picker(window, cx);
         round_until(back, window, cx, |window, cx| self.settings_focused(window, cx));
+        if let Some(stop) = self.settings.stops.focused_stop(window) {
+            reveal(stop.bounds(), &stop.within);
+        }
         focus_ring::moved_by_key(window, cx);
         self.write_heading_tabbed(window, cx);
         true
@@ -417,11 +433,8 @@ fn category(row: &Row, on: bool, page: &Page, cx: &Context<Root>) -> AnyElement 
             .px(px(10.))
             .rounded(px(RADIUS_LG))
             .cursor_pointer()
-            .when_else(
-                on,
-                |b| b.bg(SURFACE_RAISED()).font_weight(FontWeight::MEDIUM),
-                |b| b.hover_now(|b| b.bg(SURFACE_HOVER())),
-            )
+            .when(on, |b| b.bg(SURFACE_RAISED()).font_weight(FontWeight::MEDIUM))
+            .hover_now(|b| if on { b } else { b.bg(SURFACE_HOVER()) })
             .child(icon(row.icon, 16., color))
             .child(div().flex_1().min_w_0().truncate().child(name))
             .when(page.narrow, |b| b.child(icon("chevron-right", 16., MUTED_FG()))),

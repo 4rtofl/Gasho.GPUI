@@ -1014,6 +1014,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         Category::Codex => return agent_cards(page, CODEX, cx),
         Category::Antigravity => return agent_cards(page, ANTIGRAVITY, cx),
         Category::Qwen => return agent_cards(page, QWEN, cx),
+        Category::Defaults => return trial::default_sections(page, cx),
         _ => {}
     }
     let mut shown = Vec::new();
@@ -4063,7 +4064,7 @@ mod screen_tests {
                 let server = json!({"version": "1.0.0", "defaultModel": default_model});
                 live.machines.server = Some(serde_json::from_value(server).unwrap());
                 live.machines.list = serde_json::from_value(json!([machine])).unwrap();
-                nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send)
+                nav::agent_rows(live)
                     .into_iter()
                     .find(|row| row.id == Category::Claude)
                     .expect("its row")
@@ -4481,7 +4482,8 @@ mod screen_tests {
     }
 
     // gasho-web's `EffortTabs` are radios: the one picked takes the focus, and the arrows pick the next or the one
-    // before, round the ends, the focus staying on the tabs.
+    // before, round the ends, the focus staying on the tabs. Gasho Canary's have no 既定 (`modal::tests`).
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_arrows_pick_an_effort_level_and_the_focus_stays_on_the_tabs() {
         let (url, next) = crate::ui::test_hub::ws_hub(&["defaultEffort.set"]);
@@ -4556,7 +4558,9 @@ mod screen_tests {
     }
 
     // 4rtofl/Gasho.Epic#524: the card of Effort shows once there are levels to pick, or the model saved has none, which
-    // it then says while no effort is saved; with no models listed and none saved, there is no card.
+    // it then says while no effort is saved; with no models listed and none saved, there is no card. Gasho Canary has no
+    // cards (`modal::tests`).
+    #[cfg(not(feature = "canary"))]
     #[gpui::test]
     fn the_effort_s_card_shows_its_levels_or_says_the_model_has_none(app: &mut TestAppContext) {
         let models = json!([

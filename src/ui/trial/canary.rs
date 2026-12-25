@@ -13,7 +13,7 @@ use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElemen
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{Settings, item_look, modal};
+use super::super::settings::{Page, Settings, item_look, modal};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{Detail, Live, Root, Route, SidebarState, dialogs, question_bubble, scheduled, touch, week_pace};
 
@@ -220,4 +220,14 @@ pub(in crate::ui) fn tab_settings_modal(
 
 pub(in crate::ui) fn settings_modal(root: &Root, live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
     modal::render(root, live, cx)
+}
+
+/// Among them, what the agents' new sessions start with is in one category…
+pub(in crate::ui) fn default_sections(page: &Page, cx: &Context<Root>) -> Vec<Div> {
+    modal::defaults::sections(page, cx)
+}
+
+/// …whose list of models takes the keys while it is open.
+pub(in crate::ui) fn model_picker_key(root: &mut Root, key: &str, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.model_picker_key(key, window, cx)
 }

@@ -540,6 +540,107 @@ fn a_change_answered_after_they_closed_is_told_as_they_open_again(app: &mut Test
     at(cx, "claude-effort-error");
 }
 
+// What Gasho's cards show too, by the shared tests (`super::super::screen_tests`, `nav::tests`).
+
+/// The window with `models` of Codex's and `saved` as its defaults, which it draws.
+fn keep_of_codex(root: &Entity<Root>, cx: &mut VisualTestContext, models: &Value, saved: Value) {
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let mut machine = machine();
+        machine["agents"]["codex"]["models"] = models.clone();
+        let mut server = unset();
+        server["agentDefaults"]["codex"] = saved;
+        live.machines.server = Some(serde_json::from_value(server).expect("a server"));
+        live.machines.list = serde_json::from_value(json!([machine])).expect("a machine");
+        cx.notify();
+    });
+    settle(root, cx);
+}
+
+#[gpui::test]
+fn the_effort_levels_are_those_of_the_model_or_it_is_said_that_it_has_none(app: &mut TestAppContext) {
+    let (root, cx) = window(app, unset());
+    open_defaults(&root, cx);
+    let models = json!([
+        {"id": "neon", "name": "Neon", "efforts": ["low", "high"]},
+        {"id": "flash", "name": "Flash", "efforts": []}
+    ]);
+    // What is drawn of: the tabs, why there are none, and why what is saved is not used.
+    let mut drawn_of = |models: &Value, saved: Value| {
+        keep_of_codex(&root, cx, models, saved);
+        ["codex-effort-bar", "codex-no-effort", "codex-problem-0"].map(|selector| drawn(cx, selector).is_some())
+    };
+    assert_eq!(
+        drawn_of(&models, json!({"model": "neon", "effort": "high"})),
+        [true, false, false]
+    );
+    assert_eq!(drawn_of(&models, json!({"model": "flash"})), [false, true, false]);
+    assert_eq!(
+        drawn_of(&models, json!({"model": "flash", "effort": "low"})),
+        [false, false, true],
+        "said once"
+    );
+    assert_eq!(drawn_of(&json!([]), json!({})), [false; 3], "no model is listed yet");
+}
+
+#[gpui::test]
+fn the_arrows_pick_the_next_effort_level_round_the_ends(app: &mut TestAppContext) {
+    let mut server = unset();
+    server["defaultEffort"] = json!("low");
+    let (root, cx) = window(app, server);
+    let sent = hub(&root, cx, DEFAULTS);
+    open_defaults(&root, cx);
+    let tabs = root.read_with(cx, |root, cx| root.settings.stops.get("claude-effort-tabs", cx));
+    cx.update(|window, cx| window.focus(&tabs, cx));
+    settle(&root, cx);
+    for (key, effort) in [("up", "max"), ("down", "medium"), ("right", "medium")] {
+        press_and_let_go(&root, cx, key);
+        let change = sent();
+        assert_eq!(change["effort"], effort, "{key}");
+        assert!(cx.update(|window, _| tabs.is_focused(window)), "{key}");
+        // It is not kept: what is picked is still low.
+        answer(&root, cx, &change, json!({"ok": false, "error": "書けませんでした"}));
+    }
+}
+
+#[gpui::test]
+fn the_defaults_fit_a_wide_window_and_a_narrow_one(app: &mut TestAppContext) {
+    let (root, cx) = window(app, unset());
+    open_defaults(&root, cx);
+    let models = json!([{
+        "id": "long", "name": "GPT-6.2 とても長い名前のモデル（Preview・2026-12-25・考える時間を長くしたもの）",
+        "efforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+    }]);
+    keep_of_codex(&root, cx, &models, json!({"model": "long", "effort": "ultra"}));
+    for width in [1400., 480.] {
+        cx.simulate_resize(size(px(width), px(900.)));
+        settle(&root, cx);
+        let page = at(cx, "settings-modal-page");
+        for part in [
+            "default-agent-tabs",
+            "claude-model",
+            "claude-effort-bar",
+            "codex-model",
+            "codex-effort-bar",
+        ] {
+            let part_at = at(cx, part);
+            assert!(
+                part_at.left() >= page.left() && part_at.right() <= page.right(),
+                "{part} at {width}px: {part_at:?} in {page:?}"
+            );
+        }
+        for effort in ["none", "ultra"] {
+            let (tab, bar) = (
+                at(cx, &format!("codex-effort-tab-{effort}")),
+                at(cx, "codex-effort-bar"),
+            );
+            assert!(tab.right() <= bar.right(), "{effort} at {width}px: {tab:?} in {bar:?}");
+        }
+    }
+}
+
 // The keys.
 
 #[gpui::test]

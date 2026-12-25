@@ -31,8 +31,8 @@ use super::super::theme::{
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::super::{touch, trial};
 use super::{
-    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_model_name, offers, scrolled_page, sections,
-    shows_default_agent,
+    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_catalog, default_model_name, offers,
+    scrolled_page, sections, shows_default_agent,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,8 +46,10 @@ pub(in crate::ui) enum Category {
     Sidebar,
     Plugins,
     About,
-    /// Last, though listed first: a category's controls are known by its number here.
+    /// After the others, though listed first: a category's controls are known by its number here.
     General,
+    /// The agents' in one ([`Category::listed`]).
+    Defaults,
 }
 
 impl Category {
@@ -57,6 +59,15 @@ impl Category {
             CODEX => Self::Codex,
             QWEN => Self::Qwen,
             _ => Self::Antigravity,
+        }
+    }
+
+    /// The category its settings are listed in: the agents' are in one in the dialog the settings are in
+    /// ([`trial::SETTINGS_MODAL`]).
+    fn listed(self) -> Self {
+        match self {
+            Self::Claude | Self::Codex | Self::Antigravity | Self::Qwen if trial::SETTINGS_MODAL => Self::Defaults,
+            _ => self,
         }
     }
 
@@ -71,6 +82,8 @@ impl Category {
             Self::Codex => "既定のエージェント モデル Effort",
             Self::Antigravity => "既定のエージェント モデル Effort",
             Self::Qwen => "既定のエージェント モデル Effort 思考なし",
+            // Found by the agents' rows too (`Row::words`).
+            Self::Defaults => "既定のエージェント モデル Effort 価格",
             Self::Sidebar => {
                 "worktree の見出し 手で決めた状態 サイドバーの項目 並べ替え その他のツール はじめの並びに戻す"
             }
@@ -97,12 +110,13 @@ const VIOLET_700: u32 = 0x7008e7;
 const AGENTS_HEADING: &str = "新しいセッションの既定";
 
 /// The groups the categories are listed in, apart; the agents' under a heading of their own.
-const GROUPS: [(Option<&str>, &[Category]); 4] = [
+const GROUPS: [(Option<&str>, &[Category]); 5] = [
     (None, &[Category::General, Category::Display, Category::Notify]),
     (
         Some(AGENTS_HEADING),
         &[Category::Claude, Category::Codex, Category::Antigravity, Category::Qwen],
     ),
+    (Some("エージェント"), &[Category::Defaults]),
     (None, &[Category::Sidebar, Category::Plugins]),
     (None, &[Category::About]),
 ];
@@ -150,18 +164,13 @@ impl Nav {
     /// on a narrow one, as gasho-web's `shownCategory`.
     pub(super) fn shown<'a>(&self, rows: &'a [Row], narrow: bool) -> Option<&'a Row> {
         rows.iter()
-            .find(|row| Some(row.id) == self.category)
+            .find(|row| Some(row.id) == self.category.map(Category::listed))
             .or_else(|| rows.first().filter(|_| !narrow))
     }
 }
 
 /// The categories shown, in their order: those whose settings this Gasho server and its working servers have.
 pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_enter_send: bool) -> Vec<Row> {
-    let server = live.machines.server.as_ref();
-    let machines = &live.machines.list;
-    let default_agent = server
-        .and_then(|s| s.default_agent.as_deref())
-        .filter(|_| shows_default_agent(live));
     // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's, and
     // not on a device used by touch, whose return key always breaks the line.
     let general = (gasho_gpui::trial::CTRL_ENTER_SEND && !touch::on()).then(|| Row {
@@ -201,56 +210,11 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             words: String::new(),
         },
     ]);
-    if let Some(server) = server {
-        let model = default_model_name(machines, server.default_model.as_deref());
-        let effort = EFFORTS
-            .iter()
-            .find(|(id, ..)| Some(*id) == server.default_effort.as_deref())
-            .map(|(_, name, _)| *name);
-        rows.push(Row {
-            id: Category::Claude,
-            name: agent_name(CLAUDE),
-            icon: "square-terminal",
-            tile: ORANGE_700,
-            value: defaults_text(CLAUDE, model.as_deref(), effort),
-            default: default_agent == Some(CLAUDE),
-            scope: Some(EVERY_DEVICE),
-            words: String::new(),
-        });
-    }
-    if let Some(defaults) = server.and_then(|s| s.agent_defaults.as_ref()) {
-        rows.extend(
-            OTHER_AGENTS
-                .into_iter()
-                .filter(|agent| offers(machines, agent))
-                .map(|agent| {
-                    let saved = defaults.get(agent);
-                    let model = saved.and_then(|saved| saved.model.as_deref());
-                    let effort = saved.and_then(|saved| saved.effort.as_deref());
-                    let models = agent_models(machines, agent);
-                    let listed = models.iter().find(|m| Some(m.id.as_str()) == model);
-                    let levels = agent_efforts(&models, model);
-                    let effort = if listed.is_some_and(|m| m.efforts.is_empty()) {
-                        Some("Effort なし")
-                    } else {
-                        effort.filter(|effort| levels.contains(effort)).map(agent_effort_name)
-                    };
-                    Row {
-                        id: Category::of_agent(agent),
-                        name: agent_name(agent),
-                        icon: "code-xml",
-                        tile: match agent {
-                            ANTIGRAVITY => INDIGO_600,
-                            QWEN => VIOLET_700,
-                            _ => EMERALD_700,
-                        },
-                        value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort),
-                        default: default_agent == Some(agent),
-                        scope: Some(EVERY_DEVICE),
-                        words: String::new(),
-                    }
-                }),
-        );
+    let agents = agent_rows(live);
+    if trial::SETTINGS_MODAL {
+        rows.extend(defaults_row(&agents, live));
+    } else {
+        rows.extend(agents);
     }
     let items = super::items::summary(live);
     if items.is_some() || headings(live).is_some() {
@@ -306,6 +270,98 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         words: String::new(),
     });
     rows
+}
+
+/// The rows of the agents' categories: Claude Code's, and those of the agents some working server can start.
+pub(super) fn agent_rows(live: &Live) -> Vec<Row> {
+    let server = live.machines.server.as_ref();
+    let machines = &live.machines.list;
+    let default_agent = server
+        .and_then(|s| s.default_agent.as_deref())
+        .filter(|_| shows_default_agent(live));
+    let mut rows = Vec::new();
+    if let Some(server) = server {
+        let model = default_model_name(machines, server.default_model.as_deref());
+        let effort = EFFORTS
+            .iter()
+            .find(|(id, ..)| Some(*id) == server.default_effort.as_deref())
+            .map(|(_, name, _)| *name);
+        rows.push(Row {
+            id: Category::Claude,
+            name: agent_name(CLAUDE),
+            icon: "square-terminal",
+            tile: ORANGE_700,
+            value: defaults_text(CLAUDE, model.as_deref(), effort),
+            default: default_agent == Some(CLAUDE),
+            scope: Some(EVERY_DEVICE),
+            words: String::new(),
+        });
+    }
+    if let Some(defaults) = server.and_then(|s| s.agent_defaults.as_ref()) {
+        rows.extend(
+            OTHER_AGENTS
+                .into_iter()
+                .filter(|agent| offers(machines, agent))
+                .map(|agent| {
+                    let saved = defaults.get(agent);
+                    let model = saved.and_then(|saved| saved.model.as_deref());
+                    let effort = saved.and_then(|saved| saved.effort.as_deref());
+                    let models = agent_models(machines, agent);
+                    let listed = models.iter().find(|m| Some(m.id.as_str()) == model);
+                    let levels = agent_efforts(&models, model);
+                    let effort = if listed.is_some_and(|m| m.efforts.is_empty()) {
+                        Some("Effort なし")
+                    } else {
+                        effort.filter(|effort| levels.contains(effort)).map(agent_effort_name)
+                    };
+                    Row {
+                        id: Category::of_agent(agent),
+                        name: agent_name(agent),
+                        icon: "code-xml",
+                        tile: match agent {
+                            ANTIGRAVITY => INDIGO_600,
+                            QWEN => VIOLET_700,
+                            _ => EMERALD_700,
+                        },
+                        value: defaults_text(agent, listed.map(|m| m.name.as_str()).or(model), effort),
+                        default: default_agent == Some(agent),
+                        scope: Some(EVERY_DEVICE),
+                        words: String::new(),
+                    }
+                }),
+        );
+    }
+    rows
+}
+
+/// 「既定」, in the place of `agents`, their rows: found by all these are, and by the names of the models to pick. None
+/// where they are none.
+fn defaults_row(agents: &[Row], live: &Live) -> Option<Row> {
+    if agents.is_empty() {
+        return None;
+    }
+    let machines = &live.machines.list;
+    let words = (agents.iter())
+        .flat_map(|row| [row.name, &row.value, row.id.words()].map(str::to_owned))
+        .chain(default_catalog(machines).into_iter().flatten().map(|m| m.display_name))
+        .chain(
+            (OTHER_AGENTS.into_iter())
+                .filter(|agent| offers(machines, agent))
+                .flat_map(|agent| agent_models(machines, agent))
+                .map(|m| m.name.clone()),
+        )
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(Row {
+        id: Category::Defaults,
+        name: "既定",
+        icon: "bot",
+        tile: ORANGE_700,
+        value: String::new(),
+        default: false,
+        scope: Some(EVERY_DEVICE),
+        words,
+    })
 }
 
 /// What a row says of an agent's default model and effort level: both its own, the agent's own default.
@@ -1091,10 +1147,14 @@ mod tests {
             (Category::Sidebar, vec![key(Section::Headings)]),
             (Category::About, vec![key(Section::Versions)]),
         ];
-        // Gasho offers no Qwen Code (the trial feature qwen-code), and so has no category of it.
+        // Gasho offers no Qwen Code (the trial feature qwen-code), and so has no category of it. Gasho Canary's settings
+        // have the agents in one, without cards (`modal::tests`).
         let shown: Vec<_> = (shown.into_iter())
             .filter(|(category, _)| gasho_gpui::trial::offers_agent(QWEN) || !matches!(category, Category::Qwen))
+            .filter(|(category, _)| category.listed() == *category)
             .collect();
+        // A card's padding is 16px on each side, and its border, which Gasho Canary's has none of, 1px.
+        let beside = if trial::SETTINGS_MODAL { 32. } else { 34. };
         for width in [2464., 480.] {
             cx.simulate_resize(size(px(width), px(1400.)));
             for (category, cards) in &shown {
@@ -1109,9 +1169,8 @@ mod tests {
                         card.right() <= px(width),
                         "{name}'s card runs out of the window in {at}"
                     );
-                    // The card's border and padding are 1px and 16px on each side.
                     if let Some(body) = cx.debug_bounds(format!("settings-body-{name}").leak()) {
-                        assert_eq!(body.size.width, card.size.width - px(34.), "{name}'s body in {at}");
+                        assert_eq!(body.size.width, card.size.width - px(beside), "{name}'s body in {at}");
                     } else {
                         assert!(name.starts_with("default-agent-"), "{name}'s body is not drawn in {at}");
                     }
@@ -1370,7 +1429,6 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
-                let (size, notify) = (root.chat_text_size, root.notify.clone());
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
@@ -1390,17 +1448,13 @@ mod tests {
                     live.machines.server = Some(
                         serde_json::from_value(json!({"version": "1.0.0", "agentDefaults": {"codex": saved}})).unwrap(),
                     );
-                    let row = categories(live, size, &notify, false)
+                    let row = agent_rows(live)
                         .into_iter()
                         .find(|row| row.id == Category::Codex)
                         .map(|row| row.value);
                     assert_eq!(row.as_deref(), Some(value), "{saved}");
                 }
-                assert!(
-                    categories(live, size, &notify, false)
-                        .iter()
-                        .all(|row| row.id != Category::Qwen)
-                );
+                assert!(agent_rows(live).iter().all(|row| row.id != Category::Qwen));
                 // Qwen Code's row comes last of the agents' (here after Codex's), on gasho-web's violet-700 tile, in
                 // Gasho Canary; Gasho has no Qwen Code (the trial feature qwen-code), though gasho-daemon tells of it.
                 live.machines.list[0].agents.insert(
@@ -1416,7 +1470,7 @@ mod tests {
                     }}))
                     .unwrap(),
                 );
-                let rows = categories(live, size, &notify, false);
+                let rows = agent_rows(live);
                 if !cfg!(feature = "canary") {
                     assert!(rows.iter().all(|row| row.id != Category::Qwen));
                     return;

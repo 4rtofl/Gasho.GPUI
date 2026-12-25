@@ -16,7 +16,7 @@ use gpui::{
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
-use super::super::settings::Settings;
+use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::{Detail, Live, Root, Route, Screen, SidebarState, sidebar, tooltip};
 
@@ -193,4 +193,13 @@ pub(in crate::ui) fn tab_settings_modal(_: &mut Root, _back: bool, _: &mut Windo
 
 pub(in crate::ui) fn settings_modal(_: &Root, _: &Live, _: &Context<Root>) -> Option<AnyElement> {
     None
+}
+
+/// Nor is there a category of all the agents' defaults: each has its own.
+pub(in crate::ui) fn default_sections(_: &Page, _: &Context<Root>) -> Vec<Div> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn model_picker_key(_: &mut Root, _key: &str, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
 }
