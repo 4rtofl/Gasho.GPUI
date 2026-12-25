@@ -9,7 +9,7 @@ use std::path::Path;
 
 use super::formats::{Contents, Format, kind};
 use super::local::{downloads_of, is_program, keep, keep_in, local_name, place_among, sweep};
-use super::{MAX_BYTES, TOO_LARGE, format_for};
+use super::{MAX_BYTES, TOO_LARGE, format_for, too_large};
 
 // Condition 3, whose list is the same on every OS.
 #[test]
@@ -38,6 +38,8 @@ fn a_file_the_os_would_run_is_a_program_whatever_its_case_or_what_follows_its_na
         "a.au3",
         "a.rbw",
         "a.wsb",
+        "a.deskthemepack",
+        "a.ppkg",
         "report.pdf.exe",
         // Windows drops what ends these names as it saves them.
         "a.exe.",
@@ -298,6 +300,21 @@ fn a_text_too_large_is_said_to_be_and_how_large_one_is_shown() {
     assert!(other.starts_with("この形式の中身は表示できません"), "{other}");
 }
 
+// 50 MB is no limit of a format that reads less.
+#[test]
+fn a_file_larger_than_its_format_reads_is_told_the_format_s_own_limit() {
+    let json = Format {
+        id: "json",
+        takes: |_| true,
+        max_bytes: 10 * 1024 * 1024,
+        too_large: "10MB まで",
+        read: |_| Contents::Unknown,
+    };
+    for size in [json.max_bytes + 1, MAX_BYTES + 1] {
+        assert_eq!(too_large(&json, "a.json", size), "10MB まで", "{size}");
+    }
+}
+
 #[test]
 fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     let read = |bytes: &[u8]| (Format::by_id("text").unwrap().read)(bytes.to_vec());
@@ -307,6 +324,9 @@ fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     assert_eq!(kind("a.tar.gz"), "GZ ファイル");
     assert_eq!(kind("Makefile"), "ファイル");
     assert_eq!(kind("第 1 章. はじめに"), "ファイル");
+    // 「1 ファイル」 would tell how many there are.
+    assert_eq!(kind("server.log.1"), "ファイル");
+    assert_eq!(kind("a.7z"), "7Z ファイル");
 }
 
 /// What reads a file apart from the app: conditions 5, 6 and 7. The app itself, started to read one, is tried in
@@ -449,7 +469,8 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, TestAppContext, VisualTestContext, point, px, size,
+        Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
+        VisualTestContext, Window, point, px, size,
     };
     use serde_json::json;
 
@@ -461,7 +482,7 @@ mod window {
     use super::super::super::window_controls;
     use super::super::super::{INPUT, PALETTE, Root, Screen, SidePanel};
     use super::super::reader::READER;
-    use super::super::{MAX_BYTES, Stage, TextPane};
+    use super::super::{MAX_BYTES, Stage, TextPane, text_focused};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -631,7 +652,8 @@ mod window {
     fn copied(cx: &mut VisualTestContext) -> Option<String> {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
         cx.simulate_keystrokes("ctrl-c");
-        cx.read_from_clipboard().and_then(|item| item.text())
+        // An item of an empty text has none.
+        cx.read_from_clipboard().map(|item| item.text().unwrap_or_default())
     }
 
     fn close(root: &Entity<Root>, cx: &mut VisualTestContext) {
@@ -712,6 +734,33 @@ mod window {
         assert!(cx.did_prompt_for_new_path());
     }
 
+    // The conversation says what came of either, and the Viewer what came of its own file.
+    #[test]
+    fn what_came_of_another_file_is_not_said_under_the_one_open() {
+        let hub = hub(&[("a.zip", "PK"), ("b.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "file-viewer-save");
+        close(&root, cx);
+
+        sent(&root, cx, "/repo/b.zip");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "file-viewer-open-elsewhere");
+        let file = cx.opened_path().expect("the OS is asked to open it");
+        let folder = file.parent().unwrap();
+        let saved = folder.join("saved.zip");
+        cx.simulate_new_path_selection(|_| Some(saved.clone()));
+        redraw(&root, cx);
+        let said = format!("保存しました: {}", saved.display());
+        let notice = root.read_with(cx, |root, _| root.detail_ref().unwrap().notice.clone());
+        assert_eq!(notice.as_deref(), Some(said.as_str()));
+        let _ = std::fs::remove_dir_all(folder);
+        assert!(drawn(cx, "file-viewer"));
+        assert!(!drawn(cx, format!("file-viewer-outcome {said}").leak()));
+    }
+
     // As an image's (`tab_stops/conversation_tests.rs`): the Viewer takes the keys as it opens, Tab goes round its buttons
     // alone, and as it closes the file it was opened from has the keys again.
     #[test]
@@ -779,6 +828,67 @@ mod window {
                 && b.ground & 0xff == 0xff
         });
         assert!(opaque, "{stage:?} in {boxes:?}");
+    }
+
+    // What holds the box had no room for it and for what is under it, and scrolled along with the text.
+    #[test]
+    fn in_a_low_window_the_text_scrolls_alone_with_what_is_under_it_in_view() {
+        let mut app = TestAppContext::single();
+        let text: Vec<String> = (1..=300).map(|i| format!("{i} 行目")).collect();
+        let (_hub, root, cx) = text_open(&mut app, "log.txt", &text.join("\n"));
+        cx.simulate_resize(size(px(720.), px(260.)));
+        redraw(&root, cx);
+        let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
+        let save = cx.debug_bounds("file-viewer-save").expect("the button is drawn");
+        assert!(save.bottom() <= px(260.), "{save:?}");
+        cx.simulate_event(ScrollEvent {
+            position: stage.center(),
+            delta: ScrollDelta::Lines(point(0., -3.)),
+            ..Default::default()
+        });
+        redraw(&root, cx);
+        assert!(scrolled(&root, cx) > px(0.), "the text scrolls");
+        assert_eq!(cx.debug_bounds("file-viewer-stage"), Some(stage), "the box stays");
+    }
+
+    // The palette opens over the Viewer by its keys, and gives them back as it closes: to the control or the text that
+    // had them, from which the Viewer's own go on.
+    #[test]
+    fn the_palette_closed_over_the_viewer_gives_it_the_keys_back() {
+        let mut app = TestAppContext::single();
+        let text: Vec<String> = (1..=300).map(|i| format!("{i} 行目")).collect();
+        let (_hub, root, cx) = text_open(&mut app, "log.txt", &text.join("\n"));
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        let palette = |cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes("ctrl-k");
+            settle(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+            cx.simulate_keystrokes("ctrl-k");
+            settle(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+            assert!(drawn(cx, "file-viewer"));
+        };
+        palette(cx);
+        assert_eq!(at(&root, cx), "viewer:close", "as it opened");
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:wrap");
+        palette(cx);
+        assert_eq!(at(&root, cx), "viewer:wrap");
+        cx.simulate_keystrokes("down");
+        redraw(&root, cx);
+        assert!(scrolled(&root, cx) > px(0.), "the arrows scroll the text");
+
+        click(&root, cx, "file-viewer-text");
+        palette(cx);
+        let focused = |root: &Root, window: &Window| text_focused(root.detail_ref().unwrap(), window);
+        assert!(
+            cx.update(|window, cx| focused(root.read(cx), window)),
+            "the text pressed"
+        );
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "Esc closes the Viewer");
     }
 
     // Condition 3.
@@ -1147,6 +1257,26 @@ mod window {
             tooltip::said_over(cx, "file-viewer-close").map(|(said, _)| said),
             Some("閉じる（Esc）".to_owned())
         );
+    }
+
+    // The Viewer opens by itself once the panel has read a file, wherever the pointer rests by then.
+    #[test]
+    fn a_tooltip_shown_as_the_viewer_opens_is_not_left_over_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        sent(&root, cx, "/repo/a.zip");
+        let chip = cx.debug_bounds("sent-file-chip").expect("the chip is drawn").center();
+        cx.simulate_mouse_move(chip, None, Modifiers::none());
+        cx.executor().advance_clock(Duration::from_millis(600));
+        cx.run_until_parked();
+        assert!(drawn(cx, "tooltip"));
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/b.zip".into(), "b.zip".into(), None, cx);
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        assert!(!drawn(cx, "tooltip"));
     }
 
     // The button that lists the messages sent comes over the conversation read to its end, and is not drawn over the
