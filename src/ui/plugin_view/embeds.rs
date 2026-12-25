@@ -28,21 +28,35 @@ use super::{PluginView, Views, plugin};
 pub(super) enum Errand {
     /// Asks gasho-hub for a page of its conversation.
     Read(ClientToHub),
-    /// Sends the message of this number from the conversation, its session switched to what was picked for it with
-    /// `switches`.
+    /// Sends the message from the conversation, its session switched to what was picked for it with `switches`.
     Send {
         from: Sender,
-        n: u64,
-        text: String,
+        message: Message,
         switches: bool,
     },
     /// What the session is switched to with the next message picked.
     Switch(SessionRef, Pick),
     /// Stops the session of the conversation.
     Interrupt(Sender),
+    /// Of the messages to the session that may not have been sent, puts the oldest back in the view's message box, or
+    /// forgets it.
+    PutBack(SessionRef),
+    ForgetUnsent(SessionRef),
     OpenSession(SessionRef),
     /// Opens the worktree of this key.
     OpenWorktree(String),
+}
+
+/// A message sent from a view.
+#[derive(Clone)]
+pub(super) struct Message {
+    /// Its number in its conversation.
+    n: u64,
+    pub(super) text: String,
+    /// How many entries the conversation had when it was sent.
+    pub(super) after: u64,
+    /// When it was sent (ms).
+    pub(super) at: f64,
 }
 
 /// The conversation of a view something is sent from. The view may show another by the time it is answered, of another
@@ -74,8 +88,8 @@ struct FromView {
     instance: String,
     plugin: String,
     from: Sender,
-    /// The message and its number; none for the session stopped.
-    message: Option<(u64, String)>,
+    /// None for the session stopped.
+    message: Option<Message>,
     /// What was picked as it was sent.
     picks: Picks,
 }
@@ -321,15 +335,19 @@ impl PluginView {
             return;
         }
         let text = text.trim().to_owned();
-        let n = talk.send(text.clone());
+        let message = Message {
+            n: talk.send(text.clone()),
+            text,
+            after: talk.transcript().total,
+            at: gasho_gpui::usage::now_ms(),
+        };
         let from = Sender::of(talk);
         drop(kept);
         input.update(cx, |input, cx| input.set_text("", cx));
         let switches = self.has_pickers();
         cx.emit(Said::Errand(Errand::Send {
             from,
-            n,
-            text,
+            message,
             switches,
         }));
     }
@@ -338,6 +356,14 @@ impl PluginView {
         let from = self.kept.talk.borrow().as_ref().map(Sender::of);
         if let Some(from) = from {
             cx.emit(Said::Errand(Errand::Interrupt(from)));
+        }
+    }
+
+    /// Has `errand` done to the messages that may not have been sent to the session of its conversation.
+    pub(super) fn of_unsent(&mut self, errand: fn(SessionRef) -> Errand, cx: &mut Context<Self>) {
+        let session = (self.kept.talk.borrow().as_ref()).map(|talk| talk.session.clone());
+        if let Some(session) = session {
+            cx.emit(Said::Errand(errand(session)));
         }
     }
 
@@ -355,7 +381,7 @@ impl PluginView {
     fn message_said(
         &mut self,
         from: &Sender,
-        message: Option<&(u64, String)>,
+        message: Option<&Message>,
         result: &CommandResult,
         cx: &mut Context<Self>,
     ) -> Option<String> {
@@ -364,7 +390,7 @@ impl PluginView {
         let mut kept = self.kept.talk.borrow_mut();
         let talk = from.among(&mut kept);
         let goes_on = talk.is_some();
-        let Some((n, text)) = message else {
+        let Some(Message { n, text, .. }) = message else {
             if let Some(talk) = talk.filter(|_| !result.ok) {
                 let why = result.error.clone().unwrap_or_else(|| "止められませんでした。".into());
                 talk.say(why, true);
@@ -611,6 +637,10 @@ impl Root {
         for sent in live.plugin_views.sends.0.values_mut() {
             if sent.from.session == from {
                 sent.from.session = to.clone();
+                if let Some(message) = &mut sent.message {
+                    // Looked for in the new conversation from its first entry.
+                    message.after = 0;
+                }
             }
         }
         let views: Vec<_> = live.plugin_views.all().cloned().collect();
@@ -662,6 +692,7 @@ impl Root {
             }
             view.update(cx, |_, cx| cx.notify());
         }
+        self.tell_unsent(cx);
     }
 
     /// The plugins or the working servers changed: the views that show sessions and worktrees are drawn again.
@@ -675,21 +706,28 @@ impl Root {
         }
     }
 
-    /// The connection to gasho-hub ended: what was sent from the views has no answer to come.
-    pub(super) fn plugin_sends_lost(&mut self, cx: &mut Context<Self>) {
+    /// The connection to gasho-hub ended: what was sent from the views has no answer to come, and may have been sent.
+    pub(in crate::ui) fn plugin_sends_lost(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
+        let mut lost = Vec::new();
         for sent in std::mem::take(&mut live.plugin_views.sends.0).into_values() {
-            if let (Some(view), Some((n, _))) = (live.plugin_views.get(&sent.instance), sent.message) {
+            let Some(message) = sent.message else { continue };
+            if let Some(view) = live.plugin_views.get(&sent.instance) {
                 view.update(cx, |view, cx| {
                     if let Some(talk) = sent.from.among(&mut view.kept.talk.borrow_mut()) {
-                        talk.unanswered(n);
+                        talk.unanswered(message.n);
                     }
                     cx.notify();
                 });
             }
+            lost.push((sent.from.session, message));
         }
         for view in live.plugin_views.all() {
             view.read(cx).lose_talk();
+        }
+        if !lost.is_empty() {
+            lost.sort_by(|(_, a), (_, b)| a.at.total_cmp(&b.at).then(a.n.cmp(&b.n)));
+            self.keep_unsent(lost, cx);
         }
     }
 
@@ -720,10 +758,11 @@ impl Root {
                     }
                 }
             }
+            Errand::PutBack(session) => self.put_back_in_view(view, &session, cx),
+            Errand::ForgetUnsent(session) => self.forget_unsent(&session, cx),
             Errand::Send {
                 from,
-                n,
-                text,
+                message,
                 switches,
             } => {
                 let via = Some(view.read(cx).key.plugin.clone());
@@ -738,9 +777,14 @@ impl Root {
                     .map_or_else(Switches::default, |(machine, session)| {
                         pickers::switches(machine, session, &picks)
                     });
-                let message = Some((n, text.clone()));
-                self.send_from_view(view, from, message, picks, cx, |request_id, machine, session_id| {
-                    ClientToHub::SessionInput {
+                let text = message.text.clone();
+                self.send_from_view(
+                    view,
+                    from,
+                    Some(message),
+                    picks,
+                    cx,
+                    |request_id, machine, session_id| ClientToHub::SessionInput {
                         request_id,
                         machine,
                         session_id,
@@ -753,8 +797,8 @@ impl Root {
                         agent_effort: switches.own.effort,
                         files: None,
                         via,
-                    }
-                });
+                    },
+                );
             }
             Errand::Interrupt(from) => {
                 self.send_from_view(
@@ -801,7 +845,7 @@ impl Root {
         &mut self,
         view: &Entity<PluginView>,
         from: Sender,
-        message: Option<(u64, String)>,
+        message: Option<Message>,
         picks: Picks,
         cx: &mut Context<Self>,
         make: impl FnOnce(String, String, String) -> ClientToHub,
@@ -891,6 +935,11 @@ impl Root {
             | HubToClient::TranscriptAppend {
                 machine, session_id, ..
             } => (machine, session_id),
+            // It changes no working server, and the row of the session says it.
+            HubToClient::Event { event } if event.event == "StopFailure" => {
+                self.embeds_changed(cx);
+                return false;
+            }
             _ => return false,
         };
         let views: Vec<_> = (live.plugin_views.open.values())
@@ -916,7 +965,9 @@ impl Root {
             });
         }
         let open_takes = open.is_some_and(|(older, start)| alone || page_of(message, older, start));
-        page && !open_takes && !live.at_work.takes(message)
+        let theirs = page && !open_takes && !live.at_work.takes(message);
+        self.settle_unsent(cx);
+        theirs
     }
 }
 

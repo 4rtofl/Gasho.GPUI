@@ -16,6 +16,7 @@ use gpui::{
 use super::super::dialogs::MENU_PRIORITY;
 use super::super::focus_ring::FocusRingExt;
 use super::super::icons::icon;
+use super::super::pickers::default_badge;
 use super::super::select::{end, step};
 use super::super::theme::*;
 use super::super::touch::{self, ScrollsDown as _};
@@ -28,6 +29,8 @@ pub(super) enum Choice {
         label: String,
         /// A second line.
         hint: Option<String>,
+        /// Whether it has the badge 「既定」 after its label, as the model the default stands for in the app's own list.
+        default: bool,
         icon: Option<String>,
         /// Whether it is on, of one of several to choose from: a room for that is at its left.
         check: Option<bool>,
@@ -240,16 +243,20 @@ impl Drawing {
         pick: &Rc<impl Fn(usize) -> Act + 'static>,
     ) -> AnyElement {
         let across = px(if as_menu { 10. } else { 8. });
-        let (label, hint, named, check, danger, enabled, picked) = match choice {
+        let ((label, badge), hint, named, check, danger, enabled, picked) = match choice {
             Choice::Item {
                 label,
                 hint,
+                default,
                 icon,
                 check,
                 danger,
                 enabled,
                 picked,
-            } => (label, hint, icon, check, danger, enabled, picked),
+            } => {
+                let badge = default.then(|| default_badge().debug_selector(move || format!("choice-default-{i}")));
+                ((label, badge), hint, icon, check, danger, enabled, picked)
+            }
             Choice::Heading(text) => {
                 return div()
                     .flex_none()
@@ -316,7 +323,14 @@ impl Drawing {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().when(faint, |b| b.opacity(0.4)).child(label))
+                        .child(div().when(faint, |b| b.opacity(0.4)).map(|b| {
+                            match badge {
+                                Some(badge) => (b.flex().items_center().gap_2())
+                                    .child(div().min_w_0().truncate().child(label))
+                                    .child(badge),
+                                None => b.child(label),
+                            }
+                        }))
                         .children(hint.map(|hint| div().tw_text_xs().text_color(MUTED_FG()).child(hint))),
                 )
                 .when(picked && check.is_none(), |row| {
