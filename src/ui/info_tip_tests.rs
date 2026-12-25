@@ -11,7 +11,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use gasho_gpui::launch::Launch;
-use gasho_gpui::state::ANTIGRAVITY;
+use gasho_gpui::state::CODEX;
 use gasho_gpui::usage::now_ms;
 use gasho_gpui::worktree;
 
@@ -40,8 +40,8 @@ fn machine() -> Value {
         "daemonVersion": "1.90.0", "canRemoveWorktree": true, "canReactions": true, "canAutomations": true,
         "canManageAccounts": true, "canAddApiAccount": true,
         "agents": {
-            "codex": {"canLaunch": true, "models": models},
-            "antigravity": {"canLaunch": true, "models": models}
+            "codex": {"canLaunch": true, "status": "available", "models": models},
+            "antigravity": {"canLaunch": true, "status": "available", "models": models}
         },
         "automations": [{
             "id": "a1", "name": "朝の確かめ", "enabled": true,
@@ -127,6 +127,12 @@ fn press(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
 fn show(root: &Entity<Root>, cx: &mut VisualTestContext, category: Category) {
     root.update(cx, |root, _| root.settings.nav.show(category));
     draw(root, cx);
+}
+
+/// Goes to a screen with no 「i」 of its own: one drawn is the dialog's.
+fn leave_the_settings(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    act(root, cx, |root, _, cx| root.go(Route::Accounts, cx));
+    assert_eq!(find(cx, "info-tip-mark"), None);
 }
 
 fn dialog_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
@@ -289,6 +295,7 @@ fn the_cards_of_the_settings_have_their_marks_but_the_versions() {
 fn the_dialog_naming_a_worktree_says_what_an_empty_name_does_and_has_no_mark() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
+    leave_the_settings(&root, cx);
     let feat = worktree::key("m1", "/repo-wt");
     act(&root, cx, |root, window, cx| root.open_worktree_name(&feat, window, cx));
     // One line of `text-sm`.
@@ -356,6 +363,7 @@ fn what_only_said_a_title_again_is_gone() {
 fn an_api_connection_s_url_is_told_in_its_field_and_where_its_key_is_kept_under_it() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
+    leave_the_settings(&root, cx);
     act(&root, cx, |root, window, cx| {
         root.inputs[API_URL] = cx.new(super::dialogs::account_add::api_url_field);
         root.open_account_add("m1", Provider::Api, window, cx);
@@ -371,6 +379,7 @@ fn an_api_connection_s_url_is_told_in_its_field_and_where_its_key_is_kept_under_
 fn what_is_asked_to_confirm_is_said_in_the_dialog() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
+    leave_the_settings(&root, cx);
     let feat = worktree::key("m1", "/repo-wt");
     let said = |cx: &mut VisualTestContext, what: &str| {
         assert!(at(cx, "confirm-says").size.height >= px(20.), "{what}");
@@ -419,7 +428,7 @@ fn the_registering_dialog_and_the_launch_form_have_their_marks() {
     assert!(bubble(cx, "launch-folder").is_some());
     // Only Claude Code trusts folders.
     act(&root, cx, |root, _, _| {
-        root.launcher_mut().expect("the form is open").agent = Some(ANTIGRAVITY)
+        root.launcher_mut().expect("the form is open").agent = Some(CODEX)
     });
     assert_eq!(find(cx, "info-tip-launch-folder"), None);
 }
