@@ -29,8 +29,8 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, KeyUpEvent, MouseDownEvent, MouseUpEvent, Pixels,
-    Rgba, SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
+    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, KeyUpEvent, Keystroke, MouseDownEvent,
+    MouseUpEvent, Pixels, Rgba, SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
@@ -98,8 +98,8 @@ pub(super) struct FileViewing {
     panel: Option<PanelFile>,
     /// How much the person had done ([`Acts`]) as the file panel was asked for its file.
     asked_after: usize,
-    /// The key pressed last while the Viewer was open, until it is let go of, or another or the mouse is pressed.
-    key: Option<String>,
+    /// What was pressed last while the Viewer was open, until its key is let go of, or another or the mouse is pressed.
+    key: Option<Keystroke>,
     /// The Viewer that was open, if one was, as the last click began but the second of a double click: its `stop`.
     clicked: Option<Arc<AtomicBool>>,
 }
@@ -507,10 +507,9 @@ impl Root {
         let Some(viewing) = self.detail_mut().map(|detail| &mut detail.file_viewing) else {
             return;
         };
-        let key = &event.keystroke.key;
         if viewing.open.is_some() {
-            viewing.key = Some(key.clone());
-        } else if viewing.key.as_ref() == Some(key) {
+            viewing.key = Some(event.keystroke.clone());
+        } else if viewing.key.as_ref() == Some(&event.keystroke) {
             cx.stop_propagation();
         } else {
             viewing.key = None;
@@ -519,7 +518,7 @@ impl Root {
 
     pub(super) fn key_let_go(&mut self, event: &KeyUpEvent, _: &mut Window, _: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
-            (detail.file_viewing.key).take_if(|key| *key == event.keystroke.key);
+            (detail.file_viewing.key).take_if(|pressed| pressed.key == event.keystroke.key);
         }
     }
 
