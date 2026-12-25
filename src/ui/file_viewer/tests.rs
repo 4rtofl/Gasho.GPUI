@@ -1301,16 +1301,33 @@ mod window {
         assert!(drawn(cx, "file-viewer"));
     }
 
-    // The second click comes to the Viewer the first opened, whatever of it is under the pointer there.
+    // The second click comes to the Viewer the first opened, whatever of it is under the pointer there, or to what was
+    // under the one the first closed: the 「×」 of the file panel is under its own.
     #[test]
-    fn the_second_click_of_a_double_click_on_a_file_presses_nothing_of_the_viewer() {
+    fn the_second_click_of_a_double_click_that_opens_or_closes_the_viewer_presses_nothing() {
         let mut app = TestAppContext::single();
         let (_hub, root, cx) = text_open(&mut app, "notes.txt", "hello");
-        let button = cx.debug_bounds("file-viewer-close").expect("it is drawn").center();
-        press(&root, cx, button, 2);
+        root.update(cx, |root, cx| {
+            root.open_panel(
+                SidePanel::File {
+                    path: "notes.txt".into(),
+                },
+                cx,
+            )
+        });
+        redraw(&root, cx);
+        let of_viewer = cx.debug_bounds("file-viewer-close").expect("it is drawn");
+        let of_panel = cx.debug_bounds("panel-close").expect("it is drawn");
+        let both = of_viewer.intersect(&of_panel);
+        assert!(!both.is_empty(), "{of_viewer:?}, {of_panel:?}");
+        press(&root, cx, both.center(), 2);
         assert!(drawn(cx, "file-viewer"));
-        press(&root, cx, button, 1);
+        press(&root, cx, both.center(), 1);
         assert!(!drawn(cx, "file-viewer"));
+        press(&root, cx, both.center(), 2);
+        assert!(drawn(cx, "panel-close"));
+        press(&root, cx, both.center(), 1);
+        assert!(!drawn(cx, "panel-close"));
     }
 
     // Gone back to, or once its session is opened again, the file is asked for by the panel alone.
@@ -1995,9 +2012,11 @@ mod window {
         click(&root, cx, "sent-file-chip");
         let collapsed = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.collapsed);
         let before = collapsed(cx);
-        // One at a time: down then up would come back to the worktree open.
+        // One at a time: down then up would come back to the worktree open. None is told to be let go of, as macOS does
+        // not tell of one pressed with ⌘.
         for key in ["ctrl-alt-down", "ctrl-alt-up", "ctrl-b"] {
-            press_and_let_go(&root, cx, key);
+            cx.simulate_keystrokes(key);
+            redraw(&root, cx);
             assert!(drawn(cx, "file-viewer"), "{key}");
             assert_eq!(collapsed(cx), before, "{key}");
         }

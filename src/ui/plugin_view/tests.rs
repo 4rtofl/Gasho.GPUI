@@ -730,8 +730,8 @@ fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContex
     }
 }
 
-/// 4rtofl/Gasho.Epic#1260: Esc closes the Viewer, and kept down, as it is easily, stops nothing under it. X11 has it told
-/// of as pressed again and again.
+/// 4rtofl/Gasho.Epic#1260: Esc closes the Viewer, and kept down, as it is easily, stops nothing under it. macOS and X11
+/// have it told of as pressed again and again.
 #[gpui::test]
 fn the_esc_that_closes_the_viewer_does_not_interrupt_the_agent_until_it_is_let_go_of(app: &mut TestAppContext) {
     let (root, cx, sent) = window(app);
