@@ -35,7 +35,11 @@ pub(in crate::ui) fn face(label: SharedString) -> Div {
         .child(label)
 }
 
-struct Tip(SharedString);
+struct Tip {
+    label: SharedString,
+    /// Of a part of the Viewer.
+    on_viewer: bool,
+}
 
 /// gpui puts a tooltip 1 to the right of the pointer and 1 below it, over the pointer: a browser's `title`, below it.
 const UNDER_POINTER: f32 = 20.;
@@ -44,22 +48,28 @@ const UNDER_POINTER: f32 = 20.;
 const MAX_WIDTH: f32 = 480.;
 
 impl Render for Tip {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let room = super::touch::room(window).width - px(16.);
-        div()
-            .pt(px(UNDER_POINTER))
-            .child(face(self.0.clone()).whitespace_normal().max_w(room.min(px(MAX_WIDTH))))
+        // gpui keeps one that has come until the pointer leaves its part, though the Viewer has opened over it.
+        let covered = !self.on_viewer && is_covered(cx);
+        div().when(!covered, |b| {
+            b.pt(px(UNDER_POINTER)).child(
+                face(self.label.clone())
+                    .whitespace_normal()
+                    .max_w(room.min(px(MAX_WIDTH))),
+            )
+        })
     }
 }
 
-/// Whether the Viewer of a file lies over the whole window. A tooltip comes by the bounds of its part, whatever lies over
-/// the part: one waiting to come as the Viewer opens (the pointer rested on the file for less than 500ms) would be drawn
-/// over the Viewer.
+/// Whether the Viewer of a file lies over the whole window, and nothing over it. A tooltip comes by the bounds of its
+/// part, whatever lies over the part: one waiting to come as the Viewer opens (the pointer rested on the file for less
+/// than 500ms) would be drawn over the Viewer.
 struct Covered(bool);
 
 impl Global for Covered {}
 
-/// Tells that the Viewer lies over the window, or no more: [`text`] says nothing then.
+/// Tells that the Viewer lies over the window (`covered`), or no more: [`text`] says nothing then.
 pub(in crate::ui) fn cover(covered: bool, cx: &mut App) {
     if covered != is_covered(cx) {
         cx.set_global(Covered(covered));
@@ -93,14 +103,16 @@ pub(in crate::ui) fn text_on_viewer(
     said(label.into(), true)
 }
 
-fn said(label: SharedString, on_viewer: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+/// [`text`] for a part that is drawn on the Viewer (`on_viewer`), as [`text_on_viewer`], or not.
+pub(in crate::ui) fn said(label: SharedString, on_viewer: bool) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
         if !on_viewer && is_covered(cx) {
             return cx.new(|_| Nothing).into();
         }
         #[cfg(all(test, target_os = "linux"))]
         SAID.set(Some(label.clone()));
-        cx.new(|_| Tip(label.clone())).into()
+        let label = label.clone();
+        cx.new(|_| Tip { label, on_viewer }).into()
     }
 }
 

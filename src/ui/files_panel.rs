@@ -402,7 +402,7 @@ impl Root {
     }
 
     pub(super) fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
-        trial::panel_file_asked(self, &path);
+        trial::panel_file_asked(self, &path, cx);
         self.open_panel(SidePanel::File { path }, cx);
     }
 
@@ -1848,7 +1848,34 @@ fn notice(text: impl Into<SharedString>, color: impl Tint) -> gpui::Div {
 
 /// The ways the text is shown, at the right of its line (gasho-web's `ViewToggle` and 折り返す).
 pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
+    view_options_of(files, format_toggle, None, cx)
+}
+
+/// [`view_options`] under a file open in the Viewer: the keys come to them as to its other buttons, among `stops`, and
+/// they are read on the dark it lays over the window, dark in every theme.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn view_options_on_viewer(
+    files: &Files,
+    format_toggle: bool,
+    stops: &Stops,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    view_options_of(files, format_toggle, Some(stops), cx)
+}
+
+fn view_options_of(
+    files: &Files,
+    format_toggle: bool,
+    viewer: Option<&Stops>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let wrap = files.wrap;
+    let on_viewer = viewer.is_some();
+    let (lit, muted, ground) = if on_viewer {
+        (rgba(0xfffffffa), rgba(0xffffffa1), rgba(0xffffff1a))
+    } else {
+        (FOREGROUND(), MUTED_FG(), SURFACE_RAISED())
+    };
     div()
         .ml_auto()
         .flex()
@@ -1866,7 +1893,7 @@ pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root
                         [(false, "表示", "eye"), (true, "テキスト", "code")].map(|(source, label, name)| {
                             let on = files.source == source;
                             let group = SharedString::from(format!("file-source-{source}"));
-                            div()
+                            let way = div()
                                 .id(("file-source", usize::from(source)))
                                 .debug_selector(move || format!("file-source-{}", usize::from(source)))
                                 .flex()
@@ -1875,34 +1902,51 @@ pub(super) fn view_options(files: &Files, format_toggle: bool, cx: &Context<Root
                                 .px_2()
                                 .py_1()
                                 .when(source, |b| b.border_l_1().border_color(border()))
-                                .text_color(rgb(if on { FOREGROUND() } else { MUTED_FG() }))
-                                .when(on, |b| b.bg(SURFACE_RAISED()))
+                                .text_color(if on { lit } else { muted })
+                                .when(on, |b| b.bg(ground))
                                 .cursor_pointer()
                                 .hover_group(group.clone())
-                                .hover_now(|b| b.text_color(FOREGROUND()))
+                                .hover_now(move |b| b.text_color(lit))
                                 .child(
-                                    icon(name, 14., rgb(if on { FOREGROUND() } else { MUTED_FG() }))
-                                        .group_hover_now(group, |icon| icon.text_color(FOREGROUND())),
+                                    icon(name, 14., if on { lit } else { muted })
+                                        .group_hover_now(group, move |icon| icon.text_color(lit)),
                                 )
-                                .child(label)
-                                .on_click(cx.listener(move |this, _, _, cx| this.set_file_source(source, cx)))
+                                .child(label);
+                            let press = move |root: &mut Root, cx: &mut Context<Root>| root.set_file_source(source, cx);
+                            match viewer {
+                                Some(stops) => (stops.stop(if source { "show-text" } else { "show-drawn" }, cx))
+                                    .button(way, Some(act(cx, move |root, _, cx| press(root, cx))))
+                                    // Their box cuts what is drawn out of it.
+                                    .inset()
+                                    .ring_color(rgba(0xffffff99))
+                                    .into_any_element(),
+                                None => way
+                                    .on_click(cx.listener(move |root, _, _, cx| press(root, cx)))
+                                    .into_any_element(),
+                            }
                         }),
                     ),
             )
         })
-        .child(
-            panel_button("file-wrap", true)
-                .tooltip(tooltip::text("長い行を折り返す"))
-                .text_color(rgb(if wrap { FOREGROUND() } else { MUTED_FG() }))
-                .when(wrap, |b| b.border_color(border_hover()).bg(SURFACE_RAISED()))
-                .child(icon(
-                    "wrap-text",
-                    14.,
-                    rgb(if wrap { FOREGROUND() } else { MUTED_FG() }),
-                ))
-                .child("折り返す")
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_file_wrap(cx))),
-        )
+        .child({
+            let ink = if wrap { lit } else { muted };
+            let button = panel_button("file-wrap", true)
+                .debug_selector(|| "file-wrap".into())
+                .tooltip(tooltip::said("長い行を折り返す".into(), on_viewer))
+                .text_color(ink)
+                .when(wrap, |b| b.border_color(border_hover()).bg(ground))
+                .child(icon("wrap-text", 14., ink))
+                .child("折り返す");
+            match viewer {
+                Some(stops) => (stops.stop("wrap", cx))
+                    .button(button, Some(act(cx, |root, _, cx| root.toggle_file_wrap(cx))))
+                    .button_outline()
+                    .into_any_element(),
+                None => button
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_file_wrap(cx)))
+                    .into_any_element(),
+            }
+        })
 }
 
 /// The file changed since editing started (gasho-web's `ConflictNotice`): `refused`, the last save was refused for it.
@@ -2125,7 +2169,7 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
             }),
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.panel_text_key(event, cx)));
-    let follow = follow_pick(cx);
+    let follow = follow_pick(|root| Some((&mut root.files.pick, &root.files.scroll)), cx);
     if !numbered {
         // Too many lines to number (as gasho-web's `pre`).
         if wrap {
@@ -2190,15 +2234,20 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
         .into_any_element()
 }
 
-/// Moves the end of the text's pick as the pointer drags it anywhere in the window, until the button is let go, and
-/// scrolls the panel at each frame while it is near or past its top or bottom edge: drawn after the text's lines.
-fn follow_pick(cx: &Context<Root>) -> impl IntoElement + use<> {
+/// Moves the end of a text's pick as the pointer drags it anywhere in the window, until the button is let go, and
+/// scrolls the text at each frame while it is near or past its top or bottom edge: drawn after the text's lines.
+/// `picked`: the pick, and what scrolls the text, while it is shown.
+pub(super) fn follow_pick(
+    picked: fn(&mut Root) -> Option<(&mut Pick, &ScrollHandle)>,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let root = cx.weak_entity();
     let (moving, letting_go) = (root.clone(), root.clone());
     canvas(
         move |_, window, cx| {
-            let follow = |root: &mut Root, _: &mut Context<Root>| root.files.pick.follow(&root.files.scroll);
-            // The panel is gone with the window: nothing to follow.
+            let follow =
+                |root: &mut Root, _: &mut Context<Root>| picked(root).is_some_and(|(pick, scroll)| pick.follow(scroll));
+            // The text is gone with the window: nothing to follow.
             if root.update(cx, follow).unwrap_or(false) {
                 window.request_animation_frame();
             }
@@ -2210,7 +2259,9 @@ fn follow_pick(cx: &Context<Root>) -> impl IntoElement + use<> {
                     return;
                 }
                 let moved = moving.update(cx, |root, _| {
-                    let Files { pick, scroll, .. } = &mut root.files;
+                    let Some((pick, scroll)) = picked(root) else {
+                        return false;
+                    };
                     if event.pressed_button != Some(MouseButton::Left) {
                         pick.release();
                     }
@@ -2222,7 +2273,12 @@ fn follow_pick(cx: &Context<Root>) -> impl IntoElement + use<> {
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    letting_go.update(cx, |root, _| root.files.pick.release()).ok();
+                    let release = |root: &mut Root, _: &mut Context<Root>| {
+                        if let Some((pick, _)) = picked(root) {
+                            pick.release();
+                        }
+                    };
+                    letting_go.update(cx, release).ok();
                 }
             });
         },
@@ -3123,8 +3179,7 @@ mod tests {
         );
     }
 
-    /// The pages of s1 in the window of [`panel_window`], Claude asking for the permission p1: its card takes the place
-    /// of the message box.
+    /// The pages of s1 in the window of [`panel_window`], Claude asking for the permission p1 over the message box.
     fn asking_window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = panel_window(app, true);
         root.update(cx, |root, _| {
