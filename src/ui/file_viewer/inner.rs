@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use gasho_gpui::attachment::{decoded_pixels, guess_mime};
+use gasho_gpui::attachment::{decoded_pixels, guess_mime, image_dimensions};
 use gasho_gpui::hub;
 use gpui::{Context, ImageFormat, Task};
 
@@ -32,7 +32,9 @@ const NO_IMAGE: &str = "画像を表示できませんでした。壊れてい�
 /// The most pixels of an image that is shown, in all its frames: 1 GiB as they are decoded, as much as the process that
 /// reads a file of another format may hold. An image is decoded by this one, and a file of few bytes can tell of more.
 const MAX_PIXELS: u64 = 256 * 1024 * 1024;
-const TOO_MANY_PIXELS: &str = "画像が大きすぎるので、表示しません。";
+/// The longest side of an image that is shown: gpui draws nothing of a longer one (`MAX_ATLAS_SIZE`), and says nothing.
+const MAX_SIDE: u32 = 16_384;
+const LARGE_IMAGE: &str = "画像が大きすぎるので、表示しません。";
 
 /// Where a file held by another is.
 #[derive(Clone)]
@@ -87,6 +89,12 @@ impl InnerFile {
 /// The type of the image `name`, when it is one that opens as the images of the conversation do.
 fn image_type(name: &str) -> Option<&'static str> {
     guess_mime(name).filter(|mime| ImageFormat::from_mime_type(mime).is_some())
+}
+
+/// Whether an image is larger than is shown. An SVG, which gpui draws no larger than it can, tells no size.
+fn is_large_image(mime: &str, bytes: &[u8]) -> bool {
+    image_dimensions(Some(mime), bytes).is_some_and(|(width, height)| width.max(height) > MAX_SIDE)
+        || decoded_pixels(mime, bytes).is_some_and(|pixels| pixels > MAX_PIXELS)
 }
 
 /// Closes what is open over the file that holds it, and nothing else: false when nothing is.
@@ -198,8 +206,8 @@ impl Root {
         let stopped = stop.clone();
         let read = cx.background_executor().spawn(async move {
             let bytes = file.take(take, &stopped)?;
-            if decoded_pixels(mime, &bytes).is_some_and(|pixels| pixels > MAX_PIXELS) {
-                return Err(TOO_MANY_PIXELS.to_owned());
+            if is_large_image(mime, &bytes) {
+                return Err(LARGE_IMAGE.to_owned());
             }
             Ok(decoded(&key, mime, bytes, svg_renderer))
         });

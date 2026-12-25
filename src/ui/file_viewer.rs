@@ -584,6 +584,12 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
         .justify_center()
         .rounded_full()
         .cursor_pointer()
+        // The second of a double click on the button of a file opened from this one, which was in its place.
+        .capture_any_mouse_down(|event, _, cx| {
+            if event.click_count > 1 {
+                cx.stop_propagation();
+            }
+        })
         .hover_now(|b| b.bg(rgba(0xffffff1a)))
         .child(icon("x", 20., rgba(0xffffffd9)));
     let shown = div()
