@@ -897,7 +897,12 @@ impl Global for SwipeTaken {}
 /// A box that scrolls sideways takes the trackpad's swipes over it: the pages do not flip under it
 /// ([`swipe_taken`]). It hears the scroll before what it is in does.
 pub(super) fn takes_swipes(scroll: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
-    scroll.on_scroll(|event, _, cx| cx.set_global(SwipeTaken(Some(event.position))))
+    scroll.on_scroll(|event, _, cx| take_swipe(event, cx))
+}
+
+/// Takes `event`, which scrolled a box sideways, from the pages ([`takes_swipes`]).
+pub(super) fn take_swipe(event: &ScrollEvent, cx: &mut App) {
+    cx.set_global(SwipeTaken(Some(event.position)));
 }
 
 /// Whether a box that scrolls sideways took `event` ([`takes_swipes`]), which is heard after it.
