@@ -773,12 +773,21 @@ fn the_esc_that_closes_the_viewer_does_not_interrupt_the_agent_until_it_is_let_g
     assert_eq!(sent().unwrap()["type"], "session.interrupt");
 
     // macOS does not tell of a key let go of while ⌘ is down.
+    for next in ["escape", "cmd-escape"] {
+        view(cx);
+        cx.simulate_keystrokes("cmd-escape");
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("file-viewer").is_none());
+        cx.simulate_keystrokes(next);
+        redraw(&root, cx);
+        assert_eq!(sent().unwrap()["type"], "session.interrupt", "{next}");
+    }
     view(cx);
-    cx.simulate_keystrokes("cmd-escape");
-    redraw(&root, cx);
-    assert!(cx.debug_bounds("file-viewer").is_none());
     down(cx, false);
-    assert_eq!(sent().unwrap()["type"], "session.interrupt", "pressed alone");
+    cx.simulate_modifiers_change(Modifiers::command());
+    cx.simulate_modifiers_change(Modifiers::none());
+    down(cx, false);
+    assert_eq!(sent().unwrap()["type"], "session.interrupt", "let go of under ⌘");
 }
 
 /// 4rtofl/Gasho.GPUI#846 (10): the bubble of a session closes as another is gone to.

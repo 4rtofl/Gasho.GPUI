@@ -480,9 +480,9 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, Modifiers, MouseButton, MouseDownEvent,
-        MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window, point, px,
-        size,
+        Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+        MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+        Window, point, px, size,
     };
     use serde_json::json;
 
@@ -493,7 +493,7 @@ mod window {
     use super::super::super::tests::{hub_event, root_for_test};
     use super::super::super::tooltip;
     use super::super::super::window_controls;
-    use super::super::super::{INPUT, PALETTE, Root, Screen, SidePanel};
+    use super::super::super::{INPUT, PALETTE, Popover, Root, Screen, SidePanel};
     use super::super::reader::READER;
     use super::super::{MAX_BYTES, PanelFileAt, Stage, TextPane, text_focused};
 
@@ -870,10 +870,16 @@ mod window {
             live.connected.server = hub.url.clone();
         });
         let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
-        press_and_let_go(&root, cx, "enter");
-        settle(&root, cx);
-        assert!(drawn(cx, "file-viewer"));
-        assert_eq!(at(&root, cx), "viewer:close", "the first of its buttons");
+        // Kept down, it is told of on X11 as pressed again.
+        for _ in 0..2 {
+            cx.simulate_keystrokes("enter");
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer"));
+            assert_eq!(at(&root, cx), "viewer:close", "the first of its buttons");
+        }
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("enter").unwrap(),
+        });
         for button in ["viewer:open-elsewhere", "viewer:save", "viewer:close"] {
             tab(&root, cx, false);
             assert_eq!(at(&root, cx), button);
@@ -919,6 +925,13 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:close");
         tab(&root, cx, true);
         assert_eq!(at(&root, cx), "viewer:save");
+
+        // The mouse takes the ring off it, wherever it is pressed.
+        click(&root, cx, "file-viewer-stage");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "the window's");
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, "file-viewer"));
     }
 
     // In a window too narrow for both, the panel is over the conversation, and keeps the mouse from the window's own.
@@ -1957,6 +1970,32 @@ mod window {
             assert!(!drawn(cx, "file-viewer"), "{to}");
             assert!(drawn(cx, "panel-file-viewer"), "{to}: the panel has the way to it");
         }
+    }
+
+    // X11 tells of a key kept down as pressed again and again.
+    #[test]
+    fn a_file_of_the_panel_opens_while_the_key_pressed_on_it_is_kept_down() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_keystrokes("down");
+        asked_in_panel(&root, cx, "a.zip");
+        cx.simulate_keystrokes("down");
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+    }
+
+    // They only show, and Tab goes on under them, but nothing closed them as a key opened a file: they lay over it, and
+    // what was picked of it was not copied.
+    #[test]
+    fn the_usage_details_close_as_the_viewer_opens() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, _| root.popover = Some(Popover::Usage));
+        pressed_in_panel(&root, cx, "a.zip");
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(root.read_with(cx, |root, _| root.popover), None);
     }
 
     // Two sessions may each have a file at the same place in its folder.
