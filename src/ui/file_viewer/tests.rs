@@ -289,6 +289,7 @@ mod window {
     };
     use serde_json::json;
 
+    use super::super::super::INPUT;
     use super::super::super::focus_ring;
     use super::super::super::parts::{painted_boxes, window_for_test};
     use super::super::super::tab_stops::session_tests::{
@@ -1069,6 +1070,25 @@ mod window {
         assert!(drawn(cx, "json-found 見つかりません"), "the search keeps the keys");
     }
 
+    // It may be written in parts, or saved with a mistake in it.
+    #[test]
+    fn a_tree_is_as_it_was_once_what_broke_its_grammar_is_mended() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"b":{"c":1}},"n":"needle"}"#);
+        click(&root, cx, "json-row a = {1}");
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"b":"#);
+        assert!(!drawn(cx, "json-tree"));
+        read_in_panel(&root, cx, "a.json", r#"{"a":{"b":{"c":2}},"n":"needle"}"#);
+        assert!(drawn(cx, "json-row a = {1}"));
+        assert!(!drawn(cx, "json-row a.b = {1}"), "it was closed");
+        assert!(drawn(cx, "json-found 1 / 1"));
+    }
+
     #[test]
     fn what_was_opened_to_show_what_was_found_for_less_closes_as_more_is_typed() {
         const LOG: &str = "{\"level\":\"info\"}\n{\"level\":\"warn\"}\n{\"level\":\"error\"}\n";
@@ -1106,6 +1126,14 @@ mod window {
         let row: &'static str = format!("json-row message = \"{}…\"", "x".repeat(600)).leak();
         let said = tooltip::said_over(cx, row).map(|(said, _)| said);
         assert_eq!(said, Some(format!("\"{value}\"")), "all of what is cut");
+        cx.simulate_resize(size(px(13_000.), px(900.)));
+        redraw(&root, cx);
+        assert!(
+            tooltip::said_over(cx, row).is_some(),
+            "with room left for more than a row has"
+        );
+        cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
         assert_eq!(tooltip::said_over(cx, "json-row short = \"needle\""), None);
 
         search(&root, cx);
@@ -1268,6 +1296,18 @@ mod window {
         cx.simulate_input("tags");
         redraw(&root, cx);
         assert!(drawn(cx, "json-found 1 / 1"));
+        tab_to(&root, cx, "viewer:json-next");
+        press_and_let_go(&root, cx, "enter");
+        press_and_let_go(&root, cx, "escape");
+        settle(&root, cx);
+        assert!(!drawn(cx, "json-found 1 / 1"));
+        assert_eq!(
+            at(&root, cx),
+            "viewer:json-search",
+            "what goes through those found is gone"
+        );
+        cx.simulate_input("tags");
+        redraw(&root, cx);
         for stop in ["json-previous", "json-next", "json-row", "json-copy-path"] {
             tab(&root, cx, false);
             assert_eq!(at(&root, cx), format!("viewer:{stop}"));
@@ -1317,6 +1357,51 @@ mod window {
         press_and_let_go(&root, cx, "pagedown");
         assert!(!in_view(cx, "json-row list = [90]"));
         assert!(!in_view(cx, last));
+
+        // A line has no way to it to be copied, which the value inside one has.
+        read_in_panel(&root, cx, "a.jsonl", "{\"a\":1}\n{\"a\":2}\n");
+        click(&root, cx, "json-row 1: = {1}");
+        click(&root, cx, "json-row 1:a = 1");
+        tab_to(&root, cx, "files:json-copy-path");
+        click(&root, cx, "json-row 2: = {1}");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "files:json-row");
+    }
+
+    // ← and → go through the pages of the conversation by the panel.
+    #[test]
+    fn the_arrows_across_in_a_tree_leave_the_conversation_where_it_is() {
+        let hub = hub(&[]);
+        let turn = |uuid: &str| json!({"uuid": uuid, "role": "user", "blocks": [{"type": "text", "text": uuid}]});
+        let mut app = TestAppContext::single();
+        READER.set(Some(no_text));
+        let (root, cx) = session(&mut app, true, json!([turn("u1"), turn("u2")]), json!([]));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = hub.url.clone();
+            let transcript = &mut live.detail.as_mut().expect("the session is open").transcript;
+            transcript.turns = serde_json::from_value(json!([
+                {"index": 0, "uuid": "u1", "prompt": "u1"}, {"index": 1, "uuid": "u2", "prompt": "u2"}
+            ]))
+            .expect("the turns");
+            transcript.revision += 1;
+        });
+        let page = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, _| {
+                root.detail_ref().expect("the session is open").paging.current(2)
+            })
+        };
+        read_in_panel(&root, cx, "a.json", JSON);
+        tab_to(&root, cx, "files:json-row");
+        press_and_let_go(&root, cx, "left");
+        assert_eq!(page(cx), 1);
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        redraw(&root, cx);
+        press_and_let_go(&root, cx, "left");
+        assert_eq!(page(cx), 0, "it has a page before");
     }
 
     // In a low window the panel scrolls too, for the end of the tree to be seen.

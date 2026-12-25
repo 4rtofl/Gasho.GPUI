@@ -175,6 +175,16 @@ fn a_name_or_a_value_is_found_whatever_its_case_and_with_all_that_holds_it() {
     assert_eq!(holders, ["Users[1] = {2}", "Users = [2]", " = {2}"]);
 }
 
+#[test]
+fn a_line_that_is_no_json_is_shown_as_it_is_and_found_as_it_is_shown() {
+    let lines = tree(read_lines, "{\"a\":1}\n10:00  WARN   disk\tfull\n");
+    let broken = at(&lines, r"2: = 10:00  WARN   disk\tfull");
+    for query in ["warn   disk", r"DISK\tfull"] {
+        assert_eq!(lines.find(query), [broken], "{query}");
+        assert!(lines.locate(broken, query).is_some(), "{query}");
+    }
+}
+
 // As the app's other searches find it (`palette.rs`).
 #[test]
 fn what_a_japanese_input_method_writes_wide_or_a_mac_apart_is_found() {
@@ -207,6 +217,15 @@ fn what_is_found_is_seen_from_a_little_before_it_as_there_is_room() {
         seen(r#"{"0123456789needle":0}"#, "needle", 7.5).as_deref(),
         Some("…789needle")
     );
+    let long = format!("[\"{}needle\"]", "x".repeat(DRAWN_CHARACTERS - 3));
+    assert_eq!(
+        seen(&long, "needle", 1000.).as_deref(),
+        Some("…xxxxxxxxneedle\""),
+        "a row has no more of it from the start, however wide it is"
+    );
+    // カート, not the start of the カード written with its marks apart, which half of the text ends in.
+    let apart = format!("[\"{}カート\u{3099}{}カート\"]", "x".repeat(29), "y".repeat(28));
+    assert_eq!(seen(&apart, "カート", 30.).as_deref(), Some("…yyyyyyyyカート\""));
     // Across where it is looked for at once, in a character that is a few folded, and in a few that are one.
     for (query, found) in [("needle", "needle"), ("株", "㈱"), ("ガス", "ｶﾞｽ")] {
         for before in LOOKED_IN - 9..LOOKED_IN + 2 {
