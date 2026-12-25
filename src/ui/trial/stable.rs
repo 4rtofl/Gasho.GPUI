@@ -4,7 +4,11 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
+use std::collections::BTreeMap;
+
 use egpui::SidebarLook;
+use gasho_gpui::config::Config;
+use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -16,7 +20,7 @@ use gpui::{
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
-use super::super::settings::Settings;
+use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
 
@@ -58,6 +62,11 @@ pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, _: &Entity<Root>
 
 /// The message written is sent at once.
 pub(in crate::ui) fn sends_later(_: &Detail) -> bool {
+    false
+}
+
+/// The message box does no command itself (no slash-commands): each is sent, and gasho-daemon refuses it or not.
+pub(in crate::ui) fn take_command(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
     false
 }
 
@@ -129,6 +138,34 @@ pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
 /// …and only when it starts again is under it.
 pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
+}
+
+/// The window opens in the colors of the theme plugin enabled last (no theme-setting), whatever `gpui.json` says was
+/// picked…
+pub(in crate::ui) fn theme_at_start(saved: Option<&Config>) -> BTreeMap<String, String> {
+    saved.map(|c| c.theme.clone()).unwrap_or_default()
+}
+
+/// …and is drawn in those of the one enabled among `plugins`.
+pub(in crate::ui) fn theme_in_use(_: &Root, plugins: &[PluginInfo]) -> BTreeMap<String, String> {
+    super::super::theme::of_plugins(plugins)
+}
+
+/// 設定 › 表示 has no themes to pick from.
+pub(in crate::ui) fn theme_card(_: &Page, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) const THEME_WORDS: &str = "";
+
+/// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it.
+pub(in crate::ui) fn plugin_status(
+    entry: &PluginEntry,
+    plugins: &[PluginInfo],
+    status: impl FnOnce(Option<&str>) -> Vec<(String, Tone)>,
+) -> Vec<(String, Tone)> {
+    let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
+    status(note.as_deref())
 }
 
 /// The sidebar's items are rows with their names (no sidebar-tiles), whatever `gpui.json` says…

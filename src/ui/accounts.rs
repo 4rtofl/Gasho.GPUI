@@ -812,11 +812,6 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
 /// The accounts' screen (gasho-web's `AccountsView`, `#/accounts`): the list of the popover, under its title, as a
 /// narrow window's drawer opens it. `narrow`: gasho-web's below `md`, with less room round it.
 pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<Root>) -> AnyElement {
-    let note = if unified() {
-        "working server ごとの、Claude Code・Codex・Antigravity・API 接続のアカウントです。"
-    } else {
-        "working server ごとの Claude Code と Codex のアカウントです。"
-    };
     div()
         .id("accounts-page")
         .size_full()
@@ -836,8 +831,9 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
                 .child(
                     div()
                         .debug_selector(|| "accounts-title".into())
-                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("アカウント"))
-                        .child(div().text_color(MUTED_FG()).child(note)),
+                        .tw_text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("アカウント"),
                 )
                 .child(panel(root, live, &root.parts.root_motion, cx)),
         )

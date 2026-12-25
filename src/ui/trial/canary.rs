@@ -4,7 +4,11 @@
 
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
+use std::collections::BTreeMap;
+
 use egpui::SidebarLook;
+use gasho_gpui::config::Config;
+use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -13,9 +17,9 @@ use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElemen
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{Settings, item_look};
+use super::super::settings::{Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
-use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, week_pace};
+use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, slash_commands, week_pace};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -72,6 +76,12 @@ pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Ro
 /// Whether the message written is kept by gasho-daemon to send at the time picked, rather than sent at once.
 pub(in crate::ui) fn sends_later(detail: &Detail) -> bool {
     detail.send_at.is_some()
+}
+
+/// Whether what is written in the message box was one of the commands the box does itself, `/model` and the like
+/// (slash-commands, 4rtofl/Gasho.Epic#1750), now done: it is not to be sent.
+pub(in crate::ui) fn take_command(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    slash_commands::take(root, window, cx)
 }
 
 /// Where the clone's screen says a repository it could not register can be (add-repo, 4rtofl/Gasho.Epic#1225, as are
@@ -137,6 +147,42 @@ pub(in crate::ui) fn limit_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
 /// …and 「現在：7日中3日目」 at the right of `reset`, when it starts again.
 pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
+}
+
+/// The colors the window opens in, by the variables' names, as the settings kept them (theme-setting,
+/// 4rtofl/Gasho.Epic#1255): those of the theme picked on this device, or, until one is, those drawn with last…
+pub(in crate::ui) fn theme_at_start(saved: Option<&Config>) -> BTreeMap<String, String> {
+    match themes::picked(saved) {
+        Some(theme) => theme.values(),
+        None => saved.map(|c| c.theme.clone()).unwrap_or_default(),
+    }
+}
+
+/// …and those drawn with while gasho-hub has `plugins`: until a theme is picked, those of the one whose plugin is
+/// enabled, as the app has them.
+pub(in crate::ui) fn theme_in_use(root: &Root, plugins: &[PluginInfo]) -> BTreeMap<String, String> {
+    themes::in_use(root.picked_theme, plugins).values()
+}
+
+/// The card to pick it in 設定 › 表示, which is found by these words too.
+pub(in crate::ui) fn theme_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
+    Some(themes::card(page, cx))
+}
+
+pub(in crate::ui) const THEME_WORDS: &str = "テーマ 配色 Gasho（標準） ayu Dark VS Code Dark 2026";
+
+/// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it
+/// ([`plugin::plugin_note`]): a theme's says where themes are picked, in place of which of two enabled is in use.
+pub(in crate::ui) fn plugin_status(
+    entry: &PluginEntry,
+    plugins: &[PluginInfo],
+    status: impl FnOnce(Option<&str>) -> Vec<(String, Tone)>,
+) -> Vec<(String, Tone)> {
+    if themes::is_theme(entry) {
+        return themes::plugin_status(status(None));
+    }
+    let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
+    status(note.as_deref())
 }
 
 /// The sidebar's items as tiles with their icon alone, while they are picked so and it is not folded to its icons
