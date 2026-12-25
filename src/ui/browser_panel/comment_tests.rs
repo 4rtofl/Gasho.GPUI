@@ -567,6 +567,15 @@ fn comments_that_may_not_have_been_sent_go_from_the_stack_only_as_the_conversati
         });
     };
 
+    // As the app does (`Root::input_event`), which the tests' root is without.
+    root.update(cx, |root, cx| {
+        cx.subscribe(&root.inputs[INPUT], |root: &mut Root, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Edited) {
+                root.box_rewritten(cx);
+            }
+        })
+        .detach();
+    });
     lose(&root, cx);
     root.update(cx, |root, cx| {
         root.inputs[INPUT].update(cx, |input, cx| input.edit_text_at("次", "次".len(), cx));
