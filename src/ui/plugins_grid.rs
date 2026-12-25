@@ -296,9 +296,6 @@ struct CardState {
 fn card_state(e: &PluginEntry, live: &Live, plugins: &Plugins) -> CardState {
     let machines: Vec<&str> = live.machines.list.iter().map(|m| m.id.as_str()).collect();
     let missing = plugin::not_in_catalog(&live.machines.plugins, live.machines.catalog.as_ref()).contains(&e.id);
-    let note = e
-        .info
-        .and_then(|info| plugin::plugin_note(&live.machines.plugins, info));
     let all_failure = plugins
         .all
         .as_ref()
@@ -309,7 +306,9 @@ fn card_state(e: &PluginEntry, live: &Live, plugins: &Plugins) -> CardState {
         busy: plugins.pending.get(&e.id).map(|p| p.op),
         done: plugins.grid.done.get(&e.id).map(|(installed, _)| *installed),
         error: plugins.errors.get(&e.id).cloned().or(all_failure),
-        status: plugin::status_of(e, &machines, missing, note.as_deref(), e.info.is_some_and(web_unused)),
+        status: super::trial::plugin_status(e, &live.machines.plugins, |note| {
+            plugin::status_of(e, &machines, missing, note, e.info.is_some_and(web_unused))
+        }),
         updating_all: plugins.updating_all(),
     }
 }
@@ -1353,6 +1352,59 @@ mod tests {
         );
     }
 
+    // Themes are picked in the settings (theme-setting, 4rtofl/Gasho.Epic#1255): the cards of the theme plugins, added or
+    // not, say so first, and not which of two enabled is in use.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn the_cards_of_theme_plugins_say_where_themes_are_picked(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                panic!("expected connected screen");
+            };
+            let theme = |id: &str, enabled: bool| {
+                json!({"id": id, "enabled": enabled, "hash": "h", "manifest": {
+                    "id": id, "name": id, "version": "1.0.0", "api": "1.6", "theme": {"background": "#10141c"}}})
+            };
+            live.machines.plugins = serde_json::from_value(json!([
+                theme("ayu-dark", true),
+                theme("mono", true),
+                theme("off", false),
+                {"id": "a", "enabled": true, "manifest": {"name": "a", "version": "1.0.0"}}
+            ]))
+            .unwrap();
+            live.machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "ayu-dark", "version": "1.0.0", "api": "1.6"},
+                {"id": "mono", "version": "1.0.0", "api": "1.6"},
+                {"id": "off", "version": "1.0.0", "api": "1.6"},
+                {"id": "a", "version": "1.0.0", "api": "1.0"},
+                {"id": "vscode-dark-2026", "version": "1.0.4", "api": "1.6", "genre": "theme"}
+            ]}))
+            .unwrap();
+        });
+        let status = |id: &str| {
+            root.read_with(cx, |root, _| {
+                let Screen::Connected(live) = &root.screen else {
+                    panic!("expected connected screen");
+                };
+                let machines = &live.machines;
+                let entries = plugin::plugin_entries(&machines.plugins, machines.catalog.as_ref(), &HashSet::new());
+                let entry = entries.iter().find(|e| e.id == id).unwrap();
+                card_state(entry, live, &root.plugins)
+                    .status
+                    .into_iter()
+                    .map(|(text, _)| text)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let picked = "テーマは設定の「表示」で選べます。";
+        for id in ["ayu-dark", "mono", "vscode-dark-2026"] {
+            assert_eq!(status(id), [picked], "{id}");
+        }
+        assert_eq!(status("off"), [picked, "無効にしています。"]);
+        assert_eq!(status("a"), Vec::<String>::new());
+    }
+
     fn live(root: &mut Root) -> &mut Live {
         match &mut root.screen {
             Screen::Connected(live) => live,
@@ -1602,6 +1654,44 @@ mod tests {
         });
         advance(&root, cx, UNDO);
         assert_eq!(sent(), None);
+    }
+
+    // 4rtofl/Gasho.GPUI#846 (12): 「入れる」 of the detail goes as the plugin is added, with the focus the press gave it.
+    // The detail keeps the keys: Esc closes it, and Tab goes on in it.
+    #[gpui::test]
+    fn the_detail_keeps_the_keys_once_its_plugin_is_added(app: &mut TestAppContext) {
+        let (root, cx) = window(app);
+        root.update(cx, |root, _| {
+            live(root).machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "a", "version": "1.0.0", "api": "1.0"}, {"id": "new", "version": "1.0.0", "api": "1.0"}]}))
+            .unwrap();
+        });
+        cx.update(|window, _| window.activate_window());
+        root.update(cx, |root, cx| root.open_dialog(Dialog::PluginDetail("new".into()), cx));
+        redraw(&root, cx);
+        let button = cx.debug_bounds("plugin-detail-install").expect("「入れる」 is drawn");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        redraw(&root, cx);
+        let on =
+            |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).plugins.grid.stops.focused_id(window));
+        assert_eq!(on(cx).as_deref(), Some("detail-install"), "pressed, it has the focus");
+
+        root.update(cx, |root, _| {
+            let added = json!({"id": "new", "enabled": true, "manifest": {"name": "new", "version": "1.0.0"}});
+            (live(root).machines.plugins).push(serde_json::from_value(added).unwrap());
+        });
+        redraw(&root, cx);
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("plugin-detail-install").is_none(), "added, it is gone");
+        assert!(cx.debug_bounds("plugin-detail-actions").is_some());
+        let detail = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
+        assert!(
+            cx.update(|window, cx| detail.contains_focused(window, cx)),
+            "the detail has the keys"
+        );
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!root.read_with(cx, |root, _| root.modal_open()), "Esc closes it");
     }
 
     // 4rtofl/Gasho.Epic#1239 (6-8), as the `title` of the line in gasho-web's `PluginCard`: cut short on the card, all of

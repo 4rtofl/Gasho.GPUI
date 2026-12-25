@@ -1063,9 +1063,16 @@ impl Root {
     /// A press on what lies over the conversation, which the mouse finds first ([`super::parts`]): the message box, the
     /// cards over it and the way to the latest message. gpui tells what is painted last of a press first, so the press
     /// is stopped here before what is hidden under them takes it, and does what one in the conversation does besides.
-    pub(super) fn press_over_conversation(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn press_over_conversation(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.stop_propagation();
-        super::trial::close_plugin_views(self, cx);
+        if super::trial::press_beside_plugin_views(self, event.click_count, cx) {
+            return;
+        }
         self.let_go_of_text(cx);
         if self.terminal_focused(window) {
             window.focus(&self.focus, cx);
