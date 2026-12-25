@@ -176,6 +176,14 @@ fn a_name_or_a_value_is_found_whatever_its_case_and_with_all_that_holds_it() {
 }
 
 #[test]
+fn a_text_that_ends_in_an_ellipsis_is_not_taken_for_one_that_is_cut() {
+    assert!(!is_cut("\"読み込み中…\"", 100.));
+    assert!(is_cut("\"読み込み中…\"", 5.));
+    let long = tree(read, &format!("[\"{}\"]", "x".repeat(DRAWN_CHARACTERS + 1)));
+    assert!(is_cut(&long.drawn_value(1), 10_000.));
+}
+
+#[test]
 fn a_line_that_is_no_json_is_shown_as_it_is_and_found_as_it_is_shown() {
     let lines = tree(read_lines, "{\"a\":1}\n10:00  WARN   disk\tfull\n");
     let broken = at(&lines, r"2: = 10:00  WARN   disk\tfull");
@@ -226,6 +234,9 @@ fn what_is_found_is_seen_from_a_little_before_it_as_there_is_room() {
     // カート, not the start of the カード written with its marks apart, which half of the text ends in.
     let apart = format!("[\"{}カート\u{3099}{}カート\"]", "x".repeat(29), "y".repeat(28));
     assert_eq!(seen(&apart, "カート", 30.).as_deref(), Some("…yyyyyyyyカート\""));
+    // macOS draws an emoji wider than its letters are high.
+    let wide = format!("[\"{}needle\"]", "😀".repeat(10));
+    assert_eq!(seen(&wide, "needle", 16.), Some(format!("…{}needle\"", "😀".repeat(7))));
     // Across where it is looked for at once, in a character that is a few folded, and in a few that are one.
     for (query, found) in [("needle", "needle"), ("株", "㈱"), ("ガス", "ｶﾞｽ")] {
         for before in LOOKED_IN - 9..LOOKED_IN + 2 {

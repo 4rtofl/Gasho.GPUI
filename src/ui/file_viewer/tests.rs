@@ -1135,6 +1135,15 @@ mod window {
         cx.simulate_resize(size(px(1400.), px(900.)));
         redraw(&root, cx);
         assert_eq!(tooltip::said_over(cx, "json-row short = \"needle\""), None);
+        let covered = "z".repeat(44);
+        read_in_panel(&root, cx, "b.json", &format!(r#"{{"a":"{covered}"}}"#));
+        let row: &'static str = format!("json-row a = \"{covered}\"").leak();
+        assert_eq!(
+            tooltip::said_over(cx, row).map(|(said, _)| said),
+            Some(format!("\"{covered}\"")),
+            "what copies the row is over the end of it"
+        );
+        read_in_panel(&root, cx, "a.json", &text);
 
         search(&root, cx);
         cx.simulate_input("needle");
@@ -1146,6 +1155,39 @@ mod window {
         redraw(&root, cx);
         assert!(!drawn(cx, seen), "the other is shown now");
         assert!(!drawn(cx, "json-shown …needle\""), "and is seen as it is");
+
+        // As long as a picture written in a JSON, which is looked through away from the window.
+        let picture = format!(r#"{{"picture":"{}needle"}}"#, "x".repeat(300_000));
+        read_in_panel(&root, cx, "c.json", &picture);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        let seen: &'static str = format!("json-shown …{}needle\"", "x".repeat(8)).leak();
+        assert!(drawn(cx, seen));
+    }
+
+    // The tree is as high as its rows until there are more than it has room for.
+    #[test]
+    fn what_is_found_is_seen_in_a_low_window_as_the_tree_gets_higher_for_it() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(1400.), px(320.)));
+        let text = format!("{{\"a\":1}}\n{{\"list\":[{}\"needle\"]}}\n", "7,".repeat(30));
+        read_in_panel(&root, cx, "a.jsonl", &text);
+        search(&root, cx);
+        cx.simulate_input("needle");
+        redraw(&root, cx);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        redraw(&root, cx);
+        let panel = cx.debug_bounds("panel-content").expect("the panel is open");
+        let row = cx
+            .debug_bounds("json-row 2:list[30] = \"needle\"")
+            .expect("it is opened to");
+        assert!(
+            row.top() >= panel.top() && row.bottom() <= panel.bottom(),
+            "{row:?} in {panel:?}"
+        );
     }
 
     // The panel is 560px wide in this window, and 380px in the narrower one.
@@ -1357,6 +1399,19 @@ mod window {
         press_and_let_go(&root, cx, "pagedown");
         assert!(!in_view(cx, "json-row list = [90]"));
         assert!(!in_view(cx, last));
+
+        // The mouse leaves the keys where they are in the tree, which the panel would take.
+        search(&root, cx);
+        cx.simulate_input("7");
+        redraw(&root, cx);
+        click(&root, cx, "json-next");
+        assert!(drawn(cx, "json-found 2 / 90"));
+        assert_eq!(at(&root, cx), "files:json-search");
+        press_and_let_go(&root, cx, "enter");
+        assert!(drawn(cx, "json-found 3 / 90"));
+        press_and_let_go(&root, cx, "escape");
+        assert!(!drawn(cx, "json-found 3 / 90"));
+        assert!(drawn(cx, "json-tree"), "the panel stays open");
 
         // A line has no way to it to be copied, which the value inside one has.
         read_in_panel(&root, cx, "a.jsonl", "{\"a\":1}\n{\"a\":2}\n");
