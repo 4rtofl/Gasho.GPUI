@@ -379,3 +379,54 @@ impl Root {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::formats::Contents;
+    use super::super::model::read_obj;
+    use super::*;
+
+    #[test]
+    fn a_length_is_told_as_finely_as_it_is_made_and_no_finer_than_it_is_known() {
+        for (told, expected) in [
+            (0., "0"),
+            (12.5, "12.5"),
+            (255.04, "255.04"),
+            (1234.5, "1234.5"),
+            (30.000001, "30"),
+            (0.0123456, "0.01235"),
+            (999.996, "1000"),
+            (123456.789, "123456.8"),
+            (0.00000012, "1.200e-7"),
+            (12345678901., "1.235e10"),
+        ] {
+            assert_eq!(length(told), expected);
+        }
+    }
+
+    // Also on a screen where the fine picture has so many pixels that it takes one sample of each, as a rough one does.
+    #[test]
+    fn a_fine_picture_is_given_up_as_the_model_is_turned_and_a_rough_one_is_not() {
+        let text = "v 0 0 0\nv 1 0 0\nv 0 1 0\n".to_owned() + &"f 1 2 3\n".repeat(MANY + 1);
+        let Contents::Model(model) = read_obj(text.into()) else {
+            panic!("it is a model");
+        };
+        let mut pane = ModelPane::new(*model);
+        for width in [400., 2400.] {
+            let bounds = Bounds::new(Point::default(), gpui::size(px(width), px(width / 2.)));
+            pane.stage = Some((bounds, 2.));
+            for (at, given_up) in [(0, false), (1, true)] {
+                pane.view = View::FRONT;
+                let look = pane.looks().expect("the box is laid out")[at];
+                pane.drawing = Some(Drawing {
+                    look,
+                    fine: pane.is_fine(look),
+                    unwanted: Arc::default(),
+                    _drawing: Task::ready(()),
+                });
+                pane.view = View::TOP;
+                assert_eq!(pane.outdated(), given_up, "{width}, {look:?}");
+            }
+        }
+    }
+}

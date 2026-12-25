@@ -280,7 +280,9 @@ mod window {
     use std::time::Duration;
 
     use gasho_gpui::state::{TranscriptBlock, TranscriptEntry, TranscriptRole};
-    use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
+    use gpui::{
+        Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
+    };
     use serde_json::json;
 
     use super::super::super::parts::{painted_boxes, window_for_test};
@@ -862,6 +864,95 @@ mod window {
             click(&root, cx, button);
             assert_eq!(looked_at(&root, cx), (view, Some(view)), "{button}");
         }
+
+        let turned = |lines: f32| ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Lines(point(0., lines)),
+            ..ScrollEvent::default()
+        };
+        cx.simulate_event(turned(3.));
+        redraw(&root, cx);
+        let (view, there) = looked_at(&root, cx);
+        assert!(view != View::SIDE && there == Some(view), "the wheel zooms it");
+        cx.simulate_event(turned(-9.));
+        redraw(&root, cx);
+        assert_eq!(looked_at(&root, cx).0, View::SIDE, "back to where it fits");
+    }
+
+    // As the Viewer's other buttons.
+    #[test]
+    fn the_ways_to_look_at_a_model_are_come_to_and_pressed_by_the_keys() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        READER.set(Some(|| reads("obj", BLOCK)));
+        let text = format!("見て\n@{ATTACHED}block.obj");
+        let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = session(&mut app, true, entries, json!([]));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = hub.url.clone();
+        });
+        cx.simulate_resize(size(px(900.), px(500.)));
+        tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer-model-drawn"));
+        for button in [
+            "front",
+            "top",
+            "side",
+            "open-elsewhere",
+            "save",
+            "close",
+            "front",
+            "top",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), format!("viewer:{button}"));
+        }
+        press_and_let_go(&root, cx, "space");
+        settle(&root, cx);
+        assert_eq!(looked_at(&root, cx), (View::TOP, Some(View::TOP)));
+        assert_eq!(at(&root, cx), "viewer:top", "it keeps the keys");
+        tab(&root, cx, true);
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert_eq!(looked_at(&root, cx), (View::FRONT, Some(View::FRONT)));
+    }
+
+    #[test]
+    fn what_is_under_a_model_tells_more_of_itself_by_the_pointer() {
+        let hub = hub(&[("block.obj", BLOCK)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        sent(&root, cx, "/repo/block.obj");
+        click(&root, cx, "sent-file-chip");
+        for (part, says) in [
+            ("file-viewer-size 縦 30 × 横 40 × 高さ 12", "単位"),
+            ("file-viewer-front", "正面"),
+            ("file-viewer-top", "上から"),
+            ("file-viewer-side", "右から"),
+        ] {
+            let said = tooltip::said_over(cx, part).map(|(said, _)| said);
+            assert!(
+                said.as_ref().is_some_and(|said| said.contains(says)),
+                "{part}: {said:?}"
+            );
+        }
+    }
+
+    // #732, condition 1: of a floor, nothing is seen from the front.
+    #[test]
+    fn a_model_with_no_height_is_looked_at_first_from_above() {
+        const FLOOR: &str = "v 0 0 0\nv 4 0 0\nv 4 0 3\nv 0 0 3\nf 1 2 3 4\n";
+        let hub = hub(&[("floor.obj", FLOOR)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads("obj", FLOOR));
+        sent(&root, cx, "/repo/floor.obj");
+        click(&root, cx, "sent-file-chip");
+        assert_eq!(looked_at(&root, cx), (View::TOP, Some(View::TOP)));
     }
 
     // #732, condition 5: however long the model takes to be drawn, the window is not what draws it. That one of a million

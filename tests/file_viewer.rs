@@ -61,7 +61,12 @@ fn answers_a_model_of_a_million_triangles_within_the_memory_and_the_answer_it_ma
     }
     let read = read(&["stl", GIB], &stl);
     assert!(read.status.success(), "{:?}", read.status);
-    assert!(read.stdout.starts_with(br#"{"model":{"size":["#));
+    let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
+    let model = &answer["model"];
+    // Each of its 3,000,000 corners and of its triangles is 12 bytes, 16 as base64.
+    for (list, count) in [("points", 3_000_000), ("triangles", 1_000_000)] {
+        assert_eq!(model[list].as_str().map(str::len), Some(count * 16), "{list}");
+    }
     // What is taken of it (`MAX_ANSWER`).
     assert!(read.stdout.len() <= 64 * 1024 * 1024, "{}", read.stdout.len());
 }

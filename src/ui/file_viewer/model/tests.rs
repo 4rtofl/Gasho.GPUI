@@ -9,19 +9,19 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::atomic::AtomicBool;
 
-use image::{ImageFormat, RgbaImage};
+use image::{DynamicImage, GrayImage, ImageFormat, Luma, RgbaImage};
 use serde_json::{Value, json};
 
 use super::super::formats::{Contents, Format};
 use super::draw::{Frame, View, draw};
-use super::{BROKEN, EMPTY, Model};
+use super::{BROKEN, EMPTY, Look, Model, PLAIN, Shape, UNPAINTED};
 
 const WIDTH: usize = 200;
 const HEIGHT: usize = 100;
 /// How far a model reaches from the middle of a picture of that size: its shorter half, less a little.
 const REACH: f32 = 47.5;
 
-/// The faces of a box, by the numbers of their corners.
+/// The faces of a block, by the numbers of their corners.
 const FACES: [[u16; 4]; 6] = [
     [0, 1, 3, 2],
     [4, 5, 7, 6],
@@ -31,10 +31,16 @@ const FACES: [[u16; 4]; 6] = [
     [1, 3, 7, 5],
 ];
 
-/// The corners of a box 40 wide, 30 deep and 12 high, with z up as an stl has it.
+/// The corners of a block 40 wide, 30 deep and 12 high, with z up as an stl has it. Its top is smaller, at the right and
+/// in front, and the sides at the left and behind slope up to it: no other way to look at it shows it alike.
 fn corner(at: u16) -> [f32; 3] {
-    let side = |bit: u16, length: f32| if at & bit == 0 { 0. } else { length };
-    [side(1, 40.), side(2, 30.), side(4, 12.)]
+    let side = |bit: u16, from: f32, to: f32| if at & bit == 0 { from } else { to };
+    let top = at & 4 != 0;
+    [
+        side(1, if top { 20. } else { 0. }, 40.),
+        side(2, 0., if top { 10. } else { 30. }),
+        side(4, 0., 12.),
+    ]
 }
 
 fn triangles() -> impl Iterator<Item = [u16; 3]> {
@@ -96,65 +102,118 @@ fn glb(document: &Value, binary: &[u8]) -> Vec<u8> {
     bytes
 }
 
-/// The box as programs that have z up write a glb: under a node that turns it for y to be.
-fn glb_block() -> Vec<u8> {
-    let mut binary: Vec<u8> = (0..8).flat_map(corner).flat_map(f32::to_le_bytes).collect();
-    binary.extend(triangles().flatten().flat_map(u16::to_le_bytes));
-    let half = std::f32::consts::FRAC_1_SQRT_2;
-    let document = json!({
-        "asset": {"version": "2.0"},
-        "scenes": [{"nodes": [0]}],
-        "nodes": [{"rotation": [-half, 0, 0, half], "children": [1]}, {"mesh": 0}],
-        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
-        "accessors": [
-            {"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3"},
-            {"bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR"}
-        ],
-        "bufferViews": [
-            {"buffer": 0, "byteLength": 96},
-            {"buffer": 0, "byteOffset": 96, "byteLength": 72}
-        ],
-        "buffers": [{"byteLength": binary.len()}]
-    });
-    glb(&document, &binary)
+/// What the accessors of a glb are of, put together one after another.
+#[derive(Default)]
+struct Lists {
+    accessors: Vec<Value>,
+    views: Vec<Value>,
+    binary: Vec<u8>,
 }
 
-/// A sheet 2 wide and 1 high with `picture` on it, and a blue one behind it.
-fn glb_sheets(picture: &[u8]) -> Vec<u8> {
-    let corners = [[-1f32, -0.5, 0.], [1., -0.5, 0.], [1., 0.5, 0.], [-1., 0.5, 0.]];
-    let places = [[0f32, 1.], [1., 1.], [1., 0.], [0., 0.]];
-    let mut binary: Vec<u8> = corners.into_iter().flatten().flat_map(f32::to_le_bytes).collect();
-    binary.extend(places.into_iter().flatten().flat_map(f32::to_le_bytes));
-    binary.extend([0u16, 1, 2, 0, 2, 3].into_iter().flat_map(u16::to_le_bytes));
-    binary.extend(picture);
-    let document = json!({
-        "asset": {"version": "2.0"},
+impl Lists {
+    /// Adds `bytes`, and tells the number of their view.
+    fn view(&mut self, bytes: &[u8]) -> usize {
+        self.binary.resize(self.binary.len().next_multiple_of(4), 0);
+        self.views
+            .push(json!({"buffer": 0, "byteOffset": self.binary.len(), "byteLength": bytes.len()}));
+        self.binary.extend(bytes);
+        self.views.len() - 1
+    }
+
+    /// Adds an accessor, and tells its number.
+    fn accessor(&mut self, accessor: Value) -> usize {
+        self.accessors.push(accessor);
+        self.accessors.len() - 1
+    }
+
+    fn floats<const N: usize>(&mut self, all: &[[f32; N]]) -> usize {
+        let bytes: Vec<u8> = all.iter().flatten().flat_map(|number| number.to_le_bytes()).collect();
+        let kind = match N {
+            2 => "VEC2",
+            3 => "VEC3",
+            4 => "VEC4",
+            _ => "MAT4",
+        };
+        let view = self.view(&bytes);
+        self.accessor(json!({"bufferView": view, "componentType": 5126, "count": all.len(), "type": kind}))
+    }
+
+    fn corners(&mut self, all: &[u16]) -> usize {
+        let bytes: Vec<u8> = all.iter().flat_map(|number| number.to_le_bytes()).collect();
+        let view = self.view(&bytes);
+        self.accessor(json!({"bufferView": view, "componentType": 5123, "count": all.len(), "type": "SCALAR"}))
+    }
+
+    /// The glb of what `document` says of them.
+    fn glb(self, mut document: Value) -> Vec<u8> {
+        document["asset"] = json!({"version": "2.0"});
+        document["accessors"] = self.accessors.into();
+        document["bufferViews"] = self.views.into();
+        document["buffers"] = json!([{"byteLength": self.binary.len()}]);
+        glb(&document, &self.binary)
+    }
+}
+
+/// The block as programs that have z up write a glb: under a node that turns it for y to be.
+fn glb_block() -> Vec<u8> {
+    let mut lists = Lists::default();
+    let points = lists.floats(&[0, 1, 2, 3, 4, 5, 6, 7].map(corner));
+    let corners = lists.corners(&triangles().flatten().collect::<Vec<_>>());
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    lists.glb(json!({
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"rotation": [-half, 0, 0, half], "children": [1]}, {"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": points}, "indices": corners}]}],
+    }))
+}
+
+/// A sheet 2 wide and 1 high, seen from the front: its corners, where they are on a picture, and its triangles.
+const SHEET: [[f32; 3]; 4] = [[-1., -0.5, 0.], [1., -0.5, 0.], [1., 0.5, 0.], [-1., 0.5, 0.]];
+const PLACES: [[f32; 2]; 4] = [[0., 1.], [1., 1.], [1., 0.], [0., 0.]];
+const SQUARE: [u16; 6] = [0, 1, 2, 0, 2, 3];
+
+/// A sheet with `picture` on it, and a blue one 1 behind it, as `change` has them.
+fn sheets(picture: &[u8], change: impl FnOnce(&mut Lists, &mut Value)) -> Vec<u8> {
+    let mut lists = Lists::default();
+    let (points, places, corners) = (lists.floats(&SHEET), lists.floats(&PLACES), lists.corners(&SQUARE));
+    let picture = lists.view(picture);
+    let mesh = |material: usize| {
+        let attributes = json!({"POSITION": points, "TEXCOORD_0": places});
+        json!({"primitives": [{"attributes": attributes, "indices": corners, "material": material}]})
+    };
+    let mut document = json!({
         "scenes": [{"nodes": [0, 1]}],
         "nodes": [{"mesh": 0, "translation": [0, 0, 1]}, {"mesh": 1}],
-        "meshes": [
-            {"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": 2, "material": 0}]},
-            {"primitives": [{"attributes": {"POSITION": 0}, "indices": 2, "material": 1}]}
-        ],
+        "meshes": [mesh(0), mesh(1)],
         "materials": [
             {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
             {"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 1, 1]}}
         ],
-        "textures": [{"source": 0}],
-        "images": [{"bufferView": 3, "mimeType": "image/png"}],
-        "accessors": [
-            {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3"},
-            {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC2"},
-            {"bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR"}
-        ],
-        "bufferViews": [
-            {"buffer": 0, "byteLength": 48},
-            {"buffer": 0, "byteOffset": 48, "byteLength": 32},
-            {"buffer": 0, "byteOffset": 80, "byteLength": 12},
-            {"buffer": 0, "byteOffset": 92, "byteLength": picture.len()}
-        ],
-        "buffers": [{"byteLength": binary.len()}]
+        "textures": [{"source": 0, "sampler": 0}],
+        "samplers": [{}],
+        "images": [{"bufferView": picture, "mimeType": "image/png"}],
     });
-    glb(&document, &binary)
+    change(&mut lists, &mut document);
+    lists.glb(document)
+}
+
+fn glb_sheets(picture: &[u8]) -> Vec<u8> {
+    sheets(picture, |_, _| {})
+}
+
+/// The two sheets, the one in front as `change` has it: red, unless that says otherwise.
+fn red_sheet(change: impl FnOnce(&mut Lists, &mut Value)) -> Model {
+    let glb = sheets(&png(), |lists, document| {
+        document["materials"][0] = json!({"pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}});
+        document["materials"][1]["doubleSided"] = json!(true);
+        change(lists, document);
+    });
+    model("glb", &glb)
+}
+
+/// As seen from right behind.
+fn behind() -> View {
+    View::FRONT.turned([std::f32::consts::PI * 100., 0.])
 }
 
 /// A png of two pixels by two: red, green, and blue and white under them.
@@ -168,6 +227,16 @@ fn png() -> Vec<u8> {
     let mut png = Cursor::new(Vec::new());
     RgbaImage::from_raw(2, 2, pixels.concat())
         .unwrap()
+        .write_to(&mut png, ImageFormat::Png)
+        .unwrap();
+    png.into_inner()
+}
+
+/// A png as wide as it is high, `light` or black where `light` says of its columns and rows.
+fn gray(side: u32, light: impl Fn(u32, u32) -> bool) -> Vec<u8> {
+    let picture = GrayImage::from_fn(side, side, |x, y| Luma([if light(x, y) { 255 } else { 0 }]));
+    let mut png = Cursor::new(Vec::new());
+    DynamicImage::from(picture)
         .write_to(&mut png, ImageFormat::Png)
         .unwrap();
     png.into_inner()
@@ -200,6 +269,14 @@ impl Drawn {
     fn at(&self, x: usize, y: usize) -> [u8; 4] {
         let at = (y * WIDTH + x) * 4;
         [self.0[at + 2], self.0[at + 1], self.0[at], self.0[at + 3]]
+    }
+
+    /// Which of red, green and blue are at each quarter of the sheet in front: the upper two, and those under them.
+    fn quarters(&self) -> [[bool; 3]; 4] {
+        [(81, 40), (119, 40), (81, 59), (119, 59)].map(|(x, y)| {
+            let [red, green, blue, _] = self.at(x, y);
+            [red, green, blue].map(|channel| channel > 128)
+        })
     }
 
     /// Which of `count` pixels across or down have something, the first and the last.
@@ -249,7 +326,245 @@ fn each_format_is_drawn_whole_in_the_middle_of_the_box_and_measured() {
             assert!(near(left + right, WIDTH as f32), "{name}, {view:?}: {left} to {right}");
             assert!(near(top + bottom, HEIGHT as f32), "{name}, {view:?}: {top} to {bottom}");
         }
+        // Its top is at the right and in front, which is at the left from the right, and below from above.
+        let [front, top, side] = [View::FRONT, View::TOP, View::SIDE].map(|view| Drawn::new(&model, view));
+        for (drawn, x, y, hides) in [
+            (&front, 125, 43, 255),
+            (&front, 75, 43, 0),
+            (&front, 75, 58, 255),
+            (&side, 80, 43, 255),
+            (&side, 120, 43, 0),
+            (&side, 115, 58, 255),
+        ] {
+            assert_eq!(drawn.at(x, y)[3], hides, "{name}: {x}, {y}");
+        }
+        assert_eq!(
+            top.at(118, 70),
+            front.at(118, 50),
+            "{name}: its top faces up as its front the front"
+        );
+        assert!(
+            top.at(118, 30)[2] > top.at(118, 70)[2],
+            "{name}: the slope behind has more light"
+        );
     }
+}
+
+// Condition 1: of what has no thickness that way, nothing is seen from the front.
+#[test]
+fn a_sheet_is_looked_at_first_from_where_it_is_seen() {
+    for (name, text, view) in [
+        ("a floor", "v 0 0 0\nv 1 0 0\nv 1 0 1\nv 0 0 1\nf 1 2 3 4\n", View::TOP),
+        ("a wall", "v 0 0 0\nv 0 1 0\nv 0 1 1\nv 0 0 1\nf 1 2 3 4\n", View::SIDE),
+        ("a card", "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n", View::FRONT),
+    ] {
+        let model = model("obj", text.as_bytes());
+        assert_eq!(View::first(model.size), view, "{name}");
+        assert_eq!(Drawn::new(&model, view).at(100, 50)[3], 255, "{name}");
+    }
+    assert_eq!(View::first(model("stl", &stl("")).size), View::FRONT);
+
+    // Turned by numbers cut short, it is a little thick, which is no size of it.
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    let floor = red_sheet(|_, document| {
+        document["scenes"][0]["nodes"] = json!([1]);
+        document["nodes"][1]["rotation"] = json!([-half, 0, 0, half]);
+    });
+    assert_eq!(floor.size[1], 0., "{:?}", floor.size);
+    assert_eq!(View::first(floor.size), View::TOP);
+}
+
+/// That an obj or an stl of the block is read as it is.
+fn is_the_block(name: &str, model: &Model) {
+    for (side, expected) in model.size.into_iter().zip([40., 12., 30.]) {
+        assert!((side - expected).abs() < 1e-3, "{name}: {:?}", model.size);
+    }
+}
+
+// Condition 1: what other programs write besides, or in another way.
+#[test]
+fn a_file_is_read_as_other_programs_write_it() {
+    let corners = obj().split_once('\n').unwrap().1.to_owned();
+    let mut longer = stl("solid block");
+    longer.extend(*b"more");
+    for (name, format, bytes, count) in [
+        // As PowerShell does.
+        ("an obj after a mark", "obj", format!("\u{feff}{corners}").into(), 12),
+        (
+            "an stl in text after a mark",
+            "stl",
+            format!("\u{feff}{}", stl_text()).into(),
+            12,
+        ),
+        (
+            "a face over two lines",
+            "obj",
+            corners.replace("f 1 2 4 3", "f 1 2 \\\r\n 4 3").into(),
+            12,
+        ),
+        (
+            "a comment that ends as a line that goes on",
+            "obj",
+            format!("# C:\\models\\\n{corners}").into(),
+            12,
+        ),
+        (
+            "a normal of no numbers, and a face of two corners",
+            "obj",
+            format!("{corners}vn -nan(ind) -nan(ind) -nan(ind)\nf 1//1 2//1 4//1\nf 1 2\n").into(),
+            13,
+        ),
+        ("an stl of solid with more after it", "stl", longer, 12),
+    ] {
+        let model = model(format, &bytes);
+        is_the_block(name, &model);
+        assert_eq!(model.count(), count, "{name}");
+    }
+    // What a compiler makes has the same extension.
+    assert_eq!(read("obj", b"\x64\x86\x02\x00\nv .text\n"), Contents::Unknown);
+}
+
+// Condition 1: the same sheet, whichever way a glb tells its corners.
+#[test]
+fn a_glb_is_read_whichever_way_it_tells_its_corners() {
+    type Change = fn(&mut Lists, &mut Value);
+    let ways: [(&str, Change); 10] = [
+        ("a list", |_, _| {}),
+        ("a strip", |lists, document| {
+            let front = &mut document["meshes"][0]["primitives"][0];
+            front["indices"] = json!(lists.corners(&[3, 0, 2, 1]));
+            front["mode"] = json!(5);
+        }),
+        ("a fan", |lists, document| {
+            let front = &mut document["meshes"][0]["primitives"][0];
+            front["indices"] = json!(lists.corners(&[0, 1, 2, 3]));
+            front["mode"] = json!(6);
+        }),
+        ("no numbers of corners", |lists, document| {
+            let points = lists.floats(&SQUARE.map(|corner| SHEET[usize::from(corner)]));
+            document["meshes"][0]["primitives"][0] = json!({"attributes": {"POSITION": points}, "material": 0});
+        }),
+        ("whole numbers, with room between", |lists, document| {
+            let points = SHEET.map(|[x, y, z]| [x, y, z, 0.].map(|side: f32| (side * 32767.) as i16));
+            let bytes: Vec<u8> = points.iter().flatten().flat_map(|side| side.to_le_bytes()).collect();
+            let view = lists.view(&bytes);
+            lists.views[view]["byteStride"] = json!(8);
+            let points = lists.accessor(json!({
+                "bufferView": view, "componentType": 5122, "normalized": true, "count": 4, "type": "VEC3"
+            }));
+            document["meshes"][0]["primitives"][0]["attributes"]["POSITION"] = json!(points);
+        }),
+        ("those that are not 0", |lists, document| {
+            let which = lists.view(&[0, 1, 2, 3]);
+            let what: Vec<u8> = SHEET.iter().flatten().flat_map(|side| side.to_le_bytes()).collect();
+            let what = lists.view(&what);
+            let points = lists.accessor(json!({"componentType": 5126, "count": 4, "type": "VEC3", "sparse": {
+                "count": 4,
+                "indices": {"bufferView": which, "componentType": 5121},
+                "values": {"bufferView": what}
+            }}));
+            document["meshes"][0]["primitives"][0]["attributes"]["POSITION"] = json!(points);
+        }),
+        ("a node in another", |lists, document| {
+            let points = lists.floats(&SHEET.map(|[x, y, z]| [x - 0.5, y, z]));
+            document["meshes"][0]["primitives"][0]["attributes"]["POSITION"] = json!(points);
+            let half = [0.5, 0., 0., 0., 0., 0.5, 0., 0., 0., 0., 0.5, 0., 0., 0., 1., 1.];
+            document["nodes"] = json!([
+                {"matrix": half, "children": [2]},
+                {"mesh": 1},
+                {"mesh": 0, "translation": [1, 0, 0], "scale": [2, 2, 2]}
+            ]);
+        }),
+        ("a node that mirrors it", |_, document| {
+            document["nodes"][0]["scale"] = json!([-1, 1, 1]);
+        }),
+        ("a shape it is changed to", |lists, document| {
+            let narrow = lists.floats(&SHEET.map(|[x, y, z]| [x * 0.5, y, z]));
+            let wider = lists.floats(&SHEET.map(|[x, _, _]| [x, 0., 0.]));
+            let front = &mut document["meshes"][0]["primitives"][0];
+            front["attributes"]["POSITION"] = json!(narrow);
+            front["targets"] = json!([{"POSITION": narrow}, {"POSITION": wider}]);
+            document["meshes"][0]["weights"] = json!([0, 0.5]);
+        }),
+        // Some corners are bound to more joints than are told here, and one to none.
+        ("a skin", |lists, document| {
+            let joints = lists.view(&[0u8, 1, 0, 0].repeat(4));
+            let joints = lists.accessor(json!({
+                "bufferView": joints, "componentType": 5121, "count": 4, "type": "VEC4"
+            }));
+            let quarter = [0.25, 0.25, 0., 0.];
+            let weights = lists.floats(&[quarter, quarter, [0.; 4], quarter]);
+            let mut back = [0f32; 16];
+            for at in [0, 5, 10, 15] {
+                back[at] = 1.;
+            }
+            back[14] = -2.;
+            let bound = lists.floats(&[back, back]);
+            let front = &mut document["meshes"][0]["primitives"][0]["attributes"];
+            front["JOINTS_0"] = json!(joints);
+            front["WEIGHTS_0"] = json!(weights);
+            document["skins"] = json!([{"joints": [2, 3], "inverseBindMatrices": bound}]);
+            document["scenes"][0]["nodes"] = json!([0, 1, 2, 3]);
+            document["nodes"] = json!([
+                {"mesh": 0, "skin": 0, "translation": [9, 9, 9]},
+                {"mesh": 1},
+                {"translation": [0, 0, 3]},
+                {"translation": [0, 0, 3]}
+            ]);
+        }),
+    ];
+    for (name, change) in ways {
+        let model = red_sheet(change);
+        for (side, expected) in model.size.into_iter().zip([2., 1., 1.]) {
+            assert!((side - expected).abs() < 1e-3, "{name}: {:?}", model.size);
+        }
+        let front = Drawn::new(&model, View::FRONT);
+        for (x, y) in [(65, 35), (135, 35), (65, 65), (135, 65)] {
+            let [red, _, blue, hides] = front.at(x, y);
+            assert!(
+                red > 128 && blue == 0 && hides == 255,
+                "{name}: {x}, {y}: {red} {blue} {hides}"
+            );
+        }
+    }
+}
+
+// Many programs write one list of corners for all the parts of a mesh.
+#[test]
+fn a_part_takes_the_corners_of_its_own_triangles_alone() {
+    let model = red_sheet(|lists, document| {
+        let halves = [lists.corners(&SQUARE[..3]), lists.corners(&SQUARE[3..])];
+        let part = document["meshes"][0]["primitives"][0].clone();
+        document["meshes"][0]["primitives"] = halves
+            .map(|corners| {
+                let mut part = part.clone();
+                part["indices"] = json!(corners);
+                part
+            })
+            .to_vec()
+            .into();
+    });
+    // Three of each half, and four of the sheet behind.
+    assert_eq!((model.points.len(), model.count()), (10, 4));
+}
+
+// Condition 5: without the way its surface faces at each corner, there is room for as many as an stl has.
+#[test]
+fn a_model_too_large_with_its_normals_is_read_without_them() {
+    let mut shape = Shape::default();
+    for at in 0..600_000 {
+        let at = f64::from(at);
+        let look = Look {
+            normal: [0., 0., 1.],
+            ..UNPAINTED
+        };
+        let corners = [[at, 0., 0.], [at + 1., 0., 0.], [at, 1., 0.]].map(|point| shape.corner(point, look).unwrap());
+        shape.triangle(corners).unwrap();
+    }
+    shape.paint(PLAIN);
+    let model = shape.finish(true).unwrap();
+    assert_eq!(model.count(), 600_000);
+    assert!(model.normals.is_empty());
 }
 
 // Condition 2: a drag turns what is in front with the pointer.
@@ -281,23 +596,20 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
     assert_eq!(zoomed.zoomed(0.1, at, size), View::FRONT, "nor smaller than it fits");
 }
 
+const RED: [bool; 3] = [true, false, false];
+const GREEN: [bool; 3] = [false, true, false];
+const BLUE: [bool; 3] = [false, false, true];
+const WHITE: [bool; 3] = [true; 3];
+
 // Condition 4.
 #[test]
 fn a_glb_has_its_colors_and_its_picture_and_what_is_nearer_hides_the_rest() {
     let sheets = model("glb", &glb_sheets(&png()));
     assert!(!sheets.pictures_missing);
     let front = Drawn::new(&sheets, View::FRONT);
-    for (x, y, colors) in [
-        (81, 40, [true, false, false]),
-        (119, 40, [false, true, false]),
-        (81, 59, [false, false, true]),
-        (119, 59, [true, true, true]),
-    ] {
-        let [red, green, blue, hides] = front.at(x, y);
-        let seen = [red, green, blue].map(|channel| channel > 128);
-        assert_eq!((seen, hides), (colors, 255), "{x}, {y}: {red} {green} {blue}");
-    }
-    let behind = Drawn::new(&sheets, View::FRONT.turned([std::f32::consts::PI * 100., 0.]));
+    assert_eq!(front.quarters(), [RED, GREEN, BLUE, WHITE]);
+    assert_eq!(front.at(100, 50)[3], 255);
+    let behind = Drawn::new(&sheets, behind());
     for (x, y) in [(81, 40), (119, 40), (81, 59), (119, 59)] {
         let [red, green, blue, hides] = behind.at(x, y);
         assert!(
@@ -311,6 +623,177 @@ fn a_glb_has_its_colors_and_its_picture_and_what_is_nearer_hides_the_rest() {
     assert!(sheets.pictures_missing);
     let [red, green, blue, _] = Drawn::new(&sheets, View::FRONT).at(81, 40);
     assert!(red > 128 && red == green && green == blue);
+}
+
+// Condition 4: a color is an amount of light, and a file has more than one way to tell it.
+#[test]
+fn a_glb_has_its_colors_whichever_way_it_tells_them() {
+    for (name, material, expected) in [
+        (
+            "a color",
+            json!({"pbrMetallicRoughness": {"baseColorFactor": [1, 0.5, 0, 1]}}),
+            [255., 187.5, 0.],
+        ),
+        (
+            "one from before",
+            json!({"extensions": {"KHR_materials_pbrSpecularGlossiness": {"diffuseFactor": [1, 0.5, 0, 1]}}}),
+            [255., 187.5, 0.],
+        ),
+        (
+            "one it gives off",
+            json!({"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]}, "emissiveFactor": [0, 1, 0.5]}),
+            [0., 255., 187.5],
+        ),
+        (
+            "a cut through what is less than half there",
+            json!({"alphaMode": "MASK", "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 0.4]}}),
+            [0., 0., 255.],
+        ),
+        (
+            "what is more than half there",
+            json!({"alphaMode": "MASK", "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 0.6]}}),
+            [255., 0., 0.],
+        ),
+    ] {
+        let model = red_sheet(|_, document| document["materials"][0] = material);
+        let seen = Drawn::new(&model, View::FRONT).at(100, 50);
+        for (channel, expected) in seen.into_iter().zip(expected) {
+            // What faces the front has so much of the light.
+            assert!((f32::from(channel) - expected * 0.727).abs() < 2., "{name}: {seen:?}");
+        }
+    }
+    let on = json!({"index": 0});
+    for (name, material) in [
+        (
+            "a picture from before",
+            json!({"extensions": {"KHR_materials_pbrSpecularGlossiness": {"diffuseTexture": on}}}),
+        ),
+        (
+            "a picture it gives off",
+            json!({
+                "pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]},
+                "emissiveFactor": [1, 1, 1],
+                "emissiveTexture": on
+            }),
+        ),
+    ] {
+        let model = red_sheet(|_, document| document["materials"][0] = material);
+        let quarters = Drawn::new(&model, View::FRONT).quarters();
+        assert_eq!(quarters, [RED, GREEN, BLUE, WHITE], "{name}");
+    }
+
+    let model = red_sheet(|lists, document| {
+        let (green, blue) = ([0., 1., 0.], [0., 0., 1.]);
+        let colors = lists.floats(&[green, blue, blue, green]);
+        let attributes = &mut document["meshes"][0]["primitives"][0]["attributes"];
+        attributes["COLOR_0"] = json!(colors);
+        document["materials"][0] = json!({});
+    });
+    let drawn = Drawn::new(&model, View::FRONT);
+    assert!(
+        drawn.at(65, 50)[1] > 128 && drawn.at(65, 50)[2] < 64,
+        "{:?}",
+        drawn.at(65, 50)
+    );
+    assert!(
+        drawn.at(135, 50)[2] > 128 && drawn.at(135, 50)[1] < 64,
+        "{:?}",
+        drawn.at(135, 50)
+    );
+}
+
+// Condition 4: whichever is first in the file.
+#[test]
+fn what_is_seen_through_lies_over_what_is_behind_it() {
+    for hides in [0.5, 1.] {
+        let model = red_sheet(|_, document| {
+            document["materials"] = [[1., 0., 0., hides], [0., 0., 1., hides]]
+                .map(|color| {
+                    json!({"alphaMode": "BLEND", "doubleSided": true, "pbrMetallicRoughness": {"baseColorFactor": color}})
+                })
+                .to_vec()
+                .into();
+        });
+        let [red, _, blue, _] = Drawn::new(&model, View::FRONT).at(100, 50);
+        assert!(red > blue && (blue > 0) == (hides < 1.), "{hides}: {red} over {blue}");
+        let [red, _, blue, _] = Drawn::new(&model, behind()).at(100, 50);
+        assert!(blue > red && (red > 0) == (hides < 1.), "{hides}: {blue} over {red}");
+    }
+}
+
+// Condition 4: as the black shell around a figure, turned inside out, which draws its outline.
+#[test]
+fn the_back_of_a_surface_of_one_side_hides_no_other() {
+    let two = red_sheet(|_, document| {
+        document["materials"][0]["doubleSided"] = json!(true);
+        document["materials"][1]["doubleSided"] = json!(false);
+    });
+    let [red, _, blue, _] = Drawn::new(&two, behind()).at(100, 50);
+    assert!(red > 128 && blue == 0, "{red} {blue}");
+    // Alone, it is seen all the same.
+    let one = red_sheet(|_, document| {
+        document["materials"][1]["doubleSided"] = json!(false);
+        document["scenes"][0]["nodes"] = json!([1]);
+    });
+    assert!(Drawn::new(&one, behind()).at(100, 50)[2] > 128);
+}
+
+// Condition 4.
+#[test]
+fn a_picture_is_laid_on_as_the_file_says() {
+    let laid = |sampler: Value, transform: Value| {
+        let glb = sheets(&png(), |_, document| {
+            document["samplers"][0] = sampler;
+            document["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["extensions"] =
+                json!({"KHR_texture_transform": transform});
+        });
+        Drawn::new(&model("glb", &glb), View::FRONT)
+    };
+    let next = json!({"offset": [1, 0]});
+    for (wrap, quarters) in [
+        (10497, [RED, GREEN, BLUE, WHITE]),
+        (33648, [GREEN, RED, WHITE, BLUE]),
+        (33071, [GREEN, GREEN, WHITE, WHITE]),
+    ] {
+        let laid = laid(json!({"wrapS": wrap}), next.clone());
+        assert_eq!(laid.quarters(), quarters, "{wrap}");
+    }
+    // The picture turns to the right as where it is looked up turns to the left.
+    let turned = laid(json!({}), json!({"rotation": std::f32::consts::FRAC_PI_2}));
+    assert_eq!(turned.quarters(), [BLUE, RED, WHITE, GREEN]);
+
+    // Between two of its pixels, one goes over into the other, but for one of few pixels which is to be sharp.
+    let [red, green, ..] = laid(json!({}), json!({})).at(97, 40);
+    assert!(red > 20 && green > 20, "{red} {green}");
+    let [red, green, ..] = laid(json!({"magFilter": 9728}), json!({})).at(97, 40);
+    assert!(red > 128 && green == 0, "{red} {green}");
+}
+
+// Condition 4.
+#[test]
+fn a_picture_is_as_fine_as_it_was_and_its_pixels_run_together_where_it_is_seen_small() {
+    let fine = model("glb", &glb_sheets(&gray(2048, |_, _| true)));
+    assert_eq!(fine.pictures[0].whole.width, 2048);
+
+    let squares = model("glb", &glb_sheets(&gray(512, |x, y| (x + y) % 2 == 0)));
+    let drawn = Drawn::new(&squares, View::FRONT);
+    for at in 65..135 {
+        let [gray, ..] = drawn.at(at, 50);
+        assert!((f32::from(gray) - 127.5 * 0.727).abs() < 6., "{at}: {gray}");
+    }
+}
+
+// A surface that is round is lit as one.
+#[test]
+fn a_surface_is_lit_by_the_way_it_faces_at_each_corner() {
+    let model = red_sheet(|lists, document| {
+        let (left, right) = ([-0.8, 0., 0.6], [0.8, 0., 0.6]);
+        let normals = lists.floats(&[left, right, right, left]);
+        document["meshes"][0]["primitives"][0]["attributes"]["NORMAL"] = json!(normals);
+    });
+    let drawn = Drawn::new(&model, View::FRONT);
+    let [left, middle, right] = [65, 100, 135].map(|x| drawn.at(x, 50)[0]);
+    assert!(left > middle + 30 && middle > right + 30, "{left} {middle} {right}");
 }
 
 // Condition 4.
@@ -328,7 +811,7 @@ fn an_stl_is_of_one_color_which_the_light_tells_the_sides_of_apart() {
         .filter(|(color, count)| color[3] == 255 && *count > 100)
         .map(|(color, _)| color)
         .collect();
-    assert_eq!(sides.len(), 3, "{sides:?}");
+    assert!(sides.len() >= 3, "{sides:?}");
     for [red, green, blue, _] in &sides {
         let share = |channel: &u8| f32::from(*channel) / f32::from(*blue);
         assert!((share(red) - 0.72 / 0.82).abs() < 0.02 && (share(green) - 0.76 / 0.82).abs() < 0.02);
@@ -357,6 +840,12 @@ fn a_broken_file_is_refused() {
         ("an empty stl", "stl", Vec::new(), BROKEN),
         ("an stl cut short", "stl", stl("")[..500].to_vec(), BROKEN),
         ("an stl in text cut short", "stl", text.into(), BROKEN),
+        (
+            "an stl in text cut short in its second part",
+            "stl",
+            (stl_text() + "solid more\n").into(),
+            BROKEN,
+        ),
         ("an stl of nothing", "stl", b"solid a\nendsolid a\n".to_vec(), EMPTY),
         ("an empty obj", "obj", Vec::new(), EMPTY),
         (
