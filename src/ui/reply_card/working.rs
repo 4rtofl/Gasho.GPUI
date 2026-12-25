@@ -592,7 +592,7 @@ pub(super) fn background_list(
                 .truncate()
                 .tw_text_xs_by(scale)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(MUTED_FG())
+                .text_color(MUTED_ON_GRAY())
                 .child(title),
         )
         .child(
@@ -635,7 +635,7 @@ pub(super) fn background_list(
                             .tooltip(tooltip::text(task.title.clone()))
                             .child(task.title.clone()),
                     )
-                    .child(task_line(task, drawn).tw_text_xs_by(scale).text_color(MUTED_FG())),
+                    .child(task_line(task, drawn).tw_text_xs_by(scale).text_color(MUTED_ON_GRAY())),
             )
             .child(stop_button(key, task, (stopping, enabled), drawn, cx))
     });
@@ -643,7 +643,7 @@ pub(super) fn background_list(
         div()
             .debug_selector(|| "background-list-said".into())
             .tw_text_xs_by(scale)
-            .text_color(if *error { DESTRUCTIVE() } else { rgb(AMBER_TEXT) })
+            .text_color(if *error { DESTRUCTIVE_ON_RED() } else { rgb(AMBER_TEXT) })
             .child(words.clone())
     });
     Some(

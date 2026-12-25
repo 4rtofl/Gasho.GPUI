@@ -21,7 +21,7 @@ use egpui::split_button::{
 use gpui::{App, Div, Entity, FontWeight, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px};
 
 use super::theme::{
-    DESTRUCTIVE, EMERALD_400, FOREGROUND, HIGHLIGHT, SURFACE, TwShadow, alpha, border, border_hover, rgb,
+    DESTRUCTIVE_ON_RED, EMERALD_400, FOREGROUND, HIGHLIGHT, SURFACE, TwShadow, alpha, border, border_hover, rgb,
 };
 
 /// An action of the button or its menu.
@@ -295,7 +295,7 @@ fn colors(look: SplitLook, c: &mut SplitButtonColors) {
     c.item_text = FOREGROUND().into();
     c.item_text_active = FOREGROUND().into();
     c.item_background_active = HIGHLIGHT().into();
-    c.item_text_danger = DESTRUCTIVE().into();
+    c.item_text_danger = DESTRUCTIVE_ON_RED().into();
 }
 
 fn motion(m: &mut SplitButtonMotion) {
