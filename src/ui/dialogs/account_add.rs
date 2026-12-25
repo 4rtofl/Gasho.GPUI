@@ -694,7 +694,7 @@ fn field(label: &'static str, hint: Option<&'static str>, input: impl IntoElemen
 
 /// The field of the API's URL.
 pub(in crate::ui) fn api_url_field(cx: &mut Context<TextInput>) -> TextInput {
-    TextInput::new(false, "", "https://api.example.com/anthropic", cx)
+    TextInput::new(false, "", "Anthropic 互換の API の URL", cx)
         .form()
         .mono()
 }
@@ -749,11 +749,7 @@ fn render_api(
         .flex_col()
         .gap_3()
         .child(field("名前", None, inputs[API_NAME].clone()))
-        .child(field(
-            "URL",
-            Some("Anthropic 互換の API の URL"),
-            inputs[API_URL].clone(),
-        ))
+        .child(field("URL", None, inputs[API_URL].clone()))
         .child(
             div()
                 .flex()

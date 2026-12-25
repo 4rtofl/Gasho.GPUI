@@ -70,6 +70,7 @@ pub(super) mod switch_account;
 #[cfg(all(test, target_os = "linux"))]
 mod text_tests;
 use super::accounts::unified::{self, Provider};
+use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
 #[cfg(feature = "canary")]
@@ -469,6 +470,8 @@ impl Dialog {
 pub enum Control {
     /// The ✕ at the top.
     Close,
+    /// The 「i」 beside the title, or beside the launch form's 「フォルダー」.
+    Tip,
     /// The launch form's fields that pick: the working server, the agent, the account and the folder.
     LaunchMachine,
     LaunchAgent,
@@ -792,6 +795,7 @@ impl Dialog {
         let mut stops = vec![];
         match self {
             Self::Repos(d) => {
+                stops.push(control(Control::Tip, true));
                 stops.push(control(Control::Close, d.busy.is_empty()));
                 for m in &live.machines.list {
                     let busy = d.busy_with(&m.id).is_some();
@@ -889,6 +893,7 @@ impl Dialog {
             Self::SessionRename(d) if d.notice.is_some() => stops.push(control(Control::Cancel, true)),
             Self::SessionRename(d) => {
                 let field = inputs[SESSION_NAME].read(cx);
+                stops.push(control(Control::Tip, true));
                 stops.push((Stop::Field(SESSION_NAME), d.busy.is_none()));
                 stops.push(control(Control::Cancel, d.busy.is_none()));
                 stops.push(control(
@@ -1146,6 +1151,9 @@ pub(super) const MODAL_PRIORITY: usize = 2;
 /// priority of its menu, this can be [`MODAL_PRIORITY`] again, with [`MENU_PRIORITY`] given to the menu.
 pub(super) const PLUGIN_DETAIL_PRIORITY: usize = 1;
 
+/// The widest the bubble of a 「i」 is in a dialog.
+pub(super) const DIALOG_TIP: f32 = 300.;
+
 /// Where a menu is drawn, and the list of a [`select`](super::select): over the dialogs, as one can be opened in them.
 pub(super) const MENU_PRIORITY: usize = MODAL_PRIORITY + 1;
 
@@ -1269,9 +1277,22 @@ fn press_on<V: 'static, E: StatefulInteractiveElement + Styled + IntoElement>(
     })
 }
 
+/// What a dialog is, and the 「i」 that says more of it where there is more to say.
+fn tipped_title(text: &'static str, tip: Option<InfoTip>) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .tw_text_base()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(div().debug_selector(|| "dialog-title".into()).child(text))
+        .children(tip)
+}
+
+/// A dialog's title, with the 「i」 that says more of it (`tip`) where there is more to say, and the ✕.
 fn title(
     text: &'static str,
-    description: impl Into<SharedString>,
+    tip: Option<InfoTip>,
     busy: bool,
     focus: Option<&ScrollFocus>,
     cx: &Context<Root>,
@@ -1281,16 +1302,7 @@ fn title(
         .items_start()
         .justify_between()
         .gap_3()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child(text))
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child(description.into())),
-        )
+        .child(div().flex_1().min_w_0().child(tipped_title(text, tip)))
         .child(pressable(
             div()
                 .id("dialog-close")
@@ -1508,7 +1520,13 @@ fn render_repos(live: &Live, d: &Repos, focus: &DialogFocus, layer: &Slots, cx: 
         .gap_5()
         .child(title(
             "リポジトリの登録",
-            "登録したリポジトリの worktree は、Gasho の会話が無くてもサイドバーに出ます。working server ごとに登録します。",
+            Some(info_tip_at(
+                "repos",
+                "リポジトリの登録",
+                "登録したリポジトリの worktree は、Gasho の会話が無くてもサイドバーに出ます。working server ごとに登録します。",
+                focus.get(&Control::Tip),
+                cx,
+            ).max_width(DIALOG_TIP)),
             !d.busy.is_empty(),
             focus.get(&Control::Close),
             cx,
@@ -1785,10 +1803,20 @@ fn render_worktree_name(
     div()
         .flex()
         .flex_col()
-        .child(div().tw_text_base().font_weight(FontWeight::SEMIBOLD).child("名前を変更"))
-        .child(div().mt_2().tw_text_sm().text_color(MUTED_FG()).child(
-            "サイドバーで、ブランチ名の代わりにこの名前を出します。どの端末にも同じ名前が出ます。名前を消すと、ブランチ名に戻ります。",
-        ))
+        .child(
+            div()
+                .tw_text_base()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("名前を変更"),
+        )
+        .child(
+            div()
+                .debug_selector(|| "worktree-name-says".into())
+                .mt_2()
+                .tw_text_sm()
+                .text_color(MUTED_FG())
+                .child("名前を消すと、ブランチ名に戻ります。"),
+        )
         .child(
             div()
                 .id("worktree-name-place")
@@ -1801,7 +1829,11 @@ fn render_worktree_name(
                 .tooltip(super::tooltip::text(d.path.clone()))
                 .child(mono_text(format!("{} · {}", d.origin, d.machine_name))),
         )
-        .child(div().mt_4().child(field_label("名前").child(inputs[WORKTREE_NAME].clone())))
+        .child(
+            div()
+                .mt_4()
+                .child(field_label("名前").child(inputs[WORKTREE_NAME].clone())),
+        )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
         .child(
             div()
@@ -1830,7 +1862,15 @@ fn render_worktree_name(
                     |this, _, cx| this.close_modal(cx),
                 ))
                 .child(pressable_button(
-                    primary("worktree-name-save", if busy { "変更しています…" } else { "変更する" }, ready),
+                    primary(
+                        "worktree-name-save",
+                        if busy {
+                            "変更しています…"
+                        } else {
+                            "変更する"
+                        },
+                        ready,
+                    ),
                     focus.get(&Control::Confirm),
                     ready,
                     cx,
@@ -4780,6 +4820,7 @@ mod root_tests {
                 assert_eq!(
                     root.dialog_stops(cx).unwrap(),
                     vec![
+                        control(Control::Tip, true),
                         control(Control::Close, true),
                         control(Control::Unregister(m("m1"), m("/r1")), true),
                         // The repositories offered are found from their search box, which Tab goes to once.
@@ -4797,12 +4838,12 @@ mod root_tests {
                 let field = root.dialog_focus.repo_fields[&m("m1")].clone();
                 field.update(cx, |field, cx| field.set_text("/r3", cx));
                 let stops = root.dialog_stops(cx).unwrap();
-                assert_eq!(stops[4], control(Control::Register(m("m1")), true));
-                assert_eq!(stops[7], control(Control::Register(m("m3")), false), "its own field");
+                assert_eq!(stops[5], control(Control::Register(m("m1")), true));
+                assert_eq!(stops[8], control(Control::Register(m("m3")), false), "its own field");
 
                 // Each control gets its focus, kept while it shows.
                 root.sync_dialog_focus(cx);
-                assert_eq!(root.dialog_focus.controls.len(), 5);
+                assert_eq!(root.dialog_focus.controls.len(), 6);
                 let close = root.dialog_focus.controls[&Control::Close].handle.clone();
                 root.sync_dialog_focus(cx);
                 assert_eq!(root.dialog_focus.controls[&Control::Close].handle, close);

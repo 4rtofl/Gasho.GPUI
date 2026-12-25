@@ -311,7 +311,7 @@ fn the_dialog_renaming_a_session_says_where_else_the_name_changes_in_its_bubble(
     act(&root, cx, |root, window, cx| root.ask_rename("m1", "s1", window, cx));
     let id = "session-rename";
     assert_eq!(bubble(cx, id), None);
-    let (title, mark) = (at(cx, "session-rename-title"), at(cx, "info-tip-session-rename"));
+    let (title, mark) = (at(cx, "dialog-title"), at(cx, "info-tip-session-rename"));
     assert!(mark.left() >= title.right() && mark.left() - title.right() <= px(8.));
     press(&root, cx, id);
     assert!(bubble(cx, id).is_some());
