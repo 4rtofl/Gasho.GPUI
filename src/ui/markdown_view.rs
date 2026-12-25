@@ -484,7 +484,7 @@ impl Md<'_> {
         let label = if copied { "コピーしました" } else { "コピー" };
         let (copy_key, copy_code) = (key.to_owned(), code.to_owned());
         let group = SharedString::from(format!("{key}-copy"));
-        let color = if copied { rgb(EMERALD_TEXT) } else { MUTED_FG() };
+        let color = if copied { rgb(EMERALD_TEXT) } else { MUTED_ON_GRAY() };
         let stops = &self.detail.stops;
         let (copy_stop, code_stop) = (
             stops.stop(format!("copy-{key}"), self.cx),
