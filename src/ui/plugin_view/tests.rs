@@ -429,9 +429,9 @@ fn a_view_its_app_part_could_not_draw_stays_with_its_daemon_part(app: &mut TestA
         cx.run_until_parked();
     };
     connect(false, cx);
-    let (drawn_by, why) = view.read_with(cx, |view, _| (view.parts.current().cloned(), view.trouble.clone()));
-    assert_eq!(drawn_by, None, "not the app part: {why:?}");
-    assert!(why.is_some_and(|why| why.contains("box")));
+    let (drawn_by, away) = view.read_with(cx, |view, _| (view.parts.current().cloned(), view.away));
+    assert_eq!(drawn_by, None, "not the app part");
+    assert!(away, "its tree stays until then");
     connect(true, cx);
     let again = std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.render");
     let again = again.expect("its daemon part is asked again");

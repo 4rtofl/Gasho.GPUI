@@ -483,18 +483,20 @@ fn the_daemon_part_s_page_is_of_the_working_server_picked_or_of_each(app: &mut T
     assert!(on_box.bottom() < on_rack.top(), "{on_box:?} over {on_rack:?}");
 }
 
-/// The working server `at` of the list goes, or comes back.
-fn connected(root: &Entity<Root>, at: usize, is: bool, cx: &mut VisualTestContext) {
-    root.update(cx, |root, cx| {
-        live(root).machines.list[at].connected = is;
-        cx.notify();
-    });
+/// The daemon part of logs on the working server `machine` runs again, or no more: of one that is only away for a while,
+/// the view stays (4rtofl/Gasho.GPUI#861).
+fn runs(root: &Entity<Root>, machine: &str, is: bool, cx: &mut VisualTestContext) {
+    let mut plugin = logs("pick");
+    if !is {
+        plugin["daemon"][machine] = json!({"state": "failed", "error": "部分が落ちました"});
+    }
+    says(root, json!({"type": "plugins", "plugins": [plugin]}), cx);
     redraw(root, cx);
     redraw(root, cx);
 }
 
 /// 4rtofl/Gasho.GPUI#843 (8): the working server picked stays the page's as the page is opened with other params, and as
-/// it is back from a while away, when another is shown.
+/// its part runs again, when another is shown.
 #[gpui::test]
 fn the_working_server_picked_stays_the_page_s(app: &mut TestAppContext) {
     let (root, cx, sent) = with(app, json!([logs("pick")]));
@@ -517,9 +519,9 @@ fn the_working_server_picked_stays_the_page_s(app: &mut TestAppContext) {
         (&json!("m2"), &json!({"n": "2"}))
     );
     for _ in 0..2 {
-        connected(&root, 1, false, cx);
+        runs(&root, "m2", false, cx);
         assert_eq!(render(&sent)["machine"], "m1", "the one there is");
-        connected(&root, 1, true, cx);
+        runs(&root, "m2", true, cx);
         assert_eq!(render(&sent)["machine"], "m2", "the one picked");
     }
     // Another page is of the first again.
@@ -536,9 +538,9 @@ fn the_working_server_shown_stays_the_page_s_with_none_picked(app: &mut TestAppC
     two_machines(&root, cx);
     go(&root, page("logs", "all", &[]), cx);
     assert_eq!(render(&sent)["machine"], "m1");
-    connected(&root, 0, false, cx);
+    runs(&root, "m1", false, cx);
     assert_eq!(render(&sent)["machine"], "m2");
-    connected(&root, 0, true, cx);
+    runs(&root, "m1", true, cx);
     let again = std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.render");
     assert_eq!(again, None, "m2's stays");
     go(&root, page("logs", "all", &[("n", "2")]), cx);
