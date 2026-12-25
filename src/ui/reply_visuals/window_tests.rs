@@ -19,9 +19,10 @@ use serde_json::{Value, json};
 use crate::ui::anim::set_motion_reduced;
 use crate::ui::detail::layer_tests::Written;
 use crate::ui::parts::window_for_test;
+use crate::ui::tab_stops::session_tests::{at, redraw, session, tab};
 use crate::ui::tests::root_for_test;
 use crate::ui::theme::{BACKGROUND, set, set_egpui_theme};
-use crate::ui::{Root, Screen};
+use crate::ui::{INPUT, Root, Screen};
 
 /// A conversation of two pages, in a window `width` wide: the last holds `block`, and is longer than the window.
 fn figure<'a>(app: &'a mut TestAppContext, width: f32, block: &Value) -> (Entity<Root>, &'a mut VisualTestContext) {
@@ -288,6 +289,8 @@ fn written(
             cx.run_until_parked();
         }
     };
+    // Off the figure: gpui takes a key pressed with the pointer over it as the pointer leaving.
+    hover(cx, point(px(700.), px(700.)));
     settle(cx);
     cx.update(|window, cx| window.focus(&focus, cx));
     for key in keys {
@@ -456,52 +459,66 @@ fn a_table_sorts_its_words_in_the_order_of_the_syllabary() {
     );
 }
 
-/// Presses Tab until it has gone round the window, and calls `each` at every place it comes to.
-fn tab_round(cx: &mut VisualTestContext, mut each: impl FnMut(&mut VisualTestContext)) {
-    let mut first = None;
-    for _ in 0..200 {
-        cx.simulate_keystrokes("tab");
-        let now = cx.update(|window, cx| window.focused(cx));
-        if first.is_some() && first == now {
+/// Goes by Tab from the message box of a conversation whose reply is `block` until it is back there, and calls `each`
+/// at every place it comes to.
+fn tab_round(block: &Value, mut each: impl FnMut(&Entity<Root>, &mut VisualTestContext)) {
+    let mut app = TestAppContext::single();
+    let reply = format!("```gasho-ui\n{block}\n```");
+    let entries = json!([
+        {"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "調べて"}]},
+        {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": reply}]}
+    ]);
+    let (root, cx) = session(&mut app, true, entries, json!([]));
+    cx.update(|_, cx| set_egpui_theme(cx));
+    let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+    cx.update(|window, cx| window.focus(&message, cx));
+    redraw(&root, cx);
+    let start = at(&root, cx);
+    for _ in 0..100 {
+        tab(&root, cx, false);
+        if at(&root, cx) == start {
             return;
         }
-        first = first.or(now);
-        each(cx);
+        each(&root, cx);
     }
-    panic!("Tab does not come round the window");
+    panic!("Tab does not come back to the message box");
 }
 
 // gasho-web's `tabIndex={spark ? 0 : undefined}`.
 #[test]
 fn tab_stops_only_at_a_number_tile_with_a_line() {
     for (trend, stops) in [(json!([4, 9]), true), (json!([]), false)] {
-        let mut app = TestAppContext::single();
-        let stat = json!({"label": "件数", "value": 9, "trend": trend});
-        let (root, cx) = figure(&mut app, 1400., &json!({"component": "stat-card", "stats": [stat]}));
+        let block = json!({"component": "stat-card", "stats": [{"label": "件数", "value": 9, "trend": trend}]});
         let mut stopped = false;
-        tab_round(cx, |cx| stopped |= is_drawn(&root, cx, "figure-stat-keyed").is_some());
+        tab_round(&block, |root, cx| {
+            stopped |= is_drawn(root, cx, "figure-stat-keyed").is_some();
+        });
         assert_eq!(stopped, stops, "with {trend}");
     }
 }
 
-/// The most focus rings seen at once around the parts of the figure of `block`, as Tab goes through the window.
+/// The most focus rings seen at once around the parts of the figure of `block`, as Tab goes round the window.
 fn focus_rings(block: &Value, selector: &'static str) -> usize {
-    let mut app = TestAppContext::single();
-    let (root, cx) = figure(&mut app, 1400., block);
-    cx.update(|_, cx| set_egpui_theme(cx));
-    let page = cx.update(|_, cx| cx.global::<egpui::Theme>().indicator_active);
-    // A part's own ring is a white seen through (`ring-white/30`, `/40`); the page's is the theme's.
-    let is_ring = |color: Hsla| color == page || (color.l == 1. && (0.25..0.45).contains(&color.a));
     let mut most = 0;
-    tab_round(cx, |cx| {
-        let around = drawn(&root, cx, selector).dilate(px(8.));
-        let ring = |(bounds, quad): &(Bounds<Pixels>, Quad)| {
-            quad.border_widths.top.0 > 0.
-                && is_ring(quad.border_color)
-                && around.contains(&bounds.origin)
-                && around.contains(&bounds.bottom_right())
-        };
-        most = most.max(quads(cx).iter().filter(|quad| ring(quad)).count());
+    tab_round(block, |root, cx| {
+        let page = cx.update(|_, cx| cx.global::<egpui::Theme>().indicator_active);
+        // A part's own ring is a white seen through (`ring-white/30`, `/40`); the page's is the theme's.
+        let is_ring = |color: Hsla| color == page || (color.l == 1. && (0.25..0.45).contains(&color.a));
+        let around = drawn(root, cx, selector).dilate(px(8.));
+        let mut rings = Vec::new();
+        for (bounds, quad) in quads(cx) {
+            // gpui paints a border in strips of the whole box, and one without round corners as a ground of its color.
+            let ring = if quad.border_widths.top.0 > 0. {
+                is_ring(quad.border_color)
+            } else {
+                quad.background.as_solid() == Some(page)
+            };
+            let within = around.contains(&bounds.origin) && around.contains(&bounds.bottom_right());
+            if ring && within && !rings.contains(&bounds) {
+                rings.push(bounds);
+            }
+        }
+        most = most.max(rings.len());
     });
     most
 }

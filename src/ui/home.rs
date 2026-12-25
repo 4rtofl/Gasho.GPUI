@@ -3020,7 +3020,11 @@ mod home_window_tests {
             ];
             cx.notify();
         });
-        redraw(&root, cx);
+        // The card has come in.
+        for _ in 0..2 {
+            cx.executor().advance_clock(std::time::Duration::from_secs(3));
+            redraw(&root, cx);
+        }
         let card = cx.debug_bounds("notification-n1").expect("the card is drawn");
         let parts = ["notification-title-n1", "notification-time-n1", "notification-read-n1"];
         (card.left(), parts.map(|part| cx.debug_bounds(part).expect(part)))
