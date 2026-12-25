@@ -3910,3 +3910,117 @@ fn reads_the_checks_of_a_pull_request() {
     // An older gasho-daemon's, an issue's, and one with no CI.
     assert_eq!(item(Value::Null).checks, None);
 }
+
+fn hook(session_id: &str, event: &str, at: f64) -> MachineHookEvent {
+    MachineHookEvent {
+        machine: "m1".into(),
+        session_id: session_id.into(),
+        event: event.into(),
+        at,
+        ..Default::default()
+    }
+}
+
+/// Whether an error stopped the session s1 of m1.
+fn stopped(machines: &Machines) -> bool {
+    let (machine, session) = machines.session("m1", "s1").expect("listed");
+    machines.stopped_by_error(machine, session)
+}
+
+fn with_status(status: SessionStatus) -> MachineInfo {
+    let mut desk = machine("m1", "desk");
+    desk.sessions = vec![SessionInfo {
+        status,
+        ..session("/work")
+    }];
+    desk
+}
+
+// 4rtofl/Gasho.Epic#1753: gasho-daemon tells such a session as idle; its hooks tell that its turn failed.
+#[test]
+fn an_error_stops_a_session_until_its_next_turn() {
+    let mut machines = Machines::default();
+    machines.apply(snapshot(vec![with_status(SessionStatus::Idle)]));
+    assert!(!stopped(&machines));
+    for (event, want) in [
+        ("StopFailure", true),
+        // What says nothing of a turn leaves it.
+        ("Notification", true),
+        ("Gasho:session.rename", true),
+        ("UserPromptSubmit", false),
+        ("StopFailure", true),
+        ("Stop", false),
+    ] {
+        machines.apply(HubToClient::Event {
+            event: hook("s1", event, 1.),
+        });
+        assert_eq!(stopped(&machines), want, "after {event}");
+    }
+    machines.apply(HubToClient::Event {
+        event: hook("other", "StopFailure", 2.),
+    });
+    assert!(!stopped(&machines), "another session's");
+}
+
+#[test]
+fn an_error_is_told_only_of_a_session_at_rest_on_a_working_server_connected() {
+    let mut machines = Machines::default();
+    machines.apply(snapshot(vec![with_status(SessionStatus::Idle)]));
+    machines.apply(HubToClient::Event {
+        event: hook("s1", "StopFailure", 1.),
+    });
+    assert!(stopped(&machines));
+    for status in [SessionStatus::Busy, SessionStatus::Waiting, SessionStatus::Unknown] {
+        machines.list[0].sessions[0].status = status;
+        assert!(!stopped(&machines), "{status:?}");
+    }
+    machines.list[0].sessions[0].status = SessionStatus::Idle;
+    machines.list[0].sessions[0].hibernation = Some("resuming".into());
+    assert!(!stopped(&machines), "coming back");
+    machines.list[0].sessions[0].hibernation = None;
+    machines.list[0].connected = false;
+    assert!(!stopped(&machines), "offline");
+}
+
+#[test]
+fn a_snapshot_tells_an_error_by_the_latest_of_its_events_and_notifications() {
+    let kind = |id: &str, kind: &str, at: f64| gasho_gpui::state::GashoNotification {
+        kind: kind.into(),
+        at,
+        ..notification(id, "s1", true)
+    };
+    let error = || kind("n1", "error", 10.);
+    for (told, events, want) in [
+        // The event is not among the latest any more, the notification is; read or not.
+        (vec![error()], vec![], true),
+        (vec![error()], vec![hook("s1", "UserPromptSubmit", 11.)], false),
+        // Newest first, as gasho-hub lists them.
+        (vec![kind("n2", "done", 12.), error()], vec![], false),
+        (vec![kind("n2", "idle", 12.), error()], vec![], true),
+        (
+            vec![],
+            vec![hook("s1", "UserPromptSubmit", 9.), hook("s1", "StopFailure", 10.)],
+            true,
+        ),
+        (vec![], vec![], false),
+    ] {
+        let mut machines = Machines::default();
+        // What an earlier connection told is worked out again.
+        machines.apply(HubToClient::Event {
+            event: hook("s1", "StopFailure", 1.),
+        });
+        let mut message = snapshot(vec![with_status(SessionStatus::Idle)]);
+        let HubToClient::Snapshot {
+            notifications,
+            events: hooks,
+            ..
+        } = &mut message
+        else {
+            unreachable!()
+        };
+        *notifications = told.clone();
+        *hooks = events.clone();
+        machines.apply(message);
+        assert_eq!(stopped(&machines), want, "{told:?} {events:?}");
+    }
+}
