@@ -73,6 +73,33 @@ fn a_name_is_saved_as_every_os_can_save_it() {
     }
 }
 
+// Linux and macOS take no name over 255 bytes, which are 85 of these letters, and Windows no path over 260 characters.
+#[test]
+fn a_name_longer_than_an_os_takes_is_saved_shortened_with_its_extension() {
+    let long = "議".repeat(120);
+    let file = keep(&format!("{long}.zip"), |to| std::fs::write(to, b"PK").map(|()| 2)).unwrap();
+    let saved = file.file_name().unwrap().to_str().unwrap();
+    assert!(saved.starts_with("議議") && saved.ends_with("議.zip"), "{saved}");
+    assert!(saved.len() <= 255, "{saved}");
+    assert!(!cfg!(windows) || file.to_str().unwrap().encode_utf16().count() < 260);
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+
+    for name in [
+        long.clone(),
+        format!("{long}. {long}"),
+        format!("{}.{long}", "a".repeat(300)),
+        format!("a{}", ".b".repeat(300)),
+    ] {
+        let saved = local_name(&name);
+        assert!(saved.len() <= 255 && saved.starts_with(['議', 'a']), "{saved}");
+        assert!(!saved.ends_with('.'), "{saved}");
+    }
+    // Shortened to a program's name, it is one.
+    let hidden = format!("{}.exe{}", "a".repeat(100), " ".repeat(300));
+    assert!(is_program(&local_name(&hidden)));
+    assert!(is_program(&local_name(&format!("{long}.exe"))));
+}
+
 #[test]
 fn a_file_kept_for_another_app_has_its_name_and_only_this_person_reads_it() {
     let file = keep("資料.zip", |to| std::fs::write(to, b"PK").map(|()| 2)).unwrap();
@@ -150,6 +177,46 @@ fn a_file_kept_for_another_app_goes_after_a_week_unused_and_nothing_else_goes_wi
         }
         assert!(temp.join("gasho-opened-1-1-1").exists(), "after {days} days");
         assert_eq!(link.is_symlink(), cfg!(unix), "after {days} days");
+    }
+    let _ = fs::remove_dir_all(&temp);
+}
+
+// An app unpacks a ZIP file beside it, and offers its folder first to save a document in under another name.
+#[test]
+fn what_is_put_beside_a_file_kept_for_another_app_or_in_its_place_stays() {
+    use std::fs;
+    use std::time::{Duration, SystemTime};
+
+    let temp = std::env::temp_dir().join(format!("gasho-gpui-beside-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp);
+    fs::create_dir(&temp).unwrap();
+    let kept = |name: &str| keep_in(&temp, name, |to| fs::write(to, b"PK").map(|()| 2)).unwrap();
+
+    let unpacked = kept("資料.zip");
+    let draft = unpacked.with_file_name("資料").join("原稿.txt");
+    fs::create_dir(draft.parent().unwrap()).unwrap();
+    fs::write(&draft, b"x").unwrap();
+    let another_name = kept("表.csv");
+    let saved = another_name.with_file_name("表 2.csv");
+    fs::write(&saved, b"x").unwrap();
+    // Written anew by an app that takes away the one it cannot write to.
+    let written_over = kept("報告.docx");
+    fs::remove_file(&written_over).unwrap();
+    fs::write(&written_over, b"x").unwrap();
+    // A copy, with the times and all, is not told from the file itself.
+    let copied = kept("写真.psd");
+    let copy = copied.with_file_name("写真のコピー.psd");
+    let same = fs::File::create(&copy).unwrap();
+    same.set_modified(fs::metadata(&copied).unwrap().modified().unwrap())
+        .unwrap();
+    drop(same);
+
+    sweep(&temp, SystemTime::now() + Duration::from_secs(30 * 24 * 60 * 60));
+    for stays in [&draft, &saved, &written_over, &copy] {
+        assert!(stays.exists(), "{stays:?}");
+    }
+    for goes in [&unpacked, &another_name] {
+        assert!(!goes.exists(), "{goes:?}");
     }
     let _ = fs::remove_dir_all(&temp);
 }
