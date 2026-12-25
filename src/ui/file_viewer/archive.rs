@@ -7,6 +7,7 @@
 //! be `../../a`, is only ever shown.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
 
 use encoding_rs::SHIFT_JIS;
@@ -510,21 +511,46 @@ fn names(entries: &[Entry]) -> Vec<String> {
 /// Where a file or a folder is: each of its folders and itself, as they are put in order, whether it is a file first.
 type Place<'a> = Vec<(bool, String, &'a str)>;
 
+/// Whether what is at `parts` is only what macOS keeps of another file of the archive, all of whose are `all`: `._a.txt`
+/// beside `a.txt` as its `tar` makes it, and in a folder `__MACOSX` as its Finder does. Neither lists them.
+fn of_macos(parts: &[&str], folder: bool, all: &HashSet<&[&str]>) -> bool {
+    let apart = parts.first() == Some(&"__MACOSX");
+    if folder {
+        return apart;
+    }
+    let Some((name, folders)) = parts[usize::from(apart)..].split_last() else {
+        return false;
+    };
+    match name.strip_prefix("._") {
+        // Of `./`, the folder it was made in.
+        Some(".") => all.contains(folders),
+        Some(name) => all.contains(&[folders, &[name]].concat()[..]),
+        None => false,
+    }
+}
+
 /// `entries` in their folders. A folder that is only in the names of what it holds has its row too.
 fn listing(entries: &[Entry]) -> Listing {
     let names = names(entries);
     let (mut files, mut size) = (0, 0_u64);
     let mut placed: Vec<(Place, &Entry)> = Vec::with_capacity(entries.len());
-    for (entry, name) in entries.iter().zip(&names) {
-        let parts: Vec<&str> = name
-            .split(entry.separators)
-            .filter(|part| !part.is_empty() && *part != ".")
-            .collect();
+    let parts: Vec<Vec<&str>> = (entries.iter().zip(&names))
+        .map(|(entry, name)| {
+            name.split(entry.separators)
+                .filter(|part| !part.is_empty() && *part != ".")
+                .collect()
+        })
+        .collect();
+    let all: HashSet<&[&str]> = parts.iter().map(Vec::as_slice).collect();
+    for ((entry, name), parts) in entries.iter().zip(&names).zip(&parts) {
         // `./`, the folder it was made in.
         let Some(last) = parts.len().checked_sub(1) else {
             continue;
         };
         let folder = entry.folder || name.ends_with(entry.separators);
+        if of_macos(parts, folder, &all) {
+            continue;
+        }
         if !folder {
             files += 1;
             size = size.saturating_add(entry.size);

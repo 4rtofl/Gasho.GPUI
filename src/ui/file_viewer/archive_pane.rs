@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use gasho_gpui::file_text::format_bytes;
 use gasho_gpui::image_view::is_attached_image;
-use gpui::{AnyElement, Context, ScrollHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, ClickEvent, Context, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
 use super::super::dock_panel::panel_button;
@@ -51,6 +51,8 @@ pub(super) struct ArchivePane {
     shown: Vec<usize>,
     /// The row whose file was opened last.
     opened: Option<usize>,
+    /// A click began on the list: until then it is the second of a double click on what the list took the place of.
+    clicked: bool,
     scroll: ScrollHandle,
 }
 
@@ -63,6 +65,7 @@ impl ArchivePane {
             shown: (0..listing.rows.len()).collect(),
             listing,
             opened: None,
+            clicked: false,
             scroll: ScrollHandle::new(),
         }
     }
@@ -193,14 +196,25 @@ impl ArchivePane {
                 .debug_selector(move || format!("file-viewer-entry-save {name}"))
                 .tooltip(tooltip::text_on_viewer("この端末に保存する"))
                 .child("保存");
-            let press = act(cx, move |this, _, cx| {
-                // Its row would open it, also while another file is saved.
-                cx.stop_propagation();
-                this.save_archived_file(at, cx);
-            });
-            (stops.stop_in(format!("{SAVE}{at}"), &self.scroll, cx))
-                .button(button, Some(press))
-                .button_outline()
+            let stop = stops.stop_in(format!("{SAVE}{at}"), &self.scroll, cx);
+            let button = button
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    // Its row would open it, also while another file is saved.
+                    cx.stop_propagation();
+                    if this.clicked_archive(event) {
+                        this.save_archived_file(at, cx);
+                    }
+                }))
+                .focus_ring(Some(&stop.focus))
+                .button_outline();
+            // As high as the row, which comes into view with the button.
+            div()
+                .relative()
+                .h_full()
+                .flex()
+                .items_center()
+                .child(button)
+                .child(stop.holder(BUTTON_KEYS, act(cx, move |this, _, cx| this.save_archived_file(at, cx))))
         });
         let deepest = if wide { DEEPEST } else { DEEPEST_NARROW };
         let (name, called) = (row.name.clone(), row.name.clone());
@@ -251,8 +265,20 @@ impl ArchivePane {
                         div().w(px(144.)).whitespace_nowrap().text_right().child(modified)
                     })),
             )
-            .child(div().flex_none().w(px(52.)).flex().justify_end().children(save))
-            .on_click(cx.listener(move |this, _, window, cx| this.press_archived(at, window, cx)))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(52.))
+                    .h_full()
+                    .flex()
+                    .justify_end()
+                    .children(save),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if this.clicked_archive(event) {
+                    this.press_archived(at, window, cx);
+                }
+            }))
             .focus_ring(Some(&stop.focus))
             // The rows are as wide as the box that cuts them.
             .inset()
@@ -273,9 +299,14 @@ fn archive_of(detail: &Detail) -> Option<&ArchivePane> {
 
 /// The place, among the rows shown, of the one that has the focus or whose button has it.
 fn focused_row(detail: &Detail, window: &Window) -> Option<usize> {
-    let focused = detail.viewer_stops.focused_id(window)?;
-    let at = focused.strip_prefix(ROW).or_else(|| focused.strip_prefix(SAVE))?;
-    archive_of(detail)?.shown.binary_search(&at.parse().ok()?).ok()
+    let at = row_of(&detail.viewer_stops.focused_id(window)?)?;
+    archive_of(detail)?.shown.binary_search(&at).ok()
+}
+
+/// The row that the control `id` of the Viewer is, or is the button of.
+fn row_of(id: &str) -> Option<usize> {
+    let at = id.strip_prefix(ROW).or_else(|| id.strip_prefix(SAVE))?;
+    at.parse().ok()
 }
 
 /// The rows in no folder of `folded`.
@@ -313,6 +344,15 @@ impl Root {
         ))
     }
 
+    /// Whether a click is one on the list: not when it is the second of a double click on an archive that the list has
+    /// taken the place of since.
+    fn clicked_archive(&mut self, event: &ClickEvent) -> bool {
+        self.viewed_archive().is_some_and(|pane| {
+            pane.clicked |= event.click_count() < 2;
+            pane.clicked
+        })
+    }
+
     /// The row `at` is pressed: a file opens, and a folder is folded or unfolded.
     fn press_archived(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((file, path, name, size)) = self.archived_file(at) {
@@ -326,6 +366,16 @@ impl Root {
             }
         } else if let Some(pane) = self.viewed_archive() {
             pane.fold(at);
+            // The folder takes the keys from a row that is no longer shown.
+            if let Some(detail) = self.detail_ref()
+                && detail
+                    .viewer_stops
+                    .focused_id(window)
+                    .is_some_and(|id| row_of(&id).is_some())
+                && focused_row(detail, window).is_none()
+            {
+                window.focus(&detail.viewer_stops.get(format!("{ROW}{at}"), cx), cx);
+            }
             cx.notify();
         }
     }

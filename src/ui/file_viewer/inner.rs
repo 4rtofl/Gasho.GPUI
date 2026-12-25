@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use gasho_gpui::attachment::guess_mime;
+use gasho_gpui::attachment::{decoded_pixels, guess_mime};
 use gasho_gpui::hub;
 use gpui::{Context, ImageFormat, Task};
 
@@ -29,6 +29,10 @@ use super::{FileViewer, MAX_BYTES, Stage, TOO_LARGE, format_for};
 /// How long a file is written to where it is saved before it is given up. One of any size is saved, unlike one shown.
 const SAVED_WITHIN: Duration = Duration::from_secs(10 * 60);
 const NO_IMAGE: &str = "画像を表示できませんでした。壊れている可能性があります。";
+/// The most pixels of an image that is shown, in all its frames: 1 GiB as they are decoded, as much as the process that
+/// reads a file of another format may hold. An image is decoded by this one, and a file of few bytes can tell of more.
+const MAX_PIXELS: u64 = 256 * 1024 * 1024;
+const TOO_MANY_PIXELS: &str = "画像が大きすぎるので、表示しません。";
 
 /// Where a file held by another is.
 #[derive(Clone)]
@@ -193,8 +197,11 @@ impl Root {
         let svg_renderer = cx.svg_renderer();
         let stopped = stop.clone();
         let read = cx.background_executor().spawn(async move {
-            file.take(take, &stopped)
-                .map(|bytes| decoded(&key, mime, bytes, svg_renderer))
+            let bytes = file.take(take, &stopped)?;
+            if decoded_pixels(mime, &bytes).is_some_and(|pixels| pixels > MAX_PIXELS) {
+                return Err(TOO_MANY_PIXELS.to_owned());
+            }
+            Ok(decoded(&key, mime, bytes, svg_renderer))
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;
