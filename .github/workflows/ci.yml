@@ -26,7 +26,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, feat/921-ci-heavy-cap] # TEMPORARY
 
 permissions:
   contents: read
@@ -58,11 +58,7 @@ jobs:
     # up to 100 jobs wait in a group (pending, with no runner); by default, a new one would cancel the one waiting.
     concurrency: &heavy
       group: >-
-        ci-heavy-${{ matrix.command || 'windows' }}-${{
-        (endsWith(github.run_number, '0') || endsWith(github.run_number, '4') || endsWith(github.run_number, '8')) && '0' ||
-        (endsWith(github.run_number, '1') || endsWith(github.run_number, '5') || endsWith(github.run_number, '9')) && '1' ||
-        (endsWith(github.run_number, '2') || endsWith(github.run_number, '6')) && '2' ||
-        '3' }}
+        ci-heavy-${{ matrix.command || 'windows' }}-0
       queue: max
     strategy:
       fail-fast: false
