@@ -40,6 +40,8 @@ pub(super) struct Parts {
     bytes: Arc<Vec<u8>>,
     /// One part is read at a time.
     reading: Option<Reading>,
+    /// Another order was asked for since the rows there are were read: they are read anew in it, from the first.
+    anew: bool,
     /// Why some of the rows are not shown.
     pub(super) said: Option<SharedString>,
 }
@@ -83,12 +85,30 @@ impl TablePane {
                 read,
                 bytes,
                 reading: None,
+                anew: false,
                 said: None,
             }),
             // No other is read whole, and the rows are put into this one while nothing else has it.
             latest: Arc::default(),
             ..Self::new(heading, None, keys)
         }
+    }
+
+    /// Another table is shown: what is still to be read of this one is once it is shown again.
+    pub(in crate::ui::file_viewer) fn leave(&mut self) {
+        if let Some(parts) = &mut self.parts {
+            parts.reading = None;
+        }
+    }
+
+    /// Reads the rows in the order asked for now: false of a table that is not read a part at a time.
+    pub(super) fn read_anew(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(parts) = &mut self.parts else {
+            return false;
+        };
+        parts.anew = true;
+        self.read_part(0, cx);
+        true
     }
 
     /// Reads the rows in view that are not read yet, or those near them.
@@ -99,18 +119,22 @@ impl TablePane {
         if parts.reading.is_some() {
             return;
         }
+        if parts.anew {
+            self.read_part(0, cx);
+            return;
+        }
         let top = -f64::from(self.scroll.offset().y);
         // Before it is drawn, it has no height.
         let height = f64::from(self.scroll.bounds().size.height).max(1.);
         let view = self.places.rows_between(top, top + height);
         let near = view.start.saturating_sub(AHEAD)..(view.end + AHEAD).min(self.places.rows);
         if let Some(part) = read.unread(view).or_else(|| read.unread(near)) {
-            self.read_part(part, false, cx);
+            self.read_part(part, cx);
         }
     }
 
-    /// Reads the part `part` in place of the one being read: `anew`, as the first of the rows put in another order.
-    pub(super) fn read_part(&mut self, part: usize, anew: bool, cx: &mut Context<Self>) {
+    /// Reads the part `part` in place of the one being read.
+    fn read_part(&mut self, part: usize, cx: &mut Context<Self>) {
         let Some(parts) = &mut self.parts else {
             return;
         };
@@ -120,16 +144,17 @@ impl TablePane {
             (cx.background_executor()).spawn(async move { reader::read(command, bytes, reader::WITHIN, &stopped) });
         let task = cx.spawn(async move |this, cx| {
             let read = read.await;
-            this.update(cx, |this, cx| this.part_read(part, anew, read, cx)).ok();
+            this.update(cx, |this, cx| this.part_read(part, read, cx)).ok();
         });
         parts.reading = Some(Reading { stop, _task: task });
     }
 
-    fn part_read(&mut self, part: usize, anew: bool, read: Result<Contents, Failure>, cx: &mut Context<Self>) {
+    fn part_read(&mut self, part: usize, read: Result<Contents, Failure>, cx: &mut Context<Self>) {
         let (Rows::Read(shown), Some(parts)) = (&mut self.rows, &mut self.parts) else {
             return;
         };
         parts.reading = None;
+        let anew = std::mem::take(&mut parts.anew);
         let (rows, said) = match read {
             Ok(Contents::Rows(rows)) => {
                 let said = rows.is_cut().then(|| CUT.into());
@@ -143,7 +168,7 @@ impl TablePane {
         if anew {
             // Until now, the rows were those of the order before.
             parts.said = None;
-            self.picked = (0, 0);
+            self.picked.0 = 0;
             self.text_scroll.set_offset(Point::default());
             self.scroll.set_offset(point(self.scroll.offset().x, px(0.)));
             self.drawn.left.set(0.);
@@ -157,13 +182,20 @@ impl TablePane {
         }
         shown.0.insert(part, table.append(rows));
         parts.said = said.or(parts.said.take());
-        self.places = Rc::new(Places::of(&self.table, self.places.rows, &self.kinds));
+        let places = Places::of(&self.table, self.places.rows, &self.kinds);
+        let offset = self.scroll.offset();
+        let left = places.kept_from(&self.places, -f32::from(offset.x));
+        self.scroll.set_offset(point(px(-left), offset.y));
+        self.places = Rc::new(places);
         cx.notify();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    use gpui::AppContext as _;
+
     use super::*;
 
     #[test]

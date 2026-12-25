@@ -353,12 +353,10 @@ impl TablePane {
     /// The name of `column` is pressed.
     fn sort_by(&mut self, column: usize, cx: &mut Context<Self>) {
         self.sort = Sort::pressed(self.sort, column);
-        if self.parts.is_some() {
-            self.read_part(0, true, cx);
-            cx.notify();
-        } else {
+        if !self.read_anew(cx) {
             self.arrange(true, cx);
         }
+        cx.notify();
     }
 
     /// Shows the table read last with its rows in the order asked for, `from_top` or scrolled as far as now. They are put
@@ -636,7 +634,7 @@ fn kept_scroll(scroll: &ScrollHandle) -> impl Fn(&ScrollEvent, &mut Window, &mut
 
 /// How far to scroll from `at` for what is at `there` to be in the `room` there is, as little as brings it in: to its
 /// start, where it is larger than that.
-fn nearest(at: f64, there: Range<f64>, room: f64) -> f64 {
+pub(super) fn nearest(at: f64, there: Range<f64>, room: f64) -> f64 {
     if there.start < at || there.end - there.start > room {
         there.start
     } else {
@@ -662,7 +660,7 @@ fn kind(kinds: &[SharedString], column: usize) -> Option<&SharedString> {
 }
 
 /// `width`, in hundredths of the size of the letters, in whole pixels.
-fn pixels(width: usize) -> f32 {
+pub(super) fn pixels(width: usize) -> f32 {
     (width as f32 * TEXT_SIZE / 100.).ceil()
 }
 
@@ -715,6 +713,16 @@ impl Places {
     /// What the heading of `table` has for `column`.
     fn name<'a>(&self, table: &'a Table, column: usize) -> &'a str {
         self.names.get(column).map_or("", |span| table.at(0, span).text)
+    }
+
+    /// How far to be scrolled for the first column in view, `left` of the way along where the columns were `before`, to
+    /// stay where it is as those before it got wider.
+    fn kept_from(&self, before: &Places, left: f32) -> f32 {
+        let column = before.lefts.partition_point(|&column_left| column_left <= left).max(1) - 1;
+        match (self.lefts.get(column), before.lefts.get(column)) {
+            (Some(now), Some(then)) => left + now - then,
+            _ => left,
+        }
     }
 
     fn width(&self) -> f32 {
@@ -888,13 +896,7 @@ impl Grid {
             }))
             .children(arrow)
             .when(cut, |b| {
-                let more = if name.chars().nth(MAX_SAID).is_some() {
-                    "…"
-                } else {
-                    ""
-                };
-                let said = one_line(&name, MAX_SAID) + more;
-                b.tooltip(tooltip::said(said.into(), self.on_viewer))
+                b.tooltip(tooltip::said(name_said(&name).into(), self.on_viewer))
             });
         if column == self.picked.left {
             place(stop.button(heading, Some(press)).inset(), at, window, cx)
@@ -930,8 +932,18 @@ fn cell_text(text: &str, width: Pixels) -> Div {
     div().flex_1().min_w_0().truncate().child(one_line(text, most))
 }
 
+/// The name `name` as a tooltip says it whole: up to [`MAX_SAID`].
+pub(super) fn name_said(name: &str) -> String {
+    let more = if name.chars().nth(MAX_SAID).is_some() {
+        "…"
+    } else {
+        ""
+    };
+    one_line(name, MAX_SAID) + more
+}
+
 /// The first `most` letters of `text`, on one line.
-fn one_line(text: &str, most: usize) -> String {
+pub(super) fn one_line(text: &str, most: usize) -> String {
     let letters = text.chars().take(most);
     letters.map(|c| if c.is_control() { ' ' } else { c }).collect()
 }

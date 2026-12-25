@@ -3,27 +3,35 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A SQLite database in the Viewer: at the left its tables, with how many rows each has, and beside them the rows of the
-//! one picked (`grid.rs`), read as they come into view (`grid/parts.rs`).
+//! one picked (`grid.rs`), read as they come into view (`grid/parts.rs`). The keys come to the list once, and go along
+//! it.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, App, Context, Entity, SharedString, WeakEntity, div, prelude::*, px, relative};
+use gpui::{
+    AnyElement, App, Context, Entity, KeyDownEvent, ScrollHandle, SharedString, WeakEntity, Window, div, point,
+    prelude::*, px, relative,
+};
 
 use super::super::Root;
 use super::super::anim::HoverColorsExt;
 use super::super::files_panel::TEXT_SIZE;
+use super::super::focus_ring::FocusRingExt as _;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::{FOREGROUND, MUTED_FG, SURFACE_RAISED, TwText, border};
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
 use super::formats::Format;
-use super::grid::{Keys, TablePane, with_commas};
+use super::grid::{Keys, TablePane, nearest, with_commas};
 use super::reader;
 use super::sqlite::{Ask, DatabaseTable};
 use super::table::TableBuilder;
 
+/// How high a table is in the list, and what the list is called among what the keys come to.
+const LISTED: f32 = 32.;
+const TABLES: &str = "tables";
 const NO_TABLES: &str = "表がありません。";
 const UNREAD: &str = "この表の行は、読み取れませんでした。";
 const WAL: &str = "WAL モードのデータベースです。書き込んだばかりの行は、まだ出ないことがあります。";
@@ -39,6 +47,8 @@ pub(super) struct DatabasePane {
     /// What was written last may be in another file.
     wal: bool,
     keys: Keys,
+    /// What the list of the tables scrolls by.
+    list: ScrollHandle,
 }
 
 impl DatabasePane {
@@ -59,6 +69,7 @@ impl DatabasePane {
             shown: 0,
             wal,
             keys,
+            list: ScrollHandle::new(),
         };
         pane.show(0, cx);
         pane
@@ -69,8 +80,43 @@ impl DatabasePane {
         self.panes.get(self.shown)?.as_ref()
     }
 
+    /// The table `key` goes to in the list from the one picked: none for a key that goes to none.
+    fn next(&self, key: &str) -> Option<usize> {
+        let last = self.tables.len().checked_sub(1)?;
+        // One fewer than there is room for, to go on reading from.
+        let page = ((f32::from(self.list.bounds().size.height) / LISTED) as usize)
+            .saturating_sub(1)
+            .max(1);
+        let table = match key {
+            "up" => self.shown.saturating_sub(1),
+            "down" => self.shown + 1,
+            "pageup" => self.shown.saturating_sub(page),
+            "pagedown" => self.shown + page,
+            "home" => 0,
+            "end" => last,
+            _ => return None,
+        };
+        Some(table.min(last))
+    }
+
+    /// Scrolls the list to the table picked.
+    fn reveal(&self) {
+        let top = |table: usize| table as f64 * f64::from(LISTED);
+        let at = nearest(
+            -f64::from(self.list.offset().y),
+            top(self.shown)..top(self.shown + 1),
+            f64::from(self.list.bounds().size.height),
+        );
+        self.list.set_offset(point(px(0.), px(-at as f32)));
+    }
+
     /// Shows the rows of the table `table`.
     fn show(&mut self, table: usize, cx: &mut App) {
+        if table != self.shown
+            && let Some(left) = self.table()
+        {
+            left.update(cx, |left, _| left.leave());
+        }
         self.shown = table;
         if let Some(DatabaseTable {
             rows: Some(rows),
@@ -98,7 +144,7 @@ impl DatabasePane {
         }
     }
 
-    /// The tables and the rows of the one picked: a press in them brings the keys to the rows.
+    /// The tables and the rows of the one picked: a press in either brings the keys to it.
     pub(super) fn render(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
         let rows = match self.table() {
             Some(pane) => pane.clone().into_any_element(),
@@ -131,15 +177,16 @@ impl DatabasePane {
                 .text_color(MUTED_FG())
                 .child(WAL)
         });
-        let focus = self.keys.table(cx).focus;
+        let (tables, table) = (self.keys.stops.get(TABLES, cx), self.keys.table(cx).focus);
         div()
             .flex_1()
             .min_h_0()
             .min_w_0()
             .flex()
-            .track_focus(&focus.tab_stop(self.table().is_some()))
             .child(
                 div()
+                    .track_focus(&tables.clone().tab_stop(!self.tables.is_empty()))
+                    .on_key_down(cx.listener(Root::viewed_tables_key))
                     .flex_none()
                     .w(px(240.))
                     .max_w(relative(0.4))
@@ -150,9 +197,20 @@ impl DatabasePane {
                     .border_color(border())
                     .text_size(px(TEXT_SIZE))
                     .child(self.render_tables(cx))
-                    .children(wal),
+                    .children(wal)
+                    .focus_ring(Some(&tables))
+                    .inset(),
             )
-            .child(div().flex_1().min_w_0().min_h_0().flex().flex_col().child(rows))
+            .child(
+                div()
+                    .track_focus(&table.tab_stop(self.table().is_some()))
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(rows),
+            )
     }
 
     fn render_tables(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
@@ -162,10 +220,12 @@ impl DatabasePane {
             .flex_1()
             .min_h_0()
             .scroll_down()
+            .track_scroll(&self.list)
             .child(lazy_rows(tables.len(), move |rows, _, _| {
                 rows.map(|i| table_row(&tables[i], i, i == shown, &root)).collect()
             }))
             .scrollbars()
+            .handle(&self.list)
     }
 }
 
@@ -181,7 +241,7 @@ fn table_row(table: &DatabaseTable, i: usize, picked: bool, root: &WeakEntity<Ro
         })
         .tooltip(tooltip::text_on_viewer(table.name.clone()))
         .w_full()
-        .h(px(32.))
+        .h(px(LISTED))
         .flex()
         .items_center()
         .gap_3()
@@ -216,6 +276,22 @@ impl Root {
     fn show_viewed_table(&mut self, table: usize, cx: &mut Context<Self>) {
         if let Some(pane) = self.viewed_database() {
             pane.show(table, cx);
+            cx.notify();
+        }
+    }
+
+    /// The arrows, Page Up and Page Down, Home and End pick another table while the keys are in the list of them.
+    fn viewed_tables_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        if let Some(pane) = self.viewed_database()
+            && let Some(table) = pane.next(&event.keystroke.key)
+        {
+            pane.show(table, cx);
+            pane.reveal();
+            // They pick a cell elsewhere in the Viewer ([`Root::viewed_table_key`]).
+            cx.stop_propagation();
             cx.notify();
         }
     }

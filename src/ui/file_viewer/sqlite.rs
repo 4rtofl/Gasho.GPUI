@@ -14,7 +14,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Error, MAIN_DB};
 use serde::{Deserialize, Serialize};
 
-use super::formats::Contents;
+use super::formats::{self, Contents, MAX_TEXT};
 use super::sort::Sort;
 use super::table::{PART, Table, TableBuilder};
 
@@ -89,7 +89,11 @@ pub(super) fn read(mut bytes: Vec<u8>, part: usize) -> Contents {
         };
     }
     if !bytes.starts_with(HEADER) {
-        return Contents::Refused(NOT_SQLITE.into());
+        // Files of other programs go by the same names, and some are texts.
+        return match (bytes.len() <= MAX_TEXT).then(|| formats::text(bytes)) {
+            Some(Contents::Text(text)) => Contents::Text(text),
+            _ => Contents::Refused(NOT_SQLITE.into()),
+        };
     }
     let Some(versions) = bytes.get_mut(18..20) else {
         return Contents::Refused(BROKEN.into());
