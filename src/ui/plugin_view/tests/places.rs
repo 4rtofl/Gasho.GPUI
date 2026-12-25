@@ -174,9 +174,12 @@ fn what_a_plugin_adds_to_the_header_is_pressed_and_read_again() {
 
 /// 4rtofl/Gasho.GPUI#852 (1): it is asked for the session on the screen alone, again as its state changes and not as it
 /// was only used; and stays while the working server is away.
-#[gpui::test]
-fn the_header_is_read_again_as_the_session_s_state_changes(app: &mut TestAppContext) {
-    let (root, cx, sent) = screen(app, json!({}), json!([header_kit()]));
+///
+/// 4rtofl/Gasho.GPUI#853 (12): it does not say that the working server is away, as the conversation does.
+#[test]
+fn the_header_is_read_again_as_the_session_s_state_changes() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = screen(&mut app, json!({}), json!([header_kit()]));
     gives(&root, &read(&sent, "session-header"), one(button("前", "a")), cx);
     tells(&root, m1(json!({"lastActivityAt": 5})), cx);
     assert_eq!(sent(), None);
@@ -188,8 +191,15 @@ fn the_header_is_read_again_as_the_session_s_state_changes(app: &mut TestAppCont
     tells(&root, away, cx);
     let mut offline = header_kit();
     offline["daemon"] = json!({"m1": {"state": "offline"}});
+    written.clear();
     has(&root, json!([offline]), cx);
     assert!(bounds("meta-plugin-kit", cx).is_some());
+    for said in [
+        "working server がオフラインです。",
+        "working server がオフラインです。つながると、続きから使えます。",
+    ] {
+        assert!(!written.drew(said), "{said}");
+    }
     tells(&root, m1(json!({"status": "busy"})), cx);
     has(&root, json!([header_kit()]), cx);
     gives(&root, &read(&sent, "session-header"), one(button("また", "a")), cx);

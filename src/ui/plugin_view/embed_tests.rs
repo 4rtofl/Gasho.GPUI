@@ -971,6 +971,60 @@ fn a_conversation_and_its_message_box_are_in_a_column(app: &mut TestAppContext) 
     }
 }
 
+/// 4rtofl/Gasho.GPUI#853 (12): that the working server of its session is offline, the conversation of a view says, read or
+/// not, in the words of the session's screen; its message box says it where there is no conversation beside it.
+#[test]
+fn a_view_says_once_that_the_working_server_of_its_session_is_offline() {
+    let by_conversation = "working server「rack」がオフラインです。つながったら、続きを読み込みます。";
+    let by_box = "working server がオフラインです。";
+    let on_rack = json!({"machine": "m2", "sessionId": "s3"});
+    let transcript = part("c", "transcript", on_rack.clone());
+    let input = part(
+        "i",
+        "message-input",
+        json!({"session": on_rack, "pickers": false, "autofocus": false}),
+    );
+    let both = [transcript, input.clone(), column("all", 0..2)];
+    for (nodes, read, says_it) in [
+        (&both[..], true, by_conversation),
+        (&both[..], false, by_conversation),
+        (&[input][..], false, by_box),
+    ] {
+        let (written, mut app) = written();
+        let (root, cx, sent) = embedding(&mut app);
+        root.update(cx, |root, _| {
+            let rack = json!({"id": "m2", "name": "rack", "connected": true, "sessions": [
+                {"sessionId": "s3", "cwd": "/rack", "status": "idle", "managed": true}]});
+            let machines = &mut root.live_mut().unwrap().machines;
+            machines.list.push(serde_json::from_value(rack).unwrap());
+        });
+        showing(&root, &sent, of_2(nodes), cx);
+        if read {
+            assert_eq!(next(&sent, "transcript.get")["machine"], "m2");
+            let page = json!({"type": "transcript.page", "machine": "m2", "sessionId": "s3", "start": 3, "total": 4,
+                "entries": [said("a", "assistant", "直しました")]});
+            says(&root, page, cx);
+            redraw(&root, cx);
+        }
+        for connected in [false, true] {
+            written.clear();
+            root.update(cx, |root, cx| {
+                root.live_mut().unwrap().machines.list[1].connected = connected;
+                root.plugin_views_changed(cx);
+            });
+            redraw(&root, cx);
+            for words in [by_conversation, by_box] {
+                assert_eq!(
+                    written.drew(words),
+                    !connected && words == says_it,
+                    "connected: {connected}, read: {read}: {words}"
+                );
+            }
+            assert_eq!(written.drew("直しました"), read, "connected: {connected}");
+        }
+    }
+}
+
 /// The next event sent: its action, its node's key and its value.
 fn next_event(sent: &impl Fn() -> Option<Value>) -> (String, String, Value) {
     let wire = next(sent, "plugin.view.event");
