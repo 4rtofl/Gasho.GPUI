@@ -33,7 +33,8 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, FontWeight, Pixels, Rgba, SharedString, Size, Task, Window, div, prelude::*, px, rgba,
+    AnyElement, App, Context, FontWeight, MouseDownEvent, Pixels, Rgba, SharedString, Size, Task, Window, div,
+    prelude::*, px, rgba,
 };
 
 use self::archive_pane::ArchivePane;
@@ -122,6 +123,8 @@ struct FileViewer {
     opening: bool,
     /// 「保存」 or 「別のアプリで開く」 was pressed: what came of it is shown.
     pressed: bool,
+    /// A click began on what is in it: until then it is the second of a double click on what that took the place of.
+    clicked: bool,
     _reading: Task<()>,
 }
 
@@ -313,6 +316,7 @@ impl Root {
             stop,
             opening: false,
             pressed: false,
+            clicked: false,
             _reading: reading,
         });
         // It is drawn over the Viewer.
@@ -767,7 +771,22 @@ fn render_stage(
         .rounded(px(RADIUS_XL))
         .border_1()
         .border_color(border())
-        .text_color(FOREGROUND());
+        .text_color(FOREGROUND())
+        // The second of a double click on the row it was opened by presses nothing of it.
+        .when(
+            viewer.inner.is_some() || matches!(viewer.stage, Stage::Archive(_)),
+            |b| {
+                b.capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    let detail = this.detail_mut();
+                    if let Some(viewer) = detail.and_then(|detail| detail.file_viewing.open.as_mut()) {
+                        viewer.clicked |= event.click_count < 2 && !matches!(viewer.stage, Stage::Reading);
+                        if !viewer.clicked {
+                            cx.stop_propagation();
+                        }
+                    }
+                }))
+            },
+        );
     let said = match &viewer.stage {
         Stage::Text(pane) => {
             return stage
@@ -775,7 +794,8 @@ fn render_stage(
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
         Stage::Archive(pane) => {
-            return stage.bg(SURFACE()).child(pane.render(window.width >= px(640.), cx));
+            // The app keeps its window at least 720px wide, but not every window manager does.
+            return stage.bg(SURFACE()).child(pane.render(window.width >= px(720.), cx));
         }
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),

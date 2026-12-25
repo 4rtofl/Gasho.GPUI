@@ -158,8 +158,8 @@ fn gif(bytes: &[u8]) -> Option<Arc<RenderImage>> {
         .map_while(Result::ok)
         .map(|mut frame| {
             // In the order gpui has the colors of a pixel.
-            for pixel in frame.buffer_mut().chunks_exact_mut(4) {
-                pixel.swap(0, 2);
+            for pixel in frame.buffer_mut().pixels_mut() {
+                pixel.0.swap(0, 2);
             }
             frame
         })
@@ -242,6 +242,7 @@ impl Root {
             stop,
             opening: false,
             pressed: false,
+            clicked: false,
             _reading: reading,
         });
         cx.notify();

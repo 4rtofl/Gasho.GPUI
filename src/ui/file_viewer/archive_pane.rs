@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use gasho_gpui::file_text::format_bytes;
 use gasho_gpui::image_view::is_attached_image;
-use gpui::{AnyElement, ClickEvent, Context, Keystroke, ScrollHandle, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Keystroke, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
 use super::super::dock_panel::panel_button;
@@ -32,7 +32,7 @@ use super::{FileViewer, SAVING_ANOTHER, Stage};
 /// How high a row is, a folder's and a file's: the button to save a file, 26px high, does not make its row higher.
 const ROW_HEIGHT: f32 = 37.;
 /// How far a row is from the one of the folder it is in, up to the depth where its name would have no room left: in a
-/// window from 640px wide on, and in a narrower one.
+/// window from 720px wide on, and in a narrower one.
 const STEP: f32 = 18.;
 const DEEPEST: usize = 12;
 const DEEPEST_NARROW: usize = 5;
@@ -52,8 +52,6 @@ pub(super) struct ArchivePane {
     shown: Vec<usize>,
     /// The row whose file was opened last.
     opened: Option<usize>,
-    /// A click began on the list: until then it is the second of a double click on what the list took the place of.
-    clicked: bool,
     pub(super) scroll: ScrollHandle,
 }
 
@@ -66,7 +64,6 @@ impl ArchivePane {
             shown: (0..listing.rows.len()).collect(),
             listing,
             opened: None,
-            clicked: false,
             scroll: ScrollHandle::new(),
         }
     }
@@ -213,13 +210,11 @@ impl ArchivePane {
                 });
             let stop = stops.stop_in(format!("{SAVE}{at}"), &self.scroll, cx);
             let button = button
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     // Its row would open it, also while another file is saved.
                     cx.stop_propagation();
-                    if this.clicked_archive(event) {
-                        this.focus_archived(format!("{SAVE}{at}"), window, cx);
-                        this.save_archived_file(at, cx);
-                    }
+                    this.focus_archived(format!("{SAVE}{at}"), window, cx);
+                    this.save_archived_file(at, cx);
                 }))
                 .focus_ring(Some(&stop.focus))
                 .button_outline();
@@ -291,11 +286,7 @@ impl ArchivePane {
                     .justify_end()
                     .children(save),
             )
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if this.clicked_archive(event) {
-                    this.press_archived(at, window, cx);
-                }
-            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.press_archived(at, window, cx)))
             .focus_ring(Some(&stop.focus))
             // The rows are as wide as the box that cuts them.
             .inset()
@@ -373,15 +364,6 @@ impl Root {
             row.name.clone(),
             file.size,
         ))
-    }
-
-    /// Whether a click is one on the list: not when it is the second of a double click on an archive that the list has
-    /// taken the place of since.
-    fn clicked_archive(&mut self, event: &ClickEvent) -> bool {
-        self.viewed_archive().is_some_and(|pane| {
-            pane.clicked |= event.click_count() < 2;
-            pane.clicked
-        })
     }
 
     /// The row `at` is pressed: a file opens, and a folder is folded or unfolded.
