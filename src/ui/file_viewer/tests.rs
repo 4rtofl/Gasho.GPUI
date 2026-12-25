@@ -473,8 +473,8 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, Focusable, Modifiers, MouseButton, MouseDownEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
-        VisualTestContext, Window, point, px, size,
+        Entity, Focusable, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, ScrollDelta,
+        ScrollEvent, TestAppContext, VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
@@ -1512,6 +1512,37 @@ mod window {
         cx.simulate_input("x");
         redraw(&root, cx);
         assert!(drawn(cx, "json-found 見つかりません"), "the search keeps the keys");
+    }
+
+    // The mouse presses what the last frame drew, and the file may be read again before the next.
+    #[test]
+    fn a_row_let_go_of_as_the_file_is_read_again_is_not_taken_for_another() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        for part in ["json-row 3: = {1}", "json-copy-value 3:"] {
+            read_in_panel(&root, cx, "a.jsonl", "{\"a\":1}\n{\"a\":2}\n{\"a\":3}\n");
+            point_at(&root, cx, "json-row 3: = {1}");
+            let position = cx.debug_bounds(part).expect("it is drawn").center();
+            cx.simulate_mouse_down(position, MouseButton::Left, Modifiers::none());
+            let file = json!({"path": "a.jsonl", "size": 8, "mtime": 2, "text": "{\"a\":1}\n", "writable": true});
+            cx.update(|window, cx| {
+                root.update(cx, |root, cx| {
+                    root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                });
+                let up = MouseUpEvent {
+                    button: MouseButton::Left,
+                    position,
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                };
+                window.dispatch_event(PlatformInput::MouseUp(up), cx);
+            });
+            redraw(&root, cx);
+            assert!(drawn(cx, "json-row 1: = {1}"), "{part}");
+            assert!(!drawn(cx, "json-row 1:a = 1"), "{part}");
+        }
+        assert_eq!(on_clipboard(cx), None);
     }
 
     // It may be written in parts, or saved with a mistake in it.

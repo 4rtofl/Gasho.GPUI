@@ -5,6 +5,8 @@
 //! The conditions of 4rtofl/Gasho.GPUI#730 on the values of a JSON and of a JSONL; `file_viewer/tests.rs` tries them on
 //! the window.
 
+use std::time::{Duration, Instant};
+
 use super::super::formats::Format;
 use super::*;
 
@@ -250,6 +252,17 @@ fn what_is_found_is_seen_from_a_little_before_it_as_there_is_room() {
     }
 }
 
+// A value is copied, and searched for as it is.
+#[test]
+fn a_long_text_searched_for_is_found_at_once() {
+    let long = "0123456789".repeat(10_000);
+    let tree = tree(read, &format!("[\"ab{long}\"]"));
+    let started = Instant::now();
+    let found = tree.locate(1, &long).expect("it is there");
+    assert_eq!((found.before.len(), found.found.len()), (2, long.len()));
+    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+}
+
 // A log is written on, and an object may have a name twice.
 #[test]
 fn a_value_is_where_it_was_in_the_file_read_again() {
@@ -274,17 +287,17 @@ fn a_value_is_where_it_was_in_the_file_read_again() {
 // Condition 4.
 #[test]
 fn the_way_to_a_value_is_copied_as_it_is_written_in_code_and_the_value_as_what_it_says() {
-    let text =
-        r#"{"items":[0,1,2,{"name":"a\n\"b\" \ud83d\ude00\u3042"}],"a b":[[true]],"名前":{ "x" : 1 },"1st":2,"":3}"#;
+    let text = r#"{"items":[0,1,2,{"name":"a\n\"b\" \ud83d\ude00\u3042"}],"a b":[[true]],"名前１":{ "x" : 1 },"1st":2,"":3,"m²":4}"#;
     let whole = tree(read, text);
     for (path, value) in [
         ("items[3].name", "a\n\"b\" 😀あ"),
         ("items[1]", "1"),
         ("[\"a b\"][0][0]", "true"),
-        ("名前", r#"{ "x" : 1 }"#),
-        ("名前.x", "1"),
+        ("名前１", r#"{ "x" : 1 }"#),
+        ("名前１.x", "1"),
         ("[\"1st\"]", "2"),
         ("[\"\"]", "3"),
+        ("[\"m²\"]", "4"),
         ("", text),
     ] {
         let at = (0..whole.nodes.len())
