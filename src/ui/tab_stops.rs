@@ -11,13 +11,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, FocusHandle, InteractiveElement, KeyDownEvent, Keystroke, Pixels, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, Context, FocusHandle, Focusable, InteractiveElement, KeyDownEvent, Keystroke, Pixels,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
 use super::dialogs::Dialog;
 use super::focus_ring::{FocusRingExt, Ringed};
-use super::{History, Popover, Root, Route, Screen};
+use super::{History, Popover, Root, Route, Screen, trial};
 
 /// Enter and Space, as a `button` takes them.
 pub(super) const BUTTON_KEYS: &[&str] = &["enter", "space"];
@@ -397,7 +397,7 @@ impl Root {
         }
         let history = history.filter(|_| !accounts && detail.is_none() && viewed.is_none());
         let held = round_until(back, window, cx, |window, cx| match (viewed, detail, history) {
-            (Some(viewed), ..) => viewed.viewer_stops.focused(window),
+            (Some(viewed), ..) => viewed.viewer_stops.focused(window) || self.file_field_focused(window, cx),
             (None, Some(detail), _) => detail.contains_focused(window, cx),
             (None, None, Some(history)) => history.control_focused(window, cx),
             (None, None, None) => self.accounts.has_focus(window, cx),
@@ -411,6 +411,11 @@ impl Root {
         }
         super::focus_ring::moved_by_key(window, cx);
         true
+    }
+
+    /// Whether the keys are in the field of the file open in the Viewer.
+    pub(super) fn file_field_focused(&self, window: &Window, cx: &App) -> bool {
+        trial::file_field(self).is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(window))
     }
 
     /// Whether the focus is on a control of the sidebar, the accounts' list, the past conversations', a plugin's detail,
@@ -590,8 +595,6 @@ impl Root {
 #[cfg(all(test, target_os = "linux"))]
 impl Root {
     pub(super) fn focus_described(&self, window: &Window, cx: &App) -> String {
-        use gpui::Focusable;
-
         let Some(focused) = window.focused(cx) else {
             return "none".into();
         };
@@ -644,6 +647,9 @@ impl Root {
                 if let Some(id) = stops.focused_id(window) {
                     return format!("{name}:{id}");
                 }
+            }
+            if self.file_field_focused(window, cx) {
+                return "viewer:field".into();
             }
             // What to change in a plan, or why a screen is refused, being written.
             let written = (detail.forms.iter().filter(|form| form.question.is_none()))

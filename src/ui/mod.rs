@@ -5483,7 +5483,7 @@ impl Root {
 
     /// Ctrl+C (⌘C) copies what is picked of the conversation, a card or a file's Markdown, before what has the keys
     /// takes them: the page's selection is the one copied, once its text was pressed. The terminal keeps its Ctrl+C, an
-    /// interrupt.
+    /// interrupt, and the field of a file open over the conversation its own.
     fn copy_picked(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -5493,6 +5493,7 @@ impl Root {
             || modifiers.shift
             || self.keys_owned()
             || self.terminal_focused(window)
+            || self.file_field_focused(window, cx)
         {
             return;
         }
