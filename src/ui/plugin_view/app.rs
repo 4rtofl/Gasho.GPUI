@@ -167,7 +167,7 @@ impl Root {
                 }
             }
             Said::Invalidate { plugin, instance } => {
-                self.plugin_view_invalidated(&plugin, &instance, &Source::App, cx);
+                self.plugin_view_invalidated(&plugin, &instance, &Source::App, false, cx);
             }
             Said::Refresh(plugin) => self.draw_plugin_views(
                 |view| view.key.plugin == plugin && view.parts.current() == Some(&Source::App),

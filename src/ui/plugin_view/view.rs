@@ -242,8 +242,9 @@ pub(in crate::ui) struct PluginView {
     stopped: Option<String>,
     /// What drew it as it went away, which still has it, until it is asked for again.
     pub(super) left: Option<Source>,
-    /// Its part knows nothing of what it was told before, and has not drawn it since: it has another view, or may have.
-    knows_nothing: bool,
+    /// Its part knows nothing of what it was told before: it has another view, or may have. It is told once it has drawn
+    /// it: with the tree of the render of this number, or of one after it.
+    knows_nothing: Option<u64>,
     /// How the session it is for was, as its part was last asked for it.
     pub(super) session: String,
     /// Why it could not be drawn (again), or what was done in it failed: under its tree, while it has one.
@@ -350,7 +351,7 @@ impl PluginView {
             away: false,
             stopped: None,
             left: None,
-            knows_nothing: false,
+            knows_nothing: None,
             session: String::new(),
             trouble: None,
             state: Rc::default(),
@@ -434,7 +435,7 @@ impl PluginView {
     /// The part that draws it is away, or runs no more, as `gone` went.
     pub(super) fn went_away(&mut self, gone: Gone, cx: &mut Context<Self>) {
         self.away = true;
-        self.knows_nothing = true;
+        self.made_anew();
         if self.asked {
             self.left = self.parts.current().cloned();
         }
@@ -457,9 +458,10 @@ impl PluginView {
         }
     }
 
-    /// The plugin has other files: its part has a new view, once it is asked for it.
+    /// Its part has a new view, or none, once it is asked for it again: what answers a render on its way may be of the
+    /// one before.
     pub(super) fn made_anew(&mut self) {
-        self.knows_nothing = true;
+        self.knows_nothing = Some(self.renders.to_come());
     }
 
     /// Why its part is away, in short: after what could not be done for that.
@@ -508,7 +510,7 @@ impl PluginView {
         self.parts = parts;
         self.asked = false;
         self.silent = true;
-        self.knows_nothing = true;
+        self.made_anew();
         self.renders.lost();
         self.kept.carried.take();
         self.trouble = why;
@@ -552,7 +554,8 @@ impl PluginView {
                 self.trouble = None;
                 self.silent = false;
                 // Of the first one, there is nothing to tell: what a field has of a draft is no change the person made.
-                let tells = std::mem::take(&mut self.knows_nothing) && self.tree.is_some();
+                let new = self.knows_nothing.take_if(|from| n >= *from).is_some();
+                let tells = new && self.tree.is_some();
                 self.take_tree(tree, cx);
                 if tells {
                     self.tell_all_again(cx);
@@ -864,7 +867,7 @@ impl PluginView {
     pub(super) fn connection_lost(&mut self, cx: &mut Context<Self>) {
         self.silent = true;
         self.lost = true;
-        self.knows_nothing = true;
+        self.made_anew();
         self.renders.lost();
         self.kept.carried.take();
         self.interrupted(Gone::Hub);

@@ -906,12 +906,27 @@ impl Root {
         }
     }
 
-    /// The part `source` of `plugin` says the view `instance` changed.
-    fn plugin_view_invalidated(&mut self, plugin: &str, instance: &str, source: &Source, cx: &mut Context<Self>) {
-        self.draw_plugin_views(
-            |view| view.instance == instance && view.key.plugin == plugin && view.parts.current() == Some(source),
-            cx,
-        );
+    /// The part `source` of `plugin` says the view `instance` changed, or no longer has it (`anew`).
+    fn plugin_view_invalidated(
+        &mut self,
+        plugin: &str,
+        instance: &str,
+        source: &Source,
+        anew: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self
+            .live_mut()
+            .and_then(|live| live.plugin_views.get(instance).cloned())
+            .filter(|view| {
+                let view = view.read(cx);
+                view.key.plugin == plugin && view.parts.current() == Some(source)
+            });
+        let Some(view) = view else { return };
+        if anew {
+            view.update(cx, |view, _| view.made_anew());
+        }
+        self.draw_plugin_view(instance, cx);
     }
 
     /// What gasho-hub said that is the plugins' views': whether it was.
@@ -957,7 +972,8 @@ impl Root {
                 plugin,
                 machine,
                 instance,
-            } => self.plugin_view_invalidated(plugin, instance, &source(machine), cx),
+                anew,
+            } => self.plugin_view_invalidated(plugin, instance, &source(machine), *anew, cx),
             HubToClient::PluginViewScreen {
                 plugin,
                 machine,
