@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Which Japanese each text here was translated from: its id, and the hashes of the Japanese and of the translation.
+# Written by node scripts/check-translations.ts, not by hand.
+conversation-copied 1ec775aa 8d525e5f
+conversation-copy 70f7ae4a e21f935f
+conversation-tool-error 0ac8b5be b25f0a84
+conversation-tool-input c52a9d8f 36ecb4f8
+conversation-tool-result 17d7428f 9778aeb7
+conversation-tools 81bbfaa5 76201654
+language 9682ba3b a4fe6526
+language-description 23df5eea 8c9f21cb
+language-in-use 72a0772b e9f9320d
+language-name-en 57b8fc27 ba118bf7
+language-name-ja 77710aed be4ee906
+language-none-found c911a6fe 58d29fba
+language-not-saved 85152121 3dc5e4a8
+language-of-os 89b7894b c40833a8
+language-sample-done 10316394 11a6767d
+language-sample-home 49339890 3a786953
+language-sample-plugins 33b83606 9514b7ff
+language-sample-send a6c1ceaf f6f4688f
+language-sample-settings 0d8619aa 74a883a0
+language-search 14971e38 98cdcf4f
+language-use e9bf2ba3 4b088875
+settings-about df94668f 03c77f1a
+settings-display 17efc665 34e108c0
+settings-display-value ef3b5ecd 42f96ba4
+settings-display-words 88da1e01 22c27e2c
+settings-file-missing f05de2e7 91a09332
+settings-sample-cause 92785a95 4707becb
+settings-sample-request d1e966bc 22abcc14
+settings-sample-tested e1d07866 22854504
+settings-sample-trimmed 64002c7a d1981636
+settings-text-size 9e73c800 516af97c
+settings-text-size-description 7638bc62 e41f176e
+settings-text-size-larger c8c59fd8 b05e2520
+settings-text-size-not-saved 98a4016f aca93586
+settings-text-size-reset 709bbf42 bc5b45ae
+settings-text-size-sample 24ab53a2 95a2f1ed
+settings-text-size-smaller f513919f 00417195
+settings-text-size-standard 002a7ea5 48123de4
+settings-theme e94d8364 efb52e71
+settings-theme-description 2f9fcb5c c7a68ff2
+settings-theme-gasho a2644bbe 8703c408
+settings-theme-not-saved 3cda540a 7087367c
+settings-theme-words 3bb5725b 5fe478cd

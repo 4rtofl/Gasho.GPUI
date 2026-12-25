@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // CI builds and tests both apps (docs/canary.md): Gasho, the default build, and Gasho Canary, with the cargo feature
-// canary, in the same required checks. macOS is checked after a pull request, on main and before a release
-// (4rtofl/Gasho.GPUI#814). node --test scripts/*.test.ts
+// canary, in the same required checks, and the translations in fmt. macOS is checked after a pull request, on main and
+// before a release (4rtofl/Gasho.GPUI#814). node --test scripts/*.test.ts
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
@@ -126,4 +126,12 @@ test("The macOS check is given no secret and may only read", () => {
     assert.doesNotMatch(text, /secrets/);
   }
   assert.match(job("check", code("macos-gate.yml")), /\n    permissions:\n      contents: read\n/);
+});
+
+test("fmt checks the translations against what the pull request is to go into", () => {
+  const fmt = job("fmt");
+  assert.match(fmt, /name: fmt\n/);
+  assert.match(fmt, /node scripts\/check-translations\.ts --locked --base HEAD\^1\n/);
+  // HEAD^1 is that branch's tip, or main's commit before, only where the checkout has it.
+  assert.match(fmt, /fetch-depth: 2\n/);
 });

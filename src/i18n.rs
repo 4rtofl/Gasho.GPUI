@@ -9,7 +9,8 @@
 //! To add a text, put it under the same id in the file of every language. To add a language, make its folder with the
 //! files the others have, name it with [`language!`] and offer it in [`crate::trial::LANGUAGES`]. Ids are written out
 //! where they are asked for, so that a text can be searched for by its id: only those of the languages' names are put
-//! together ([`Language::name_in`]).
+//! together ([`Language::name_in`]). What is left out fails the required check fmt (`scripts/check-translations.ts`); how
+//! to translate is in `.agents/skills/translate-texts/SKILL.md`.
 
 use std::borrow::Cow;
 use std::cell::Cell;
