@@ -292,7 +292,7 @@ fn an_agent_with_no_other_tool_has_the_button_where_it_takes_it() {
 // A Claude Code an older gasho-daemon started cannot be told yet: gasho-daemon says so as it takes the message, where
 // the other warnings of a message are said.
 #[test]
-fn that_the_agent_cannot_be_told_yet_is_said_under_the_box() {
+fn that_the_agent_cannot_be_told_yet_is_said_over_the_box() {
     const WARNING: &str = "「回答を簡略化」をまだ Claude に伝えられません。";
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, claude(), json!([session("s1", false)]));

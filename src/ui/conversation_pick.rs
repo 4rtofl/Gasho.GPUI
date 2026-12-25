@@ -32,8 +32,9 @@ use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, EntityId, GlobalElementId,
     Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Styled, StyledText, TextAlign, TextLayout,
-    TouchDragEvent, TouchPhase, WeakEntity, Window, canvas, fill, point, px, rgba, size,
+    WeakEntity, Window, canvas, fill, point, px, rgba, size,
 };
+use gpui::{TouchDragEvent, TouchPhase};
 use icu_segmenter::WordSegmenter;
 use icu_segmenter::options::WordBreakInvariantOptions;
 
