@@ -103,3 +103,14 @@ pub fn outside(address: &str) -> Option<String> {
 pub fn is_secure(address: &str) -> bool {
     address.starts_with("https://")
 }
+
+/// The address without who signs in with it, for what is told of the page elsewhere than in the panel.
+pub fn shown(address: &str) -> String {
+    let Ok(mut url) = Url::parse(address) else {
+        return address.to_owned();
+    };
+    // Those that hold neither refuse to have them taken out.
+    url.set_username("").ok();
+    url.set_password(None).ok();
+    url.into()
+}

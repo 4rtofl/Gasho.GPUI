@@ -7,14 +7,27 @@
 //!
 //! This module opens the view on it and keeps what gasho-hub tells of it; `look` draws the panel, and `page` the page
 //! itself and what is done in it. Where a place of the window is in the page is told by [`Root::browser_space`] alone.
+//!
+//! The comments on the page's elements (4rtofl/Gasho.GPUI#817) are in `pick`, which finds the element under the mouse,
+//! `comments`, which keeps and sends them, and `bubble` and `stack`, which draw them; `sent` draws those sent, in the
+//! conversation. `attach` puts the page's image in the message box, and `console` shows its Console.
 
+mod attach;
+mod bubble;
+#[cfg(all(test, target_os = "linux"))]
+mod comment_tests;
+mod comments;
+mod console;
 mod look;
 mod page;
+mod pick;
 mod select;
+pub(super) mod sent;
+mod stack;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,7 +35,7 @@ use std::time::Duration;
 use gasho_gpui::browser::input::{Button, Pace};
 use gasho_gpui::browser::recent::{self, Keeper, Recent};
 use gasho_gpui::browser::{
-    self, Frame, Frames, History, PageSize, PageWidth, Port, Request, State, Status, Tab, address,
+    self, Frame, Frames, History, Mark, MarkPlace, PageSize, PageWidth, Port, Request, State, Status, Tab, address,
 };
 use gasho_gpui::file_text::decode_base64;
 use gasho_gpui::state::{ClientToHub, HubToClient};
@@ -35,8 +48,11 @@ use web_time::Instant;
 use super::dialogs::{BrowserData, Dialog};
 use super::input::{InputEvent, TextInput};
 use super::{Link, Root, Screen, SidePanel};
+use comments::Comments;
+use console::Console;
 pub(super) use look::{header_button, render};
 use page::PageInput;
+use pick::Pick;
 
 /// Whether the browser is for this device: not for one used by touch, an iPhone, whose screens have none
 /// (4rtofl/Gasho.Epic#1554). The button is drawn by it, and [`Root::open_panel`] opens the panel by it.
@@ -58,6 +74,15 @@ const NO_ANSWER: &str = "応答がありませんでした。";
 /// A session: its working server and its id.
 type Of = (String, String);
 
+/// The menus of the bar under the tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BarMenu {
+    /// 「その他」.
+    More,
+    /// What is done with the comments.
+    Comments,
+}
+
 pub(super) struct Browser {
     /// The session whose browser the view is on.
     of: Option<Of>,
@@ -72,10 +97,9 @@ pub(super) struct Browser {
     /// The address is being written.
     editing: bool,
     address_error: Option<&'static str>,
-    /// The menu 「その他」 is open.
-    menu: bool,
+    menu: Option<BarMenu>,
     /// When a press out of the menu closed it: on its button, the press does not open it again.
-    menu_dismissed: Option<Instant>,
+    menu_dismissed: Option<(BarMenu, Instant)>,
     menu_scroll: ScrollHandle,
     list_scroll: ScrollHandle,
     tabs_scroll: ScrollHandle,
@@ -88,6 +112,8 @@ pub(super) struct Browser {
     /// The sessions left with their browser beside them: it comes back as they do.
     left: HashSet<Of>,
     recent: Vec<Recent>,
+    comments: Comments,
+    console: Console,
     keeper: Arc<Keeper>,
     /// They are to be written in a while.
     keeping: bool,
@@ -129,6 +155,10 @@ struct Open {
     caret: Option<browser::Focus>,
     /// The list of a `<select>` of the page.
     select: Option<select::Menu>,
+    /// An element is being picked for a comment.
+    pick: Option<Pick>,
+    /// The marks each tab was last asked to have.
+    marks: HashMap<String, Vec<Mark>>,
     /// The keys held in the page, by gpui's name.
     held: Vec<String>,
     /// The button held in the page, and where it was last.
@@ -143,8 +173,13 @@ struct Open {
 /// The frame drawn.
 struct Drawn {
     image: Arc<RenderImage>,
+    /// The file it is of, and its type.
+    file: Arc<Vec<u8>>,
+    mime: String,
     seq: u64,
     css: (f32, f32),
+    /// Where the elements with a mark are in it.
+    marks: Vec<MarkPlace>,
     /// gasho-daemon was told that it was taken.
     taken: bool,
 }
@@ -181,6 +216,8 @@ impl Open {
             composing: None,
             caret: None,
             select: None,
+            pick: None,
+            marks: HashMap::new(),
             held: Vec::new(),
             pressed: None,
             over: false,
@@ -224,7 +261,7 @@ impl Browser {
             address,
             editing: false,
             address_error: None,
-            menu: false,
+            menu: None,
             menu_dismissed: None,
             menu_scroll: ScrollHandle::new(),
             list_scroll: ScrollHandle::new(),
@@ -235,9 +272,21 @@ impl Browser {
             focus_page: false,
             left: HashSet::new(),
             recent: Vec::new(),
+            comments: Comments::new(cx),
+            console: Console::default(),
             keeper,
             keeping: false,
         }
+    }
+
+    /// 「即時投稿」 is as it was left.
+    pub(super) fn posts_at_once(&mut self, on: bool) {
+        self.comments.post_now = on;
+    }
+
+    /// How much wider the panel is with the stack of the comments than without.
+    pub(super) fn beside_page(&self) -> f32 {
+        if self.comments.shown { stack::WIDTH } else { 0. }
     }
 
     pub(super) fn is_full(&self) -> bool {
@@ -323,10 +372,12 @@ impl Root {
         browser.of = None;
         browser.area = None;
         browser.full = false;
-        browser.menu = false;
+        browser.menu = None;
         browser.editing = false;
         browser.address_error = None;
         browser.width = PageWidth::default();
+        browser.comments.left();
+        browser.console = Console::default();
     }
 
     /// The session goes from the screen, and its browser with it: it comes back with the session.
@@ -361,6 +412,8 @@ impl Root {
 
     /// Ends the view, telling gasho-daemon: the next is opened from the start.
     fn end_browser_view(&mut self, cx: &mut Context<Self>) {
+        self.settle_bubble(cx);
+        self.browser.console.forget();
         self.release_page(cx);
         if let View::Open(open) = std::mem::replace(&mut self.browser.view, View::Waiting) {
             self.browser_send(Request::Close { view: open.id.clone() });
@@ -371,6 +424,8 @@ impl Root {
 
     /// The connection to gasho-hub was lost, and the views on it with it.
     pub(super) fn browser_disconnected(&mut self, cx: &mut Context<Self>) {
+        self.settle_bubble(cx);
+        self.browser.console.forget();
         if let View::Open(open) = std::mem::replace(&mut self.browser.view, View::Waiting) {
             release(open.frame, cx);
         }
@@ -499,16 +554,15 @@ impl Root {
         });
     }
 
-    fn toggle_browser_menu(&mut self, cx: &mut Context<Self>) {
-        let just_closed =
-            (self.browser.menu_dismissed.take()).is_some_and(|at| at.elapsed() < Duration::from_millis(300));
-        self.browser.menu = !self.browser.menu && !just_closed;
+    fn toggle_browser_menu(&mut self, menu: BarMenu, cx: &mut Context<Self>) {
+        let just_closed = (self.browser.menu_dismissed.take())
+            .is_some_and(|(closed, at)| closed == menu && at.elapsed() < Duration::from_millis(300));
+        self.browser.menu = (self.browser.menu != Some(menu) && !just_closed).then_some(menu);
         self.browser_changed(cx);
     }
 
     fn dismiss_browser_menu(&mut self, cx: &mut Context<Self>) {
-        self.browser.menu = false;
-        self.browser.menu_dismissed = Some(Instant::now());
+        self.browser.menu_dismissed = self.browser.menu.take().map(|menu| (menu, Instant::now()));
         self.browser_changed(cx);
     }
 
@@ -538,7 +592,7 @@ impl Root {
     }
 
     fn pick_page_width(&mut self, width: PageWidth, cx: &mut Context<Self>) {
-        self.browser.menu = false;
+        self.browser.menu = None;
         self.browser.width = width;
         self.resize_browser();
         self.browser_changed(cx);
@@ -594,8 +648,12 @@ impl Root {
                     release(open.frame, cx);
                 }
                 self.browser_data_lost();
+                self.browser.console.forget();
+                self.settle_bubble(cx);
                 cx.notify();
             }
+            HubToClient::BrowserElement(found) => self.element_found(found, cx),
+            HubToClient::BrowserConsole(read) => self.console_read(read, cx),
             HubToClient::BrowserRefused(refused) => self.browser_refused(refused, cx),
             HubToClient::BrowserSelection(selection) => self.browser_selection(selection, cx),
             HubToClient::BrowserPorts(ports) => {
@@ -650,6 +708,7 @@ impl Root {
             open.composing = None;
             open.caret = None;
             open.select = None;
+            open.pick = None;
             open.held.clear();
             open.pressed = None;
             open.pace = Pace::default();
@@ -669,7 +728,14 @@ impl Root {
             .map(|tab| (tab.url.clone(), tab.title.clone()));
         let writes = !first && moved && empty;
         open.state = Some(state);
+        let has_page = open.page().is_some();
+        if !has_page {
+            open.pick = None;
+        }
         release(frame, cx);
+        if moved || !has_page {
+            self.settle_bubble(cx);
+        }
         if let Some(seq) = dropped {
             self.browser_took(seq);
         }
@@ -690,6 +756,9 @@ impl Root {
         if remembered {
             self.keep_recent_pages(cx);
         }
+        self.comment_s_page_came(cx);
+        self.sync_marks();
+        self.sync_console(cx);
         self.browser_changed(cx);
     }
 
@@ -723,49 +792,45 @@ impl Root {
         let svg = cx.svg_renderer();
         let Some(open) = self.browser.open_mut() else { return };
         let (view, tab, seq) = (frame.view.clone(), frame.tab.clone(), frame.seq);
-        let css = (frame.css_width, frame.css_height);
         let work = cx.background_executor().spawn(async move {
             let format = gpui::ImageFormat::from_mime_type(&frame.mime)?;
-            let bytes = decode_base64(&frame.data)?;
-            gpui::Image::from_bytes(format, bytes).to_image_data(svg).ok()
+            let file = gpui::Image::from_bytes(format, decode_base64(&frame.data)?);
+            Some(Drawn {
+                image: file.to_image_data(svg).ok()?,
+                file: Arc::new(file.bytes),
+                mime: frame.mime,
+                seq,
+                css: (frame.css_width, frame.css_height),
+                marks: frame.marks,
+                taken: false,
+            })
         });
         open.decoding = Some(cx.spawn(async move |this, cx| {
-            let image = work.await;
+            let drawn = work.await;
             this.update(cx, |this, cx| {
                 if this.browser.view_mut(&view).is_some() {
-                    this.frame_decoded(&tab, seq, css, image, cx);
+                    this.frame_decoded(&tab, seq, drawn, cx);
                 }
             })
             .ok();
         }));
     }
 
-    fn frame_decoded(
-        &mut self,
-        tab: &str,
-        seq: u64,
-        css: (f32, f32),
-        image: Option<Arc<RenderImage>>,
-        cx: &mut Context<Self>,
-    ) {
+    fn frame_decoded(&mut self, tab: &str, seq: u64, drawn: Option<Drawn>, cx: &mut Context<Self>) {
         let Some(open) = self.browser.open_mut() else { return };
         open.decoding = None;
         let next = open.next.take();
         let shown = open.state.as_ref().and_then(|state| state.tab.as_deref()) == Some(tab);
-        match image.filter(|_| shown) {
-            Some(image) => {
-                let drawn = Drawn {
-                    image,
-                    seq,
-                    css,
-                    taken: false,
-                };
+        match drawn.filter(|_| shown) {
+            Some(drawn) => {
                 let before = open.frame.replace(drawn);
                 let seen = open.seen;
                 release(before, cx);
                 if !seen {
                     self.browser_frame_drawn();
                 }
+                self.follow_comment_bubble();
+                self.pick_in_frame(cx);
                 self.browser_changed(cx);
             }
             None => self.browser_took(seq),
@@ -812,6 +877,8 @@ impl Root {
                 self.notice = Some(refused.error.into());
                 cx.notify();
             }
+            "browser.element.get" => self.element_refused(&refused.request_id.unwrap_or_default(), refused.error, cx),
+            "browser.console.get" => self.console_refused(&refused.request_id.unwrap_or_default(), refused.error, cx),
             // The rest is not what the person asked for by itself: what comes of it shows in the page.
             _ => {}
         }
@@ -912,6 +979,7 @@ impl Root {
     }
 
     fn select_browser_tab(&mut self, tab: String, cx: &mut Context<Self>) {
+        self.browser.comments.goes_elsewhere();
         self.release_page(cx);
         if let Some(view) = self.browser.open().map(|open| open.id.clone()) {
             self.browser_send(Request::TabSelect { view, tab });
@@ -949,6 +1017,7 @@ impl Root {
 
     /// Opens `url` in the tab shown; in the one asked for, once it is there.
     fn browser_go(&mut self, url: String, cx: &mut Context<Self>) {
+        self.browser.comments.goes_elsewhere();
         self.browser.editing = false;
         self.browser.address_error = None;
         self.browser.focus_page = true;
@@ -973,7 +1042,7 @@ impl Root {
     /// The address is written, from `text`, all of it selected.
     fn write_address(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.browser.editing = true;
-        self.browser.menu = false;
+        self.browser.menu = None;
         self.browser.address_error = None;
         self.browser.address.update(cx, |address, cx| {
             address.set_text(text, cx);
@@ -1000,17 +1069,22 @@ impl Root {
         self.browser_changed(cx);
     }
 
-    /// Esc in the panel closes what is open over it, then stops writing the address; whether it did.
+    /// Esc in the panel closes what is open over it, then stops writing the address, then the comment, then the picking
+    /// of an element; whether it did.
     pub(super) fn browser_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.browser_shown() {
             return false;
         }
-        if self.browser.menu {
-            self.browser.menu = false;
+        if self.browser.menu.is_some() {
+            self.browser.menu = None;
         } else if self.browser.editing {
             self.browser.editing = false;
             self.browser.address_error = None;
             window.focus(&self.browser.focus, cx);
+        } else if self.browser.comments.bubble.is_some() {
+            self.close_comment_bubble(cx);
+        } else if self.picking() {
+            self.end_picking(cx);
         } else {
             return false;
         }
@@ -1018,14 +1092,23 @@ impl Root {
         true
     }
 
-    /// The field of the address, while it is written.
+    /// The field written in: the address's, or a comment's.
     pub(super) fn browser_field(&self) -> Option<&Entity<TextInput>> {
-        (self.browser_shown() && self.browser.editing).then_some(&self.browser.address)
+        if !self.browser_shown() {
+            None
+        } else if self.browser.editing {
+            Some(&self.browser.address)
+        } else {
+            let comments = &self.browser.comments;
+            comments.bubble.is_some().then_some(&comments.field)
+        }
     }
 
     /// Whether the keys are the panel's, asked as the window is drawn.
     pub(super) fn browser_keeps_focus(&self, window: &Window, cx: &App) -> bool {
-        self.browser_shown() && (self.browser.focus_page || self.browser.panel.contains_focused(window, cx))
+        let browser = &self.browser;
+        let taking = browser.focus_page || browser.comments.takes_focus();
+        self.browser_shown() && (taking || browser.panel.contains_focused(window, cx))
     }
 
     /// As the panel is drawn: the page takes the keys it was to take, and the address is written only in its field.
@@ -1033,6 +1116,7 @@ impl Root {
         if std::mem::take(&mut self.browser.focus_page) {
             window.focus(&self.browser.focus, cx);
         }
+        self.sync_comment_field(window, cx);
         if self.page_select_open() && !self.browser.focus.is_focused(window) {
             self.answer_select(false);
         }
@@ -1043,7 +1127,7 @@ impl Root {
     }
 
     fn ask_browser_data(&mut self, cx: &mut Context<Self>) {
-        self.browser.menu = false;
+        self.browser.menu = None;
         let name = match (&self.screen, &self.browser.of) {
             (Screen::Connected(live), Some((machine, session))) => live
                 .machines

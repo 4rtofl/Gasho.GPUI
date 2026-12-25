@@ -120,6 +120,10 @@ pub struct PanelFlags {
     /// The branch graph's list of branches is folded (`gasho.branchList` off).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub branches_folded: bool,
+    /// A comment on the page of the IntegratedBrowser is sent as it is written (「即時投稿」, the trial feature
+    /// integrated-browser).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub browser_post_now: bool,
 }
 
 impl PanelFlags {

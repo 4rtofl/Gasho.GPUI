@@ -1062,6 +1062,12 @@ pub enum HubToClient {
     #[serde(rename = "browser.selection")]
     BrowserSelection(browser::Selection),
     #[cfg(feature = "canary")]
+    #[serde(rename = "browser.element")]
+    BrowserElement(browser::Found),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "browser.console")]
+    BrowserConsole(browser::console::Read),
+    #[cfg(feature = "canary")]
     #[serde(rename = "browser.ports")]
     BrowserPorts(browser::Ports),
     #[cfg(feature = "canary")]
@@ -1085,6 +1091,8 @@ impl HubToClient {
                 | Self::BrowserClosed(_)
                 | Self::BrowserRefused(_)
                 | Self::BrowserSelection(_)
+                | Self::BrowserElement(_)
+                | Self::BrowserConsole(_)
                 | Self::BrowserPorts(_)
                 | Self::BrowserDataCleared(_)
         )
@@ -3485,6 +3493,8 @@ impl Machines {
             | HubToClient::BrowserClosed(_)
             | HubToClient::BrowserRefused(_)
             | HubToClient::BrowserSelection(_)
+            | HubToClient::BrowserElement(_)
+            | HubToClient::BrowserConsole(_)
             | HubToClient::BrowserPorts(_)
             | HubToClient::BrowserDataCleared(_) => return Some(message),
         }

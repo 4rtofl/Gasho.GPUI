@@ -28,6 +28,9 @@ icu_normalizer = { version = "2.4", default-features = false, features = ["compi
 # they come: the version gpui 0.3.0 already brings in Cargo.lock.
 indexmap = "2.14"
 markdown = "1.0.0"
+# Writes the images that go with the comments on a page's elements (src/browser/shot.rs): the version gpui 0.3.0 already
+# brings in Cargo.lock. Gasho Canary's alone (the trial feature integrated-browser).
+png = { version = "0.18", optional = true }
 serde = { version = "1", features = ["derive"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
 # order, the numbers to the last bit. gpui 0.3.0 already has `preserve_order` on.
@@ -126,7 +129,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:gasho-wasm-host", "dep:futures", "dep:png", "dep:tokio"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

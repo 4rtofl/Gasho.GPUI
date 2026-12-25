@@ -9,11 +9,12 @@ use std::collections::BTreeMap;
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{CommandResult, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
 
+use super::super::conversation_pick::TextPicks;
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
@@ -279,4 +280,57 @@ pub(in crate::ui) fn page_focused(root: &Root, window: &Window) -> bool {
 /// Esc in the browser's bars, before it closes the panel; whether it did anything.
 pub(in crate::ui) fn panel_escape(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
     root.browser_escape(window, cx)
+}
+
+/// How much wider the panel is than it was given: the stack of the comments is beside the page.
+pub(in crate::ui) fn panel_extra(root: &Root) -> f32 {
+    if root.browser_shown() {
+        root.browser.beside_page()
+    } else {
+        0.
+    }
+}
+
+/// Whether a comment on a page is written and not sent, in whichever session: they are in memory alone.
+#[cfg(not(target_family = "wasm"))]
+pub(in crate::ui) fn comments_written(root: &Root, cx: &App) -> bool {
+    root.comments_written(cx)
+}
+
+/// Whether the message `request`, sent to the session `key`, was taken (`sent`) is known now; whether it was of
+/// comments on a page, which are in their stack until then.
+pub(in crate::ui) fn input_answered(
+    root: &mut Root,
+    key: &(String, String),
+    request: &str,
+    sent: bool,
+    cx: &mut Context<Root>,
+) -> bool {
+    let of_page = root.comments_answered(key, request, sent);
+    if of_page {
+        root.comments_changed(cx);
+    }
+    of_page
+}
+
+/// The message `request`, whose result was lost, is told of no more: the conversation shows it (`sent`), or one sent
+/// after it.
+pub(in crate::ui) fn input_settled(root: &mut Root, key: &(String, String), request: &str, sent: bool) {
+    root.comments_settled(key, request, sent);
+}
+
+/// The result of the message `request` was lost with the connection.
+pub(in crate::ui) fn input_lost(root: &mut Root, key: &(String, String), request: &str) {
+    root.comments_lost(key, request);
+}
+
+/// The message of comments was refused, as `result` says.
+pub(in crate::ui) fn input_refused(root: &mut Root, result: &CommandResult, cx: &mut Context<Root>) {
+    root.comments_refused(result, cx);
+}
+
+/// The message `text` the person sent, `key` in the conversation, where it is of comments on a page: the elements'
+/// names and the comments, in place of what the agent is told of them.
+pub(in crate::ui) fn comments_sent(key: &str, text: &str, picks: &TextPicks, scale: f32) -> Option<AnyElement> {
+    browser_panel::sent::render(key, text, picks, scale)
 }

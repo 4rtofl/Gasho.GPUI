@@ -410,6 +410,7 @@ fn saves_the_panel_flags_and_reads_old_configs() {
             files_wrap: true,
             files_source: false,
             branches_folded: true,
+            browser_post_now: true,
         },
         ..paired()
     };
@@ -417,7 +418,7 @@ fn saves_the_panel_flags_and_reads_old_configs() {
     let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
         json["panelFlags"],
-        serde_json::json!({"filesWrap": true, "branchesFolded": true})
+        serde_json::json!({"filesWrap": true, "branchesFolded": true, "browserPostNow": true})
     );
     assert_eq!(config::load(&path).unwrap(), Some(flagged));
 }

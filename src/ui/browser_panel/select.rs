@@ -135,6 +135,17 @@ impl Root {
             return;
         };
         match select.list {
+            // While an element is picked, the keys and the mouse are not the list's: it is given up at once.
+            Some(_) if open.pick.is_some() => {
+                let view = open.id.clone();
+                self.browser_send(Request::SelectChoose {
+                    view,
+                    tab: select.tab,
+                    id: select.id,
+                    selected: None,
+                });
+                return;
+            }
             Some(list) => open.select = Some(Menu::new(select.id, select.tab, list)),
             None => {
                 if open.select.take_if(|menu| menu.id == select.id).is_none() {

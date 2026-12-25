@@ -401,11 +401,10 @@ impl Root {
 
     /// The panel's width in `room`: the one its edge is dragged to, or was given, or 40% of the window.
     pub(super) fn panel_width_in(&self, room: f32) -> f32 {
-        let width = self
-            .panel_edge
-            .dragged()
-            .or(self.panel_width)
-            .unwrap_or_else(|| default_width(self.sidebar.window_width));
+        let width = self.panel_edge.dragged().unwrap_or_else(|| {
+            let given = self.panel_width;
+            given.unwrap_or_else(|| default_width(self.sidebar.window_width)) + trial::panel_extra(self)
+        });
         self.fit_panel_width(width, room)
     }
 

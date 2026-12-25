@@ -2107,6 +2107,7 @@ dependencies = [
  "markdown",
  "notify-rust",
  "objc",
+ "png",
  "polling",
  "rustls",
  "serde",
