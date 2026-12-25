@@ -112,6 +112,7 @@ ael.Component("screen_state") {
         ael.Use(ref.component("pure_logic")) {purpose = "Markdown・gasho-ui のブロック・パレットの照合などの計算を使う。"}
         ael.Use(ref.component("platform")) {purpose = "時刻の UTC からのずれを使う。"}
         ael.Use(ref.component("just_chat_crate")) {purpose = "Just Chat のプラグインの型を読む。"}
+        ael.Use(ref.component("app_parts")) {purpose = "Gasho Canary の trial の口（src/trial/）が、プラグインの app の部分と、画面の場所・サイドバーの一覧を聞く。"}
     ]
     forbids = [
         ael.Forbid(ref.component("hub_client")) {per = [ref.decision("state_without_io")]}
@@ -348,6 +349,7 @@ ael.Component("ui") {
     uses = [
         ael.Use(ref.component("library_crate")) {purpose = "状態・接続・設定・計算と、アプリの名前・ID を `gasho_gpui::…` で使う。"}
         ael.Use(ref.component("gpui")) {purpose = "窓を開いて描く。"}
+        ael.Use(ref.component("just_chat_crate")) {purpose = "組み込みの Chat の型と、プラグインの ID・対応する API を読む。"}
     ]
     preserves = [ref.invariant("only_hub_client_speaks_http")]
     forbids = [
