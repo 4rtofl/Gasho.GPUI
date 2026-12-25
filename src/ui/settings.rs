@@ -52,6 +52,8 @@ mod heading_tests;
 #[cfg(feature = "canary")]
 pub(super) mod item_look;
 mod items;
+#[cfg(feature = "canary")]
+mod modal;
 mod nav;
 
 pub(super) use nav::Category;

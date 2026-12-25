@@ -18,6 +18,8 @@ use super::super::dialogs::Dialog;
 use super::super::parts::window_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::session_tabs::{Unread, session_status_dot};
+#[cfg(not(feature = "canary"))]
+use super::super::settings::Category;
 use super::super::tests::root_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::theme::{Ping, StatusDot};
@@ -237,6 +239,42 @@ fn gasho_shows_the_sidebar_s_items_as_rows_whatever_its_settings_say() {
     cx.run_until_parked();
     assert!(drawn(cx, "settings-card-7"), "the headings' card");
     assert!(!drawn(cx, "settings-card-item-look"));
+}
+
+/// Gasho: the settings are a page of their own, in place of the screen they are opened from, their categories in the
+/// sidebar, an agent's each, and each setting in a card (settings-modal).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_the_settings_as_a_page_with_a_category_for_each_agent() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let server = json!({"version": "1.0.0", "defaultAgent": "claude", "agentDefaults": {}, "headings": []});
+        live.machines.server = Some(serde_json::from_value(server).expect("a server"));
+        root.go(Route::Settings, cx);
+        root.settings.nav.show(Category::Claude);
+    });
+    cx.run_until_parked();
+    let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            (live.route.clone(), root.modal_open())
+        })
+    };
+    assert_eq!(shown(&root, cx), (Route::Settings, false));
+    assert!(!drawn(cx, "settings-modal"));
+    assert!(!drawn(cx, "tab-label-s1"), "in the session's place");
+    assert!(drawn(cx, "settings-card-2"), "the card of Claude Code's model");
+    assert!(drawn(cx, "claude-model-cards"));
+    assert!(drawn(cx, "settings-card-3"), "the card of its effort");
+    root.update(cx, |root, cx| root.leave_settings(cx));
+    cx.run_until_parked();
+    assert_eq!(shown(&root, cx), (on_s1(), false));
 }
 
 /// [`window`] with the repository /r/app registered on m1, whose worktrees are in one list.

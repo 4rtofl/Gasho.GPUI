@@ -145,6 +145,25 @@ fn enter_leaves_a_name_and_tab_goes_on_from_it() {
     assert_eq!(stop(&root, cx).as_deref(), Some("heading-up-h2"));
 }
 
+// Closing the settings leaves the field of the name being written, which keeps it, as leaving their page does.
+#[cfg(feature = "canary")]
+#[test]
+fn closing_the_settings_keeps_the_name_being_written() {
+    let (url, next) = ws_hub(&["heading.rename"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = screen(&mut app);
+    root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+    to_stop(&root, cx, "heading-remove-h1");
+    press(&root, cx, "tab");
+    cx.simulate_input("review");
+    let close = cx.debug_bounds("settings-modal-close").expect("the close button");
+    cx.simulate_click(close.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("settings-modal").is_none());
+    let wire = next();
+    assert_eq!((&wire["id"], &wire["title"]), (&json!("h2"), &json!("review")));
+}
+
 // `maxLength={80}`, in UTF-16 units, of a name and of the field that adds a heading: typed or pasted, no more go in.
 #[gpui::test]
 fn no_more_than_80_characters_go_in_a_name_nor_in_the_field_that_adds_one(app: &mut TestAppContext) {
