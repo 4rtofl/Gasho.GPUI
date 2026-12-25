@@ -15,7 +15,7 @@ use super::super::anim::{HoverColors, HoverColorsExt};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::builtin::BuiltinTheme;
 use super::super::theme::{FOREGROUND, NEUTRAL_600, RADIUS_XL, ThemeColors, TwText, Var, alpha, border, draw_with};
-use super::{Page, card_columns, error, headed, nav, notes};
+use super::{Page, card_columns, error, headed, notes};
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -47,10 +47,18 @@ pub(in crate::ui) fn card(page: &Page, cx: &Context<Root>) -> Div {
         .children(BuiltinTheme::ALL.map(|theme| choice(theme, theme == in_use, page, cx)));
     headed(
         KEY.to_owned(),
-        (Some("palette"), "テーマ", Some(nav::THIS_DEVICE)),
-        Some("選ぶまでは、有効にしているテーマのプラグインの配色になります。".into()),
+        (Some("palette"), "テーマ"),
+        Some(
+            concat!(
+                "画面全体の配色です。選ぶまでは、有効にしているテーマのプラグインの配色になります。",
+                "この端末だけの設定です。"
+            )
+            .into(),
+        ),
         None,
         notes(error(page.settings.theme_error.as_ref())),
+        page.settings,
+        cx,
     )
     .child(div().flex().flex_col().px_4().pb_4().child(choices))
 }

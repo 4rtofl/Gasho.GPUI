@@ -14,6 +14,7 @@ mod attached_image;
 mod auth;
 mod automations;
 mod badge;
+mod bubble;
 mod builtin_plugins;
 mod cleared;
 mod clock;
@@ -36,6 +37,9 @@ mod graph_panel;
 mod heatmap;
 mod home;
 pub mod icons;
+mod info_tip;
+#[cfg(all(test, target_os = "linux"))]
+mod info_tip_tests;
 mod input;
 #[cfg(feature = "just-chat")]
 mod just_chat;
@@ -135,6 +139,7 @@ use gasho_gpui::config;
 use gasho_gpui::emoji;
 use gasho_gpui::file_text::{decode_base64, is_svg};
 use gasho_gpui::folders::{daemon_at_least, folder_choices, repo_folder_name};
+use gasho_gpui::github_refs::Reading;
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, form_account, launch_account, launch_agent};
@@ -1368,8 +1373,9 @@ struct Detail {
     asked_files: HashMap<String, (String, u64)>,
     /// The session's folder, as the list of sessions says, from which the images of Claude's replies are found.
     cwd: Option<String>,
-    /// The session's GitHub repository, as the list of sessions says: the one `#123` in its replies is of.
-    github: Option<gasho_gpui::github_refs::Home>,
+    /// The GitHub repositories the numbers in its replies are of, as the list of sessions says: the session's, which
+    /// `#123` is of, and those named before one.
+    reading: Reading,
     /// What was read of the numbers of issues and pull requests in its replies, for their cards (`github.refs`).
     github_refs: Rc<gasho_gpui::github_refs::RefCache>,
     /// The GitHub icons of those who opened them, by their address, once read.
@@ -1445,14 +1451,6 @@ struct Detail {
     text_picks: conversation_pick::TextPicks,
     /// What is picked of the text of the cards over the message box, which does not go on into the conversation.
     card_picks: conversation_pick::TextPicks,
-}
-
-/// The repository `#123` is of in the replies of `session`: its own on GitHub.
-fn home_of(session: &SessionInfo) -> Option<gasho_gpui::github_refs::Home> {
-    session.github.as_ref().map(|repo| gasho_gpui::github_refs::Home {
-        owner: repo.owner.clone(),
-        name: repo.name.clone(),
-    })
 }
 
 /// An image Claude sent, read through gasho-hub's `/media/` once it is shown.
@@ -1534,7 +1532,7 @@ impl Detail {
             media: Versioned::default(),
             asked_files: HashMap::new(),
             cwd: None,
-            github: None,
+            reading: Reading::default(),
             github_refs: Rc::default(),
             ref_avatars: Rc::default(),
             asked_avatars: HashSet::new(),
@@ -1855,7 +1853,7 @@ impl Live {
     /// is listed.
     fn follow_open_session(&mut self) {
         let cwd = self.open_session().map(|(_, s)| s.cwd.clone());
-        let github = self.open_session().and_then(|(_, s)| home_of(s));
+        let reading = (self.open_session()).map(|(machine, session)| Reading::of(machine, session));
         let listed = cwd.is_some();
         let Some(detail) = &mut self.detail else {
             return;
@@ -1863,8 +1861,10 @@ impl Live {
         if listed && detail.cwd != cwd {
             detail.cwd = cwd;
         }
-        if listed && detail.github != github {
-            detail.github = github;
+        if let Some(reading) = reading
+            && detail.reading != reading
+        {
+            detail.reading = reading;
         }
         if listed && detail.awaiting {
             detail.awaiting = false;
@@ -2689,11 +2689,7 @@ impl Root {
                     .form()
                     .max_len(gasho_gpui::api_account::MAX_NAME)
             }),
-            cx.new(|cx| {
-                TextInput::new(false, "", "https://api.example.com/anthropic", cx)
-                    .form()
-                    .mono()
-            }),
+            cx.new(dialogs::account_add::api_url_field),
             cx.new(|cx| {
                 TextInput::new(false, "", "qwen3-coder-480b", cx)
                     .form()
@@ -4039,7 +4035,9 @@ impl Root {
         let mut opened = Detail::new(machine, session_id, awaiting);
         opened.background_open = self.background_open;
         opened.cwd = live.machines.session(machine, session_id).map(|(_, s)| s.cwd.clone());
-        opened.github = live.machines.session(machine, session_id).and_then(|(_, s)| home_of(s));
+        opened.reading = (live.machines.session(machine, session_id))
+            .map(|(machine, session)| Reading::of(machine, session))
+            .unwrap_or_default();
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
             opened.transcript = kept;
         }
@@ -7260,6 +7258,8 @@ impl Root {
                     && trial::tab_settings_modal(self, m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
+            // The bubble of a 「i」, over a dialog too, closes before the dialog.
+            "escape" if info_tip::close(cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.menu.is_some() && !m.modified() && self.menu_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
@@ -11780,6 +11780,7 @@ mod tests {
                         (Stop::Control(Control::Close), true),
                         (Stop::Control(Control::LaunchMachine), true),
                         (Stop::Field(LAUNCH_NAME), true),
+                        (Stop::Control(Control::Tip), true),
                         (Stop::Control(Control::LaunchFolder), true),
                         (Stop::Control(Control::ToolFolder), true),
                         (Stop::Control(Control::ToolClone), true),
@@ -11791,6 +11792,7 @@ mod tests {
                 assert_eq!(
                     order(root, cx)[3..],
                     [
+                        (Stop::Control(Control::Tip), true),
                         (Stop::Control(Control::LaunchFolder), true),
                         (Stop::Field(FOLDER), true),
                         (Stop::Control(Control::ToolFolder), false),

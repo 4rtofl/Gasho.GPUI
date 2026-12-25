@@ -60,7 +60,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
 | theme-setting | Canary だけのモジュール（`ui/settings/themes.rs`・`ui/theme/builtin.rs`） | 設定の「表示」の「テーマ」（Gasho（標準）・ayu Dark・VS Code Dark 2026）。テーマのプラグインの値は画面の色に当てない |
 | sidebar-tiles | Canary だけのモジュール（`ui/sidebar/tiles.rs`・`ui/settings/item_look.rs`） | サイドバーの上の項目を、アイコンだけのタイルで出す設定（設定 › サイドバーの「サイドバーの項目の表示」）と、そのタイル |
-| settings-modal | Canary だけのモジュール（`ui/settings/modal.rs` と `ui/settings/modal/`）。各項目のカードの枠と説明は、`ui/trial.rs` の定数 `SETTINGS_MODAL` で外す | 設定を、開く前の画面の上に Modal で開く（狭い窓と指で使う端末では画面いっぱい）。エージェントごとの分類は、「既定」の 1 つの画面にまとめ、モデルは API の価格の出る一覧から選ぶ |
+| settings-modal | Canary だけのモジュール（`ui/settings/modal.rs` と `ui/settings/modal/`）。各項目のカードの枠は、`ui/trial.rs` の定数 `SETTINGS_MODAL` で外す | 設定を、開く前の画面の上に Modal で開く（狭い窓と指で使う端末では画面いっぱい）。エージェントごとの分類は、「既定」の 1 つの画面にまとめ、モデルは API の価格の出る一覧から選ぶ |
 | sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
 | unified-accounts | 定数 `UNIFIED_ACCOUNTS` | working server ごとにまとめたアカウントの一覧 |
 | prompt-tools | 定数 `PROMPT_TOOLS` | 入力欄のツールのボタン（Ultracode と Fast） |
@@ -91,7 +91,7 @@ CI は、`ci.yml` の `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` 
 
 `build.yml` は、Artifact `build-linux-x64`（Gasho）と `build-linux-x64-canary`（Gasho Canary）を作ります。
 
-リリースは、アプリごとに別です（README の「リリース」）。
+リリースは、アプリごとに別です（[release.md](release.md)）。
 
 - Gasho Canary：`release.yml` が 15 分ごとに出します（タグ `gpui-v<版>`、`GASHO_NATIVE_FEATURES=canary`）。2 つのアプリに分ける前のリリースでは Beta の機能をみなが使えたので、同じ名前のファイルを Gasho に替えると、使っていた機能が消えます。そのため、これまでのタグとファイルの名前は Gasho Canary が使います
 - Gasho：人が Gasho Canary の版を選び、`stable.yml` で切り出します（タグ `gpui-stable-v<版>`）

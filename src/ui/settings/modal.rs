@@ -17,7 +17,7 @@ use gpui::{
 
 use self::model_picker::Picker;
 use super::nav::{self, Row};
-use super::{Category, Page, scrolled_page, sections};
+use super::{Category, PRIORITY, Page, scrolled_page, sections};
 use crate::ui::anim::HoverColorsExt;
 use crate::ui::dialogs::BACKDROP;
 use crate::ui::icons::icon;
@@ -29,7 +29,8 @@ use crate::ui::theme::{
 };
 use crate::ui::touch::ScrollsDown as _;
 use crate::ui::{
-    HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, Screen, enter, focus_ring, touch, window_controls,
+    HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, Screen, enter, focus_ring, info_tip, touch,
+    window_controls,
 };
 
 pub(in crate::ui) mod defaults;
@@ -47,9 +48,6 @@ const CATEGORIES: f32 = 232.;
 const BAR: f32 = crate::ui::sidebar::TOP_BAR;
 /// The stop of the close button.
 const CLOSE: &str = "settings-modal-close";
-/// Where they are drawn among what is deferred: over the popovers and the bubbles of the screen under them, of the same
-/// priority and deferred before them, and under the dialogs and the menus, which open over them.
-const PRIORITY: usize = 1;
 
 #[derive(Default)]
 pub(in crate::ui) struct Modal {
@@ -91,6 +89,7 @@ impl Root {
             self.set_value(SETTINGS_QUERY, "", cx);
             self.popover = None;
             self.sidebar.close_menus();
+            info_tip::close(cx);
         }
         self.plugin_fields(cx);
         cx.notify();
@@ -290,7 +289,15 @@ fn over(held: Div, full: bool, cx: &Context<Root>) -> AnyElement {
         .when(!full && window_controls::shown(), |b| {
             b.py(px(window_controls::HEIGHT + 8.))
         })
-        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_settings(cx)))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                // As beside a dialog, the bubble of an 「i」 closes first, alone.
+                if !info_tip::pressed_away(cx) {
+                    this.close_settings(cx);
+                }
+            }),
+        )
         .child(follow_item(cx))
         .child(enter::panel(
             "settings-modal-enter",

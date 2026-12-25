@@ -644,6 +644,58 @@ fn the_defaults_fit_a_wide_window_and_a_narrow_one(app: &mut TestAppContext) {
     }
 }
 
+// What is said of a section (4rtofl/Gasho.Epic#1754): the bubble of its 「i」 is of the settings as of any screen, and
+// closes before them, as it does before a dialog.
+#[gpui::test]
+fn the_bubble_of_a_section_opens_over_them_and_closes_before_them(app: &mut TestAppContext) {
+    let (root, cx) = window(app, unset());
+    for width in [1400., 480.] {
+        cx.simulate_resize(size(px(width), px(900.)));
+        settle(&root, cx);
+        for (category, id) in [
+            ("通知", "settings-5"),
+            ("既定", "defaults-agent"),
+            ("既定", "defaults-codex"),
+        ] {
+            open(&root, cx);
+            press(&root, cx, &format!("settings-category:{category}"));
+            let (mark, bubble) = (format!("info-tip-{id}"), format!("info-tip-bubble-{id}"));
+            assert!(
+                drawn(cx, &bubble).is_none(),
+                "{id} at {width}px, not before it is pressed"
+            );
+            press(&root, cx, &mark);
+            let shown = at(cx, &bubble);
+            assert!(
+                shown.left() >= px(0.) && shown.right() <= px(width),
+                "{id} at {width}px: {shown:?}"
+            );
+            press_and_let_go(&root, cx, "escape");
+            assert!(drawn(cx, &bubble).is_none(), "{id} at {width}px: Esc");
+            assert!(is_open(&root, cx), "{id} at {width}px: Esc closes the bubble alone");
+            press_and_let_go(&root, cx, "escape");
+            assert!(!is_open(&root, cx), "{id} at {width}px: the next one closes them");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_press_outside_them_closes_the_bubble_of_a_section_alone(app: &mut TestAppContext) {
+    let (root, cx) = window(app, unset());
+    open_defaults(&root, cx);
+    press(&root, cx, "info-tip-defaults-claude");
+    at(cx, "info-tip-bubble-defaults-claude");
+    let press_outside = |cx: &mut VisualTestContext| {
+        cx.simulate_click(point(px(20.), px(450.)), Modifiers::none());
+        settle(&root, cx);
+    };
+    press_outside(cx);
+    assert!(drawn(cx, "info-tip-bubble-defaults-claude").is_none());
+    assert!(is_open(&root, cx), "it closes the bubble alone");
+    press_outside(cx);
+    assert!(!is_open(&root, cx), "the next one closes them");
+}
+
 // The keys.
 
 #[gpui::test]

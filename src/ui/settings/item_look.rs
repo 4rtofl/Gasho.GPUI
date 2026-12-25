@@ -15,7 +15,7 @@ use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, NEUTRAL_600, RADIUS_XL, SECONDARY, TwText, alpha, border};
 use super::super::{Root, SidebarState};
-use super::{Settings, error, headed, nav, notes};
+use super::{Settings, error, headed, notes};
 
 /// What names the card for the tests.
 const KEY: &str = "item-look";
@@ -41,10 +41,12 @@ pub(in crate::ui) fn card(sidebar: &SidebarState, settings: &Settings, cx: &Cont
         .child(choice(true, tiles, settings, cx));
     headed(
         KEY.to_owned(),
-        (Some("panel-left"), "サイドバーの項目の表示", Some(nav::THIS_DEVICE)),
-        None,
+        (Some("panel-left"), "サイドバーの項目の表示"),
+        Some("サイドバーの上の、ホームから設定までの項目の出し方です。この端末だけの設定です。".into()),
         None,
         notes(error(sidebar.tiles.error.as_ref())),
+        settings,
+        cx,
     )
     .child(div().flex().flex_col().px_4().pb_4().child(choices))
 }

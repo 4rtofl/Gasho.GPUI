@@ -713,18 +713,13 @@ pub(super) fn render_rename(
         .child(
             div()
                 .tw_text_base()
+                .debug_selector(|| "device-rename-title".into())
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("名前を変更"),
         )
         .child(
             div()
-                .mt_2()
-                .tw_text_sm()
-                .text_color(MUTED_FG())
-                .child(rename_description(&d.kind)),
-        )
-        .child(
-            div()
+                .debug_selector(|| "device-rename-field".into())
                 .mt_4()
                 // `disabled:opacity-60`, while the name sent waits.
                 .child(
@@ -783,6 +778,7 @@ pub(super) fn render_revoke(d: &DeviceDialog, focus: &DialogFocus, cx: &Context<
             div()
                 .mt_2()
                 .tw_text_sm()
+                .debug_selector(|| "confirm-says".into())
                 .text_color(MUTED_FG())
                 .child(revoke_description(d)),
         )
@@ -1051,16 +1047,6 @@ pub(super) fn render_update(
 /// The device a dialog is for: its kind and its name when the dialog opened.
 fn target_label(d: &DeviceDialog) -> String {
     format!("{}「{}」", kind_label(&d.kind), d.name)
-}
-
-/// What renaming a device of `kind` changes. gasho-hub keeps the name, so every device shows the same: where
-/// gasho-web's says every browser, this app says every device, as the settings say of what gasho-hub keeps.
-fn rename_description(kind: &str) -> &'static str {
-    if kind == "machine" {
-        "端末の一覧とサイドバーに出る名前を変えます。どの端末にも同じ名前が出ます。"
-    } else {
-        "端末の一覧に出る名前を変えます。どの端末にも同じ名前が出ます。"
-    }
 }
 
 /// This device is 「この端末」, as its row's badge says, where gasho-web's says this browser.
@@ -1676,21 +1662,6 @@ mod dialog_tests {
         let d = DeviceDialog::new(&device("dev3", "Firefox", "browser", false));
         assert_eq!(revoke_title(&d), "ブラウザ「Firefox」の登録を取り消しますか？");
         assert_eq!(revoke_description(&d), "取り消すと、もう一度登録するまで使えません。");
-    }
-
-    // gasho-web's `RenameDialog`, where it says every browser shows the same name: every device does, this app too.
-    #[test]
-    fn renaming_says_every_device_shows_the_same_name() {
-        assert_eq!(
-            rename_description("machine"),
-            "端末の一覧とサイドバーに出る名前を変えます。どの端末にも同じ名前が出ます。"
-        );
-        for kind in ["browser", "senju"] {
-            assert_eq!(
-                rename_description(kind),
-                "端末の一覧に出る名前を変えます。どの端末にも同じ名前が出ます。"
-            );
-        }
     }
 
     /// A window on the 端末 screen, wide enough for the Gasho server's cards side by side: the Gasho server 1.60.0, the

@@ -14,16 +14,29 @@ use gasho_gpui::state::{AgentDefault, AgentDefaultField, CLAUDE, CODEX, OTHER_AG
 use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, SharedString, div, prelude::*, px};
 
 use super::super::{
-    Change, EFFORTS, Page, Section, agent_default_problems, agent_effort_name, agent_efforts, agent_models,
-    default_agent, error, missing_model_card, nav, offers,
+    Change, EFFORTS, Page, Section, agent_default_problems, agent_effort_name, agent_efforts, agent_models, agent_says,
+    default_agent, error, missing_model_card, offers,
 };
 use super::model_picker::{self, Offers};
 use crate::ui::Root;
 use crate::ui::gauge::Pick;
+use crate::ui::info_tip::info_tip;
 use crate::ui::session_tabs::mark_of;
 use crate::ui::tab_stops::focusable;
 use crate::ui::tabs::tab_bar;
 use crate::ui::theme::{AMBER_400, MUTED_FG, RADIUS_XL, TwText, rgb};
+
+/// What is said of the default agent.
+const DEFAULT_AGENT: &str = concat!(
+    "「＋」で起動するエージェントです。選んだエージェントを使えない working server では、Claude Code を起動します。",
+    "どの端末でも同じです。"
+);
+/// What is said of Claude Code's model and effort level, which Gasho says apart ([`super::super::claude_cards`]).
+const CLAUDE_CODE: &str = concat!(
+    "新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。",
+    "モデルにその Effort が無いときは、そのモデルにある近い Effort で起動します。",
+    "起動したあとは、入力欄でそのセッションだけ切り替えられます。開き直し・フォークには使いません。どの端末でも同じです。"
+);
 
 /// The agent new sessions start with, where there is one to pick, and what each agent's do.
 pub(in crate::ui) fn sections(page: &Page, cx: &Context<Root>) -> Vec<Div> {
@@ -73,7 +86,14 @@ fn default_agent_section(page: &Page, cx: &Context<Root>) -> Option<Div> {
             .flex_col()
             .gap_3()
             .p_4()
-            .child(title(None, "既定のエージェント"))
+            .child(title(
+                "agent",
+                None,
+                "既定のエージェント",
+                DEFAULT_AGENT.into(),
+                page,
+                cx,
+            ))
             .child(bar.render(page, cx))
             .children(error(settings.agent.error.as_ref())),
     )
@@ -168,6 +188,11 @@ impl<'a> Defaults<'a> {
 
 fn agent_section(defaults: Defaults, page: &Page, cx: &Context<Root>) -> Div {
     let Defaults { agent, .. } = defaults;
+    let says = if agent == CLAUDE {
+        CLAUDE_CODE.into()
+    } else {
+        agent_says(agent)
+    };
     let note = |words: SharedString| div().tw_text_xs().text_color(MUTED_FG()).child(words);
     let failed = |of: &'static str, change: &Change| {
         error(change.error.as_ref()).map(|e| e.debug_selector(move || format!("{agent}-{of}-error")))
@@ -195,7 +220,7 @@ fn agent_section(defaults: Defaults, page: &Page, cx: &Context<Root>) -> Div {
         .flex_col()
         .gap_3()
         .p_4()
-        .child(title(mark_of(agent, 16.), agent_name(agent)))
+        .child(title(agent, mark_of(agent, 16.), agent_name(agent), says, page, cx))
         .child(row(
             "モデル",
             page,
@@ -214,16 +239,23 @@ fn agent_section(defaults: Defaults, page: &Page, cx: &Context<Root>) -> Div {
         }))
 }
 
-/// The title of a section, and where what it holds is kept.
-fn title(mark: Option<Div>, name: &'static str) -> Div {
+/// The title of the section `key`, after `mark`, and the 「i」 that `says` more of it, as [`super::super::titled`] has them.
+fn title(key: &str, mark: Option<Div>, name: &'static str, says: SharedString, page: &Page, cx: &Context<Root>) -> Div {
+    let selector = format!("defaults-title-{key}");
     div()
         .flex()
         .items_center()
-        .gap_2()
+        .gap(px(6.))
         .font_weight(FontWeight::MEDIUM)
-        .children(mark)
-        .child(name)
-        .child(nav::scope_chip(nav::EVERY_DEVICE))
+        .children(mark.map(|mark| mark.mr(px(2.))))
+        .child(div().min_w_0().debug_selector(move || selector.clone()).child(name))
+        .child(info_tip(
+            format!("defaults-{key}"),
+            name,
+            says,
+            &page.settings.stops,
+            cx,
+        ))
 }
 
 /// What is picked with `control`, its `name` beside it, or over it on a narrow page.
