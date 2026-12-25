@@ -14,9 +14,11 @@ use gasho_gpui::markdown::{Block, Inline, List, ListItem, Table};
 
 use super::super::formats::Contents;
 use super::chapter::{Flow, flows, parted};
-use super::picture::{ALWAYS_IN_FULL, longest_side};
+use super::picture::widest;
 use super::xml::parse;
-use super::{BROKEN, BROKEN_CHAPTER, Book, DRM, Image, LONG_CHAPTER, NO_CHAPTER, Part, read};
+use super::{
+    Album, BROKEN, BROKEN_CHAPTER, Book, DRM, Files, Image, LONG_CHAPTER, MANY_PICTURES, NO_CHAPTER, Part, Source, read,
+};
 
 const THREE_CHAPTERS: &[u8] = include_bytes!("../../../../tests/fixtures/epub/three-chapters.epub");
 const EPUB_2: &[u8] = include_bytes!("../../../../tests/fixtures/epub/epub-2.epub");
@@ -235,7 +237,7 @@ fn a_picture_is_sent_once_and_no_larger_than_it_is_drawn_and_one_that_cannot_be_
     let pictures: Vec<_> = (chapter.parts.iter())
         .filter_map(|part| match part {
             Part::Picture { alt, image } => Some((&**alt, *image)),
-            Part::Text(_) => None,
+            Part::Text(_) | Part::Rest(_) => None,
         })
         .collect();
     assert_eq!(
@@ -500,6 +502,11 @@ fn a_formula_is_on_a_line_that_says_the_same() {
             "<mmultiscripts><mi>U</mi><mprescripts/><mn>92</mn><mn>235</mn></mmultiscripts>",
             "₉₂²³⁵U",
         ),
+        // n over k, with no line between them.
+        (
+            r#"<mrow><mo>(</mo><mfrac linethickness="0"><mi>n</mi><mi>k</mi></mfrac><mo>)</mo></mrow>"#,
+            "(n; k)",
+        ),
         // Not its TeX as well.
         (
             r#"<semantics><mi>y</mi><annotation encoding="application/x-tex">y_0</annotation></semantics>"#,
@@ -578,12 +585,16 @@ fn a_small_picture_in_a_text_is_what_it_stands_for() {
         read(r#"<p>森<span class="gaiji"><img src="large.png" alt="鷗"/></span>外</p>"#),
         [Part::Text(p("森鷗外"))]
     );
-    // Nothing says what it is; it is a picture of its own; or too large for a letter.
+    // Nothing says what it is; it is no letter; it is a picture of its own; or too large for a letter.
     assert_eq!(
         read(r#"<p>a<img src="letter.png"/>b</p>"#),
         [Part::Text(p("a")), picture(""), Part::Text(p("b"))]
     );
-    assert_eq!(read(r#"<p><img src="letter.png" alt="mark"/></p>"#), [picture("mark")]);
+    assert_eq!(
+        read(r#"<p><img src="letter.png" alt="image"/>を押す</p>"#),
+        [picture("image"), Part::Text(p("を押す"))]
+    );
+    assert_eq!(read(r#"<p><img src="letter.png" alt="印"/></p>"#), [picture("印")]);
     assert_eq!(
         read(r#"<p>a<img src="large.png" alt="map"/></p>"#),
         [Part::Text(p("a")), picture("map")]
@@ -667,6 +678,16 @@ fn the_items_of_a_list_have_the_numbers_the_book_gives_them() {
             vec![vec![p("a"), list(true, vec![vec![p("b")]])], vec![p("c")]]
         )]
     );
+    let from = |start: u32, item: &str| {
+        let Block::List(numbered) = list(true, vec![vec![p(item)]]) else {
+            unreachable!()
+        };
+        Block::List(List { start, ..numbered })
+    };
+    assert_eq!(
+        blocks(r#"<ol><li>a</li><li value="5">b</li><li value="9">c</li></ol>"#),
+        [from(1, "a"), from(5, "b"), from(9, "c")]
+    );
     // The lines of a table of contents have their numbers in them.
     assert_eq!(
         blocks(r#"<nav><ol><li><a href="b.xhtml">1. b</a></li></ol></nav>"#),
@@ -718,6 +739,9 @@ fn a_long_paragraph_or_list_is_in_parts() {
         [list(5, 0..40), list(45, 40..80), list(85, 80..90)]
     );
     assert_eq!(parted(list(1, 0..40)), [list(1, 0..40)]);
+    // A chapter that is a quotation, for its margins.
+    let quote = |blocks: std::ops::Range<usize>| Block::Quote(blocks.map(|i| p(&i.to_string())).collect());
+    assert_eq!(parted(quote(0..50)), [quote(0..40), quote(40..50)]);
 }
 
 // What draws an SVG opens the files it leads to.
@@ -839,12 +863,158 @@ fn the_contents_are_those_of_epub_2_where_those_of_epub_3_lead_nowhere() {
 #[test]
 fn the_pictures_of_a_chapter_are_sent_smaller_only_as_far_as_they_have_to() {
     let large = Some((4000, 3000));
-    assert_eq!(longest_side(&[large; ALWAYS_IN_FULL]), 1600);
+    assert_eq!(widest(&[large; 20]), 1600);
     // Many small ones take little from a large one.
     let mut sizes = vec![Some((60, 60)); 500];
     sizes.push(large);
-    assert_eq!(longest_side(&sizes), 1600);
-    let side = longest_side(&[large; 100]);
-    assert!((750..=850).contains(&side), "{side}");
-    assert_eq!(longest_side(&vec![None; 100_000]), 50);
+    assert_eq!(widest(&sizes), 1600);
+    let wide = widest(&[large; 100]);
+    assert!((750..=850).contains(&wide), "{wide}");
+    assert_eq!(widest(&vec![None; 100_000]), 50);
+}
+
+// It is drawn as wide as the text, and read there.
+#[test]
+fn a_picture_much_higher_than_wide_is_not_sent_narrower_for_its_height() {
+    let page = r#"<img src="tall.png"/><img src="higher.png"/>"#;
+    let (tall, higher) = (red(100, 4000), red(100, 10_000));
+    let images = chapter_of(page, &[("tall.png", &tall), ("higher.png", &higher)]).images;
+    assert_eq!(
+        images.iter().map(sent).collect::<Vec<_>>(),
+        [(100, 4000), (82, 8192)],
+        "no higher than what draws it takes"
+    );
+}
+
+// Each of its layers takes as many pixels as it is drawn with.
+#[test]
+fn a_very_large_drawing_is_drawn_no_larger_than_it_is_sent() {
+    let svg =
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12000 6000"><rect width="12000" height="6000"/></svg>"#;
+    let images = chapter_of(r#"<img src="a.svg"/>"#, &[("a.svg", svg.as_bytes())]).images;
+    let [image] = &images[..] else {
+        panic!("{} images", images.len())
+    };
+    assert!(
+        image.width.abs_diff(12_000) < 100 && image.height.abs_diff(6000) < 100,
+        "{image:?}"
+    );
+    let (width, height) = sent(image);
+    assert!(
+        (1550..=1600).contains(&width) && (770..=800).contains(&height),
+        "{width}×{height}"
+    );
+}
+
+#[test]
+fn a_chapter_with_more_pictures_than_there_is_room_for_says_so() {
+    let picture = red(20, 20);
+    let page = r#"<img src="a.png"/><p>a</p>"#;
+    let whole = chapter_of(page, &[("a.png", &picture)]);
+    assert_eq!((whole.images.len(), whole.note), (1, None));
+    let mut files = Files::open(book_of(&[], &[("a.png", &picture)])).unwrap();
+    let mut album = Album::new(&mut files, "a.xhtml", &[]);
+    album.room = 10;
+    let mut images = Vec::new();
+    assert_eq!(album.number(&Source::File("gone.png".into()), &mut images), None);
+    assert!(!album.is_short, "it is not there");
+    assert_eq!(album.number(&Source::File("a.png".into()), &mut images), None);
+    assert!(album.is_short && images.is_empty());
+    assert!(MANY_PICTURES.contains("一部の画像を表示していません"));
+}
+
+/// The parts of the chapter `page`, and at which of them the place `#here` in it is, which the table of contents leads
+/// to.
+fn place_in(page: &str) -> (Vec<Part>, usize) {
+    let package = r#"<package><manifest><item id="a" href="a.xhtml"/><item id="nav" href="nav.xhtml" properties="nav"/>
+        </manifest><spine><itemref idref="a"/></spine></package>"#;
+    let nav = r##"<nav><ol><li><a href="a.xhtml#here">x</a></li></ol></nav>"##;
+    let bytes = zipped(&[
+        ("book.opf", package.as_bytes()),
+        ("nav.xhtml", nav.as_bytes()),
+        ("a.xhtml", page.as_bytes()),
+    ]);
+    let chapter = book(&bytes, 0).chapter;
+    let [(_, place)] = &chapter.anchors[..] else {
+        panic!("{:?}", chapter.anchors)
+    };
+    (chapter.parts, *place)
+}
+
+#[test]
+fn an_entry_of_the_contents_leads_to_its_own_line_whatever_it_is_in() {
+    let line = Inline::Break;
+    let words = |text: &str| Inline::Text(text.into());
+    // A chapter in quotations, for their margins; a paragraph whose lines are parted by `br`; a list; a table.
+    let quote = |text: &str| Part::Text(Block::Quote(vec![p(text)]));
+    assert_eq!(
+        place_in(r#"<blockquote><p>a</p><p id="here">b</p></blockquote>"#),
+        (vec![quote("a"), quote("b")], 1)
+    );
+    let lines = Block::Paragraph(vec![words("a"), line.clone(), words("b")]);
+    let rest = Block::Paragraph(vec![words("第二章"), line, words("c")]);
+    assert_eq!(
+        place_in(r#"<p>a<br/>b<br/>第<a id="here"></a>二章<br/>c</p>"#),
+        (vec![Part::Text(lines), Part::Text(rest)], 1)
+    );
+    // What is before it is nothing that is seen.
+    assert_eq!(
+        place_in(r#"<p>x</p><p><br/><a id="here"></a>a</p>"#),
+        (vec![Part::Text(p("x")), Part::Text(p("a"))], 1)
+    );
+    let list = |start: u32, item: &str| {
+        let blocks = vec![p(item)];
+        Part::Text(Block::List(List {
+            ordered: true,
+            start,
+            loose: false,
+            items: vec![ListItem { checked: None, blocks }],
+        }))
+    };
+    assert_eq!(
+        place_in(r#"<ol><li>a</li><li><p id="here">b</p></li></ol>"#),
+        (vec![list(1, "a"), list(2, "b")], 1)
+    );
+    let table = |rows: &[&str]| {
+        Part::Text(Block::Table(Table {
+            aligns: vec![None; 2],
+            head: vec![text("h"), text("h")],
+            rows: rows.iter().map(|row| vec![text(row), text(row)]).collect(),
+        }))
+    };
+    let row = |id: &str, cell: &str| format!("<tr{id}><td>{cell}</td><td>{cell}</td></tr>");
+    let rows = [row("", "h"), row("", "a"), row(r#" id="here""#, "b")].concat();
+    assert_eq!(
+        place_in(&format!("<table>{rows}</table>")),
+        (vec![table(&["a"]), table(&["b"])], 1)
+    );
+}
+
+// Pages that were HTML before, which XML would have refused.
+#[test]
+fn what_html_lets_a_page_leave_out_does_not_lose_its_text() {
+    let many: String = (0..300).map(|i| format!("<p>{i}")).collect();
+    let read: Vec<Block> = (0..300).map(|i| p(&i.to_string())).collect();
+    assert_eq!(blocks(&many), read);
+    let item = |words: &str| ListItem {
+        checked: None,
+        blocks: vec![p(words)],
+    };
+    let list = List {
+        ordered: false,
+        start: 1,
+        loose: false,
+        items: vec![item("a"), item("b")],
+    };
+    assert_eq!(blocks("<ul><li>a<li>b</ul>c"), [Block::List(list), p("c")]);
+    assert_eq!(
+        blocks("<p>x < y のとき、<注意>1<2 と <b>a</b></p><p>z</p>"),
+        [
+            Block::Paragraph(vec![
+                Inline::Text("x < y のとき、<注意>1<2 と ".into()),
+                Inline::Strong(text("a")),
+            ]),
+            p("z"),
+        ]
+    );
 }
