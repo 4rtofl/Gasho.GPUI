@@ -1188,6 +1188,41 @@ mod tests {
         assert!(!unused("gpui-terminal-test", views(panel)) && !unused("gpui-terminal-test", web));
     }
 
+    /// 4rtofl/Gasho.GPUI#852 (10): a plugin with a web part says that its views are in Gasho in a browser; one of
+    /// components alone, which no other Gasho draws, that they are in Gasho Canary. One that adds nothing to the screens,
+    /// and one built into this app, say neither.
+    #[test]
+    fn a_plugin_says_where_its_views_not_drawn_here_are() {
+        let said = |id: &str, manifest: Value| -> Vec<String> {
+            let info = json!({"id": id, "enabled": true, "manifest": manifest});
+            let infos: Vec<PluginInfo> = vec![serde_json::from_value(info).unwrap()];
+            let entries = plugin::plugin_entries(&infos, None, &HashSet::new());
+            let status = plugin::status_of(&entries[0], &[], false, None, web_unused(&infos[0]));
+            status.into_iter().map(|(text, _)| text).collect()
+        };
+        let browser = "画面に足す部分は、Gasho のデスクトップ版では動きません（ブラウザーの Gasho で使えます）。";
+        let canary = "画面に足す部分は、この Gasho では動きません（Gasho Canary で使えます）。";
+        let views = json!({"sessionPanel": [{"id": "v", "label": "画面"}]});
+        let of = |web: Option<&str>, contributes: &Value| {
+            json!({"name": "P", "version": "2.0.0", "api": "2.2", "web": web,
+                "wasm": {"api": "2.2", "daemon": "daemon.wasm", "contributes": contributes}})
+        };
+        let old = json!({"name": "P", "version": "1.0.0", "api": "1.0", "web": "web.js"});
+        assert_eq!(said("p", old), [browser]);
+        // Gasho Canary draws the views of components, whatever else the plugin has.
+        if cfg!(feature = "canary") {
+            assert!(said("p", of(Some("web.js"), &views)).is_empty());
+            assert!(said("p", of(None, &views)).is_empty());
+        } else {
+            assert_eq!(said("p", of(Some("web.js"), &views)), [browser]);
+            assert_eq!(said("p", of(None, &views)), [canary]);
+        }
+        assert!(said("p", of(None, &json!({}))).is_empty());
+        for id in ["just-chat", "gpui-terminal-test"] {
+            assert!(said(id, of(None, &views)).is_empty(), "{id}");
+        }
+    }
+
     #[test]
     fn a_plugin_waits_for_one_command_at_a_time() {
         gpui_platform::headless().run(|cx| {
