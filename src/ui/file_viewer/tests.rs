@@ -1826,9 +1826,12 @@ mod window {
         assert!(drawn(cx, "file-viewer-lines"), "its lines");
         assert_eq!(at(&root, cx), "viewer:show-text", "it keeps the keys");
         tab(&root, cx, false);
-        press_and_let_go(&root, cx, "space");
-        settle(&root, cx);
-        assert_eq!(shown(&root, cx), (true, !before.1));
+        // Kept down, it is told of on X11 as pressed again.
+        for _ in 0..2 {
+            cx.simulate_keystrokes("space");
+            settle(&root, cx);
+            assert_eq!(shown(&root, cx), (true, !before.1));
+        }
         assert_eq!(at(&root, cx), "viewer:wrap");
     }
 
