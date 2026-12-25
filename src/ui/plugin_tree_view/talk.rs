@@ -26,7 +26,7 @@ use gpui::{
 };
 
 use super::super::anim::HoverColorsExt;
-use super::super::detail::{COLUMN, CallShown, FoldPart, fold_text, image_mark, tool_label};
+use super::super::detail::{COLUMN, CallShown, FoldPart, UnsentView, fold_text, image_mark, tool_label};
 use super::super::icons::icon;
 use super::super::input::TextInput;
 use super::super::pickers::{self, Pick, Pickers};
@@ -90,6 +90,8 @@ pub(in crate::ui) struct Talk {
     pub(in crate::ui) input: Option<Entity<TextInput>>,
     /// The session took a message that the view's part is not told of yet.
     pub(in crate::ui) untold: bool,
+    /// What is said of the messages to its session that may not have been sent, from it or from elsewhere.
+    pub(in crate::ui) unsent: Option<UnsentView>,
     transcript: Transcript,
     asked: Option<Asked>,
     /// The session can be read: its working server is connected and has it.
@@ -120,6 +122,7 @@ impl Talk {
             reads: false,
             input: None,
             untold: false,
+            unsent: None,
             asked: None,
             online: false,
             items: Rc::new([]),
@@ -181,6 +184,11 @@ impl Talk {
             false => Asked::Latest,
         };
         (self.online && self.asked.is_none()).then(|| self.ask(page))
+    }
+
+    /// What was read of it.
+    pub(in crate::ui) fn transcript(&self) -> &Transcript {
+        &self.transcript
     }
 
     /// Whether it waits for a page.
@@ -257,13 +265,10 @@ impl Talk {
         Some(self.sent.remove(at).text)
     }
 
-    /// The connection ended before the message `n` was answered.
+    /// The connection ended before the message `n` was answered: it is one of those that may not have been sent
+    /// ([`Self::unsent`]).
     pub(in crate::ui) fn unanswered(&mut self, n: u64) {
         self.sent.retain(|sent| sent.n != n);
-        self.said = Some((
-            "接続が切れたので、送れたかが分かりません。会話で確かめてください。".into(),
-            true,
-        ));
     }
 
     pub(in crate::ui) fn say(&mut self, words: String, failed: bool) {
@@ -395,7 +400,7 @@ impl ListScroll for Scrolled {
     }
 }
 
-fn note(words: impl Into<SharedString>) -> Div {
+pub(super) fn note(words: impl Into<SharedString>) -> Div {
     div().tw_text_xs().text_color(MUTED_FG()).child(words.into())
 }
 
@@ -880,7 +885,8 @@ impl Drawing {
                     .child(button)
                     .into_any_element(),
             })
-            .children(line);
+            .children(line)
+            .children(talk.unsent.map(|unsent| self.unsent(id, unsent, cx)));
         div()
             .min_w_0()
             .w_full()

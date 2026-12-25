@@ -56,6 +56,9 @@ pub(in crate::ui) fn plugin_session_changed(
 /// No view waits for an answer of gasho-hub's.
 pub(in crate::ui) fn plugin_views_lost(_: &mut Root, _: &mut Context<Root>) {}
 
+/// Nothing is sent from a view.
+pub(in crate::ui) fn plugin_sends_lost(_: &mut Root, _: &mut Context<Root>) {}
+
 pub(in crate::ui) fn plugin_views_connected(_: &mut Root, _: &mut Context<Root>) {}
 
 /// What gasho-hub says of plugins' views is none of this app's, which asks for none: it goes on its way.

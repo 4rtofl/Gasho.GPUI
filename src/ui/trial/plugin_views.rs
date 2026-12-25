@@ -57,6 +57,11 @@ pub(in crate::ui) fn plugin_views_lost(root: &mut Root, cx: &mut Context<Root>) 
     root.plugin_views_lost(cx);
 }
 
+/// This device is signed out: what was sent from the views and not answered may have been sent.
+pub(in crate::ui) fn plugin_sends_lost(root: &mut Root, cx: &mut Context<Root>) {
+    root.plugin_sends_lost(cx);
+}
+
 /// The connection came back: the views open are asked for again.
 pub(in crate::ui) fn plugin_views_connected(root: &mut Root, cx: &mut Context<Root>) {
     root.plugin_views_connected(cx);
@@ -102,6 +107,7 @@ pub(in crate::ui) fn follow_plugin_views(root: &Root, cx: &mut Context<Root>) {
     }
     root.follow_session_list();
     root.follow_bubble(cx);
+    root.follow_unsent(cx);
     root.follow_plugin_pages(cx);
 }
 
