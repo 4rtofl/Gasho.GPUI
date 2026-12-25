@@ -93,6 +93,8 @@ mod sheet;
 mod shortcuts;
 mod sidebar;
 mod skeleton;
+#[cfg(feature = "canary")]
+mod slash_commands;
 mod sortable;
 mod split_button;
 mod spotlight_card;
@@ -3813,7 +3815,7 @@ impl Root {
         match event {
             InputEvent::Submit => self.submit(index, window, cx),
             InputEvent::Nav(nav) if self.emoji_matches().is_some() => self.emoji_nav(*nav, cx),
-            InputEvent::Nav(nav) => self.slash_nav(*nav, cx),
+            InputEvent::Nav(nav) => self.slash_key(*nav, window, cx),
             InputEvent::History(nav) if index == INPUT => self.recall_history(*nav, cx),
             InputEvent::History(_) => {}
             InputEvent::Edited if index == INPUT => {
@@ -3935,7 +3937,7 @@ impl Root {
                 SETTINGS_QUERY => self.open_found_setting(cx),
                 HEADING_NEW => self.add_heading(cx),
                 HEADING_TITLE => self.submit_heading_title(window, cx),
-                _ => self.send_input(cx),
+                _ => self.send_written(window, cx),
             },
             Screen::Connecting => {}
         }
@@ -5099,11 +5101,18 @@ impl Root {
     }
 
     /// The round button of the message box: sends, or with nothing written (and no attachments) while the session works, stops it.
-    fn send_or_stop(&mut self, cx: &mut Context<Self>) {
+    fn send_or_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let attachments_len = self.detail_ref().map_or(0, |d| d.attachments.len());
         if attachment::is_stop_shown(self.open_busy(), true, &self.value(INPUT, cx), attachments_len) {
             self.interrupt(cx);
         } else {
+            self.send_written(window, cx);
+        }
+    }
+
+    /// Sends what is written in the message box, or does it where it is a command the box does itself.
+    fn send_written(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !trial::take_command(self, window, cx) {
             self.send_input(cx);
         }
     }
@@ -9232,6 +9241,16 @@ impl Root {
             detail.emoji_active = row;
             cx.notify();
         }
+    }
+
+    /// The keys of the "/" list: Enter with no row chosen sends what was typed ([`Root::slash_nav`]), or does it where it
+    /// is a command the box does itself.
+    fn slash_key(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.detail_ref().is_some_and(|d| d.slash_active.is_some());
+        if nav == Nav::Enter && !chosen && trial::take_command(self, window, cx) {
+            return;
+        }
+        self.slash_nav(nav, cx);
     }
 
     /// gasho-web's: no row is chosen until ↑↓ (or the pointer) choose one. Enter puts the chosen row, and sends what was
