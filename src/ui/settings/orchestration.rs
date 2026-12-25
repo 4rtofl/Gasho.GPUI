@@ -820,6 +820,36 @@ fn effort_name(effort: &str) -> &str {
     }
 }
 
+/// The effort level of `role`, with the one it is recommended for.
+pub(super) fn role_effort(role: &Role, narrow: bool) -> String {
+    let name = effort_name(&role.effort);
+    let Some(recommended) = role.recommended.as_ref().filter(|_| role.effort == RECOMMENDED) else {
+        return name.to_owned();
+    };
+    let usual = effort_name(&recommended.effort);
+    match recommended.hard.as_deref().map(effort_name) {
+        None => format!("{name}（{usual}）"),
+        Some(hard) if narrow => format!("{name}（{usual}〜{hard}）"),
+        Some(hard) => format!("{name}（{usual}、難しい作業は {hard}）"),
+    }
+}
+
+/// What the effort level of `role` does.
+fn effort_about(role: &Role) -> String {
+    if role.effort != RECOMMENDED {
+        return "司令塔がどう決めても、この段階で動かします。モデルに無いときは、近い段階にします。".to_owned();
+    }
+    let Some(recommended) = &role.recommended else {
+        return "司令塔が、作業の難しさに合わせて決めます。モデルに無い段階は、近い段階にします。".to_owned();
+    };
+    let usual = effort_name(&recommended.effort);
+    let hard = recommended.hard.as_deref().map(effort_name);
+    let hard = hard.map(|hard| format!("（難しい作業は {hard}）")).unwrap_or_default();
+    format!(
+        "普段は {usual} で動かします。司令塔が、作業の難しさに合わせて変えることがあります{hard}。モデルに無い段階は、近い段階にします。"
+    )
+}
+
 /// A role: folded, its first candidates and its effort level; open, all there is to change of it.
 fn role_row(role: &Role, drawn: &Drawn) -> Div {
     let (state, cx) = (&drawn.settings.orchestration, drawn.cx);
@@ -873,7 +903,7 @@ fn role_row(role: &Role, drawn: &Drawn) -> Div {
                 .gap_1()
                 .tw_text_xs()
                 .child(div().text_color(SUBTLE_FG()).child("Effort"))
-                .child(effort_name(&role.effort).to_owned()),
+                .child(role_effort(role, drawn.narrow)),
         )
         .child(icon(
             if open { "chevron-down" } else { "chevron-right" },
@@ -975,11 +1005,6 @@ fn open_role(role: &Role, drawn: &Drawn) -> Div {
     let (state, cx) = (&drawn.settings.orchestration, drawn.cx);
     let recommended = vec![(Some(RECOMMENDED), effort_name(RECOMMENDED).to_owned())];
     let (ids, options, selected) = effort_options(recommended, None, Some(&role.effort));
-    let about = if role.effort == RECOMMENDED {
-        "司令塔が、作業の重さに合わせて決めます。モデルに無い段階は、近い段階にします。"
-    } else {
-        "司令塔がどう決めても、この段階で動かします。モデルに無いときは、近い段階にします。"
-    };
     let name = role.name.clone();
     let effort = div()
         .flex()
@@ -1004,7 +1029,7 @@ fn open_role(role: &Role, drawn: &Drawn) -> Div {
                 .flex_basis(px(260.))
                 .min_w_0()
                 .text_color(MUTED_FG())
-                .child(about),
+                .child(effort_about(role)),
         );
 
     let full = role.candidates.len() >= MAX_CANDIDATES;

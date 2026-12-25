@@ -105,7 +105,7 @@ pub struct Settings {
     rest: Map<String, Value>,
 }
 
-/// What gasho-daemon has built in (`orchestrationDefaults`): each role is for [`RECOMMENDED`].
+/// What gasho-daemon has built in (`orchestrationDefaults`): the effort level of each role is [`RECOMMENDED`].
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Defaults {
     #[serde(default)]
@@ -117,7 +117,16 @@ pub struct Defaults {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct DefaultRole {
     pub name: String,
+    pub recommended: Option<Recommended>,
     pub candidates: Vec<Candidate>,
+}
+
+/// The effort level the work of a role starts at where the orchestrator asks for none.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Recommended {
+    pub effort: String,
+    /// The one the orchestrator is told to ask for as the work is hard.
+    pub hard: Option<String>,
 }
 
 /// A role as gasho-daemon uses it: the first of `candidates` that can be used takes its work.
@@ -130,6 +139,8 @@ pub struct Role {
     pub changed: bool,
     /// [`RECOMMENDED`] or one of [`LEVELS`].
     pub effort: String,
+    /// What [`RECOMMENDED`] is of it; none where it is all left to the orchestrator.
+    pub recommended: Option<Recommended>,
     pub candidates: Vec<Candidate>,
 }
 
@@ -152,6 +163,7 @@ impl Settings {
                 built_in: true,
                 changed: set.is_some(),
                 effort: effort(set),
+                recommended: role.recommended.clone(),
                 candidates: set
                     .and_then(|set| set.candidates.clone())
                     .unwrap_or_else(|| role.candidates.clone()),
@@ -164,6 +176,7 @@ impl Settings {
                 built_in: false,
                 changed: true,
                 effort: effort(Some(set)),
+                recommended: None,
                 candidates: set.candidates.clone().filter(|_| !built_in)?,
             })
         });
