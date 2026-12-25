@@ -678,7 +678,7 @@ fn refuses_media_whose_length_is_over_the_limit() {
             "/a.png",
             5
         )),
-        Err(Error::Other(_))
+        Err(Error::TooLarge(5))
     ));
 }
 
@@ -697,7 +697,7 @@ fn refuses_media_whose_body_is_over_the_limit() {
             "/a.png",
             5
         )),
-        Err(Error::Other(_))
+        Err(Error::TooLarge(5))
     ));
     let server =
         Server::start(|_| image(200, "image/png", "5\r\n12345\r\n0\r\n\r\n").header("transfer-encoding", "chunked"));

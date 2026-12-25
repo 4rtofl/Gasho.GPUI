@@ -516,6 +516,18 @@ mod tests {
         assert_eq!(stand_in(Some(&unsupported), true), Some(StandIn::Cannot));
         assert_eq!(stand_in(Some(&MediaEntry::Loading(1)), true), Some(StandIn::Loading));
         assert_eq!(stand_in(None, true), Some(StandIn::Loading), "about to be read");
+        assert_eq!(why_not(Some(&failed)), UNREADABLE);
+        assert_eq!(why_not(Some(&MediaEntry::Unsupported("image/jxl".into()))), UNREADABLE);
+    }
+
+    /// 完了の条件 6 and 7 of 4rtofl/Gasho.GPUI#695: Gasho says the same words of any image it does not show, and Gasho
+    /// Canary what is the matter with one it read, or does not read on this OS.
+    #[test]
+    fn an_attached_image_that_was_read_or_never_is_is_not_said_to_be_gone() {
+        for mime in ["image/tiff", "image/heic"] {
+            let why = why_not(Some(&MediaEntry::Unsupported(mime.into())));
+            assert_eq!(why == UNREADABLE, cfg!(not(feature = "canary")), "{mime}: {why}");
+        }
     }
 
     #[test]

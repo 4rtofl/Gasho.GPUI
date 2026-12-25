@@ -7,6 +7,11 @@
 
 use super::*;
 
+const CROPPED_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/cropped.avif");
+const DEEP_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/deep.avif");
+const GRAY_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/gray.avif");
+const TILES_CLEAR_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/tiles-clear.avif");
+const PNG_ICO: &[u8] = include_bytes!("../../../tests/fixtures/images/png.ico");
 const CLEAR_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/clear.avif");
 const TILES_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/tiles.avif");
 const TURNED_AVIF: &[u8] = include_bytes!("../../../tests/fixtures/images/turned.avif");
@@ -68,10 +73,82 @@ fn an_avif_is_drawn_as_it_is_to_be_seen() {
     assert_seen(&image("image/avif", TILES_AVIF), (128, 128), [RED, GREEN, BLUE, YELLOW]);
 }
 
-/// 完了の条件 2: the largest picture is the green one, though the others have more colors.
+/// Written as most are: its colors kept for every 2 by 2 pixels (4:2:0), or for every 2 across at 10 bits (4:2:2), by the
+/// shares of BT.709 and of BT.2020, neither from end to end; and one of no colors. The first is cropped before it is
+/// turned.
+#[test]
+fn an_avif_is_drawn_in_its_colors_however_they_are_kept() {
+    let corners = [GREEN, YELLOW, RED, BLUE];
+    assert_seen(&image("image/avif", CROPPED_AVIF), (32, 48), corners);
+    assert_seen(&image("image/avif", DEEP_AVIF), (48, 32), [RED, GREEN, BLUE, YELLOW]);
+    let [dark, light] = [[64, 64, 64, 255], [200, 200, 200, 255]];
+    assert_seen(&image("image/avif", GRAY_AVIF), (48, 32), [dark, light, dark, light]);
+}
+
+/// The picture's own word on its colors is taken where the file has none.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn an_avif_that_says_nothing_of_its_colors_is_drawn_as_its_picture_says() {
+    let mut file = DEEP_AVIF.to_vec();
+    let at = file.windows(4).position(|name| name == b"colr").expect("its colors");
+    file[at..at + 4].copy_from_slice(b"free");
+    assert_seen(&image("image/avif", &file), (48, 32), [RED, GREEN, BLUE, YELLOW]);
+}
+
+/// Neither is a broken file: one whose main brand is that of any image in boxes, and one in tiles that is see-through,
+/// whose alpha is in tiles too. That is drawn on macOS alone.
+#[test]
+fn an_avif_of_another_brand_or_of_tiles_that_are_see_through_is_drawn() {
+    let mut file = CLEAR_AVIF.to_vec();
+    file[8..12].copy_from_slice(b"mif1");
+    assert_eq!(seen(&image("image/avif", &file)).0, (48, 32));
+    let alpha = if cfg!(target_os = "macos") { 64 } else { 255 };
+    let clear = |color: [u8; 4]| [color[0], color[1], color[2], alpha];
+    let corners = [RED, clear(GREEN), BLUE, clear(YELLOW)];
+    assert_seen(&image("image/avif", TILES_CLEAR_AVIF), (128, 128), corners);
+}
+
+/// 完了の条件 2: the largest picture is the green one, though the others have more colors. The list has 0 for the side of
+/// the PNG, of 256.
 #[test]
 fn the_largest_picture_of_an_ico_is_drawn() {
     assert_seen(&image("image/x-icon", SIZES_ICO), (48, 48), [GREEN; 4]);
+    assert_seen(&image("image/x-icon", PNG_ICO), (256, 256), [GREEN; 4]);
+}
+
+/// Where the list of an ICO differs from its pictures, they are taken at their word, but for one that says it is larger
+/// than any is: another is drawn.
+#[test]
+fn an_ico_whose_list_differs_from_its_pictures_is_drawn() {
+    let mut listed = SIZES_ICO.to_vec();
+    for entry in listed[6..6 + 16 * 3].as_chunks_mut::<16>().0 {
+        entry[..8].copy_from_slice(&[7, 7, 0, 0, 0xff, 0xff, 0xff, 0xff]);
+    }
+    assert_seen(&image("image/x-icon", &listed), (48, 48), [GREEN; 4]);
+    let entry = &SIZES_ICO[6 + 16..];
+    let largest = u32::from_le_bytes([entry[12], entry[13], entry[14], entry[15]]) as usize;
+    let mut broken = SIZES_ICO.to_vec();
+    broken[largest + 4..largest + 12].copy_from_slice(&[0xff, 0xff, 0, 0, 0xfe, 0xff, 1, 0]);
+    assert_eq!(seen(&image("image/x-icon", &broken)).0, (24, 24));
+}
+
+/// An old ICO has 0 for the alpha of every pixel: its mask alone says what is see-through.
+#[test]
+fn an_ico_with_no_alpha_is_see_through_where_its_mask_says() {
+    const SIDE: usize = 8;
+    let mut bitmap = Vec::new();
+    for number in [40u32, SIDE as u32, SIDE as u32 * 2, 1 | (32 << 16), 0, 0, 0, 0, 0, 0] {
+        bitmap.extend(number.to_le_bytes());
+    }
+    bitmap.extend([0, 0, 255, 0].repeat(SIDE * SIDE));
+    // A bit for each pixel of a line, which is of 4 bytes: the left half is see-through.
+    bitmap.extend([0xf0, 0, 0, 0].repeat(SIDE));
+    let mut ico = vec![0, 0, 1, 0, 1, 0, SIDE as u8, SIDE as u8, 0, 0, 1, 0, 32, 0];
+    ico.extend((bitmap.len() as u32).to_le_bytes());
+    ico.extend(22u32.to_le_bytes());
+    ico.extend(bitmap);
+    let clear = [0, 0, 255, 0];
+    assert_seen(&image("image/x-icon", &ico), (8, 8), [clear, RED, clear, RED]);
 }
 
 /// 完了の条件 3.
@@ -95,6 +172,117 @@ fn the_pages_of_a_tiff_that_go_round_are_counted_once() {
     assert_eq!(tiff::pages(b""), 1);
 }
 
+/// A TIFF of one image after another, each with the numbers of its tags, over the bytes of `pixels`.
+fn tiff_of(little: bool, images: &[&[(u16, u32)]], pixels: &[u8]) -> Vec<u8> {
+    let two = |n: u16| if little { n.to_le_bytes() } else { n.to_be_bytes() };
+    let four = |n: u32| if little { n.to_le_bytes() } else { n.to_be_bytes() };
+    let mut file = if little { b"II".to_vec() } else { b"MM".to_vec() };
+    file.extend(two(42));
+    file.extend(four(8 + pixels.len() as u32));
+    file.extend(pixels);
+    for (i, tags) in images.iter().enumerate() {
+        file.extend(two(tags.len() as u16));
+        for (tag, number) in *tags {
+            // One number of 2 bytes at the start of its place, or of 4 where it is longer.
+            file.extend(two(*tag));
+            file.extend(two(if *number > 0xffff { 4 } else { 3 }));
+            file.extend(four(1));
+            if *number > 0xffff {
+                file.extend(four(*number));
+            } else {
+                file.extend(two(*number as u16));
+                file.extend([0, 0]);
+            }
+        }
+        let next = file.len() as u32 + 4;
+        file.extend(four(if i + 1 < images.len() { next } else { 0 }));
+    }
+    file
+}
+
+/// The tags of an image of `width` by `height`, of `samples` bytes a pixel in one strip at the start of the file.
+fn tags_of(width: u32, height: u32, samples: u32) -> Vec<(u16, u32)> {
+    vec![
+        (256, width),
+        (257, height),
+        (258, 8),
+        (259, 1),
+        (262, if samples == 1 { 1 } else { 2 }),
+        (273, 8),
+        (277, samples),
+        (278, height),
+        (279, width.saturating_mul(height).saturating_mul(samples)),
+    ]
+}
+
+/// What macOS writes of a picture that is see-through: the colors multiplied by their alpha.
+#[test]
+fn the_colors_of_a_tiff_are_not_darkened_twice_by_their_alpha() {
+    let mut tags = tags_of(8, 8, 4);
+    tags.push((338, 1));
+    let file = tiff_of(true, &[&tags], &[128, 0, 0, 128].repeat(64));
+    assert_seen(&image("image/tiff", &file), (8, 8), [[0, 0, 255, 128]; 4]);
+}
+
+/// Its smaller copies and its masks are no pages, whichever end its numbers start from.
+#[test]
+fn the_smaller_copies_and_the_masks_of_a_tiff_are_not_counted_as_pages() {
+    let page = tags_of(8, 8, 1);
+    let kind = |kind| [vec![(254, kind)], page.clone()].concat();
+    let (copy, another, mask) = (kind(1), kind(2), kind(4));
+    for little in [true, false] {
+        let file = tiff_of(little, &[&page, &copy, &another, &mask], &[90; 64]);
+        assert_eq!(tiff::pages(&file), 2);
+        assert_eq!(tiff::size(&file), Some((8, 8)));
+        assert_seen(&image("image/tiff", &file), (8, 8), [[90, 90, 90, 255]; 4]);
+    }
+}
+
+/// One larger than the window draws is made smaller by macOS, and elsewhere said not to be read.
+#[test]
+fn a_tiff_larger_than_is_drawn_is_not_an_empty_picture() {
+    let file = tiff_of(true, &[&tags_of(20_000, 10, 1)], &[90; 200_000]);
+    if cfg!(target_os = "macos") {
+        assert_eq!(seen(&image("image/tiff", &file)).0, (16_384, 8));
+    } else {
+        assert!(said_broken("image/tiff", &file));
+    }
+}
+
+/// A few bytes that say they are more pixels than there is memory for.
+#[test]
+fn a_file_that_says_it_is_larger_than_the_memory_is_said_not_to_be_read() {
+    for (width, height) in [(100_000, 100_000), (16_000, 16_000)] {
+        let file = tiff_of(true, &[&tags_of(width, height, 4)], &[0; 64]);
+        assert!(said_broken("image/tiff", &file), "{width} by {height}");
+    }
+}
+
+/// gpui draws other colors than the file's where one has samples it leaves out, each written as how it differs from the
+/// one before.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_tiff_gpui_would_draw_in_other_colors_is_said_not_to_be_read() {
+    let differing = |extra| {
+        let tags = [tags_of(8, 8, 4), vec![(317, 2), (338, extra)]].concat();
+        tiff_of(true, &[&tags], &[1; 256])
+    };
+    assert!(said_broken("image/tiff", &differing(0)));
+    assert_eq!(seen(&image("image/tiff", &differing(2))).0, (8, 8));
+}
+
+/// A file named as another format than it is of.
+#[test]
+fn an_image_gpui_reads_is_drawn_whatever_it_is_named() {
+    let png = PNG_ICO
+        .windows(4)
+        .position(|start| start == b"\x89PNG")
+        .expect("its PNG");
+    for mime in ["image/x-icon", "image/heic", "image/avif", "image/tiff"] {
+        assert_seen(&image(mime, &PNG_ICO[png..]), (256, 256), [GREEN; 4]);
+    }
+}
+
 /// 完了の条件 1 and 4: a HEIC taken with the camera held upright, whose pixels lie on their side.
 #[cfg(target_os = "macos")]
 #[test]
@@ -113,6 +301,51 @@ fn a_heic_says_why_it_is_not_drawn_on_this_os() {
         let why = not_drawn(&mime).expect("why it is not drawn");
         assert!(why.contains("この OS では表示できません"), "{why}");
     }
+}
+
+/// Whether it is said that a file `bytes` of type `mime` is broken.
+fn said_broken(mime: &str, bytes: &[u8]) -> bool {
+    match read_as(mime, bytes) {
+        Some(MediaEntry::Unsupported(mime)) => {
+            not_drawn(&mime).is_some_and(|why| why.starts_with("画像を読めませんでした"))
+        }
+        _ => false,
+    }
+}
+
+/// A picture that is see-through all over is not taken for one cut short.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_picture_of_nothing_is_drawn() {
+    let mut tags = tags_of(8, 8, 4);
+    tags.push((338, 2));
+    let file = tiff_of(true, &[&tags], &[0; 256]);
+    assert_eq!(seen(&image("image/tiff", &file)), ((8, 8), [[0; 4]; 4]));
+    // Cut short: what it says is there is not.
+    let tags = tags_of(8, 9, 4);
+    assert!(said_broken("image/tiff", &tiff_of(true, &[&tags], &[200; 64])));
+}
+
+/// An image that is not asked for as this app draws none of its format says why, as does one too large to be read.
+#[test]
+fn an_image_not_read_says_why() {
+    for path in ["/repo/a.heic", "/repo/B.HEIF"] {
+        let entry = never_drawn(path);
+        if cfg!(target_os = "macos") {
+            assert!(entry.is_none());
+        } else {
+            let Some(MediaEntry::Unsupported(mime)) = entry else {
+                panic!("asked for")
+            };
+            assert!(not_drawn(&mime).is_some_and(|why| why.starts_with("HEIC の画像は")));
+        }
+    }
+    assert!(never_drawn("/repo/a.tiff").is_none() && never_drawn("/repo/heic").is_none());
+    let MediaEntry::Unsupported(kept) = not_read(&hub::Error::TooLarge(hub::MAX_MEDIA_BYTES)) else {
+        panic!("said to be gone")
+    };
+    assert!(not_drawn(&kept).is_some_and(|why| why.starts_with("大きすぎる")));
+    assert!(matches!(not_read(&hub::Error::Unreachable), MediaEntry::Failed));
 }
 
 /// 完了の条件 6: whatever is lost or changed of a file, it is read or said not to be.
@@ -152,5 +385,15 @@ fn a_file_is_told_by_what_it_starts_with() {
     assert_eq!(of(TWO_PAGES_TIFF), Some(Kind::Tiff));
     assert_eq!(of(b"\0\0\0\x18ftypmp42\0\0\0\0mp42isom"), None);
     assert_eq!(of(b"\0\0\0\x18ftyp"), None);
-    assert_eq!(Kind::of("image/png", b"\x89PNG\r\n\x1a\n"), None);
+    // One gpui reads is left to it, but for one of another name.
+    for (own, format) in [
+        (&b"\x89PNG\r\n\x1a\n"[..], ImageFormat::Png),
+        (b"\xff\xd8\xff\xe0", ImageFormat::Jpeg),
+        (b"GIF89a", ImageFormat::Gif),
+        (b"RIFF\0\0\0\0WEBPVP8 ", ImageFormat::Webp),
+        (b"BM\0\0", ImageFormat::Bmp),
+    ] {
+        assert_eq!(Kind::of(format.mime_type(), own), None);
+        assert_eq!(Kind::of("image/heic", own), Some(Kind::Own(format)));
+    }
 }

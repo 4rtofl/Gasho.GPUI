@@ -3056,6 +3056,63 @@ mod tests {
         }
     }
 
+    /// A gasho-daemon from before 4rtofl/Gasho.Daemon#377 gives no image of a TIFF: what it says of any other file (that it
+    /// is over 1 MB, or no text) is not what is the matter.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_that_gasho_daemon_is_too_old_for_a_tiff() {
+        let why = |path: &str, size: u64, given: &str| {
+            let mut file = json!({"path": path, "size": size, "mtime": 0, "writable": true});
+            file[given] = match given {
+                "image" | "otherImage" => json!({"mime": "image/tiff", "data": ""}),
+                _ => json!(true),
+            };
+            trial::no_panel_image(path, &serde_json::from_value(file).unwrap())
+        };
+        for (size, given) in [(900, "binary"), (3 * 1024 * 1024, "tooLarge")] {
+            let why = why("c.tiff", size, given).expect("why");
+            assert!(why.contains("gasho-daemon は古い"), "{why}");
+        }
+        assert_eq!(why("c.tiff", 6 * 1024 * 1024, "tooLarge"), None);
+        assert_eq!(why("c.tiff", 900, "otherImage"), None);
+        assert_eq!(why("b.ico", 900, "image"), None);
+        assert_eq!(why("a.png", 900, "binary"), None);
+        // One this OS (Linux) does not draw whatever gives it.
+        let heic = why("d.heic", 900, "binary").expect("why");
+        assert!(heic.contains("この OS では表示できません"), "{heic}");
+    }
+
+    /// The same image read again, as it is when the file is opened again: its picture does not go and come back.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_keeps_the_picture_of_a_file_read_again_until_it_changes() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        let received = |root: &mut Root, hash: &str, cx: &mut Context<Root>| {
+            let data = gasho_gpui::attachment::base64_encode(TIFF);
+            let file = json!({
+                "path": "c.tiff", "size": TIFF.len(), "mtime": 0, "writable": true, "hash": hash, "binary": true,
+                "otherImage": {"mime": "image/tiff", "data": data}
+            });
+            root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+        };
+        let shown = |root: &Root| matches!(root.files.image, Some(PreviewImage::Ready(_)));
+        root.update(cx, |root, cx| {
+            root.open_file("c.tiff".into(), cx);
+            received(root, "h1", cx);
+        });
+        cx.run_until_parked();
+        root.update(cx, |root, cx| {
+            assert!(shown(root));
+            received(root, "h1", cx);
+            assert!(shown(root), "it stays");
+            received(root, "h2", cx);
+            assert!(!shown(root), "it is read again");
+        });
+        cx.run_until_parked();
+        assert!(root.read_with(cx, |root, _| shown(root)));
+    }
+
     /// 完了の条件 8 of 4rtofl/Gasho.GPUI#695: Gasho says what it did of each, whatever gasho-daemon gives.
     #[cfg(not(feature = "canary"))]
     #[test]

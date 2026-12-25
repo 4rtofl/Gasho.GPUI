@@ -4793,6 +4793,53 @@ pub(super) mod layer_tests {
         assert_eq!(not_drawn("image/jxl"), "この形式は表示できません（image/jxl）");
     }
 
+    /// 完了の条件 3 of 4rtofl/Gasho.GPUI#695, for a picture in the conversation.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_which_page_a_picture_in_the_conversation_is() {
+        const TIFF: &[u8] = include_bytes!("../../tests/fixtures/images/two-pages.tiff");
+        let mut cx = TestAppContext::single();
+        let (_, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        let entry = cx.update(|_, cx| trial::read_image("image/tiff", TIFF, &cx.svg_renderer()));
+        let (Some(MediaEntry::Loaded(pages)), MediaEntry::Loaded(one)) = (entry, picture(4, 3, cx)) else {
+            panic!("not read")
+        };
+        assert_eq!(page_said(&pages), "1 / 2 ページ。");
+        assert_eq!(page_said(&one), "");
+    }
+
+    /// 完了の条件 7 of 4rtofl/Gasho.GPUI#695, on this OS (Linux): a HEIC is not asked for, so that nothing moves as the
+    /// answer comes, and one offered as a file is saved as it is pressed.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_asks_for_no_heic_here_and_saves_one_as_it_is_pressed() {
+        let mut cx = TestAppContext::single();
+        let (root, cx) = window_for_test(&mut cx, |cx| root_for_test("m1", "s1", cx));
+        let read = |root: &Root| {
+            let entry = root.detail_ref().unwrap().media.get("/repo/b.heic");
+            matches!(entry, Some(MediaEntry::Unsupported(mime)) if mime == "image/heic")
+        };
+        root.update(cx, |root, cx| {
+            sending(root, true, &[("/repo/b.heic", "file")], vec![]);
+            root.fetch_media(cx);
+            assert!(read(root), "it says why at once");
+            root.detail_mut().unwrap().media.make_mut().clear();
+            let entries = &mut root.detail_mut().unwrap().transcript.entries;
+            for block in entries.iter_mut().flat_map(|entry| &mut entry.blocks) {
+                if let TranscriptBlock::ToolUse { sent: Some(sent), .. } = block {
+                    sent.attach = true;
+                }
+            }
+            root.detail_mut().unwrap().transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("sent-slot").is_none());
+        let chip = cx.debug_bounds("file-chip").expect("the chip is drawn");
+        cx.simulate_click(chip.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+    }
+
     /// 完了の条件 8 of 4rtofl/Gasho.GPUI#695.
     #[cfg(not(feature = "canary"))]
     #[test]
