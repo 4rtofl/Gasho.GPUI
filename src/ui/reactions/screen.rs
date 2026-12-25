@@ -909,7 +909,7 @@ fn small_button(
 /// defined, what can be changed there (gasho-web's `empty`).
 pub(super) fn intro_text(a: &Automation) -> &'static str {
     if a.draft {
-        "この会話で、いつ何をするかを決めます。たとえば「4rtofl/Gasho.Epic の PR に変更の要求のレビューが付いたら、その worktree で /auto-review-triage を流して」と書いてください。"
+        "この会話で、いつ何をするかを決めます。たとえば「PR にレビューが付いたら、その worktree で指摘を直して」と書いてください。"
     } else {
         "この会話で、出来事・条件・送る文を変えたり、止めたりできます。動いた結果は、ここに投稿されます。"
     }
