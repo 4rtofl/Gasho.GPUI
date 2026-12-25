@@ -247,9 +247,10 @@ fn heading(level: u8) -> Heading {
     }
 }
 
-/// The words that are quieter than the text: a list's numbers, a quote, what is struck.
+/// The words that are quieter than the text: a list's numbers, a quote, what is struck. Markdown lies on gray grounds
+/// too: a plan's, and that of what the person sent.
 pub(super) fn quiet() -> gpui::Rgba {
-    MUTED_FG()
+    MUTED_ON_GRAY()
 }
 
 /// The marker of a list's item, and its color: `1. ` in the muted color, `• ` in the text's (`list-disc`); none for a
