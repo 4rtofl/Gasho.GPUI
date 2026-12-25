@@ -160,6 +160,22 @@ fn a_wav_that_tells_a_wrong_length_is_played_to_its_end() {
     assert!(matches!(read(name, &none, 0), Contents::Refused(_)));
 }
 
+// Of an odd length, with an item no byte follows to make it even, and longer than most apps write it.
+#[test]
+fn a_wav_is_read_whatever_it_has_before_its_sound() {
+    let (name, tone) = FILES[1];
+    let whole = read(name, tone, 1);
+    let [info, sound] = [b"LIST", b"data"].map(|part| position(tone, part));
+    for part in [
+        &b"LIST\x05\0\0\0adtl\0\0"[..],
+        b"LIST\x16\0\0\0INFOINAM\x01\0\0\0aIART\x01\0\0\0b",
+        b"fact\x06\0\0\0\0\0\0\0\0\0",
+    ] {
+        let bytes = [&tone[..info], part, &tone[sound..]].concat();
+        assert_eq!(read(name, &bytes, 1), whole, "{part:?}");
+    }
+}
+
 #[test]
 fn a_flac_with_the_tag_of_an_mp3_after_it_is_played_to_its_end() {
     let (name, tone) = FILES[3];
@@ -230,17 +246,21 @@ fn an_mp3_whose_rate_changes_on_the_way_is_as_long_and_as_high_all_along() {
         panic!("one is not read");
     };
     assert_eq!(joined.len(), 20 * FRAMES * 2 + alone.len() / 2);
-    // Every other frame of the tone, but for its first packets, which need those before them.
-    let apart = (joined[30 * FRAMES * 2..].chunks(2))
-        .zip(alone[10 * FRAMES * 4..].chunks(4))
-        .map(|(joined, alone)| joined[0].abs_diff(alone[2]))
+    // Every other frame of the tone with those beside it, so that what is too high for half the frames is not in it. Its
+    // first packets need those before them.
+    let left = |of: &[i16], frame: usize| i32::from(of[frame * 2]);
+    let apart = (10 * FRAMES..alone.len() / 4)
+        .map(|frame| {
+            let [before, at, after] = [0, 1, 2].map(|i| left(&alone, frame * 2 - 1 + i));
+            left(&joined, 20 * FRAMES + frame).abs_diff((before + 2 * at + after) / 4)
+        })
         .max();
-    assert!(apart <= Some(1), "{apart:?}");
+    assert!(apart <= Some(2), "{apart:?}");
 }
 
-// As it joins two, each with a picture of its album.
+// A picture of its album: of an mp3 joined to another, and of one some apps give another kind of tag after it.
 #[test]
-fn what_looks_like_a_sound_in_the_tag_of_an_mp3_joined_to_another_is_not_played() {
+fn what_looks_like_a_sound_in_a_tag_of_an_mp3_is_not_played() {
     let (name, tone) = FILES[0];
     let mut silent = [0_u8; 182];
     silent[..4].copy_from_slice(&[0xff, 0xfb, 0x40, 0]);
@@ -253,6 +273,20 @@ fn what_looks_like_a_sound_in_the_tag_of_an_mp3_joined_to_another_is_not_played(
         panic!("one is not read");
     };
     assert_eq!(joined.len(), alone.len() * 2);
+
+    // Its head and its foot, which are told apart by `kind`, tell how long the picture and the foot are.
+    let length = (picture.len() as u32 + 32).to_le_bytes();
+    let end = |kind: u8| {
+        [
+            &b"APETAGEX\xd0\x07\0\0"[..],
+            &length,
+            &[1, 0, 0, 0, 0, 0, 0, kind],
+            &[0; 8],
+        ]
+        .concat()
+    };
+    let tagged = [tone, &end(0xa0), &picture, &end(0x80)].concat();
+    assert_eq!(read(name, &tagged, 1), Contents::Samples(alone));
 }
 
 // Condition 5.
