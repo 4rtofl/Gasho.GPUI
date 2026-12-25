@@ -3686,13 +3686,10 @@ impl Root {
                     // The conversation is hidden behind the panel that takes its place.
                     Some(_) if self.panel_alone() => &[],
                     Some(_) if live.open_session().is_some_and(|(_, s)| s.managed) => {
-                        // On the pages, the card of what Claude asks takes the place of the message box.
-                        let carded = live.keyed_card().is_some();
-                        match (listing, carded) {
-                            (true, false) => &[PAGE_QUERY, INPUT],
-                            (false, false) => &[INPUT],
-                            (true, true) => &[PAGE_QUERY],
-                            (false, true) => &[],
+                        if listing {
+                            &[PAGE_QUERY, INPUT]
+                        } else {
+                            &[INPUT]
                         }
                     }
                     Some(_) if listing => &[PAGE_QUERY],
@@ -5722,6 +5719,7 @@ impl Render for Root {
         self.focus_keyed_card(window, cx);
         self.clone_palette_focus(window, cx);
         let on_tile = trial::item_tile_focused(self, window, cx);
+        let card_takes_keys = self.card_takes_keys(cx);
         // A screen change can hide the focused field, leaving the keys with nowhere to go.
         let visible = self.visible_fields(cx);
         if !visible.iter().any(|&i| self.focus(i, cx).is_focused(window))
@@ -5759,6 +5757,8 @@ impl Render for Root {
             ) && self.focus.is_focused(window))
             // So did a menu ([`Self::sync_menu_focus`]), as one opened by a key from the sidebar.
             && !(self.menu_keys && self.focus.is_focused(window))
+            // The window has them for the card of what is asked.
+            && !(card_takes_keys && self.focus.is_focused(window))
             && !self.toolbar_focus.has(window)
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
@@ -5776,7 +5776,9 @@ impl Render for Root {
                         code.update(cx, |code, cx| code.focus(window, cx));
                     }
                 }
-                Some(&first) if !settings => window.focus(&self.focus(first, cx), cx),
+                Some(&first) if !settings && !(card_takes_keys && first == INPUT) => {
+                    window.focus(&self.focus(first, cx), cx)
+                }
                 // No field: the window's keys come here, for the shortcuts.
                 _ if !self.focus.is_focused(window) => window.focus(&self.focus, cx),
                 _ => {}
@@ -7296,7 +7298,7 @@ impl Root {
                     self.close_panel(cx);
                 }
             }
-            // The card that takes the place of the pages' message box answers with keys.
+            // The card over the pages' message box answers with keys, while no field has them.
             "1" | "2" | "3" | "escape"
                 if !m.modified()
                     && self.palette.is_none()
@@ -8215,7 +8217,7 @@ impl Root {
         // The options, then the tile of the answer written: a radio group's arrows go round them all.
         let choices = controls.options[question].len() + 1;
         let selected = match event.keystroke.key.as_str() {
-            // The card that takes the place of the pages' message box: Enter answers, as its button does.
+            // The card over the pages' message box: Enter answers, as its button does.
             "enter" if !event.is_held && self.card_keyed(permission_id) => {
                 self.answer_questions(permission_id, cx);
                 cx.stop_propagation();

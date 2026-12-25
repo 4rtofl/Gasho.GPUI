@@ -27,7 +27,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use gasho_gpui::dashboard::waiting_label;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::hub;
 use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
@@ -1833,7 +1832,9 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                 ))
                             })
                             .when(!narrow, |b| {
-                                b.child(status_badge("header-ping", machine, session, over))
+                                b.children(status_badge("header-ping", machine, session, over).map(|state| {
+                                    div().debug_selector(|| "header-state".into()).flex_none().child(state)
+                                }))
                             }),
                     )
                 }),
@@ -1849,23 +1850,21 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
         })
 }
 
-/// The state of the session (gasho-web's `SessionState`): its `StatusBadge`, or "オフライン" while its working server is
-/// not connected.
-pub(super) fn status_badge(id: &'static str, machine: &MachineInfo, session: &SessionInfo, over: &Slots) -> AnyElement {
-    if !machine.connected {
-        return div()
-            .flex_none()
-            .whitespace_nowrap()
-            .tw_text_xs()
-            .text_color(MUTED_FG())
-            .child("オフライン")
-            .into_any_element();
-    }
-    badge::status_badge(id, session, over)
+/// The state of the session over its conversation (gasho-web's `SessionState`): its `StatusBadge`. None while it waits
+/// for an answer, which the panel over the message box, its tab, the sidebar and its activity say, nor while its working
+/// server is offline, which the conversation says (4rtofl/Gasho.Epic#1751).
+pub(super) fn status_badge(
+    id: &'static str,
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    over: &Slots,
+) -> Option<AnyElement> {
+    (machine.connected && shown_status(session) != SessionStatus::Waiting)
+        .then(|| badge::status_badge(id, session, over))
 }
 
-/// What the session is in, under its name (gasho-web's line of the header): why it waits, its repositories, or its
-/// repository and branch, its files, its pull requests, when it was last used, its cost.
+/// What the session is in, under its name (gasho-web's line of the header): its repositories, or its repository and
+/// branch, its files, its pull requests, when it was last used, its cost.
 fn render_meta(
     machine: &MachineInfo,
     session: &SessionInfo,
@@ -1931,15 +1930,6 @@ fn render_meta(
         .gap_y_1()
         .tw_text_xs()
         .text_color(MUTED_FG())
-        .when(session.status == SessionStatus::Waiting, |b| {
-            b.child(
-                div()
-                    .debug_selector(|| "meta-waiting".into())
-                    .when(cut, |b| b.max_w_full())
-                    .text_color(rgb(AMBER_400))
-                    .child(waiting_label(session.waiting_for.as_deref()).unwrap_or_else(|| "確認待ち".into())),
-            )
-        })
         .map(|b| {
             if several {
                 b.child(repo_picker(&session.repos, repos_open, cx)).child(

@@ -82,6 +82,8 @@ pub(super) struct CardsOf {
 /// agent waits for, and the work running in the background, which can be stopped from there.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct LiveTurn {
+    /// The session waits for an answer: the activity of its turn at work says 確認待ち, and nothing of it turns.
+    pub(super) asking: bool,
     pub(super) awaiting: Option<SessionAwaiting>,
     pub(super) background: Vec<BackgroundTask>,
     /// The session's working server is connected: the work in the background can be stopped.
@@ -131,6 +133,7 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
         can_send: machine.connected,
         agent: SharedString::from(session.agent().to_owned()),
         live: LiveTurn {
+            asking: session.status == SessionStatus::Waiting,
             awaiting: session.awaiting.clone(),
             background: session.background.clone(),
             connected: machine.connected,
@@ -151,6 +154,7 @@ pub(super) fn cards_of_post(machine: &MachineInfo, session: &SessionInfo, detail
         can_send: false,
         agent: SharedString::from(CLAUDE),
         live: LiveTurn {
+            asking: session.status == SessionStatus::Waiting,
             awaiting: session.awaiting.clone(),
             background: session.background.clone(),
             connected: machine.connected,
@@ -712,6 +716,9 @@ fn step_title(step: &TurnStep, entries: &[TranscriptEntry]) -> Title {
         TurnStep::Said(_) => Title::Said(first_line(said_text(step, entries)).to_owned()),
         TurnStep::Call(call) => {
             let call = call_of(call, entries);
+            if let Some(said) = turns::plan_line(call.name) {
+                return Title::Said(said.to_owned());
+            }
             match turns::skill_line(call.name, call.input) {
                 Some(line) => Title::Skill(line),
                 None => Title::Call {

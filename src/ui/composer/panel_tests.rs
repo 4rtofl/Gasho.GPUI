@@ -218,6 +218,20 @@ fn the_keys_are_the_panel_s_while_the_box_is_empty_and_the_box_s_while_it_is_wri
     settle(&root, cx);
     assert_eq!(written(&root, cx), "1");
     assert_eq!(answers(&root, cx), 0);
+
+    // And has them back once what had them is gone, though nothing is written there.
+    let mut app = TestAppContext::single();
+    let (root, cx, _) = window(&mut app, 1400., true, waiting(bash()));
+    press_box(&root, cx);
+    cx.update(|window, cx| {
+        let focus = root.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    settle(&root, cx);
+    cx.simulate_keystrokes("1");
+    settle(&root, cx);
+    assert_eq!(written(&root, cx), "1");
+    assert_eq!(answers(&root, cx), 0);
 }
 
 // 完了の条件 4 and 6.

@@ -31,23 +31,17 @@ pub(in crate::ui) fn plus_items(live: &Live) -> Vec<PlusItem> {
 
 /// Whether the session's messages kept to send later, or the time picked for the one written, are over the box
 /// (scheduled-messages).
-pub(in crate::ui) fn scheduled_over_box(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    carded: bool,
-) -> bool {
-    scheduled::shown(machine, session, detail, carded)
+pub(in crate::ui) fn scheduled_over_box(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+    scheduled::shown(machine, session, detail)
 }
 
 pub(in crate::ui) fn scheduled_messages(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
-    carded: bool,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    scheduled::render(machine, session, detail, carded, cx)
+    scheduled::render(machine, session, detail, cx)
 }
 
 /// What the tab of the session `session_id` of `machine` holds on the page of the session `page`: the bubble
