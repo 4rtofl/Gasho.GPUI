@@ -1521,12 +1521,13 @@ pub(super) mod session_tests {
         assert_eq!(back, gone);
     }
 
-    // gasho-web's figures: Tab comes to the controls of each in the order they are drawn (its number tiles, the rows of
-    // a donut's legend), which egpui's take the focus themselves, keeps the focus on them, and goes on to the buttons
-    // under it. Shift+Tab goes the other way.
+    // gasho-web's figures: Tab comes to the controls of each in the order they are drawn (its number tiles with a line,
+    // the rows of a donut's legend), which egpui's take the focus themselves, keeps the focus on them, and goes on to
+    // the buttons under it. Shift+Tab goes the other way.
     #[gpui::test]
     fn tab_goes_through_the_controls_of_a_reply_s_figures_before_the_buttons_under_each(app: &mut TestAppContext) {
-        let tiles = r#"{"component":"stat-card","stats":[{"label":"件数","value":9},{"label":"時間","value":3}]}"#;
+        let tiles = r#"{"component":"stat-card","stats":[
+            {"label":"件数","value":9,"trend":[4,9]},{"label":"時間","value":3,"trend":[1,3]}]}"#;
         let donut = r#"{"component":"donut-chart","data":[{"label":"東","value":2},{"label":"西","value":1}]}"#;
         let text = format!("まとめです。\n\n```gasho-ui\n{tiles}\n```\n\n```gasho-ui\n{donut}\n```");
         let (root, cx) = session(app, true, reply(&text), json!([]));
