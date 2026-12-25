@@ -5,15 +5,17 @@
 //! A field to pick one of a few options, as a browser's `<select>` is: it shows the option picked, and opens the list of
 //! them under it when pressed, or with Enter, Space or Alt+↓. Closed, ↑/↓ pick the option before or after the one picked,
 //! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc or a press
-//! outside closes the list. An option that is not enabled is shown but not picked. gasho-web's settings draw it as
-//! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it.
+//! outside closes the list, as do the keys going elsewhere and the field scrolled out of view. An option that is not
+//! enabled is shown but not picked. gasho-web's settings draw it as `FIELD` (`views/settings.tsx`); the list is drawn
+//! here, where a browser has the OS draw it.
 
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
+    AnyElement, App, Entity, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, canvas, deferred, div,
+    prelude::*, px,
 };
 
 use super::dialogs::MENU_PRIORITY;
@@ -66,6 +68,10 @@ pub(super) struct Select {
 struct Open {
     open: bool,
     highlight: usize,
+    /// The field was in view since the list was opened.
+    seen: bool,
+    /// The field was last pressed with the list open, which the press closed: let go, it does not open it again.
+    shut: bool,
 }
 
 impl Select {
@@ -118,8 +124,14 @@ fn end(enabled: &[bool], last: bool) -> Option<usize> {
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::default());
-        let Open { open, highlight } = *state.read(cx);
-        let open = open && self.pick.is_some();
+        let Open { open, highlight, .. } = *state.read(cx);
+        let focused = self.focus.is_focused(window);
+        // It closes as the keys go elsewhere, over which it would stay, or as none can be picked, and does not open again
+        // by itself.
+        if open && !(focused && self.pick.is_some()) {
+            state.update(cx, |state, _| state.open = false);
+        }
+        let Open { open, .. } = *state.read(cx);
         let enabled: Rc<[bool]> = self.options.iter().map(|option| option.enabled).collect();
         let selected = self.selected;
         let label = selected
@@ -127,13 +139,13 @@ impl RenderOnce for Select {
             .map(|option| option.label.clone())
             .unwrap_or_default();
         let id = self.id.clone();
-        let focused = self.focus.is_focused(window);
         let opening = {
             let state = state.clone();
             let enabled = enabled.clone();
             move |cx: &mut App| {
                 state.update(cx, |state, cx| {
                     state.open = true;
+                    state.seen = false;
                     state.highlight = selected
                         .filter(|&i| enabled[i])
                         .or_else(|| end(&enabled, false))
@@ -178,18 +190,20 @@ impl RenderOnce for Select {
             .map(|field| match self.pick.clone() {
                 None => field.opacity(0.6),
                 Some(pick) => {
-                    let (opening, closing) = (opening.clone(), closing.clone());
+                    let opening = opening.clone();
                     let focus = self.focus.clone();
+                    let (pressed, let_go) = (state.clone(), state.clone());
                     let keys = {
                         let (state, enabled, pick) = (state.clone(), enabled.clone(), pick.clone());
                         let (opening, closing) = (opening.clone(), closing.clone());
                         move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
                             let key = event.keystroke.key.as_str();
                             let m = event.keystroke.modifiers;
-                            if m.control || m.platform || m.shift {
+                            // Shift+Tab leaves it as Tab does.
+                            if m.control || m.platform || (m.shift && key != "tab") {
                                 return;
                             }
-                            let Open { open, highlight } = *state.read(cx);
+                            let Open { open, highlight, .. } = *state.read(cx);
                             let moved = match key {
                                 "up" if !m.alt => step(&enabled, if open { Some(highlight) } else { selected }, -1),
                                 "down" if m.alt && !open => {
@@ -240,11 +254,17 @@ impl RenderOnce for Select {
                     };
                     field
                         .cursor_pointer()
+                        // The list, open as it was last drawn, is closed by now, as by any press outside it.
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            pressed.update(cx, |state, _| state.shut = open)
+                        })
                         .on_click(move |event, window, cx| {
                             // Enter and Space did theirs as they were pressed: let go, they would close the list again.
                             if !event.is_keyboard() {
                                 window.focus(&focus, cx);
-                                if open { closing(cx) } else { opening(cx) }
+                                if !let_go.read(cx).shut {
+                                    opening(cx);
+                                }
                             }
                         })
                         .on_key_down(keys)
@@ -319,8 +339,38 @@ impl RenderOnce for Select {
             ))
             .with_priority(MENU_PRIORITY)
         });
-        div().id(self.id).relative().w_full().child(field).children(list)
+        div()
+            .id(self.id)
+            .relative()
+            .w_full()
+            .child(field)
+            .when(open, |select| select.child(closed_out_of_view(state)))
+            .children(list)
     }
+}
+
+/// Closes the list once its field, which this is drawn over, is scrolled out of view: drawn over all the rest, the list
+/// would come over what does not scroll. Opened by a key with the field out of view already, it stays open.
+fn closed_out_of_view(state: Entity<Open>) -> impl IntoElement {
+    canvas(
+        move |field, window, cx| {
+            if window.content_mask().bounds.intersects(&field) {
+                state.update(cx, |state, _| state.seen = true);
+            } else if state.read(cx).seen {
+                window.defer(cx, move |_, cx| {
+                    state.update(cx, |state, cx| {
+                        state.open = false;
+                        cx.notify();
+                    })
+                });
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// [`Select`] as an element of a list of children.
@@ -365,9 +415,12 @@ mod tests {
                 SelectOption::new("d"),
             ];
             div()
+                .id("page")
                 .size_full()
+                .scroll_down()
                 .p_4()
                 .child(select("s", self.focus.clone(), options, self.selected, Some(pick)))
+                .child(div().h(px(5000.)))
         }
     }
 
@@ -417,6 +470,8 @@ mod tests {
             ("space", (vec![2, 0, 3, 0, 3, 0], false)),
             ("enter down", (vec![2, 0, 3, 0, 3, 0], true)),
             ("tab", (vec![2, 0, 3, 0, 3, 0], false)),
+            ("enter", (vec![2, 0, 3, 0, 3, 0], true)),
+            ("shift-tab", (vec![2, 0, 3, 0, 3, 0], false)),
         ] {
             assert_eq!(press(&field, cx, keys), want, "{keys}");
         }
@@ -449,5 +504,43 @@ mod tests {
         cx.simulate_click(gpui::point(px(1.), px(1.)), Modifiers::none());
         cx.run_until_parked();
         assert!(cx.debug_bounds("s-list").is_none(), "closed by a press outside");
+        for open in [true, false, true] {
+            click(cx, "s-field");
+            assert_eq!(cx.debug_bounds("s-list").is_some(), open, "pressed again");
+        }
+    }
+
+    // It would stay over what takes the keys, as a dialog that a key opens, and does not open again as they come back.
+    #[gpui::test]
+    fn the_list_closes_as_the_focus_goes_elsewhere(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        assert!(press(&field, cx, "enter").1);
+        let own = field.read_with(cx, |field, _| field.focus.clone());
+        let other = cx.update(|_, cx| cx.focus_handle());
+        for focus in [other, own] {
+            cx.update(|window, cx| window.focus(&focus, cx));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("s-list").is_none());
+        }
+    }
+
+    // The list goes with its field as the page is scrolled, but not on over what does not scroll.
+    #[gpui::test]
+    fn the_list_closes_once_its_field_is_scrolled_out_of_view(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        press(&field, cx, "enter");
+        for (down, open) in [(20., true), (200., false)] {
+            cx.simulate_event(gpui::ScrollEvent {
+                // Beside the list, which keeps the wheel over it.
+                position: gpui::point(px(1.), px(1.)),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-down))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("s-list").is_some(), open, "{down} down");
+        }
+        // The keys, which it keeps, still open it there, as they do where nothing brings it into view.
+        assert!(press(&field, cx, "enter").1);
+        assert_eq!(press(&field, cx, "down enter"), (vec![2], false));
     }
 }

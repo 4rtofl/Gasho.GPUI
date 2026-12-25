@@ -9,12 +9,13 @@ use std::collections::BTreeMap;
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
 
 use super::super::dialogs::Menu;
+use super::super::files_panel::{Files, encoding};
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings, item_look, themes};
@@ -141,6 +142,76 @@ pub(in crate::ui) fn limit_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
 /// …and 「現在：7日中3日目」 at the right of `reset`, when it starts again.
 pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
+}
+
+/// The encoding the file open in the files' panel is asked for in (text-encoding, 4rtofl/Gasho.Epic#1273, as are those
+/// that follow)…
+pub(in crate::ui) fn file_encoding(root: &Root) -> Option<String> {
+    encoding::asked(root)
+}
+
+/// …whether the open session's working server takes one…
+pub(in crate::ui) fn file_encodings_taken(live: &Live) -> bool {
+    encoding::taken(live)
+}
+
+/// …the one an image of a reply is asked for in…
+pub(in crate::ui) fn reply_file_encoding(live: &Live) -> Option<String> {
+    encoding::of_reply_file(live)
+}
+
+/// …whether the file is read again, as its working server comes back, only once it says it takes one…
+pub(in crate::ui) fn file_encodings_awaited(root: &Root) -> bool {
+    encoding::awaited(root)
+}
+
+/// …which it now says…
+pub(in crate::ui) fn file_encodings_told(root: &mut Root, cx: &mut Context<Root>) {
+    encoding::told(root, cx);
+}
+
+/// …whether the answer that came for the file is not shown…
+pub(in crate::ui) fn file_answer_passed_over(
+    root: &mut Root,
+    file: Option<&FileContent>,
+    cx: &mut Context<Root>,
+) -> bool {
+    encoding::passed_over(root, file, cx)
+}
+
+/// …those picked, moved from the session `from` to `to`, its ID after /clear…
+pub(in crate::ui) fn move_file_encodings(files: &mut Files, machine: &str, from: &str, to: &str) {
+    encoding::move_picked(files, machine, from, to);
+}
+
+/// …the one picked, forgotten as the file is made anew…
+pub(in crate::ui) fn forget_file_encoding(files: &mut Files, machine: &str, session_id: &str, path: &str) {
+    encoding::forget(files, machine, session_id, path);
+}
+
+/// …whether its text is not UTF-8, which is not edited…
+pub(in crate::ui) fn file_view_only(files: &Files) -> bool {
+    encoding::view_only(files)
+}
+
+/// …why it is not shown, where another can be picked (`offered`)…
+pub(in crate::ui) fn file_unshown(files: &Files, offered: bool) -> Option<&'static str> {
+    encoding::unshown(files, offered)
+}
+
+/// …whether the keys are in the field where another is picked…
+pub(in crate::ui) fn file_encoding_focused(root: &Root, window: &Window, cx: &App) -> bool {
+    encoding::focused(root, window, cx)
+}
+
+/// …and that field, in the file's line, and that the file is only looked at.
+pub(in crate::ui) fn file_encoding_in_line(
+    files: &Files,
+    offered: bool,
+    online: bool,
+    cx: &Context<Root>,
+) -> Vec<AnyElement> {
+    encoding::in_line(files, offered, online, cx)
 }
 
 /// The colors the window opens in, by the variables' names, as the settings kept them (theme-setting,

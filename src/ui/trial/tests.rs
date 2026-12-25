@@ -18,7 +18,11 @@ use super::super::dialogs::Dialog;
 use super::super::parts::window_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::session_tabs::{Unread, session_status_dot};
+#[cfg(not(feature = "canary"))]
+use super::super::test_hub::ws_hub;
 use super::super::tests::root_for_test;
+#[cfg(not(feature = "canary"))]
+use super::super::tests::{connect_for_test, hub_event};
 #[cfg(not(feature = "canary"))]
 use super::super::theme::{BACKGROUND, Ping, StatusDot, rgb};
 use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, ws};
@@ -30,7 +34,7 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
         "id": "m1", "name": "box", "connected": true, "daemonVersion": "1.99.0",
         "features": ["model", "effort", "ultracode", "fast", "files"],
         "canPinSessions": true, "canSwitchAccount": true, "canPickAccount": true, "canScheduleMessages": true,
-        "canReactions": true, "canAutomations": true, "automations": [],
+        "canReactions": true, "canAutomations": true, "automations": [], "canReadFileEncodings": true,
         "accounts": {"claude": {"accounts": [
             {"id": "home", "status": "available", "email": "home@example.com", "default": true},
             {"id": "work", "status": "available", "email": "work@example.com", "default": false}
@@ -60,6 +64,41 @@ fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
 
 fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     cx.debug_bounds(selector).is_some()
+}
+
+/// Gasho: condition 6 of 4rtofl/Gasho.GPUI#696. A file is asked for in no encoding, and what is not UTF-8 is not shown,
+/// as before (Gasho Canary's: files_panel/encoding/tests.rs).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_asks_for_a_file_in_no_encoding() {
+    let (url, next) = ws_hub(&["file.get"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, cx| {
+        connect_for_test(root, &url, cx);
+        root.open_file("a.csv".into(), cx);
+    });
+    assert_eq!(
+        next(),
+        json!({"type": "file.get", "machine": "m1", "sessionId": "s1", "path": "a.csv"})
+    );
+    for (told, edited) in [(json!({"binary": true}), false), (json!({"text": "日本語"}), true)] {
+        let mut file = json!({"path": "a.csv", "size": 9, "mtime": 0, "hash": "h1", "writable": true});
+        file.as_object_mut().unwrap().extend(told.as_object().unwrap().clone());
+        let event =
+            hub_event(json!({"type": "file", "machine": "m1", "sessionId": "s1", "path": "a.csv", "file": file}));
+        root.update(cx, |root, cx| root.ws_event(event, cx));
+        cx.run_until_parked();
+        assert!(!drawn(cx, "file-encoding-field") && !drawn(cx, "file-unshown"));
+        assert_eq!(drawn(cx, "edit-panel-file"), edited, "{told}");
+    }
+    root.update(cx, |root, cx| {
+        root.ask_reply_file("/repo/a.svg".into(), "a.svg".into(), cx);
+    });
+    assert_eq!(
+        next(),
+        json!({"type": "file.get", "machine": "m1", "sessionId": "s1", "path": "a.svg"})
+    );
 }
 
 /// The ids of the items the open session's 「＋」 has.

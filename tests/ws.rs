@@ -1430,6 +1430,7 @@ fn exchanges_graph_directory_file_and_write_messages() {
                 machine: "m1".into(),
                 session_id: "s1".into(),
                 path: "README.md".into(),
+                encoding: None,
             },
             json!({"type":"file.get","machine":"m1","sessionId":"s1","path":"README.md"}),
         ),

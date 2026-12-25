@@ -57,8 +57,11 @@ use super::{
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
         soft,
     },
-    tooltip,
+    tooltip, trial,
 };
+
+#[cfg(feature = "canary")]
+pub(super) mod encoding;
 
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
 const MAX_NUMBERED_LINES: usize = 5000;
@@ -258,8 +261,23 @@ pub(super) struct Files {
     picks: TextPicks,
     /// The text shown, which takes Ctrl+C once it is clicked.
     text_focus: Option<FocusHandle>,
+    #[cfg(feature = "canary")]
+    encodings: encoding::Encodings,
     /// The folders over the list or the file, and the rows of the list.
     pub(super) stops: Stops,
+}
+
+/// Puts what `kept` has of the files of the session `from` of `machine` under its new ID `to`.
+fn move_kept<T>(kept: &mut HashMap<FileKey, T>, machine: &str, from: &str, to: &str) {
+    *kept = std::mem::take(kept)
+        .into_iter()
+        .map(|(mut key, of_file)| {
+            if key.machine == machine && key.session_id == from {
+                key.session_id = to.to_owned();
+            }
+            (key, of_file)
+        })
+        .collect();
 }
 
 impl Files {
@@ -309,18 +327,11 @@ impl Files {
             .any(|write| matches!(write, Write::Save { key: pending, .. } if pending == key))
     }
 
-    /// What is written in the files of the session `from` of `machine`, put under its new ID `to` (gasho-web's
-    /// `moveFileDrafts`).
+    /// What is written in the files of the session `from` of `machine`, and the encodings picked for them, put under its
+    /// new ID `to` (gasho-web's `moveFileDrafts`).
     pub(super) fn move_drafts(&mut self, machine: &str, from: &str, to: &str) {
-        self.drafts = std::mem::take(&mut self.drafts)
-            .into_iter()
-            .map(|(mut key, draft)| {
-                if key.machine == machine && key.session_id == from {
-                    key.session_id = to.to_owned();
-                }
-                (key, draft)
-            })
-            .collect();
+        move_kept(&mut self.drafts, machine, from, to);
+        trial::move_file_encodings(self, machine, from, to);
     }
 
     pub(super) fn forget_drafts(&mut self) {
@@ -1000,6 +1011,7 @@ impl Root {
         match self.files.writes.remove(request_id) {
             Some(Write::Create { folder, path }) if self.files.key(true) == Some(&folder) => {
                 if result.ok {
+                    trial::forget_file_encoding(&mut self.files, &folder.machine, &folder.session_id, &path);
                     self.open_file(path, cx);
                     // gasho-web's `NewFileForm`: the editor opens at once, empty, to save over the version made.
                     if let Some(key) = self.files.key(false).cloned() {
@@ -1232,6 +1244,7 @@ pub(super) fn render(
             .map(|(machine, _)| format!("{} はオフラインです。", machine.name)),
         now: now_ms(),
         times: shows_times(width, vertical_bar_room(&root.files.scroll)),
+        encodings: matches!(&root.screen, Screen::Connected(live) if trial::file_encodings_taken(live)),
     };
     let contents = match &root.panel {
         SidePanel::Folder { path } => render_folder(&root.files, path, name, &shown, cx),
@@ -1295,6 +1308,8 @@ struct Shows {
     now: f64,
     /// A file's row says when it was changed.
     times: bool,
+    /// The working server reads a file in the encoding asked for.
+    encodings: bool,
 }
 
 fn folder_actions(root: &Root, online: bool, layer: &Slots, cx: &Context<Root>) -> Vec<AnyElement> {
@@ -1352,9 +1367,11 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
                 .into_any_element(),
         ];
     }
-    let edit = files.file.as_ref().filter(|file| file.text.is_some()).map(|file| {
+    let editable = |file: &&FileContent| file.text.is_some() && !trial::file_view_only(files);
+    let edit = files.file.as_ref().filter(editable).map(|file| {
         let can_edit = online && writable;
         panel_button("edit-panel-file", can_edit)
+            .debug_selector(|| "edit-panel-file".into())
             .text_color(FOREGROUND())
             .tooltip(tooltip::text(if file.writable {
                 "このファイルを編集する"
@@ -1769,13 +1786,17 @@ fn render_file(
                     b.child(
                         div()
                             .id("panel-file-crlf")
-                            .tooltip(tooltip::text(
-                                "改行が CRLF のファイルです。保存するときも CRLF にします。",
-                            ))
+                            .debug_selector(|| "panel-file-crlf".into())
+                            .tooltip(tooltip::text(if trial::file_view_only(files) {
+                                "改行が CRLF のファイルです。"
+                            } else {
+                                "改行が CRLF のファイルです。保存するときも CRLF にします。"
+                            }))
                             .child("CRLF"),
                     )
                 })
-                .when(!file.writable, |b| {
+                .children(trial::file_encoding_in_line(files, shows.encodings, shows.online, cx))
+                .when(!file.writable && !trial::file_view_only(files), |b| {
                     b.child(div().text_color(rgb(AMBER_400)).child("読み取り専用"))
                 })
                 .when(dirty, |b| {
@@ -1810,7 +1831,7 @@ fn render_file(
             })
             .child(draft.input.clone());
     } else if let Some(file) = file {
-        rest = rest.child(file_view(files, path, file, detail, stage, cx));
+        rest = rest.child(file_view(files, path, file, detail, shows.encodings, stage, cx));
     }
     body.child(rest).into_any_element()
 }
@@ -1985,6 +2006,7 @@ fn file_view(
     path: &str,
     file: &FileContent,
     detail: &Detail,
+    encodings: bool,
     stage: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -2024,6 +2046,11 @@ fn file_view(
                 )
                 .into_any_element(),
         };
+    }
+    if let Some(why) = trial::file_unshown(files, encodings) {
+        return notice(why, MUTED_FG())
+            .debug_selector(|| "file-unshown".into())
+            .into_any_element();
     }
     let (Some(text), Some(shown)) = (file.text.as_deref(), files.shown.as_ref()) else {
         return notice(

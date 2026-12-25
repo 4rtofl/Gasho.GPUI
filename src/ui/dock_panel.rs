@@ -17,7 +17,7 @@ use super::theme::{
     BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
 };
 use super::touch::ScrollsAcross as _;
-use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip};
+use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip, trial};
 
 pub(super) const MIN_WIDTH: f32 = 380.;
 /// What a panel says when the Gasho server said no more of why it could not read it (gasho-web's store).
@@ -174,6 +174,7 @@ impl Root {
                     machine,
                     session_id,
                     path: path.clone(),
+                    encoding: trial::file_encoding(self),
                 },
                 &mut self.files.loading,
                 &mut self.files.error,
@@ -285,6 +286,9 @@ impl Root {
                 && session_id == current_session
                 && matches!(&self.panel, SidePanel::File { path: current } if *current == path) =>
             {
+                if trial::file_answer_passed_over(self, file.as_ref(), cx) {
+                    return;
+                }
                 self.files.loading = false;
                 if let Some(file) = file {
                     self.files.error = None;
