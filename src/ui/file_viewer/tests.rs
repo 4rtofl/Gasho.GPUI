@@ -2208,11 +2208,12 @@ mod window {
     // What the panel has of it as a text is how it was sent, and not what it says.
     #[test]
     fn a_mail_that_is_a_text_opens_from_the_panel_too() {
-        let hub = hub(&[("a.eml", "From"), ("a.msg", "From")]);
+        let hub = hub(&[("a.eml", "From"), ("a.msg", "From"), ("empty.eml", "")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, mail);
         let pressed = |root: &Entity<Root>, cx: &mut VisualTestContext, path: &str| {
-            let file = json!({"path": path, "size": 4, "mtime": 1, "text": "From", "writable": true});
+            let text = if path == "empty.eml" { "" } else { "From" };
+            let file = json!({"path": path, "size": text.len(), "mtime": 1, "text": text, "writable": true});
             root.update(cx, |root, cx| {
                 root.open_file(path.into(), cx);
                 root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
@@ -2223,6 +2224,9 @@ mod window {
         // Outlook's is no text: this is another file of that name.
         pressed(&root, cx, "a.msg");
         assert!(drawn(cx, "panel-file-text"));
+        assert!(!drawn(cx, "file-viewer") && !drawn(cx, "panel-file-viewer"));
+        // The panel says that this one is empty.
+        pressed(&root, cx, "empty.eml");
         assert!(!drawn(cx, "file-viewer") && !drawn(cx, "panel-file-viewer"));
 
         pressed(&root, cx, "a.eml");

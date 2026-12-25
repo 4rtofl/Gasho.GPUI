@@ -9,7 +9,7 @@ use std::io::{Cursor, Write};
 use std::path::Path;
 
 use cfb::CompoundFile;
-use encoding_rs::{EUC_JP, ISO_2022_JP, SHIFT_JIS, UTF_8, WINDOWS_1252};
+use encoding_rs::{EUC_JP, ISO_2022_JP, KOI8_R, SHIFT_JIS, UTF_8, WINDOWS_1252};
 
 use super::super::formats::{Contents, Format};
 use super::{BROKEN, EMBEDDED, MAX_BODY, Mail, NO_BODY, NO_CONTENTS, ONLY_RTF, SEALED, here, read, take};
@@ -115,6 +115,53 @@ fn a_mail_that_does_not_say_its_encoding_is_read_in_it() {
         let eml = format!("Subject: {subject}\r\n\r\na");
         assert_eq!(mail(name, eml.as_bytes()).subject, "会議の件", "{name}");
     }
+}
+
+// The bytes of a name or a subject may be too few to tell by them alone: those of these are letters of Windows' too.
+#[test]
+fn a_short_name_that_does_not_say_its_encoding_is_read_in_that_of_the_mail() {
+    for kind in ["", "; charset=Shift_JIS"] {
+        let eml = format!(
+            "From: 田中 <taro@example.jp>\r\nSubject: 予定表\r\nContent-Type: text/plain{kind}\r\n\r\n資料を送ります。"
+        );
+        let mail = mail(kind, &shift_jis(&eml));
+        assert_eq!(
+            (&*mail.from, &*mail.subject, &*mail.body),
+            ("田中 <taro@example.jp>", "予定表", "資料を送ります。"),
+            "{kind}"
+        );
+    }
+    let greeting = "Subject: Привет\r\nContent-Type: text/plain; charset=koi8-r\r\n\r\na";
+    assert_eq!(mail("koi8-r", &KOI8_R.encode(greeting).0).subject, "Привет");
+
+    // The text says its own, in which the name of the file is not.
+    for encoding in [ISO_2022_JP, UTF_8] {
+        let text = format!(
+            "Subject: a\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
+             --b\r\nContent-Type: text/plain; charset={}\r\n\r\n資料を送ります。\r\n--b\r\n",
+            encoding.name()
+        );
+        for name in ["予定表.xls", "在庫表.xls"] {
+            let file = format!("Content-Disposition: attachment; filename=\"{name}\"\r\n\r\na\r\n--b--\r\n");
+            let mut eml = encoding.encode(&text).0.into_owned();
+            eml.extend(shift_jis(&file));
+            let mail = mail(name, &eml);
+            assert_eq!(
+                (&*mail.body, &*mail.attachments[0].name),
+                ("資料を送ります。", name),
+                "{}",
+                encoding.name()
+            );
+        }
+    }
+
+    let (from, subject, body) = (shift_jis("田中"), shift_jis("契約"), shift_jis("資料を送ります。"));
+    let streams: &[(&str, &[u8])] = &[("0042001E", &from), ("0037001E", &subject), ("1000001E", &body)];
+    let msg = mail("msg", &msg(streams, &[]));
+    assert_eq!(
+        (&*msg.from, &*msg.subject, &*msg.body),
+        ("田中", "契約", "資料を送ります。")
+    );
 }
 
 // The letters with accents, and the quotes and dashes of Windows, are not Japanese, also when two are side by side.
@@ -240,6 +287,27 @@ fn a_mail_of_html_alone_is_read_as_its_text() {
         let words = mail("no end of the head", bytes).body;
         assert_eq!(words.split_whitespace().collect::<Vec<_>>(), ["お知らせ", "本文"]);
     }
+    // And the beginning of the body too.
+    let html = concat!(
+        "<html><head>\n<!-- <p> --><meta charset=utf-8><title>題</title>",
+        "<style>p { color: red }</style>\n<p>本文</p></html>"
+    );
+    let eml = format!("From: a@example.jp\r\nContent-Type: text/html\r\n\r\n{html}");
+    assert_eq!(mail("no body", eml.as_bytes()).body.trim(), "本文");
+}
+
+// RFC 2045, 5.2: as an old mail program or a script writes one.
+#[test]
+fn a_mail_whose_type_cannot_be_read_is_a_text() {
+    for kind in ["text", "multipart/mixed; boundary=b", "multipart/mixed"] {
+        let eml = format!("Subject: a\r\nContent-Type: {kind}\r\n\r\n本文です。");
+        let mail = mail(kind, eml.as_bytes());
+        assert_eq!((&*mail.body, mail.note), ("本文です。", None), "{kind}");
+        assert!(mail.attachments.is_empty(), "{kind}");
+        assert_eq!(taken(eml.as_bytes(), 0), Err(NO_CONTENTS), "{kind}");
+    }
+    let file = "Subject: a\r\nContent-Type: text; name=a.log\r\n\r\na";
+    assert_eq!(mail("file", file.as_bytes()).attachments[0].name, "a.log");
 }
 
 // RFC 3676: a line that ends in a space goes on in the next, as Thunderbird and Apple Mail send a long one.
@@ -406,7 +474,7 @@ fn a_mail_to_many_says_each_of_them() {
 fn a_broken_mail_is_said_to_be() {
     let msg = fixture("mail/mail.msg");
     let zip = fixture("archive/folders.zip");
-    for broken in [&msg[..600], &msg[..8], &zip[..], b"", b"\r\n\r\n"] {
+    for broken in [&msg[..600], &msg[..8], &zip[..], b"\r\n\r\n"] {
         assert_eq!(read(broken.to_vec(), 0), Contents::Refused(BROKEN.into()));
         assert!(taken(broken, 0).is_err());
     }
@@ -441,4 +509,7 @@ fn a_text_that_is_no_mail_is_shown_as_a_text() {
     let text = "# 位置\nfloat32 x\nstring frame_id\n";
     assert_eq!(read(text.into(), 0), Contents::Text(text.into()));
     assert!(taken(text.as_bytes(), 0).is_err());
+    // An empty one is not broken: the Viewer says that it is empty.
+    assert_eq!(read(Vec::new(), 0), Contents::Text(String::new()));
+    assert!(taken(b"", 0).is_err());
 }

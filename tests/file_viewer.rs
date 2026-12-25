@@ -173,7 +173,6 @@ fn a_broken_mail_is_said_to_be_and_its_reading_ends_as_any_other() {
         &MAILS[1][..600],
         b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
         b"PK\x03\x04\x00\x00",
-        b"",
     ] {
         let contents = mail(bytes);
         assert!(contents["refused"].is_string(), "{contents}");
