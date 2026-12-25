@@ -79,6 +79,8 @@ fn rows_alike_stay_as_they_are_in_the_file() {
         sorted(&["1,200", "1.0", "1", "1200"]),
         [["1.0", "1", "1,200", "1200"], ["1,200", "1200", "1.0", "1"]]
     );
+    let nothing = ["0.0%", "-0.0%", "▲0", "0"];
+    assert_eq!(sorted(&nothing), [nothing, nothing]);
 }
 
 #[test]
@@ -129,6 +131,8 @@ fn a_number_may_have_commas_a_currency_and_a_percent_sign_and_a_date_is_none() {
         "12,34,567",
         "1.2,3",
         "1,2345",
+        "1,2e5",
+        "1e3,000",
         "2026-12-22",
         "2026/12/22",
         "12:30",

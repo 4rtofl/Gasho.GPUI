@@ -710,6 +710,7 @@ mod tests {
         assert!(table.put(1, 0, &text, false) && !table.put(1, 1, &text, false));
         let table = table.done();
         assert!(table.is_cut());
+        assert!(table.is_cut_in_row());
         assert_eq!(table.row_count(), 2);
         assert_eq!(texts(&table, 1), [text]);
 
@@ -740,7 +741,7 @@ mod tests {
         }
         assert!(!table.put(rows, 0, "more", false));
         let table = table.done();
-        assert!(table.is_cut());
+        assert!(table.is_cut() && !table.is_cut_in_row(), "the rows it has are whole");
         assert_eq!(table.row_count(), rows);
         assert_eq!(table.cell(rows - 1, 1).text, quotes);
         let answer = serde_json::to_vec(&table).unwrap().len();
@@ -771,6 +772,7 @@ mod tests {
         let columns = (0..).take_while(|&column| table.put(1, column, "a", false)).count();
         assert!(columns > 10);
         let table = table.done();
+        assert!(table.is_cut_in_row());
         assert_eq!((table.row_count(), table.widths().len()), (2, columns));
     }
 

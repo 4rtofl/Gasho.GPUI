@@ -1793,7 +1793,10 @@ mod window {
         const QUESTION: &str = "今後取り上げてほしいことを、できるだけくわしく教えてください（いくつでも書けます）。";
         let hub = hub(&[("a.csv", "a")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads(csv::read, &format!("{QUESTION},短い\n1,2\n")));
+        let (root, cx) = window(&mut app, &hub, || {
+            let long = "と".repeat(2000);
+            reads(csv::read, &format!("{QUESTION},短い,{long}\n1,2\n"))
+        });
         sent(&root, cx, "/repo/a.csv");
         click(&root, cx, "sent-file-chip");
         for (name, said) in [(QUESTION, Some(QUESTION)), ("短い", None)] {
@@ -1801,6 +1804,29 @@ mod window {
             let tip = tooltip::said_over(cx, heading).map(|(said, _)| said);
             assert_eq!(tip.as_deref(), said, "{name}");
         }
+        // As much of a very long one as there is room for in a window.
+        let heading = format!("file-viewer-heading {}", "と".repeat(2000)).leak();
+        let (tip, bounds) = tooltip::said_over(cx, heading).expect("it is cut in its column");
+        assert_eq!(tip, "と".repeat(1000) + "…");
+        assert!(bounds.size.height < px(480.), "{bounds:?}");
+    }
+
+    // The rest of the only row there is to see.
+    #[test]
+    fn a_csv_cut_in_a_row_says_that_the_row_has_more() {
+        let hub = hub(&[("a.csv", "n")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                printf '{"table":{"headed":true,"rows":["\177n","\302\2001"],"widths":[390],"merged":[],'
+                printf '"cut":true,"cutInRow":true}}'"#)
+        });
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(
+            cx,
+            "file-viewer-cut 大きいので、2 行めの途中まで表示しています。"
+        ));
     }
 
     #[test]
@@ -1880,6 +1906,11 @@ mod window {
         wheel(cx, 48.);
         assert_eq!(tops(cx, row), [panel, at]);
         wheel(cx, -10_000.);
+        assert_eq!(
+            tops(cx, "file-viewer-row 91")[0],
+            panel,
+            "the table alone up to its end"
+        );
         wheel(cx, -100.);
         assert!(tops(cx, "file-viewer-row 91")[0] < panel, "from its end on, the panel");
     }
