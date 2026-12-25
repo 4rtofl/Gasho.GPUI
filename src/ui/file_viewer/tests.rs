@@ -1341,11 +1341,14 @@ mod window {
         let heading = cx.debug_bounds("file-viewer-column A").unwrap();
 
         let table = cx.debug_bounds("file-viewer-table").unwrap();
-        cx.simulate_event(ScrollEvent {
-            position: table.center(),
-            delta: ScrollDelta::Pixels(point(px(0.), px(-24. * 50_000.))),
-            ..ScrollEvent::default()
-        });
+        let scroll = |cx: &mut VisualTestContext, by: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: table.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..ScrollEvent::default()
+            });
+        };
+        scroll(cx, -24. * 50_000.);
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer-cell A50001 r50001"));
         assert!(drawn(cx, "file-viewer-row 50001"));
@@ -1357,11 +1360,7 @@ mod window {
         let down = |cx: &mut VisualTestContext| -cx.debug_bounds("file-viewer-cell A50001 r50001").unwrap().top();
         let before = down(cx);
         for _ in 0..40 {
-            cx.simulate_event(ScrollEvent {
-                position: table.center(),
-                delta: ScrollDelta::Pixels(point(px(0.), px(-0.05))),
-                ..ScrollEvent::default()
-            });
+            scroll(cx, -0.05);
         }
         assert_eq!(down(cx) - before, px(2.), "it is drawn there by itself");
 
@@ -1378,6 +1377,18 @@ mod window {
                 "{shown} {row}"
             );
         }
+
+        // With the palette over it, it stays where it is.
+        scroll(cx, -24. * 50_000.);
+        root.update(cx, |root, _| root.palette = Some(0));
+        redraw(&root, cx);
+        let place = |cx: &mut VisualTestContext| root.update(cx, |root, _| root.viewed_table().unwrap().place().1);
+        let before = place(cx);
+        assert!(before.y < px(-24. * 50_000.), "{before:?}");
+        for _ in 0..40 {
+            scroll(cx, -0.05);
+        }
+        assert_eq!(place(cx), before);
     }
 
     // Condition 7 of #709.
