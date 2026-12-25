@@ -85,6 +85,8 @@ pub(super) struct Md<'a> {
     pub(super) picks: &'a TextPicks,
     /// It is in the Viewer, over the conversation, and this scrolls it: Tab comes to its links and its code there.
     pub(super) on_viewer: Option<&'a ScrollHandle>,
+    /// It is of a book, whose tables are written by no Markdown ([`TableLook::Book`]).
+    pub(super) of_book: bool,
     pub(super) cx: &'a Context<'a, Root>,
 }
 
@@ -689,7 +691,11 @@ impl Md<'_> {
             .text_size(px(13. * self.scale))
             .child(TableFit {
                 key: SharedString::from(key.to_owned()),
-                look: TableLook::Markdown,
+                look: if self.of_book {
+                    TableLook::Book
+                } else {
+                    TableLook::Markdown
+                },
                 aligns: table.aligns.clone(),
                 head: cells(&table.head, 0),
                 rows: (table.rows.iter().enumerate())
@@ -867,6 +873,9 @@ struct TableFit {
 enum TableLook {
     /// A Markdown table's (`markdown.tsx`).
     Markdown,
+    /// A book's: as a Markdown table's, but its heads wrap, as a browser's do, for its first row is one also where it is
+    /// as long as the others; and its cells may have lines of their own.
+    Book,
     /// A figure's (`TableView`): the head on `bg-surface` in the muted color, the cells `px-3`, a column aligned to
     /// the right one of numbers, unwrapped and in tabular figures, no line under the last row (`last:border-0`).
     Figure,
@@ -875,7 +884,7 @@ enum TableLook {
 impl TableLook {
     fn cell_x(self) -> f32 {
         match self {
-            Self::Markdown => CELL_X,
+            Self::Markdown | Self::Book => CELL_X,
             Self::Figure => FIGURE_CELL_X,
         }
     }
@@ -909,15 +918,17 @@ impl TableFit {
                 let line = window
                     .text_system()
                     .layout_line(&cell.inlines.text, font_size, &runs, None);
-                let max = f32::from(line.width);
+                let wide = |text: Range<usize>| f32::from(line.x_for_index(text.end) - line.x_for_index(text.start));
+                let max = if self.look == TableLook::Book {
+                    lines(&cell.inlines.text).map(wide).fold(0., f32::max)
+                } else {
+                    f32::from(line.width)
+                };
                 // `whitespace-nowrap` for the heads, and for a figure's numbers.
-                let min = if head || self.numeric(c) {
+                let min = if (head && self.look != TableLook::Book) || self.numeric(c) {
                     max
                 } else {
-                    words(&cell.inlines.text)
-                        .into_iter()
-                        .map(|word| f32::from(line.x_for_index(word.end) - line.x_for_index(word.start)))
-                        .fold(0., f32::max)
+                    words(&cell.inlines.text).into_iter().map(wide).fold(0., f32::max)
                 };
                 fit.min = fit.min.max(min + 2. * cell_x);
                 fit.max = fit.max.max(max + 2. * cell_x);
@@ -954,7 +965,7 @@ impl TableFit {
                         .when(figure, |row| row.text_color(MUTED_FG()))
                         .rounded_t(px(RADIUS_LG - 1.))
                         .font_weight(FontWeight::MEDIUM)
-                        .whitespace_nowrap()
+                        .when(self.look != TableLook::Book, |row| row.whitespace_nowrap())
                 })
                 .children(
                     cells
@@ -1044,6 +1055,16 @@ impl Element for TableFit {
     ) {
         table.paint(window, cx);
     }
+}
+
+/// The lines that `text` has itself.
+fn lines(text: &str) -> impl Iterator<Item = Range<usize>> {
+    let mut start = 0;
+    text.split('\n').map(move |line| {
+        let own = start..start + line.len();
+        start = own.end + 1;
+        own
+    })
 }
 
 /// The stretches of `text` no line may break inside: between spaces, a CJK character each, a hyphen ending one.
@@ -1881,6 +1902,7 @@ mod window_tests {
                     layer: None,
                     picks: &detail.text_picks,
                     on_viewer: None,
+                    of_book: false,
                     cx: &*cx,
                 };
                 md.text_inlines(&spans).links.len()

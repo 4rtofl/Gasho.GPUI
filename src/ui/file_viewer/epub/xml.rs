@@ -44,10 +44,11 @@ impl Element {
             .map(|(_, value)| value.as_str())
     }
 
-    /// Whether `word` is one of the words of the attribute `name`.
+    /// Whether `word` is one of the words of the attribute `name`, whatever its prefix.
     pub(super) fn has_word(&self, name: &str, word: &str) -> bool {
-        self.attribute(name)
-            .is_some_and(|value| value.split_ascii_whitespace().any(|other| other == word))
+        (self.attributes.iter())
+            .filter(|(attribute, _)| attribute == name)
+            .any(|(_, value)| value.split_ascii_whitespace().any(|other| other == word))
     }
 
     pub(super) fn elements(&self) -> impl Iterator<Item = &Element> {
@@ -241,10 +242,12 @@ fn named(name: QName) -> String {
 fn element(tag: &BytesStart, start: usize) -> Element {
     let mut attributes = tag.html_attributes();
     attributes.with_checks(false);
+    // Those without a prefix come first: the `type` of an `ol` is not its `epub:type`.
+    let (own, others): (Vec<_>, Vec<_>) =
+        (attributes.flatten()).partition(|attribute| attribute.key.prefix().is_none());
     Element {
         name: named(tag.name()),
-        attributes: attributes
-            .flatten()
+        attributes: (own.into_iter().chain(others))
             .map(|attribute| {
                 let value = match unescape_with(&attribute.value, resolve_html5_entity) {
                     Ok(value) => value.into_owned(),

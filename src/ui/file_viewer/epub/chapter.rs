@@ -324,8 +324,8 @@ impl Writer<'_> {
         if element.has_word("type", "pagebreak") || element.has_word("role", "doc-pagebreak") {
             return;
         }
-        // As KaTeX writes a formula: beside its MathML, which would be there twice, is what draws it.
-        if element.has_word("class", "katex")
+        // As KaTeX and MathJax write a formula: beside its MathML, which would be there twice, is what draws it.
+        if (element.has_word("class", "katex") || name == "mjx-container")
             && let Some(math) = element.find("math")
         {
             return self.element(math, style);
@@ -363,14 +363,11 @@ impl Writer<'_> {
             "blockquote" if self.nested < MAX_NESTED => self.quotation(element, style),
             "menu" | "ol" | "ul" if self.nested < MAX_NESTED => self.list(element, style),
             "table" if self.nested < MAX_NESTED => self.table(element, style),
-            "a" => {
-                let link = (element.attribute("href").and_then(safe_href)).filter(|link| opens(link));
-                match link {
-                    Some(link) => self.children(element, &style.with(|style| style.link = Some(link.into()))),
-                    None if is_note(element) => self.raised(element, style, math::superscript, '^'),
-                    None => self.children(element, style),
-                }
-            }
+            "a" => match link_of(element) {
+                Some(link) => self.children(element, &style.with(|style| style.link = Some(link.into()))),
+                None if is_note(element) => self.raised(element, style, math::superscript, '^'),
+                None => self.children(element, style),
+            },
             "b" | "dt" | "strong" => self.children(element, &style.with(|style| style.strong = true)),
             "cite" | "dfn" | "em" | "i" | "var" => self.children(element, &style.with(|style| style.emphasis = true)),
             "del" | "s" | "strike" => self.children(element, &style.with(|style| style.strike = true)),
@@ -589,7 +586,7 @@ impl Writer<'_> {
     }
 
     fn code(&mut self, code: &str) {
-        let code = code.replace('\r', "");
+        let code = code.replace("\r\n", "\n").replace('\r', "\n");
         let code = self.fitting(code.trim_matches('\n')).to_owned();
         if !code.is_empty() {
             self.block(Block::CodeBlock {
@@ -637,7 +634,13 @@ impl Writer<'_> {
             })
             .collect();
         without.reverse();
+        let mut is_after_reading = false;
         for (node, without) in element.children.iter().zip(without) {
+            // What parts a reading from what is after it is not of the text.
+            if is_after_reading && matches!(node, Node::Text(text) if text.trim_ascii().is_empty()) {
+                continue;
+            }
+            is_after_reading = matches!(node, Node::Element(part) if matches!(part.name.as_str(), "rp" | "rt" | "rtc"));
             if without && !reading.is_empty() {
                 self.reading(reading, style);
             }
@@ -654,11 +657,29 @@ impl Writer<'_> {
         }
     }
 
-    /// A text above or below the line ([`math::beside`]).
+    /// A text above or below the line ([`math::beside`]): in parts, where a link out of the book is in it.
     fn raised(&mut self, element: &Element, style: &Style, letter: fn(char) -> Option<char>, mark: char) {
-        match math::beside(&element.text(), letter, mark) {
-            Some(raised) if !raised.is_empty() => self.text(&raised, style),
-            _ => self.children(element, style),
+        let raised = math::beside(&element.text(), letter, mark).filter(|raised| !raised.is_empty());
+        let Some(raised) = raised else {
+            return self.children(element, style);
+        };
+        if element.all("a").iter().all(|link| link_of(link).is_none()) {
+            return self.text(&raised, style);
+        }
+        for node in &element.children {
+            match node {
+                Node::Text(text) => {
+                    let raised = math::beside(text, letter, mark);
+                    self.text(raised.as_deref().unwrap_or(text), style);
+                }
+                Node::Element(part) => match link_of(part) {
+                    Some(link) => {
+                        let style = style.with(|style| style.link = Some(link.into()));
+                        self.raised(part, &style, letter, mark);
+                    }
+                    None => self.raised(part, style, letter, mark),
+                },
+            }
         }
     }
 
@@ -696,8 +717,17 @@ impl Writer<'_> {
     fn list(&mut self, element: &Element, style: &Style) {
         let ordered = element.name == "ol" && !self.in_contents;
         let kind = ordered.then(|| element.attribute("type").unwrap_or("1"));
+        let is_reversed = ordered && element.attribute("reversed").is_some();
         let first = element.attribute("start").and_then(|start| start.trim().parse().ok());
-        let mut number: u32 = first.filter(|_| ordered).unwrap_or(1);
+        let mut number: u32 = first.filter(|_| ordered).unwrap_or_else(|| {
+            let is_item = |item: &&Element| item.name == "li" && item.attribute("hidden").is_none();
+            if is_reversed {
+                element.elements().filter(is_item).count() as u32
+            } else {
+                1
+            }
+        });
+        let step: i32 = if is_reversed { -1 } else { 1 };
         let mut start = number;
         let mut items: Vec<ListItem> = Vec::new();
         for node in &element.children {
@@ -716,11 +746,11 @@ impl Writer<'_> {
                 _ => None,
             };
             let given = own.filter(|_| ordered).and_then(|item| item.attribute("value"));
-            if let Some(given) = given.and_then(|value| value.trim().parse::<u32>().ok())
-                && given != number
-            {
+            let given = (given.and_then(|value| value.trim().parse::<u32>().ok())).filter(|given| *given != number);
+            // The numbers of the app's lists only go up: where they go down, each item is a list.
+            if given.is_some() || (is_reversed && own.is_some()) {
                 self.items(kind, start, mem::take(&mut items));
-                number = given;
+                number = given.unwrap_or(number);
             }
             if items.is_empty() && ordered {
                 start = number;
@@ -749,7 +779,11 @@ impl Writer<'_> {
                     Flow::Anchor(_) if !parted => {
                         self.items(kind, start, mem::take(&mut items));
                         if ordered {
-                            start = number.saturating_sub(u32::from(goes_on));
+                            start = if goes_on {
+                                number.saturating_add_signed(-step)
+                            } else {
+                                number
+                            };
                         }
                         self.written.push(flow);
                     }
@@ -769,7 +803,7 @@ impl Writer<'_> {
                 items.push(ListItem { checked, blocks });
             }
             if is_item && !goes_on {
-                number = number.saturating_add(1);
+                number = number.saturating_add_signed(step);
             }
         }
         self.items(kind, start, items);
@@ -822,6 +856,8 @@ impl Writer<'_> {
         let mut table = Rows::default();
         // For each column, how many more rows the cell above goes on in.
         let mut spanned: Vec<usize> = Vec::new();
+        // How many columns a cell begins in, or is before one that does: those that a cell only goes over are none.
+        let mut columns: usize = 0;
         for row in rows {
             if self.cut {
                 break;
@@ -833,7 +869,8 @@ impl Writer<'_> {
                     spanned[line.len()] -= 1;
                     line.push(Vec::new());
                 }
-                let columns = span(cell, "colspan").min(MAX_COLUMNS.saturating_sub(line.len()));
+                let over = span(cell, "colspan").min(MAX_COLUMNS.saturating_sub(line.len()));
+                columns = columns.max((line.len() + 1).min(MAX_COLUMNS));
                 let rows = span(cell, "rowspan");
                 let flows = self.apart(|writer| writer.element(cell, style));
                 let mut text = Vec::new();
@@ -843,7 +880,7 @@ impl Writer<'_> {
                     }
                 }
                 parts.push(flows);
-                if columns == 0
+                if over == 0
                     && let Some(last) = line.last_mut()
                 {
                     // There are no more columns.
@@ -852,7 +889,7 @@ impl Writer<'_> {
                     }
                     last.append(&mut text);
                 }
-                for _ in 0..columns {
+                for _ in 0..over {
                     if spanned.len() == line.len() {
                         spanned.push(0);
                     }
@@ -868,13 +905,13 @@ impl Writer<'_> {
             self.cut |= self.room == 0;
             let is_picture = |flow: &Flow| matches!(flow, Flow::Picture { .. } | Flow::Drawing { .. });
             if parts.iter().flatten().any(is_picture) {
-                self.rows(&mut table, spanned.len());
+                self.rows(&mut table, columns);
                 self.written.extend(parts.into_iter().flatten());
             } else {
                 let is_anchor = |flow: &Flow| matches!(flow, Flow::Anchor(_));
                 let mut anchors = parts.into_iter().flatten().filter(is_anchor).peekable();
                 if anchors.peek().is_some() && !table.rows.is_empty() {
-                    self.rows(&mut table, spanned.len());
+                    self.rows(&mut table, columns);
                 }
                 self.written.extend(anchors);
                 // Its first row, whether the book says that it is the heading or not.
@@ -884,7 +921,7 @@ impl Writer<'_> {
                 }
             }
         }
-        self.rows(&mut table, spanned.len());
+        self.rows(&mut table, columns);
     }
 
     /// Writes the rows of `table` that are not yet, which has `columns`.
@@ -997,6 +1034,12 @@ fn is_one_of(href: &str, extensions: &[&str]) -> bool {
 
 fn alt(image: &Element) -> &str {
     image.attribute("alt").unwrap_or_default().trim()
+}
+
+/// What `element` opens out of the book, where it is a link that does.
+fn link_of(element: &Element) -> Option<String> {
+    let href = element.attribute("href").filter(|_| element.name == "a");
+    href.and_then(safe_href).filter(|link| opens(link))
 }
 
 /// Whether the link `element` is the number of a note, which the styles of many books raise.

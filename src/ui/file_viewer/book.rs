@@ -27,7 +27,7 @@ use gpui::{
 
 use super::super::anim::HoverColorsExt;
 use super::super::conversation_pick::TextPicks;
-use super::super::detail::{chat_scale, scaled_markdown_body_on_viewer};
+use super::super::detail::{book_body_on_viewer, chat_scale};
 use super::super::dock_panel::panel_button;
 use super::super::focus_ring::focus_visible;
 use super::super::lazy_rows::lazy_rows;
@@ -810,7 +810,7 @@ impl Root {
         let scale = chat_scale(pane.text_size);
         let nowhere = TextPicks::default();
         let drawn = match parts.get(item) {
-            Some(Part::Text(block) | Part::Rest(block)) => scaled_markdown_body_on_viewer(
+            Some(Part::Text(block) | Part::Rest(block)) => book_body_on_viewer(
                 &format!("{}-{item}", pane.key()),
                 std::slice::from_ref(block),
                 detail,
