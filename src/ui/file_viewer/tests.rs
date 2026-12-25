@@ -2693,6 +2693,115 @@ mod window {
         close(&root, cx);
     }
 
+    // As the tabs of a workbook: Tab comes to the list of the tables once, and the arrows go along it.
+    #[test]
+    fn the_tables_are_come_to_and_picked_by_the_keys_alone() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, two_tables);
+        for control in [
+            "viewer:tables",
+            "viewer:table",
+            "viewer:picked",
+            "viewer:heading",
+            "viewer:open-elsewhere",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        // A press of a table brings the keys to the list, and not to 「閉じる」, which Space would press.
+        click(&root, cx, "file-viewer-database-table fruit 4 行");
+        for (key, orders) in [
+            ("down", true),
+            ("down", true),
+            ("up", false),
+            ("end", true),
+            ("home", false),
+            ("pagedown", true),
+            ("pageup", false),
+            ("space", false),
+        ] {
+            press_and_let_go(&root, cx, key);
+            settle(&root, cx);
+            assert_eq!(at(&root, cx), "viewer:tables", "{key}: it keeps the keys");
+            assert_eq!(drawn(cx, "file-viewer-heading code"), orders, "{key}");
+            assert_eq!(drawn(cx, "file-viewer-cell B1 りんご"), !orders, "{key}");
+        }
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked 2 行め · id 2"), "in the rows, to a cell");
+    }
+
+    #[test]
+    fn the_table_the_keys_go_to_is_scrolled_into_view() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                if [ "$PART" = 0 ]; then
+                    awk 'BEGIN {
+                        printf "{\"tables\":{\"tables\":["
+                        for (i = 1; i <= 100; i++)
+                            printf "%s{\"name\":\"t%d\",\"rows\":0,\"columns\":[]}", (i > 1 ? "," : ""), i
+                        printf "],\"wal\":false}}"
+                    }'
+                else
+                    printf '{"rows":{"rows":[],"widths":[],"merged":[],"cut":false}}'
+                fi"#)
+        });
+        assert!(drawn(cx, "file-viewer-database-table t1 0 行"));
+        assert!(!drawn(cx, "file-viewer-database-table t100 0 行"));
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "end");
+        settle(&root, cx);
+        let stage = cx.debug_bounds("file-viewer-stage").unwrap();
+        let last = cx
+            .debug_bounds("file-viewer-database-table t100 0 行")
+            .expect("it is in view");
+        assert!(last.bottom() <= stage.bottom(), "{last:?} in {stage:?}");
+        press_and_let_go(&root, cx, "home");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer-database-table t1 0 行"));
+    }
+
+    /// A process that reads a table of one row and two columns: in the first, which order the rows are asked for in, as
+    /// `sqlite.rs` takes its number (`Ask`).
+    fn orders() -> Command {
+        sh(r#"cat > /dev/null
+            if [ "$PART" = 0 ]; then
+                printf '{"tables":{"tables":[{"name":"t","rows":1,'
+                printf '"columns":[{"name":"a","kind":""},{"name":"b","kind":""}]}],"wal":false}}'
+            else
+                order=$(((PART - 1) / 65536 % 65536))
+                printf '{"rows":{"rows":["\177order %d\177b"],"widths":[400,60],"merged":[],"cut":false}}' "$order"
+            fi"#)
+    }
+
+    // The keys come to the heading of the cell picked: they went back to that of the first column.
+    #[test]
+    fn a_heading_pressed_by_the_keys_keeps_them_as_the_rows_are_read_in_its_order() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_database(&mut app, &hub, orders);
+        assert!(drawn(cx, "file-viewer-cell A1 order 0"));
+        for _ in 0..4 {
+            tab(&root, cx, false);
+        }
+        assert_eq!(at(&root, cx), "viewer:heading");
+        press_and_let_go(&root, cx, "right");
+        // Up, down, and as they are in the file.
+        for order in [
+            "file-viewer-cell A1 order 3",
+            "file-viewer-cell A1 order 4",
+            "file-viewer-cell A1 order 0",
+        ] {
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, order), "{order}");
+            assert!(drawn(cx, "file-viewer-picked 1 行め · b b"));
+        }
+    }
+
     /// A process that reads a table of a million numbers, from 1 up: those of the part asked for alone, as `sqlite.rs`
     /// takes its number (`Ask`).
     fn million() -> Command {

@@ -184,4 +184,82 @@ mod tests {
         assert_eq!(read.unread(999..1001), Some(0));
         assert_eq!(read.unread(0..0), None);
     }
+
+    /// A table of a row of one cell, in which the process that reads it says the order it was asked for.
+    #[cfg(target_os = "linux")]
+    fn pane() -> TablePane {
+        let mut heading = super::super::super::table::TableBuilder::headed();
+        heading.put(0, 0, "n", false);
+        let read = |sort: Option<Sort>, _| {
+            let mut command = Command::new("sh");
+            let order = sort.map_or("file", |sort| if sort.descending { "down" } else { "up" });
+            let answer =
+                r#"cat > /dev/null; printf '{"rows":{"rows":["\177%s"],"widths":[300],"merged":[],"cut":false}}' "$0""#;
+            command.args(["-c", answer, order]);
+            command
+        };
+        TablePane::in_parts(
+            heading.done(),
+            Vec::new(),
+            1,
+            Arc::default(),
+            Box::new(read),
+            Keys::default(),
+        )
+    }
+
+    // Another table is picked before this one is read: its file is not read on beside that of the other.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_table_left_is_read_no_more_and_as_it_was_asked_for_once_it_is_shown_again() {
+        let mut cx = gpui::TestAppContext::single();
+        let pane = cx.new(|_| pane());
+        let first = |cx: &gpui::TestAppContext| pane.read_with(cx, |pane, _| pane.picked_text().to_owned());
+        pane.update(&mut cx, |pane, cx| {
+            pane.read_in_view(cx);
+            pane.leave();
+        });
+        cx.run_until_parked();
+        assert_eq!(first(&cx), "", "it was stopped");
+        pane.update(&mut cx, |pane, cx| pane.read_in_view(cx));
+        cx.run_until_parked();
+        assert_eq!(first(&cx), "file");
+
+        // Left as the rows were read in another order, it has them in it.
+        pane.update(&mut cx, |pane, cx| {
+            pane.sort_by(0, cx);
+            pane.leave();
+        });
+        cx.run_until_parked();
+        assert_eq!(first(&cx), "file");
+        pane.update(&mut cx, |pane, cx| pane.read_in_view(cx));
+        cx.run_until_parked();
+        assert_eq!(first(&cx), "up");
+        pane.update(&mut cx, |pane, cx| pane.read_in_view(cx));
+        cx.run_until_parked();
+        assert_eq!(first(&cx), "up", "all of it is read");
+    }
+
+    // Further down, the numbers of the first column may be longer, and the column wider.
+    #[test]
+    fn the_columns_in_view_stay_where_they_are_as_those_before_them_get_wider() {
+        let places = |first: usize| {
+            let mut table = super::super::super::table::TableBuilder::headed();
+            table.put(0, 0, "a", false);
+            table.put(1, 0, &"1".repeat(first), true);
+            for column in 1..4 {
+                table.put(1, column, "0123456789", true);
+            }
+            Places::new(&table.done())
+        };
+        let (narrow, wide) = (places(4), places(20));
+        let wider = wide.lefts[1] - narrow.lefts[1];
+        assert!(wider > 0.);
+        // From the first column on, it stays there; past it, by as much as that got wider.
+        assert_eq!(wide.kept_from(&narrow, 0.), 0.);
+        let into = narrow.lefts[2] + 5.;
+        assert_eq!(wide.kept_from(&narrow, into), into + wider);
+        // Within the column that got wider, its start does not move.
+        assert_eq!(wide.kept_from(&narrow, 10.), 10.);
+    }
 }

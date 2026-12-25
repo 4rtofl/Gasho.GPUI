@@ -7,7 +7,7 @@
 
 use rusqlite::{Connection, MAIN_DB};
 
-use super::super::formats::Format;
+use super::super::formats::{Format, MAX_TEXT};
 use super::*;
 
 /// The bytes of a database that `sql` makes.
@@ -231,7 +231,16 @@ fn an_encrypted_database_is_refused() {
         })
         .collect();
     assert_eq!(read(&bytes, 0), Contents::Refused(NOT_SQLITE.into()));
-    assert_eq!(read(b"not a database", 0), Contents::Refused(NOT_SQLITE.into()));
+    assert_eq!(read(b"PK\x03\x04\x00\x00", 0), Contents::Refused(NOT_SQLITE.into()));
+}
+
+// Other programs name texts so too, as the zones of a DNS server are.
+#[test]
+fn a_text_by_the_name_of_a_database_is_read_as_one() {
+    let zone = "$ORIGIN example.jp.\n@ IN SOA ns 管理者 1 2 3 4 5\n";
+    assert_eq!(read(zone.as_bytes(), 0), Contents::Text(zone.into()));
+    let long = "a".repeat(MAX_TEXT + 1);
+    assert_eq!(read(long.as_bytes(), 0), Contents::Refused(NOT_SQLITE.into()));
 }
 
 // Condition 8.
