@@ -23,10 +23,10 @@ use gasho_gpui::reply_visual::cards::pace::{self, Pace};
 use gasho_gpui::reply_visual::cards::scene::{self as solids, Made, Marked};
 use gasho_gpui::reply_visual::model::draw::{Camera, Frame, View, draw, spread_colors};
 use gpui::{
-    Animation, AnyElement, App, BorderStyle, Bounds, Corners, CursorStyle, EntityId, FocusHandle, FontWeight, Hitbox,
-    HitboxBehavior, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    RenderImage, Role, ScrollEvent, ScrollSource, SharedString, Task, TouchPhase, Window, canvas, div, point,
-    prelude::*, px, quad, size, transparent_black,
+    Animation, AnyElement, App, BorderStyle, Bounds, ContentMask, Corners, CursorStyle, EntityId, FocusHandle,
+    FontWeight, Hitbox, HitboxBehavior, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, RenderImage, Role, ScrollEvent, ScrollSource, SharedString, Task, TouchPhase, Window, canvas, div,
+    point, prelude::*, px, quad, size, transparent_black,
 };
 use image::{Frame as ImageFrame, RgbaImage};
 use web_time::Instant;
@@ -199,6 +199,12 @@ impl Stage {
         }
         self.let_go();
         true
+    }
+
+    /// Has it no longer held, as it was turned: where it was let go is not known, and so it presses nothing.
+    pub(super) fn leave(&mut self) {
+        self.finger = false;
+        self.let_go();
     }
 
     /// The way the picture that is there looks at its scene, how finely it is drawn, and how large it is.
@@ -436,8 +442,8 @@ struct Of {
     card: Rc<Card>,
     key: Key,
     colors: Palette,
-    /// How far out of its room it is drawn, to the left and to the right: to the card's edges.
-    edge: f32,
+    /// How far out of its room it is drawn, to the sides and up and down: to the card's edges, and [`OVER`].
+    over: Point<Pixels>,
     /// The rest of the card is at its right, and it does not go out there.
     beside: bool,
     picks: TextPicks,
@@ -476,8 +482,7 @@ fn ready(of: &Of, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> 
     let (card, key) = (&of.card, &of.key);
     let tree = card.tree();
     let (_, scene) = scenes(&tree).nth(key.1)?;
-    let over = point(px(of.edge), px(OVER));
-    let room = Bounds::from_corners(bounds.origin - over, bounds.bottom_right() + over);
+    let room = Bounds::from_corners(bounds.origin - of.over, bounds.bottom_right() + of.over);
     let now = cx.background_executor().now();
     let at_once = card.is_running() || motion_reduced(cx) || !window.is_window_active();
     let mut stages = card.scenes.borrow_mut();
@@ -669,9 +674,12 @@ fn paint(of: &Rc<Of>, ready: Ready, bounds: Bounds<Pixels>, window: &mut Window,
         }
         (window.paint_image(within, place, Corners::default(), picture, 0, false)).ok();
     }
-    for mark in &ready.marks {
-        mark.paint(&of.colors, window, cx);
-    }
+    // Words may be wider than the frame.
+    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        for mark in &ready.marks {
+            mark.paint(&of.colors, window, cx);
+        }
+    });
     let ring = |focus: &Option<FocusHandle>, bounds: Bounds<Pixels>, window: &mut Window| {
         if focus.as_ref().is_some_and(|focus| focus_visible(focus, window, cx)) {
             window.paint_quad(quad(
@@ -686,8 +694,11 @@ fn paint(of: &Rc<Of>, ready: Ready, bounds: Bounds<Pixels>, window: &mut Window,
     };
     ring(&of.focus, bounds, window);
     for ((_, around), focus) in ready.presses.each.iter().zip(&of.stops) {
-        if let Some(around) = around {
-            ring(focus, *around, window);
+        // Around what is seen of it.
+        if let Some(around) = around.map(|around| around.intersect(&bounds))
+            && !around.is_empty()
+        {
+            ring(focus, around, window);
         }
     }
     let Some(hitbox) = ready.hitbox else {
@@ -845,13 +856,17 @@ pub(super) fn scene(ui: &Ui, id: NodeId, scene: &Scene) -> AnyElement {
         presses.push(control.into_any_element());
     }
 
-    // One in another part does not go out of that.
+    // One in another part is cut at its frame: what is around it there may be as close as its text says.
     let outer = gasho_gpui::reply_visual::cards::layout::card(&ui.tree).is_some_and(|card| card.children.contains(&id));
     let of = Rc::new(Of {
         card: ui.card.clone(),
         key,
         colors: ui.colors,
-        edge: if outer { ui.edge } else { 0. },
+        over: if outer {
+            point(px(ui.edge), px(OVER))
+        } else {
+            Point::default()
+        },
         beside: ui.beside,
         picks: ui.md.picks.clone(),
         focus: stop.map(|stop| stop.focus),
