@@ -177,8 +177,10 @@ fn a_formula_without_a_result_is_read_as_it_is_written() {
     assert_eq!([table.cell(0, 0).text, table.cell(1, 0).text], ["2", "=A1*3"]);
 }
 
-// XlsxWriter, which pandas writes with, saves 0 for each result it is not given, and asks Excel to work them out. Apache
-// POI saves 0 too, unless it has calculated. EPPlus, which asks it as well, saves the results it has worked out alone.
+// XlsxWriter, which pandas writes with, saves 0 for each result it is not given, and asks Excel to work them out.
+// PhpSpreadsheet does it as Laravel Excel has it write, in a text. Apache POI and NPOI save 0 too, unless they have
+// calculated, and keep what Excel saved in the file they start from, which they ask Excel to calculate again. EPPlus, which
+// asks it as well, saves the results it has worked out alone.
 #[test]
 fn a_formula_not_calculated_yet_is_read_as_it_is_written() {
     let zeros = "<row r='1'><c><f>SUM(B1:C1)</f><v>0</v></c><c><v>0</v></c><c><v>5</v></c>
@@ -187,15 +189,24 @@ fn a_formula_not_calculated_yet_is_read_as_it_is_written() {
     let with_a_result = format!("{zeros}<row r='2'><c><f>C1*2</f><v>10</v></c></row>");
     let as_written = ["=SUM(B1:C1)", "0", "5", "=TODAY()", "", "=SORT(B1:C1)"];
     let results = ["0", "0", "5", "1900/1/0", "", "=SORT(B1:C1)"];
+    let texts = zeros.replace("<c><f>SUM", "<c t='str'><f>SUM");
+    let (with_a_result, texts) = (with_a_result.as_str(), texts.as_str());
     let (excel, poi) = ("Microsoft Excel", "Apache POI");
     let of_xlsxwriter = "<calcPr calcId='124519' fullCalcOnLoad='1'/>";
+    let from_a_file_of_excel = "<calcPr calcId='191029' fullCalcOnLoad='true'/>";
     for (application, calculation, rows, shown) in [
         (excel, of_xlsxwriter, zeros, as_written),
-        (excel, of_xlsxwriter, with_a_result.as_str(), as_written),
+        (excel, of_xlsxwriter, with_a_result, as_written),
         (excel, "<calcPr calcId='124519'/>", zeros, results),
+        (excel, "<calcPr calcId='999999' fullCalcOnLoad='1'/>", texts, as_written),
+        (excel, "<calcPr calcId='999999' fullCalcOnLoad='0'/>", zeros, results),
         (excel, "<x:calcPr fullCalcOnLoad='1'/>", zeros, results),
         (poi, "", zeros, as_written),
-        (poi, "", with_a_result.as_str(), results),
+        (poi, "", with_a_result, results),
+        ("NPOI", "", zeros, as_written),
+        (excel, from_a_file_of_excel, zeros, as_written),
+        (excel, from_a_file_of_excel, with_a_result, results),
+        (excel, "<calcPr calcId='0' fullCalcOnLoad='1'/>", zeros, as_written),
     ] {
         let (_, table) = sheet(&xlsx_by(application, calculation, &[], &[0, 14], rows), 0);
         assert_eq!(row(&table, 0), shown, "{application} {calculation}");
@@ -217,19 +228,55 @@ fn a_formula_whose_result_is_an_empty_text_shows_nothing() {
 }
 
 // xlwt, which pandas wrote xls files with, saves a text without letters for each result. Of another program, it is one.
+// Apache POI saves 0 for each it has not calculated, and asks Excel to calculate the formula, or the sheet, or the book.
 #[test]
 fn a_formula_of_an_xls_without_its_result_is_read_as_it_is_written() {
-    let result = [3u8, 0, 0, 0, 0, 0, 0xFF, 0xFF];
+    let (empty, zero, three) = ([3, 0, 0, 0, 0, 0, 0xFF, 0xFF], [0; 8], 3f64.to_le_bytes());
     // `1+2`: two numbers, and what adds them.
-    let formula = record(
-        0x0006,
-        &[&[0; 6], &result, &[0; 6], &[7, 0, 0x1E, 1, 0, 0x1E, 2, 0, 0x03]],
-    );
+    let formula = |column: u8, result: [u8; 8], asks: bool| {
+        let options = [if asks { 2 } else { 0 }, 0, 0, 0, 0, 0];
+        let tokens = [7, 0, 0x1E, 1, 0, 0x1E, 2, 0, 0x03];
+        record(0x0006, &[&[0, 0, column, 0, 0, 0], &result, &options, &tokens])
+    };
     let general = [&[7, 0, 0][..], b"General"].concat();
-    let user = record(0x005C, &[format!("{:112}", "None").as_bytes()]);
-    for (user, shown) in [(user, vec!["=1+2", "3"]), (Vec::new(), vec!["", "3"])] {
-        let three = record(0x0203, &[&[0, 0, 1, 0, 0, 0], &3f64.to_le_bytes()]);
-        let (_, table) = sheet(&xls_with(&user, 0x0600, 0, &general, &[formula.clone(), three]), 0);
+    let by_xlwt = record(0x005C, &[format!("{:112}", "None").as_bytes()]);
+    let asks_of_the_book = record(0x01C1, &[&[0xC1, 1], &[0; 6]]);
+    let asks_of_the_sheet = record(0x005E, &[&[0; 2]]);
+    let zeros = [formula(0, zero, false), formula(1, zero, false)];
+    for (more, cells, shown) in [
+        (
+            by_xlwt,
+            vec![formula(0, empty, false), formula(1, empty, false)],
+            ["=1+2", "=1+2"],
+        ),
+        (
+            Vec::new(),
+            vec![formula(0, empty, false), formula(1, three, false)],
+            ["", "3"],
+        ),
+        (
+            Vec::new(),
+            vec![formula(0, zero, true), formula(1, zero, false)],
+            ["=1+2", "0"],
+        ),
+        (
+            Vec::new(),
+            vec![formula(0, zero, true), formula(1, three, false)],
+            ["=1+2", "3"],
+        ),
+        (
+            Vec::new(),
+            vec![formula(0, zero, true), formula(1, three, true)],
+            ["0", "3"],
+        ),
+        (asks_of_the_book, zeros.to_vec(), ["=1+2", "=1+2"]),
+        (
+            Vec::new(),
+            [&[asks_of_the_sheet][..], &zeros].concat(),
+            ["=1+2", "=1+2"],
+        ),
+    ] {
+        let (_, table) = sheet(&xls_with(&more, 0x0600, 0, &general, &cells), 0);
         assert_eq!(row(&table, 0), shown);
     }
 }
