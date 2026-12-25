@@ -412,6 +412,159 @@ fn what_tells_of_a_change_is_not_picked_while_the_working_server_is_away(app: &m
     assert_eq!(answered(cx), ("lang".into(), json!({"tag": "text", "val": "y"})));
 }
 
+/// The panel open on a view of a field, a box and a select, each of which tells its part of its changes, and a button.
+fn changing(root: &Entity<Root>, sent: &impl Fn() -> Option<Value>, cx: &mut VisualTestContext) -> Entity<PluginView> {
+    says(root, json!({"type": "plugins", "plugins": [placed("p", on_m1())]}), cx);
+    redraw(root, cx);
+    open_panel(root, "1", cx);
+    let first = render(sent);
+    draws(root, &first, changing_tree(), cx);
+    redraw(root, cx);
+    view_of(root, &first, cx)
+}
+
+fn changing_tree() -> Value {
+    let options = ["x", "y", "z"].map(|value| json!({"value": value, "label": value, "disabled": false}));
+    let select =
+        json!({"name": "c", "label": "c", "options": options, "value": "x", "disabled": false, "onChange": "c"});
+    let checkbox =
+        json!({"name": "b", "label": "b", "checked": false, "switch": false, "disabled": false, "onChange": "b"});
+    of(&[
+        typing_tests::field("a", json!({"onChange": "a"})),
+        part("b", "checkbox", checkbox),
+        part("c", "select", select),
+        typing_tests::button("go", json!({})),
+        row(&[0, 1, 2, 3]),
+    ])
+}
+
+/// The person types in the field a, checks the box b, or picks the option after the one picked in the select c.
+fn change(root: &Entity<Root>, view: &Entity<PluginView>, what: &str, cx: &mut VisualTestContext) {
+    let kind = match what {
+        "a" => {
+            typing_tests::focus(root, view, "a", cx);
+            cx.simulate_input("あ");
+            wait(root, 500, cx);
+            return;
+        }
+        "b" => "checkbox",
+        _ => "select",
+    };
+    let at = control(view, kind, what, cx);
+    part_tests::click(root, at, cx);
+    if what == "c" {
+        cx.simulate_keystrokes("down enter");
+        redraw(root, cx);
+    }
+}
+
+/// The view, asked for again with nothing told before, is drawn; what is told then, each answered.
+fn told_once_drawn(
+    root: &Entity<Root>,
+    sent: &impl Fn() -> Option<Value>,
+    cx: &mut VisualTestContext,
+) -> Vec<(String, Value)> {
+    let again = loop {
+        let wire = sent().expect("it is asked for again");
+        assert_ne!(wire["type"], "plugin.view.event", "{wire}");
+        if wire["type"] == "plugin.view.render" {
+            break wire;
+        }
+    };
+    quiet(sent);
+    draws(root, &again, changing_tree(), cx);
+    redraw(root, cx);
+    let mut told = Vec::new();
+    while let Some(wire) = sent() {
+        if wire["type"] != "plugin.view.event" {
+            continue;
+        }
+        let answer = json!({"type": "plugin.view.result", "requestId": wire["requestId"], "screen": []});
+        says(root, answer, cx);
+        let event = &wire["event"];
+        told.push((
+            event["action"].as_str().unwrap().to_owned(),
+            event["value"]["val"].clone(),
+        ));
+    }
+    told
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): what was changed in a field, a box or a select and has no answer as the working server goes,
+/// or as the connection to gasho-hub ends, stays on the screen and is told again once the view is drawn again.
+#[test]
+fn a_change_with_no_answer_is_told_again_once_the_view_is_drawn_again() {
+    for by_machine in [true, false] {
+        for (what, value) in [("a", json!("あ")), ("b", json!(true)), ("c", json!("y"))] {
+            let mut app = TestAppContext::single();
+            let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
+            let view = changing(&root, &sent, cx);
+            change(&root, &view, what, cx);
+            assert_eq!(event(&sent)["event"]["value"]["val"], value, "{what}");
+
+            let machine = |state: Value, cx: &mut VisualTestContext| {
+                says(&root, json!({"type": "plugins", "plugins": [placed("p", state)]}), cx);
+            };
+            let hub = |event: ws::Event, cx: &mut VisualTestContext| {
+                root.update(cx, |root, cx| root.ws_event(event, cx));
+            };
+            if by_machine {
+                machine(json!({"m1": {"state": "offline"}}), cx);
+            } else {
+                hub(ws::Event::Reconnecting { error: String::new() }, cx);
+            }
+            redraw(&root, cx);
+            quiet(&sent);
+            if by_machine {
+                machine(on_m1(), cx);
+            } else {
+                hub(ws::Event::Connected, cx);
+            }
+            assert_eq!(
+                told_once_drawn(&root, &sent, cx),
+                [(what.to_owned(), value.clone())],
+                "by the working server: {by_machine}"
+            );
+            let shown = view.read_with(cx, |view, _| {
+                let tree = view.tree.as_ref().unwrap();
+                let id = (tree.nodes.iter()).position(|node| node.key.as_deref() == Some(what));
+                let id = id.expect("a node has the key");
+                match what {
+                    "b" => json!(view.state.checked(tree, id)),
+                    _ => json!(view.state.text(tree, id)),
+                }
+            });
+            assert_eq!(shown, value, "{what}");
+        }
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#861 (7): what is changed while the connection to gasho-hub is lost is told once it is back and the
+/// view is drawn again, as it is by then; what was pressed before is not done again.
+#[gpui::test]
+fn what_changes_while_the_connection_is_lost_is_told_once_it_is_back(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    let view = changing(&root, &sent, cx);
+    let go = control(&view, "button", "go", cx);
+    part_tests::click(&root, go, cx);
+    assert_eq!(event(&sent)["event"]["action"], "go");
+    root.update(cx, |root, cx| {
+        root.ws_event(ws::Event::Reconnecting { error: String::new() }, cx);
+    });
+    redraw(&root, cx);
+    for what in ["a", "b", "c", "c"] {
+        change(&root, &view, what, cx);
+    }
+    quiet(&sent);
+    assert!(view.read_with(cx, |view, _| view.kept.failures.borrow().is_empty()));
+
+    root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
+    assert_eq!(
+        told_once_drawn(&root, &sent, cx),
+        [("a", json!("あ")), ("b", json!(true)), ("c", json!("z"))].map(|(what, value)| (what.to_owned(), value))
+    );
+}
+
 /// 4rtofl/Gasho.Epic#1677: a page whose part starts says so, says why once it failed, and shows as it runs, not opened
 /// again.
 #[test]

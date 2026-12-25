@@ -844,3 +844,35 @@ fn what_changed_waits_for_a_part_that_is_away() {
     );
     assert_eq!(events.next_to_send(), None);
 }
+
+/// 4rtofl/Gasho.GPUI#861 (7): what changed and has no answer as the part goes is sent again once it is back, as it is by
+/// then; what was pressed is not. While the connection is lost, what is pressed goes alone, to be said why it is not done.
+#[test]
+fn what_changed_and_was_not_answered_is_sent_again() {
+    let typed = |value: u32| json!({"action": "typed", "key": "f", "value": value});
+    let mut events = Events::default();
+    events.change("f", typed(1));
+    assert_eq!(events.next_to_send(), Some((1, typed(1))));
+    events.interrupted();
+    assert_eq!(events.answered(1), None);
+    assert_eq!(events.next_to_send(), Some((2, typed(1))));
+    events.change("f", typed(2));
+    events.interrupted();
+    assert_eq!(events.next_to_send(), Some((3, typed(2))));
+    assert!(events.answered(3).is_some());
+    assert_eq!(events.next_to_send(), None);
+
+    let go = json!({"action": "go"});
+    assert!(events.press("go", go.clone()));
+    assert_eq!(events.next_to_send(), Some((4, go.clone())));
+    events.interrupted();
+    assert_eq!(events.next_to_send(), None);
+
+    events.change("f", typed(3));
+    assert!(events.press("go", go.clone()));
+    assert_eq!(events.press_to_send(), Some((5, go)));
+    assert_eq!(events.press_to_send(), None, "one at a time");
+    assert!(events.answered(5).is_some());
+    assert_eq!(events.press_to_send(), None);
+    assert_eq!(events.next_to_send(), Some((6, typed(3))));
+}
