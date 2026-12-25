@@ -117,8 +117,20 @@ pub enum Inline {
     },
 }
 
-/// `text` as react-markdown with remark-gfm and remark-breaks reads it.
+/// What `read` returns, or none if it panics. markdown-rs does on a few texts (4rtofl/Gasho.Epic#1779), and they are read
+/// on the thread that draws the screen, which a panic would end the app from. The panic is still told, by its hook. On the
+/// web a panic aborts, and none is caught: there is only the fix Cargo.toml has markdown-rs with.
+pub(crate) fn caught<T>(read: impl FnOnce() -> T + std::panic::UnwindSafe) -> Option<T> {
+    std::panic::catch_unwind(read).ok()
+}
+
+/// `text` as react-markdown with remark-gfm and remark-breaks reads it, or as it is written where markdown-rs panics on
+/// it.
 pub fn parse(text: &str, html: Html) -> Vec<Block> {
+    caught(|| read(text, html)).unwrap_or_else(|| vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])])
+}
+
+fn read(text: &str, html: Html) -> Vec<Block> {
     if !text.is_empty()
         && !text.starts_with('\u{feff}')
         // A branch per byte keeps the compiler from vectorizing this check. Stop at the first chunk with markup.

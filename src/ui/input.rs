@@ -2781,6 +2781,35 @@ mod tests {
         });
     }
 
+    // 4rtofl/Gasho.Epic#1779: texts markdown-rs panics on, typed a letter at a time. The first is read with the fix
+    // Cargo.toml has it with; the second is not, and is drawn as typed.
+    #[test]
+    fn a_text_the_markdown_parser_panics_on_is_kept_as_it_is_typed() {
+        gpui_platform::headless().run(|cx| {
+            for (text, drawn) in [
+                ("- ```\n1. a", vec!["• ```", "1. a"]),
+                ("- [\n  -|\n><", vec!["- [\n  -|\n><"]),
+            ] {
+                let field = cx.new(|cx| TextInput::new(true, "", "", cx).prompt());
+                field.update(cx, |field, cx| {
+                    field.focused = true;
+                    let mut shaped = Vec::new();
+                    for end in 1..=text.len() {
+                        field.set_text_at(&text[..end], end, cx);
+                        shaped.clear();
+                        field.shaped_with(gpui::font("monospace"), px(16.), Some(px(400.)), |text, _, _, _| {
+                            shaped.push(text.to_string());
+                            unwrapped(&text)
+                        });
+                        assert_eq!(field.text(), &text[..end]);
+                    }
+                    assert_eq!(shaped, drawn);
+                });
+            }
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
     #[test]
     fn only_the_lines_in_view_are_painted() {
         let mut lines = unwrapped("a\nb\nc\nd");
