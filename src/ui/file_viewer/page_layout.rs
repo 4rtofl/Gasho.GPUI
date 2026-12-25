@@ -9,6 +9,8 @@ use super::pages::{MAX_SIDE, PageSize, Part};
 
 /// The space between the pages, and around them.
 const GAP: f32 = 12.;
+/// How many of the parts drawn for other zooms are kept over others that show as much, as each can take 36 MiB.
+const STRETCHED: usize = 3;
 /// How many pixels a point takes at 100 %.
 const POINT: f32 = 96. / 72.;
 /// The steps of 「拡大」 and 「縮小」.
@@ -293,7 +295,8 @@ impl Layout<'_> {
 
     /// Which of `drawn`, in the order they were drawn, are of use with the pages scrolled by `scrolled`: those within
     /// `margin` of the box. One drawn for another zoom is until there is what replaces it: one drawn after it that shows
-    /// as much, or what is `wanted` of its page.
+    /// as much, or what is `wanted` of its page. As the pages are zoomed on and on, nothing does: but for the last
+    /// [`STRETCHED`], it is then only for what the others do not show, sharper or not.
     pub(super) fn of_use(
         &self,
         drawn: &[Part],
@@ -310,11 +313,20 @@ impl Layout<'_> {
                     .filter(|wanted| wanted.page == part.page)
                     .all(|wanted| drawn.contains(wanted))
         };
-        drawn
-            .iter()
-            .enumerate()
+        let mut of_use: Vec<bool> = (drawn.iter().enumerate())
             .map(|(k, part)| self.away(part, scrolled) <= margin && (part.scale == scale || !replaced(k, part)))
-            .collect()
+            .collect();
+        let stretched: Vec<usize> = (0..drawn.len())
+            .filter(|k| of_use[*k] && drawn[*k].scale != scale)
+            .collect();
+        for &k in &stretched[..stretched.len().saturating_sub(STRETCHED)] {
+            let others = (0..drawn.len())
+                .filter(|other| *other != k && of_use[*other] && drawn[*other].page == drawn[k].page)
+                .map(|other| self.on_page(&drawn[other]));
+            let is_all_there_is = !self.on_page(&drawn[k]).left_by(others).is_empty();
+            of_use[k] = is_all_there_is;
+        }
+        of_use
     }
 
     /// How far `part` is from the box scrolled by `scrolled`, in boxes.
