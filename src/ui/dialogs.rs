@@ -1089,7 +1089,14 @@ pub fn modal_at(
         .items_center()
         .justify_center()
         .p_4()
-        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_modal(cx)))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                if !super::info_tip::pressed_away(cx) {
+                    this.close_modal(cx);
+                }
+            }),
+        )
         .child(enter::panel(
             SharedString::from(format!("{id}-enter")),
             div().w(px(width)).max_w_full().max_h_full().flex().flex_col(),
