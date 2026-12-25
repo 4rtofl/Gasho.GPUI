@@ -959,13 +959,53 @@ mod window {
         redraw(&root, cx);
         assert_eq!(cx.debug_bounds("player-volume-thumb"), Some(thumb), "the volume stays");
 
-        // Let go of outside it, it is followed no more.
+        // Let go of outside it, it is followed no more, not even by a press that began elsewhere.
         let middle = point(wave.center().x, wave.top() - px(40.));
         cx.simulate_mouse_move(middle, left, Modifiers::none());
         cx.simulate_mouse_up(middle, MouseButton::Left, Modifiers::none());
-        cx.simulate_mouse_move(wave.origin, None, Modifiers::none());
+        cx.simulate_mouse_move(wave.origin, left, Modifiers::none());
         redraw(&root, cx);
         assert!(drawn(cx, "player-time 0:05 / 0:10"));
+    }
+
+    #[test]
+    fn a_sound_dragged_along_as_it_plays_goes_on_where_it_is_let_go() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        click(&root, cx, "player-play");
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        let wave = cx.debug_bounds("file-viewer-wave").expect("the waveform is drawn");
+        let left = Some(MouseButton::Left);
+        cx.simulate_mouse_down(wave.center(), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        // Held where it is, or past its end, it does not stop, nor go on.
+        for (to, time) in [
+            (wave.center(), "player-time 0:05 / 0:10"),
+            (
+                wave.center() + point(wave.size.width, px(0.)),
+                "player-time 0:10 / 0:10",
+            ),
+            (wave.center(), "player-time 0:05 / 0:10"),
+        ] {
+            cx.simulate_mouse_move(to, left, Modifiers::none());
+            assert_eq!(hear(&root, cx, 1.), 0.);
+            assert!(drawn(cx, time), "{time}");
+        }
+        cx.simulate_mouse_up(wave.center(), MouseButton::Left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(hear(&root, cx, 1.), 0.25);
+        assert!(drawn(cx, "player-time 0:06 / 0:10"));
+
+        // The volume is followed past its ends too, and the sound plays all along.
+        let volume = cx.debug_bounds("player-volume").expect("the volume is drawn");
+        cx.simulate_mouse_down(volume.center(), MouseButton::Left, Modifiers::none());
+        for (away, loud) in [(-200., 0.), (200., 0.25)] {
+            cx.simulate_mouse_move(volume.center() + point(px(away), px(0.)), left, Modifiers::none());
+            redraw(&root, cx);
+            assert_eq!(hear(&root, cx, 0.5), loud, "{away}");
+        }
+        close(&root, cx);
     }
 
     // The mouse opened it, and pressed nothing in it.

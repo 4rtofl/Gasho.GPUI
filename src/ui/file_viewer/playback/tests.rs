@@ -141,6 +141,26 @@ fn a_sound_paused_goes_on_from_what_was_heard_last() {
 }
 
 #[test]
+fn a_sound_dragged_along_is_silent_and_goes_on_from_where_it_is_let_go() {
+    let mut playback = tone(8000, 1);
+    let mut out = vec![0.; 1600];
+    playback.play();
+    for to in [0.2, 1., 0.5] {
+        playback.drag(to);
+        playback.fill(&mut out, 2, 8000, 0);
+        assert_eq!((loudest(&out), playback.at()), (0., to));
+        assert!(playback.playing, "it does not end at its end");
+    }
+    playback.let_go();
+    playback.fill(&mut out, 2, 8000, 0);
+    assert!(loudest(&out) > 0.4);
+
+    playback.drag(1.);
+    playback.let_go();
+    assert!(!playback.playing, "let go at its end, it ends");
+}
+
+#[test]
 fn a_faster_or_a_slower_sound_is_as_high_and_as_loud() {
     for speed in [0.5, 0.75, 1.25, 1.5, 2.] {
         let mut playback = tone(16_000, 2);

@@ -6,7 +6,7 @@
 //! that rises from 200 Hz, at half the loudest, and at a twentieth of it from the middle on.
 
 use super::super::formats::{Contents, Format};
-use super::{MAX_PEAKS, PART, RUN, drawn, samples};
+use super::{MAX_PEAKS, PART, RUN, drawn, samples, tell_one_length};
 
 const FILES: [(&str, &[u8]); 4] = [
     ("tone.mp3", include_bytes!("../../../../tests/fixtures/audio/tone.mp3")),
@@ -30,9 +30,14 @@ fn loudest(peaks: &[u8], from: usize, to: usize) -> u8 {
     part.iter().copied().max().unwrap()
 }
 
+/// Where `name` is in `bytes`.
+fn position(bytes: &[u8], name: &[u8]) -> usize {
+    bytes.windows(name.len()).position(|four| four == name).unwrap()
+}
+
 /// `bytes` with those from `after` bytes past where `name` is replaced by `with`.
 fn patched(bytes: &[u8], name: &[u8], after: usize, with: &[u8]) -> Vec<u8> {
-    let at = bytes.windows(name.len()).position(|four| four == name).unwrap() + after;
+    let at = position(bytes, name) + after;
     let mut patched = bytes.to_vec();
     patched[at..at + with.len()].copy_from_slice(with);
     patched
@@ -96,6 +101,34 @@ fn an_m4a_whose_packets_are_not_as_long_as_it_tells_is_played_without_gaps() {
         let bytes = patched(tone, b"stts", 16, &told.to_be_bytes());
         assert_eq!(read("a.m4a", &bytes, 1), Contents::Samples(whole.clone()), "{told}");
     }
+}
+
+// Of an hour of such a recording, each packet would be looked for from the start of a table of 150,000.
+#[test]
+fn an_m4a_that_tells_the_length_of_each_packet_is_read_as_one_that_tells_it_once() {
+    const PACKETS: u32 = 131;
+    let (_, tone) = FILES[2];
+    let lengths: Vec<u8> = (0..PACKETS)
+        .flat_map(|packet| [1, 1023 + packet % 3])
+        .flat_map(u32::to_be_bytes)
+        .collect();
+    let mut bytes = patched(tone, b"stts", 8, &PACKETS.to_be_bytes());
+    let table = position(&bytes, b"stts") + 12;
+    let grown = lengths.len() as u32 - 16;
+    for name in [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stts"] {
+        let size = position(&bytes, name) - 4;
+        let told = u32::from_be_bytes(bytes[size..size + 4].try_into().unwrap()) + grown;
+        bytes[size..size + 4].copy_from_slice(&told.to_be_bytes());
+    }
+    bytes.splice(table..table + 16, lengths);
+    assert_eq!(read("a.m4a", &bytes, 1), read("a.m4a", tone, 1));
+
+    tell_one_length(&mut bytes);
+    assert_eq!(
+        bytes[table - 4..table + 8],
+        [1, PACKETS, 1024].map(u32::to_be_bytes).concat(),
+        "one entry: how many packets, and how long each is"
+    );
 }
 
 #[test]
