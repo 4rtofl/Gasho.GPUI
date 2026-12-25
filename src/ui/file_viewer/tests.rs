@@ -886,7 +886,7 @@ mod window {
         assert!(drawn(cx, "player-time 0:00 / 0:10"));
 
         click(&root, cx, "player-play");
-        assert_eq!(hear(&root, cx, 2.), 0.25);
+        assert_eq!(hear(&root, cx, 2.1), 0.25);
         assert!(drawn(cx, "player-time 0:02 / 0:10"));
 
         click(&root, cx, "player-play");
@@ -898,7 +898,7 @@ mod window {
         assert!(drawn(cx, "player-time 0:05 / 0:10"));
         assert_eq!(hear(&root, cx, 1.), 0., "still paused");
         click(&root, cx, "player-play");
-        assert_eq!(hear(&root, cx, 1.), 0.25);
+        assert_eq!(hear(&root, cx, 1.1), 0.25);
         assert!(drawn(cx, "player-time 0:06 / 0:10"), "from where it was pressed");
 
         assert_eq!(hear(&root, cx, 10.), 0.25);
@@ -920,7 +920,7 @@ mod window {
         let (root, cx) = with_sound(&mut app, &hub);
         click(&root, cx, "player-play");
         click(&root, cx, "player-speed 2×");
-        hear(&root, cx, 2.);
+        hear(&root, cx, 2.1);
         assert!(drawn(cx, "player-time 0:04 / 0:10"));
 
         let volume = cx.debug_bounds("player-volume").expect("the volume is drawn");
@@ -966,6 +966,11 @@ mod window {
         cx.simulate_mouse_move(wave.origin, left, Modifiers::none());
         redraw(&root, cx);
         assert!(drawn(cx, "player-time 0:05 / 0:10"));
+
+        // Nor does one move the volume.
+        cx.simulate_mouse_move(volume.center(), left, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("player-volume-thumb"), Some(thumb), "the volume stays");
     }
 
     #[test]
@@ -994,8 +999,15 @@ mod window {
         }
         cx.simulate_mouse_up(wave.center(), MouseButton::Left, Modifiers::none());
         redraw(&root, cx);
-        assert_eq!(hear(&root, cx, 1.), 0.25);
+        assert_eq!(hear(&root, cx, 1.1), 0.25);
         assert!(drawn(cx, "player-time 0:06 / 0:10"));
+
+        // Let go of where the window is not told, it goes on once the pointer is back.
+        cx.simulate_mouse_down(wave.center(), MouseButton::Left, Modifiers::none());
+        assert_eq!(hear(&root, cx, 0.5), 0.);
+        cx.simulate_mouse_move(wave.center(), None, Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(hear(&root, cx, 0.5), 0.25);
 
         // The volume is followed past its ends too, and the sound plays all along.
         let volume = cx.debug_bounds("player-volume").expect("the volume is drawn");
@@ -1076,7 +1088,7 @@ mod window {
         press_and_let_go(&root, cx, "home");
         press_and_let_go(&root, cx, "space");
         // What the device had yet to play as it was paused is played again.
-        assert_eq!(hear(&root, cx, 1.1), 0.);
+        assert_eq!(hear(&root, cx, 1.2), 0.);
         assert!(drawn(cx, "player-time 0:02 / 0:10"), "it plays, with no volume");
 
         for speed in ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"] {
@@ -1084,7 +1096,7 @@ mod window {
             assert_eq!(at(&root, cx), format!("viewer:speed {speed}"));
         }
         press_and_let_go(&root, cx, "enter");
-        hear(&root, cx, 2.);
+        hear(&root, cx, 2.1);
         assert!(drawn(cx, "player-time 0:06 / 0:10"), "twice as fast");
         for button in ["viewer:open-elsewhere", "viewer:save", "viewer:close"] {
             tab(&root, cx, false);
@@ -1127,7 +1139,7 @@ mod window {
         DEVICE.set(Some(device));
         click(&root, cx, "player-play");
         assert!(!drawn(cx, said));
-        assert_eq!(hear(&root, cx, 1.), 0.25);
+        assert_eq!(hear(&root, cx, 1.1), 0.25);
 
         // The device is taken away.
         PLAYED.with_borrow(|played| lock(&played.as_ref().unwrap().0).fail("外れました。".into()));

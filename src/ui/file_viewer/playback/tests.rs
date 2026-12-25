@@ -124,9 +124,11 @@ fn a_sound_paused_goes_on_from_what_was_heard_last() {
     for given in 0..10 {
         assert_eq!(next(&mut playback, &mut block), given * 160);
     }
-    // The last 640 are lost with the device let go.
+    // The last 640 are lost with the device let go, and where it is told to be is where it was heard.
     playback.pause();
+    assert_eq!(playback.at(), 0.12);
     playback.play();
+    assert_eq!(playback.at(), 0.12);
     assert_eq!(next(&mut playback, &mut block), 1600 - 640);
 
     // Never from before where it was taken to.
