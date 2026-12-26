@@ -927,9 +927,25 @@ mod tests {
                 (NOW, "令和8年12月22日"),
             ],
         );
-        // 23:59:59.997, the last moment of a day in many databases.
-        shows("yyyy/m/d", &[(46022.99999996528, "2025/12/31")]);
-        shows("yyyy/m/d h:mm:ss", &[(46022.99999996528, "2026/1/1 0:00:00")]);
+        // 23:59:59.997, the last moment of a day in many databases, is of the next day, whether its time is shown or not;
+        // and so is a midnight that hours were added up to. But there is none after the last.
+        shows(
+            "yyyy/m/d",
+            &[
+                (46022.99999996528, "2026/1/1"),
+                (45000.99999999994, "2023/3/16"),
+                (45000.999994213, "2023/3/16"),
+                (45000.9999942129, "2023/3/15"),
+                (2958465.99999996, "9999/12/31"),
+            ],
+        );
+        shows(
+            "yyyy/m/d h:mm:ss",
+            &[
+                (46022.99999996528, "2026/1/1 0:00:00"),
+                (2958465.99999996, "9999/12/31 23:59:59"),
+            ],
+        );
         shows("d-mmm-yy", &[(NOW, "22-Dec-26")]);
         shows("dddd, mmmm dd, yyyy", &[(NOW, "Tuesday, December 22, 2026")]);
         shows("[$-F800]dddd\\,\\ mmmm\\ dd\\,\\ yyyy", &[(NOW, "2026年12月22日")]);
@@ -949,7 +965,13 @@ mod tests {
         shows("h:mm:ss", &[(45943.541666666664, "13:00:00")]);
         // No date of Excel's.
         shows("yyyy/m/d", &[(-1., "-1"), (3e6, "3000000")]);
-        assert_eq!(NumberFormat::new("yyyy/m/d").show(44916., true), "2026/12/22");
+        for (value, shown) in [
+            (44916., "2026/12/22"),
+            (2957003.99999996, "9999/12/31"),
+            (2957004., "2957004"),
+        ] {
+            assert_eq!(NumberFormat::new("yyyy/m/d").show(value, true), shown);
+        }
         // Files count from 1904 for their times to go below 0.
         for code in ["h:mm", "[h]:mm", "[h]:mm;-[h]:mm", "[h]:mm;[Red][h]:mm"] {
             assert_eq!(NumberFormat::new(code).show(-0.5 / 24., true), "-0:30", "{code}");

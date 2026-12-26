@@ -281,6 +281,48 @@ fn a_formula_of_an_xls_without_its_result_is_read_as_it_is_written() {
     assert_eq!(row(&table, 0), ["=1+2", "=1+2"]);
 }
 
+// Those xls has no number for, as IFERROR, are named in records before the sheets', as Apache POI and xlwt name them.
+#[test]
+fn a_function_newer_than_xls_is_read_by_its_name() {
+    let name = |name: &str| {
+        record(
+            0x0023,
+            &[&[0; 6], &[name.len() as u8, 0], name.as_bytes(), &[2, 0, 0x1C, 0x17]],
+        )
+    };
+    let more = [
+        // The book itself, and what the functions are of: then which of the two each place in the formulas is.
+        record(0x0018, &[&[0, 0, 0, 3], &[0; 11], b"TAX"]),
+        record(0x01AE, &[&[1, 0, 1, 4]]),
+        record(0x01AE, &[&[1, 0, 1, 0x3A]]),
+        name("IFERROR"),
+        name("_xlfn.EDATE"),
+        record(0x0017, &[&[2, 0], &[0; 6], &[1, 0, 0xFE, 0xFF, 0xFE, 0xFF]]),
+    ];
+    let tokens = [
+        // `A90=""`: the row of the cell, the empty text and the sign, some bytes of which are as those of a name.
+        &[0x44u8, 0x59, 0, 0, 0xC0, 0x17, 0, 0, 0x0B][..],
+        &[0x59, 1, 0, 1, 0, 0, 0],
+        // `EDATE(1)`: the name, what it is given, and what calls it.
+        &[0x59, 1, 0, 2, 0, 0, 0, 0x1E, 1, 0, 0x42, 2, 0xFF, 0],
+        // A table, and a name of the file itself.
+        &[0x60, 0, 0, 0, 0, 0, 0, 0],
+        &[0x59, 0, 0, 1, 0, 0, 0],
+        &[0x42, 4, 0xFF, 0, 0x08],
+    ]
+    .concat();
+    let formula = record(
+        0x0006,
+        &[&[0; 14], &[2, 0, 0, 0, 0, 0], &[tokens.len() as u8, 0], &tokens],
+    );
+    let general = [&[7, 0, 0][..], b"General"].concat();
+    let (_, table) = sheet(&xls_with(&more.concat(), 0x0600, 0, &general, &[formula]), 0);
+    assert_eq!(row(&table, 0), ["=A90=\"\"&IFERROR(EDATE(1),{…},TAX)"]);
+
+    // One of the file's own macros; and a text that is no function.
+    assert_eq!(xls::written(r#"User(TAX,A1)&"User(""#, &[]), r#"TAX(A1)&"User(""#);
+}
+
 // A record holds 8,224 bytes: the rest of a longer text goes on in others, each of which says how wide its letters are.
 #[test]
 fn a_long_text_that_is_the_result_of_a_formula_of_an_xls_is_read_whole() {
