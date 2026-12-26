@@ -303,6 +303,69 @@ fn c3_the_keys_pick_a_model_and_an_effort(app: &mut TestAppContext) {
     assert_eq!(told(sent()), json!({"type": "defaultEffort.set", "effort": "low"}));
 }
 
+/// The working server's list of Claude Code's models come anew with `models` alone, by their aliases.
+fn list_models(root: &Entity<Root>, cx: &mut VisualTestContext, models: &[&str]) {
+    let mut machine = machine();
+    machine["modelCatalog"] = models
+        .iter()
+        .map(|model| json!({"value": model, "displayName": model}))
+        .collect();
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = serde_json::from_value(json!([machine])).expect("a machine");
+        cx.notify();
+    });
+}
+
+#[gpui::test]
+fn c3_enter_picks_the_model_lit_though_its_place_changed_as_the_list_came_anew(app: &mut TestAppContext) {
+    let (root, cx) = window(app, unset());
+    let sent = hub(&root, cx, DEFAULTS);
+    open_defaults(&root, cx);
+    press(&root, cx, "claude-model");
+    press_and_let_go(&root, cx, "home");
+    list_models(&root, cx, &["sonnet", "opus", "haiku"]);
+    press_and_let_go(&root, cx, "enter");
+    assert_eq!(told(sent()), json!({"type": "defaultModel.set", "model": "opus"}));
+}
+
+#[gpui::test]
+fn c3_enter_picks_nothing_once_the_model_lit_is_gone(app: &mut TestAppContext) {
+    let (root, cx) = window(app, unset());
+    let sent = hub(&root, cx, DEFAULTS);
+    open_defaults(&root, cx);
+    press(&root, cx, "claude-model");
+    press_and_let_go(&root, cx, "home");
+    list_models(&root, cx, &["sonnet", "haiku"]);
+    press_and_let_go(&root, cx, "enter");
+    at(cx, "claude-model-list");
+
+    // The keys go on from none lit, and what they pick is the first that gasho-hub is told.
+    for key in ["down", "down", "enter"] {
+        press_and_let_go(&root, cx, key);
+    }
+    assert_eq!(told(sent()), json!({"type": "defaultModel.set", "model": "haiku"}));
+}
+
+#[gpui::test]
+fn c3_a_press_let_go_on_another_model_as_the_list_came_anew_picks_nothing(app: &mut TestAppContext) {
+    let (root, cx) = window(app, unset());
+    let sent = hub(&root, cx, DEFAULTS);
+    open_defaults(&root, cx);
+    press(&root, cx, "claude-model");
+    let opus = at(cx, "claude-model-option-opus").center();
+    cx.simulate_mouse_down(opus, MouseButton::Left, Modifiers::none());
+    list_models(&root, cx, &["sonnet", "opus", "haiku"]);
+    settle(&root, cx);
+    cx.simulate_mouse_up(opus, MouseButton::Left, Modifiers::none());
+    settle(&root, cx);
+    at(cx, "claude-model-list");
+    press(&root, cx, "claude-model-option-haiku");
+    assert_eq!(told(sent()), json!({"type": "defaultModel.set", "model": "haiku"}));
+}
+
 #[gpui::test]
 fn c4_the_names_of_the_agents_and_of_their_models_find_the_defaults(app: &mut TestAppContext) {
     let (root, cx) = window(app, unset());
