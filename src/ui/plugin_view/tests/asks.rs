@@ -279,7 +279,7 @@ fn what_a_view_closed_since_asks_leaves_the_person_where_they_are() {
         let (written, mut app) = written();
         let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
         let event = in_panel(&root, how, &sent, cx);
-        root.update(cx, |root, cx| root.go(Route::Settings, cx));
+        root.update(cx, |root, cx| root.go(Route::Plugins, cx));
         redraw(&root, cx);
         written.clear();
         let actions = json!([
@@ -296,7 +296,7 @@ fn what_a_view_closed_since_asks_leaves_the_person_where_they_are() {
         asks(&root, how, &event, actions, cx);
         assert!(written.drew("worktree を消しました"), "{how:?}");
         assert!(!written.drew("元に戻す"), "{how:?}");
-        assert_eq!(route(&root, cx), Route::Settings, "{how:?}");
+        assert_eq!(route(&root, cx), Route::Plugins, "{how:?}");
     }
 }
 
@@ -373,10 +373,49 @@ fn what_the_plugin_opened_itself_does_not_count_as_leaving() {
     asks(&root, How::Later, &wire, home.clone(), cx);
     assert_eq!(route(&root, cx), Route::Home);
     // Closed now, with nothing done in it.
-    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    root.update(cx, |root, cx| root.go(Route::Plugins, cx));
     redraw(&root, cx);
     asks(&root, How::Later, &wire, home, cx);
-    assert_eq!(route(&root, cx), Route::Settings);
+    assert_eq!(route(&root, cx), Route::Plugins);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (3): the settings are a place the person went to, though they open over the view, which stays:
+/// what it asks, also with nothing done in it, neither closes them nor changes what is under them.
+#[test]
+fn what_a_view_asks_leaves_the_settings_over_it() {
+    let home = json!({"type": "open-gasho", "name": "home"});
+    for pressed in [Some(How::Answer), Some(How::Later), None] {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
+        let of = if let Some(how) = pressed {
+            in_panel(&root, how, &sent, cx)
+        } else {
+            root.update(cx, |root, cx| {
+                root.open_panel(SidePanel::Plugin(plugin_at("panel", &[])), cx);
+            });
+            redraw(&root, cx);
+            let wire = next_of(&sent, "plugin.view.render");
+            draws(&root, &wire, tree("p", &[]), cx);
+            wire
+        };
+        root.update(cx, |root, cx| root.go(Route::Settings, cx));
+        redraw(&root, cx);
+        let actions = json!([home, {"type": "close-panel"}]);
+        asks(&root, pressed.unwrap_or(How::Later), &of, actions, cx);
+        assert!(
+            root.read_with(cx, |root, _| root.settings_modal_open()),
+            "{pressed:?}: the settings stay open"
+        );
+        assert_eq!(route(&root, cx), on_session("m1", "s1"), "{pressed:?}");
+        let there = SidePanel::Plugin(plugin_at("panel", &[]));
+        assert_eq!(panel(&root, cx), there, "{pressed:?}");
+
+        // They are where they were once they closed them.
+        root.update(cx, |root, cx| root.close_settings(cx));
+        redraw(&root, cx);
+        asks(&root, How::Later, &of, json!([home]), cx);
+        assert_eq!(route(&root, cx), Route::Home, "{pressed:?}");
+    }
 }
 
 /// 4rtofl/Gasho.GPUI#861 (3): a session whose id /clear changed is where the person was.

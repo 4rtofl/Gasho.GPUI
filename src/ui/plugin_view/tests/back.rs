@@ -237,7 +237,7 @@ fn what_waited_to_be_sent_comes_from_where_it_was_pressed(app: &mut TestAppConte
     }
     assert_eq!(event(&sent)["event"]["action"], "a");
     quiet(&sent);
-    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    root.update(cx, |root, cx| root.go(Route::Plugins, cx));
     redraw(&root, cx);
     let waited = event(&sent);
     assert_eq!(waited["event"]["action"], "b", "sent as the view closes");
@@ -248,7 +248,7 @@ fn what_waited_to_be_sent_comes_from_where_it_was_pressed(app: &mut TestAppConte
         cx,
     );
     redraw(&root, cx);
-    assert_eq!(route(&root, cx), Route::Settings);
+    assert_eq!(route(&root, cx), Route::Plugins);
 }
 
 /// 4rtofl/Gasho.GPUI#861 (3): what the plugin itself opened meanwhile is no place the person went to.
