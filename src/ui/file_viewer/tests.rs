@@ -2449,24 +2449,53 @@ mod window {
         let at_the_end = tab_until(&root, cx, |at| at.starts_with("viewer:file-viewer-book-0-1-"));
         redraw(&root, cx);
         let id = at_the_end.trim_start_matches("viewer:").to_owned();
-        let assert_in_view = |cx: &mut VisualTestContext| {
+        let is_in_view = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| {
                 let stop = root.detail_ref().unwrap().viewer_stops.stop(id.clone(), cx);
                 let view = stop.within.as_ref().expect("the chapter scrolls").bounds();
-                let link = stop.bounds();
-                assert!(
-                    view.left() <= link.left() && link.right() <= view.right(),
-                    "{link:?} in {view:?}"
-                );
-            });
+                view.left() <= stop.bounds().left() && stop.bounds().right() <= view.right()
+            })
         };
-        assert_in_view(cx);
+        assert!(is_in_view(cx));
         tab_until(&root, cx, |at| at.starts_with("viewer:file-viewer-book-0-203-"));
         redraw(&root, cx);
         assert!(!drawn(cx, "file-viewer-book-part 0 1"), "it is far above the view");
         wheel(&root, cx, -10_000_000.);
         assert!(drawn(cx, "file-viewer-book-part 0 1"));
-        assert_in_view(cx);
+        assert!(is_in_view(cx));
+        // A chapter gone to is shown from its start, down and across.
+        click(&root, cx, "file-viewer-book-entry 章 2");
+        assert!(drawn(cx, "file-viewer-book-part 1 0"));
+        click(&root, cx, "file-viewer-book-entry 章 1");
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-book-part 0 1"));
+        assert!(!is_in_view(cx), "the table is at its start");
+    }
+
+    // As in a browser: the keys go on from the link pressed.
+    #[test]
+    fn a_link_of_a_chapter_has_the_keys_once_it_is_pressed() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let chapter: String = (0..3)
+                .map(|i| format!(r#"<p><a href="https://example.com/{i}">{i} 番目</a>の段落</p>"#))
+                .collect();
+            book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        let second = tab_until(&root, cx, |at| at.starts_with("viewer:file-viewer-book-0-1-"));
+        tab_until(&root, cx, |at| at == "viewer:book-previous");
+        redraw(&root, cx);
+        let link = root.read_with(cx, |root, cx| {
+            let id = second.trim_start_matches("viewer:").to_owned();
+            root.detail_ref().unwrap().viewer_stops.stop(id, cx).bounds()
+        });
+        cx.simulate_click(link.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/1"));
+        assert_eq!(at(&root, cx), second);
+        tab(&root, cx, false);
+        assert!(at(&root, cx).starts_with("viewer:file-viewer-book-0-2-"));
     }
 
     // Its headings turn out higher than told, and its end further down than the bar has it.
