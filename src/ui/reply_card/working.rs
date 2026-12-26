@@ -173,6 +173,7 @@ pub(super) fn render(
                 .children(background_list(&turn.key, live, "バックグラウンドで実行中", drawn, cx)),
         )
         .children(body)
+        .children(drawn.end_of(turn, cx))
         .into_any_element()
 }
 

@@ -5,7 +5,10 @@
 //! The host of the views of plugins of plugin API 2 in Gasho Canary (the trial feature wasm-plugins,
 //! 4rtofl/Gasho.Epic#1177): any number of them open at once, each a gpui view of its own ([`PluginView`]) with its tree,
 //! what the person did in it, its fields and its focus, drawn again by itself alone. gasho-gpui's screens put them where
-//! gasho-plugin.json `wasm.contributes` says; the bubble of a reply's text picked ([`bubble`]) is the first such place.
+//! gasho-plugin.json `wasm.contributes` says: the bubble of a reply's text picked ([`bubble`]), the panel beside a
+//! session and the tabs of a worktree ([`panels`]), the plugins' pages and settings ([`pages`]), the tiles of the home
+//! ([`tiles`]), and the ends of the latest reply and of the conversation ([`ends`]). What a plugin adds to the sidebar's
+//! list of the sessions is no view, but a tree that is read ([`list`]).
 //!
 //! A place of the screen:
 //!
@@ -24,15 +27,27 @@
 //!      is around it is right (a card in the conversation), [`fitted`], as high as what it shows;
 //! 4. closes it once it is no longer shown: [`Root::close_plugin_view`] (its part is told, `plugin.view.close`).
 //!
+//! What a view holds of the app's own (terminals, a conversation, the rows of sessions and worktrees) is in `embeds.rs`.
+//!
 //! What a handler asks of the screen is done in `screen.rs`: a place that is where one of `ScreenAction` leads fills in
-//! its arm there. The keys: a view's buttons and fields are reached by Tab where the place is, Esc closes the bubble, and
-//! a list open in a view first ([`PluginView::close_inner`]).
+//! its arm there. The keys: a view's buttons and fields are reached by Tab where the place is, Esc closes the bubble
+//! or the panel, and a list open in a view first ([`PluginView::close_inner`]).
 
 mod bubble;
+#[cfg(all(test, target_os = "linux"))]
+mod embed_tests;
+mod embeds;
+pub(super) mod ends;
 mod layer;
+pub(super) mod list;
+pub(super) mod pages;
+mod panels;
+#[cfg(all(test, target_os = "linux"))]
+mod part_tests;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
+pub(super) mod tiles;
 mod view;
 
 /// The app parts of the plugins, and their answers.
@@ -82,19 +97,30 @@ struct Held {
     view: Entity<PluginView>,
     /// Its fields, which the screen knows the keys may be in ([`Views::fields`]).
     fields: Vec<Entity<TextInput>>,
+    /// What it holds of the app's own.
+    embeds: embeds::Held,
     _said: Subscription,
 }
+
+/// The buttons and the tabs that open the views of their places, and what is drawn around them.
+pub(super) use panels::{buttons, heading, panel, tab_page, tabs};
 
 /// The plugins' views open on the screen, by instance, and what draws them.
 #[derive(Default)]
 pub(super) struct Views {
     open: HashMap<String, Held>,
     asked: HashMap<String, Asked>,
+    /// What was sent to sessions from them.
+    sends: embeds::Sends,
     /// How many were opened, for their instances.
     opened: u64,
     apps: app::Apps,
     bubble: bubble::Bubble,
+    pages: pages::Pages,
     toasts: screen::Toasts,
+    places: panels::Places,
+    ends: ends::Ends,
+    pub(super) list: list::SessionList,
     layer: Option<Entity<Layer>>,
 }
 
@@ -112,9 +138,16 @@ impl Views {
         self.open.values().flat_map(|held| &held.fields)
     }
 
+    /// The text picked in one of the views: of one, as a press in one lets go of what was picked in the others.
+    pub(super) fn picked_text(&self, cx: &App) -> Option<String> {
+        self.all().find_map(|view| view.read(cx).picked_text())
+    }
+
     /// Whether a view open, or the bubble, has the focus.
     pub(super) fn focused(&self, window: &Window, cx: &App) -> bool {
-        self.bubble.focused(window, cx) || self.all().any(|view| view.read(cx).focused(window, cx))
+        self.bubble.focused(window, cx)
+            || self.pages.focused(window)
+            || self.all().any(|view| view.read(cx).focused(window, cx))
     }
 
     /// What draws the views over [`Root`], once one was opened.
@@ -135,9 +168,13 @@ impl Views {
 
     /// [`Root`] is being drawn again, which lays out again the rooms it still keeps ([`room`]).
     pub(super) fn forget_rooms(&self, cx: &App) {
-        for view in self.all() {
-            view.read(cx).room.forget();
+        for view in self.all().map(|view| view.read(cx)) {
+            // The panel's room is not in what is drawn again: it lasts as long as the panel's view.
+            if !self.places.is_panel(&view.instance) {
+                view.room.forget();
+            }
         }
+        self.pages.forget_rooms();
     }
 }
 
@@ -175,13 +212,15 @@ impl Root {
             gasho_gpui::usage::now_ms() as u64,
             live.plugin_views.opened
         );
-        let view = cx.new(|cx| PluginView::new(instance.clone(), key, label, item.clone(), open, cx));
+        let app = (self.agent.clone(), cx.weak_entity());
+        let view = cx.new(|cx| PluginView::new(instance.clone(), key, label, item.clone(), open, app, cx));
         let said = cx.subscribe(&view, Self::plugin_view_said);
         self.live_mut()?.plugin_views.open.insert(
             instance.clone(),
             Held {
                 view: view.clone(),
                 fields: Vec::new(),
+                embeds: embeds::Held::default(),
                 _said: said,
             },
         );
@@ -202,6 +241,7 @@ impl Root {
             of.as_str() != instance
         });
         leave_part(live, held.view.read(cx));
+        self.plugin_view_let_go(held.embeds, cx);
         // The field with the keys may have gone with it.
         cx.notify();
     }
@@ -277,7 +317,7 @@ impl Root {
         if kept.is_none() {
             leave_part(live, view.read(cx));
         }
-        view.update(cx, |view, cx| match kept {
+        let another = view.update(cx, |view, cx| match kept {
             Some(at) => {
                 view.parts = ViewParts { sources, at };
                 false
@@ -286,7 +326,11 @@ impl Root {
                 view.part_changed(ViewParts::new(sources), why, cx);
                 view.parts.current().is_some()
             }
-        })
+        });
+        if kept.is_none() {
+            self.plugin_view_shows(&view, cx);
+        }
+        another
     }
 
     /// Asks the part that draws the view for its tree: once more after the one on its way, if one is.
@@ -370,13 +414,15 @@ impl Root {
             return;
         };
         let next = view.update(cx, |view, cx| view.tree_said(n, tree, cx));
-        let view = view.read(cx);
         if let Some(held) = live.plugin_views.open.get_mut(instance) {
-            held.fields = view.fields();
+            held.fields = view.read(cx).fields();
         }
         if next == Next::OtherPart {
-            live.plugin_views.apps.close(&view.key.plugin, instance);
+            live.plugin_views.apps.close(&view.read(cx).key.plugin, instance);
         }
+        let holds = view.read(cx).held();
+        self.plugin_view_holds(instance, holds, cx);
+        self.plugin_view_shows(&view, cx);
         if next != Next::Nothing {
             self.draw_plugin_view(instance, cx);
         }
@@ -390,12 +436,15 @@ impl Root {
         match said {
             Said::Events => self.send_plugin_events(&instance, cx),
             Said::Again => self.draw_plugin_view(&instance, cx),
+            Said::Resized => self.follow_end_of(&view, cx),
+            Said::Errand(errand) => self.plugin_errand(&view, errand.clone(), cx),
             Said::Ask(asked) => {
                 if self
                     .live_mut()
                     .is_some_and(|live| live.plugin_views.get(&instance).is_some())
                 {
-                    self.open_dialog(Dialog::PluginButton(asked.clone()), cx);
+                    let over = self.over_plugin_detail();
+                    self.open_dialog(Dialog::PluginButton(PluginButtonAsk { over, ..asked.clone() }), cx);
                 }
             }
         }
@@ -486,6 +535,8 @@ impl Root {
     /// that had none, goes to one that does.
     pub(super) fn plugin_views_changed(&mut self, cx: &mut Context<Self>) {
         let started_again = self.app_parts_changed();
+        self.session_list_changed(cx);
+        self.plugin_pages_changed(cx);
         let Some(live) = self.live_mut() else { return };
         let views: Vec<_> = live.plugin_views.all().cloned().collect();
         for view in views {
@@ -502,10 +553,12 @@ impl Root {
             }
         }
         self.bubble_items_changed(cx);
+        self.embeds_changed(cx);
     }
 
     /// The connection to gasho-hub ended: no answer comes to what was asked of it, nor to the app parts' calls.
     pub(super) fn plugin_views_lost(&mut self, cx: &mut Context<Self>) {
+        self.session_list_lost();
         let Some(live) = self.live_mut() else { return };
         live.plugin_views.asked.clear();
         live.plugin_views.apps.connection_lost();
@@ -514,6 +567,7 @@ impl Root {
                 view.update(cx, |view, cx| view.connection_lost(cx));
             }
         }
+        self.plugin_sends_lost(cx);
     }
 
     /// The connection came back. gasho-hub forgot the views of the one before: their next render makes each of them
@@ -521,6 +575,8 @@ impl Root {
     pub(super) fn plugin_views_connected(&mut self, cx: &mut Context<Self>) {
         self.plugin_views_lost(cx);
         self.draw_plugin_views(|view| view.parts.current() != Some(&Source::App), cx);
+        self.sync_talks(cx);
+        self.ask_session_list(cx);
     }
 
     /// Draws again the views `which` says.
@@ -546,6 +602,9 @@ impl Root {
 
     /// What gasho-hub said that is the plugins' views': whether it was.
     pub(super) fn plugin_view_message(&mut self, message: &HubToClient, cx: &mut Context<Self>) -> bool {
+        if self.session_list_message(message, cx) {
+            return true;
+        }
         // Of a daemon part on a working server, or of the hub part.
         let source = |machine: &Option<String>| machine.clone().map_or(Source::Hub, Source::Daemon);
         let Some(live) = self.live_mut() else { return false };
@@ -608,7 +667,8 @@ impl Root {
         }
     }
 
-    /// Esc: closes the list open in the view that has the keys, or else the bubble. Whether it did.
+    /// Esc: closes the list open in the view that has the keys, or else the bubble, or else the panel with the keys, or the
+    /// panel beside a plugin's page. Whether it did.
     pub(super) fn escape_plugin_views(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let Some(views) = self.plugin_views() else {
             return false;
@@ -617,7 +677,10 @@ impl Root {
         let keyed = (views.all().find(|view| view.read(cx).focused(window, cx)))
             .or(bubble)
             .cloned();
-        keyed.is_some_and(|view| view.update(cx, |view, cx| view.close_inner(cx))) || self.close_bubble(cx)
+        keyed.is_some_and(|view| view.update(cx, |view, cx| view.close_inner(cx)))
+            || self.close_bubble(cx)
+            || self.escape_plugin_panel(window, cx)
+            || (!self.keys_owned() && self.close_page_panel(cx))
     }
 
     /// What had the keys in a view is no longer drawn (a button its new tree has not): the view around it takes them.
@@ -641,7 +704,8 @@ impl Root {
             return true;
         }
         let held = views.all().find(|view| view.read(cx).holds_lost_focus(window));
-        let Some(focus) = held.map(|view| view.read(cx).focus.clone()) else {
+        let around = (self.panel_over_focused(window, cx)).or_else(|| held.map(|view| view.read(cx).focus.clone()));
+        let Some(focus) = around else {
             return false;
         };
         if !self.focus.contains(&focus, window) {
