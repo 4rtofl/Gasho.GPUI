@@ -5,6 +5,8 @@
 //! What a plugin does by a session since plugin API 2.2, `end-terminal` and `send-input`, the images its host gave a
 //! tree, and what fails once its view is closed (4rtofl/Gasho.GPUI#861, 1, 9 and 11), in a window.
 
+use gasho_gpui::state::RESULT_LOST;
+use gasho_gpui::ws;
 use gpui::{Image, ImageFormat};
 
 use super::super::super::MediaEntry;
@@ -95,6 +97,26 @@ fn a_plugin_sends_to_a_session(app: &mut TestAppContext) {
     assert_eq!(sent(), None);
     let (why, error) = notices(&root, cx).pop().unwrap();
     assert!(error && why.contains("権限がありません"), "{why}");
+}
+
+/// 4rtofl/Gasho.GPUI#861 (19): one the connection ended before the answer of may have been sent: the person is not told
+/// that it was not.
+#[gpui::test]
+fn a_message_of_a_plugin_s_with_no_answer_may_have_been_sent(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let view = showing(&root, &sent, tree("画面", &[]), cx);
+    let send = json!([{"type": "send-input", "machine": "m1", "sessionId": "s2", "text": "進めて"}]);
+    asks(&root, &view, send, cx);
+    next(&sent, "session.input");
+    root.update(cx, |root, cx| {
+        root.ws_event(ws::Event::Reconnecting { error: String::new() }, cx);
+    });
+    redraw(&root, cx);
+    let told = [(RESULT_LOST.to_owned(), true)];
+    assert_eq!(notices(&root, cx), told);
+    root.update(cx, |root, cx| root.ws_event(ws::Event::Connected, cx));
+    redraw(&root, cx);
+    assert_eq!(notices(&root, cx), told, "told once");
 }
 
 /// 4rtofl/Gasho.GPUI#861 (9): an image the host of plugins gave shows as any other, and one that cannot be read says its

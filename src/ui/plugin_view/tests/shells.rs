@@ -5,9 +5,11 @@
 //! The keys of the terminals in the plugins' views (4rtofl/Gasho.GPUI#853, 8): typed in as they come to a panel the
 //! person opened, as the session goes on after /clear, and not once the person types elsewhere.
 
-use super::super::super::touch;
+use super::super::super::builtin_plugins::TERMINAL_TEST;
+use super::super::super::{SidePanel, touch};
 use super::super::embed_tests::{self, next};
-use super::super::part_tests::{self, part};
+use super::super::part_tests::{self, part, showing};
+use super::super::typing_tests;
 use super::pages::view_of;
 use super::panels::{on_session, placed, route, screen};
 use super::questions::{asks_a_question, leaves_unanswered};
@@ -52,6 +54,11 @@ fn shell(revision: u32, id: &str) -> Value {
         json!({"session": session})
     };
     part("t", "terminal", val)
+}
+
+/// The field `key`, to be typed in at once.
+fn at_once(key: &str) -> Value {
+    typing_tests::field(key, json!({"autofocus": true}))
 }
 
 /// The shell of the terminal drawn for the session `id` opens, as `terminal`.
@@ -265,4 +272,80 @@ fn a_question_does_not_take_the_keys_from_a_terminal(app: &mut TestAppContext) {
     redraw(&root, cx);
     assert!(in_terminal(&root, cx));
     leaves_unanswered(&root, cx);
+}
+
+/// 4rtofl/Gasho.GPUI#853 (15): nor does a field to be typed in at once that appears take the keys from the terminal.
+#[gpui::test]
+fn a_field_that_appears_does_not_take_the_keys_from_a_terminal(app: &mut TestAppContext) {
+    let (root, cx, sent) = with_shells(app);
+    let first = opens(&root, &sent, cx);
+    has(&root, &first, 2, &[shell(2, "s1")], cx);
+    shell_opens(&root, &sent, ("s1", "t1"), cx);
+    cx.simulate_input("a");
+    assert_eq!(typed(&sent), ("t1".into(), "a".into()));
+
+    let view = view_of(&root, &first, cx);
+    invalidate(&root, &view, cx);
+    let again = next(&sent, "plugin.view.render");
+    has(&root, &again, 2, &[shell(2, "s1"), at_once("f")], cx);
+    redraw(&root, cx);
+    cx.simulate_input("b");
+    assert_eq!(typed(&sent), ("t1".into(), "b".into()));
+    assert_eq!(typing_tests::typed(&view, "f", cx), "");
+}
+
+/// So with the terminal of the app's own, beside the conversation.
+#[gpui::test]
+fn a_field_that_appears_does_not_take_the_keys_from_the_app_s_terminal(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = showing(&root, &sent, tree("画面", &[]), cx);
+    root.update_in(cx, |root, window, cx| root.open_terminal(TERMINAL_TEST, window, cx));
+    redraw(&root, cx);
+    assert!(in_terminal(&root, cx));
+    invalidate(&root, &view, cx);
+    has(&root, &next(&sent, "plugin.view.render"), 2, &[at_once("f")], cx);
+    redraw(&root, cx);
+    assert!(in_terminal(&root, cx));
+    assert!(!typing_tests::focused(&view, "f", cx));
+}
+
+/// One that comes with a terminal, neither typed in before, has the keys.
+#[gpui::test]
+fn a_field_that_comes_with_a_terminal_is_typed_in(app: &mut TestAppContext) {
+    let (root, cx, sent) = with_shells(app);
+    let first = opens(&root, &sent, cx);
+    has(&root, &first, 2, &[shell(2, "s1"), at_once("f")], cx);
+    redraw(&root, cx);
+    let view = view_of(&root, &first, cx);
+    assert!(typing_tests::focused(&view, "f", cx) && !in_terminal(&root, cx));
+}
+
+/// 4rtofl/Gasho.GPUI#853 (14): nor does a panel that a plugin opens.
+#[gpui::test]
+fn a_panel_a_plugin_opens_does_not_take_the_keys_from_a_terminal(app: &mut TestAppContext) {
+    let (root, cx, sent) = with_shells(app);
+    let mut plugin = placed("p", on_m1());
+    plugin["manifest"]["wasm"]["permissions"] = json!(["terminal"]);
+    plugin["manifest"]["wasm"]["contributes"]["answerSelection"] = json!([{"id": "v", "label": "p の画面"}]);
+    root.update(cx, |root, _| {
+        root.live_mut().unwrap().machines.plugins = serde_json::from_value(json!([plugin])).unwrap();
+    });
+    let view = in_bubble(&root, "p", cx);
+    has(&root, &next(&sent, "plugin.view.render"), 2, &[shell(2, "s1")], cx);
+    shell_opens(&root, &sent, ("s1", "t1"), cx);
+    let host = cx.debug_bounds("terminal-host").expect("the terminal is drawn");
+    part_tests::click(&root, host, cx);
+    assert!(in_terminal(&root, cx));
+
+    let key = view.read_with(cx, |view, _| view.key.clone());
+    let open = json!({"type": "open-panel", "panel": "more", "params": {}});
+    root.update(cx, |root, cx| root.do_on_screen(&key, &[open], cx));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    assert!(root.read_with(
+        cx,
+        |root, _| matches!(&root.panel, SidePanel::Plugin(at) if at.id == "more")
+    ));
+    cx.simulate_input("l");
+    assert_eq!(typed(&sent), ("t1".into(), "l".into()));
 }

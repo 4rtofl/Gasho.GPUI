@@ -353,3 +353,19 @@ impl Root {
             .collect()
     }
 }
+
+#[cfg(all(test, target_os = "linux"))]
+impl Root {
+    /// The app parts run from now on, with their files in `dir` and their components got by `fetch`.
+    pub(super) fn app_parts_for_test(&mut self, dir: &std::path::Path, fetch: app_part::Fetch) -> Arc<AppParts> {
+        let parts = Arc::new(AppParts::new(AppPartOptions {
+            cache_dir: dir.join("components"),
+            data_dir: dir.join("data"),
+            fetch,
+            hub: Arc::new(UiHub(mpsc::unbounded().0)),
+        }));
+        let live = self.live_mut().expect("the tests' window is connected");
+        live.plugin_views.apps.parts = Some(parts.clone());
+        parts
+    }
+}

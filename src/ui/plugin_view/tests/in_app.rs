@@ -5,6 +5,11 @@
 //! The views that this app draws with their plugin's app part (4rtofl/Gasho.GPUI#853), with no part to run here: what its
 //! host says is said by the test, and each view starts from the tree its daemon part drew.
 
+use std::sync::{Mutex, mpsc};
+use std::time::{Duration, Instant};
+
+use gasho_gpui::app_part::{AppParts, PartStatus};
+
 use super::super::super::plugin_tree_view::Act;
 use super::super::app::Said;
 use super::super::part_tests::part;
@@ -182,4 +187,115 @@ fn an_app_part_that_ended_is_told_again_what_the_person_made_of_its_view() {
     draws(&root, &next_of(&sent, "plugin.view.render"), shown.clone(), cx);
     checked(cx);
     quiet(&sent);
+}
+
+/// The plugin p, whose views its app part alone draws, with the component of the SHA-256 all `digit`.
+fn alone(digit: &str) -> Value {
+    let mut plugin = a_plugin("p", on_m1());
+    plugin["components"] = json!([{"part": "app", "sha256": digit.repeat(64), "size": 1}]);
+    let wasm = &mut plugin["manifest"]["wasm"];
+    wasm["app"] = json!("app.wasm");
+    wasm["contributes"]["answerSelection"][0]["parts"] = json!(["app"]);
+    plugin
+}
+
+/// The app part of [`alone`], which ends each time it starts, once the test has it do so.
+struct Falling {
+    parts: Arc<AppParts>,
+    fall: mpsc::Sender<()>,
+}
+
+impl Falling {
+    fn new(root: &Entity<Root>, cx: &mut VisualTestContext) -> Self {
+        let (fall, falls) = mpsc::channel();
+        let falls = Mutex::new(falls);
+        let parts = root.update(cx, |root, _| {
+            root.live_mut().unwrap().machines.plugins = serde_json::from_value(json!([alone("a")])).unwrap();
+            let dir = std::env::temp_dir().join(format!("gasho-gpui-falling-{}", std::process::id()));
+            root.app_parts_for_test(
+                &dir,
+                Arc::new(move |_, _| {
+                    falls.lock().unwrap().recv().ok();
+                    Err("落ちました".into())
+                }),
+            )
+        });
+        Self { parts, fall }
+    }
+
+    fn starts(&self) -> bool {
+        self.parts.status("p") == Some(PartStatus::Starting)
+    }
+
+    /// It ends, and `view` says why.
+    #[track_caller]
+    fn falls(&self, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+        assert!(self.starts());
+        self.fall.send(()).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            cx.run_until_parked();
+            let said = view.read_with(cx, |view, _| view.trouble.clone().filter(|_| !view.waits_for_tree()));
+            if !self.starts() && said.is_some() {
+                assert_eq!(said.as_deref(), Some("落ちました"));
+                return;
+            }
+            assert!(Instant::now() < until, "it did not end, or it starts again");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// A working server tells that the session s1, which the views are for, is called `name` now.
+fn tells(root: &Entity<Root>, name: &str, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        root.live_mut().unwrap().machines.list[0].sessions[0].name = Some(name.to_owned());
+        root.plugin_views_changed(cx);
+    });
+    cx.run_until_parked();
+}
+
+/// 4rtofl/Gasho.GPUI#853 (16): an app part that ends each time it draws is not started again by each of what the working
+/// servers tell: by one a minute. It starts at once as a view of it is opened, and in another version.
+#[test]
+fn an_app_part_that_keeps_ending_is_started_again_once_a_minute() {
+    let mut app = TestAppContext::single();
+    // It ends on its own thread.
+    app.executor().allow_parking();
+    let (root, cx, _) = window(&mut app);
+    let part = Falling::new(&root, cx);
+    let view = opened(&root, "p", cx);
+    // Told while it starts, the view is not drawn once more by a part that ended.
+    tells(&root, "0", cx);
+    part.falls(&view, cx);
+
+    tells(&root, "1", cx);
+    part.falls(&view, cx);
+    for (seconds, name) in [(0, "2"), (59, "3")] {
+        cx.executor().advance_clock(Duration::from_secs(seconds));
+        tells(&root, name, cx);
+        assert!(!part.starts(), "{name}");
+        assert!(!view.read_with(cx, |view, _| view.waits_for_tree()), "{name}");
+    }
+    cx.executor().advance_clock(Duration::from_secs(1));
+    tells(&root, "4", cx);
+    part.falls(&view, cx);
+
+    root.update(cx, |root, cx| {
+        let instance = view.read(cx).instance.clone();
+        root.close_plugin_view(&instance, cx);
+    });
+    let view = opened(&root, "p", cx);
+    part.falls(&view, cx);
+    tells(&root, "5", cx);
+    assert!(!part.starts());
+
+    root.update(cx, |root, cx| {
+        root.live_mut().unwrap().machines.plugins = serde_json::from_value(json!([alone("b")])).unwrap();
+        root.plugin_views_changed(cx);
+    });
+    cx.run_until_parked();
+    part.falls(&view, cx);
+    tells(&root, "6", cx);
+    assert!(!part.starts());
 }

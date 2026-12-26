@@ -1379,3 +1379,6 @@ mod unsent;
 
 /// The bubble over a view's message box (4rtofl/Gasho.GPUI#861).
 mod said;
+
+/// What is being written in a view's message box as the view closes (4rtofl/Gasho.GPUI#861).
+mod writing;
