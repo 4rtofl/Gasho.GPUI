@@ -32,6 +32,7 @@ use serde_json::{Map, Value, json};
 
 use super::super::anim;
 use super::super::dialogs::{PluginAsks, PluginButtonAsk};
+use super::super::focus_ring::watch_pointer;
 use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
 use super::super::markdown_view::COPIED_FOR;
@@ -2214,7 +2215,10 @@ impl Render for PluginView {
         .absolute()
         .inset_0();
         let drawn = drawn.map(|drawn| if fills { self.filled(drawn) } else { drawn });
-        let whole = div().w_full().text_color(FOREGROUND()).track_focus(&self.focus);
+        let whole = watch_pointer(div())
+            .w_full()
+            .text_color(FOREGROUND())
+            .track_focus(&self.focus);
         whole.when(fills, |whole| whole.h_full()).child(
             div()
                 .debug_selector({

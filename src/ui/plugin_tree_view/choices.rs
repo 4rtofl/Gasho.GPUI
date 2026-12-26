@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::super::dialogs::MENU_PRIORITY;
-use super::super::focus_ring::FocusRingExt;
+use super::super::focus_ring::{FocusRingExt, watch_pointer};
 use super::super::icons::icon;
 use super::super::pickers::default_badge;
 use super::super::select::{end, step};
@@ -176,7 +176,7 @@ impl Drawing {
         let list = open.map(|(at, scroll)| {
             let (act, control) = (self.act.clone(), stop.clone());
             let high = (self.window_height - px(2. * EDGE)).max(px(120.));
-            let list = div()
+            let list = watch_pointer(div())
                 .id(self.id(&format!("{what}-list"), node))
                 .debug_selector({
                     let name = format!("{what}-list-{key}");

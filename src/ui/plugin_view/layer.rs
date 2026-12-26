@@ -18,6 +18,7 @@ use gpui::{
 use web_time::Instant;
 
 use super::super::dialogs::BACKDROP;
+use super::super::focus_ring::watch_pointer;
 use super::super::parts::drawn_at;
 use super::super::plugin_tree_view::WINDOW_PRIORITY;
 use super::super::scrollbar::ScrollbarsExt;
@@ -245,7 +246,7 @@ impl Layer {
                 .border_color(border())
                 .bg(SURFACE())
                 .shadow(TwShadow::Xl2.layers()),
-            div()
+            watch_pointer(div())
                 .id(named("panel"))
                 .debug_selector(|| "plugin-dialog".into())
                 .track_focus(&showing.focus)

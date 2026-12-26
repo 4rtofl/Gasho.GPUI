@@ -16,6 +16,7 @@ use gpui::{
 };
 
 use super::super::anim::{self, HoverColorsExt, Hovered};
+use super::super::focus_ring::watch_pointer;
 use super::super::icons::icon;
 use super::super::input::TextInput;
 use super::super::scrollbar::ScrollbarsExt;
@@ -274,7 +275,7 @@ impl Drawing {
         let opener = self.kept.stops.stop(opener_of(&self.tree, id), cx);
         let (act, kept, named) = (self.act.clone(), self.kept.clone(), window_stop(&key));
         let (root, detail) = (self.root.clone(), self.in_detail.then(|| self.plugin.clone()));
-        window_look(window)
+        window_look(watch_pointer(window))
             .debug_selector(move || named)
             .track_focus(&around)
             .occlude()

@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use super::super::anim::HoverColorsExt;
+use super::super::focus_ring::watch_pointer;
 use super::super::icons::icon;
 use super::super::plugin_tree_view::named;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable};
@@ -195,7 +196,7 @@ impl Bubble {
 /// picks its text nor offers the menu again. A press anywhere out of it closes it.
 fn card(id: &'static str, focus: &FocusHandle, root: &Entity<Root>) -> gpui::Stateful<gpui::Div> {
     let root = root.downgrade();
-    div()
+    watch_pointer(div())
         .id(id)
         .debug_selector(move || id.into())
         .occlude()
