@@ -1494,11 +1494,11 @@ pub(super) mod session_tests {
         }
     }
 
-    // The message box lies over the end of a conversation shown whole, and over the last pixels of a page: a control
-    // hidden under it is not in view.
+    // The message box lies over the end of a conversation shown whole, and over the last pixels of a page, and what says
+    // that the working server is offline over the box: a control hidden under them is not in view.
     #[test]
     fn tab_brings_the_control_it_comes_to_out_from_under_the_message_box() {
-        for paged in [false, true] {
+        for (paged, online) in [(false, true), (true, true), (false, false)] {
             let mut app = TestAppContext::single();
             let links: String = (0..60)
                 .map(|i| format!("[頁 {i}](https://a.example/{i})\n\n"))
@@ -1524,16 +1524,28 @@ pub(super) mod session_tests {
                 redraw(&root, cx);
             }
             assert_eq!(cx.debug_bounds("session-page").is_some(), paged);
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list[0].connected = online;
+            });
+            redraw(&root, cx);
+            redraw(&root, cx);
+            assert_eq!(cx.debug_bounds("offline-note").is_some(), !online);
             for _ in 0..50 {
                 tab_until(&root, cx, |at| at.starts_with("session:") && at.contains("-link-"));
                 redraw(&root, cx);
                 let id = stop_at(&root, cx);
                 let (link, _) = bounds_of(&root, cx, &id);
                 let top = cx.debug_bounds("conversation").expect("the conversation").top();
-                let over = cx.debug_bounds("composer-column").expect("the message box").top();
+                let over = (cx.debug_bounds("offline-note"))
+                    .or_else(|| cx.debug_bounds("composer-column"))
+                    .expect("the message box")
+                    .top();
                 assert!(
                     link.top() >= top && link.bottom() <= over,
-                    "in pages: {paged}, {id}: {link:?} between {top:?} and {over:?}"
+                    "in pages: {paged}, online: {online}, {id}: {link:?} between {top:?} and {over:?}"
                 );
             }
         }
@@ -1618,6 +1630,9 @@ pub(super) mod session_tests {
         let donut = r#"{"component":"donut-chart","data":[{"label":"東","value":2},{"label":"西","value":1}]}"#;
         let text = format!("まとめです。\n\n```gasho-ui\n{tiles}\n```\n\n```gasho-ui\n{donut}\n```");
         let (root, cx) = session(app, true, reply(&text), json!([]));
+        // All of it in sight over the message box: scrolled, it has the button to the message over it too.
+        cx.simulate_resize(size(px(1400.), px(1600.)));
+        redraw(&root, cx);
         let gone = round_from_the_box(&root, cx, false);
         let keys: Vec<&str> = (gone.iter())
             .filter_map(|at| at.strip_prefix("session:")?.strip_suffix("-show-table"))

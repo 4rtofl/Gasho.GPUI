@@ -16,7 +16,7 @@ async-channel = "2"
 egpui = "0.3.7"
 # The cards of an agent's reply (src/reply_visual/cards.rs, src/ui/g2rusl): the language gasho-daemon checks them with,
 # at a commit of its repository. Gasho Canary's alone.
-g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "06299d525b5a81fb84579f3c00bc9411d07abd03", optional = true }
+g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "cbfd2eb12ec0f4e812a0042b0870220fe4d0fc80", optional = true }
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }

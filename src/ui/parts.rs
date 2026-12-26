@@ -1105,8 +1105,16 @@ mod tests {
                 root.detail_mut().unwrap().transcript_error = Some("見つかりません".into());
             }));
             // The message box grew: the conversation makes room for it under its end.
-            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(px(140.), cx)));
-            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(px(140.), cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(
+                px(140.),
+                true,
+                cx
+            )));
+            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(
+                px(140.),
+                true,
+                cx
+            )));
             assert!(drawn_again(&root, &drawn, cx, |root, _| root.chat_text_size += 1));
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
                 root.pending_inputs
