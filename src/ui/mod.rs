@@ -7110,6 +7110,10 @@ impl Root {
     fn open_drawer(&mut self, cx: &mut Context<Self>) {
         if self.sidebar.narrow && !self.sidebar.drawer {
             self.sidebar.drawer = true;
+            // The command palette opens it from over a file too, which would go on with the keys under it.
+            if let Some(detail) = self.detail_mut() {
+                trial::close_file(detail);
+            }
             cx.notify();
         }
     }
