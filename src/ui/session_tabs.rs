@@ -20,7 +20,7 @@
 //! earlier version of the screen) still goes among the pinned tabs, and its menu unpins it, back before the other
 //! sessions a Reaction started.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER, AMBER_200, HIGHLIGHT, alpha, overlay, rgb};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
@@ -543,7 +543,7 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, room: bool, cx: &Cont
                         .border_color(border())
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(FOREGROUND())
-                        .hover_now(move |b| if usable { b.bg(SURFACE_RAISED()) } else { b })
+                        .hover_now(move |b| if usable { b.bg(HIGHLIGHT()) } else { b })
                         .when(usable, |b| {
                             b.cursor_pointer().on_click(
                                 cx.listener(move |this, _, _, cx| {
@@ -585,16 +585,12 @@ fn dismiss_button(id: &'static str) -> Hovered<Pressed<gpui::Stateful<gpui::Div>
     icon_face(id, 24.)
         .press(0.95, Tween::TRANSITION)
         .hover_along(|b, along| {
-            b.bg(mix_oklab(
-                alpha(0xffffff, 0).into(),
-                alpha(0xffffff, 0x1a).into(),
-                along,
-            ))
-            .child(pressed_icon(icon(
-                "x",
-                14.,
-                mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along),
-            )))
+            b.bg(mix_oklab(overlay(0).into(), overlay(0x1a).into(), along))
+                .child(pressed_icon(icon(
+                    "x",
+                    14.,
+                    mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along),
+                )))
         })
 }
 
@@ -614,7 +610,7 @@ fn icon_face(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui
 
 /// [`icon_box`] under the pointer.
 fn lit_icon_box(b: gpui::StyleRefinement) -> gpui::StyleRefinement {
-    b.bg(SURFACE_RAISED()).text_color(FOREGROUND())
+    b.bg(HIGHLIGHT()).text_color(FOREGROUND())
 }
 
 /// A loader turning (`animate-spin`): [`spinning`]'s `loader-circle`.
@@ -879,22 +875,18 @@ pub(super) fn header_toggle(
         .tooltip(super::tooltip::text(label))
         .on_click(cx.listener(|this, _, _, cx| this.toggle_header(cx)))
         .hover_along(move |b, along| {
-            b.bg(mix_oklab(
-                alpha(SURFACE_RAISED(), 0).into(),
-                SURFACE_RAISED().into(),
-                along,
-            ))
-            .child(rest)
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(along)
-                    .child(lit),
-            )
+            b.bg(mix_oklab(alpha(HIGHLIGHT(), 0).into(), HIGHLIGHT().into(), along))
+                .child(rest)
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .opacity(along)
+                        .child(lit),
+                )
         })
         .keyed(&stops.stop(id, cx), act(cx, |this, _, cx| this.toggle_header(cx)))
         .button_outline()
@@ -1387,7 +1379,7 @@ fn render_tab(
                     .hover_along(move |b, along| {
                         let along = if can_close { along } else { 0. };
                         b.opacity(close_opacity + (1. - close_opacity) * along)
-                            .bg(gpui::hsla(0., 0., 1., 0.15 * along))
+                            .bg(gpui::Hsla::from(overlay(0xff)).opacity(0.15 * along))
                     })
                     .keyed_if(
                         &close_stop,
@@ -1684,7 +1676,7 @@ fn render_history(
                     .when(resuming.is_some_and(|r| r != c.session_id), |b| b.opacity(0.5))
                     .hover_now({
                         let usable = resuming.is_none();
-                        move |b| if usable { b.bg(SURFACE_RAISED()) } else { b }
+                        move |b| if usable { b.bg(HIGHLIGHT()) } else { b }
                     })
                     .when(resuming.is_none(), |b| {
                         b.cursor_pointer()
@@ -1707,7 +1699,7 @@ fn render_history(
                                     .truncate()
                                     .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
                             )
-                            .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(second)),
+                            .child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(second)),
                     )
                     .when(resuming == Some(c.session_id.as_str()), |b| {
                         b.child(loader(
@@ -2050,7 +2042,7 @@ fn render_meta(
                                 .tooltip(tooltip::text("GitHub で開く"))
                                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                                 .hover_group("meta-branch-link")
-                                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                                .hover_now(|b| b.bg(HIGHLIGHT()))
                                 .child(
                                     icon("external-link", 12., MUTED_FG())
                                         .group_hover_now("meta-branch-link", |icon| icon.text_color(FOREGROUND())),
@@ -2129,7 +2121,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                     .child(repo.path.clone()),
             )
             .when(!detail.is_empty(), |b| {
-                b.child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(detail))
+                b.child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(detail))
             })
     };
     let rows = repos.iter().enumerate().map(|(i, repo)| {
@@ -2145,7 +2137,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                 .debug_selector(move || format!("repo-pick-{i}"))
                 .rounded(px(RADIUS_LG))
                 .cursor_pointer()
-                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                .hover_now(|b| b.bg(HIGHLIGHT()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.open_url(&url);
                     this.close_popover(cx);

@@ -112,7 +112,7 @@ fn option(
                         .font_weight(FontWeight::MEDIUM)
                         .child(title.into()),
                 )
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child(note.into())),
+                .child(div().tw_text_xs().text_color(MUTED_ON_GRAY()).child(note.into())),
         )
 }
 

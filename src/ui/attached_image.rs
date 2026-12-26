@@ -19,7 +19,7 @@ use super::detail::{VIEWER_BUTTON, viewer_icon};
 use super::dock_panel::panel_button;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
-use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
+use super::theme::{MUTED_FG, RADIUS_XL, TwText, border, overlay};
 use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
 
 /// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
@@ -230,7 +230,7 @@ pub(super) fn render(
                 },
                 // Squares of 8px where the image is transparent, as gasho-web's `BOX`.
                 |bounds, _, window, _| {
-                    let squares = checkerboard(rgba(0xffffff0d), 8. * window.scale_factor());
+                    let squares = checkerboard(overlay(0x0d), 8. * window.scale_factor());
                     window.paint_quad(fill(bounds, squares).corner_radii(px(RADIUS_XL)));
                 },
             )

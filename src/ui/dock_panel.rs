@@ -14,7 +14,7 @@ use gpui::{
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
 use super::icons::icon;
 use super::theme::{
-    BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
+    BACKGROUND, FOREGROUND, HIGHLIGHT, MUTED_FG, RADIUS_LG, RADIUS_MD, TwShadow, TwText, border, border_hover, shadow,
 };
 use super::touch::ScrollsAcross as _;
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip, trial};
@@ -33,7 +33,7 @@ pub(super) const CONVERSATION_MIN: f32 = 140.;
 const DEFAULT_SHARE: f32 = 0.4;
 /// The shadow of the panel lying over the conversation (`shadow-2xl shadow-black/50`).
 pub(super) fn overlay_shadow() -> Vec<BoxShadow> {
-    TwShadow::Xl2.colored(hsla(0., 0., 0., 0.5))
+    TwShadow::Xl2.colored(shadow(hsla(0., 0., 0., 0.5)))
 }
 
 /// How the panel beside the conversation is laid out.
@@ -533,7 +533,7 @@ impl Heading {
                     .cursor_pointer()
                     .tooltip(tooltip::text(CLOSE))
                     .hover_group("panel-close")
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .child(
                         icon("x", 16., MUTED_FG()).group_hover_now("panel-close", |icon| icon.text_color(FOREGROUND())),
                     )
@@ -575,7 +575,7 @@ impl Heading {
                     .cursor_pointer()
                     .tooltip(tooltip::text(back))
                     .hover_group("top-bar-back")
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .child(
                         icon("arrow-left", 16., MUTED_FG())
                             .group_hover_now("top-bar-back", |icon| icon.text_color(FOREGROUND())),

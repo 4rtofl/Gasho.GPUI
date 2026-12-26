@@ -192,11 +192,13 @@ impl Drawing {
                             .truncate()
                             .child(title.clone()),
                     )
-                    .children(
-                        subtitle
-                            .clone()
-                            .map(|subtitle| div().tw_text_xs().text_color(MUTED_FG()).truncate().child(subtitle)),
-                    ),
+                    .children(subtitle.clone().map(|subtitle| {
+                        div()
+                            .tw_text_xs()
+                            .text_color(MUTED_ON_GRAY())
+                            .truncate()
+                            .child(subtitle)
+                    })),
             )
             .when(!trailing.is_empty(), |row| {
                 // A button in the row is pressed alone, and not the row with it.

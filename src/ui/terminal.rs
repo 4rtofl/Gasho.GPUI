@@ -6,7 +6,7 @@
 //! the shell of the session's folder in the side panel, drawn from [`Terminal`]'s screen. Keys go to the shell as they
 //! are typed (IME commits through the platform's input handler); those with ⌘ (the platform key) stay the window's.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{is_light, rgb};
 use std::{cell::Cell, cmp::Ordering, ops::Range, rc::Rc, time::Duration};
 
 use gasho_gpui::{
@@ -650,6 +650,16 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
         .into_any_element()
 }
 
+/// The colors of what is said over the terminal: of how its shell ended, and of its opening.
+/// In Light, whose grays are for a pale ground, they are Gasho's own.
+fn over_colors() -> (gpui::Rgba, gpui::Rgba) {
+    if is_light() {
+        (rgb(0xf5f5f5), rgb(0xa1a1a1))
+    } else {
+        (NEUTRAL_100(), NEUTRAL_400())
+    }
+}
+
 /// The terminal in its frame, as gasho-web's `Terminal`: a problem hides the terminal and says why; the shell's end, or
 /// the connection coming back, is said over its bottom, and while it opens, so is that.
 impl Render for Panel {
@@ -750,7 +760,7 @@ impl Render for Panel {
                                 .py_2()
                                 .bg(alpha(0x000000, 0xbf))
                                 .tw_text_xs()
-                                .text_color(NEUTRAL_100())
+                                .text_color(over_colors().0)
                                 .child(said)
                                 .when(ended, |b| b.child(retry_button(cx))),
                         )
@@ -765,7 +775,7 @@ impl Render for Panel {
                                 .px_3()
                                 .py_2()
                                 .tw_text_xs()
-                                .text_color(NEUTRAL_400())
+                                .text_color(over_colors().1)
                                 .child("開いています…"),
                         )
                     }),
@@ -1670,6 +1680,43 @@ mod tests {
         root.read_with(cx, |root, cx| {
             assert_eq!(root.terminal.as_ref().unwrap().read(cx).terminal.size(), fitted);
         });
+    }
+
+    /// Each run of the terminal's text, with its color and its ground's.
+    #[cfg(feature = "canary")]
+    fn colored(root: &Entity<Root>, cx: &VisualTestContext) -> Vec<(String, u32, u32)> {
+        root.read_with(cx, |root, cx| {
+            let panel = root.terminal.as_ref().unwrap().read(cx);
+            let screen = panel.terminal.screen();
+            super::screen_spans(screen, Bounds::default(), size(px(8.), px(16.)))
+                .into_iter()
+                .map(|span| (span.text.to_string(), span.style.fg, span.style.bg))
+                .collect()
+        })
+    }
+
+    /// Light (theme-setting) leaves the terminal dark, and what is laid over it in the colors of the dark theme.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn the_terminal_is_as_dark_in_light(app: &mut TestAppContext) {
+        use super::super::theme::{self, builtin::BuiltinTheme};
+
+        let (root, cx) = terminal_window(app, "plain\x1b[31mred\x1b[7mon red\x1b[0m");
+        let dark = colored(&root, cx);
+        assert_eq!(
+            dark,
+            [
+                ("plain".to_owned(), 0xe6e6e6, 0x16171b),
+                ("red".to_owned(), 0xf0716b, 0x16171b),
+                ("on red".to_owned(), 0x16171b, 0xf0716b),
+            ]
+        );
+        let said = super::over_colors();
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        drawn(&root, cx);
+        assert_eq!(theme::BACKGROUND(), theme::rgb(0xffffff));
+        assert_eq!(colored(&root, cx), dark);
+        assert_eq!(super::over_colors(), said);
     }
 
     // FitAddon's `proposeDimensions`, from the width and height in whole pixels: 2 columns and a row at least.

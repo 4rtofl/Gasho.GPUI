@@ -6,7 +6,7 @@
 //! right edge of the sidebar and the left edge of the panel beside the conversation. Pressed twice, it takes the pane
 //! back to its own width; with the focus, ←/→ move it by 8. A width it is let go at, or moved to by a key, is kept.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{Shade, rgb};
 use gasho_gpui::motion::Tween;
 use gpui::{
     App, Context, CursorStyle, FocusHandle, HoverListenerMode, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
@@ -24,9 +24,9 @@ const HIT_WIDTH: f32 = 6.;
 /// The line drawn along the edge (`w-0.5`).
 const LINE_WIDTH: f32 = 2.;
 /// The line under the pointer (`dark:group-hover:bg-neutral-700`).
-const LINE_HOVER: u32 = 0x404040;
+const LINE_HOVER: Shade = Shade::new(0x404040, 0xd4d4d4);
 /// The line of an edge the keyboard brought the focus to (`dark:group-focus-visible:bg-neutral-600`).
-const LINE_FOCUS: u32 = 0x525252;
+const LINE_FOCUS: Shade = Shade::new(0x525252, 0xa1a1a1);
 const TIP: &str = "ドラッグで幅を変える（ダブルクリックで元の幅）";
 
 /// A pane whose edge changes its width.

@@ -7,8 +7,8 @@
 //! with `gasho-daemon automation`), a switch to pause or resume each, and what they started or let pass, in a table as
 //! gasho-web's `DataTable` draws it. gasho-daemon keeps them and runs them; this screen only shows them and pauses them.
 
-use crate::ui::theme::rgb;
 use crate::ui::theme::{NEUTRAL_100, NEUTRAL_200};
+use crate::ui::theme::{Shade, overlay, rgb, shadow};
 use crate::ui::theme::{Tint, alpha};
 use crate::ui::touch::ScrollsDown as _;
 use std::collections::HashMap;
@@ -27,7 +27,7 @@ use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, Window, div,
-    hsla, point, prelude::*, px, rgba,
+    hsla, point, prelude::*, px,
 };
 
 use super::anim::{self, HoverColorsExt};
@@ -61,12 +61,12 @@ const ROW_SLIDE: DurationSpring = DurationSpring::new(0.55, 0.04);
 
 /// `DataTable`'s `hairline` and `ring` in the dark: white at 7%.
 fn hairline() -> gpui::Rgba {
-    rgba(0xffffff12)
+    overlay(0x12)
 }
 
 /// `text-neutral-100`, `-200`.
-/// `bg-surface/40`.
-const SURFACE_40: u32 = 0x12121266;
+/// `--surface`, at 40% as a ground (`bg-surface/40`).
+const SURFACE_40: Shade = Shade::new(0x121212, 0xfafafa);
 
 /// The column the runs are sorted by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +124,7 @@ impl Automations {
         let search = cx.new(|cx| {
             TextInput::new(false, "", "自動処理の名前や出来事で絞る", cx)
                 .search()
+                .on_gray()
                 .pass_tab()
         });
         cx.observe(&search, |this, _, cx| {
@@ -466,7 +467,7 @@ fn note_box(text: &'static str) -> Div {
         .rounded(px(RADIUS_2XL))
         .border_1()
         .border_color(border())
-        .bg(rgba(SURFACE_40))
+        .bg(alpha(SURFACE_40, 0x66))
         .p_4()
         .tw_text_sm()
         .text_color(MUTED_FG())
@@ -557,7 +558,7 @@ fn automation_card(
         .rounded(px(RADIUS_2XL))
         .border_1()
         .border_color(border())
-        .bg(rgba(SURFACE_40))
+        .bg(alpha(SURFACE_40, 0x66))
         .p_4()
         .child(
             div()
@@ -791,9 +792,9 @@ fn table(
                 .pl_3()
                 .pr_3()
                 .rounded(px(RADIUS_XL))
-                .bg(rgba(0xffffff0d))
+                .bg(overlay(0x0d))
                 .text_size(px(13.5))
-                .child(icon("search", 16., rgb(0xa3a3a3)))
+                .child(icon("search", 16., rgb(Shade::new(0xa3a3a3, 0x737373))))
                 .child(div().flex_1().min_w_0().child(page.search.clone())),
         )
         .child(
@@ -867,8 +868,8 @@ fn table(
                     .flex()
                     .items_center()
                     .rounded(px(RADIUS_XL))
-                    .bg(rgba(0xffffff12))
-                    .hover_now(|s| s.bg(rgba(0xffffff1c)))
+                    .bg(overlay(0x12))
+                    .hover_now(|s| s.bg(overlay(0x1c)))
                     .cursor_pointer()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(NEUTRAL_200())
@@ -970,7 +971,7 @@ fn table_header(page: &Automations, scrolled: bool, reactions: bool, cx: &Contex
         .bg(alpha(BACKGROUND(), 0xe6))
         .when(scrolled, |b| {
             b.shadow(vec![BoxShadow {
-                color: hsla(0., 0., 0., 0.25),
+                color: shadow(hsla(0., 0., 0., 0.25)),
                 offset: point(px(0.), px(8.)),
                 blur_radius: px(16.),
                 spread_radius: px(-12.),
@@ -1066,7 +1067,7 @@ fn card_header(page: &Automations, reactions: bool, cx: &Context<Root>) -> Div {
                 .items_center()
                 .justify_center()
                 .rounded(px(RADIUS_XL))
-                .bg(rgba(0xffffff0d))
+                .bg(overlay(0x0d))
                 .when(!sorted, |b| b.opacity(0.4))
                 .when(sorted, |b| {
                     b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
@@ -1076,7 +1077,7 @@ fn card_header(page: &Automations, reactions: bool, cx: &Context<Root>) -> Div {
                         cx.notify();
                     }))
                 })
-                .child(sort_icon(page.sort.map(|(_, d)| d), 0xd4d4d4)),
+                .child(sort_icon(page.sort.map(|(_, d)| d), Shade::new(0xd4d4d4, 0x404040))),
             &page.stops.get("sort-way", cx),
         ))
 }
@@ -1252,7 +1253,7 @@ fn run_row(
         .items_center()
         .min_h(px(60.))
         .bg(BACKGROUND())
-        .hover_now(|s| s.bg(rgba(0xffffff06)))
+        .hover_now(|s| s.bg(overlay(0x06)))
         .when(!last, |b| b.border_b_1().border_color(hairline()))
         .text_size(px(13.5))
         .text_color(NEUTRAL_300())

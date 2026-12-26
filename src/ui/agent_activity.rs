@@ -13,7 +13,7 @@
 //! What it holds is told by [`Activity`]; whether it is open, which steps are, and whether the earlier ones show, is
 //! kept by the card it is in ([`super::reply_card`]), which its presses go to.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, alpha, overlay, rgb};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -22,7 +22,7 @@ use egpui::{
     AgentActivityIndicator, AgentActivityItemData,
 };
 use gasho_gpui::motion::Spring;
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::Root;
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, motion_reduced};
@@ -344,7 +344,7 @@ fn colors(c: &mut AIAgentActivityColors) {
     c.success_background = alpha(EMERALD, 0x26).into();
     c.error = DESTRUCTIVE().into();
     c.error_background = alpha(RED_500, 0x33).into();
-    c.cancelled_border = rgba(0xffffff14).into();
+    c.cancelled_border = overlay(0x14).into();
     c.chevron = alpha(MUTED_FG(), 0x99).into();
     c.chevron_hover = FOREGROUND().into();
 }
@@ -448,8 +448,8 @@ fn step_parts(key: &str, parts: &[Part], picks: &TextPicks, scale: f32) -> Div {
                         .p(px(10.))
                         .rounded(px(RADIUS_LG))
                         .border_1()
-                        .border_color(rgba(0xffffff0a))
-                        .bg(alpha(SURFACE_RAISED(), 0x80)),
+                        .border_color(overlay(0x0a))
+                        .bg(alpha(HIGHLIGHT(), 0x80)),
                 )
         }))
 }

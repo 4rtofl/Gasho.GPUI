@@ -7,7 +7,7 @@
 //! a folder or clone a repository into the chosen one first, and Claude Code's question whether to trust the folder.
 //! Tab goes through all of them in the order they show (gasho-web's form is all HTML controls).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER, AMBER_100, AMBER_200, HIGHLIGHT, alpha, rgb, soft, well};
 use std::rc::Rc;
 
 use gasho_gpui::folders::{
@@ -547,14 +547,14 @@ fn render_form(
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(if on { border_hover() } else { border() })
-                    .when(on, |b| b.bg(SURFACE_RAISED()))
+                    .when(on, |b| b.bg(HIGHLIGHT()))
                     .tw_text_xs()
                     .text_color(rgb(if on { FOREGROUND() } else { MUTED_FG() }))
                     .when(!enabled, |b| b.opacity(0.5))
                     .when(enabled, |b| b.cursor_pointer())
                     .hover_now(move |b| {
                         if enabled {
-                            b.bg(SURFACE_RAISED()).text_color(FOREGROUND())
+                            b.bg(HIGHLIGHT()).text_color(FOREGROUND())
                         } else {
                             b
                         }
@@ -805,7 +805,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
                         .child("このフォルダーは、まだ Claude Code に信頼されていません"),
                 ),
         )
-        .child(div().font_family(MONO).tw_text_xs().text_color(alpha(AMBER_100, 0xcc)).child(mono_text(cwd.to_owned())))
+        .child(div().font_family(MONO).tw_text_xs().text_color(faint(AMBER_100, 0xcc)).child(mono_text(cwd.to_owned())))
         .child(text(
             "信頼すると、Claude Code はこのフォルダーのファイルを読み書きし、コマンドを実行できるようになります。フォルダーの中の設定（.claude/settings.json の許可や hooks など）も使われます。自分で作ったものや、よく知っているリポジトリだけを信頼してください。信頼したことは Claude Code に保存され、次からは確かめません。",
         ).debug_selector(|| "confirm-says".into()))
@@ -827,7 +827,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
                             .px_2()
                             .py(px(6.))
                             .rounded(px(RADIUS_SM))
-                            .bg(gpui::rgba(0x00000033))
+                            .bg(well(0x33))
                             .tw_text_xs()
                             .text_color(alpha(AMBER_50, 0xe6))
                             .child(w.clone())
@@ -837,7 +837,7 @@ fn render_trust(cwd: &str, warnings: &[String], enabled: bool, drawn: &Drawn) ->
         .child(
             div()
                 .tw_text_xs()
-                .text_color(alpha(AMBER_100, 0xb3))
+                .text_color(faint(AMBER_100, 0xb3))
                 .child("フォルダーの .mcp.json に MCP サーバーがあっても、Gasho は有効にしません（使わない設定にして起動します）。"),
         )
         .child(

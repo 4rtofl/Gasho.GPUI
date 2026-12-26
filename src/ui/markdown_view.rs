@@ -7,7 +7,7 @@
 //! them, the larger of two that meet. In a card of a reply, as the card's own
 //! `MarkdownBlocks` draws them ([`Look::Card`]).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{EMERALD_TEXT, HIGHLIGHT, Shade, alpha, rgb};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -290,15 +290,27 @@ fn heading(level: u8) -> Heading {
     }
 }
 
+/// The words that are quieter than the text: a list's numbers, a quote, what is struck. Markdown lies on gray grounds
+/// too: a plan's, and that of what the person sent.
+pub(super) fn quiet() -> gpui::Rgba {
+    MUTED_ON_GRAY()
+}
+
+/// The lines of Markdown: a quote's, a rule, a table's and those around code. Light's `--border` is opaque, and lost on
+/// the ground of what the person sent: black at 10% is the same on white, and shows there too.
+pub(super) fn line() -> gpui::Rgba {
+    if is_light() { overlay(0x1a) } else { border() }
+}
+
 /// The marker of a list's item, and its color: `1. ` in the muted color, `• ` in the text's (`list-disc`); none for a
 /// task, nor for any item of a bulleted task list (`contains-task-list`, no `list-disc`). An ordered list's
 /// `marker:text-muted-foreground` reaches the markers of every list in it (`numbered`) too.
 fn marker(list: &List, item: usize, numbered: bool) -> Option<(String, Option<gpui::Rgba>)> {
     match (list.items[item].checked, list.ordered) {
         (Some(_), _) => None,
-        (None, true) => Some((format!("{}. ", list.start as usize + item), Some(MUTED_FG()))),
+        (None, true) => Some((format!("{}. ", list.start as usize + item), Some(quiet()))),
         (None, false) if list.has_tasks() => None,
-        (None, false) => Some(("• ".to_owned(), numbered.then_some(MUTED_FG()))),
+        (None, false) => Some(("• ".to_owned(), numbered.then_some(quiet()))),
     }
 }
 
@@ -377,7 +389,7 @@ impl Md<'_> {
                     .text_size(px(look.size * self.scale))
                     .line_height(relative(look.leading))
                     .font_weight(look.weight)
-                    .when(look.muted, |h| h.text_color(MUTED_FG()))
+                    .when(look.muted, |h| h.text_color(quiet()))
                     .child(self.text(key, spans, &path.inside(key.to_owned(), Kind::Block)));
                 Flowed::new(heading, look.top, look.bottom)
             }
@@ -405,15 +417,11 @@ impl Md<'_> {
                         .enumerate()
                         .map(|(i, block)| self.block(&format!("{key}-{i}"), block, Place::Flow, numbered, &path)),
                 );
-                let quote = quote
-                    .border_l_2()
-                    .border_color(border())
-                    .pl(px(12.))
-                    .text_color(MUTED_FG());
+                let quote = quote.border_l_2().border_color(line()).pl(px(12.)).text_color(quiet());
                 Flowed::new(quote, top.max(8.), bottom.max(8.))
             }
             Block::Table(table) => Flowed::new(self.table(key, table, path), 12., 12.),
-            Block::Rule => Flowed::new(div().h(px(1.)).bg(border()), 16., 16.),
+            Block::Rule => Flowed::new(div().h(px(1.)).bg(line()), 16., 16.),
             Block::Html(text) => Flowed::new(div().min_w_0().child(text.clone()), 0., 0.),
         }
     }
@@ -514,7 +522,7 @@ impl Md<'_> {
             move |_: &mut Window, cx: &mut App| copy(&key, &code, cx)
         };
         let group = SharedString::from(format!("{key}-copy"));
-        let color = if copied { rgb(EMERALD) } else { MUTED_FG() };
+        let color = if copied { rgb(EMERALD_TEXT) } else { MUTED_ON_GRAY() };
         let stops = self.stops;
         let (copy_stop, code_stop) = (
             stops.stop(format!("copy-{key}"), self.cx),
@@ -571,7 +579,7 @@ impl Md<'_> {
                     .bottom(px(-1.))
                     .rounded(px(RADIUS_XL + 1.))
                     .border_1()
-                    .border_color(border()),
+                    .border_color(line()),
             )
             .child(
                 div()
@@ -588,7 +596,7 @@ impl Md<'_> {
                             .truncate()
                             .font_family(MONO)
                             .text_size(px(11. * scale))
-                            .text_color(MUTED_FG())
+                            .text_color(MUTED_ON_GRAY())
                             .child(self.piece(
                                 mono_text(lang.to_owned()),
                                 Mark::new(
@@ -703,7 +711,7 @@ impl Md<'_> {
             .map(sideways_only)
             .rounded(px(RADIUS_LG))
             .border_1()
-            .border_color(border())
+            .border_color(line())
             .text_size(px(13. * self.scale))
             .child(TableFit {
                 key: SharedString::from(key.to_owned()),
@@ -749,7 +757,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
         .flex_col()
         .rounded(px(RADIUS_LG))
         .border_1()
-        .border_color(border())
+        .border_color(line())
         .child(
             div()
                 .id(SharedString::from(format!("{key}-table")))
@@ -774,7 +782,7 @@ pub(super) fn figure_table(key: &str, table: &reply_visual::Table, picks: &TextP
             frame.child(
                 div()
                     .border_t_1()
-                    .border_color(border())
+                    .border_color(line())
                     .px(px(FIGURE_CELL_X))
                     .py(px(6.))
                     .text_size(px(11.5))
@@ -828,9 +836,9 @@ pub(super) fn swipe_taken(event: &ScrollEvent, cx: &mut App) -> bool {
 
 /// The colors of Chromium's disabled checkbox in the dark (`color-scheme: dark`): its edge, and its ground when checked;
 /// its ground when not; its check.
-const TASK_BOX_EDGE: u32 = 0x9b9b9b;
-const TASK_BOX_GROUND: u32 = 0xaaaaaa;
-const TASK_BOX_CHECK: u32 = 0xd7d7d7;
+const TASK_BOX_EDGE: Shade = Shade::new(0x9b9b9b, 0x8f8f8f);
+const TASK_BOX_GROUND: Shade = Shade::new(0xaaaaaa, 0xffffff);
+const TASK_BOX_CHECK: Shade = Shade::new(0xd7d7d7, 0xffffff);
 
 /// The width of a space in Gen Interface JP, to its size: what follows a task's box before its text.
 const SPACE_EM: f32 = 0.28125;
@@ -968,7 +976,7 @@ impl TableFit {
             div()
                 .flex()
                 .when(head, |row| {
-                    row.bg(if figure { SURFACE() } else { SURFACE_RAISED() })
+                    row.bg(if figure { SURFACE() } else { HIGHLIGHT() })
                         .when(figure, |row| row.text_color(MUTED_FG()))
                         .rounded_t(px(RADIUS_LG - 1.))
                         .font_weight(FontWeight::MEDIUM)
@@ -987,7 +995,7 @@ impl TableFit {
                                 .px(px(self.look.cell_x()))
                                 .py(px(6.))
                                 .when(!(figure && last), |b| b.border_b_1())
-                                .border_color(if head { border() } else { border_60() })
+                                .border_color(if head { line() } else { alpha(line(), 0x99) })
                                 .when(!head && self.numeric(c), |b| b.whitespace_nowrap().tabular_nums())
                                 .when_some(*align, |b, align| {
                                     b.text_align(match align {
@@ -1270,7 +1278,7 @@ impl Built<'_> {
                 Inline::Strike(children) => self.add(
                     children,
                     HighlightStyle {
-                        color: Some(MUTED_FG().into()),
+                        color: Some(quiet().into()),
                         strikethrough: Some(StrikethroughStyle {
                             thickness: px(1.),
                             color: None,

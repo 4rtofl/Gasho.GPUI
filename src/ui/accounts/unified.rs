@@ -10,7 +10,7 @@
 //! The 「＋」 by the working server's name adds one ([`super::super::dialogs::Menu::AccountAdd`]): the kind picked opens
 //! its dialog ([`super::super::dialogs::account_add`]).
 
-use super::super::theme::SURFACE_HOVER;
+use super::super::theme::{AMBER, AMBER_400, EMERALD_TEXT, HIGHLIGHT, RED_400, SURFACE_HOVER, alpha, rgb};
 use super::*;
 use gpui::{Bounds, Pixels};
 use std::cell::RefCell;
@@ -307,7 +307,7 @@ pub(super) fn render_machine(
         })
         .children(notices.into_iter().map(|notice| {
             let (text, color) = match notice {
-                Ok(text) => (text, EMERALD),
+                Ok(text) => (text, EMERALD_TEXT),
                 Err(text) => (text, RED_400),
             };
             div().mt(px(6.)).tw_text_xs().text_color(rgb(color)).child(text)
@@ -320,13 +320,13 @@ fn offline_pill() -> Div {
     div()
         .flex_none()
         .rounded_full()
-        .bg(SURFACE_RAISED())
+        .bg(HIGHLIGHT())
         .px(px(6.))
         .py(px(2.))
         .text_size(px(10.))
         .line_height(px(14.))
         .font_weight(FontWeight::NORMAL)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .child("オフライン")
 }
 
@@ -478,7 +478,7 @@ fn render_row(
         .px(px(6.))
         .py_1()
         .rounded(px(RADIUS_LG))
-        .hover_colors(HoverColors::default().bg(alpha(SURFACE_RAISED(), 0), SURFACE_RAISED()))
+        .hover_colors(HoverColors::default().bg(alpha(HIGHLIGHT(), 0), HIGHLIGHT()))
         .child(provider_mark(l.provider, 16.).mt(px(3.)).self_start())
         .child(
             div()

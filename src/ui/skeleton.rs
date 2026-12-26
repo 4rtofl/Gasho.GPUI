@@ -5,7 +5,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! gasho-web's `Skeleton` (`components/ui/skeleton.tsx`, EasyUI's): a quiet block in place of what is being read, with
-//! a light that sweeps across it, in `bg-surface-raised`. Where the OS asks for less motion, the block stands still,
+//! a light that sweeps across it, in `bg-surface-raised` ([`HIGHLIGHT`]). Where the OS asks for less motion, the block stands still,
 //! with no light.
 //!
 //! The light is a band as wide as the block (`absolute inset-0`), `linear-gradient(90deg, transparent, rgb(255 255 255
@@ -23,14 +23,15 @@ use gpui::{
 };
 
 use super::anim::Motion;
-use super::theme::SURFACE_RAISED;
+use super::theme::{HIGHLIGHT, is_light};
 
 /// How long the light takes to cross the block (`duration: 1.6`).
 const SWEEP: Duration = Duration::from_millis(1600);
 /// How long it waits past the block before it crosses again (`repeatDelay: 0.2`).
 const REST: Duration = Duration::from_millis(200);
-/// How bright the middle of the light is (`rgb(255 255 255/0.07)`).
+/// How bright the middle of the light is (`rgb(255 255 255/0.07)`), and in Light, whose block is nearly as white.
 const LIGHT: f32 = 0.07;
+const LIGHT_ON_PALE: f32 = 0.7;
 
 /// How round a skeleton's corners are.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -80,13 +81,14 @@ fn paint(bounds: Bounds<Pixels>, round: Round, band: f32, window: &mut Window) {
     window.paint_quad(quad(
         bounds,
         corners,
-        SURFACE_RAISED(),
+        HIGHLIGHT(),
         px(0.),
         transparent_black(),
         Default::default(),
     ));
     // CSS mixes the gradient's colors premultiplied, and `transparent` has no color: white at no opacity is the same.
     let white = |opacity: f32| Hsla::white().opacity(opacity);
+    let light = if is_light() { LIGHT_ON_PALE } else { LIGHT };
     let at = |widths: f32| bounds.left() + bounds.size.width * widths;
     let middle = band + 0.5;
     // Each half: where it is cut from and to, where its gradient is dim, and where it is lit.
@@ -98,7 +100,7 @@ fn paint(bounds: Bounds<Pixels>, round: Round, band: f32, window: &mut Window) {
         let gradient = linear_gradient(
             90.,
             linear_color_stop(white(0.), dim),
-            linear_color_stop(white(LIGHT), lit),
+            linear_color_stop(white(light), lit),
         );
         let half = Bounds::from_corners(gpui::point(left, bounds.top()), gpui::point(right, bounds.bottom()));
         #[cfg(test)]

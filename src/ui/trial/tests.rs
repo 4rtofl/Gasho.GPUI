@@ -20,7 +20,7 @@ use super::super::parts::window_for_test;
 use super::super::session_tabs::{Unread, session_status_dot};
 use super::super::tests::root_for_test;
 #[cfg(not(feature = "canary"))]
-use super::super::theme::{BACKGROUND, Ping, StatusDot, rgb};
+use super::super::theme::{AMBER_400, BACKGROUND, Ping, SKY_300, StatusDot, overlay, rgb, well};
 use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, ws};
 
 /// A window on the session s1 of m1, whose gasho-daemon pins tabs, switches accounts, keeps messages to send later and
@@ -114,6 +114,36 @@ fn gasho_draws_with_the_theme_plugin_enabled() {
     }))
     .expect("the settings");
     assert_eq!(super::theme_at_start(Some(&saved)), saved.theme);
+}
+
+/// Gasho: Light picked in Gasho Canary's settings does nothing (theme-setting), and a theme plugin of light colors
+/// leaves the colors that are not a theme's as they are, though it says it is a light one.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_has_no_light_theme() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
+        "server": "http://127.0.0.1:7742", "theme": {}, "pickedTheme": "light"
+    }))
+    .expect("the settings");
+    assert!(super::theme_at_start(Some(&saved)).is_empty());
+
+    let plugins = json!({"type": "plugins", "plugins": [{
+        "id": "light", "enabled": true, "hash": "h",
+        "manifest": {
+            "id": "light", "name": "Light", "version": "1.0.0", "api": "1.6",
+            "theme": {"background": "#ffffff", "color-scheme": "light"},
+        },
+    }]});
+    let event = ws::Event::Message(serde_json::from_value(plugins).expect("the plugins"));
+    root.update(cx, |root, cx| root.ws_event(event, cx));
+    assert_eq!(BACKGROUND(), rgb(0xffffff));
+    assert_eq!(rgb(AMBER_400), rgb(0xffb900));
+    assert_eq!(rgb(SKY_300), rgb(0x74d4ff));
+    assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a));
+    assert_eq!(well(0x33), gpui::rgba(0x00000033));
+    assert!(cx.update(|_, cx| cx.global::<egpui::Theme>().is_dark()));
 }
 
 /// The route and whether the launch form is open, after `key` is pressed in the message box.

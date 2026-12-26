@@ -9,7 +9,9 @@
 //! (`plugins/conversation.tsx`), with no hints but a line of what its buttons switch under it. What became of the last
 //! input is said in one bubble over the box ([`bubble`]), or over the card in its place.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{
+    AMBER, AMBER_400, DESTRUCTIVE_ON_RED, NEUTRAL_700, RED_400, Shade, alpha, over_shadow, overlay, rgb, soft, well,
+};
 use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
@@ -32,7 +34,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollHandle, SharedString, StyledText,
-    UnderlineStyle, Window, div, prelude::*, px, rgba,
+    UnderlineStyle, Window, div, prelude::*, px,
 };
 
 use super::anim::{
@@ -251,11 +253,17 @@ fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement +
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(alpha(NEUTRAL_800(), 0xb3))
+        .bg(over_shadow(NEUTRAL_800(), 0xb3))
         .border_1()
-        .border_color(rgba(0xffffff26))
+        .border_color(overlay(0x26))
         .shadow(TwShadow::Lg.layers())
-        .hover_now(move |b| if shown { b.bg(alpha(NEUTRAL_700(), 0xcc)) } else { b })
+        .hover_now(move |b| {
+            if shown {
+                b.bg(over_shadow(NEUTRAL_700(), 0xcc))
+            } else {
+                b
+            }
+        })
         .when(shown, |b| b.cursor_pointer())
         .child(arrow);
     let button = stop
@@ -432,7 +440,7 @@ fn render_waiting(
             .px_3()
             .py_2()
             .border_b_1()
-            .border_color(rgba(0xffffff0f))
+            .border_color(overlay(0x0f))
             .child(
                 div()
                     .tw_text_xs()
@@ -455,8 +463,8 @@ fn render_waiting(
                         .rounded(px(RADIUS_LG))
                         .border_1()
                         .border_dashed()
-                        .border_color(rgb(0x3a3a42))
-                        .bg(rgb(0x17171b))
+                        .border_color(rgb(Shade::new(0x3a3a42, 0xd4d4d4)))
+                        .bg(rgb(Shade::new(0x17171b, 0xffffff)))
                         .child(
                             div()
                                 .flex_1()
@@ -636,16 +644,16 @@ fn card_button(
         .child(label);
     let b = match look {
         Look::Primary => b.bg(PRIMARY()).text_color(PRIMARY_FG()),
-        Look::Secondary => b.bg(rgba(0xffffff14)).text_color(FOREGROUND()),
-        Look::Quiet => b.text_color(MUTED_FG()),
-        Look::Deny => b.text_color(DESTRUCTIVE()),
+        Look::Secondary => b.bg(overlay(0x14)).text_color(FOREGROUND()),
+        Look::Quiet => b.text_color(MUTED_ON_GRAY()),
+        Look::Deny => b.text_color(DESTRUCTIVE_ON_RED()),
         Look::Refuse => b.bg(alpha(RED_500, 0x26)).text_color(rgb(RED_300)),
     };
     let b = b.hover_now(move |b| match look {
         _ if !enabled => b,
         Look::Primary => b.bg(alpha(PRIMARY(), 0xe6)),
-        Look::Secondary => b.bg(rgba(0xffffff24)),
-        Look::Quiet => b.bg(rgba(0xffffff0f)).text_color(FOREGROUND()),
+        Look::Secondary => b.bg(overlay(0x24)),
+        Look::Quiet => b.bg(overlay(0x0f)).text_color(FOREGROUND()),
         Look::Deny => b.bg(soft(RED_500)),
         Look::Refuse => b.bg(alpha(RED_500, 0x40)),
     });
@@ -721,7 +729,7 @@ fn answer_error_note(detail: &Detail, request: &PermissionRequestInfo, index: us
         div()
             .debug_selector(move || format!("answer-error-{index}"))
             .tw_text_xs()
-            .text_color(DESTRUCTIVE())
+            .text_color(DESTRUCTIVE_ON_RED())
             // On lines of its own, where it is longer than the row of the buttons.
             .when(touch::on(), |b| b.max_w_full())
             .child(error.clone()),
@@ -831,7 +839,7 @@ fn render_terminal_answer(
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(border())
-                    .bg(rgba(0x00000033))
+                    .bg(well(0x33))
                     .px_3()
                     .py_2()
                     .children(questions.iter().enumerate().map(|(q, question)| {
@@ -875,7 +883,7 @@ fn render_terminal_answer(
                                         .flex_col()
                                         .gap(px(2.))
                                         .tw_text_xs()
-                                        .text_color(MUTED_FG())
+                                        .text_color(MUTED_ON_GRAY())
                                         .children(question.options.iter().map(|option| {
                                             div()
                                                 .flex()
@@ -1028,7 +1036,7 @@ fn render_permission(
         .items_center()
         .gap_1()
         .tw_text_xs()
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .cursor_pointer()
         .hover_now(|b| b.text_color(FOREGROUND()))
         .child(chevron(
@@ -1036,7 +1044,7 @@ fn render_permission(
             Turn::Quarter,
             input_open,
             14.,
-            MUTED_FG(),
+            MUTED_ON_GRAY(),
             Tween::TRANSITION,
         ))
         .child("入力");
@@ -1089,7 +1097,7 @@ fn render_permission(
                                             .flex_1()
                                             .truncate()
                                             .tw_text_xs()
-                                            .text_color(MUTED_FG())
+                                            .text_color(MUTED_ON_GRAY())
                                             .child(mono_text(clip(&summary, 200))),
                                     )
                                 }),
@@ -1122,7 +1130,7 @@ fn render_permission(
                             .px(px(10.))
                             .py_2()
                             .rounded(px(RADIUS_SM))
-                            .bg(rgba(0x0000004d))
+                            .bg(well(0x4d))
                             .font_family(MONO)
                             .text_size(px(11.))
                             .leading_relaxed()
@@ -1139,7 +1147,7 @@ fn render_permission(
                     .px_3()
                     .pt_2()
                     .tw_text_xs()
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child("この working server の gasho-daemon は古いため、Gasho からは答えられません。ターミナルか公式アプリで答えてください。"),
             )
         })
@@ -1245,15 +1253,15 @@ fn choice_tile(on: bool, round: bool) -> Div {
                     .text_color(rgb(SKY_300))
                     .border_color(alpha(SKY_400, 0x4d))
             } else {
-                tile.bg(rgba(0xffffff0d))
+                tile.bg(overlay(0x0d))
                     .text_color(NEUTRAL_400())
-                    .border_color(rgba(0xffffff0f))
+                    .border_color(overlay(0x0f))
             }
         })
 }
 
 /// `bg-white/[0.06]`: a row chosen.
-const CHOSEN: u32 = 0xffffff0f;
+const CHOSEN: u8 = 0x0f;
 
 /// An AskUserQuestion, as gasho-web's `QuestionCard` draws it in a panel: its questions, each option in a row with its
 /// number in a tile, and a row to answer in one's own words; how many are answered, and its two buttons.
@@ -1320,12 +1328,12 @@ fn render_questions(
         .hover_colors(if can_stop {
             HoverColors::default()
                 .bg(gpui::transparent_black(), alpha(RED_500, 0x1a))
-                .text(NEUTRAL_500(), rgb(RED_300))
+                .text(SUBTLE_ON_GRAY(), rgb(RED_300))
         } else {
-            HoverColors::default().text(NEUTRAL_500(), NEUTRAL_500())
+            HoverColors::default().text(SUBTLE_ON_GRAY(), SUBTLE_ON_GRAY())
         })
         .focus_ring(Some(&controls.stop.handle))
-        .ring_color(rgba(0xffffff66));
+        .ring_color(overlay(0x66));
     let send = div()
         .id(("answer-questions", index))
         .debug_selector(|| "answer-questions".into())
@@ -1352,9 +1360,9 @@ fn render_questions(
         .when(!form.draft.is_complete(), |b| b.tooltip(tooltip::text(ANSWER_ALL)))
         .child(sending_label(detail, request, Pressed::Allow, "回答する"))
         // `bg-neutral-100 hover:bg-white`, not while it cannot be pressed (`disabled:hover:bg-neutral-100`).
-        .hover_colors(HoverColors::default().bg(NEUTRAL_100(), rgb(if ready { rgb(0xffffff) } else { NEUTRAL_100() })))
+        .hover_colors(HoverColors::default().bg(NEUTRAL_100(), if ready { overlay(0xff) } else { NEUTRAL_100() }))
         .focus_ring(Some(&controls.answer.handle))
-        .ring_color(rgba(0xffffff66));
+        .ring_color(overlay(0x66));
     div()
         .flex()
         .flex_col()
@@ -1385,7 +1393,7 @@ fn render_questions(
                         .px(px(6.))
                         .py(px(1.))
                         .rounded_full()
-                        .bg(rgba(0xffffff14))
+                        .bg(overlay(0x14))
                         .text_size(px(10.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_400())
@@ -1399,7 +1407,7 @@ fn render_questions(
                     .px(px(14.))
                     .pb_1()
                     .text_size(px(12.))
-                    .text_color(NEUTRAL_500())
+                    .text_color(SUBTLE_ON_GRAY())
                     .child(AS_MESSAGE),
             )
         })
@@ -1430,7 +1438,7 @@ fn render_questions(
                 .items_center()
                 .gap_2()
                 .border_t_1()
-                .border_color(rgba(0xffffff0f))
+                .border_color(overlay(0x0f))
                 .py(px(6.))
                 .pr(px(6.))
                 .pl(px(14.))
@@ -1442,9 +1450,9 @@ fn render_questions(
                         .when(!touch::on(), |b| b.truncate())
                         .text_size(px(12.))
                         .map(|said| match detail.answers.get(&request.id) {
-                            Some(Answer::Failed(error)) => said.text_color(DESTRUCTIVE()).child(error.clone()),
+                            Some(Answer::Failed(error)) => said.text_color(DESTRUCTIVE_ON_RED()).child(error.clone()),
                             Some(Answer::Sent { .. }) => said.text_color(rgb(SKY_300)).child("送りました"),
-                            _ => said.text_color(NEUTRAL_500()).child(format!(
+                            _ => said.text_color(SUBTLE_ON_GRAY()).child(format!(
                                 "{} / {} 問に答えました",
                                 form.draft.answered(),
                                 questions.len()
@@ -1494,7 +1502,7 @@ fn render_question(
             .px_2()
             .py(px(6.))
             .rounded(px(RADIUS_XL))
-            .when(on, |b| b.bg(rgba(CHOSEN)))
+            .when(on, |b| b.bg(overlay(CHOSEN)))
             .track_focus(&focus.handle.clone().tab_stop(stops_at(at)))
             .track_scroll(&focus.layout)
             .on_key_down(cx.listener(move |this, event, window, cx| {
@@ -1537,12 +1545,12 @@ fn render_question(
                             .child(option.label.clone()),
                     )
                     .when_some(option.description.clone(), |b, description| {
-                        b.child(div().text_size(px(12.)).text_color(NEUTRAL_500()).child(description))
+                        b.child(div().text_size(px(12.)).text_color(SUBTLE_ON_GRAY()).child(description))
                     }),
             )
-            .hover_now(move |b| if on { b } else { b.bg(rgba(0xffffff0a)) })
+            .hover_now(move |b| if on { b } else { b.bg(overlay(0x0a)) })
             .focus_ring(Some(&focus))
-            .ring_color(rgba(0xffffff4d))
+            .ring_color(overlay(0x4d))
     });
     // The answer written: its tile (`PenLine`), which chooses it, and its field, writing in which chooses it too.
     let own = field.map(|field| {
@@ -1560,7 +1568,7 @@ fn render_question(
             .px_2()
             .py(px(6.))
             .rounded(px(RADIUS_XL))
-            .when(other, |b| b.bg(rgba(CHOSEN)))
+            .when(other, |b| b.bg(overlay(CHOSEN)))
             .child(
                 choice_tile(other, !multi)
                     .id(SharedString::from(format!("option-{index}-{q}-{at}")))
@@ -1586,7 +1594,7 @@ fn render_question(
                         rgb(if other { rgb(SKY_300) } else { NEUTRAL_400() }),
                     ))
                     .focus_ring(Some(&focus))
-                    .ring_color(rgba(0xffffff4d)),
+                    .ring_color(overlay(0x4d)),
             )
             .child(div().flex_1().min_w_0().max_h(px(160.)).child(field))
     });
@@ -1637,7 +1645,7 @@ fn render_question(
                     b.child(
                         div()
                             .text_size(px(11.5))
-                            .text_color(NEUTRAL_500())
+                            .text_color(SUBTLE_ON_GRAY())
                             .child("いくつでも選べます"),
                     )
                 }),
@@ -1662,7 +1670,7 @@ fn render_question(
                     .px(px(10.))
                     .py_2()
                     .rounded(px(RADIUS_MD))
-                    .bg(rgba(0x0000004d))
+                    .bg(well(0x4d))
                     .font_family(MONO)
                     .text_size(px(11.))
                     .leading_relaxed()
@@ -1915,7 +1923,7 @@ fn render_plan(
                 .px_3()
                 .pt_1()
                 .tw_text_xs()
-                .text_color(MUTED_FG())
+                .text_color(MUTED_ON_GRAY())
                 .child(format!("{speaker} が計画を立てました。この計画で進めますか？")),
         )
         .child(
@@ -1932,7 +1940,7 @@ fn render_plan(
                 .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(border())
-                .bg(rgba(0x00000033))
+                .bg(well(0x33))
                 .child(render_markdown(&plan_key, plan, detail, &plan_picks, cx))
                 .scrollbars()
                 .handle(&plan_scroll),
@@ -2045,7 +2053,7 @@ fn render_background(
     let stopping_all = matches!(&detail.stopping, Some((_, None)));
     let now = now_ms();
     // `focus-visible:ring-white/40` of `STOP`.
-    let ring = rgba(0xffffff66);
+    let ring = overlay(0x66);
     // `STOP` (`panel.tsx`): quiet until pointed at, then red over `duration-150`. While it cannot be pressed
     // (`disabled:pointer-events-none`), the pointer finds nothing: no red, and nothing said of it.
     let stop_button = |id: gpui::ElementId, label: &'static str, color: gpui::Rgba, title: &'static str| {
@@ -2104,7 +2112,7 @@ fn render_background(
                         .flex_none()
                         .px(px(6.))
                         .rounded_full()
-                        .bg(rgba(0xffffff14))
+                        .bg(overlay(0x14))
                         .text_size(px(10.5))
                         .tabular_nums()
                         .font_weight(FontWeight::MEDIUM)
@@ -2120,7 +2128,7 @@ fn render_background(
                         } else {
                             "すべて止める"
                         },
-                        NEUTRAL_500(),
+                        SUBTLE_ON_GRAY(),
                         "バックグラウンドで動いているものを、すべて止めます",
                     )
                     .debug_selector(|| "stop-all".into());
@@ -2152,7 +2160,7 @@ fn render_background(
                     )
                     .debug_selector(move || format!("stop-task-{i}"))
                     .border_1()
-                    .border_color(rgba(0xffffff14));
+                    .border_color(overlay(0x14));
                     let act = enabled.then(|| act(cx, move |this, _, cx| this.stop_task(None, Some(id.clone()), cx)));
                     div()
                         .id(("background-task", i))
@@ -2165,7 +2173,7 @@ fn render_background(
                         .py(px(6.))
                         .rounded(px(RADIUS_XL))
                         // `hover:bg-white/[0.04]`, at once: `PANEL_ROW` has no transition.
-                        .hover_now(|b| b.bg(rgba(0xffffff0a)))
+                        .hover_now(|b| b.bg(overlay(0x0a)))
                         .child(
                             div()
                                 .flex_none()
@@ -2174,9 +2182,9 @@ fn render_background(
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(RADIUS_LG))
-                                .bg(rgba(0xffffff0d))
+                                .bg(overlay(0x0d))
                                 .border_1()
-                                .border_color(rgba(0xffffff0f))
+                                .border_color(overlay(0x0f))
                                 .child(icon(task_icon(task), 16., NEUTRAL_300())),
                         )
                         .child(
@@ -2199,7 +2207,7 @@ fn render_background(
                                     task_line(task, now)
                                         .id(("background-task-note", i))
                                         .tw_text_xs()
-                                        .text_color(NEUTRAL_500())
+                                        .text_color(SUBTLE_ON_GRAY())
                                         .when_some(command, |b, command| b.tooltip(tooltip::text(command))),
                                 ),
                         )
@@ -2212,7 +2220,7 @@ fn render_background(
         .children(detail.stop_said.as_ref().map(|(said, error)| {
             div()
                 .border_t_1()
-                .border_color(rgba(0xffffff0f))
+                .border_color(overlay(0x0f))
                 .px(px(14.))
                 .py_2()
                 .tw_text_xs()
@@ -2354,11 +2362,11 @@ fn render_hibernation(
                     .px_2()
                     .py_1()
                     .rounded(px(RADIUS_SM))
-                    .bg(rgba(0xffffff14))
+                    .bg(overlay(0x14))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(FOREGROUND())
                     .when(waking, |b| b.opacity(0.5))
-                    .hover_now(move |b| if waking { b } else { b.bg(rgba(0xffffff24)) })
+                    .hover_now(move |b| if waking { b } else { b.bg(overlay(0x24)) })
                     .when(!waking, |b| b.cursor_pointer())
                     .child("もう一度再開");
                 let act = (!waking).then(|| act(cx, |this, _, cx| this.wake(cx)));
@@ -2457,7 +2465,7 @@ fn box_ring(shell: bool) -> (gpui::Rgba, gpui::Rgba) {
     if shell {
         (alpha(AMBER_400, 0x66), alpha(AMBER_400, 0x99))
     } else {
-        (rgba(0xffffff17), rgba(0xffffff40))
+        (overlay(0x17), overlay(0x40))
     }
 }
 
@@ -2512,10 +2520,10 @@ fn next_if_refused(session: &SessionInfo, asking: &PermissionRequestInfo) -> Opt
 /// The colors of the buttons of the toolbar (gasho-web's `softBtn`): gray, and `bg-white/[0.07] text-neutral-100` under
 /// the pointer and while lit; the ring of a focus a key moved to is `focusRing`'s (`ring-white/40`).
 pub(super) fn tool_colors(c: &mut PromptToolButtonColors) {
-    c.ground = rgba(0xffffff12).into();
+    c.ground = overlay(0x12).into();
     c.ink = NEUTRAL_500().into();
     c.ink_active = NEUTRAL_100().into();
-    c.ring = alpha(0xffffff, 0x66).into();
+    c.ring = overlay(0x66).into();
     c.outline = None;
 }
 
@@ -2812,9 +2820,9 @@ fn render_prompt(
             // Under what is asked, the ring goes round both.
             c.ring = (!asking).then(|| rest.into());
             c.ring_focused = (!asking).then(|| focused.into());
-            c.drop_background = rgba(0x000000bf).into();
+            c.drop_background = alpha(Shade::new(0x000000, 0xffffff), 0xbf).into();
             c.drop_text = NEUTRAL_200().into();
-            c.drop_outline = rgba(0xffffff66).into();
+            c.drop_outline = overlay(0x66).into();
         })
         .metrics(|m| {
             m.radius = RADIUS_COMPOSER;
@@ -2923,12 +2931,12 @@ fn send_button(
                 }))
                 .colors(|c| {
                     // `focusRing`'s `focus-visible:ring-2 dark:focus-visible:ring-white/40`.
-                    c.focus_ring = alpha(0xffffff, 0x66).into();
+                    c.focus_ring = overlay(0x66).into();
                     // No outline around the ring: gasho-web draws the ring alone.
                     c.outline = None;
-                    c.ground = rgba(0xffffff14).into();
+                    c.ground = overlay(0x14).into();
                     c.ink = NEUTRAL_500().into();
-                    c.ground_ready = rgb(0xffffff).into();
+                    c.ground_ready = overlay(0xff).into();
                     c.ink_ready = NEUTRAL_900().into();
                     c.ground_hot = Some(NEUTRAL_200().into());
                 })
@@ -3053,7 +3061,7 @@ fn slash_row(skill: &SkillInfo, row: usize, at: usize, typed: usize) -> AnyEleme
                     .min_w_0()
                     .truncate()
                     .text_size(px(12.5))
-                    .text_color(NEUTRAL_500())
+                    .text_color(SUBTLE_ON_GRAY())
                     .child(description),
             )
         })
@@ -3151,7 +3159,7 @@ fn suggestions(
         .colors(|c| {
             c.background = CARD().into();
             c.border = border().into();
-            c.highlight = rgba(0xffffff12).into();
+            c.highlight = overlay(0x12).into();
         })
         .selectors(move |s| s.list = Some(id.into()))
 }
@@ -3193,7 +3201,7 @@ fn render_hints(
             .justify_center()
             .px_1()
             .rounded(px(5.))
-            .bg(rgba(0xffffff14))
+            .bg(overlay(0x14))
             .text_size(px(10.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(NEUTRAL_300())
@@ -3238,7 +3246,8 @@ fn render_hints(
         .px_3()
         .pt_2()
         .tw_text_xs()
-        .text_color(NEUTRAL_500())
+        // The box's glow, while Claude works, comes under it.
+        .text_color(SUBTLE_ON_GRAY())
         .child(left)
         .when(session.managed && !narrow, |b| {
             b.child(
@@ -3250,7 +3259,7 @@ fn render_hints(
                     .text_color(rgb(if count > MAX_INPUT {
                         rgb(ROSE_500)
                     } else {
-                        NEUTRAL_500()
+                        SUBTLE_ON_GRAY()
                     }))
                     .child(format!("{count}/{MAX_INPUT}")),
             )
@@ -3281,7 +3290,7 @@ fn render_attachments(detail: &Detail, cx: &Context<Root>) -> PromptChips {
         .remove_button(|_, button| {
             button
                 .colors(|c| {
-                    c.ground = rgba(0xffffff14).into();
+                    c.ground = overlay(0x14).into();
                     c.ink = NEUTRAL_500().into();
                     c.ink_active = NEUTRAL_500().into();
                     c.outline = None;
@@ -3295,13 +3304,13 @@ fn render_attachments(detail: &Detail, cx: &Context<Root>) -> PromptChips {
         })
         .remove_icon(|ink, scale| icon("x", 14. * scale, ink).into_any_element())
         .colors(|c| {
-            c.background = rgba(0xffffff0d).into();
+            c.background = overlay(0x0d).into();
             c.ring = None;
-            c.border = Some(rgba(0xffffff0f).into());
-            c.thumbnail_background = rgba(0xffffff12).into();
+            c.border = Some(overlay(0x0f).into());
+            c.thumbnail_background = overlay(0x12).into();
             c.icon = NEUTRAL_500().into();
             c.name = NEUTRAL_200().into();
-            c.size = NEUTRAL_500().into();
+            c.size = SUBTLE_ON_GRAY().into();
         })
         .metrics(|m| {
             m.radius = Some(12.);

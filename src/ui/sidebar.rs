@@ -5,7 +5,7 @@
 //! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, Shade, is_light, overlay, rgb, shadow};
 use crate::ui::theme::{NEUTRAL_300, NEUTRAL_900, NEUTRAL_950};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -21,7 +21,7 @@ use std::time::Duration;
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
     HoverListenerMode, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Rgba, ScrollHandle, SharedString, Stateful,
-    Window, anchored, canvas, deferred, div, point, prelude::*, px, rgba,
+    Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
 use gasho_gpui::motion::{Tween, ease};
@@ -34,8 +34,8 @@ use super::session_tabs::Unread;
 use super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stop, Stops, act, on_keys};
 use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RED_200,
-    RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, Tint, TwShadow, TwText, UNKNOWN_DOT,
-    alpha, dot, status_dot,
+    RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, SUBTLE_ON_GRAY, StatusDot, Tint, TwShadow, TwText,
+    UNKNOWN_DOT, alpha, dot, status_dot,
 };
 use super::{Command, Live, Root, Route, Screen, SidebarState, settings, touch, trial, window_controls};
 use sorting::SortList;
@@ -83,10 +83,19 @@ fn row_hover() -> gpui::Rgba {
     NEUTRAL_900()
 }
 /// White at 4.5% and its ring at 25%: a row selected together with others, as Web marks it.
-const SELECTED_BG: u32 = 0xffffff0b;
-const SELECTED_RING: u32 = 0xffffff40;
+const SELECTED_BG: u8 = 0x0b;
+const SELECTED_RING: u8 = 0x40;
 /// `dark:text-amber-400` of a section's notice.
-const SECTION_NOTICE: u32 = 0xffb900;
+const SECTION_NOTICE: Shade = AMBER_400;
+
+/// What dims the page behind the drawer (`bg-neutral-950/40`), as dark in Light, where the step of that name is not.
+fn scrim() -> gpui::Rgba {
+    if is_light() {
+        alpha(0x0a0a0a, 0x66)
+    } else {
+        alpha(NEUTRAL_950(), 0x66)
+    }
+}
 
 /// What the list shows, worked out once for the render and the keys that move through it.
 pub struct List<'a> {
@@ -305,7 +314,7 @@ fn sortable(
                     .bottom(px(-1.))
                     .rounded(px(RADIUS_LG + 1.))
                     .border_1()
-                    .border_color(alpha(0xffffff, 0x1a)),
+                    .border_color(overlay(0x1a)),
             )
         })
         .when(press, |b| {
@@ -930,9 +939,9 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             c.title = SUBTLE_FG().into();
             c.faint = SUBTLE_FG().into();
             c.badge_text = NEUTRAL_300().into();
-            c.scrim = alpha(NEUTRAL_950(), 0x66).into();
-            c.scroll_edge_line = alpha(0xffffff, 0x12).into();
-            c.scroll_edge_shadow = alpha(0x000000, 0x40).into();
+            c.scrim = scrim().into();
+            c.scroll_edge_line = overlay(0x12).into();
+            c.scroll_edge_shadow = shadow(alpha(0x000000, 0x40));
             c.ring = alpha(RING(), 0x80).into();
         })
         .selectors(|s| {
@@ -994,7 +1003,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                 .rounded(px(RADIUS_LG))
                 .colors(|c| {
                     c.muted = row_text().into();
-                    c.primary = rgb(0xffffff).into();
+                    c.primary = overlay(0xff).into();
                     c.hover_background = SECONDARY().into();
                 })
                 .icon(|size, color| icon("panel-left", f32::from(size), color).into_any_element())
@@ -1500,9 +1509,9 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     .left_0()
                     .size_full()
                     .rounded(px(RADIUS_LG))
-                    .bg(rgba(SELECTED_BG))
+                    .bg(overlay(SELECTED_BG))
                     .border_1()
-                    .border_color(rgba(SELECTED_RING)),
+                    .border_color(overlay(SELECTED_RING)),
             )
         })
         .child(slot(status_dot(
@@ -1526,7 +1535,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                                 .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
-                                .text_color(SUBTLE_FG())
+                                .text_color(SUBTLE_ON_GRAY())
                                 .child(description),
                         )
                     }),

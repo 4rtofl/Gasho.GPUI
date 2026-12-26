@@ -5,7 +5,7 @@
 //! A text field the platform's IME writes into: each field is an entity that takes keys while focused, and hands
 //! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, overlay, rgb, well};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
@@ -17,15 +17,15 @@ use gpui::{
     GlobalElementId, Image, KeyDownEvent, Keystroke, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, StrikethroughStyle, Style, Subscription,
     TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
-    relative, rgba, size,
+    relative, size,
 };
 
 use super::fonts::cjk_in_sans;
 use super::md_input::{self, DisplayLine};
 use super::theme::NEUTRAL_500;
 use super::theme::{
-    BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, RING, SUBTLE_FG, SURFACE, SURFACE_RAISED,
-    TwText, alpha, border, border_hover, input_border, with_ring,
+    BACKGROUND, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_MD, RADIUS_XL, RING, SUBTLE_FG,
+    SUBTLE_ON_GRAY, SURFACE, TwText, alpha, border, border_hover, input_border, with_ring,
 };
 
 mod touch_menu;
@@ -228,6 +228,8 @@ pub struct TextInput {
     read_only: bool,
     // The question card owns the Tab order because it also contains buttons and choices.
     question: bool,
+    /// It lies on a gray ground, which its placeholder is told apart from in Light ([`SUBTLE_ON_GRAY`]).
+    on_gray: bool,
     /// Tab in it is left to the window ([`Self::pass_tab`]).
     pass_tab: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
@@ -404,7 +406,7 @@ fn line_runs(
                 }),
             };
             if selected.as_ref().is_some_and(|r| r.start <= from && to <= r.end) {
-                run.background_color = Some(rgba(0xffffff33).into());
+                run.background_color = Some(overlay(0x33).into());
             }
             if marked.as_ref().is_some_and(|r| r.start <= from && to <= r.end) {
                 run.underline = Some(UnderlineStyle {
@@ -891,6 +893,7 @@ impl TextInput {
             enter_sends: false,
             read_only: false,
             question: false,
+            on_gray: false,
             pass_tab: false,
             intercept: false,
             markdown: false,
@@ -974,6 +977,13 @@ impl TextInput {
     pub fn question(mut self) -> Self {
         self.send_with_modifier = true;
         self.question = true;
+        self.on_gray = true;
+        self
+    }
+
+    /// For a field on a gray ground.
+    pub fn on_gray(mut self) -> Self {
+        self.on_gray = true;
         self
     }
 
@@ -1905,10 +1915,11 @@ impl TextInput {
         let text = self.buffer.text();
         if text.is_empty() {
             let placeholder = self.placeholder.clone();
-            let color = if self.search || self.palette_box {
-                MUTED_FG()
-            } else {
-                SUBTLE_FG()
+            let color = match (self.search || self.palette_box, self.on_gray) {
+                (true, false) => MUTED_FG(),
+                (true, true) => MUTED_ON_GRAY(),
+                (false, false) => SUBTLE_FG(),
+                (false, true) => SUBTLE_ON_GRAY(),
             };
             let mut runs = vec![run(placeholder.len(), color)];
             if self.palette_box {
@@ -1933,7 +1944,7 @@ impl TextInput {
                     run.color = gpui::transparent_black();
                 }
                 if selected.start <= start && end <= selected.end {
-                    run.background_color = Some(rgba(0xffffff33).into());
+                    run.background_color = Some(overlay(0x33).into());
                 }
                 if marked.as_ref().is_some_and(|m| m.start <= start && end <= m.end) {
                     run.underline = Some(UnderlineStyle {
@@ -2177,8 +2188,8 @@ impl Render for TextInput {
                     .px(px(10.))
                     .py(px(6.))
                     .rounded(px(RADIUS_LG))
-                    .border_color(rgba(if focused { 0xffffff33 } else { 0xffffff14 }))
-                    .bg(rgba(0x0000004d))
+                    .border_color(overlay(if focused { 0x33 } else { 0x14 }))
+                    .bg(well(0x4d))
                     .text_size(px(13.5))
                     .line_height(px(20.))
             })
@@ -2441,7 +2452,7 @@ fn paint_styled(
         window.paint_quad(
             fill(
                 Bounds::new(origin + point(border_width, px(0.)), size(width - border_width, height)),
-                SURFACE_RAISED(),
+                HIGHLIGHT(),
             )
             .corner_radii(gpui::Corners {
                 top_left: top,
@@ -2472,11 +2483,7 @@ fn paint_styled(
             if to_x > from.x {
                 let at = text_origin + point(from.x, from.y + px(2.));
                 window.paint_quad(
-                    fill(
-                        Bounds::new(at, size(to_x - from.x, row_height - px(4.))),
-                        SURFACE_RAISED(),
-                    )
-                    .corner_radii(px(6.)),
+                    fill(Bounds::new(at, size(to_x - from.x, row_height - px(4.))), HIGHLIGHT()).corner_radii(px(6.)),
                 );
             }
         };

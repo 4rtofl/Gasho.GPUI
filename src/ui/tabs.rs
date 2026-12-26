@@ -8,14 +8,13 @@
 //! Its pill look as tabs that switch a panel (`AnimatedTabList`, `components/ui/animated-tab-list.tsx`) is
 //! [`animated_tab_list`]: round tabs with a count beside their names, which ← → Home End move between.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, rgb};
 use egpui::{AnimatedTabs, AnimatedTabsVariant, TabItem};
 use gpui::{FocusHandle, SharedString, div, prelude::*, px, transparent_black};
 
 use super::gauge::Pick;
 use super::theme::{
-    EMERALD_400, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, RING, SURFACE, SURFACE_RAISED,
-    TwText, alpha, border,
+    EMERALD_400, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, RING, SURFACE, TwText, alpha, border,
 };
 
 /// A bar of `tabs` over the whole width (gasho-web's are in a block, where the bar's `self-start` does nothing), `at`
@@ -131,7 +130,7 @@ pub(super) fn animated_tab_list(
         .colors(|c| {
             c.bar_background = SURFACE().into();
             c.bar_border = border().into();
-            c.indicator = SURFACE_RAISED().into();
+            c.indicator = HIGHLIGHT().into();
             c.indicator_border = transparent_black();
             c.indicator_shadow = Vec::new();
             c.text = MUTED_FG().into();

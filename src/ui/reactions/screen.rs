@@ -29,8 +29,8 @@ use super::super::sidebar;
 use super::super::sidebar::reactions::row_glyph;
 use super::super::tab_stops::{KeyedExt, REACTION_ACTIONS, Stops, act};
 use super::super::theme::{
-    AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RED_500, SECONDARY,
-    SKY_400, SURFACE, SURFACE_HOVER, TwText, alpha, border, rgb, switch,
+    AMBER_400, BACKGROUND, DESTRUCTIVE, DESTRUCTIVE_ON_RED, EMERALD, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG,
+    RADIUS_MD, RED_500, SECONDARY, SKY_400, SURFACE, SURFACE_HOVER, TwText, alpha, border, rgb, switch,
 };
 use super::super::window_controls;
 use super::super::{Detail, INPUT, Link, Live, PAGE_QUERY, Root};
@@ -886,7 +886,7 @@ fn small_button(
         .tw_text_xs()
         .whitespace_nowrap()
         .when(danger, |b| {
-            b.border_color(alpha(RED_500, 0x66)).text_color(DESTRUCTIVE())
+            b.border_color(alpha(RED_500, 0x66)).text_color(DESTRUCTIVE_ON_RED())
         })
         .when(!danger, |b| b.border_color(border()).text_color(FOREGROUND()))
         .when(!enabled, |b| b.opacity(0.5))
@@ -938,7 +938,7 @@ pub(in crate::ui) fn intro(a: &Automation) -> AnyElement {
                 .bg(SECONDARY())
                 .text_size(px(if emoji { 30. } else { 20. }))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(MUTED_FG())
+                .text_color(MUTED_ON_GRAY())
                 .child(text),
         )
         .child(

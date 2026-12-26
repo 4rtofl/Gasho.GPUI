@@ -150,6 +150,11 @@ pub(in crate::ui) fn theme_in_use(_: &Root, plugins: &[PluginInfo]) -> BTreeMap<
     super::super::theme::of_plugins(plugins)
 }
 
+/// Every theme is drawn as a dark one, a light theme plugin too.
+pub(in crate::ui) fn is_light(_values: &BTreeMap<String, String>) -> bool {
+    false
+}
+
 /// 設定 › 表示 has no themes to pick from.
 pub(in crate::ui) fn theme_card(_: &Page, _: &Context<Root>) -> Option<Div> {
     None

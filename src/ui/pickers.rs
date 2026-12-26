@@ -11,7 +11,7 @@
 //! tools right of its effort level, with Ultracode and Fast (gasho-web's `ToolsPicker`, the trial feature
 //! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)); without it, Ultracode is in the effort menu.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, Shade, overlay, rgb};
 use egpui::PromptToolButton;
 use egpui::motion::animate_from;
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
@@ -20,7 +20,7 @@ use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
 use gasho_gpui::state::{ApiConnection, CLAUDE, CatalogModel, MachineInfo, SessionCvp, SessionInfo};
 use gpui::{
     AnyElement, App, ClickEvent, FocusHandle, FontWeight, HoverListenerMode, Hsla, MouseButton, ScrollHandle,
-    SharedString, Transformation, Window, div, percentage, prelude::*, px, relative, rgba,
+    SharedString, Transformation, Window, div, percentage, prelude::*, px, relative,
 };
 
 use super::anchored_list::{AnchoredList, Look, Side};
@@ -136,7 +136,7 @@ impl Tool {
     }
 
     /// The color of its icon and its switch while it is on.
-    fn colors(self) -> (u32, u32) {
+    fn colors(self) -> (Shade, Shade) {
         match self {
             Self::Ultracode => (VIOLET_300, VIOLET),
             Self::Fast => (CYAN_300, CYAN),
@@ -1020,7 +1020,7 @@ fn effort_menu(pickers: &Pickers, slider: &Slider, keys: Keys<'_>, on: &Listener
     let ultracode = pickers.ultracode.map(|u| {
         div()
             .w_full()
-            .child(div().mx_1().my(px(6.)).h(px(1.)).bg(rgba(0xffffff14)))
+            .child(div().mx_1().my(px(6.)).h(px(1.)).bg(overlay(0x14)))
             // Stays open: the effort level can be picked after it.
             .child(tool_row(
                 Tool::Ultracode,
@@ -1041,16 +1041,13 @@ fn effort_menu(pickers: &Pickers, slider: &Slider, keys: Keys<'_>, on: &Listener
 }
 
 /// The text of the menu's names (`text-neutral-100`).
-const MENU_FG: u32 = 0xf5f5f5;
+const MENU_FG: Shade = Shade::new(0xf5f5f5, 0x171717);
 
 /// The ring of a button of the toolbar that the keyboard brought the focus to (`focusRing`, the effort button's
 /// `focus-visible:ring-white/40`).
-pub(super) const RING_WHITE: gpui::Rgba = gpui::Rgba {
-    r: 1.,
-    g: 1.,
-    b: 1.,
-    a: 0.4,
-};
+pub(super) fn ring_white() -> gpui::Rgba {
+    overlay(0x66)
+}
 
 /// An item of the effort menu (gasho-web's `ITEM`): lit while the keys or the pointer are on it
 /// (`data-[highlighted]:bg-white/[0.06]`). Its id's number is its row among the menu's items.
@@ -1065,7 +1062,7 @@ pub(super) fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Roo
         .rounded(px(12.))
         .px(px(10.))
         .py_2()
-        .when(lit, |b| b.bg(rgba(0xffffff0f)))
+        .when(lit, |b| b.bg(overlay(0x0f)))
         .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(row, *hovered, cx)))
 }
 
@@ -1083,7 +1080,7 @@ pub(super) fn menu_description(text: SharedString) -> impl IntoElement {
     div()
         .text_size(px(12.))
         .line_height(px(12. * 20. / 14.))
-        .text_color(SUBTLE_FG())
+        .text_color(SUBTLE_ON_GRAY())
         .child(text)
 }
 
@@ -1105,11 +1102,7 @@ fn switch_look(tool: Tool, on: bool) -> impl IntoElement {
             Tween::TRANSITION,
             move |track, along| {
                 track
-                    .bg(super::anim::mix_oklab(
-                        rgba(0xffffff1f).into(),
-                        rgb(color).into(),
-                        along,
-                    ))
+                    .bg(super::anim::mix_oklab(overlay(0x1f).into(), rgb(color).into(), along))
                     .child(
                         div()
                             .absolute()
@@ -1147,10 +1140,10 @@ fn button(
         .lit(open)
         .focus_handle(focus)
         .colors(|c| {
-            c.ground = rgba(0xffffff12).into();
+            c.ground = overlay(0x12).into();
             c.ink = SUBTLE_FG().into();
             c.ink_active = NEUTRAL_100().into();
-            c.ring = RING_WHITE.into();
+            c.ring = ring_white().into();
             c.outline = None;
         })
         .metrics(move |m| {
@@ -1329,7 +1322,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
             .size(px(16.))
             .child(icon(name, 16., ink))
     };
-    let gray: Hsla = NEUTRAL_500().into();
+    let gray: Hsla = SUBTLE_ON_GRAY().into();
     let ink: Hsla = NEUTRAL_100().into();
     div()
         .id(("model-row", at))
@@ -1343,7 +1336,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
         .px_3()
         .py_2()
         .cursor_pointer()
-        .when(lit, |b| b.bg(rgba(0xffffff12)))
+        .when(lit, |b| b.bg(overlay(0x12)))
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(at, *hovered, cx)))
         // The keys stay the window's.
@@ -1376,7 +1369,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
                                     .debug_selector(move || format!("model-default-{at}"))
                                     .flex_none()
                                     .rounded_full()
-                                    .bg(rgba(0xffffff14))
+                                    .bg(overlay(0x14))
                                     .px(px(6.))
                                     .py(px(1.))
                                     .text_size(px(10.5))

@@ -16,7 +16,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use super::theme::{FOREGROUND, RADIUS_XL, SURFACE_RAISED, border, css_shadow};
+use super::theme::{FOREGROUND, RADIUS_XL, SURFACE_RAISED, border, css_shadow, shadow};
 use super::touch;
 
 /// `w-64`.
@@ -155,7 +155,7 @@ impl RenderOnce for Touched {
                 .border_1()
                 .border_color(border())
                 .bg(SURFACE_RAISED())
-                .shadow(vec![css_shadow(0., 16., 40., 0., hsla(0., 0., 0., 0.6))])
+                .shadow(vec![css_shadow(0., 16., 40., 0., shadow(hsla(0., 0., 0., 0.6)))])
                 .text_color(FOREGROUND())
                 .cursor_default()
                 .opacity(shown.clamp(0., 1.))
