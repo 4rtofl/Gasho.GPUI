@@ -67,7 +67,7 @@ const FIELD_PAD: f32 = 7.;
 enum Place {
     #[default]
     Roles,
-    /// In a role: said there while it is open, else as [`Place::Roles`].
+    /// In a role: said there while it is open and not removed, else as [`Place::Roles`].
     Role(String),
     Limits,
     Models,
@@ -564,8 +564,12 @@ impl Drawn<'_> {
     /// Why what shows is not kept, where the last change was made, and what to do about it.
     fn unkept_at(&self, place: &Place) -> Option<Div> {
         let state = &self.settings.orchestration;
+        // One of one's own that was removed has no row to say it in.
+        let open = |role: &String| {
+            state.open.as_ref() == Some(role) && self.set.roles_over(self.defaults).iter().any(|r| r.name == *role)
+        };
         let at = match &state.place {
-            Place::Role(role) if state.open.as_ref() != Some(role) => &Place::Roles,
+            Place::Role(role) if !open(role) => &Place::Roles,
             at => at,
         };
         let why = self.unkept.filter(|_| at == place)?;
