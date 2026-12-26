@@ -101,7 +101,7 @@ fn gasho_s_settings_have_no_orchestration() {
 #[cfg(feature = "canary")]
 mod canary {
     use gasho_gpui::trial::orchestration::settings::Settings;
-    use gpui::{Bounds, EntityInputHandler as _, Focusable as _, Modifiers, MouseButton, Pixels, point};
+    use gpui::{Bounds, EntityInputHandler as _, Focusable as _, Modifiers, MouseButton, Pixels, Point, point};
 
     use super::super::super::parts::painted_boxes;
     use super::super::super::tab_stops::reveal;
@@ -723,6 +723,93 @@ mod canary {
             })
         };
         assert_eq!([next(), next()], [Some(1), Some(2)], "the model's two");
+    }
+
+    // The settings are lower than all the category holds.
+    #[test]
+    fn tab_brings_what_it_comes_to_into_view() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        cx.simulate_resize(size(px(1280.), px(480.)));
+        settle(&root, cx);
+        for opens in [ROLE, "orchestration-new-role", "orchestration-edit-claude//opus"] {
+            press(&root, cx, opens);
+        }
+        cx.update(|window, cx| {
+            let settings = &root.read(cx).settings;
+            settings.scroll.set_offset(Point::default());
+            let first = settings.stops.get("orchestration-commander", cx);
+            window.focus(&first, cx);
+        });
+        settle(&root, cx);
+        let page = place(cx, "settings-modal-page");
+        let fields = [
+            "orchestration-new-role-name",
+            "orchestration-model-tags",
+            "orchestration-model-note",
+        ];
+        let mut gone = Vec::new();
+        for _ in 0..60 {
+            cx.simulate_keystrokes("tab");
+            redraw(&root, cx);
+            redraw(&root, cx);
+            let at = cx.update(|window, cx| {
+                let settings = &root.read(cx).settings;
+                let field = (settings.orchestration.fields())
+                    .position(|field| field.read(cx).focus_handle(cx).is_focused(window));
+                (field.map(|i| fields[i].to_owned())).or_else(|| settings.stops.focused_id(window).map(String::from))
+            });
+            // Then the search field, over the categories.
+            let Some(at) = at else { break };
+            // But the dialog's own button, which does not scroll.
+            if at.contains("orchestration-") {
+                let shown = cx
+                    .debug_bounds(at.clone().leak())
+                    .or_else(|| cx.debug_bounds(format!("{at}-field").leak()));
+                let shown = shown.unwrap_or_else(|| panic!("{at} is drawn"));
+                assert!(
+                    shown.top() > page.top() - px(1.) && shown.bottom() < page.bottom() + px(1.),
+                    "{at} at {shown:?} in {page:?}"
+                );
+            }
+            gone.push(at);
+        }
+        let last = "orchestration-edit-codex//gpt-6.3-astra";
+        for there in fields.into_iter().chain([last]) {
+            assert!(gone.iter().any(|at| at == there), "{there} in {gone:?}");
+        }
+    }
+
+    // A control that goes as it is pressed leaves the keys to the settings, not to nothing.
+    #[test]
+    fn esc_closes_the_settings_once_the_control_that_had_the_keys_is_gone() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, json!({}));
+        let esc_closes = |cx: &mut VisualTestContext, after: &str| {
+            press_and_let_go(&root, cx, "escape");
+            settle(&root, cx);
+            assert!(!drawn(cx, "settings-modal"), "after {after}");
+            root.update(cx, |root, cx| {
+                root.go(Route::Settings, cx);
+                root.settings.nav.show(Category::Orchestration);
+            });
+            settle(&root, cx);
+        };
+        press(&root, cx, "orchestration-new-role");
+        press(&root, cx, "orchestration-new-role-dismiss");
+        esc_closes(cx, "a form given up");
+
+        pick(&root, cx, "orchestration-commander", 1);
+        let sent = next();
+        answer(&root, cx, &sent, json!({"ok": false, "error": "書けません。"}));
+        press(&root, cx, "orchestration-discard");
+        esc_closes(cx, "a change dropped");
+
+        press(&root, cx, "orchestration-edit-claude//opus");
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(!drawn(cx, "orchestration-model-save"));
+        esc_closes(cx, "Enter in a field");
     }
 
     // 完了の条件 7.
