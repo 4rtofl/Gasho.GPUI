@@ -594,7 +594,7 @@ impl BookPane {
             .relative()
             .flex()
             .flex_col()
-            // Tab goes on from there to what the text has.
+            // It has the keys once it is pressed, but for its links and codes, which take them: Tab goes on from there.
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let Keystroke { key, modifiers, .. } = &event.keystroke;
@@ -604,10 +604,9 @@ impl BookPane {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     this.let_go_of_text(cx);
                     if let Some(pane) = this.viewed_book() {
-                        window.focus(&pane.focus, cx);
                         pane.picks
                             .press(event.position, event.modifiers.shift, event.click_count);
                         cx.notify();
@@ -894,8 +893,14 @@ impl Root {
                 Err(failure) => Err(failure.said().to_owned()),
             };
             pane.chapter = Shown::Reading(Reading::start(anchor, read, cx));
+            // Its tables and codes are shown from their start again as well.
+            if let Some(detail) = self.detail_ref() {
+                detail.viewer_stops.to_start(TEXT);
+            }
         }
-        pane.reveal_current();
+        if let Some(pane) = self.viewed_book() {
+            pane.reveal_current();
+        }
         cx.notify();
     }
 

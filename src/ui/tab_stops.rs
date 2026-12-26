@@ -186,6 +186,15 @@ impl Stops {
         stop.clone()
     }
 
+    /// Has the controls whose ids start with `start`, those that scroll, at their start again.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn to_start(&self, start: &str) {
+        let stops = self.0.borrow();
+        for (_, stop) in stops.iter().filter(|(id, _)| id.starts_with(start)) {
+            stop.layout.set_offset(gpui::Point::default());
+        }
+    }
+
     /// Whether one of the controls has the focus.
     pub(super) fn focused(&self, window: &Window) -> bool {
         self.focused_stop(window).is_some()
