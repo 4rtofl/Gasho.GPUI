@@ -1372,6 +1372,8 @@ struct Detail {
     /// The transcript scrolling smoothly to its end, while it does.
     glide: Rc<Cell<Option<detail::Glide>>>,
     working_rows: u8,
+    /// Whether the working server was connected as `working_rows` was last told.
+    working_online: bool,
     sent_prompts_scroll: ScrollHandle,
     /// The item of the open list of the messages sent that the keys or the pointer highlight, from its top.
     sent_highlight: Option<usize>,
@@ -1379,8 +1381,14 @@ struct Detail {
     sent_center: Rc<Cell<bool>>,
     /// The transcript glides to a message picked from the list of those sent.
     jumping: bool,
-    /// How tall the message box over the end of the conversation is: the conversation makes room for it under its end.
+    /// How tall the message box over the end of the conversation is, without what says that the working server is offline
+    /// (`offline_room`): the conversation makes room for it under its end.
     composer_height: Pixels,
+    /// Whether the working server was connected as `composer_height` was last told.
+    composer_online: bool,
+    /// How much room what says that the working server is offline takes over the message box, as it was last laid out: 0
+    /// while it is connected ([`detail::offline_over_box`]).
+    offline_room: Rc<Cell<Pixels>>,
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
     /// first drawn (an error open, the rest closed).
     toggled: Versioned<HashSet<String>>,
@@ -1544,11 +1552,14 @@ impl Detail {
             scrolled: 0,
             glide: Rc::default(),
             working_rows: 0,
+            working_online: true,
             sent_prompts_scroll: ScrollHandle::new(),
             sent_highlight: None,
             sent_center: Rc::default(),
             jumping: false,
             composer_height: px(0.),
+            composer_online: true,
+            offline_room: Rc::default(),
             toggled: Versioned::default(),
             media: Versioned::default(),
             asked_files: HashMap::new(),
@@ -3837,11 +3848,11 @@ impl Root {
         };
         let stop = (detail.stops.focused_stop(window)).or_else(|| self.marked_focused(detail, window, cx));
         if let Some(stop) = stop {
-            // Out from under the message box, which lies over the end of either.
+            // Out from under the message box, which lies over the end of either, with what is said over it.
             let (scroll, covered) = if live.shown_turns().is_some() {
                 (&detail.paging.scroll, px(detail::under_composer(live)))
             } else {
-                (&detail.scroll, detail.composer_height)
+                (&detail.scroll, detail.composer_height + detail.offline_room.get())
             };
             tab_stops::reveal_above(stop.bounds(), scroll, covered);
         } else if let Some(stop) = detail.over.focused_stop(window) {
@@ -5041,13 +5052,17 @@ impl Root {
         let working = self.shown_working();
         if let Screen::Connected(live) = &mut self.screen
             && matches!(live.route, Route::Session { .. })
-            && let Some(detail) = &mut live.detail
         {
-            let rows = working.as_ref().map_or(0, |work| 1 + u8::from(work.tool.is_some()));
-            if rows != detail.working_rows && detail.near_end() {
-                detail.scroll_to_bottom();
+            let online = detail::offline(live).is_none();
+            if let Some(detail) = &mut live.detail {
+                let rows = working.as_ref().map_or(0, |work| 1 + u8::from(work.tool.is_some()));
+                // As the working server goes or comes back, the conversation stays where it is read.
+                let turned = std::mem::replace(&mut detail.working_online, online) != online;
+                if rows != detail.working_rows && !turned && detail.near_end() {
+                    detail.scroll_to_bottom();
+                }
+                detail.working_rows = rows;
             }
-            detail.working_rows = rows;
         }
         self.tick_each_second(timed(working.as_ref()), cx);
         working
@@ -9095,13 +9110,15 @@ impl Root {
         cx.notify();
     }
 
-    /// The message box over the end of the conversation is now `height` tall: the conversation stays at its end if it
-    /// was there.
-    fn composer_resized(&mut self, height: Pixels, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut()
-            && detail.composer_height != height
-        {
-            if detail.near_end() {
+    /// The message box over the end of the conversation is now `height` tall, its working server `online` or not: the
+    /// conversation stays at its end if it was there, but where it is read as the working server goes or comes back.
+    fn composer_resized(&mut self, height: Pixels, online: bool, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let turned = std::mem::replace(&mut detail.composer_online, online) != online;
+        if detail.composer_height != height {
+            if !turned && detail.near_end() {
                 detail.scroll_to_bottom();
             }
             detail.composer_height = height;
