@@ -903,6 +903,32 @@ mod tests {
         assert!(pane.keeps_waiting(&pane.near(DRAWN)));
     }
 
+    // It can take 30 seconds.
+    #[test]
+    fn the_edge_of_a_page_does_not_keep_the_one_that_fills_the_box_waiting() {
+        // The first page ends 79 pixels under the top of the box.
+        let mut pane = pane(3, 1., 1000.);
+        let wanted = pane.near(DRAWN);
+        let [first, second] = wanted[..] else {
+            panic!("{wanted:?}");
+        };
+        assert_eq!((first.page, second.page), (0, 1));
+        assert_eq!(pane.next(&wanted), Some(second));
+        pane.drawing = Some(drawing(second));
+        assert!(!pane.keeps_waiting(&wanted));
+        pane.drawing = Some(drawing(first));
+        assert!(pane.keeps_waiting(&wanted));
+        draw(&mut pane, second);
+        assert!(!pane.keeps_waiting(&wanted));
+        assert_eq!(pane.next(&wanted), Some(first));
+        // With more of the first in the box, what is drawn of it is not lost.
+        pane.drawn.clear();
+        pane.scroll.set_offset(point(px(0.), px(-900.)));
+        let wanted = pane.near(DRAWN);
+        assert!(!pane.keeps_waiting(&wanted));
+        assert_eq!(pane.next(&wanted), Some(first));
+    }
+
     #[test]
     fn while_it_goes_on_being_zoomed_one_picture_of_a_page_is_kept() {
         let mut pane = pane(1, 1., 0.);
