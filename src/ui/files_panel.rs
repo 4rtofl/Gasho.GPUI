@@ -1133,7 +1133,7 @@ impl Root {
     fn press_file_text(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.let_go_of_text(cx);
         (self.files.picks).press(event.position, event.modifiers.shift, event.click_count);
-        if self.terminal_focused(window) {
+        if self.keys_go_out(window) {
             window.focus(&self.focus, cx);
         }
         cx.notify();

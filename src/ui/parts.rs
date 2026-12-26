@@ -149,6 +149,9 @@ pub(super) struct Parts {
     working_slot: WorkingSlot,
     /// The terminal of the side panel: its output draws it again, and not the rest of the window's state.
     pub(super) terminal: Entity<Part>,
+    /// The IntegratedBrowser of the side panel: a frame of its page draws it again, and not the rest.
+    #[cfg(feature = "canary")]
+    pub(super) browser: Entity<Part>,
     /// The parts of [`Root`] that go on moving, drawn over it: their frames draw it, and not [`Root`]. In [`Root`], a
     /// [`super::anim::Motion`] is laid out `.over(&root.parts.root_motion)`.
     pub(super) over_root: Entity<Layer>,
@@ -214,6 +217,8 @@ impl Parts {
             working: part(draw_working, cx),
             working_slot: WorkingSlot::default(),
             terminal: part(draw_terminal, cx),
+            #[cfg(feature = "canary")]
+            browser: part(super::browser_panel::render, cx),
             over_root: cx.new(|_| Layer::new(root_motion.clone())),
             root_motion,
             beneath_root: cx.new(|_| Layer::new(beneath_motion.clone())),
@@ -538,7 +543,7 @@ impl Shell {
                 // The top bar over a narrow window's page is as high as the buttons at its right.
                 let connected = matches!(root.screen, Screen::Connected(_));
                 let narrow = connected && sidebar::is_narrow(f32::from(touch::room(window).width));
-                let height = if narrow {
+                let height = if narrow && !super::trial::panel_has_bar(root) {
                     sidebar::TOP_BAR
                 } else {
                     window_controls::HEIGHT
@@ -681,6 +686,8 @@ struct ConversationKey {
     pending: Vec<(String, PendingState, bool)>,
     chat_text_size: u16,
     sent_prompts: bool,
+    /// A panel lies over it.
+    covered: bool,
     sent_highlight: Option<usize>,
     composer_height: Pixels,
     files: Files,
@@ -731,6 +738,7 @@ impl Root {
             pending,
             chat_text_size: self.chat_text_size,
             sent_prompts: self.popover == Some(Popover::SentPrompts),
+            covered: super::trial::panel_over_conversation(self),
             sent_highlight: detail.sent_highlight,
             composer_height: detail.composer_height,
             files: Files {
@@ -803,6 +811,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         layer: Some(&root.parts.conversation_motion),
         cards: reply_card::cards_of(live),
         wide: super::touch::room(window).width >= gpui::px(reply_card::WIDE),
+        covered: super::trial::panel_over_conversation(root),
         ends: super::trial::conversation_ends(root),
     };
     let clock = Clock::new(now_ms());

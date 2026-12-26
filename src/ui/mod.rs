@@ -19,6 +19,8 @@ mod attached_image;
 mod auth;
 mod automations;
 mod badge;
+#[cfg(feature = "canary")]
+mod browser_panel;
 mod bubble;
 mod builtin_plugins;
 mod cleared;
@@ -2479,6 +2481,9 @@ enum SidePanel {
         path: String,
     },
     Terminal,
+    /// The IntegratedBrowser ([`browser_panel`]).
+    #[cfg(feature = "canary")]
+    Browser,
     /// A plugin's (the trial feature wasm-plugins).
     #[cfg_attr(not(feature = "canary"), allow(dead_code))]
     Plugin(PluginAt),
@@ -2606,6 +2611,8 @@ pub struct Root {
     panel: SidePanel,
     terminal: Option<Entity<terminal::Panel>>,
     terminal_focus: FocusHandle,
+    #[cfg(feature = "canary")]
+    browser: browser_panel::Browser,
     /// What the panel beside the conversation holds, which takes the keys as it is clicked, as a page's element does:
     /// Esc pressed in it closes it ([`Self::in_docked_panel`]).
     panel_focus: FocusHandle,
@@ -2693,7 +2700,7 @@ impl Root {
         let panel_width = saved
             .as_ref()
             .and_then(|c| c.panel_width)
-            .map(|w| dock_panel::clamp_panel_width(f32::from(w), f32::INFINITY));
+            .map(|w| trial::kept_panel_width(f32::from(w)));
         let header = SessionHeader {
             roomy: !saved.as_ref().is_some_and(|c| c.session_header_hidden),
             small: false,
@@ -2856,6 +2863,8 @@ impl Root {
             panel: SidePanel::None,
             terminal: None,
             terminal_focus: cx.focus_handle(),
+            #[cfg(feature = "canary")]
+            browser: browser_panel::Browser::new(cx),
             panel_focus: cx.focus_handle(),
             panel_width,
             background_open,
@@ -2891,6 +2900,8 @@ impl Root {
             updates: app_update::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
         };
+        #[cfg(feature = "canary")]
+        root.read_recent_pages();
         root.restore_sidebar(kept);
         #[cfg(target_family = "wasm")]
         on_web::follow(cx);
@@ -3317,6 +3328,8 @@ impl Root {
             self.fetch_media(cx);
         }
         self.sync_terminal(cx);
+        #[cfg(feature = "canary")]
+        self.sync_browser(cx);
     }
 
     /// The open session's page goes with the session closed (removed).
@@ -3423,6 +3436,11 @@ impl Root {
                         | HubToClient::TerminalExit { .. }
                 ) {
                     self.terminal_message(message, cx);
+                    return;
+                }
+                #[cfg(feature = "canary")]
+                if message.is_browser() {
+                    self.browser_message(message, cx);
                     return;
                 }
                 after.media_was.get_or_insert_with(|| MediaState::of(live));
@@ -4052,6 +4070,8 @@ impl Root {
             self.devices.leave();
             self.plugins_leave(cx);
             self.keep_draft(cx);
+            #[cfg(feature = "canary")]
+            self.browser_goes_with_session();
             carried = trial::panel_carried_to(self, machine).filter(|_| ordinary);
             self.close_panel(cx);
             // gasho-web's `closeSmallSessionHeader`.
@@ -4123,6 +4143,8 @@ impl Root {
             self.keep_sidebar();
         }
         self.mark_open_session_read(cx);
+        #[cfg(feature = "canary")]
+        self.browser_comes_back(cx);
         cx.notify();
     }
 
@@ -5492,7 +5514,7 @@ impl Root {
         {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
-        if self.terminal_focused(window) {
+        if self.keys_go_out(window) {
             window.focus(&self.focus, cx);
         }
     }
@@ -5527,7 +5549,7 @@ impl Root {
             || modifiers.alt
             || modifiers.shift
             || self.keys_owned()
-            || self.terminal_focused(window)
+            || self.keys_go_out(window)
         {
             return;
         }
@@ -5869,6 +5891,7 @@ impl Render for Root {
             && !self.new_file_button_focused(window)
             && !self.revise_focused(window)
             && !self.terminal_focused(window)
+            && !trial::panel_keeps_focus(self, window, cx)
             && !self.dialog_control_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
             && !self.home_tiles.focused(window)
@@ -6095,7 +6118,7 @@ impl Render for Root {
                     .map(|notice| pages::render_notice(notice, self.sidebar.narrow, cx)),
             )
             .children(chat_stopped)
-            .when(self.sidebar.narrow, |b| {
+            .when(self.sidebar.narrow && !trial::panel_has_bar(self), |b| {
                 b.child(sidebar::render_top_bar(
                     matches!(live.link, Link::Online),
                     self.top_bar(live, cx),
@@ -6818,6 +6841,8 @@ impl Root {
         }
         self.reactions.show_run = None;
         self.keep_draft(cx);
+        #[cfg(feature = "canary")]
+        self.browser_goes_with_session();
         self.close_panel(cx);
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -7282,6 +7307,7 @@ impl Root {
             .chain(trial::plugin_settings_fields(self).filter(move |_| self.palette.is_none()))
             .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
+            .chain(unobscured.then(|| trial::panel_field(self)).flatten())
             .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins.inputs())
@@ -7355,8 +7381,13 @@ impl Root {
         })
     }
 
+    /// Whether the keys go out of the app, but those with ⌘: to the terminal, or to the browser's page.
+    fn keys_go_out(&self, window: &Window) -> bool {
+        self.terminal_focused(window) || trial::page_focused(self, window)
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.terminal_focused(window) && !event.keystroke.modifiers.platform {
+        if self.keys_go_out(window) && !event.keystroke.modifiers.platform {
             return;
         }
         if self.composing_in_focus(window, cx) {
@@ -7503,6 +7534,7 @@ impl Root {
             }
             // As on gasho-web's pages: Esc closes the list of the turns, then goes to the latest page.
             "escape" if self.paging_escape(window, cx) => {}
+            "escape" if trial::panel_escape(self, window, cx) => {}
             // gasho-web's `SidePanel` takes the Esc pressed in it, before the card's keys and the window's (`docked`).
             "escape" if self.in_docked_panel(window, cx) => {
                 if !self.cancel_panel_creation(cx) {
@@ -10071,6 +10103,8 @@ mod tests {
             panel: SidePanel::None,
             terminal: None,
             terminal_focus: cx.focus_handle(),
+            #[cfg(feature = "canary")]
+            browser: browser_panel::Browser::new(cx),
             panel_focus: cx.focus_handle(),
             panel_width: None,
             background_open: true,

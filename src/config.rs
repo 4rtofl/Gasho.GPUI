@@ -327,11 +327,16 @@ pub fn load(path: &Path) -> io::Result<Option<Config>> {
 /// file beside the one at `path`, renamed over it once whole and on the disk: cut short, the file is as it was.
 #[cfg(not(target_family = "wasm"))]
 pub fn save(path: &Path, config: &Config) -> io::Result<()> {
+    write_private(path, &serde_json::to_vec_pretty(config)?)
+}
+
+/// Writes `json` at `path` the way [`save`] does: readable by the user alone on Unix, renamed over the file once whole.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn write_private(path: &Path, json: &[u8]) -> io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         create_dir(dir)?;
     }
-    let json = serde_json::to_vec_pretty(config)?;
     let path = follow_links(path)?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -347,7 +352,7 @@ pub fn save(path: &Path, config: &Config) -> io::Result<()> {
             Err(e) => return Err(e),
         }
     };
-    let written = io::Write::write_all(&mut file, &json).and_then(|()| file.sync_all());
+    let written = io::Write::write_all(&mut file, json).and_then(|()| file.sync_all());
     drop(file);
     written.and_then(|()| fs::rename(&temp, &path)).inspect_err(|_| {
         fs::remove_file(&temp).ok();

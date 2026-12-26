@@ -19,7 +19,10 @@ use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
-use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, slash_commands, week_pace};
+use super::super::{
+    Detail, Live, Root, SidePanel, SidebarState, browser_panel, dialogs, dock_panel, question_bubble, scheduled,
+    slash_commands, week_pace,
+};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -215,4 +218,59 @@ pub(in crate::ui) const ITEM_LOOK: bool = true;
 
 pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
+}
+
+/// The button of the session's header that opens the IntegratedBrowser beside the conversation (integrated-browser,
+/// 4rtofl/Gasho.Epic#1554), where it is for this device.
+pub(in crate::ui) fn browser_button(panel: &SidePanel, cx: &Context<Root>) -> Option<AnyElement> {
+    browser_panel::offered().then(|| browser_panel::header_button(*panel == SidePanel::Browser, cx).into_any_element())
+}
+
+/// How wide the panel open is at the most: a page has more to show than the rest, and has what the conversation leaves.
+pub(in crate::ui) fn panel_max_width(root: &Root) -> f32 {
+    if root.browser_shown() {
+        f32::INFINITY
+    } else {
+        dock_panel::MAX_WIDTH
+    }
+}
+
+/// The panel's width as it was kept, which the browser may have had wider than the other panels are
+/// ([`panel_max_width`]).
+pub(in crate::ui) fn kept_panel_width(width: f32) -> f32 {
+    dock_panel::clamp_panel_width(width, f32::INFINITY, f32::INFINITY)
+}
+
+/// Whether the panel beside the conversation takes its place.
+pub(in crate::ui) fn panel_is_full(root: &Root) -> bool {
+    root.browser_shown() && root.browser.is_full()
+}
+
+/// Whether the panel lies over the conversation, and over what the conversation has over itself.
+pub(in crate::ui) fn panel_over_conversation(root: &Root) -> bool {
+    root.browser_shown() && root.dock_layout(root.room()).is_some_and(|dock| dock.overlay)
+}
+
+/// Whether the panel alone in a narrow window has a bar of its own in place of the top bar.
+pub(in crate::ui) fn panel_has_bar(root: &Root) -> bool {
+    root.browser_shown() && root.panel_alone()
+}
+
+/// The field of the browser's address, while it is written.
+pub(in crate::ui) fn panel_field(root: &Root) -> Option<&Entity<TextInput>> {
+    root.browser_field()
+}
+
+pub(in crate::ui) fn panel_keeps_focus(root: &Root, window: &Window, cx: &App) -> bool {
+    root.browser_keeps_focus(window, cx)
+}
+
+/// Whether the keys go to the browser's page.
+pub(in crate::ui) fn page_focused(root: &Root, window: &Window) -> bool {
+    root.page_focused(window)
+}
+
+/// Esc in the browser's bars, before it closes the panel; whether it did anything.
+pub(in crate::ui) fn panel_escape(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.browser_escape(window, cx)
 }

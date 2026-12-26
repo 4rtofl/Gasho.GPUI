@@ -17,6 +17,8 @@ use serde_json::Value;
 use web_time::Instant;
 
 use crate::automation::{Automation, AutomationRun};
+#[cfg(feature = "canary")]
+use crate::browser;
 use crate::bulk_update::version_key;
 use crate::plugin::{PluginCatalog, PluginInfo};
 use crate::worktree::{self, WorktreeEntry};
@@ -728,6 +730,10 @@ pub enum ClientToHub {
     /// Removes a plugin's files (only the link, for one being developed) and the settings gasho-hub keeps for it.
     #[serde(rename = "plugin.remove", rename_all = "camelCase")]
     PluginRemove { request_id: String, plugin: String },
+    /// What is asked of a session's browser, each of its own `type`.
+    #[cfg(feature = "canary")]
+    #[serde(untagged)]
+    Browser(browser::Request),
 }
 
 /// An API connection's key, sent once to the working server that keeps it: never told by `Debug`, so that no log or
@@ -1048,8 +1054,58 @@ pub enum HubToClient {
     /// A run of an automation, as it was added or as its summary came (where [`MachineInfo::can_reactions`]).
     #[serde(rename = "automationRun")]
     AutomationRun { machine: String, run: Box<AutomationRun> },
+    #[cfg(feature = "canary")]
+    #[serde(rename = "browser.opened")]
+    BrowserOpened(browser::Opened),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "browser.state")]
+    BrowserState(browser::State),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "browser.frame")]
+    BrowserFrame(browser::Frame),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "browser.focus")]
+    BrowserFocus(browser::Focus),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "browser.select")]
+    BrowserSelect(browser::Select),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "browser.closed")]
+    BrowserClosed(browser::Closed),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "browser.refused")]
+    BrowserRefused(browser::Refused),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "browser.selection")]
+    BrowserSelection(browser::Selection),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "browser.ports")]
+    BrowserPorts(browser::Ports),
+    #[cfg(feature = "canary")]
+    #[serde(rename = "browser.data.cleared")]
+    BrowserDataCleared(browser::DataCleared),
     #[serde(other)]
     Unrecognized,
+}
+
+#[cfg(feature = "canary")]
+impl HubToClient {
+    /// Whether it is of a view on a session's browser.
+    pub fn is_browser(&self) -> bool {
+        matches!(
+            self,
+            Self::BrowserOpened(_)
+                | Self::BrowserState(_)
+                | Self::BrowserFrame(_)
+                | Self::BrowserFocus(_)
+                | Self::BrowserSelect(_)
+                | Self::BrowserClosed(_)
+                | Self::BrowserRefused(_)
+                | Self::BrowserSelection(_)
+                | Self::BrowserPorts(_)
+                | Self::BrowserDataCleared(_)
+        )
+    }
 }
 
 /// A working server (gasho-daemon) gasho-hub knows.
@@ -1118,6 +1174,10 @@ pub struct MachineInfo {
     pub can_cancel_input: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_terminal: bool,
+    /// Whether it opens a session's browser (the messages of [`crate::browser`]). Absent from an older one.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_browser: bool,
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_remove_worktree: bool,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -3433,6 +3493,17 @@ impl Machines {
             | HubToClient::PluginViewRefresh { .. }
             | HubToClient::AutomationRun { .. }
             | HubToClient::Unrecognized => return Some(message),
+            #[cfg(feature = "canary")]
+            HubToClient::BrowserOpened(_)
+            | HubToClient::BrowserState(_)
+            | HubToClient::BrowserFrame(_)
+            | HubToClient::BrowserFocus(_)
+            | HubToClient::BrowserSelect(_)
+            | HubToClient::BrowserClosed(_)
+            | HubToClient::BrowserRefused(_)
+            | HubToClient::BrowserSelection(_)
+            | HubToClient::BrowserPorts(_)
+            | HubToClient::BrowserDataCleared(_) => return Some(message),
         }
         None
     }

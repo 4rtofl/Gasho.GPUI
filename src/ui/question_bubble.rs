@@ -99,6 +99,7 @@ impl Root {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.browser_window_changed(visibility, cx);
         if visibility.is_visible() {
             cx.notify();
         }

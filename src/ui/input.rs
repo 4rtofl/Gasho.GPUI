@@ -200,6 +200,7 @@ pub struct TextInput {
     /// The field of gasho-web's search box (`IOSSearchBar`): `text-sm`, with no room above and below it, its
     /// placeholder `text-muted-foreground`.
     search: bool,
+    address: bool,
     /// gasho-web's `FIELD` of the settings: `rounded-lg border border-border px-2.5 py-1.5`.
     field: bool,
     /// The `INPUT` of gasho-web's dialogs that add an account: `rounded-lg border border-border px-3 py-2`.
@@ -878,6 +879,7 @@ impl TextInput {
             palette_box: false,
             bare: false,
             search: false,
+            address: false,
             field: false,
             form: false,
             mono: false,
@@ -1047,6 +1049,14 @@ impl TextInput {
     pub fn search(mut self) -> Self {
         self.bare = true;
         self.search = true;
+        self
+    }
+
+    /// The address of the IntegratedBrowser, drawn bare in its box: 13px, 20 a line.
+    #[cfg(feature = "canary")]
+    pub fn address(mut self) -> Self {
+        self.bare = true;
+        self.address = true;
         self
     }
 
@@ -2150,6 +2160,7 @@ impl Render for TextInput {
                 b.px_0().border_0().bg(gpui::transparent_black()).tw_text_base()
             })
             .when(self.search, |b| b.py_0().tw_text_sm())
+            .when(self.address, |b| b.py_0().text_size(px(13.)).line_height(px(20.)))
             // `text-[15px]` on lines of `text-sm`'s ratio, which it takes from the dialog.
             .when(self.palette_box, |b| {
                 b.py_0()

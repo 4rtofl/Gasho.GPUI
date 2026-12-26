@@ -124,6 +124,8 @@ impl.Bind(ref.component("screen_state")) {
     owns = [
         impl.glob("src/attachment.rs")
         impl.glob("src/automation.rs")
+        impl.glob("src/browser.rs")
+        impl.glob("src/browser/**")
         impl.glob("src/bulk_update.rs")
         impl.glob("src/chat_availability.rs")
         impl.glob("src/cloneable.rs")

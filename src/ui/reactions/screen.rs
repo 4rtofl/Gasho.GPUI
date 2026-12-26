@@ -753,6 +753,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         layer: None,
         cards: reply_card::cards_of(live),
         wide,
+        covered: false,
         ends: Default::default(),
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &Clock::new(now_ms()), cx);
