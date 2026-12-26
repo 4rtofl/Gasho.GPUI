@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use gasho_gpui::state::TranscriptEntry;
 use gpui::{Bounds, Entity, Modifiers, Pixels, ScrollHandle, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
 
@@ -321,6 +322,31 @@ fn long_window(
     (root, cx)
 }
 
+/// A turn more in the conversation of [`long_window`], a short one, with the page of the turn before it shown where it
+/// is `paged`: the long reply is whole, whatever the session does.
+fn another_turn(root: &Entity<Root>, cx: &mut VisualTestContext, paged: bool) {
+    root.update(cx, |root, cx| {
+        let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+        let mut more: Vec<TranscriptEntry> = serde_json::from_value(json!([
+            {"uuid": "e1", "role": "user", "blocks": [{"type": "text", "text": "次"}]},
+            {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": "調べます。"}]}
+        ]))
+        .expect("entries");
+        transcript.entries.append(&mut more);
+        transcript.revision += 1;
+        if paged {
+            transcript.turns = Some(
+                serde_json::from_value(json!([
+                    {"index": 0, "uuid": "e0", "prompt": "直して"}, {"index": 2, "uuid": "e1", "prompt": "次"}
+                ]))
+                .expect("the turns"),
+            );
+            root.go_page(0, cx);
+        }
+    });
+    settle(root, cx);
+}
+
 /// What scrolls the conversation.
 fn scroll(root: &Entity<Root>, cx: &mut VisualTestContext, paged: bool) -> ScrollHandle {
     root.read_with(cx, |root, _| {
@@ -368,10 +394,15 @@ fn in_a_conversation_higher_than_the_window_that_the_server_is_offline_is_said_o
             for session in [json!({"status": "idle"}), waiting(bash())] {
                 let mut app = TestAppContext::single();
                 let (root, cx) = long_window(&mut app, window_size, paged, session.clone());
-                let scroll = scroll(&root, cx, paged);
-                assert!(scroll.max_offset().y > px(window_size.1), "the reply is higher");
+                // While the session is at work, its latest reply is among the steps of its card.
+                if session["status"] != "idle" {
+                    another_turn(&root, cx, paged);
+                }
                 change(&root, cx, false, session.clone());
-                note_in_sight(cx, &format!("paged: {paged}, {window_size:?}, {session}"));
+                let case = format!("paged: {paged}, {window_size:?}, {session}");
+                let higher = scroll(&root, cx, paged).max_offset().y;
+                assert!(higher > px(600.), "{case}: the reply is higher: {higher:?}");
+                note_in_sight(cx, &case);
             }
         }
     }
@@ -387,11 +418,18 @@ fn the_conversation_stays_where_it_is_read_as_the_server_goes_offline_and_comes_
                 let session = json!({"status": status});
                 let mut app = TestAppContext::single();
                 let (root, cx) = long_window(&mut app, window_size, paged, session.clone());
+                if status == "busy" {
+                    another_turn(&root, cx, paged);
+                }
                 let scroll = scroll(&root, cx, paged);
                 scroll_to_end(&root, cx, &scroll);
                 let end = scroll.offset().y;
-                assert!(end < px(-400.), "{end:?}");
-                let mut places = vec![px(0.), px(-300.), end + px(100.)];
+                assert!(
+                    end < px(-600.),
+                    "paged: {paged}, {window_size:?}, {status}: the reply is higher: {end:?}"
+                );
+                // The last is near enough to the end for the conversation to follow what comes.
+                let mut places = vec![px(0.), px(-300.), end + px(110.)];
                 // At its very end, what goes with the work is no longer there to be read.
                 if status == "idle" {
                     places.push(end);
@@ -511,24 +549,7 @@ fn what_says_that_the_server_is_offline_is_clear_of_the_ways_to_the_latest_and_o
 
         let mut app = TestAppContext::single();
         let (root, cx) = long_window(&mut app, window_size, true, idle.clone());
-        root.update(cx, |root, cx| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
-            transcript.entries.push(
-                serde_json::from_value(
-                    json!({"uuid": "e1", "role": "user", "blocks": [{"type": "text", "text": "次"}]}),
-                )
-                .expect("an entry"),
-            );
-            transcript.turns = Some(
-                serde_json::from_value(json!([
-                    {"index": 0, "uuid": "e0", "prompt": "直して"}, {"index": 2, "uuid": "e1", "prompt": "次"}
-                ]))
-                .expect("the turns"),
-            );
-            transcript.revision += 1;
-            root.go_page(0, cx);
-        });
-        settle(&root, cx);
+        another_turn(&root, cx, true);
         change(&root, cx, false, idle);
         let (note, pill) = (note_in_sight(cx, "a page before"), bounds(cx, "page-latest"));
         assert!(pill.bottom() <= note.top(), "{pill:?} {note:?}");
