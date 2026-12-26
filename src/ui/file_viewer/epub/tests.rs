@@ -352,6 +352,10 @@ fn the_text_is_put_together_as_a_browser_does() {
             vec![p("食（た）べ物（もの）")],
         ),
         (
+            "<p><ruby>食<rt>た</rt>べ<rt>　</rt>物<rt>もの</rt></ruby></p>",
+            vec![p("食（た）べ物（もの）")],
+        ),
+        (
             "<p><ruby>食<rt>た</rt>べる</ruby><ruby><rb>漢</rb><rt>かん</rt><rb>字</rb><rt>じ</rt></ruby></p>",
             vec![p("食（た）べる漢字（かんじ）")],
         ),
@@ -651,6 +655,23 @@ fn a_table_has_a_heading_where_the_book_says_so() {
     assert_eq!(blocks(&format!("<table>{rows}</table>")), table(none.clone()));
     let head = "<tr><th>h</th><th>i</th></tr>";
     assert_eq!(blocks(&format!("<table>{head}{rows}</table>")), table(row(["h", "i"])));
+    // There may be nothing over the headings of the rows, or beside one of them.
+    for corner in ["", "&#160;"] {
+        let read = blocks(&format!("<table><tr><td>{corner}</td><th>i</th></tr>{rows}</table>"));
+        let [Block::Table(cornered)] = &read[..] else {
+            panic!("{read:?}")
+        };
+        assert_eq!(cornered.head.get(1), Some(&text("i")));
+        assert_eq!(cornered.rows.len(), 2);
+    }
+    assert_eq!(
+        blocks(&format!("<table><tr><th>h</th><td></td></tr>{rows}</table>")),
+        [Block::Table(Table {
+            aligns: vec![None; 2],
+            head: none.clone(),
+            rows: vec![vec![text("h"), Vec::new()], row(["a", "1"]), row(["b", "2"])],
+        })]
+    );
     // The lines between the rows, as TeX4ht writes them; and nothing.
     let line = r#"<tr class="hline"><td><hr/></td><td><hr/></td></tr>"#;
     let ruled = rows.replace("</tr><tr>", &format!("</tr>{line}<tr>"));
@@ -1270,6 +1291,9 @@ fn the_contents_are_those_of_epub_2_where_those_of_epub_3_lead_nowhere() {
         contents_of(part),
         [("第一部".to_owned(), 0, 1), ("章".to_owned(), 1, 1)]
     );
+    // A picture is named as the book names it.
+    let picture = r#"<nav epub:type="toc"><ol><li><a href="b.xhtml"><img src="b.png" alt="表紙"/></a></li></ol></nav>"#;
+    assert_eq!(contents_of(picture), [("表紙".to_owned(), 0, 1)]);
 }
 
 #[test]
