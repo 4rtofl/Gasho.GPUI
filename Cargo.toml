@@ -24,6 +24,9 @@ icu_segmenter = { version = "2.3", default-features = false, features = ["compil
 # What the command palette compares texts by (src/palette.rs), NFKC as gasho-web's: the version and the data the url
 # crate already brings in Cargo.lock, through idna.
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+# The first frame of a GIF alone (src/attachment.rs), where gpui decodes them all: the version gpui 0.3.0 already brings in
+# Cargo.lock.
+image = { version = "0.25", default-features = false, features = ["gif"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs, copied from gasho-daemon) keeps keys in the order
 # they come: the version gpui 0.3.0 already brings in Cargo.lock.
 indexmap = "2.14"

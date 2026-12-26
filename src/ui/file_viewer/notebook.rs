@@ -291,14 +291,18 @@ impl Cell {
 /// those pasted, and those pictures with the ones of `attachments` it shows, in its order.
 fn without_pictures(source: &str, attachments: BTreeMap<String, Data>) -> (String, Vec<Output>) {
     let mut pictures = Vec::new();
-    for (name, data) in attachments {
+    for (i, (name, data)) in attachments.into_iter().enumerate() {
         let encoded = |b: u8| match b {
             b if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) => char::from(b).to_string(),
             b => format!("%{b:02X}"),
         };
-        let at = source
-            .find(&format!("attachment:{name}"))
-            .or_else(|| source.find(&format!("attachment:{}", name.bytes().map(encoded).collect::<String>())));
+        let find = || {
+            source
+                .find(&format!("attachment:{name}"))
+                .or_else(|| source.find(&format!("attachment:{}", name.bytes().map(encoded).collect::<String>())))
+        };
+        // Each is looked for in all of the source: of a great many, the others come after it.
+        let at = (i < MAX_OUTPUTS).then(find).flatten();
         let mut shown = Vec::new();
         show(data, None, false, &mut shown);
         pictures.extend(shown.into_iter().map(|picture| (at.unwrap_or(source.len()), picture)));
@@ -454,16 +458,20 @@ fn show(mut data: Data, metadata: Option<&Value>, text_first: bool, outputs: &mu
     }
     let text = take("text/plain");
     let told = text.as_ref().is_some_and(|text| !is_name(text));
+    let mut html = None;
     if !(text_first && told)
         && let Some(markdown) = take("text/markdown")
     {
         let (markdown, pictures) = without_pictures(&markdown, BTreeMap::new());
-        outputs.push(Output::Markdown(markdown));
-        outputs.extend(pictures);
-        return;
+        if !pictures.is_empty() || !is_html(&markdown) {
+            outputs.push(Output::Markdown(markdown));
+            outputs.extend(pictures);
+            return;
+        }
+        html = Some(markdown);
     }
     if !told {
-        let why = if data.contains_key("text/html") {
+        let why = if html.is_some() || data.contains_key("text/html") {
             Some("この結果は HTML なので、ここでは表示できません。".to_owned())
         } else {
             data.keys()
@@ -472,7 +480,7 @@ fn show(mut data: Data, metadata: Option<&Value>, text_first: bool, outputs: &mu
         };
         outputs.extend(why.map(Output::Said));
     }
-    if let Some(text) = text {
+    if let Some(text) = html.filter(|_| !told).or(text) {
         write(Tone::Plain, &text, outputs);
     }
 }

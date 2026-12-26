@@ -7,10 +7,13 @@
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
+
+use image::codecs::gif::GifDecoder;
+use image::{AnimationDecoder as _, ImageDecoder as _, Limits};
 
 use crate::model;
 use crate::state::{InputFile, MachineInfo, SessionInfo, SessionProfile};
@@ -492,57 +495,21 @@ fn tiff_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((side(256)?, side(257)?))
 }
 
-/// The first frame of a GIF, as a GIF of its own; `None` of one cut short or with no frame, and of one gpui would decode
-/// for ever, as it goes on after an error the decoder gives again each time.
-pub fn first_gif_frame(bytes: &[u8]) -> Option<Vec<u8>> {
-    // How long the colour table is that a field of flags tells of.
-    let colours = |flags: u8| {
-        if flags & 0x80 == 0 {
-            0
-        } else {
-            3usize << ((flags & 7) + 1)
-        }
-    };
-    // Where the blocks of data at `at` end: each its length and as many bytes, an empty one last.
-    let after_data = |mut at: usize| {
-        loop {
-            let length = usize::from(*bytes.get(at)?);
-            at += 1 + length;
-            if length == 0 {
-                return Some(at);
-            }
-        }
-    };
-    let mut at = 13 + colours(*bytes.get(10)?);
-    loop {
-        match *bytes.get(at)? {
-            // An extension: its label, then its data.
-            0x21 => {
-                let known = match *bytes.get(at + 1)? {
-                    0x01 | 0xfe | 0xff => true,
-                    // How the frame is shown, in 4 bytes.
-                    0xf9 => bytes.get(at + 2) == Some(&4) && bytes.get(at + 7) == Some(&0),
-                    _ => false,
-                };
-                if !known {
-                    return None;
-                }
-                at = after_data(at + 2)?;
-            }
-            // The picture: where it goes, its colours, how its codes are written, then its data.
-            0x2c => {
-                let codes = at + 10 + colours(*bytes.get(at + 9)?);
-                if !(1..=11).contains(bytes.get(codes)?) {
-                    return None;
-                }
-                let end = after_data(codes + 1)?;
-                let mut frame = bytes.get(..end)?.to_vec();
-                frame.push(0x3b);
-                return Some(frame);
-            }
-            _ => return None,
-        }
+/// The first frame of a GIF, in BGRA as gpui draws it. gpui itself decodes every frame, each as large as the picture, and
+/// never comes to the end of a broken one, at which the decoder gives the same error again and again.
+pub fn first_gif_frame(bytes: &[u8]) -> Option<image::Frame> {
+    let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+    // The frame may tell of far more pixels than the picture. It takes their memory three times.
+    let (width, height) = decoder.dimensions();
+    let pixels = (u64::from(width) * u64::from(height)).max(MAX_THUMBNAIL_PIXELS);
+    let mut limits = Limits::no_limits();
+    limits.max_alloc = Some(3 * 4 * pixels);
+    decoder.set_limits(limits).ok()?;
+    let mut frame = decoder.into_frames().next()?.ok()?;
+    for pixel in frame.buffer_mut().chunks_exact_mut(4) {
+        pixel.swap(0, 2);
     }
+    Some(frame)
 }
 
 /// Whether a WebP tells of more than one frame.

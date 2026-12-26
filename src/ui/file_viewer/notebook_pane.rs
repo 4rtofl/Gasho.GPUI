@@ -10,6 +10,7 @@
 //! are, those Tab goes on to and those the pick goes through.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::iter;
 use std::ops::Range;
 use std::rc::Rc;
@@ -65,6 +66,8 @@ const LEAST_CONTRAST: f32 = 4.5;
 /// The box of a picture whose size is not known yet, and the height of what is said of one that is not drawn.
 const UNKNOWN_SIZE: f32 = 120.;
 const SAID: f32 = 20.;
+/// How far on a part is looked for in the file as it was before.
+const AHEAD: usize = 50;
 /// The longest side of a picture that every graphics card draws.
 const MAX_SIDE: u32 = 16_384;
 /// The most pixels a picture is decoded into, a WebP that moves into those of all its frames at once.
@@ -83,6 +86,9 @@ pub(super) struct NotebookPane {
     /// What the ids of its text and of its controls begin with, after what names the button that copies code.
     key: String,
     parts: Vec<Part>,
+    /// Where each part is, by its id; and the next id.
+    places: HashMap<usize, usize>,
+    next: usize,
     left_out: usize,
     /// The parts drawn last, in order and apart.
     drawn: Vec<Range<usize>>,
@@ -112,12 +118,16 @@ pub(super) struct NotebookPane {
 
 /// The source of a cell, or one of its results.
 struct Part {
+    /// What the ids of its text and of its controls have it by, the same as the file is read again.
+    id: usize,
     /// Its cell and, of a result, which it is in it, from 1.
     cell: usize,
     output: Option<usize>,
     /// What the cell is and the number of its run, on its first part.
     first: Option<(&'static str, Option<SharedString>)>,
     last: bool,
+    /// It may have other controls than it was drawn with.
+    changed: bool,
     shown: Shown,
 }
 
@@ -177,6 +187,8 @@ struct Laid {
     last: Option<Pixels>,
     /// The next frame is to lay them all out.
     again: bool,
+    /// What stays at the top of the view as they are laid out at first: the file was read again.
+    kept: Option<Top>,
 }
 
 /// What is at the top of the view: the part, how far down in it that is, and how high the part was.
@@ -195,6 +207,7 @@ impl Laid {
             width: None,
             last: None,
             again: false,
+            kept: None,
         }
     }
 
@@ -237,6 +250,7 @@ impl Laid {
             self.known = true;
             self.width = Some(width);
             self.again = false;
+            self.kept = None;
             return true;
         }
         if self.width == Some(width) {
@@ -269,6 +283,8 @@ impl NotebookPane {
             place,
             // Another notebook's code is scrolled and copied apart from this one's.
             key: format!("{place_name}-{}", cx.entity_id().as_u64()),
+            places: (0..parts.len()).map(|i| (i, i)).collect(),
+            next: parts.len(),
             left_out,
             drawn: Vec::new(),
             keyed: Vec::new(),
@@ -288,30 +304,49 @@ impl NotebookPane {
         }
     }
 
-    /// Draws `notebook`, of the same file read again, from where the one before was scrolled to and with the pictures it
-    /// still has.
+    /// Draws `notebook`, of the same file read again: what is seen stays where it is, and the parts that are still there
+    /// are as far across as they were, with their pictures.
     pub(super) fn read_again(&mut self, notebook: Notebook, cx: &mut Context<Self>) {
         self.let_go();
-        self.picks = TextPicks::keeping_boxes();
         self.left_out = notebook.left_out;
         let mut before = std::mem::replace(&mut self.parts, parts(notebook));
-        for now in self.parts.iter_mut().filter_map(Part::picture) {
-            let same = (before.iter_mut())
-                .filter_map(Part::picture)
-                .find(|before| before.picture == now.picture);
-            if let Some(same) = same {
-                now.size = same.size;
-                if !matches!(same.state, State::Reading { .. }) {
-                    now.state = std::mem::replace(&mut same.state, State::Away);
-                }
+        let same = paired(&before, &self.parts);
+        for (now, same) in self.parts.iter_mut().zip(&same) {
+            if let Some(same) = *same {
+                now.go_on_from(&mut before[same]);
+            } else {
+                now.id = self.next;
+                self.next += 1;
             }
         }
         for part in before {
             part.release(cx);
         }
-        *self.laid.borrow_mut() = Laid::new(self.parts.len());
+        self.places = self.parts.iter().enumerate().map(|(i, part)| (part.id, i)).collect();
+        let laid = {
+            let laid = self.laid.borrow();
+            let at_top = laid.kept.or_else(|| laid.at(-f32::from(self.scroll.offset().y)));
+            // The part itself, or the first after it that is still there.
+            let kept = at_top.and_then(|top| {
+                let mut same = same.iter().enumerate().filter_map(|(i, same)| Some((i, (*same)?)));
+                let (part, was) = same.find(|&(_, was)| was >= top.part)?;
+                let down = if was == top.part { top.down } else { 0. };
+                Some(Top { part, down, ..top })
+            });
+            Laid {
+                last: laid.last,
+                kept,
+                ..Laid::new(self.parts.len())
+            }
+        };
+        *self.laid.borrow_mut() = laid;
         self.read_again = true;
         cx.notify();
+    }
+
+    /// Which part the control or the piece of text `id` is in.
+    fn place_of(&self, id: &str) -> Option<usize> {
+        self.places.get(&part_of(&self.key, id)?).copied()
     }
 
     pub(super) fn scroll(&self) -> &ScrollHandle {
@@ -451,7 +486,7 @@ impl NotebookPane {
     /// those it starts and ends in.
     fn held(&self) -> Vec<Range<usize>> {
         let held: Vec<_> = (self.picks.held().iter())
-            .filter_map(|key| part_of(&self.key, key))
+            .filter_map(|key| self.place_of(key))
             .collect();
         match (held.iter().min(), held.iter().max()) {
             (Some(&first), Some(&last)) if self.picked_all.is_some() => vec![first..first + 1, last..last + 1],
@@ -473,6 +508,7 @@ impl NotebookPane {
             return;
         };
         for (i, part) in self.parts.iter_mut().enumerate() {
+            let id = part.id;
             let Some(shown) = part.picture() else {
                 continue;
             };
@@ -486,15 +522,19 @@ impl NotebookPane {
                 shown.state = State::Reading {
                     _task: cx.spawn(async move |this, cx| {
                         let decoded = decoded.await;
-                        this.update(cx, |this, cx| this.picture_read(i, decoded, cx)).ok();
+                        this.update(cx, |this, cx| this.picture_read(id, decoded, cx)).ok();
                     }),
                 };
             }
         }
     }
 
-    fn picture_read(&mut self, i: usize, decoded: Decoded, cx: &mut Context<Self>) {
-        let Some(shown) = self.parts.get_mut(i).and_then(Part::picture) else {
+    /// The picture of the part `id` is `decoded`.
+    fn picture_read(&mut self, id: usize, decoded: Decoded, cx: &mut Context<Self>) {
+        let Some(&i) = self.places.get(&id) else {
+            return;
+        };
+        let Some(shown) = self.parts[i].picture() else {
             return;
         };
         let mut laid = self.laid.borrow_mut();
@@ -521,7 +561,7 @@ impl NotebookPane {
 
     fn render_part(&self, i: usize, detail: &Detail, cx: &Context<Root>) -> AnyElement {
         let part = &self.parts[i];
-        let n = part.cell;
+        let (id, n) = (part.id, part.cell);
         let number = part.first.as_ref().and_then(|(_, number)| number.clone());
         let number = number.map(|number| {
             let selector = format!("notebook-number {n} {number}");
@@ -541,7 +581,7 @@ impl NotebookPane {
         let (known, shown) = match &part.shown {
             Shown::Nothing => (String::new(), div().into_any_element()),
             Shown::Blocks(blocks) => {
-                let key = format!("{}-{i}", self.key);
+                let key = format!("{}-{id}", self.key);
                 let body = markdown_body_among(&key, blocks, detail, &self.picks, &self.place.stops, cx);
                 ("markdown".to_owned(), body)
             }
@@ -578,7 +618,7 @@ impl NotebookPane {
             .output
             .map(|output| format!("notebook-output {n}.{output} {known}"));
         div()
-            .id(("notebook-part", i))
+            .id(("notebook-part", id))
             .when_some(cell, |b, cell| b.debug_selector(move || cell))
             .flex_none()
             .flex()
@@ -637,10 +677,16 @@ impl NotebookPane {
 impl Render for NotebookPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stops = self.place.stops.clone();
-        let focused = stops.focused_id(window).filter(|id| part_of(&self.key, id).is_some());
+        let focused = stops.focused_id(window).filter(|id| self.place_of(id).is_some());
         if std::mem::take(&mut self.read_again) {
-            // Their code may be another's now, or no more.
-            stops.forget(|id| part_of(&self.key, id).is_some() && focused.as_deref() != Some(id));
+            let part = |id: &str| part_of(&self.key, id).map(|part| self.places.get(&part).map(|&i| &self.parts[i]));
+            self.picks.forget_boxes(|key| matches!(part(key), Some(None)));
+            stops.forget(|id| {
+                part(id).is_some_and(|part| part.is_none_or(|part| part.changed)) && focused.as_deref() != Some(id)
+            });
+            for part in &mut self.parts {
+                part.changed = false;
+            }
         }
         // Brought into view here, where the parts are measured, and not by what moved the keys to it.
         let had_keys = std::mem::replace(&mut self.had_keys, focused.clone());
@@ -653,20 +699,21 @@ impl Render for NotebookPane {
         self.read_pictures(cx);
         if std::mem::take(&mut self.drew_all) {
             let keys = self.picks.keys();
-            self.texts = in_order(keys.iter().filter_map(|key| part_of(&self.key, key)));
+            self.texts = in_order(keys.iter().filter_map(|key| self.place_of(key)));
         }
         self.picks.forget_drawn();
         let count = self.parts.len();
         let picking_all = std::mem::take(&mut self.picking_all);
         let offset = self.scroll.offset().y;
-        let (again, at_top) = {
+        let (again, known, at_top) = {
             let laid = self.laid.borrow();
-            (laid.again, laid.at(-f32::from(offset)))
+            let at_top = laid.kept.or_else(|| laid.at(-f32::from(offset)));
+            (laid.again, laid.known, at_top)
         };
         let near = self.around(DRAWN).filter(|_| !picking_all && !again);
         self.drew_all = near.is_none();
         self.drawn = match near {
-            Some(near) => self.to_draw(near, focused.and_then(|id| part_of(&self.key, &id))),
+            Some(near) => self.to_draw(near, focused.and_then(|id| self.place_of(&id))),
             None => iter::once(0..count).filter(|all| !all.is_empty()).collect(),
         };
         let room = |parts: Range<usize>| {
@@ -690,14 +737,14 @@ impl Render for NotebookPane {
         if self.drew_all {
             // Their controls have been made with them.
             let ids = stops.ids();
-            self.keyed = in_order(ids.iter().filter_map(|id| part_of(&self.key, id)));
+            self.keyed = in_order(ids.iter().filter_map(|id| self.place_of(id)));
         }
         let column = Column {
             parts: parts.unwrap_or_default(),
             whole: self.drew_all,
             all: picking_all.then(|| self.picks.clone()),
             at_top,
-            at_end: at_top.is_some() && offset <= -self.scroll.max_offset().y,
+            at_end: known && at_top.is_some() && offset <= -self.scroll.max_offset().y,
             offset,
             seen: self.scroll.bounds().size.height,
             laid: self.laid.clone(),
@@ -863,7 +910,6 @@ impl Element for Column {
         let mut now = before;
         {
             let mut laid = self.laid.borrow_mut();
-            let was = self.at_top.map(|top| laid.top(top.part) + top.down);
             let mut grown = 0.;
             for ((part, _), &mut id) in self.parts.iter().zip(ids) {
                 if let Some(i) = *part {
@@ -875,7 +921,8 @@ impl Element for Column {
             let moved = if self.at_end && before.y <= self.offset.max(end) {
                 grown
             } else {
-                (self.at_top.zip(was)).map_or(0., |(top, was)| laid.place(top, width) - was)
+                // It was where they were scrolled to.
+                (self.at_top).map_or(0., |top| laid.place(top, width) + f32::from(self.offset))
             };
             // Less is the rounding to the pixels of the screen.
             if moved.abs() >= 1. {
@@ -936,7 +983,7 @@ fn in_order(parts: impl Iterator<Item = usize>) -> Vec<usize> {
     parts
 }
 
-/// The part of the notebook, whose ids begin with `key`, that the control or the piece of text `id` is in.
+/// The id of the part, of the notebook whose ids begin with `key`, that the control or the piece of text `id` is in.
 fn part_of(key: &str, id: &str) -> Option<usize> {
     let id = id.strip_prefix("copy-").unwrap_or(id);
     let part = id.strip_prefix(key)?.strip_prefix('-')?.split('-').next()?;
@@ -972,10 +1019,44 @@ fn joined(mut ranges: Vec<Range<usize>>, end: usize) -> Vec<Range<usize>> {
     joined
 }
 
+/// The parts of `notebook`, each with its place for its id.
 fn parts(notebook: Notebook) -> Vec<Part> {
     let Notebook { language, cells, .. } = notebook;
     let cells = cells.into_iter().enumerate();
-    cells.flat_map(|(i, cell)| parts_of(i + 1, cell, &language)).collect()
+    let parts = cells.flat_map(|(i, cell)| parts_of(i + 1, cell, &language));
+    parts.enumerate().map(|(id, part)| Part { id, ..part }).collect()
+}
+
+/// Which of the parts `before` each of `now` is, in their order: one that shows the same, and between two of those as many
+/// of the others as there were.
+fn paired(before: &[Part], now: &[Part]) -> Vec<Option<usize>> {
+    // What was added or changed is most often in one place.
+    let after = (before.iter().rev().zip(now.iter().rev()))
+        .take_while(|(before, now)| before.shown.is(&now.shown))
+        .count();
+    let (left, right) = (before.len() - after, now.len() - after);
+    let mut same = Vec::new();
+    let mut at = 0;
+    for (i, now) in now[..right].iter().enumerate() {
+        if let Some(j) = (at..left).take(AHEAD).find(|&j| before[j].shown.is(&now.shown)) {
+            same.push((i, j));
+            at = j + 1;
+        }
+    }
+    same.extend((right..now.len()).zip(left..));
+    same.push((now.len(), before.len()));
+    let mut pairs = vec![None; now.len()];
+    let (mut from, mut at) = (0, 0);
+    for (i, j) in same {
+        for (pair, j) in pairs[from..i].iter_mut().zip(at..j) {
+            *pair = Some(j);
+        }
+        if let Some(pair) = pairs.get_mut(i) {
+            *pair = Some(j);
+        }
+        (from, at) = (i + 1, j + 1);
+    }
+    pairs
 }
 
 /// The parts of `cell`, the `n`th, whose code is in `language`.
@@ -1002,10 +1083,12 @@ fn parts_of(n: usize, cell: notebook::Cell, language: &str) -> Vec<Part> {
     }
     let last = shown.len() - 1;
     let parts = shown.into_iter().enumerate().map(|(i, (output, shown))| Part {
+        id: 0,
         cell: n,
         output,
         first: (i == 0).then(|| (kind, number.clone())),
         last: i == last,
+        changed: false,
         shown,
     });
     parts.collect()
@@ -1017,6 +1100,21 @@ impl Part {
             Shown::Picture(shown) => Some(shown),
             _ => None,
         }
+    }
+
+    /// It is the part `before` was, with what was drawn of that if it shows the same.
+    fn go_on_from(&mut self, before: &mut Self) {
+        self.id = before.id;
+        if before.shown.is(&self.shown) {
+            std::mem::swap(&mut self.shown, &mut before.shown);
+            self.changed = before.changed;
+            return;
+        }
+        if let (Shown::Lines(now), Shown::Lines(before)) = (&mut self.shown, &before.shown) {
+            now.across = before.across.clone();
+        }
+        // Code has its own two, whatever it is.
+        self.changed = before.changed || !(self.shown.is_code() && before.shown.is_code());
     }
 
     fn release(self, cx: &mut App) {
@@ -1038,6 +1136,22 @@ impl Shown {
             })),
             Output::Said(said) => Self::Said(said.into()),
         }
+    }
+
+    /// Whether `other` shows the same.
+    fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Nothing, Self::Nothing) => true,
+            (Self::Blocks(a), Self::Blocks(b)) => a == b,
+            (Self::Lines(a), Self::Lines(b)) => a.tone == b.tone && a.lines == b.lines && a.marks == b.marks,
+            (Self::Picture(a), Self::Picture(b)) => a.picture == b.picture,
+            (Self::Said(a), Self::Said(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    fn is_code(&self) -> bool {
+        matches!(self, Self::Blocks(blocks) if matches!(blocks[..], [Block::CodeBlock { .. }]))
     }
 }
 
@@ -1082,18 +1196,18 @@ fn decode(picture: &Picture, svg: SvgRenderer) -> Decoded {
     if too_large {
         return Err(TOO_LARGE);
     }
-    let bytes = match format {
+    let image = match format {
         ImageFormat::Svg => return decode_svg(&bytes, &svg),
-        // The first frame is drawn, and all that there are would be decoded.
-        ImageFormat::Gif => first_gif_frame(&bytes).ok_or(NOT_READ)?,
-        _ => bytes,
+        // The first frame is the one drawn.
+        ImageFormat::Gif => Arc::new(RenderImage::new(vec![first_gif_frame(&bytes).ok_or(NOT_READ)?])),
+        _ => (Image::from_bytes(format, bytes).to_image_data(svg)).map_err(|_| NOT_READ)?,
     };
-    let image = Image::from_bytes(format, bytes)
-        .to_image_data(svg)
-        .map_err(|_| NOT_READ)?;
     let size = image.size(0);
     if size.width.0.max(size.height.0).unsigned_abs() > MAX_SIDE {
         return Err(TOO_LARGE);
+    }
+    if size.width.0 == 0 || size.height.0 == 0 {
+        return Err(NOT_READ);
     }
     Ok((image, (size.width.0 as f32, size.height.0 as f32)))
 }
@@ -1158,7 +1272,7 @@ impl ShownLines {
             .take_while(|mark| mark.start < start + text.len())
             .map(|mark| Piece {
                 range: mark.start - start..mark.end - start,
-                style: highlight(mark.style),
+                style: highlight(mark.style, self.tone),
                 mono: false,
             })
             .collect();
@@ -1219,15 +1333,14 @@ impl Longest {
     }
 }
 
-fn highlight(style: Style) -> HighlightStyle {
+fn highlight(style: Style, tone: Tone) -> HighlightStyle {
     let text = |color: Color| match color {
-        Color::Indexed(0..=15) => Hsla::from(drawn_color(color)),
-        _ => Hsla::from(readable(drawn_color(color), SURFACE())),
+        Color::Indexed(0..=15) if style.ground.is_none() => Hsla::from(drawn_color(color)),
+        _ => Hsla::from(readable(drawn_color(color), under(style, tone))),
     };
     HighlightStyle {
         color: style.text.map(text),
-        // Under a text of any of the colors.
-        background_color: (style.ground).map(|color| Hsla::from(drawn_color(color)).opacity(0.25)),
+        background_color: style.ground.map(|color| Hsla::from(drawn_ground(color))),
         font_weight: style.bold.then_some(FontWeight::SEMIBOLD),
         font_style: style.italic.then_some(FontStyle::Italic),
         underline: style.underline.then(|| UnderlineStyle {
@@ -1235,6 +1348,24 @@ fn highlight(style: Style) -> HighlightStyle {
             ..Default::default()
         }),
         ..Default::default()
+    }
+}
+
+/// What a text in this `style` lies on, in a result of `tone`.
+fn under(style: Style, tone: Tone) -> Rgba {
+    let of_result = match tone {
+        Tone::Plain => SURFACE(),
+        Tone::Warning => SURFACE().blend(soft(AMBER)),
+        Tone::Error => SURFACE().blend(soft(RED_500)),
+    };
+    (style.ground).map_or(of_result, |color| of_result.blend(drawn_ground(color)))
+}
+
+/// `color` as a ground, under a text of any of the colors.
+fn drawn_ground(color: Color) -> Rgba {
+    Rgba {
+        a: 0.25,
+        ..drawn_color(color)
     }
 }
 

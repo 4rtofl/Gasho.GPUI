@@ -9443,7 +9443,7 @@ fn decode_thumbnail(
             let as_wide = gpui::SvgSize::Size(gpui::size(edge, edge));
             renderer.render_parsed(&svg, as_wide).ok()?
         }
-        gpui::ImageFormat::Gif => decode(attachment::first_gif_frame(bytes)?).0?,
+        gpui::ImageFormat::Gif => Arc::new(gpui::RenderImage::new(vec![attachment::first_gif_frame(bytes)?])),
         _ => {
             let (decoded, file) = decode(std::mem::take(bytes));
             *bytes = file;

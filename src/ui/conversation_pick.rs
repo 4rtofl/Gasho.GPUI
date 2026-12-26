@@ -712,6 +712,15 @@ impl TextPicks {
         state.ends = ends;
         state.unit = Unit::Character;
         state.base = None;
+        // The pointer that was dragging would move its end.
+        state.dragging = false;
+        state.pointer = None;
+    }
+
+    /// Forgets how far the boxes whose keys are `gone` were scrolled: a text that is no more had them.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn forget_boxes(&self, gone: impl Fn(&str) -> bool) {
+        self.state.borrow_mut().boxes.retain(|key, _| !gone(key));
     }
 
     /// The keys of the pieces drawn.
