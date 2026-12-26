@@ -863,8 +863,8 @@ impl Grid {
         let picked = (self.picked.left..=self.picked.right).contains(&column);
         let name = heading_name(&self.table, &self.places, column);
         let kind = kind(&self.kinds, column).cloned();
-        // Beside a type, a name starts where the others do.
-        let at_right = kind.is_none() && self.places.numbers.get(column).copied().unwrap_or_default();
+        // Where columns have types, all the names start at the left, as they do beside one.
+        let at_right = self.kinds.is_empty() && self.places.numbers.get(column).copied().unwrap_or_default();
         let kind_cut = (kind.as_ref()).is_some_and(|kind| pixels(text_width(kind)) > MAX_KIND);
         let cut = (kind_cut || text_width(&name) >= MAX_WIDTH).then(|| match &kind {
             Some(kind) => format!("{} {kind}", name_said(&name)),
