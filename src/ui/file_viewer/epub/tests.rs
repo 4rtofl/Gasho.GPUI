@@ -672,6 +672,11 @@ fn a_table_has_a_heading_where_the_book_says_so() {
             rows: vec![vec![text("h"), Vec::new()], row(["a", "1"]), row(["b", "2"])],
         })]
     );
+    let spaces = blocks(&format!("<table><tr><td>&#160;</td><td>&#160;</td></tr>{rows}</table>"));
+    assert!(
+        matches!(&spaces[..], [Block::Table(read)] if read.head == none && read.rows.len() == 3),
+        "{spaces:?}"
+    );
     // The lines between the rows, as TeX4ht writes them; and nothing.
     let line = r#"<tr class="hline"><td><hr/></td><td><hr/></td></tr>"#;
     let ruled = rows.replace("</tr><tr>", &format!("</tr>{line}<tr>"));

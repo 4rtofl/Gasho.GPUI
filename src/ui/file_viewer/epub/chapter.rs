@@ -636,7 +636,7 @@ impl Writer<'_> {
         let mut without: Vec<bool> = (element.children.iter().rev())
             .map(|node| match node {
                 Node::Element(part) if part.name == "rt" => {
-                    is_empty = part.text().is_empty();
+                    is_empty = part.text().trim().is_empty();
                     false
                 }
                 _ => is_empty,
@@ -655,8 +655,8 @@ impl Writer<'_> {
             }
             match node {
                 Node::Element(part) => match part.name.as_str() {
-                    "rt" => reading.push_str(&part.text()),
-                    "rtc" => part.all("rt").iter().for_each(|rt| reading.push_str(&rt.text())),
+                    "rt" => reading.push_str(part.text().trim()),
+                    "rtc" => (part.all("rt").iter()).for_each(|rt| reading.push_str(rt.text().trim())),
                     "rp" => {}
                     "rb" => self.ruby_base(part, style, reading, without),
                     _ => self.element(part, style),
@@ -1029,13 +1029,19 @@ fn lettered(number: u32, kind: &str) -> Option<String> {
 }
 
 /// The rows of the table `element`, and not those of a table in it, in the order they are shown in: the foot may be
-/// written before the body. With each, whether it is a heading: in the `thead` (`is_head`), or of `th` alone.
+/// written before the body. With each, whether it is a heading: in the `thead` (`is_head`), or of `th` alone, but for
+/// what is over those of the rows, which may be empty.
 fn rows_of<'a>(element: &'a Element, is_head: bool, rows: &mut Vec<(&'a Element, bool)>) {
     let is_foot = |part: &&Element| part.name == "tfoot";
     let (feet, others): (Vec<&Element>, Vec<&Element>) = element.elements().partition(is_foot);
+    let is_blank = |cell: &&Element| cell.name == "td" && cell.text().trim().is_empty();
+    let names_columns = |row: &Element| {
+        let mut named = cells(row).skip_while(is_blank).peekable();
+        named.peek().is_some() && named.all(|cell| cell.name == "th")
+    };
     for part in others.into_iter().chain(feet) {
         match part.name.as_str() {
-            "tr" => rows.push((part, is_head || cells(part).all(|cell| cell.name == "th"))),
+            "tr" => rows.push((part, is_head || names_columns(part))),
             "tbody" | "tfoot" | "thead" => rows_of(part, part.name == "thead", rows),
             _ => {}
         }

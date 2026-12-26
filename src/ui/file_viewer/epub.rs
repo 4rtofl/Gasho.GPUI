@@ -386,7 +386,7 @@ fn nav_links(list: &Element, depth: usize, links: &mut Vec<Link>) {
                 element.find("a")
             }
         });
-        let words: Vec<String> = own.iter().map(|element| element.text()).collect();
+        let words: Vec<String> = own.iter().map(|element| element.label()).collect();
         links.push(Link {
             label: words.join(" ").trim().to_owned(),
             depth,

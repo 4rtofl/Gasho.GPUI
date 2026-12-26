@@ -87,12 +87,21 @@ impl Element {
 
     /// The text in it on one line, without the readings of its kanji.
     pub(super) fn text(&self) -> String {
+        self.on_one_line(false)
+    }
+
+    /// As [`Self::text`], with what its pictures are called.
+    pub(super) fn label(&self) -> String {
+        self.on_one_line(true)
+    }
+
+    fn on_one_line(&self, with_pictures: bool) -> String {
         let mut text = String::new();
-        self.write_text(&mut text);
+        self.write_text(with_pictures, &mut text);
         text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    fn write_text(&self, text: &mut String) {
+    fn write_text(&self, with_pictures: bool, text: &mut String) {
         for node in &self.children {
             match node {
                 Node::Text(words) => text.push_str(words),
@@ -100,7 +109,8 @@ impl Element {
                     "br" => text.push('\n'),
                     // Nor a formula once more in TeX.
                     "annotation" | "annotation-xml" | "rp" | "rt" => {}
-                    _ => element.write_text(text),
+                    "img" if with_pictures => text.push_str(element.attribute("alt").unwrap_or_default()),
+                    _ => element.write_text(with_pictures, text),
                 },
             }
         }
