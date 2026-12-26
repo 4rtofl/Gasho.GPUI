@@ -4,17 +4,18 @@
 
 //! A field to pick one of a few options, as a browser's `<select>` is: it shows the option picked, and opens the list of
 //! them under it when pressed, or with Enter, Space or Alt+↓. Closed, ↑/↓ pick the option before or after the one picked,
-//! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc or a press
-//! outside closes the list. An option that is not enabled is shown but not picked. gasho-web's settings draw it as
-//! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it. Where it does not fit
-//! under the field, it is moved up into the window, over the field.
+//! and Home and End the first and the last; open, they move the highlight, which the list scrolls to, Enter or Space
+//! picks it, and Esc or a press outside closes the list. An option that is not enabled is shown but not picked.
+//! gasho-web's settings draw it as `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS
+//! draw it. Where it does not fit under the field, it is moved up into the window, over the field.
 
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
+    AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, ScrollHandle, SharedString, Window, deferred, div,
+    prelude::*, px,
 };
 
 use super::dialogs::MENU_PRIORITY;
@@ -62,11 +63,12 @@ pub(super) struct Select {
     small: bool,
 }
 
-/// Whether its list is open, and the option the list highlights.
+/// Whether its list is open, the option the list highlights, and how far it is scrolled.
 #[derive(Default)]
 struct Open {
     open: bool,
     highlight: usize,
+    scroll: ScrollHandle,
 }
 
 impl Select {
@@ -119,7 +121,7 @@ pub(super) fn end(enabled: &[bool], last: bool) -> Option<usize> {
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::default());
-        let Open { open, highlight } = *state.read(cx);
+        let Open { open, highlight, .. } = *state.read(cx);
         let open = open && self.pick.is_some();
         let enabled: Rc<[bool]> = self.options.iter().map(|option| option.enabled).collect();
         let selected = self.selected;
@@ -139,6 +141,8 @@ impl RenderOnce for Select {
                         .filter(|&i| enabled[i])
                         .or_else(|| end(&enabled, false))
                         .unwrap_or(0);
+                    state.scroll = ScrollHandle::new();
+                    state.scroll.scroll_to_item(state.highlight);
                     cx.notify();
                 })
             }
@@ -190,7 +194,7 @@ impl RenderOnce for Select {
                             if m.control || m.platform || m.shift {
                                 return;
                             }
-                            let Open { open, highlight } = *state.read(cx);
+                            let Open { open, highlight, .. } = *state.read(cx);
                             let moved = match key {
                                 "up" if !m.alt => step(&enabled, if open { Some(highlight) } else { selected }, -1),
                                 "down" if m.alt && !open => {
@@ -232,6 +236,7 @@ impl RenderOnce for Select {
                             if open {
                                 state.update(cx, |state, cx| {
                                     state.highlight = to;
+                                    state.scroll.scroll_to_item(to);
                                     cx.notify();
                                 });
                             } else if Some(to) != selected {
@@ -302,6 +307,7 @@ impl RenderOnce for Select {
                         .mt_1()
                         .max_h(touch::at_most(320., 16.))
                         .scroll_down()
+                        .track_scroll(&state.read(cx).scroll)
                         .p_1()
                         .flex()
                         .flex_col()
