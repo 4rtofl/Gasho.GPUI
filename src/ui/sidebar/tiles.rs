@@ -680,7 +680,15 @@ mod tests {
             root.update(cx, |root, cx| root.go(from, cx));
             settle(&root, cx);
             press(&root, cx, &format!("nav-{page}"));
-            assert_eq!(root.read_with(cx, |root, _| route(root)), opens, "{page}");
+            // The settings open over the screen shown.
+            let shown = root.read_with(cx, |root, _| {
+                if root.settings_modal_open() {
+                    Route::Settings
+                } else {
+                    route(root)
+                }
+            });
+            assert_eq!(shown, opens, "{page}");
         }
     }
 

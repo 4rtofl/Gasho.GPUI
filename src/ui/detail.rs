@@ -43,7 +43,7 @@ use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Mo
 use super::clock::Clock;
 use super::conversation_pick::{Kind, TextPicks};
 use super::enter;
-use super::focus_ring::{FocusRingExt, focus_visible};
+use super::focus_ring::{FocusRingExt, focus_visible, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -661,7 +661,9 @@ pub(super) fn render_conversation(
             None => conversation.child(composer),
         };
     }
-    let known = detail.composer_height;
+    let known = (detail.composer_height, detail.composer_online);
+    let online = offline(live).is_none();
+    let offline_room = detail.offline_room.clone();
     let root = cx.entity().downgrade();
     // gasho-web's footer, sticking to the bottom of the conversation, which scrolls on behind it: at most as tall as
     // the conversation. The pointer goes through it to nothing behind it, but the wheel scrolls the conversation.
@@ -689,11 +691,12 @@ pub(super) fn render_conversation(
         .child(
             gpui::canvas(
                 move |bounds, _, cx| {
-                    let height = bounds.size.height;
-                    if height != known {
+                    // The conversation makes room for the note over the box by itself ([`offline_space`]).
+                    let height = bounds.size.height - offline_room.get();
+                    if (height, online) != known {
                         let root = root.clone();
                         cx.defer(move |cx| {
-                            let _ = root.update(cx, |this, cx| this.composer_resized(height, cx));
+                            let _ = root.update(cx, |this, cx| this.composer_resized(height, online, cx));
                         });
                     }
                 },
@@ -958,8 +961,8 @@ enum InPlace {
     /// Why the latest page could not be read, with a button to ask for it again.
     Failed(String),
     Note(&'static str),
-    /// Not asked for while the working server is offline, which the note at the end of the conversation says
-    /// ([`offline_note`]): it is read once that connects.
+    /// Not asked for while the working server is offline, which the note over the message box says
+    /// ([`offline_over_box`]): it is read once that connects.
     Offline,
 }
 
@@ -990,13 +993,41 @@ pub(super) fn offline(live: &Live) -> Option<&str> {
 }
 
 /// What the conversation says of its working server, `name`, being offline.
-fn offline_said(name: &str) -> String {
+pub(super) fn offline_said(name: &str) -> String {
     format!("working server「{name}」がオフラインです。つながったら、続きを読み込みます。")
 }
 
-/// [`offline_said`] at the end of the conversation, shown whole or a turn at a time: the one place of the session's
-/// screen that says it (4rtofl/Gasho.Epic#1751).
-pub(super) fn offline_note(name: &str) -> gpui::Div {
+/// The room between [`offline_note`] and what is under it: the message box, or what is over that.
+const OFFLINE_GAP: f32 = 8.;
+
+/// [`offline_said`] at the bottom of the conversation, shown whole or a turn at a time, in the message box's column over
+/// all else there: the one place of the session's screen that says it (4rtofl/Gasho.Epic#1751), in sight wherever the
+/// conversation is scrolled (4rtofl/Gasho.Epic#1807). It tells `detail` how much room it takes.
+pub(super) fn offline_over_box(live: &Live, detail: &Detail) -> Option<gpui::Div> {
+    let room = detail.offline_room.clone();
+    room.set(px(0.));
+    let name = offline(live)?;
+    Some(
+        div()
+            .relative()
+            .flex_none()
+            .pb(px(OFFLINE_GAP))
+            .child(offline_note(name))
+            .child(
+                gpui::canvas(move |bounds, _, _| room.set(bounds.size.height), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            ),
+    )
+}
+
+/// The room of [`offline_over_box`] under the end of the conversation shown whole, which goes on behind it: laid out
+/// as it is, not drawn. The conversation has it in the frame the note comes in, and stays where it is read.
+fn offline_space(name: &str) -> gpui::Div {
+    column(offline_note(name)).pb(px(OFFLINE_GAP)).invisible()
+}
+
+fn offline_note(name: &str) -> gpui::Div {
     div()
         .debug_selector(|| "offline-note".into())
         .flex()
@@ -1307,10 +1338,15 @@ fn render_transcript(
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
-        .children(super::trial::conversation_end(&view.ends, cx).map(|end| column(end).flex_none()))
-        .children(offline.map(|name| column(offline_note(name)).flex_none()))
-        // `pb-12` under the rows, and the message box over the end of the conversation.
-        .child(div().flex_none().h(px(32.) + detail.composer_height))
+        .children(super::trial::conversation_end(&view.ends, |end| end, cx).map(|end| column(end).flex_none()))
+        // `pb-12` under the rows, and the message box over the end of the conversation, with the note over it.
+        .child(
+            div()
+                .flex_none()
+                .w_full()
+                .children(offline.map(offline_space))
+                .child(div().h(px(32.) + detail.composer_height)),
+        )
         .scrollbars()
         .handle(&detail.scroll)
         // The column stays over the message box's, which has no bar.
@@ -3498,6 +3534,7 @@ pub(super) fn markdown_body(
             pictures: None,
             layer: None,
             picks,
+            plugin: None,
             cx,
         },
     )
@@ -3544,6 +3581,7 @@ pub(super) fn reply_body(
             }),
             layer,
             picks: &detail.text_picks,
+            plugin: None,
             cx,
         },
     )
@@ -3955,7 +3993,8 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
     let several = viewer.paths.len() > 1;
     let round = |id: &'static str, name: &'static str, size_px: f32, title: &'static str| {
-        div()
+        // Not the whole layer: a press beside the image closes it, and leaves the ring a key had the picture have.
+        watch_pointer(div())
             .id(id)
             .tooltip(tooltip::text(title))
             .size(px(36.))

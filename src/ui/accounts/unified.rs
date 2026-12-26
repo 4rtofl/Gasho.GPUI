@@ -213,6 +213,7 @@ pub(super) fn render_machine(
                     Some(icon("plus", 14., FOREGROUND()).into_any_element()),
                     enabled,
                 )
+                .debug_selector(|| "account-add".into())
                 .w_7()
                 .px_0()
                 .gap_0()
@@ -400,13 +401,14 @@ fn render_row(
     let login = (logged_out && adds(m, l.provider)).then(|| {
         let machine = m.id.clone();
         let provider = l.provider;
+        // Not the whole list: 「＋」 and 「…」 keep the ring a key left them as their menu closes, as Radix's do.
         focusable(
-            primary_button(
+            watch_pointer(primary_button(
                 "row-login",
                 "ログイン",
                 Some(icon("log-in", 12., PRIMARY_FG()).into_any_element()),
                 !disabled,
-            )
+            ))
             .when(!disabled, |b| {
                 b.on_click(
                     cx.listener(move |this, _, window, cx| this.open_account_add(&machine, provider, window, cx)),
@@ -555,7 +557,7 @@ fn render_asking(
     let confirm = machine.to_owned();
     let operation = op.clone();
     // `rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs`.
-    div()
+    watch_pointer(div())
         .mt_2()
         .p_2()
         .rounded(px(RADIUS_LG))
@@ -587,6 +589,7 @@ fn render_asking(
                 .gap(px(6.))
                 .child(focusable(
                     small_button("dismiss", "やめる", None, true)
+                        .debug_selector(|| "account-dismiss".into())
                         .on_click(cx.listener(move |this, _, _, cx| this.dismiss_account(&dismiss, agent, cx))),
                     &stop("dismiss"),
                 ))

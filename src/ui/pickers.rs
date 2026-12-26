@@ -27,6 +27,7 @@ use super::anchored_list::{AnchoredList, Look, Side};
 use super::anim::{Listeners, TransitionExt as _, motion_reduced};
 use super::composer::EFFORTS;
 use super::effort_slider::{self, Change, Level, Slider};
+use super::focus_ring::watch_pointer;
 use super::icons::icon;
 use super::theme::*;
 use super::toolbar_keys::ToolbarFocus;
@@ -556,6 +557,47 @@ pub(super) fn next_claude_model(
         Some(model) if next == "default" => model.to_owned(),
         _ => next,
     }
+}
+
+/// What the next message switches its session to (`session.input`), of a model and an effort level.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Switches {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    /// For a session of an agent that lists its own models.
+    pub(super) own: OwnSwitch,
+}
+
+/// What of `picks` the next message to `session` switches: only what differs from what it uses now. A session of an API
+/// connection keeps its model.
+pub(super) fn switches(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> Switches {
+    let catalog = catalog_of(machine, session);
+    let names = model_names(machine, catalog);
+    let model = picks.model.clone().filter(|id| {
+        api_connection(machine, session).is_none() && model::switches(&names, session.model.as_deref(), id)
+    });
+    // Not an effort level that the model the next reply runs on does not take, by Claude Code's list.
+    let next = next_claude_model(machine, session, picks, catalog);
+    let takes = |level: &String| {
+        (catalog.and_then(|catalog| model::catalog_efforts(catalog, &next))).is_none_or(|levels| levels.contains(level))
+    };
+    let effort = (picks.effort.clone()).filter(|level| {
+        model::supports(&machine.features, "effort") && Some(level) != session.effort.as_ref() && takes(level)
+    });
+    // An agent that lists its own models switches among them instead.
+    let own = (machine.agents.get(session.agent()))
+        .map(|agent| &agent.models)
+        .filter(|models| !models.is_empty())
+        .map_or_else(OwnSwitch::default, |models| {
+            let next = model::next_model(
+                models,
+                session,
+                picks.agent_model.as_deref(),
+                picks.agent_effort.as_deref(),
+            );
+            OwnSwitch::of(&next, session)
+        });
+    Switches { model, effort, own }
 }
 
 /// The API connection `session` runs with (gasho-web's `otherAccount(…)?.api`): its model is the only one offered, and
@@ -1331,7 +1373,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
     };
     let gray: Hsla = NEUTRAL_500().into();
     let ink: Hsla = NEUTRAL_100().into();
-    div()
+    watch_pointer(div())
         .id(("model-row", at))
         .debug_selector(move || format!("model-row-{at}"))
         .w_full()
@@ -1371,20 +1413,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
                                 .child(name),
                         )
                         .when(default, |b| {
-                            b.child(
-                                div()
-                                    .debug_selector(move || format!("model-default-{at}"))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(rgba(0xffffff14))
-                                    .px(px(6.))
-                                    .py(px(1.))
-                                    .text_size(px(10.5))
-                                    .line_height(relative(1.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(gray)
-                                    .child("既定"),
-                            )
+                            b.child(default_badge().debug_selector(move || format!("model-default-{at}")))
                         }),
                 )
                 .when_some(note, |b, note| {
@@ -1404,6 +1433,21 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
             b.child(mark("check", "check", ink))
         })
         .when(kind == RowKind::More, |b| b.child(mark("more", "chevron-right", gray)))
+}
+
+/// The badge 「既定」 after the name of the model the default stands for.
+pub(super) fn default_badge() -> gpui::Div {
+    div()
+        .flex_none()
+        .rounded_full()
+        .bg(rgba(0xffffff14))
+        .px(px(6.))
+        .py(px(1.))
+        .text_size(px(10.5))
+        .line_height(relative(1.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(NEUTRAL_500())
+        .child("既定")
 }
 
 /// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program
@@ -2819,6 +2863,87 @@ mod window_tests {
         cx.simulate_keystrokes("enter tab");
         assert!(bounds(&root, "model-picker", cx).is_none());
         assert!(focused(&root, Stop::Effort, cx));
+    }
+
+    /// Whether the toolbar's button `which`, which has the focus back, is ringed.
+    fn ringed(root: &Entity<Root>, which: Stop, cx: &mut VisualTestContext) -> bool {
+        assert!(focused(root, which, cx), "the focus is back on the button");
+        cx.update(|window, cx| {
+            let focus = &root.read(cx).toolbar_focus;
+            let button = match which {
+                Stop::Effort => &focus.effort,
+                _ => &focus.model,
+            };
+            egpui::focus::is_focus_visible(button, window, cx)
+        })
+    }
+
+    fn type_in_the_box(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("x");
+    }
+
+    // 4rtofl/Gasho.Epic#1847: the list occludes the window, whose own element hears nothing of what is pressed in it.
+    #[test]
+    fn a_model_picked_with_the_pointer_after_typing_leaves_no_ring_on_its_button() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        type_in_the_box(&root, cx);
+        let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        click(model, cx);
+        let sonnet = bounds(&root, "model-row-2", cx).expect("Sonnet is listed");
+        click(sonnet, cx);
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
+        assert!(!ringed(&root, Stop::Model, cx), "picked with the pointer");
+
+        cx.simulate_keystrokes("down home enter");
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("default"));
+        assert!(ringed(&root, Stop::Model, cx), "picked with the keys");
+    }
+
+    // The effort menu, Radix's on gasho-web, is left as it was by 4rtofl/Gasho.Epic#1847.
+    #[test]
+    fn a_level_picked_with_the_pointer_leaves_its_button_ringed_after_typing_alone() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        let pick = |row: &'static str, cx: &mut VisualTestContext| {
+            let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
+            click(effort, cx);
+            let level = bounds(&root, row, cx).expect("the levels are listed");
+            click(level, cx);
+        };
+        pick("effort-row-0", cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("low"));
+        assert!(!ringed(&root, Stop::Effort, cx), "no key was pressed");
+
+        type_in_the_box(&root, cx);
+        pick("effort-row-1", cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("medium"));
+        assert!(ringed(&root, Stop::Effort, cx), "after typing");
+
+        // An answer pressed in between is heard, as a browser hears it.
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut machine = live.machines.list[0].clone();
+            machine.sessions[0].permission_requests = serde_json::from_value(json!([
+                {"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+                    {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
+                ]}
+            ]))
+            .expect("a question");
+            live.machines.list = vec![machine].into();
+            root.sync_forms(cx);
+            cx.notify();
+        });
+        type_in_the_box(&root, cx);
+        let answer = bounds(&root, "option-0-1", cx).expect("the second answer");
+        click(answer, cx);
+        pick("effort-row-0", cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("low"));
+        assert!(!ringed(&root, Stop::Effort, cx), "after typing and pressing an answer");
     }
 
     // Radix's menu: Enter on the button opens it on its first item; ↑↓ stop at the ends; Enter turns ultracode on and

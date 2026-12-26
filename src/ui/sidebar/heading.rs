@@ -26,7 +26,7 @@ use super::super::dialogs::{Dialog, Menu, RepoUnregister};
 use super::super::icons::icon;
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, TwText, alpha};
-use super::super::{LaunchPlacement, Live, Root, Screen, SidebarState, tooltip, touch};
+use super::super::{LaunchPlacement, Live, Root, Screen, SidebarState, tooltip, touch, trial};
 use super::sorting::SortList;
 use super::{Look, item_row, slot};
 
@@ -280,7 +280,7 @@ fn launch_button(
     };
     let (key, menu_key, by_key) = (target.key.clone(), target.key.clone(), target.key.clone());
     let stop = state.stops.stop_in(id.clone(), &state.list_scroll, cx);
-    let has_menu = !launch_menu(machine).is_empty();
+    let has_menu = !launch_menu(machine).is_empty() || trial::launch_menu_action(machine, &target.key).is_some();
     Some(
         div()
             .debug_selector({
@@ -407,6 +407,7 @@ impl Root {
             name: None,
             agent: Some(agent.to_owned()),
             account: launch_account(machine, agent, account.as_deref()),
+            orchestration: None,
         };
         let key = target.key.clone();
         match live.send(&launch.message(&request_id, false, &live.machines)) {

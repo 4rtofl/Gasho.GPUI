@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 
 use crate::config::{PluginList, ShownList};
 use crate::plugin::{Contribution, PluginDaemonState, PluginInfo};
-use crate::plugin_tree::{self, NodeId, Part, SessionRef, Tree};
+use crate::plugin_tree::{self, NodeId, Part, SessionRef, Tree, WorktreeRef};
 use crate::state::MachineInfo;
-use crate::worktree::{self, WorktreeEntry, grouping::Held};
+use crate::worktree::{self, WorktreeEntry, WorktreeSession, grouping::Held};
 
 /// The key of `wasm.contributes` that says a plugin's hub part lists the sessions.
 pub const CONTRIBUTES: &str = "sessionCategories";
@@ -24,16 +24,24 @@ pub const PLACE: &str = "session-categories";
 /// The category Gasho adds for the sessions the plugin put in none, so that every session can be reached.
 pub const OTHER: &str = "\u{1f}other";
 
-/// At most this many categories are kept, with an id and a title at most this long.
+/// At most this many categories are kept, with an id, a title and what is after it at most this long.
 const MAX_CATEGORIES: usize = 200;
 const MAX_ID: usize = 500;
 const MAX_TITLE: usize = 80;
+/// How long what a category tells under the pointer is at most.
+const MAX_HINT: usize = 300;
 
 /// A category of the list, and its sessions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Category {
     pub id: String,
     pub title: String,
+    /// Dimmer, after its title.
+    pub subtitle: Option<String>,
+    /// What its heading tells under the pointer.
+    pub tooltip: Option<String>,
+    /// The key of the worktree its 「＋」 starts a session in, one that is listed.
+    pub launch: Option<String>,
     /// What is told when a session of another is dropped in it; none for one that takes none.
     pub on_drop: Option<OnDrop>,
     pub sessions: Vec<Listed>,
@@ -68,13 +76,13 @@ pub struct Listed {
     pub description: Option<String>,
 }
 
-/// `text` on one line, at most [`MAX_TITLE`] long; none when nothing is left of it.
-fn line(text: &str) -> Option<String> {
+/// `text` on one line, at most `most` long; none when nothing is left of it.
+fn line(text: &str, most: usize) -> Option<String> {
     let words: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || c.is_control())
         .filter(|word| !word.is_empty())
         .collect();
-    let line: String = words.join(" ").chars().take(MAX_TITLE).collect();
+    let line: String = words.join(" ").chars().take(most).collect();
     (!line.is_empty()).then_some(line)
 }
 
@@ -82,6 +90,9 @@ fn line(text: &str) -> Option<String> {
 struct Group<'a> {
     id: &'a str,
     title: &'a str,
+    subtitle: Option<&'a str>,
+    tooltip: Option<&'a str>,
+    launch: Option<&'a WorktreeRef>,
     on_drop: Option<OnDrop>,
     sessions: Vec<&'a SessionRef>,
 }
@@ -94,11 +105,22 @@ fn groups(tree: &Tree) -> Vec<Group<'_>> {
     while let Some((id, mut within)) = next.pop() {
         let Some(node) = tree.nodes.get(id) else { continue };
         match &node.part {
-            Part::Group { id, title, on_drop, .. } => {
+            Part::Group {
+                id,
+                title,
+                subtitle,
+                tooltip,
+                on_drop,
+                launch,
+                ..
+            } => {
                 within = Some(out.len());
                 out.push(Group {
                     id,
                     title,
+                    subtitle: subtitle.as_deref(),
+                    tooltip: tooltip.as_deref(),
+                    launch: launch.as_ref(),
                     on_drop: on_drop.clone().map(|action| OnDrop {
                         action,
                         key: node.key.clone(),
@@ -120,12 +142,14 @@ fn groups(tree: &Tree) -> Vec<Group<'_>> {
 
 /// The categories `tree` gives, of the sessions in `worktrees`: a group without an id or a title, with an id used before,
 /// or past the first [`MAX_CATEGORIES`] is left out; so is a session that is in no worktree, or that a category before
-/// already has. The sessions left out of them all are in one more at the end ([`OTHER`]), the one used last first.
-/// Under a session is the name of its worktree, where the group's sessions are not all in one.
-pub fn categories(tree: &Tree, worktrees: &[WorktreeEntry]) -> Vec<Category> {
-    let known: HashMap<String, &WorktreeEntry> = worktrees
+/// already has, and the worktree a group starts a session in that is not one of `worktrees`. The sessions left out of
+/// them all are in one more at the end ([`OTHER`]), the one used last first. Under a session is the name of its worktree,
+/// where the group's sessions are not all in one. A session with a new id since /clear ([`moved`]) is where the tree has
+/// it by the one before: the plugin answers with the new one only later.
+pub fn categories(tree: &Tree, worktrees: &[WorktreeEntry], moved: &HashMap<String, String>) -> Vec<Category> {
+    let known: HashMap<String, (&WorktreeEntry, &WorktreeSession)> = worktrees
         .iter()
-        .flat_map(|w| (w.sessions.iter()).map(move |s| (worktree::key(&w.machine_id, &s.session_id), w)))
+        .flat_map(|w| (w.sessions.iter()).map(move |s| (worktree::key(&w.machine_id, &s.session_id), (w, s))))
         .collect();
     let mut placed = HashSet::new();
     let mut ids = HashSet::from([OTHER]);
@@ -134,27 +158,33 @@ pub fn categories(tree: &Tree, worktrees: &[WorktreeEntry]) -> Vec<Category> {
         if out.len() >= MAX_CATEGORIES {
             break;
         }
-        let Some(title) = line(group.title) else { continue };
+        let Some(title) = line(group.title, MAX_TITLE) else {
+            continue;
+        };
         if group.id.is_empty() || group.id.len() > MAX_ID || !ids.insert(group.id) {
             continue;
         }
-        let of: Vec<(String, &SessionRef)> = (group.sessions.into_iter())
-            .map(|s| (worktree::key(&s.machine, &s.session_id), s))
+        let of: Vec<String> = (group.sessions.into_iter())
+            .map(|s| worktree::key(&s.machine, &s.session_id))
+            .map(|key| moved.get(&key).cloned().unwrap_or(key))
             .collect();
         let homes: HashSet<&str> = (of.iter())
-            .filter_map(|(key, _)| known.get(key).map(|w| w.key.as_str()))
+            .filter_map(|key| known.get(key).map(|(w, _)| w.key.as_str()))
             .collect();
         let spread = homes.len() > 1;
         let sessions = (of.into_iter())
-            .filter_map(|(key, session)| {
-                let home = known.get(&key)?;
+            .filter_map(|key| {
+                let (home, session) = known.get(&key)?;
                 placed.insert(key.clone()).then(|| Listed {
                     key,
-                    session: session.clone(),
+                    session: SessionRef {
+                        machine: home.machine_id.clone(),
+                        session_id: session.session_id.clone(),
+                    },
                     description: spread
                         .then(|| {
                             let folder = || worktree::basename(&home.path).to_owned();
-                            line(&home.branch.clone().unwrap_or_else(folder))
+                            line(&home.branch.clone().unwrap_or_else(folder), MAX_TITLE)
                         })
                         .flatten(),
                 })
@@ -163,6 +193,11 @@ pub fn categories(tree: &Tree, worktrees: &[WorktreeEntry]) -> Vec<Category> {
         out.push(Category {
             id: group.id.to_owned(),
             title,
+            subtitle: group.subtitle.and_then(|text| line(text, MAX_TITLE)),
+            tooltip: group.tooltip.and_then(|text| line(text, MAX_HINT)),
+            launch: (group.launch)
+                .map(|at| worktree::key(&at.machine, &at.path))
+                .filter(|key| worktrees.iter().any(|w| w.key == *key)),
             on_drop: group.on_drop,
             sessions,
         });
@@ -191,6 +226,9 @@ pub fn categories(tree: &Tree, worktrees: &[WorktreeEntry]) -> Vec<Category> {
         out.push(Category {
             id: OTHER.into(),
             title: "その他".into(),
+            subtitle: None,
+            tooltip: None,
+            launch: None,
             on_drop: None,
             sessions: rest.into_iter().map(|(_, listed)| listed).collect(),
         });
