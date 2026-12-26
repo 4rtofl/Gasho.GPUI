@@ -704,6 +704,166 @@ fn what_is_held_as_the_page_is_turned_is_let_go() {
     assert!(the_card().is_sent(), "the handle is taken again");
 }
 
+/// A card whose handle and one of whose sliders go while 「隠す」 is picked.
+const HIDES: &str = r#"state show = "出す"
+state many = 1
+state size = 1
+<Card title="消える部品">
+  <Segment bind={show} label="表示"><Option value="出す" /><Option value="隠す" /></Segment>
+  <Slider bind={size} label="大きさ" min={1} max={5} step={1} />
+  <Text>{`大きさは ${size}`}</Text>
+  <If test={show == "出す"}>
+    <Slider bind={many} label="台数" min={1} max={5} step={1} />
+    <Send text={`${many} 台で始めてください。`} starts>始める</Send>
+  </If>
+</Card>"#;
+
+/// Sets `name` of the card, as something other than the mouse and the finger does.
+fn set(root: &Entity<Root>, cx: &mut VisualTestContext, name: &str, value: &str) {
+    cx.update(|_, cx| the_card().change(cx, |state| state.set(name, value)));
+    settle(root, cx);
+}
+
+// 完了の条件 5: what went while it was held is held by nothing as it comes back.
+#[test]
+fn what_goes_while_it_is_held_comes_back_let_go() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, HIDES);
+    let _hub = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    let (handle, way) = handle(cx);
+    let [size, many] = ["g2-slider-size", "g2-slider-many"].map(|slider| {
+        let slider = shown(cx, slider);
+        (point(slider.left() + px(2.), slider.center().y), slider.size.width)
+    });
+    let value = |name: &str| the_card().state_json()[name].clone();
+    let touch = |cx: &mut VisualTestContext, phase: TouchPhase, position: Point<Pixels>| {
+        cx.simulate_event(TouchEvent {
+            id: TouchId(1),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        });
+    };
+    for held in [handle, many.0] {
+        let near = held + point(px(20.), px(0.));
+        touch(cx, TouchPhase::Started, held);
+        touch(cx, TouchPhase::Moved, near);
+        set(&root, cx, "show", "隠す");
+        assert!(!is_shown(cx, "g2-pull"));
+        touch(cx, TouchPhase::Ended, near);
+        set(&root, cx, "show", "出す");
+        let before = value("many");
+        finger(&root, cx, size.0, point(size.1, px(0.)), TouchPhase::Ended);
+        assert!(!the_card().is_sent(), "a finger on the slider, held at {held:?} before");
+        assert_eq!(value("size"), json!(5), "the slider alone moves");
+        assert_eq!(value("many"), before, "the other does not");
+        let right = size.0 + point(size.1 - px(4.), px(0.));
+        finger(&root, cx, right, point(-size.1, px(0.)), TouchPhase::Ended);
+        assert_eq!(value("size"), json!(1));
+    }
+
+    // The mouse, let go meanwhile, and pressed on something else after.
+    cx.simulate_mouse_move(handle, None, Modifiers::none());
+    cx.simulate_mouse_down(handle, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(handle + point(way * 0.3, px(0.)), MouseButton::Left, Modifiers::none());
+    set(&root, cx, "show", "隠す");
+    cx.simulate_mouse_up(handle, MouseButton::Left, Modifiers::none());
+    set(&root, cx, "show", "出す");
+    let end = handle + point(way * 0.98, px(0.));
+    cx.simulate_mouse_down(size.0, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    settle(&root, cx);
+    assert!(!the_card().is_sent(), "the mouse held something else");
+
+    finger(&root, cx, handle, point(way * 0.97, px(0.)), TouchPhase::Ended);
+    assert!(the_card().is_sent(), "it is taken again");
+}
+
+// 完了の条件 3 と 5: what is let go sends what it was taken for, or nothing.
+#[test]
+fn a_button_that_came_in_the_place_of_the_one_pressed_sends_nothing() {
+    const PLACES: &str = r#"state show = "出す"
+<Card title="入れ替わるボタン">
+  <Segment bind={show} label="表示"><Option value="出す" /><Option value="隠す" /></Segment>
+  <If test={show == "出す"}><Send text="案 A です。">A を送る</Send></If>
+  <Send text="案 B です。" style="secondary">B を送る</Send>
+</Card>"#;
+    const WORDS: &str = r#"state show = "出す"
+<Card title="文が変わるボタン">
+  <Segment bind={show} label="表示"><Option value="出す" /><Option value="隠す" /></Segment>
+  <Send text={show == "出す" ? "案 A です。" : "案 B です。"}>送る</Send>
+</Card>"#;
+    for source in [PLACES, WORDS] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, source);
+        let next = hub(&root, cx, &["session.input"]);
+        settle(&root, cx);
+        let at = shown(cx, "g2-send").center();
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        set(&root, cx, "show", "隠す");
+        let at = shown(cx, "g2-send").center();
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(&root, cx);
+        assert!(!the_card().is_sent(), "{source}");
+        click(&root, cx, "g2-send");
+        assert_eq!(next()["text"], "案 B です。", "pressed anew: {source}");
+    }
+
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &WORDS.replace("}>送る", "} starts>送る"));
+    let next = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    let (from, way) = handle(cx);
+    let end = from + point(way * 0.97, px(0.));
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    set(&root, cx, "show", "隠す");
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    settle(&root, cx);
+    assert!(!the_card().is_sent(), "it goes back as its words change");
+    for _ in 0..60 {
+        frame(cx, 16);
+    }
+    pull(&root, cx, 0.97);
+    assert_eq!(next()["text"], "案 B です。");
+}
+
+// 完了の条件 5 と 6: the keys stay with the handle of what could not be sent, which is back at its start.
+#[test]
+fn the_handle_keeps_the_keys_where_its_message_was_not_sent() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, STARTS);
+    tab_until(&root, cx, |at| at.ends_with("g2-send"));
+    press_and_let_go(&root, cx, "enter");
+    assert!(!the_card().is_sent(), "not connected");
+    let next = hub(&root, cx, &["session.input"]);
+    for again in [true, false] {
+        settle(&root, cx);
+        assert!(at(&root, cx).ends_with("g2-send"), "{}", at(&root, cx));
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(next()["text"], "3 台で始めてください。");
+        assert!(the_card().is_sent());
+        if again {
+            answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
+            assert!(!the_card().is_sent());
+        }
+    }
+    answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
+    for _ in 0..60 {
+        frame(cx, 16);
+    }
+    pull(&root, cx, 0.5);
+    assert!(!the_card().is_sent(), "it is let go before its end");
+    pull(&root, cx, 0.97);
+    assert_eq!(next()["text"], "3 台で始めてください。", "it was at its start");
+}
+
 /// A finger put down at `from`, moved by `by`, and lifted, or taken by the system (`Cancelled`), as `end` says.
 fn finger(root: &Entity<Root>, cx: &mut VisualTestContext, from: Point<Pixels>, by: Point<Pixels>, end: TouchPhase) {
     let touch = |cx: &mut VisualTestContext, phase: TouchPhase, part: f32| {
@@ -1437,6 +1597,67 @@ fn the_words_of_a_drawing_are_drawn_no_larger_than_it_is() {
         !written.is_empty() && written.iter().all(|size| *size <= px(512.)),
         "{written:?}"
     );
+}
+
+// 完了の条件 9 と 11: what is far out of its frame is not drawn, however large it is, and what is seen stays dashed.
+#[test]
+fn a_drawing_far_larger_than_its_frame_is_drawn_no_further() {
+    let canvas = |shapes: &str| {
+        format!(r#"<Card title="大きい絵"><Canvas width={{400}} height={{200}} label="絵">{shapes}</Canvas></Card>"#)
+    };
+    const PLOT: &str = r#"<Card title="待ち時間" source="見本">
+  <Plot label="待ち" min={0} max={60}><Series points={range(0, 21).map(i => ({ x: i, y: pow(2, i) }))} dash /></Plot>
+</Card>"#;
+    const CURVE: &str = r#"<Path d="M0 0 C1e18 0 0 1e18 0 0 C1e12 5 5 1e12 100 100" fill="ink" stroke="c1" />"#;
+    for (source, dashed) in [
+        (PLOT.to_owned(), true),
+        (
+            canvas("<Line x1={-1000000} y1={90} x2={1000000} y2={110} dash={[4, 4]} />"),
+            true,
+        ),
+        (canvas("<Line x1={0} y1={90} x2={400} y2={110} dash={[0.01]} />"), false),
+        (canvas(&CURVE.repeat(100)), false),
+        (
+            canvas(
+                r#"<Group scale={10000000}><Group scale={10000000}>
+<Circle x={0} y={0} r={10000000} stroke="c1" dash={[4, 4]} />
+<Rect x={0} y={0} w={10000000} h={10000000} radius={3} rotate={10} fill="c2" />
+<Tag x={0} y={0}>札</Tag>
+</Group></Group>"#,
+            ),
+            false,
+        ),
+    ] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &source);
+        super::picture::traced();
+        frame(cx, 16);
+        redraw(&root, cx);
+        assert!(is_shown(cx, "g2-card"), "{source}");
+        let traced = super::picture::traced();
+        let most = traced.iter().max().copied().unwrap_or(0);
+        assert!(!traced.is_empty() && most < 2500, "{most}: {source}");
+        // Of the few frames drawn, each.
+        assert!(traced.iter().sum::<usize>() < 400_000, "{source}");
+        if dashed {
+            assert!(most > 15, "its dashes are seen: {traced:?}");
+        }
+    }
+}
+
+// 完了の条件 8 と 9: the values of a card without a clock are not gone through in each frame.
+#[test]
+fn a_card_without_a_clock_is_not_calculated_as_frames_go_by() {
+    for (source, ticks) in [(CHOOSE, false), (SUN, true)] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, source);
+        let before = the_card().ticked();
+        for _ in 0..5 {
+            frame(cx, 16);
+            redraw(&root, cx);
+        }
+        assert_eq!(the_card().ticked() > before, ticks, "{source}");
+    }
 }
 
 // 完了の条件 10: the session's own state and steps.
