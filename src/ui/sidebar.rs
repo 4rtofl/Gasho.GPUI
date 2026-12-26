@@ -1325,7 +1325,7 @@ impl SidebarState {
             return;
         };
         let as_one = self.list_scroll.bounds().top() <= px(HEADER);
-        if stop.within.is_some() || as_one && stop.focus != self.stops.get(FOOT, cx) {
+        if !stop.within.is_empty() || as_one && stop.focus != self.stops.get(FOOT, cx) {
             tab_stops::reveal(stop.bounds(), [&self.list_scroll]);
         }
     }

@@ -78,6 +78,8 @@ mod ref_card;
 mod registered_again;
 mod reply_card;
 mod reply_visuals;
+#[cfg(feature = "canary")]
+mod rerouted;
 mod resize_edge;
 mod rich_text;
 #[cfg(feature = "canary")]
@@ -636,6 +638,9 @@ struct Live {
     home_kept: Option<Launcher>,
     /// The launch forms left while they waited for an answer, which is told all the same ([`unanswered`]).
     launch_left: Vec<Launcher>,
+    /// So are the cards of who goes on for an orchestrator, of the sessions left while they waited.
+    #[cfg(feature = "canary")]
+    handoffs_left: Vec<composer::handoff::Left>,
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
@@ -1470,6 +1475,9 @@ struct Detail {
     /// Waits for the next minute, while the screen says how long until a message goes.
     #[cfg(feature = "canary")]
     send_tick: Option<Task<()>>,
+    /// What is picked and sent of who goes on for an orchestrator near its usage limit.
+    #[cfg(feature = "canary")]
+    handoff: composer::handoff::Card,
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
@@ -1603,6 +1611,8 @@ impl Detail {
             scheduling: Vec::new(),
             #[cfg(feature = "canary")]
             send_tick: None,
+            #[cfg(feature = "canary")]
+            handoff: composer::handoff::Card::default(),
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
@@ -1696,6 +1706,9 @@ impl Detail {
             || self.history.resuming.is_some();
         #[cfg(feature = "canary")]
         let waited = !std::mem::take(&mut self.scheduling).is_empty() || waited;
+        // Its card says it itself.
+        #[cfg(feature = "canary")]
+        self.handoff.connection_lost();
         self.loading = None;
         self.answers.retain(|_, a| !matches!(a, Answer::Sending { .. }));
         self.interrupting = None;
@@ -1959,6 +1972,8 @@ impl Live {
     fn hide_detail(&mut self) -> bool {
         match self.detail.take() {
             Some(detail) => {
+                #[cfg(feature = "canary")]
+                self.handoffs_left.extend(detail.handoff.left(&detail.transcript));
                 self.hidden.hide(detail.transcript, Instant::now());
                 true
             }
@@ -3184,6 +3199,8 @@ impl Root {
             launcher: None,
             home_kept: None,
             launch_left: Vec::new(),
+            #[cfg(feature = "canary")]
+            handoffs_left: Vec::new(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
@@ -3679,6 +3696,7 @@ impl Root {
                     #[cfg(feature = "canary")]
                     {
                         self.scheduled_result(&request_id, &result, cx);
+                        self.handoff_result(&request_id, &result, cx);
                         self.add_repo_result(&request_id, &result, cx);
                     }
                     self.handle_input_result(&request_id, &result, cx);
@@ -3829,7 +3847,7 @@ impl Root {
         if let Some(stop) = self.tab_sort.stops.focused_stop(window)
             && let Some(tabs) = stop
                 .within
-                .as_ref()
+                .first()
                 .filter(|_| matches!(live.route, Route::Session { .. }))
         {
             tab_stops::reveal_across(stop.bounds(), tabs);
@@ -4109,6 +4127,8 @@ impl Root {
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
             opened.transcript = kept;
         }
+        #[cfg(feature = "canary")]
+        live.take_back_handoff(&mut opened);
         live.detail = Some(opened);
         live.sync_watch();
         if hid {
@@ -10035,6 +10055,8 @@ mod tests {
             launcher: None,
             home_kept: None,
             launch_left: Vec::new(),
+            #[cfg(feature = "canary")]
+            handoffs_left: Vec::new(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,

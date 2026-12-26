@@ -91,6 +91,32 @@ pub struct RoleSettings {
     pub candidates: Option<Vec<Candidate>>,
 }
 
+/// The shares of a usage limit, in percent, at which work goes to another model before the limit stops it
+/// (4rtofl/Gasho.Epic#1737): only what is changed of [`DefaultLimits`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Limits {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commander: Option<u32>,
+}
+
+/// The shares gasho-daemon has built in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct DefaultLimits {
+    pub worker: u32,
+    pub commander: u32,
+}
+
+/// Whose work a share is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitOf {
+    /// The work given out, which goes to the next model of its role by itself.
+    Worker,
+    /// The orchestrator, whose person is asked first.
+    Commander,
+}
+
 /// `ServerInfo.orchestration`, and what `orchestration.set` replaces it with: what differs from what is built in.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -100,6 +126,8 @@ pub struct Settings {
     pub models: Vec<Profile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<RoleSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<Limits>,
     /// What a newer gasho-hub keeps beside them: sent back as it came, since the whole is replaced.
     #[serde(flatten)]
     rest: Map<String, Value>,
@@ -112,6 +140,8 @@ pub struct Defaults {
     pub models: Vec<Profile>,
     #[serde(default)]
     pub roles: Vec<DefaultRole>,
+    /// Absent from a gasho-daemon that waits until a limit is reached, and where gasho-hub does not keep them.
+    pub limits: Option<DefaultLimits>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -226,6 +256,28 @@ impl Settings {
     /// Puts a role built in back as it is, or removes one of one's own.
     pub fn forget_role(&mut self, name: &str) {
         self.roles.retain(|set| set.name != name);
+    }
+
+    /// The share of a limit the work of `of` goes to another model at.
+    pub fn limit(&self, defaults: &DefaultLimits, of: LimitOf) -> u32 {
+        let set = self.limits.as_ref();
+        match of {
+            LimitOf::Worker => set.and_then(|set| set.worker).unwrap_or(defaults.worker),
+            LimitOf::Commander => set.and_then(|set| set.commander).unwrap_or(defaults.commander),
+        }
+    }
+
+    /// Sets that share, in percent.
+    pub fn set_limit(&mut self, defaults: &DefaultLimits, of: LimitOf, percent: u32) {
+        let limits = self.limits.get_or_insert_default();
+        let (set, built_in) = match of {
+            LimitOf::Worker => (&mut limits.worker, defaults.worker),
+            LimitOf::Commander => (&mut limits.commander, defaults.commander),
+        };
+        *set = (percent != built_in).then_some(percent);
+        if *limits == Limits::default() {
+            self.limits = None;
+        }
     }
 
     /// What `of` is good at, where it is set or built in.
