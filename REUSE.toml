@@ -54,7 +54,7 @@ SPDX-License-Identifier = "Bitstream-Vera AND LicenseRef-Arev"
 
 # The app icon is Noto Emoji's 🙏, as Gasho.Web's (apps/web/public/icons/icon-512.png): icon-512.png is that file, and
 # gasho.ico (the Windows exe's, assets/windows/gasho.rc) is it cut to the hands and drawn at 16, 32, 48 and 256 px.
-# icon-256.png (Linux's, src/app_icon.rs) is the same hands at 256 px, and icon-mac-256.png (the Dock's) them at 205 px
+# icon-256.png (Linux's, crates/core/src/app_icon.rs) is the same hands at 256 px, and icon-mac-256.png (the Dock's) them at 205 px
 # in the middle of 256, in the margin Apple's icons keep (824 of 1024), made with ImageMagick:
 #   convert icon-512.png -trim +repage -background none -gravity center -extent 360x360 hands.png
 #   convert hands.png -filter Lanczos -resize 256x256 -strip PNG32:icon-256.png
@@ -68,7 +68,7 @@ SPDX-License-Identifier = "Bitstream-Vera AND LicenseRef-Arev"
 #       PNG32:mac-$n.png; done
 #   node scripts/icns.ts assets/icon/gasho.icns mac-32.png mac-64.png mac-128.png assets/icon/icon-mac-256.png mac-512.png
 #
-# Gasho Canary's (assets/icon-canary, src/edition.rs) are the same files with the hue turned half round, a stand-in until
+# Gasho Canary's (assets/icon-canary, crates/core/src/edition.rs) are the same files with the hue turned half round, a stand-in until
 # its own is drawn: for each PNG, and for each size of gasho.ico taken apart and put together again,
 #   convert assets/icon/<file> -modulate 100,100,200 -strip PNG32:assets/icon-canary/<file>
 #
@@ -114,9 +114,9 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "MPL-2.0 AND MIT"
 
-# gemoji 8.1.0's names (src/emoji.rs).
+# gemoji 8.1.0's names (crates/core/src/emoji.rs).
 [[annotations]]
-path = "src/emoji.tsv"
+path = "crates/core/src/emoji.tsv"
 precedence = "override"
 SPDX-FileCopyrightText = "2014 Titus Wormer <tituswormer@gmail.com>"
 SPDX-License-Identifier = "MIT"

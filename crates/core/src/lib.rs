@@ -2,23 +2,19 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+//! What Gasho's native app does apart from its screens: it knows nothing of GPUI (4rtofl/Gasho.Epic#1729).
+//!
 //! Gasho's native app. It is to talk to gasho-hub as the screens do (`/api/`, `/ws/client`, a device's token from pairing),
 //! never to gasho-daemon (4rtofl/Gasho.GPUI#1). On a computer it reads its own releases as well, to update itself
 //! (`self_update`).
 
-// A build without --workspace (the release's) takes gasho-gpui-core's features from the root's alone (Cargo.toml): one not
-// passed on would make a Gasho Canary with Gasho's core, which no check with --workspace sees.
-const _: () = assert!(
-    gasho_gpui_core::CANARY == cfg!(feature = "canary"),
-    "gasho-gpui and gasho-gpui-core differ in the feature canary: pass it on in Cargo.toml"
-);
-const _: () = assert!(
-    gasho_gpui_core::JUST_CHAT == cfg!(feature = "just-chat"),
-    "gasho-gpui and gasho-gpui-core differ in the feature just-chat: pass it on in Cargo.toml"
-);
+/// Whether this crate is built as Gasho Canary's (the feature `canary`).
+pub const CANARY: bool = cfg!(feature = "canary");
+
+/// Whether this crate is built with Just Chat (the feature `just-chat`).
+pub const JUST_CHAT: bool = cfg!(feature = "just-chat");
 
 pub mod api_account;
-pub mod app_badge;
 #[cfg(not(target_family = "wasm"))]
 pub mod app_icon;
 // The app parts of plugins of plugin API 2, run with wasmtime: Gasho Canary's alone (the trial feature wasm-plugins,
@@ -48,7 +44,6 @@ pub mod local_time;
 pub mod markdown;
 pub mod md_looks;
 pub mod model;
-pub mod motion;
 pub mod notify;
 pub mod outside;
 pub mod palette;
@@ -84,7 +79,6 @@ pub mod sidebar_items;
 pub mod slash;
 pub mod state;
 pub mod terminal;
-pub mod text_edit;
 pub mod transcript_group;
 pub mod trial;
 pub mod turns;

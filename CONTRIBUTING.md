@@ -20,7 +20,7 @@ main のルールセットは、PR に次のチェックを求めます。すべ
 
 `clippy (linux-x64)`・`test (linux-x64)`・`windows-x64` は、Gasho（既定のビルド）と Gasho Canary（`--features canary`）の両方を clippy と test にかけます（[docs/canary.md](docs/canary.md)）。どちらも `--workspace` を付け、ワークスペースのすべての crate を確かめます。
 
-画面に依らない crate `gasho-gpui-core`（`crates/core`）は、gpui を使いません（使うと `ael` が落ちます）。feature（`canary`・`just-chat`）は、根の `Cargo.toml` が同じ名前のものを渡します。渡し忘れて食い違うと、`src/lib.rs` がコンパイルで落ちます。
+画面に依らないモジュールは、`src/` ではなく `crates/core/src/`（crate `gasho-gpui-core`）に足し、`pub mod` の行を `crates/core/src/lib.rs` に書きます。根の crate が元の名前のまま再輸出するので、画面と試験からは `gasho_gpui::…` で使えます。`gasho-gpui-core` は gpui を使いません（使うと `ael` が落ちます）。gpui の要るモジュールは `src/` に足し、`src/gasho_gpui.rs` に書きます。feature（`canary`・`just-chat`）は、根の `Cargo.toml` が同じ名前のものを渡します。渡し忘れて食い違うと、`src/gasho_gpui.rs` がコンパイルで落ちます。
 
 macOS の確かめは、PR では流れません。main への push とリリースの前に流します（下の「macOS の確かめ」）。
 

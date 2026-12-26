@@ -2099,9 +2099,39 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_platform_web",
+ "icu_segmenter",
+ "js-sys",
+ "libc",
+ "markdown",
+ "objc",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tar",
+ "ttf-parser",
+ "tungstenite",
+ "ureq",
+ "url",
+ "usvg",
+ "vt100",
+ "wasm-bindgen",
+ "web-time",
+ "windows 0.61.3",
+ "zip",
+]
+
+[[package]]
+name = "gasho-gpui-core"
+version = "0.1.0"
+dependencies = [
+ "ashpd 0.13.13",
+ "async-channel",
+ "flate2",
+ "futures",
+ "gasho-gpui-just-chat",
+ "gasho-wasm-host",
  "http",
  "icu_normalizer",
- "icu_segmenter",
  "indexmap",
  "js-sys",
  "libc",
@@ -2115,11 +2145,9 @@ dependencies = [
  "sha2 0.11.3",
  "tar",
  "tokio",
- "ttf-parser",
  "tungstenite",
  "ureq",
  "url",
- "usvg",
  "vt100",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -2129,10 +2157,6 @@ dependencies = [
  "windows 0.61.3",
  "zip",
 ]
-
-[[package]]
-name = "gasho-gpui-core"
-version = "0.1.0"
 
 [[package]]
 name = "gasho-gpui-just-chat"
