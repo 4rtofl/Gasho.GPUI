@@ -273,7 +273,9 @@ mod tests {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_str().unwrap();
-            if path.is_dir() {
+            if path.is_dir() && name == "tests" {
+                continue;
+            } else if path.is_dir() {
                 drawn(&path, found);
             } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
                 let source = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");

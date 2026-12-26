@@ -10,7 +10,7 @@ import ael
 import ael.impl
 import ael.ref
 
-# ライブラリ（src/gasho_gpui.rs から下）。窓を開かずに tests/ の試験から使える。
+# ライブラリ（src/gasho_gpui.rs から下）。窓を開かずに crates/core/tests/ と tests/ の試験から使える。
 
 ael.Component("library") {
     title = "アプリのライブラリ"
@@ -58,6 +58,20 @@ ael.Component("core_crate") {
 
 impl.Bind(ref.component("core_crate")) {
     packages = ["gasho_gpui_core"]
+}
+
+ael.Component("test_support") {
+    title = "試験の代役の gasho-hub"
+    statement = "gasho-hub の代わりに 127.0.0.1 で答える HTTP と WebSocket のサーバーと、試験の一時フォルダーを、画面に依らない試験と画面の試験に同じものとして渡す。"
+    description = "Cargo の package `gasho-gpui-test-support`（crates/test-support）。gasho-gpui と gasho-gpui-core の dev-dependencies だけに書き、アプリには入れない（scripts/stable-deps.test.ts が確かめる）。"
+    uses = [ael.Use(ref.component("http_stack")) {purpose = "WebSocket のサーバーとして、つなぎに来たアプリの送るものを読む。"}]
+    forbids = [
+        ael.Forbid(ref.component("gpui")) {per = [ref.decision("core_without_gpui")]}
+    ]
+}
+
+impl.Bind(ref.component("test_support")) {
+    owns = [impl.glob("crates/test-support/**")]
 }
 
 ael.Component("hub_client") {
@@ -399,7 +413,7 @@ impl.Bind(ref.component("wasm_host")) {
 ael.Component("wasm_probe") {
     title = "試験の app の部分"
     statement = "app-plugin の world で作る試験用の component（wasm-probe）として、app の部分の試験と、署名した macOS の版の確かめに使う。"
-    description = "wasm32-wasip3 向けに scripts/wasm-probe.ts が組み、tests/app_part.rs と CI の wasm-check が動かす。"
+    description = "wasm32-wasip3 向けに scripts/wasm-probe.ts が組み、crates/core/tests/app_part.rs と CI の wasm-check が動かす。"
 }
 
 impl.Bind(ref.component("wasm_probe")) {

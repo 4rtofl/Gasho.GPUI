@@ -7,7 +7,7 @@
 //! (`checkVisual`) checks it. The messages are its.
 //!
 //! Copied from gasho-daemon's `daemon/src/visuals/check.rs` at 4rtofl/Gasho.Daemon@7593806, which is held to the same
-//! fixtures as gasho-web's (`tests/fixtures/reply_visuals_check.json`): to be copied again from there as they change.
+//! fixtures as gasho-web's (`tests/suite/fixtures/reply_visuals_check.json`): to be copied again from there as they change.
 //! What it took from gasho-daemon's `visuals.rs` (the components that cannot be in a reply, and the list of those
 //! that can) is at the end. What it has that gasho-daemon's has not: the tidied JSON as a value ([`CheckResult::spec`]),
 //! which gasho-web's `checkVisual` gives as `spec` for the screen to draw.

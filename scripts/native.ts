@@ -48,6 +48,8 @@ export const RELEASE_TARGETS: Record<string, string> = {
 };
 /** What the program is built from. release.ts releases a change of these. */
 export const SOURCES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs", "src", "crates", "plugins", "assets", "locales"];
+/** What of SOURCES is the tests' alone: no program has it, and a change of it alone releases nothing. */
+export const TESTS = ["crates/core/tests", "crates/test-support"];
 
 export function binaryName(platform: string): string {
   return platform.startsWith("windows-") ? "gasho-gpui.exe" : "gasho-gpui";
@@ -57,6 +59,7 @@ export function binaryName(platform: string): string {
 export function sourceHash(root = ROOT): string {
   const h = crypto.createHash("sha256");
   const walk = (rel: string) => {
+    if (TESTS.includes(rel)) return;
     const full = path.join(root, rel);
     if (fs.statSync(full).isDirectory()) {
       for (const e of fs.readdirSync(full).sort()) walk(path.posix.join(rel, e));
