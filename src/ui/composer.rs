@@ -41,7 +41,7 @@ use super::anim::{
 };
 use super::conversation_pick::{Kind, TextPicks};
 use super::detail::{COLUMN, FADE, RISE, SlashView, View, offline_over_box, render_markdown};
-use super::focus_ring::{FocusRingExt, Ringed};
+use super::focus_ring::{FocusRingExt, Ringed, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -309,7 +309,8 @@ fn render_requests(
     screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
 ) -> Scrollbars {
-    div()
+    // Not all that is over the conversation's end: the effort menu's button keeps its ring after typing, as Radix's.
+    watch_pointer(div())
         .id("permissions")
         .min_h_0()
         .scroll_down()

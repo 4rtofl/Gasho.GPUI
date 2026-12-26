@@ -27,6 +27,7 @@ use super::anchored_list::{AnchoredList, Look, Side};
 use super::anim::{Listeners, TransitionExt as _, motion_reduced};
 use super::composer::EFFORTS;
 use super::effort_slider::{self, Change, Level, Slider};
+use super::focus_ring::watch_pointer;
 use super::icons::icon;
 use super::theme::*;
 use super::toolbar_keys::ToolbarFocus;
@@ -1331,7 +1332,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
     };
     let gray: Hsla = NEUTRAL_500().into();
     let ink: Hsla = NEUTRAL_100().into();
-    div()
+    watch_pointer(div())
         .id(("model-row", at))
         .debug_selector(move || format!("model-row-{at}"))
         .w_full()
@@ -2877,6 +2878,29 @@ mod window_tests {
         pick("effort-row-1", cx);
         assert_eq!(picks(&root, cx).effort.as_deref(), Some("medium"));
         assert!(ringed(&root, Stop::Effort, cx), "after typing");
+
+        // An answer pressed in between is heard, as a browser hears it.
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut machine = live.machines.list[0].clone();
+            machine.sessions[0].permission_requests = serde_json::from_value(json!([
+                {"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+                    {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
+                ]}
+            ]))
+            .expect("a question");
+            live.machines.list = vec![machine].into();
+            root.sync_forms(cx);
+            cx.notify();
+        });
+        type_in_the_box(&root, cx);
+        let answer = bounds(&root, "option-0-1", cx).expect("the second answer");
+        click(answer, cx);
+        pick("effort-row-0", cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("low"));
+        assert!(!ringed(&root, Stop::Effort, cx), "after typing and pressing an answer");
     }
 
     // Radix's menu: Enter on the button opens it on its first item; ↑↓ stop at the ends; Enter turns ultracode on and

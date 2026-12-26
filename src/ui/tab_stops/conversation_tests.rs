@@ -660,8 +660,8 @@ fn an_attached_image_opened_by_enter_gives_the_focus_back_as_it_closes(app: &mut
     assert_eq!(at(&root, cx), chip);
 }
 
-// 4rtofl/Gasho.Epic#1847: an image open over the window occludes it. A press beside the image closes it, which leaves the
-// ring where the keys had it, as Radix's dialog does by its backdrop.
+// 4rtofl/Gasho.Epic#1847: an image open over the window occludes it. Closed by a press beside the image, it leaves the
+// ring as it did before.
 #[gpui::test]
 fn a_button_of_the_open_image_pressed_with_the_pointer_has_no_ring(app: &mut TestAppContext) {
     let files = json!([{"path": "/repo/a.bmp", "kind": "image"}, {"path": "/repo/b.bmp", "kind": "image"}]);

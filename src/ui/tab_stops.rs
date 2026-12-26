@@ -1019,9 +1019,19 @@ mod tests {
         cx.simulate_keystrokes("tab");
         assert!(rings(cx) > 0, "Tab goes among its controls");
 
-        // Not let go: that would log in, or open a menu.
-        let add = cx.debug_bounds("account-add").expect("the button that adds an account");
-        cx.simulate_mouse_down(add.center(), MouseButton::Left, Modifiers::none());
+        #[cfg(feature = "canary")]
+        {
+            root.update(cx, |root, cx| root.account_logout("m1", "codex", "work", cx));
+            redraw(&root, cx);
+        }
+        let button = if cfg!(feature = "canary") {
+            "account-dismiss"
+        } else {
+            "account-add"
+        };
+        // Not let go: that would log in, or dismiss what is asked.
+        let pressed = cx.debug_bounds(button).expect("a button of the accounts");
+        cx.simulate_mouse_down(pressed.center(), MouseButton::Left, Modifiers::none());
         assert!(
             cx.update(|window, cx| root.read(cx).accounts.has_focus(window, cx)),
             "the press gave it the focus"
@@ -1030,6 +1040,29 @@ mod tests {
 
         cx.simulate_keystrokes("tab");
         assert!(rings(cx) > 0, "Tab again");
+    }
+
+    // Radix's menu on gasho-web, left as it was by 4rtofl/Gasho.Epic#1847.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn the_menu_that_adds_an_account_leaves_its_button_ringed_after_a_key(app: &mut TestAppContext) {
+        let (root, cx) = window(app, None);
+        root.update(cx, |root, cx| root.toggle_accounts(cx));
+        redraw(&root, cx);
+        cx.simulate_keystrokes("tab");
+        redraw(&root, cx);
+        let add = cx.debug_bounds("account-add").expect("＋ is drawn").center();
+        cx.simulate_click(add, Modifiers::none());
+        redraw(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.menu.is_some()), "＋ opens its menu");
+
+        // Low in the list, where nothing is.
+        cx.simulate_click(gpui::point(add.x, px(860.)), Modifiers::none());
+        redraw(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.menu.is_none() && root.accounts.open));
+        let before = drawn::times();
+        redraw(&root, cx);
+        assert!(drawn::times() > before, "＋ has the focus back with its ring");
     }
 
     // gasho-web's switches and buttons: Tab comes to each automation's switch, as a browser's.

@@ -24,6 +24,7 @@ use gpui::{
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
+use super::focus_ring::watch_pointer;
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
 use super::scrollbar::ScrollbarsExt;
@@ -1064,7 +1065,7 @@ fn render_agent(
     let starting = doing(|op| matches!(op, Operation::Start(_)));
     let switching = doing(|op| matches!(op, Operation::Switch { .. }));
     let stop = |control: &str| stops.get(format!("{}/{agent}/{control}", machine.id), cx);
-    div()
+    watch_pointer(div())
         .id(agent)
         .flex()
         .flex_col()

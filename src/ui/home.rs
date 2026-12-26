@@ -1687,7 +1687,7 @@ fn render_notifications(
             s.read_all = Some("notifications-read-all".into());
             s.toggle = Some("notifications-toggle".into());
         });
-    div()
+    focus_ring::watch_pointer(div())
         .track_focus(&state.focus)
         // Let the enclosing tile receive the drop when a tile is dragged over the cards.
         .when(!cx.has_active_drag(), |b| b.block_mouse_except_scroll())
