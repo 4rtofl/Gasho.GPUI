@@ -215,7 +215,8 @@ fn solids_that_turn_are_held_still() {
 }
 
 // 完了の条件 2: those held as the page is turned are let go, by the mouse or by a finger: nothing here hears of where that
-// was. They stay as they were turned, and a clock turns them again as the page is shown again.
+// was. They stay as they were turned, also where their picture was let go of since, and a clock turns them again as the
+// page is shown again.
 #[test]
 fn solids_held_as_the_page_is_turned_are_let_go() {
     let mut app = TestAppContext::single();
@@ -236,7 +237,7 @@ fn solids_held_as_the_page_is_turned_are_let_go() {
             force: None,
         });
     };
-    for by_finger in [false, true] {
+    for (by_finger, long) in [(false, false), (true, false), (false, true), (true, true)] {
         let before = go_on(cx);
         let at = shown(cx, "g2-scene-0").center();
         let by = point(px(50.), px(0.));
@@ -258,16 +259,21 @@ fn solids_held_as_the_page_is_turned_are_let_go() {
         } else {
             let_go(cx, at + by);
         }
+        if long {
+            cx.executor().advance_clock(Duration::from_secs(5));
+            cx.run_until_parked();
+            assert!(!the_card().scenes.borrow().values().any(Stage::has_picture));
+        }
         page(&root, cx, 0);
         let back = go_on(cx);
         let after = go_on(cx);
         assert!(
             back > held - 0.01 && back < held + 0.3,
-            "a finger: {by_finger}: {held} to {back}"
+            "a finger: {by_finger}, long: {long}: {held} to {back}"
         );
         assert!(
             after > back,
-            "a finger: {by_finger}: they turn again: {back} to {after}"
+            "a finger: {by_finger}, long: {long}: they turn again: {back} to {after}"
         );
     }
 }
@@ -640,6 +646,128 @@ fn the_solids_of_a_card_sent_from_are_not_worked() {
     until_still(cx);
     assert_eq!(seen(), before);
     assert!(words().contains("今は none"), "{}", words());
+}
+
+// 「やること」: sent from with the keys as the mouse holds them, they stay as they were turned, held no more.
+#[test]
+fn solids_held_as_the_card_is_sent_from_stay_as_they_were_turned() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, BALLS);
+    let _next = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    until_still(cx);
+    let (at, by) = (shown(cx, "g2-scene-0").center(), point(px(60.), px(20.)));
+    drag(cx, at, by);
+    until_still(cx);
+    let held = seen();
+    assert!(near(held.yaw, 0.6) && near(held.pitch, 0.2), "{held:?}");
+
+    tab_until(&root, cx, |at| at.ends_with("g2-send"));
+    press_and_let_go(&root, cx, "enter");
+    assert!(the_card().is_sent());
+    for step in ["sent", "moved on", "let go"] {
+        match step {
+            "moved on" => cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none()),
+            "let go" => let_go(cx, at),
+            _ => {}
+        }
+        until_still(cx);
+        let now = seen();
+        assert!(
+            near(now.yaw, held.yaw) && near(now.pitch, held.pitch),
+            "{step}: {held:?} to {now:?}"
+        );
+    }
+}
+
+// What is done to a scene is not done to another of its card, nor to a drawing that is pressed: a drag turns the one it
+// began on, wherever it goes, and what is pressed is where the button went down and was let go.
+#[test]
+fn the_scenes_and_the_drawings_of_a_card_are_worked_apart() {
+    const THREE: &str = r#"state on = "none"
+<Card title="三つ">
+  <Scene width={400} height={200} size={10} yaw={0} pitch={0} label="上の玉">
+    <Sphere x={0} y={0} z={0} r={2} bind={on} value="upper" />
+  </Scene>
+  <Scene width={400} height={200} size={10} yaw={0} pitch={0} label="下の玉">
+    <Sphere x={0} y={0} z={0} r={2} bind={on} value="lower" />
+  </Scene>
+  <Canvas width={400} height={100} label="押せる絵">
+    <Circle x={200} y={50} r={30} fill="accent" bind={on} value="drawn" />
+  </Canvas>
+  <Text>{`今は ${on}`}</Text>
+</Card>"#;
+    fn yaws() -> [f32; 2] {
+        [0, 1].map(|order| {
+            let card = the_card();
+            let stages = card.scenes.borrow();
+            let (_, stage) = stages.iter().find(|(key, _)| key.1 == order).expect("a scene");
+            stage.seen().expect("a picture").0.yaw
+        })
+    }
+    fn go_on(cx: &mut VisualTestContext) {
+        for _ in 0..40 {
+            frame(cx, 16);
+        }
+    }
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, THREE);
+    assert!(is_shown(cx, "g2-card"), "it is read");
+    cx.simulate_resize(size(px(700.), px(2000.)));
+    settle(&root, cx);
+    go_on(cx);
+    let places = [
+        (shown(cx, "g2-scene-0").center(), "upper"),
+        (shown(cx, "g2-scene-1").center(), "lower"),
+        (shown(cx, "g2-press-on-0-again-2").center(), "drawn"),
+    ];
+    let is = |value: &str| words().contains(&format!("今は {value}"));
+
+    // Each is pressed, in either order.
+    for (at, value) in places.iter().chain(places.iter().rev()) {
+        cx.simulate_click(*at, Modifiers::none());
+        settle(&root, cx);
+        assert!(is(value), "{value}: {}", words());
+    }
+    assert_eq!(yaws(), [0., 0.]);
+    cx.simulate_click(places[0].0, Modifiers::none());
+    settle(&root, cx);
+
+    // From one to another, nothing is pressed, and only the one it began on is turned.
+    let mut turned = [0., 0.];
+    for (i, (from, _)) in places.iter().enumerate() {
+        for (to, _) in places
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, place)| place)
+        {
+            let by = point(px(30.), to.y - from.y);
+            drag(cx, *from, by);
+            let_go(cx, *from + by);
+            go_on(cx);
+            if let Some(yaw) = turned.get_mut(i) {
+                *yaw += 0.3;
+            }
+            let now = yaws();
+            assert!(
+                near(now[0], turned[0]) && near(now[1], turned[1]),
+                "{turned:?}: {now:?}"
+            );
+            assert!(is("upper"), "{}", words());
+        }
+    }
+    // Nor is one held or pressed since: the next press is its own.
+    cx.simulate_mouse_move(places[1].0, None, Modifiers::none());
+    go_on(cx);
+    let now = yaws();
+    assert!(
+        near(now[0], turned[0]) && near(now[1], turned[1]),
+        "{turned:?}: {now:?}"
+    );
+    cx.simulate_click(places[2].0, Modifiers::none());
+    settle(&root, cx);
+    assert!(is("drawn"), "{}", words());
 }
 
 // A picture is let go of with its conversation: gpui keeps those it was not told of.
