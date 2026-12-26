@@ -407,8 +407,7 @@ fn a_code_block_out_of_view_is_read_with_the_others_or_waits_until_it_is_in_view
 // Scrolled past many, what is in view is not kept waiting for them.
 #[test]
 fn the_code_blocks_painted_last_are_read_first() {
-    // Those not painted come last, or not at all.
-    for (wait, order) in [(false, "07256431"), (true, "0725")] {
+    for wait in [false, true] {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app);
         let blocks = BlockColors {
@@ -432,35 +431,46 @@ fn the_code_blocks_painted_last_are_read_first() {
                 }
             }
         }
-        assert_eq!(read, order);
+        if wait {
+            assert_eq!(read, "0725", "those not painted are not read");
+        } else {
+            // Several are read at a time.
+            assert!("0725".contains(&read[..1]), "{read}");
+            assert_eq!(read.len(), 8, "{read}");
+        }
     }
 }
 
 // A short one over a long one.
 #[test]
 fn a_code_block_in_view_does_not_wait_for_what_is_out_of_view_of_another() {
-    let mut app = TestAppContext::single();
-    let (root, cx) = window(&mut app);
-    let blocks = BlockColors::default();
     let (short, long) = (SharedString::from("# short"), SharedString::from(toml(64 * 1024)));
-    let is_read = |code: &SharedString| {
-        let blocks = blocks.blocks.borrow();
-        let mut colors = blocks.values().map(|block| block.coloring.colors.borrow());
-        colors.any(|colors| colors.text() == code && colors.is_read())
-    };
-    for _ in 0..1000 {
-        root.update(cx, |_, cx| {
-            for code in [&short, &long] {
-                blocks.draw("toml", code, cx)(0);
+    // Read one at a time, the long one from its top; and with others, to where it is scrolled to in the side panel.
+    for (wait, line) in [(true, 0), (false, long.lines().count() - 1)] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app);
+        let blocks = BlockColors {
+            wait,
+            ..BlockColors::default()
+        };
+        let is_read = |code: &SharedString| {
+            let blocks = blocks.blocks.borrow();
+            let mut colors = blocks.values().map(|block| block.coloring.colors.borrow());
+            colors.any(|colors| colors.text() == code && colors.is_read())
+        };
+        for _ in 0..1000 {
+            root.update(cx, |_, cx| {
+                blocks.draw("toml", &short, cx)(0);
+                blocks.draw("toml", &long, cx)(line);
+            });
+            if is_read(&short) {
+                break;
             }
-        });
-        if is_read(&short) {
-            break;
+            cx.executor().tick();
         }
-        cx.executor().tick();
+        assert!(is_read(&short));
+        assert!(!is_read(&long));
     }
-    assert!(is_read(&short));
-    assert!(!is_read(&long));
 }
 
 // The page turned back to, and the session come back to.
