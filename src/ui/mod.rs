@@ -638,6 +638,9 @@ struct Live {
     home_kept: Option<Launcher>,
     /// The launch forms left while they waited for an answer, which is told all the same ([`unanswered`]).
     launch_left: Vec<Launcher>,
+    /// So are the cards of who goes on for an orchestrator, of the sessions left while they waited.
+    #[cfg(feature = "canary")]
+    handoffs_left: Vec<composer::handoff::Left>,
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
@@ -1969,6 +1972,8 @@ impl Live {
     fn hide_detail(&mut self) -> bool {
         match self.detail.take() {
             Some(detail) => {
+                #[cfg(feature = "canary")]
+                self.handoffs_left.extend(detail.handoff.left(&detail.transcript));
                 self.hidden.hide(detail.transcript, Instant::now());
                 true
             }
@@ -3194,6 +3199,8 @@ impl Root {
             launcher: None,
             home_kept: None,
             launch_left: Vec::new(),
+            #[cfg(feature = "canary")]
+            handoffs_left: Vec::new(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
@@ -3840,7 +3847,7 @@ impl Root {
         if let Some(stop) = self.tab_sort.stops.focused_stop(window)
             && let Some(tabs) = stop
                 .within
-                .as_ref()
+                .first()
                 .filter(|_| matches!(live.route, Route::Session { .. }))
         {
             tab_stops::reveal_across(stop.bounds(), tabs);
@@ -4120,6 +4127,8 @@ impl Root {
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
             opened.transcript = kept;
         }
+        #[cfg(feature = "canary")]
+        live.take_back_handoff(&mut opened);
         live.detail = Some(opened);
         live.sync_watch();
         if hid {
@@ -10046,6 +10055,8 @@ mod tests {
             launcher: None,
             home_kept: None,
             launch_left: Vec::new(),
+            #[cfg(feature = "canary")]
+            handoffs_left: Vec::new(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,

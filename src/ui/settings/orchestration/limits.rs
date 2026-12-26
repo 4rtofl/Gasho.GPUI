@@ -25,18 +25,17 @@ const SHARE: f32 = 136.;
 pub(super) fn card(drawn: &Drawn) -> Option<Div> {
     let built_in = drawn.defaults.limits.as_ref()?;
     Some(
-        headed(
-            "orchestration-limits".to_owned(),
-            (Some("gauge"), TITLE),
-            Some(ABOUT.into()),
-            None,
-            notes(drawn.unkept_at(&Place::Limits)),
-            drawn.settings,
-            drawn.cx,
-        )
-        .child(row(LimitOf::Worker, built_in, drawn).mx_2().pt_1().pb_3())
-        .child(line())
-        .child(row(LimitOf::Commander, built_in, drawn).mx_2().py_3()),
+        drawn
+            .section(
+                "orchestration-limits",
+                ("gauge", TITLE),
+                ABOUT,
+                None,
+                notes(drawn.unkept_at(&Place::Limits)),
+            )
+            .child(row(LimitOf::Worker, built_in, drawn).mx_2().pt_1().pb_3())
+            .child(line())
+            .child(row(LimitOf::Commander, built_in, drawn).mx_2().py_3()),
     )
 }
 
@@ -77,9 +76,9 @@ fn row(of: LimitOf, built_in: &DefaultLimits, drawn: &Drawn) -> Div {
             .gap_1()
             .tw_text_xs()
             .child(
-                div()
+                drawn
+                    .place(format!("orchestration-limit-{key}"), div().w(px(SHARE)))
                     .debug_selector(move || format!("orchestration-limit-{key}-{now}"))
-                    .w(px(SHARE))
                     .child(field),
             )
             .child(div().text_color(MUTED_FG()).child(about)),

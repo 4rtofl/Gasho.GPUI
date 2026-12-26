@@ -135,34 +135,26 @@ pub fn render(
                     b.child(render_background(machine, session, detail, view.layers.root, cx))
                 })
                 .children(render_hibernation(machine, session, detail, cx))
-                .children(super::trial::handoff_card(machine, session, detail, view.tall, cx))
                 .children(super::trial::scheduled_messages(machine, session, detail, cx))
                 .child(bubble::render(said, detail, cx))
                 .map(|b| {
-                    let asking = session.permission_requests.first();
+                    let asking = asks(machine, session, detail);
                     let shell = session.allows_shell(machine) && is_shell_input(input.read(cx).text());
-                    let (over, top) = if asking.is_some() { (top, None) } else { (None, top) };
+                    let (over, top) = if asking { (top, None) } else { (None, top) };
                     let toolbar = Toolbar {
                         buttons,
                         background,
                         top,
-                        asking: asking.is_some(),
+                        asking,
                     };
                     let prompt = render_prompt(machine, session, detail, input.clone(), view, toolbar, cx);
-                    let Some(asking) = asking else {
+                    if !asking {
                         return b.child(prompt);
-                    };
+                    }
                     let prefix = (pages.and_then(|p| p.prefix)).map_or_else(String::new, |n| format!("{n} 件目 · "));
-                    let queued = next_if_refused(session, asking).filter(|_| pages.is_some());
-                    let requests = render_requests(
-                        session,
-                        detail,
-                        &prefix,
-                        machine.connected,
-                        view.tall,
-                        screen_cards(live),
-                        cx,
-                    );
+                    let queued = next_if_refused(session).filter(|_| pages.is_some());
+                    let requests =
+                        render_requests(machine, session, detail, &prefix, view.tall, screen_cards(live), cx);
                     let panel = div()
                         .min_h_0()
                         .flex()
@@ -191,7 +183,7 @@ pub fn render(
                 .when(chat, |b| b.children(note.map(render_note)))
                 .children(prompt::foot(
                     &message,
-                    asks(session).then_some(&detail.permission_scroll),
+                    asks(machine, session, detail).then_some(&detail.permission_scroll),
                     // `pb-2`, and the 12px under a chat's.
                     if chat { 8. + 12. } else { 8. },
                 ))
@@ -299,19 +291,22 @@ fn to_latest_risen(risen: f32) -> (f32, f32) {
     (0.8 + 0.2 * risen, 6. * (1. - risen))
 }
 
-/// What the agent asks, oldest first, with a line between two of them: the frame round them and the message box is
-/// [`render_asking`]'s. `prefix`: put before each heading (which turn asks, while the pages show another one). In a
-/// window `tall` high. `screens`: the working servers, while the trial feature senju is enabled, for the questions of
-/// screen tools to have cards of their own ([`screen_cards`]).
+/// What the agent asks, oldest first, with a line between two of them, under the card of who goes on for the session
+/// ([`super::trial::handoff_card`]): the frame round them and the message box is [`render_asking`]'s. `prefix`: put
+/// before each heading (which turn asks, while the pages show another one). In a window `tall` high. `screens`: the
+/// working servers, while the trial feature senju is enabled, for the questions of screen tools to have cards of their
+/// own ([`screen_cards`]).
 fn render_requests(
+    machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
     prefix: &str,
-    connected: bool,
     tall: Pixels,
     screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
 ) -> Scrollbars {
+    let handoff = super::trial::handoff_card(machine, session, detail, tall, cx);
+    let under = handoff.is_some();
     div()
         .id("permissions")
         .min_h_0()
@@ -319,11 +314,12 @@ fn render_requests(
         .track_scroll(&detail.permission_scroll)
         .flex()
         .flex_col()
+        .children(handoff)
         .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
             let form = detail.forms.iter().find(|f| f.permission_id == request.id);
             // gasho-web's `disabled`: while its answer is sent and once it was taken, and while the working server is
             // offline.
-            let held = held(detail, request) || !connected;
+            let held = held(detail, request) || !machine.connected;
             let agent = session.agent();
             let asked = match (permission_card(request, screens.is_some()), form) {
                 (PermissionCard::Terminal(reason), _) => {
@@ -364,7 +360,7 @@ fn render_requests(
                 .flex_none()
                 .flex()
                 .flex_col()
-                .when(i > 0, |b| b.border_t_1().border_color(border()))
+                .when(under || i > 0, |b| b.border_t_1().border_color(border()))
                 .child(asked)
         }))
         .on_mouse_down(MouseButton::Left, cx.listener(Root::press_card_text))
@@ -2302,9 +2298,10 @@ fn hibernation_note(machine: &MachineInfo, session: &SessionInfo, asked: Option<
     Some((text, failed))
 }
 
-/// The agent waits for an answer that Gasho can give: what it asks is over the message box, in its frame.
-fn asks(session: &SessionInfo) -> bool {
-    !session.permission_requests.is_empty()
+/// The agent waits for an answer that Gasho can give, or the session for who goes on for it: what is asked is over the
+/// message box, in its frame.
+fn asks(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+    !session.permission_requests.is_empty() || super::trial::asks_handoff(machine, session, detail)
 }
 
 /// The list of the work in the background is open over the message box, where it `offers` it.
@@ -2325,7 +2322,6 @@ pub(super) fn box_on_top(live: &Live) -> bool {
     machine.connected
         && !background_over_box(session, detail, offers)
         && hibernation_note(machine, session, None).is_none()
-        && !super::trial::handoff_over_box(machine, session, detail)
         && !super::trial::scheduled_over_box(machine, session, detail)
 }
 
@@ -2507,9 +2503,9 @@ fn render_asking(panel: impl IntoElement, prompt: impl IntoElement, ring: gpui::
         )
 }
 
-/// What becomes of the instructions sent meanwhile, as the first request (`asking`) is not answered: where the session
-/// has some.
-fn next_if_refused(session: &SessionInfo, asking: &PermissionRequestInfo) -> Option<&'static str> {
+/// What becomes of the instructions sent meanwhile, as the first request is not answered: where the session has some.
+fn next_if_refused(session: &SessionInfo) -> Option<&'static str> {
+    let asking = session.permission_requests.first()?;
     let queued = session.queued_inputs.as_ref().is_some_and(|q| !q.is_empty());
     queued.then_some(if asking.questions.is_some() {
         "答えずに止めると、送った指示の 1 件目が次の指示になります"

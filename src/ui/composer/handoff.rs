@@ -2,11 +2,11 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The card over the message box of an orchestrator whose usage limit is near or reached (the trial feature
+//! The card at the top of the message box of an orchestrator whose usage limit is near or reached (the trial feature
 //! orchestration, 4rtofl/Gasho.Epic#1737, Gasho Canary's alone): what happened, and which model goes on. The model
 //! picked goes on in a session of its own, which opens; the one asked stays as it is.
 
-use gasho_gpui::state::{ClientToHub, CommandResult, RESULT_LOST};
+use gasho_gpui::state::{ClientToHub, CommandResult, RESULT_LOST, Transcript, display_name};
 use gasho_gpui::trial::orchestration::handoff::{Handoff, Limit};
 use gasho_gpui::trial::orchestration::settings::{self as kept, Known, ModelRef};
 use gpui::Stateful;
@@ -14,7 +14,7 @@ use gpui::Stateful;
 use super::super::radios::Radios;
 use super::super::session_tabs::mark_of;
 use super::super::settings::orchestration::agent_label;
-use super::super::{Screen, ScrollFocus};
+use super::super::{Live, Screen, ScrollFocus};
 use super::*;
 
 const ABOUT: &str = concat!(
@@ -52,6 +52,8 @@ enum Step {
         request_id: String,
         /// A model goes on, rather than none.
         hands_over: bool,
+        /// The name of the session it is of.
+        name: String,
     },
     Failed(SharedString),
     Answered,
@@ -90,6 +92,50 @@ impl Card {
             self.step = Step::Failed(RESULT_LOST.into());
         }
     }
+
+    /// The `requestId` of the answer it waits for.
+    fn waiting(&self) -> Option<&str> {
+        match &self.step {
+            Step::Sending { request_id, .. } => Some(request_id),
+            _ => None,
+        }
+    }
+
+    /// The session of `transcript` is left: its card is kept while it waits for its answer.
+    pub(in crate::ui) fn left(self, transcript: &Transcript) -> Option<Left> {
+        self.waiting().is_some().then(|| Left {
+            machine: transcript.machine.clone(),
+            session_id: transcript.session_id.clone(),
+            card: self,
+        })
+    }
+}
+
+/// The card of a session left while it waited for its answer, which is told with the session's name, or in the card
+/// again once the session is open again.
+pub(in crate::ui) struct Left {
+    machine: String,
+    session_id: String,
+    card: Card,
+}
+
+impl Left {
+    /// The `requestId` of the answer it waits for.
+    pub(in crate::ui) fn waiting(&self) -> Option<&str> {
+        self.card.waiting()
+    }
+}
+
+impl Live {
+    /// The session of `opened` opens again: its card goes on from where it was left.
+    pub(in crate::ui) fn take_back_handoff(&mut self, opened: &mut Detail) {
+        let of = &opened.transcript;
+        let at =
+            (self.handoffs_left.iter()).position(|left| left.machine == of.machine && left.session_id == of.session_id);
+        if let Some(at) = at {
+            opened.handoff = self.handoffs_left.remove(at).card;
+        }
+    }
 }
 
 /// The handoff the session asks for, where the answer is taken: a gasho-hub that does not take it leaves the limits out
@@ -124,6 +170,8 @@ pub(in crate::ui) fn render(
     let can = !handoff.candidates.is_empty();
     let said = |size: f32| div().text_size(px(size));
     let body = div()
+        .debug_selector(|| "handoff-card".into())
+        .flex_none()
         .flex()
         .flex_col()
         .child(
@@ -168,22 +216,7 @@ pub(in crate::ui) fn render(
         )
         .when(can, |b| b.child(render_models(machine, handoff, detail, tall, cx)))
         .child(render_foot(machine, handoff, detail, cx));
-    Some(
-        motion::panel(
-            SharedString::from(format!("handoff-panel-{}", handoff.id)),
-            div()
-                .debug_selector(|| "handoff-card".into())
-                .flex_none()
-                .mb_2()
-                .flex()
-                .flex_col()
-                .p(px(1.)),
-            panel_face(),
-            RADIUS_2XL,
-            body,
-        )
-        .into_any_element(),
-    )
+    Some(body.into_any_element())
 }
 
 /// Who can go on, each in a row as a question's options are, the best first.
@@ -198,7 +231,11 @@ fn render_models(
     let known: Vec<Known> = kept::known(std::slice::from_ref(machine));
     let picked = card.picked_of(handoff);
     let idle = !card.sending(&handoff.id);
-    let stop = (detail.over).stop_in(format!("handoff-to-{}", handoff.id), &card.scroll, cx);
+    let stop = (detail.over).stop_in_each(
+        format!("handoff-to-{}", handoff.id),
+        [&card.scroll, &detail.permission_scroll],
+        cx,
+    );
     let focus = ScrollFocus {
         handle: stop.focus.clone(),
         layout: stop.scroll().clone(),
@@ -302,7 +339,7 @@ fn render_foot(
         let (id, to) = (handoff.id.clone(), to.cloned());
         idle.then(|| act(cx, move |this, _, cx| this.answer_handoff(&id, to.clone(), cx)))
     };
-    let stop = |id: &str| detail.over.stop(format!("{id}-{}", handoff.id), cx);
+    let stop = |id: &str| (detail.over).stop_in(format!("{id}-{}", handoff.id), &detail.permission_scroll, cx);
     let keep_label = match (step, picked) {
         (Step::Sending { hands_over: false, .. }, _) => "送信中…",
         (_, Some(_)) => "切り替えない",
@@ -420,7 +457,7 @@ impl Root {
         if !asks || !machine.connected || detail.handoff.sending(id) {
             return;
         }
-        let hands_over = to.is_some();
+        let (hands_over, name) = (to.is_some(), display_name(session));
         let sent = live.send(&ClientToHub::SessionHandoff {
             request_id: request_id.clone(),
             machine: machine.id.clone(),
@@ -430,27 +467,44 @@ impl Root {
         });
         if let Some(detail) = &mut live.detail {
             detail.handoff.of(id).step = match sent {
-                Ok(()) => Step::Sending { request_id, hands_over },
+                Ok(()) => Step::Sending {
+                    request_id,
+                    hands_over,
+                    name,
+                },
                 Err(e) => Step::Failed(e.to_string().into()),
             };
         }
         cx.notify();
     }
 
-    /// gasho-daemon's answer to the open session's `session.handoff`, if it is `request_id`'s: the session that goes on
-    /// opens.
+    /// gasho-daemon's answer to a `session.handoff`, if it is `request_id`'s: the session that goes on opens, where the
+    /// one asked is still open. Where it was left, what is open stays, and what there is to tell is at the top of the
+    /// screen.
     pub(in crate::ui) fn handoff_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        let Some(detail) = self.detail_mut() else {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let refused = (!result.ok).then(|| {
+            let why = result.error.clone();
+            why.unwrap_or_else(|| "うまくいきませんでした。もう一度押してください。".to_owned())
+        });
+        if let Some(at) = (live.handoffs_left.iter()).position(|left| left.waiting() == Some(request_id)) {
+            if let Step::Sending { name, .. } = live.handoffs_left.remove(at).card.step
+                && let Some(says) = refused.or_else(|| result.warning.clone())
+            {
+                self.notice = Some(format!("「{name}」の引き継ぎ：{says}").into());
+                cx.notify();
+            }
+            return;
+        }
+        let Some(detail) = (live.detail.as_mut()).filter(|detail| detail.handoff.waiting() == Some(request_id)) else {
             return;
         };
         let card = &mut detail.handoff;
-        if !matches!(&card.step, Step::Sending { request_id: sent, .. } if sent == request_id) {
-            return;
-        }
         cx.notify();
-        if !result.ok {
-            let why = result.error.clone();
-            card.step = Step::Failed(why.map_or("うまくいきませんでした。もう一度押してください。".into(), Into::into));
+        if let Some(why) = refused {
+            card.step = Step::Failed(why.into());
             return;
         }
         card.step = Step::Answered;

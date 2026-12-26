@@ -290,9 +290,9 @@ pub(in crate::ui) fn candidates_sorting_frame(root: &mut Root, window: &mut Wind
     root.candidates_sorting_frame(window, cx);
 }
 
-/// Over the message box of an orchestrator whose usage limit is near or reached: whether the card that asks who goes on
-/// (orchestration, 4rtofl/Gasho.Epic#1737) is there…
-pub(in crate::ui) fn handoff_over_box(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+/// At the top of the message box of an orchestrator whose usage limit is near or reached: whether the card that asks who
+/// goes on (orchestration, 4rtofl/Gasho.Epic#1737) is there…
+pub(in crate::ui) fn asks_handoff(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
     composer::handoff::shown(machine, session, detail)
 }
 
