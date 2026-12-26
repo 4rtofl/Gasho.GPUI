@@ -778,6 +778,10 @@ fn what_goes_while_it_is_held_comes_back_let_go() {
     settle(&root, cx);
     assert!(!the_card().is_sent(), "the mouse held something else");
 
+    // Let go, it takes its time to its start.
+    for _ in 0..60 {
+        frame(cx, 16);
+    }
     finger(&root, cx, handle, point(way * 0.97, px(0.)), TouchPhase::Ended);
     assert!(the_card().is_sent(), "it is taken again");
 }
