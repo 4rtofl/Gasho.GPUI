@@ -216,6 +216,57 @@ fn an_option_changes_the_plot_and_what_is_pressed_in_a_drawing_the_value() {
     assert!(words().contains("1 周：4,333 日"), "{}", words());
 }
 
+// 完了の条件 2: of several drawings in a card, each is pressed with the mouse, and one alone at a time.
+#[test]
+fn what_is_pressed_in_each_of_two_drawings_sets_its_value() {
+    // The same values in both: which drawing it was is told by nothing else.
+    const TWO: &str = r#"state pick = "左"
+<Card title="二つの絵">
+  <Canvas width={400} height={100} label="前の絵">
+    <Rect x={40} y={20} w={100} h={60} bind={pick} value="左" />
+    <Rect x={260} y={20} w={100} h={60} bind={pick} value="右" />
+  </Canvas>
+  <Canvas width={400} height={100} label="後の絵">
+    <Rect x={40} y={20} w={100} h={60} bind={pick} value="左" />
+    <Rect x={260} y={20} w={100} h={60} bind={pick} value="右" />
+  </Canvas>
+  <Text>{`${pick}を選んだ`}</Text>
+</Card>"#;
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, TWO);
+    let [first, second] = [
+        ["g2-press-pick-0", "g2-press-pick-1"],
+        ["g2-press-pick-0-again-1", "g2-press-pick-1-again-1"],
+    ];
+    for [left, right] in [first, second, first] {
+        click(&root, cx, right);
+        assert!(words().contains("右を選んだ"), "{right}");
+        click(&root, cx, left);
+        assert!(words().contains("左を選んだ"), "{left}");
+    }
+    // Pressed on one, and let go on another.
+    let drag = |cx: &mut VisualTestContext, from: &'static str, to: &'static str| {
+        let (from, to) = (shown(cx, from).center(), shown(cx, to).center());
+        cx.simulate_mouse_move(from, None, Modifiers::none());
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(&root, cx);
+    };
+    for (from, to) in [
+        (first[1], second[1]),
+        (second[1], first[1]),
+        // What was pressed and not let go there is pressed no more.
+        (first[1], "g2-title"),
+        ("g2-title", first[1]),
+        (second[1], "g2-title"),
+        ("g2-title", second[1]),
+    ] {
+        drag(cx, from, to);
+        assert!(words().contains("左を選んだ"), "from {from} to {to}");
+    }
+}
+
 // 完了の条件 3 と 4
 #[test]
 fn what_is_picked_is_sent_as_the_card_says_it_and_the_card_is_done_with() {
@@ -345,6 +396,137 @@ fn a_card_sent_from_stays_sent_once_the_app_starts_again() {
     assert!(the_card().is_sent());
     assert!(is_shown(cx, "g2-sent"));
     assert!(!words().contains("今の選択"), "the values are the first ones");
+}
+
+/// How often the card says 「送りました」.
+fn sent_marks(cx: &mut VisualTestContext) -> usize {
+    let parts = the_card().drawn_parts(cx);
+    parts.iter().filter(|(selector, _)| selector == "g2-sent").count()
+}
+
+/// A card that sends the model its session runs.
+const MODEL: &str = r#"live now = session()
+<Card title="続ける">
+  <Send text={`${now.model} のまま続けてください。`}>続ける</Send>
+</Card>"#;
+
+// 完了の条件 3 と 10: a card sent from says so whatever changes meanwhile, and goes on where the message was not sent.
+#[test]
+fn what_was_sent_stays_as_it_was_while_the_session_goes_on() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, MODEL);
+    let next = hub(&root, cx, &["session.input"]);
+    let runs = |cx: &mut VisualTestContext, model: &str| {
+        reads_github(&root, cx, model);
+        later(&root, cx, 5);
+    };
+    let says = |model: &str| the_card().tree_json().contains(&format!("{model} のまま"));
+    runs(cx, "opus");
+    assert!(says("opus"));
+    click(&root, cx, "g2-send");
+    assert_eq!(next()["text"], "opus のまま続けてください。");
+    assert_eq!(sent_marks(cx), 1);
+    runs(cx, "sonnet");
+    assert_eq!(sent_marks(cx), 1, "what it would send has changed");
+    assert!(says("opus"), "it shows what was sent");
+
+    // Not sent, it is of now again.
+    answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
+    later(&root, cx, 5);
+    assert_eq!(sent_marks(cx), 0);
+    assert!(says("sonnet"));
+    runs(cx, "haiku");
+    click(&root, cx, "g2-send");
+    assert_eq!(next()["text"], "haiku のまま続けてください。");
+    runs(cx, "opus");
+    assert_eq!(sent_marks(cx), 1);
+    answer(&root, cx, json!({"ok": true}));
+    runs(cx, "sonnet");
+    assert_eq!(sent_marks(cx), 1);
+    assert!(says("haiku"));
+}
+
+// 完了の条件 3 と 10: the button is there while the CI has failed, and the CI goes on once it was asked to be mended.
+#[test]
+fn what_was_sent_from_a_button_that_would_go_is_still_said() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, LIVE);
+    reads_github(&root, cx, "opus");
+    let next = hub(&root, cx, &["github.refs", "session.input"]);
+    let failed = json!({"state": "failure", "done": 9, "total": 14});
+    let passed = json!({"state": "success", "done": 14, "total": 14});
+    later(&root, cx, 61);
+    let asked = next();
+    github_says(&root, cx, &asked, failed);
+    later(&root, cx, 61);
+    let on_its_way = next();
+    assert_eq!(on_its_way["type"], "github.refs");
+    let before = words();
+    pull(&root, cx, 0.97);
+    assert_eq!(next()["text"], "GPUI#636 の落ちた CI を読んで、直してください。");
+    assert_eq!(sent_marks(cx), 1);
+
+    github_says(&root, cx, &on_its_way, passed.clone());
+    assert_eq!(sent_marks(cx), 1);
+    assert_eq!(words(), before, "it shows what it was sent from");
+    let last = the_card().asked_at();
+    later(&root, cx, 61);
+    later(&root, cx, 61);
+    assert_eq!(the_card().asked_at(), last, "read no more");
+
+    // Not sent, it is read at once; and why it was not is said, though its button goes.
+    answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
+    assert_eq!(sent_marks(cx), 0);
+    assert!(is_shown(cx, "g2-error"));
+    later(&root, cx, 3);
+    let asked = next();
+    assert_eq!(asked["type"], "github.refs");
+    github_says(&root, cx, &asked, passed);
+    assert!(!is_shown(cx, "g2-pull"), "{}", words());
+    assert!(is_shown(cx, "g2-error"));
+    assert_eq!(sent_marks(cx), 0);
+}
+
+// 完了の条件 3: of two buttons, the one that was pressed says it, though both send the same words.
+#[test]
+fn the_button_that_was_pressed_says_that_it_was_sent() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, TWO_SENDS);
+    let next = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    click(&root, cx, "g2-send-again-1");
+    assert_eq!(next()["text"], "案 A です。");
+    assert_eq!(sent_marks(cx), 1);
+    assert!(
+        is_shown(cx, "g2-send") && !is_shown(cx, "g2-send-again-1"),
+        "the other is a button still"
+    );
+}
+
+const TWO_SENDS: &str = r#"state plan = "A"
+<Card title="二つのボタン">
+  <Choice bind={plan} label="案"><Option value="A" /><Option value="B" /></Choice>
+  <Send text={`案 ${plan} です。`}>進める</Send>
+  <Send text={`案 ${plan} です。`} style="secondary">伝える</Send>
+</Card>"#;
+
+// 完了の条件 3 と 10: started again, the app has no values of now, nor knows which of two buttons it was.
+#[test]
+fn a_card_sent_from_says_so_once_the_app_starts_again_whatever_it_shows() {
+    for source in [MODEL, LIVE, STARTS, CHOOSE, TWO_SENDS] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, source);
+        reads_github(&root, cx, "opus");
+        card::forget();
+        card::remember(&[format!("m1/s1/a1/{}", g2rusl::ticket(source))]);
+        settle(&root, cx);
+        assert!(the_card().is_sent(), "{source}");
+        assert_eq!(sent_marks(cx), 1, "{source}");
+        later(&root, cx, 61);
+        assert_eq!(sent_marks(cx), 1, "{source}");
+        assert_eq!(the_card().asked_at(), None, "nothing is read for it: {source}");
+        assert!(!is_shown(cx, "g2-send-text"), "what was sent is not known: {source}");
+    }
 }
 
 /// The mouse held on the handle of what is pulled, and moved by `part` of its way.
@@ -1066,6 +1248,40 @@ fn the_frames_of_a_drawing_do_not_draw_the_conversation_again() {
     assert!(after.1 >= layer + 20, "its layer: {layer} to {}", after.1);
 }
 
+/// The working server of the tests' window, whose session runs `model`, reads GitHub.
+fn reads_github(root: &Entity<Root>, cx: &mut VisualTestContext, model: &str) {
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = serde_json::from_value(json!([{"id": "m1", "name": "box", "connected": true,
+            "canReadGitHubRefs": true,
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true, "model": model}]}]))
+        .expect("a machine");
+        cx.notify();
+    });
+}
+
+/// GitHub's answer to `asked`: the pull request of [`LIVE`], whose CI is `checks`.
+fn github_says(root: &Entity<Root>, cx: &mut VisualTestContext, asked: &Value, checks: Value) {
+    let result: CommandResult = serde_json::from_value(json!({"ok": true, "githubRefs": [{
+        "owner": "4rtofl", "repo": "Gasho.GPUI", "number": 636, "item": {
+            "kind": "pr", "title": "app の part を動かす", "state": "open", "draft": true,
+            "createdAt": "2026-12-20T00:00:00Z", "checks": checks
+        }
+    }]}))
+    .expect("a result");
+    let id = asked["requestId"].as_str().expect("an id").to_owned();
+    root.update(cx, |root, cx| super::answered(root, &id, &result, cx));
+    settle(root, cx);
+}
+
+/// `seconds` later.
+fn later(root: &Entity<Root>, cx: &mut VisualTestContext, seconds: u64) {
+    cx.executor().advance_clock(Duration::from_secs(seconds));
+    settle(root, cx);
+}
+
 // 完了の条件 10
 #[test]
 fn a_pull_request_is_read_while_it_is_seen_and_what_it_says_changes_the_card() {
@@ -1075,46 +1291,25 @@ fn a_pull_request_is_read_while_it_is_seen_and_what_it_says_changes_the_card() {
         is_shown(cx, "g2-live"),
         "this gasho-daemon cannot read GitHub, and the card says so"
     );
-    root.update(cx, |root, _| {
-        let Screen::Connected(live) = &mut root.screen else {
-            unreachable!("the tests' window is connected")
-        };
-        live.machines.list = serde_json::from_value(json!([{"id": "m1", "name": "box", "connected": true,
-            "canReadGitHubRefs": true,
-            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true}]}]))
-        .expect("a machine");
-    });
+    reads_github(&root, cx, "opus");
     let next = hub(&root, cx, &["github.refs"]);
-    let result = |checks: Value| -> CommandResult {
-        serde_json::from_value(json!({"ok": true, "githubRefs": [{
-            "owner": "4rtofl", "repo": "Gasho.GPUI", "number": 636, "item": {
-                "kind": "pr", "title": "app の part を動かす", "state": "open", "draft": true,
-                "createdAt": "2026-12-20T00:00:00Z", "checks": checks
-            }
-        }]}))
-        .expect("a result")
-    };
     // The first read had no answer to come; the next is a minute later.
     for (checks, says) in [
         (json!({"state": "pending", "done": 3, "total": 14}), "CI 3 / 14"),
         (json!({"state": "failure", "done": 9, "total": 14}), "CI が落ちました"),
     ] {
-        cx.executor().advance_clock(Duration::from_secs(61));
-        settle(&root, cx);
+        later(&root, cx, 61);
         let asked = next();
         assert_eq!(
             asked["refs"],
             json!([{"owner": "4rtofl", "repo": "Gasho.GPUI", "number": 636}])
         );
-        let id = asked["requestId"].as_str().expect("an id").to_owned();
-        root.update(cx, |root, cx| super::answered(root, &id, &result(checks), cx));
-        settle(&root, cx);
+        github_says(&root, cx, &asked, checks);
         assert!(words().contains(says), "{}", words());
         assert!(!is_shown(cx, "g2-live"));
     }
     // GitHub could not be read: what was read stays, and the card says so.
-    cx.executor().advance_clock(Duration::from_secs(61));
-    settle(&root, cx);
+    later(&root, cx, 61);
     let id = next()["requestId"].as_str().expect("an id").to_owned();
     let failed: CommandResult =
         serde_json::from_value(json!({"ok": false, "error": "x", "githubError": "rate-limit"})).expect("a result");
@@ -1195,6 +1390,52 @@ fn a_drawing_is_cut_at_its_frame() {
             );
         }
     }
+}
+
+// 完了の条件 11: a letter is drawn as large a picture as it is; one larger than its drawing is seen no more of.
+#[test]
+fn the_words_of_a_drawing_are_drawn_no_larger_than_it_is() {
+    const LARGE: &str = r#"<Card title="大きい字">
+  <Canvas width={400} height={100} label="枠より大きい字">
+    <Label x={200} y={50} size={100000} align="center">大</Label>
+    <Group x={200} y={50} scale={100000}><Tag x={0} y={0}>札</Tag></Group>
+    <Label x={20} y={20} size={12}>小</Label>
+  </Canvas>
+</Card>"#;
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, LARGE);
+    for width in [500., 1400.] {
+        wide(&root, cx, width);
+        super::picture::written();
+        frame(cx, 16);
+        redraw(&root, cx);
+        let high = shown(cx, "g2-picture").size.height;
+        let written = super::picture::written();
+        let near = |size: Pixels| written.iter().any(|written| (*written - size).abs() < px(0.1));
+        assert!(
+            written.iter().all(|size| *size <= high),
+            "{width}: {written:?} in {high:?}"
+        );
+        assert!(near(high), "{width}: as high as it is: {written:?} in {high:?}");
+        assert!(
+            near(high * 0.12),
+            "{width}: the small one as it was: {written:?} in {high:?}"
+        );
+    }
+    // A drawing may itself be of any height.
+    const HIGH: &str = r#"<Card title="高い絵">
+  <Canvas width={10} height={10000} label="とても高い絵">
+    <Label x={5} y={50} size={100000} align="center">大</Label>
+  </Canvas>
+</Card>"#;
+    let mut app = TestAppContext::single();
+    let (_, cx) = window(&mut app, HIGH);
+    assert!(is_shown(cx, "g2-card"));
+    let written = super::picture::written();
+    assert!(
+        !written.is_empty() && written.iter().all(|size| *size <= px(512.)),
+        "{written:?}"
+    );
 }
 
 // 完了の条件 10: the session's own state and steps.
