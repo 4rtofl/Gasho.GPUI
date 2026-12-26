@@ -423,13 +423,13 @@ fn a_drawing_that_leaves_out_more_is_laid_out_anew() {
         r#"live t = clock(100)
 <Card title="点">
   <Canvas width={400} height={100} label="点の列">
-    <Each of={range(0, 250 + floor(t))} as="i"><Circle x={i} y={50} r={2} /></Each>
+    <Each of={range(0, 250 + min(100, floor(t)))} as="i"><Circle x={i} y={50} r={2} /></Each>
   </Canvas>
 </Card>"#,
         r#"live t = clock(100)
 <Card title="線">
   <Plot label="線の束">
-    <Each of={range(0, 250 + floor(t))} as="i"><Series points={[{ x: 0, y: i }, { x: 1, y: i }]} /></Each>
+    <Each of={range(0, 250 + min(100, floor(t)))} as="i"><Series points={[{ x: 0, y: i }, { x: 1, y: i }]} /></Each>
   </Plot>
 </Card>"#,
     ] {
