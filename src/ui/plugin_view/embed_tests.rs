@@ -374,7 +374,9 @@ fn a_message_refused_once_another_session_is_shown_waits_in_its_own_box() {
     assert_eq!(talk(&view, cx), (waiting("二"), None));
     assert_eq!(typed(&view, cx), "");
     assert!(written.drew("p：受け取れません"));
-    let unsent = |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.written(cx));
+    // What waits is kept for all the views together.
+    let unsent =
+        |cx: &mut VisualTestContext| root.update(cx, |root, cx| root.live_mut().unwrap().plugin_views.written(cx));
     assert!(unsent(cx));
 
     goes_to(&root, &view, &sent, "s2", cx);
