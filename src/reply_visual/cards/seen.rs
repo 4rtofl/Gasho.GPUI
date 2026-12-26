@@ -156,6 +156,11 @@ impl Dashes {
         if all == 0. {
             return;
         }
+        // From or to what is no place.
+        if !all.is_finite() {
+            self.drawing = false;
+            return;
+        }
         let gone = self.gone;
         self.gone = (gone + all) % self.lap;
         let goes_on = std::mem::take(&mut self.drawing);
@@ -270,8 +275,11 @@ fn crossing(from: Point, to: Point, [left, top, right, bottom]: Room) -> Option<
     (first < last).then_some((first, last))
 }
 
-/// Halves `curve` until `takes` takes each piece, in order: it is told how often that can still be halved.
+/// Halves `curve` until `takes` takes each piece, in order: it is told how often that can still be halved. One through
+/// what is no place is not, as none of its halves would be nearer to being taken.
 fn pieces(curve: [Point; 4], halves: u8, takes: &mut impl FnMut([Point; 4], u8) -> bool) {
+    let is_place = |p: &Point| p.0.is_finite() && p.1.is_finite();
+    let halves = if curve.iter().all(is_place) { halves } else { 0 };
     if takes(curve, halves) || halves == 0 {
         return;
     }
