@@ -25,5 +25,10 @@ mod plugin_views;
 
 pub(super) use plugin_views::*;
 
+/// What the page of a worktree without a session says to do, as its tabs are.
+const NO_SESSION: &str = "この worktree にセッションはありません。タブの右の「＋」で新しいセッションを起動するか、左の履歴から過去の会話を開き直せます。";
+
+#[cfg(all(test, target_os = "linux"))]
+mod slash_command_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

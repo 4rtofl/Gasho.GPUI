@@ -13,15 +13,14 @@ use egpui::{
 use gasho_gpui::dashboard::civil_from_days;
 use gasho_gpui::reply_visual::{Format, MAX_SERIES, Style, currency_digits};
 use gasho_gpui::usage::parse_iso;
-use gpui::{AnyElement, App, SharedString, Window, canvas, div, hsla, prelude::*, px};
+use gpui::{AnyElement, App, Empty, Hsla, SharedString, Window, canvas, div, hsla, prelude::*, px};
 use serde_json::Value;
 
 use super::data_table;
 use crate::ui::conversation_pick::{Kind, Path};
 use crate::ui::detail::VisualTurn;
-use crate::ui::markdown_view::{Md, sideways_only};
+use crate::ui::markdown_view::{Md, Reply, take_swipe};
 use crate::ui::theme::{BACKGROUND, alpha, css_shadow, rgb, with_ring};
-use crate::ui::touch::ScrollsAcross as _;
 use crate::ui::{anim, focus_ring, heatmap, stat_card, tooltip, touch};
 
 pub(super) const SERIES: [u32; MAX_SERIES] = [
@@ -35,8 +34,9 @@ fn animated(turn: VisualTurn, reduced: bool) -> bool {
     turn != VisualTurn::Past && !reduced
 }
 
-pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyElement> {
-    let animate = animated(md.visual_turn, anim::motion_reduced(md.cx));
+pub(super) fn draw(key: &str, spec: &Value, md: &Md, reply: &Reply, path: &Path) -> Option<AnyElement> {
+    let reduced = anim::motion_reduced(md.cx);
+    let animate = animated(reply.visual_turn, reduced);
     let id = SharedString::from(format!("{key}-part"));
     let part = match spec["component"].as_str()? {
         "stat-card" => {
@@ -50,7 +50,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 StatGrid {
                     id,
                     cards,
-                    wide: md.wide,
+                    wide: reply.wide,
                 }
                 .into_any_element(),
             );
@@ -58,7 +58,6 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
         "donut-chart" => {
             let format = Format::read(spec.get("format"))?;
             let data = spec["data"].as_array()?;
-            let numbers = donut_numbers(&data.iter().map(|d| number(&d["value"])).collect::<Vec<_>>());
             let data = data
                 .iter()
                 .enumerate()
@@ -72,7 +71,8 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                     DonutChartVariant::Donut
                 })
                 .center_label(spec["centerLabel"].as_str().unwrap_or("合計").to_owned())
-                .format_value(move |n| format.full(total_or_part(n, &numbers)))
+                .format_value(move |n| format.full(n))
+                .break_value(true)
                 .size(200.)
                 .animated(animate)
                 .into_any_element()
@@ -87,20 +87,10 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .map(|d| HeatDay::new(text(d, "date"), number(&d["value"])))
                 .collect();
             let unit = spec["unit"].as_str().unwrap_or("件").to_owned();
-            let map = heatmap::calendar(id.clone(), data, end, weeks, unit, animate).format(move |n| format.full(n));
-            // EGPUI drops weeks that do not fit, including them neither in the cells nor in the total.
-            div()
-                .id(id)
-                .debug_selector(|| "heatmap-box".into())
-                .scroll_across()
-                .map(sideways_only)
-                .child(
-                    div()
-                        .debug_selector(|| "heatmap-weeks".into())
-                        .min_w(px(20. + 14. * weeks as f32 - 3.))
-                        .child(heatmap::growing(SharedString::from(format!("{key}-born")), map)),
-                )
-                .into_any_element()
+            let map = heatmap::calendar(id, data, end, weeks, unit, animate).format(move |n| format.full(n));
+            // Before the page hears the scroll.
+            let map = map.on_weeks_scroll(|event, _, cx| take_swipe(event, cx));
+            heatmap::growing(SharedString::from(format!("{key}-born")), map)
         }
         "bar-chart" => {
             let format = Format::read(spec.get("format"))?;
@@ -139,6 +129,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 })
                 .lean_labels(true)
                 .animated(animate)
+                .reduce_motion(reduced)
                 .into_any_element()
         }
         "funnel-chart" => {
@@ -164,6 +155,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 .signed_changes(true)
                 .chip_background(BACKGROUND())
                 .animated(animate)
+                .reduce_motion(reduced)
                 .into_any_element()
         }
         "traffic-card" => {
@@ -171,7 +163,6 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
             let channels = spec["channels"].as_array()?;
             let ids: Vec<String> = channels.iter().map(|c| text(c, "id")).collect();
             let ranges = spec["ranges"].as_array()?;
-            let numbers = traffic_numbers(ranges, &ids);
             let ranges = ranges.iter().map(|r| traffic_range(r, &ids)).collect::<Option<_>>()?;
             let (title, unit) = traffic_words(spec);
             TrafficCard::new(id)
@@ -185,14 +176,15 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                 )
                 .title(title)
                 .unit(unit)
-                .format(move |n| format.full(total_or_part(n, &numbers)))
+                .format(move |n| format.full(n))
                 .height(200.)
-                .value_size(if md.wide { 40. } else { 36. })
+                .value_size(if reply.wide { 40. } else { 36. })
                 .background(BACKGROUND())
                 .ring(alpha(0xffffff, 0x12))
                 .empty_label("データが足りません")
                 .show_legend(channels.len() > 1)
                 .animated(animate)
+                .reduce_motion(reduced)
                 .into_any_element()
         }
         "interactive-area-chart" => {
@@ -221,8 +213,9 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                     Some("neither") => AreaGoodWhen::Neither,
                     _ => AreaGoodWhen::Up,
                 })
-                .stacked_header(!md.wide)
-                .animated(animate);
+                .stacked_header(!reply.wide)
+                .animated(animate)
+                .reduce_motion(reduced);
             match spec["defaultRange"].as_str() {
                 Some(range) => chart.default_range(range.to_owned()),
                 None => chart,
@@ -271,8 +264,9 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                     1.,
                     alpha(0xffffff, 0x12),
                 ))
-                .compact(!md.wide)
+                .compact(!reply.wide)
                 .animated(animate)
+                .reduce_motion(reduced)
                 .into_any_element()
         }
         "candlestick-chart" => {
@@ -327,9 +321,10 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
                         "ダブルクリックで戻す".into(),
                     ];
                 })
-                .compact(!md.wide)
+                .compact(!reply.wide)
                 // The theme's, where gasho-web keeps `#0a0a0a`: its canvas cannot read a CSS variable.
-                .background(BACKGROUND());
+                .background(BACKGROUND())
+                .reset_tooltip(tooltip::text("拡大を戻す"));
             let all = frames.iter().any(|(_, bars)| bars.is_none());
             let chart = chart.timeframes(
                 frames
@@ -347,6 +342,7 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
             id,
             spec: spec.clone(),
             animate,
+            reduced,
             texts: data_table::Texts {
                 picks: md.picks.clone(),
                 table: path.inside(format!("{key}-part"), Kind::Block),
@@ -358,11 +354,28 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, path: &Path) -> Option<AnyE
     let component = text(spec, "component");
     // The rows of a table are lit under the pointer, and tell nothing more.
     let tells = component != "data-table";
+    // gasho-web's `outline-none`: these show the rings of their own alone. The link under a candlestick chart and the
+    // box of a table's rows have none, and the page's outline is all that tells where the focus is.
+    let outline = (!matches!(component.as_str(), "candlestick-chart" | "data-table")).then(gpui::transparent_black);
     let figure = div()
         .debug_selector(move || format!("figure-{component}"))
         .min_w_0()
-        .child(part);
+        .child(ChartOutline(outline))
+        .child(part)
+        .child(ChartOutline(None));
     Some(if tells { touch::stays(figure) } else { figure }.into_any_element())
+}
+
+/// Sets the page's focus outline of the egpui charts after it in the same box: a chart reads it as it is laid out, and
+/// a box lays its children out in order.
+#[derive(IntoElement)]
+struct ChartOutline(Option<Hsla>);
+
+impl RenderOnce for ChartOutline {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        egpui::focus::set_chart_outline(self.0, cx);
+        Empty
+    }
 }
 
 /// A category of a bar chart: its name, and the value of each series the check found in it.
@@ -494,57 +507,6 @@ fn candle_frames(bars: usize) -> Vec<(&'static str, Option<usize>)> {
     frames
 }
 
-/// The number EGPUI counted up to: it counts in `f32`s, and stops at the nearest to it (123,456,792 for 123,456,789).
-/// The first of `numbers` that `n` is the nearest `f32` to; `n` itself on the way to one.
-fn settled(n: f64, numbers: &[f64]) -> f64 {
-    let stops_at = |number: &f64| f64::from(*number as f32) == n;
-    numbers.iter().copied().find(stops_at).unwrap_or(n)
-}
-
-/// The numbers a number tile counts to: its value, and the points of its trend.
-fn stat_numbers(s: &Value) -> Vec<f64> {
-    let trend = s["trend"].as_array().into_iter().flatten();
-    std::iter::once(&s["value"]).chain(trend).map(number).collect()
-}
-
-/// As [`settled`], in a part whose total alone is counted up to: its other numbers come as they are.
-fn total_or_part(n: f64, numbers: &[f64]) -> f64 {
-    if numbers.contains(&n) { n } else { settled(n, numbers) }
-}
-
-/// The numbers a donut writes: the total of those of `values` its legend leaves on, all of them first, and each of
-/// them. At most [`MAX_SERIES`], so 255 totals.
-fn donut_numbers(values: &[f64]) -> Vec<f64> {
-    let total = |off: usize| -> f64 {
-        let on = values.iter().enumerate().filter(|(i, _)| off & (1 << i) == 0);
-        on.map(|(_, value)| value).sum()
-    };
-    // The last, with none of them on, is not to be had.
-    (0..(1 << values.len()) - 1)
-        .map(total)
-        .chain(values.iter().copied())
-        .collect()
-}
-
-/// The numbers a traffic card writes: the total of each of its `ranges`, and of each of their points, and the value of
-/// each channel (`ids`) there.
-fn traffic_numbers(ranges: &[Value], ids: &[String]) -> Vec<f64> {
-    let points = |range: &Value| -> Vec<Vec<f64>> {
-        let points = range["points"].as_array().into_iter().flatten();
-        points
-            .map(|p| ids.iter().map(|id| number(&p["values"][id])).collect())
-            .collect()
-    };
-    let ranges: Vec<_> = ranges.iter().map(points).collect();
-    let point_total = |point: &Vec<f64>| point.iter().sum::<f64>();
-    let totals = ranges.iter().map(|points| points.iter().map(point_total).sum::<f64>());
-    let parts = ranges
-        .iter()
-        .flatten()
-        .flat_map(|point| point.iter().copied().chain([point_total(point)]));
-    totals.chain(parts).collect()
-}
-
 fn weeks(first: &str, last: &str) -> Option<usize> {
     let midnight = |date: &str| parse_iso(&format!("{date}T00:00:00Z"));
     let span = midnight(last)? - midnight(first)?;
@@ -585,10 +547,10 @@ struct Stat {
 
 fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
     let format = Format::read(s.get("format").or_else(|| spec.get("format"))).unwrap_or_default();
-    let numbers = stat_numbers(s);
     let mut card = StatCard::new(id.clone(), text(s, "label"), number(&s["value"]))
         .color(rgb(SERIES[0]))
-        .format(move |n| format.full(settled(n, &numbers)))
+        .format(move |n| format.full(n))
+        .break_value(true)
         .animated(animate)
         .good_when(if s["goodWhen"] == "down" {
             GoodWhen::Down
@@ -612,7 +574,7 @@ fn stat(id: SharedString, s: &Value, spec: &Value, animate: bool) -> Stat {
             .trend(trend.iter().map(number).collect())
             .trend_labels(trend_labels(s, trend.len()));
     } else {
-        card = card.reserve_sparkline(false);
+        card = card.reserve_sparkline(false).tab_stop(false);
     }
     Stat {
         id,
@@ -719,74 +681,6 @@ mod tests {
         assert_eq!(delta(&json!({"value":4,"previous":0})), None);
         assert_eq!(delta(&json!({"value":-6,"previous":-8})), Some(25.));
         assert_eq!(delta(&json!({"value":4,"previous":8,"delta":0})), Some(0.));
-    }
-
-    /// As egpui gives a number it counted up to: the `f32` nearest to it.
-    fn counted(n: f64) -> f64 {
-        f64::from(n as f32)
-    }
-
-    // 4rtofl/Gasho.Epic#1238: gasho-web counts in doubles, and stops at the number written.
-    #[test]
-    fn a_number_tile_stops_at_the_number_its_block_has() {
-        let shown = |stat: Value| {
-            let format = Format::read(stat.get("format")).expect("a format");
-            format.full(settled(counted(number(&stat["value"])), &stat_numbers(&stat)))
-        };
-        assert_eq!(shown(json!({"value": 123_456_789})), "123,456,789");
-        assert_eq!(shown(json!({"value": -123_456_789})), "-123,456,789");
-        assert_eq!(
-            shown(json!({"value": 9_007_199_254_740_991_i64})),
-            "9,007,199,254,740,991"
-        );
-        let usd = json!({"style": "currency", "currency": "USD"});
-        assert_eq!(shown(json!({"value": 1_234_567.89, "format": usd})), "$1,234,567.89");
-        assert_eq!(shown(json!({"value": -1_234_567.89, "format": usd})), "-$1,234,567.89");
-        let percent = json!({"style": "percent"});
-        assert_eq!(shown(json!({"value": 2.35, "format": percent})), "2.4%");
-        assert_eq!(shown(json!({"value": 1.15, "format": percent})), "1.2%");
-
-        // The points of its trend as they are pointed at; the numbers on the way to one stay as they are.
-        let stat = json!({"value": 123_456_789, "trend": [100_000_001, 110_000_001.5]});
-        let numbers = stat_numbers(&stat);
-        assert_eq!(settled(counted(100_000_001.), &numbers), 100_000_001.);
-        assert_eq!(settled(counted(110_000_001.5), &numbers), 110_000_001.5);
-        for on_the_way in [0., 61_728_396., 123_456_784., 123_456_800.] {
-            assert_eq!(settled(on_the_way, &numbers), on_the_way);
-        }
-    }
-
-    #[test]
-    fn a_donut_s_total_is_the_sum_of_the_parts_its_legend_leaves_on() {
-        let values = [123_456_789., 1_234_567.89, 0.1, 40.];
-        let numbers = donut_numbers(&values);
-        // With all of them, without the first, without the second, and without either.
-        for off in 0..4 {
-            let on = values.iter().enumerate().filter(|(i, _)| off & (1 << i) == 0);
-            let total: f64 = on.map(|(_, value)| value).sum();
-            assert_eq!(total_or_part(counted(total), &numbers), total, "without {off:02b}");
-        }
-        // The legend's numbers come as they are.
-        for value in values {
-            assert_eq!(total_or_part(value, &numbers), value);
-        }
-        assert_eq!(total_or_part(0., &numbers).to_string(), "0", "as it starts to count");
-    }
-
-    #[test]
-    fn a_traffic_card_s_total_is_the_sum_of_its_range_s_points() {
-        let ids = ["a".to_owned(), "b".to_owned()];
-        let ranges = [
-            json!({"points": [{"values": {"a": 123_456_789, "b": 1}}, {"values": {"a": 2.5}}]}),
-            json!({"points": [{"values": {"a": 1_000_000_001}}, {"values": {"b": 2}}]}),
-        ];
-        let numbers = traffic_numbers(&ranges, &ids);
-        for total in [123_456_792.5, 1_000_000_003.] {
-            assert_eq!(total_or_part(counted(total), &numbers), total);
-        }
-        for part in [123_456_789., 1., 123_456_790., 2.5, 1_000_000_001., 2.] {
-            assert_eq!(total_or_part(part, &numbers), part, "in the tooltip");
-        }
     }
 
     #[test]

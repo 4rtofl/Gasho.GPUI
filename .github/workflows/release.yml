@@ -26,10 +26,12 @@
 # zipped there: the release job carries the zip as it is.
 #
 # This is Gasho Canary's release. Gasho's (Stable) is cut from its versions by hand (stable.yml). The plan job decides what
-# to release, the macos job lets it go on only when the macOS check of that commit passed (on main, or here when it has no
-# result: macos-gate.yml; while main still checks it, nothing is released, and the next run looks again), and the jobs that
-# build and publish are the same for both (release-build.yml). All build from the commit the plan chose (ref): the gitlink,
-# or a tag of an earlier run still to publish.
+# to release, and reads the result of the macOS check of that commit (scripts/macos-ci.ts), in the same job, since each job
+# waits for a runner (4rtofl/Gasho.Epic#1797): one that passed is built right away; while main still checks it, nothing is
+# released, and the next run looks again; one that failed fails this run. Only a commit without a result goes through the
+# macos job, which makes the check here and lets the release go on when it passes (macos-gate.yml). The jobs that build
+# and publish are the same for both (release-build.yml). All build from the commit the plan chose (ref): the gitlink, or a
+# tag of an earlier run still to publish.
 name: Release
 
 on:
@@ -48,12 +50,18 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # as the workflow gives it; to narrow it is 4rtofl/Gasho.Epic#1331's
+      pull-requests: read
+      checks: read # the macOS check of the commit on main
+      statuses: read # and the one an earlier release made
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
       ref: ${{ steps.plan.outputs.ref }}
       release: ${{ steps.plan.outputs.release }}
-      todo: ${{ steps.plan.outputs.todo }}
       pending: ${{ steps.plan.outputs.pending }}
+      macos: ${{ steps.macos.outputs.result }}
+      sha: ${{ steps.macos.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,25 +75,32 @@ jobs:
         run: node scripts/release.ts plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # A check that failed stops here. After one still waiting or running, no job below runs, and this run succeeds.
+      - id: macos
+        if: steps.plan.outputs.todo == 'true'
+        run: node scripts/macos-ci.ts result "$REF"
+        env:
+          REF: ${{ steps.plan.outputs.ref }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # Only for a commit without a result: it gave way to a newer push, or no runner took its check.
   macos:
     needs: plan
-    if: needs.plan.outputs.todo == 'true'
+    if: needs.plan.outputs.macos == 'none'
     permissions:
       actions: read
-      checks: read
       contents: read
-      statuses: write # the result of the check, when it runs here
+      statuses: write # the result of the check
     uses: ./.github/workflows/macos-gate.yml
     with:
-      ref: ${{ needs.plan.outputs.ref }}
+      sha: ${{ needs.plan.outputs.sha }}
 
   # Gasho Canary: the release had the Beta features on for everyone before the two apps were released apart, and Gasho (the
   # default build) has none of them (docs/canary.md).
   build:
     needs: [plan, macos]
-    # Not success(), which the check left out of macos-gate.yml (a result was there) could make false.
-    if: ${{ !cancelled() && needs.macos.result == 'success' && needs.macos.outputs.ready == 'true' }}
+    # Not success(), which the macos job, skipped when the commit has its result, would make false.
+    if: ${{ !cancelled() && (needs.plan.outputs.macos == 'success' || (needs.macos.result == 'success' && needs.macos.outputs.ready == 'true')) }}
     uses: ./.github/workflows/release-build.yml
     with:
       features: canary
