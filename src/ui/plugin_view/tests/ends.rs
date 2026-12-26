@@ -5,6 +5,7 @@
 //! The views at the end of the latest reply's card and of the conversation in a window (4rtofl/Gasho.GPUI#844), their
 //! parts answered for by the test.
 
+use super::super::super::FOLLOW;
 use super::pages::view_of;
 use super::*;
 
@@ -258,5 +259,205 @@ fn the_views_at_the_ends_leave_it_to_the_conversation_to_say_it_is_offline() {
         assert!(stands(true, "old", cx).height > before.height, "{place}");
         assert!(written.drew(starting), "{place}");
         assert!(cx.debug_bounds("offline-note").is_none(), "{place}");
+    }
+}
+
+/// The conversation of s1 is a page at a time, its latest reply `lines` lines long by now: of none, it has not come.
+fn writes(root: &mut Root, lines: usize) {
+    let transcript = &mut root.detail_mut().unwrap().transcript;
+    let (entries, turns) = match lines {
+        0 => (json!([]), json!([])),
+        _ => (
+            json!([
+                said("u1", "user", "一つめ"),
+                said("a1", "assistant", "一つめの答えです。"),
+                said("u2", "user", "二つめ"),
+                said("a2", "assistant", &vec!["読み返す行です。"; lines].join("\n\n")),
+            ]),
+            json!([{"index": 0, "uuid": "u1", "prompt": "一つめ"}, {"index": 2, "uuid": "u2", "prompt": "二つめ"}]),
+        ),
+    };
+    transcript.entries = serde_json::from_value(entries).unwrap();
+    transcript.turns = serde_json::from_value(turns).unwrap();
+    transcript.revision += 1;
+}
+
+fn written_to(root: &Entity<Root>, lines: usize, cx: &mut VisualTestContext) {
+    root.update(cx, |root, _| writes(root, lines));
+    settles(root, cx);
+}
+
+/// A view is as high as what it shows a frame after it shows it, and the page follows it in the next.
+fn settles(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    for _ in 0..5 {
+        redraw(root, cx);
+    }
+}
+
+/// The window on the session s1, a page at a time ([`writes`]), with the plugin ok's view of `place`.
+fn paged<'a>(
+    app: &'a mut TestAppContext,
+    place: &str,
+    lines: usize,
+) -> (
+    Entity<Root>,
+    &'a mut VisualTestContext,
+    impl Fn() -> Option<Value> + use<>,
+) {
+    let (root, cx, sent) = window(app);
+    root.update(cx, |root, _| {
+        let live = root.live_mut().unwrap();
+        live.machines.list[0].sessions[0].status = serde_json::from_value(json!("idle")).unwrap();
+        writes(root, lines);
+    });
+    says(&root, json!({"type": "plugins", "plugins": [ok(place)]}), cx);
+    settles(&root, cx);
+    (root, cx, sent)
+}
+
+/// How far the page is scrolled, and how far it can be.
+fn scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
+    root.read_with(cx, |root, _| {
+        let scroll = &root.detail_ref().unwrap().paging.scroll;
+        (-scroll.offset().y, scroll.max_offset().y)
+    })
+}
+
+#[track_caller]
+fn at_its_end(root: &Entity<Root>, shown: &'static str, cx: &mut VisualTestContext) {
+    let (at, most) = scrolled(root, cx);
+    assert!((most - at).abs() <= px(1.), "{shown}: {at:?} of {most:?}");
+    let end = cx.debug_bounds(shown).expect("the view is drawn").bottom();
+    let over = cx.debug_bounds("composer-column").expect("the message box").top();
+    assert!(end <= over, "{shown}: {end:?} over {over:?}");
+}
+
+/// The view asked for as `wire` shows `n` lines.
+fn grows(root: &Entity<Root>, wire: &Value, n: usize, sent: &impl Fn() -> Option<Value>, cx: &mut VisualTestContext) {
+    invalidate(root, &view_of(root, wire, cx), cx);
+    draws(root, &next(sent), lines(n), cx);
+    settles(root, cx);
+}
+
+const PLACES: [(&str, &str); 2] = [
+    ("replyCardEnd", "reply-card-end"),
+    ("conversationEnd", "conversation-end"),
+];
+
+/// 4rtofl/Gasho.GPUI#852 (18): the tree of a view comes before the conversation, or before its reply is long: the page
+/// is read from its top.
+#[test]
+fn a_page_is_read_from_its_top_as_a_view_comes_before_it() {
+    for (place, shown, before) in [
+        ("conversationEnd", "conversation-end", 0),
+        ("conversationEnd", "conversation-end", 1),
+        ("replyCardEnd", "reply-card-end", 1),
+    ] {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = paged(&mut app, place, before);
+        let tree = json!({"type": "plugin.view.tree", "requestId": next(&sent)["requestId"], "revision": 1,
+            "tree": lines(3)});
+        // Nothing is drawn between the two.
+        root.update(cx, |root, cx| {
+            root.ws_event(hub_event(tree), cx);
+            writes(root, 60);
+            cx.notify();
+        });
+        settles(&root, cx);
+        assert!(cx.debug_bounds(shown).is_some());
+        let (at, most) = scrolled(&root, cx);
+        assert!(
+            at == px(0.) && most > px(FOLLOW),
+            "{place}, {before}: {at:?} of {most:?}"
+        );
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#852 (18): a reply being written, whose view is drawn again each time, is read from its top.
+#[test]
+fn a_page_stays_at_its_top_as_its_reply_is_written() {
+    for (place, _) in PLACES {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = paged(&mut app, place, 1);
+        let wire = next(&sent);
+        draws(&root, &wire, lines(3), cx);
+        settles(&root, cx);
+        for n in 2..40 {
+            written_to(&root, n, cx);
+            grows(&root, &wire, 3, &sent, cx);
+            let (at, most) = scrolled(&root, cx);
+            assert_eq!(at, px(0.), "{place}: {n} lines, of {most:?}");
+        }
+        assert!(scrolled(&root, cx).1 > px(FOLLOW), "{place}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#852 (18): the end of the reply is just out of sight: a view that comes after it, and grows, leaves
+/// the page at its top.
+#[test]
+fn a_page_whose_end_is_just_out_of_sight_stays_at_its_top() {
+    for (place, shown) in PLACES {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = paged(&mut app, place, 1);
+        let wire = next(&sent);
+        let hidden = (2..60).find_map(|n| {
+            written_to(&root, n, cx);
+            Some(scrolled(&root, cx).1).filter(|hidden| *hidden > px(1.))
+        });
+        assert!(hidden.is_some_and(|hidden| hidden < px(FOLLOW)), "{place}: {hidden:?}");
+        draws(&root, &wire, lines(2), cx);
+        settles(&root, cx);
+        assert!(cx.debug_bounds(shown).is_some());
+        assert_eq!(scrolled(&root, cx).0, px(0.), "{place}");
+        grows(&root, &wire, 8, &sent, cx);
+        assert_eq!(scrolled(&root, cx).0, px(0.), "{place}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#852 (18): the whole of a short reply is in sight: as its view grows out of it, the page follows to
+/// where its end is in sight, and no further.
+#[test]
+fn a_page_in_sight_follows_the_view_that_grows_out_of_it() {
+    for (place, shown) in PLACES {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = paged(&mut app, place, 1);
+        let wire = next(&sent);
+        draws(&root, &wire, lines(2), cx);
+        settles(&root, cx);
+        assert_eq!(scrolled(&root, cx), (px(0.), px(0.)), "{place}");
+        grows(&root, &wire, 40, &sent, cx);
+        assert!(scrolled(&root, cx).1 > px(0.), "{place}");
+        at_its_end(&root, shown, cx);
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#852 (18): the person scrolled to the end of the page: it stays in sight as the view comes and
+/// grows, and not as the reply goes on. Scrolled a little back from there, the page stays where it is.
+#[test]
+fn the_end_of_a_page_the_person_is_at_stays_in_sight() {
+    for (place, shown) in PLACES {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = paged(&mut app, place, 60);
+        let wire = next(&sent);
+        root.update(cx, |root, _| {
+            root.detail_ref().unwrap().paging.scroll.scroll_to_bottom()
+        });
+        settles(&root, cx);
+        let before = scrolled(&root, cx).1;
+        assert!(before > px(FOLLOW), "{place}");
+        draws(&root, &wire, lines(2), cx);
+        settles(&root, cx);
+        let came = scrolled(&root, cx).1;
+        assert!(came > before, "{place}");
+        at_its_end(&root, shown, cx);
+        grows(&root, &wire, 8, &sent, cx);
+        assert!(scrolled(&root, cx).1 > came, "{place}");
+        at_its_end(&root, shown, cx);
+
+        let (at, _) = scrolled(&root, cx);
+        written_to(&root, 61, cx);
+        grows(&root, &wire, 9, &sent, cx);
+        let (stays, most) = scrolled(&root, cx);
+        assert!(stays == at && most > at, "{place}: {stays:?} of {most:?}");
     }
 }
