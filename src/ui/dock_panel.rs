@@ -7,8 +7,8 @@ use gasho_gpui::{
     state::{ClientToHub, HubToClient, NOT_CONNECTED},
 };
 use gpui::{
-    AnyElement, AnyView, App, BoxShadow, Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div,
-    hsla, prelude::*, px,
+    AnyElement, AnyView, App, BoxShadow, ClickEvent, Context, Div, ElementId, FontWeight, SharedString, Stateful,
+    Window, div, hsla, prelude::*, px,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
@@ -32,7 +32,7 @@ pub(super) const CONVERSATION_MIN: f32 = 140.;
 /// The panel's width when none was given, of the window's.
 const DEFAULT_SHARE: f32 = 0.4;
 /// The shadow of the panel lying over the conversation (`shadow-2xl shadow-black/50`).
-fn overlay_shadow() -> Vec<BoxShadow> {
+pub(super) fn overlay_shadow() -> Vec<BoxShadow> {
     TwShadow::Xl2.colored(hsla(0., 0., 0., 0.5))
 }
 
@@ -112,7 +112,7 @@ impl Root {
         let from = self.place();
         if self.panel != panel {
             if self.panel == SidePanel::Terminal {
-                self.detach_terminal();
+                self.detach_terminal(cx);
             }
             #[cfg(feature = "canary")]
             if self.panel == SidePanel::Browser {
@@ -137,7 +137,7 @@ impl Root {
 
     pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
         if self.panel != SidePanel::None {
-            self.detach_terminal();
+            self.detach_terminal(cx);
             #[cfg(feature = "canary")]
             if self.panel == SidePanel::Browser {
                 self.browser_left(cx);
@@ -166,6 +166,11 @@ impl Root {
             #[cfg(feature = "canary")]
             SidePanel::Browser => {
                 self.reload_browser(cx);
+                cx.notify();
+                return;
+            }
+            // Its view is opened as the screen is told of the panel, and asked for by itself.
+            SidePanel::Plugin(_) => {
                 cx.notify();
                 return;
             }
@@ -217,7 +222,7 @@ impl Root {
     }
 
     pub(super) fn panel_connection_lost(&mut self, cx: &mut Context<Self>) {
-        self.terminal_disconnected();
+        self.terminal_disconnected(cx);
         #[cfg(feature = "canary")]
         self.browser_disconnected(cx);
         self.cancel_panel_loads(UNCONNECTED);
@@ -371,6 +376,7 @@ impl Root {
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => {
                 files_panel::render(self, detail, alone, width, layer, cx)
             }
+            (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel(self, at, alone, cx),
             // gasho-web's `Missing` of the graph and of the files: why, in place of what the panel shows.
             (panel, None) => {
                 let name = live
@@ -383,7 +389,7 @@ impl Root {
                     .flex()
                     .flex_col()
                     .size_full()
-                    .when(!alone, |b| b.child(not_found_heading(panel).beside(cx)))
+                    .when(!alone, |b| b.child(self.not_found_heading(panel).beside(cx)))
                     .child(
                         div()
                             .debug_selector(|| "panel-not-found".into())
@@ -425,10 +431,24 @@ impl Root {
     /// How the panel beside the conversation is laid out in `room`, while one is open beside it: the window is wide.
     pub(super) fn dock_layout(&self, room: f32) -> Option<Dock> {
         let full = trial::panel_is_full(self);
-        (!self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()).then(|| Dock {
-            width: if full { room } else { self.panel_width_in(room) },
-            overlay: full || panel_is_overlay(room),
+        (!self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()).then(|| {
+            if full {
+                Dock {
+                    width: room,
+                    overlay: true,
+                }
+            } else {
+                self.dock_in(room)
+            }
         })
+    }
+
+    /// How a panel is laid out in `room`, beside what it opened from.
+    pub(super) fn dock_in(&self, room: f32) -> Dock {
+        Dock {
+            width: self.panel_width_in(room),
+            overlay: panel_is_overlay(room),
+        }
     }
 
     /// The panel beside the conversation, filling the place [`Self::dock_layout`] lays out for it in `room`.
@@ -502,6 +522,11 @@ impl Heading {
     /// The heading atop the panel beside the conversation, as gasho-web's `SidePanel`'s `header` when `docked`: the
     /// title over what is said under it, the buttons, and × closing the panel.
     pub(super) fn beside(self, cx: &Context<Root>) -> AnyElement {
+        self.beside_closing(cx.listener(|this, _, _, cx| this.close_panel(cx)))
+    }
+
+    /// As [`Self::beside`], × doing `close`.
+    pub(super) fn beside_closing(self, close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
         const CLOSE: &str = "閉じる（Esc）";
         div()
             .debug_selector(|| "panel-heading".into())
@@ -551,7 +576,7 @@ impl Heading {
                     .child(
                         icon("x", 16., MUTED_FG()).group_hover_now("panel-close", |icon| icon.text_color(FOREGROUND())),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
+                    .on_click(close),
             )
             .into_any_element()
     }
@@ -560,7 +585,15 @@ impl Heading {
     /// the button back to the conversation, the title over what is said under it, and the buttons, which scroll
     /// sideways when they do not fit beside a few characters of the title.
     fn in_top_bar(self, cx: &Context<Root>) -> AnyElement {
-        const BACK: &str = "セッションに戻る";
+        self.in_top_bar_back("セッションに戻る", cx.listener(|this, _, _, cx| this.close_panel(cx)))
+    }
+
+    /// As [`Self::in_top_bar`], the button back, whose tooltip is `back`, doing `close`.
+    pub(super) fn in_top_bar_back(
+        self,
+        back: &'static str,
+        close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
         div()
             .debug_selector(|| "top-bar-panel".into())
             .flex()
@@ -579,14 +612,14 @@ impl Heading {
                     .justify_center()
                     .rounded(px(RADIUS_LG))
                     .cursor_pointer()
-                    .tooltip(tooltip::text(BACK))
+                    .tooltip(tooltip::text(back))
                     .hover_group("top-bar-back")
                     .hover_now(|b| b.bg(SURFACE_RAISED()))
                     .child(
                         icon("arrow-left", 16., MUTED_FG())
                             .group_hover_now("top-bar-back", |icon| icon.text_color(FOREGROUND())),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
+                    .on_click(close),
             )
             .child(
                 div()
@@ -660,9 +693,17 @@ impl Root {
                 cx,
             ),
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => files_panel::heading(self, layer, cx)?,
-            (panel, None) => not_found_heading(panel),
+            (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel_heading(self, at),
+            (panel, None) => self.not_found_heading(panel),
         };
         Some(heading.in_top_bar(cx))
+    }
+
+    fn not_found_heading(&self, panel: &SidePanel) -> Heading {
+        match panel {
+            SidePanel::Plugin(at) => trial::plugin_panel_heading(self, at),
+            _ => not_found_heading(panel),
+        }
     }
 }
 

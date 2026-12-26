@@ -754,6 +754,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         cards: reply_card::cards_of(live),
         wide,
         covered: false,
+        ends: Default::default(),
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &Clock::new(now_ms()), cx);
     // Its pages go on under the message box's top corners, which takes the pointer there.

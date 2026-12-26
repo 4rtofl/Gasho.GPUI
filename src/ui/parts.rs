@@ -756,6 +756,7 @@ impl Root {
 
     /// Tells the parts whose state changed to be drawn again. Run each time [`Root`] is notified.
     pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
+        super::trial::follow_plugin_places(self, cx);
         let key = self.conversation_key();
         if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
             self.parts.conversation_key = key;
@@ -811,6 +812,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         cards: reply_card::cards_of(live),
         wide: super::touch::room(window).width >= gpui::px(reply_card::WIDE),
         covered: super::trial::panel_over_conversation(root),
+        ends: super::trial::conversation_ends(root),
     };
     let clock = Clock::new(now_ms());
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);
@@ -1477,7 +1479,7 @@ mod tests {
     }
 
     #[test]
-    fn the_header_pings_a_session_that_works_waits_or_comes_back_and_not_one_at_rest_or_unknown() {
+    fn the_header_pings_a_session_that_works_or_comes_back_and_not_one_that_waits_is_at_rest_or_unknown() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
         let session = |status: &str, hibernation: Option<&str>| {
@@ -1487,7 +1489,8 @@ mod tests {
         };
         for (status, hibernation, pings) in [
             ("busy", None, true),
-            ("waiting", None, true),
+            // Its tab and its row in the sidebar say so (4rtofl/Gasho.Epic#1751).
+            ("waiting", None, false),
             ("idle", Some("resuming"), true),
             ("idle", None, false),
             ("unknown", None, false),

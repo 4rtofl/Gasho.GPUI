@@ -84,7 +84,7 @@ pub(super) fn render(
         None => reply_turns::last_said(&steps, turn.entries),
     };
     let now_box = (awaiting.is_some() || said.is_some()).then(|| {
-        let mark = if generating {
+        let mark = if generating && !live.asking {
             div().mt(px(2.)).flex_none().child(place(
                 anim::spinner(
                     SharedString::from(format!("working-spinner-{}", turn.key)),
@@ -102,7 +102,7 @@ pub(super) fn render(
                 .flex_none()
                 .size(px(8.))
                 .rounded_full()
-                .bg(rgb(SKY_400))
+                .bg(rgb(if live.asking { AMBER_400 } else { SKY_400 }))
         };
         let words = match awaiting {
             Some(awaiting) => {
@@ -173,12 +173,15 @@ pub(super) fn render(
                 .children(background_list(&turn.key, live, "バックグラウンドで実行中", drawn, cx)),
         )
         .children(body)
+        .children(drawn.end_of(turn, cx))
         .into_any_element()
 }
 
-/// What a call's state is called on its row in a step (`STEP_STATUS_WORDS`), as its circle's `title` says.
-fn call_word(status: Status) -> &'static str {
+/// What a call's state is called on its row in a step (`STEP_STATUS_WORDS`), as its circle's `title` says: one under way
+/// waits while the session waits for an answer (`asking`).
+fn call_word(status: Status, asking: bool) -> &'static str {
     match status {
+        Status::Running if asking => "確認待ち",
         Status::Running => "実行中",
         Status::Success => "成功",
         Status::Error => "エラー",
@@ -197,6 +200,9 @@ fn call_status(call: &WorkCall<'_>) -> Status {
 
 /// What a call worked on, for its row in a step (`callTarget`): a skill's name, else the call's summary.
 fn call_target(call: &WorkCall<'_>) -> (String, String) {
+    if let Some(said) = turns::plan_line(call.name) {
+        return (said.to_owned(), String::new());
+    }
     match turns::skill_line(call.name, call.input) {
         Some(line) => ("スキル".to_owned(), line),
         None => (
@@ -247,7 +253,7 @@ fn step_now(key: &str, calls: &[WorkCall<'_>], drawn: &Drawn<'_>) -> Option<gpui
             .tw_text_xs_by(drawn.scale)
             .line_height(relative(RELAXED))
             .text_color(MUTED_FG())
-            .when(latest.state == CallState::Running, |b| {
+            .when(latest.state == CallState::Running && !drawn.cards.live.asking, |b| {
                 b.child(
                     stepper::progress_ring(SharedString::from(format!("step-now-ring-{key}")), drawn.layer)
                         .self_center(),
@@ -275,6 +281,7 @@ fn step_now(key: &str, calls: &[WorkCall<'_>], drawn: &Drawn<'_>) -> Option<gpui
 fn call_row(key: &str, call: &WorkCall<'_>, drawn: &Drawn<'_>) -> gpui::Div {
     let status = call_status(call);
     let (tool, target) = call_target(call);
+    let asking = drawn.cards.live.asking;
     div()
         .debug_selector(|| "work-call".into())
         .flex()
@@ -295,8 +302,8 @@ fn call_row(key: &str, call: &WorkCall<'_>, drawn: &Drawn<'_>) -> gpui::Div {
                 .id(SharedString::from(format!("work-call-state-{key}")))
                 .flex_none()
                 .self_center()
-                .tooltip(tooltip::text(call_word(status)))
-                .child(agent_activity::state_circle(status, key, drawn.layer)),
+                .tooltip(tooltip::text(call_word(status, asking)))
+                .child(agent_activity::state_circle(status, key, asking, drawn.layer)),
         )
         .child(div().flex_none().max_w(relative(0.45)).truncate().child(tool))
         .child(
@@ -414,6 +421,9 @@ fn work_steps_view(
                         .text_color(FOREGROUND())
                         .child("作業の工程"),
                 )
+                .when(drawn.cards.live.asking, |b| {
+                    b.child(agent_activity::asking_label().tw_text_xs_by(drawn.scale))
+                })
                 .child(
                     div()
                         .debug_selector(|| "work-steps-done".into())
@@ -462,6 +472,7 @@ fn activity_of(
         look: Look::Peek {
             all: state.peek_all,
             waiting,
+            asking: drawn.cards.live.asking,
         },
         key: turn.key.clone(),
         steps: activity_steps(turn, steps, &statuses, from, state),
@@ -1022,6 +1033,27 @@ mod window_tests {
         change(&root, cx, session("idle", true, false), entries);
         assert!(!drawn(cx, "visual-being-made"));
         assert!(drawn(cx, "visual-not-drawn"));
+    }
+
+    // 4rtofl/Gasho.Epic#1751, 完了の条件 3: while the session waits for an answer, the activity says 確認待ち, and nothing
+    // turns; with the steps of set_steps, they say it.
+    #[test]
+    fn while_an_answer_is_waited_for_the_activity_says_so() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("waiting", false, false), conversation(false));
+        assert!(drawn(cx, "activity-asking"));
+        assert!(!drawn(cx, "activity-running"));
+        let ids = moving(&root, cx);
+        assert!(ids.is_empty(), "nothing turns: {ids:?}");
+
+        change(&root, cx, session("busy", false, false), conversation(false));
+        assert!(!drawn(cx, "activity-asking"));
+        assert!(drawn(cx, "activity-running"));
+
+        change_steps(&root, cx, session("waiting", false, false), working());
+        assert!(drawn(cx, "work-steps") && drawn(cx, "activity-asking"));
+        change_steps(&root, cx, session("busy", false, false), working());
+        assert!(drawn(cx, "work-steps") && !drawn(cx, "activity-asking"));
     }
 
     // `AIAgentActivity peek={2}`: the latest two steps, under a line that shows the ones before and takes them away.
