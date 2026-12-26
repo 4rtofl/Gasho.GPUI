@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::super::Root;
 use super::super::dialogs::Dialog;
+use super::super::focus_ring::drawn;
 use super::super::tab_stops::session_tests::redraw;
 use super::PluginView;
 use super::part_tests::{click, event, part, showing, shows, text};
@@ -533,6 +534,85 @@ fn the_keys_stay_in_a_dialog(app: &mut TestAppContext) {
         .collect();
     assert_eq!(stops[0], stops[2]);
     assert_ne!(stops[0], stops[1]);
+}
+
+/// The rings drawn with `view`, and with what is over it.
+fn rings(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) -> usize {
+    let before = drawn::times();
+    view.update(cx, |_, cx| cx.notify());
+    redraw(root, cx);
+    drawn::times() - before
+}
+
+/// What the pointer presses in a view, in a popover or in a dialog has no ring though a key was pressed before it; where
+/// the keys go from there has one.
+#[gpui::test]
+fn what_the_pointer_presses_in_a_view_or_over_it_has_no_ring(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let holding = |over: Option<Value>| {
+        let shown: &[usize] = if over.is_some() { &[2] } else { &[0, 1] };
+        let mut nodes = vec![button("a", json!({})), button("b", json!({}))];
+        nodes.extend(over);
+        nodes.push(row(shown));
+        of(&nodes)
+    };
+    let view = showing(&root, &sent, holding(None), cx);
+    for (what, tree) in [
+        ("view", holding(None)),
+        (
+            "popover",
+            holding(Some(popover("more", &[0, 1], json!({"stayOpen": true})))),
+        ),
+        ("dialog", holding(Some(dialog("聞く", &[], &[0, 1], json!({}))))),
+    ] {
+        shows(&root, &view, &sent, tree.clone(), cx);
+        if what == "popover" {
+            let opens = control(&view, "popover", "more", cx);
+            click(&root, opens, cx);
+        }
+        wait(&root, 500, cx);
+        keys(&root, "tab", cx);
+        go_to(&root, &view, "button", "b", cx);
+        let by_key = at(&view, cx);
+        assert!(rings(&root, &view, cx) > 0, "{what}: a key was pressed last");
+
+        let b = control(&view, "button", "b", cx);
+        click(&root, b, cx);
+        assert_eq!(event(&root, &sent, cx).0, "b", "{what}");
+        draws(&root, &sent().unwrap(), tree, cx);
+        redraw(&root, cx);
+        assert_eq!(at(&view, cx), by_key, "{what}: it has the focus still");
+        assert_eq!(rings(&root, &view, cx), 0, "{what}: pressed by the pointer");
+
+        keys(&root, "shift-tab", cx);
+        assert!(rings(&root, &view, cx) > 0, "{what}: a key again");
+    }
+}
+
+/// What the pointer picks in a list that a key opened leaves no ring on what the list is of.
+#[gpui::test]
+fn what_the_pointer_picks_in_a_list_leaves_no_ring(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let select = json!({"name": "s", "label": "色", "options": [{"value": "赤", "label": "赤", "disabled": false}],
+        "value": "", "disabled": false, "onChange": "color"});
+    let tree = of(&[
+        menu("m", &[item("one", json!({}))]),
+        part("s", "select", select),
+        row(&[0, 1]),
+    ]);
+    let view = showing(&root, &sent, tree.clone(), cx);
+    for (what, key, action) in [("menu", "m", "one"), ("select", "s", "color")] {
+        go_to(&root, &view, what, key, cx);
+        keys(&root, "down", cx);
+        assert!(rings(&root, &view, cx) > 0, "{what}: a key opened it");
+        let choice = cx.debug_bounds("choice-0").expect("the list is drawn");
+        click(&root, choice, cx);
+        assert_eq!(event(&root, &sent, cx).0, action);
+        draws(&root, &sent().unwrap(), tree.clone(), cx);
+        redraw(&root, cx);
+        assert!(at(&view, cx).starts_with(what), "{what} has the focus still");
+        assert_eq!(rings(&root, &view, cx), 0, "{what}: picked by the pointer");
+    }
 }
 
 /// 4rtofl/Gasho.GPUI#851 (6): the dialogs of two views show one after the other.
