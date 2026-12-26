@@ -55,6 +55,7 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
             effort: None,
             profile: None,
             tables: false,
+            g2rusl: false,
         }
     );
     let ClientToHub::SessionLaunch { trust, .. } = web().message("r2", true, &Machines::default()) else {
@@ -545,6 +546,39 @@ fn a_launch_asks_for_tables_in_gasho_canary_only_where_gasho_daemon_takes_them()
         serde_json::to_value(web().message("r1", false, &Machines::default()))
             .unwrap()
             .get("tables")
+            .is_none()
+    );
+}
+
+// g2rusl (4rtofl/Gasho.GPUI#785, 完了の条件 1 と 14): Gasho Canary asks gasho-daemon to tell the agent of the cards
+// (`g2rusl`), where the working server's gasho-daemon says it takes it (`canLaunchG2rusl`, 4rtofl/Gasho.Daemon#410): an
+// older one refuses the launch. Gasho asks nothing.
+#[test]
+fn a_launch_asks_for_cards_in_gasho_canary_only_where_gasho_daemon_takes_them() {
+    let on = |can: Value| {
+        let mut machines = Machines::default();
+        machines.list = vec![
+            serde_json::from_value(json!({"id": "m1", "name": "box", "connected": true, "canLaunchG2rusl": can}))
+                .unwrap(),
+        ]
+        .into();
+        serde_json::to_value(web().message("r1", false, &machines)).unwrap()
+    };
+    let takes = on(json!(true));
+    if cfg!(feature = "canary") {
+        assert_eq!(takes["g2rusl"], true);
+    } else {
+        assert!(takes.get("g2rusl").is_none());
+    }
+    // Tables are asked for on their own.
+    assert!(takes.get("tables").is_none());
+    for older in [json!(false), Value::Null] {
+        assert!(on(older.clone()).get("g2rusl").is_none(), "{older}");
+    }
+    assert!(
+        serde_json::to_value(web().message("r1", false, &Machines::default()))
+            .unwrap()
+            .get("g2rusl")
             .is_none()
     );
 }

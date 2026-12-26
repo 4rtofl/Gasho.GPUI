@@ -215,18 +215,26 @@ impl Stops {
 /// than it, to its bottom when it is under it.
 pub(super) fn reveal<'a>(mut bounds: Bounds<Pixels>, scrolls: impl IntoIterator<Item = &'a ScrollHandle>) {
     for scroll in scrolls {
-        let viewport = scroll.bounds();
-        let mut offset = scroll.offset();
-        let delta = if bounds.top() < viewport.top() || bounds.size.height > viewport.size.height {
-            viewport.top() - bounds.top()
-        } else {
-            (viewport.bottom() - bounds.bottom()).min(px(0.))
-        };
-        let y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
-        bounds.origin.y += y - offset.y;
-        offset.y = y;
-        scroll.set_offset(offset);
+        bounds.origin.y += reveal_above(bounds, scroll, px(0.));
     }
+}
+
+/// As [`reveal`], in `scroll` alone, whose last `covered` pixels something is drawn over: `bounds` is brought above
+/// them (`scroll-padding-bottom`). How far it moved.
+pub(super) fn reveal_above(bounds: Bounds<Pixels>, scroll: &ScrollHandle, covered: Pixels) -> Pixels {
+    let mut viewport = scroll.bounds();
+    viewport.size.height = (viewport.size.height - covered).max(px(0.));
+    let mut offset = scroll.offset();
+    let delta = if bounds.top() < viewport.top() || bounds.size.height > viewport.size.height {
+        viewport.top() - bounds.top()
+    } else {
+        (viewport.bottom() - bounds.bottom()).min(px(0.))
+    };
+    let y = (offset.y + delta).clamp(-scroll.max_offset().y, px(0.));
+    let moved = y - offset.y;
+    offset.y = y;
+    scroll.set_offset(offset);
+    moved
 }
 
 /// As [`reveal`], of what scrolls sideways (`inline: "nearest"`).
@@ -1486,6 +1494,63 @@ pub(super) mod session_tests {
         }
     }
 
+    // The message box lies over the end of a conversation shown whole, and over the last pixels of a page, and what says
+    // that the working server is offline over the box: a control hidden under them is not in view.
+    #[test]
+    fn tab_brings_the_control_it_comes_to_out_from_under_the_message_box() {
+        for (paged, online) in [(false, true), (true, true), (false, false)] {
+            let mut app = TestAppContext::single();
+            let links: String = (0..60)
+                .map(|i| format!("[頁 {i}](https://a.example/{i})\n\n"))
+                .collect();
+            let said = |uuid: &str, role: &str, text: &str| json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]});
+            let entries = json!([
+                said("u0", "user", "調べて"),
+                said("a0", "assistant", &links),
+                said("u1", "user", "続けて"),
+                said("a1", "assistant", "終わりました。"),
+            ]);
+            let (root, cx) = session(&mut app, true, entries, json!([]));
+            if paged {
+                root.update(cx, |root, cx| {
+                    let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+                    transcript.turns = serde_json::from_value(json!([
+                        {"index": 0, "uuid": "u0", "prompt": "調べて", "endTs": "2026-12-13T03:10:00Z"},
+                        {"index": 2, "uuid": "u1", "prompt": "続けて", "endTs": "2026-12-13T03:40:00Z"}
+                    ]))
+                    .expect("turns");
+                    root.go_page(0, cx);
+                });
+                redraw(&root, cx);
+            }
+            assert_eq!(cx.debug_bounds("session-page").is_some(), paged);
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    panic!("expected connected screen");
+                };
+                live.machines.list[0].connected = online;
+            });
+            redraw(&root, cx);
+            redraw(&root, cx);
+            assert_eq!(cx.debug_bounds("offline-note").is_some(), !online);
+            for _ in 0..50 {
+                tab_until(&root, cx, |at| at.starts_with("session:") && at.contains("-link-"));
+                redraw(&root, cx);
+                let id = stop_at(&root, cx);
+                let (link, _) = bounds_of(&root, cx, &id);
+                let top = cx.debug_bounds("conversation").expect("the conversation").top();
+                let over = (cx.debug_bounds("offline-note"))
+                    .or_else(|| cx.debug_bounds("composer-column"))
+                    .expect("the message box")
+                    .top();
+                assert!(
+                    link.top() >= top && link.bottom() <= over,
+                    "in pages: {paged}, online: {online}, {id}: {link:?} between {top:?} and {over:?}"
+                );
+            }
+        }
+    }
+
     // The conversation hidden behind a panel in its place, as gasho-web's on a phone: Tab does not go through it.
     #[gpui::test]
     fn tab_does_not_go_through_the_conversation_hidden_behind_a_panel_in_its_place(app: &mut TestAppContext) {
@@ -1565,6 +1630,9 @@ pub(super) mod session_tests {
         let donut = r#"{"component":"donut-chart","data":[{"label":"東","value":2},{"label":"西","value":1}]}"#;
         let text = format!("まとめです。\n\n```gasho-ui\n{tiles}\n```\n\n```gasho-ui\n{donut}\n```");
         let (root, cx) = session(app, true, reply(&text), json!([]));
+        // All of it in sight over the message box: scrolled, it has the button to the message over it too.
+        cx.simulate_resize(size(px(1400.), px(1600.)));
+        redraw(&root, cx);
         let gone = round_from_the_box(&root, cx, false);
         let keys: Vec<&str> = (gone.iter())
             .filter_map(|at| at.strip_prefix("session:")?.strip_suffix("-show-table"))

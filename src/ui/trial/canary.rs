@@ -8,14 +8,18 @@ use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::markdown::Inline;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
 
+use super::super::conversation_pick::Path;
 use super::super::dialogs::Menu;
+use super::super::g2rusl;
 use super::super::input::TextInput;
+use super::super::markdown_view::{Md, Reply};
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
@@ -215,4 +219,27 @@ pub(in crate::ui) const ITEM_LOOK: bool = true;
 
 pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
+}
+
+/// The paragraph `spans` of a reply, drawn as `key`, with the cards its tickets are the places of (g2rusl,
+/// 4rtofl/Gasho.Epic#1460); none where it has none…
+pub(in crate::ui) fn reply_cards(
+    md: &Md,
+    reply: &Reply,
+    key: &str,
+    spans: &[Inline],
+    path: &Path,
+) -> Option<AnyElement> {
+    g2rusl::reply_cards(md, reply, key, spans, path)
+}
+
+/// …and what became of the message the reply card or the card `card` of `session` sent: `error`, why it was not.
+pub(in crate::ui) fn card_answered(
+    root: &mut Root,
+    session: &(String, String),
+    card: &str,
+    error: Option<&str>,
+    cx: &mut Context<Root>,
+) {
+    g2rusl::sent(root, session, card, error, cx);
 }

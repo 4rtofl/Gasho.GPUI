@@ -17,6 +17,13 @@ pub fn asks_for_tables(machine: Option<&MachineInfo>) -> bool {
     machine.is_some_and(|machine| machine.can_launch_tables)
 }
 
+/// g2rusl (4rtofl/Gasho.Epic#1460): sessions are started asking gasho-daemon to tell the agent of the cards it can place
+/// in a reply (`session.launch`'s `g2rusl`), on a working server whose gasho-daemon says it takes it
+/// ([`MachineInfo::can_launch_g2rusl`]). A reply's cards are drawn in place of their tickets (`src/ui/g2rusl.rs`).
+pub fn asks_for_g2rusl(machine: Option<&MachineInfo>) -> bool {
+    machine.is_some_and(|machine| machine.can_launch_g2rusl)
+}
+
 /// …and a reply's `data-table` block is a figure ([`crate::reply_visual::read_block`]).
 pub const DATA_TABLES: bool = true;
 

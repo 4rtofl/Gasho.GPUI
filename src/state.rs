@@ -346,6 +346,11 @@ pub enum ClientToHub {
         /// gasho-daemon refuses a launch that has it.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         tables: bool,
+        /// Asks gasho-daemon to tell the agent of the cards it can place in a reply (4rtofl/Gasho.Epic#1460), kept with
+        /// the session ([`crate::trial::asks_for_g2rusl`]): Gasho Canary's only, where
+        /// [`MachineInfo::can_launch_g2rusl`]. An older gasho-daemon refuses a launch that has it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        g2rusl: bool,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -1193,6 +1198,10 @@ pub struct MachineInfo {
     /// that has it. Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_tables: bool,
+    /// Whether gasho-daemon takes `session.launch`'s `g2rusl` (4rtofl/Gasho.Daemon#410): an older one refuses a launch
+    /// that has it. Absent from an older one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch_g2rusl: bool,
     /// The messages to be sent at a time and those that could not be sent, the earliest made first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub scheduled_messages: Vec<ScheduledMessage>,
@@ -2701,7 +2710,13 @@ pub enum TranscriptRole {
 #[serde(tag = "type")]
 pub enum TranscriptBlock {
     #[serde(rename = "text")]
-    Text { text: String },
+    Text {
+        text: String,
+        /// The cards its lines `[g2:<ticket>]` are the places of, at most 4 (4rtofl/Gasho.Daemon#410). An older
+        /// gasho-daemon sends none, nor does one whose page would be too long with them.
+        #[serde(default, deserialize_with = "null_as_default")]
+        cards: Vec<ReplyCard>,
+    },
     #[serde(rename = "tool_use")]
     ToolUse {
         #[serde(default)]
@@ -2728,6 +2743,18 @@ pub enum TranscriptBlock {
     Image,
     #[serde(other)]
     Unrecognized,
+}
+
+/// A card an agent placed in its reply, written in G2RUSL (4rtofl/Gasho.Epic#1460).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReplyCard {
+    /// The 6 letters and digits of its place in the text.
+    pub ticket: String,
+    /// The card as it is written.
+    pub source: String,
+    /// The card in words, as it is at first.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub words: String,
 }
 
 /// The files Claude sent to the person with a call of Claude Code's SendUserFile tool.
@@ -2907,6 +2934,20 @@ pub struct GitHubRefItem {
     pub head_ref_name: Option<String>,
     #[serde(default)]
     pub base_ref_name: Option<String>,
+    /// How far a pull request's CI is; absent where it has none, and from an older gasho-daemon.
+    #[serde(default)]
+    pub checks: Option<GitHubChecks>,
+}
+
+/// The checks of a pull request (4rtofl/Gasho.Daemon#410).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct GitHubChecks {
+    /// `pending`, `success` or `failure`.
+    pub state: String,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub done: u64,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub total: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

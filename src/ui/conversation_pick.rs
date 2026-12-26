@@ -34,6 +34,7 @@ use gpui::{
     MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Styled, StyledText, TextAlign, TextLayout,
     WeakEntity, Window, canvas, fill, point, px, rgba, size,
 };
+use gpui::{TouchDragEvent, TouchPhase};
 use icu_segmenter::WordSegmenter;
 use icu_segmenter::options::WordBreakInvariantOptions;
 
@@ -428,6 +429,9 @@ struct State {
     unit: Unit,
     base: Option<(Spot, Spot)>,
     dragging: bool,
+    /// Where the button went down on a control among the text (`TextPicks::hold`).
+    #[cfg(feature = "canary")]
+    held: Option<Point<Pixels>>,
     /// Where the pointer was last while it drags.
     pointer: Option<Point<Pixels>>,
     /// What the conversation scrolls in, and the view that draws it, as it was drawn last.
@@ -653,10 +657,22 @@ impl TextPicks {
         }
     }
 
+    /// The button went down at `position` on a control among the text, which moves with it: [`TextPicks::press`], told
+    /// next, picks nothing there, and lets go of what was picked.
+    #[cfg(feature = "canary")]
+    pub(super) fn hold(&self, position: Point<Pixels>) {
+        self.state.borrow_mut().held = Some(position);
+    }
+
     /// Starts a pick at `position`: a place, or with two clicks a word, with three or more a paragraph; or with
     /// `extend`, moves the pick's end there. Whether what is picked changed.
     pub(super) fn press(&self, position: Point<Pixels>, extend: bool, clicks: usize) -> bool {
         let mut state = self.state.borrow_mut();
+        #[cfg(feature = "canary")]
+        if state.held.take() == Some(position) {
+            drop(state);
+            return self.clear();
+        }
         let before = state.range();
         match state.spot_at(position) {
             Some((spot, upstream)) if extend && state.ends.is_some() => state.extend_to(spot, upstream),
@@ -1063,6 +1079,26 @@ impl Root {
         if self.terminal_focused(window) {
             window.focus(&self.focus, cx);
         }
+    }
+
+    /// As [`Root::press_over_conversation`], for a finger put down on what this is drawn in, all of it: nothing hidden
+    /// under it is dragged. The finger scrolls or taps as elsewhere.
+    pub(super) fn touch_over_conversation() -> impl IntoElement {
+        canvas(
+            |_, _, _| {},
+            |bounds, (), window, _| {
+                window.on_mouse_event(move |event: &TouchDragEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Bubble
+                        && event.phase == TouchPhase::Started
+                        && bounds.contains(&event.position)
+                    {
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// A press in the cards over the message box starts picking their text, as [`Root::press_text`] does the

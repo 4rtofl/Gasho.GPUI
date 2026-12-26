@@ -54,6 +54,7 @@ use super::stepper::StepperState;
 use super::tab_stops::act;
 use super::theme::*;
 use super::tooltip;
+use super::trial;
 use super::{Detail, Live, Pending, PendingState, Root, Screen};
 
 /// The window's width from which Tailwind's `sm:` holds.
@@ -61,6 +62,9 @@ pub(super) const WIDE: f32 = 640.;
 
 /// How long a message sent again is waited for (`sendCommand`'s `160_000`).
 const RESEND_WAIT: Duration = Duration::from_secs(160);
+/// Why a message sent again is taken not to have been: none of these says that it did not come there.
+pub(super) const NO_ANSWER: &str = "応答がありませんでした。";
+pub(super) const CONNECTION_LOST: &str = "送れたかどうか分かりません。会話に出ていなければ、もう一度押してください。";
 
 /// What the cards of the open session say of it.
 #[derive(Clone, Debug, PartialEq)]
@@ -679,7 +683,7 @@ fn step_status(step: &TurnStep, at_work: bool) -> Status {
 fn said_text<'a>(step: &TurnStep, entries: &'a [TranscriptEntry]) -> &'a str {
     match step {
         TurnStep::Said(at) => match &entries[at.entry].blocks[at.block] {
-            TranscriptBlock::Text { text } => text,
+            TranscriptBlock::Text { text, .. } => text,
             _ => "",
         },
         TurnStep::Call(_) => "",
@@ -1017,7 +1021,7 @@ impl Root {
 
     /// Sends `text` to the open session again for the card `key` (`resend`): as a message sent from here, which the
     /// conversation shows until it records it; why it could not be sent is said under the card's buttons.
-    fn regenerate(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
+    pub(super) fn regenerate(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
         let request_id = self.request_id();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -1083,10 +1087,8 @@ impl Root {
         // `sendCommand`'s timeout: no answer by then, and the card says so.
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(RESEND_WAIT).await;
-            this.update(cx, |this, cx| {
-                this.resend_failed(&request_id, "応答がありませんでした。", cx)
-            })
-            .ok();
+            this.update(cx, |this, cx| this.resend_failed(&request_id, NO_ANSWER, cx))
+                .ok();
         })
         .detach();
         cx.notify();
@@ -1107,6 +1109,7 @@ impl Root {
             return;
         };
         self.change_card(&session, &card, |state| state.sending = false);
+        trial::card_answered(self, &session, &card, None, cx);
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -1132,11 +1135,7 @@ impl Root {
     pub(super) fn resends_lost(&mut self, cx: &mut Context<Self>) {
         let lost: Vec<String> = self.resends.keys().cloned().collect();
         for request_id in lost {
-            self.resend_failed(
-                &request_id,
-                "送れたかどうか分かりません。会話に出ていなければ、もう一度押してください。",
-                cx,
-            );
+            self.resend_failed(&request_id, CONNECTION_LOST, cx);
         }
     }
 
@@ -1149,6 +1148,7 @@ impl Root {
             state.sending = false;
             state.error = Some(error.to_owned());
         });
+        trial::card_answered(self, &session, &card, Some(error), cx);
         if let Some(list) = self.pending_inputs.get_mut(&session) {
             list.retain(|p| p.request_id != request_id);
             if list.is_empty() {

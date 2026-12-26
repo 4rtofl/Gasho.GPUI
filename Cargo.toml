@@ -14,6 +14,9 @@ license = "MPL-2.0"
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
 egpui = "0.3.7"
+# The cards of an agent's reply (src/reply_visual/cards.rs, src/ui/g2rusl): the language gasho-daemon checks them with,
+# at a commit of its repository. Gasho Canary's alone.
+g2rusl = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "cbfd2eb12ec0f4e812a0042b0870220fe4d0fc80", optional = true }
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
@@ -126,7 +129,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:g2rusl", "dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

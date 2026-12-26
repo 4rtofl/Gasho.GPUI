@@ -261,7 +261,7 @@ pub(super) fn figure(
 }
 
 /// `text`, a text of a figure in a box of its own, `key`, of `kind`, in `path`, to be picked from.
-fn said(md: &Md, path: &Path, kind: Kind, key: String, text: impl Into<SharedString>) -> AnyElement {
+pub(super) fn said(md: &Md, path: &Path, kind: Kind, key: String, text: impl Into<SharedString>) -> AnyElement {
     let (key, text) = (SharedString::from(key), text.into());
     let mark = Mark::new(key.clone(), text.clone(), path.inside(key, kind), Copied::Drawn);
     md.piece(StyledText::new(text), mark)
@@ -271,7 +271,7 @@ fn said(md: &Md, path: &Path, kind: Kind, key: String, text: impl Into<SharedStr
 /// says (`h-7 gap-1 rounded-md px-2 text-[11.5px]`), muted, lit under the pointer (`hover:bg-surface-hover
 /// hover:text-foreground`, `transition-colors`), ringed while the keys brought the focus to it (`focus-visible:ring-2
 /// focus-visible:ring-ring`); pressed with a click, Enter or Space.
-fn action<F>(
+pub(super) fn action<F>(
     (id, selector): (String, &'static str),
     (mark, mark_color): (&'static str, Option<Hsla>),
     label: &'static str,

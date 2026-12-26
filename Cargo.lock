@@ -2084,6 +2084,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "g2rusl"
+version = "0.1.0"
+source = "git+https://github.com/4rtofl/Gasho.Daemon?rev=cbfd2eb12ec0f4e812a0042b0870220fe4d0fc80#cbfd2eb12ec0f4e812a0042b0870220fe4d0fc80"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "gasho-gpui"
 version = "0.1.0"
 dependencies = [
@@ -2093,6 +2102,7 @@ dependencies = [
  "embed-resource",
  "flate2",
  "futures",
+ "g2rusl",
  "gasho-gpui-just-chat",
  "gasho-wasm-host",
  "gpui",

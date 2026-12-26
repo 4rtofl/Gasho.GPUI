@@ -31,6 +31,7 @@ fn paired() -> Config {
         reactions_last: None,
         session_header_hidden: false,
         ctrl_enter_send: false,
+        sent_cards: Vec::new(),
         notify: None,
         panel_flags: Default::default(),
         server: "http://127.0.0.1:7742".into(),
@@ -480,6 +481,23 @@ fn saves_when_the_reactions_were_opened_and_the_one_opened_last() {
     );
     assert_eq!(json["reactionsLast"], "m1/a1");
     assert_eq!(config::load(&path).unwrap(), Some(opened));
+}
+
+// The cards of G2RUSL a message was sent from (4rtofl/Gasho.GPUI#785): written only once there is one.
+#[test]
+fn saves_the_cards_a_message_was_sent_from() {
+    let dir = common::temp_dir("sent-cards");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("sentCards").is_none());
+
+    let sent = Config {
+        sent_cards: vec!["m1/s1/a1/6tqf2d".into()],
+        ..paired()
+    };
+    config::save(&path, &sent).unwrap();
+    assert_eq!(config::load(&path).unwrap(), Some(sent));
 }
 
 /// Longer than the files a process of [`save_without_room`] can write.

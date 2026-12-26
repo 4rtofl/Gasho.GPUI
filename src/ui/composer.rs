@@ -285,6 +285,7 @@ fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement +
                     place
                         .debug_selector(|| "to-latest".into())
                         .on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation))
+                        .child(Root::touch_over_conversation())
                 })
                 .child(button)
                 .with_transition("to-latest-fade", risen, FADE, |place, opacity| place.opacity(opacity)),

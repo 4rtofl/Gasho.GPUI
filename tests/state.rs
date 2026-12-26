@@ -907,7 +907,11 @@ fn entry(uuid: &str, text: &str) -> TranscriptEntry {
         uuid: uuid.into(),
         ts: None,
         role: TranscriptRole::User,
-        blocks: vec![TranscriptBlock::Text { text: text.into() }].into(),
+        blocks: vec![TranscriptBlock::Text {
+            text: text.into(),
+            cards: Vec::new(),
+        }]
+        .into(),
         interrupted: false,
         is_sidechain: false,
         compaction: None,
@@ -1016,7 +1020,10 @@ fn an_unknown_role_is_unknown_and_reads_the_rest() {
     assert_eq!(entries[0].role, TranscriptRole::Unknown);
     assert_eq!(
         entries[0].blocks.as_ref(),
-        vec![TranscriptBlock::Text { text: "x".into() }]
+        vec![TranscriptBlock::Text {
+            text: "x".into(),
+            cards: Vec::new()
+        }]
     );
     // One without its blocks cannot be drawn (gasho-web's `readableEntries`).
     assert!(entries[1].unreadable && entries[1].blocks.is_empty());
@@ -1653,6 +1660,7 @@ fn a_launch_carries_its_profile_only_when_it_has_one() {
         effort: None,
         profile,
         tables: false,
+        g2rusl: false,
     };
     assert_eq!(
         sent(&launch(Some(SessionProfile::Chat))),
@@ -1838,6 +1846,7 @@ fn session_commands_are_written_as_the_protocol_has_them() {
         effort: None,
         profile: None,
         tables: false,
+        g2rusl: false,
     };
     assert_eq!(
         sent(&launch(None, None)),
@@ -3546,6 +3555,7 @@ fn launch_fork_and_resume_carry_the_account_only_when_one_is_picked() {
             profile: None,
             account: account.clone(),
             tables: false,
+            g2rusl: false,
         }),
         json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a","account":"a1"})
     );
@@ -3855,6 +3865,50 @@ fn reads_the_sidebar_s_items_and_sends_their_change() {
         .unwrap(),
         json!({"type":"sidebarItems.set","requestId":"r1","order":[],"hidden":[]})
     );
+}
+
+// 4rtofl/Gasho.Daemon#410: the texts of the cards a reply places with a ticket come with its text.
+#[test]
+fn reads_the_cards_of_a_text() {
+    let HubToClient::TranscriptAppend { entries, .. } = read(
+        r#"{"type":"transcript.append","machine":"m1","sessionId":"s1","entries":[
+        {"uuid":"u1","role":"assistant","blocks":[
+            {"type":"text","text":"[g2:6tqf2d]","cards":[{"ticket":"6tqf2d","source":"<Card />","words":"題"}]},
+            {"type":"text","text":"x"},
+            {"type":"text","text":"y","cards":null}
+        ]}]}"#,
+    ) else {
+        panic!()
+    };
+    let cards = |at: usize| match &entries[0].blocks[at] {
+        TranscriptBlock::Text { cards, .. } => cards.clone(),
+        other => panic!("{other:?}"),
+    };
+    let card = &cards(0)[0];
+    assert_eq!(
+        (card.ticket.as_str(), &*card.source, card.words.as_str()),
+        ("6tqf2d", "<Card />", "題")
+    );
+    // An older gasho-daemon sends none.
+    assert!(cards(1).is_empty() && cards(2).is_empty());
+}
+
+// 4rtofl/Gasho.Daemon#410: how far a pull request's CI is.
+#[test]
+fn reads_the_checks_of_a_pull_request() {
+    let item = |checks: Value| -> gasho_gpui::state::GitHubRefItem {
+        let mut item = json!({"kind": "pr", "title": "t", "state": "open", "createdAt": "2026-12-20T00:00:00Z"});
+        if !checks.is_null() {
+            item["checks"] = checks;
+        }
+        serde_json::from_value(item).unwrap()
+    };
+    let checks = item(json!({"state": "failure", "done": 9, "total": 14}))
+        .checks
+        .unwrap();
+    assert_eq!((checks.state.as_str(), checks.done, checks.total), ("failure", 9, 14));
+    // An older gasho-daemon's, an issue's, and one with no CI.
+    assert_eq!(item(Value::Null).checks, None);
 }
 
 fn hook(session_id: &str, event: &str, at: f64) -> MachineHookEvent {

@@ -20,7 +20,7 @@ fn entry_text(entry: &TranscriptEntry) -> String {
         .blocks
         .iter()
         .map(|b| match b {
-            TranscriptBlock::Text { text } => squeeze(text),
+            TranscriptBlock::Text { text, .. } => squeeze(text),
             _ => String::new(),
         })
         .collect()
@@ -71,7 +71,7 @@ fn is_attachment(path: &str) -> bool {
 fn attachment_basenames(entry: &TranscriptEntry) -> Vec<String> {
     let mut out = Vec::new();
     for block in &entry.blocks {
-        let TranscriptBlock::Text { text } = block else {
+        let TranscriptBlock::Text { text, .. } = block else {
             continue;
         };
         for token in text.split_whitespace() {
@@ -166,7 +166,7 @@ fn is_as_sent(m: &SentAs<'_>, entry: &TranscriptEntry) -> bool {
     }
     let raw: String = (entry.blocks.iter())
         .filter_map(|b| match b {
-            TranscriptBlock::Text { text } => Some(text.as_str()),
+            TranscriptBlock::Text { text, .. } => Some(text.as_str()),
             _ => None,
         })
         .collect();

@@ -342,7 +342,7 @@ pub fn answer_pick(entries: &[crate::state::TranscriptEntry], selected: &str) ->
                 .blocks
                 .iter()
                 .filter_map(|b| match b {
-                    TranscriptBlock::Text { text } => Some(text.as_str()),
+                    TranscriptBlock::Text { text, .. } => Some(text.as_str()),
                     _ => None,
                 })
                 .collect();
