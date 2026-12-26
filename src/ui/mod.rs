@@ -5823,7 +5823,6 @@ impl Render for Root {
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
         trial::follow_plugin_views(self, cx);
-        trial::focus_plugin_panel(self, window, cx);
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
         self.ask_worktree_again(cx);
@@ -5855,6 +5854,7 @@ impl Render for Root {
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);
         }
+        trial::focus_plugin_panel(self, window, cx);
         let room = touch::room(window);
         let window_width = f32::from(room.width);
         let height = f32::from(room.height);

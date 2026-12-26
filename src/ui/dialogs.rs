@@ -3384,7 +3384,7 @@ impl Root {
     }
 
     /// Whether a dialog is open (the launch form is none of them): what had the focus gets it back as it closes.
-    fn focus_dialog_open(&self) -> bool {
+    pub(super) fn focus_dialog_open(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live) if live.dialog.is_some())
     }
 

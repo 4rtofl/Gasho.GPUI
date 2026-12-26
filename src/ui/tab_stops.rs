@@ -606,9 +606,12 @@ impl Root {
                 root.update(cx, |root, cx| root.focus_into_viewer(window, cx)).ok();
             });
         } else if let Some(opener) = detail.viewer_opener.take() {
-            self.focus_back(&opener, window, cx);
-            // A plugin's panel that opened under it has waited for them.
-            trial::focus_plugin_panel(self, window, cx);
+            if self.focus_dialog_open() {
+                // The dialog that opened in its place keeps the focus, and gives it back there.
+                self.dialog_opener = Some(opener);
+            } else {
+                self.focus_back(&opener, window, cx);
+            }
         }
     }
 
