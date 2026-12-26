@@ -726,9 +726,17 @@ pub fn operation_text(e: &MachineHookEvent) -> String {
             let mut rest = summary;
             while let Some(open) = rest.find('[') {
                 let mark = &rest[open + 1..];
-                let kind = ["model: ", "effort: ", "ultracode: ", "fast: ", "file: ", "via: "]
-                    .iter()
-                    .find(|k| mark.starts_with(**k));
+                let kind = [
+                    "model: ",
+                    "effort: ",
+                    "ultracode: ",
+                    "fast: ",
+                    "simplify: ",
+                    "file: ",
+                    "via: ",
+                ]
+                .iter()
+                .find(|k| mark.starts_with(**k));
                 match (kind, mark.find(']')) {
                     (Some(kind), Some(close)) => {
                         files += usize::from(*kind == "file: ");
