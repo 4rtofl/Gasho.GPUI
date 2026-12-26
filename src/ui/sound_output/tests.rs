@@ -1,0 +1,243 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! Condition 7 of 4rtofl/Gasho.GPUI#787 on Linux: where it has no library to play a sound with, and with a device that
+//! is another app's, is taken away or stands still, which functions of the tests stand in for alsa-lib's.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use super::alsa::{Alsa, Pcm};
+use super::{Shared, Source};
+
+/// `SND_PCM_NONBLOCK` of alsa-lib's `pcm.h`.
+const NONBLOCK: c_int = 1;
+
+/// The device of a test, and what was asked of it.
+#[derive(Default)]
+struct Device {
+    is_busy: bool,
+    /// How many waits say first that it has room as it takes nothing, as a plugin of alsa-lib's may.
+    takes_nothing: usize,
+    /// How many frames it has room for at each wait: 0 where that ended with none, and below that what failed.
+    rooms: VecDeque<c_int>,
+    /// Told once there are no more of `rooms`. A device without it never has room again.
+    stop: Option<Arc<AtomicBool>>,
+    room: usize,
+    mode: Option<c_int>,
+    /// How long each wait was let be, in milliseconds.
+    waits: Vec<c_int>,
+    waits_once_stopped: usize,
+    /// How long was slept, a time each.
+    slept: Vec<Duration>,
+    heard: Vec<f32>,
+    recovered: usize,
+    ended: Vec<&'static str>,
+}
+
+thread_local! {
+    static DEVICE: RefCell<Device> = RefCell::default();
+}
+
+unsafe extern "C" fn open(pcm: *mut Pcm, _: *const c_char, _: c_int, mode: c_int) -> c_int {
+    // SAFETY: it is given the room for what is opened.
+    unsafe { *pcm = null_mut() };
+    DEVICE.with_borrow_mut(|device| {
+        device.mode = Some(mode);
+        if device.is_busy { -libc::EBUSY } else { 0 }
+    })
+}
+
+unsafe extern "C" fn set_params(_: Pcm, _: c_int, _: c_int, _: c_uint, _: c_uint, _: c_int, _: c_uint) -> c_int {
+    0
+}
+
+unsafe extern "C" fn wait(_: Pcm, timeout: c_int) -> c_int {
+    DEVICE.with_borrow_mut(|device| {
+        device.waits.push(timeout);
+        let stopped = device.stop.as_ref().is_some_and(|stop| stop.load(Ordering::Relaxed));
+        device.waits_once_stopped += usize::from(stopped);
+        if device.takes_nothing > 0 {
+            device.takes_nothing -= 1;
+            device.room = 0;
+            return 1;
+        }
+        let Some(room) = device.rooms.pop_front() else {
+            if let Some(stop) = &device.stop {
+                stop.store(true, Ordering::Relaxed);
+            }
+            return 0;
+        };
+        device.room = usize::try_from(room).unwrap_or(0);
+        room.min(1)
+    })
+}
+
+unsafe extern "C" fn write(_: Pcm, from: *const c_void, frames: c_ulong) -> c_long {
+    DEVICE.with_borrow_mut(|device| {
+        let taken = device.room.min(frames as usize);
+        if taken == 0 {
+            return -c_long::from(libc::EAGAIN);
+        }
+        device.room -= taken;
+        // SAFETY: there are as many frames of two samples there as it is told.
+        let from = unsafe { std::slice::from_raw_parts(from.cast::<f32>(), taken * 2) };
+        device.heard.extend_from_slice(from);
+        taken as c_long
+    })
+}
+
+unsafe extern "C" fn recover(_: Pcm, error: c_int, _: c_int) -> c_int {
+    if error != -libc::EPIPE {
+        return error;
+    }
+    DEVICE.with_borrow_mut(|device| device.recovered += 1);
+    0
+}
+
+unsafe extern "C" fn drop(_: Pcm) -> c_int {
+    DEVICE.with_borrow_mut(|device| device.ended.push("drop"));
+    0
+}
+
+unsafe extern "C" fn close(_: Pcm) -> c_int {
+    DEVICE.with_borrow_mut(|device| device.ended.push("close"));
+    0
+}
+
+unsafe extern "C" fn said(_: c_int) -> *const c_char {
+    c"Device or resource busy".as_ptr()
+}
+
+fn sleep(time: Duration) {
+    DEVICE.with_borrow_mut(|device| device.slept.push(time));
+}
+
+/// Each of its frames is one more than the one before.
+struct Steps(f32);
+
+impl Source for Steps {
+    fn rate(&self) -> u32 {
+        48_000
+    }
+
+    fn fill(&mut self, out: &mut [f32], channels: usize, _: u32) {
+        for frame in out.chunks_mut(channels) {
+            frame.fill(self.0);
+            self.0 += 1.;
+        }
+    }
+
+    fn fail(&mut self, _: String) {}
+}
+
+/// Plays on `device` until it stops that, or fails.
+fn play(device: Device) -> (Result<(), String>, Device) {
+    let stop = device.stop.clone().unwrap_or_default();
+    DEVICE.set(device);
+    let alsa = Alsa {
+        open,
+        set_params,
+        wait,
+        write,
+        recover,
+        drop,
+        close,
+        said,
+        sleep,
+    };
+    let source: Shared = Arc::new(Mutex::new(Steps(0.)));
+    let played = alsa.play(&source, &stop);
+    (played, DEVICE.take())
+}
+
+#[test]
+fn a_computer_without_the_library_that_plays_sounds_is_told_so() {
+    let why = Alsa::load(c"libgasho-no-such-library.so.2").err().unwrap();
+    assert!(why.contains("ライブラリ"), "{why}");
+}
+
+#[test]
+fn a_device_another_app_has_is_not_waited_for_and_is_said_to_be_so() {
+    let (played, device) = play(Device {
+        is_busy: true,
+        ..Device::default()
+    });
+    assert_eq!(device.mode, Some(NONBLOCK), "opened without a wait");
+    let why = played.unwrap_err();
+    assert!(why.contains("ほかのアプリ") && !why.contains("busy"), "{why}");
+    assert!(device.ended.is_empty(), "there is none to close");
+}
+
+#[test]
+fn a_sound_is_written_as_the_device_has_room_and_stopped_while_it_has_none() {
+    let (played, device) = play(Device {
+        takes_nothing: 2,
+        // Less than what is written at a time, none, one that ran out of the sound, more, and none until it is stopped.
+        rooms: [500, 0, 0, -libc::EPIPE, 700, 961].into(),
+        stop: Some(Arc::default()),
+        ..Device::default()
+    });
+    assert_eq!(played, Ok(()));
+    assert_eq!(device.recovered, 1);
+    let frames: Vec<f32> = device.heard.chunks(2).map(|frame| frame[0]).collect();
+    let all: Vec<f32> = (0..500 + 461 + 961_u16).map(f32::from).collect();
+    assert_eq!(frames, all, "each frame once, one after the other");
+    assert!(
+        device.waits.iter().all(|wait| (1..=100).contains(wait)),
+        "{:?}",
+        device.waits
+    );
+    assert_eq!(device.waits_once_stopped, 0);
+    assert_eq!(device.slept.len(), 2, "only where it said it had room and took nothing");
+    assert_eq!(
+        device.ended,
+        ["drop", "close"],
+        "let go, with the rest of it not waited for"
+    );
+}
+
+#[test]
+fn a_device_that_stands_still_or_is_taken_away_is_said_to_be_so_and_let_go() {
+    let (played, device) = play(Device {
+        rooms: [961].into(),
+        ..Device::default()
+    });
+    let why = played.unwrap_err();
+    assert!(why.contains("応えません"), "{why}");
+    // A device of PulseAudio's may have no room for two seconds as it starts.
+    let waited: c_int = device.waits.iter().sum();
+    assert!((3_000..=10_000).contains(&waited), "{waited}");
+    assert_eq!(device.ended, ["drop", "close"]);
+
+    let (played, device) = play(Device {
+        rooms: [961, -libc::ENODEV].into(),
+        ..Device::default()
+    });
+    let why = played.unwrap_err();
+    assert!(why.contains("見つかりません"), "{why}");
+    assert_eq!(device.ended, ["drop", "close"]);
+}
+
+#[test]
+fn a_device_that_says_it_has_room_and_takes_nothing_is_not_asked_without_a_rest_and_is_let_go() {
+    let (played, device) = play(Device {
+        takes_nothing: 100_000,
+        ..Device::default()
+    });
+    let why = played.unwrap_err();
+    assert!(why.contains("応えません"), "{why}");
+    let rests = Duration::from_millis(1)..=Duration::from_millis(100);
+    assert!(device.slept.iter().all(|time| rests.contains(time)));
+    let slept: Duration = device.slept.iter().sum();
+    assert!((3..=10).contains(&slept.as_secs()), "{slept:?}");
+    assert!(device.waits.len() <= device.slept.len() + 1, "a rest after each");
+    assert!(device.heard.is_empty());
+    assert_eq!(device.ended, ["drop", "close"]);
+}

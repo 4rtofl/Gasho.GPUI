@@ -335,6 +335,11 @@ pub(super) const ICONS: &[(&str, &str)] = &[
         r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>"#,
     ),
     ("arrow-up-right", r#"<path d="M7 7h10v10"/><path d="M7 17 17 7"/>"#),
+    // What plays a card's sound (4rtofl/Gasho.GPUI#787).
+    (
+        "volume-2",
+        r#"<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>"#,
+    ),
     // 「アカウントを切り替え」 of a session's 「＋」 (4rtofl/Gasho.Epic#994).
     (
         "arrow-left-right",

@@ -100,6 +100,11 @@ windows = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# What plays the sounds of Gasho Canary's cards (src/ui/sound_output.rs). On Linux cpal links ALSA's library, which a
+# computer may not have: Gasho Canary loads it itself as it plays one. The web's app plays none.
+[target.'cfg(not(any(target_os = "linux", target_family = "wasm")))'.dependencies]
+cpal = { version = "0.18.2", optional = true }
+
 # The offset from UTC for the time of day (src/local_time.rs), asked of the OS with the crates already in Cargo.lock: on
 # Windows, `windows` above with `Win32_System_Time`.
 [target.'cfg(unix)'.dependencies]
@@ -129,7 +134,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:g2rusl", "dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:cpal", "dep:g2rusl", "dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

@@ -101,6 +101,8 @@ mod skeleton;
 #[cfg(feature = "canary")]
 mod slash_commands;
 mod sortable;
+#[cfg(feature = "canary")]
+mod sound_output;
 mod split_button;
 mod spotlight_card;
 mod stat_card;

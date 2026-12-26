@@ -802,10 +802,34 @@ pub(super) fn step(ui: &Ui, step: &Step) -> AnyElement {
 }
 
 pub(super) fn play(ui: &Ui, play: &Play) -> AnyElement {
+    let set = setter(&play.name, !play.on);
+    let mark = if play.on { "pause" } else { "play" };
+    turns(ui, &play.name, &play.label, mark, move |card, cx| {
+        card.change(cx, |state| set(state));
+    })
+}
+
+/// The button that turns `name` on and off, by `press`.
+pub(super) fn turns(
+    ui: &Ui,
+    name: &str,
+    label: &str,
+    mark: &'static str,
+    press: impl Fn(&Card, &mut App) + 'static,
+) -> AnyElement {
     let colors = ui.colors;
-    let (id, selector) = ui.id(&play.name);
-    let button = ui.mark(div().id(id.clone()), selector);
-    let button = pressed(ui, &id, button, setter(&play.name, !play.on))
+    let (id, selector) = ui.id(name);
+    let button = ui.held(ui.mark(div().id(id.clone()), selector));
+    let (stop, sent) = (ui.md.stops.stop(id, ui.md.cx), ui.sent);
+    let button = if sent {
+        button
+    } else {
+        let card = ui.card.clone();
+        stop.presses(button, BUTTON_KEYS, move |_, cx| press(&card, cx))
+            .cursor_pointer()
+    };
+    let label = SharedString::from(label.to_owned());
+    let button = button
         .max_w_full()
         .min_h(px(44.))
         .pl(px(12.))
@@ -816,13 +840,7 @@ pub(super) fn play(ui: &Ui, play: &Play) -> AnyElement {
         .rounded(px(11.))
         .border_1()
         .border_color(colors.edge)
-        .font_weight(FontWeight::MEDIUM);
-    let (mark, label) = (
-        if play.on { "pause" } else { "play" },
-        SharedString::from(play.label.to_string()),
-    );
-    let (stop, sent) = (ui.md.stops.stop(id, ui.md.cx), ui.sent);
-    let button = button
+        .font_weight(FontWeight::MEDIUM)
         .hover_along(move |button, along| {
             button
                 .bg(colors.fill.opacity(if sent { 0. } else { along }))

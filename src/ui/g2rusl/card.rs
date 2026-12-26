@@ -17,14 +17,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use g2rusl::tree::{NodeId, Part, Press};
-use g2rusl::{Live, Now, Program, Refused, State, Tree};
+use g2rusl::{Live, Now, Program, Refused, State, Tree, Value};
 use gasho_gpui::reply_visual::cards::follow::Follow;
 use gasho_gpui::reply_visual::cards::layout;
-use gpui::{App, ElementId, EntityId, SharedString, Window};
+use gpui::{App, ElementId, EntityId, SharedString, WeakEntity, Window};
 use web_time::Instant;
 
 use super::controls::{Slid, Written};
+use super::player;
 use super::pull::Pulled;
+use crate::ui::Root;
 use crate::ui::anim::motion_reduced;
 
 #[cfg(all(test, target_os = "linux"))]
@@ -98,13 +100,18 @@ struct Inner {
     clocks: Option<bool>,
     /// When its clocks went on last: none while they stand.
     last: Option<Instant>,
+    /// Its text may tell where its sound is (`sound()`).
+    hears: bool,
+    /// Its clocks go on, or its sound where the text tells where that is.
+    running: bool,
 }
 
 pub(in crate::ui) struct Card {
     pub(in crate::ui) key: Key,
     inner: RefCell<Inner>,
-    /// The conversation it is in.
+    /// The conversation it is in, and the window's root.
     pub(super) view: Cell<Option<EntityId>>,
+    pub(super) root: RefCell<Option<WeakEntity<Root>>>,
     /// How wide it was drawn last, by where: a reply may have its ticket twice, once in a quote.
     widths: RefCell<HashMap<SharedString, f32>>,
     /// It is seen: drawn where the conversation shows it, in the window at the front.
@@ -126,6 +133,8 @@ pub(in crate::ui) struct Card {
     /// The slider a finger moves.
     pub(super) slid: RefCell<Option<Slid>>,
     pub(super) live: super::live::Reading,
+    /// Which sound of it could not be played, and why.
+    unheard: RefCell<Option<(Arc<str>, String)>>,
     #[cfg(all(test, target_os = "linux"))]
     stop: Cell<bool>,
     #[cfg(all(test, target_os = "linux"))]
@@ -142,7 +151,7 @@ impl Card {
         };
         let mut now = Now::default();
         // Values kept from another version of the text may not do for it: from the first ones, then.
-        let tree = match program.run(&mut state, &now) {
+        let mut tree = match program.run(&mut state, &now) {
             Ok(tree) => tree,
             Err(_) => {
                 state = program.start();
@@ -150,7 +159,16 @@ impl Card {
                 program.run(&mut state, &now).ok()?
             }
         };
+        // No sound is on until it is pressed, whatever the text and the values kept say.
+        let on = player::turned_on(&tree);
+        if !on.is_empty() {
+            for name in on {
+                let _ = state.set(&name, false);
+            }
+            tree = program.run(&mut state, &now).ok()?;
+        }
         let tree = Rc::new(tree);
+        let hears = program.source().contains("sound");
         Some(Self {
             key,
             inner: RefCell::new(Inner {
@@ -165,8 +183,11 @@ impl Card {
                 error: None,
                 clocks: None,
                 last: None,
+                hears,
+                running: false,
             }),
             view: Cell::default(),
+            root: RefCell::default(),
             widths: RefCell::default(),
             seen: Cell::default(),
             shown: Cell::default(),
@@ -179,6 +200,7 @@ impl Card {
             pulled: RefCell::default(),
             slid: RefCell::default(),
             live: Default::default(),
+            unheard: RefCell::default(),
             #[cfg(all(test, target_os = "linux"))]
             stop: Cell::default(),
             #[cfg(all(test, target_os = "linux"))]
@@ -225,9 +247,17 @@ impl Card {
         self.inner.borrow().sent
     }
 
-    /// Whether its clocks go on.
+    /// Whether its clocks go on, or its sound where it tells where that is.
     pub(super) fn is_running(&self) -> bool {
-        self.inner.borrow().last.is_some()
+        self.inner.borrow().running
+    }
+
+    pub(super) fn unheard(&self) -> Option<(Arc<str>, String)> {
+        self.unheard.borrow().clone()
+    }
+
+    pub(super) fn say_unheard(&self, unheard: Option<(Arc<str>, String)>) {
+        self.unheard.replace(unheard);
     }
 
     fn run(&self, inner: &mut Inner) -> Result<(), String> {
@@ -248,7 +278,44 @@ impl Card {
     /// Changes its values by `change`, and shows what they give at once. A change its text cannot go on with is not
     /// made, and the card says so. One a message was sent from does not change.
     pub(super) fn change(&self, cx: &mut App, change: impl FnOnce(&mut State) -> Result<(), Refused>) {
-        {
+        self.change_and_play(|_, was_off| was_off, cx, change);
+    }
+
+    /// Goes back to the first values. No sound is turned on by that, whatever the text says of it, and the one played
+    /// stops: as when it was made, each is off until it is pressed.
+    pub(super) fn reset(&self, cx: &mut App) {
+        if let Some(name) = player::playing(&self.key) {
+            self.play(&name, false, cx);
+        }
+        self.change_and_play(
+            |_, _| false,
+            cx,
+            |state| {
+                state.reset();
+                Ok(())
+            },
+        );
+    }
+
+    /// Plays its sound `name` from its start, or stops it.
+    pub(super) fn play(&self, name: &str, on: bool, cx: &mut App) {
+        let asked = |sound: &str, was_off: bool| was_off || on && sound == name;
+        self.change_and_play(asked, cx, |state| state.set(name, on));
+        if !on && player::plays(&self.key, name) {
+            // Stopped even where its text cannot go on with that. Another of its sounds goes on.
+            player::leave(self);
+        }
+    }
+
+    /// As [`Self::change`]. Of a sound that is on after it, `asked` says whether it is to be played, by its name and
+    /// whether it was off before: a sound is also turned on by another control of its value.
+    fn change_and_play(
+        &self,
+        asked: impl Fn(&str, bool) -> bool,
+        cx: &mut App,
+        change: impl FnOnce(&mut State) -> Result<(), Refused>,
+    ) {
+        let before = {
             let mut inner = self.inner.borrow_mut();
             if inner.sent {
                 return;
@@ -261,12 +328,28 @@ impl Card {
             inner.trouble = match self.run(&mut inner) {
                 Ok(()) => None,
                 Err(why) => {
-                    inner.state = before;
+                    inner.state = before.clone();
                     Some(why)
                 }
             };
-        }
+            before
+        };
+        let was_off = |name: &str| before.get(name) == Some(&Value::Flag(false));
+        player::follow(self, |name| asked(name, was_off(name)), cx);
         self.redraw(cx);
+    }
+
+    /// Its sound `name` is not played any more.
+    pub(super) fn turn_off(&self, name: &str, cx: &mut App) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.now.sound = 0.;
+            let set = inner.state.set(name, false).is_ok();
+            if set && let Err(why) = self.run(&mut inner) {
+                inner.trouble = Some(why);
+            }
+        }
+        self.redraw_next(cx);
     }
 
     /// Shows what changed outside it, such as a pull request: but in one a message was sent from, which stays as it was
@@ -288,6 +371,7 @@ impl Card {
             !Rc::ptr_eq(&was, &inner.tree)
         };
         if changed {
+            player::follow(self, |_| false, cx);
             self.redraw(cx);
         }
     }
@@ -327,41 +411,53 @@ impl Card {
         }
     }
 
-    /// Moves its clocks on to this frame, and shows what they give. Run while it is seen, as its layer is drawn: the
-    /// conversation under it is drawn again only where more than its drawings changed. They stand while the window is
-    /// behind another, and where the OS asks for less motion.
+    /// Moves its clocks and where its sound is on to this frame, and shows what they give. Run while it is seen, as its
+    /// layer is drawn: the conversation under it is drawn again only where more than its drawings changed. They stand
+    /// while the window is behind another, and the clocks where the OS asks for less motion.
     pub(super) fn frame(&self, window: &mut Window, cx: &mut App) {
         self.seen.set(window.is_window_active());
         let at = cx.background_executor().now();
+        let tree;
         let redraw = {
             let mut inner = self.inner.borrow_mut();
-            if inner.sent || inner.clocks == Some(false) || motion_reduced(cx) || !window.is_window_active() {
+            if inner.sent || !window.is_window_active() {
                 inner.last = None;
+                inner.running = false;
                 return;
             }
+            let heard = inner.hears.then(|| player::at(&self.key)).flatten();
+            let may_tick = inner.clocks != Some(false) && !motion_reduced(cx);
             let seconds = (inner.last).map_or(0., |last| at.saturating_duration_since(last).as_secs_f64().min(FRAME));
             let before = inner.now.clone();
             let Inner {
                 program, state, now, ..
             } = &mut *inner;
-            #[cfg(all(test, target_os = "linux"))]
-            self.ticked.set(self.ticked.get() + 1);
-            let ticked = program.tick(state, now, seconds);
-            if ticked.is_ok() {
-                // It notes each of them, those that stand too.
-                inner.clocks = Some(!inner.now.clocks.is_empty());
+            if let Some(heard) = heard {
+                now.sound = heard;
             }
-            if !ticked.unwrap_or(false) {
-                inner.last = None;
+            let ticks = may_tick && {
+                #[cfg(all(test, target_os = "linux"))]
+                self.ticked.set(self.ticked.get() + 1);
+                let ticked = program.tick(state, now, seconds);
+                if ticked.is_ok() {
+                    // It notes each of them, those that stand too.
+                    inner.clocks = Some(!inner.now.clocks.is_empty());
+                }
+                ticked.unwrap_or(false)
+            };
+            inner.last = ticks.then_some(at);
+            inner.running = ticks || heard.is_some();
+            if !inner.running {
                 return;
             }
-            inner.last = Some(at);
+            tree = inner.tree.clone();
             if inner.now != before
                 && let Err(why) = self.run(&mut inner)
             {
                 // It stands where it was, until a value changes.
                 inner.now = before;
                 inner.last = None;
+                inner.running = false;
                 inner.trouble = Some(why);
                 drop(inner);
                 self.redraw_next(cx);
@@ -370,6 +466,10 @@ impl Card {
             !Rc::ptr_eq(&inner.tree, &inner.drawn) && !layout::alike(&inner.drawn, &inner.tree)
         };
         window.request_animation_frame();
+        if !Rc::ptr_eq(&tree, &self.tree()) {
+            // Its notes may be of where it is, or of a clock.
+            player::follow(self, |_| false, cx);
+        }
         let long_ago = |last: Instant| at.saturating_duration_since(last) >= REDRAW;
         if redraw && self.redrawn.get().is_none_or(long_ago) {
             self.redrawn.set(Some(at));
@@ -419,6 +519,7 @@ impl Card {
         inner.sent_from = Some(from);
         inner.error = None;
         inner.last = None;
+        inner.running = false;
     }
 
     /// The message was not sent, for `why`: it can be sent again, and goes on.
@@ -430,6 +531,16 @@ impl Card {
             inner.error = Some(why.into());
             // One that stops here stays as it was, as in `tell`.
             self.run(&mut inner).ok();
+            // A sound that stopped as it was sent is off.
+            let on = player::turned_on(&inner.tree);
+            let stopped: Vec<_> = on.iter().filter(|name| !player::plays(&self.key, name)).collect();
+            if !stopped.is_empty() {
+                for name in stopped {
+                    let _ = inner.state.set(name, false);
+                }
+                inner.now.sound = 0.;
+                self.run(&mut inner).ok();
+            }
         }
         // The keys stay with what was pulled, so it is not made anew.
         for pulled in self.pulled.borrow().values() {
@@ -539,6 +650,11 @@ pub(in crate::ui) fn card(key: &Key, source: &str) -> Option<Rc<Card>> {
     CARDS.with_borrow_mut(|cards| cards.card(key, source))
 }
 
+/// The card `key`, where it is kept as it is.
+pub(super) fn kept(key: &Key) -> Option<Rc<Card>> {
+    CARDS.with_borrow(|cards| cards.kept.iter().find(|card| card.key == *key).cloned())
+}
+
 /// The cards kept as they are.
 pub(in crate::ui) fn all() -> Vec<Rc<Card>> {
     CARDS.with_borrow(|cards| cards.kept.clone())
@@ -602,6 +718,7 @@ pub(super) mod seen {
 
     /// Forgets them all, as the app does when it is left.
     pub(in crate::ui) fn forget() {
+        player::forget();
         let cards = CARDS.take();
         drop(cards);
         LAST_WIDTH.set(0.);
