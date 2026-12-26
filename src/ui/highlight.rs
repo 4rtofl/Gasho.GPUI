@@ -56,6 +56,8 @@ struct Coloring {
     /// The first of its lines painted since what shows it was last told to be drawn again, and the line after the last of
     /// them: it can be in view in two places, one of which is drawn without the other.
     in_view: Cell<(usize, usize)>,
+    /// A step of it is being read.
+    reading: Cell<bool>,
 }
 
 /// The lines in view while none is.
@@ -66,28 +68,32 @@ impl Coloring {
         Rc::new(Self {
             colors: RefCell::new(colors),
             in_view: Cell::new(NONE_IN_VIEW),
+            reading: Cell::default(),
         })
     }
 }
 
-/// Reads the codes drawn, a step of one at a time: first the lines in view of that painted last, so that what is in view
-/// does not wait for what was scrolled past.
+/// How many codes are read at a time, for each in view not to wait for the others.
+const AT_A_TIME: usize = 4;
+
+/// Reads the codes drawn a step at a time: first the lines in view of that painted last, so that what is in view does not
+/// wait for what was scrolled past.
 #[derive(Default)]
 struct Reading {
     /// Those left to read, that painted last at the end.
     left: Rc<RefCell<Vec<Weak<Coloring>>>>,
-    /// Reads them; it ends with this.
-    task: RefCell<Option<Task<()>>>,
+    /// Read them; they end with this.
+    tasks: RefCell<Vec<Task<()>>>,
 }
 
 impl Reading {
-    /// `text`, that of `code`, is drawn: reads what is left of it, once it is painted if it `waits` for that. Tells
-    /// `drawn_again` of the lines in view as they are read.
+    /// `text`, that of `code`, is drawn: reads what is left of it, telling `drawn_again` of the lines in view as they are.
+    /// Where the codes `wait`, each is read once it is painted, one at a time.
     fn draw(
         &self,
         code: &Rc<Coloring>,
         text: &SharedString,
-        waits: bool,
+        wait: bool,
         drawn_again: fn(&mut Root, &mut Context<Root>),
         cx: &Context<Root>,
     ) {
@@ -95,35 +101,38 @@ impl Reading {
         if code.colors.borrow().is_read() {
             return;
         }
-        if !waits {
+        if !wait {
             let (mut left, code) = (self.left.borrow_mut(), Rc::downgrade(code));
             if !left.iter().any(|one| one.ptr_eq(&code)) {
                 left.push(code);
             }
         }
-        if self.task.borrow().as_ref().is_some_and(|task| !task.is_ready()) {
-            return;
-        }
-        let left = self.left.clone();
-        // It starts once this frame is painted, which may leave it some.
-        let task = cx.spawn(async move |root, cx| {
-            while let Some((code, step)) = next_step(&left) {
-                let read = cx
-                    .background_executor()
-                    .spawn_with_priority(Priority::Low, async move { step.run() })
-                    .await;
-                let lines = read.lines();
-                let changed = code.colors.borrow_mut().take(read);
-                let (first, end) = code.in_view.get();
-                if changed && lines.start < end && first < lines.end {
-                    code.in_view.set(NONE_IN_VIEW);
-                    if root.update(cx, drawn_again).is_err() {
-                        return;
+        let mut tasks = self.tasks.borrow_mut();
+        tasks.retain(|task| !task.is_ready());
+        let at_a_time = if wait { 1 } else { AT_A_TIME };
+        for _ in tasks.len()..at_a_time {
+            let left = self.left.clone();
+            // It starts once this frame is painted, which may leave it some.
+            tasks.push(cx.spawn(async move |root, cx| {
+                while let Some((code, step)) = next_step(&left) {
+                    code.reading.set(true);
+                    let read = cx
+                        .background_executor()
+                        .spawn_with_priority(Priority::Low, async move { step.run() })
+                        .await;
+                    code.reading.set(false);
+                    let lines = read.lines();
+                    let changed = code.colors.borrow_mut().take(read);
+                    let (first, end) = code.in_view.get();
+                    if changed && lines.start < end && first < lines.end {
+                        code.in_view.set(NONE_IN_VIEW);
+                        if root.update(cx, drawn_again).is_err() {
+                            return;
+                        }
                     }
                 }
-            }
-        });
-        *self.task.borrow_mut() = Some(task);
+            }));
+        }
     }
 
     /// The colors of the lines of a text of `code` drawn, the first of which is its line `first` (from 0).
@@ -145,19 +154,21 @@ impl Reading {
         })
     }
 
-    /// None of them is drawn now: those left are read on once they are again.
-    fn stop(&self) {
+    /// None of its `codes` is drawn now: those left are read on once they are again.
+    fn stop(&self, codes: &[Rc<Coloring>]) {
+        self.tasks.borrow_mut().clear();
         self.left.borrow_mut().clear();
-        *self.task.borrow_mut() = None;
+        codes.iter().for_each(|code| code.reading.set(false));
     }
 }
 
-/// The next step of one of the codes `left`, without those read or no longer kept: of the last with lines in view to
-/// read, or else of the last of all.
+/// The next step of one of the codes `left`, from which those read or no longer kept are taken: of those with no step
+/// being read, the last with lines in view to read, or else the last.
 fn next_step(left: &RefCell<Vec<Weak<Coloring>>>) -> Option<(Rc<Coloring>, Step)> {
     let mut codes: Vec<_> = left.borrow().iter().filter_map(Weak::upgrade).collect();
     codes.retain(|code| !code.colors.borrow().is_read());
     *left.borrow_mut() = codes.iter().map(Rc::downgrade).collect();
+    codes.retain(|code| !code.reading.get());
     let in_view = |code: &&Rc<Coloring>| code.in_view.get().1 > code.colors.borrow().lines_read();
     let code = codes.iter().rev().find(in_view).or(codes.last())?;
     let step = code.colors.borrow().next_step()?;
@@ -202,7 +213,7 @@ impl FileColors {
 
     /// The panel shows another file, or none.
     pub(super) fn pause(&self) {
-        self.reading.stop();
+        self.reading.stop(&self.files.borrow());
     }
 }
 
