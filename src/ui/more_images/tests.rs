@@ -138,6 +138,9 @@ fn rav1d_is_given_the_parts_a_picture_is_made_of() {
     assert_eq!(avif::pictured(&[0x12, 0, 0x32, 9, 7]), mark);
     assert_eq!(avif::pictured(&[mark, &[0x32], &[0xff; 20]].concat()), mark);
     assert!(avif::pictured(b"").is_empty());
+    // No more frames than the layers of a picture take: a broken file may have any number that are not seen.
+    let hidden = [mark, header, &extended.repeat(1000)].concat();
+    assert_eq!(avif::pictured(&hidden), [mark, header, &extended.repeat(8)].concat());
 }
 
 /// Neither is a broken file: one whose main brand is that of any image in boxes, and one in tiles that is see-through. The
@@ -380,7 +383,45 @@ fn a_tiff_of_bits_the_other_way_round_is_said_not_to_be_read() {
     };
     assert!(said_broken("image/tiff", &file(&[(266, 2)])));
     assert_seen(&image("image/tiff", &file(&[(266, 1)])), (8, 8), [[1, 1, 1, 255]; 4]);
-    assert_eq!(tiff::left_multiplied(&file(&[(266, 2), (259, 7)])), Ok(false));
+    let jpeg = [tags_of(8, 8, 1), vec![(266, 2), (259, 7)]].concat();
+    assert_eq!(
+        tiff::left_multiplied(&tiff_of(true, &[&jpeg], &jpeg_of(8, 8))),
+        Ok(false)
+    );
+}
+
+/// How a JPEG of `width` by `height` starts, up to its pixels.
+#[cfg(not(target_os = "macos"))]
+fn jpeg_of(width: u8, height: u8) -> Vec<u8> {
+    let head = [0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, height, 0, width, 1, 1, 0x11, 0];
+    [&head[..], &[0xff, 0xda]].concat()
+}
+
+/// gpui reads all of the JPEG in each strip, or tile, however much of it is outside that, and as often as there are any.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_tiff_of_jpegs_that_take_hours_is_said_not_to_be_read() {
+    let read = |more: &[(u16, u32)], jpeg: &[u8]| {
+        let tags = [tags_of(8, 8, 1), vec![(259, 7), (279, 17)], more.to_vec()].concat();
+        tiff::left_multiplied(&tiff_of(true, &[&tags], jpeg))
+    };
+    assert_eq!(read(&[], &jpeg_of(8, 8)), Ok(false));
+    assert!(read(&[], &jpeg_of(9, 8)).is_err() && read(&[], &jpeg_of(8, 9)).is_err());
+    // A strip of each line, all of them the same few bytes, or said to be of any number.
+    let lines = |length: u32| [vec![(278_u16, 1_u32)], vec![(273, 8); 8], vec![(279, length); 8]].concat();
+    assert_eq!(read(&lines(17), &jpeg_of(8, 1)), Ok(false));
+    assert!(read(&lines(17), &jpeg_of(8, 2)).is_err());
+    assert!(read(&lines(u32::MAX), &jpeg_of(8, 1)).is_err());
+    // How large it is may be in what all of them have in common, which is apart from them: 17 bytes (7) after the first.
+    let in_common = |width| {
+        let tags = [tags_of(8, 8, 1), vec![(259, 7), (279, 17), (347, 0)]].concat();
+        let mut file = tiff_of(true, &[&tags], &[jpeg_of(8, 8), jpeg_of(width, 8)].concat());
+        let kind = file.len() - 4 - 12 + 2;
+        file[kind..kind + 10].copy_from_slice(&[7, 0, 17, 0, 0, 0, 8 + 17, 0, 0, 0]);
+        tiff::left_multiplied(&file)
+    };
+    assert_eq!(in_common(8), Ok(false));
+    assert!(in_common(9).is_err());
 }
 
 /// What takes the app down, where a panic (on the web) or a want of memory (anywhere) does: the lowest tiles of a file that
@@ -459,6 +500,20 @@ fn an_image_gpui_reads_is_drawn_whatever_it_is_named() {
         .expect("its PNG");
     for mime in ["image/x-icon", "image/heic", "image/avif", "image/tiff"] {
         assert_seen(&image(mime, &PNG_ICO[png..]), (256, 256), [GREEN; 4]);
+    }
+}
+
+/// Nor does its name let it hold more than an image gpui reads itself may: a GIF that moves for too long is its first frame.
+#[test]
+fn an_image_gpui_reads_is_bounded_whatever_it_is_named() {
+    // Of 1000 by 1000 pixels and two colors, and 70 frames of one pixel each.
+    let mut gif = b"GIF89a\xe8\x03\xe8\x03\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+    for _ in 0..70 {
+        gif.extend(b"\x21\xf9\x04\0\x01\0\0\0\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0");
+    }
+    gif.push(0x3b);
+    for mime in ["image/heic", "image/tiff"] {
+        assert_eq!(image(mime, &gif).frame_count(), 1);
     }
 }
 
