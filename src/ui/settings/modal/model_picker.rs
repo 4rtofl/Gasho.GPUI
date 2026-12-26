@@ -39,8 +39,9 @@ const HEIGHT: f32 = 400.;
 /// The list while it is open.
 pub(super) struct Picker {
     agent: &'static str,
-    /// The model the keys and the pointer are on, by its place in the list.
-    highlight: usize,
+    /// The model the keys and the pointer are on, by what is saved as it is picked: its place changes as the working
+    /// servers' lists come.
+    highlight: Option<String>,
     scroll: ScrollHandle,
 }
 
@@ -148,12 +149,14 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let highlight = Offers::of(agent, live).place(saved(agent, live)).unwrap_or(0);
+        let offers = Offers::of(agent, live);
+        let at = offers.place(saved(agent, live)).unwrap_or(0);
+        let highlight = offers.models.get(at).map(|m| m.value.clone());
         let Some(open) = &mut self.settings.modal.open else {
             return;
         };
         let scroll = ScrollHandle::new();
-        scroll.scroll_to_item(highlight);
+        scroll.scroll_to_item(at);
         open.picker = Some(Picker {
             agent,
             highlight,
@@ -173,51 +176,61 @@ impl Root {
         true
     }
 
-    fn light_model(&mut self, at: usize, cx: &mut Context<Self>) {
-        if let Some(picker) = self.model_picker().filter(|picker| picker.highlight != at) {
-            picker.highlight = at;
+    fn light_model(&mut self, value: &str, cx: &mut Context<Self>) {
+        if let Some(picker) = (self.model_picker()).filter(|picker| picker.highlight.as_deref() != Some(value)) {
+            picker.highlight = Some(value.to_owned());
             cx.notify();
         }
     }
 
-    /// Saves the model at `at` of the list open as its agent's default, unless it is; the list closes.
-    fn pick_model(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Saves the model `value` of the list open as its agent's default, unless it is; the list closes. One the working
+    /// servers no longer list is not picked, and the list stays.
+    fn pick_model(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(agent) = self.model_picker().map(|picker| picker.agent) else {
             return;
         };
-        self.close_model_picker(window, cx);
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let offers = Offers::of(agent, live);
-        let Some(model) = (offers.models.get(at)).filter(|m| saved(agent, live) != Some(m.value.as_str())) else {
+        if !Offers::of(agent, live).has(value) {
             return;
-        };
+        }
+        let is_saved = saved(agent, live) == Some(value);
+        self.close_model_picker(window, cx);
+        if is_saved {
+            return;
+        }
         if agent == CLAUDE {
-            self.set_default(Section::Model, Some(&model.value), cx);
+            self.set_default(Section::Model, Some(value), cx);
         } else {
-            self.set_agent_default(agent, AgentDefaultField::Model, Some(&model.value), cx);
+            self.set_agent_default(agent, AgentDefaultField::Model, Some(value), cx);
         }
     }
 
     /// The keys of the list open: ↑ ↓ Home End move what is lit, and Enter and Space pick it. Whether one is, which takes
     /// `key`.
     pub(in crate::ui) fn model_picker_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((agent, lit)) = self.model_picker().map(|picker| (picker.agent, picker.highlight)) else {
+        let Some((agent, lit)) = self
+            .model_picker()
+            .map(|picker| (picker.agent, picker.highlight.clone()))
+        else {
             return false;
         };
         if matches!(key, "enter" | "space") {
-            self.pick_model(lit, window, cx);
+            if let Some(lit) = lit {
+                self.pick_model(&lit, window, cx);
+            }
             return true;
         }
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        let usable = vec![true; Offers::of(agent, live).models.len()];
-        if let Some(to) = menu_step(&usable, Some(lit), key)
+        let offers = Offers::of(agent, live);
+        let usable = vec![true; offers.models.len()];
+        if let Some(to) = menu_step(&usable, offers.place(lit.as_deref()), key)
             && let Some(picker) = self.model_picker()
         {
-            picker.highlight = to;
+            picker.highlight = Some(offers.models[to].value.clone());
             picker.scroll.scroll_to_item(to);
             cx.notify();
         }
@@ -353,6 +366,7 @@ fn rows(offers: &Offers, current: Option<&str>, picker: &Picker, narrow: bool, c
     let rows: Vec<Div> = (offers.models.iter().enumerate())
         .map(|(i, model)| {
             let selector = format!("{agent}-model-option-{}", model.value);
+            let (lit, picked) = (model.value.clone(), model.value.clone());
             let price = model.price.map(|price| {
                 let words = price.words();
                 let selector = format!("{agent}-model-price-{}", model.value);
@@ -365,7 +379,8 @@ fn rows(offers: &Offers, current: Option<&str>, picker: &Picker, narrow: bool, c
                     .child(div().debug_selector(move || said.clone()).child(words))
             });
             let row = div()
-                .id(("model", i))
+                // By the model, not its place: a press let go once the list came anew is not a click on another.
+                .id(format!("model-{}", model.value))
                 .debug_selector(move || selector.clone())
                 .h(px(if narrow { 44. } else { 36. }))
                 .flex()
@@ -374,9 +389,11 @@ fn rows(offers: &Offers, current: Option<&str>, picker: &Picker, narrow: bool, c
                 .px(px(10.))
                 .rounded(px(RADIUS_LG))
                 .cursor_pointer()
-                .when(i == picker.highlight, |b| b.bg(SURFACE_RAISED()))
-                .on_mouse_move(cx.listener(move |this, _, _, cx| this.light_model(i, cx)))
-                .on_click(cx.listener(move |this, _, window, cx| this.pick_model(i, window, cx)))
+                .when(picker.highlight.as_ref() == Some(&model.value), |b| {
+                    b.bg(SURFACE_RAISED())
+                })
+                .on_mouse_move(cx.listener(move |this, _, _, cx| this.light_model(&lit, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.pick_model(&picked, window, cx)))
                 .children(mark_of(agent, 16.))
                 .child(div().flex_1().min_w_0().truncate().child(model.name.clone()))
                 .children(price)
