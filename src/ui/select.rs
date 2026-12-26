@@ -427,6 +427,19 @@ mod tests {
         (cx.debug_bounds("s-field").unwrap(), cx.debug_bounds("s-list").unwrap())
     }
 
+    /// That the option `i` is in what the list shows, whole.
+    #[track_caller]
+    fn assert_seen(cx: &mut VisualTestContext, i: usize) {
+        let list = cx.debug_bounds("s-list").expect("the list is open");
+        let option = cx
+            .debug_bounds(format!("s-option-{i}").leak())
+            .unwrap_or_else(|| panic!("option {i} is not drawn"));
+        assert!(
+            option.top() >= list.top() && option.bottom() <= list.bottom(),
+            "option {i} at {option:?}, in {list:?}"
+        );
+    }
+
     /// `keys` pressed and let go one after another, as GPUI clicks what has the focus as Enter and Space are let go.
     fn press(field: &Entity<Field>, cx: &mut VisualTestContext, keys: &'static str) -> (Vec<usize>, bool) {
         for key in keys.split(' ') {
@@ -560,5 +573,64 @@ mod tests {
             );
             press(&field, cx, "escape");
         }
+    }
+
+    // 4rtofl/Gasho.GPUI#958, 完了の条件 1.
+    #[gpui::test]
+    fn the_keys_bring_the_option_they_highlight_into_what_the_list_shows(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        opened_at(&field, cx, 16., 20);
+        press(&field, cx, "end");
+        assert_seen(cx, 23);
+        press(&field, cx, "home");
+        assert_seen(cx, 0);
+        // The option 1 is not enabled.
+        for i in 2..24 {
+            press(&field, cx, "down");
+            assert_seen(cx, i);
+        }
+        for i in (2..23).rev() {
+            press(&field, cx, "up");
+            assert_seen(cx, i);
+        }
+        assert_eq!(press(&field, cx, "enter"), (vec![2], false));
+    }
+
+    // 完了の条件 2.
+    #[gpui::test]
+    fn the_list_opens_with_the_option_picked_in_what_it_shows(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        let (_, list) = opened_at(&field, cx, 16., 20);
+        let first = cx.debug_bounds("s-option-0").unwrap();
+        assert_eq!(
+            first.top(),
+            list.top() + px(5.),
+            "at its top, under the border and the padding"
+        );
+        assert_eq!(press(&field, cx, "escape end"), (vec![23], false));
+        press(&field, cx, "enter");
+        assert_seen(cx, 23);
+        // Moved into the window too.
+        press(&field, cx, "escape");
+        opened_at(&field, cx, 440., 20);
+        assert_seen(cx, 23);
+    }
+
+    // 完了の条件 3: nor is one that the list shows a part of brought in as the pointer comes over it.
+    #[gpui::test]
+    fn the_pointer_over_an_option_highlights_it_and_leaves_the_list_in_place(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        let (_, list) = opened_at(&field, cx, 16., 20);
+        let option = cx.debug_bounds("s-option-9").unwrap();
+        assert!(
+            option.top() < list.bottom() && option.bottom() > list.bottom(),
+            "{option:?}"
+        );
+        let at = point(option.center().x, option.top() + px(4.));
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        field.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("s-option-9").unwrap(), option);
+        assert_eq!(press(&field, cx, "enter"), (vec![9], false));
     }
 }
