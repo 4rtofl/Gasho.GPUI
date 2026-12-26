@@ -27,6 +27,8 @@ struct Here {
     panel: SidePanel,
     /// The plugin whose detail is open over it.
     detail: Option<String>,
+    /// Whether the settings are open over it.
+    settings: bool,
 }
 
 impl Here {
@@ -43,6 +45,7 @@ impl Here {
             route,
             panel: SidePanel::None,
             detail: self.detail.clone(),
+            settings: self.settings,
         }
     }
 }
@@ -136,12 +139,13 @@ fn key_now(live: &Live, key: &ViewKey) -> ViewKey {
 
 impl Root {
     fn here(&mut self) -> Option<Here> {
-        let panel = self.panel.clone();
+        let (panel, settings) = (self.panel.clone(), self.settings_modal_open());
         let live = self.live_mut()?;
         Some(Here {
             route: live.route.clone(),
             panel,
             detail: live.dialog.as_ref().and_then(detail_in).map(str::to_owned),
+            settings,
         })
     }
 
@@ -260,7 +264,7 @@ impl Root {
             of.map(|(_, here)| here).or(origin.last.as_ref())
         });
         let Some(since) = since else {
-            return views.get(instance).is_none();
+            return now.settings || views.get(instance).is_none();
         };
         let (then, now) = (by_now(live, since), by_now(live, &now));
         match moves {
