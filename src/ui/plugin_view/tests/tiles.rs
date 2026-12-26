@@ -185,7 +185,7 @@ fn a_tile_with_nothing_in_it_is_not_there(app: &mut TestAppContext) {
     assert!(tile(TILE, cx).is_none() && place(&root, TILE, cx).is_none());
 
     // Nor is it, while it is drawn again as the home is come back to.
-    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    root.update(cx, |root, cx| root.go(Route::Devices, cx));
     redraw(&root, cx);
     root.update(cx, |root, cx| root.go(Route::Home, cx));
     redraw(&root, cx);

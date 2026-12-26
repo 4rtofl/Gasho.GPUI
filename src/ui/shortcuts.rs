@@ -265,7 +265,8 @@ mod tests {
                 cx.notify();
             });
             in_message_box(&root, cx, "ctrl-,");
-            assert_eq!(route(&root, cx), Route::Settings);
+            assert!(root.read_with(cx, |root, _| root.settings_modal_open()));
+            assert_eq!(route(&root, cx), on("s1"), "over the session");
         }
 
         /// Opens s2 by a press on its card on the home, and presses nothing else.

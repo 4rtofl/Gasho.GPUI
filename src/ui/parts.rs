@@ -873,6 +873,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         .when(root.accounts.open, |b| {
             b.child(accounts::render(root, live, window, cx))
         })
+        .children(super::trial::settings_modal(root, live, cx))
         .into_any_element()
 }
 

@@ -3748,6 +3748,10 @@ impl Root {
                 if let Some(dialog) = &live.dialog {
                     return dialog.visible_fields();
                 }
+                // The home's form may be written in the screen behind them.
+                if trial::settings_modal_open(self) && !self.dialog_open() {
+                    return self.settings_fields(live);
+                }
                 if let Some(launcher) = &live.launcher {
                     return launcher::visible_fields(live, launcher, &self.inputs, cx);
                 }
@@ -3908,6 +3912,7 @@ impl Root {
                 if self.tab_dialog(*back, window, cx)
                     || self.tab_held(*back, window, cx)
                     || trial::tab_plugin_views(self, *back, window, cx)
+                    || trial::tab_settings_modal(self, *back, window, cx)
                     || (self.sidebar.drawer && trial::tab_item_tiles(self, *back, window, cx))
                 {
                     return;
@@ -4037,16 +4042,13 @@ impl Root {
     }
 
     fn open_session(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        let route = Route::Session {
+            machine: machine.to_owned(),
+            session_id: session_id.to_owned(),
+        };
+        trial::go_over(self, &route, cx);
         let from = self.place();
-        self.show_session(
-            machine,
-            session_id,
-            Route::Session {
-                machine: machine.to_owned(),
-                session_id: session_id.to_owned(),
-            },
-            cx,
-        );
+        self.show_session(machine, session_id, route, cx);
         self.passed(from);
     }
 
@@ -4156,8 +4158,7 @@ impl Root {
     /// Opens a closed tool call or result, or closes an open one.
     fn toggle_fold(&mut self, key: &str, cx: &mut Context<Self>) {
         // On the settings, the folds are the sample conversation's.
-        let sample = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
-        if let Some(detail) = if sample {
+        if let Some(detail) = if trial::settings_shown(self) {
             self.settings.sample_mut()
         } else {
             self.detail_mut()
@@ -5834,6 +5835,8 @@ impl Render for Root {
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);
         }
+        // After what gives the focus back as it closes, which the settings were opened from.
+        trial::sync_settings_modal(self, window, cx);
         let room = touch::room(window);
         let window_width = f32::from(room.width);
         let height = f32::from(room.height);
@@ -5869,7 +5872,10 @@ impl Render for Root {
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
         }
-        self.focus_keyed_card(window, cx);
+        // Asked behind the settings, it takes the keys once they close.
+        if !trial::settings_modal_open(self) {
+            self.focus_keyed_card(window, cx);
+        }
         self.clone_palette_focus(window, cx);
         let on_tile = trial::item_tile_focused(self, window, cx);
         let card_takes_keys = self.card_takes_keys(cx);
@@ -5918,7 +5924,7 @@ impl Render for Root {
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
-            let settings = matches!(&self.screen, Screen::Connected(live) if matches!(live.route, Route::Settings));
+            let settings = trial::settings_shown(self);
             match visible.first() {
                 // The registration code is the first field of the pairing screen.
                 _ if matches!(self.screen, Screen::Pair) && self.code.is_some() => {
@@ -6814,7 +6820,7 @@ impl Root {
             picked_theme: self.picked_theme,
             settings: &self.settings,
             inputs: &self.inputs,
-            narrow: self.sidebar.narrow,
+            narrow: trial::settings_narrow(&self.sidebar),
             width: self.room(),
             plugins: &self.plugins,
             sidebar: &self.sidebar,
@@ -6822,6 +6828,9 @@ impl Root {
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
+        if trial::go_over(self, &route, cx) {
+            return;
+        }
         let from = self.place();
         self.show_route(route, cx);
         self.passed(from);
@@ -6917,6 +6926,10 @@ impl Root {
     /// The pages back at their tops as another shows, as gasho-web's `main`, which they all scroll in: before a page
     /// scrolls to a part of itself as it is drawn (the devices' updates, a plugin's settings).
     fn top_of_page(&mut self, cx: &mut Context<Self>) {
+        // A page that came to be behind the settings is, once they close.
+        if trial::settings_modal_open(self) {
+            return;
+        }
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -7291,8 +7304,9 @@ impl Root {
     }
 
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        let unobscured = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing());
-        let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
+        let under_none =
+            self.palette.is_none() && !self.dialog_open() && self.detail_ref().is_none_or(|d| !d.viewing());
+        let unobscured = under_none && !trial::settings_modal_open(self);
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
@@ -7306,7 +7320,7 @@ impl Root {
                     .flatten(),
             )
             .chain(
-                (unobscured && settings)
+                (under_none && trial::settings_shown(self))
                     .then(|| self.plugins.setting_inputs(&self.settings))
                     .into_iter()
                     .flatten(),
@@ -7420,6 +7434,12 @@ impl Root {
                     && !m.function
                     && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) => {}
+            "tab"
+                if !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                    && trial::tab_settings_modal(self, m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
             // The bubble of a 「i」, over a dialog too, closes before the dialog.
@@ -7432,7 +7452,10 @@ impl Root {
                 if self.sidebar.more_open && !m.modified() && self.more_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
-            "escape" if self.modal_open() => self.close_modal(cx),
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if !m.modified() && trial::model_picker_key(self, &keystroke.key, window, cx) => {}
+            "escape" if self.dialog_open() => self.close_modal(cx),
+            "escape" if trial::escape_settings_modal(self, window, cx) => {}
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
@@ -7465,18 +7488,7 @@ impl Root {
                     && self.effort_slider_key(keystroke.key.as_str(), m.shift, cx) => {}
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
-            "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
-                self.revert_heading_title(cx)
-            }
-            // gasho-web's search box: Esc clears what was typed, then leaves the box, the window's keys coming here.
-            "escape" if self.focus(SETTINGS_QUERY, cx).is_focused(window) => {
-                if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
-                    window.focus(&self.focus, cx);
-                } else {
-                    self.set_value(SETTINGS_QUERY, "", cx);
-                    cx.notify();
-                }
-            }
+            "escape" if self.escape_settings_field(window, cx) => {}
             "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {
                 self.write_heading_tabbed(window, cx)
             }

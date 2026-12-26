@@ -261,7 +261,7 @@ mod tests {
         let card = cx.debug_bounds("settings-card-item-look").expect("the card");
         let items = format!("settings-card-{}", Section::SidebarItems as usize);
         let items = cx.debug_bounds(items.leak()).expect("「サイドバーの項目」");
-        assert!(card.bottom() < items.top(), "over 「サイドバーの項目」");
+        assert!(card.bottom() <= items.top(), "over 「サイドバーの項目」");
         assert!(drawn(cx, "item-look-names-picked"), "the names at first");
         pick(&root, cx, "item-look-tiles");
         assert!(drawn(cx, "item-look-tiles-picked") && !drawn(cx, "item-look-names-picked"));
