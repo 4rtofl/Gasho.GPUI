@@ -303,6 +303,13 @@ impl Drawn {
     }
 }
 
+/// The way `model` is looked at once it is dragged from `at` by so many pixels.
+fn dragged(model: &Model, view: View, at: [f32; 2], by: [f32; 2]) -> View {
+    let Drawn(_, depths) = Drawn::new(model, view);
+    let held = view.held(at, [WIDTH as f32, HEIGHT as f32], Some(&depths));
+    view.turned_about(by, &held, model.half())
+}
+
 fn near(a: f32, b: f32) -> bool {
     (a - b).abs() <= 1.5
 }
@@ -743,14 +750,14 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
     let half = block.half();
     let [[_, right], _] = Drawn::new(&block, View::FRONT).extent();
     let at = [right - WIDTH as f32 / 2., 0.];
-    let zoomed = View::FRONT.zoomed(2., at, size, half, None);
+    let zoomed = View::FRONT.zoomed(2., at, size, half);
     let [[left, still], [top, bottom]] = Drawn::new(&block, zoomed).extent();
     assert!(near(still, right), "{still} is at {right}");
     assert_eq!(left, 0., "it goes past the box");
     let [_, [top_before, bottom_before]] = Drawn::new(&block, View::FRONT).extent();
     assert!(near(bottom - top, (bottom_before - top_before) * 2.));
     assert_eq!(
-        zoomed.zoomed(0.1, at, size, half, None),
+        zoomed.zoomed(0.1, at, size, half),
         View::FRONT,
         "nor smaller than it fits"
     );
@@ -759,26 +766,27 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
     for zoom in [3., 1000.] {
         let view = View::FRONT
             .turned([33., 21.])
-            .zoomed(zoom, [20., -10.], size, half, None)
+            .zoomed(zoom, [20., -10.], size, half)
             .turned([90., -15.]);
         let factor = if zoom > 100. { 2. } else { 1. };
         for at in [[0., 0.], [31., 17.], [-44., 5.], [13., -29.]] {
-            assert_eq!(view.zoomed(factor, at, size, half, None), view, "{zoom}, {at:?}");
+            assert_eq!(view.zoomed(factor, at, size, half), view, "{zoom}, {at:?}");
         }
     }
 
     // Where the model is not, it is zoomed about the nearest of it.
-    let under = View::FRONT.zoomed(4., [0., 45.], size, half, None);
+    let under = View::FRONT.zoomed(4., [0., 45.], size, half);
     assert_eq!(Drawn::new(&block, under).at(100, 50)[3], 255, "it stays in the box");
 
-    // It is turned about what is looked at, no faster than before it was zoomed: a corner in front stays where it is,
-    // and the end of a rod in the box.
+    // It is turned about what is pressed, no faster than before it was zoomed: a corner in front stays where it is, and
+    // the end of a rod.
     let edges = |view: View| {
         let [[_, right], [top, _]] = Drawn::new(&block, view).extent();
         [right, top]
     };
-    let corner = View::FRONT.zoomed(6., [35., -8.], size, half, None);
-    let (before, after) = (edges(corner), edges(corner.turned([30., 0.])));
+    let at = [35., -8.];
+    let corner = View::FRONT.zoomed(6., at, size, half);
+    let (before, after) = (edges(corner), edges(dragged(&block, corner, at, [30., 0.])));
     assert!(
         (after[0] - before[0]).abs() < 3. && near(after[1], before[1]),
         "{before:?} to {after:?}"
@@ -788,9 +796,14 @@ fn a_model_is_turned_with_the_pointer_and_zoomed_about_it() {
         b"v 0 0 0\nv 200 0 0\nv 200 10 0\nv 0 10 0\nv 0 0 10\nv 200 0 10\nv 200 10 10\nv 0 10 10\n\
           f 5 6 7 8\nf 4 3 2 1\nf 8 7 3 4\nf 1 2 6 5\nf 2 3 7 6\nf 5 8 4 1\n",
     );
-    let end = View::FRONT.zoomed(6., [46., 0.], size, rod.half(), None);
+    let at = [46., 0.];
+    let end = View::FRONT.zoomed(6., at, size, rod.half());
     for by in [[0., 0.], [360., 0.], [720., 0.], [-720., 180.], [1800., 0.]] {
-        assert_eq!(Drawn::new(&rod, end.turned(by)).at(100, 50)[3], 255, "{by:?}");
+        assert_eq!(
+            Drawn::new(&rod, dragged(&rod, end, at, by)).at(100, 50)[3],
+            255,
+            "{by:?}"
+        );
     }
 }
 
@@ -827,34 +840,37 @@ fn what_is_seen_in_a_hollow_stays_there_as_it_is_turned() {
             "materials": [material],
         }));
         let hollow = model("glb", &hollow);
-        let Drawn(_, depths) = Drawn::new(&hollow, View::FRONT);
-        let zoomed = View::FRONT.zoomed(8., at, size, hollow.half(), Some(&depths));
+        let half = hollow.half();
+        let zoomed = View::FRONT.zoomed(8., at, size, half);
+        let Drawn(_, there) = Drawn::new(&hollow, zoomed);
         // The frame is past the box.
         let edges = |view: View| Drawn::new(&hollow, view).extent().concat();
-        let before = edges(zoomed);
-        assert!(near(before[1] - before[0], 44.), "{name}: {before:?}");
-        for by in [[40., 0.], [0., 40.]] {
-            let after = edges(zoomed.turned(by));
-            assert!(
-                before
-                    .iter()
-                    .zip(&after)
-                    .all(|(before, after)| (before - after).abs() < 3.),
-                "{name}, {by:?}: {before:?} to {after:?}"
-            );
+        // Pressed where nothing is, what is in the middle stays. It is what the picture has there that does, also when it
+        // is not drawn yet as it is looked at.
+        for (view, at) in [(zoomed, at), (zoomed, [90., 40.]), (zoomed.turned([100., 0.]), at)] {
+            let before = edges(view);
+            assert!(near(before[1] - before[0], 44.), "{name}: {before:?}");
+            let held = view.held(at, size, Some(&there));
+            for by in [[40., 0.], [0., 40.]] {
+                let after = edges(view.turned_about(by, &held, half));
+                assert!(
+                    before
+                        .iter()
+                        .zip(&after)
+                        .all(|(before, after)| (before - after).abs() < 3.),
+                    "{name}, {at:?}, {by:?}: {before:?} to {after:?}"
+                );
+            }
         }
-        // Made smaller where something nearer is seen, it stays under the pointer too: here, the upper side of the frame.
-        let aside = View::FRONT.turned([50., 60.]);
-        let depths_of = |view: View| Drawn::new(&hollow, view).1;
-        let larger = aside.zoomed(6., [-3.5, -16.5], size, hollow.half(), Some(&depths_of(aside)));
-        let smaller = larger.zoomed(0.7, [67.5, 39.5], size, hollow.half(), Some(&depths_of(larger)));
-        for view in [larger, smaller] {
+        // Made smaller where something nearer is seen, it stays under the pointer too, and as it is dragged from there:
+        // here, the upper side of the frame.
+        let under = [67.5, 39.5];
+        let larger = View::FRONT.turned([50., 60.]).zoomed(6., [-3.5, -16.5], size, half);
+        let smaller = larger.zoomed(0.7, under, size, half);
+        let turned =
+            [[60., 0.], [-60., 0.], [0., -60.], [0., 30.], [120., -40.]].map(|by| dragged(&hollow, smaller, under, by));
+        for view in [larger, smaller].into_iter().chain(turned) {
             assert!(Drawn::new(&hollow, view).at(167, 89)[3] > 0, "{name}: {view:?}");
-        }
-        // Turned since, or where nothing is, it is not known how near that is.
-        for (view, at) in [(View::FRONT.turned([9., 0.]), at), (View::FRONT, [0., 0.])] {
-            let zoomed = |depths: Option<&Depths>| view.zoomed(8., at, size, hollow.half(), depths);
-            assert_eq!(zoomed(Some(&depths)), zoomed(None), "{name}");
         }
     }
 }
@@ -1506,10 +1522,17 @@ fn an_l_that_is_turned_by_any_angle_leaves_its_corner_out() {
 // a corner and back.
 #[test]
 fn an_l_that_goes_back_the_way_it_came_leaves_its_corner_out() {
-    let corners = "v 0 0 0\nv 3 0 0\nv 3 4 0\nv 2 4 0\nv 1 4 0\nv 1 2 0\nv 0 2 0\nv 0 4 0\n";
-    for face in ["1 1 2 3 4 5 5 6 7", "1 2 3 4 5 8 5 6 7", "1 2 8 8 2 3 4 5 6 7 7"] {
-        let area = area(&model("obj", format!("{corners}f {face}\n").as_bytes()));
-        assert!((area - 10.).abs() < 0.01, "{face}: {area}");
+    let corners = [[0, 0], [3, 0], [3, 4], [2, 4], [1, 4], [1, 2], [0, 2], [0, 4]];
+    // However small it is.
+    for power in ["", "e-100"] {
+        let corners: String = (corners.iter())
+            .map(|[x, y]| format!("v {x}{power} {y}{power} 0\n"))
+            .collect();
+        let unit: f64 = format!("1{power}").parse().unwrap();
+        for face in ["1 1 2 3 4 5 5 6 7", "1 2 3 4 5 8 5 6 7", "1 2 8 8 2 3 4 5 6 7 7"] {
+            let area = area(&model("obj", format!("{corners}f {face}\n").as_bytes())) / unit / unit;
+            assert!((area - 10.).abs() < 0.01, "{face}, {unit}: {area}");
+        }
     }
 }
 

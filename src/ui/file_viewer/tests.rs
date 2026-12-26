@@ -1374,34 +1374,39 @@ mod window {
         assert_eq!(looked_at(&root, cx).0, View::SIDE);
     }
 
-    // How near that is, the picture tells: the block and this one are as large.
+    // How near that is, the picture tells.
     #[test]
-    fn a_model_is_zoomed_about_what_is_seen_under_the_pointer() {
+    fn a_model_is_turned_about_what_is_seen_where_it_is_pressed() {
+        // A sheet, and a smaller one far in front of its lower left.
         const OPEN: &str =
-            "v 0 0 0\nv 40 0 0\nv 40 12 0\nv 0 12 0\nv 0 0 30\nv 9 0 30\nv 0 12 30\nf 1 2 3 4\nf 5 6 7\n";
-        let hub = hub(&[("block.obj", BLOCK), ("open.obj", OPEN)]);
+            "v 0 0 0\nv 40 0 0\nv 40 12 0\nv 0 12 0\nv 0 0 30\nv 15 0 30\nv 0 12 30\nf 1 2 3 4\nf 5 6 7\n";
+        let hub = hub(&[("open.obj", OPEN)]);
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
+        let (root, cx) = window(&mut app, &hub, || reads("obj", OPEN));
         cx.simulate_resize(size(px(900.), px(500.)));
-        let looked = ["/repo/block.obj", "/repo/open.obj"].map(|path| {
-            sent(&root, cx, path);
-            click(&root, cx, "sent-file-chip");
-            assert_eq!(looked_at(&root, cx), (View::FRONT, Some(View::FRONT)));
-            let within = cx.debug_bounds("file-viewer-model").unwrap();
+        sent(&root, cx, "/repo/open.obj");
+        click(&root, cx, "sent-file-chip");
+        let within = cx.debug_bounds("file-viewer-model").unwrap();
+        // How long 1 of the file is once the model is twice as large as it fits.
+        let one = within.size.width.min(within.size.height) * (0.95 * 2. / 40f32.hypot(12.).hypot(30.));
+        let looked = [point(px(0.), px(0.)), point(one * -10., one * 5.)].map(|aside| {
+            click(&root, cx, "file-viewer-front");
             cx.simulate_event(PinchEvent {
                 position: within.center(),
                 delta: 1.,
-                ..PinchEvent::default()
+                modifiers: Modifiers::none(),
+                phase: TouchPhase::Started,
             });
             redraw(&root, cx);
-            let (view, _) = looked_at(&root, cx);
-            close(&root, cx);
-            READER.set(Some(|| reads("obj", OPEN)));
-            (within, view)
+            let at = within.center() + aside;
+            let to = at + point(px(60.), px(20.));
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            redraw(&root, cx);
+            looked_at(&root, cx).0
         });
-        let [(within, front), (as_large, deep)] = looked;
-        assert_eq!(within, as_large);
-        assert_ne!(front, deep);
+        assert_ne!(looked[0], looked[1]);
     }
 
     // Stretched to the box, the model would be out of shape until it is drawn again.
