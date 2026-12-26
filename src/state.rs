@@ -346,6 +346,11 @@ pub enum ClientToHub {
         /// gasho-daemon refuses a launch that has it.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         tables: bool,
+        /// Starts it as an orchestrator, which hands work to sessions of other agents and models it starts
+        /// ([`crate::launch::Launch::orchestration`]): Gasho Canary's only, where
+        /// [`MachineInfo::can_launch_orchestration`]. gasho-hub refuses it for any other working server.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        orchestration: bool,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -1193,6 +1198,13 @@ pub struct MachineInfo {
     /// that has it. Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_tables: bool,
+    /// Whether gasho-daemon takes `session.launch`'s `orchestration` (4rtofl/Gasho.Daemon#500). Absent from an older one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch_orchestration: bool,
+    /// Whether gasho-daemon takes `session.launch`'s `model` of an agent besides Claude Code, by the id its list gives it
+    /// ([`AgentInfo::models`]; 4rtofl/Gasho.Daemon#499). Absent from an older one, which takes Claude Code's alone.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch_agent_model: bool,
     /// The messages to be sent at a time and those that could not be sent, the earliest made first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub scheduled_messages: Vec<ScheduledMessage>,

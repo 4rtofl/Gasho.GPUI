@@ -700,6 +700,10 @@ struct Launcher {
     agent: Option<&'static str>,
     /// The account picked for the agent; its default until one is.
     account: Option<String>,
+    /// Whether it starts as an orchestrator, and the model picked for it (the trial feature orchestration, Gasho
+    /// Canary's).
+    #[cfg(feature = "canary")]
+    orchestration: gasho_gpui::trial::orchestration::Picks,
     /// The folder picked from the list on the working server it was picked on; `None` for one typed in (gasho-web's
     /// `picked`).
     folder: (String, Option<String>),
@@ -727,6 +731,8 @@ impl Launcher {
             machine: machine.into(),
             agent: None,
             account: None,
+            #[cfg(feature = "canary")]
+            orchestration: Default::default(),
             folder: (machine.into(), None),
             flow: LaunchFlow::Idle,
             started: None,
@@ -8093,6 +8099,7 @@ impl Root {
         }
         let agent = launcher.effective_agent(machine, live);
         let account = form_account(machine, agent, launcher.account.as_deref());
+        let orchestration = trial::launch_orchestration(live, launcher, machine);
         let agent = Some(agent.to_owned());
         let Some((machine, cwd)) = self.launch_folder(cx) else {
             return;
@@ -8110,6 +8117,7 @@ impl Root {
                     name,
                     agent,
                     account,
+                    orchestration,
                 };
                 let message = made.message(request_id, false, machines);
                 launch = Some(made);
@@ -8833,6 +8841,7 @@ impl Root {
             name: None,
             agent,
             account,
+            orchestration: None,
         };
         match live.send(&launch.message(&request_id, false, &live.machines)) {
             Ok(()) => {
@@ -11889,6 +11898,7 @@ mod tests {
                 name: None,
                 agent: None,
                 account: None,
+                orchestration: None,
             },
             warnings: vec![],
         };
@@ -12016,6 +12026,7 @@ mod tests {
                         name: None,
                         agent: None,
                         account: None,
+                        orchestration: None,
                     },
                     "launch".into(),
                     false,
@@ -12097,6 +12108,7 @@ mod tests {
                             name: None,
                             agent: None,
                             account: None,
+                            orchestration: None,
                         },
                         "launch".into(),
                         false,

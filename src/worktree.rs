@@ -503,7 +503,10 @@ pub fn worktrees_with(machines: &[MachineInfo], kept: &Kept) -> Vec<WorktreeEntr
                 last_used: s.last_activity_at.or(s.started_at).unwrap_or(0.),
                 waiting: s.status == SessionStatus::Waiting || !s.permission_requests.is_empty(),
             };
-            let launched_from = s.launched_by.as_ref().map(|p| p.cwd.clone()).filter(|c| !c.is_empty());
+            // One started in the folder of the session that started it (an orchestrator's that only reads) does not tell
+            // where the worktree is from.
+            let launched_from =
+                (s.launched_by.as_ref().map(|p| p.cwd.clone())).filter(|c| !c.is_empty() && *c != s.cwd);
             if let Some(&i) = at.get(&k) {
                 let entry = &mut list[i];
                 entry.sessions.push(session);

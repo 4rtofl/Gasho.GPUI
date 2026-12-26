@@ -477,6 +477,12 @@ pub enum Control {
     LaunchAgent,
     LaunchAccount,
     LaunchFolder,
+    /// The launch form's 「オーケストレーション」, and the model its orchestrator starts with (the trial feature
+    /// orchestration, Gasho Canary's).
+    #[cfg(feature = "canary")]
+    LaunchOrchestration,
+    #[cfg(feature = "canary")]
+    LaunchModel,
     /// The launch form's 「新しいフォルダー」 and 「GitHub から clone」.
     ToolFolder,
     ToolClone,
