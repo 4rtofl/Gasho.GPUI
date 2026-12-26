@@ -135,12 +135,25 @@ fn open(bytes: &[u8]) -> rusqlite::Result<Connection> {
         PRAGMA trusted_schema = OFF;
         PRAGMA cell_size_check = ON;"
     ))?;
-    db.create_collation(LETTERS, by_letters)?;
-    // An order that only the app the database is of knows. SQLite asks for it also where it puts nothing in it, as to
-    // read a table that is kept in it.
-    db.collation_needed(|db, name| db.create_collation(name, by_letters))?;
     db.deserialize_read_exact(MAIN_DB, bytes, bytes.len(), true)?;
+    db.create_collation(LETTERS, by_letters)?;
+    for order in own_orders(&db)? {
+        db.create_collation(order.as_str(), by_letters)?;
+    }
     Ok(db)
+}
+
+/// The orders that only the app the database is of knows, of the tables without row ids. SQLite reads no table that is
+/// kept in an order it does not know, also where it puts nothing in it. It would ask for them itself, but rusqlite
+/// answers it for the databases in UTF-8 alone.
+fn own_orders(db: &Connection) -> rusqlite::Result<Vec<String>> {
+    let mut statement = db.prepare(
+        "SELECT DISTINCT info.coll
+        FROM pragma_table_list AS t, pragma_index_list(t.name) AS i, pragma_index_xinfo(i.name) AS info
+        WHERE t.schema = 'main' AND t.wr AND upper(info.coll) NOT IN ('BINARY', 'NOCASE', 'RTRIM')",
+    )?;
+    let orders = statement.query_map([], |row| name_at(row, 0))?;
+    orders.collect()
 }
 
 fn by_letters(one: &str, other: &str) -> Ordering {
@@ -190,8 +203,8 @@ fn tables(db: &Connection) -> rusqlite::Result<Vec<DatabaseTable>> {
     Ok(tables.collect())
 }
 
-/// How many rows the table `name` has ([`DatabaseTable::rows`]), and whether it is broken. Without an index, as they are
-/// read: one may be broken itself.
+/// How many rows the table `name` has ([`DatabaseTable::rows`]), and whether it is broken. Without an index, as they
+/// are read: one may be broken itself.
 fn count(db: &Connection, name: &str) -> (Option<usize>, bool) {
     let from = format!("FROM {} NOT INDEXED", quoted(name));
     let counted: rusqlite::Result<i64> = db.query_row(&format!("SELECT count(*) {from}"), [], |row| row.get(0));
@@ -220,21 +233,28 @@ fn rows(db: &Connection, ask: Ask) -> rusqlite::Result<Table> {
         .into_iter()
         .nth(ask.table)
         .ok_or(Error::QueryReturnedNoRows)?;
-    // Without an index, the rows come in the table's own order, and those alike in a column stay in it.
-    let all = format!("SELECT * FROM {} NOT INDEXED", quoted(&name));
+    // Without an index, the rows come in the table's own order, and those alike in a column stay in it. It is told from
+    // `unordered` by its database.
+    let all = format!("SELECT * FROM main.{} NOT INDEXED", quoted(&name));
     let Some(sort) = ask.sort else {
         return part_of(db, &all, ask.part);
     };
-    let columns = columns(db, &name)?;
-    let column = columns.get(sort.column).ok_or(Error::QueryReturnedNoRows)?;
-    let order = order(db, &column.name, sort)?;
-    part_of(db, &format!("{all}{order}"), ask.part).or_else(|error| {
+    // The columns go by their places: SQL has no way to say a name that is no UTF-8.
+    let columns: Vec<_> = (0..db.prepare(&all)?.column_count()).map(column).collect();
+    let (columns, order) = (columns.join(", "), order(db, sort)?);
+    let ordered = |all: &str| format!("WITH unordered ({columns}) AS ({all}) SELECT * FROM unordered{order}");
+    part_of(db, &ordered(&all), ask.part).or_else(|error| {
         // Of a broken table, those that can be read are put in order: SQLite reads all of them before it answers one.
         match before_broken(db, &all)? {
             0 => Err(error),
-            rows => part_of(db, &format!("SELECT * FROM ({all} LIMIT {rows}){order}"), ask.part),
+            rows => part_of(db, &ordered(&format!("{all} LIMIT {rows}")), ask.part),
         }
     })
+}
+
+/// What the column at `place` goes by in [`order`].
+fn column(place: usize) -> String {
+    format!("c{place}")
 }
 
 /// The part `part` of the rows `select` answers.
@@ -262,10 +282,9 @@ fn part_of(db: &Connection, select: &str, part: usize) -> rusqlite::Result<Table
     Ok(table.done().with_rows(at))
 }
 
-/// The order of `sort.rs`, by the column `name`: numbers, then texts by their letters, up or down, and what has no text
-/// last either way.
-fn order(db: &Connection, name: &str, sort: Sort) -> rusqlite::Result<String> {
-    let name = quoted(name);
+/// The order of `sort.rs`: numbers, then texts by their letters, up or down, and what has no text last either way.
+fn order(db: &Connection, sort: Sort) -> rusqlite::Result<String> {
+    let name = column(sort.column);
     // SQLite's own order is by the bytes the database keeps a text in: in UTF-16, that is not by its letters.
     let encoding: String = db.query_row("PRAGMA encoding", [], |row| row.get(0))?;
     let letters = if encoding == "UTF-8" { "BINARY" } else { LETTERS };
@@ -276,7 +295,7 @@ fn order(db: &Connection, name: &str, sort: Sort) -> rusqlite::Result<String> {
     ))
 }
 
-/// `name` as SQL names a table or a column. In double quotes, SQLite would take that of no column for a text.
+/// `name` as SQL names a table.
 fn quoted(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
