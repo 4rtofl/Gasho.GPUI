@@ -278,6 +278,74 @@ fn solids_held_as_the_page_is_turned_are_let_go() {
     }
 }
 
+// 完了の条件 2: nor are those held that went from a card that stays, let go meanwhile, as they come back.
+#[test]
+fn solids_that_go_while_they_are_held_come_back_let_go() {
+    const GOES: &str = r#"state show = "出す"
+live t = clock(1)
+<Card title="消える立体">
+  <Segment bind={show} label="表示"><Option value="出す" /><Option value="隠す" /></Segment>
+  <If test={show == "出す"}>
+    <Scene width={400} height={300} size={10} yaw={t * 24} pitch={0} label="回る箱">
+      <Box x={0} y={0} z={0} w={4} h={4} d={4} />
+    </Scene>
+  </If>
+</Card>"#;
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, GOES);
+    assert!(is_shown(cx, "g2-card"), "it is read");
+    let go_on = |cx: &mut VisualTestContext| {
+        for _ in 0..4 {
+            frame(cx, 50);
+        }
+        seen().yaw
+    };
+    let touch = |cx: &mut VisualTestContext, phase: TouchPhase, position: Point<Pixels>| {
+        cx.simulate_event(TouchEvent {
+            id: TouchId(4),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        });
+    };
+    let by = point(px(50.), px(0.));
+    for by_finger in [false, true] {
+        go_on(cx);
+        let at = shown(cx, "g2-scene-0").center();
+        if by_finger {
+            touch(cx, TouchPhase::Started, at);
+            for step in 1..=4 {
+                touch(cx, TouchPhase::Moved, at + by * (step as f32 / 4.));
+            }
+        } else {
+            drag(cx, at, by);
+        }
+        let held = go_on(cx);
+        assert!(near(go_on(cx), held), "a finger: {by_finger}: held still");
+
+        set(&root, cx, "show", "隠す");
+        frame(cx, 16);
+        assert!(!is_shown(cx, "g2-scene-0"), "a finger: {by_finger}");
+        if by_finger {
+            touch(cx, TouchPhase::Ended, at + by);
+        } else {
+            let_go(cx, at + by);
+        }
+        set(&root, cx, "show", "出す");
+        let back = go_on(cx);
+        let after = go_on(cx);
+        assert!(
+            back > held - 0.01 && back < held + 0.3,
+            "a finger: {by_finger}: as they were turned: {held} to {back}"
+        );
+        assert!(
+            after > back,
+            "a finger: {by_finger}: they turn again: {back} to {after}"
+        );
+    }
+}
+
 // 完了の条件 3: they go to where a value sets them, in more than one frame.
 #[test]
 fn a_slider_moves_the_solids() {
