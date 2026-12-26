@@ -319,6 +319,11 @@ pub(in crate::ui) fn handoff_card(
 }
 
 /// Under the header of a worker's session: the models its work went on from as their limits were, and why.
-pub(in crate::ui) fn rerouted(machine: &MachineInfo, session: &SessionInfo, narrow: bool) -> Option<AnyElement> {
-    rerouted_note::render(machine, session, narrow)
+pub(in crate::ui) fn rerouted(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    narrow: bool,
+    tall: Pixels,
+) -> Option<AnyElement> {
+    rerouted_note::render(machine, session, narrow, tall)
 }
