@@ -8,6 +8,7 @@ use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::{config, worktree};
 
 use super::super::super::SidePanel;
+use super::super::super::tab_stops::session_tests::press_and_let_go;
 use super::super::super::trail::Way;
 use super::*;
 
@@ -352,6 +353,13 @@ fn a_panel_a_handler_opens_under_the_viewer_leaves_it_the_keys(app: &mut TestApp
     );
     assert_eq!(panel(&root, cx), SidePanel::Plugin(plugin_at("more", &[])));
     assert_eq!(at(&root, cx), "viewer:close");
+
+    // Esc closes one after the other, and the agent goes on.
+    press_and_let_go(&root, cx, "escape");
+    assert!(cx.debug_bounds("file-viewer").is_none());
+    assert!(focused(&shown(&root, cx), cx));
+    press_and_let_go(&root, cx, "escape");
+    assert_eq!(panel(&root, cx), SidePanel::None);
 }
 
 /// 4rtofl/Gasho.Epic#1678: Esc closes the plugin's panel just opened, and the agent goes on.
