@@ -33,7 +33,7 @@ function repo(canaries: string[]) {
   const root = path.join(dir, `repo-${count++}`);
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
   fs.mkdirSync(path.join(root, "scripts"));
-  fs.writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname = "gasho-gpui"\nversion = "0.1.0"\n');
+  fs.writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname = "gasho-gpui"\nversion.workspace = true\n\n[workspace.package]\nversion = "0.1.0"\n');
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
   fs.writeFileSync(path.join(root, "scripts/release.ts"), "process.env.GASHO_GITLINK_URL;\n");
   fs.writeFileSync(path.join(root, "scripts/stable.ts"), "// cuts Stable\n");
