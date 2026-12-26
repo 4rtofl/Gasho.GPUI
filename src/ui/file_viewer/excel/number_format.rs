@@ -241,8 +241,8 @@ impl NumberFormat {
             let at = place(value);
             let section = &sections[at];
             let negatives = match section.condition {
-                Some((Compare::Less | Compare::AtMost, with)) => with <= 0.,
-                Some((Compare::Equal, with)) => with < 0.,
+                Some((Compare::Less, with)) => with <= 0.,
+                Some((Compare::AtMost | Compare::Equal, with)) => with < 0.,
                 Some(_) => false,
                 // What the first leaves to the second: `[>=0]#,##0;▲#,##0`.
                 None => {
