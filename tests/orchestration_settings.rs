@@ -11,7 +11,7 @@ use std::slice::from_ref;
 
 use gasho_gpui::state::{CLAUDE, CODEX, ClientToHub, MachineInfo, Machines, ServerInfo};
 use gasho_gpui::trial::orchestration::settings::{
-    Candidate, Defaults, ModelRef, Settings, Standing, defaults, known, name, split_tags, standing,
+    Candidate, Defaults, LimitOf, ModelRef, Settings, Standing, defaults, known, name, split_tags, standing,
 };
 use gasho_gpui::trial::orchestration::{Picks, commander};
 use serde_json::{Value, json};
@@ -204,13 +204,38 @@ fn what_is_put_back_as_it_is_built_in_is_not_sent() {
     assert_eq!(sent, json!({}));
 }
 
+// 完了の条件 1 of 4rtofl/Gasho.GPUI#898: of the shares of a limit work goes to another model at, only the one changed is
+// sent, and none once it is as it is built in.
+#[test]
+fn a_limit_s_share_is_sent_only_while_it_is_not_the_one_built_in() {
+    let mut built_in = built_in_defaults();
+    assert_eq!(built_in.limits, None, "a gasho-daemon that does not take them");
+    built_in.limits = serde_json::from_value(json!({"worker": 90, "commander": 95})).unwrap();
+    let limits = built_in.limits.unwrap();
+    let shares = |s: &Settings| [LimitOf::Worker, LimitOf::Commander].map(|of| s.limit(&limits, of));
+    let kept = |s: &Settings| serde_json::to_value(s).unwrap();
+
+    let mut settings = Settings::default();
+    assert_eq!(shares(&settings), [90, 95]);
+    settings.set_limit(&limits, LimitOf::Worker, 60);
+    assert_eq!(shares(&settings), [60, 95]);
+    assert_eq!(kept(&settings), json!({"limits": {"worker": 60}}));
+    settings.set_limit(&limits, LimitOf::Commander, 80);
+    settings.set_limit(&limits, LimitOf::Worker, 90);
+    assert_eq!(shares(&settings), [90, 80]);
+    assert_eq!(kept(&settings), json!({"limits": {"commander": 80}}));
+    settings.set_limit(&limits, LimitOf::Commander, 95);
+    assert_eq!(kept(&settings), json!({}));
+    assert!(settings.is_empty());
+}
+
 // The whole is replaced as one part of it is changed: what a newer gasho-hub keeps beside it goes back with it.
 #[test]
 fn what_this_app_does_not_know_of_goes_back_as_it_came() {
-    let sent = changed(json!({"limits": {"claude": 80}}), |s, _| s.set_effort("実装", "low"));
+    let sent = changed(json!({"later": {"claude": 80}}), |s, _| s.set_effort("実装", "low"));
     assert_eq!(
         sent,
-        json!({"limits": {"claude": 80}, "roles": [{"name": "実装", "effort": "low"}]})
+        json!({"later": {"claude": 80}, "roles": [{"name": "実装", "effort": "low"}]})
     );
 }
 

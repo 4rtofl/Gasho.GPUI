@@ -37,8 +37,9 @@ pub(super) const BOX_PLACE: &str = "box-place";
 pub(super) struct Stop {
     pub(super) focus: FocusHandle,
     layout: ScrollHandle,
-    /// What scrolls it into view, of a control that is in none of the conversation's ([`Stops::stop_in`]).
-    pub(super) within: Option<ScrollHandle>,
+    /// What scrolls it into view, the innermost first, of a control that is in none of the conversation's
+    /// ([`Stops::stop_in`]).
+    pub(super) within: Vec<ScrollHandle>,
 }
 
 impl Stop {
@@ -46,7 +47,7 @@ impl Stop {
         Self {
             focus: cx.focus_handle().tab_stop(true),
             layout: ScrollHandle::new(),
-            within: None,
+            within: Vec::new(),
         }
     }
 
@@ -162,9 +163,19 @@ impl Stops {
 
     /// The control `id`, which `within` scrolls into view.
     pub(super) fn stop_in(&self, id: impl Into<SharedString>, within: &ScrollHandle, cx: &App) -> Stop {
+        self.stop_in_each(id, [within], cx)
+    }
+
+    /// The control `id`, which each of `within` scrolls into view, the innermost first.
+    pub(super) fn stop_in_each<const N: usize>(
+        &self,
+        id: impl Into<SharedString>,
+        within: [&ScrollHandle; N],
+        cx: &App,
+    ) -> Stop {
         let mut stops = self.0.borrow_mut();
         let stop = stops.entry(id.into()).or_insert_with(|| Stop::new(cx));
-        stop.within = Some(within.clone());
+        stop.within = within.map(ScrollHandle::clone).into();
         stop.clone()
     }
 
