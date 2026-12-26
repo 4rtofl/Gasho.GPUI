@@ -151,6 +151,8 @@ pub(super) struct Ui<'a> {
     pub(super) columns: bool,
     pub(super) narrow: bool,
     pub(super) sent: bool,
+    /// What became of its message was said at a button: under the card, where none is drawn to say it.
+    pub(super) answered: Cell<bool>,
     pub(super) ids: RefCell<HashSet<String>>,
     pub(super) counts: RefCell<HashMap<&'static str, usize>>,
 }
@@ -348,7 +350,7 @@ impl Ui<'_> {
             Part::Checklist(checklist) => controls::checklist(self, checklist),
             Part::Step(step) => controls::step(self, step),
             Part::Play(play) => controls::play(self, play),
-            Part::Send(button) => send::send(self, button),
+            Part::Send(button) => send::send(self, id, button),
             Part::Reset(reset) => send::reset(self, reset),
             Part::Canvas(canvas) => picture::canvas(self, id, canvas),
             Part::Plot(plot) => picture::plot(self, id, plot),

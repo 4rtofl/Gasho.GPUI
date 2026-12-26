@@ -6,11 +6,11 @@
 //! shown before they are sent, and are sent as they are shown. What starts work is pulled to its end, not pressed.
 //!
 //! A card a message was sent from is done with: it says 「送りました」, and is worked no more, until the message is
-//! known not to have been sent.
+//! known not to have been sent. The button that was pressed says it, or what is under the card where that is not drawn.
 
 use std::sync::Arc;
 
-use g2rusl::tree::{Reset, Send, SendStyle};
+use g2rusl::tree::{NodeId, Reset, Send, SendStyle};
 use gpui::{AnyElement, App, FontWeight, SharedString, WeakEntity, div, prelude::*, px, relative};
 
 use super::card::Card;
@@ -43,8 +43,8 @@ pub(super) fn why(error: &str) -> &str {
     if UNANSWERED.contains(&error) { MAYBE } else { error }
 }
 
-/// Sends `text` to the session `card` is in, as a message written there.
-fn send_words(root: &WeakEntity<Root>, card: &Card, text: &Arc<str>, cx: &mut App) {
+/// Sends `text` to the session `card` is in, as a message written there: the words of the button `from`.
+fn send_words(root: &WeakEntity<Root>, card: &Card, from: NodeId, text: &Arc<str>, cx: &mut App) {
     if card.is_sent() {
         return;
     }
@@ -54,7 +54,7 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, text: &Arc<str>, cx: &mut Ap
         card.redraw(cx);
         return;
     }
-    card.sending(text.clone());
+    card.sending(from);
     let sender = card.key.sender();
     let sent = root.update(cx, |root, cx| {
         // The conversation open is the card's: it is drawn there alone.
@@ -73,12 +73,11 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, text: &Arc<str>, cx: &mut Ap
     card.redraw(cx);
 }
 
-pub(super) fn send(ui: &Ui, button: &Send) -> AnyElement {
+pub(super) fn send(ui: &Ui, node: NodeId, button: &Send) -> AnyElement {
     let colors = ui.colors;
     let enabled = button.enabled && !ui.sent;
     let first = ui.count("send") == 0;
-    // Of several, the one that was pressed: the first where the app was started again since.
-    let sent = ui.sent && ui.card.sent_words().map_or(first, |words| words == button.text);
+    let sent = ui.card.sent_from() == Some(node);
     let words = enabled.then(|| {
         let text = format!("送る文：{}", button.text);
         ui.mark(ui.text(&text, 12., colors.soft), "g2-send-text")
@@ -90,6 +89,9 @@ pub(super) fn send(ui: &Ui, button: &Send) -> AnyElement {
             "g2-error",
         )
     });
+    if sent || error.is_some() {
+        ui.answered.set(true);
+    }
     let (id, selector) = ui.id("send");
     let control = if button.starts {
         let holder = ui.reply.detail.figures.stop(id.clone(), ui.md.cx);
@@ -98,11 +100,13 @@ pub(super) fn send(ui: &Ui, button: &Send) -> AnyElement {
             card: ui.card.clone(),
             id: id.clone(),
             label: button.label.to_string().into(),
-            text: button.text.clone(),
+            sends: (node, button.text.clone()),
             sent,
             enabled: enabled || sent,
             colors,
-            act: move |card: &Card, text: &Arc<str>, cx: &mut App| send_words(&root, card, text, cx),
+            act: move |card: &Card, node: NodeId, text: &Arc<str>, cx: &mut App| {
+                send_words(&root, card, node, text, cx)
+            },
         };
         let track = holder.around(div().id(id)).w_full().max_w(px(WIDEST));
         ui.held(ui.mark(track, "g2-pull"))
@@ -130,7 +134,7 @@ pub(super) fn send(ui: &Ui, button: &Send) -> AnyElement {
         let label = SharedString::from(button.label.to_string());
         let primary = button.style == SendStyle::Primary;
         pressed(ui, id, selector, enabled, Look::of(ui, primary), label, move |cx| {
-            send_words(&root, &card, &text, cx);
+            send_words(&root, &card, node, &text, cx);
         })
     };
     div()

@@ -41,6 +41,8 @@ use crate::ui::fonts::sans;
 /// The size of the words of a mark and of a plot, and how high a mark is.
 const SMALL: f64 = 11.;
 const TAG: f64 = 20.;
+/// The largest words are drawn, whatever holds them: their glyphs are made at the size they are drawn at.
+const LARGEST: f32 = 512.;
 /// What is pressed is at least this wide and high on the screen.
 const PRESSED: f32 = 24.;
 
@@ -483,7 +485,7 @@ impl Drawing {
                     write(
                         text,
                         seat.at((n[2], n[3])),
-                        seat.long(n[1]),
+                        seat.words(n[1]),
                         weight,
                         tint(*color),
                         *align,
@@ -507,7 +509,7 @@ impl Drawing {
                         tint(colors.soft),
                         BorderStyle::Solid,
                     ));
-                    let size = seat.long(SMALL * n[1]);
+                    let size = seat.words(SMALL * n[1]);
                     write(
                         text,
                         at,
@@ -579,6 +581,8 @@ fn one_line(text: &str) -> SharedString {
 struct Seat {
     origin: Point<Pixels>,
     scale: f32,
+    /// How high its frame is.
+    high: Pixels,
 }
 
 impl Seat {
@@ -591,6 +595,7 @@ impl Seat {
         Self {
             origin: bounds.center() - half,
             scale,
+            high: bounds.size.height,
         }
     }
 
@@ -600,6 +605,11 @@ impl Seat {
 
     fn long(&self, length: f64) -> Pixels {
         px(length as f32 * self.scale)
+    }
+
+    /// The size of words of `size`: no larger than the frame they are cut at is high.
+    fn words(&self, size: f64) -> Pixels {
+        self.long(size).min(self.high)
     }
 
     /// The box `[left, top, right, bottom]`, no smaller than is pressed.
@@ -626,6 +636,9 @@ fn write(
     if text.is_empty() || size < px(1.) {
         return;
     }
+    let size = size.min(px(LARGEST));
+    #[cfg(all(test, target_os = "linux"))]
+    WRITTEN.with_borrow_mut(|written| written.push(size));
     let mut family = font(sans());
     family.weight = weight;
     let run = TextRun {
@@ -646,6 +659,17 @@ fn write(
     let origin = point(at.x - left, at.y - high / 2.);
     // A glyph that is not drawn is one the system's fonts lack.
     line.paint(origin, high, TextAlign::Left, None, window, cx).ok();
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    static WRITTEN: std::cell::RefCell<Vec<Pixels>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The sizes of the words written since it was last asked.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn written() -> Vec<Pixels> {
+    WRITTEN.take()
 }
 
 /// How wide a plot is drawn.
@@ -913,8 +937,11 @@ fn under_mouse(presses: &[(Press, Hitbox)], at: Point<Pixels>, window: &Window) 
         .map(|(i, _)| i)
 }
 
+/// Paints the drawing `name` of `card`.
+#[allow(clippy::too_many_arguments)]
 fn paint(
     card: &Rc<Card>,
+    name: &SharedString,
     ready: Ready,
     colors: &Palette,
     stops: &[FocusHandle],
@@ -947,31 +974,33 @@ fn paint(
         return;
     }
     let presses = Rc::new(ready.presses);
-    let (down, pressed, picks) = (presses.clone(), card.clone(), picks.clone());
+    let (down, pressed, picks, own) = (presses.clone(), card.clone(), picks.clone(), name.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
-        if phase.bubble() && event.button == MouseButton::Left {
-            let press = under_mouse(&down, event.position, window).map(|i| down[i].0.clone());
-            if press.is_some() {
-                picks.hold(event.position);
-            }
-            // Of several drawings of a card, the one under the mouse says which.
-            if press.is_some() || pressed.pressing.borrow().is_some() {
-                pressed.pressing.replace(press);
-            }
+        if event.button != MouseButton::Left {
+            return;
+        }
+        // Each drawing of the card hears of it: all let go of what was pressed before, and then the one under the mouse
+        // says what is now.
+        if !phase.bubble() {
+            pressed.pressing.replace(None);
+        } else if let Some(at) = under_mouse(&down, event.position, window) {
+            picks.hold(event.position);
+            pressed.pressing.replace(Some((own.clone(), down[at].0.clone())));
         }
     });
-    let card = card.clone();
+    let (card, own) = (card.clone(), name.clone());
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if !phase.bubble() || event.button != MouseButton::Left {
             return;
         }
-        let Some(at) = under_mouse(&presses, event.position, window) else {
+        // What went down on another drawing is that one's to take.
+        let began = card.pressing.borrow_mut().take_if(|(drawing, _)| *drawing == own);
+        let (Some((_, began)), Some(at)) = (began, under_mouse(&presses, event.position, window)) else {
             return;
         };
         let press = &presses[at].0;
-        let began = card.pressing.take();
         // `on` may have changed between the two.
-        if began.is_some_and(|began| began.name == press.name && began.value == press.value) {
+        if began.name == press.name && began.value == press.value {
             card.change(cx, |state| state.press(&press.name, press.value.clone()));
         }
     });
@@ -982,13 +1011,14 @@ fn seat(ui: &Ui, id: NodeId, stops: Vec<FocusHandle>) -> AnyElement {
     let (card, colors, sent) = (ui.card.clone(), ui.colors, ui.sent);
     let (stops, picks): (Rc<[FocusHandle]>, _) = (stops.into(), ui.md.picks.clone());
     let name = SharedString::from(format!("{}-g2-drawing-{id}", ui.key));
-    let drawing = Motion::new(name, Animation::new(STILL), move |_| {
+    let drawing = Motion::new(name.clone(), Animation::new(STILL), move |_| {
         let (ready_card, card, stops, picks) = (card.clone(), card.clone(), stops.clone(), picks.clone());
+        let name = name.clone();
         let drawn = painted(
             move |bounds, window, cx| ready(&ready_card, id, &colors, bounds, window, cx),
             move |_, ready, window, cx| {
                 if let Some(ready) = ready {
-                    paint(&card, ready, &colors, &stops, &picks, window, cx);
+                    paint(&card, &name, ready, &colors, &stops, &picks, window, cx);
                 }
             },
         )
@@ -1014,6 +1044,7 @@ pub(super) fn canvas(ui: &Ui, id: NodeId, canvas: &Canvas) -> AnyElement {
     let seat_at = Seat {
         origin: Point::default(),
         scale,
+        high: px(h as f32 * scale),
     };
     let mut stops = Vec::new();
     let presses: Vec<AnyElement> = (drawing.presses.iter().enumerate())

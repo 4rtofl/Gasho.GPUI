@@ -13,10 +13,9 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
 use std::time::Duration;
 
-use g2rusl::tree::{NodeId, Press};
+use g2rusl::tree::{NodeId, Part, Press};
 use g2rusl::{Live, Now, Program, Refused, State, Tree};
 use gasho_gpui::reply_visual::cards::follow::Follow;
 use gasho_gpui::reply_visual::cards::layout;
@@ -90,8 +89,8 @@ struct Inner {
     /// Why the text could not go on.
     trouble: Option<String>,
     sent: bool,
-    /// The words that were sent, while the app that sent them runs.
-    sent_words: Option<Arc<str>>,
+    /// The button of `tree` it was sent from, while the app that sent it runs.
+    sent_from: Option<NodeId>,
     /// Why the message was not sent.
     error: Option<SharedString>,
     /// When its clocks went on last: none while they stand.
@@ -114,8 +113,8 @@ pub(in crate::ui) struct Card {
     pub(super) unfolded: RefCell<HashMap<usize, bool>>,
     /// By the part a drawing is, and which of its drawings.
     pub(super) chases: RefCell<HashMap<(NodeId, usize), Chase>>,
-    /// What the mouse went down on in a drawing.
-    pub(super) pressing: RefCell<Option<Press>>,
+    /// What the mouse went down on in a drawing, and the name of that.
+    pub(super) pressing: RefCell<Option<(SharedString, Press)>>,
     /// The fields that are written in, and what is pulled.
     pub(super) written: RefCell<HashMap<SharedString, Written>>,
     pub(super) pulled: RefCell<HashMap<SharedString, Pulled>>,
@@ -155,7 +154,7 @@ impl Card {
                 tree,
                 trouble: None,
                 sent: sent || kept.is_some_and(|kept| kept.sent),
-                sent_words: None,
+                sent_from: None,
                 error: None,
                 last: None,
             }),
@@ -259,10 +258,14 @@ impl Card {
         self.redraw(cx);
     }
 
-    /// Shows what changed outside it, such as a pull request.
+    /// Shows what changed outside it, such as a pull request: but in one a message was sent from, which stays as it was
+    /// sent.
     pub(super) fn tell(&self, cx: &mut App, tell: impl FnOnce(&mut Now)) {
         let changed = {
             let mut inner = self.inner.borrow_mut();
+            if inner.sent {
+                return;
+            }
             let (before, was) = (inner.now.clone(), inner.tree.clone());
             tell(&mut inner.now);
             if inner.now == before {
@@ -372,25 +375,42 @@ impl Card {
         }
     }
 
-    /// The words that were sent from it, where they are known.
-    pub(super) fn sent_words(&self) -> Option<Arc<str>> {
-        self.inner.borrow().sent_words.clone()
+    /// The button its message was sent from. Once the app was started again, which it was is known where there is one
+    /// alone.
+    pub(super) fn sent_from(&self) -> Option<NodeId> {
+        let inner = self.inner.borrow();
+        if !inner.sent || inner.sent_from.is_some() {
+            return inner.sent_from;
+        }
+        let mut sends = (0..)
+            .zip(&inner.tree.nodes)
+            .filter(|(_, node)| matches!(node.part, Part::Send(_)));
+        let first = sends.next();
+        first.filter(|_| sends.next().is_none()).map(|(id, _)| id)
     }
 
-    pub(super) fn sending(&self, words: Arc<str>) {
+    /// Its message is on its way from the button `from`, as the conversation shows it. It stays as it is from here on.
+    pub(super) fn sending(&self, from: NodeId) {
         let mut inner = self.inner.borrow_mut();
+        // What it shows may have changed since the conversation was drawn, and the button with it: back to what was
+        // pressed. Where a clock moved the drawings alone, they stay where they are.
+        if !layout::alike(&inner.drawn, &inner.tree) {
+            inner.tree = inner.drawn.clone();
+        }
         inner.sent = true;
-        inner.sent_words = Some(words);
+        inner.sent_from = Some(from);
         inner.error = None;
         inner.last = None;
     }
 
-    /// The message was not sent, for `why`: it can be sent again.
+    /// The message was not sent, for `why`: it can be sent again, and goes on.
     pub(super) fn not_sent(&self, why: impl Into<SharedString>) {
         let mut inner = self.inner.borrow_mut();
         inner.sent = false;
-        inner.sent_words = None;
+        inner.sent_from = None;
         inner.error = Some(why.into());
+        // One that stops here stays as it was, as in `tell`.
+        self.run(&mut inner).ok();
         // What was pulled is at its end: made anew, it is back at its start.
         self.pulled.borrow_mut().clear();
     }

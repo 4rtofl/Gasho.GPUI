@@ -48,6 +48,7 @@ use self::parts::{Palette, Ui};
 use super::anim::Motion;
 use super::conversation_pick::{Kind, Path};
 use super::detail::place;
+use super::icons::icon;
 use super::markdown_view::{Md, Reply};
 use super::reply_visuals::{JSON_COPIED_FOR, action, said};
 use super::theme::*;
@@ -208,6 +209,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
         columns: wide && !beside,
         narrow: width <= 400.,
         sent,
+        answered: Cell::default(),
         ids: RefCell::default(),
         counts: RefCell::default(),
     };
@@ -411,15 +413,29 @@ fn words_key(key: &str) -> String {
     format!("{key}-g2-words-open")
 }
 
-/// Under a card, as under a figure: why it stands, why a pull request is not read, where its numbers come from,
-/// 「文で見る」 and 「G2RUSL をコピー」.
+/// Under a card, as under a figure: what became of its message where no button of it says so, why it stands, why a pull
+/// request is not read, where its numbers come from, 「文で見る」 and 「G2RUSL をコピー」.
 fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
     let (md, reply, key) = (ui.md, ui.reply, ui.key);
     let open = reply.detail.toggled.contains(&words_key(key));
     let copied = md.copied == Some(key);
     let trouble = (ui.card.trouble()).map(|why| ("g2-trouble", format!("この値では続けられません。{why}")));
     let live = (ui.card.live.trouble.get()).map(|why| ("g2-live", why.to_owned()));
-    let troubles = trouble.into_iter().chain(live).map(|(selector, why)| {
+    let unsaid = !ui.answered.get();
+    let sent = (unsaid && ui.sent).then(|| {
+        ui.mark(div(), "g2-sent")
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .text_color(rgb(EMERALD))
+            .child(icon("check", 14., rgb(EMERALD)))
+            .child(send::SENT)
+    });
+    let error = (ui.card.error())
+        .filter(|_| unsaid && !ui.sent)
+        .map(|why| ("g2-error", why.to_string()));
+    let troubles = (error.into_iter().chain(trouble).chain(live)).map(|(selector, why)| {
         div()
             .debug_selector(move || selector.into())
             .w_full()
@@ -437,6 +453,7 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
         .gap_y(px(4.))
         .text_size(px(11.5))
         .text_color(MUTED_FG())
+        .children(sent)
         .children(troubles)
         .children(root.source.as_ref().map(|source| {
             let source = format!("出どころ：{source}");

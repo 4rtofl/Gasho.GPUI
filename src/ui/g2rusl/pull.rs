@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use egpui::motion::{Easing, Tween};
+use g2rusl::tree::NodeId;
 use gpui::{
     App, Bounds, Context, DispatchPhase, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, SharedString, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::*,
@@ -41,8 +42,8 @@ const ON_DONE: u32 = 0x0a0a0a;
 /// What is pulled to send, kept as long as its card is.
 pub(super) struct Pulled {
     track: Entity<Track>,
-    /// What it sends: the words shown now.
-    text: Rc<RefCell<Arc<str>>>,
+    /// The button it is now, and what it sends: the words shown now.
+    sends: Rc<RefCell<(NodeId, Arc<str>)>>,
 }
 
 impl Pulled {
@@ -53,20 +54,20 @@ impl Pulled {
     }
 }
 
-/// It, as a card is drawn with it. `act` sends the words it is given.
+/// It, as a card is drawn with it. `act` sends the words of the button it is given.
 #[derive(IntoElement)]
-pub(super) struct Pull<F: Fn(&Card, &Arc<str>, &mut App) + 'static> {
+pub(super) struct Pull<F: Fn(&Card, NodeId, &Arc<str>, &mut App) + 'static> {
     pub(super) card: Rc<Card>,
     pub(super) id: SharedString,
     pub(super) label: SharedString,
-    pub(super) text: Arc<str>,
+    pub(super) sends: (NodeId, Arc<str>),
     pub(super) sent: bool,
     pub(super) enabled: bool,
     pub(super) colors: Palette,
     pub(super) act: F,
 }
 
-impl<F: Fn(&Card, &Arc<str>, &mut App) + 'static> RenderOnce for Pull<F> {
+impl<F: Fn(&Card, NodeId, &Arc<str>, &mut App) + 'static> RenderOnce for Pull<F> {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let is = Is {
             label: format!("引いて、{}", self.label).into(),
@@ -74,20 +75,20 @@ impl<F: Fn(&Card, &Arc<str>, &mut App) + 'static> RenderOnce for Pull<F> {
             enabled: self.enabled,
             colors: self.colors,
         };
-        let kept = (self.card.pulled.borrow().get(&self.id)).map(|pulled| (pulled.track.clone(), pulled.text.clone()));
-        if let Some((track, text)) = kept {
-            text.replace(self.text);
+        let kept = (self.card.pulled.borrow().get(&self.id)).map(|pulled| (pulled.track.clone(), pulled.sends.clone()));
+        if let Some((track, sends)) = kept {
+            sends.replace(self.sends);
             track.update(cx, |track, cx| track.set(is, cx));
             return track;
         }
-        let text = Rc::new(RefCell::new(self.text));
-        let (card, words, act) = (Rc::downgrade(&self.card), text.clone(), Rc::new(self.act));
+        let sends = Rc::new(RefCell::new(self.sends));
+        let (card, now, act) = (Rc::downgrade(&self.card), sends.clone(), Rc::new(self.act));
         let send = move |cx: &mut App| {
-            let (card, text, act) = (card.clone(), words.borrow().clone(), act.clone());
+            let (card, (node, text), act) = (card.clone(), now.borrow().clone(), act.clone());
             // Once the track is done with what it was pulled by: this changes it.
             cx.defer(move |cx| {
                 if let Some(card) = card.upgrade() {
-                    act(&card, &text, cx);
+                    act(&card, node, &text, cx);
                 }
             });
         };
@@ -101,7 +102,7 @@ impl<F: Fn(&Card, &Arc<str>, &mut App) + 'static> RenderOnce for Pull<F> {
         });
         let pulled = Pulled {
             track: track.clone(),
-            text,
+            sends,
         };
         self.card.pulled.borrow_mut().insert(self.id, pulled);
         track
