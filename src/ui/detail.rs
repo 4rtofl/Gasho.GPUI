@@ -4570,6 +4570,27 @@ mod motion_tests {
         assert_eq!(Glide::new(px(-5.), px(-5.), start).at(start), (px(-5.), false));
     }
 
+    // A diagram takes the place of its text on its way (4rtofl/Gasho.Epic#1278).
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[test]
+    fn a_glide_goes_on_from_where_the_transcript_is_put_and_is_there_in_time() {
+        let start = Instant::now();
+        let glide = Glide::new(px(0.), px(-5000.), start);
+        for part in [0.1, 0.5, 0.9] {
+            let now = start + glide.duration.mul_f32(part);
+            let at = glide.at(now).0 + px(30.);
+            let on = glide.go_on(at, px(-5520.), now);
+            assert!(
+                (on.at(now).0 - at).abs() < px(0.1),
+                "{part}: {:?} for {at:?}",
+                on.at(now)
+            );
+            let soon = on.at(now + 5 * MS).0;
+            assert!(px(-5520.) < soon && soon < at, "{part}: {soon:?} from {at:?}");
+            assert_eq!(on.at(start + glide.duration), (px(-5520.), false));
+        }
+    }
+
     #[test]
     fn a_glide_scrolls_the_transcript_frame_by_frame_until_it_is_there_or_scrolled_elsewhere() {
         let scroll = ScrollHandle::new();

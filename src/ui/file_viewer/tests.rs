@@ -2801,13 +2801,58 @@ mod window {
         }
     }
 
+    /// One whose text is much higher than it is as it is drawn.
+    fn many() -> String {
+        let arrows: String = (0..60).map(|i| format!("  A --> B{i}\n")).collect();
+        format!("flowchart LR\n{arrows}")
+    }
+
+    // The conversation gets shorter than where it was scrolled to.
+    #[test]
+    fn the_conversation_glides_on_as_a_diagram_lower_than_its_text_is_drawn_at_its_end() {
+        const ROW: usize = 5;
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, &many()));
+        // There is room to see where the text begins.
+        cx.simulate_resize(size(px(1400.), px(1800.)));
+        said_around(&root, cx, 60, &fenced(&many()), 0);
+        redraw(&root, cx);
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        // Its text again, until it is read.
+        for _ in 0..2 {
+            draw_once(&root, cx, |root| {
+                let detail = root.detail_mut().unwrap();
+                detail.file_viewing.fences = Fences::default();
+                detail.scroll_to_bottom();
+            });
+        }
+        assert!(!drawn(cx, "diagram-picture"));
+        let high = scroll.max_offset().y;
+        let now = cx.executor().now();
+        draw_once(&root, cx, |root| {
+            root.detail_mut().unwrap().scroll_to_sent(ROW, now, false);
+        });
+        cx.executor().advance_clock(Duration::from_millis(50));
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-picture"));
+        assert!(
+            scroll.max_offset().y < high - px(300.),
+            "{:?} of {high:?}",
+            scroll.max_offset().y
+        );
+        for _ in 0..3 {
+            cx.executor().advance_clock(Duration::from_millis(400));
+            redraw(&root, cx);
+        }
+        let row = scroll.bounds_for_item(ROW).expect("a row").top() + scroll.offset().y;
+        let from = row - scroll.bounds().top() - px(16.);
+        assert!(from.abs() < px(1.), "{from:?} from it");
+    }
+
     // Its text may be much higher than it is: the diagram asked for went out of view above.
     #[test]
     fn a_diagram_shown_again_from_under_its_text_is_in_view() {
-        fn many() -> String {
-            let arrows: String = (0..60).map(|i| format!("  A --> B{i}\n")).collect();
-            format!("flowchart LR\n{arrows}")
-        }
         let hub = hub(&[]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, &many()));
@@ -2947,6 +2992,62 @@ mod window {
             let notice = root.detail_ref()?.notice.as_ref()?;
             Some(notice.to_string())
         })
+    }
+
+    // The message box, which says it, is not there.
+    #[test]
+    fn what_came_of_saving_a_diagram_of_a_session_that_ended_is_said_in_its_conversation() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        replied(&root, cx, &fenced(FLOW));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let machine = json!({"id": "m1", "name": "box", "connected": true, "sessions": []});
+            live.machines.list = vec![serde_json::from_value::<MachineInfo>(machine).expect("a machine")].into();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "diagram-saved"));
+        click(&root, cx, "diagram-save");
+        picked(&root, cx);
+        assert!(drawn(cx, "diagram-saved"));
+    }
+
+    /// What the conversation says went wrong.
+    fn error(root: &Entity<Root>, cx: &VisualTestContext) -> Option<String> {
+        root.read_with(cx, |root, _| {
+            let error = root.detail_ref()?.error.as_ref()?;
+            Some(error.to_string())
+        })
+    }
+
+    // What went wrong with the one before reads as of this one.
+    #[test]
+    fn a_diagram_saved_in_the_panel_leaves_nothing_said_of_the_one_before() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        replied(&root, cx, &fenced(FLOW));
+        click(&root, cx, "diagram-save");
+        let nowhere = std::env::temp_dir().join(format!("gasho-diagram-{}-none/a.png", std::process::id()));
+        cx.simulate_new_path_selection(|_| Some(nowhere.clone()));
+        redraw(&root, cx);
+        let failed = error(&root, cx).expect("it could not be saved");
+        assert!(failed.starts_with("保存できませんでした: "), "{failed}");
+        root.update(cx, |root, cx| root.saving_diagram(true, cx));
+        assert_eq!(error(&root, cx), None);
+
+        root.update(cx, |root, cx| {
+            root.detail_mut().unwrap().error = Some("送れませんでした。".into());
+            root.saving_diagram(true, cx);
+        });
+        assert_eq!(
+            error(&root, cx).as_deref(),
+            Some("送れませんでした。"),
+            "it is of something else"
+        );
     }
 
     // The conversation lies under the Viewer.
