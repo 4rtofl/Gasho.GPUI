@@ -2683,7 +2683,8 @@ mod home_window_tests {
         let (root, cx) = home(&mut app, true);
         cx.simulate_resize(size(px(1280.), px(3000.)));
         card_height(&root, cx, "idle");
-        cx.simulate_click(card(cx, "home-card-s1").center(), gpui::Modifiers::none());
+        let at = card(cx, "home-card-s1").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
         assert!(root.read_with(
             cx,
             |root, _| matches!(&root.screen, Screen::Connected(live) if !home_shown(live))
