@@ -927,6 +927,10 @@ impl Glide {
         self.to
     }
 
+    pub(super) fn put(&self) -> Pixels {
+        self.put
+    }
+
     /// What is above where it goes to got another height: it goes on from `at`, where the transcript is put at `now`, `to`
     /// where that is by then, in the time it has left.
     pub(super) fn go_on(self, at: Pixels, to: Pixels, now: Instant) -> Self {

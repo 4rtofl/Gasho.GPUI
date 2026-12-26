@@ -346,10 +346,14 @@ fn drawn(
     (body, tools(fence, source, drawing, !fences.saving, md))
 }
 
-/// What the conversation of `detail` says came of saving a diagram.
+/// What the conversation of `detail` says came of saving a diagram, until that is closed or gives way to something else.
 pub(in crate::ui) fn saved(detail: &Detail) -> Option<AnyElement> {
-    let said = detail.file_viewing.fences.said.as_ref()?;
-    Some(outcome(said).into_any_element())
+    let saved = detail.file_viewing.fences.said.as_ref()?;
+    let is_said = match saved {
+        Ok(said) => detail.notice.as_ref() == Some(said),
+        Err(why) => detail.error.as_ref() == Some(why),
+    };
+    is_said.then(|| outcome(saved).into_any_element())
 }
 
 /// Keeps what is read of a text where it is as a block above it, or one it is in, is shown another way: drawn before
@@ -383,10 +387,15 @@ pub(in crate::ui) fn hold(detail: &Detail, within: Option<&ScrollHandle>) -> Any
             })
         },
         move |_, is_going_on, _, cx| {
-            // The text placed since may end before where it was put: it is at its end then, which is no reason to stop.
-            if is_going_on && let Some(glide) = gliding.get() {
+            // The text placed since may end before where it was put: it is at its end then, which is no reason to stop, as
+            // it is that something else scrolled it.
+            let at = glided.offset().y;
+            if is_going_on
+                && let Some(glide) = gliding.get()
+                && at == glide.put().clamp(-glided.max_offset().y, px(0.))
+            {
                 let time = cx.background_executor().now();
-                gliding.set(Some(glide.go_on(glided.offset().y, glide.to(), time)));
+                gliding.set(Some(glide.go_on(at, glide.to(), time)));
             }
         },
     )
