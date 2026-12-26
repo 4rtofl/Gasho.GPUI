@@ -155,7 +155,9 @@ pub(in crate::ui) fn theme_card(_: &Page, _: &Context<Root>) -> Option<Div> {
     None
 }
 
-pub(in crate::ui) const THEME_WORDS: &str = "";
+pub(in crate::ui) fn theme_words() -> String {
+    String::new()
+}
 
 /// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it.
 pub(in crate::ui) fn plugin_status(
@@ -165,6 +167,23 @@ pub(in crate::ui) fn plugin_status(
 ) -> Vec<(String, Tone)> {
     let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
     status(note.as_deref())
+}
+
+/// 設定 › 表示 has no languages to pick from (no display-language).
+pub(in crate::ui) fn language_card(_: &Page, _: &Context<Root>) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn language_words() -> String {
+    String::new()
+}
+
+pub(in crate::ui) fn language_field(_: &Root) -> Option<&Entity<TextInput>> {
+    None
+}
+
+pub(in crate::ui) fn leave_language_field(_: &Root, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
 }
 
 /// The sidebar's items are rows with their names (no sidebar-tiles), whatever `gpui.json` says…

@@ -7,6 +7,7 @@
 //! this device: gasho-hub is told nothing. Until one is picked, the theme plugin enabled on gasho-hub is followed.
 
 use gasho_gpui::config::Config;
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{PluginEntry, PluginInfo, Tone};
 use gpui::{AnyElement, Context, Div, FontWeight, Role, div, prelude::*, px, relative};
 
@@ -36,6 +37,12 @@ pub(in crate::ui) fn in_use(picked: Option<BuiltinTheme>, plugins: &[PluginInfo]
     picked.unwrap_or_else(|| BuiltinTheme::of_plugins(plugins))
 }
 
+/// What 「設定を探す」 finds the card by, besides the words of 「表示」.
+pub(in crate::ui) fn words() -> String {
+    let names = BuiltinTheme::ALL.map(BuiltinTheme::name);
+    format!("{} {}", i18n::text("settings-theme-words"), names.join(" "))
+}
+
 /// The card, first in 「表示」.
 pub(in crate::ui) fn card(page: &Page, cx: &Context<Root>) -> Div {
     let in_use = in_use(page.picked_theme, &page.live.machines.plugins);
@@ -47,14 +54,8 @@ pub(in crate::ui) fn card(page: &Page, cx: &Context<Root>) -> Div {
         .children(BuiltinTheme::ALL.map(|theme| choice(theme, theme == in_use, page, cx)));
     headed(
         KEY.to_owned(),
-        (Some("palette"), "テーマ"),
-        Some(
-            concat!(
-                "画面全体の配色です。選ぶまでは、有効にしているテーマのプラグインの配色になります。",
-                "この端末だけの設定です。"
-            )
-            .into(),
-        ),
+        (Some("palette"), i18n::text("settings-theme").into()),
+        Some(i18n::text("settings-theme-description").into()),
         None,
         notes(error(page.settings.theme_error.as_ref())),
         page.settings,
@@ -193,7 +194,7 @@ impl Root {
         self.settings.theme_error = self
             .save_config(|saved| saved.picked_theme = Some(theme.id().to_owned()))
             .err()
-            .map(|e| format!("テーマを保存できませんでした。{e}").into());
+            .map(|e| i18n::text_with("settings-theme-not-saved", [("error", e.into())]).into());
         cx.notify();
     }
 }

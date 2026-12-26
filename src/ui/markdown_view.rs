@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gasho_gpui::github_refs::{self, Paragraph, Reading};
+use gasho_gpui::i18n;
 use gasho_gpui::markdown::{self, Alignment, Block, Inline, List, Table};
 use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::reply_visual;
@@ -508,7 +509,11 @@ impl Md<'_> {
         let caption = figure.inside(format!("{key}-caption"), Kind::Block);
         let scale = self.scale;
         let copied = self.copied == Some(key);
-        let label = if copied { "コピーしました" } else { "コピー" };
+        let label = SharedString::from(if copied {
+            i18n::text("conversation-copied")
+        } else {
+            i18n::text("conversation-copy")
+        });
         let copy = {
             let (copy, key, code) = (self.copy_code.clone(), key.to_owned(), code.to_owned());
             move |_: &mut Window, cx: &mut App| copy(&key, &code, cx)
@@ -541,10 +546,10 @@ impl Md<'_> {
             )
             .child(
                 self.piece(
-                    StyledText::new(label),
+                    StyledText::new(label.clone()),
                     Mark::new(
                         format!("{key}-copy-label"),
-                        label.into(),
+                        label,
                         caption.inside(format!("{key}-copy"), Kind::IconButton),
                         Copied::Drawn,
                     )

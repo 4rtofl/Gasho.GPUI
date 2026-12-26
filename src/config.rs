@@ -105,6 +105,11 @@ pub struct Config {
     /// logout, as the sidebar is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ctrl_enter_send: bool,
+    /// The language picked in 「言語」 of 設定 › 表示 of Gasho Canary, by its tag ([`crate::i18n::Language::tag`]; the trial
+    /// feature display-language, 4rtofl/Gasho.Epic#1286); absent, the OS's is followed. One the app does not offer is kept
+    /// as it is, and the OS's followed meanwhile. Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 /// How the panels beside a session were left showing what they show; absent, as a computer's gasho-web shows it first.

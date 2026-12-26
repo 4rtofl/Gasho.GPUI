@@ -5,10 +5,11 @@
 // Opens the web's Gasho Canary (web.ts) in Chromium at the size of an iPhone, with a gashoHost of Node.js's and a
 // stand-in for gasho-hub (web-host.ts), and checks what 4rtofl/Gasho.GPUI#828 says of it: it registers, connects, tells
 // the list of sessions, connects again after a cut and not once its token is refused, and starts only with a gashoHost
-// it knows; for 4rtofl/Gasho.GPUI#846, that it draws the view of a plugin's daemon part; and, for 4rtofl/Gasho.GPUI#868,
-// that its notifications show while the page is not seen, and that the page is asked to allow them as they are turned on,
-// and as the app opens with them on. It is worked with the keyboard, taps and the mouse, as a person would. What each
-// check showed is kept as a picture.
+// it knows; for 4rtofl/Gasho.GPUI#846, that it draws the view of a plugin's daemon part; and, for
+// 4rtofl/Gasho.GPUI#868, that its notifications show while the page is not seen, and that the page is asked to allow
+// them as they are turned on, and as the app opens with them on; and, for 4rtofl/Gasho.GPUI#687, that it is in the
+// browser's language. It is worked with the keyboard, taps and the mouse, as a person would. What each check showed is
+// kept as a picture.
 //
 //   node scripts/check-web.ts [--web dist/web] [--out dist/web-shots] [--size 402x874] [--scale 1] [--only pair,sessions]
 //
@@ -152,9 +153,9 @@ interface Opened {
 /** What a check opened, for what it shows and says once it ends: the checks run at the same time. */
 type Of = (opened: Opened) => void;
 
-/** Opens the page with a gashoHost of this version that kept `config`. */
-async function open(of: Of, config: unknown, version = 1): Promise<Opened> {
-  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(args.scale), isMobile: true, hasTouch: true, locale: "ja-JP" });
+/** Opens the page in a browser set to `locale`, with a gashoHost of this version that kept `config`. */
+async function open(of: Of, config: unknown, { version = 1, locale = "ja-JP" } = {}): Promise<Opened> {
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: Number(args.scale), isMobile: true, hasTouch: true, locale });
   const page = (await context.newPage()) as Page;
   const told: Told = { ready: 0, failed: [], saved: [], badge: [], notices: [], allows: 0, broken: [], console: [] };
   const sockets = new Map<number, HostSocket>();
@@ -224,9 +225,9 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 /** Opens the page and waits until its first screen is drawn. */
-async function opened(of: Of, config: unknown): Promise<Opened> {
+async function opened(of: Of, config: unknown, locale?: string): Promise<Opened> {
   const at = Date.now();
-  const { page, told } = await open(of, config);
+  const { page, told } = await open(of, config, { locale });
   await until(told, "the first screen is drawn", () => told.ready > 0 || told.failed.length > 0, 60_000);
   assert.deepEqual(told.failed, []);
   told.console.push(`the first screen in ${Date.now() - at} ms`);
@@ -314,9 +315,13 @@ async function see(page: Page, seen: boolean): Promise<void> {
 /** The switch of 「この端末に通知する」, at the end of the first card of 「通知」. */
 const NOTIFY_SWITCH: [number, number] = [width - 51, 195];
 
-/** Opens 「通知」 of the settings from the home: the sidebar, 「設定」 and 「通知」. */
-async function openNotifySettings(page: Page): Promise<void> {
-  for (const [x, y] of [[28, 24], [62, 234], [width / 2, 280]]) {
+/** What is tapped to open the settings from the home: the sidebar and 「設定」. */
+const TO_SETTINGS = [[28, 24], [62, 234]];
+/** 「通知」 in the settings' list. */
+const NOTIFY = [width / 2, 280];
+
+async function tapEach(page: Page, places: number[][]): Promise<void> {
+  for (const [x, y] of places) {
     await page.touchscreen.tap(x, y);
     await page.waitForTimeout(1000);
   }
@@ -325,7 +330,7 @@ async function openNotifySettings(page: Page): Promise<void> {
 const checks: Record<string, (of: Of) => Promise<void>> = {
   // 完了の条件 7
   async version(of) {
-    const { page, told } = await open(of, null, 2);
+    const { page, told } = await open(of, null, { version: 2 });
     await until(told, "failed is told", () => told.failed.length > 0);
     assert.match(told.failed[0], /version/);
     await page.waitForTimeout(1000);
@@ -497,7 +502,7 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     await until(told, "it connects", () => hub.connections.length === 1);
     await page.waitForTimeout(1000);
     assert.equal(told.allows, 0, "not asked as the app opens with them off");
-    await openNotifySettings(page);
+    await tapEach(page, [...TO_SETTINGS, NOTIFY]);
     /** Presses the switch, and gives the screen once it is `on`. */
     const turn = async (on: boolean) => {
       const saved = told.saved.length;
@@ -531,6 +536,28 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     assert.ok(on.equals(await turn(true)));
     assert.equal(told.allows, 2);
     await hub.close();
+  },
+
+  // 4rtofl/Gasho.GPUI#687 の完了の条件 4 と 5
+  async language(of) {
+    /** The settings' list, whose row 「表示」 is in the language the app is in. */
+    const list = async (locale: string, language?: string) => {
+      const phone = device();
+      const hub = await hubOf(phone);
+      const { page, told } = await opened(of, { server: hub.url, ...phone, language }, locale);
+      await until(told, "it connects", () => hub.connections.length === 1);
+      await page.waitForTimeout(1000);
+      await tapEach(page, TO_SETTINGS);
+      await shot(page, `language-${language ?? "none"}-${locale}`);
+      const drawn = await page.screenshot({});
+      await page.close();
+      await hub.close();
+      return drawn;
+    };
+    const japanese = await list("ja-JP");
+    const english = await list("ja-JP", "en");
+    assert.ok(!english.equals(japanese), "the language picked is used, whatever the browser's");
+    assert.ok((await list("en-US")).equals(english), "the browser's is used until one is picked");
   },
 };
 

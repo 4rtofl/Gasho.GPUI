@@ -59,6 +59,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | add-repo | Canary だけのモジュール（`ui/sidebar/add_repo.rs`） | サイドバーの「リポジトリを追加」のボタンとパネル（登録・clone・読めないリポジトリの登録の解除）と、worktree の行のメニューの「登録を外す…」。「リポジトリの登録」のダイアログは開かない |
 | week-pace | Canary だけのモジュール（`ui/week_pace.rs`） | セッションのフッターの詳しい表示の、週の上限の棒の縦線（今が週のどこか）と「現在：7日中3日目」 |
 | theme-setting | Canary だけのモジュール（`ui/settings/themes.rs`・`ui/theme/builtin.rs`） | 設定の「表示」の「テーマ」（Gasho（標準）・ayu Dark・VS Code Dark 2026）。テーマのプラグインの値は画面の色に当てない |
+| display-language | Canary だけのモジュール（`ui/settings/language.rs`）・選べる言語の並び `LANGUAGES` | 設定の「表示」の「言語」（日本語・英語・OS の設定に合わせる）。画面の文は `locales/<言語>/` の訳のファイルから引き、Gasho はいつも日本語 |
 | sidebar-tiles | Canary だけのモジュール（`ui/sidebar/tiles.rs`・`ui/settings/item_look.rs`） | サイドバーの上の項目を、アイコンだけのタイルで出す設定（設定 › サイドバーの「サイドバーの項目の表示」）と、そのタイル |
 | sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
 | unified-accounts | 定数 `UNIFIED_ACCOUNTS` | working server ごとにまとめたアカウントの一覧 |

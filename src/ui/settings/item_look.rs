@@ -41,7 +41,7 @@ pub(in crate::ui) fn card(sidebar: &SidebarState, settings: &Settings, cx: &Cont
         .child(choice(true, tiles, settings, cx));
     headed(
         KEY.to_owned(),
-        (Some("panel-left"), "サイドバーの項目の表示"),
+        (Some("panel-left"), "サイドバーの項目の表示".into()),
         Some("サイドバーの上の、ホームから設定までの項目の出し方です。この端末だけの設定です。".into()),
         None,
         notes(error(sidebar.tiles.error.as_ref())),

@@ -144,6 +144,7 @@ use gasho_gpui::file_text::{decode_base64, is_svg};
 use gasho_gpui::folders::{daemon_at_least, folder_choices, repo_folder_name};
 use gasho_gpui::github_refs::Reading;
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, form_account, launch_account, launch_agent};
 use gasho_gpui::model::{self, OwnSwitch};
@@ -2652,10 +2653,20 @@ pub struct Root {
     /// The theme picked in 「表示」, drawn with whichever theme plugin is enabled; none until one is (theme-setting).
     #[cfg(feature = "canary")]
     picked_theme: Option<theme::builtin::BuiltinTheme>,
+    /// 「言語」 in 「表示」: the language set, and the one looked at (display-language).
+    #[cfg(feature = "canary")]
+    language: settings::language::Picker,
     window_active: bool,
     /// The app's own updates.
     updates: app_update::Updates,
     parts: parts::Parts,
+}
+
+/// The language the screens open in, on an OS set to `os`: the one picked, as the settings kept it, or else the OS's, among
+/// those this app offers (Gasho Japanese alone: display-language).
+fn language_at_start(saved: Option<&config::Config>, os: Option<&str>) -> &'static i18n::Language {
+    let picked = saved.and_then(|c| c.language.as_deref());
+    i18n::resolve(&gasho_gpui::trial::LANGUAGES, picked, os)
 }
 
 impl Root {
@@ -2681,6 +2692,11 @@ impl Root {
             .clamp(config::CHAT_TEXT_MIN, config::CHAT_TEXT_MAX);
         let notify = saved.as_ref().and_then(|c| c.notify.clone()).unwrap_or_default();
         let ctrl_enter_send = saved.as_ref().is_some_and(|c| c.ctrl_enter_send);
+        // Before anything of the screens is made: a field keeps the placeholder it is made with.
+        let os_language = i18n::os_language();
+        i18n::use_language(language_at_start(saved.as_ref(), os_language.as_deref()));
+        #[cfg(feature = "canary")]
+        let language = settings::language::Picker::new(saved.as_ref(), os_language, cx);
         let settings = settings::Settings::opened(saved.as_ref().map_or(&[], |c| &c.settings_open));
         let home_tiles = home::TileOrder::new(saved.as_ref().map_or(&[], |c| &c.home_tile_order), cx);
         let tab_sort = session_tabs::TabSort::new(saved.as_ref().map(|c| c.tab_order.clone()).unwrap_or_default());
@@ -2887,6 +2903,8 @@ impl Root {
             ctrl_enter_send,
             #[cfg(feature = "canary")]
             picked_theme,
+            #[cfg(feature = "canary")]
+            language,
             window_active: window.is_window_active(),
             updates: app_update::Updates::of_this_build(back),
             parts: parts::Parts::new(cx),
@@ -6795,6 +6813,8 @@ impl Root {
             ctrl_enter_send: self.ctrl_enter_send,
             #[cfg(feature = "canary")]
             picked_theme: self.picked_theme,
+            #[cfg(feature = "canary")]
+            language: &self.language,
             settings: &self.settings,
             inputs: &self.inputs,
             narrow: self.sidebar.narrow,
@@ -7278,6 +7298,7 @@ impl Root {
         let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
+            .chain(trial::language_field(self).filter(move |_| unobscured))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
             .chain(trial::plugin_settings_fields(self).filter(move |_| self.palette.is_none()))
             .chain(self.accounts.inputs().filter(move |_| unobscured))
@@ -7460,6 +7481,7 @@ impl Root {
                     cx.notify();
                 }
             }
+            "escape" if trial::leave_language_field(self, window, cx) => {}
             "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {
                 self.write_heading_tabbed(window, cx)
             }
@@ -9743,6 +9765,7 @@ mod tests {
                             reactions_last: None,
                             session_header_hidden: false,
                             ctrl_enter_send: false,
+                            language: None,
                         },
                     )
                     .unwrap();
@@ -10102,6 +10125,9 @@ mod tests {
             ctrl_enter_send: false,
             #[cfg(feature = "canary")]
             picked_theme: None,
+            // On an OS in Japanese.
+            #[cfg(feature = "canary")]
+            language: settings::language::Picker::new(None, Some("ja-JP".into()), cx),
             window_active: false,
             updates: app_update::Updates::default(),
             parts: parts::Parts::new(cx),

@@ -14,6 +14,7 @@ use std::time::Duration;
 use egpui::{SidebarLook, UnfoldAccordion, UnfoldAccordionItem, UnfoldAccordionVariant};
 use gasho_gpui::bulk_update;
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
+use gasho_gpui::i18n;
 use gasho_gpui::model;
 use gasho_gpui::motion::Spring;
 use gasho_gpui::notify;
@@ -53,6 +54,8 @@ mod heading_tests;
 #[cfg(feature = "canary")]
 pub(super) mod item_look;
 mod items;
+#[cfg(feature = "canary")]
+pub(super) mod language;
 mod nav;
 #[cfg(feature = "canary")]
 pub(super) mod themes;
@@ -87,10 +90,10 @@ enum Section {
 
 impl Section {
     /// Its icon and title.
-    fn heading(self) -> (Option<&'static str>, &'static str) {
+    fn heading(self) -> (Option<&'static str>, SharedString) {
         let (glyph, title) = match self {
-            Self::Text => ("type", "会話の文字の大きさ"),
-            Self::Agent => return (None, "既定のエージェント"),
+            Self::Text => return (Some("type"), i18n::text("settings-text-size").into()),
+            Self::Agent => return (None, "既定のエージェント".into()),
             Self::Model => ("cpu", "Claude Code の既定のモデル"),
             Self::Effort => ("gauge", "Claude Code の既定の Effort"),
             Self::Codex => ("cpu", "Codex の既定のモデルと Effort"),
@@ -104,48 +107,46 @@ impl Section {
             Self::CtrlEnterSend => ("keyboard", "Ctrl+Enter で送信する"),
             Self::Versions => ("info", "バージョン"),
         };
-        (Some(glyph), title)
+        (Some(glyph), title.into())
     }
 
     /// What the 「i」 beside its title says, last whether it is of this device alone or the same on every one: nothing of
     /// the versions, nor of what the agents' categories have cards of their own for ([`claude_cards`]).
-    fn says(self) -> Option<&'static str> {
-        match self {
-            Self::Text => Some(concat!(
-                "セッション画面の会話の文字です。入力欄の文字は変わりません。",
-                "この端末だけの設定です。"
-            )),
-            Self::Notify => Some(concat!(
+    fn says(self) -> Option<SharedString> {
+        let says = match self {
+            Self::Text => return Some(i18n::text("settings-text-size-description").into()),
+            Self::Notify => concat!(
                 "Gasho が動いているあいだ、セッションの名前と通知の種類だけを OS の通知で出します。会話の中身は出しません。",
                 "Gasho を前面に出しているあいだは、この端末には通知しません。この端末だけの設定です。"
-            )),
-            Self::Home => Some(concat!(
+            ),
+            Self::Home => concat!(
                 "ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。",
                 "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。どの端末でも同じです。"
-            )),
-            Self::Headings => Some(concat!(
+            ),
+            Self::Headings => concat!(
                 "サイドバーの worktree の分け方「手で決めた状態」の見出しです。",
                 "サイドバーの worktree の一覧の ▤ のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
                 "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
                 "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
                 "どの端末でも同じです。"
-            )),
-            Self::SidebarItems => Some(concat!(
+            ),
+            Self::SidebarItems => concat!(
                 "ドラッグか ↑↓ で並べ替えます。プラグインが足した項目は、スイッチを切るとサイドバーから隠れ、",
                 "「設定」の上の「その他のツール」から開けます。どの端末でも同じです。"
-            )),
-            Self::CtrlEnterSend => Some(concat!(
+            ),
+            Self::CtrlEnterSend => concat!(
                 "オンのときは、入力欄で Enter は改行になり、Ctrl+Enter（macOS は ⌘+Enter）で送信します。",
                 "オフのときは、Enter で送信し、Shift+Enter で改行します。この端末だけの設定です。"
-            )),
+            ),
             Self::Agent
             | Self::Model
             | Self::Effort
             | Self::Codex
             | Self::Antigravity
             | Self::Qwen
-            | Self::Versions => None,
-        }
+            | Self::Versions => return None,
+        };
+        Some(says.into())
     }
 }
 
@@ -436,7 +437,7 @@ impl Root {
         let path = self.path.as_ref().map_err(Clone::clone)?;
         let mut saved = config::load(path)
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
+            .ok_or_else(|| i18n::text("settings-file-missing").into_owned())?;
         update(&mut saved);
         config::save(path, &saved).map_err(|e| e.to_string())
     }
@@ -449,7 +450,7 @@ impl Root {
         self.settings.text_error = self
             .save_config(|saved| saved.chat_text_size = (size != CHAT_TEXT_DEFAULT).then_some(size))
             .err()
-            .map(|e| format!("文字の大きさを保存できませんでした。{e}").into());
+            .map(|e| i18n::text_with("settings-text-size-not-saved", [("error", e.into())]).into());
         cx.notify();
     }
 
@@ -865,6 +866,9 @@ pub(super) struct Page<'a> {
     /// The theme picked on this device (theme-setting).
     #[cfg(feature = "canary")]
     pub(super) picked_theme: Option<super::theme::builtin::BuiltinTheme>,
+    /// The language set, and the one looked at (display-language).
+    #[cfg(feature = "canary")]
+    pub(super) language: &'a language::Picker,
     pub(super) settings: &'a Settings,
     pub(super) inputs: &'a [Entity<TextInput>],
     /// The window is narrower than [`super::sidebar::NARROW`].
@@ -953,6 +957,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
     }
     if wanted(Category::Display) {
         shown.extend(super::trial::theme_card(page, cx));
+        shown.extend(super::trial::language_card(page, cx));
         shown.push(accordion(
             Section::Text,
             div()
@@ -965,7 +970,11 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
                         .tabular_nums()
                         .child(format!("{size}px"))
                         .when(size == CHAT_TEXT_DEFAULT, |b| {
-                            b.child(div().text_color(MUTED_FG()).child("（標準）"))
+                            b.child(
+                                div()
+                                    .text_color(MUTED_FG())
+                                    .child(SharedString::from(i18n::text("settings-text-size-standard"))),
+                            )
                         })
                         .flex(),
                 )
@@ -1210,10 +1219,14 @@ struct ModelCard {
 /// How many columns the model cards are laid in on `page` (gasho-web's `grid-cols-[repeat(auto-fill,minmax(min(13rem,
 /// 100%),1fr))] gap-2`): as many 208px ones as the card's body has room for, 8px apart.
 fn card_columns(page: &Page) -> u16 {
+    (((body_width(page) + 8.) / 216.).floor() as u16).max(1)
+}
+
+/// The width of a card's body on `page`.
+fn body_width(page: &Page) -> f32 {
     let padding = if page.narrow { 32. } else { 64. };
     // The page's column (`max-w-3xl`), and the card's border and padding.
-    let body = page.width.min(768.) - padding - 34.;
-    (((body + 8.) / 216.).floor() as u16).max(1)
+    page.width.min(768.) - padding - 34.
 }
 
 /// What picking the card at an index does.
@@ -1819,15 +1832,14 @@ fn accordion(
 fn unbodied(section: Section, action: AnyElement, notes: Option<Div>, settings: &Settings, cx: &Context<Root>) -> Div {
     let (glyph, title) = section.heading();
     let key = (section as usize).to_string();
-    let says = section.says().map(SharedString::from);
-    headed(key, (glyph, title), says, Some(action), notes, settings, cx)
+    headed(key, (glyph, title), section.says(), Some(action), notes, settings, cx)
 }
 
 /// A card of the settings under its icon and its title, beside which an 「i」 `says` more of it: `action` beside them and
 /// `notes` under them. `key` names it and its action for the tests.
 fn headed(
     key: String,
-    (glyph, title): (Option<&'static str>, &'static str),
+    (glyph, title): (Option<&'static str>, SharedString),
     says: Option<SharedString>,
     action: Option<AnyElement>,
     notes: Option<Div>,
@@ -1835,7 +1847,7 @@ fn headed(
     cx: &Context<Root>,
 ) -> Div {
     let action_key = format!("settings-action-{key}");
-    let title = titled(&key, glyph, title.into(), says, settings, cx);
+    let title = titled(&key, glyph, title, says, settings, cx);
     div()
         .flex()
         .flex_col()
@@ -2317,7 +2329,7 @@ fn home_kinds_summary(kinds: &[String]) -> String {
 /// it is disabled, and the keys do not come to it.
 fn text_step(
     id: &'static str,
-    title: &'static str,
+    title: SharedString,
     glyph: (f32, f32),
     next: Option<u16>,
     settings: &Settings,
@@ -2371,7 +2383,7 @@ fn text_size_reset(settings: &Settings, cx: &Context<Root>) -> AnyElement {
             .cursor_pointer()
             .hover_now(|b| b.border_color(border_hover()))
             .child(icon("rotate-ccw", 14., FOREGROUND()))
-            .child("標準に戻す"),
+            .child(SharedString::from(i18n::text("settings-text-size-reset"))),
         &settings.stops.get("chat-text-reset", cx),
         BUTTON_KEYS,
         Some(act(cx, |this, _, cx| this.set_text_size(CHAT_TEXT_DEFAULT, cx))),
@@ -2396,7 +2408,7 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
                 .gap_3()
                 .child(text_step(
                     "chat-text-smaller",
-                    "小さくする",
+                    i18n::text("settings-text-size-smaller").into(),
                     (12., 16.),
                     (size > CHAT_TEXT_MIN).then(|| size - 1),
                     settings,
@@ -2412,7 +2424,7 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
                 ))
                 .child(text_step(
                     "chat-text-larger",
-                    "大きくする",
+                    i18n::text("settings-text-size-larger").into(),
                     (18., 28.),
                     (size < CHAT_TEXT_MAX).then(|| size + 1),
                     settings,
@@ -2429,7 +2441,12 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
                 .border_color(border())
                 .bg(BACKGROUND())
                 .p_4()
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child("見本"))
+                .child(
+                    div()
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child(SharedString::from(i18n::text("settings-text-size-sample"))),
+                )
                 .child(sample(settings.sample(), size, cx)),
         )
 }
@@ -2437,17 +2454,12 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
 /// A request, the tools Claude used for it (Read and Edit, in one fold, as in a session), and its answer, in bold, a
 /// block of code and a list (gasho-web's `SAMPLE`, `views/settings.tsx`).
 fn sample_entries() -> Vec<TranscriptEntry> {
-    let answer = [
-        "原因は、ボタンを押せなくする条件でした。メールアドレスの前後に**空白**が入っていると、形式が正しくないと判定されていました。",
-        "",
-        "```ts",
-        "const valid = EMAIL.test(email.trim());",
-        "```",
-        "",
-        "- 前後の空白を除いてから判定するように直しました",
-        "- `LoginForm` のテストを1件足しました",
-    ]
-    .join("\n");
+    let answer = format!(
+        "{}\n\n```ts\nconst valid = EMAIL.test(email.trim());\n```\n\n- {}\n- {}",
+        i18n::text("settings-sample-cause"),
+        i18n::text("settings-sample-trimmed"),
+        i18n::text("settings-sample-tested"),
+    );
     let read = serde_json::json!({ "file_path": "src/LoginForm.tsx" }).to_string();
     let edit = serde_json::json!({
         "file_path": "src/LoginForm.tsx",
@@ -2460,7 +2472,7 @@ fn sample_entries() -> Vec<TranscriptEntry> {
             "uuid": "sample-request",
             "ts": "2026-11-14T00:41:00.000Z",
             "role": "user",
-            "blocks": [{ "type": "text", "text": "ログインのボタンが押せないことがある。原因を調べて直して" }],
+            "blocks": [{ "type": "text", "text": i18n::text("settings-sample-request") }],
         },
         {
             "uuid": "sample-tools",
@@ -3144,7 +3156,7 @@ mod tests {
     #[test]
     fn the_home_notifications_say_they_ring_the_bells_of_the_sidebar_and_the_tabs() {
         assert_eq!(
-            Section::Home.says(),
+            Section::Home.says().as_deref(),
             Some(concat!(
                 "ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。",
                 "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。どの端末でも同じです。"
@@ -3992,7 +4004,7 @@ mod screen_tests {
     }
 
     /// The control the keys are at, by its id among the screen's.
-    fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+    pub(super) fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(|id| id.to_string()))
     }
 

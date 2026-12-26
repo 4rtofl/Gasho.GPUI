@@ -5,6 +5,7 @@
 //! Gasho's side of [`crate::trial`]: none of the trial features.
 
 use crate::automation::{PR_WORKTREE, UNREADABLE_TRIGGER};
+use crate::i18n::{JAPANESE, Language};
 use crate::state::{ANTIGRAVITY, CODEX, MachineInfo, QWEN};
 
 /// A chat's box (Just Chat) takes no files: a session's alone does ([`crate::attachment::allows_attachments`]).
@@ -63,6 +64,9 @@ pub const MODEL_CATALOG: bool = false;
 
 /// github-ref-cards:the numbers in a reply are not read: `#123` is text, and an address the link it was.
 pub const GITHUB_REF_CARDS: bool = false;
+
+/// display-language: the screens are in Japanese, whatever the OS's language and the one saved.
+pub static LANGUAGES: [&Language; 1] = [&JAPANESE];
 
 /// session-stopped-reaction: an automation that starts when a session stopped is one of an event not known…
 pub fn stopped_trigger(_state: Option<&str>) -> &'static str {

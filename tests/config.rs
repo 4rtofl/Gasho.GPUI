@@ -31,6 +31,7 @@ fn paired() -> Config {
         reactions_last: None,
         session_header_hidden: false,
         ctrl_enter_send: false,
+        language: None,
         notify: None,
         panel_flags: Default::default(),
         server: "http://127.0.0.1:7742".into(),
@@ -241,6 +242,35 @@ fn saves_ctrl_enter_send_and_reads_old_configs() {
     let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(json["ctrlEnterSend"], true);
     assert_eq!(config::load(&path).unwrap(), Some(on));
+}
+
+// 「言語」 of 設定 › 表示 (4rtofl/Gasho.Epic#1286): a file without it follows the OS's, with the rest as it was; one picked
+// is read again on the next run.
+#[test]
+fn saves_the_language_picked_and_reads_old_configs() {
+    let dir = common::temp_dir("language");
+    let path = dir.join("gpui.json");
+    let old = Config {
+        chat_text_size: Some(18),
+        sidebar: arranged(),
+        ctrl_enter_send: true,
+        ..paired()
+    };
+    config::save(&path, &old).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("language").is_none());
+    let loaded = config::load(&path).unwrap().unwrap();
+    assert_eq!(loaded.language, None);
+    assert_eq!(loaded, old);
+
+    let picked = Config {
+        language: Some("en".into()),
+        ..old
+    };
+    config::save(&path, &picked).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(json["language"], "en");
+    assert_eq!(config::load(&path).unwrap(), Some(picked));
 }
 
 fn arranged() -> Sidebar {

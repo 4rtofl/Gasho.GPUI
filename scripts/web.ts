@@ -27,7 +27,7 @@ const WORK = path.join(ROOT, "target", "web");
 const TARGET = "wasm32-unknown-unknown";
 const EGPUI = "0.3.7";
 /** What cargo is run on: links to the repository's, beside a Cargo.toml and a Cargo.lock of its own. */
-const LINKED = ["src", "assets", "plugins", "build.rs", "rust-toolchain.toml"];
+const LINKED = ["src", "assets", "plugins", "locales", "build.rs", "rust-toolchain.toml"];
 
 /** What the tools are downloaded as, by the machine they run on. */
 const WASM_BINDGEN: Record<string, [target: string, sha256: string]> = {

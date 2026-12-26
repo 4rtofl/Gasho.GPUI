@@ -8,6 +8,9 @@
 
 use std::time::Duration;
 
+#[cfg(feature = "canary")]
+use gasho_gpui::i18n::ENGLISH;
+use gasho_gpui::i18n::JAPANESE;
 #[cfg(not(feature = "canary"))]
 use gasho_gpui::worktree;
 use gasho_gpui::worktree::grouping::Grouping;
@@ -21,7 +24,7 @@ use super::super::session_tabs::{Unread, session_status_dot};
 use super::super::tests::root_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::theme::{BACKGROUND, Ping, StatusDot, rgb};
-use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, ws};
+use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, language_at_start, ws};
 
 /// A window on the session s1 of m1, whose gasho-daemon pins tabs, switches accounts, keeps messages to send later and
 /// Reactions, and switches the model, the effort, Ultracode and Fast; s2 is pinned.
@@ -114,6 +117,49 @@ fn gasho_draws_with_the_theme_plugin_enabled() {
     }))
     .expect("the settings");
     assert_eq!(super::theme_at_start(Some(&saved)), saved.theme);
+}
+
+/// Gasho: the screens open in Japanese, whatever the OS's language and the one Gasho Canary's settings had picked, and
+/// 設定 › 表示 has no languages to pick from (display-language).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_is_in_japanese_with_no_languages_to_pick_from() {
+    let saved: gasho_gpui::config::Config =
+        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": "en"})).expect("the settings");
+    for os in [Some("en-US"), Some("ja-JP"), None] {
+        for saved in [Some(&saved), None] {
+            assert_eq!(language_at_start(saved, os), &JAPANESE, "{os:?}");
+        }
+    }
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    cx.run_until_parked();
+    assert!(drawn(cx, "chat-text-size"), "「表示」 is the first category");
+    assert!(!drawn(cx, "settings-card-language"));
+}
+
+/// Gasho Canary: the screens open in the language picked, or else in the OS's, or else in English.
+#[cfg(feature = "canary")]
+#[test]
+fn gasho_canary_opens_in_the_language_picked_or_the_os_s() {
+    let picked = |language: Option<&str>| -> gasho_gpui::config::Config {
+        serde_json::from_value(json!({"server": "http://127.0.0.1:7742", "language": language})).expect("the settings")
+    };
+    for (saved, os, language) in [
+        (Some("en"), Some("ja-JP"), &ENGLISH),
+        (Some("ja"), Some("en-US"), &JAPANESE),
+        (None, Some("ja-JP"), &JAPANESE),
+        (None, Some("en-GB"), &ENGLISH),
+        (None, Some("fr-FR"), &ENGLISH),
+    ] {
+        assert_eq!(
+            language_at_start(Some(&picked(saved)), os),
+            language,
+            "{saved:?} on {os:?}"
+        );
+    }
+    assert_eq!(language_at_start(None, Some("ja-JP")), &JAPANESE);
 }
 
 /// The route and whether the launch form is open, after `key` is pressed in the message box.
