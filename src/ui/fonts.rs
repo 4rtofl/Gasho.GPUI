@@ -334,8 +334,12 @@ mod tests {
             let file = root.join(dir).join("lib.rs");
             // U+A015, a syllable of Yi.
             std::fs::write(&file, "const A: &str = \"✻\u{A015}\";\n").unwrap();
-            let found: Vec<_> = undrawable(&root).into_iter().collect();
-            assert_eq!(found, [('\u{A015}', file.display().to_string())]);
+            // As paths: Windows writes the separators of `dir` in another way once it has read the folder.
+            let found: Vec<(char, std::path::PathBuf)> = undrawable(&root)
+                .into_iter()
+                .map(|(c, file)| (c, file.into()))
+                .collect();
+            assert_eq!(found, [('\u{A015}', file.clone())]);
             std::fs::write(&file, "const A: char = '✻';\n").unwrap();
         }
         std::fs::remove_dir_all(&root).unwrap();
