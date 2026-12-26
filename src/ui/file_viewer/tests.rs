@@ -1780,7 +1780,7 @@ mod pages {
 }
 
 #[cfg(target_os = "linux")]
-mod window {
+pub(in crate::ui) mod window {
     use std::cell::{Cell, RefCell};
     use std::process::Command;
     use std::rc::Rc;
@@ -1798,7 +1798,7 @@ mod window {
 
     use super::super::super::files_panel::Shown;
     use super::super::super::focus_ring::{self, focus_visible};
-    use super::super::super::parts::{painted_boxes, window_for_test};
+    use super::super::super::parts::{painted_boxes, run_until, window_for_test};
     use super::super::super::tab_stops::session_tests::{
         at, press_and_let_go, session, settle, tab, tab_to, tab_until,
     };
@@ -1812,7 +1812,7 @@ mod window {
     use super::super::playback::{Shared, lock};
     use super::super::reader::READER;
     use super::super::sound::TICK;
-    use super::super::{MAX_BYTES, PanelFileAt, Stage, TextPane, text_focused};
+    use super::super::{FileViewer, MAX_BYTES, PanelFileAt, Stage, TextPane, text_focused};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -1884,12 +1884,32 @@ mod window {
 
     fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         for _ in 0..3 {
-            root.update(cx, |root, cx| {
-                root.parts.conversation.update(cx, |_, cx| cx.notify());
-                cx.notify();
-            });
-            cx.run_until_parked();
+            draw_as_it_is(root, cx);
+            hub_answered(root, cx);
         }
+    }
+
+    /// [`redraw`], whatever gasho-hub is yet to answer.
+    fn draw_as_it_is(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, cx| {
+            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    pub(in crate::ui) fn hub_answered(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        run_until(cx, |cx| !root.read_with(cx, |root, _| asks_hub(root)));
+    }
+
+    /// Whether gasho-hub is yet to answer, on a thread of its own, what a file is asked of it for.
+    fn asks_hub(root: &Root) -> bool {
+        let Some(viewing) = root.detail_ref().map(|detail| &detail.file_viewing) else {
+            return false;
+        };
+        let of_viewer = |viewer: &FileViewer| viewer.opening || matches!(viewer.stage, Stage::Reading);
+        viewing.open.iter().chain(&viewing.under).any(of_viewer)
+            || (viewing.panel.as_ref()).is_some_and(|panel| matches!(panel.at, PanelFileAt::Checking { .. }))
     }
 
     fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
@@ -1961,6 +1981,11 @@ mod window {
 
     /// The `click_count`th click at `position`, of those one after another there.
     fn press(root: &Entity<Root>, cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+        press_at(cx, position, click_count);
+        redraw(root, cx);
+    }
+
+    fn press_at(cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
             position,
@@ -1974,7 +1999,6 @@ mod window {
             modifiers: Modifiers::none(),
             click_count,
         });
-        redraw(root, cx);
     }
 
     /// The Viewer open on the file the person sent, `name`, whose text is `text`, and the gasho-hub it is read from.
@@ -2091,6 +2115,36 @@ mod window {
         assert!(cx.did_prompt_for_new_path());
     }
 
+    // 4rtofl/Gasho.Epic#1859: a gasho-hub that stands still holds none of the threads the app does all else on, neither as
+    // it is asked how large a file is, nor as the file is read or saved.
+    #[test]
+    fn a_file_that_waits_for_gasho_hub_does_not_hold_the_app_s_executor() {
+        let (let_go, go) = std::sync::mpsc::channel::<()>();
+        let hub = Server::start(move |_| {
+            // At most: an executor that is held is seen, and the test ends.
+            go.recv_timeout(Duration::from_secs(3)).ok();
+            reply(200, "PK")
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let answered = |cx: &mut VisualTestContext, requests: usize| {
+            cx.run_until_parked();
+            assert!(root.read_with(cx, |root, _| asks_hub(root)), "still asked");
+            (0..requests).for_each(|_| let_go.send(()).unwrap());
+            redraw(&root, cx);
+        };
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), None, cx);
+        });
+        answered(cx, 2);
+        assert!(drawn(cx, "file-viewer-open-elsewhere"));
+        root.update(cx, |root, cx| root.open_viewed_file_elsewhere(cx));
+        answered(cx, 1);
+        let file = cx.opened_path().expect("the OS is asked to open it");
+        assert_eq!(std::fs::read(&file).unwrap(), b"PK");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
     // The conversation says what came of either, and the Viewer what came of its own file.
     #[test]
     fn what_came_of_another_file_is_not_said_under_the_one_open() {
@@ -2205,6 +2259,7 @@ mod window {
 
         tab(&root, cx, false);
         press_and_let_go(&root, cx, "space");
+        hub_answered(&root, cx);
         settle(&root, cx);
         let file = cx.opened_path().expect("the OS is asked to open it");
         assert_eq!(file.file_name().unwrap(), "a.zip");
@@ -3883,12 +3938,12 @@ mod window {
                 let viewer = root.detail_mut().unwrap().file_viewing.open.as_mut().unwrap();
                 std::mem::replace(&mut viewer.stage, stage)
             });
-            redraw(&root, cx);
+            draw_as_it_is(&root, cx);
             before
         };
         let list = show(cx, Stage::Reading);
         assert!(!drawn(cx, "file-viewer-archive"));
-        press(&root, cx, row.center(), 1);
+        press_at(cx, row.center(), 1);
         show(cx, list);
         press(&root, cx, row.center(), 2);
         assert!(drawn(cx, "file-viewer-archive"));
@@ -5854,8 +5909,13 @@ mod window {
             // Asked for too, and not told of yet.
             root.set_panel_file(Some(("a.zip", PanelFileAt::Checking { opens: true })));
         });
-        redraw(&root, cx);
+        run_until(cx, |_| !hub.routes().is_empty());
         assert_eq!(hub.routes(), ["HEAD /media/m1/s1?path=%2Frepo%2Fa.zip"]);
+        // gasho-hub answers one at a time: what it was asked before this has its answer.
+        gasho_gpui::http::block_on(gasho_gpui::hub::shuts_out(&gasho_gpui::hub::agent(), &hub.url));
+        for _ in 0..3 {
+            draw_as_it_is(&root, cx);
+        }
         assert!(!drawn(cx, "file-viewer"));
         assert!(!drawn(cx, "panel-file-viewer"), "it is still asked for");
     }

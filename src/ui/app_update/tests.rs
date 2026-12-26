@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::super::accounts::unified::Provider;
 use super::super::dialogs::{AccountAdd, account_add::Added};
-use super::super::parts::window_for_test;
+use super::super::parts::{run_until, window_for_test};
 use super::super::sidebar::items;
 use super::super::tab_stops::session_tests::{redraw, tab_to};
 use super::super::tests::root_for_test;
@@ -213,6 +213,29 @@ fn an_update_asked_for_twice_is_downloaded_once() {
     });
     settle(&root, cx);
     assert_eq!(asked.lock().unwrap().len(), 1);
+}
+
+// 4rtofl/Gasho.Epic#1859: a download that stands still holds none of the threads the app does all else on.
+#[test]
+fn a_download_that_waits_for_its_server_does_not_hold_the_app_s_executor() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let feed = Feed::at(&format!("http://{}", listener.local_addr().unwrap()));
+    let (answer, answered) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        // At most: an executor that is held is seen, and the test ends.
+        answered.recv_timeout(Duration::from_secs(3)).ok();
+        drop(stream);
+    });
+    let mut app = TestAppContext::single();
+    app.executor().allow_parking();
+    let (root, cx) = devices(&mut app, Updates::new(Some(feed), Some(place("held")), None));
+    found(&root, cx, offer(None));
+    root.update(cx, |root, cx| root.start_update(cx));
+    settle(&root, cx);
+    assert_eq!(state(&root, cx), "working");
+    answer.send(()).unwrap();
+    run_until(cx, |cx| state(&root, cx) == "failed");
 }
 
 // 完了の条件 2: what is at the top of a screen stays where it is.

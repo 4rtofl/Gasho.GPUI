@@ -37,7 +37,7 @@ mod sheets;
 mod sound;
 mod table;
 #[cfg(test)]
-mod tests;
+pub(in crate::ui) mod tests;
 mod text;
 mod word;
 
