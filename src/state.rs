@@ -684,6 +684,23 @@ pub enum ClientToHub {
         session_id: Option<String>,
         event: Value,
     },
+    /// What the hub part of a plugin adds to `place`, a list of Gasho's own, as a tree: answered with
+    /// `plugin.view.tree`. `app`: protocol's `PluginAppContext`.
+    #[serde(rename = "plugin.view.contributions", rename_all = "camelCase")]
+    PluginViewContributions {
+        request_id: String,
+        plugin: String,
+        place: String,
+        app: Value,
+    },
+    /// What the person did to what the hub part of a plugin added to `place`: [`Self::PluginViewEvent`] of no view.
+    #[serde(rename = "plugin.view.event", rename_all = "camelCase")]
+    PluginPlaceEvent {
+        request_id: String,
+        plugin: String,
+        place: String,
+        event: Value,
+    },
     /// The view is no longer shown.
     #[serde(rename = "plugin.view.close", rename_all = "camelCase")]
     PluginViewClose {

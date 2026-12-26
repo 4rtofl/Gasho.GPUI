@@ -74,7 +74,7 @@ use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
 #[cfg(feature = "canary")]
-pub use plugin_button::PluginButtonAsk;
+pub use plugin_button::{OverDetail, PluginButtonAsk};
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
 pub use remove_in_turn::RemoveInTurn;
@@ -760,6 +760,15 @@ impl Dialog {
             return true;
         }
         matches!(self, Self::ScreenGrant(_))
+    }
+
+    /// The plugin whose detail is open under it, for what the view of its settings asks.
+    pub(super) fn over_detail(&self) -> Option<&str> {
+        #[cfg(feature = "canary")]
+        if let Self::PluginButton(asked) = self {
+            return asked.over.as_ref().map(|over| over.plugin.as_str());
+        }
+        None
     }
 
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
@@ -2549,7 +2558,7 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             if m.can_do(s.agent(), "fork") {
                 actions.push((ok && m.can_launch).then(|| action(SessionAction::Fork)));
             }
-            if let Some(pin) = pin_action(s) {
+            if let Some(pin) = pin_action(live, s) {
                 actions.push((m.connected && m.can_pin_sessions).then(|| action(pin)));
             }
             actions.push(ok.then(|| action(SessionAction::Remove)));
@@ -2905,7 +2914,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let unavailable = session_actions_unavailable(m);
             let fork = m.can_do(s.agent(), "fork");
-            let pin = pin_action(s).is_some();
+            let pin = pin_action(live, s).is_some();
             let pin_at = 1 + usize::from(fork);
             let remove = pin_at + usize::from(pin);
             div()
@@ -3214,9 +3223,9 @@ pub enum SessionAction {
 
 /// What the menu of a session's tab has between 「フォーク…」 and 「削除…」 (gasho-web's `onPin`), in Gasho Canary
 /// (session-tab-pin): 「固定を解除」 on a pinned tab, else 「タブを固定」, but none on the tab of a
-/// session a Reaction started, which is not pinned from it.
-fn pin_action(session: &SessionInfo) -> Option<SessionAction> {
-    if !gasho_gpui::trial::SESSION_TAB_PIN {
+/// session a Reaction started, which is not pinned from it, nor while the sessions have no tabs.
+fn pin_action(live: &Live, session: &SessionInfo) -> Option<SessionAction> {
+    if !gasho_gpui::trial::SESSION_TAB_PIN || super::trial::hides_session_tabs(live) {
         None
     } else if session.pinned {
         Some(SessionAction::Unpin)
@@ -3244,6 +3253,9 @@ impl Root {
 
     /// Closes the dialog open, unless something waits for its answer.
     pub(super) fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if super::trial::back_to_plugin_detail(self, cx) {
+            return;
+        }
         let Some(live) = self.live_mut() else {
             return;
         };
@@ -4492,7 +4504,10 @@ impl Root {
 
 fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[String]) -> bool {
     match route {
-        Route::Worktree { machine: m, path: p } => m == machine && p == path,
+        Route::Worktree { machine: m, path: p }
+        | Route::PluginTab {
+            machine: m, path: p, ..
+        } => m == machine && p == path,
         Route::Session { machine: m, session_id } => m == machine && ended.contains(session_id),
         _ => false,
     }
