@@ -209,6 +209,41 @@ fn what_is_far_out_of_sight_goes_along_the_edge_and_the_rest_stays() {
 }
 
 #[test]
+fn a_curve_through_no_place_is_not_halved_for_ever() {
+    let seen = [0., 0., 400., 100.];
+    for none in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let start = Segment::Move((0., 50.));
+        let on = Segment::Line((200., 50.));
+        // One that bends there goes straight to its end.
+        let bent = [start, Segment::Curve((none, 50.), (60., none), (100., 50.)), on];
+        let (drawn, count) = dashes(&bent, &[5., 5.], seen, 1000).expect("few");
+        assert_eq!((count, drawn.len()), (20, 40), "{none}");
+        // Of one that ends there, nothing is seen.
+        let lost = [start, Segment::Curve((30., 50.), (60., 50.), (none, none)), on];
+        assert_eq!(dashes(&lost, &[5., 5.], seen, 1000), Some((Vec::new(), 0)), "{none}");
+
+        for path in [bent, lost, [Segment::Move((none, 50.)), on, Segment::Line((50., none))]] {
+            let cut = within(&path, ROOM).expect("cut");
+            let inside = |p: &Point| p.0.abs() <= 1e4 && p.1.abs() <= 1e4;
+            assert!(cut.len() < 10 && points(&cut).iter().all(inside), "{none}: {cut:?}");
+        }
+    }
+}
+
+#[test]
+fn a_number_goes_from_one_end_of_all_numbers_to_the_other() {
+    let mut follow = Follow::default();
+    follow.jump(1, &[-1e308, 0.]);
+    for seconds in [0., 0.016, 0.016] {
+        follow.go(1, &[1e308, 100.], seconds);
+        assert!(follow.shown().iter().all(|n| n.is_finite()), "{:?}", follow.shown());
+    }
+    follow.go(1, &[1e308, 100.], 10.);
+    assert!(!follow.go(1, &[1e308, 100.], 0.016), "it is there");
+    assert_eq!(follow.shown(), [1e308, 100.]);
+}
+
+#[test]
 fn the_dashes_that_are_seen_are_where_they_were() {
     let seen = [0., 0., 400., 100.];
     let long = [Segment::Move((-1e6, 50.)), Segment::Line((1e6, 50.))];
