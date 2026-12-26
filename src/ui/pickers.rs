@@ -2821,46 +2821,62 @@ mod window_tests {
         assert!(focused(&root, Stop::Effort, cx));
     }
 
-    // 4rtofl/Gasho.Epic#1847: the lists occlude the window. gasho-web's `ModelPicker` gives its button the focus with no
-    // ring after a press of the pointer; Radix's menu, which the effort level's is, gives it with one after a key.
+    /// Whether the toolbar's button `which`, which has the focus back, is ringed.
+    fn ringed(root: &Entity<Root>, which: Stop, cx: &mut VisualTestContext) -> bool {
+        assert!(focused(root, which, cx), "the focus is back on the button");
+        cx.update(|window, cx| {
+            let focus = &root.read(cx).toolbar_focus;
+            let button = match which {
+                Stop::Effort => &focus.effort,
+                _ => &focus.model,
+            };
+            egpui::focus::is_focus_visible(button, window, cx)
+        })
+    }
+
+    fn type_in_the_box(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("x");
+    }
+
+    // 4rtofl/Gasho.Epic#1847: the list occludes the window, whose own element hears nothing of what is pressed in it.
     #[test]
-    fn a_model_picked_with_the_pointer_after_typing_leaves_no_ring_on_its_button_and_a_level_does() {
+    fn a_model_picked_with_the_pointer_after_typing_leaves_no_ring_on_its_button() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, None);
-        let ringed = |which: Stop, cx: &mut VisualTestContext| {
-            assert!(focused(&root, which, cx), "the focus is back on the button");
-            cx.update(|window, cx| {
-                let focus = &root.read(cx).toolbar_focus;
-                let button = match which {
-                    Stop::Effort => &focus.effort,
-                    _ => &focus.model,
-                };
-                egpui::focus::is_focus_visible(button, window, cx)
-            })
-        };
-        let type_in_the_box = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
-            cx.run_until_parked();
-            cx.simulate_keystrokes("x");
-        };
-        type_in_the_box(cx);
+        type_in_the_box(&root, cx);
         let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
         click(model, cx);
         let sonnet = bounds(&root, "model-row-2", cx).expect("Sonnet is listed");
         click(sonnet, cx);
         assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
-        assert!(!ringed(Stop::Model, cx), "picked with the pointer");
+        assert!(!ringed(&root, Stop::Model, cx), "picked with the pointer");
+
         cx.simulate_keystrokes("down home enter");
         assert_eq!(picks(&root, cx).model.as_deref(), Some("default"));
-        assert!(ringed(Stop::Model, cx), "picked with the keys");
+        assert!(ringed(&root, Stop::Model, cx), "picked with the keys");
+    }
 
-        type_in_the_box(cx);
-        let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
-        click(effort, cx);
-        let low = bounds(&root, "effort-row-0", cx).expect("the levels are listed");
-        click(low, cx);
+    // The effort menu, Radix's on gasho-web, is left as it was by 4rtofl/Gasho.Epic#1847.
+    #[test]
+    fn a_level_picked_with_the_pointer_leaves_its_button_ringed_after_typing_alone() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        let pick = |row: &'static str, cx: &mut VisualTestContext| {
+            let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
+            click(effort, cx);
+            let level = bounds(&root, row, cx).expect("the levels are listed");
+            click(level, cx);
+        };
+        pick("effort-row-0", cx);
         assert_eq!(picks(&root, cx).effort.as_deref(), Some("low"));
-        assert!(ringed(Stop::Effort, cx), "Radix's menu");
+        assert!(!ringed(&root, Stop::Effort, cx), "no key was pressed");
+
+        type_in_the_box(&root, cx);
+        pick("effort-row-1", cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("medium"));
+        assert!(ringed(&root, Stop::Effort, cx), "after typing");
     }
 
     // Radix's menu: Enter on the button opens it on its first item; ↑↓ stop at the ends; Enter turns ultracode on and
