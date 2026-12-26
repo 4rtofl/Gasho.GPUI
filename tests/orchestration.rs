@@ -9,7 +9,7 @@
 
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, MachineInfo, Machines, QWEN};
-use gasho_gpui::trial::orchestration::{Picks, model_choices};
+use gasho_gpui::trial::orchestration::{Picks, commander, model_choices};
 use serde_json::{Value, json};
 
 /// A day after gasho-daemon read the models' names of `/model`.
@@ -194,4 +194,40 @@ fn nothing_is_asked_for_that_the_working_server_does_not_take() {
         picks.launch(&hub, &m1, CLAUDE, Some("work"), NOW),
         Some(Orchestration { model: None })
     );
+}
+
+// The orchestrator is set for every client from the list of one working server: a model only Claude Code's list has
+// starts on another whose list is not read yet too, which gasho-daemon takes, and not its default in its place.
+#[test]
+fn a_model_only_claude_code_s_list_has_is_kept_where_that_list_was_not_read() {
+    let started = |machine: &MachineInfo, set: Value, account: Option<&str>| {
+        let hub = hub(json!({"orchestration": {"commander": set}}));
+        let mut picks = Picks::default();
+        picks.switch((None, None), commander(&hub, machine));
+        let choices = picks.choices(&hub, machine, CLAUDE, account, NOW);
+        let ids: Vec<_> = choices.into_iter().map(|c| c.id.unwrap_or_default()).collect();
+        (ids, picks.launch(&hub, machine, CLAUDE, account, NOW).unwrap().model)
+    };
+    let opus_5 = json!({"agent": "claude", "model": "claude-opus-5"});
+    for unread in [Value::Null, json!([])] {
+        let m2 = machine(json!({"modelCatalog": unread}));
+        let (ids, model) = started(&m2, opus_5.clone(), None);
+        assert_eq!(ids, ["", "opus", "fable", "sonnet", "haiku", "claude-opus-5"]);
+        assert_eq!(model.as_deref(), Some("claude-opus-5"));
+    }
+    let m2 = machine(json!({"modelCatalog": null}));
+    let (ids, model) = started(&m2, json!({"agent": "claude", "model": "sonnet"}), None);
+    assert_eq!(ids, ["", "opus", "fable", "sonnet", "haiku"], "once");
+    assert_eq!(model.as_deref(), Some("sonnet"));
+
+    // The account's own list was read, and has none such.
+    let (ids, model) = started(&m2, opus_5.clone(), Some("work"));
+    assert_eq!((ids, model), (vec![String::new(), "sonnet".into()], None));
+    // An API connection runs its own model alone.
+    assert_eq!(started(&m2, opus_5, Some("api")), (vec![], None));
+    // Pro has no Fable, whose name is known without the list.
+    let pro = machine(json!({"modelCatalog": null, "claudeSubscriptionType": "pro"}));
+    let (ids, model) = started(&pro, json!({"agent": "claude", "model": "fable"}), None);
+    assert_eq!(ids, ["", "opus", "sonnet", "haiku"]);
+    assert_eq!(model, None);
 }

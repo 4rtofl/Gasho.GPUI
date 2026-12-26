@@ -494,6 +494,30 @@ mod canary {
         assert!(drawn(cx, "orchestration-role-effort-設計-recommended"));
     }
 
+    // The row of a role of one's own goes with it: why its removal was not kept is said over the roles.
+    #[test]
+    fn a_role_of_one_s_own_removed_while_open_says_it_was_not_kept() {
+        let own = json!({"roles": [
+            {"name": "翻訳", "candidates": [{"agent": "claude", "model": "haiku"}]}
+        ]});
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, own);
+        press(&root, cx, "orchestration-role-翻訳");
+        press(&root, cx, "orchestration-forget-role");
+        let sent = next();
+        assert_eq!(sent["settings"], json!({}));
+        answer(&root, cx, &sent, json!({"ok": false, "error": "書けません。"}));
+        assert!(!drawn(cx, "orchestration-role-翻訳"));
+        assert!(drawn(cx, "orchestration-unkept"));
+        press(&root, cx, "orchestration-retry");
+        let again = next();
+        assert_eq!(again["settings"], json!({}));
+        answer(&root, cx, &again, json!({"ok": false, "error": "書けません。"}));
+        press(&root, cx, "orchestration-discard");
+        assert!(!drawn(cx, "orchestration-unkept"));
+        assert!(drawn(cx, "orchestration-role-翻訳"));
+    }
+
     // 完了の条件 5.
     #[test]
     fn a_candidate_that_no_working_server_can_use_says_why() {
