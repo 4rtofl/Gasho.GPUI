@@ -264,6 +264,7 @@ impl.Bind(ref.component("pure_logic")) {
         impl.glob("crates/core/src/markdown.rs")
         impl.glob("crates/core/src/markdown/**")
         impl.glob("crates/core/src/md_looks.rs")
+        impl.glob("crates/core/src/notice_queue.rs")
         impl.glob("crates/core/src/palette.rs")
         impl.glob("crates/core/src/prompt_history.rs")
         impl.glob("crates/core/src/reply_image.rs")

@@ -45,6 +45,7 @@ pub mod local_time;
 pub mod markdown;
 pub mod md_looks;
 pub mod model;
+pub mod notice_queue;
 pub mod notify;
 pub mod outside;
 pub mod palette;
