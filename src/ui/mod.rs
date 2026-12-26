@@ -3841,11 +3841,11 @@ impl Root {
         };
         let stop = (detail.stops.focused_stop(window)).or_else(|| self.marked_focused(detail, window, cx));
         if let Some(stop) = stop {
-            // Out from under the message box, which lies over the end of either.
+            // Out from under the message box, which lies over the end of either, with what is said over it.
             let (scroll, covered) = if live.shown_turns().is_some() {
                 (&detail.paging.scroll, px(detail::under_composer(live)))
             } else {
-                (&detail.scroll, detail.composer_height)
+                (&detail.scroll, detail.composer_height + detail.offline_room.get())
             };
             tab_stops::reveal_above(stop.bounds(), scroll, covered);
         } else if let Some(stop) = detail.over.focused_stop(window) {
