@@ -272,19 +272,29 @@ fn texts_are_in_the_order_of_their_letters_whatever_the_database_keeps_them_in()
 // Anki has such tables, and their order is known to Anki alone: a table without row ids is kept in the order of one.
 #[test]
 fn a_table_in_an_order_of_the_app_s_own_is_read() {
-    let bytes = database(
-        "CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, changed INTEGER, config BLOB);
-        CREATE INDEX by_name ON notes (name); INSERT INTO notes (name) VALUES ('b'), ('a');
-        CREATE TABLE tags (tag TEXT PRIMARY KEY COLLATE NOCASE, usn) WITHOUT ROWID;
-        INSERT INTO tags VALUES ('b', 1), ('C', 2), ('a', 3);",
-    );
-    let bytes = put_as(bytes, b"NOCASE", b"UNICAS");
-    let told = tables(&bytes);
-    assert_eq!([told[0].rows, told[1].rows], [Some(2), Some(3)]);
-    let by = |column| Sort::pressed(None, column);
-    assert_eq!(texts(&rows(&bytes, 0, by(1), 0), 1), ["a", "b"]);
-    assert_eq!(texts(&rows(&bytes, 1, None, 0), 0), ["a", "b", "C"]);
-    assert_eq!(texts(&rows(&bytes, 1, by(0), 0), 0), ["C", "a", "b"]);
+    for encoding in ["UTF-8", "UTF-16le", "UTF-16be"] {
+        let kept = |text: &str| -> Vec<u8> {
+            match encoding {
+                "UTF-16le" => text.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+                "UTF-16be" => text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+                _ => text.into(),
+            }
+        };
+        let bytes = database(&format!(
+            "PRAGMA encoding = '{encoding}';
+            CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, changed INTEGER, config BLOB);
+            CREATE INDEX by_name ON notes (name); INSERT INTO notes (name) VALUES ('b'), ('a');
+            CREATE TABLE tags (tag TEXT PRIMARY KEY COLLATE NOCASE, usn) WITHOUT ROWID;
+            INSERT INTO tags VALUES ('b', 1), ('C', 2), ('a', 3);"
+        ));
+        let bytes = put_as(bytes, &kept("NOCASE"), &kept("UNICAS"));
+        let told = tables(&bytes);
+        assert_eq!([told[0].rows, told[1].rows], [Some(2), Some(3)], "{encoding}");
+        let by = |column| Sort::pressed(None, column);
+        assert_eq!(texts(&rows(&bytes, 0, by(1), 0), 1), ["a", "b"]);
+        assert_eq!(texts(&rows(&bytes, 1, None, 0), 0), ["a", "b", "C"]);
+        assert_eq!(texts(&rows(&bytes, 1, by(0), 0), 0), ["C", "a", "b"]);
+    }
 }
 
 // SQLite counts the rows by an index that is smaller than the table.
@@ -344,7 +354,7 @@ fn a_broken_database_is_refused_and_one_broken_in_a_table_has_the_others() {
 #[test]
 fn a_name_that_is_no_utf_8_leaves_the_rest_of_the_database_to_be_read() {
     let mut bytes = database(
-        "CREATE TABLE a (v); CREATE TABLE users (id, zzzz, v kkkk); INSERT INTO users VALUES (1, 'x', 'y');
+        "CREATE TABLE a (v); CREATE TABLE users (id, zzzz, v kkkk); INSERT INTO users VALUES (1, 'x', 'y'), (2, 'a', 'z');
         CREATE TABLE yyyy (v);",
     );
     for name in [b"zzzz", b"kkkk", b"yyyy"] {
@@ -354,19 +364,14 @@ fn a_name_that_is_no_utf_8_leaves_the_rest_of_the_database_to_be_read() {
     let told = tables(&bytes);
     let names: Vec<_> = told.iter().map(|table| (table.name.as_str(), table.rows)).collect();
     // By it, SQLite has no such table.
-    assert_eq!(names, [("a", Some(0)), ("users", Some(1)), (name, None)]);
+    assert_eq!(names, [("a", Some(0)), ("users", Some(2)), (name, None)]);
     let columns: Vec<_> = (told[1].columns.iter())
         .map(|column| (column.name.as_str(), column.kind.as_str()))
         .collect();
     assert_eq!(columns, [("id", ""), (name, ""), ("v", name)]);
-    assert_eq!(texts(&rows(&bytes, 1, None, 0), 1), ["x"]);
-    // Nor such a column, which is not to be taken for a text.
-    let asked = Ask {
-        table: 1,
-        sort: Sort::pressed(None, 1),
-        part: 0,
-    };
-    assert_eq!(read(&bytes, asked.number()), Contents::Refused(UNREAD.into()));
+    assert_eq!(texts(&rows(&bytes, 1, None, 0), 1), ["x", "a"]);
+    // Nor such a column, but one is told by its place as well.
+    assert_eq!(texts(&rows(&bytes, 1, Sort::pressed(None, 1), 0), 1), ["a", "x"]);
 }
 
 #[test]
