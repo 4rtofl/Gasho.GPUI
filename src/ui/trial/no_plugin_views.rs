@@ -8,8 +8,8 @@ use egpui::SidebarLook;
 use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
 use gpui::{
-    AnyElement, App, Context, Div, Empty, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels,
-    Point, SharedString, Window,
+    AnyElement, App, Canvas, Context, Div, Empty, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    Pixels, Point, ScrollHandle, SharedString, Window,
 };
 
 use super::super::dock_panel::Heading;
@@ -257,11 +257,15 @@ pub(in crate::ui) fn conversation_ends(_: &Root) -> ConversationEnds {
     ConversationEnds
 }
 
-pub(in crate::ui) fn reply_card_end(_: &ConversationEnds, _: &App) -> Option<Div> {
+pub(in crate::ui) fn reply_card_end(_: &ConversationEnds, _: impl FnOnce(Div) -> Div, _: &App) -> Option<Div> {
     None
 }
 
-pub(in crate::ui) fn conversation_end(_: &ConversationEnds, _: &App) -> Option<Div> {
+pub(in crate::ui) fn conversation_end(_: &ConversationEnds, _: impl FnOnce(Div) -> Div, _: &App) -> Option<Div> {
+    None
+}
+
+pub(in crate::ui) fn follow_page_ends(_: &ConversationEnds, _: Option<String>, _: &ScrollHandle) -> Option<Canvas<()>> {
     None
 }
 

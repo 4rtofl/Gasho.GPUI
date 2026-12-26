@@ -677,8 +677,8 @@ pub(super) fn let_go(kept: &Kept, tree: Option<&Tree>) -> bool {
 }
 
 impl Views {
-    /// `text`, sent to the session `of` from a view closed since, was not taken: it is in the message box of that session
-    /// a view shows by now, unless something else is being written there; or it waits for one.
+    /// `text`, sent to the session `of` from a view closed since, was not taken: it is in the message box of that
+    /// session a view shows by now, unless something else is being written there; or it waits for one.
     fn put_back(&self, of: &SessionRef, text: &str, cx: &mut App) {
         let boxes: Vec<_> = (self.all())
             .filter_map(|view| {

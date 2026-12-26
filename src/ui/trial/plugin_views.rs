@@ -9,8 +9,8 @@ use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::session_list::Mode;
 use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels, Point,
-    SharedString, Window, div, prelude::*,
+    AnyElement, App, Canvas, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels,
+    Point, ScrollHandle, SharedString, Window, div, prelude::*,
 };
 
 use super::super::dialogs;
@@ -345,14 +345,28 @@ pub(in crate::ui) fn conversation_ends(root: &Root) -> ConversationEnds {
     views(root).map(PluginViews::conversation_ends).unwrap_or_default()
 }
 
-/// What the plugins put at the end of the latest reply's card: none while there is nothing in it.
-pub(in crate::ui) fn reply_card_end(ends: &ConversationEnds, cx: &App) -> Option<Div> {
-    ends.of_reply(cx)
+/// What the plugins put at the end of the latest reply's card, set `apart` from what is before it: none while there is
+/// nothing in it.
+pub(in crate::ui) fn reply_card_end(ends: &ConversationEnds, apart: impl FnOnce(Div) -> Div, cx: &App) -> Option<Div> {
+    ends.of_reply(apart, cx)
 }
 
 /// What the plugins put at the end of the conversation, as [`reply_card_end`].
-pub(in crate::ui) fn conversation_end(ends: &ConversationEnds, cx: &App) -> Option<Div> {
-    ends.of_conversation(cx)
+pub(in crate::ui) fn conversation_end(
+    ends: &ConversationEnds,
+    apart: impl FnOnce(Div) -> Div,
+    cx: &App,
+) -> Option<Div> {
+    ends.of_conversation(apart, cx)
+}
+
+/// Goes after the latest page, that of `turn` (none while another shows): its end stays in sight as those grow.
+pub(in crate::ui) fn follow_page_ends(
+    ends: &ConversationEnds,
+    turn: Option<String>,
+    scroll: &ScrollHandle,
+) -> Option<Canvas<()>> {
+    Some(ends.follow_page(turn, scroll))
 }
 
 /// The sidebar's sessions in the categories of a plugin, in place of the worktrees (4rtofl/Gasho.GPUI#845,

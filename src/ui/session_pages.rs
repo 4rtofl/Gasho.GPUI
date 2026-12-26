@@ -1182,7 +1182,7 @@ pub(super) fn render(
             anim::motion_reduced(cx),
         )
     };
-    let end = (latest.then(|| super::trial::conversation_end(ends, cx))).flatten();
+    let end = (latest.then(|| super::trial::conversation_end(ends, |end| end.mt_4(), cx))).flatten();
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     // The pages go on under the message box's top corners ([`detail::under_composer`]), and under the pill while it
     // shows: their end has the room of both below it, to stop where it stops above the box.
@@ -1214,7 +1214,7 @@ pub(super) fn render(
                         .pt_6()
                         .pb(px(PAGE_END + under))
                         .child(body)
-                        .children(end.map(|end| end.mt_4()))
+                        .children(end)
                         .children(
                             detail::offline(live)
                                 .map(|name| detail::offline_note(name).when(!turns.is_empty(), |note| note.mt_6())),
@@ -1224,6 +1224,12 @@ pub(super) fn render(
                 .handle(&paging.scroll)
                 .beside_content(),
         )
+        // After the page, which is laid out by then.
+        .children(super::trial::follow_page_ends(
+            ends,
+            turns.last().filter(|_| latest).map(|turn| turn.uuid.clone()),
+            &paging.scroll,
+        ))
         // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
             let latest = div()
@@ -1743,7 +1749,7 @@ fn page_view(
             .child(div().flex().flex_col().gap_4().children(items(&|_| true)));
         // With no card of its own to be in, after them.
         if turn_after(turns, i).is_none() {
-            page = page.children(super::trial::reply_card_end(shown.ends, cx).map(|end| end.mt_4()));
+            page = page.children(super::trial::reply_card_end(shown.ends, |end| end.mt_4(), cx));
         }
     } else {
         page = page

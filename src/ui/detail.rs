@@ -1307,7 +1307,7 @@ fn render_transcript(
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
-        .children(super::trial::conversation_end(&view.ends, cx).map(|end| column(end).flex_none()))
+        .children(super::trial::conversation_end(&view.ends, |end| end, cx).map(|end| column(end).flex_none()))
         .children(offline.map(|name| column(offline_note(name)).flex_none()))
         // `pb-12` under the rows, and the message box over the end of the conversation.
         .child(div().flex_none().h(px(32.) + detail.composer_height))
