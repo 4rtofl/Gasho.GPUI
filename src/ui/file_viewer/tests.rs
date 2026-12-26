@@ -493,7 +493,7 @@ mod window {
     use super::super::super::tests::{hub_event, root_for_test};
     use super::super::super::tooltip;
     use super::super::super::window_controls;
-    use super::super::super::{INPUT, PALETTE, Popover, Root, Screen, SidePanel};
+    use super::super::super::{CLONE_QUERY, INPUT, PALETTE, Popover, Root, Screen, SidePanel};
     use super::super::reader::READER;
     use super::super::{MAX_BYTES, PanelFileAt, Stage, TextPane, text_focused};
 
@@ -910,6 +910,48 @@ mod window {
         settle(&root, cx);
         assert!(!drawn(cx, "file-viewer"));
         assert_eq!(at(&root, cx), chip);
+    }
+
+    // As from the command palette over it. The file pressed before, under the dialog, took what was typed in it.
+    #[test]
+    fn a_dialog_opened_over_a_file_has_the_keys_and_gives_them_back_where_they_were_before_the_file() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        attached(&root, cx, "a.zip");
+        let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone(window, cx)));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        assert_eq!(at(&root, cx), format!("input {CLONE_QUERY}"));
+        press_and_let_go(&root, cx, "escape");
+        assert_eq!(at(&root, cx), chip);
+    }
+
+    // As the other commands of the palette do: under the sidebar, the file would have the keys, and Esc close it first.
+    #[test]
+    fn the_sidebar_opened_over_a_file_in_a_narrow_window_closes_the_file() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        attached(&root, cx, "a.zip");
+        click(&root, cx, "attachment-chip");
+        cx.simulate_resize(size(px(740.), px(600.)));
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+
+        root.update(cx, |root, cx| root.run_sidebar_command(cx));
+        redraw(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.sidebar.drawer));
+        assert!(!drawn(cx, "file-viewer"));
+        press_and_let_go(&root, cx, "escape");
+        assert!(!root.read_with(cx, |root, _| root.sidebar.drawer));
     }
 
     // None of its buttons is ringed then: a key that pressed one, as Space closed it, would come as a surprise.

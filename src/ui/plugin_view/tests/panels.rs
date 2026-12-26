@@ -7,9 +7,9 @@
 use gasho_gpui::plugin::PluginAt;
 use gasho_gpui::{config, worktree};
 
-use super::super::super::SidePanel;
 use super::super::super::tab_stops::session_tests::press_and_let_go;
 use super::super::super::trail::Way;
+use super::super::super::{CLONE_QUERY, SidePanel};
 use super::*;
 
 /// The plugin `id`, with a panel that has a button, one that has none, and a tab, which its daemon part draws, which
@@ -405,6 +405,17 @@ fn the_keys_go_back_past_a_panel_that_did_not_outlast_the_viewer(app: &mut TestA
         root.do_on_screen(&from, &open, cx);
     });
     redraw(&root, cx);
+    assert!(focused(&shown(&root, cx), cx));
+
+    // A dialog that opens in the Viewer's place has them until it closes as well.
+    asks(&root, &[json!({"type": "close-panel"})], cx);
+    view_file(cx);
+    root.update(cx, |root, cx| root.do_on_screen(&from, &open, cx));
+    redraw(&root, cx);
+    cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone(window, cx)));
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), format!("input {CLONE_QUERY}"));
+    press_and_let_go(&root, cx, "escape");
     assert!(focused(&shown(&root, cx), cx));
 
     view_file(cx);
