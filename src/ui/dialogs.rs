@@ -35,7 +35,7 @@ use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
 use super::clone_palette::ClonePalette;
 use super::devices::{self, DeviceDialog};
 use super::enter;
-use super::focus_ring::{FocusRingExt, Ringed};
+use super::focus_ring::{self, FocusRingExt, Ringed};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -1144,7 +1144,7 @@ pub fn modal_at(
                 .border_color(border())
                 .bg(SURFACE())
                 .shadow(TwShadow::Xl2.layers()),
-            div()
+            focus_ring::watch_pointer(div())
                 .id(id)
                 .occlude()
                 .min_h_0()
@@ -1159,6 +1159,7 @@ pub fn modal_at(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(panel)
                 .scrollbars()
+                .inside_corners(RADIUS_2XL, RADIUS_2XL, 1.)
                 .when_some(scroll, |b, scroll| b.handle(scroll)),
         ));
     deferred(enter::backdrop(
@@ -5556,6 +5557,96 @@ mod root_tests {
             cx.update(|window, _| input.is_focused(window)),
             "the focus is back in the message box"
         );
+    }
+
+    // A dialog occludes the window under it, whose own element hears nothing of what is pressed in the dialog.
+    #[gpui::test]
+    fn what_is_pressed_in_a_dialog_has_no_ring_though_a_key_opened_it(app: &mut gpui::TestAppContext) {
+        let (root, cx) = confirming_window(app);
+        let input = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&input, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("x");
+        let key = gasho_gpui::worktree::key("m1", "/repo-wt");
+        root.update(cx, |root, cx| root.open_worktree_remove(&key, cx));
+        cx.run_until_parked();
+        assert_eq!(focused(&root, cx), Some(Control::Cancel));
+        assert_eq!(rings(&root, cx).0, 1, "opened by a key");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(&root, cx), Some(Control::Confirm));
+        assert_eq!(rings(&root, cx).0, 1, "Tab brought the focus there");
+
+        let checkbox = cx.debug_bounds("delete-branch-box").expect("the checkbox").center();
+        cx.simulate_click(checkbox, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            focused(&root, cx),
+            Some(Control::DeleteBranch),
+            "a click gives it the focus"
+        );
+        assert_eq!(rings(&root, cx).0, 0, "pressed by the pointer");
+
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(&root, cx), Some(Control::Cancel));
+        assert_eq!(rings(&root, cx).0, 1, "Tab again");
+    }
+
+    // 4rtofl/Gasho.Epic#1815: a dialog scrolls whole, its bar down its side from one round corner to the other.
+    #[gpui::test]
+    fn the_thumb_of_a_dialog_taller_than_the_window_stays_inside_its_round_corners(app: &mut gpui::TestAppContext) {
+        use gpui::{Bounds, Modifiers, MouseButton, Pixels, VisualTestContext, point, px, size};
+
+        use super::super::parts::painted_boxes;
+        use super::super::scrollbar::{out_of_panel, thumbs_on};
+        use super::super::theme::RADIUS_2XL;
+
+        fn drawn(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Bounds<Pixels>, Bounds<Pixels>) {
+            for _ in 0..3 {
+                cx.executor().advance_clock(std::time::Duration::from_millis(500));
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let thumbs = thumbs_on("worktree-remove").expect("the dialog has a scrollbar");
+            let [thumb] = thumbs[..] else {
+                panic!("one thumb, not {thumbs:?}")
+            };
+            let boxes = painted_boxes(cx);
+            let panel = (boxes.iter())
+                .find(|b| b.sides == [true; 4] && (b.bounds.size.width - px(448.)).abs() < px(0.5))
+                .unwrap_or_else(|| panic!("the panel is not among {boxes:?}"));
+            (thumb, panel.bounds)
+        }
+
+        let (root, cx) = confirming_window(app);
+        cx.simulate_resize(size(px(1000.), px(240.)));
+        let key = gasho_gpui::worktree::key("m1", "/repo-wt");
+        root.update(cx, |root, cx| root.open_worktree_remove(&key, cx));
+        let (first, panel) = drawn(&root, cx);
+        let out = out_of_panel(first, panel, RADIUS_2XL);
+        assert!(out < 0.01, "at the head, {first:?} is {out}px out of {panel:?}");
+
+        let drag = |cx: &mut VisualTestContext, thumb: Bounds<Pixels>, to: f32| {
+            let to = point(thumb.center().x, px(to));
+            cx.simulate_mouse_down(thumb.center(), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            drawn(&root, cx).0
+        };
+        let last = drag(cx, first, 2000.);
+        assert!(last.top() > first.top(), "dragged down");
+        let out = out_of_panel(last, panel, RADIUS_2XL);
+        assert!(out < 0.01, "at the foot, {last:?} is {out}px out of {panel:?}");
+
+        // Past the track's foot, in the corner, a press comes neither to the bar nor to what is behind the dialog, which
+        // closes it.
+        assert_eq!(drag(cx, last, -2000.), first);
+        let below = last.bottom() + (panel.bottom() - last.bottom()) / 2.;
+        cx.simulate_click(point(last.center().x, below), Modifiers::none());
+        assert_eq!(drawn(&root, cx).0, first, "it does not scroll");
+        assert!(root.read_with(
+            cx,
+            |root, _| matches!(&root.screen, Screen::Connected(live) if live.dialog.is_some())
+        ));
     }
 
     // gasho-web's `sessionLabel` and `title`: a session of a terminal is named by its title before its name.
