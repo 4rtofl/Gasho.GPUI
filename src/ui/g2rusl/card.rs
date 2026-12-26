@@ -13,6 +13,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 use std::time::Duration;
 
 use g2rusl::tree::{NodeId, Part, Press};
@@ -93,6 +94,8 @@ struct Inner {
     sent_from: Option<NodeId>,
     /// Why the message was not sent.
     error: Option<SharedString>,
+    /// Whether its text has a clock: not known before it was asked for once.
+    clocks: Option<bool>,
     /// When its clocks went on last: none while they stand.
     last: Option<Instant>,
 }
@@ -115,6 +118,8 @@ pub(in crate::ui) struct Card {
     pub(super) chases: RefCell<HashMap<(NodeId, usize), Chase>>,
     /// What the mouse went down on in a drawing, and the name of that.
     pub(super) pressing: RefCell<Option<(SharedString, Press)>>,
+    /// The words of the button the mouse went down on.
+    pub(super) aimed: RefCell<Option<Arc<str>>>,
     /// The fields that are written in, and what is pulled.
     pub(super) written: RefCell<HashMap<SharedString, Written>>,
     pub(super) pulled: RefCell<HashMap<SharedString, Pulled>>,
@@ -123,6 +128,8 @@ pub(in crate::ui) struct Card {
     pub(super) live: super::live::Reading,
     #[cfg(all(test, target_os = "linux"))]
     stop: Cell<bool>,
+    #[cfg(all(test, target_os = "linux"))]
+    ticked: Cell<usize>,
     #[cfg(all(test, target_os = "linux"))]
     pub(super) selectors: RefCell<Vec<String>>,
 }
@@ -156,6 +163,7 @@ impl Card {
                 sent: sent || kept.is_some_and(|kept| kept.sent),
                 sent_from: None,
                 error: None,
+                clocks: None,
                 last: None,
             }),
             view: Cell::default(),
@@ -166,12 +174,15 @@ impl Card {
             unfolded: RefCell::default(),
             chases: RefCell::default(),
             pressing: RefCell::default(),
+            aimed: RefCell::default(),
             written: RefCell::default(),
             pulled: RefCell::default(),
             slid: RefCell::default(),
             live: Default::default(),
             #[cfg(all(test, target_os = "linux"))]
             stop: Cell::default(),
+            #[cfg(all(test, target_os = "linux"))]
+            ticked: Cell::default(),
             #[cfg(all(test, target_os = "linux"))]
             selectors: RefCell::default(),
         })
@@ -324,7 +335,7 @@ impl Card {
         let at = cx.background_executor().now();
         let redraw = {
             let mut inner = self.inner.borrow_mut();
-            if inner.sent || motion_reduced(cx) || !window.is_window_active() {
+            if inner.sent || inner.clocks == Some(false) || motion_reduced(cx) || !window.is_window_active() {
                 inner.last = None;
                 return;
             }
@@ -333,7 +344,14 @@ impl Card {
             let Inner {
                 program, state, now, ..
             } = &mut *inner;
-            if !program.tick(state, now, seconds).unwrap_or(false) {
+            #[cfg(all(test, target_os = "linux"))]
+            self.ticked.set(self.ticked.get() + 1);
+            let ticked = program.tick(state, now, seconds);
+            if ticked.is_ok() {
+                // It notes each of them, those that stand too.
+                inner.clocks = Some(!inner.now.clocks.is_empty());
+            }
+            if !ticked.unwrap_or(false) {
                 inner.last = None;
                 return;
             }
@@ -404,15 +422,19 @@ impl Card {
     }
 
     /// The message was not sent, for `why`: it can be sent again, and goes on.
-    pub(super) fn not_sent(&self, why: impl Into<SharedString>) {
-        let mut inner = self.inner.borrow_mut();
-        inner.sent = false;
-        inner.sent_from = None;
-        inner.error = Some(why.into());
-        // One that stops here stays as it was, as in `tell`.
-        self.run(&mut inner).ok();
-        // What was pulled is at its end: made anew, it is back at its start.
-        self.pulled.borrow_mut().clear();
+    pub(super) fn not_sent(&self, why: impl Into<SharedString>, cx: &mut App) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.sent = false;
+            inner.sent_from = None;
+            inner.error = Some(why.into());
+            // One that stops here stays as it was, as in `tell`.
+            self.run(&mut inner).ok();
+        }
+        // The keys stay with what was pulled, so it is not made anew.
+        for pulled in self.pulled.borrow().values() {
+            pulled.go_back(cx);
+        }
     }
 }
 
@@ -528,7 +550,12 @@ pub(in crate::ui) fn remember(sent: &[String]) {
 }
 
 /// What became of the message the card `sender` of `session` sent: none where it is not a card's.
-pub(super) fn answered(session: &(String, String), sender: &str, error: Option<&str>) -> Option<Answered> {
+pub(super) fn answered(
+    session: &(String, String),
+    sender: &str,
+    error: Option<&str>,
+    cx: &mut App,
+) -> Option<Answered> {
     let key = Key::of_sender(session, sender)?;
     CARDS.with_borrow_mut(|cards| {
         let card = cards.kept.iter().find(|card| card.key == key).cloned();
@@ -536,7 +563,7 @@ pub(super) fn answered(session: &(String, String), sender: &str, error: Option<&
         match error {
             Some(error) => {
                 if let Some(card) = &card {
-                    card.not_sent(error.to_owned());
+                    card.not_sent(error.to_owned(), cx);
                 }
                 if let Some(kept) = cards.put_away.iter_mut().find(|kept| kept.key == key) {
                     kept.sent = false;
@@ -602,6 +629,11 @@ pub(super) mod seen {
             let inner = self.inner.borrow();
             // The values that were set: the first ones are not among them.
             serde_json::to_value(&inner.state).expect("the values")
+        }
+
+        /// How often its clocks were asked for.
+        pub(in crate::ui::g2rusl) fn ticked(&self) -> usize {
+            self.ticked.get()
         }
 
         /// Its text stops the next time it is run.

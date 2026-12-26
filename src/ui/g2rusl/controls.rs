@@ -93,13 +93,14 @@ fn thumb(ui: &Ui, id: &SharedString, slider: &Slider, step: f64, wide: f32) -> i
     let (min, max, value) = (slider.min, slider.max, slider.value);
     let along = (((value - min) / (max - min)) as f32).clamp(0., 1.);
     let (card, name, id) = (ui.card.clone(), slider.name.clone(), id.clone());
+    let finger = format!("{id}-finger");
     div()
         .absolute()
         .top(px(AROUND))
         .bottom(px(AROUND))
         .left(px(AROUND + along * wide - FINGER / 2.))
         .w(px(FINGER))
-        .child(touched(move |event, bounds, cx| {
+        .child(touched(finger, move |event, bounds, cx| {
             let (before, after) = {
                 let mut slid = card.slid.borrow_mut();
                 if event.phase == TouchPhase::Started {

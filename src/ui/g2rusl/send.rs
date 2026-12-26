@@ -8,6 +8,7 @@
 //! A card a message was sent from is done with: it says 「送りました」, and is worked no more, until the message is
 //! known not to have been sent. The button that was pressed says it, or what is under the card where that is not drawn.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use g2rusl::tree::{NodeId, Reset, Send, SendStyle};
@@ -21,7 +22,7 @@ use crate::ui::anim::{HoverColorsExt, mix_oklab};
 use crate::ui::focus_ring::FocusRingExt;
 use crate::ui::icons::icon;
 use crate::ui::reply_card::{CONNECTION_LOST, NO_ANSWER};
-use crate::ui::tab_stops::BUTTON_KEYS;
+use crate::ui::tab_stops::{BUTTON_KEYS, on_keys};
 use crate::ui::theme::rgb;
 
 const NOT_CONNECTED: &str = "接続していないため、送れませんでした。";
@@ -50,7 +51,7 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, from: NodeId, text: &Arc<str
     }
     // What the person wrote may be in it, which no check of the card's text knows of.
     if let Some(why) = g2rusl::refused_send(text) {
-        card.not_sent(why);
+        card.not_sent(why, cx);
         card.redraw(cx);
         return;
     }
@@ -68,7 +69,7 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, from: NodeId, text: &Arc<str
         })
     });
     if !sent.unwrap_or(false) {
-        card.not_sent(NOT_CONNECTED);
+        card.not_sent(NOT_CONNECTED, cx);
     }
     card.redraw(cx);
 }
@@ -76,7 +77,8 @@ fn send_words(root: &WeakEntity<Root>, card: &Card, from: NodeId, text: &Arc<str
 pub(super) fn send(ui: &Ui, node: NodeId, button: &Send) -> AnyElement {
     let colors = ui.colors;
     let enabled = button.enabled && !ui.sent;
-    let first = ui.count("send") == 0;
+    let order = ui.count("send");
+    let first = order == 0;
     let sent = ui.card.sent_from() == Some(node);
     let words = enabled.then(|| {
         let text = format!("送る文：{}", button.text);
@@ -92,7 +94,16 @@ pub(super) fn send(ui: &Ui, node: NodeId, button: &Send) -> AnyElement {
     if sent || error.is_some() {
         ui.answered.set(true);
     }
-    let (id, selector) = ui.id("send");
+    // Of two, one is not the primary one: by that, one that comes in the place of another is not taken for it.
+    let (id, _) = ui.id(match button.style {
+        SendStyle::Primary => "send",
+        SendStyle::Secondary => "send-secondary",
+    });
+    let selector = if first {
+        "g2-send".to_owned()
+    } else {
+        format!("g2-send-again-{order}")
+    };
     let control = if button.starts {
         let holder = ui.reply.detail.figures.stop(id.clone(), ui.md.cx);
         let root = ui.reply.cx.weak_entity();
@@ -133,9 +144,23 @@ pub(super) fn send(ui: &Ui, node: NodeId, button: &Send) -> AnyElement {
         let (card, root, text) = (ui.card.clone(), ui.reply.cx.weak_entity(), button.text.clone());
         let label = SharedString::from(button.label.to_string());
         let primary = button.style == SendStyle::Primary;
-        pressed(ui, id, selector, enabled, Look::of(ui, primary), label, move |cx| {
+        let (aims, aimed) = (card.clone(), text.clone());
+        let act = move |by: By, cx: &mut App| {
+            // What it was pressed to send may have changed since.
+            if by == By::Mouse && card.aimed.take().as_ref() != Some(&text) {
+                return;
+            }
             send_words(&root, &card, node, &text, cx);
-        })
+        };
+        let button = pressed(ui, id, selector, enabled, Look::of(ui, primary), label, act);
+        div()
+            .min_w_0()
+            .max_w_full()
+            .capture_any_mouse_down(move |_, _, _| {
+                aims.aimed.replace(Some(aimed.clone()));
+            })
+            .child(button)
+            .into_any_element()
     };
     div()
         .min_w_0()
@@ -165,7 +190,7 @@ pub(super) fn reset(ui: &Ui, reset: &Reset) -> AnyElement {
         sides: BARE,
     };
     let label = SharedString::from(reset.label.to_string());
-    pressed(ui, id, selector, reset.enabled, look, label, move |cx| {
+    pressed(ui, id, selector, reset.enabled, look, label, move |_, cx| {
         card.change(cx, |state| {
             state.reset();
             Ok(())
@@ -210,6 +235,13 @@ impl Look {
     }
 }
 
+/// What a button is pressed by.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum By {
+    Mouse,
+    Keys,
+}
+
 fn pressed(
     ui: &Ui,
     id: SharedString,
@@ -217,12 +249,23 @@ fn pressed(
     enabled: bool,
     look: Look,
     label: SharedString,
-    act: impl Fn(&mut App) + 'static,
+    act: impl Fn(By, &mut App) + 'static,
 ) -> AnyElement {
     let stop = ui.md.stops.stop(id.clone(), ui.md.cx);
     let button = ui.held(ui.mark(div().id(id), selector));
     let button = if enabled {
-        (stop.presses(button, BUTTON_KEYS, move |_, cx| act(cx))).cursor_pointer()
+        let act = Rc::new(act);
+        let by_mouse = act.clone();
+        // The key acts as it goes down: the click gpui makes of it is left alone.
+        let button = stop
+            .drawn(button)
+            .track_focus(&stop.focus)
+            .on_click(move |event, _, cx| {
+                if !event.is_keyboard() {
+                    by_mouse(By::Mouse, cx);
+                }
+            });
+        on_keys(button, BUTTON_KEYS, move |_, cx| act(By::Keys, cx)).cursor_pointer()
     } else {
         button.opacity(0.4)
     };

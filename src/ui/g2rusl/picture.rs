@@ -20,6 +20,7 @@ use g2rusl::tree::{
 };
 use g2rusl::{Scalar, Tree};
 use gasho_gpui::reply_visual::cards::path::{Point as At, Segment, ellipse, read, rounded};
+use gasho_gpui::reply_visual::cards::seen::{dashes, laps, within};
 use gasho_gpui::reply_visual::cards::ticks::{ACROSS, UP, between, step};
 use gpui::{
     Animation, AnyElement, App, BorderStyle, Bounds, ContentMask, CursorStyle, FocusHandle, FontWeight, Hitbox,
@@ -43,6 +44,17 @@ const SMALL: f64 = 11.;
 const TAG: f64 = 20.;
 /// The largest words are drawn, whatever holds them: their glyphs are made at the size they are drawn at.
 const LARGEST: f32 = 512.;
+/// How far from its frame a drawing goes at most, and how much of what is around the frame a path is drawn in: no more
+/// than that is gone through, and what is seen of a larger one is the same.
+const FAR: f64 = 1e7;
+const AROUND: f64 = 1e4;
+/// The widest line.
+const WIDE: f32 = 1e5;
+/// The most dashes of a line, and of a drawing: a line of more is drawn whole. One of fewer than [`DASHED`], seen or
+/// not, is left to gpui.
+const DASHES: usize = 2000;
+const ALL_DASHES: usize = 10_000;
+const DASHED: f64 = 1000.;
 /// What is pressed is at least this wide and high on the screen.
 const PRESSED: f32 = 24.;
 
@@ -410,6 +422,7 @@ impl Drawing {
     }
 
     fn paint(&self, shown: &[f64], seat: &Seat, colors: &Palette, window: &mut Window, cx: &mut App) {
+        let mut dashes_left = ALL_DASHES;
         for mark in &self.marks {
             let Some(n) = shown.get(mark.numbers.clone()) else {
                 return;
@@ -422,7 +435,7 @@ impl Drawing {
             match &mark.drawn {
                 Drawn::Rect { fill, stroke } => {
                     let width = if stroke.is_some() { seat.long(n[1]) } else { px(0.) };
-                    let bounds = Bounds::new(seat.at((n[2], n[3])), size(seat.long(n[4]), seat.long(n[5])));
+                    let bounds = Bounds::from_corners(seat.at((n[2], n[3])), seat.at((n[2] + n[4], n[3] + n[5])));
                     let half = width / 2.;
                     window.paint_quad(quad(
                         bounds.dilate(half),
@@ -439,38 +452,44 @@ impl Drawing {
                     stroke,
                     dash,
                 } => {
-                    let trace = |mut path: PathBuilder| {
-                        let mut points = n[2..].as_chunks::<2>().0.iter().map(|p| seat.at((p[0], p[1])));
-                        let mut next = || points.next().unwrap_or_default();
-                        for step in steps {
-                            match step {
-                                Step::Move => path.move_to(next()),
-                                Step::Line => path.line_to(next()),
-                                Step::Curve => {
-                                    let (a, b, to) = (next(), next(), next());
-                                    path.cubic_bezier_to(to, a, b);
-                                }
-                                Step::Close => path.close(),
-                            }
-                        }
-                        path.build()
-                    };
+                    let mut points = n[2..].as_chunks::<2>().0.iter().map(|p| seat.spot((p[0], p[1])));
+                    let mut next = || points.next().unwrap_or_default();
+                    let whole: Vec<Segment> = (steps.iter())
+                        .map(|step| match step {
+                            Step::Move => Segment::Move(next()),
+                            Step::Line => Segment::Line(next()),
+                            Step::Curve => Segment::Curve(next(), next(), next()),
+                            Step::Close => Segment::Close,
+                        })
+                        .collect();
+                    let width = seat.long(n[1]).min(px(WIDE));
+                    let near = within(&whole, seat.around(AROUND + f64::from(width)));
+                    let path = near.as_deref().unwrap_or(&whole);
                     if let Some(fill) = fill
-                        && let Ok(path) = trace(PathBuilder::fill())
+                        && let Some(path) = trace(PathBuilder::fill(), path)
                     {
                         window.paint_path(path, tint(*fill));
                     }
                     if let Some(stroke) = stroke.filter(|_| n[1] > 0.) {
                         let line = PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
-                            line_width: seat.long(n[1]).into(),
+                            line_width: width.into(),
                             line_cap: LineCap::Round,
                             line_join: LineJoin::Round,
                             ..StrokeOptions::default()
                         }));
-                        let dash: Vec<Pixels> = dash.iter().map(|length| seat.long(*length)).collect();
-                        let dashed = dash.iter().any(|length| *length > px(0.));
-                        let line = if dashed { line.dash_array(&dash) } else { line };
-                        if let Ok(path) = trace(line) {
+                        let most = DASHES.min(dashes_left);
+                        let line = match dashed(&whole, near.is_none(), dash, seat, width, most) {
+                            Dashed::Not => trace(line, path),
+                            Dashed::Whole(lengths, count) => {
+                                dashes_left -= count;
+                                trace(line.dash_array(&lengths), path)
+                            }
+                            Dashed::Seen(dashes, count) => {
+                                dashes_left -= count;
+                                trace(line, &dashes)
+                            }
+                        };
+                        if let Some(path) = line {
                             window.paint_path(path, tint(stroke));
                         }
                     }
@@ -495,14 +514,17 @@ impl Drawing {
                 }
                 Drawn::Tag { text, on } => {
                     let at = seat.at((n[2], n[3]));
-                    let half = point(seat.long(tag_width(text) / 2. * n[1]), seat.long(TAG / 2. * n[1]));
+                    let half = (tag_width(text) / 2. * n[1], TAG / 2. * n[1]);
                     let (ground, ink) = if *on {
                         (colors.ink, colors.ground)
                     } else {
                         (colors.ground, colors.ink)
                     };
                     window.paint_quad(quad(
-                        Bounds::from_corners(at - half, at + half),
+                        Bounds::from_corners(
+                            seat.at((n[2] - half.0, n[3] - half.1)),
+                            seat.at((n[2] + half.0, n[3] + half.1)),
+                        ),
                         seat.long(6. * n[1]),
                         tint(ground),
                         px(1.),
@@ -523,6 +545,49 @@ impl Drawing {
                 }
             }
         }
+    }
+}
+
+/// `segments`, on the screen, as `path` draws them.
+fn trace(mut path: PathBuilder, segments: &[Segment]) -> Option<gpui::Path> {
+    #[cfg(all(test, target_os = "linux"))]
+    TRACED.with_borrow_mut(|traced| traced.push(segments.len()));
+    let at = |(x, y): At| point(px(x as f32), px(y as f32));
+    for segment in segments {
+        match *segment {
+            Segment::Move(to) => path.move_to(at(to)),
+            Segment::Line(to) => path.line_to(at(to)),
+            Segment::Curve(a, b, to) => path.cubic_bezier_to(at(to), at(a), at(b)),
+            Segment::Close => path.close(),
+        }
+    }
+    path.build().ok()
+}
+
+/// How a line is dashed, and how many dashes that is.
+enum Dashed {
+    Not,
+    /// By gpui, with these lengths.
+    Whole(Vec<Pixels>, usize),
+    /// These are its dashes that are seen.
+    Seen(Vec<Segment>, usize),
+}
+
+/// How the line `segments`, `width` wide on the screen, is dashed by `lengths`, with no more than `most`. `near`: all of
+/// it is near its frame.
+fn dashed(segments: &[Segment], near: bool, lengths: &[f64], seat: &Seat, width: Pixels, most: usize) -> Dashed {
+    let lengths: Vec<f64> = lengths.iter().map(|length| length * f64::from(seat.scale)).collect();
+    if !lengths.iter().any(|length| *length > 0.) {
+        return Dashed::Not;
+    }
+    let all = laps(segments, &lengths);
+    if near && all <= DASHED.min(most as f64) {
+        let lengths = lengths.iter().map(|length| px(*length as f32)).collect();
+        return Dashed::Whole(lengths, all as usize);
+    }
+    match dashes(segments, &lengths, seat.around(f64::from(width) + 1.), most) {
+        Some((dashes, count)) => Dashed::Seen(dashes, count),
+        None => Dashed::Not,
     }
 }
 
@@ -581,8 +646,7 @@ fn one_line(text: &str) -> SharedString {
 struct Seat {
     origin: Point<Pixels>,
     scale: f32,
-    /// How high its frame is.
-    high: Pixels,
+    frame: Bounds<Pixels>,
 }
 
 impl Seat {
@@ -595,7 +659,7 @@ impl Seat {
         Self {
             origin: bounds.center() - half,
             scale,
-            high: bounds.size.height,
+            frame: bounds,
         }
     }
 
@@ -604,12 +668,26 @@ impl Seat {
     }
 
     fn long(&self, length: f64) -> Pixels {
-        px(length as f32 * self.scale)
+        px((length * f64::from(self.scale)).clamp(-FAR, FAR) as f32)
+    }
+
+    /// As [`Self::at`], for what is cut before it is drawn: however far it is, but for what is no place.
+    fn spot(&self, (x, y): At) -> At {
+        const PLACE: f64 = 1e12;
+        let on = |origin: Pixels, by: f64| f64::from(origin) + (by * f64::from(self.scale)).clamp(-PLACE, PLACE);
+        (on(self.origin.x, x), on(self.origin.y, y))
+    }
+
+    /// The frame and `by` around it: its left, top, right and bottom.
+    fn around(&self, by: f64) -> [f64; 4] {
+        let [left, top] = [self.frame.left(), self.frame.top()].map(|edge| f64::from(edge) - by);
+        let [right, bottom] = [self.frame.right(), self.frame.bottom()].map(|edge| f64::from(edge) + by);
+        [left, top, right, bottom]
     }
 
     /// The size of words of `size`: no larger than the frame they are cut at is high.
     fn words(&self, size: f64) -> Pixels {
-        self.long(size).min(self.high)
+        self.long(size).min(self.frame.size.height)
     }
 
     /// The box `[left, top, right, bottom]`, no smaller than is pressed.
@@ -664,6 +742,13 @@ fn write(
 #[cfg(all(test, target_os = "linux"))]
 thread_local! {
     static WRITTEN: std::cell::RefCell<Vec<Pixels>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TRACED: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// How many segments each path traced since it was last asked had, before gpui dashed it.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn traced() -> Vec<usize> {
+    TRACED.take()
 }
 
 /// The sizes of the words written since it was last asked.
@@ -1044,7 +1129,7 @@ pub(super) fn canvas(ui: &Ui, id: NodeId, canvas: &Canvas) -> AnyElement {
     let seat_at = Seat {
         origin: Point::default(),
         scale,
-        high: px(h as f32 * scale),
+        frame: Bounds::new(Point::default(), size(px(w as f32 * scale), px(h as f32 * scale))),
     };
     let mut stops = Vec::new();
     let presses: Vec<AnyElement> = (drawing.presses.iter().enumerate())

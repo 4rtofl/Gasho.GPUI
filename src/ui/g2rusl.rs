@@ -513,7 +513,7 @@ pub(super) fn sent(
     error: Option<&str>,
     cx: &mut Context<Root>,
 ) {
-    let Some(answered) = card::answered(session, sender, error.map(send::why)) else {
+    let Some(answered) = card::answered(session, sender, error.map(send::why), cx) else {
         return;
     };
     if let Some(card) = answered.sent
