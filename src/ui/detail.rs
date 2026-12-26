@@ -595,7 +595,7 @@ pub fn render(
         .when(view.header_open, |b| {
             b.child(session_tabs::render_header(live, detail, &view, cx))
         })
-        .children(open.and_then(|(machine, session)| super::trial::rerouted(machine, session, view.narrow)))
+        .children(open.and_then(|(machine, session)| super::trial::rerouted(machine, session, view.narrow, view.tall)))
         .child(render_conversation(
             live,
             detail,

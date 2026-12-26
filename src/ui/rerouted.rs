@@ -8,11 +8,19 @@
 use gasho_gpui::reply_turns::model_label;
 use gasho_gpui::state::{MachineInfo, SessionInfo, agent_name};
 use gasho_gpui::trial::orchestration::settings::{self as kept, ModelRef};
-use gpui::{AnyElement, Div, div, prelude::*, px};
+use gpui::{AnyElement, Div, Pixels, SharedString, div, prelude::*, px};
 
 use super::composer::handoff::account_of;
 use super::icons::icon;
+use super::scrollbar::ScrollbarsExt;
 use super::theme::*;
+use super::touch::ScrollsDown;
+
+/// The most of the note that shows, past which it scrolls: five of its lines and half of the next, which tells that
+/// there are more.
+const MOST: f32 = 5. * (16. + 4.) + 8.;
+/// In a low window, this much of its height at most.
+const OF_WINDOW: f32 = 0.15;
 
 /// What the note says, the earliest first: which model took the place of which, and why.
 pub(super) fn said(machine: &MachineInfo, session: &SessionInfo) -> Vec<(String, String)> {
@@ -43,8 +51,8 @@ pub(super) fn said(machine: &MachineInfo, session: &SessionInfo) -> Vec<(String,
         .collect()
 }
 
-/// The note, in a window `narrow` with each reason under what it is of; none while the work stayed with its model.
-pub(super) fn render(machine: &MachineInfo, session: &SessionInfo, narrow: bool) -> Option<AnyElement> {
+/// The note, in a window `tall`, `narrow` with each reason under what it is of; none while the work stayed with its model.
+pub(super) fn render(machine: &MachineInfo, session: &SessionInfo, narrow: bool, tall: Pixels) -> Option<AnyElement> {
     if session.rerouted.is_empty() {
         return None;
     }
@@ -57,7 +65,7 @@ pub(super) fn render(machine: &MachineInfo, session: &SessionInfo, narrow: bool)
     };
     let column = || div().min_w_0().flex().flex_col().gap_1();
     let body: Div = if narrow {
-        column().flex_1().children(
+        column().children(
             lines.map(|(i, (what, why))| div().flex().flex_col().child(changed(i, what)).child(div().child(why))),
         )
     } else {
@@ -65,7 +73,6 @@ pub(super) fn render(machine: &MachineInfo, session: &SessionInfo, narrow: bool)
             .map(|(i, (what, why))| (changed(i, what).whitespace_nowrap(), div().truncate().child(why)))
             .unzip();
         div()
-            .flex_1()
             .min_w_0()
             .flex()
             .gap_4()
@@ -86,7 +93,18 @@ pub(super) fn render(machine: &MachineInfo, session: &SessionInfo, narrow: bool)
             .text_color(MUTED_FG())
             // In the middle of the first line, which is 16px high.
             .child(div().pt(px(1.)).child(icon("arrow-left-right", 14., MUTED_FG())))
-            .child(body)
+            .child(
+                div()
+                    .id(SharedString::from(format!("rerouted-{}", session.session_id)))
+                    .flex_1()
+                    .min_w_0()
+                    .max_h(px(MOST).min(tall * OF_WINDOW))
+                    .scroll_down()
+                    .flex()
+                    .flex_col()
+                    .child(body.flex_none())
+                    .scrollbars(),
+            )
             .into_any_element(),
     )
 }

@@ -260,7 +260,7 @@ pub(in crate::ui) fn handoff_card(
     None
 }
 
-pub(in crate::ui) fn rerouted(_: &MachineInfo, _: &SessionInfo, _narrow: bool) -> Option<AnyElement> {
+pub(in crate::ui) fn rerouted(_: &MachineInfo, _: &SessionInfo, _narrow: bool, _tall: Pixels) -> Option<AnyElement> {
     None
 }
 
