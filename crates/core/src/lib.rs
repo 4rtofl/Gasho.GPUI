@@ -79,6 +79,7 @@ pub mod session_list;
 pub mod sidebar_items;
 pub mod slash;
 pub mod state;
+pub mod store;
 pub mod terminal;
 pub mod transcript_group;
 pub mod trial;
