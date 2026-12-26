@@ -149,8 +149,6 @@ impl Compare {
 pub(super) struct NumberFormat {
     /// For the numbers: at least one.
     sections: Vec<Section>,
-    /// Whether the file has one of them alone, which is not the negative numbers' own.
-    alone: bool,
     /// For a text, which is shown as it is without.
     text: Option<Vec<Token>>,
 }
@@ -179,26 +177,15 @@ impl NumberFormat {
         };
         sections.truncate(3);
         sections.retain(|section| !has_text(section));
-        if sections.is_empty() {
-            // A number in a cell for texts is shown as one of them.
-            let number = |token: &Token| match token {
-                Token::Text => Token::General,
-                token => token.clone(),
-            };
-            sections.push(Section {
-                tokens: text.iter().flatten().map(number).collect(),
-                ..Section::default()
-            });
-        }
-        let alone = sections.len() == 1;
-        // Excel shows the numbers that no section is for as it does those without a format.
+        // A number that no section is for is shown as without a format, as one in a cell for texts is.
         if sections.len() < 3 && sections.iter().all(|section| section.condition.is_some()) {
             sections.push(Section {
+                condition: Some((Compare::AtLeast, f64::NEG_INFINITY)),
                 tokens: vec![Token::General],
                 ..Section::default()
             });
         }
-        Self { sections, alone, text }
+        Self { sections, text }
     }
 
     /// `text` as the cell shows it.
@@ -239,12 +226,15 @@ impl NumberFormat {
     /// what that section says, unless this is a color alone.
     fn section(&self, value: f64) -> (&Section, bool) {
         let sections = &self.sections;
-        // The third has what the first two leave, whatever condition it says.
         if sections.iter().take(2).any(|section| section.condition.is_some()) {
             let place = |value: f64| {
-                let holds = |(at, section): (usize, &Section)| match section.condition {
-                    Some((compare, with)) if at < 2 => compare.holds(value, with),
-                    _ => at > 0 || value > 0.,
+                let holds = |(at, section): (usize, &Section)| match (at, section.condition) {
+                    (0 | 1, Some((compare, with))) => compare.holds(value, with),
+                    (0, None) => value > 0.,
+                    // Of three, the second is for the negative numbers.
+                    (1, None) => sections.len() == 2 || value < 0.,
+                    // The third has what the first two leave, whatever condition it says.
+                    _ => true,
                 };
                 sections.iter().enumerate().position(holds).unwrap_or(0)
             };
@@ -252,12 +242,16 @@ impl NumberFormat {
             let section = &sections[at];
             let negatives = match section.condition {
                 Some((Compare::Less | Compare::AtMost, with)) => with <= 0.,
+                Some((Compare::Equal, with)) => with < 0.,
                 Some(_) => false,
                 // What the first leaves to the second: `[>=0]#,##0;▲#,##0`.
-                None => at == 1 && matches!(sections[0].condition, Some((Compare::Greater | Compare::AtLeast, 0.))),
+                None => {
+                    let first = sections[0].condition;
+                    let of_two = matches!(first, Some((Compare::Greater | Compare::AtLeast, 0.)));
+                    at == 1 && (sections.len() > 2 || of_two)
+                }
             };
-            let signed = self.alone || !negatives || section.says_by_color(&sections[place(-value)]);
-            return (section, signed);
+            return (section, !negatives || section.says_by_color(&sections[place(-value)]));
         }
         match sections.len() {
             2.. if value < 0. => (&sections[1], sections[1].says_by_color(&sections[0])),
@@ -472,8 +466,8 @@ fn rounded(value: f64, decimals: usize) -> (String, String) {
     (all.trim_start_matches('0').to_owned(), after)
 }
 
-/// A number as Excel shows one without a format, in 11 characters at most with the point; but all the digits of a whole
-/// one, which it would write as 1.23457E+11.
+/// A number as Excel shows one without a format, in 11 characters at most with the point: 0.000012345, but 1.23456E-05.
+/// But all the digits of a whole one, which it would write as 1.23457E+11.
 fn general(value: f64) -> String {
     if !value.is_finite() {
         return value.to_string();
@@ -491,7 +485,9 @@ fn general(value: f64) -> String {
             after => format!("{before}.{after}"),
         }
     };
-    if (-4..15).contains(&exponent) {
+    // Whether nine digits after the point are all of it.
+    let is_short = (-9..-4).contains(&exponent) && digits.is_multiple_of(10u64.pow((5 - exponent) as u32));
+    if is_short || (-4..15).contains(&exponent) {
         return format!("{sign}{}", decimal(value, (9 - exponent.max(0)).max(0) as usize));
     }
     let written = format!("{:.5e}", value.abs());
