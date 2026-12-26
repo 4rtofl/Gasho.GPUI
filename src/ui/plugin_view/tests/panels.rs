@@ -362,6 +362,60 @@ fn a_panel_a_handler_opens_under_the_viewer_leaves_it_the_keys(app: &mut TestApp
     assert_eq!(panel(&root, cx), SidePanel::None);
 }
 
+/// 4rtofl/Gasho.Epic#1260: as the Viewer closes, the keys go to the panel opened under it while that is there, beside the
+/// same session; else to what had them before.
+#[gpui::test]
+fn the_keys_go_back_past_a_panel_that_did_not_outlast_the_viewer(app: &mut TestAppContext) {
+    let (root, cx, _sent) = screen(app, json!([placed("p", on_m1())]));
+    click(&root, "meta-plugin-p-panel", cx);
+    let from = shown(&root, cx).read_with(cx, |view, _| view.key.clone());
+    asks(&root, &[json!({"type": "close-panel"})], cx);
+    let button = "tabs:meta-plugin-p-panel";
+    for _ in 0..60 {
+        if at(&root, cx) == button {
+            break;
+        }
+        tab(&root, cx, false);
+    }
+    assert_eq!(at(&root, cx), button);
+    let view_file = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            // Too large to be read, which no gasho-hub is asked for.
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+        });
+        cx.run_until_parked();
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:close");
+    };
+    let open = [json!({"type": "open-panel", "panel": "panel", "params": {}})];
+
+    view_file(cx);
+    for asked in [&open, &[json!({"type": "close-panel"})]] {
+        root.update(cx, |root, cx| root.do_on_screen(&from, asked, cx));
+        redraw(&root, cx);
+    }
+    press_and_let_go(&root, cx, "escape");
+    assert!(cx.debug_bounds("file-viewer").is_none());
+    assert_eq!(at(&root, cx), button, "the panel is closed again");
+
+    // Told of between two frames, with the Esc that closes the Viewer.
+    view_file(cx);
+    root.update(cx, |root, cx| {
+        root.close_viewer(cx);
+        root.do_on_screen(&from, &open, cx);
+    });
+    redraw(&root, cx);
+    assert!(focused(&shown(&root, cx), cx));
+
+    view_file(cx);
+    root.update(cx, |root, cx| root.do_on_screen(&from, &open, cx));
+    redraw(&root, cx);
+    root.update(cx, |root, cx| root.open_session("m1", "s2", cx));
+    redraw(&root, cx);
+    assert_eq!(panel(&root, cx), SidePanel::Plugin(plugin_at("panel", &[])));
+    assert!(!focused(&shown(&root, cx), cx), "it is another session's");
+}
+
 /// 4rtofl/Gasho.Epic#1678: Esc closes the plugin's panel just opened, and the agent goes on.
 #[gpui::test]
 fn esc_closes_the_panel_and_does_not_interrupt_the_agent(app: &mut TestAppContext) {
