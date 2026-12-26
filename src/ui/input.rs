@@ -220,6 +220,11 @@ pub struct TextInput {
     room: Option<Pixels>,
     /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
     send_with_modifier: bool,
+    /// The Enter pressed last was with ⌘ or Ctrl.
+    #[cfg(feature = "canary")]
+    entered_with_modifier: bool,
+    /// How high a field of lines grows with its text, in the place of the 160 px it does.
+    max_height: Option<Pixels>,
     /// Enter sends, Shift+Enter (Alt+Enter) puts in a line break, and Ctrl+Enter (⌘+Enter) sends too: gasho-web's
     /// `PromptInput` on a desktop (`enter = enterToSend ?? finePointer`).
     enter_sends: bool,
@@ -888,6 +893,9 @@ impl TextInput {
             editor_wrap: None,
             room: None,
             send_with_modifier: false,
+            #[cfg(feature = "canary")]
+            entered_with_modifier: false,
+            max_height: None,
             enter_sends: false,
             read_only: false,
             question: false,
@@ -956,6 +964,39 @@ impl TextInput {
     pub fn send_with_modifier(mut self) -> Self {
         self.send_with_modifier = true;
         self
+    }
+
+    /// Whether Enter breaks the line in a field of lines, and Ctrl+Enter (⌘+Enter) sends; or Enter sends, and
+    /// Shift+Enter breaks the line.
+    #[cfg(feature = "canary")]
+    pub fn set_send_with_modifier(&mut self, on: bool) {
+        self.send_with_modifier = on;
+    }
+
+    /// Whether the Enter that sent last ([`InputEvent::Submit`]) was with ⌘ or Ctrl.
+    #[cfg(feature = "canary")]
+    pub fn sent_with_modifier(&self) -> bool {
+        self.entered_with_modifier
+    }
+
+    #[cfg(feature = "canary")]
+    pub fn set_max_height(&mut self, max: Pixels) {
+        self.max_height = Some(max);
+    }
+
+    /// Typing and pasting make it no longer than `max` UTF-16 units from now on.
+    #[cfg(feature = "canary")]
+    pub fn set_max_len(&mut self, max: Option<usize>) {
+        self.buffer.set_max_len(max);
+    }
+
+    /// [`Self::set_read_only`], and Tab passes it over.
+    #[cfg(feature = "canary")]
+    pub fn set_disabled(&mut self, on: bool) {
+        if self.read_only != on {
+            self.read_only = on;
+            self.focus = self.focus.clone().tab_stop(!on);
+        }
     }
 
     /// Whether the message box sends only with Ctrl+Enter (⌘+Enter), Enter putting in a line break (「Ctrl+Enter で
@@ -1168,6 +1209,12 @@ impl TextInput {
     /// Whether the IME is converting text not committed yet: none of it is to be sent.
     pub fn is_composing(&self) -> bool {
         self.buffer.is_composing()
+    }
+
+    /// Where what the IME is converting starts, as a byte offset in [`Self::text`].
+    #[cfg(feature = "canary")]
+    pub fn composing_from(&self) -> Option<usize> {
+        self.buffer.marked_range().map(|range| range.start)
     }
 
     /// Where the cursor is, as a byte offset in [`Self::text`].
@@ -1404,6 +1451,10 @@ impl TextInput {
         } else {
             modifiers.control || (super::touch::on() && modifiers.platform)
         };
+        #[cfg(feature = "canary")]
+        if keystroke.key == "enter" {
+            self.entered_with_modifier = secondary;
+        }
         let plain = !modifiers.modified();
         let plain_or_shift = !(Modifiers {
             shift: false,
@@ -1819,7 +1870,9 @@ impl TextInput {
         }
     }
 
-    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// The button pressed on it, or on the frame it is drawn in: it has the keys, and what is written nearest there is
+    /// where the person types.
+    pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return;
         }
@@ -2192,7 +2245,7 @@ impl Render for TextInput {
                     .line_height(px(24.))
             })
             .when(multiline && self.editor_wrap.is_none(), |b| {
-                let most = px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. });
+                let most = (self.max_height).unwrap_or(px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. }));
                 b.max_h(self.room.map_or(most, |room| room.min(most)))
                     .scroll_down()
                     .track_scroll(&self.scroll)

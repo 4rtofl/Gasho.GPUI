@@ -976,8 +976,12 @@ pub enum TopBar {
         state: Option<AnyElement>,
         toggle: AnyElement,
     },
-    /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]).
-    Panel(AnyElement),
+    /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]). One a plugin
+    /// gives its panel `grows`: it may go on in the next line.
+    Panel {
+        heading: AnyElement,
+        grows: bool,
+    },
 }
 
 /// The bar over the page while the window is narrow, as gasho-web's on a phone (`md:hidden`): the button that opens the
@@ -1005,10 +1009,12 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
         .around(div().id("sidebar-opener"))
         .flex_none();
     let trigger = on_keys(around, BUTTON_KEYS, act(cx, |this, _, cx| this.open_drawer(cx))).child(trigger);
+    let grows = matches!(shows, TopBar::Panel { grows: true, .. });
     let bar = div()
         .debug_selector(|| "top-bar".into())
         .relative()
-        .h(px(TOP_BAR))
+        // Around the button that opens the sidebar, 36px high, and over the line under it, it is as high with one line.
+        .when_else(grows, |b| b.min_h(px(TOP_BAR)).py(px(5.5)), |b| b.h(px(TOP_BAR)))
         .flex_none()
         .flex()
         .items_center()
@@ -1055,7 +1061,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
             .children(state.map(|state| div().debug_selector(|| "top-bar-state".into()).flex_none().child(state))),
             Some(toggle),
         ),
-        TopBar::Panel(heading) => (bar.child(heading), None),
+        TopBar::Panel { heading, .. } => (bar.child(heading), None),
     };
     // gasho-web shows the connection in a session's footer, and here only while it is down.
     bar.when(!connected, |b| {

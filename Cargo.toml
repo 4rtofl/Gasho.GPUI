@@ -48,9 +48,9 @@ flate2 = "1.1"
 futures = { version = "0.3", optional = true }
 # The host of plugins' app parts (plugin API 2, WebAssembly components of world gasho:plugin/app-plugin, 4rtofl/Gasho.Epic#1177):
 # what gasho-daemon runs their daemon parts with (wasmtime, WASI's fence, the limits, the checks of a view's tree, the
-# cache of compiled components), from Gasho.Daemon's main at #1175's merge. Gasho Canary's alone (the trial feature
+# cache of compiled components), of plugin API 2.2, from Gasho.Daemon's main. Gasho Canary's alone (the trial feature
 # wasm-plugins): Gasho is built without wasmtime (docs/canary.md).
-gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "c2bc7c0781adb3318ecfa786a1ec6cbf3d1aa3fc", optional = true }
+gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.

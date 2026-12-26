@@ -13,11 +13,12 @@
 //! opened with ([`ViewOpen`], WIT's `view-context`), what it is told apart from the others by ([`ViewKey`]), its renders
 //! ([`Renders`]) and its events ([`Events`]) on their way, and what a handler asks of the screen ([`ScreenAction`]).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use serde_json::{Map, Value, json};
 
 use crate::plugin::{Contribution, OnMachines, PartKind, PluginDaemonState, PluginInfo, SettingKind};
+use crate::plugin_host::{Ran, relays};
 use crate::state::MachineInfo;
 
 /// The places a plugin's views can show in, as gasho-plugin.json `wasm.contributes` names them, with the place's slot
@@ -32,7 +33,22 @@ pub const PLACES: &[(&str, &str, PartKind)] = &[
     ("homeTile", "home-tile", PartKind::Hub),
     ("replyCardEnd", "reply-card-end", PartKind::Daemon),
     ("conversationEnd", "conversation-end", PartKind::Daemon),
+    ("sessionHeader", SESSION_HEADER, PartKind::Daemon),
+    ("worktreeTabs", WORKTREE_TABS, PartKind::Daemon),
 ];
+
+/// The places where a daemon part adds to a list of Gasho's own (WIT's `ui.contributions`), as a tree that is no view's:
+/// the header over a session, and the tabs of a worktree. Plugin API 2.2's.
+pub const SESSION_HEADER: &str = "session-header";
+pub const WORKTREE_TABS: &str = "worktree-tabs";
+
+/// Whether `slot` is one of those places.
+pub fn adds_to_list(slot: &str) -> bool {
+    slot == SESSION_HEADER || slot == WORKTREE_TABS
+}
+
+/// The `order` of a button over a session whose plugin gives none.
+const DEFAULT_ORDER: f64 = 500.;
 
 /// What can draw a view.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +79,8 @@ impl Source {
 
 /// Why none of a view's parts can draw it.
 pub const NO_PART: &str = "この画面を出せる部分が、いま動いていません。";
+/// The same, while one of them starts.
+pub const STARTING: &str = "起動しています…";
 
 /// Whether this app runs `info`'s app part.
 #[cfg(not(target_family = "wasm"))]
@@ -127,28 +145,44 @@ fn daemon_machines<'a>(info: &'a PluginInfo, machines: &'a [MachineInfo]) -> imp
 pub enum DrawnOn {
     /// One, of no working server: by the hub part, by the app part, or by none, which it says itself.
     Once,
-    /// By the daemon part on the working servers `machines`, which run it: on `each`, or on the one of them picked.
+    /// By the daemon part on the working servers `machines`, which run it, or are away: on `each`, or on the one of them
+    /// picked.
     Machines { machines: Vec<String>, each: bool },
 }
 
-/// Where `contribution` is drawn as the parts stand: by the first of them that can ([`sources`]).
+/// Where `contribution` is drawn as the parts stand: by the first of them that can ([`sources`]), or could and is away for
+/// a while, as `ran` has it.
 pub fn drawn_on(
     info: &PluginInfo,
     contribution: &Contribution,
     place_part: PartKind,
     machines: &[MachineInfo],
+    ran: &Ran,
 ) -> DrawnOn {
-    match sources(info, contribution, place_part, true, machines, None).first() {
-        Some(Source::Daemon(_)) => DrawnOn::Machines {
-            machines: daemon_machines(info, machines).map(str::to_owned).collect(),
+    let running: Vec<&str> = daemon_machines(info, machines).collect();
+    let on: Vec<String> = (machines.iter())
+        .filter(|machine| running.contains(&machine.id.as_str()) || ran.away(info, machine))
+        .map(|machine| machine.id.clone())
+        .collect();
+    let parts = (contribution.parts.as_deref()).unwrap_or(std::slice::from_ref(&place_part));
+    let by = parts.iter().find(|part| match part {
+        PartKind::App => runs_app_part(info),
+        PartKind::Daemon => !on.is_empty(),
+        PartKind::Hub => (info.hub.as_ref()).is_some_and(|hub| hub.state == PluginDaemonState::Running),
+        _ => false,
+    });
+    if by == Some(&PartKind::Daemon) {
+        DrawnOn::Machines {
+            machines: on,
             each: contribution.machines == Some(OnMachines::Each),
-        },
-        _ => DrawnOn::Once,
+        }
+    } else {
+        DrawnOn::Once
     }
 }
 
-/// Why none of the parts of a view for `machine` can draw it, as [`sources`] found none: what is wrong with its daemon
-/// part there, for a view a daemon part draws.
+/// Why none of the parts of a view for `machine` can draw it, as [`sources`] found none: one that starts, or what is
+/// wrong with its daemon part there, for a view a daemon part draws, or with any of them.
 pub fn no_part(
     info: &PluginInfo,
     contribution: &Contribution,
@@ -160,16 +194,31 @@ pub fn no_part(
         Some(parts) => parts.contains(&PartKind::Daemon),
         None => place_part == PartKind::Daemon,
     };
+    let by_hub = match &contribution.parts {
+        Some(parts) => parts.contains(&PartKind::Hub),
+        None => place_part == PartKind::Hub,
+    };
+    // In the order of the working servers, for the same one of several failed to be told of each time.
+    let there: Vec<_> = (machines.iter())
+        .filter(|m| by_daemon && machine.is_none_or(|of| of == m.id))
+        .filter_map(|m| info.daemon.get(&m.id))
+        .map(|daemon| (daemon.state, daemon.error.as_deref()))
+        .chain((info.hub.iter().filter(|_| by_hub)).map(|hub| (hub.state, hub.error.as_deref())))
+        .collect();
+    if there.iter().any(|(state, _)| *state == PluginDaemonState::Stopped) {
+        return STARTING.to_owned();
+    }
     let Some(machine) = machine.filter(|_| by_daemon) else {
-        return NO_PART.to_owned();
+        return why_still(&there).to_owned();
     };
     let Some(server) = machines.iter().find(|m| m.id == machine) else {
         return "この画面の working server が見つかりません。".to_owned();
     };
     if !server.connected {
-        return format!("{} につながっていないので、この画面を出せません。", server.name);
+        return not_connected(server);
     }
     let why = match info.daemon.get(machine) {
+        Some(daemon) if daemon.state == PluginDaemonState::Old => return OLD_DAEMON.to_owned(),
         // Its daemon.js, of plugin API 1.
         Some(daemon) if daemon.state == PluginDaemonState::Running => "画面を出せない版が動いています".to_owned(),
         Some(daemon) => daemon.error.clone().unwrap_or_else(|| daemon.state.label().to_owned()),
@@ -180,6 +229,32 @@ pub fn no_part(
         server.name,
         info.name()
     )
+}
+
+/// Why the daemon part of a view of `server` cannot draw it while that is away.
+pub fn not_connected(server: &MachineInfo) -> String {
+    format!("{} につながっていないので、この画面を出せません。", server.name)
+}
+
+/// What a view's place says where the gasho-daemon is too old for its plugin.
+pub const OLD_DAEMON: &str =
+    "この working server の gasho-daemon は古いので、このプラグインを動かせません。gasho-daemon を更新してください。";
+
+/// Why none of the parts that stand so draws a view of no working server's (gasho-web's `whyStill`).
+fn why_still<'a>(parts: &[(PluginDaemonState, Option<&'a str>)]) -> &'a str {
+    let any = |of: PluginDaemonState| parts.iter().any(|(state, _)| *state == of);
+    if any(PluginDaemonState::Failed) {
+        (parts.iter())
+            .filter(|(state, _)| *state == PluginDaemonState::Failed)
+            .find_map(|(_, error)| *error)
+            .unwrap_or("プラグインを動かせませんでした。")
+    } else if any(PluginDaemonState::Old) {
+        OLD_DAEMON
+    } else if any(PluginDaemonState::Offline) {
+        "working server がオフラインです。"
+    } else {
+        NO_PART
+    }
 }
 
 /// The values of `info`'s settings of scope "app" (each app keeps its own; this one keeps none yet): their defaults.
@@ -213,29 +288,44 @@ pub struct Contributed {
 }
 
 /// The contributions of `place` (gasho-plugin.json `wasm.contributes`'s key) of the plugins enabled, in the plugins'
-/// order, then the manifest's. Without the trial feature wasm-plugins (`wasm_on`, Gasho), none.
+/// order, then the manifest's. Without the trial feature wasm-plugins (`wasm_on`, Gasho), none. A plugin for a plugin API
+/// before 2.2 has none of what came with that: its `order` stays none, at the end.
 pub fn contributed(plugins: &[PluginInfo], place: &str, wasm_on: bool) -> Vec<Contributed> {
     if !wasm_on {
         return Vec::new();
     }
-    let Some((_, _, place_part)) = PLACES.iter().find(|(p, _, _)| *p == place) else {
+    let Some((_, slot, place_part)) = PLACES.iter().find(|(p, _, _)| *p == place) else {
         return Vec::new();
     };
+    let to_list = adds_to_list(slot);
     plugins
         .iter()
         .filter(|p| p.enabled)
         .filter_map(|p| Some((p, p.manifest.wasm.as_ref()?)))
         .filter_map(|(p, wasm)| Some((p, wasm, wasm.contributes.get(place)?)))
+        .filter(|(_, wasm, _)| !to_list || relays(Some(&wasm.api), 2))
         .flat_map(|(p, wasm, list)| {
+            let since_2_2 = relays(Some(&wasm.api), 2);
             // The hub part's places are the daemon part's of a plugin with none.
             let place_part = match place_part {
                 PartKind::Hub if wasm.hub.is_none() => PartKind::Daemon,
                 part => *part,
             };
-            list.iter().map(move |c| Contributed {
-                plugin: p.id.clone(),
-                contribution: c.clone(),
-                place_part,
+            // It adds to a list once, by its daemon part.
+            let most = if to_list { 1 } else { usize::MAX };
+            list.iter().take(most).map(move |c| {
+                let mut contribution = if since_2_2 { c.clone() } else { c.clone().before_2_2() };
+                if since_2_2 {
+                    contribution.order.get_or_insert(DEFAULT_ORDER);
+                }
+                if to_list {
+                    contribution.parts = None;
+                }
+                Contributed {
+                    plugin: p.id.clone(),
+                    contribution,
+                    place_part,
+                }
             })
         })
         .collect()
@@ -295,9 +385,11 @@ impl AppTries {
         sources
     }
 
-    /// Its parts were picked with the plugin's files `hash`.
-    pub fn files(&mut self, hash: Option<String>) {
+    /// Its parts were picked with the plugin's files `hash`: whether the plugin had others before.
+    pub fn files(&mut self, hash: Option<String>) -> bool {
+        let others = self.hash.is_some() && hash.is_some() && self.hash != hash;
         self.hash = hash;
+        others
     }
 
     pub fn asked(&mut self) {
@@ -389,6 +481,15 @@ impl ViewFor {
         match self {
             Self::Gasho => None,
             Self::On { machine } | Self::Session { machine, .. } | Self::Worktree { machine, .. } => Some(machine),
+        }
+    }
+
+    /// The session, and the worktree, it is of.
+    pub fn of_list(&self) -> (Option<String>, Option<String>) {
+        match self {
+            Self::Session { session_id, .. } => (Some(session_id.clone()), None),
+            Self::Worktree { path, .. } => (None, Some(path.clone())),
+            Self::Gasho | Self::On { .. } => (None, None),
         }
     }
 }
@@ -489,6 +590,40 @@ impl ViewOpen {
     }
 }
 
+/// A tab a plugin adds to a worktree's (WIT's `worktree-tab`): it opens `view`, a `worktreeView` of the plugin's.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AddedTab {
+    pub view: String,
+    pub params: BTreeMap<String, String>,
+    pub label: String,
+    pub icon: Option<String>,
+    /// A count or a short word: what is new there.
+    pub badge: Option<String>,
+    pub tooltip: Option<String>,
+}
+
+/// The tabs in a tree of the place "worktree-tabs", in their order, whatever holds them.
+pub fn added_tabs(tree: &Value) -> Vec<AddedTab> {
+    let nodes = tree.get("nodes").and_then(Value::as_array);
+    let tab = |node: &Value| {
+        let part = node.get("part").filter(|part| part["tag"] == "worktree-tab")?;
+        let val = part.get("val")?;
+        let text = |v: &Value| v.as_str().map(str::to_owned);
+        let params = val.get("params").and_then(Value::as_array);
+        Some(AddedTab {
+            view: text(&val["view"])?,
+            params: (params.into_iter().flatten())
+                .filter_map(|pair| Some((text(&pair[0])?, text(&pair[1])?)))
+                .collect(),
+            label: text(&val["label"])?,
+            icon: text(&val["icon"]["name"]),
+            badge: text(&val["badge"]),
+            tooltip: text(&val["tooltip"]),
+        })
+    };
+    nodes.into_iter().flatten().filter_map(tab).collect()
+}
+
 /// A page of a plugin open on the screen, with the panel beside it: back and forward go over them with what each was
 /// opened with, as gasho-web's `#/plugin/<plugin>/<page>`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -572,42 +707,137 @@ impl Renders {
     pub fn waiting(&self) -> bool {
         self.sent.is_some()
     }
+
+    /// The number of the next render to be asked for: not of the one on its way.
+    pub fn to_come(&self) -> u64 {
+        self.last + 1
+    }
 }
 
-/// The events of a view sent to its part, one at a time and in order. A press (a button, a row, a form sent) while
-/// another is not answered yet is none; what changed (a field's text, a box checked) waits for its turn, the newest of a
-/// node's alone.
+/// The events of a view sent to its part, one at a time and in order, each of a part of its tree (by its name). A press (a
+/// button, a row, a form sent) of what waits for the answer to one before is none; what changed (a field's text, a box
+/// checked) waits for its turn, the newest of a part's alone.
 #[derive(Debug, Default)]
 pub struct Events {
     last: u64,
-    /// The number of the one on its way, and whether it is a press.
-    sent: Option<(u64, bool)>,
-    waiting: VecDeque<(Value, bool)>,
+    /// The one on its way, with its number.
+    sent: Option<(u64, Done)>,
+    waiting: VecDeque<Done>,
+    /// How many things were done.
+    done: u64,
+    /// Which of them those with a number are, by that: until they are answered.
+    numbered: Vec<(u64, u64)>,
+}
+
+/// Something done in the view.
+#[derive(Debug)]
+struct Done {
+    event: Value,
+    told: Told,
+    /// Which of all that was done it is, however often it is sent.
+    which: u64,
+}
+
+/// A press no answer comes to any more ([`Events::interrupted`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unanswered {
+    pub of: String,
+    /// Whether it was on its way: it may have been done.
+    pub sent: bool,
+}
+
+/// What an event is of, and whether it is a press.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Told {
+    pub of: String,
+    pub press: bool,
 }
 
 impl Events {
-    /// Whether a press is not answered yet: the view's buttons cannot be pressed meanwhile.
-    pub fn pressing(&self) -> bool {
-        self.sent.is_some_and(|(_, press)| press) || self.waiting.iter().any(|(_, press)| *press)
+    /// What has no answer yet, in turn.
+    fn all(&self) -> impl Iterator<Item = &Done> {
+        (self.sent.iter().map(|(_, done)| done)).chain(&self.waiting)
     }
 
-    /// A press: whether it is taken.
-    pub fn press(&mut self, event: Value) -> bool {
-        if self.pressing() {
+    fn presses(&self) -> impl Iterator<Item = &str> {
+        (self.all().map(|done| &done.told))
+            .filter(|told| told.press)
+            .map(|told| told.of.as_str())
+    }
+
+    /// Which of all that was done has no answer yet, in turn.
+    pub fn pending(&self) -> impl Iterator<Item = u64> {
+        self.all().map(|done| done.which)
+    }
+
+    /// Which of all that was done the event `n` is, until it is answered.
+    pub fn done_as(&self, n: u64) -> Option<u64> {
+        self.numbered.iter().find(|(of, _)| *of == n).map(|(_, which)| *which)
+    }
+
+    /// Whether a press is not answered yet.
+    pub fn pressing(&self) -> bool {
+        self.presses().next().is_some()
+    }
+
+    /// Whether a press of `of` is not answered yet: it cannot be pressed meanwhile.
+    pub fn waits(&self, of: &str) -> bool {
+        self.presses().any(|at| at == of)
+    }
+
+    /// What was pressed and has no answer yet.
+    pub fn pressed(&self) -> HashSet<String> {
+        self.presses().map(str::to_owned).collect()
+    }
+
+    /// Whether anything of `of` is not answered yet.
+    pub fn telling(&self, of: &str) -> bool {
+        self.all().any(|done| done.told.of == of)
+    }
+
+    /// What is on its way, with its number.
+    pub fn on_its_way(&self) -> Option<(u64, &Told)> {
+        self.sent.as_ref().map(|(n, done)| (*n, &done.told))
+    }
+
+    /// `of` did what `event` says.
+    fn does(&mut self, of: &str, event: Value, press: bool) -> Done {
+        self.done += 1;
+        Done {
+            event,
+            told: Told {
+                of: of.to_owned(),
+                press,
+            },
+            which: self.done,
+        }
+    }
+
+    /// A press of `of`: whether it is taken.
+    pub fn press(&mut self, of: &str, event: Value) -> bool {
+        if self.waits(of) {
             return false;
         }
-        self.waiting.push_back((event, true));
+        let done = self.does(of, event, true);
+        self.waiting.push_back(done);
         true
     }
 
-    pub fn change(&mut self, event: Value) {
-        let of = |e: &Value| (e["action"].clone(), e["key"].clone());
-        if let Some((last, false)) = self.waiting.back_mut()
-            && of(last) == of(&event)
-        {
-            *last = event;
-        } else {
-            self.waiting.push_back((event, false));
+    /// `of` changed.
+    pub fn change(&mut self, of: &str, event: Value) {
+        let done = self.does(of, event, false);
+        self.waiting.pop_back_if(|last| done.replaces(last));
+        self.waiting.push_back(done);
+    }
+
+    /// A part that is back is told `told`, each of a node and the event it is, before what was done since: what waited of
+    /// the nodes `of`, which that has the newest of, goes.
+    pub fn tell_first(&mut self, of: &[&str], told: Vec<(String, Value)>) {
+        self.waiting
+            .retain(|done| done.told.press || !of.contains(&done.told.of.as_str()));
+        for (of, event) in told.into_iter().rev() {
+            let done = self.does(&of, event, false);
+            self.waiting.push_front(done);
         }
     }
 
@@ -616,25 +846,88 @@ impl Events {
         if self.sent.is_some() {
             return None;
         }
-        let (event, press) = self.waiting.pop_front()?;
-        self.last += 1;
-        self.sent = Some((self.last, press));
-        Some((self.last, event))
+        self.sends(0)
     }
 
-    /// The event `n` was answered: whether it was waited for.
-    pub fn answered(&mut self, n: u64) -> bool {
-        let waited = self.sent.is_some_and(|(sent, _)| sent == n);
-        if waited {
-            self.sent = None;
+    /// The next press to send, before what changed until it: that waits on for the connection to be back.
+    pub fn press_to_send(&mut self) -> Option<(u64, Value)> {
+        if self.sent.is_some() {
+            return None;
         }
-        waited
+        self.sends(self.waiting.iter().position(|done| done.told.press)?)
+    }
+
+    fn sends(&mut self, at: usize) -> Option<(u64, Value)> {
+        let done = self.waiting.remove(at)?;
+        let (n, event) = (self.number(&done), done.event.clone());
+        self.sent = Some((n, done));
+        Some((n, event))
+    }
+
+    fn number(&mut self, done: &Done) -> u64 {
+        self.last += 1;
+        self.numbered.push((self.last, done.which));
+        self.last
+    }
+
+    /// All that waits, each with its number and what it is of: its view closes, and none waits for the answer to the one
+    /// before it.
+    pub fn rest_to_send(&mut self) -> Vec<(u64, Value, Told)> {
+        let rest = std::mem::take(&mut self.waiting).into_iter();
+        rest.map(|done| (self.number(&done), done.event, done.told)).collect()
+    }
+
+    /// The event `n` was answered: what it was of, if it was waited for.
+    pub fn answered(&mut self, n: u64) -> Option<Told> {
+        self.numbered.retain(|(of, _)| *of != n);
+        self.sent.take_if(|(sent, _)| *sent == n).map(|(_, done)| done.told)
+    }
+
+    /// The part is away for a while: no answer comes. A press is none, and is given back, in turn; what changed waits on
+    /// until the part is back, that on its way too, which it may not have been told of.
+    pub fn interrupted(&mut self) -> Vec<Unanswered> {
+        self.numbered.clear();
+        let mut presses = Vec::new();
+        match self.sent.take() {
+            Some((_, done)) if done.told.press => presses.push(Unanswered {
+                of: done.told.of,
+                sent: true,
+            }),
+            Some((_, done)) if !(self.waiting.front()).is_some_and(|next| next.replaces(&done)) => {
+                self.waiting.push_front(done);
+            }
+            _ => {}
+        }
+        for done in std::mem::take(&mut self.waiting) {
+            if done.told.press {
+                presses.push(Unanswered {
+                    of: done.told.of,
+                    sent: false,
+                });
+            } else {
+                self.waiting.push_back(done);
+            }
+        }
+        presses
+    }
+
+    /// What waits of `of` is not sent.
+    pub fn forget(&mut self, of: &str) {
+        self.waiting.retain(|done| done.told.of != of);
     }
 
     /// No answer comes, and what waited is not sent.
     pub fn lost(&mut self) {
         self.sent = None;
         self.waiting.clear();
+        self.numbered.clear();
+    }
+}
+
+impl Done {
+    /// Whether it takes the place of `before`, which came right before it: both are what the same node changed to.
+    fn replaces(&self, before: &Done) -> bool {
+        !self.told.press && self.told == before.told && self.event["action"] == before.event["action"]
     }
 }
 
@@ -665,9 +958,104 @@ pub enum ScreenAction {
     OpenUrl(String),
     Toast(String),
     CopyText(String),
+    // Since plugin API 2.2.
+    /// A session with a panel of the plugin's beside it.
+    OpenSessionPanel {
+        machine: String,
+        session_id: String,
+        panel: String,
+        params: BTreeMap<String, String>,
+    },
+    /// In the place of the plugin's page open.
+    ReplacePage {
+        page: String,
+        params: BTreeMap<String, String>,
+    },
+    /// In the place of the plugin's screen of that worktree open.
+    ReplaceWorktreeView {
+        machine: String,
+        path: String,
+        view: String,
+        params: BTreeMap<String, String>,
+    },
+    /// A screen of Gasho's own, by its name.
+    OpenGasho(String),
+    /// Keeps `value` on this device under `name` for the plugin, or forgets it without one.
+    Keep {
+        name: String,
+        value: Option<String>,
+    },
+    Notify(Notice),
+    /// Ends the shell of a terminal the plugin shows.
+    EndTerminal {
+        machine: String,
+        session_id: String,
+    },
+    /// Sends a message to a session, as the person's own.
+    SendInput {
+        machine: String,
+        session_id: String,
+        text: String,
+    },
+}
+
+/// What a plugin tells the person (`notify`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub message: String,
+    pub tone: Tone,
+    /// Under the message.
+    pub detail: Option<String>,
+    pub button: Option<NoticeButton>,
+}
+
+/// A notice's button, which does `action` in the view the notice is of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeButton {
+    pub label: String,
+    pub action: String,
+}
+
+/// What a notice is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
+/// What an action that goes to another place is about: not done once the person went to another themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moves {
+    /// The page, whatever panel is beside it.
+    Page,
+    /// The panel open too.
+    Panel,
 }
 
 impl ScreenAction {
+    /// None for one that leaves the person where they are.
+    pub fn moves(&self) -> Option<Moves> {
+        match self {
+            Self::OpenPanel { .. } | Self::ClosePanel => Some(Moves::Panel),
+            Self::OpenPage { .. }
+            | Self::ReplacePage { .. }
+            | Self::OpenSession { .. }
+            | Self::OpenSessionPanel { .. }
+            | Self::OpenWorktreeView { .. }
+            | Self::ReplaceWorktreeView { .. }
+            | Self::OpenGasho(_) => Some(Moves::Page),
+            Self::OpenUrl(_)
+            | Self::Toast(_)
+            | Self::CopyText(_)
+            | Self::Keep { .. }
+            | Self::Notify(_)
+            | Self::EndTerminal { .. }
+            | Self::SendInput { .. } => None,
+        }
+    }
+
     /// None for one this app does not know (a newer plugin API's).
     pub fn from_json(v: &Value) -> Option<Self> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
@@ -700,6 +1088,53 @@ impl ScreenAction {
             "open-url" => Self::OpenUrl(s("url")),
             "toast" => Self::Toast(s("message")),
             "copy-text" => Self::CopyText(s("text")),
+            "open-session-panel" => Self::OpenSessionPanel {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+                panel: s("panel"),
+                params: params(),
+            },
+            "replace-page" => Self::ReplacePage {
+                page: s("page"),
+                params: params(),
+            },
+            "replace-worktree-view" => Self::ReplaceWorktreeView {
+                machine: s("machine"),
+                path: s("path"),
+                view: s("view"),
+                params: params(),
+            },
+            "open-gasho" => Self::OpenGasho(s("name")),
+            "keep" => Self::Keep {
+                name: s("name"),
+                value: v.get("value").and_then(Value::as_str).map(str::to_owned),
+            },
+            "notify" => Self::Notify(Notice {
+                message: s("message"),
+                tone: match v.get("tone").and_then(Value::as_str) {
+                    Some("success") => Tone::Success,
+                    Some("warning") => Tone::Warning,
+                    Some("error") => Tone::Error,
+                    _ => Tone::Info,
+                },
+                detail: v.get("detail").and_then(Value::as_str).map(str::to_owned),
+                button: v.get("action").filter(|action| action.is_object()).map(|action| {
+                    let s = |k: &str| action.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+                    NoticeButton {
+                        label: s("label"),
+                        action: s("action"),
+                    }
+                }),
+            }),
+            "end-terminal" => Self::EndTerminal {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+            },
+            "send-input" => Self::SendInput {
+                machine: s("machine"),
+                session_id: s("sessionId"),
+                text: s("text"),
+            },
             _ => return None,
         })
     }

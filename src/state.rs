@@ -707,21 +707,34 @@ pub enum ClientToHub {
         session_id: Option<String>,
         event: Value,
     },
-    /// What the hub part of a plugin adds to `place`, a list of Gasho's own, as a tree: answered with
-    /// `plugin.view.tree`. `app`: protocol's `PluginAppContext`.
+    /// What the hub part of a plugin, or its daemon part on `machine`, adds to `place`, a list of Gasho's own, of the
+    /// session or the worktree it is of, as a tree: answered with `plugin.view.tree`. `app`: protocol's
+    /// `PluginAppContext`.
     #[serde(rename = "plugin.view.contributions", rename_all = "camelCase")]
     PluginViewContributions {
         request_id: String,
         plugin: String,
         place: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        worktree: Option<String>,
         app: Value,
     },
-    /// What the person did to what the hub part of a plugin added to `place`: [`Self::PluginViewEvent`] of no view.
+    /// What the person did to what a plugin added to `place`: [`Self::PluginViewEvent`] of no view.
     #[serde(rename = "plugin.view.event", rename_all = "camelCase")]
     PluginPlaceEvent {
         request_id: String,
         plugin: String,
         place: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        worktree: Option<String>,
         event: Value,
     },
     /// The view is no longer shown.
@@ -1049,6 +1062,21 @@ pub enum HubToClient {
         #[serde(default)]
         machine: Option<String>,
         instance: String,
+        /// The part no longer has the view (it started again, or is of another version, or its gasho-daemon connected
+        /// again). An older gasho-hub does not say.
+        #[serde(default)]
+        anew: bool,
+    },
+    /// What a view asks of the screen by itself, not as the answer to what the person did (protocol's
+    /// `PluginScreenAction`, in order): of the daemon part on `machine`, or of the hub part with none.
+    #[serde(rename = "plugin.view.screen", rename_all = "camelCase")]
+    PluginViewScreen {
+        plugin: String,
+        #[serde(default)]
+        machine: Option<String>,
+        instance: String,
+        #[serde(default, deserialize_with = "null_as_default")]
+        actions: Vec<Value>,
     },
     /// A plugin's views and contributions to be read again: its daemon part (on `machine`) or its hub part changed what
     /// they show.
@@ -1092,6 +1120,9 @@ pub struct MachineInfo {
     /// The plugin API its gasho-daemon serves plugins (`MachineInfo.pluginApi`). Absent from an older one.
     #[serde(default)]
     pub plugin_api: Option<String>,
+    /// The plugin API 2 its gasho-daemon runs components for ("2.2"). Absent from one that runs none.
+    #[serde(default)]
+    pub wasm_api: Option<String>,
     #[serde(default)]
     pub update: Option<UpdateInfo>,
     /// The repositories registered with it, whose worktrees the sidebar lists also without sessions. None from an
@@ -2055,6 +2086,9 @@ pub struct ServerInfo {
     pub commit: Option<String>,
     #[serde(default)]
     pub plugin_api: Option<String>,
+    /// The plugin API 2 it relays the views of ("2.2"). Absent from one that knows up to 2.1.
+    #[serde(default)]
+    pub wasm_api: Option<String>,
     #[serde(default)]
     pub web: Option<String>,
     #[serde(default)]
@@ -3460,6 +3494,7 @@ impl Machines {
             | HubToClient::PluginViewTree { .. }
             | HubToClient::PluginViewResult { .. }
             | HubToClient::PluginViewInvalidate { .. }
+            | HubToClient::PluginViewScreen { .. }
             | HubToClient::PluginViewRefresh { .. }
             | HubToClient::AutomationRun { .. }
             | HubToClient::Unrecognized => return Some(message),

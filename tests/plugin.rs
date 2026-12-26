@@ -8,12 +8,12 @@ use std::collections::HashSet;
 
 use gasho_gpui::plugin::{
     ABSORBED_NOTE, CatalogPlugin, PluginCatalog, PluginDaemonState, PluginGenre, PluginInfo, PluginTab, SettingKind,
-    Tone, UpdateAll, UpdateTarget, WEB_PART_NOTE, api_supported, available, by_genre, compare_versions, enabled_themes,
-    filter_entries, genre_name, genre_of, installed, monogram, not_in_catalog, parse_number, permissions_text,
-    plugin_entries, plugin_note, setting_text, setting_value, status_of, step_number, tab_counts, update_targets,
-    updates_of,
+    Tone, UpdateAll, UpdateTarget, WASM_API, WEB_PART_NOTE, api_supported, available, by_genre, compare_versions,
+    enabled_themes, filter_entries, genre_name, genre_of, installed, installed_builtin, monogram, not_in_catalog,
+    old_daemons_note, old_daemons_note_of_all, parse_number, permissions_text, plugin_entries, plugin_note,
+    setting_text, setting_value, status_of, step_number, tab_counts, update_targets, updates_of,
 };
-use gasho_gpui::state::{ClientToHub, HubToClient, Machines};
+use gasho_gpui::state::{ClientToHub, HubToClient, MachineInfo, Machines};
 use serde_json::{Value, json};
 
 fn read(json: &str) -> HubToClient {
@@ -198,7 +198,6 @@ fn the_plugin_api_must_have_the_same_major_and_a_minor_up_to_ours() {
     assert!(api_supported("1.24"));
     assert!(api_supported("1.31"));
     assert!(!api_supported("1.32"));
-    assert!(!api_supported("2.0"));
     assert!(!api_supported("1"));
     assert!(!api_supported("x.y"));
 }
@@ -333,13 +332,17 @@ fn installed_plugins_are_listed_by_name() {
 
 #[test]
 fn permissions_are_said_in_words_and_an_unknown_one_as_it_is() {
-    assert_eq!(permissions_text(&[]), None);
+    assert_eq!(permissions_text(&[], &[]), None);
     assert_eq!(
-        permissions_text(&["session.input".into(), "worktree.remove".into()]).as_deref(),
+        permissions_text(&["session.input".into(), "worktree.remove".into()], &[]).as_deref(),
         Some("権限：セッションに発言を送る、worktree を削除する")
     );
     assert_eq!(
-        permissions_text(&["session.notification".into(), "terminal".into(), "web.fetch".into()]).as_deref(),
+        permissions_text(
+            &["session.notification".into(), "terminal".into(), "web.fetch".into()],
+            &[]
+        )
+        .as_deref(),
         Some("権限：セッションの通知を受け取る、ターミナルを開く、web.fetch")
     );
 }
@@ -477,6 +480,7 @@ fn target(id: &str, to: &str) -> UpdateTarget {
         from: "1.0.0".into(),
         to: to.into(),
         permissions: Vec::new(),
+        commands: Vec::new(),
     }
 }
 
@@ -508,6 +512,7 @@ fn update_all_takes_the_plugins_this_gasho_can_update_by_name_with_the_permissio
                 from: "2.0.0".into(),
                 to: "2.1.0".into(),
                 permissions: vec![],
+                commands: vec![],
             },
             UpdateTarget {
                 id: "b".into(),
@@ -515,6 +520,7 @@ fn update_all_takes_the_plugins_this_gasho_can_update_by_name_with_the_permissio
                 from: "1.0.0".into(),
                 to: "1.1.0".into(),
                 permissions: vec!["session.input".into(), "session.launch".into()],
+                commands: vec![],
             },
         ]
     );
@@ -707,7 +713,7 @@ fn a_card_has_what_the_parts_of_plugin_api_2_ask_too() {
         ]
     );
     assert_eq!(
-        permissions_text(&entries[3].permissions).as_deref(),
+        permissions_text(&entries[3].permissions, &[]).as_deref(),
         Some("権限：コマンドを動かす")
     );
 }
@@ -724,7 +730,7 @@ fn the_permissions_of_plugin_api_2_1_are_said_in_words_and_an_unknown_one_as_it_
         {"id": "reader", "version": "1.0.0", "api": "1.21", "wasm": wasm.clone()}]}))
     .unwrap();
     assert_eq!(
-        permissions_text(&catalog.plugins[0].asks()).as_deref(),
+        permissions_text(&catalog.plugins[0].asks(), &[]).as_deref(),
         Some(said),
         "before it is added"
     );
@@ -735,7 +741,7 @@ fn the_permissions_of_plugin_api_2_1_are_said_in_words_and_an_unknown_one_as_it_
         let entries = plugin_entries(infos, Some(&catalog), &HashSet::new());
         assert_eq!(entries.len(), 1, "{what}");
         assert_eq!(
-            permissions_text(&entries[0].permissions).as_deref(),
+            permissions_text(&entries[0].permissions, &[]).as_deref(),
             Some(said),
             "{what}"
         );
@@ -779,6 +785,7 @@ fn what_is_to_know_of_a_plugin_comes_most_pressing_first() {
     let (mut infos, catalog) = grid_fixture();
     infos[0].error = Some("読めません".into());
     infos[0].manifest.daemon = Some(json!({}));
+    infos[0].manifest.web = Some(json!({}));
     infos[0].daemon = serde_json::from_value(json!({"m1": {"state": "failed"}, "m2": {"state": "old"}})).unwrap();
     infos[0].dev = true;
     let entries = plugin_entries(&infos, Some(&catalog), &HashSet::new());
@@ -876,6 +883,58 @@ fn a_plugin_for_plugin_api_1_31_can_be_used_and_one_for_1_32_cannot() {
     assert_eq!(targets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["new"]);
 }
 
+// 4rtofl/Gasho.GPUI#852 (9): a plugin whose screens are all of plugin API 2 names that alone. It is added and updated as
+// far as this Gasho draws them, and the card of one for a later one says that this Gasho cannot use it.
+#[test]
+fn a_plugin_for_plugin_api_2_can_be_used_up_to_the_one_drawn_here() {
+    let (major, minor) = WASM_API.split_once('.').unwrap();
+    let minor: u32 = minor.parse().unwrap();
+    assert_eq!((major, minor), ("2", 2));
+    let later = format!("2.{}", minor + 1);
+    for api in ["2.0", "2.1", WASM_API] {
+        assert!(api_supported(api), "{api}");
+    }
+    for api in [later.as_str(), "2.10", "2", "2.", "2.2.0", "2.x", "3.0"] {
+        assert!(!api_supported(api), "{api}");
+    }
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "moved", "version": "2.0.0", "api": WASM_API}, {"id": "later", "version": "2.0.0", "api": later}]}))
+    .unwrap();
+    let infos: Vec<PluginInfo> = serde_json::from_value(json!([
+        {"id": "moved", "enabled": true, "manifest": {"version": "1.0.0", "api": "1.21"}},
+        {"id": "later", "enabled": true, "manifest": {"version": "1.0.0", "api": "1.21"}}]))
+    .unwrap();
+    let targets = update_targets(&infos, Some(&catalog));
+    assert_eq!(targets.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["moved"]);
+    let entries = plugin_entries(&[], Some(&catalog), &HashSet::new());
+    let status = |id: &str| status_of(entries.iter().find(|e| e.id == id).unwrap(), &[], false, None, false);
+    assert!(status("moved").is_empty());
+    let why = format!("この Gasho では使えません（プラグインの API {later} が要ります）。");
+    assert_eq!(status("later"), [(why, Tone::Warning)]);
+}
+
+// 4rtofl/Gasho.GPUI#852 (9): the Chat this app has works with just-chat for the plugin API it was made for, and for the
+// plugin API 2 as far as this Gasho knows it. What else is built in works for its own alone.
+#[test]
+fn the_built_in_chat_works_with_just_chat_of_plugin_api_2_too() {
+    let of = |id: &str, api: &str| [info(json!({"id": id, "enabled": true, "manifest": {"api": api}}))];
+    for api in ["1.30", "2.0", WASM_API] {
+        assert!(
+            installed_builtin(&of("just-chat", api), "just-chat", "1.30").is_ok(),
+            "{api}"
+        );
+    }
+    for api in ["1.29", "1.31", "2.99", "3.0", ""] {
+        assert!(
+            installed_builtin(&of("just-chat", api), "just-chat", "1.30").is_err(),
+            "{api}"
+        );
+    }
+    let test = "gpui-terminal-test";
+    assert!(installed_builtin(&of(test, "1.22"), test, "1.22").is_ok());
+    assert!(installed_builtin(&of(test, WASM_API), test, "1.22").is_err());
+}
+
 // 4rtofl/Gasho.GPUI#631's completion condition 10, as gasho-web's install dialog: the commands the parts of plugin API 2
 // may run are said before the plugin is added, and only when they ask to run commands ("process").
 #[test]
@@ -905,7 +964,8 @@ fn the_commands_of_the_parts_of_plugin_api_2_are_said_only_when_they_ask_to_run_
 }
 
 // Gasho Canary draws the views of a plugin's parts of plugin API 2 (the trial feature wasm-plugins): its card does not
-// say that what it adds to the screens does not run here (WEB_PART_NOTE). Gasho draws none, and says it as before.
+// say that what it adds to the screens does not run here. Gasho draws none, and says it (WEB_PART_NOTE,
+// COMPONENT_VIEWS_NOTE).
 #[test]
 fn only_gasho_canary_draws_the_views_of_the_parts_of_plugin_api_2() {
     let plugin = |wasm: Value| {
@@ -930,4 +990,116 @@ fn only_gasho_canary_draws_the_views_of_the_parts_of_plugin_api_2() {
     let mut disabled = drawn.clone();
     disabled.enabled = false;
     assert!(!gasho_gpui::trial::draws_plugin_views(&disabled));
+}
+
+/// The working servers a plugin's newer version is weighed against (4rtofl/Gasho.GPUI#853 (6)).
+fn machines(of: Value) -> Vec<MachineInfo> {
+    serde_json::from_value(of).unwrap()
+}
+
+// 4rtofl/Gasho.GPUI#853 (6): before a plugin is added or updated, it is told which of the working servers connected have
+// a gasho-daemon too old for its daemon part, of plugin API 2.2 or later: one that says none, or an older one.
+#[test]
+fn the_working_servers_too_old_for_a_plugin_are_told_before_it_is_added() {
+    let machines = machines(json!([
+        {"id": "m1", "name": "linux", "connected": true, "wasmApi": "2.0"},
+        {"id": "m2", "name": "mac", "connected": true},
+        {"id": "m3", "name": "new", "connected": true, "wasmApi": "2.2"},
+        {"id": "m4", "name": "newer", "connected": true, "wasmApi": "2.10"},
+        {"id": "m5", "name": "away", "connected": false, "wasmApi": "2.0"}]));
+    let note = |daemon: bool, wasm: Value| {
+        let plugin = serde_json::from_value(json!({"id": "p", "name": "P", "version": "2.0.0", "api": "2.2",
+            "daemon": daemon, "wasm": wasm}))
+        .unwrap();
+        old_daemons_note(&plugin, &machines)
+    };
+    assert_eq!(
+        note(true, json!({"api": "2.2"})).as_deref(),
+        Some(
+            "linux・mac の gasho-daemon は古いので、このバージョンは、そこでは動きません。先に gasho-daemon を更新してください。"
+        )
+    );
+    assert_eq!(
+        note(true, json!({"api": "2.10"})).as_deref(),
+        Some(
+            "linux・mac・new の gasho-daemon は古いので、このバージョンは、そこでは動きません。先に gasho-daemon を更新してください。"
+        )
+    );
+    // No daemon part, or none of plugin API 2.2.
+    assert_eq!(note(false, json!({"api": "2.2"})), None);
+    assert_eq!(note(true, json!({"api": "2.1"})), None);
+    assert_eq!(note(true, Value::Null), None);
+}
+
+// 4rtofl/Gasho.GPUI#853 (6): 「すべて更新」 tells which of what it updates do not run there. A disabled plugin runs
+// nowhere, and is not among them.
+#[test]
+fn update_all_tells_which_plugins_do_not_run_on_an_old_gasho_daemon() {
+    let infos: Vec<PluginInfo> = serde_json::from_value(json!([
+        {"id": "a", "enabled": true, "manifest": {"name": "Alpha", "version": "1.0.0"}},
+        {"id": "b", "enabled": true, "manifest": {"name": "Bravo", "version": "1.0.0"}},
+        {"id": "c", "enabled": false, "manifest": {"name": "Charlie", "version": "1.0.0"}},
+        {"id": "d", "enabled": true, "manifest": {"name": "Delta", "version": "1.0.0"}}]))
+    .unwrap();
+    let newer =
+        |id: &str, api: &str| json!({"id": id, "version": "2.0.0", "api": "1.0", "daemon": true, "wasm": {"api": api}});
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1,
+        "plugins": [newer("a", "2.2"), newer("b", "2.1"), newer("c", "2.2"), newer("d", "2.2")]}))
+    .unwrap();
+    let old = machines(json!([
+        {"id": "m1", "name": "linux", "connected": true, "wasmApi": "2.0"},
+        {"id": "m2", "name": "mac", "connected": true}]));
+    let targets = update_targets(&infos, Some(&catalog));
+    assert_eq!(targets.len(), 4, "all of them are updated");
+    let note = |targets: &[UpdateTarget], machines: &[MachineInfo]| {
+        old_daemons_note_of_all(targets, &infos, Some(&catalog), machines)
+    };
+    assert_eq!(
+        note(&targets, &old).as_deref(),
+        Some(
+            "linux・mac の gasho-daemon は古いので、次のプラグインの新しいバージョンは、そこでは動きません：Alpha、Delta。先に gasho-daemon を更新してください。"
+        )
+    );
+    let rest: Vec<UpdateTarget> = targets
+        .iter()
+        .filter(|t| ["b", "c"].contains(&t.id.as_str()))
+        .cloned()
+        .collect();
+    assert_eq!(note(&rest, &old), None);
+    let new = machines(json!([{"id": "m1", "name": "linux", "connected": true, "wasmApi": "2.2"}]));
+    assert_eq!(note(&targets, &new), None);
+}
+
+// 4rtofl/Gasho.GPUI#853 (7): what 「すべて更新」 says each newer version asks is what its card and 「入れる」 say, its parts of
+// plugin API 2 included, with the commands it may run after 「コマンドを動かす」. One that asks for nothing says nothing.
+#[test]
+fn update_all_says_what_the_parts_of_plugin_api_2_ask_too() {
+    let infos: Vec<PluginInfo> = serde_json::from_value(json!([
+        {"id": "a", "enabled": true, "manifest": {"name": "Alpha", "version": "1.0.0"}},
+        {"id": "b", "enabled": true, "manifest": {"name": "Bravo", "version": "1.0.0"}},
+        {"id": "c", "enabled": true, "manifest": {"name": "Charlie", "version": "1.0.0"}},
+        {"id": "d", "enabled": true, "manifest": {"name": "Delta", "version": "1.0.0"}}]))
+    .unwrap();
+    let catalog: PluginCatalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+        {"id": "a", "version": "2.0.0", "api": "1.0", "permissions": ["worktree.remove"], "wasm": {"api": "2.2",
+            "permissions": ["process", "worktree.remove", "github.read"], "commands": ["git", "gasho-daemon", "ps", "lsof"]}},
+        {"id": "b", "version": "2.0.0", "api": "1.0", "wasm": {"api": "2.2", "permissions": ["process"]}},
+        {"id": "c", "version": "2.0.0", "api": "1.0", "wasm": {"api": "2.2", "commands": ["unused"]}},
+        {"id": "d", "version": "2.0.0", "api": "1.0"}]}))
+    .unwrap();
+    let said: Vec<Option<String>> = update_targets(&infos, Some(&catalog))
+        .iter()
+        .map(|t| permissions_text(&t.permissions, &t.commands))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            Some(
+                "権限：worktree を削除する、コマンドを動かす（git・gasho-daemon・ps・lsof）、GitHub を読む".to_owned()
+            ),
+            Some("権限：コマンドを動かす".to_owned()),
+            None,
+            None
+        ]
+    );
 }

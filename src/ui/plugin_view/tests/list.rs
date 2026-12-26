@@ -11,6 +11,7 @@ use gasho_gpui::worktree::key;
 use super::super::super::dialogs::{Menu, menu_actions};
 use super::super::super::home::tile_sort_tests::config_file;
 use super::super::super::sidebar::sorting::{SortList, heading_id};
+use super::super::super::tooltip;
 use super::super::super::trial::{plugin_list_ids, plugin_list_trouble};
 use super::*;
 
@@ -73,7 +74,11 @@ fn waiting(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, i
     let (root, cx) = session(app, false, json!([]), json!([]));
     let sent = root.update(cx, |root, cx| {
         root.path = Ok(config_file());
-        connect_to(root, vec!["plugin.view.contributions", "plugin.view.event"], cx)
+        connect_to(
+            root,
+            vec!["plugin.view.contributions", "plugin.view.event", "session.launch"],
+            cx,
+        )
     });
     redraw(&root, cx);
     (root, cx, sent)
@@ -108,7 +113,12 @@ fn answers(root: &Entity<Root>, wire: &Value, tree: Result<Value, &str>, cx: &mu
     );
     let mut message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 1});
     match tree {
-        Ok(tree) => message["tree"] = tree,
+        Ok(tree) => {
+            if tree.get("fill").is_some() {
+                message["revision"] = 2.into();
+            }
+            message["tree"] = tree;
+        }
         Err(why) => message["error"] = why.into(),
     }
     says(root, message, cx);
@@ -341,6 +351,76 @@ fn answers_again(
     );
 }
 
+/// The working server of the sessions can start one from now on, or no more.
+fn starts_sessions(root: &Entity<Root>, can: bool, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        let machines = &mut root.live_mut().unwrap().machines;
+        let mut list = machines.list.to_vec();
+        list[0].can_launch = can;
+        machines.list = list.into();
+        cx.notify();
+    });
+}
+
+/// A group `id` of revision 2 that says 「薄い字」 after its title and 「/repo の説明」 under the pointer, and starts a session in
+/// the worktree `path` of m1.
+fn saying(id: &str, path: &str) -> Value {
+    let val = json!({"id": id, "title": id, "subtitle": "薄い字", "tooltip": "/repo の説明", "collapsed": false,
+        "children": [], "launch": {"machine": "m1", "path": path}});
+    json!({"key": id, "part": {"tag": "group", "val": val}})
+}
+
+/// 4rtofl/Gasho.GPUI#852 (16): the heading of a group of revision 2 has what it says after its title and under the
+/// pointer, and a 「＋」 that starts a session in the folder of its worktree, as those of the app's own; there is none for a
+/// worktree that is not listed, nor while the working server cannot start a session.
+#[gpui::test]
+fn a_group_of_revision_2_has_what_the_app_s_own_headings_have(app: &mut TestAppContext) {
+    let (root, cx, sent) = waiting(app);
+    has_sessions(&root, "idle", cx);
+    starts_sessions(&root, true, cx);
+    has(&root, json!([rewind()]), cx);
+    let rows = node(json!({"tag": "rows", "val": [0, 1]}));
+    let tree = json!({"nodes": [saying("a", "/repo"), saying("b", "/gone"), rows], "fill": false});
+    answers(&root, &sent().expect("the list is asked for"), Ok(tree), cx);
+
+    let at = heading(&root, "a", cx).expect("its heading");
+    let [title, subtitle] =
+        ["title-a", "description-a"].map(|part| heading(&root, part, cx).unwrap_or_else(|| panic!("{part}")));
+    assert!(subtitle.left() > title.right() && at.contains(&subtitle.center()));
+    let (said, _) = tooltip::said_over(cx, "heading-a").expect("it says more under the pointer");
+    assert_eq!(said, "/repo の説明");
+
+    let plus = |id: &str, cx: &mut VisualTestContext| drawn_at(&root, format!("group-launch-{id}"), cx);
+    assert!(plus("b", cx).is_none(), "of a worktree that is not listed");
+    starts_sessions(&root, false, cx);
+    assert!(plus("a", cx).is_none(), "where no session can be started");
+    starts_sessions(&root, true, cx);
+    click(plus("a", cx).expect("it starts a session"), cx);
+    let wire = sent().expect("a session is started");
+    assert_eq!(
+        (&wire["type"], &wire["machine"], &wire["cwd"]),
+        (&json!("session.launch"), &json!("m1"), &json!("/repo"))
+    );
+}
+
+/// 4rtofl/Gasho.GPUI#852 (16): a group in the tree of a view has what it says, and no 「＋」.
+#[test]
+fn a_group_in_a_view_says_the_same_and_starts_nothing() {
+    let (written, mut app) = written();
+    let (root, cx, sent) = window(&mut app);
+    has_sessions(&root, "idle", cx);
+    starts_sessions(&root, true, cx);
+    let view = in_bubble(&root, "p", cx);
+    let tree = json!({"nodes": [saying("a", "/repo")], "fill": false});
+    draws(&root, &sent().unwrap(), tree, cx);
+    redraw(&root, cx);
+    assert!(written.drew("薄い字"));
+    let at = format!("plugin-group-{}", kept_by(&view, "a", cx));
+    let (said, _) = tooltip::said_over(cx, at.leak()).expect("it says more under the pointer");
+    assert_eq!(said, "/repo の説明");
+    assert!(drawn_at(&root, "group-launch-a".into(), cx).is_none());
+}
+
 /// Alt+↑ puts a row over the one before it, as the app starts again too, until 「最後に使った順に戻す」.
 #[gpui::test]
 fn the_order_put_by_hand_stays_until_it_is_let_go(app: &mut TestAppContext) {
@@ -451,6 +531,27 @@ fn the_worktrees_do_not_show_before_the_list_shown_last(app: &mut TestAppContext
     has(&root, json!([]), cx);
     assert!(worktrees(&root, cx));
     assert_eq!(sidebar(&root, cx).plugin_lists.shown, None);
+}
+
+/// 4rtofl/Gasho.GPUI#852 (11): nor is the list asked for while the window is not seen: once, as it is seen again.
+#[gpui::test]
+fn the_list_is_not_asked_for_while_the_window_is_not_seen(app: &mut TestAppContext) {
+    let (root, cx, sent) = listing(app, &[("今日", &["s1", "s2", "s3"])]);
+    cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+    cx.executor().advance_clock(std::time::Duration::from_secs(11));
+    cx.run_until_parked();
+    let refresh = json!({"type": "plugin.view.refresh", "plugin": "rewind"});
+    for _ in 0..3 {
+        says(&root, refresh.clone(), cx);
+    }
+    assert_eq!(sent(), None);
+    assert!(row(&root, "s1", cx).is_some());
+
+    cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+    cx.run_until_parked();
+    let wire = sent().expect("the list is asked for");
+    answers(&root, &wire, Ok(groups(&[("今日", &["s1", "s2", "s3"])])), cx);
+    assert_eq!(sent(), None);
 }
 
 /// The sidebar lists the worktrees, saying that the list of the plugin cannot be shown; and `why`, for its detail.

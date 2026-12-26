@@ -7,6 +7,7 @@
 use gasho_gpui::config;
 
 use super::super::super::home::{TileOrder, tile_sort_tests::config_file};
+use super::super::typing_tests;
 use super::*;
 
 const TILE: &str = "git.repos";
@@ -14,7 +15,7 @@ const TILE: &str = "git.repos";
 /// The plugin git, whose tiles are `tiles`, drawn by its hub part.
 fn git(tiles: Value) -> Value {
     json!({"id": "git", "enabled": true, "hub": {"state": "running"}, "manifest": {"id": "git", "name": "Git",
-        "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.0", "hub": "hub.wasm",
+        "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.2", "hub": "hub.wasm",
             "contributes": {"homeTile": tiles}}}})
 }
 
@@ -193,6 +194,74 @@ fn a_tile_with_nothing_in_it_is_not_there(app: &mut TestAppContext) {
     draws(&root, &render(&sent), tree("一つの場所", &[]), cx);
     redraw(&root, cx);
     assert!(tile(TILE, cx).is_some());
+}
+
+/// 4rtofl/Gasho.GPUI#861: a tile with another root, or with none, leaves the home scrolled where it is, which is not the
+/// tile's own.
+#[gpui::test]
+fn the_home_stays_where_it_is_as_the_root_of_a_tile_changes(app: &mut TestAppContext) {
+    let (root, cx, sent) = home(app, json!([repos()]));
+    // So low that the home scrolls without the tile too.
+    cx.simulate_resize(size(px(1200.), px(400.)));
+    let first = typing_tests::of(&[typing_tests::button("one", json!({}))]);
+    draws(&root, &render(&sent), first, cx);
+    settle(&root, cx);
+    let instance = root.update(cx, |root, cx| {
+        let live = root.live_mut().unwrap();
+        live.plugin_views.all().next().unwrap().read(cx).instance.clone()
+    });
+    let scroll = root.read_with(cx, |root, _| root.home_scroll.clone());
+    assert!(scroll.max_offset().y > px(40.));
+    scroll.set_offset(point(px(0.), px(-40.)));
+    for next in [
+        typing_tests::of(&[typing_tests::button("two", json!({}))]),
+        typing_tests::of(&[]),
+    ] {
+        let stale = json!({"type": "plugin.view.invalidate", "machine": null, "plugin": "git", "instance": instance});
+        says(&root, stale, cx);
+        draws(&root, &render(&sent), next, cx);
+        settle(&root, cx);
+        assert!(scroll.max_offset().y > px(40.));
+        assert_eq!(scroll.offset().y, px(-40.));
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#861: the dialog of a tile, which is not drawn in the views' layer, is over the app as it comes in its
+/// tree, and goes with that.
+#[test]
+fn the_dialog_of_a_tile_is_over_the_app() {
+    use super::super::part_tests::{part, text};
+    use super::super::typing_tests::{of, row};
+
+    let (written, mut app) = written();
+    let (root, cx, sent) = home(&mut app, json!([repos()]));
+    let first = render(&sent);
+    let plain = || of(&[text("t", "一覧"), row(&[0])]);
+    draws(&root, &first, plain(), cx);
+    redraw(&root, cx);
+    let again = |tree: Value, cx: &mut VisualTestContext| {
+        let message = json!({"type": "plugin.view.invalidate", "plugin": "git", "instance": first["instance"]});
+        says(&root, message, cx);
+        draws(&root, &render(&sent), tree, cx);
+    };
+    let owned = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.keys_owned());
+    let dialog = |title: &str| json!({"title": title, "wide": false, "children": [], "actions": []});
+    again(
+        of(&[text("t", "一覧"), part("ask", "dialog", dialog("聞く")), row(&[0, 1])]),
+        cx,
+    );
+    assert!(written.drew("聞く") && owned(cx));
+    again(
+        of(&[
+            text("t", "一覧"),
+            part("ask", "dialog", dialog("もう一度聞く")),
+            row(&[0, 1]),
+        ]),
+        cx,
+    );
+    assert!(written.drew("もう一度聞く"), "it follows the tree");
+    again(plain(), cx);
+    assert!(!owned(cx));
 }
 
 /// Tab goes from a tile's handle to what is in a plugin's, then to its own handle, and back.

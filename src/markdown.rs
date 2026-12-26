@@ -77,6 +77,9 @@ impl List {
 pub struct ListItem {
     /// A task's box: `[x]` checked, `[ ]` not.
     pub checked: Option<bool>,
+    /// Where the `[` of its box is in the text, in bytes: none where another box than one right after its bullet may be
+    /// it, and in a card.
+    pub mark: Option<usize>,
     pub blocks: Vec<Block>,
 }
 
@@ -246,8 +249,17 @@ fn after_mark(text: &str) -> Option<&str> {
         return Some(after);
     }
     if let Some(note) = text.strip_prefix("[^") {
-        let (label, after) = note.split_once("]:")?;
-        return (!label.contains(['[', ']', ' ', '\t'])).then_some(after);
+        // A bracket or a backslash of its name may be escaped.
+        let mut name = note.char_indices();
+        while let Some((at, char)) = name.next() {
+            match char {
+                ']' => return note[at + 1..].strip_prefix(':'),
+                '[' | ' ' | '\t' => return None,
+                '\\' if note[at + 1..].starts_with(['[', ']', '\\']) => _ = name.next(),
+                _ => {}
+            }
+        }
+        return None;
     }
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let after = match digits {
@@ -305,6 +317,8 @@ fn shallow(mut nodes: Vec<mdast::Node>, deep: usize) -> Vec<mdast::Node> {
 fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
     let options = ParseOptions::gfm();
     let mut source = Cow::Borrowed(text);
+    // Where a `|` was put in it.
+    let mut added: Vec<usize> = Vec::new();
     loop {
         // Only MDX's syntax can fail to parse.
         let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(&source, &options) else {
@@ -322,6 +336,8 @@ fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
         if cut.is_empty() {
             let mut reader = Reader {
                 html,
+                source: &source,
+                added,
                 definitions: HashMap::new(),
                 notes: HashMap::new(),
                 cited: RefCell::default(),
@@ -333,6 +349,12 @@ fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
             blocks.extend(reader.footnotes());
             return blocks;
         }
+        cut.sort_unstable();
+        for at in &mut added {
+            let before = *at;
+            *at += cut.iter().filter(|&&cut| cut <= before).count();
+        }
+        added.extend(cut.iter().enumerate().map(|(i, at)| at + i));
         let mut mended = source.into_owned();
         for at in cut.into_iter().rev() {
             mended.insert(at, '|');
@@ -364,8 +386,11 @@ fn find_cut_rows(source: &str, nodes: &[mdast::Node], cut: &mut Vec<usize>) {
     }
 }
 
-struct Reader {
+struct Reader<'a> {
     html: Html,
+    /// The text it reads, and where a `|` was put in that ([`parse_gfm`]).
+    source: &'a str,
+    added: Vec<usize>,
     /// The URL of each `[label]: url`, by its label as references name it.
     definitions: HashMap<String, String>,
     /// What each `[^label]: note` says, by its label.
@@ -375,7 +400,17 @@ struct Reader {
     cited: RefCell<Vec<(String, usize)>>,
 }
 
-impl Reader {
+impl Reader<'_> {
+    /// Where the `[` of the box of the task `item` is in the text as it was given ([`ListItem::mark`]).
+    fn mark(&self, item: &mdast::ListItem) -> Option<usize> {
+        item.checked?;
+        let starts = self.source.get(item.position.as_ref()?.start.offset..)?;
+        let after = after_mark(starts.trim_start_matches([' ', '\t']))?;
+        let at = self.source.len() - after.trim_start_matches([' ', '\t']).len();
+        let there = matches!(self.source.get(at..at + 3)?, "[ ]" | "[x]" | "[X]");
+        there.then(|| at - self.added.iter().filter(|&&added| added < at).count())
+    }
+
     /// The definitions of links and footnotes: the first one of each label, as in CommonMark.
     fn collect_definitions(&mut self, nodes: &[mdast::Node]) {
         for node in nodes {
@@ -426,7 +461,11 @@ impl Reader {
                     });
                 }
             }
-            items.push(ListItem { checked: None, blocks });
+            items.push(ListItem {
+                checked: None,
+                mark: None,
+                blocks,
+            });
         }
         (!items.is_empty()).then_some(Block::List(List {
             ordered: true,
@@ -475,6 +514,7 @@ impl Reader {
                         .filter_map(|item| match item {
                             mdast::Node::ListItem(item) => Some(ListItem {
                                 checked: item.checked,
+                                mark: self.mark(&item),
                                 blocks: self.blocks(item.children),
                             }),
                             _ => None,
@@ -750,6 +790,127 @@ pub fn shows_image(blocks: &[Block], url: &str) -> bool {
         }
         Block::CodeBlock { .. } | Block::Rule | Block::Html(_) => false,
     })
+}
+
+/// Each item of the lists of `blocks`, those in others too.
+#[cfg(feature = "canary")]
+fn each_item(blocks: &[Block], visit: &mut dyn FnMut(&ListItem)) {
+    for block in blocks {
+        match block {
+            Block::List(list) => {
+                for item in &list.items {
+                    visit(item);
+                    each_item(&item.blocks, visit);
+                }
+            }
+            Block::Quote(blocks) => each_item(blocks, visit),
+            _ => {}
+        }
+    }
+}
+
+/// Where the boxes of the tasks of `blocks` are in their text ([`ListItem::mark`]), in the order they are written.
+#[cfg(feature = "canary")]
+pub fn task_marks(blocks: &[Block]) -> Vec<usize> {
+    let mut marks = Vec::new();
+    each_item(blocks, &mut |item| marks.extend(item.mark));
+    marks.sort_unstable();
+    marks.dedup();
+    marks
+}
+
+/// `blocks` with the task whose box is at `mark` checked, or not.
+#[cfg(feature = "canary")]
+pub fn with_task(blocks: &[Block], mark: usize, checked: bool) -> Vec<Block> {
+    let again = |blocks: &[Block]| with_task(blocks, mark, checked);
+    (blocks.iter())
+        .map(|block| match block {
+            Block::List(list) => Block::List(List {
+                items: (list.items.iter())
+                    .map(|item| ListItem {
+                        checked: if item.mark == Some(mark) {
+                            Some(checked)
+                        } else {
+                            item.checked
+                        },
+                        mark: item.mark,
+                        blocks: again(&item.blocks),
+                    })
+                    .collect(),
+                ..*list
+            }),
+            Block::Quote(blocks) => Block::Quote(again(blocks)),
+            block => block.clone(),
+        })
+        .collect()
+}
+
+/// `blocks` with the URLs of their images and links that `image` and `link` have another for in their place.
+#[cfg(feature = "canary")]
+pub fn in_place(
+    blocks: &[Block],
+    image: &dyn Fn(&str) -> Option<String>,
+    link: &dyn Fn(&str) -> Option<String>,
+) -> Vec<Block> {
+    let again = |blocks: &[Block]| in_place(blocks, image, link);
+    let line = |spans: &[Inline]| in_place_in_line(spans, image, link);
+    let row = |cells: &Vec<Vec<Inline>>| cells.iter().map(|cell| line(cell)).collect();
+    (blocks.iter())
+        .map(|block| match block {
+            Block::Heading { level, spans } => Block::Heading {
+                level: *level,
+                spans: line(spans),
+            },
+            Block::Paragraph(spans) => Block::Paragraph(line(spans)),
+            Block::List(list) => Block::List(List {
+                items: (list.items.iter())
+                    .map(|item| ListItem {
+                        blocks: again(&item.blocks),
+                        ..*item
+                    })
+                    .collect(),
+                ..*list
+            }),
+            Block::Quote(blocks) => Block::Quote(again(blocks)),
+            Block::Table(table) => Block::Table(Table {
+                aligns: table.aligns.clone(),
+                head: row(&table.head),
+                rows: table.rows.iter().map(row).collect(),
+            }),
+            block @ (Block::CodeBlock { .. } | Block::Rule | Block::Html(_)) => block.clone(),
+        })
+        .collect()
+}
+
+#[cfg(feature = "canary")]
+fn in_place_in_line(
+    spans: &[Inline],
+    image: &dyn Fn(&str) -> Option<String>,
+    link: &dyn Fn(&str) -> Option<String>,
+) -> Vec<Inline> {
+    let again = |spans: &[Inline]| in_place_in_line(spans, image, link);
+    (spans.iter())
+        .map(|span| match span {
+            Inline::Strong(spans) => Inline::Strong(again(spans)),
+            Inline::Emphasis(spans) => Inline::Emphasis(again(spans)),
+            Inline::Strike(spans) => Inline::Strike(again(spans)),
+            Inline::Link { label, url } => Inline::Link {
+                label: again(label),
+                url: link(url).unwrap_or_else(|| url.clone()),
+            },
+            Inline::Image { alt, url } => Inline::Image {
+                alt: alt.clone(),
+                url: image(url).unwrap_or_else(|| url.clone()),
+            },
+            span @ (Inline::Text(_) | Inline::Break | Inline::Code(_)) => span.clone(),
+        })
+        .collect()
+}
+
+/// `url` as it is told from others: Markdown writes some of its letters in another way than its text has them.
+#[cfg(feature = "canary")]
+pub fn same_url(url: &str) -> String {
+    url::Url::parse(url).map_or_else(|_| url.to_owned(), String::from)
 }
 
 /// What an image is shown as: `画像：` and its description, or its address when it has none (`ImageLink`).

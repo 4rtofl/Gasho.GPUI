@@ -103,6 +103,9 @@ fn pairs_connects_and_logs_out() {
             reactions_last: None,
             session_header_hidden: true,
             ctrl_enter_send: true,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
         },
@@ -128,6 +131,9 @@ fn pairs_connects_and_logs_out() {
             reactions_last: None,
             session_header_hidden: true,
             ctrl_enter_send: true,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -157,6 +163,9 @@ fn pairs_connects_and_logs_out() {
             reactions_last: None,
             session_header_hidden: true,
             ctrl_enter_send: true,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -214,6 +223,9 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: web.url.clone(),
@@ -241,6 +253,9 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -268,6 +283,9 @@ fn a_revoked_token_is_unauthorized() {
         reactions_last: None,
         session_header_hidden: false,
         ctrl_enter_send: false,
+        plugin_kept: Default::default(),
+        #[cfg(feature = "canary")]
+        plugin_views: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: hub.url.clone(),
@@ -302,6 +320,9 @@ fn reconnects_at_another_url_and_saves_it_once_it_answers() {
         reactions_last: None,
         session_header_hidden: false,
         ctrl_enter_send: false,
+        plugin_kept: Default::default(),
+        #[cfg(feature = "canary")]
+        plugin_views: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: closed_url(),
@@ -338,6 +359,9 @@ fn logging_out_a_token_the_hub_forgot_forgets_it_too() {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -367,6 +391,9 @@ fn logging_out_where_nothing_answers_keeps_the_token() {
         reactions_last: None,
         session_header_hidden: false,
         ctrl_enter_send: false,
+        plugin_kept: Default::default(),
+        #[cfg(feature = "canary")]
+        plugin_views: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: closed_url(),
@@ -406,6 +433,9 @@ fn logs_out_with_json_and_the_cookie() {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: server.url.clone(),

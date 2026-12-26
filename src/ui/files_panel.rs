@@ -1207,6 +1207,7 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
         title,
         subtitle,
         actions,
+        own: None,
     })
 }
 

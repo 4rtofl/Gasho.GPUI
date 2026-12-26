@@ -99,6 +99,7 @@ impl Root {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.plugin_views_seen(visibility.is_visible(), cx);
         if visibility.is_visible() {
             cx.notify();
         }

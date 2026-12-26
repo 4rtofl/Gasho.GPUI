@@ -993,7 +993,7 @@ pub(super) fn offline(live: &Live) -> Option<&str> {
 }
 
 /// What the conversation says of its working server, `name`, being offline.
-fn offline_said(name: &str) -> String {
+pub(super) fn offline_said(name: &str) -> String {
     format!("working server「{name}」がオフラインです。つながったら、続きを読み込みます。")
 }
 
@@ -1338,7 +1338,7 @@ fn render_transcript(
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
-        .children(super::trial::conversation_end(&view.ends, cx).map(|end| column(end).flex_none()))
+        .children(super::trial::conversation_end(&view.ends, |end| end, cx).map(|end| column(end).flex_none()))
         // `pb-12` under the rows, and the message box over the end of the conversation, with the note over it.
         .child(
             div()
@@ -3532,6 +3532,7 @@ pub(super) fn markdown_body(
             pictures: None,
             layer: None,
             picks,
+            plugin: None,
             cx,
         },
     )
@@ -3578,6 +3579,7 @@ pub(super) fn reply_body(
             }),
             layer,
             picks: &detail.text_picks,
+            plugin: None,
             cx,
         },
     )

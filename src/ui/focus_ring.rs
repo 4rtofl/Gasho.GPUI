@@ -406,6 +406,7 @@ pub(super) mod drawn {
 
 #[cfg(test)]
 mod tests {
+    use gpui::prelude::FluentBuilder;
     use gpui::{Context, FocusHandle, Modifiers, Render, TestAppContext, div, point, size};
 
     use super::*;
@@ -535,6 +536,8 @@ mod tests {
     struct Button {
         focus: FocusHandle,
         radius: Pixels,
+        /// Nothing under it is pressed with it, as under a dialog or a menu.
+        over: bool,
     }
 
     impl Render for Button {
@@ -546,17 +549,28 @@ mod tests {
                     .size_20()
                     .rounded(self.radius)
                     .track_focus(&self.focus)
-                    .focus_ring(Some(&self.focus)),
+                    .focus_ring(Some(&self.focus))
+                    .when(self.over, |button| watch_pointer(button).occlude()),
             )
         }
     }
 
     #[test]
     fn the_ring_shows_where_the_keyboard_brought_the_focus_and_not_a_click() {
+        rings_by_the_keyboard_alone(false);
+    }
+
+    #[test]
+    fn a_click_in_what_is_over_the_rest_is_one_too() {
+        rings_by_the_keyboard_alone(true);
+    }
+
+    fn rings_by_the_keyboard_alone(over: bool) {
         let mut app = TestAppContext::single();
         let (button, cx) = app.add_window_view(|_, cx| Button {
             focus: cx.focus_handle(),
             radius: px(10.),
+            over,
         });
         let rings = |cx: &mut gpui::VisualTestContext| {
             let before = drawn::times();
@@ -589,6 +603,7 @@ mod tests {
         let (button, cx) = app.add_window_view(|_, cx| Button {
             focus: cx.focus_handle(),
             radius: px(9999.),
+            over: false,
         });
         cx.update(|window, cx| window.focus(&button.read(cx).focus.clone(), cx));
         // Heard only with the focus in the window.

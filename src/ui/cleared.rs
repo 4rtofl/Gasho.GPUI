@@ -8,7 +8,7 @@
 //! open on the old ID goes to the new one (`App.tsx`'s `movedTo`), the cursor where it was (`lib/drafts.ts`'s
 //! `moveDraft`).
 
-use super::{INPUT, Live, PendingState, Root, Route, Screen, SidePanel};
+use super::{INPUT, Live, PendingState, Root, Route, Screen, SidePanel, trial};
 use gpui::Context;
 
 /// A session's key: its machine's id and its session ID.
@@ -50,6 +50,8 @@ impl Root {
             _ => None,
         };
         for (from, to) in moved {
+            // Before a view is open for the new ID.
+            trial::plugin_session_changed(self, &from.0, &from.1, &to.1, cx);
             let shown = open.as_ref() == Some(&from)
                 && self.detail_ref().is_some_and(|d| d.transcript.is_for(&from.0, &from.1));
             // gasho-web's `movedTo`: the page goes on with the panel it showed beside it, but a terminal, which was the

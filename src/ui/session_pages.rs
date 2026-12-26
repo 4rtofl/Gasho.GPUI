@@ -932,12 +932,17 @@ impl Root {
             .is_some_and(|d| d.toggled.contains(&format!("revise-{permission_id}")))
     }
 
-    /// A card over the pages' message box takes the keys as it shows, unless something is being written there: a
-    /// question's first option has the focus, for ↑↓ to move among the options and Enter to answer; for the others, the
-    /// window has them in place of the box.
+    /// A card over the pages' message box takes the keys as it shows, unless something is being written there, or the
+    /// person types in a plugin's view: a question's first option has the focus, for ↑↓ to move among the options and
+    /// Enter to answer; for the others, the window has them in place of the box. Not behind the dialog of a plugin's
+    /// view: once that closes.
     pub(super) fn focus_keyed_card(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        if super::trial::plugin_dialog_open(self) {
+            return;
+        }
         let empty = self.nothing_written(cx) && self.detail_ref().is_none_or(|detail| detail.attachments.is_empty());
         let in_box = self.focus(INPUT, cx).is_focused(window);
+        let in_view = super::trial::plugin_views_typed_in(self, window, cx);
         let own = self.focus.clone();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -969,7 +974,7 @@ impl Root {
             .and_then(|q| q.options.first().and_then(|o| o.first()))
             .map(|o| o.handle.clone());
         detail.paging.keyed = Some(id);
-        if !empty {
+        if !empty || in_view {
             return;
         }
         if let Some(first) = first {
@@ -1177,7 +1182,7 @@ pub(super) fn render(
             anim::motion_reduced(cx),
         )
     };
-    let end = (latest.then(|| super::trial::conversation_end(ends, cx))).flatten();
+    let end = (latest.then(|| super::trial::conversation_end(ends, |end| end.mt_4(), cx))).flatten();
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     // The pages go on under the message box's top corners ([`detail::under_composer`]), and under the pill while it
     // shows: their end has the room of both below it, to stop where it stops above the box.
@@ -1209,12 +1214,18 @@ pub(super) fn render(
                         .pt_6()
                         .pb(px(PAGE_END + under))
                         .child(body)
-                        .children(end.map(|end| end.mt_4())),
+                        .children(end),
                 ))
                 .scrollbars()
                 .handle(&paging.scroll)
                 .beside_content(),
         )
+        // After the page, which is laid out by then.
+        .children(super::trial::follow_page_ends(
+            ends,
+            turns.last().filter(|_| latest).map(|turn| turn.uuid.clone()),
+            &paging.scroll,
+        ))
         // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
             let latest = div()
@@ -1734,7 +1745,7 @@ fn page_view(
             .child(div().flex().flex_col().gap_4().children(items(&|_| true)));
         // With no card of its own to be in, after them.
         if turn_after(turns, i).is_none() {
-            page = page.children(super::trial::reply_card_end(shown.ends, cx).map(|end| end.mt_4()));
+            page = page.children(super::trial::reply_card_end(shown.ends, |end| end.mt_4(), cx));
         }
     } else {
         page = page

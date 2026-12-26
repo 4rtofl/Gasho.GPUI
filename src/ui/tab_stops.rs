@@ -17,7 +17,7 @@ use gpui::{
 
 use super::dialogs::Dialog;
 use super::focus_ring::{FocusRingExt, Ringed};
-use super::{History, Popover, Root, Route, Screen};
+use super::{History, Popover, Root, Route, Screen, trial};
 
 /// Enter and Space, as a `button` takes them.
 pub(super) const BUTTON_KEYS: &[&str] = &["enter", "space"];
@@ -424,6 +424,10 @@ impl Root {
         {
             return false;
         }
+        // What is open in the settings of the detail holds them first.
+        if detail.is_some() && trial::tab_plugin_window(self, back, window, cx) {
+            return true;
+        }
         let history = history.filter(|_| !accounts && detail.is_none() && viewed.is_none());
         let held = round_until(back, window, cx, |window, cx| match (viewed, detail, history) {
             (Some(viewed), ..) => viewed.viewer_stops.focused(window),
@@ -753,7 +757,7 @@ impl Root {
 
 /// Moves the focus to the first control drawn that `held` says is one of those it holds, unless it is on one: where none
 /// is, it stays where it was.
-fn focus_into(window: &mut Window, cx: &mut App, held: impl Fn(&Window, &App) -> bool) {
+pub(super) fn focus_into(window: &mut Window, cx: &mut App, held: impl Fn(&Window, &App) -> bool) {
     if held(window, cx) {
         return;
     }

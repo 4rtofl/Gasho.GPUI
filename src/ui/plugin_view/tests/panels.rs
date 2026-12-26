@@ -9,11 +9,13 @@ use gasho_gpui::{config, worktree};
 
 use super::super::super::SidePanel;
 use super::super::super::trail::Way;
+use super::super::part_tests::part;
+use super::pages::render;
 use super::*;
 
 /// The plugin `id`, with a panel that has a button, one that has none, and a tab, which its daemon part draws, which
 /// stands as `daemon` on the working servers.
-fn placed(id: &str, daemon: Value) -> Value {
+pub(super) fn placed(id: &str, daemon: Value) -> Value {
     let mut plugin = a_plugin(id, daemon);
     plugin["manifest"]["wasm"]["contributes"] = json!({
         "sessionPanel": [{"id": "panel", "label": format!("{id} のパネル"), "icon": "list"}, {"id": "more"}],
@@ -27,7 +29,7 @@ fn on_both() -> Value {
 }
 
 /// [`window`], the sessions s1 (at work) and s2 of m1 in /repo and s3 in /other, and t1 of m2 in /repo, with `plugins`.
-fn screen(
+pub(super) fn screen(
     app: &mut TestAppContext,
     plugins: Value,
 ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
@@ -59,7 +61,7 @@ fn click(root: &Entity<Root>, selector: &'static str, cx: &mut VisualTestContext
     redraw(root, cx);
 }
 
-fn plugin_at(id: &str, params: &[(&str, &str)]) -> PluginAt {
+pub(super) fn plugin_at(id: &str, params: &[(&str, &str)]) -> PluginAt {
     PluginAt {
         plugin: "p".into(),
         id: id.into(),
@@ -69,22 +71,22 @@ fn plugin_at(id: &str, params: &[(&str, &str)]) -> PluginAt {
     }
 }
 
-fn panel(root: &Entity<Root>, cx: &mut VisualTestContext) -> SidePanel {
+pub(super) fn panel(root: &Entity<Root>, cx: &mut VisualTestContext) -> SidePanel {
     root.read_with(cx, |root, _| root.panel.clone())
 }
 
-fn route(root: &Entity<Root>, cx: &mut VisualTestContext) -> Route {
+pub(super) fn route(root: &Entity<Root>, cx: &mut VisualTestContext) -> Route {
     root.update(cx, |root, _| root.live_mut().unwrap().route.clone())
 }
 
-fn on_session(machine: &str, session_id: &str) -> Route {
+pub(super) fn on_session(machine: &str, session_id: &str) -> Route {
     Route::Session {
         machine: machine.into(),
         session_id: session_id.into(),
     }
 }
 
-fn on_tab(machine: &str, path: &str, view: PluginAt) -> Route {
+pub(super) fn on_tab(machine: &str, path: &str, view: PluginAt) -> Route {
     Route::PluginTab {
         machine: machine.into(),
         path: path.into(),
@@ -607,4 +609,165 @@ fn a_panel_and_a_tab_are_drawn_by_their_own_working_server_alone(app: &mut TestA
     let of_m1 = json!({"type": "plugin.view.invalidate", "machine": "m1", "plugin": "p", "instance": instance});
     says(&root, of_m1, cx);
     assert_eq!(sent(), None);
+}
+
+/// The render asked for of the panel `id`, past what else is sent.
+fn render_of(sent: &impl Fn() -> Option<Value>, id: &str) -> Value {
+    loop {
+        let wire = render(sent);
+        if wire["view"]["id"] == id {
+            return wire;
+        }
+    }
+}
+
+/// `open-panel` or `replace-panel` (`how`) of the panel "more", for the run `run`.
+fn more(how: &str, run: &str) -> Value {
+    json!({"type": how, "panel": "more", "params": {"run": run}})
+}
+
+fn to_message_box(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| root.update(cx, |root, cx| window.focus(&root.focus(INPUT, cx), cx)));
+    redraw(root, cx);
+}
+
+/// 4rtofl/Gasho.GPUI#853 (14): a panel whose arguments alone change leaves the keys where they are: on its control that
+/// was pressed, or elsewhere. One of the first parts, whose view is made anew, has those that were in it.
+#[test]
+fn the_keys_stay_as_the_arguments_of_the_panel_change() {
+    for (revision, how) in [(2, "replace-panel"), (2, "open-panel"), (1, "replace-panel")] {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
+        let drawn = |cx: &mut VisualTestContext| {
+            let wire = render_of(&sent, "more");
+            let buttons = [button("1", "one"), button("2", "two")];
+            let message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": revision,
+                "tree": tree("画面", &buttons)});
+            says(&root, message, cx);
+            redraw(&root, cx);
+        };
+        click(&root, "meta-plugin-p-panel", cx);
+        asks(&root, &[more("open-panel", "1")], cx);
+        drawn(cx);
+        let view = shown(&root, cx);
+        assert!(focused(&view, cx), "nothing else was typed in");
+        let id = format!("button-{}", kept_by(&view, "two", cx));
+        let pressed = cx.update(|window, cx| {
+            let focus = view.read(cx).stops.get(id, cx);
+            window.focus(&focus, cx);
+            focus
+        });
+        redraw(&root, cx);
+
+        asks(&root, &[more(how, "2")], cx);
+        assert_eq!(panel(&root, cx), SidePanel::Plugin(plugin_at("more", &[("run", "2")])));
+        drawn(cx);
+        let now = shown(&root, cx);
+        if revision == 2 {
+            assert!(now == view, "{how}");
+            assert!(cx.update(|window, _| pressed.is_focused(window)), "{how}");
+        } else {
+            assert!(now != view && focused(&now, cx), "{how}");
+        }
+
+        to_message_box(&root, cx);
+        asks(&root, &[more(how, "3")], cx);
+        drawn(cx);
+        let own = format!("input {INPUT}");
+        assert_eq!(at(&root, cx), own, "{revision} {how}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#853 (14): another panel that a plugin opens takes no keys from what the person types in, but from
+/// the message box while it is empty, and from a field that goes as the panel comes; Esc closes it then.
+#[gpui::test]
+fn a_panel_a_plugin_opens_leaves_the_person_typing(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    click(&root, "meta-plugin-p-panel", cx);
+    draws(&root, &render_of(&sent, "panel"), tree("p", &[field("f")]), cx);
+    redraw(&root, cx);
+    to_message_box(&root, cx);
+    cx.simulate_input("書き");
+    asks(&root, &[more("open-panel", "1")], cx);
+    redraw(&root, cx);
+    cx.simulate_input("かけ");
+    let written = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned());
+    assert_eq!(written, "書きかけ");
+    assert!(!focused(&shown(&root, cx), cx));
+
+    root.update(cx, |root, cx| root.set_value(INPUT, "", cx));
+    let plain = json!({"type": "open-panel", "panel": "panel", "params": {}});
+    asks(&root, &[plain], cx);
+    let view = shown(&root, cx);
+    assert!(focused(&view, cx), "nothing was typed");
+
+    draws(&root, &render_of(&sent, "panel"), tree("p", &[field("f")]), cx);
+    redraw(&root, cx);
+    click_field(&root, &view, cx);
+    cx.simulate_input("x");
+    asks(&root, &[more("replace-panel", "2")], cx);
+    redraw(&root, cx);
+    let now = shown(&root, cx);
+    assert!(now != view && focused(&now, cx), "its field is gone");
+    cx.simulate_keystrokes("escape");
+    redraw(&root, cx);
+    assert_eq!(panel(&root, cx), SidePanel::None);
+}
+
+fn click_field(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+    let at = control(view, "field", "f", cx);
+    cx.simulate_click(at.center(), Modifiers::none());
+    redraw(root, cx);
+}
+
+/// 4rtofl/Gasho.GPUI#861 (20): what is being written in the message box of a panel is there again, whichever way the
+/// person left it.
+#[gpui::test]
+fn what_is_written_in_a_panel_s_message_box_is_back_with_the_panel(app: &mut TestAppContext) {
+    let mut plugin = placed("p", on_m1());
+    plugin["manifest"]["wasm"]["permissions"] = json!(["session.input"]);
+    let (root, cx, sent) = screen(app, json!([plugin]));
+    let opens = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            root.open_panel(SidePanel::Plugin(plugin_at("panel", &[])), cx);
+        });
+        redraw(&root, cx);
+        let input = json!({"session": {"machine": "m1", "sessionId": "s1"}, "placeholder": "続けて頼む"});
+        let shown_now = tree("p", &[part("f", "message-input", input)]);
+        draws(&root, &render_of(&sent, "panel"), shown_now, cx);
+        redraw(&root, cx);
+        shown(&root, cx)
+    };
+    let view = opens(cx);
+    click_field(&root, &view, cx);
+    cx.simulate_input("書きかけ");
+    for left in ["close", "escape", "another panel", "another screen"] {
+        match left {
+            "close" => {
+                root.update(cx, |root, cx| root.close_panel(cx));
+            }
+            "escape" => {
+                click_field(&root, &shown(&root, cx), cx);
+                cx.simulate_keystrokes("escape");
+            }
+            "another panel" => {
+                let other = SidePanel::Plugin(plugin_at("more", &[]));
+                root.update(cx, |root, cx| root.open_panel(other, cx));
+            }
+            _ => {
+                root.update(cx, |root, cx| root.go(Route::Home, cx));
+            }
+        }
+        redraw(&root, cx);
+        if left == "another screen" {
+            root.update(cx, |root, cx| {
+                root.open_session("m1", "s1", cx);
+                root.close_panel(cx);
+            });
+            redraw(&root, cx);
+        }
+        let again = opens(cx);
+        let written = again.read_with(cx, |view, cx| view.fields()[0].read(cx).text().to_owned());
+        assert_eq!(written, "書きかけ", "{left}");
+    }
 }

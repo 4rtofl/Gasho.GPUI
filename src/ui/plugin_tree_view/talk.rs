@@ -7,10 +7,12 @@
 //! apart from those of the session's screen, which may be open on the same session. Of a long conversation only what is
 //! in view is drawn; the page before what was read is read as its top comes into view.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
 use gasho_gpui::attachment::{MessagePart, message_parts};
+use gasho_gpui::model;
 use gasho_gpui::pending::{PendingRef, match_recorded};
 use gasho_gpui::plugin_tree::SessionRef;
 use gasho_gpui::state::{
@@ -25,14 +27,19 @@ use gpui::{
 };
 
 use super::super::anim::HoverColorsExt;
-use super::super::detail::{CallShown, FoldPart, fold_text, image_mark, tool_label};
+use super::super::composer::bubble::Said;
+use super::super::detail::{COLUMN, CallShown, FoldPart, UnsentView, fold_text, image_mark, offline_said, tool_label};
 use super::super::icons::icon;
 use super::super::input::TextInput;
+use super::super::pickers::{self, Pick, Pickers};
 use super::super::scrollbar::{ListScroll, list_scrollbars};
 use super::super::theme::*;
 use super::super::{Live, PAGE};
+use super::choices::{Choice, Opens};
 use super::entries::found;
-use super::{Act, Drawing, NodeId, field_stop, framed};
+use super::inputs::EVEN;
+use super::layout::filling;
+use super::{Act, ButtonStyle, Drawing, NodeId, field_stop, framed, marked_button};
 
 /// How high a conversation is (gasho-web's `h-96`).
 const HEIGHT: f32 = 384.;
@@ -58,6 +65,8 @@ struct Sent {
     text: String,
     /// How many entries the conversation had as it was sent.
     after: u64,
+    /// When it was sent (ms since the epoch).
+    at: f64,
     /// When the session took it (ms since the epoch).
     taken: Option<f64>,
 }
@@ -72,6 +81,8 @@ enum Row {
     Sent(usize),
     /// What the session is at.
     State(SessionStatus),
+    /// Its working server is offline: nothing more is read until that connects.
+    Offline,
 }
 
 /// The conversation of a view, as read, and what is sent from its message box.
@@ -83,10 +94,16 @@ pub(in crate::ui) struct Talk {
     pub(in crate::ui) reads: bool,
     /// What is being written, in a view with its `message-input`.
     pub(in crate::ui) input: Option<Entity<TextInput>>,
+    /// The session took a message that the view's part is not told of yet.
+    pub(in crate::ui) untold: bool,
+    /// What is said of the messages to its session that may not have been sent, from it or from elsewhere.
+    pub(in crate::ui) unsent: Option<UnsentView>,
     transcript: Transcript,
     asked: Option<Asked>,
     /// The session can be read: its working server is connected and has it.
     online: bool,
+    /// The name of its working server while that is offline, as laid out last.
+    offline: Option<SharedString>,
     items: Rc<[Item]>,
     /// The [`Transcript::revision`] `items` are of.
     items_of: u64,
@@ -99,7 +116,11 @@ pub(in crate::ui) struct Talk {
     sent: Vec<Sent>,
     sends: u64,
     /// What came of what was sent last, and whether it failed.
-    said: Option<(String, bool)>,
+    pub(super) said: Option<(String, bool)>,
+    /// What the bubble over the box says, or said last, as it goes.
+    pub(super) last_said: RefCell<Option<Said>>,
+    /// Whether its working server was connected and what its session was at, as told last.
+    seen: Option<(bool, SessionStatus)>,
 }
 
 impl Talk {
@@ -112,8 +133,11 @@ impl Talk {
             session,
             reads: false,
             input: None,
+            untold: false,
+            unsent: None,
             asked: None,
             online: false,
+            offline: None,
             items: Rc::new([]),
             items_of: 0,
             rows: Vec::new(),
@@ -123,6 +147,24 @@ impl Talk {
             sent: Vec::new(),
             sends: 0,
             said: None,
+            last_said: RefCell::default(),
+            seen: None,
+        }
+    }
+
+    /// Its session goes on as `session`, whose conversation is another (`/clear`): what is being written and what is on
+    /// its way stay.
+    pub(in crate::ui) fn goes_on_as(&mut self, session: SessionRef) {
+        self.transcript = Transcript::new(&session.machine, &session.session_id);
+        self.session = session;
+        self.asked = None;
+        // Read anew, as one that comes.
+        self.online = false;
+        self.items = Rc::new([]);
+        self.items_of = 0;
+        self.open.clear();
+        for sent in &mut self.sent {
+            sent.after = 0;
         }
     }
 
@@ -157,6 +199,11 @@ impl Talk {
             false => Asked::Latest,
         };
         (self.online && self.asked.is_none()).then(|| self.ask(page))
+    }
+
+    /// What was read of it.
+    pub(in crate::ui) fn transcript(&self) -> &Transcript {
+        &self.transcript
     }
 
     /// Whether it waits for a page.
@@ -204,14 +251,15 @@ impl Talk {
         }
     }
 
-    /// `text` is sent: its number.
-    pub(in crate::ui) fn send(&mut self, text: String) -> u64 {
+    /// `text` is sent at `at`: its number.
+    pub(in crate::ui) fn send(&mut self, text: String, at: f64) -> u64 {
         self.sends += 1;
         self.said = None;
         self.sent.push(Sent {
             n: self.sends,
             text,
             after: self.transcript.total,
+            at,
             taken: None,
         });
         // What the person sent is brought into view.
@@ -233,17 +281,51 @@ impl Talk {
         Some(self.sent.remove(at).text)
     }
 
-    /// The connection ended before the message `n` was answered.
+    /// The connection ended before the message `n` was answered: it is one of those that may not have been sent
+    /// ([`Self::unsent`]).
     pub(in crate::ui) fn unanswered(&mut self, n: u64) {
         self.sent.retain(|sent| sent.n != n);
-        self.said = Some((
-            "接続が切れたので、送れたかが分かりません。会話で確かめてください。".into(),
-            true,
-        ));
     }
 
     pub(in crate::ui) fn say(&mut self, words: String, failed: bool) {
         self.said = Some((words, failed));
+    }
+
+    /// What came of what was sent last was seen, or is closed: it is no longer said.
+    pub(in crate::ui) fn say_no_more(&mut self) {
+        self.said = None;
+    }
+
+    /// Its session goes on: what the last message came with is no longer said. Why one was not sent is, until it is read.
+    pub(in crate::ui) fn goes_on(&mut self) {
+        self.said.take_if(|(_, failed)| !*failed);
+    }
+
+    /// Its working server is `connected` or not, and its session at `status`.
+    pub(in crate::ui) fn sees(&mut self, connected: bool, status: SessionStatus) {
+        let now = (connected, status);
+        if self.seen.replace(now).is_some_and(|before| before != now) {
+            self.goes_on();
+        }
+    }
+
+    /// Whether the conversation has each of the messages sent.
+    fn recorded(&self) -> Vec<bool> {
+        let sent: Vec<_> = (self.sent.iter())
+            .map(|sent| PendingRef {
+                text: &sent.text,
+                files: &[],
+                after: sent.after,
+            })
+            .collect();
+        match_recorded(&sent, &self.transcript.entries, self.transcript.start)
+    }
+
+    /// When the last of the messages sent that the conversation has by now was sent, of those still shown as sent.
+    pub(in crate::ui) fn delivered(&self) -> Option<f64> {
+        (self.sent.iter().zip(self.recorded()))
+            .filter_map(|(sent, recorded)| recorded.then_some(sent.at))
+            .reduce(f64::max)
     }
 
     /// The messages sent and not recorded yet, and whether each was taken; and what came of what was sent last.
@@ -255,32 +337,29 @@ impl Talk {
         (sent, self.said.as_ref().map(|(words, _)| words.clone()))
     }
 
-    /// Lays its rows out for the session at `status`, with `waiting` messages waiting for it, at `now`.
-    fn lay(&mut self, status: SessionStatus, waiting: u32, now: f64) {
+    /// Lays its rows out for the session at `status`, with `waiting` messages waiting for it, at `now`; `offline`: the name
+    /// of its working server while that is.
+    fn lay(&mut self, status: SessionStatus, waiting: u32, offline: Option<SharedString>, now: f64) {
+        self.offline = offline;
         if self.items_of != self.transcript.revision {
             self.items_of = self.transcript.revision;
             self.items = transcript_group::group(&self.transcript.entries).into();
         }
-        let sent: Vec<_> = (self.sent.iter())
-            .map(|sent| PendingRef {
-                text: &sent.text,
-                files: &[],
-                after: sent.after,
-            })
-            .collect();
-        let recorded = match_recorded(&sent, &self.transcript.entries, self.transcript.start);
-        let mut recorded = recorded.into_iter();
+        let mut recorded = self.recorded().into_iter();
         let idle = status == SessionStatus::Idle && waiting == 0;
         self.sent.retain(|sent| {
             let recorded = recorded.next().unwrap_or(false);
             let over = idle && sent.taken.is_some_and(|taken| now - taken > TAKEN);
             !recorded && !over
         });
-        let older = !self.transcript.loaded || self.transcript.start > 0;
+        let unread = !self.transcript.loaded || self.transcript.start > 0;
+        // What is not read waits for the working server, which the last row says.
+        let older = unread && (self.offline.is_none() || self.transcript.error.is_some());
         let rows: Vec<Row> = (older.then_some(Row::Older).into_iter())
             .chain((0..self.items.len()).map(Row::Item))
             .chain((0..self.sent.len()).map(Row::Sent))
             .chain(matches!(status, SessionStatus::Busy | SessionStatus::Waiting).then_some(Row::State(status)))
+            .chain(self.offline.is_some().then_some(Row::Offline))
             .collect();
         let ids: Vec<(u8, u64)> = (rows.iter())
             .map(|row| match row {
@@ -288,6 +367,7 @@ impl Talk {
                 Row::Item(i) => (1, self.transcript.start + self.items[*i].entry() as u64),
                 Row::Sent(i) => (2, self.sent[*i].n),
                 Row::State(_) => (3, 0),
+                Row::Offline => (4, 0),
             })
             .collect();
         if ids != self.ids {
@@ -304,6 +384,11 @@ impl Talk {
         self.rows = rows;
         self.ids = ids;
     }
+}
+
+/// `what`, in the middle of a line, as wide as it and at most as the conversation of a session's screen.
+fn in_column(what: Div) -> Div {
+    what.flex_1().min_w_0().max_w(px(COLUMN))
 }
 
 /// Why a message was not taken.
@@ -409,6 +494,13 @@ impl Drawing {
         framed().w_full().child(note(why)).into_any_element()
     }
 
+    /// The session `named` by the parts of the view's conversation, by the id it goes on under (`/clear`): they name it by
+    /// the old one until the view is drawn anew, which waits while its part is away.
+    fn talks_with(&self, named: &SessionRef) -> SessionRef {
+        let talk = self.kept.talk.borrow();
+        talk.as_ref().map_or(named, |talk| &talk.session).clone()
+    }
+
     /// The conversation of the node `id`.
     pub(super) fn transcript(self: &Rc<Self>, id: NodeId, session: &SessionRef, cx: &App) -> AnyElement {
         if self.tree.talk().is_none_or(|talk| talk.transcript != Some(id)) {
@@ -417,19 +509,21 @@ impl Drawing {
         let Some(live) = self.live(cx) else {
             return div().into_any_element();
         };
-        let session = match talkable(live, session) {
-            Ok((_, session)) => session,
+        let (machine, session) = match talkable(live, &self.talks_with(session)) {
+            Ok(found) => found,
             Err(why) => return self.not_shown(why),
         };
         let mut talk = self.kept.talk.borrow_mut();
         let Some(talk) = talk.as_mut() else {
             return div().into_any_element();
         };
-        talk.lay(shown_status(session), session.pending_inputs, self.now);
+        let offline = (!machine.connected).then(|| machine.name.clone().into());
+        talk.lay(shown_status(session), session.pending_inputs, offline, self.now);
+        let tall = self.tall(id);
         if talk.transcript.loaded && talk.rows.is_empty() {
-            return framed()
+            return filling(framed(), tall)
                 .w_full()
-                .h(px(HEIGHT))
+                .when(!tall, |b| b.h(px(HEIGHT)))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -439,10 +533,9 @@ impl Drawing {
         let of = self.clone();
         let rows = list(talk.list.clone(), move |i, _, cx| of.talk_row(id, i, cx)).size_full();
         let frame = div().size_full().child(rows);
-        div()
-            .id(self.id("transcript", id))
+        filling(div().id(self.id("transcript", id)), tall)
             .w_full()
-            .h(px(HEIGHT))
+            .when(!tall, |b| b.h(px(HEIGHT)))
             .rounded(px(RADIUS_LG))
             .border_1()
             .border_color(border())
@@ -482,12 +575,7 @@ impl Drawing {
                         let act = self.act.clone();
                         cx.defer(move |cx| act(Act::ReadOn, cx));
                     }
-                    let words = if talk.online {
-                        "読み込み中…"
-                    } else {
-                        "working server がオフラインです。"
-                    };
-                    note(words).into_any_element()
+                    note("読み込み中…").into_any_element()
                 }
             },
             Row::Item(item) => self.talk_item(id, talk, &talk.items[item], cx),
@@ -515,9 +603,13 @@ impl Drawing {
                     }))
                     .into_any_element()
             }
+            Row::Offline => note(offline_said(talk.offline.as_deref().unwrap_or_default())).into_any_element(),
         };
+        let drawn = in_column(div().child(drawn)).debug_selector(move || format!("talk-row-{i}"));
         div()
             .w_full()
+            .flex()
+            .justify_center()
             .px(px(12.))
             .pb(px(12.))
             .when(i == 0, |row| row.pt(px(12.)))
@@ -667,7 +759,7 @@ impl Drawing {
         let node = self.tree.state_key(id);
         let blocks = (self.kept).blocks_of((node.to_owned(), key.to_owned()), text, &self.act, cx);
         let key = format!("{node}-{key}");
-        self.blocks_of(id, &key, &blocks, None, cx)
+        self.blocks_of(id, &key, &blocks, cx)
     }
 
     /// A tool call: what it worked on, on a line that opens on its input and its result.
@@ -758,21 +850,38 @@ impl Drawing {
     }
 
     /// The message box of the node `id`, as the session's own: Enter sends, and while the session works and nothing is
-    /// written, its button stops it.
-    pub(super) fn message_input(self: &Rc<Self>, id: NodeId, session: &SessionRef, cx: &App) -> AnyElement {
+    /// written, its button stops it. With `pickers`, it has the buttons of the model and the effort level.
+    pub(super) fn message_input(
+        self: &Rc<Self>,
+        id: NodeId,
+        session: &SessionRef,
+        pickers: bool,
+        cx: &App,
+    ) -> AnyElement {
         if self.tree.talk().is_none_or(|talk| talk.input != Some(id)) {
             return self.not_shown(ONLY_ONE);
         }
         let Some(live) = self.live(cx) else {
             return div().into_any_element();
         };
-        let (machine, session) = match talkable(live, session) {
+        let of = &self.talks_with(session);
+        let (machine, session) = match talkable(live, of) {
             Ok(found) => found,
             Err(why) => return self.not_shown(why),
         };
         if let Some(why) = may_not_send(live, &self.plugin) {
             return self.not_shown(why);
         }
+        let pickers = (self.root.as_ref()).filter(|_| pickers).and_then(|root| {
+            let picks = root.read(cx).plugin_picks(of);
+            pickers::pickers(
+                machine,
+                session,
+                &picks,
+                self.now,
+                pickers::catalog_of(machine, session),
+            )
+        });
         let talk = self.kept.talk.borrow();
         let Some((talk, input)) = talk.as_ref().and_then(|talk| Some((talk, talk.input.clone()?))) else {
             return div().into_any_element();
@@ -797,33 +906,150 @@ impl Drawing {
         let act = usable.then_some(move || if stops { Act::Interrupt } else { Act::Send });
         let button = self.keyed(button, ("send", id), super::BUTTON_KEYS, act, cx);
         let stop = self.kept.stops.stop(field_stop(self.tree.state_key(id)), cx);
-        let line = match (&talk.said, machine.connected, session.pending_inputs) {
-            (Some((words, true)), ..) => Some(note(words.clone()).text_color(rgb(RED_400))),
-            (Some((words, false)), ..) => Some(note(words.clone()).text_color(rgb(AMBER_400))),
-            (None, false, _) => Some(note("working server がオフラインです。")),
-            (None, true, 0) => None,
-            (None, true, waiting) => Some(note(format!("送信待ち {waiting} 件。作業が終わったら順に送ります。"))),
+        // The conversation beside it says it, where there is one.
+        let said_beside = self.tree.talk().is_some_and(|talk| talk.transcript.is_some());
+        let line = match (machine.connected, session.pending_inputs) {
+            (false, _) => (!said_beside).then(|| note("working server がオフラインです。")),
+            (true, 0) => pickers.as_ref().and_then(|pickers| pickers.note.clone()).map(note),
+            (true, waiting) => Some(note(format!("送信待ち {waiting} 件。作業が終わったら順に送ります。"))),
         };
+        let frame = div()
+            .w_full()
+            .flex()
+            .rounded(px(RADIUS_XL))
+            .border_1()
+            .border_color(border())
+            .bg(BACKGROUND());
+        let message_box = match pickers {
+            Some(pickers) => frame
+                .flex_col()
+                .child(stop.drawn(div().id(self.id("field", id))).w_full().child(input))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .pl(px(6.))
+                        .children(self.pickers(id, &pickers, machine.connected, cx))
+                        .child(div().flex_1())
+                        .child(button),
+                )
+                .into_any_element(),
+            None => stop
+                .drawn(frame.id(self.id("field", id)))
+                .items_end()
+                .child(div().flex_1().min_w_0().child(input))
+                .child(button)
+                .into_any_element(),
+        };
+        let shown = in_column(div())
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            // The bubble has the gap under it itself, while it is there.
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(self.said_over(id, talk, cx))
+                    .child(message_box),
+            )
+            .children(line);
         div()
             .min_w_0()
             .w_full()
             .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(
-                stop.drawn(div().id(self.id("field", id)))
-                    .w_full()
-                    .flex()
-                    .items_end()
-                    .rounded(px(RADIUS_XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(BACKGROUND())
-                    .child(div().flex_1().min_w_0().child(input))
-                    .child(button),
-            )
-            .children(line)
+            .justify_center()
+            .child(shown)
             .into_any_element()
+    }
+
+    /// The buttons of the model and the effort level of the message box `id`, each with its list, which says what that of
+    /// the app's own box does.
+    fn pickers(self: &Rc<Self>, id: NodeId, pickers: &Pickers, usable: bool, cx: &App) -> Vec<AnyElement> {
+        let mut buttons = Vec::new();
+        if !pickers.models.is_empty() {
+            let item = |choice: &model::Choice| {
+                let line = Choice::Item {
+                    label: choice.name.clone(),
+                    hint: choice.note.clone(),
+                    default: choice.default,
+                    icon: None,
+                    check: None,
+                    danger: false,
+                    enabled: true,
+                    picked: choice.id == pickers.model,
+                };
+                (line, Some(pickers.pick_model(&choice.id)))
+            };
+            // The others are under the upper ones here, not in their place.
+            let upper = pickers.models.iter().filter(|choice| choice.id != pickers::MORE);
+            let others = (!pickers.more.is_empty()).then(|| (Choice::Heading("その他のモデル".into()), None));
+            let lines = (upper.map(item))
+                .chain(others)
+                .chain(pickers.more.iter().map(item))
+                .collect();
+            let name = pickers.choice(&pickers.model).map(|choice| choice.name.clone());
+            let label = name.unwrap_or_else(|| pickers.model.clone());
+            buttons.push(self.picker_button(id, "model", (label, pickers.model_pending), lines, usable, cx));
+        }
+        if let Some(efforts) = &pickers.efforts {
+            let lines = (efforts.levels.iter())
+                .map(|level| {
+                    let line = Choice::Item {
+                        label: level.name.clone(),
+                        hint: None,
+                        default: false,
+                        icon: None,
+                        check: None,
+                        danger: false,
+                        enabled: true,
+                        picked: Some(&level.id) == efforts.value.as_ref(),
+                    };
+                    (line, Some(pickers.pick_effort(level.id.clone())))
+                })
+                .collect();
+            let level = efforts
+                .levels
+                .iter()
+                .find(|level| Some(&level.id) == efforts.value.as_ref());
+            let label = level.map_or_else(|| "effort".to_owned(), |level| level.name.clone());
+            buttons.push(self.picker_button(id, "effort", (label, efforts.pending()), lines, usable, cx));
+        }
+        buttons
+    }
+
+    /// The button `what` of the message box `id`, called `label`, with a dot while what it says is `pending`: it opens
+    /// `lines`, each with what it picks.
+    fn picker_button(
+        self: &Rc<Self>,
+        id: NodeId,
+        what: &'static str,
+        (label, pending): (String, bool),
+        lines: Vec<(Choice, Option<Pick>)>,
+        usable: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let button = marked_button(self.id(what, id), String::new(), None, ButtonStyle::Ghost, usable)
+            .min_h(px(EVEN))
+            .child(div().min_w_0().truncate().child(label))
+            .when(pending, |button| {
+                button.child(div().flex_none().size(px(6.)).rounded_full().bg(PRIMARY()))
+            })
+            .child(icon("chevron-down", 14., MUTED_FG()));
+        let (choices, picks): (Vec<_>, Vec<_>) = lines.into_iter().unzip();
+        let opens = Opens {
+            what,
+            control: id,
+            node: id,
+            part: what,
+            choices,
+            at_end: false,
+            wide: false,
+            usable,
+        };
+        let pick = move |at: usize| (picks.get(at).cloned().flatten()).map_or(Act::CloseList, Act::Switch);
+        self.opens(button, opens, pick, cx)
     }
 }
 
@@ -904,9 +1130,9 @@ mod tests {
         let mut talk = talk();
         talk.follow(true);
         talk.take(&page(0, 1, 1), true);
-        let n = talk.send("進めて".into());
+        let n = talk.send("進めて".into(), 0.);
         let sent = |talk: &mut Talk, now: f64| {
-            talk.lay(SessionStatus::Idle, 0, now);
+            talk.lay(SessionStatus::Idle, 0, None, now);
             talk.rows.iter().filter(|row| matches!(row, Row::Sent(_))).count()
         };
         assert_eq!(sent(&mut talk, 0.), 1);
@@ -918,11 +1144,11 @@ mod tests {
         talk.take(&serde_json::from_value(said).unwrap(), true);
         assert_eq!(sent(&mut talk, 2.), 0);
 
-        let n = talk.send("/clear".into());
+        let n = talk.send("/clear".into(), 0.);
         talk.answered(n, &ok, 10.);
         assert_eq!(sent(&mut talk, 20.), 1);
         assert_eq!(sent(&mut talk, 10. + TAKEN + 1.), 0, "a command is never recorded");
-        let n = talk.send("だめ".into());
+        let n = talk.send("だめ".into(), 0.);
         let refused: CommandResult = serde_json::from_value(json!({"ok": false, "error": "e"})).unwrap();
         assert_eq!(talk.answered(n, &refused, 0.).as_deref(), Some("だめ"));
         assert_eq!(talk.said, Some(("e".into(), true)));
