@@ -36,6 +36,7 @@ use super::card::{Card, Chase};
 use super::controls;
 use super::parts::{Palette, Ui};
 use super::picture::{Seat, one_line, wide, write};
+use super::touch::stay;
 use crate::ui::anim::{Motion, motion_reduced};
 use crate::ui::conversation_pick::TextPicks;
 use crate::ui::detail::place;
@@ -130,6 +131,8 @@ pub(super) struct Stage {
     layer: Option<EntityId>,
     /// Gone once the conversation is drawn without it.
     placed: Weak<Of>,
+    /// Kept by the window while it is drawn ([`stay`]).
+    here: Weak<()>,
     /// It is looked now and then whether its picture is still needed.
     looked: bool,
     /// Whether the pointer was over something that is pressed.
@@ -202,7 +205,7 @@ impl Stage {
     }
 
     /// Has it no longer held, as it was turned: where it was let go is not known, and so it presses nothing.
-    pub(super) fn leave(&mut self) {
+    fn leave(&mut self) {
         self.finger = false;
         self.let_go();
     }
@@ -495,14 +498,21 @@ fn ready(of: &Of, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> 
     let stage = stages.entry(key.clone()).or_default();
     stage.layer = Some(window.current_view());
     let sent = card.is_sent();
-    if sent {
-        stage.leave();
-    }
 
     let mut scene = scene.clone();
     let moving = stage.follow(&mut scene, at_once, now);
     let own = solids::view(&scene, [0.; 2]);
     stage.own = Some(own);
+    // Where it was not drawn meanwhile, nothing here heard of what held it being let go.
+    let name = SharedString::from(format!("{}-g2-solids-{}-here", key.0, key.1));
+    let here: Rc<()> = stay(name, window);
+    let came = !std::ptr::eq(stage.here.as_ptr(), Rc::as_ptr(&here));
+    if came {
+        stage.here = Rc::downgrade(&here);
+    }
+    if sent || came {
+        stage.leave();
+    }
     let (at, size) = on_pixels(room, window.scale_factor());
     let view = View {
         zoom: bounds.size.width / at.size.width.max(px(1.)),

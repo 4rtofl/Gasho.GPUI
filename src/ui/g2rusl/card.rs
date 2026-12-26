@@ -421,9 +421,6 @@ impl Card {
             for pulled in self.pulled.borrow().values() {
                 pulled.let_go(cx);
             }
-            for stage in self.scenes.borrow_mut().values_mut() {
-                stage.leave();
-            }
         }
     }
 
