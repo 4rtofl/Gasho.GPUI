@@ -8,19 +8,9 @@
 use std::time::Duration;
 
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
-#[cfg(feature = "canary")]
-use gpui::{Modifiers, MouseButton, point};
 use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
-#[cfg(feature = "canary")]
-use super::super::tab_stops::session_tests::tab_until;
-#[cfg(feature = "canary")]
-use super::super::test_hub::ws_hub;
-#[cfg(feature = "canary")]
-use super::super::tests::{connect_for_test, hub_event};
-#[cfg(feature = "canary")]
-use super::super::touch::set_for_test;
 use super::super::{Root, Route, Screen, parts::window_for_test, tests::root_for_test};
 use super::Category;
 
@@ -110,20 +100,38 @@ fn gasho_s_settings_have_no_orchestration() {
 
 #[cfg(feature = "canary")]
 mod canary {
-    use gasho_gpui::trial::orchestration::settings::Settings;
+    use std::collections::BTreeSet;
 
+    use gasho_gpui::trial::orchestration::settings::Settings;
+    use gpui::{Bounds, EntityInputHandler as _, Focusable as _, Modifiers, MouseButton, Pixels, point};
+
+    use super::super::super::parts::painted_boxes;
+    use super::super::super::tab_stops::reveal;
+    use super::super::super::tab_stops::session_tests::{press_and_let_go, redraw, tab_until};
+    use super::super::super::test_hub::ws_hub;
+    use super::super::super::tests::{connect_for_test, hub_event};
+    use super::super::super::touch::set_for_test;
     use super::super::orchestration::role_effort;
     use super::*;
 
     const ROLE: &str = "orchestration-role-設計";
     const ASTRA: &str = "codex//gpt-6.3-astra";
 
-    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
-        let selector: &'static str = selector.to_owned().leak();
-        let at = cx
-            .debug_bounds(selector)
+    fn place(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
+        cx.debug_bounds(selector.to_owned().leak())
             .unwrap_or_else(|| panic!("{selector} is drawn"))
-            .center();
+    }
+
+    /// What is in the category is pressed, scrolled to first: the settings are not as high as all it holds.
+    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
+        let bounds = place(cx, selector);
+        root.update(cx, |root, _| reveal(bounds, [&root.settings.scroll]));
+        settle(root, cx);
+        press_in_view(root, cx, selector);
+    }
+
+    fn press_in_view(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
+        let at = place(cx, selector).center();
         cx.simulate_click(at, Modifiers::none());
         settle(root, cx);
     }
@@ -131,7 +139,28 @@ mod canary {
     /// The option `at` of the select `id` is picked.
     fn pick(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str, at: usize) {
         press(root, cx, &format!("{id}-field"));
-        press(root, cx, &format!("{id}-option-{at}"));
+        press_in_view(root, cx, &format!("{id}-option-{at}"));
+    }
+
+    /// Whether `a` is where `b` is, but for what is lost as the window paints on whole pixels.
+    fn near(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+        [
+            (a.left(), b.left()),
+            (a.top(), b.top()),
+            (a.right(), b.right()),
+            (a.bottom(), b.bottom()),
+        ]
+        .into_iter()
+        .all(|(a, b)| (a - b).abs() < px(1.))
+    }
+
+    /// The box painted on the ground of `selector`: how many were painted before it, and its color.
+    fn painted(cx: &mut VisualTestContext, selector: &str) -> (usize, u32) {
+        let bounds = place(cx, selector);
+        let boxes = painted_boxes(cx);
+        let found = (boxes.iter().enumerate()).find(|(_, b)| b.ground & 0xff == 0xff && near(b.bounds, bounds));
+        let (before, there) = found.unwrap_or_else(|| panic!("{selector} has a ground at {bounds:?}: {boxes:?}"));
+        (before, there.ground)
     }
 
     /// The settings with nothing set, on a hub that tells what it is sent.
@@ -283,6 +312,7 @@ mod canary {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
         set_for_test(true);
+        settle(&root, cx);
         press(&root, cx, ROLE);
         assert!(shown(cx, ASTRA) && shown(cx, "claude//opus"));
         set_for_test(false);
@@ -369,7 +399,7 @@ mod canary {
         press(&root, cx, "orchestration-commander-field");
         assert!(drawn(cx, "orchestration-commander-option-5"));
         assert!(!drawn(cx, "orchestration-commander-option-6"));
-        press(&root, cx, "orchestration-commander-option-0");
+        press_in_view(&root, cx, "orchestration-commander-option-0");
 
         press(&root, cx, ROLE);
         press(&root, cx, "orchestration-add-model-field");
@@ -385,10 +415,7 @@ mod canary {
         let mut app = TestAppContext::single();
         let (root, cx, next) = connected(&mut app, json!({}));
         press(&root, cx, ROLE);
-        let place = |cx: &mut VisualTestContext, id: &str| {
-            let id: &'static str = format!("orchestration-candidate-{id}").leak();
-            cx.debug_bounds(id).expect("a candidate").center()
-        };
+        let place = |cx: &mut VisualTestContext, id: &str| place(cx, &format!("orchestration-candidate-{id}")).center();
         let drag = |cx: &mut VisualTestContext| {
             let (none, held) = (Modifiers::none(), Some(MouseButton::Left));
             let (from, to) = (place(cx, "claude//opus"), place(cx, "antigravity//gemini-4-neon"));
@@ -408,6 +435,11 @@ mod canary {
             settle(&root, cx);
         };
         drag(cx);
+        let (row, settings) = (
+            painted(cx, "orchestration-candidate-claude//opus"),
+            painted(cx, "settings-modal"),
+        );
+        assert!(row.0 > settings.0, "over the settings, not behind them");
         root.update(cx, |root, cx| assert!(root.cancel_candidate_drag(cx)));
         drop_it(cx);
         assert!(place(cx, "antigravity//gemini-4-neon").y < place(cx, "claude//opus").y);
@@ -563,6 +595,127 @@ mod canary {
         // Folded, it still takes the role.
         press(&root, cx, ROLE);
         assert!(drawn(cx, "orchestration-takes-設計-codex//gpt-6.3-astra"));
+    }
+
+    // The settings are in a dialog, with the categories beside what the one picked holds (4rtofl/Gasho.Epic#1143).
+    #[test]
+    fn the_category_is_with_the_defaults_of_the_agents() {
+        let mut app = TestAppContext::single();
+        let (_, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        let [defaults, own, next] =
+            ["既定", "オーケストレーション", "サイドバー"].map(|name| place(cx, &format!("settings-category:{name}")));
+        assert!(defaults.bottom() < own.top() && own.bottom() < next.top());
+        assert!(
+            own.top() - defaults.bottom() < next.top() - own.bottom(),
+            "in one group"
+        );
+    }
+
+    // The room there is for the columns is what the categories leave, not what the sidebar behind the settings does.
+    #[test]
+    fn the_columns_are_there_only_where_the_dialog_has_room_for_them() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        let model = "orchestration-takes-設計-codex//gpt-6.3-astra";
+        for collapsed in [false, true] {
+            root.update(cx, |root, _| root.sidebar.collapsed = collapsed);
+            for (width, columns) in [(1400., true), (900., true), (850., false), (768., false), (480., false)] {
+                cx.simulate_resize(size(px(width), px(900.)));
+                settle(&root, cx);
+                let at = format!("{width}px wide, the sidebar collapsed: {collapsed}");
+                let name = place(cx, "orchestration-role-name-設計");
+                assert_eq!(place(cx, model).left() > name.right(), columns, "{at}");
+                let page = place(cx, "settings-modal-page");
+                for part in [
+                    model,
+                    "orchestration-role-effort-設計-recommended",
+                    "orchestration-commander-field",
+                ] {
+                    let part_at = place(cx, part);
+                    assert!(
+                        part_at.left() >= page.left() && part_at.right() <= page.right(),
+                        "{part}, {at}: {part_at:?} in {page:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_was_not_kept_is_said_on_a_ground_the_settings_do_not_have() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, json!({}));
+        pick(&root, cx, "orchestration-commander", 1);
+        let sent = next();
+        answer(&root, cx, &sent, json!({"ok": false, "error": "書けません。"}));
+        assert_ne!(painted(cx, "orchestration-unkept").1, painted(cx, "settings-modal").1);
+    }
+
+    // As with the name of a heading: Esc gives up what is converted, then the form, and closes the settings last.
+    #[test]
+    fn esc_leaves_a_form_before_it_closes_the_settings() {
+        let mut app = TestAppContext::single();
+        let set = json!({"roles": [{"name": "実装", "effort": "low"}]});
+        let (root, cx) = window(&mut app, json!({"orchestration": set}), true);
+        let esc = |cx: &mut VisualTestContext| {
+            press_and_let_go(&root, cx, "escape");
+            settle(&root, cx);
+        };
+        let focused = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(String::from))
+        };
+        for (opens, form) in [
+            ("orchestration-new-role", "orchestration-new-role-add"),
+            ("orchestration-edit-claude//opus", "orchestration-model-save"),
+        ] {
+            press(&root, cx, opens);
+            let field = root.read_with(cx, |root, _| root.settings.orchestration.fields().next().cloned());
+            let field = field.expect("a field");
+            cx.update(|window, cx| {
+                field.update(cx, |field, cx| {
+                    field.replace_and_mark_text_in_range(None, "ほんやく", None, window, cx)
+                })
+            });
+            settle(&root, cx);
+            esc(cx);
+            assert!(drawn(cx, "settings-modal") && drawn(cx, form), "{opens}: the IME's own");
+            cx.update(|window, cx| field.update(cx, |field, cx| field.replace_text_in_range(None, "翻訳", window, cx)));
+            settle(&root, cx);
+            esc(cx);
+            assert!(drawn(cx, "settings-modal") && !drawn(cx, form), "{opens}: the form");
+            assert_eq!(
+                focused(cx).as_deref(),
+                Some(opens),
+                "the keys go back to what opened it"
+            );
+        }
+        press(&root, cx, "orchestration-reset");
+        assert!(drawn(cx, "orchestration-reset-confirm"));
+        esc(cx);
+        assert!(
+            drawn(cx, "settings-modal") && !drawn(cx, "orchestration-reset-confirm"),
+            "the question"
+        );
+        esc(cx);
+        assert!(!drawn(cx, "settings-modal"));
+    }
+
+    #[test]
+    fn tab_comes_to_the_fields_of_the_forms_too() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        press(&root, cx, "orchestration-new-role");
+        press(&root, cx, "orchestration-edit-claude//opus");
+        let mut gone = BTreeSet::new();
+        for _ in 0..80 {
+            cx.simulate_keystrokes("tab");
+            redraw(&root, cx);
+            gone.extend(cx.update(|window, cx| {
+                let mut fields = root.read(cx).settings.orchestration.fields();
+                fields.position(|field| field.read(cx).focus_handle(cx).is_focused(window))
+            }));
+        }
+        assert_eq!(gone, BTreeSet::from([0, 1, 2]), "the role's name, and the model's two");
     }
 
     // 完了の条件 7.
