@@ -35,7 +35,7 @@ use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
 use super::clone_palette::ClonePalette;
 use super::devices::{self, DeviceDialog};
 use super::enter;
-use super::focus_ring::{FocusRingExt, Ringed};
+use super::focus_ring::{self, FocusRingExt, Ringed};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -1138,7 +1138,7 @@ pub fn modal_at(
                 .border_color(border())
                 .bg(SURFACE())
                 .shadow(TwShadow::Xl2.layers()),
-            div()
+            focus_ring::watch_pointer(div())
                 .id(id)
                 .occlude()
                 .min_h_0()
