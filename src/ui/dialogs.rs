@@ -5541,6 +5541,38 @@ mod root_tests {
         );
     }
 
+    // A dialog occludes the window under it, whose own element hears nothing of what is pressed in the dialog.
+    #[gpui::test]
+    fn what_is_pressed_in_a_dialog_has_no_ring_though_a_key_opened_it(app: &mut gpui::TestAppContext) {
+        let (root, cx) = confirming_window(app);
+        let input = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&input, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("x");
+        let key = gasho_gpui::worktree::key("m1", "/repo-wt");
+        root.update(cx, |root, cx| root.open_worktree_remove(&key, cx));
+        cx.run_until_parked();
+        assert_eq!(focused(&root, cx), Some(Control::Cancel));
+        assert_eq!(rings(&root, cx).0, 1, "opened by a key");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(&root, cx), Some(Control::Confirm));
+        assert_eq!(rings(&root, cx).0, 1, "Tab brought the focus there");
+
+        let checkbox = cx.debug_bounds("delete-branch-box").expect("the checkbox").center();
+        cx.simulate_click(checkbox, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            focused(&root, cx),
+            Some(Control::DeleteBranch),
+            "a click gives it the focus"
+        );
+        assert_eq!(rings(&root, cx).0, 0, "pressed by the pointer");
+
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(&root, cx), Some(Control::Cancel));
+        assert_eq!(rings(&root, cx).0, 1, "Tab again");
+    }
+
     // gasho-web's `sessionLabel` and `title`: a session of a terminal is named by its title before its name.
     #[gpui::test]
     fn the_whole_name_of_a_session_to_end_is_said_under_the_pointer(app: &mut gpui::TestAppContext) {
