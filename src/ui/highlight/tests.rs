@@ -215,7 +215,7 @@ fn a_file_is_drawn_again_as_the_lines_in_view_are_read_alone() {
     let (root, cx) = window(&mut app);
     open(&root, cx, "notes.unknown", "# a note\n");
     cx.run_until_parked();
-    // Read in six steps, the first of which has the lines in view.
+    // Read in ten steps, the first of which has the lines in view.
     open(&root, cx, "big.toml", &toml(128 * 1024));
     lines_in_colors();
     cx.run_until_parked();

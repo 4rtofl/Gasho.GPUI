@@ -70,11 +70,11 @@ impl Coloring {
     }
 }
 
-/// Reads the codes drawn a step at a time, that painted last before the others: scrolled past many, what is in view
-/// does not wait for them.
+/// Reads the codes drawn, a step of one at a time: first the lines in view of that painted last, so that what is in view
+/// does not wait for what was scrolled past.
 #[derive(Default)]
 struct Reading {
-    /// Those left to read, the next of them last.
+    /// Those left to read, that painted last at the end.
     left: Rc<RefCell<Vec<Weak<Coloring>>>>,
     /// Reads them; it ends with this.
     task: RefCell<Option<Task<()>>>,
@@ -152,19 +152,16 @@ impl Reading {
     }
 }
 
-/// The next step of the last of `left` that has one, without those after it.
+/// The next step of one of the codes `left`, without those read or no longer kept: of the last with lines in view to
+/// read, or else of the last of all.
 fn next_step(left: &RefCell<Vec<Weak<Coloring>>>) -> Option<(Rc<Coloring>, Step)> {
-    let mut left = left.borrow_mut();
-    loop {
-        // One no longer kept is gone.
-        if let Some(code) = left.last()?.upgrade() {
-            let step = code.colors.borrow().next_step();
-            if let Some(step) = step {
-                return Some((code, step));
-            }
-        }
-        left.pop();
-    }
+    let mut codes: Vec<_> = left.borrow().iter().filter_map(Weak::upgrade).collect();
+    codes.retain(|code| !code.colors.borrow().is_read());
+    *left.borrow_mut() = codes.iter().map(Rc::downgrade).collect();
+    let in_view = |code: &&Rc<Coloring>| code.in_view.get().1 > code.colors.borrow().lines_read();
+    let code = codes.iter().rev().find(in_view).or(codes.last())?;
+    let step = code.colors.borrow().next_step()?;
+    Some((code.clone(), step))
 }
 
 /// How many files keep their colors, for the one shown again to have them at once.

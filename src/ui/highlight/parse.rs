@@ -21,9 +21,10 @@ mod tests;
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
 
 /// How many bytes a step reads: few at first, for the top of the text to be in its colors soon, then as many as were
-/// read, up to the most, which takes half a second in the slowest syntaxes (TypeScript's).
+/// read, up to the most, which takes an eighth of a second in the slowest syntaxes (TypeScript's): a code that comes in
+/// view meanwhile waits for it.
 const FIRST_STEP: usize = 4 * 1024;
-const LONGEST_STEP: usize = 64 * 1024;
+const LONGEST_STEP: usize = 16 * 1024;
 
 /// How long a step takes at most, but for a line that takes longer by itself: on the web, whose one thread draws the
 /// screens too.
@@ -456,6 +457,11 @@ impl Colors {
         self.stopped || self.read == self.text.len()
     }
 
+    /// The lines read of a text with more to read.
+    pub fn lines_read(&self) -> usize {
+        self.marks.last().map_or(0, |mark| mark.lines)
+    }
+
     /// What to read next; none once all of it is.
     pub fn next_step(&self) -> Option<Step> {
         if self.is_read() {
@@ -467,7 +473,7 @@ impl Colors {
             language: self.language.clone(),
             text: self.text.clone(),
             at,
-            lines: from.map_or(0, |mark| mark.lines),
+            lines: self.lines_read(),
             reader: from.map(|mark| mark.reader.clone()),
             most: at.clamp(FIRST_STEP, LONGEST_STEP),
             time: STEP_TIME,
