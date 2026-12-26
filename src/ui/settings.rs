@@ -294,7 +294,7 @@ impl Settings {
     }
 
     /// Whether the section of `plugin` is open, and to be scrolled to.
-    #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn plugin_shown(&self, plugin: &str) -> bool {
         self.plugin_open.contains(plugin) && self.to_plugin.borrow().as_deref() == Some(plugin)
     }
@@ -4673,7 +4673,6 @@ mod screen_tests {
 
     // gasho-web's Just Chat picks the working server new chats start on from a `<select>` whose offline ones cannot be
     // picked, and says under it why it could not be kept.
-    #[cfg(feature = "just-chat")]
     #[gpui::test]
     fn just_chat_s_working_server_is_picked_from_a_list_where_those_offline_cannot_be(app: &mut TestAppContext) {
         let chat = |id: &str, name: &str, connected: bool| json!({"id": id, "name": name, "connected": connected, "profiles": ["chat"]});

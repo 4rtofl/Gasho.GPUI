@@ -7,13 +7,13 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use gasho_gpui::chat_availability::chat_availability;
+use gasho_gpui::just_chat::{
+    Agent, Chat, ChatList, Conversation, FRESH_FOR, JustChat, Key, Next, Phase, WORKING_SERVER,
+};
 use gasho_gpui::plugin::PluginInfo;
 use gasho_gpui::plugin_call::{CALL_TIMEOUT, CallOutcome, PluginCall, PluginCalls};
 use gasho_gpui::state::SessionProfile;
 use gasho_gpui::usage::now_ms;
-use gasho_gpui_just_chat::{
-    Agent, Chat, ChatList, Conversation, FRESH_FOR, JustChat, Key, Next, Phase, WORKING_SERVER,
-};
 use gpui::{AnyElement, FontWeight, SharedString, px};
 use serde_json::{Value, json};
 

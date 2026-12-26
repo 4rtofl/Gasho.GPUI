@@ -423,7 +423,6 @@ pub(super) fn render_notice(notice: SharedString, narrow: bool, cx: &Context<Roo
 
 /// The band that tells Just Chat does not run on the working server its chats start on (`text`), until it does. Its
 /// button opens the plugins, where it is seen to.
-#[cfg(feature = "just-chat")]
 pub(super) fn render_chat_stopped(text: String, narrow: bool, cx: &Context<Root>) -> impl IntoElement + use<> {
     warning_band("chat-stopped", narrow)
         .child(div().flex_1().min_w_0().child(text))

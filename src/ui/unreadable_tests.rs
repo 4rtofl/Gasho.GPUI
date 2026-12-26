@@ -164,7 +164,6 @@ fn beside_the_band_of_another_protocol_what_to_update_is_left_to_it() {
     assert!(protocol.bottom() <= list.top());
 }
 
-#[cfg(feature = "just-chat")]
 #[test]
 fn just_chat_does_not_say_that_it_waits_for_a_connection_that_is_there() {
     let mut app = TestAppContext::single();
