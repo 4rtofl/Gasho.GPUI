@@ -44,17 +44,17 @@ jobs:
         with:
           node-version: 24
       - name: clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: clippy (canary)
-        run: cargo clippy --all-targets --locked --features canary -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked --features canary -- -D warnings
       # The tests' app part (wasm-probe), as on Linux: the app parts run with the code wasmtime compiles for each
       # platform (4rtofl/Gasho.GPUI#631's completion condition 11).
       - name: the tests' component
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - name: test
-        run: cargo test --locked
+        run: cargo test --workspace --locked
       - name: test (canary)
-        run: cargo test --locked --features canary
+        run: cargo test --workspace --locked --features canary
       # darwin-arm64's gasho-gpui, and Gasho Canary.app made of it (scripts/app.ts), signed as the release signs them
       # (scripts/sign.ts), with the hardened runtime, but with a certificate made for the run (a trial): Developer ID's
       # is a secret of the release alone (release-build.yml). A dev build, with the dependencies the test built, in a few

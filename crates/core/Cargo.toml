@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+[package]
+name = "gasho-gpui-core"
+version.workspace = true
+edition = "2024"
+publish = false
+description = "What Gasho's native app does apart from its screens, without GPUI"
+license = "MPL-2.0"
+
+# Not src/lib.rs while it is empty: git would see the root's src/lib.rs, moved here later, as a conflict in every branch
+# that took this one in (4rtofl/Gasho.GPUI#878).
+[lib]
+path = "src/empty.rs"
+
+# The root's of the same names, which turn these on (../../Cargo.toml). The root does not build with others.
+[features]
+default = ["just-chat"]
+just-chat = []
+canary = []

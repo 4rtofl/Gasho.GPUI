@@ -89,19 +89,30 @@ ael.Decision("just_chat_crate_apart") {
     motivated_by = [ref.requirement("work_with_sessions")]
 }
 
+ael.Decision("core_without_gpui") {
+    title = "画面に依らない部分は gpui を知らない crate に"
+    statement = "アプリの画面に依らない部分は、gpui・gpui_platform・egpui に依らない crate gasho-gpui-core（crates/core）に置く。gpui を使うものは、根の crate gasho-gpui に置く。"
+    description = "4rtofl/Gasho.Epic#1729 で決めた。空の crate を足すのが 4rtofl/Gasho.GPUI#877、モジュールを動かすのが #878。"
+    rationale = "画面に依らない部分が画面と同じ package にあると、画面に依らない統合テストも 1 本ずつ gpui ごとリンクされ、試験のビルドが重くなる。core が gpui を 1 か所でも使うと、core の試験のすべてに gpui が戻る。"
+    governs = [ref.component("core")]
+    rejected_alternatives = {
+        one_package = "画面に依らない試験も gpui ごとリンクされる。4rtofl/Gasho.Epic#1729 の計測（linux-x64）では、画面のものを除く試験のバイナリが 41 本・17.2 GiB あり、分けて試験もまとめると 9 本・2.4 GiB になった。"
+    }
+}
+
 ael.Decision("crate_names_by_package") {
     title = "crate の名前の回り道"
     statement = "package 名がディレクトリ名と違う crate には、package 名を packages に持つ外の子の component を置き、forbids は親を指す。"
-    description = "AEL v0.3.0 は、ワークスペースの crate の名前を Cargo.toml の package 名でなくディレクトリ名から引く。gasho_gpui_just_chat（plugins/just-chat）と、バイナリから使う gasho_gpui（根の crate）への use は外の crate の import になり、中の component の forbids に当たらない。0xff-ai/ael#138。4rtofl/Gasho.Epic#1200 で 4 つの Rust のリポジトリに揃えた。"
+    description = "AEL v0.3.0 は、ワークスペースの crate の名前を Cargo.toml の package 名でなくディレクトリ名から引く。gasho_gpui_just_chat（plugins/just-chat）・gasho_gpui_core（crates/core）と、バイナリから使う gasho_gpui（根の crate）への use は外の crate の import になり、中の component の forbids に当たらない。0xff-ai/ael#138。4rtofl/Gasho.Epic#1200 で 4 つの Rust のリポジトリに揃えた。"
     rationale = "子の外の component への依存も、親の子孫への依存として arch/forbidden-dep で落ちる。forbids を親に向けたままにしておけば、AEL が直ったときに子を消すだけで済む。"
-    governs = [ref.component("library_crate"), ref.component("just_chat_crate")]
+    governs = [ref.component("library_crate"), ref.component("core_crate"), ref.component("just_chat_crate")]
     assumes = [ref.assumption("ael_reads_directory_names")]
 }
 
 ael.Assumption("ael_reads_directory_names") {
     title = "AEL がディレクトリ名を引く"
     statement = "AEL v0.3.0 は、Rust のワークスペースの crate の名前を Cargo.toml でなくディレクトリ名から引く。"
-    description = "AEL が Cargo の package 名を読むようになったら（0xff-ai/ael#138。main では #149 で直り、まだリリースに入っていない）、library_crate と just_chat_crate を外す。"
+    description = "AEL が Cargo の package 名を読むようになったら（0xff-ai/ael#138。main では #149 で直り、まだリリースに入っていない）、library_crate・core_crate・just_chat_crate を外す。"
     if_broken = "AEL が package 名を読むようになると、外の子の component と中の component の両方に同じ import が結ばれ、回り道が要らなくなる。"
 }
 

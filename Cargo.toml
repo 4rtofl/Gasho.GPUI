@@ -14,6 +14,8 @@ license = "MPL-2.0"
 async-channel = "2"
 # EasyUI's components (src/ui), themed in Gasho's colors.
 egpui = "0.3.7"
+# What the app does apart from its screens (crates/core). Its features are the root's below, not its own default.
+gasho-gpui-core = { path = "crates/core", default-features = false }
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
@@ -122,18 +124,20 @@ name = "self_update_app"
 path = "tests/self_update/app.rs"
 
 [features]
-default = ["just-chat"]
-just-chat = ["dep:gasho-gpui-just-chat"]
+# gasho-gpui-core's are turned on with the root's: src/lib.rs does not build when they differ. Its default is here too, so
+# that a build with --workspace and one without have the same features, and share what they built.
+default = ["just-chat", "gasho-gpui-core/default"]
+just-chat = ["dep:gasho-gpui-just-chat", "gasho-gpui-core/just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio", "gasho-gpui-core/canary"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"
 optional = true
 
 [workspace]
-members = ["plugins/just-chat"]
+members = ["crates/core", "plugins/just-chat"]
 
 # The app's version, which a release writes here (scripts/pack.ts).
 [workspace.package]

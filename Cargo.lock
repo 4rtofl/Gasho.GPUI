@@ -2093,6 +2093,7 @@ dependencies = [
  "embed-resource",
  "flate2",
  "futures",
+ "gasho-gpui-core",
  "gasho-gpui-just-chat",
  "gasho-wasm-host",
  "gpui",
@@ -2128,6 +2129,10 @@ dependencies = [
  "windows 0.61.3",
  "zip",
 ]
+
+[[package]]
+name = "gasho-gpui-core"
+version = "0.1.0"
 
 [[package]]
 name = "gasho-gpui-just-chat"
