@@ -28,7 +28,7 @@ pub(super) const CHAT_ACTIONS: &str = "chat-actions";
 /// The id of the stop around the switch and the buttons at the right of a Reaction's name.
 pub(super) const REACTION_ACTIONS: &str = "reaction-actions";
 
-/// The id of the mark where the message box is, or the card in its place, among the stops over it.
+/// The id of the mark where the message box is, with what is asked at its top, among the stops over it.
 pub(super) const BOX_PLACE: &str = "box-place";
 
 /// A control the keys come to: its focus, and where it was drawn last ([`Stop::drawn`]), to bring it into view as they
@@ -274,6 +274,30 @@ pub(super) fn pressable<E: StatefulInteractiveElement + Styled + IntoElement + '
     control.focus_ring(Some(focus)).into_any_element()
 }
 
+/// [`pressable`], of a control that may hold others (a row with a button at its end): a key does its act with the focus
+/// on it itself, and one that comes up from what it holds goes on.
+#[cfg(feature = "canary")]
+pub(super) fn pressable_itself<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
+    control: E,
+    focus: &FocusHandle,
+    keys: &'static [&'static str],
+    act: Option<impl Fn(&mut Window, &mut App) + 'static>,
+) -> AnyElement {
+    let Some(act) = act else {
+        return pressable(control, focus, keys, None::<fn(&mut Window, &mut App)>);
+    };
+    let act = Rc::new(act);
+    let (by_key, own) = (act.clone(), focus.clone());
+    let control = control.on_key_down(move |event: &KeyDownEvent, window, cx| {
+        if own.is_focused(window) && presses_with(event, keys) {
+            by_key(window, cx);
+            cx.stop_propagation();
+        }
+    });
+    let by_mouse = move |window: &mut Window, cx: &mut App| act(window, cx);
+    pressable(control, focus, &[], Some(by_mouse))
+}
+
 /// `control`, which the keys come to by `focus`, ringed while they brought it there, that acts by its own click: Enter
 /// and Space give it the click GPUI gives the element with the focus as they are let go.
 pub(super) fn focusable<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
@@ -309,11 +333,16 @@ pub(super) fn on_keys<E: InteractiveElement>(
     act: impl Fn(&mut Window, &mut App) + 'static,
 ) -> E {
     control.on_key_down(move |event: &KeyDownEvent, window, cx| {
-        if !event.is_held && !event.keystroke.modifiers.modified() && keys.contains(&event.keystroke.key.as_str()) {
+        if presses_with(event, keys) {
             act(window, cx);
             cx.stop_propagation();
         }
     })
+}
+
+/// Whether `event` is one of `keys` going down, by itself.
+fn presses_with(event: &KeyDownEvent, keys: &[&str]) -> bool {
+    !event.is_held && !event.keystroke.modifiers.modified() && keys.contains(&event.keystroke.key.as_str())
 }
 
 /// `holder` of a button of egpui's which `focus` has the keys of, doing `act` as Enter or Space goes down, as
@@ -445,7 +474,7 @@ impl Root {
             || (self.sidebar.narrow
                 && !self.sidebar.drawer
                 && (window.focused(cx)).is_some_and(|focused| self.sidebar.stops.holding(&focused, window).is_some()))
-            || (matches!(live.route, Route::Session { .. } | Route::Worktree { .. })
+            || (matches!(live.route, Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. })
                 && self.tab_sort.stops.focused(window))
             || self.open_history().is_some_and(|history| history.stops.focused(window))
             || (plugin_detail
@@ -800,8 +829,8 @@ impl Root {
         {
             return false;
         }
-        // A card took the message box's place, and left the keys to the window: from there, as a browser goes on from
-        // where the box was, not from the top of the page.
+        // The card of what is asked over the message box left the keys to the window: from where the card and the box
+        // are, not from the top of the page.
         if let Some(detail) = live.detail.as_ref().filter(|_| self.focus.is_focused(window)) {
             window.focus(&detail.over.get(BOX_PLACE, cx), cx);
         }
@@ -818,6 +847,10 @@ impl Root {
 
 /// Whether Tab goes among the controls of the screen at `route`, its fields among them, as a browser's.
 pub(super) fn tabs_controls(route: &Route) -> bool {
+    #[cfg(feature = "canary")]
+    if matches!(route, Route::Plugin(_)) {
+        return true;
+    }
     matches!(
         route,
         Route::Settings
@@ -826,6 +859,7 @@ pub(super) fn tabs_controls(route: &Route) -> bool {
             | Route::Automations
             | Route::Accounts
             | Route::Worktree { .. }
+            | Route::PluginTab { .. }
     )
 }
 
@@ -1574,12 +1608,13 @@ pub(super) mod session_tests {
         assert_eq!(back, gone);
     }
 
-    // gasho-web's figures: Tab comes to the controls of each in the order they are drawn (its number tiles, the rows of
-    // a donut's legend), which egpui's take the focus themselves, keeps the focus on them, and goes on to the buttons
-    // under it. Shift+Tab goes the other way.
+    // gasho-web's figures: Tab comes to the controls of each in the order they are drawn (its number tiles with a line,
+    // the rows of a donut's legend), which egpui's take the focus themselves, keeps the focus on them, and goes on to
+    // the buttons under it. Shift+Tab goes the other way.
     #[gpui::test]
     fn tab_goes_through_the_controls_of_a_reply_s_figures_before_the_buttons_under_each(app: &mut TestAppContext) {
-        let tiles = r#"{"component":"stat-card","stats":[{"label":"件数","value":9},{"label":"時間","value":3}]}"#;
+        let tiles = r#"{"component":"stat-card","stats":[
+            {"label":"件数","value":9,"trend":[4,9]},{"label":"時間","value":3,"trend":[1,3]}]}"#;
         let donut = r#"{"component":"donut-chart","data":[{"label":"東","value":2},{"label":"西","value":1}]}"#;
         let text = format!("まとめです。\n\n```gasho-ui\n{tiles}\n```\n\n```gasho-ui\n{donut}\n```");
         let (root, cx) = session(app, true, reply(&text), json!([]));

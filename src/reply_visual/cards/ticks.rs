@@ -21,7 +21,7 @@ pub fn step(least: f64, steps: &[f64]) -> f64 {
     fits.filter(|step| step.is_finite() && *step > 0.).unwrap_or(least)
 }
 
-/// The multiples of `step` from `low` to `high`.
+/// The multiples of `step` from `low` to `high`, no more than [`MOST`].
 pub fn between(low: f64, high: f64, step: f64) -> Vec<f64> {
     let first = (low / step - 1e-9).ceil();
     let last = (high / step + 1e-9).floor();
@@ -29,8 +29,9 @@ pub fn between(low: f64, high: f64, step: f64) -> Vec<f64> {
         return Vec::new();
     }
     // Multiples, not sums, so that 0.1 added over and over does not drift.
-    let count = ((last - first) as usize + 1).min(MOST);
-    (0..count).map(|i| tidy((first + i as f64) * step)).collect()
+    let count = ((last - first) as usize).saturating_add(1).min(MOST);
+    let numbers = (0..count).map(|i| tidy((first + i as f64) * step));
+    numbers.filter(|n| n.is_finite()).collect()
 }
 
 /// `n` without the noise of its calculation: 0.30000000000000004 is 0.3.

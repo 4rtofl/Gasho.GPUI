@@ -93,13 +93,14 @@ fn thumb(ui: &Ui, id: &SharedString, slider: &Slider, step: f64, wide: f32) -> i
     let (min, max, value) = (slider.min, slider.max, slider.value);
     let along = (((value - min) / (max - min)) as f32).clamp(0., 1.);
     let (card, name, id) = (ui.card.clone(), slider.name.clone(), id.clone());
+    let finger = format!("{id}-finger");
     div()
         .absolute()
         .top(px(AROUND))
         .bottom(px(AROUND))
         .left(px(AROUND + along * wide - FINGER / 2.))
         .w(px(FINGER))
-        .child(touched(move |event, bounds, cx| {
+        .child(touched(finger, move |event, bounds, cx| {
             let (before, after) = {
                 let mut slid = card.slid.borrow_mut();
                 if event.phase == TouchPhase::Started {
@@ -156,7 +157,7 @@ pub(super) fn slider(ui: &Ui, slider: &Slider) -> AnyElement {
     let unit = slider.unit.as_deref();
     let longest = wide(&with_unit(min, unit)).max(wide(&with_unit(max, unit))) as f32 * VALUE;
     let bars = layout::bars(ui.room.get(), longest);
-    let holder = ui.md.detail.figures.stop(id.clone(), ui.md.cx);
+    let holder = ui.reply.detail.figures.stop(id.clone(), ui.md.cx);
     let wave = wave(
         ui,
         WaveSlider::new(SharedString::from(format!("{id}-wave")))
@@ -291,7 +292,7 @@ impl RenderOnce for Writes {
 
 fn writes(ui: &Ui, name: &str, of: Of, field: &Field) -> AnyElement {
     let (id, selector) = ui.id(name);
-    let holder = ui.md.detail.figures.stop(id.clone(), ui.md.cx);
+    let holder = ui.reply.detail.figures.stop(id.clone(), ui.md.cx);
     ui.held(ui.mark(holder.around(div().id(id.clone())), selector))
         .min_w_0()
         // The fields' own colors, on any ground.
@@ -327,7 +328,7 @@ fn picked(choices: &Choices) -> Option<usize> {
 
 pub(super) fn select(ui: &Ui, choices: &Choices) -> AnyElement {
     let (id, selector) = ui.id(&choices.name);
-    let stop = ui.md.detail.stops.stop(id.clone(), ui.md.cx);
+    let stop = ui.md.stops.stop(id.clone(), ui.md.cx);
     let options = choices
         .options
         .iter()
@@ -409,7 +410,7 @@ fn pressed(ui: &Ui, id: &SharedString, control: Stateful<Div>, set: Set) -> Stat
         return control;
     }
     let card = ui.card.clone();
-    let stop = ui.md.detail.stops.stop(id.clone(), ui.md.cx);
+    let stop = ui.md.stops.stop(id.clone(), ui.md.cx);
     stop.presses(control, BUTTON_KEYS, move |_, cx| card.change(cx, |state| set(state)))
         .cursor_pointer()
 }
@@ -518,7 +519,7 @@ fn pick(
         };
         row.bg(ground).child(mark).child(words)
     });
-    let stop = ui.md.detail.stops.stop(id, ui.md.cx);
+    let stop = ui.md.stops.stop(id, ui.md.cx);
     row.focus_ring((!sent).then_some(&stop.focus))
         .ring_color(colors.accent)
         .inset()
@@ -539,7 +540,7 @@ pub(super) fn choice(ui: &Ui, choices: &Choices) -> AnyElement {
         .map(|option| setter(&choices.name, option.value.clone()))
         .chain((choices.takes_other).then_some(set_other));
     let each = ids.iter().zip(sets).map(|((id, _), set)| {
-        let stop = ui.md.detail.stops.stop(id.clone(), ui.md.cx);
+        let stop = ui.md.stops.stop(id.clone(), ui.md.cx);
         (stop.focus, set)
     });
     let options = Options {
@@ -656,7 +657,7 @@ pub(super) fn checkbox(ui: &Ui, checkbox: &Checkbox) -> AnyElement {
                         .bg(if on { colors.ground } else { colors.soft }),
                 ),
         );
-    let stop = ui.md.detail.stops.stop(id, ui.md.cx);
+    let stop = ui.md.stops.stop(id, ui.md.cx);
     row.rounded(px(8.))
         .focus_ring((!ui.sent).then_some(&stop.focus))
         .ring_color(colors.accent)
@@ -670,7 +671,7 @@ pub(super) fn segment(ui: &Ui, choices: &Choices) -> AnyElement {
         .map(|i| ui.id(&format!("{}-{i}", choices.name)))
         .collect();
     let each = ids.iter().zip(&choices.options).map(|((id, _), option)| {
-        let stop = ui.md.detail.stops.stop(id.clone(), ui.md.cx);
+        let stop = ui.md.stops.stop(id.clone(), ui.md.cx);
         (stop.focus, setter(&choices.name, option.value.clone()))
     });
     let options = Options {
@@ -692,7 +693,7 @@ pub(super) fn segment(ui: &Ui, choices: &Choices) -> AnyElement {
             .font_weight(FontWeight::MEDIUM);
         let dot = option.color.and_then(|c| c.rgb(colors.theme)).map(color);
         let label = SharedString::from(option.label.to_string());
-        let stop = ui.md.detail.stops.stop(id, ui.md.cx);
+        let stop = ui.md.stops.stop(id, ui.md.cx);
         options
             .arrows(ui, button, i)
             .hover_along(move |button, along| {
@@ -739,7 +740,7 @@ pub(super) fn step(ui: &Ui, step: &Step) -> AnyElement {
         } else {
             ui.held(button)
         };
-        let stop = ui.md.detail.stops.stop(id, ui.md.cx);
+        let stop = ui.md.stops.stop(id, ui.md.cx);
         button
             .flex_none()
             .size(px(44.))
@@ -820,7 +821,7 @@ pub(super) fn play(ui: &Ui, play: &Play) -> AnyElement {
         if play.on { "pause" } else { "play" },
         SharedString::from(play.label.to_string()),
     );
-    let (stop, sent) = (ui.md.detail.stops.stop(id, ui.md.cx), ui.sent);
+    let (stop, sent) = (ui.md.stops.stop(id, ui.md.cx), ui.sent);
     let button = button
         .hover_along(move |button, along| {
             button
@@ -838,7 +839,7 @@ pub(super) fn play(ui: &Ui, play: &Play) -> AnyElement {
 pub(super) fn press(ui: &Ui, press: &Press, order: usize) -> (Stateful<Div>, FocusHandle) {
     let (id, selector) = ui.id(&format!("press-{}-{order}", press.name));
     let control = ui.mark(div().id(id.clone()), selector);
-    let stop = ui.md.detail.stops.stop(id, ui.md.cx);
+    let stop = ui.md.stops.stop(id, ui.md.cx);
     if ui.sent {
         return (control, stop.focus);
     }
