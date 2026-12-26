@@ -3029,6 +3029,58 @@ mod home_window_tests {
         cx.simulate_mouse_up(at + point(px(20.), px(0.)), MouseButton::Left, Modifiers::none());
     }
 
+    /// The left and the right of `words`, written in 11px in the middle of the box `id`.
+    fn words_in(cx: &mut VisualTestContext, id: &'static str, words: &'static str) -> [Pixels; 2] {
+        let middle = card(cx, id).center().x;
+        let width = cx.update(|window, _| {
+            let run = window.text_style().to_run(words.len());
+            window
+                .text_system()
+                .shape_line(words.into(), px(11.), &[run], None)
+                .width()
+        });
+        [middle - width / 2., middle + width / 2.]
+    }
+
+    // 4rtofl/Gasho.Epic#1818: gasho-web's `gap-3`, between buttons with neither a padding nor a border.
+    #[test]
+    fn the_words_of_the_buttons_over_the_notifications_are_12px_apart_and_clear_of_each_other_s_ring() {
+        let mut app = TestAppContext::single();
+        let (root, cx, _) = stacked_notifications(&mut app);
+        let ring = |cx: &mut VisualTestContext| {
+            redraw(&root, cx);
+            let boxes = painted_boxes(cx);
+            let ring = boxes
+                .iter()
+                .find(|b| b.sides == [true; 4] && b.border == 0x737373ff)
+                .expect("the ring of the button a key gave the focus");
+            (ring.bounds.left(), ring.bounds.right())
+        };
+        for label in ["すべて表示", "重ねる"] {
+            let read_all = words_in(cx, "notifications-read-all", "すべて既読");
+            let toggle = words_in(cx, "notifications-toggle", label);
+            // gpui rounds the width of a text up to a whole pixel.
+            let apart = toggle[0] - read_all[1];
+            assert!((apart - px(12.)).abs() <= px(1.), "{apart:?}, beside 「{label}」");
+
+            root.update_in(cx, |root, window, cx| {
+                assert!(root.notifications.stops.focus_first(window, cx));
+            });
+            let (left, right) = ring(cx);
+            assert!(left < read_all[0] && read_all[1] < right, "around 「すべて既読」");
+            assert!(right <= toggle[0], "{right:?}, over 「{label}」 at {toggle:?}");
+            cx.simulate_keystrokes("tab");
+            let (left, right) = ring(cx);
+            assert!(left < toggle[0] && toggle[1] < right, "around 「{label}」");
+            assert!(read_all[1] <= left, "{left:?}, over 「すべて既読」 at {read_all:?}");
+
+            // 「すべて表示」 pressed, it reads 「重ねる」.
+            let toggle = card(cx, "notifications-toggle").center();
+            cx.simulate_click(toggle, gpui::Modifiers::none());
+            redraw(&root, cx);
+        }
+    }
+
     /// The left of the card of a notification titled `title` 5 minutes ago, then its title, its time and its 「×」.
     fn notification_line(title: &str) -> (Pixels, [gpui::Bounds<Pixels>; 3]) {
         let mut app = TestAppContext::single();
