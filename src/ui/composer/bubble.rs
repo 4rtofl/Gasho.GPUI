@@ -58,7 +58,7 @@ impl State {
     /// The state of `session` to tell of, if any. `paged`: the pages list the inputs that wait.
     pub(in crate::ui) fn of(machine: &MachineInfo, session: &SessionInfo, paged: bool) -> Option<Self> {
         // The box of a session Gasho did not start says why it takes nothing; that the working server is offline is said
-        // in the conversation ([`super::super::detail::offline_note`]).
+        // over all that is over the box ([`super::super::detail::offline_over_box`]).
         if !session.managed || !machine.connected {
             return None;
         }

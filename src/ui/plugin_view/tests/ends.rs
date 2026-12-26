@@ -203,9 +203,9 @@ fn a_view_with_nothing_in_it_takes_no_room(app: &mut TestAppContext) {
     }
 }
 
-/// 4rtofl/Gasho.GPUI#853 (12): while the working server is away, the conversation says so under the views at its ends,
-/// and they do not say it again: their trees stay, and nothing in them is pressed. Why their part does not run on a
-/// working server that is there, they say.
+/// 4rtofl/Gasho.GPUI#853 (12): while the working server is away, the conversation says so over the message box, under
+/// the views at its ends, and they do not say it again: their trees stay, and nothing in them is pressed. Why their part
+/// does not run on a working server that is there, they say.
 #[test]
 fn the_views_at_the_ends_leave_it_to_the_conversation_to_say_it_is_offline() {
     let offline = "working server がオフラインです。つながると、続きから使えます。";
@@ -245,11 +245,15 @@ fn the_views_at_the_ends_leave_it_to_the_conversation_to_say_it_is_offline() {
         assert_eq!(stands(false, "offline", cx), before, "{place}");
         assert!(view.read_with(cx, |view, _| view.away), "{place}");
         assert!(!written.drew(offline), "{place}");
+        root.update(cx, |root, _| root.detail_mut().unwrap().scroll_to_bottom());
+        redraw(&root, cx);
         let (end, note) = (
             cx.debug_bounds(shown).unwrap(),
             cx.debug_bounds("offline-note").unwrap(),
         );
         assert!(note.top() >= end.bottom(), "{place}: {note:?} under {end:?}");
+        let message_box = cx.debug_bounds("message-box").expect("the message box").top();
+        assert!(note.bottom() <= message_box, "{place}: {note:?} over {message_box:?}");
         let at = control(&view, "button", "b1", cx).center();
         cx.simulate_click(at, Modifiers::none());
         redraw(&root, cx);
@@ -509,5 +513,54 @@ fn the_end_of_a_page_the_person_is_at_stays_in_sight() {
         grows(&root, &wire, 9, &sent, cx);
         let (stays, most) = scrolled(&root, cx);
         assert!(stays == at && most > at, "{place}: {stays:?} of {most:?}");
+    }
+}
+
+/// 4rtofl/Gasho.GPUI#852 (18), with what says that the working server is offline over the message box
+/// (4rtofl/Gasho.GPUI#924): the page has less room as it comes, and more as it goes, for which the views on it scroll
+/// nothing, wherever the page is read.
+#[test]
+fn a_page_with_views_stays_where_it_is_read_as_its_server_goes_and_comes_back() {
+    for (place, shown) in PLACES {
+        for (drawn, back_from_end) in [(true, Some(0.)), (true, Some(60.)), (true, None), (false, Some(0.))] {
+            let case = format!("{place}, drawn: {drawn}, {back_from_end:?}");
+            let mut app = TestAppContext::single();
+            let (root, cx, sent) = paged(&mut app, place, 60);
+            let wire = next(&sent);
+            if drawn {
+                draws(&root, &wire, lines(3), cx);
+                settles(&root, cx);
+            }
+            let most = scrolled(&root, cx).1;
+            let to = back_from_end.map_or(px(0.), |back| most - px(back));
+            root.update(cx, |root, _| {
+                let scroll = &root.detail_ref().unwrap().paging.scroll;
+                scroll.set_offset(point(px(0.), -to));
+            });
+            settles(&root, cx);
+            let stands = |connected: bool, daemon: Value, cx: &mut VisualTestContext| {
+                root.update(cx, |root, cx| {
+                    let mut plugin = ok(place);
+                    plugin["daemon"] = json!({"m1": daemon});
+                    let machines = &mut root.live_mut().unwrap().machines;
+                    machines.list[0].connected = connected;
+                    machines.plugins = serde_json::from_value(json!([plugin])).unwrap();
+                    root.plugin_views_changed(cx);
+                });
+                settles(&root, cx);
+            };
+            stands(false, json!({"state": "offline", "wasm": true}), cx);
+            assert!(cx.debug_bounds("offline-note").is_some(), "{case}");
+            assert_eq!(cx.debug_bounds(shown).is_some(), drawn, "{case}");
+            assert_eq!(scrolled(&root, cx).0, to, "{case}: offline");
+            stands(true, json!({"state": "running", "wasm": true}), cx);
+            assert!(cx.debug_bounds("offline-note").is_none(), "{case}");
+            assert_eq!(scrolled(&root, cx).0, to, "{case}: back");
+            if drawn {
+                draws(&root, &next(&sent), lines(3), cx);
+                settles(&root, cx);
+                assert_eq!(scrolled(&root, cx).0, to, "{case}: drawn again");
+            }
+        }
     }
 }
