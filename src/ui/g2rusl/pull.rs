@@ -7,10 +7,11 @@
 //! A finger pulls it as the mouse does, by the handle alone ([`super::touch`]).
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use egpui::motion::{Easing, Tween};
+use g2rusl::tree::NodeId;
 use gpui::{
     App, Bounds, Context, DispatchPhase, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, SharedString, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::*,
@@ -20,7 +21,7 @@ use gpui::{
 use super::card::Card;
 use super::parts::Palette;
 use super::send::{DONE, SENT};
-use super::touch::touched;
+use super::touch::{stay, touched};
 use crate::ui::anim::{Course, mix_oklab, motion_reduced};
 use crate::ui::focus_ring::FocusRingExt;
 use crate::ui::icons::icon;
@@ -41,8 +42,8 @@ const ON_DONE: u32 = 0x0a0a0a;
 /// What is pulled to send, kept as long as its card is.
 pub(super) struct Pulled {
     track: Entity<Track>,
-    /// What it sends: the words shown now.
-    text: Rc<RefCell<Arc<str>>>,
+    /// The button it is now, and what it sends: the words shown now.
+    sends: Rc<RefCell<(NodeId, Arc<str>)>>,
 }
 
 impl Pulled {
@@ -51,43 +52,54 @@ impl Pulled {
         let track = self.track.clone();
         cx.defer(move |cx| track.update(cx, |track, cx| track.let_go(false, cx)));
     }
+
+    /// Its message was not sent: the handle goes back to its start.
+    pub(super) fn go_back(&self, cx: &mut App) {
+        self.track.update(cx, |track, cx| {
+            track.drag = None;
+            track.is.sent = false;
+            track.go(false, cx);
+            cx.notify();
+        });
+    }
 }
 
-/// It, as a card is drawn with it. `act` sends the words it is given.
+/// It, as a card is drawn with it. `act` sends the words of the button it is given.
 #[derive(IntoElement)]
-pub(super) struct Pull<F: Fn(&Card, &Arc<str>, &mut App) + 'static> {
+pub(super) struct Pull<F: Fn(&Card, NodeId, &Arc<str>, &mut App) + 'static> {
     pub(super) card: Rc<Card>,
     pub(super) id: SharedString,
     pub(super) label: SharedString,
-    pub(super) text: Arc<str>,
+    pub(super) sends: (NodeId, Arc<str>),
     pub(super) sent: bool,
     pub(super) enabled: bool,
     pub(super) colors: Palette,
     pub(super) act: F,
 }
 
-impl<F: Fn(&Card, &Arc<str>, &mut App) + 'static> RenderOnce for Pull<F> {
+impl<F: Fn(&Card, NodeId, &Arc<str>, &mut App) + 'static> RenderOnce for Pull<F> {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let is = Is {
             label: format!("引いて、{}", self.label).into(),
+            text: self.sends.1.clone(),
             sent: self.sent,
             enabled: self.enabled,
             colors: self.colors,
         };
-        let kept = (self.card.pulled.borrow().get(&self.id)).map(|pulled| (pulled.track.clone(), pulled.text.clone()));
-        if let Some((track, text)) = kept {
-            text.replace(self.text);
+        let kept = (self.card.pulled.borrow().get(&self.id)).map(|pulled| (pulled.track.clone(), pulled.sends.clone()));
+        if let Some((track, sends)) = kept {
+            sends.replace(self.sends);
             track.update(cx, |track, cx| track.set(is, cx));
             return track;
         }
-        let text = Rc::new(RefCell::new(self.text));
-        let (card, words, act) = (Rc::downgrade(&self.card), text.clone(), Rc::new(self.act));
+        let sends = Rc::new(RefCell::new(self.sends));
+        let (card, now, act) = (Rc::downgrade(&self.card), sends.clone(), Rc::new(self.act));
         let send = move |cx: &mut App| {
-            let (card, text, act) = (card.clone(), words.borrow().clone(), act.clone());
+            let (card, (node, text), act) = (card.clone(), now.borrow().clone(), act.clone());
             // Once the track is done with what it was pulled by: this changes it.
             cx.defer(move |cx| {
                 if let Some(card) = card.upgrade() {
-                    act(&card, &text, cx);
+                    act(&card, node, &text, cx);
                 }
             });
         };
@@ -97,11 +109,12 @@ impl<F: Fn(&Card, &Arc<str>, &mut App) + 'static> RenderOnce for Pull<F> {
             send: Rc::new(send),
             focus: cx.focus_handle(),
             bounds: Bounds::default(),
+            here: Weak::new(),
             drag: None,
         });
         let pulled = Pulled {
             track: track.clone(),
-            text,
+            sends,
         };
         self.card.pulled.borrow_mut().insert(self.id, pulled);
         track
@@ -111,6 +124,8 @@ impl<F: Fn(&Card, &Arc<str>, &mut App) + 'static> RenderOnce for Pull<F> {
 /// How it is drawn.
 struct Is {
     label: SharedString,
+    /// What it sends.
+    text: Arc<str>,
     sent: bool,
     enabled: bool,
     colors: Palette,
@@ -130,6 +145,8 @@ struct Track {
     send: Rc<dyn Fn(&mut App)>,
     focus: FocusHandle,
     bounds: Bounds<Pixels>,
+    /// Kept by the window while it is drawn ([`stay`]).
+    here: Weak<()>,
     drag: Option<Drag>,
     /// How far along the handle is while it is not held, from 0 to 1.
     at: Course,
@@ -137,10 +154,30 @@ struct Track {
 
 impl Track {
     fn set(&mut self, is: Is, cx: &mut Context<Self>) {
+        // What it was taken to send is no longer what it would.
+        if is.text != self.is.text {
+            self.let_go(false, cx);
+        }
         if is.sent != self.is.sent {
             self.go(is.sent, cx);
         }
         self.is = is;
+    }
+
+    /// It is drawn in `bounds`, `here` as long as it is in each frame. What held it is not known to hold it still where
+    /// it was not drawn meanwhile.
+    fn drawn(&mut self, bounds: Bounds<Pixels>, here: &Rc<()>, cx: &mut Context<Self>) {
+        self.bounds = bounds;
+        if std::ptr::eq(self.here.as_ptr(), Rc::as_ptr(here)) {
+            return;
+        }
+        self.here = Rc::downgrade(here);
+        if self.drag.is_some() {
+            self.let_go(false, cx);
+            // A frame that is being drawn is not drawn again for what changes in it.
+            let track = cx.entity_id();
+            cx.defer(move |cx| cx.notify(track));
+        }
     }
 
     /// Whether it can be pulled now.
@@ -286,8 +323,9 @@ impl Render for Track {
         let ended = sent && !held && !self.at.moving(now);
         let measured = cx.weak_entity();
         let measure = canvas(
-            move |bounds, _, cx| {
-                measured.update(cx, |track, _| track.bounds = bounds).ok();
+            move |bounds, window, cx| {
+                let here = stay("here", window);
+                measured.update(cx, |track, cx| track.drawn(bounds, &here, cx)).ok();
             },
             |_, _, _, _| {},
         )
@@ -336,7 +374,7 @@ impl Render for Track {
             .bg(face)
             .shadow(vec![css_shadow(0., 2., 8., 0., rgba(0x00000066))])
             .child(mark)
-            .child(touched(move |event, _, cx| {
+            .child(touched("finger", move |event, _, cx| {
                 fingers.update(cx, |track, cx| track.touch(event, cx)).unwrap_or(false)
             }))
             .track_focus(&self.focus.clone().tab_stop(self.is.enabled))

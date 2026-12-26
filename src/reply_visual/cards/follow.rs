@@ -34,7 +34,8 @@ impl Follow {
         let mut moving = false;
         for (shown, to) in self.shown.iter_mut().zip(to) {
             let left = to - *shown;
-            if left.abs() <= 1e-3 * to.abs().max(1.) {
+            // One too far to go is there at once: a part of a way without an end is no number.
+            if !left.is_finite() || left.abs() <= 1e-3 * to.abs().max(1.) {
                 *shown = *to;
             } else {
                 *shown += left * part;

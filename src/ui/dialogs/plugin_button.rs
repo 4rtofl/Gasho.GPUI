@@ -8,7 +8,7 @@
 //! over the text, and 「やめる」 beside a button that says the label again. Its event goes to the view's part only when
 //! the person says yes, and only while that view is still open.
 
-use gpui::{Context, FontWeight, div, prelude::*};
+use gpui::{Context, FocusHandle, FontWeight, div, prelude::*};
 use serde_json::Value;
 
 use super::super::theme::*;
@@ -26,6 +26,16 @@ pub struct PluginButtonAsk {
     pub danger: bool,
     /// The button's `ui-event`, sent when the person says yes.
     pub event: Value,
+    /// The plugin's detail it was asked in, which it is over and gives way to again.
+    pub over: Option<OverDetail>,
+}
+
+/// The detail of a plugin, open under a question of the view of its settings.
+#[derive(Clone)]
+pub struct OverDetail {
+    pub plugin: String,
+    /// What has the focus back as the detail closes.
+    pub opener: Option<FocusHandle>,
 }
 
 pub(super) fn render(d: &PluginButtonAsk, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement + use<> {

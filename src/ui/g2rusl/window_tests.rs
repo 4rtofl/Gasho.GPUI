@@ -220,6 +220,57 @@ fn an_option_changes_the_plot_and_what_is_pressed_in_a_drawing_the_value() {
     assert!(words().contains("1 周：4,333 日"), "{}", words());
 }
 
+// 完了の条件 2: of several drawings in a card, each is pressed with the mouse, and one alone at a time.
+#[test]
+fn what_is_pressed_in_each_of_two_drawings_sets_its_value() {
+    // The same values in both: which drawing it was is told by nothing else.
+    const TWO: &str = r#"state pick = "左"
+<Card title="二つの絵">
+  <Canvas width={400} height={100} label="前の絵">
+    <Rect x={40} y={20} w={100} h={60} bind={pick} value="左" />
+    <Rect x={260} y={20} w={100} h={60} bind={pick} value="右" />
+  </Canvas>
+  <Canvas width={400} height={100} label="後の絵">
+    <Rect x={40} y={20} w={100} h={60} bind={pick} value="左" />
+    <Rect x={260} y={20} w={100} h={60} bind={pick} value="右" />
+  </Canvas>
+  <Text>{`${pick}を選んだ`}</Text>
+</Card>"#;
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, TWO);
+    let [first, second] = [
+        ["g2-press-pick-0", "g2-press-pick-1"],
+        ["g2-press-pick-0-again-1", "g2-press-pick-1-again-1"],
+    ];
+    for [left, right] in [first, second, first] {
+        click(&root, cx, right);
+        assert!(words().contains("右を選んだ"), "{right}");
+        click(&root, cx, left);
+        assert!(words().contains("左を選んだ"), "{left}");
+    }
+    // Pressed on one, and let go on another.
+    let drag = |cx: &mut VisualTestContext, from: &'static str, to: &'static str| {
+        let (from, to) = (shown(cx, from).center(), shown(cx, to).center());
+        cx.simulate_mouse_move(from, None, Modifiers::none());
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(&root, cx);
+    };
+    for (from, to) in [
+        (first[1], second[1]),
+        (second[1], first[1]),
+        // What was pressed and not let go there is pressed no more.
+        (first[1], "g2-title"),
+        ("g2-title", first[1]),
+        (second[1], "g2-title"),
+        ("g2-title", second[1]),
+    ] {
+        drag(cx, from, to);
+        assert!(words().contains("左を選んだ"), "from {from} to {to}");
+    }
+}
+
 // 完了の条件 3 と 4
 #[test]
 fn what_is_picked_is_sent_as_the_card_says_it_and_the_card_is_done_with() {
@@ -349,6 +400,137 @@ fn a_card_sent_from_stays_sent_once_the_app_starts_again() {
     assert!(the_card().is_sent());
     assert!(is_shown(cx, "g2-sent"));
     assert!(!words().contains("今の選択"), "the values are the first ones");
+}
+
+/// How often the card says 「送りました」.
+fn sent_marks(cx: &mut VisualTestContext) -> usize {
+    let parts = the_card().drawn_parts(cx);
+    parts.iter().filter(|(selector, _)| selector == "g2-sent").count()
+}
+
+/// A card that sends the model its session runs.
+const MODEL: &str = r#"live now = session()
+<Card title="続ける">
+  <Send text={`${now.model} のまま続けてください。`}>続ける</Send>
+</Card>"#;
+
+// 完了の条件 3 と 10: a card sent from says so whatever changes meanwhile, and goes on where the message was not sent.
+#[test]
+fn what_was_sent_stays_as_it_was_while_the_session_goes_on() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, MODEL);
+    let next = hub(&root, cx, &["session.input"]);
+    let runs = |cx: &mut VisualTestContext, model: &str| {
+        reads_github(&root, cx, model);
+        later(&root, cx, 5);
+    };
+    let says = |model: &str| the_card().tree_json().contains(&format!("{model} のまま"));
+    runs(cx, "opus");
+    assert!(says("opus"));
+    click(&root, cx, "g2-send");
+    assert_eq!(next()["text"], "opus のまま続けてください。");
+    assert_eq!(sent_marks(cx), 1);
+    runs(cx, "sonnet");
+    assert_eq!(sent_marks(cx), 1, "what it would send has changed");
+    assert!(says("opus"), "it shows what was sent");
+
+    // Not sent, it is of now again.
+    answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
+    later(&root, cx, 5);
+    assert_eq!(sent_marks(cx), 0);
+    assert!(says("sonnet"));
+    runs(cx, "haiku");
+    click(&root, cx, "g2-send");
+    assert_eq!(next()["text"], "haiku のまま続けてください。");
+    runs(cx, "opus");
+    assert_eq!(sent_marks(cx), 1);
+    answer(&root, cx, json!({"ok": true}));
+    runs(cx, "sonnet");
+    assert_eq!(sent_marks(cx), 1);
+    assert!(says("haiku"));
+}
+
+// 完了の条件 3 と 10: the button is there while the CI has failed, and the CI goes on once it was asked to be mended.
+#[test]
+fn what_was_sent_from_a_button_that_would_go_is_still_said() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, LIVE);
+    reads_github(&root, cx, "opus");
+    let next = hub(&root, cx, &["github.refs", "session.input"]);
+    let failed = json!({"state": "failure", "done": 9, "total": 14});
+    let passed = json!({"state": "success", "done": 14, "total": 14});
+    later(&root, cx, 61);
+    let asked = next();
+    github_says(&root, cx, &asked, failed);
+    later(&root, cx, 61);
+    let on_its_way = next();
+    assert_eq!(on_its_way["type"], "github.refs");
+    let before = words();
+    pull(&root, cx, 0.97);
+    assert_eq!(next()["text"], "GPUI#636 の落ちた CI を読んで、直してください。");
+    assert_eq!(sent_marks(cx), 1);
+
+    github_says(&root, cx, &on_its_way, passed.clone());
+    assert_eq!(sent_marks(cx), 1);
+    assert_eq!(words(), before, "it shows what it was sent from");
+    let last = the_card().asked_at();
+    later(&root, cx, 61);
+    later(&root, cx, 61);
+    assert_eq!(the_card().asked_at(), last, "read no more");
+
+    // Not sent, it is read at once; and why it was not is said, though its button goes.
+    answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
+    assert_eq!(sent_marks(cx), 0);
+    assert!(is_shown(cx, "g2-error"));
+    later(&root, cx, 3);
+    let asked = next();
+    assert_eq!(asked["type"], "github.refs");
+    github_says(&root, cx, &asked, passed);
+    assert!(!is_shown(cx, "g2-pull"), "{}", words());
+    assert!(is_shown(cx, "g2-error"));
+    assert_eq!(sent_marks(cx), 0);
+}
+
+// 完了の条件 3: of two buttons, the one that was pressed says it, though both send the same words.
+#[test]
+fn the_button_that_was_pressed_says_that_it_was_sent() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, TWO_SENDS);
+    let next = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    click(&root, cx, "g2-send-again-1");
+    assert_eq!(next()["text"], "案 A です。");
+    assert_eq!(sent_marks(cx), 1);
+    assert!(
+        is_shown(cx, "g2-send") && !is_shown(cx, "g2-send-again-1"),
+        "the other is a button still"
+    );
+}
+
+const TWO_SENDS: &str = r#"state plan = "A"
+<Card title="二つのボタン">
+  <Choice bind={plan} label="案"><Option value="A" /><Option value="B" /></Choice>
+  <Send text={`案 ${plan} です。`}>進める</Send>
+  <Send text={`案 ${plan} です。`} style="secondary">伝える</Send>
+</Card>"#;
+
+// 完了の条件 3 と 10: started again, the app has no values of now, nor knows which of two buttons it was.
+#[test]
+fn a_card_sent_from_says_so_once_the_app_starts_again_whatever_it_shows() {
+    for source in [MODEL, LIVE, STARTS, CHOOSE, TWO_SENDS] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, source);
+        reads_github(&root, cx, "opus");
+        card::forget();
+        card::remember(&[format!("m1/s1/a1/{}", g2rusl::ticket(source))]);
+        settle(&root, cx);
+        assert!(the_card().is_sent(), "{source}");
+        assert_eq!(sent_marks(cx), 1, "{source}");
+        later(&root, cx, 61);
+        assert_eq!(sent_marks(cx), 1, "{source}");
+        assert_eq!(the_card().asked_at(), None, "nothing is read for it: {source}");
+        assert!(!is_shown(cx, "g2-send-text"), "what was sent is not known: {source}");
+    }
 }
 
 /// The mouse held on the handle of what is pulled, and moved by `part` of its way.
@@ -524,6 +706,166 @@ fn what_is_held_as_the_page_is_turned_is_let_go() {
     }
     finger(&root, cx, from, point(way * 0.97, px(0.)), TouchPhase::Ended);
     assert!(the_card().is_sent(), "the handle is taken again");
+}
+
+/// A card whose handle and one of whose sliders go while 「隠す」 is picked.
+const HIDES: &str = r#"state show = "出す"
+state many = 1
+state size = 1
+<Card title="消える部品">
+  <Segment bind={show} label="表示"><Option value="出す" /><Option value="隠す" /></Segment>
+  <Slider bind={size} label="大きさ" min={1} max={5} step={1} />
+  <Text>{`大きさは ${size}`}</Text>
+  <If test={show == "出す"}>
+    <Slider bind={many} label="台数" min={1} max={5} step={1} />
+    <Send text={`${many} 台で始めてください。`} starts>始める</Send>
+  </If>
+</Card>"#;
+
+/// Sets `name` of the card, as something other than the mouse and the finger does.
+fn set(root: &Entity<Root>, cx: &mut VisualTestContext, name: &str, value: &str) {
+    cx.update(|_, cx| the_card().change(cx, |state| state.set(name, value)));
+    settle(root, cx);
+}
+
+// 完了の条件 5: what went while it was held is held by nothing as it comes back.
+#[test]
+fn what_goes_while_it_is_held_comes_back_let_go() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, HIDES);
+    let _hub = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    let (handle, way) = handle(cx);
+    let [size, many] = ["g2-slider-size", "g2-slider-many"].map(|slider| {
+        let slider = shown(cx, slider);
+        (point(slider.left() + px(2.), slider.center().y), slider.size.width)
+    });
+    let value = |name: &str| the_card().state_json()[name].clone();
+    let touch = |cx: &mut VisualTestContext, phase: TouchPhase, position: Point<Pixels>| {
+        cx.simulate_event(TouchEvent {
+            id: TouchId(1),
+            phase,
+            position,
+            predicted_position: None,
+            force: None,
+        });
+    };
+    for held in [handle, many.0] {
+        let near = held + point(px(20.), px(0.));
+        touch(cx, TouchPhase::Started, held);
+        touch(cx, TouchPhase::Moved, near);
+        set(&root, cx, "show", "隠す");
+        assert!(!is_shown(cx, "g2-pull"));
+        touch(cx, TouchPhase::Ended, near);
+        set(&root, cx, "show", "出す");
+        let before = value("many");
+        finger(&root, cx, size.0, point(size.1, px(0.)), TouchPhase::Ended);
+        assert!(!the_card().is_sent(), "a finger on the slider, held at {held:?} before");
+        assert_eq!(value("size"), json!(5), "the slider alone moves");
+        assert_eq!(value("many"), before, "the other does not");
+        let right = size.0 + point(size.1 - px(4.), px(0.));
+        finger(&root, cx, right, point(-size.1, px(0.)), TouchPhase::Ended);
+        assert_eq!(value("size"), json!(1));
+    }
+
+    // The mouse, let go meanwhile, and pressed on something else after.
+    cx.simulate_mouse_move(handle, None, Modifiers::none());
+    cx.simulate_mouse_down(handle, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(handle + point(way * 0.3, px(0.)), MouseButton::Left, Modifiers::none());
+    set(&root, cx, "show", "隠す");
+    cx.simulate_mouse_up(handle, MouseButton::Left, Modifiers::none());
+    set(&root, cx, "show", "出す");
+    let end = handle + point(way * 0.98, px(0.));
+    cx.simulate_mouse_down(size.0, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    settle(&root, cx);
+    assert!(!the_card().is_sent(), "the mouse held something else");
+
+    finger(&root, cx, handle, point(way * 0.97, px(0.)), TouchPhase::Ended);
+    assert!(the_card().is_sent(), "it is taken again");
+}
+
+// 完了の条件 3 と 5: what is let go sends what it was taken for, or nothing.
+#[test]
+fn a_button_that_came_in_the_place_of_the_one_pressed_sends_nothing() {
+    const PLACES: &str = r#"state show = "出す"
+<Card title="入れ替わるボタン">
+  <Segment bind={show} label="表示"><Option value="出す" /><Option value="隠す" /></Segment>
+  <If test={show == "出す"}><Send text="案 A です。">A を送る</Send></If>
+  <Send text="案 B です。" style="secondary">B を送る</Send>
+</Card>"#;
+    const WORDS: &str = r#"state show = "出す"
+<Card title="文が変わるボタン">
+  <Segment bind={show} label="表示"><Option value="出す" /><Option value="隠す" /></Segment>
+  <Send text={show == "出す" ? "案 A です。" : "案 B です。"}>送る</Send>
+</Card>"#;
+    for source in [PLACES, WORDS] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, source);
+        let next = hub(&root, cx, &["session.input"]);
+        settle(&root, cx);
+        let at = shown(cx, "g2-send").center();
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        set(&root, cx, "show", "隠す");
+        let at = shown(cx, "g2-send").center();
+        cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(&root, cx);
+        assert!(!the_card().is_sent(), "{source}");
+        click(&root, cx, "g2-send");
+        assert_eq!(next()["text"], "案 B です。", "pressed anew: {source}");
+    }
+
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, &WORDS.replace("}>送る", "} starts>送る"));
+    let next = hub(&root, cx, &["session.input"]);
+    settle(&root, cx);
+    let (from, way) = handle(cx);
+    let end = from + point(way * 0.97, px(0.));
+    cx.simulate_mouse_move(from, None, Modifiers::none());
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+    set(&root, cx, "show", "隠す");
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    settle(&root, cx);
+    assert!(!the_card().is_sent(), "it goes back as its words change");
+    for _ in 0..60 {
+        frame(cx, 16);
+    }
+    pull(&root, cx, 0.97);
+    assert_eq!(next()["text"], "案 B です。");
+}
+
+// 完了の条件 5 と 6: the keys stay with the handle of what could not be sent, which is back at its start.
+#[test]
+fn the_handle_keeps_the_keys_where_its_message_was_not_sent() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, STARTS);
+    tab_until(&root, cx, |at| at.ends_with("g2-send"));
+    press_and_let_go(&root, cx, "enter");
+    assert!(!the_card().is_sent(), "not connected");
+    let next = hub(&root, cx, &["session.input"]);
+    for again in [true, false] {
+        settle(&root, cx);
+        assert!(at(&root, cx).ends_with("g2-send"), "{}", at(&root, cx));
+        press_and_let_go(&root, cx, "enter");
+        assert_eq!(next()["text"], "3 台で始めてください。");
+        assert!(the_card().is_sent());
+        if again {
+            answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
+            assert!(!the_card().is_sent());
+        }
+    }
+    answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
+    for _ in 0..60 {
+        frame(cx, 16);
+    }
+    pull(&root, cx, 0.5);
+    assert!(!the_card().is_sent(), "it is let go before its end");
+    pull(&root, cx, 0.97);
+    assert_eq!(next()["text"], "3 台で始めてください。", "it was at its start");
 }
 
 /// A finger put down at `from`, moved by `by`, and lifted, or taken by the system (`Cancelled`), as `end` says.
@@ -1071,6 +1413,40 @@ fn the_frames_of_a_drawing_do_not_draw_the_conversation_again() {
     assert!(after.1 >= layer + 20, "its layer: {layer} to {}", after.1);
 }
 
+/// The working server of the tests' window, whose session runs `model`, reads GitHub.
+fn reads_github(root: &Entity<Root>, cx: &mut VisualTestContext, model: &str) {
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = serde_json::from_value(json!([{"id": "m1", "name": "box", "connected": true,
+            "canReadGitHubRefs": true,
+            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true, "model": model}]}]))
+        .expect("a machine");
+        cx.notify();
+    });
+}
+
+/// GitHub's answer to `asked`: the pull request of [`LIVE`], whose CI is `checks`.
+fn github_says(root: &Entity<Root>, cx: &mut VisualTestContext, asked: &Value, checks: Value) {
+    let result: CommandResult = serde_json::from_value(json!({"ok": true, "githubRefs": [{
+        "owner": "4rtofl", "repo": "Gasho.GPUI", "number": 636, "item": {
+            "kind": "pr", "title": "app の part を動かす", "state": "open", "draft": true,
+            "createdAt": "2026-12-20T00:00:00Z", "checks": checks
+        }
+    }]}))
+    .expect("a result");
+    let id = asked["requestId"].as_str().expect("an id").to_owned();
+    root.update(cx, |root, cx| super::answered(root, &id, &result, cx));
+    settle(root, cx);
+}
+
+/// `seconds` later.
+fn later(root: &Entity<Root>, cx: &mut VisualTestContext, seconds: u64) {
+    cx.executor().advance_clock(Duration::from_secs(seconds));
+    settle(root, cx);
+}
+
 // 完了の条件 10
 #[test]
 fn a_pull_request_is_read_while_it_is_seen_and_what_it_says_changes_the_card() {
@@ -1080,46 +1456,25 @@ fn a_pull_request_is_read_while_it_is_seen_and_what_it_says_changes_the_card() {
         is_shown(cx, "g2-live"),
         "this gasho-daemon cannot read GitHub, and the card says so"
     );
-    root.update(cx, |root, _| {
-        let Screen::Connected(live) = &mut root.screen else {
-            unreachable!("the tests' window is connected")
-        };
-        live.machines.list = serde_json::from_value(json!([{"id": "m1", "name": "box", "connected": true,
-            "canReadGitHubRefs": true,
-            "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true}]}]))
-        .expect("a machine");
-    });
+    reads_github(&root, cx, "opus");
     let next = hub(&root, cx, &["github.refs"]);
-    let result = |checks: Value| -> CommandResult {
-        serde_json::from_value(json!({"ok": true, "githubRefs": [{
-            "owner": "4rtofl", "repo": "Gasho.GPUI", "number": 636, "item": {
-                "kind": "pr", "title": "app の part を動かす", "state": "open", "draft": true,
-                "createdAt": "2026-12-20T00:00:00Z", "checks": checks
-            }
-        }]}))
-        .expect("a result")
-    };
     // The first read had no answer to come; the next is a minute later.
     for (checks, says) in [
         (json!({"state": "pending", "done": 3, "total": 14}), "CI 3 / 14"),
         (json!({"state": "failure", "done": 9, "total": 14}), "CI が落ちました"),
     ] {
-        cx.executor().advance_clock(Duration::from_secs(61));
-        settle(&root, cx);
+        later(&root, cx, 61);
         let asked = next();
         assert_eq!(
             asked["refs"],
             json!([{"owner": "4rtofl", "repo": "Gasho.GPUI", "number": 636}])
         );
-        let id = asked["requestId"].as_str().expect("an id").to_owned();
-        root.update(cx, |root, cx| super::answered(root, &id, &result(checks), cx));
-        settle(&root, cx);
+        github_says(&root, cx, &asked, checks);
         assert!(words().contains(says), "{}", words());
         assert!(!is_shown(cx, "g2-live"));
     }
     // GitHub could not be read: what was read stays, and the card says so.
-    cx.executor().advance_clock(Duration::from_secs(61));
-    settle(&root, cx);
+    later(&root, cx, 61);
     let id = next()["requestId"].as_str().expect("an id").to_owned();
     let failed: CommandResult =
         serde_json::from_value(json!({"ok": false, "error": "x", "githubError": "rate-limit"})).expect("a result");
@@ -1199,6 +1554,114 @@ fn a_drawing_is_cut_at_its_frame() {
                 "{width}: {part:?} in {frame:?}"
             );
         }
+    }
+}
+
+// 完了の条件 11: a letter is drawn as large a picture as it is; one larger than its drawing is seen no more of.
+#[test]
+fn the_words_of_a_drawing_are_drawn_no_larger_than_it_is() {
+    const LARGE: &str = r#"<Card title="大きい字">
+  <Canvas width={400} height={100} label="枠より大きい字">
+    <Label x={200} y={50} size={100000} align="center">大</Label>
+    <Group x={200} y={50} scale={100000}><Tag x={0} y={0}>札</Tag></Group>
+    <Label x={20} y={20} size={12}>小</Label>
+  </Canvas>
+</Card>"#;
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, LARGE);
+    for width in [500., 1400.] {
+        wide(&root, cx, width);
+        super::picture::written();
+        frame(cx, 16);
+        redraw(&root, cx);
+        let high = shown(cx, "g2-picture").size.height;
+        let written = super::picture::written();
+        // What is laid out is at whole pixels.
+        let near = |size: Pixels| written.iter().any(|written| (*written - size).abs() < px(1.));
+        assert!(
+            written.iter().all(|size| *size < high + px(1.)),
+            "{width}: {written:?} in {high:?}"
+        );
+        assert!(near(high), "{width}: as high as it is: {written:?} in {high:?}");
+        assert!(
+            near(high * 0.12),
+            "{width}: the small one as it was: {written:?} in {high:?}"
+        );
+    }
+    // A drawing may itself be of any height.
+    const HIGH: &str = r#"<Card title="高い絵">
+  <Canvas width={10} height={10000} label="とても高い絵">
+    <Label x={5} y={50} size={100000} align="center">大</Label>
+  </Canvas>
+</Card>"#;
+    let mut app = TestAppContext::single();
+    let (_, cx) = window(&mut app, HIGH);
+    assert!(is_shown(cx, "g2-card"));
+    let written = super::picture::written();
+    assert!(
+        !written.is_empty() && written.iter().all(|size| *size <= px(512.)),
+        "{written:?}"
+    );
+}
+
+// 完了の条件 9 と 11: what is far out of its frame is not drawn, however large it is, and what is seen stays dashed.
+#[test]
+fn a_drawing_far_larger_than_its_frame_is_drawn_no_further() {
+    let canvas = |shapes: &str| {
+        format!(r#"<Card title="大きい絵"><Canvas width={{400}} height={{200}} label="絵">{shapes}</Canvas></Card>"#)
+    };
+    const PLOT: &str = r#"<Card title="待ち時間" source="見本">
+  <Plot label="待ち" min={0} max={60}><Series points={range(0, 21).map(i => ({ x: i, y: pow(2, i) }))} dash /></Plot>
+</Card>"#;
+    const CURVE: &str = r#"<Path d="M0 0 C1e18 0 0 1e18 0 0 C1e12 5 5 1e12 100 100" fill="ink" stroke="c1" />"#;
+    for (source, dashed) in [
+        (PLOT.to_owned(), true),
+        (
+            canvas("<Line x1={-1000000} y1={90} x2={1000000} y2={110} dash={[4, 4]} />"),
+            true,
+        ),
+        (canvas("<Line x1={0} y1={90} x2={400} y2={110} dash={[0.01]} />"), false),
+        (canvas(&CURVE.repeat(100)), false),
+        (
+            canvas(
+                r#"<Group scale={10000000}><Group scale={10000000}>
+<Circle x={0} y={0} r={10000000} stroke="c1" dash={[4, 4]} />
+<Rect x={0} y={0} w={10000000} h={10000000} radius={3} rotate={10} fill="c2" />
+<Tag x={0} y={0}>札</Tag>
+</Group></Group>"#,
+            ),
+            false,
+        ),
+    ] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &source);
+        super::picture::traced();
+        frame(cx, 16);
+        redraw(&root, cx);
+        assert!(is_shown(cx, "g2-card"), "{source}");
+        let traced = super::picture::traced();
+        let most = traced.iter().max().copied().unwrap_or(0);
+        assert!(!traced.is_empty() && most < 2500, "{most}: {source}");
+        // Of the few frames drawn, each.
+        assert!(traced.iter().sum::<usize>() < 400_000, "{source}");
+        if dashed {
+            assert!(most > 15, "its dashes are seen: {traced:?}");
+        }
+    }
+}
+
+// 完了の条件 8 と 9: the values of a card without a clock are not gone through in each frame.
+#[test]
+fn a_card_without_a_clock_is_not_calculated_as_frames_go_by() {
+    for (source, ticks) in [(CHOOSE, false), (SUN, true)] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, source);
+        let before = the_card().ticked();
+        for _ in 0..5 {
+            frame(cx, 16);
+            redraw(&root, cx);
+        }
+        assert_eq!(the_card().ticked() > before, ticks, "{source}");
     }
 }
 

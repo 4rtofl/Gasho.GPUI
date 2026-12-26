@@ -462,8 +462,8 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
     assert.equal(sent("plugin.view.render")[0].machine, "m1");
     await page.waitForTimeout(500);
     await shot(page, "plugin");
-    // The button of the tree is drawn where it is pressed.
-    await page.mouse.click(200, 391);
+    // The button of the tree, as wide as its words, is drawn where it is pressed.
+    await page.mouse.click(90, 377);
     await until(told, "the button of its tree is pressed", () => sent("plugin.view.event").length > 0);
     assert.equal((sent("plugin.view.event")[0].event as { action: string }).action, "go");
     await hub.close();

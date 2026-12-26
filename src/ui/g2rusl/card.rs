@@ -16,7 +16,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::Duration;
 
-use g2rusl::tree::{NodeId, Press};
+use g2rusl::tree::{NodeId, Part, Press};
 use g2rusl::{Live, Now, Program, Refused, State, Tree, Value};
 use gasho_gpui::reply_visual::cards::follow::Follow;
 use gasho_gpui::reply_visual::cards::layout;
@@ -92,10 +92,12 @@ struct Inner {
     /// Why the text could not go on.
     trouble: Option<String>,
     sent: bool,
-    /// The words that were sent, while the app that sent them runs.
-    sent_words: Option<Arc<str>>,
+    /// The button of `tree` it was sent from, while the app that sent it runs.
+    sent_from: Option<NodeId>,
     /// Why the message was not sent.
     error: Option<SharedString>,
+    /// Whether its text has a clock: not known before it was asked for once.
+    clocks: Option<bool>,
     /// When its clocks went on last: none while they stand.
     last: Option<Instant>,
     /// Its text may tell where its sound is (`sound()`).
@@ -121,8 +123,10 @@ pub(in crate::ui) struct Card {
     pub(super) unfolded: RefCell<HashMap<usize, bool>>,
     /// By the part a drawing is, and which of its drawings.
     pub(super) chases: RefCell<HashMap<(NodeId, usize), Chase>>,
-    /// What the mouse went down on in a drawing.
-    pub(super) pressing: RefCell<Option<Press>>,
+    /// What the mouse went down on in a drawing, and the name of that.
+    pub(super) pressing: RefCell<Option<(SharedString, Press)>>,
+    /// The words of the button the mouse went down on.
+    pub(super) aimed: RefCell<Option<Arc<str>>>,
     /// The fields that are written in, and what is pulled.
     pub(super) written: RefCell<HashMap<SharedString, Written>>,
     pub(super) pulled: RefCell<HashMap<SharedString, Pulled>>,
@@ -133,6 +137,8 @@ pub(in crate::ui) struct Card {
     unheard: RefCell<Option<(Arc<str>, String)>>,
     #[cfg(all(test, target_os = "linux"))]
     stop: Cell<bool>,
+    #[cfg(all(test, target_os = "linux"))]
+    ticked: Cell<usize>,
     #[cfg(all(test, target_os = "linux"))]
     pub(super) selectors: RefCell<Vec<String>>,
 }
@@ -173,8 +179,9 @@ impl Card {
                 tree,
                 trouble: None,
                 sent: sent || kept.is_some_and(|kept| kept.sent),
-                sent_words: None,
+                sent_from: None,
                 error: None,
+                clocks: None,
                 last: None,
                 hears,
                 running: false,
@@ -188,6 +195,7 @@ impl Card {
             unfolded: RefCell::default(),
             chases: RefCell::default(),
             pressing: RefCell::default(),
+            aimed: RefCell::default(),
             written: RefCell::default(),
             pulled: RefCell::default(),
             slid: RefCell::default(),
@@ -195,6 +203,8 @@ impl Card {
             unheard: RefCell::default(),
             #[cfg(all(test, target_os = "linux"))]
             stop: Cell::default(),
+            #[cfg(all(test, target_os = "linux"))]
+            ticked: Cell::default(),
             #[cfg(all(test, target_os = "linux"))]
             selectors: RefCell::default(),
         })
@@ -342,10 +352,14 @@ impl Card {
         self.redraw_next(cx);
     }
 
-    /// Shows what changed outside it, such as a pull request.
+    /// Shows what changed outside it, such as a pull request: but in one a message was sent from, which stays as it was
+    /// sent.
     pub(super) fn tell(&self, cx: &mut App, tell: impl FnOnce(&mut Now)) {
         let changed = {
             let mut inner = self.inner.borrow_mut();
+            if inner.sent {
+                return;
+            }
             let (before, was) = (inner.now.clone(), inner.tree.clone());
             tell(&mut inner.now);
             if inner.now == before {
@@ -412,6 +426,7 @@ impl Card {
                 return;
             }
             let heard = inner.hears.then(|| player::at(&self.key)).flatten();
+            let may_tick = inner.clocks != Some(false) && !motion_reduced(cx);
             let seconds = (inner.last).map_or(0., |last| at.saturating_duration_since(last).as_secs_f64().min(FRAME));
             let before = inner.now.clone();
             let Inner {
@@ -420,7 +435,16 @@ impl Card {
             if let Some(heard) = heard {
                 now.sound = heard;
             }
-            let ticks = !motion_reduced(cx) && program.tick(state, now, seconds).unwrap_or(false);
+            let ticks = may_tick && {
+                #[cfg(all(test, target_os = "linux"))]
+                self.ticked.set(self.ticked.get() + 1);
+                let ticked = program.tick(state, now, seconds);
+                if ticked.is_ok() {
+                    // It notes each of them, those that stand too.
+                    inner.clocks = Some(!inner.now.clocks.is_empty());
+                }
+                ticked.unwrap_or(false)
+            };
             inner.last = ticks.then_some(at);
             inner.running = ticks || heard.is_some();
             if !inner.running {
@@ -469,28 +493,49 @@ impl Card {
         }
     }
 
-    /// The words that were sent from it, where they are known.
-    pub(super) fn sent_words(&self) -> Option<Arc<str>> {
-        self.inner.borrow().sent_words.clone()
+    /// The button its message was sent from. Once the app was started again, which it was is known where there is one
+    /// alone.
+    pub(super) fn sent_from(&self) -> Option<NodeId> {
+        let inner = self.inner.borrow();
+        if !inner.sent || inner.sent_from.is_some() {
+            return inner.sent_from;
+        }
+        let mut sends = (0..)
+            .zip(&inner.tree.nodes)
+            .filter(|(_, node)| matches!(node.part, Part::Send(_)));
+        let first = sends.next();
+        first.filter(|_| sends.next().is_none()).map(|(id, _)| id)
     }
 
-    pub(super) fn sending(&self, words: Arc<str>) {
+    /// Its message is on its way from the button `from`, as the conversation shows it. It stays as it is from here on.
+    pub(super) fn sending(&self, from: NodeId) {
         let mut inner = self.inner.borrow_mut();
+        // What it shows may have changed since the conversation was drawn, and the button with it: back to what was
+        // pressed. Where a clock moved the drawings alone, they stay where they are.
+        if !layout::alike(&inner.drawn, &inner.tree) {
+            inner.tree = inner.drawn.clone();
+        }
         inner.sent = true;
-        inner.sent_words = Some(words);
+        inner.sent_from = Some(from);
         inner.error = None;
         inner.last = None;
         inner.running = false;
     }
 
-    /// The message was not sent, for `why`: it can be sent again.
-    pub(super) fn not_sent(&self, why: impl Into<SharedString>) {
-        let mut inner = self.inner.borrow_mut();
-        inner.sent = false;
-        inner.sent_words = None;
-        inner.error = Some(why.into());
-        // What was pulled is at its end: made anew, it is back at its start.
-        self.pulled.borrow_mut().clear();
+    /// The message was not sent, for `why`: it can be sent again, and goes on.
+    pub(super) fn not_sent(&self, why: impl Into<SharedString>, cx: &mut App) {
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.sent = false;
+            inner.sent_from = None;
+            inner.error = Some(why.into());
+            // One that stops here stays as it was, as in `tell`.
+            self.run(&mut inner).ok();
+        }
+        // The keys stay with what was pulled, so it is not made anew.
+        for pulled in self.pulled.borrow().values() {
+            pulled.go_back(cx);
+        }
     }
 }
 
@@ -611,7 +656,12 @@ pub(in crate::ui) fn remember(sent: &[String]) {
 }
 
 /// What became of the message the card `sender` of `session` sent: none where it is not a card's.
-pub(super) fn answered(session: &(String, String), sender: &str, error: Option<&str>) -> Option<Answered> {
+pub(super) fn answered(
+    session: &(String, String),
+    sender: &str,
+    error: Option<&str>,
+    cx: &mut App,
+) -> Option<Answered> {
     let key = Key::of_sender(session, sender)?;
     CARDS.with_borrow_mut(|cards| {
         let card = cards.kept.iter().find(|card| card.key == key).cloned();
@@ -619,7 +669,7 @@ pub(super) fn answered(session: &(String, String), sender: &str, error: Option<&
         match error {
             Some(error) => {
                 if let Some(card) = &card {
-                    card.not_sent(error.to_owned());
+                    card.not_sent(error.to_owned(), cx);
                 }
                 if let Some(kept) = cards.put_away.iter_mut().find(|kept| kept.key == key) {
                     kept.sent = false;
@@ -686,6 +736,11 @@ pub(super) mod seen {
             let inner = self.inner.borrow();
             // The values that were set: the first ones are not among them.
             serde_json::to_value(&inner.state).expect("the values")
+        }
+
+        /// How often its clocks were asked for.
+        pub(in crate::ui::g2rusl) fn ticked(&self) -> usize {
+            self.ticked.get()
         }
 
         /// Its text stops the next time it is run.
