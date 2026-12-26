@@ -10,6 +10,7 @@ use gpui::{Entity, Image, ImageFormat, Modifiers, MouseButton, TestAppContext, V
 use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
+use super::super::focus_ring::focus_visible;
 use super::super::tests::bmp;
 use super::super::{Detail, INPUT, MediaEntry, PAGE_QUERY, Popover, Root, Screen, SkillInfo};
 use super::session_tests::{
@@ -696,7 +697,12 @@ fn a_button_of_the_open_image_pressed_with_the_pointer_has_no_ring(app: &mut Tes
     settle(&root, cx);
     assert!(detail(&root, cx, |detail| detail.viewer.is_none()));
     assert_eq!(at(&root, cx), picture);
-    assert!(rings(&root, cx).0 > 0, "closed by a press beside the image");
+    // A picture draws its own ring, which `rings` does not count.
+    let ringed = cx.update(|window, cx| {
+        let focus = window.focused(cx).expect("the picture has the focus");
+        focus_visible(&focus, window, cx)
+    });
+    assert!(ringed, "closed by a press beside the image");
 }
 
 #[gpui::test]
