@@ -682,6 +682,8 @@ struct ConversationKey {
     chat_text_size: u16,
     sent_prompts: bool,
     sent_highlight: Option<usize>,
+    /// An image is open over the whole window: the pill of the messages sent is not drawn.
+    viewing: bool,
     composer_height: Pixels,
     files: Files,
     /// The work going on, laid out under the transcript: whether it says how long it has been going on or how many
@@ -732,6 +734,7 @@ impl Root {
             chat_text_size: self.chat_text_size,
             sent_prompts: self.popover == Some(Popover::SentPrompts),
             sent_highlight: detail.sent_highlight,
+            viewing: detail.viewing(),
             composer_height: detail.composer_height,
             files: Files {
                 narrow: self.sidebar.narrow,
@@ -1099,6 +1102,14 @@ mod tests {
                 let media = &mut root.detail_mut().unwrap().media;
                 media.make_mut().insert("/a.png".into(), MediaEntry::Failed);
             }));
+            // An image opens over the window with nothing read for it: the pill over the conversation goes, and comes back.
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.open_viewer(
+                vec!["/a.png".into()],
+                0,
+                cx
+            )));
+            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.toggle_viewer_size(cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.close_viewer(cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root
                 .toggle_popover(Popover::SentPrompts, cx)));
             assert!(drawn_again(&root, &drawn, cx, |root, cx| root.scroll_to_latest(cx)));
