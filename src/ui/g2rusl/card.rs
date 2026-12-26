@@ -531,6 +531,16 @@ impl Card {
             inner.error = Some(why.into());
             // One that stops here stays as it was, as in `tell`.
             self.run(&mut inner).ok();
+            // A sound that stopped as it was sent is off.
+            let on = player::turned_on(&inner.tree);
+            let stopped: Vec<_> = on.iter().filter(|name| !player::plays(&self.key, name)).collect();
+            if !stopped.is_empty() {
+                for name in stopped {
+                    let _ = inner.state.set(name, false);
+                }
+                inner.now.sound = 0.;
+                self.run(&mut inner).ok();
+            }
         }
         // The keys stay with what was pulled, so it is not made anew.
         for pulled in self.pulled.borrow().values() {
