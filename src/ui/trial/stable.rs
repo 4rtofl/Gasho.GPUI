@@ -14,8 +14,8 @@ use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Stateful,
-    StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
+    Stateful, StatefulInteractiveElement, Window,
 };
 
 use super::super::anim::Hovered;
