@@ -2676,6 +2676,23 @@ mod home_window_tests {
         assert!(cx.debug_bounds("home-titled-トークンの使用量").is_some());
     }
 
+    // 4rtofl/Gasho.Epic#1820: the card pressed took the focus, and is not drawn on the session's screen.
+    #[test]
+    fn the_window_takes_its_keys_right_after_a_card_is_pressed() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        cx.simulate_resize(size(px(1280.), px(3000.)));
+        card_height(&root, cx, "idle");
+        let at = card(cx, "home-card-s1").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        assert!(root.read_with(
+            cx,
+            |root, _| matches!(&root.screen, Screen::Connected(live) if !home_shown(live))
+        ));
+        cx.simulate_keystrokes("ctrl-k");
+        assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+    }
+
     // gasho-web's `focus-visible:ring-2` on a number tile, in place of `TILE`'s ring: only where a key gave it the focus.
     #[test]
     fn a_number_tile_is_keyed_only_by_a_key_s_focus() {
