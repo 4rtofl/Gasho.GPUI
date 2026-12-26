@@ -525,6 +525,24 @@ mod tests {
         assert_eq!(press(&field, cx, "end enter"), (vec![23, 0, 23], false));
     }
 
+    // Moved over the field, the list comes under the pointer: the press that opened it picks nothing there.
+    #[gpui::test]
+    fn the_press_that_opens_the_list_over_the_field_picks_nothing(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        opened_at(&field, cx, 440., 20);
+        press(&field, cx, "escape");
+        let at = cx.debug_bounds("s-field").unwrap().center();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        field.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        field.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let list = cx.debug_bounds("s-list").expect("the list is open");
+        assert!(list.contains(&at), "{list:?} over {at:?}");
+        assert!(field.read_with(cx, |field, _| field.picked.is_empty()));
+    }
+
     // 完了の条件 3: a list that fits under the field is right under it, however low the field is.
     #[gpui::test]
     fn the_list_is_right_under_the_field_where_it_fits_there(app: &mut TestAppContext) {
