@@ -26,6 +26,7 @@ pub mod calendar;
 pub mod chat_availability;
 pub mod cloneable;
 pub mod config;
+pub mod connection_controller;
 pub mod dashboard;
 pub mod devices_cards;
 pub mod digits;
