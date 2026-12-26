@@ -16,6 +16,7 @@ use std::thread;
 use std::time::Duration;
 
 use gasho_gpui_core::config::Device;
+use gasho_gpui_core::http::{block_on, on_worker};
 use gasho_gpui_core::hub;
 use gasho_gpui_test_support::temp_dir;
 
@@ -151,4 +152,14 @@ fn many_requests_at_once_are_sent_by_a_bounded_number_of_threads() {
     }
     let most = *most.lock().unwrap();
     assert!((2..=16).contains(&most), "{most} at once");
+}
+
+/// As a panic in a task: whoever waits for it has it, and the threads go on. More of them than there are threads.
+#[test]
+fn a_panic_on_a_worker_is_the_caller_s_and_leaves_the_workers_as_they_were() {
+    for _ in 0..40 {
+        let panicked = thread::spawn(|| block_on(on_worker(|| panic!("of the work")))).join();
+        assert_eq!(panicked.unwrap_err().downcast_ref(), Some(&"of the work"));
+    }
+    assert_eq!(block_on(on_worker(|| 1)), 1);
 }

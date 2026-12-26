@@ -1753,6 +1753,9 @@ mod dialog_tests {
     /// working server m1 ("box"), one registered that never connected ("build"), and the browsers alpha (this one),
     /// beta and gamma.
     fn screen(app: &mut gpui::TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+        // What is asked of the server (none is there) is answered on a thread of its own, which wakes the app's.
+        app.executor().allow_parking();
+        app.executor().forbid_parking();
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
             let mut root = devices_root(cx);
             if let Screen::Connected(live) = &mut root.screen {

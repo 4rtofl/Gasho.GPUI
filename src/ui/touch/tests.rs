@@ -1106,6 +1106,7 @@ fn refused(touch: bool, body: &'static str) -> (String, String, Vec<String>) {
     let dir = temp_dir("shut-out");
     let path = dir.join("gpui.json");
     let mut app = TestAppContext::single();
+    app.executor().allow_parking();
     let (root, cx) = registering(&mut app, touch, Some(&server.url));
     root.update(cx, |root, cx| {
         root.path = Ok(path.clone());
@@ -1114,7 +1115,7 @@ fn refused(touch: bool, body: &'static str) -> (String, String, Vec<String>) {
         code.update(cx, |code, cx| code.set_value("ABCDEF23", cx));
         root.pair(cx);
     });
-    cx.run_until_parked();
+    run_until(cx, |cx| root.read_with(cx, |root, _| root.task.is_none()));
     let (said, open) = root.read_with(cx, |root, _| (root.message.clone(), root.show_server));
     assert!(open, "the server's URL is one to check");
     assert!(!path.exists(), "nothing is kept");

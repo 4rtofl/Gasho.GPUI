@@ -141,6 +141,12 @@ fn state(root: &Entity<Root>, cx: &VisualTestContext) -> &'static str {
     root.read_with(cx, |root, _| root.update_state())
 }
 
+/// Waits for the download under way to end.
+fn downloaded(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    run_until(cx, |cx| state(root, cx) != "working");
+    settle(root, cx);
+}
+
 /// What the card's note says, how it looks, and the button beside it.
 fn card(state: &State) -> (Option<(Tone, String)>, Option<String>) {
     let Card { note, action, .. } = state.card(false);
@@ -186,6 +192,7 @@ fn the_card_offers_a_newer_version_and_nothing_is_downloaded_until_the_person_sa
     // 「更新する」 downloads, and what went wrong is told with this version as it was.
     click(&root, cx, "app-update");
     click(&root, cx, "device-update-run");
+    downloaded(&root, cx);
     assert!(!drawn(cx, "device-update-run"));
     assert_eq!(state(&root, cx), "failed");
     assert_eq!(*asked.lock().unwrap(), [format!("GET /{NEW}/a.zip HTTP/1.1")]);
@@ -195,6 +202,7 @@ fn the_card_offers_a_newer_version_and_nothing_is_downloaded_until_the_person_sa
 
     // 「もう一度」 downloads again.
     click(&root, cx, "app-retry");
+    downloaded(&root, cx);
     assert_eq!(asked.lock().unwrap().len(), 2);
     assert_eq!(state(&root, cx), "failed");
 }
@@ -211,7 +219,7 @@ fn an_update_asked_for_twice_is_downloaded_once() {
         root.start_update(cx);
         assert_eq!(root.update_state(), "working");
     });
-    settle(&root, cx);
+    downloaded(&root, cx);
     assert_eq!(asked.lock().unwrap().len(), 1);
 }
 
@@ -551,6 +559,7 @@ fn an_update_waits_for_the_person_while_something_is_written() {
     found(&root, cx, offer(Some(how)));
     click(&root, cx, "app-update");
     click(&root, cx, "device-update-run");
+    downloaded(&root, cx);
     assert_eq!(state(&root, cx), "waiting");
     assert_eq!(buttons(cx), ["app-leave"]);
     assert_eq!(std::fs::read(&place.target).unwrap(), b"as it was");
