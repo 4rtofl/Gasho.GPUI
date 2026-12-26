@@ -803,6 +803,7 @@ mod canary {
     fn tab_brings_what_it_comes_to_into_view() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        with_limits(&root, cx);
         cx.simulate_resize(size(px(1280.), px(480.)));
         settle(&root, cx);
         for opens in [ROLE, "orchestration-new-role", "orchestration-edit-claude//opus"] {
@@ -848,7 +849,7 @@ mod canary {
             gone.push(at);
         }
         let last = "orchestration-edit-codex//gpt-6.3-astra";
-        for there in fields.into_iter().chain([last]) {
+        for there in fields.into_iter().chain([WORKER_LIMIT, last]) {
             assert!(gone.iter().any(|at| at == there), "{there} in {gone:?}");
         }
     }

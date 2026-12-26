@@ -9,6 +9,8 @@
 use std::time::Duration;
 
 #[cfg(feature = "canary")]
+use gasho_gpui::{state::RESULT_LOST, ws};
+#[cfg(feature = "canary")]
 use gpui::{Bounds, Modifiers, Pixels, ScrollDelta, ScrollEvent, point};
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
@@ -16,9 +18,11 @@ use serde_json::{Value, json};
 #[cfg(feature = "canary")]
 use super::super::Route;
 use super::super::anim::set_motion_reduced;
+#[cfg(feature = "canary")]
+use super::super::detail::PAGE_UNDER_COMPOSER;
 use super::super::parts::window_for_test;
 #[cfg(feature = "canary")]
-use super::super::tab_stops::session_tests::tab_until;
+use super::super::tab_stops::session_tests::{at as focused, tab, tab_until};
 #[cfg(feature = "canary")]
 use super::super::test_hub::ws_hub;
 #[cfg(feature = "canary")]
@@ -45,7 +49,7 @@ fn sol() -> Value {
 }
 
 fn handoff(candidates: Value) -> Value {
-    json!({"handoff": {"id": "h1", "limit": week(), "candidates": candidates}})
+    json!({"name": "設計の司令塔", "handoff": {"id": "h1", "limit": week(), "candidates": candidates}})
 }
 
 /// The machine m1, whose gasho-daemon says `limits` of what it has built in, with the session s1 of `session`'s fields.
@@ -277,9 +281,83 @@ mod canary {
         }
         assert!(drawn(cx, "handoff-picked-codex//gpt-6.3-astra"));
         assert!(!drawn(cx, "handoff-picked-codex//gpt-6.2-sol"));
-        // Over the message box, which stays, and the conversation ends over it.
-        assert!(card.bottom() <= at(cx, "message-box").top());
-        assert!(at(cx, "pages-room").bottom() <= card.top());
+    }
+
+    // As what the agent asks is (4rtofl/Gasho.Epic#1751): the box stays under it to write in.
+    #[test]
+    fn the_card_is_at_the_top_of_the_message_box_in_its_frame() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = asked(&mut app, json!([astra(), sol()]));
+        let (frame, panel, field) = (at(cx, "asking-box"), at(cx, "asking-panel"), at(cx, "message-box"));
+        assert_eq!(
+            (panel.left(), panel.right(), panel.top()),
+            (frame.left(), frame.right(), frame.top())
+        );
+        assert_eq!(
+            (field.left(), field.right(), field.bottom()),
+            (frame.left(), frame.right(), frame.bottom())
+        );
+        assert_eq!(field.top(), panel.bottom(), "{panel:?} {field:?}");
+        let card = at(cx, CARD);
+        assert!(
+            panel.contains(&card.origin) && panel.contains(&card.bottom_right()),
+            "{card:?} in {panel:?}"
+        );
+        // The conversation goes on under its corners, as under those of the box alone.
+        let room = at(cx, "pages-room").bottom() - frame.top();
+        assert!(room > px(0.) && room <= px(PAGE_UNDER_COMPOSER), "{room:?}");
+
+        press(&root, cx, "handoff-keep");
+        let sent = next();
+        answer(&root, cx, &sent, json!({"ok": true}));
+        assert!(!drawn(cx, "asking-box"));
+        assert_eq!(
+            at(cx, "message-box").bottom(),
+            field.bottom(),
+            "the box stays where it is"
+        );
+    }
+
+    // What the agent asks meanwhile stays next to the box, and the card is over it. Where the window is too low for
+    // both, they scroll as one, and the keys bring what they come to into view.
+    #[test]
+    fn what_the_agent_asks_meanwhile_is_under_the_card_in_the_same_frame() {
+        let mut session = handoff(json!([astra(), sol()]));
+        session["status"] = json!("waiting");
+        session["permissionRequests"] =
+            json!([{"id": "p1", "toolName": "Bash", "input": "{\"command\":\"ls\"}", "summary": "ls"}]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session, shares());
+        let (panel, card, request) = (at(cx, "asking-panel"), at(cx, CARD), at(cx, "permission-card"));
+        assert!(card.bottom() <= request.top(), "{card:?} {request:?}");
+        for part in [card, request] {
+            assert!(
+                panel.contains(&part.origin) && panel.contains(&part.bottom_right()),
+                "{part:?} in {panel:?}"
+            );
+        }
+
+        cx.simulate_resize(size(px(720.), px(480.)));
+        settle(&root, cx);
+        let field = at(cx, "message-box");
+        assert!(field.bottom() <= px(480.), "{field:?}");
+        let in_view = |cx: &mut VisualTestContext, selector| {
+            settle(&root, cx);
+            let (panel, part) = (at(cx, "asking-panel"), at(cx, selector));
+            assert!(
+                part.top() >= panel.top() - px(1.) && part.bottom() <= panel.bottom() + px(1.),
+                "{selector}: {part:?} in {panel:?}"
+            );
+        };
+        tab_until(&root, cx, |at| at == "over:allow-p1");
+        in_view(cx, "allow-0");
+        let mut back = 0;
+        while focused(&root, cx) != "over:handoff-to-h1" {
+            tab(&root, cx, true);
+            back += 1;
+            assert!(back < 10, "Shift+Tab came to {}", focused(&root, cx));
+        }
+        in_view(cx, ASTRA);
     }
 
     // 完了の条件 4.
@@ -312,6 +390,102 @@ mod canary {
         assert!(!drawn(cx, "handoff-error"));
         answer(&root, cx, &again, json!({"ok": true, "sessionId": "s9"}));
         assert_eq!(route(&root, cx).as_deref(), Some("s9"));
+    }
+
+    /// What is told at the top of the screen.
+    fn told(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+        let told = root.read_with(cx, |root, _| root.notice.as_ref().map(ToString::to_string));
+        assert_eq!(drawn(cx, "notice-text"), told.is_some());
+        told
+    }
+
+    fn open(root: &Entity<Root>, cx: &mut VisualTestContext, session_id: &str) {
+        root.update(cx, |root, cx| root.open_session("m1", session_id, cx));
+        settle(root, cx);
+    }
+
+    const LEFT_WAITING: &str = "前のセッションは、確認を待ったまま残っています。";
+
+    #[test]
+    fn what_is_told_of_a_handoff_that_went_well_is_over_the_session_that_opens() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = asked(&mut app, json!([astra()]));
+        press(&root, cx, "handoff-go");
+        let sent = next();
+        answer(
+            &root,
+            cx,
+            &sent,
+            json!({"ok": true, "sessionId": "s9", "warning": LEFT_WAITING}),
+        );
+        assert_eq!(route(&root, cx).as_deref(), Some("s9"));
+        assert_eq!(told(&root, cx).as_deref(), Some(LEFT_WAITING));
+    }
+
+    // Another session is open by the time it is answered: that one stays, and what there is to tell says whose it is.
+    #[test]
+    fn answered_with_another_session_open_it_says_whose_it_is_and_opens_nothing() {
+        let why = "前のセッションを止められなかったので、引き継いでいません。";
+        for (result, says) in [
+            (json!({"ok": false, "error": why}), Some(why)),
+            (
+                json!({"ok": true, "sessionId": "s9", "warning": LEFT_WAITING}),
+                Some(LEFT_WAITING),
+            ),
+            (json!({"ok": true, "sessionId": "s9"}), None),
+        ] {
+            let mut app = TestAppContext::single();
+            let (root, cx, next) = asked(&mut app, json!([astra()]));
+            press(&root, cx, "handoff-go");
+            let sent = next();
+            open(&root, cx, "s2");
+            answer(&root, cx, &sent, result);
+            assert_eq!(route(&root, cx).as_deref(), Some("s2"));
+            let says = says.map(|says| format!("「設計の司令塔」の引き継ぎ：{says}"));
+            assert_eq!(told(&root, cx), says);
+        }
+    }
+
+    // Back before it is answered, it is as if the session had stayed open: nothing more is sent, and the card says how
+    // it went.
+    #[test]
+    fn back_in_the_session_before_it_is_answered_the_card_still_waits() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = asked(&mut app, json!([astra(), sol()]));
+        press(&root, cx, SOL);
+        press(&root, cx, "handoff-go");
+        let sent = next();
+        open(&root, cx, "s2");
+        assert!(!drawn(cx, CARD));
+        open(&root, cx, "s1");
+        press(&root, cx, "handoff-keep");
+        answer(
+            &root,
+            cx,
+            &sent,
+            json!({"ok": false, "error": "起動できませんでした。"}),
+        );
+        assert!(drawn(cx, "handoff-error"));
+        assert!(drawn(cx, "handoff-picked-codex//gpt-6.2-sol"));
+        assert_eq!(told(&root, cx), None);
+        press(&root, cx, "handoff-go");
+        assert_eq!(next()["to"], sol(), "nothing was sent between the two");
+    }
+
+    #[test]
+    fn the_connection_lost_with_another_session_open_says_whose_handoff_is_not_known() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = asked(&mut app, json!([astra()]));
+        press(&root, cx, "handoff-go");
+        next();
+        open(&root, cx, "s2");
+        root.update(cx, |root, cx| {
+            root.ws_event(ws::Event::Reconnecting { error: "lost".into() }, cx);
+        });
+        settle(&root, cx);
+        assert_eq!(route(&root, cx).as_deref(), Some("s2"));
+        let says = format!("「設計の司令塔」の引き継ぎ：{RESULT_LOST}");
+        assert_eq!(told(&root, cx), Some(says));
     }
 
     // While it is answered nothing else is sent, and one whose answer is lost can be sent again.
@@ -422,14 +596,13 @@ mod canary {
         );
         cx.simulate_resize(size(px(1280.), px(620.)));
         settle(&root, cx);
-        let room = at(cx, "pages-room");
-        assert!(room.size.height > px(40.), "{room:?}");
-        assert!(room.bottom() <= at(cx, CARD).top(), "{room:?}");
+        let (room, frame) = (at(cx, "pages-room"), at(cx, "asking-box"));
+        assert!(frame.top() - room.top() > px(40.), "{room:?} {frame:?}");
 
         cx.simulate_resize(size(px(720.), px(480.)));
         settle(&root, cx);
-        let (card, field) = (at(cx, CARD), at(cx, "message-box"));
-        assert!(card.bottom() <= field.top(), "{card:?} {field:?}");
+        let (panel, field) = (at(cx, "asking-panel"), at(cx, "message-box"));
+        assert!(panel.bottom() <= field.top(), "{panel:?} {field:?}");
         assert!(field.bottom() <= px(480.), "{field:?}");
     }
 }
