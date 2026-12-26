@@ -1657,7 +1657,8 @@ fn render_notifications(
             m.title_ellipsis = true;
             m.title_fills = false;
             m.focus_as_border = true;
-            m.actions_gap = 12.;
+            // Not gasho-web's `gap-3`: egpui's buttons add 5px on each side of their words, 4px and the ring's border.
+            m.actions_gap = 2.;
             m.toggle_from = 2;
         })
         .colors(|c| {
