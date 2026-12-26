@@ -52,6 +52,7 @@ mod session;
 mod session_list;
 mod slash;
 mod state;
+mod terminal_controller;
 mod transcript_group;
 mod unified_diff;
 mod usage;
