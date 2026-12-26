@@ -14,8 +14,8 @@ use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
-    Stateful, StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Stateful,
+    StatefulInteractiveElement, Window,
 };
 
 use super::super::anim::Hovered;
@@ -236,8 +236,6 @@ pub(in crate::ui) fn orchestration_cards(_: &Page, _: &Context<Root>) -> Vec<Div
 pub(in crate::ui) fn orchestration_fields(_: &Settings) -> impl Iterator<Item = &Entity<TextInput>> {
     std::iter::empty()
 }
-
-pub(in crate::ui) fn drag_candidate(_: &mut Root, _at: Point<Pixels>, _: &mut Context<Root>) {}
 
 pub(in crate::ui) fn release_candidate(_: &mut Root, _: &mut Context<Root>) {}
 

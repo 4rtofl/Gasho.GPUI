@@ -102,8 +102,6 @@ const NEUTRAL_600: u32 = 0x525252;
 
 /// fuchsia-700: the tile of 「プラグイン」.
 const FUCHSIA_700: u32 = 0xa800b7;
-/// teal-700: the tile of 「オーケストレーション」.
-const TEAL_700: u32 = 0x00786f;
 /// violet-700: the tile of Qwen Code's defaults.
 const VIOLET_700: u32 = 0x7008e7;
 
@@ -217,7 +215,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         id: Category::Orchestration,
         name: "オーケストレーション",
         icon: "workflow",
-        tile: TEAL_700,
+        tile: ORANGE_700,
         value,
         default: false,
         words: String::new(),

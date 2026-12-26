@@ -32,7 +32,9 @@ use super::super::tab_stops::{BUTTON_KEYS, act, focusable, pressable};
 use super::super::theme::*;
 use super::super::{Live, Root, Screen, tooltip, touch};
 use super::items::step_button;
-use super::{Page, SETTINGS_TIMEOUT, Settings, agent_effort, card, headed, heading_button, notes};
+use super::{
+    Category, PRIORITY, Page, SETTINGS_TIMEOUT, Settings, agent_effort, card, headed, heading_button, modal, notes,
+};
 
 const ROLES: &str = "役割を受け持つモデル";
 const ROLES_ABOUT: &str = concat!(
@@ -55,7 +57,7 @@ const NAME: f32 = 192.;
 const EFFORT: f32 = 112.;
 /// …and of what a row ends with: its chevron, or the button that takes a candidate out.
 const END: f32 = 28.;
-/// A card's body narrower than this has no room for the columns: what takes a role is under its name.
+/// A section narrower than this has no room for the columns: what takes a role is under its name.
 const COLUMNS: f32 = 560.;
 /// How far in the text of a small field is: a level shown without its field stays where it is in it.
 const FIELD_PAD: f32 = 7.;
@@ -117,7 +119,7 @@ impl Default for Orchestration {
             error: None,
             place: Place::Roles,
             open: None,
-            sort: Sorter::new(Mode::List),
+            sort: Sorter::new(Mode::List).over(PRIORITY),
             new_role: None,
             editing: None,
             asking: false,
@@ -443,6 +445,28 @@ impl Root {
         self.change_orchestration(Place::Models, cx, |set, _| set.forget_profile(of));
     }
 
+    /// Esc, while the category is shown: closes the question, or a form that is open (the one with the keys before the
+    /// other), and what opened it has the keys again. Whether there was one.
+    pub(super) fn escape_orchestration(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.settings.category() != Some(Category::Orchestration) {
+            return false;
+        }
+        let state = &mut self.settings.orchestration;
+        let naming = (state.new_role.as_ref()).is_some_and(|new| new.name.read(cx).focus_handle(cx).is_focused(window));
+        let opener = if std::mem::take(&mut state.asking) {
+            "orchestration-reset".to_owned()
+        } else if let Some(editing) = state.editing.take_if(|_| !naming) {
+            format!("orchestration-edit-{}", editing.of.key())
+        } else if state.new_role.take().is_some() {
+            "orchestration-new-role".to_owned()
+        } else {
+            return false;
+        };
+        window.focus(&self.settings.stops.get(opener, cx), cx);
+        cx.notify();
+        true
+    }
+
     fn show_all_models(&mut self, on: bool, cx: &mut Context<Self>) {
         self.settings.orchestration.all_models = on;
         cx.notify();
@@ -607,7 +631,7 @@ fn notice() -> Div {
         .flex_col()
         .gap_1()
         .rounded(px(RADIUS_LG))
-        .bg(SURFACE())
+        .bg(SURFACE_RAISED())
         .tw_text_xs()
 }
 
@@ -641,7 +665,7 @@ pub(in crate::ui) fn cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         machines: &live.machines.list,
         known: kept::known(&live.machines.list),
         unkept: settings.orchestration.unkept(told),
-        wide: super::card_body(page) >= COLUMNS,
+        wide: modal::section_width(page) >= COLUMNS,
         cx,
     };
     vec![roles_card(&drawn), models_card(&drawn)]

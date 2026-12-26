@@ -1253,13 +1253,10 @@ struct ModelCard {
 /// How many columns the model cards are laid in on `page` (gasho-web's `grid-cols-[repeat(auto-fill,minmax(min(13rem,
 /// 100%),1fr))] gap-2`): as many 208px ones as the card's body has room for, 8px apart.
 fn card_columns(page: &Page) -> u16 {
-    (((card_body(page) + 8.) / 216.).floor() as u16).max(1)
-}
-
-/// The width of a card's body on `page`: the page's column (`max-w-3xl`) less the card's border and padding.
-fn card_body(page: &Page) -> f32 {
     let padding = if page.narrow { 32. } else { 64. };
-    page.width.min(768.) - padding - 34.
+    // The page's column (`max-w-3xl`), and the card's border and padding.
+    let body = page.width.min(768.) - padding - 34.;
+    (((body + 8.) / 216.).floor() as u16).max(1)
 }
 
 /// What picking the card at an index does.

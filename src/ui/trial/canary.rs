@@ -14,8 +14,7 @@ use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, Point, ScrollHandle,
-    Stateful, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Stateful, Window,
 };
 
 use super::super::anim::Hovered;
@@ -277,12 +276,8 @@ pub(in crate::ui) fn orchestration_fields(settings: &Settings) -> impl Iterator<
     settings.orchestration.fields()
 }
 
-/// …and a candidate of a role dragged there: the pointer moved with the button held, the button let go, Esc (whether
-/// one was dragged), and the window about to be drawn.
-pub(in crate::ui) fn drag_candidate(root: &mut Root, at: Point<Pixels>, cx: &mut Context<Root>) {
-    root.drag_candidate(at, cx);
-}
-
+/// …and a candidate of a role dragged there, once the window is left, at Esc (whether one was dragged), and as the
+/// window is about to be drawn.
 pub(in crate::ui) fn release_candidate(root: &mut Root, cx: &mut Context<Root>) {
     root.release_candidate(cx);
 }
