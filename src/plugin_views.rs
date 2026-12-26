@@ -215,7 +215,7 @@ pub fn no_part(
         return "この画面の working server が見つかりません。".to_owned();
     };
     if !server.connected {
-        return format!("{} につながっていないので、この画面を出せません。", server.name);
+        return not_connected(server);
     }
     let why = match info.daemon.get(machine) {
         Some(daemon) if daemon.state == PluginDaemonState::Old => return OLD_DAEMON.to_owned(),
@@ -229,6 +229,11 @@ pub fn no_part(
         server.name,
         info.name()
     )
+}
+
+/// Why the daemon part of a view of `server` cannot draw it while that is away.
+pub fn not_connected(server: &MachineInfo) -> String {
+    format!("{} につながっていないので、この画面を出せません。", server.name)
 }
 
 /// What a view's place says where the gasho-daemon is too old for its plugin.

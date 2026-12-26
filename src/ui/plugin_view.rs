@@ -497,7 +497,11 @@ impl Root {
                     let why = sources
                         .is_empty()
                         .then(|| plugin_views::no_part(info, &item.contribution, item.place_part, machines, machine));
-                    (sources, why)
+                    // The conversation says that its working server is away, and the views in it do not again.
+                    let said = (machines.iter().find(|server| Some(server.id.as_str()) == machine))
+                        .filter(|_| ends::IN_CONVERSATION.contains(&of.open.slot.as_str()))
+                        .map(plugin_views::not_connected);
+                    (sources, why.filter(|why| said.as_ref() != Some(why)))
                 }
                 None => (Vec::new(), Some(plugin_views::NO_PART.to_owned())),
             }
