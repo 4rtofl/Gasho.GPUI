@@ -48,6 +48,8 @@ pub(super) mod items;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 pub(super) mod more;
+#[cfg(feature = "canary")]
+pub(super) mod plugin_list;
 
 pub(super) use heading::{Launching, launch_menu_items};
 pub(super) mod reactions;
@@ -475,21 +477,14 @@ const TITLE_BUTTON: f32 = 24.;
 /// The worktrees' title with the buttons beside it, and under it the notice of the last row dropped under another
 /// heading that could not be put there. Folded to icons, a line.
 fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    if let Some(title) = trial::plugin_list_title(root, live, look, cx) {
+        return title;
+    }
     let state = &root.sidebar;
     let lists = root.lists(live);
     let list = root.shown_list(live, &lists);
     let collapsed = look.collapsed;
-    let heading = if collapsed {
-        // gasho-web's `mx-2.5` in the list's `px-2`, which this lies out of.
-        div()
-            .debug_selector(|| "list-title-divider".into())
-            .mx(px(18.))
-            .mt_1()
-            .mb_2()
-            .h(px(1.))
-            .bg(SIDEBAR_BORDER())
-            .into_any_element()
-    } else {
+    let heading = (!collapsed).then(|| {
         let title = list.title();
         let filter = state.filter_open.then_some(filter::Filter {
             choices: list.repos,
@@ -503,25 +498,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             window_height: state.window_height,
             highlight: state.filter_highlight,
         });
-        div()
-            .debug_selector(|| "list-title".into())
-            .relative()
-            .flex()
-            .items_center()
-            .gap(px(TITLE_GAP))
-            .pt_4()
-            .pb_1()
-            .pl(px(18.))
-            .pr(px(TITLE_RIGHT))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .tw_text_xs()
-                    .text_color(SUBTLE_FG())
-                    .child(title),
-            )
+        title_bar(title.into())
             // Bright while the list is narrowed or grouped, as gasho-web's.
             .child(filter::button(
                 !list.narrowed.is_empty() || list.grouping != Grouping::Flat,
@@ -530,7 +507,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 &state.stops.stop("repo-filter", cx),
                 cx,
             ))
-            .child(trial::repo_button(root, live, list.ordered, cx))
+            .child(trial::repo_button(root, live, usize::from(list.ordered), cx))
             .when(list.ordered, |b| {
                 b.child(
                     section_button("order-reset", "list-restart", false, false)
@@ -543,36 +520,77 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                         ),
                 )
             })
-            .into_any_element()
-    };
+    });
     // gasho-web's section notice (`sidebar.tsx`), only while the worktrees are grouped.
-    let notice = state
-        .move_error
-        .as_ref()
-        .filter(|_| !collapsed && list.grouping != Grouping::Flat)
-        .map(|(text, _)| {
-            div()
-                .mt(px(2.))
-                .px(px(18.))
-                .pb_1()
-                .text_size(px(11.))
-                .line_height(px(16.))
-                .text_color(rgb(SECTION_NOTICE))
-                .debug_selector(|| "move-error".into())
-                .child(text.clone())
-        });
-    // The part that stays has 8 of room at each side, which the heading has in its own.
+    let refused = (state.move_error.as_ref())
+        .filter(|_| list.grouping != Grouping::Flat)
+        .map(|(text, _)| text.clone());
+    title_frame(heading, trial::plugin_list_notice(root, live), refused)
+}
+
+/// The list's title `title`, beside which its buttons go.
+fn title_bar(title: SharedString) -> Div {
     div()
-        .mx(px(-8.))
+        .debug_selector(|| "list-title".into())
+        .relative()
         .flex()
-        .flex_col()
-        .child(heading)
-        .children(notice)
-        .into_any_element()
+        .items_center()
+        .gap(px(TITLE_GAP))
+        .pt_4()
+        .pb_1()
+        .pl(px(18.))
+        .pr(px(TITLE_RIGHT))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .tw_text_xs()
+                .text_color(SUBTLE_FG())
+                .child(title),
+        )
+}
+
+/// The list's `heading` with what it notices under it: why another list cannot show (`failed`), and why what was dropped
+/// last could not be put there (`refused`). Folded to icons, there is none: a line.
+fn title_frame(heading: Option<Div>, failed: Option<SharedString>, refused: Option<SharedString>) -> AnyElement {
+    let notice = |id: &'static str, text: SharedString| {
+        div()
+            .mt(px(2.))
+            .px(px(18.))
+            .pb_1()
+            .text_size(px(11.))
+            .line_height(px(16.))
+            .text_color(rgb(SECTION_NOTICE))
+            .debug_selector(move || id.into())
+            .child(text)
+    };
+    // The part that stays has 8 of room at each side, which the heading has in its own.
+    let frame = div().mx(px(-8.)).flex().flex_col();
+    let frame = match heading {
+        Some(heading) => frame
+            .child(heading)
+            .children(failed.map(|text| notice("list-failed", text)))
+            .children(refused.map(|text| notice("move-error", text))),
+        // gasho-web's `mx-2.5` in the list's `px-2`, which this lies out of.
+        None => frame.child(
+            div()
+                .debug_selector(|| "list-title-divider".into())
+                .mx(px(18.))
+                .mt_1()
+                .mb_2()
+                .h(px(1.))
+                .bg(SIDEBAR_BORDER()),
+        ),
+    };
+    frame.into_any_element()
 }
 
 /// The worktrees, with the categories' headings among them.
 fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    if let Some(rows) = trial::plugin_list_rows(root, live, sidebar_look, cx) {
+        return rows;
+    }
     let state = &root.sidebar;
     let lists = root.lists(live);
     let list = root.shown_list(live, &lists);
@@ -839,7 +857,8 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
         }
         sections.push(section(&entity, true, title));
         sections.push(section(&entity, false, rows));
-        active_id(live, lists.open.as_deref(), super::trial::shows_item_tiles(state))
+        trial::plugin_row_id(root, live)
+            .unwrap_or_else(|| active_id(live, lists.open.as_deref(), trial::shows_item_tiles(state)))
     };
     let width = state.shown_width();
     let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
@@ -1068,9 +1087,11 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Automations => Some("automations"),
         Route::Settings => Some("settings"),
         Route::Accounts => Some("accounts"),
-        Route::Session { .. } | Route::Worktree { .. } => None,
+        Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. } => None,
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some("chat"),
+        #[cfg(feature = "canary")]
+        Route::Plugin(place) => super::plugin_view::pages::sidebar_page(place),
     }
 }
 

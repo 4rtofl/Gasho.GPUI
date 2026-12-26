@@ -50,6 +50,7 @@ use super::reply_card::{self, CardsOf};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, act};
 use super::theme::*;
+use super::trial::ConversationEnds;
 use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
 
 /// The most entries read at once to reach a page far back, as gasho-web reads them.
@@ -1107,6 +1108,7 @@ pub(super) fn render(
     cards: Option<&CardsOf>,
     wide: bool,
     layer: Option<&Slots>,
+    ends: &ConversationEnds,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
@@ -1147,6 +1149,7 @@ pub(super) fn render(
             scale,
             clock,
             under: detail::under_composer(live),
+            ends,
         };
         let page = match (pages.sent.filter(|_| latest), pages.post(cur).zip(pages.reaction)) {
             (Some(sent), _) => sent_page_view(cur + 1, sent, layer, scale, clock),
@@ -1174,6 +1177,7 @@ pub(super) fn render(
             anim::motion_reduced(cx),
         )
     };
+    let end = (latest.then(|| super::trial::conversation_end(ends, cx))).flatten();
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     // The pages go on under the message box's top corners ([`detail::under_composer`]), and under the pill while it
     // shows: their end has the room of both below it, to stop where it stops above the box.
@@ -1205,6 +1209,7 @@ pub(super) fn render(
                         .pt_6()
                         .pb(px(PAGE_END + under))
                         .child(body)
+                        .children(end.map(|end| end.mt_4()))
                         .children(
                             detail::offline(live)
                                 .map(|name| detail::offline_note(name).when(!turns.is_empty(), |note| note.mt_6())),
@@ -1433,6 +1438,8 @@ struct Shown<'a> {
     clock: &'a Clock,
     /// How far the pages' box goes on under the message box ([`detail::under_composer`]).
     under: f32,
+    /// What the plugins put at the end of the latest reply's card and of the conversation.
+    ends: &'a ConversationEnds,
 }
 
 /// What the session a post is at work in does now (gasho-web's `RunWorking`): the card of its latest page, as the latest
@@ -1480,6 +1487,7 @@ fn post_at_work(
         detail,
         files: shown.files,
         pages: None,
+        ends: None,
     };
     Some(reply_card::render(&card, Vec::new(), &drawn, cx))
 }
@@ -1728,6 +1736,10 @@ fn page_view(
             .children(added)
             .children(answered)
             .child(div().flex().flex_col().gap_4().children(items(&|_| true)));
+        // With no card of its own to be in, after them.
+        if turn_after(turns, i).is_none() {
+            page = page.children(super::trial::reply_card_end(shown.ends, cx).map(|end| end.mt_4()));
+        }
     } else {
         page = page
             .child(
@@ -2039,6 +2051,7 @@ fn page_card(
             scroll: &detail.paging.scroll,
             under: shown.under,
         }),
+        ends: Some(shown.ends),
     };
     let awaiting = cards.live.awaiting.is_some() && latest;
     let skills = (!uses.is_empty() && !live && !awaiting)

@@ -12,8 +12,8 @@
 
 use gasho_gpui::plugin::{PartKind, PluginInfo};
 use gasho_gpui::plugin_views::{
-    AnswerPick, AppTries, Events, NO_PART, Renders, ScreenAction, Source, ViewAttachment, ViewFor, ViewKey, ViewOpen,
-    ViewParts, contributed, no_part, slot, sources,
+    AnswerPick, AppTries, DrawnOn, Events, NO_PART, Renders, ScreenAction, Source, ViewAttachment, ViewFor, ViewKey,
+    ViewOpen, ViewParts, contributed, drawn_on, latest_reply, no_part, slot, sources,
 };
 use gasho_gpui::state::MachineInfo;
 use serde_json::{Value, json};
@@ -70,6 +70,36 @@ fn the_contributions_of_a_place_are_read_from_the_manifest() {
     assert_eq!(slot("answerSelection"), Some("answer-selection"));
     // A disabled plugin adds nothing.
     assert!(contributed(&[info(json!({"enabled": false}))], "answerSelection", true).is_empty());
+}
+
+/// 4rtofl/Gasho.GPUI#842: the panels beside a session, with a label or without, and the tabs of a worktree.
+#[test]
+fn the_panels_of_a_session_and_the_tabs_of_a_worktree_are_read_from_the_manifest() {
+    let mut plugin = info(json!({}));
+    let wasm = plugin.manifest.wasm.as_mut().unwrap();
+    wasm.contributes = serde_json::from_value(json!({
+        "sessionPanel": [{"id": "runs", "label": "CI", "icon": "list"}, {"id": "run"}],
+        "worktreeView": [{"id": "ci", "label": "CI"}],
+    }))
+    .unwrap();
+    let plugins = [plugin];
+    let of = |place| -> Vec<(String, Option<String>, PartKind)> {
+        contributed(&plugins, place, true)
+            .into_iter()
+            .map(|item| (item.contribution.id, item.contribution.label, item.place_part))
+            .collect()
+    };
+    let label = Some("CI".to_owned());
+    assert_eq!(
+        of("sessionPanel"),
+        [
+            ("runs".to_owned(), label.clone(), PartKind::Daemon),
+            ("run".to_owned(), None, PartKind::Daemon)
+        ]
+    );
+    assert_eq!(of("worktreeView"), [("ci".to_owned(), label, PartKind::Daemon)]);
+    assert_eq!(slot("sessionPanel"), Some("session-panel"));
+    assert_eq!(slot("worktreeView"), Some("worktree-view"));
 }
 
 #[test]
@@ -410,7 +440,6 @@ fn a_view_is_opened_with_what_its_place_gives() {
             path: "/w".into(),
         },
         params: [("run".to_owned(), "7".to_owned())].into(),
-        reply: Some("できました".into()),
         file_path: Some("/w/a.csv".into()),
         attachment: Some(ViewAttachment {
             name: "a.csv".into(),
@@ -424,7 +453,7 @@ fn a_view_is_opened_with_what_its_place_gives() {
     assert_eq!(
         open.to_json(),
         json!({"slot": "worktree-view", "id": "ci", "worktree": "/w", "params": {"run": "7"},
-            "replyText": "できました", "filePath": "/w/a.csv",
+            "filePath": "/w/a.csv",
             "attachment": {"name": "a.csv", "url": "https://hub/a.csv", "mediaType": "text/csv"},
             "app": {"kind": "gpui", "revision": 1, "narrow": true, "settings": {"dense": true}}})
     );
@@ -442,4 +471,164 @@ fn a_view_is_opened_with_what_its_place_gives() {
     other.params.insert("run".into(), "8".into());
     assert_ne!(ViewKey::new("p", &other), key);
     assert_ne!(ViewKey::new("q", &open), key);
+}
+
+/// A plugin whose page has `more`, with the parts `wasm`; its daemon part runs on m1 and m2.
+fn with_page(more: Value, wasm: Value) -> PluginInfo {
+    let mut page = json!({"id": "board", "label": "かんばん"});
+    page.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    let mut parts = json!({"api": "2.0", "contributes": {"page": [page]}});
+    parts.as_object_mut().unwrap().extend(wasm.as_object().unwrap().clone());
+    info(json!({
+        "hub": {"state": "running"},
+        "manifest": {"id": "kanban", "name": "かんばん", "version": "1.0.0", "api": "1.21", "wasm": parts},
+    }))
+}
+
+/// Where a plugin's page is drawn.
+fn page_on(info: &PluginInfo, machines: &[MachineInfo]) -> DrawnOn {
+    let c = &contributed(std::slice::from_ref(info), "page", true)[0];
+    drawn_on(info, &c.contribution, c.place_part, machines)
+}
+
+/// 4rtofl/Gasho.GPUI#843 (7): a page belongs to the hub part, which draws it with no working server; of a plugin with
+/// none, to the daemon part.
+#[test]
+fn a_page_is_the_hub_part_s_or_the_daemon_part_s_of_a_plugin_with_no_hub_part() {
+    let both = json!({"hub": "hub.wasm", "daemon": "daemon.wasm"});
+    let hub = with_page(json!({}), both.clone());
+    assert_eq!(page_on(&hub, &machines()), DrawnOn::Once);
+    assert_eq!(page_on(&hub, &[]), DrawnOn::Once);
+    let c = &contributed(std::slice::from_ref(&hub), "page", true)[0];
+    assert_eq!(
+        sources(&hub, &c.contribution, c.place_part, true, &[], None),
+        [Source::Hub]
+    );
+
+    let on_both = DrawnOn::Machines {
+        machines: vec!["m1".into(), "m2".into()],
+        each: false,
+    };
+    let daemon = with_page(json!({}), json!({"daemon": "daemon.wasm"}));
+    assert_eq!(page_on(&daemon, &machines()), on_both);
+    // So is one whose hub part does not run, of those its parts name.
+    let mut fallen = with_page(json!({"parts": ["hub", "daemon"]}), both);
+    fallen.hub = None;
+    assert_eq!(page_on(&fallen, &machines()), on_both);
+}
+
+/// 4rtofl/Gasho.GPUI#843 (8): the daemon part's page is drawn on the working server picked, or on each, of those
+/// connected that run it.
+#[test]
+fn a_daemon_part_s_page_is_drawn_on_the_working_servers_that_run_it() {
+    let daemon = json!({"daemon": "daemon.wasm"});
+    for (machines_of, each) in [
+        (json!({"machines": "pick"}), false),
+        (json!({"machines": "each"}), true),
+    ] {
+        let i = with_page(machines_of, daemon.clone());
+        let mut on = machines();
+        assert_eq!(
+            page_on(&i, &on),
+            DrawnOn::Machines {
+                machines: vec!["m1".into(), "m2".into()],
+                each
+            }
+        );
+        on[0].connected = false;
+        assert_eq!(
+            page_on(&i, &on),
+            DrawnOn::Machines {
+                machines: vec!["m2".into()],
+                each
+            }
+        );
+        on[1].connected = false;
+        assert_eq!(page_on(&i, &on), DrawnOn::Once, "none runs it: its view says so");
+    }
+    // The view of one working server is asked of it alone, and told apart from another's.
+    let i = with_page(json!({}), daemon);
+    let c = &contributed(std::slice::from_ref(&i), "page", true)[0];
+    let on = |machine: &str| ViewOpen {
+        slot: "page".into(),
+        view_for: ViewFor::On {
+            machine: machine.into(),
+        },
+        ..ViewOpen::default()
+    };
+    let machine = on("m2").view_for.machine().map(str::to_owned);
+    assert_eq!(
+        sources(&i, &c.contribution, c.place_part, true, &machines(), machine.as_deref()),
+        [Source::Daemon("m2".into())]
+    );
+    assert_ne!(ViewKey::new("kanban", &on("m1")), ViewKey::new("kanban", &on("m2")));
+    let wire = on("m2").to_json();
+    assert!(wire.get("sessionId").is_none() && wire.get("worktree").is_none());
+}
+
+/// 4rtofl/Gasho.GPUI#844 (1), (2): what a tile of the home says of its place and its size; left out, it is a small one
+/// at the end, as is one of a size this app does not know.
+#[test]
+fn a_tile_says_its_place_and_its_size() {
+    use gasho_gpui::plugin::TileSize;
+    let tiles = json!([{"id": "a", "after": "operations", "size": "medium", "tall": true}, {"id": "b"},
+        {"id": "c", "size": "huge"}, {"id": "d", "size": "large"}, {"id": "e", "size": "stat"}]);
+    let git = info(
+        json!({"manifest": {"id": "git", "name": "Git", "version": "1.0.0", "api": "1.21",
+        "wasm": {"api": "2.0", "hub": "hub.wasm", "contributes": {"homeTile": tiles}}}}),
+    );
+    let said: Vec<_> = (contributed(&[git], "homeTile", true).into_iter())
+        .map(|item| {
+            let c = item.contribution;
+            (c.after, c.size, c.tall)
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (Some("operations".to_owned()), TileSize::Medium, true),
+            (None, TileSize::Small, false),
+            (None, TileSize::Small, false),
+            (None, TileSize::Large, false),
+            (None, TileSize::Stat, false),
+        ]
+    );
+}
+
+/// 4rtofl/Gasho.GPUI#844 (6): the latest reply is that of the last message the person sent, and another once they send
+/// another; its view is another too.
+#[test]
+fn the_latest_reply_is_of_the_last_message() {
+    use gasho_gpui::state::TranscriptEntry;
+    let entry = |uuid: &str, role: &str, text: &str| {
+        serde_json::from_value::<TranscriptEntry>(
+            json!({"uuid": uuid, "role": role, "blocks": [{"type": "text", "text": text}]}),
+        )
+        .unwrap()
+    };
+    let mut entries = vec![
+        entry("u1", "user", "一つめ"),
+        entry("a1", "assistant", "はい。"),
+        entry("u2", "user", "二つめ"),
+        entry("a2", "assistant", "調べます。"),
+        entry("a3", "assistant", "できました。"),
+    ];
+    let of = |entries: &[TranscriptEntry]| latest_reply(entries, None);
+    assert_eq!(of(&entries).as_deref(), Some("u2"));
+    entries.push(entry("u3", "user", "三つめ"));
+    assert_eq!(of(&entries), Some("u3".to_owned()));
+    assert_eq!(of(&[]), None);
+
+    // Of a turn whose message is not read yet, by the list of the turns.
+    let turns = serde_json::from_value::<Vec<_>>(json!([{"index": 0, "uuid": "u0"}, {"index": 4, "uuid": "u1"}]));
+    let read = latest_reply(&[entry("a1", "assistant", "はい。")], Some(&turns.unwrap()));
+    assert_eq!(read.as_deref(), Some("u1"));
+
+    let open = |turn: &str| ViewOpen {
+        slot: "reply-card-end".into(),
+        turn: Some(turn.into()),
+        ..ViewOpen::default()
+    };
+    assert_ne!(ViewKey::new("ok", &open("u1")), ViewKey::new("ok", &open("u2")));
+    assert_eq!(ViewKey::new("ok", &open("u1")), ViewKey::new("ok", &open("u1")));
 }
