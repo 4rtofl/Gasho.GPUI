@@ -26,6 +26,7 @@ use web_time::Instant;
 use super::controls::{Slid, Written};
 use super::player;
 use super::pull::Pulled;
+use super::scene;
 use crate::ui::Root;
 use crate::ui::anim::motion_reduced;
 
@@ -127,6 +128,8 @@ pub(in crate::ui) struct Card {
     pub(super) pressing: RefCell<Option<(SharedString, Press)>>,
     /// The words of the button the mouse went down on.
     pub(super) aimed: RefCell<Option<Arc<str>>>,
+    /// Its scenes, as they are turned and drawn.
+    pub(super) scenes: RefCell<HashMap<scene::Key, scene::Stage>>,
     /// The fields that are written in, and what is pulled.
     pub(super) written: RefCell<HashMap<SharedString, Written>>,
     pub(super) pulled: RefCell<HashMap<SharedString, Pulled>>,
@@ -196,6 +199,7 @@ impl Card {
             chases: RefCell::default(),
             pressing: RefCell::default(),
             aimed: RefCell::default(),
+            scenes: RefCell::default(),
             written: RefCell::default(),
             pulled: RefCell::default(),
             slid: RefCell::default(),
@@ -374,6 +378,15 @@ impl Card {
             player::follow(self, |_| false, cx);
             self.redraw(cx);
         }
+    }
+
+    /// Whether the conversation it is in is the one open.
+    pub(super) fn is_open(&self, cx: &App) -> bool {
+        let root = self.root.borrow().as_ref().and_then(WeakEntity::upgrade);
+        root.is_some_and(|root| {
+            (root.read(cx).detail_ref())
+                .is_some_and(|detail| detail.transcript.is_for(&self.key.machine, &self.key.session))
+        })
     }
 
     /// Has the conversation it is in drawn again.

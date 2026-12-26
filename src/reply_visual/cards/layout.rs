@@ -8,6 +8,8 @@
 use g2rusl::Tree;
 use g2rusl::tree::{Card, Look, NodeId, Part, SeriesKind, Shape};
 
+use super::scene;
+
 /// A card at least this wide has its picture at the left of the rest, or without one its sliders in two columns.
 pub const WIDE: f32 = 540.;
 /// The room between the picture and the rest, and how much wider the picture is.
@@ -154,6 +156,38 @@ pub fn value_size(count: usize, beside_picture: bool, narrow: bool) -> f32 {
     sizes[count.clamp(1, 3) - 1]
 }
 
+/// How large a value is written, and how wide that is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Figures {
+    pub size: f32,
+    /// The size of its units.
+    pub unit: f32,
+    pub wide: f32,
+}
+
+/// A unit's size to its value's.
+pub const UNIT: f32 = 0.44;
+
+/// A value of `size`, smaller where it would go out of `room`: `numbers` is how wide its numbers and the room around its
+/// units are to its size, `units` how wide its units are to theirs.
+pub fn figures(numbers: f32, units: f32, size: f32, room: f32) -> Figures {
+    /// The least of either, as large as a card's smallest words.
+    const LEAST: f32 = 12.;
+    let mut fits = room / (numbers + units * UNIT).max(1.);
+    if fits * UNIT < LEAST && units > 0. {
+        fits = (room - units * LEAST) / numbers.max(0.1);
+    }
+    let size = size.min(fits).max(LEAST);
+    // Smaller than that, a unit is only where the smallest value leaves it no more room.
+    let left = (room - size * numbers) / units.max(0.1);
+    let unit = (size * UNIT).max(LEAST.min(left));
+    Figures {
+        size,
+        unit,
+        wide: size * numbers + unit * units,
+    }
+}
+
 /// The presses of a drawing, in the order they are drawn.
 fn presses(shapes: &[Shape], out: &mut Vec<g2rusl::tree::Press>) {
     for shape in shapes {
@@ -164,8 +198,8 @@ fn presses(shapes: &[Shape], out: &mut Vec<g2rusl::tree::Press>) {
     }
 }
 
-/// Whether `a` and `b` are drawn alike but for what moves on its own: the drawings, the plots and the figures of the
-/// values, which are drawn over the conversation. While they are, the conversation need not be drawn again.
+/// Whether `a` and `b` are drawn alike but for what moves on its own: the drawings, the solids, the plots and the
+/// figures of the values, which are drawn over the conversation. While they are, the conversation need not be drawn again.
 pub fn alike(a: &Tree, b: &Tree) -> bool {
     a.nodes.len() == b.nodes.len()
         && a.nodes.iter().zip(&b.nodes).all(|(a, b)| match (&a.part, &b.part) {
@@ -174,6 +208,13 @@ pub fn alike(a: &Tree, b: &Tree) -> bool {
                 presses(&a.shapes, &mut on);
                 presses(&b.shapes, &mut of);
                 a.width == b.width && a.height == b.height && a.label == b.label && a.omitted == b.omitted && on == of
+            }
+            (Part::Scene(a), Part::Scene(b)) => {
+                a.width == b.width
+                    && a.height == b.height
+                    && a.label == b.label
+                    && a.omitted == b.omitted
+                    && scene::presses(a) == scene::presses(b)
             }
             (Part::Plot(a), Part::Plot(b)) => {
                 a.height == b.height

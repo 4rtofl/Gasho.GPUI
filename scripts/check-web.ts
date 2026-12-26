@@ -90,6 +90,28 @@ const CARDS = {
 <Card title="音" theme="paper">
   <Sound bind={on} label="鳴らす" loop><Note pitch={440} length={1} /></Sound>
 </Card>`,
+  // Its red ball is at the right of its middle, as far as the blue one is at the left.
+  solids: `<Card title="立体" theme="paper">
+  <Scene width={300} height={200} size={10} yaw={0} pitch={0} label="左右の玉">
+    <Sphere x={3} y={0} z={0} r={1.4} color="#ff0000" />
+    <Sphere x={-3} y={0} z={0} r={1.4} color="#0000ff" />
+    <Box x={0} y={0} z={0} w={3} h={0.4} d={0.4} color="#808080" />
+  </Scene>
+</Card>`,
+  // As the double helix of its examples: a clock turns it, a frame after the other.
+  turning: `live t = clock(1)
+<Card title="回る立体" theme="paper">
+  <Scene width={400} height={300} size={9.6} yaw={t * 90} pitch={8} label="回る二重らせん">
+    <Each of={range(0, 18)} as="i">
+      <Body y={i * 0.36 - 3.1} turnY={i * 34}>
+        <Sphere x={1.5} y={0} z={0} r={0.24} color="#ff0000" />
+        <Sphere x={-1.5} y={0} z={0} r={0.24} color="#0000ff" />
+        <Tube x1={-1.5} y1={0} z1={0} x2={1.5} y2={0} z2={0} r={0.09} color="#808080" />
+      </Body>
+    </Each>
+    <Sphere x={3.6} y={0} z={0} r={0.8} color="#ff0000" />
+  </Scene>
+</Card>`,
 };
 
 /** What the page told its gashoHost. */
@@ -119,6 +141,7 @@ interface Page {
   on(event: string, f: (e: never) => void): void;
   keyboard: { press(key: string): Promise<void>; type(text: string, options?: { delay?: number }): Promise<void> };
   touchscreen: { tap(x: number, y: number): Promise<void> };
+  context(): { newCDPSession(page: Page): Promise<{ send(method: string, params: unknown): Promise<unknown>; detach(): Promise<void> }> };
   mouse: {
     move(x: number, y: number, options?: { steps?: number }): Promise<void>;
     down(): Promise<void>;
@@ -331,10 +354,10 @@ async function openNotifySettings(page: Page): Promise<void> {
   }
 }
 
-/** Opens the conversation whose answer is the card `name`, and keeps the picture `card-<name>` of it. */
-async function openedCard(of: Of, name: keyof typeof CARDS): Promise<Opened & { hub: WebHub }> {
+/** Opens the conversation whose answer is `words` and the card `name`, and keeps the picture `card-<name>` of it. */
+async function openedCard(of: Of, name: keyof typeof CARDS, words = ""): Promise<Opened & { hub: WebHub }> {
   const phone = device();
-  const answer = { type: "text", text: "[g2:6tqf2d]", cards: [{ ticket: "6tqf2d", source: CARDS[name], words: "カード" }] };
+  const answer = { type: "text", text: `${words}[g2:6tqf2d]`, cards: [{ ticket: "6tqf2d", source: CARDS[name], words: "カード" }] };
   const entries = [ENTRIES[0], { ...ENTRIES[1], blocks: [answer] }];
   const hub = await hubOf(phone, { answer: (m) => (m.type === "transcript.get" ? transcriptOf(m, entries) : undefined) });
   const { page, told } = await opened(of, { server: hub.url, ...phone });
@@ -352,8 +375,11 @@ type Rgb = [red: number, green: number, blue: number];
 const PAPER: Rgb = [0xf7, 0xf5, 0xf0];
 const PAPER_DANGER: Rgb = [0xb9, 0x1c, 0x1c];
 
-/** How many pixels of the page are of the color `rgb`, each part of it within `near`, and the box they are in. */
-async function colored(page: Page, rgb: Rgb, near: number): Promise<{ count: number; left: number; top: number; right: number; bottom: number }> {
+type Box = { left: number; top: number; right: number; bottom: number };
+
+/** How many pixels of the page, or of the box `within` of it, are of the color `rgb`, each part of it within `near`, and
+ * the box they are in. */
+async function colored(page: Page, rgb: Rgb, near: number, within: Box = { left: 0, top: 0, right: width, bottom: height }): Promise<Box & { count: number }> {
   const png = (await page.screenshot({})).toString("base64");
   const found = await page.evaluate(`(async () => {
     const image = await createImageBitmap(await (await fetch("data:image/png;base64,${png}")).blob());
@@ -365,6 +391,7 @@ async function colored(page: Page, rgb: Rgb, near: number): Promise<{ count: num
     for (let i = 0; i < data.length; i += 4) {
       if (!${JSON.stringify(rgb)}.every((c, n) => Math.abs(data[i + n] - c) <= ${near})) continue;
       const x = ((i / 4) % image.width) / scale, y = Math.floor(i / 4 / image.width) / scale;
+      if (x < ${within.left} || x > ${within.right} || y < ${within.top} || y > ${within.bottom}) continue;
       at.count++;
       at.left = Math.min(at.left, x);
       at.top = Math.min(at.top, y);
@@ -381,6 +408,49 @@ async function cardOf(page: Page) {
   const card = await colored(page, PAPER, 1);
   assert.ok(card.count > 1000, `the card is drawn: ${card.count} pixels of its ground`);
   return card;
+}
+
+/** A finger put down at `x`, `y` moves by `right` and `down`, rests there, and is lifted. */
+async function finger(page: Page, x: number, y: number, right: number, down: number): Promise<void> {
+  const STEPS = 12;
+  const session = await page.context().newCDPSession(page);
+  const touch = (type: string, part?: number) =>
+    session.send("Input.dispatchTouchEvent", { type, touchPoints: part === undefined ? [] : [{ x: x + right * part, y: y + down * part }] });
+  await touch("touchStart", 0);
+  for (let step = 1; step <= STEPS; step++) {
+    await touch("touchMove", step / STEPS);
+    await page.waitForTimeout(16);
+  }
+  // Lifted as it still moves, it would fling the conversation.
+  await page.waitForTimeout(200);
+  await touch("touchEnd");
+  await session.detach();
+  await page.waitForTimeout(1500);
+}
+
+/** Waits until the solids of the card opened are there, which may be long after it on a busy computer: a card is laid out
+ * twice, and they are drawn after that. Then keeps the picture `card-<name>-drawn`. */
+async function solidsDrawn(page: Page, name: string): Promise<void> {
+  const end = Date.now() + 30_000;
+  while ((await colored(page, [180, 0, 0], 76, await colored(page, PAPER, 1))).count <= 300) {
+    assert.ok(Date.now() < end, "not in 30 s: the solids are drawn");
+    await sleep(200);
+  }
+  const { high } = await ballOf(page, "red");
+  // Its unlit side is not of its color, and so it is a little higher than wide.
+  if (name === "solids") assert.ok(high < 1.6, `round, also as it has just come: ${high}`);
+  await page.waitForTimeout(500);
+  await shot(page, `card-${name}-drawn`);
+}
+
+/** The middle of a ball of a card of solids, by its color as the light of the solids leaves it, and how much higher than
+ * wide what is seen of it is. */
+async function ballOf(page: Page, name: "red" | "blue"): Promise<{ x: number; y: number; high: number }> {
+  // In the card alone: the dot of a tab that pings goes through the red as it fades.
+  const ball = await colored(page, name === "red" ? [180, 0, 0] : [0, 0, 180], 76, await cardOf(page));
+  assert.ok(ball.count > 300, `the ${name} ball is drawn: ${ball.count} pixels`);
+  const high = (ball.bottom - ball.top) / (ball.right - ball.left);
+  return { x: (ball.left + ball.right) / 2, y: (ball.top + ball.bottom) / 2, high };
 }
 
 const checks: Record<string, (of: Of) => Promise<void>> = {
@@ -608,6 +678,50 @@ const checks: Record<string, (of: Of) => Promise<void>> = {
       assert.ok(count > 50, `why nothing is heard is said after the ${tap} tap: ${count} pixels`);
     }
     // The app goes on: it connects again after a cut.
+    hub.end();
+    await until(told, "it connects again", () => hub.connections.length === 2);
+    await hub.close();
+  },
+
+  // 4rtofl/Gasho.GPUI#788: a finger that goes across turns the solids, and one that goes down scrolls the conversation.
+  async solids(of) {
+    const { page, told, hub } = await openedCard(of, "solids", "一つの段落。\n\n".repeat(40));
+    await solidsDrawn(page, "solids");
+    const [red, blue] = [await ballOf(page, "red"), await ballOf(page, "blue")];
+    const middle = { x: (red.x + blue.x) / 2, y: (red.y + blue.y) / 2 };
+    const apart = red.x - middle.x;
+    assert.ok(apart > 60 && Math.abs(red.y - blue.y) < 3, `side by side: ${JSON.stringify({ red, blue })}`);
+
+    // A drag of 100 pixels is a radian. Both balls go around the middle: from 60 degrees on, the red one is behind.
+    await finger(page, middle.x, middle.y, 100, 20);
+    await shot(page, "card-solids-turned");
+    const turned = await ballOf(page, "red");
+    const seen = (turned.x - middle.x) / apart;
+    assert.ok(seen > 0.35 && seen < 0.65, `turned by a radian, it is ${seen} as far from the middle`);
+    assert.ok(Math.abs(turned.y - red.y) < 12, `the conversation stays: ${turned.y - red.y}`);
+
+    await finger(page, middle.x, middle.y, 10, 90);
+    await shot(page, "card-solids-scrolled");
+    const scrolled = await ballOf(page, "red");
+    assert.ok(Math.abs(scrolled.x - turned.x) < 3, `it is not turned: ${scrolled.x - turned.x}`);
+    assert.ok(Math.abs(scrolled.y - turned.y - 90) < 12, `the conversation goes with the finger: ${scrolled.y - turned.y}`);
+    // The app goes on: it connects again after a cut.
+    hub.end();
+    await until(told, "it connects again", () => hub.connections.length === 2);
+    await hub.close();
+  },
+
+  // 4rtofl/Gasho.GPUI#788: solids a clock turns are drawn again and again, and the app goes on beside them.
+  async turning(of) {
+    const { page, told, hub } = await openedCard(of, "turning");
+    await solidsDrawn(page, "turning");
+    const seen = new Set<number>();
+    for (let i = 0; i < 6; i++) {
+      seen.add(Math.round((await ballOf(page, "red")).x));
+      await page.waitForTimeout(300);
+    }
+    await shot(page, "card-turning-later");
+    assert.ok(seen.size >= 3, `they turn: ${[...seen].join(", ")}`);
     hub.end();
     await until(told, "it connects again", () => hub.connections.length === 2);
     await hub.close();

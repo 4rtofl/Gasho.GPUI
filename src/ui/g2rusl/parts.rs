@@ -147,6 +147,8 @@ pub(super) struct Ui<'a> {
     /// How far rows go out to the card's edges: not at all beside a picture.
     pub(super) pad: f32,
     pub(super) beside: bool,
+    /// How far the card's edges are from what it holds.
+    pub(super) edge: f32,
     /// Its sliders are in two columns.
     pub(super) columns: bool,
     pub(super) narrow: bool,
@@ -354,18 +356,10 @@ impl Ui<'_> {
             Part::Reset(reset) => send::reset(self, reset),
             Part::Canvas(canvas) => picture::canvas(self, id, canvas),
             Part::Plot(plot) => picture::plot(self, id, plot),
-            Part::Scene(_) => scene::scene(self, id),
+            Part::Scene(solids) => scene::scene(self, id, solids),
             Part::Sound(played) => sound::sound(self, played),
             Part::Figure(spec) => self.figure(spec),
         }
-    }
-
-    /// The part `id` in words, for one that is not drawn yet.
-    pub(super) fn in_words(&self, id: NodeId) -> AnyElement {
-        // What a part has in it comes before it, and the last one is the root.
-        let nodes = self.tree.nodes.get(..=id as usize).unwrap_or_default().to_vec();
-        self.text(&g2rusl::describe(&Tree { nodes }), 13., self.colors.soft)
-            .into_any_element()
     }
 
     fn column(&self, children: &[NodeId], gap: f32) -> Div {
@@ -618,13 +612,18 @@ impl Ui<'_> {
     fn value(&self, id: NodeId, shown: &Shown, size: f32) -> AnyElement {
         let colors = self.colors;
         // Smaller where it would go out of the card: a digit is some 0.6 of its size wide, and other letters 1.
-        let wide: f32 = (shown.pieces.iter())
-            .map(|piece| {
-                let letters: f32 = piece.text.chars().map(|c| if c.is_ascii() { 0.62 } else { 1. }).sum();
-                if piece.unit { letters * UNIT + 0.35 } else { letters }
-            })
-            .sum();
-        let size = size.min(self.room.get() / wide.max(1.)).max(12.);
+        let (mut numbers, mut units) = (0., 0.);
+        for piece in &shown.pieces {
+            let letters: f32 = piece.text.chars().map(|c| if c.is_ascii() { 0.62 } else { 1. }).sum();
+            if piece.unit {
+                units += letters;
+                // The room around it.
+                numbers += 0.35;
+            } else {
+                numbers += letters;
+            }
+        }
+        let layout::Figures { size, unit, wide } = layout::figures(numbers, units, size, self.room.get());
         let tint = if self.sent {
             mix_oklab(colors.ground, colors.tone(shown.tone), 0.5)
         } else {
@@ -638,6 +637,9 @@ impl Ui<'_> {
         let theme = colors.egpui(tint);
         let (card, key) = (self.card.clone(), format!("{}-g2-value-{id}", self.key));
         let first = Rc::new(shown.pieces.clone());
+        let count = self.count("value");
+        #[cfg(all(test, target_os = "linux"))]
+        (self.card.selectors.borrow_mut()).extend(["figures", "unit"].map(|part| format!("g2-{part}-{count}")));
         let figures = Motion::new(SharedString::from(key.clone()), Animation::new(STILL), move |along| {
             // The one drawn over the conversation follows the card; the one that holds its place is as it was.
             let pieces = match card.tree().node(id).map(|node| &node.part) {
@@ -648,7 +650,9 @@ impl Ui<'_> {
                 key: key.clone().into(),
                 card: card.clone(),
                 pieces,
+                count,
                 size,
+                unit,
                 tint,
                 soft,
                 theme: theme.clone(),
@@ -657,10 +661,10 @@ impl Ui<'_> {
             .into_any_element()
         })
         .reduced_to(1.);
-        self.mark(div(), format!("g2-value-{}", self.count("value")))
+        self.mark(div(), format!("g2-value-{count}"))
             .flex_1()
             // Told, as gpui would keep the label on one line.
-            .min_w(px(layout::value_room(&shown.label, size * wide).min(self.room.get())))
+            .min_w(px(layout::value_room(&shown.label, wide).min(self.room.get())))
             .max_w_full()
             .flex()
             .flex_col()
@@ -682,9 +686,6 @@ impl Ui<'_> {
     }
 }
 
-/// A unit's size to its value's.
-const UNIT: f32 = 0.44;
-
 /// The pieces of a value, its numbers large, each digit rolling to the next as egpui's `AnimatedNumber` has it, and its
 /// units small. While a clock moves them, or where the OS asks for less motion, they stand as they are.
 #[derive(IntoElement)]
@@ -692,7 +693,10 @@ struct Figures {
     key: SharedString,
     card: Rc<Card>,
     pieces: Rc<Vec<Piece>>,
+    /// Which of the card's values it is.
+    count: usize,
     size: f32,
+    unit: f32,
     tint: Hsla,
     soft: Hsla,
     theme: egpui::Theme,
@@ -703,20 +707,21 @@ struct Figures {
 impl RenderOnce for Figures {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let still = !self.rolls || motion_reduced(cx) || self.card.is_running();
-        let size = self.size;
+        let (size, unit, count) = (self.size, self.unit, self.count);
         let pieces = self.pieces.iter().enumerate().map(|(i, piece)| {
             let text = piece.text.trim();
             if piece.unit {
                 return div()
                     .flex_none()
-                    .ml(px(if i == 0 { 0. } else { size * UNIT * 0.2 }))
-                    .mr(px(size * UNIT * 0.14))
-                    // Set up to the numbers' baseline.
-                    .mb(px(size * 0.155))
-                    .text_size(px(size * UNIT))
+                    .ml(px(if i == 0 { 0. } else { unit * 0.2 }))
+                    .mr(px(unit * 0.14))
+                    // Set up to the numbers' baseline: the less, the larger it is to them.
+                    .mb(px((size - unit) * 0.155 / (1. - layout::UNIT)))
+                    .text_size(px(unit))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(self.soft)
                     .child(SharedString::from(text.to_owned()))
+                    .debug_selector(move || format!("g2-unit-{count}"))
                     .into_any_element();
             }
             match number_of(text).filter(|_| !still) {
@@ -739,6 +744,7 @@ impl RenderOnce for Figures {
             .line_height(relative(1.15))
             .font_weight(FontWeight::BOLD)
             .text_color(self.tint)
+            .debug_selector(move || format!("g2-figures-{count}"))
             .children(pieces);
         themed(self.theme, line)
     }

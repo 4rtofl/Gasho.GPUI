@@ -14,7 +14,7 @@
 //! - [`controls`]: those that set a value; [`send`]: the buttons that send.
 //! - [`picture`]: drawings and plots, drawn over the conversation so that their frames do not draw it again.
 //! - [`sound`]: the button of a sound, and [`player`] what plays it.
-//! - [`scene`]: what stands for a solid for now.
+//! - [`scene`]: solids, turned by hand and drawn apart from the window.
 //! - [`live`]: what a card shows of now.
 
 mod aside;
@@ -208,6 +208,7 @@ fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> Any
         room: Cell::new(sides.1),
         pad: if beside { 0. } else { pad },
         beside,
+        edge: pad,
         columns: wide && !beside,
         narrow: width <= 400.,
         sent,

@@ -4,4 +4,4 @@
 
 `reconnect.g2` だけは写しではなく、Claude が書いたカードです。操作の部品が多く、絵よりずっと縦に長い例です。
 
-`src/ui/g2rusl/window_tests.rs` が読みます。
+`src/ui/g2rusl/window_tests.rs` と `src/reply_visual/cards/scene/tests.rs` が読みます。

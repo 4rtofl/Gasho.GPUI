@@ -2184,6 +2184,7 @@ dependencies = [
  "http",
  "icu_normalizer",
  "icu_segmenter",
+ "image",
  "indexmap",
  "js-sys",
  "libc",
