@@ -1095,6 +1095,7 @@ fn render_agent(
                             Some(mark("log-in", starting.then(|| (ElementId::from("start-spin"), layer)), FOREGROUND())),
                             enabled,
                         )
+                        .debug_selector(|| "account-add".into())
                         .when(enabled, |b| b.on_click(send(Operation::Start(accounts.len())))),
                         &stop("start"),
                     ))

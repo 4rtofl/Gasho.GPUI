@@ -13,7 +13,7 @@ use super::super::anim::set_motion_reduced;
 use super::super::tests::bmp;
 use super::super::{Detail, INPUT, MediaEntry, PAGE_QUERY, Popover, Root, Screen, SkillInfo};
 use super::session_tests::{
-    at, hub, press_and_let_go, redraw, round_from_the_box, session, settle, tab, tab_to, tab_until,
+    at, hub, press_and_let_go, redraw, rings, round_from_the_box, session, settle, tab, tab_to, tab_until,
 };
 
 /// The session s1 with what `state` says of it.
@@ -331,6 +331,29 @@ fn tab_goes_through_the_buttons_of_a_question_of_a_screen_tool(app: &mut TestApp
     }
 }
 
+// 4rtofl/Gasho.Epic#1847: the cards are over what covers the end of the conversation, which keeps what is pressed there
+// from the element the window draws first.
+#[gpui::test]
+fn an_answer_pressed_with_the_pointer_after_typing_has_no_ring(app: &mut TestAppContext) {
+    let asked = json!([{"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+        {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
+    ]}]);
+    let (root, cx) = session(app, true, json!([]), asked);
+    let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+    cx.update(|window, cx| window.focus(&message, cx));
+    redraw(&root, cx);
+    cx.simulate_keystrokes("x");
+
+    let answer = cx.debug_bounds("option-0-1").expect("the second answer");
+    cx.simulate_click(answer.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "question:option 0 1", "the press gave it the focus");
+    assert_eq!(rings(&root, cx).0, 0, "pressed with the pointer");
+
+    tab_to(&root, cx, "question:answer");
+    assert!(rings(&root, cx).0 > 0, "Tab brought the focus there");
+}
+
 // gasho-web's `TerminalAnswerCard`: 「公式アプリで開く」 is a link, which Enter follows.
 #[gpui::test]
 fn enter_follows_the_link_to_the_official_app(app: &mut TestAppContext) {
@@ -635,6 +658,70 @@ fn an_attached_image_opened_by_enter_gives_the_focus_back_as_it_closes(app: &mut
     settle(&root, cx);
     assert!(detail(&root, cx, |detail| detail.attached.is_none()));
     assert_eq!(at(&root, cx), chip);
+}
+
+// 4rtofl/Gasho.Epic#1847: an image open over the window occludes it. A press beside the image closes it, which leaves the
+// ring where the keys had it, as Radix's dialog does by its backdrop.
+#[gpui::test]
+fn a_button_of_the_open_image_pressed_with_the_pointer_has_no_ring(app: &mut TestAppContext) {
+    let files = json!([{"path": "/repo/a.bmp", "kind": "image"}, {"path": "/repo/b.bmp", "kind": "image"}]);
+    let sent = json!([
+        {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "見せて"}]},
+        {"uuid": "a0", "role": "assistant", "blocks": [
+            {"type": "tool_use", "id": "t1", "name": "SendUserFile", "input": "{}", "sent": {"files": files}}
+        ]}
+    ]);
+    let (root, cx) = session(app, true, sent, json!([]));
+    read_image(&root, cx, "/repo/a.bmp");
+    read_image(&root, cx, "/repo/b.bmp");
+    let picture = tab_until(&root, cx, |at| at.starts_with("session:picture-"));
+    press_and_let_go(&root, cx, "enter");
+    settle(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:save");
+    assert!(rings(&root, cx).0 > 0, "opened by a key");
+
+    let next = cx.debug_bounds("viewer-next").expect("the button to the next image");
+    cx.simulate_click(next.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:next", "the press gave it the focus");
+    assert_eq!(rings(&root, cx).0, 0, "pressed with the pointer");
+
+    tab(&root, cx, false);
+    assert_eq!(at(&root, cx), "viewer:save");
+    assert!(rings(&root, cx).0 > 0, "Tab brought the focus there");
+
+    let shown = cx.debug_bounds("viewer-picture").expect("the image is drawn");
+    let beside = point(shown.right() + px(40.), shown.center().y);
+    cx.simulate_click(beside, Modifiers::none());
+    settle(&root, cx);
+    assert!(detail(&root, cx, |detail| detail.viewer.is_none()));
+    assert_eq!(at(&root, cx), picture);
+    assert!(rings(&root, cx).0 > 0, "closed by a press beside the image");
+}
+
+#[gpui::test]
+fn a_button_of_the_open_attached_image_pressed_with_the_pointer_has_no_ring(app: &mut TestAppContext) {
+    const PATH: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-shot.png";
+    let sent = json!([{"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": format!("見て\n@{PATH}")}]}]);
+    let (root, cx) = session(app, true, sent, json!([]));
+    read_image(&root, cx, PATH);
+    tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+    press_and_let_go(&root, cx, "enter");
+    settle(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:close");
+    assert!(rings(&root, cx).0 > 0, "opened by a key");
+
+    let fit = cx
+        .debug_bounds("attached-viewer-fit")
+        .expect("the button of the whole image");
+    cx.simulate_click(fit.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:fit", "the press gave it the focus");
+    assert_eq!(rings(&root, cx).0, 0, "pressed with the pointer");
+
+    tab(&root, cx, false);
+    assert_eq!(at(&root, cx), "viewer:close");
+    assert!(rings(&root, cx).0 > 0, "Tab brought the focus there");
 }
 
 // gasho-web's `BackgroundTasks`: 「すべて止める」 and each task's 「止める」 are `<button>`s, `disabled` while one is stopped.

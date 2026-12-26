@@ -213,6 +213,7 @@ pub(super) fn render_machine(
                     Some(icon("plus", 14., FOREGROUND()).into_any_element()),
                     enabled,
                 )
+                .debug_selector(|| "account-add".into())
                 .w_7()
                 .px_0()
                 .gap_0()

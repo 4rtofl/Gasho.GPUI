@@ -860,10 +860,13 @@ mod conversation_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use gpui::{Entity, FocusHandle, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, px, size};
+    use gpui::{
+        Entity, FocusHandle, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
+    };
     use serde_json::json;
 
     use super::super::dialogs::Dialog;
+    use super::super::focus_ring::drawn;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     // The message box: in the test of the accounts by agent, Gasho's.
@@ -999,6 +1002,34 @@ mod tests {
             })
         });
         assert!(!taken, "the session's Tab, as it was");
+    }
+
+    // 4rtofl/Gasho.Epic#1847: the open accounts occlude the window under them, whose own element hears nothing of what
+    // is pressed in them.
+    #[gpui::test]
+    fn a_button_of_the_open_accounts_pressed_with_the_pointer_has_no_ring(app: &mut TestAppContext) {
+        let (root, cx) = window(app, None);
+        let rings = |cx: &mut VisualTestContext| {
+            let before = drawn::times();
+            redraw(&root, cx);
+            drawn::times() - before
+        };
+        root.update(cx, |root, cx| root.toggle_accounts(cx));
+        redraw(&root, cx);
+        cx.simulate_keystrokes("tab");
+        assert!(rings(cx) > 0, "Tab goes among its controls");
+
+        // Not let go: that would log in, or open a menu.
+        let add = cx.debug_bounds("account-add").expect("the button that adds an account");
+        cx.simulate_mouse_down(add.center(), MouseButton::Left, Modifiers::none());
+        assert!(
+            cx.update(|window, cx| root.read(cx).accounts.has_focus(window, cx)),
+            "the press gave it the focus"
+        );
+        assert_eq!(rings(cx), 0, "pressed with the pointer");
+
+        cx.simulate_keystrokes("tab");
+        assert!(rings(cx) > 0, "Tab again");
     }
 
     // gasho-web's switches and buttons: Tab comes to each automation's switch, as a browser's.
@@ -1523,7 +1554,7 @@ pub(super) mod session_tests {
     }
 
     /// The rings drawn as the window is drawn again: how many, the color of the last, and whether it was Chromium's.
-    fn rings(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, Option<Hsla>, bool) {
+    pub(in crate::ui) fn rings(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, Option<Hsla>, bool) {
         let before = drawn::times();
         redraw(root, cx);
         (drawn::times() - before, drawn::last(), drawn::last_outline())
