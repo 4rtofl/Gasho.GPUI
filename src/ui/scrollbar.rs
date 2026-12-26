@@ -777,7 +777,7 @@ pub(super) fn painted_thumbs() -> Vec<Bounds<Pixels>> {
 
 /// How far out of `panel`, round by `radius` with a border of 1px, the thumb `thumb` is drawn, whose ends are round: 0
 /// where it touches the border from inside, and less further in.
-#[cfg(all(test, target_os = "linux", feature = "canary"))]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn out_of_panel(thumb: Bounds<Pixels>, panel: Bounds<Pixels>, radius: f32) -> f32 {
     let (inner, radius, end) = (panel.inset(px(1.)), radius - 1., THICKNESS / 2.);
     let out = |y: Pixels| {
