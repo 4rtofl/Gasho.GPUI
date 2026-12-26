@@ -775,6 +775,21 @@ pub(super) fn painted_thumbs() -> Vec<Bounds<Pixels>> {
     PAINTED.with_borrow(|painted| painted.iter().map(|(bounds, _)| *bounds).collect())
 }
 
+/// How far out of `panel`, round by `radius` with a border of 1px, the thumb `thumb` is drawn, whose ends are round: 0
+/// where it touches the border from inside, and less further in.
+#[cfg(all(test, target_os = "linux", feature = "canary"))]
+pub(super) fn out_of_panel(thumb: Bounds<Pixels>, panel: Bounds<Pixels>, radius: f32) -> f32 {
+    let (inner, radius, end) = (panel.inset(px(1.)), radius - 1., THICKNESS / 2.);
+    let out = |y: Pixels| {
+        // How far past the middles of the corners the middle of the thumb's end is, on each axis.
+        let from = point(thumb.center().x, y) - inner.center();
+        let past = |from: Pixels, size: Pixels| f32::from(from).abs() - f32::from(size) / 2. + radius;
+        let (x, y) = (past(from.x, inner.size.width), past(from.y, inner.size.height));
+        x.max(0.).hypot(y.max(0.)) + x.max(y).min(0.) - radius + end
+    };
+    out(thumb.top() + px(end)).max(out(thumb.bottom() - px(end)))
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod conversation;
 
