@@ -27,7 +27,7 @@ use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
 use image::{Frame, RgbaImage};
 use pixels::Pixels;
 
-use super::MediaEntry;
+use super::{MediaEntry, image_size};
 
 const AVIF: &str = "image/avif";
 const HEIC: &str = "image/heic";
@@ -138,7 +138,10 @@ fn draw(kind: Kind, bytes: &[u8], svg: &SvgRenderer) -> Result<Arc<RenderImage>,
         (Image::from_bytes(format, bytes).to_image_data(svg.clone())).map_err(|error| format!("{error:#}"))
     };
     match kind {
-        Kind::Own(format) => by_gpui(format, bytes.to_vec()),
+        Kind::Own(format) => {
+            let bytes = image_size::to_decode(format, bytes.to_vec());
+            by_gpui(format, bytes.ok_or("it is too large, or does not say how large it is")?)
+        }
         Kind::Ico => match ico::largest(bytes).ok_or("it has no picture")? {
             ico::Picture::Ico(ico) => by_gpui(ImageFormat::Ico, ico),
             ico::Picture::Png(png) => by_gpui(ImageFormat::Png, png),

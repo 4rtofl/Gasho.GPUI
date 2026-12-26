@@ -4,10 +4,12 @@
 
 //! An image's pixels as gpui draws them: 8 bits each of blue, green, red and alpha, the colors not multiplied by it.
 
+use super::image_size;
+
 /// The longest side of an image drawn: a texture's on the GPU.
 pub(super) const MAX_SIDE: usize = 16_384;
-/// The most pixels of an image drawn, in 512 MB: as many as the images gpui reads itself may take.
-pub(super) const MAX_PIXELS: usize = 1 << 27;
+/// The most pixels of an image drawn, 4 bytes each: of as many as an image gpui reads itself may hold.
+pub(super) const MAX_PIXELS: usize = (image_size::MOST / 4) as usize;
 
 /// The longest side an image of `width` by `height` is drawn with where it is made smaller to fit in both.
 #[cfg(target_os = "macos")]

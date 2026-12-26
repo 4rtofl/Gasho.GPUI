@@ -16,6 +16,10 @@ const UNSAID: u16 = 2;
 const IDENTITY: u16 = 0;
 const YCGCO: u16 = 8;
 
+/// The most frames read of a picture: it has one for each of its layers, which are four at most, and may have others that
+/// are not seen.
+const MAX_FRAMES: usize = 8;
+
 pub(super) fn decode(bytes: &[u8]) -> Result<Pixels, String> {
     let said = |error| format!("{error:?}");
     // The parser takes a file whose main brand is AVIF's: it may be that of any image in boxes, with AVIF's after it.
@@ -51,6 +55,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Pixels, String> {
             whole(grid.output_width, width, columns),
             whole(grid.output_height, height, rows),
         )?;
+        // Each is read in whole, however little of it is in the picture.
+        let covered = pixels.width.next_multiple_of(width) * pixels.height.next_multiple_of(height);
+        if covered > MAX_PIXELS * 2 {
+            return Err("its tiles are far larger than it is".into());
+        }
         first.paint(coding, &mut pixels, (0, 0))?;
         for tile in 1..columns * rows {
             let at = (tile % columns * width, tile / columns * height);
@@ -182,16 +191,21 @@ fn kept(clean: &CleanAperture, pixels: &Pixels) -> Option<((usize, usize), (usiz
     Some((across, down))
 }
 
-/// The parts (OBUs) of `av1` that a picture is made of, up to where they break. The others, which say more of it, are
-/// left out: rav1d panics at a word of metadata with nothing in it (ITU-T T.35), and a panic of its does not come out of
-/// the C functions it is called by, but stops the app.
+/// The parts (OBUs) of `av1` that a picture is made of, up to where they break or are of more than [`MAX_FRAMES`]. The
+/// others, which say more of it, are left out: rav1d panics at a word of metadata with nothing in it (ITU-T T.35), and a
+/// panic of its does not come out of the C functions it is called by, but stops the app.
 pub(super) fn pictured(av1: &[u8]) -> Vec<u8> {
     let mut pictured = Vec::with_capacity(av1.len());
-    let mut rest = av1;
+    let (mut rest, mut frames) = (av1, 0);
     while let Some(length) = part_length(rest) {
         let (part, others) = rest.split_at(length);
+        let kind = (part[0] >> 3) & 0xf;
+        frames += usize::from(matches!(kind, 3 | 6));
+        if frames > MAX_FRAMES {
+            break;
+        }
         // The headers of the sequence and of the frame, the mark between two pictures, and the frame and its tiles.
-        if matches!((part[0] >> 3) & 0xf, 1..=4 | 6 | 7) {
+        if matches!(kind, 1..=4 | 6 | 7) {
             pictured.extend_from_slice(part);
         }
         rest = others;

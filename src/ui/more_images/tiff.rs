@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 #[cfg(not(target_os = "macos"))]
+use super::image_size;
+#[cfg(not(target_os = "macos"))]
 use super::pixels::{MAX_PIXELS, MAX_SIDE};
 
 /// `NewSubfileType`: what an image of the file is.
@@ -127,16 +129,17 @@ pub(super) fn left_multiplied(bytes: &[u8]) -> Result<bool, String> {
     let mut first = |tag| tiff.find_tag_unsigned_vec::<u16>(tag).ok()??.first().copied();
     let samples = first(Tag::SamplesPerPixel).unwrap_or(1);
 
-    // gpui makes room for all of it before it reads any, however large a broken file says it is, and then for its pixels,
-    // of 4 bytes each. So it does for a line of a tile, which may be wider than the image.
+    // gpui makes room for all of it, here of up to 8 bytes a pixel, before it reads any, however large a broken file says it
+    // is. So it does for a line of a tile, which may be wider than the image.
     let line = tile.map_or(width, |(tile, _)| tile.max(width)) as usize;
     let pixel = usize::from(samples) * usize::from(color.bit_depth()).div_ceil(8);
     let (side, pixels) = (line.max(height as usize), line.saturating_mul(height as usize));
-    if side > MAX_SIDE || pixels.saturating_mul(pixel.max(4)) > MAX_PIXELS * 4 {
+    if side > MAX_SIDE || pixels > MAX_PIXELS || pixels.saturating_mul(pixel) > MAX_PIXELS * 8 {
         return Err(format!("its size is {width} × {height}, its tiles' {tile:?}"));
     }
     // 2 where the bits of each byte are the other way round, but in a JPEG.
-    if first(Tag::FillOrder) == Some(2) && first(Tag::Compression) != Some(JPEG) {
+    let of_jpegs = first(Tag::Compression) == Some(JPEG);
+    if first(Tag::FillOrder) == Some(2) && !of_jpegs {
         return Err("gpui takes its bits the wrong way round".into());
     }
     // 2 where the samples of each kind are together, apart from the others.
@@ -156,5 +159,35 @@ pub(super) fn left_multiplied(bytes: &[u8]) -> Result<bool, String> {
         return Err("gpui mixes up its samples".into());
     }
     // Whether the first sample that is no color is an alpha that the colors are multiplied by.
-    Ok(first(Tag::ExtraSamples) == Some(1))
+    let multiplied = first(Tag::ExtraSamples) == Some(1);
+
+    // It reads all of the JPEG of each tile, or strip, however much larger than that it is, and as often as one is there.
+    if of_jpegs {
+        let (starts, lengths) = match tile {
+            Some(_) => (Tag::TileOffsets, Tag::TileByteCounts),
+            None => (Tag::StripOffsets, Tag::StripByteCounts),
+        };
+        let mut all = |tag| tiff.find_tag_unsigned_vec::<usize>(tag).map_err(why);
+        let (starts, lengths) = (all(starts)?.unwrap_or_default(), all(lengths)?.unwrap_or_default());
+        // What they have in common goes before each, without its end, and in the place of the start of each.
+        let tables = tiff.get_tag_u8_vec(Tag::JPEGTables).unwrap_or_default();
+        let start = if tables.is_empty() { 0 } else { 2 };
+        let common = &tables[..tables.len().saturating_sub(2)];
+
+        let read = (lengths.iter()).fold(0, |read: usize, &length| {
+            read.saturating_add(length).saturating_add(common.len())
+        });
+        let (width, height) = tiff.chunk_dimensions();
+        let fits = |(&at, &length): (&usize, &usize)| {
+            let jpeg = bytes.get(at..).unwrap_or_default();
+            let jpeg = jpeg[..length.min(jpeg.len())].get(start..).unwrap_or_default();
+            image_size::jpeg(&[common, jpeg].concat()).is_some_and(|(across, down)| {
+                across <= u64::from(width) && down <= u64::from(height) && across * down <= MAX_PIXELS as u64
+            })
+        };
+        if read > MAX_PIXELS * 4 || !starts.iter().zip(&lengths).all(fits) {
+            return Err("its JPEGs are larger than what they are of".into());
+        }
+    }
+    Ok(multiplied)
 }
