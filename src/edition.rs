@@ -59,3 +59,6 @@ mod this {
 }
 
 pub use this::*;
+
+#[allow(unused_imports)]
+use gasho_gpui_core::CANARY as _;

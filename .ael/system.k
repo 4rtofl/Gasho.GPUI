@@ -122,6 +122,7 @@ ael.Component("edition") {
     statement = "このビルドが Gasho か Gasho Canary かで決まる、名前・ID・アイコン・設定のファイル名を、定数として一か所に持つ。"
     description = "cargo の feature `canary` で選ぶ（src/edition.rs。4rtofl/Gasho.Epic#1016、docs/canary.md）。ライブラリのほかのファイルを使わない。local_config と platform が読むので、platform を使う screen_state には入れず、分けて置く。ui は `gasho_gpui::edition` で読む（component.library_crate）。trial の機能を持つかは src/trial.rs（component.screen_state）が答える。"
     parent = ref.component("library")
+    forbids = [ael.Forbid(ref.component("core")) {per = [ref.decision("crate_names_by_package")]}]
 }
 
 impl.Bind(ref.component("edition")) {
