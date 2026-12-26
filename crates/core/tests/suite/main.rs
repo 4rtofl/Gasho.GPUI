@@ -12,6 +12,7 @@ mod attachment;
 mod bulk_update;
 mod cloneable;
 mod config;
+mod connection_controller;
 mod dashboard;
 mod devices_cards;
 mod edition;
