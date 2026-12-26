@@ -160,7 +160,10 @@ mod canary {
     ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value + use<>) {
         let (url, next) = ws_hub(&["session.handoff"]);
         let (root, cx) = window(app, handoff(candidates), shares());
-        root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+        root.update(cx, |root, cx| {
+            root.path = Ok(crate::ui::home::tile_sort_tests::config_file());
+            connect_for_test(root, &url, cx);
+        });
         settle(&root, cx);
         (root, cx, next)
     }
