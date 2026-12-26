@@ -262,6 +262,56 @@ fn the_views_at_the_ends_leave_it_to_the_conversation_to_say_it_is_offline() {
     }
 }
 
+/// 4rtofl/Gasho.GPUI#853 (12): opened while the working server is away, before they were ever drawn, they leave it to
+/// the conversation too, and have no room; back, it draws them. Why else their part cannot draw them, they say.
+#[test]
+fn the_views_at_the_ends_never_drawn_leave_it_to_the_conversation_to_say_it_is_offline() {
+    for (place, shown) in [
+        ("replyCardEnd", "reply-card-end"),
+        ("conversationEnd", "conversation-end"),
+    ] {
+        let (written, mut app) = written();
+        let (root, cx, sent) = window(&mut app);
+        let stands = |connected: bool, daemon: Value, cx: &mut VisualTestContext| {
+            written.clear();
+            root.update(cx, |root, cx| {
+                let mut plugin = ok(place);
+                plugin["daemon"] = json!({"m1": daemon});
+                let machines = &mut root.live_mut().unwrap().machines;
+                machines.list[0].connected = connected;
+                machines.plugins = serde_json::from_value(json!([plugin])).unwrap();
+                root.plugin_views_changed(cx);
+            });
+            for _ in 0..3 {
+                redraw(&root, cx);
+            }
+        };
+        stands(false, json!({"state": "offline", "wasm": true}), cx);
+        let open = root.update(cx, |root, _| root.live_mut().unwrap().plugin_views.open.len());
+        assert_eq!(open, 1, "{place}: the view is open");
+        assert!(cx.debug_bounds(shown).is_none(), "{place}");
+        assert!(!written.says("つながっていないので"), "{place}");
+        assert!(cx.debug_bounds("offline-note").is_some(), "{place}");
+
+        stands(
+            true,
+            json!({"state": "failed", "error": "落ちました", "wasm": true}),
+            cx,
+        );
+        assert!(cx.debug_bounds(shown).is_some(), "{place}");
+        assert!(written.says("落ちました"), "{place}");
+        assert!(cx.debug_bounds("offline-note").is_none(), "{place}");
+
+        stands(false, json!({"state": "offline", "wasm": true}), cx);
+        assert!(cx.debug_bounds(shown).is_none(), "{place}");
+        stands(true, json!({"state": "running", "wasm": true}), cx);
+        draws(&root, &next(&sent), lines(2), cx);
+        redraw(&root, cx);
+        assert!(cx.debug_bounds(shown).is_some(), "{place}");
+        assert!(written.drew("続ける"), "{place}");
+    }
+}
+
 /// The conversation of s1 is a page at a time, its latest reply `lines` lines long by now: of none, it has not come.
 fn writes(root: &mut Root, lines: usize) {
     let transcript = &mut root.detail_mut().unwrap().transcript;
