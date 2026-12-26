@@ -94,16 +94,21 @@ pub fn render(
         .is_some_and(|(_, session)| session.profile == Some(SessionProfile::Chat));
     let body = match live.open_session() {
         None if detail.awaiting => note("セッションが始まるのを待っています…").into_any_element(),
-        None => div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(note("このセッションは終了しました"))
-            .child(
-                quiet_button("gone-close", "閉じる", true)
-                    .on_click(cx.listener(|this, _, _, cx| this.close_session(cx))),
-            )
-            .into_any_element(),
+        None => {
+            let ended = div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(note("このセッションは終了しました"))
+                .child(
+                    quiet_button("gone-close", "閉じる", true)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_session(cx))),
+                );
+            match super::trial::diagram_saved(detail) {
+                Some(said) => div().child(said).child(ended).into_any_element(),
+                None => ended.into_any_element(),
+            }
+        }
         Some((machine, session)) => {
             let catalog = pickers::catalog_of(machine, session);
             let buttons = Buttons::of(

@@ -12,6 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use gasho_gpui::image_view::{Point, Size, fit_scale};
 use gasho_gpui::markdown::is_mermaid;
@@ -36,7 +37,7 @@ use super::super::tooltip;
 use super::super::{Detail, Root, SidePanel};
 use super::diagram::{self, Drawing, Reading, Saved, read_apart};
 use super::mermaid::GROUND;
-use super::views::only_text;
+use super::views::{only_text, outcome};
 
 /// What a diagram that is no file is called.
 const NAME: &str = "Mermaid の図";
@@ -61,6 +62,8 @@ pub(super) struct Fences {
     /// Those shown as their text.
     sources: HashSet<Fence>,
     saving: bool,
+    /// What the conversation says came of saving a diagram.
+    said: Option<Saved>,
     /// Those drawn since [`hold`] was last asked for.
     laid: RefCell<HashMap<Fence, Laid>>,
 }
@@ -343,6 +346,12 @@ fn drawn(
     (body, tools(fence, source, drawing, !fences.saving, md))
 }
 
+/// What the conversation of `detail` says came of saving a diagram.
+pub(in crate::ui) fn saved(detail: &Detail) -> Option<AnyElement> {
+    let said = detail.file_viewing.fences.said.as_ref()?;
+    Some(outcome(said).into_any_element())
+}
+
 /// Keeps what is read of a text where it is as a block above it, or one it is in, is shown another way: drawn before
 /// what `within` scrolls, which the blocks of `detail` drawn last are in, for it to be placed there in the same frame.
 /// Without that, it is the whole conversation, which is also left at its end as one is read, and gets where it glides to.
@@ -352,8 +361,10 @@ pub(in crate::ui) fn hold(detail: &Detail, within: Option<&ScrollHandle>) -> Any
     let at_end = whole && detail.near_end();
     let glide = whole.then(|| (detail.glide.clone(), detail.jumping));
     let scroll = within.unwrap_or(&detail.scroll).clone();
+    let (gliding, glided) = (detail.glide.clone(), scroll.clone());
     canvas(
-        move |_, window, _| {
+        move |_, window, cx| {
+            let time = cx.background_executor().now();
             let places: HashMap<Fence, Place> = laid
                 .into_iter()
                 .filter_map(|(fence, (shown, layout))| {
@@ -364,29 +375,36 @@ pub(in crate::ui) fn hold(detail: &Detail, within: Option<&ScrollHandle>) -> Any
                 .collect();
             window.with_global_id("diagrams".into(), |id, window| {
                 window.with_element_state(id, |last: Option<HashMap<Fence, Place>>, _| {
-                    if let Some(last) = last {
-                        let glide = glide.as_ref().map(|(glide, jumping)| (&**glide, *jumping));
-                        keep_in_place(&last, &places, &scroll, at_end, glide);
-                    }
-                    ((), places)
-                });
-            });
+                    let glide = glide.as_ref().map(|(glide, jumping)| (&**glide, *jumping));
+                    let is_going_on =
+                        last.is_some_and(|last| keep_in_place(&last, &places, &scroll, at_end, glide, time));
+                    (is_going_on, places)
+                })
+            })
         },
-        |_, (), _, _| {},
+        move |_, is_going_on, _, cx| {
+            // The text placed since may end before where it was put: it is at its end then, which is no reason to stop.
+            if is_going_on && let Some(glide) = gliding.get() {
+                let time = cx.background_executor().now();
+                gliding.set(Some(glide.go_on(glided.offset().y, glide.to(), time)));
+            }
+        },
     )
     .absolute()
     .size_0()
     .into_any_element()
 }
 
-/// `glide` is what the text glides by, to a message at its top or else (`false`) to its end.
+/// `glide` is what the text glides by at `time`, to a message at its top or else (`false`) to its end. Whether it goes on
+/// to another place.
 fn keep_in_place(
     last: &HashMap<Fence, Place>,
     now: &HashMap<Fence, Place>,
     scroll: &ScrollHandle,
     at_end: bool,
     glide: Option<(&Cell<Option<Glide>>, bool)>,
-) {
+    time: Instant,
+) -> bool {
     let changed: Vec<(&Place, &Place)> = last
         .iter()
         .filter_map(|(fence, last)| Some((last, now.get(fence)?)))
@@ -394,7 +412,7 @@ fn keep_in_place(
         .collect();
     if at_end && changed.iter().any(|(last, _)| last.shown == Shown::Asked) {
         scroll.scroll_to_bottom();
-        return;
+        return false;
     }
     let (view, mut offset) = (scroll.bounds(), scroll.offset());
     // The lowest one that begins above `y` of the text: what is under it went as far as its end did.
@@ -407,13 +425,16 @@ fn keep_in_place(
         offset.y = (last.bottom + offset.y).min(view.bottom()) - now.bottom;
         scroll.set_offset(offset);
     }
-    if let Some((glide, jumping)) = glide
+    if !changed.is_empty()
+        && let Some((glide, jumping)) = glide
         && let Some(gliding) = glide.get()
     {
         let edge = if jumping { view.top() } else { view.bottom() };
         let by = above(edge - gliding.to()).map_or(px(0.), |(last, now)| now.bottom - last.bottom);
-        glide.set(Some(gliding.go_on(offset.y, gliding.to() - by)));
+        glide.set(Some(gliding.go_on(offset.y, gliding.to() - by, time)));
+        return true;
     }
+    false
 }
 
 /// The text a diagram is drawn from, for what is picked across the diagram to have it when it is copied.
@@ -596,9 +617,15 @@ impl Root {
     /// before is said no more.
     pub(super) fn saving_diagram(&mut self, in_panel: bool, cx: &mut Context<Self>) {
         self.files.view.saved = None;
-        if !in_panel && let Some(detail) = self.detail_mut() {
-            detail.error = None;
-            detail.notice = None;
+        if let Some(detail) = self.detail_mut() {
+            let before = detail.file_viewing.fences.said.take();
+            let before = before.map(|said| said.unwrap_or_else(|why| why));
+            for said in [&mut detail.error, &mut detail.notice] {
+                // What is said of something else stays by the panel, which says what comes of this one.
+                if !in_panel || *said == before {
+                    *said = None;
+                }
+            }
         }
         cx.notify();
     }
@@ -621,6 +648,7 @@ impl Root {
             if let Some(viewer) = viewer {
                 viewer.pressed = true;
             }
+            detail.file_viewing.fences.said = Some(saved.clone());
             (detail.notice, detail.error) = match saved {
                 Ok(said) => (Some(said), None),
                 Err(said) => (None, Some(said)),

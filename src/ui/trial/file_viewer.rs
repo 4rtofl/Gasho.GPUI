@@ -115,6 +115,11 @@ pub(in crate::ui) fn diagram(
     viewer::render_fence(key, lang, code, open, md, path)
 }
 
+/// What came of saving a diagram, for a session that ended to say: the message box, which says it otherwise, is not there.
+pub(in crate::ui) fn diagram_saved(detail: &Detail) -> Option<AnyElement> {
+    viewer::diagram_saved(detail)
+}
+
 /// Before what `within` scrolls, once the texts in it are made, or without that, before the whole conversation: what is
 /// read of them stays where it is as a diagram takes the place of its text.
 pub(in crate::ui) fn hold_text(detail: &Detail, within: Option<&ScrollHandle>) -> Option<AnyElement> {

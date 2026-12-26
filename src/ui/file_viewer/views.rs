@@ -71,6 +71,20 @@ impl View {
     }
 }
 
+/// What came of saving a diagram.
+pub(super) fn outcome(saved: &Saved) -> Div {
+    let (said, color) = match saved {
+        Ok(said) => (said, MUTED_FG()),
+        Err(said) => (said, rgb(RED_400)),
+    };
+    div()
+        .debug_selector(|| "diagram-saved".into())
+        .flex_none()
+        .tw_text_xs()
+        .text_color(color)
+        .child(said.clone())
+}
+
 /// Why a text is shown only as one, over it.
 pub(super) fn only_text(why: &SharedString) -> Div {
     let selector = format!("file-only-text {why}");
@@ -239,22 +253,7 @@ impl PanelView {
     /// What came of saving a diagram, under the file at `path`.
     pub(in crate::ui) fn said(&self, path: &str) -> Option<AnyElement> {
         let (_, saved) = self.saved.as_ref().filter(|(of, _)| of == path)?;
-        let (said, color) = match saved {
-            Ok(said) => (said, MUTED_FG()),
-            Err(said) => (said, rgb(RED_400)),
-        };
-        Some(
-            div()
-                .debug_selector(|| "diagram-saved".into())
-                .flex_none()
-                .px_4()
-                .py_2()
-                .border_t_1()
-                .border_color(border())
-                .tw_text_xs()
-                .text_color(color)
-                .child(said.clone())
-                .into_any_element(),
-        )
+        let said = outcome(saved).px_4().py_2().border_t_1().border_color(border());
+        Some(said.into_any_element())
     }
 }

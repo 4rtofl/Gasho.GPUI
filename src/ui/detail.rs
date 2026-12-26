@@ -927,11 +927,14 @@ impl Glide {
         self.to
     }
 
-    /// What is above it, or on its way, is of another height: it goes on from `at`, where the transcript is put, `to`
-    /// where that is now.
-    pub(super) fn go_on(self, at: Pixels, to: Pixels) -> Self {
+    /// What is above where it goes to got another height: it goes on from `at`, where the transcript is put at `now`, `to`
+    /// where that is by then, in the time it has left.
+    pub(super) fn go_on(self, at: Pixels, to: Pixels, now: Instant) -> Self {
+        let elapsed = now.saturating_duration_since(self.start).min(self.duration);
+        let along = GLIDE_EASE.at(elapsed.as_secs_f32() / self.duration.as_secs_f32());
         Self {
-            from: self.from + (at - self.put),
+            // As if it had come from there all along.
+            from: to + (at - to) / (1. - along).max(1e-3),
             to,
             put: at,
             ..self
