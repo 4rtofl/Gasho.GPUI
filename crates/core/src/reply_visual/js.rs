@@ -9,28 +9,21 @@
 //! The part of gasho-daemon's `daemon/src/js.rs` its `visuals/check.rs` uses, copied at 4rtofl/Gasho.Daemon@7593806.
 use serde_json::Value;
 
-/// A blank as JavaScript's `\s` and `trim()` take it (WhiteSpace and LineTerminator).
-pub(super) fn is_space(c: char) -> bool {
-    matches!(
-        c,
-        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}'
-    )
-}
+use crate::markdown::js_space;
 
 /// `s.trim()`.
 pub(super) fn trim(s: &str) -> &str {
-    s.trim_matches(is_space)
+    s.trim_matches(js_space)
 }
 
 /// `s.trimStart()`.
 pub(super) fn trim_start(s: &str) -> &str {
-    s.trim_start_matches(is_space)
+    s.trim_start_matches(js_space)
 }
 
 /// `s.trimEnd()`.
 pub(super) fn trim_end(s: &str) -> &str {
-    s.trim_end_matches(is_space)
+    s.trim_end_matches(js_space)
 }
 
 /// `Number.prototype.toString()` of a finite number (Number::toString of ECMAScript).

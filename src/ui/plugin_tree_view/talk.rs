@@ -775,7 +775,7 @@ impl Drawing {
             },
         });
         let shown: Vec<_> = shown.collect();
-        if by_person(entry) {
+        if entry.sent_by_person() {
             return bubble(shown, self.scale).into_any_element();
         }
         div()
@@ -1110,12 +1110,6 @@ impl Talk {
     fn key(&self, at: usize, which: impl std::fmt::Display) -> String {
         format!("{}.{which}", self.transcript.start + at as u64)
     }
-}
-
-/// Whether the person said `entry`: the results of the agent's calls are the user's too, in the conversation.
-fn by_person(entry: &TranscriptEntry) -> bool {
-    let results = (entry.blocks.iter()).all(|block| matches!(block, TranscriptBlock::ToolResult { .. }));
-    entry.role == TranscriptRole::User && !entry.is_sidechain && !results
 }
 
 #[cfg(test)]

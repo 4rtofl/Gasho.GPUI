@@ -7,6 +7,8 @@
 
 use std::borrow::Cow;
 
+pub use crate::version::daemon_at_least;
+
 use crate::i18n;
 
 /// Why `name` cannot be the name of a new folder, or `None`. A name, not a path: one folder at a time.
@@ -148,18 +150,6 @@ pub fn folder_choices(trusted: &[String], made: &[String], with_holders: bool) -
     all.sort();
     all.dedup();
     all
-}
-
-/// Whether gasho-daemon's version is at least `major.minor` (it makes folders and clones from 0.10.0 on).
-pub fn daemon_at_least(version: Option<&str>, major: u64, minor: u64) -> bool {
-    let Some(version) = version else {
-        return false;
-    };
-    let mut parts = version.split(['.', '-', '+']).map(|p| p.parse::<u64>().ok());
-    match (parts.next().flatten(), parts.next().flatten()) {
-        (Some(a), Some(b)) => (a, b) >= (major, minor),
-        _ => false,
-    }
 }
 
 /// A repository to clone: what `gh repo clone` is given, how the clone palette names it, and the folder it goes into by
