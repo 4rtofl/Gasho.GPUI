@@ -121,6 +121,10 @@ pub enum ClientToHub {
         /// [`MachineInfo::features`] has "fast": an older gasho-daemon refuses what it does not know.
         #[serde(skip_serializing_if = "Option::is_none")]
         fast: Option<bool>,
+        /// Whether the agent is told, from this input on, to simplify its replies (4rtofl/Gasho.Epic#1460): as it was
+        /// when absent. Sent only to an agent whose [`AgentInfo::operations`] has "simplify".
+        #[serde(skip_serializing_if = "Option::is_none")]
+        simplify: Option<bool>,
         /// For a session of an agent that lists its models ([`AgentInfo::models`]): one of them (its `id`), and one of
         /// that model's `efforts`, for this reply and the next ones.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1112,7 +1116,8 @@ pub struct MachineInfo {
     pub model_catalog: Option<Vec<CatalogModel>>,
     #[serde(default)]
     pub claude_subscription_type: Option<String>,
-    /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "fast", "files").
+    /// What gasho-daemon can switch or carry with an input ("model", "effort", "ultracode", "fast", "files",
+    /// "simplify").
     #[serde(default, deserialize_with = "null_as_default")]
     pub features: Vec<String>,
     /// Whether it ends the Claude Codes started outside Gasho (`session.end`).
@@ -1340,7 +1345,7 @@ pub struct AgentInfo {
     #[serde(default)]
     pub can_launch: bool,
     /// What its sessions can do ("model", "effort", "ultracode", "fast", "files", "fork", "background", "skills",
-    /// "shell").
+    /// "shell", "simplify").
     /// Absent from a gasho-daemon that does not tell.
     #[serde(default)]
     pub operations: Option<Vec<String>>,
@@ -2254,6 +2259,9 @@ pub struct SessionInfo {
     /// Claude Code's Fast is on, for this session.
     #[serde(default, deserialize_with = "null_as_default")]
     pub fast: bool,
+    /// The agent is told to simplify its replies (`session.input`'s `simplify`). Absent while it is not.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub simplify: bool,
     /// Whether the session runs in the Cyber Verification Program: absent where its account is not set as in it and
     /// Claude Code has not said (4rtofl/Gasho.Epic#1069).
     #[serde(default)]

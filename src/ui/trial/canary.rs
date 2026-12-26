@@ -20,9 +20,11 @@ use super::super::dialogs::Menu;
 use super::super::g2rusl;
 use super::super::input::TextInput;
 use super::super::markdown_view::{Md, Reply};
+use super::super::pickers::Switch;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
+use super::super::simplify;
 use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, slash_commands, week_pace};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
@@ -242,4 +244,14 @@ pub(in crate::ui) fn card_answered(
     cx: &mut Context<Root>,
 ) {
     g2rusl::sent(root, session, card, error, cx);
+}
+
+/// 「回答を簡略化」 in the menu of the message box's tools (g2rusl), with what is `picked` for the next message, where the
+/// session's agent takes it.
+pub(in crate::ui) fn simplify_switch(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    picked: Option<bool>,
+) -> Option<Switch> {
+    simplify::switch(machine, session, picked)
 }

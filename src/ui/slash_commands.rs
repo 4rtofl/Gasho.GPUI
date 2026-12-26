@@ -54,7 +54,8 @@ impl<'a> Command<'a> {
             Self::Effort(_) => Some(("effort", " Effort を切り替えられません。")),
             Self::Tool(Tool::Ultracode, _) => Some(("ultracode", " Ultracode を使えません。")),
             Self::Tool(Tool::Fast, _) => Some(("fast", " Fast を使えません。")),
-            Self::Usage => None,
+            // No command switches 「回答を簡略化」: it has its row in the menu of the tools alone.
+            Self::Tool(Tool::Simplify, _) | Self::Usage => None,
         }
     }
 }

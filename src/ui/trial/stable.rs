@@ -22,6 +22,7 @@ use super::super::conversation_pick::Path;
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::markdown_view::{Md, Reply};
+use super::super::pickers::Switch;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
@@ -212,4 +213,9 @@ pub(in crate::ui) fn card_answered(
     _error: Option<&str>,
     _: &mut Context<Root>,
 ) {
+}
+
+/// The replies are never asked to be simpler (no g2rusl), whatever the session's agent takes.
+pub(in crate::ui) fn simplify_switch(_: &MachineInfo, _: &SessionInfo, _picked: Option<bool>) -> Option<Switch> {
+    None
 }

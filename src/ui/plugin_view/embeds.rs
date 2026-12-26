@@ -533,6 +533,7 @@ impl Root {
                         effort: None,
                         ultracode: None,
                         fast: None,
+                        simplify: None,
                         agent_model: None,
                         agent_effort: None,
                         files: None,
