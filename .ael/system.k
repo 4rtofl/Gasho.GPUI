@@ -193,6 +193,7 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("crates/core/src/slash.rs")
         impl.glob("crates/core/src/state.rs")
         impl.glob("crates/core/src/terminal.rs")
+        impl.glob("crates/core/src/terminal_controller.rs")
         impl.glob("crates/core/src/transcript_group.rs")
         impl.glob("crates/core/src/trial.rs")
         impl.glob("crates/core/src/trial/**")
