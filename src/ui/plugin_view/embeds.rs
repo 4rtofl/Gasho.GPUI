@@ -508,9 +508,7 @@ impl PluginView {
         }
         // Or it waits for a view to have that box again.
         drop(kept);
-        if !self.writing.has(&from.session) {
-            self.writing.put(&from.session, text);
-        }
+        self.writing.put_back(&from.session, text);
         Some(not_sent(result))
     }
 
@@ -679,6 +677,25 @@ pub(super) fn let_go(kept: &Kept, tree: Option<&Tree>) -> bool {
 }
 
 impl Views {
+    /// `text`, sent to the session `of` from a view closed since, was not taken: it is in the message box of that session
+    /// a view shows by now, unless something else is being written there; or it waits for one.
+    fn put_back(&self, of: &SessionRef, text: &str, cx: &mut App) {
+        let boxes: Vec<_> = (self.all())
+            .filter_map(|view| {
+                let talk = view.read(cx).kept.talk.borrow();
+                let talk = talk.as_ref().filter(|talk| talk.session == *of)?;
+                talk.input.clone()
+            })
+            .collect();
+        if boxes.iter().any(|input| !input.read(cx).text().is_empty()) {
+            return;
+        }
+        match boxes.first() {
+            Some(input) => input.update(cx, |input, cx| input.set_text(text, cx)),
+            None => self.writing.put_back(of, text),
+        }
+    }
+
     /// The terminals in the views, and their focus.
     pub(in crate::ui) fn terminals(&self) -> impl Iterator<Item = (&Entity<terminal::Panel>, &FocusHandle)> {
         (self.open.values())
@@ -993,8 +1010,11 @@ impl Root {
                 }
                 why
             }),
-            // The view is closed.
-            None => (sent.message.is_some() && !result.ok).then(|| not_sent(result)),
+            // The view is closed: the message is back in the box of its session as if it were not.
+            None => (sent.message.as_ref()).filter(|_| !result.ok).map(|message| {
+                live.plugin_views.put_back(&sent.from.session, &message.text, cx);
+                not_sent(result)
+            }),
         };
         if let Some(why) = why {
             let name = plugin(live, &sent.plugin).map_or(sent.plugin.as_str(), PluginInfo::name);

@@ -40,9 +40,9 @@ impl Writing {
         self.0.borrow_mut().remove(&key(of))
     }
 
-    /// Whether something waits for a box of the session `of`.
-    pub(super) fn has(&self, of: &SessionRef) -> bool {
-        self.0.borrow().contains_key(&key(of))
+    /// `text` was sent to the session `of` and not taken: it waits, unless something written since does already.
+    pub(super) fn put_back(&self, of: &SessionRef, text: &str) {
+        self.0.borrow_mut().entry(key(of)).or_insert_with(|| text.to_owned());
     }
 
     /// The session `from` goes on as `to` (`/clear`).
