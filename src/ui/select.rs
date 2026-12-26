@@ -6,7 +6,8 @@
 //! them under it when pressed, or with Enter, Space or Alt+↓. Closed, ↑/↓ pick the option before or after the one picked,
 //! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc or a press
 //! outside closes the list. An option that is not enabled is shown but not picked. gasho-web's settings draw it as
-//! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it.
+//! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it. Where it does not fit
+//! under the field, it is moved up into the window, over the field.
 
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
@@ -285,38 +286,41 @@ impl RenderOnce for Select {
                         }
                     })
             });
-            deferred(touch::fit(
-                div()
-                    .id("list")
-                    .debug_selector({
-                        let id = id.clone();
-                        move || format!("{id}-list")
-                    })
-                    .occlude()
-                    .absolute()
-                    .top_full()
-                    .left_0()
-                    .w_full()
-                    .mt_1()
-                    .max_h(touch::at_most(320., 16.))
-                    .scroll_down()
-                    .p_1()
-                    .flex()
-                    .flex_col()
-                    .rounded(px(RADIUS_LG))
-                    .border_1()
-                    .border_color(border())
-                    .bg(BACKGROUND())
-                    .shadow(TwShadow::Lg.layers())
-                    .tw_text_sm()
-                    .on_mouse_down_out({
-                        let closing = closing.clone();
-                        move |_, _, cx| closing(cx)
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .children(options),
-                8.,
-            ))
+            deferred(
+                touch::fit(
+                    div()
+                        .id("list")
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("{id}-list")
+                        })
+                        .occlude()
+                        .absolute()
+                        .top_full()
+                        .left_0()
+                        .w_full()
+                        .mt_1()
+                        .max_h(touch::at_most(320., 16.))
+                        .scroll_down()
+                        .p_1()
+                        .flex()
+                        .flex_col()
+                        .rounded(px(RADIUS_LG))
+                        .border_1()
+                        .border_color(border())
+                        .bg(BACKGROUND())
+                        .shadow(TwShadow::Lg.layers())
+                        .tw_text_sm()
+                        .on_mouse_down_out({
+                            let closing = closing.clone();
+                            move |_, _, cx| closing(cx)
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .children(options),
+                    8.,
+                )
+                .anywhere(),
+            )
             .with_priority(MENU_PRIORITY)
         });
         div().id(self.id).relative().w_full().child(field).children(list)
@@ -336,7 +340,10 @@ pub(super) fn select(
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Context, Entity, Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{
+        Bounds, Context, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
+        size,
+    };
 
     use super::*;
 
@@ -345,6 +352,10 @@ mod tests {
         focus: FocusHandle,
         selected: Option<usize>,
         picked: Vec<usize>,
+        /// How far down the window it is.
+        top: Pixels,
+        /// How many options there are after d.
+        more: usize,
     }
 
     impl Render for Field {
@@ -358,16 +369,20 @@ mod tests {
                 })
                 .ok();
             });
-            let options = vec![
+            let mut options = vec![
                 SelectOption::new("a"),
                 SelectOption::new("b").disabled(),
                 SelectOption::new("c"),
                 SelectOption::new("d"),
             ];
-            div()
-                .size_full()
-                .p_4()
-                .child(select("s", self.focus.clone(), options, self.selected, Some(pick)))
+            options.extend((0..self.more).map(|i| SelectOption::new(format!("{i}"))));
+            div().size_full().p_4().pt(self.top).child(select(
+                "s",
+                self.focus.clone(),
+                options,
+                self.selected,
+                Some(pick),
+            ))
         }
     }
 
@@ -376,10 +391,40 @@ mod tests {
             focus: cx.focus_handle(),
             selected: Some(0),
             picked: Vec::new(),
+            top: px(16.),
+            more: 0,
         });
         cx.update(|window, cx| window.focus(&field.read(cx).focus.clone(), cx));
         cx.run_until_parked();
         (field, cx)
+    }
+
+    /// `selector` pressed with the mouse.
+    fn click(field: &Entity<Field>, cx: &mut VisualTestContext, selector: &'static str) {
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is not drawn"));
+        cx.simulate_click(at.center(), Modifiers::none());
+        field.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+
+    /// The smallest window the app has (`window_min_size`), with the field `top` down it and `more` options after d, its
+    /// list opened by a press: the field, and the list.
+    fn opened_at(
+        field: &Entity<Field>,
+        cx: &mut VisualTestContext,
+        top: f32,
+        more: usize,
+    ) -> (Bounds<Pixels>, Bounds<Pixels>) {
+        cx.simulate_resize(size(px(720.), px(480.)));
+        field.update(cx, |field, cx| {
+            (field.top, field.more) = (px(top), more);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        click(field, cx, "s-field");
+        (cx.debug_bounds("s-field").unwrap(), cx.debug_bounds("s-list").unwrap())
     }
 
     /// `keys` pressed and let go one after another, as GPUI clicks what has the focus as Enter and Space are let go.
@@ -426,28 +471,94 @@ mod tests {
     #[gpui::test]
     fn a_press_opens_the_list_under_it_and_picks_an_option_in_it(app: &mut TestAppContext) {
         let (field, cx) = field(app);
-        let click = |cx: &mut VisualTestContext, selector: &'static str| {
-            let at = cx
-                .debug_bounds(selector)
-                .unwrap_or_else(|| panic!("{selector} is not drawn"));
-            cx.simulate_click(at.center(), Modifiers::none());
-            field.update(cx, |_, cx| cx.notify());
-            cx.run_until_parked();
-        };
-        click(cx, "s-field");
+        click(&field, cx, "s-field");
         let (shown, list) = (cx.debug_bounds("s-field").unwrap(), cx.debug_bounds("s-list").unwrap());
         assert!(
             list.top() > shown.bottom() && list.left() == shown.left(),
             "{list:?} under {shown:?}"
         );
-        click(cx, "s-option-1");
+        click(&field, cx, "s-option-1");
         assert!(cx.debug_bounds("s-list").is_some(), "kept open");
-        click(cx, "s-option-2");
+        click(&field, cx, "s-option-2");
         assert_eq!(field.read_with(cx, |field, _| field.picked.clone()), [2]);
         assert!(cx.debug_bounds("s-list").is_none());
-        click(cx, "s-field");
+        click(&field, cx, "s-field");
         cx.simulate_click(gpui::point(px(1.), px(1.)), Modifiers::none());
         cx.run_until_parked();
         assert!(cx.debug_bounds("s-list").is_none(), "closed by a press outside");
+    }
+
+    // 4rtofl/Gasho.GPUI#952, 完了の条件 1. At 300 the list does not fit over the field either.
+    #[gpui::test]
+    fn the_list_is_whole_in_the_window_where_it_does_not_fit_under_the_field(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        for top in [140., 300., 440.] {
+            let (shown, list) = opened_at(&field, cx, top, 20);
+            assert_eq!(
+                (list.left(), list.size.width),
+                (shown.left(), shown.size.width),
+                "{top}"
+            );
+            assert_eq!((list.bottom(), list.size.height), (px(480. - 8.), px(320.)), "{top}");
+            press(&field, cx, "escape");
+        }
+    }
+
+    // 完了の条件 2: the last option, which the list scrolls to, is picked by the mouse and by the keys.
+    #[gpui::test]
+    fn the_last_option_is_picked_where_the_list_does_not_fit_under_the_field(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        let (_, list) = opened_at(&field, cx, 440., 20);
+        cx.simulate_event(ScrollEvent {
+            position: list.center(),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+            ..Default::default()
+        });
+        field.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let last = cx.debug_bounds("s-option-23").expect("the last option");
+        assert!(
+            last.top() >= list.top() && last.bottom() <= list.bottom() && last.bottom() <= px(480.),
+            "{last:?} in {list:?}"
+        );
+        click(&field, cx, "s-option-23");
+        assert_eq!(press(&field, cx, "home"), (vec![23, 0], false));
+
+        let (_, list) = opened_at(&field, cx, 440., 20);
+        assert!(list.bottom() <= px(480.), "{list:?}");
+        assert_eq!(press(&field, cx, "end enter"), (vec![23, 0, 23], false));
+    }
+
+    // Moved over the field, the list comes under the pointer: the press that opened it picks nothing there.
+    #[gpui::test]
+    fn the_press_that_opens_the_list_over_the_field_picks_nothing(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        opened_at(&field, cx, 440., 20);
+        press(&field, cx, "escape");
+        let at = cx.debug_bounds("s-field").unwrap().center();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        field.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        field.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let list = cx.debug_bounds("s-list").expect("the list is open");
+        assert!(list.contains(&at), "{list:?} over {at:?}");
+        assert!(field.read_with(cx, |field, _| field.picked.is_empty()));
+    }
+
+    // 完了の条件 3: a list that fits under the field is right under it, however low the field is.
+    #[gpui::test]
+    fn the_list_is_right_under_the_field_where_it_fits_there(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        for (top, more) in [(16., 20), (110., 20), (290., 0)] {
+            let (shown, list) = opened_at(&field, cx, top, more);
+            assert_eq!(
+                (list.left(), list.top(), list.size.width),
+                (shown.left(), shown.bottom() + px(4.), shown.size.width),
+                "{top}"
+            );
+            press(&field, cx, "escape");
+        }
     }
 }
