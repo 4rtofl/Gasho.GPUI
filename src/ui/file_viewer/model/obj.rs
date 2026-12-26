@@ -118,7 +118,8 @@ fn goes_back([a, b, c]: [[f64; 3]; 3]) -> bool {
     let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|axis| a[axis] * b[axis]).sum::<f64>();
     let (there, back) = (way(a, b), way(b, c));
     let along = dot(there, back);
-    along <= 0. && dot(there, there) * dot(back, back) <= along * along * (1. + 1e-12)
+    // Their squares, multiplied, would be 0 for what is small enough.
+    along <= 0. && dot(there, there).sqrt() * dot(back, back).sqrt() <= -along * (1. + 5e-13)
 }
 
 /// The triangles of a face, by the numbers of its corners. One of more than three corners may turn inward, as an L does:

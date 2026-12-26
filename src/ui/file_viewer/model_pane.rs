@@ -27,7 +27,7 @@ use super::super::tooltip;
 use super::super::{Detail, Root};
 use super::Stage;
 use super::model::Model;
-use super::model::draw::{Depths, Frame, View, draw};
+use super::model::draw::{Depths, Frame, Held, View, draw};
 
 /// A model of more triangles is drawn with no more pixels than the window's as it is moved, whatever the screen's.
 const MANY: usize = 100_000;
@@ -87,8 +87,8 @@ pub(super) struct ModelPane {
     pub(super) view: View,
     /// The box, as last laid out, and how many of the screen's pixels one of the window's takes.
     stage: Option<(Bounds<Pixels>, f32)>,
-    /// Where the pointer was as the model is dragged.
-    drag: Option<Point<Pixels>>,
+    /// Where the pointer was as the model is dragged, and what it holds.
+    drag: Option<(Point<Pixels>, Held)>,
     /// How far apart the fingers that pinch are, to how far they were at first.
     pinched: f32,
     drawn: Option<Drawn>,
@@ -111,6 +111,12 @@ fn length(length: f64) -> String {
         return digits;
     }
     digits.trim_end_matches('0').trim_end_matches('.').into()
+}
+
+/// How far `at`, in the window, is from the middle of `bounds`, and how large they are.
+fn in_box(bounds: Bounds<Pixels>, at: Point<Pixels>) -> ([f32; 2], [f32; 2]) {
+    let (at, size) = (at - bounds.center(), bounds.size);
+    ([at.x.into(), at.y.into()], [size.width.into(), size.height.into()])
 }
 
 impl ModelPane {
@@ -317,7 +323,14 @@ impl ModelPane {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.change_viewed_model(cx, |pane| pane.drag = Some(event.position));
+                    this.change_viewed_model(cx, |pane| {
+                        let Some((bounds, _)) = pane.stage else {
+                            return;
+                        };
+                        let (at, size) = in_box(bounds, event.position);
+                        let depths = pane.drawn.as_ref().map(|drawn| &drawn.depths);
+                        pane.drag = Some((event.position, pane.view.held(at, size, depths)));
+                    });
                 }),
             )
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
@@ -431,7 +444,7 @@ impl Root {
     }
 
     fn drag_viewed_model(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(last) = self.viewed_model().and_then(|pane| pane.drag) else {
+        let Some((last, held)) = self.viewed_model().and_then(|pane| pane.drag) else {
             return;
         };
         // macOS tells where the pointer is again and again as the button is held.
@@ -443,9 +456,9 @@ impl Root {
             if event.pressed_button != Some(MouseButton::Left) {
                 pane.drag = None;
             } else {
-                pane.drag = Some(event.position);
+                pane.drag = Some((event.position, held));
                 let by = event.position - last;
-                pane.view = pane.view.turned([by.x.into(), by.y.into()]);
+                pane.view = (pane.view).turned_about([by.x.into(), by.y.into()], &held, pane.model.half());
             }
         });
     }
@@ -458,13 +471,17 @@ impl Root {
         let Some((bounds, _)) = pane.stage else {
             return;
         };
-        let at = at - bounds.center();
-        let size = [bounds.size.width.into(), bounds.size.height.into()];
-        let depths = pane.drawn.as_ref().map(|drawn| &drawn.depths);
-        let view = (pane.view).zoomed(factor, [at.x.into(), at.y.into()], size, pane.model.half(), depths);
+        let (at, size) = in_box(bounds, at);
+        let view = pane.view.zoomed(factor, at, size, pane.model.half());
         // The wheel may have turned to the side alone.
         if view != pane.view {
-            self.change_viewed_model(cx, |pane| pane.view = view);
+            self.change_viewed_model(cx, |pane| {
+                pane.view = view;
+                // What is held as it is zoomed is seen elsewhere from then on.
+                if let Some((_, held)) = &mut pane.drag {
+                    *held = held.seen_as(&view);
+                }
+            });
         }
     }
 

@@ -39,7 +39,7 @@ pub(in crate::ui::file_viewer) struct View {
     yaw: f32,
     pitch: f32,
     zoom: f32,
-    /// The place in it that is in the middle of the box, about which it is turned.
+    /// The place in it that is in the middle of the box. Of those behind one another there, it is the nearest it may be.
     about: [f32; 3],
 }
 
@@ -98,49 +98,59 @@ impl View {
         }
     }
 
+    /// Turned by a drag of so many pixels while what is `held` stays where it is seen, as far as the model, which reaches
+    /// `half` from its middle along each axis, does not leave the box.
+    pub(in crate::ui::file_viewer) fn turned_about(self, by: [f32; 2], held: &Held, half: [f32; 3]) -> Self {
+        let view = self.turned(by);
+        let ways = view.ways();
+        let from_there = |axis: usize| (0..3).map(|way| ways[way][axis] * held.seen[way]).sum::<f32>();
+        view.with_middle(from_fn(|axis| held.place[axis] - from_there(axis)), half)
+    }
+
+    /// What a press at `at` holds, so far to the right of the middle of a box of `size` and down from it: what the picture
+    /// that is there, of the `depths`, has at that place, or else in its middle. Where neither is anything, the model is
+    /// turned about what is as near as its own middle.
+    pub(in crate::ui::file_viewer) fn held(&self, at: [f32; 2], size: [f32; 2], depths: Option<&Depths>) -> Held {
+        let seen = depths.and_then(|depths| [at, [0.; 2]].into_iter().find_map(|at| depths.seen(at, size)));
+        let place = seen.unwrap_or_else(|| {
+            let [_, _, near] = self.ways();
+            let nearer = dot(near, self.about);
+            from_fn(|axis| self.about[axis] - near[axis] * nearer)
+        });
+        Held::new(place, self)
+    }
+
     /// Zoomed by `factor` about `at`, so far to the right of the middle of a box of `size` and down from it. It does not
-    /// get smaller than it fits, nor leaves the box. The model reaches `half` from its middle along each axis, and is as
-    /// near as `depths` tells of the picture that is there.
-    pub(in crate::ui::file_viewer) fn zoomed(
-        self,
-        factor: f32,
-        at: [f32; 2],
-        size: [f32; 2],
-        half: [f32; 3],
-        depths: Option<&Depths>,
-    ) -> Self {
+    /// get smaller than it fits, nor leaves the box. The model reaches `half` from its middle along each axis.
+    pub(in crate::ui::file_viewer) fn zoomed(self, factor: f32, at: [f32; 2], size: [f32; 2], half: [f32; 3]) -> Self {
         let zoom = (self.zoom * factor).clamp(1., MOST_ZOOM);
         if zoom == self.zoom {
             return self;
         }
-        let scale = reach(size) * self.zoom;
-        let [right, up, near] = self.ways();
-        let under: [f32; 3] = from_fn(|axis| self.about[axis] + (right[axis] * at[0] - up[axis] * at[1]) / scale);
-        // It is turned about what is seen there. Where that is not known, it is taken to be where the block about the
-        // model is met: deeper in it, it would be turned about what is behind it. Past the block, it is the nearest of it.
-        let of_block = || {
-            let (mut from, mut to) = (f32::NEG_INFINITY, f32::INFINITY);
-            for axis in 0..3 {
-                let [a, b] = [-half[axis], half[axis]].map(|end| (end - under[axis]) / near[axis]);
-                from = from.max(a.min(b));
-                to = to.min(a.max(b));
-            }
-            if from <= to { to } else { 0. }
-        };
-        let nearer = depths
-            .and_then(|depths| depths.nearer(&self, under))
-            .unwrap_or_else(of_block);
-        let there: [f32; 3] = from_fn(|axis| (under[axis] + near[axis] * nearer).clamp(-half[axis], half[axis]));
-        // It stays there, as what is in the middle goes toward it, or away from it as the model is made smaller. How near
-        // the middle is, which is not seen until it is turned, goes toward it then too.
+        // Past the model, it is zoomed about the nearest of it.
+        let [_, _, near] = self.ways();
+        let there = moved_into(half, self.under(at, size), near);
+        // It stays there, as what is in the middle goes toward it, or away from it as the model is made smaller.
         let left = self.zoom / zoom;
-        let nearer = dot(near, minus(self.about, there)) * (left.min(1. / left) - left);
-        let about = from_fn(|axis| there[axis] + (self.about[axis] - there[axis]) * left + near[axis] * nearer);
+        let about = from_fn(|axis| there[axis] + (self.about[axis] - there[axis]) * left);
+        Self { zoom, ..self }.with_middle(about, half)
+    }
+
+    /// With `about` in the middle of the box, or what is seen nearest to it for which the model does not leave the box.
+    fn with_middle(self, about: [f32; 3], half: [f32; 3]) -> Self {
+        let [_, _, near] = self.ways();
+        let half = half.map(|half| half * (1. - 1. / self.zoom));
         Self {
-            zoom,
-            about: moved_into(half.map(|half| half * (1. - 1. / zoom)), about, near),
+            about: moved_into(half, about, near),
             ..self
         }
+    }
+
+    /// A place that is seen so far to the right of the middle of a box of `size` and down from it.
+    fn under(&self, [across, down]: [f32; 2], size: [f32; 2]) -> [f32; 3] {
+        let scale = reach(size) * self.zoom;
+        let [right, up, _] = self.ways();
+        from_fn(|axis| self.about[axis] + (right[axis] * across - up[axis] * down) / scale)
     }
 
     /// The ways in the model that are seen as to the right, up and near.
@@ -154,35 +164,51 @@ impl View {
     }
 }
 
+/// A place in a model that stays where it is seen as the model is turned.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::ui::file_viewer) struct Held {
+    place: [f32; 3],
+    /// How far from what is in the middle of the box it is seen: to the right, up and near.
+    seen: [f32; 3],
+}
+
+impl Held {
+    fn new(place: [f32; 3], view: &View) -> Self {
+        let from_middle = minus(place, view.about);
+        Self {
+            place,
+            seen: view.ways().map(|way| dot(way, from_middle)),
+        }
+    }
+
+    /// The same place, where `view` has it.
+    pub(in crate::ui::file_viewer) fn seen_as(self, view: &View) -> Self {
+        Self::new(self.place, view)
+    }
+}
+
 /// The place in a block, which reaches `half` from its middle along each axis, that is seen nearest to `place` by who looks
-/// along `near`: `place` moved nearer or farther, which is not seen, and only then to the side.
+/// along `near`: `place` moved nearer or farther, which is not seen, and only then to the side. Of those behind one
+/// another, it is the nearest.
 fn moved_into(half: [f32; 3], place: [f32; 3], near: [f32; 3]) -> [f32; 3] {
     // Along an axis it is seen from the side of, but for rounding, nothing is nearer.
     let near = near.map(|side| if side.abs() < 1e-4 { 0. } else { side });
-    // How much too near it is once it is moved, or too far when less than 0. It grows with the move.
-    let past = |by: f32| -> f32 {
-        let moved: [f32; 3] = from_fn(|axis| place[axis] + near[axis] * by);
-        dot(
-            near,
-            from_fn(|axis| moved[axis] - moved[axis].clamp(-half[axis], half[axis])),
-        )
-    };
-    let mut by = 0.;
-    if past(0.) != 0. {
-        let way = -past(0.).signum();
-        // No two places of a model are farther apart than 2.
-        let (mut from, mut to) = (0., 4.);
-        for _ in 0..24 {
-            let middle = (from + to) / 2.;
-            if past(way * middle) * way < 0. {
-                from = middle;
-            } else {
-                to = middle;
-            }
+    let moved = |by: f32| -> [f32; 3] { from_fn(|axis| place[axis] + near[axis] * by) };
+    let into = |place: [f32; 3]| -> [f32; 3] { from_fn(|axis| place[axis].clamp(-half[axis], half[axis])) };
+    // No place of a model is farther than 1 from its middle.
+    let level = -dot(near, place);
+    let (mut from, mut to) = (level - 1., level + 1.);
+    for _ in 0..24 {
+        let by = (from + to) / 2.;
+        let place = moved(by);
+        // Once it is past the block, it is too near, and the more so the nearer it is.
+        if dot(near, minus(place, into(place))) > 0. {
+            to = by;
+        } else {
+            from = by;
         }
-        by = way * to;
     }
-    from_fn(|axis| (place[axis] + near[axis] * by).clamp(-half[axis], half[axis]))
+    into(moved(from))
 }
 
 /// How far from its middle a model reaches in a box of `size`, before it is zoomed.
@@ -264,6 +290,7 @@ impl Camera {
 
 /// How near what is seen in a picture is.
 pub(in crate::ui::file_viewer) struct Depths {
+    view: View,
     camera: Camera,
     /// How many samples across a cell is, and how many cells a row has.
     cell: usize,
@@ -273,20 +300,21 @@ pub(in crate::ui::file_viewer) struct Depths {
 }
 
 impl Depths {
-    /// How much nearer than `place`, in the model, what is seen there is. None where nothing is, and once `view` is another
-    /// way than that of the picture.
-    fn nearer(&self, view: &View, place: [f32; 3]) -> Option<f32> {
-        let camera = &self.camera;
-        if (camera.yaw, camera.pitch) != (view.yaw.sin_cos(), view.pitch.sin_cos()) {
-            return None;
-        }
-        let [x, y, near] = camera.sample(place);
+    /// The place in the model that is seen in the picture so far to the right of the middle and down from it, as it is
+    /// shown in a box of `size`. None where nothing is.
+    fn seen(&self, at: [f32; 2], size: [f32; 2]) -> Option<[f32; 3]> {
+        let place = self.view.under(at, size);
+        let [x, y, depth] = self.camera.sample(place);
         let [column, row] = [x, y].map(|at| (at / self.cell as f32).floor());
         if column < 0. || column >= self.columns as f32 || row < 0. {
             return None;
         }
-        let nearest = self.nearest.get(row as usize * self.columns + column as usize)?;
-        nearest.is_finite().then(|| (nearest - near) / camera.reach)
+        let nearest = *self.nearest.get(row as usize * self.columns + column as usize)?;
+        let nearer = (nearest - depth) / self.camera.reach;
+        let [_, _, near] = self.view.ways();
+        nearest
+            .is_finite()
+            .then(|| from_fn(|axis| place[axis] + near[axis] * nearer))
     }
 }
 
@@ -352,6 +380,7 @@ pub(in crate::ui::file_viewer) fn draw(
     }
     color_beside(&mut picture, frame.width);
     let depths = Depths {
+        view,
         camera: *camera,
         cell: CELL * frame.smooth,
         columns,
