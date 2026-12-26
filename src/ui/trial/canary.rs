@@ -5,21 +5,31 @@
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use egpui::SidebarLook;
-use gasho_gpui::config::Config;
+use gasho_gpui::config::{Config, Device};
+use gasho_gpui::http::Agent;
+use gasho_gpui::hub;
+use gasho_gpui::image_view::is_more_image;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SentFile, SentFileKind, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, RenderImage, ScrollHandle,
+    Styled, SvgRenderer, Window,
+};
 
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
-use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, slash_commands, week_pace};
+use super::super::{
+    Detail, Live, MediaEntry, Root, SidebarState, dialogs, more_images, question_bubble, scheduled, slash_commands,
+    week_pace,
+};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -141,6 +151,96 @@ pub(in crate::ui) fn limit_meter(row: &LimitRow, now: f64, meter: Div) -> Div {
 /// …and 「現在：7日中3日目」 at the right of `reset`, when it starts again.
 pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
+}
+
+/// The image `bytes`, of type `mime`, where it is an AVIF, an ICO, a TIFF or a HEIC (more-images,
+/// 4rtofl/Gasho.Epic#1272, as are those that follow): none for gpui to read it.
+pub(in crate::ui) fn read_image(mime: &str, bytes: &[u8], svg: &SvgRenderer) -> Option<MediaEntry> {
+    more_images::read(mime, bytes, svg)
+}
+
+/// Why an image kept as one of type `mime` is not drawn.
+pub(in crate::ui) fn not_drawn(mime: &str) -> Option<&'static str> {
+    more_images::not_drawn(mime)
+}
+
+/// `said`, why an image is not drawn, on as many lines as it takes in a narrow place: gpui's text is as wide as its one
+/// line at the least.
+pub(in crate::ui) fn on_lines(said: Div) -> Div {
+    said.min_w_0()
+}
+
+/// What is said of `image` beside its size: which page it is of a TIFF that has others, and that it is drawn smaller.
+pub(in crate::ui) fn image_note(image: &Arc<RenderImage>) -> Option<String> {
+    more_images::note(image)
+}
+
+/// `file` as the file panel keeps it. A TIFF or a HEIC that is a text, as what Git LFS leaves in the place of one it did not
+/// get, is an image that cannot be read, as a PNG that is one: gasho-daemon gives the text of these alone.
+pub(in crate::ui) fn panel_file(mut file: FileContent) -> FileContent {
+    if is_more_image(&file.path) {
+        file.text = None;
+    }
+    file
+}
+
+/// The image the file panel shows of `file`, one not every screen draws too.
+pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
+    file.image.as_ref().or(file.other_image.as_ref()).cloned()
+}
+
+/// Whether [`panel_image`] gives one, whose data is not to be copied as the panel is drawn.
+fn has_image(file: &FileContent) -> bool {
+    file.image.is_some() || file.other_image.is_some()
+}
+
+/// Why the file panel has no image of `file`, at `path`, for what this app or its gasho-daemon does not do: one from before
+/// 4rtofl/Gasho.Daemon#377 says of a TIFF and a HEIC what it says of any file that is not text.
+pub(in crate::ui) fn no_panel_image(path: &str, file: &FileContent) -> Option<String> {
+    const MOST: u64 = 5 * 1024 * 1024;
+    if has_image(file) || !is_more_image(path) {
+        return None;
+    }
+    if let Some(MediaEntry::Unsupported(mime)) = never_drawn(path) {
+        return not_drawn(&mime).map(|why| format!("{why}。"));
+    }
+    // It gave the text of one that is a text, which none draws.
+    (file.size <= MOST && (file.binary || file.too_large)).then(|| {
+        "この working server の gasho-daemon は古いため、この画像を表示できません。gasho-daemon を更新してください。".into()
+    })
+}
+
+/// Whether the picture of the file panel stays as `new` comes in the place of `old`: it is the same image.
+pub(in crate::ui) fn same_picture(old: &FileContent, new: &FileContent) -> bool {
+    has_image(new) && old.path == new.path && old.hash.is_some() && old.hash == new.hash
+}
+
+/// The image at `path`, read through gasho-hub's `/media/`, as far as its format is one this app draws.
+pub(in crate::ui) async fn fetch_media(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+) -> Result<hub::Media, hub::Error> {
+    more_images::fetch(agent, server, device, machine, session_id, path).await
+}
+
+/// What is said of the image at `path` until it is read: this app draws none of the format it is named as.
+pub(in crate::ui) fn never_drawn(path: &str) -> Option<MediaEntry> {
+    more_images::never_drawn(path)
+}
+
+/// Whether the image `file` Claude sent is offered to be saved where it cannot be shown: gasho-daemon lists it as a file, or
+/// it is an AVIF, which is not shown everywhere.
+pub(in crate::ui) fn saved_unread(file: &SentFile) -> bool {
+    file.kind == SentFileKind::File || file.path.to_ascii_lowercase().ends_with(".avif")
+}
+
+/// What is kept in the place of an image that could not be read for `error`.
+pub(in crate::ui) fn not_read(error: &hub::Error) -> MediaEntry {
+    more_images::not_read(error)
 }
 
 /// The colors the window opens in, by the variables' names, as the settings kept them (theme-setting,

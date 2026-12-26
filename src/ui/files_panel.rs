@@ -39,10 +39,10 @@ use gpui::{
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
 use super::theme::TwText;
 use super::{
-    Detail, Link, Root, Screen, SidePanel,
+    Detail, Link, MediaEntry, Root, Screen, SidePanel,
     anim::{self, Slots},
     conversation_pick::TextPicks,
-    detail::markdown_body,
+    detail::{self, markdown_body},
     dock_panel::{Heading, panel_button},
     focus_ring::FocusRingExt,
     fonts::cjk_in_sans,
@@ -57,7 +57,7 @@ use super::{
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
         soft,
     },
-    tooltip,
+    tooltip, trial,
 };
 
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
@@ -125,6 +125,17 @@ enum PreviewImage {
     Loading,
     Ready(Arc<RenderImage>),
     Failed(String),
+}
+
+impl From<MediaEntry> for PreviewImage {
+    fn from(read: MediaEntry) -> Self {
+        match read {
+            MediaEntry::Loading(_) => Self::Loading,
+            MediaEntry::Loaded(image) => Self::Ready(image),
+            MediaEntry::Unsupported(mime) => Self::Failed(format!("{}。", detail::not_drawn(&mime))),
+            MediaEntry::Failed => Self::Failed("画像を読めませんでした。".into()),
+        }
+    }
 }
 
 /// The text of the file read as the panel shows it, worked out once as it is read or saved.
@@ -463,7 +474,7 @@ impl Root {
         self.files.dir = dir;
         self.files.at = at;
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
-        let image = file.as_ref().and_then(|file| file.image.clone());
+        let image = file.as_ref().and_then(trial::panel_image);
         self.files.file = file;
         if self.files.file.is_some() {
             self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
@@ -486,7 +497,10 @@ impl Root {
     }
 
     pub(super) fn panel_file_received(&mut self, file: FileContent, cx: &mut Context<Self>) {
-        let image = file.image.clone();
+        let file = trial::panel_file(file);
+        let image = trial::panel_image(&file);
+        let old = self.files.file.as_ref().filter(|_| self.files.image.is_some());
+        let drawn = old.is_some_and(|old| trial::same_picture(old, &file));
         let at = now_ms();
         if let Some((key, false)) = &self.files.active {
             self.files.reads.insert(key.clone(), (file.clone(), at));
@@ -495,7 +509,9 @@ impl Root {
         self.files.shown = file.text.as_deref().map(Shown::new);
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
-        self.draw_panel_picture(image, cx);
+        if !drawn {
+            self.draw_panel_picture(image, cx);
+        }
     }
 
     /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
@@ -518,10 +534,15 @@ impl Root {
         let work = cx.background_executor().spawn(async move {
             let (format, bytes) = match picture {
                 Picture::Image(source) => {
+                    let bytes = decode_base64(&source.data);
+                    let read = (bytes.as_ref()).and_then(|bytes| trial::read_image(&source.mime, bytes, &svg));
+                    if let Some(read) = read {
+                        return PreviewImage::from(read);
+                    }
                     let Some(format) = ImageFormat::from_mime_type(&source.mime) else {
                         return PreviewImage::Failed(format!("この画像形式は表示できません（{}）。", source.mime));
                     };
-                    let Some(bytes) = decode_base64(&source.data) else {
+                    let Some(bytes) = bytes else {
                         return PreviewImage::Failed("画像のデータを読み取れませんでした。".into());
                     };
                     (format, bytes)
@@ -1989,15 +2010,17 @@ fn file_view(
     cx: &Context<Root>,
 ) -> AnyElement {
     if is_previewed_image(path) {
-        let notice = if file.too_large {
+        let notice = if let Some(why) = trial::no_panel_image(path, file) {
+            Some(why)
+        } else if files.image.is_some() {
+            None
+        } else if file.too_large {
             Some(format!(
                 "大きすぎるので表示しません（{}）。表示できる画像は 5MB までです。",
                 format_bytes(file.size)
             ))
-        } else if files.image.is_none() {
-            Some("画像として読めなかったので、表示しません。".into())
         } else {
-            None
+            Some("画像として読めなかったので、表示しません。".into())
         };
         return image_preview(files, path, file.size, notice, stage, cx);
     }
@@ -2517,7 +2540,11 @@ fn image_preview(
             .justify_center()
             .px(px(56.))
             .py(px(24.))
-            .child(notice(text, MUTED_FG()).text_center())
+            .child(trial::on_lines(
+                notice(text, MUTED_FG())
+                    .text_center()
+                    .debug_selector(|| "panel-image-said".into()),
+            ))
     };
     let stage = match (&files.image, said) {
         (_, Some(said)) => saying(stage, said.into()),
@@ -2616,10 +2643,15 @@ fn image_preview(
                 .child(icon(name, 20., FOREGROUND()))
         })
     });
+    let note = match &files.image {
+        Some(PreviewImage::Ready(image)) => trial::image_note(image),
+        _ => None,
+    };
     let natural = geometry.map(|(natural, ..)| natural);
     let scale = geometry.map(|(.., view)| view.scale);
     div()
         .id("panel-image")
+        .debug_selector(|| "panel-image".into())
         .when_some(files.image_focus.as_ref(), |b, focus| b.track_focus(focus))
         .flex()
         .flex_col()
@@ -2639,6 +2671,13 @@ fn image_preview(
                 .child(message(format_bytes(size), MUTED_FG()).tabular_nums())
                 .when_some(position, |b, position| {
                     b.child(message(position, MUTED_FG()).tabular_nums())
+                })
+                .when_some(note, |b, note| {
+                    b.child(
+                        message(note, MUTED_FG())
+                            .debug_selector(|| "panel-image-pages".into())
+                            .tabular_nums(),
+                    )
                 })
                 .when_some(scale, |b, scale| {
                     b.child(
@@ -2939,6 +2978,236 @@ mod tests {
         .unwrap();
         root.update(cx, |root, cx| root.panel_file_received(image, cx));
         cx.run_until_parked();
+    }
+
+    /// The file `path` opened in the panel and read, its `bytes` as gasho-daemon gives them in `field`.
+    fn open_bytes(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        path: &str,
+        (field, mime, bytes): (&str, &str, &[u8]),
+    ) {
+        let data = gasho_gpui::attachment::base64_encode(bytes);
+        let mut file = json!({"path": path, "size": bytes.len(), "mtime": 0, "writable": true});
+        file[field] = json!({"mime": mime, "data": data});
+        if field == "otherImage" {
+            // As of any file of its size.
+            let told = if bytes.len() > 1024 * 1024 {
+                "tooLarge"
+            } else {
+                "binary"
+            };
+            file[told] = json!(true);
+        }
+        let file = serde_json::from_value(file).unwrap();
+        root.update(cx, |root, cx| {
+            root.open_file(path.into(), cx);
+            root.panel_file_received(file, cx);
+        });
+        for _ in 0..2 {
+            cx.run_until_parked();
+            root.update(cx, |_, cx| cx.notify());
+        }
+        cx.run_until_parked();
+    }
+
+    /// What the panel says in the place of the image it could not draw.
+    fn image_error(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+        root.read_with(cx, |root, _| match &root.files.image {
+            Some(PreviewImage::Failed(error)) => Some(error.clone()),
+            _ => None,
+        })
+    }
+
+    const AVIF: &[u8] = include_bytes!("../../tests/fixtures/images/turned.avif");
+    const HEIC: &[u8] = include_bytes!("../../tests/fixtures/images/upright.heic");
+    const ICO: &[u8] = include_bytes!("../../tests/fixtures/images/sizes.ico");
+    const TIFF: &[u8] = include_bytes!("../../tests/fixtures/images/two-pages.tiff");
+
+    /// 完了の条件 1, 2 and 3 of 4rtofl/Gasho.GPUI#695: each is drawn at its size and zoomed, and a TIFF of two pages
+    /// says so.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_draws_an_avif_an_ico_and_a_tiff_to_be_zoomed() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        // Over 1 MB, which gasho-daemon says is too large too, for what does not draw it.
+        let large = [TIFF, &[0; 1024 * 1024]].concat();
+        for (path, file, natural, pages) in [
+            ("a.avif", ("image", "image/avif", AVIF), (32., 48.), false),
+            ("b.ico", ("image", "image/x-icon", ICO), (48., 48.), false),
+            ("c.tiff", ("otherImage", "image/tiff", TIFF), (24., 16.), true),
+            ("d.tiff", ("otherImage", "image/tiff", &large[..]), (24., 16.), true),
+        ] {
+            open_bytes(&root, cx, path, file);
+            let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+                let geometry = root.read_with(cx, |root, _| root.files.image_geometry());
+                geometry.unwrap_or_else(|| panic!("{path} is drawn"))
+            };
+            let (size, stage, view) = shown(&root, cx);
+            assert_eq!((size.width, size.height), natural, "{path}");
+            root.update(cx, |root, cx| {
+                root.move_panel_image(2., stage.center(), Point::default(), cx);
+            });
+            assert_eq!(shown(&root, cx).2.scale, view.scale * 2., "{path} is zoomed");
+            assert_eq!(cx.debug_bounds("panel-image-pages").is_some(), pages, "{path}");
+        }
+    }
+
+    /// 完了の条件 6 and 7 of 4rtofl/Gasho.GPUI#695, on this OS (Linux).
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_why_it_draws_no_heic_here_and_no_broken_image() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        open_bytes(&root, cx, "a.heic", ("otherImage", "image/heic", HEIC));
+        let said = image_error(&root, cx).expect("why");
+        assert!(said.contains("この OS では表示できません"), "{said}");
+        for (path, (field, mime, bytes)) in [
+            ("a.avif", ("image", "image/avif", AVIF)),
+            ("b.ico", ("image", "image/x-icon", ICO)),
+            ("c.tiff", ("otherImage", "image/tiff", TIFF)),
+        ] {
+            open_bytes(&root, cx, path, (field, mime, &bytes[..bytes.len() / 5]));
+            let said = image_error(&root, cx).unwrap_or_else(|| panic!("{path} is not drawn"));
+            assert!(said.starts_with("画像を読めませんでした"), "{path}: {said}");
+        }
+    }
+
+    /// What Git LFS leaves in the place of a TIFF it did not get is a text, which gasho-daemon gives with it: said not to be
+    /// read, as a PNG that is one, with what goes on to the other images still there.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_that_a_tiff_that_is_a_text_is_not_read() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        let text = "version https://git-lfs.github.com/spec/v1\n";
+        let data = gasho_gpui::attachment::base64_encode(text.as_bytes());
+        let file = json!({
+            "path": "pics/b.tiff", "size": text.len(), "mtime": 0, "writable": true, "text": text,
+            "otherImage": {"mime": "image/tiff", "data": data}
+        });
+        root.update(cx, |root, cx| {
+            root.open_folder("pics".into(), cx);
+            root.panel_message(listing("pics", &["a.png", "b.tiff", "c.png"]), cx);
+            root.open_entry("pics/b.tiff", false, cx);
+            root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+        });
+        for _ in 0..2 {
+            cx.run_until_parked();
+            root.update(cx, |_, cx| cx.notify());
+        }
+        cx.run_until_parked();
+        let said = image_error(&root, cx).expect("why");
+        assert!(said.starts_with("画像を読めませんでした"), "{said}");
+        assert!(cx.debug_bounds("panel-image").is_some() && cx.debug_bounds("panel-file-text").is_none());
+        assert!(
+            root.read_with(cx, |root, _| root.files.shown.is_none()),
+            "no lines of it"
+        );
+        cx.simulate_keystrokes("right");
+        assert_eq!(open(&root, cx), "pics/c.png");
+    }
+
+    /// A gasho-daemon from before 4rtofl/Gasho.Daemon#377 gives no image of a TIFF: what it says of any other file (that it
+    /// is over 1 MB, or no text) is not what is the matter.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_says_that_gasho_daemon_is_too_old_for_a_tiff() {
+        let why = |path: &str, size: u64, given: &str| {
+            let mut file = json!({"path": path, "size": size, "mtime": 0, "writable": true});
+            file[given] = match given {
+                "image" | "otherImage" => json!({"mime": "image/tiff", "data": ""}),
+                "text" => json!("version"),
+                _ => json!(true),
+            };
+            trial::no_panel_image(path, &serde_json::from_value(file).unwrap())
+        };
+        for (size, given) in [(900, "binary"), (3 * 1024 * 1024, "tooLarge")] {
+            let why = why("c.tiff", size, given).expect("why");
+            assert!(why.contains("gasho-daemon は古い"), "{why}");
+        }
+        assert_eq!(why("c.tiff", 6 * 1024 * 1024, "tooLarge"), None);
+        assert_eq!(why("c.tiff", 900, "otherImage"), None);
+        assert_eq!(why("c.tiff", 900, "text"), None);
+        assert_eq!(why("b.ico", 900, "image"), None);
+        assert_eq!(why("a.png", 900, "binary"), None);
+        // One this OS (Linux) does not draw whatever gives it.
+        let heic = why("d.heic", 900, "binary").expect("why");
+        assert!(heic.contains("この OS では表示できません"), "{heic}");
+
+        // All of it is seen in a narrow panel, as wide as its window.
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        cx.simulate_resize(size(px(355.), px(900.)));
+        root.update(cx, |root, cx| {
+            root.open_file("c.tiff".into(), cx);
+            let file = json!({"path": "c.tiff", "size": 900, "mtime": 0, "writable": true, "binary": true});
+            root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+        });
+        for _ in 0..2 {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        let said = cx.debug_bounds("panel-image-said").expect("why, in the panel");
+        assert!(said.left() > px(0.) && said.right() < px(355.), "{said:?}");
+    }
+
+    /// The same image read again, as it is when the file is opened again: its picture does not go and come back.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_keeps_the_picture_of_a_file_read_again_until_it_changes() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        let received = |root: &mut Root, hash: &str, cx: &mut Context<Root>| {
+            let data = gasho_gpui::attachment::base64_encode(TIFF);
+            let file = json!({
+                "path": "c.tiff", "size": TIFF.len(), "mtime": 0, "writable": true, "hash": hash, "binary": true,
+                "otherImage": {"mime": "image/tiff", "data": data}
+            });
+            root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+        };
+        let shown = |root: &Root| matches!(root.files.image, Some(PreviewImage::Ready(_)));
+        root.update(cx, |root, cx| {
+            root.open_file("c.tiff".into(), cx);
+            received(root, "h1", cx);
+        });
+        cx.run_until_parked();
+        root.update(cx, |root, cx| {
+            assert!(shown(root));
+            received(root, "h1", cx);
+            assert!(shown(root), "it stays");
+            received(root, "h2", cx);
+            assert!(!shown(root), "it is read again");
+        });
+        cx.run_until_parked();
+        assert!(root.read_with(cx, |root, _| shown(root)));
+    }
+
+    /// 完了の条件 8 of 4rtofl/Gasho.GPUI#695: Gasho says what it did of each, whatever gasho-daemon gives.
+    #[cfg(not(feature = "canary"))]
+    #[test]
+    fn gasho_draws_no_avif_ico_tiff_nor_heic() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = panel_window(&mut app, false);
+        for (path, file) in [
+            ("a.avif", ("image", "image/avif", AVIF)),
+            ("b.ico", ("image", "image/x-icon", ICO)),
+        ] {
+            open_bytes(&root, cx, path, file);
+            let said = format!("この画像形式は表示できません（{}）。", file.1);
+            assert_eq!(image_error(&root, cx), Some(said), "{path}");
+        }
+        for (path, file) in [
+            ("c.tiff", ("otherImage", "image/tiff", TIFF)),
+            ("d.heic", ("otherImage", "image/heic", HEIC)),
+        ] {
+            open_bytes(&root, cx, path, file);
+            assert!(root.read_with(cx, |root, _| root.files.image.is_none()), "{path}");
+            assert!(cx.debug_bounds("panel-image").is_none(), "{path}");
+            let kept = root.read_with(cx, |root, _| root.files.file.as_ref().unwrap().other_image.is_some());
+            assert!(!kept, "{path} is not kept, as it is not drawn");
+        }
     }
 
     fn focus_image(root: &Entity<Root>, cx: &mut VisualTestContext) {

@@ -20,7 +20,7 @@ use super::dock_panel::panel_button;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
 use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
-use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
+use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip, trial};
 
 /// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
 const UNREADABLE: &str =
@@ -53,6 +53,15 @@ fn stand_in(entry: Option<&MediaEntry>, online: bool) -> Option<StandIn> {
         None if online => Some(StandIn::Loading),
         None | Some(MediaEntry::Failed | MediaEntry::Unsupported(_)) => Some(StandIn::Cannot),
     }
+}
+
+/// Why the image cannot be shown.
+fn why_not(entry: Option<&MediaEntry>) -> String {
+    let why = match entry {
+        Some(MediaEntry::Unsupported(mime)) => trial::not_drawn(mime),
+        _ => None,
+    };
+    why.map_or_else(|| UNREADABLE.to_owned(), |why| format!("{why}。"))
 }
 
 /// The image's size and the stage's, and where the image is in the stage; none until both are known.
@@ -208,6 +217,8 @@ pub(super) fn render(
         Some(MediaEntry::Loaded(image)) => Some(image.clone()),
         _ => None,
     };
+    let note = image.as_ref().and_then(trial::image_note);
+    let why = why_not(entry);
     let geometry = image.as_ref().and_then(|image| geometry(image, viewer));
     // gasho-web's `sm:`, from 640px on: wider margins.
     let wide = window.width >= px(640.);
@@ -290,7 +301,7 @@ pub(super) fn render(
                 .text_center()
                 .tw_text_sm()
                 .text_color(MUTED_FG())
-                .child(UNREADABLE),
+                .child(trial::on_lines(div()).child(why)),
         ),
         (None, _) => stage,
     };
@@ -320,6 +331,7 @@ pub(super) fn render(
             .tabular_nums()
             .text_color(MUTED_FG())
             .child(format!("{} × {} px", natural.width, natural.height))
+            .children(note.map(|note| div().debug_selector(|| "attached-viewer-pages".into()).child(note)))
             .child(
                 div()
                     .ml_auto()
@@ -509,6 +521,18 @@ mod tests {
         assert_eq!(stand_in(Some(&unsupported), true), Some(StandIn::Cannot));
         assert_eq!(stand_in(Some(&MediaEntry::Loading(1)), true), Some(StandIn::Loading));
         assert_eq!(stand_in(None, true), Some(StandIn::Loading), "about to be read");
+        assert_eq!(why_not(Some(&failed)), UNREADABLE);
+        assert_eq!(why_not(Some(&MediaEntry::Unsupported("image/jxl".into()))), UNREADABLE);
+    }
+
+    /// 完了の条件 6 and 7 of 4rtofl/Gasho.GPUI#695: Gasho says the same words of any image it does not show, and Gasho
+    /// Canary what is the matter with one it read, or does not read on this OS.
+    #[test]
+    fn an_attached_image_that_was_read_or_never_is_is_not_said_to_be_gone() {
+        for mime in ["image/tiff", "image/heic", "application/octet-stream"] {
+            let why = why_not(Some(&MediaEntry::Unsupported(mime.into())));
+            assert_eq!(why == UNREADABLE, cfg!(not(feature = "canary")), "{mime}: {why}");
+        }
     }
 
     #[test]

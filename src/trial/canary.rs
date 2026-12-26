@@ -78,6 +78,10 @@ pub const MODEL_CATALOG: bool = true;
 /// ([`crate::state::MachineInfo::can_read_github_refs`], [`crate::github_refs::cards_for`]).
 pub const GITHUB_REF_CARDS: bool = true;
 
+/// more-images (4rtofl/Gasho.Epic#1272): the files shown as images besides those of [`crate::image_view`], by their
+/// extension, in the file panel, sent by Claude and attached by the user.
+pub const MORE_IMAGES: [&str; 5] = ["ico", "tif", "tiff", "heic", "heif"];
+
 /// session-stopped-reaction (4rtofl/Gasho.Epic#1251): what is said of an automation that starts when a session stopped
 /// ([`crate::automation::AutomationTrigger::Session`]): how it stops…
 pub fn stopped_trigger(state: Option<&str>) -> &'static str {

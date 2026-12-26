@@ -53,6 +53,8 @@ mod launcher;
 mod lazy_rows;
 mod markdown_view;
 mod md_input;
+#[cfg(feature = "canary")]
+mod more_images;
 #[cfg(target_family = "wasm")]
 mod on_web;
 mod pages;
@@ -162,9 +164,9 @@ use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
     HiddenTranscripts, HubToClient, KEEP_HIDDEN, MachineInfo, Machines, NOT_CONNECTED, PastConversation,
-    PermissionDecision, PlanMode, QuestionAnswer, RESULT_LOST, SentFileKind, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading,
-    agent_of, agent_speaker, display_name,
+    PermissionDecision, PlanMode, QuestionAnswer, RESULT_LOST, SessionInfo, SessionProfile, SessionStatus, SkillInfo,
+    Transcript, TranscriptBlock, TranscriptEntry, TranscriptRole, Watching, WorktreeHeading, agent_of, agent_speaker,
+    display_name,
 };
 use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
@@ -876,9 +878,20 @@ fn shown_images(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
         TranscriptBlock::ToolUse { sent: Some(sent), .. } if !sent.attach => sent.files.as_slice(),
         _ => &[],
     };
+    files.iter().filter(|f| f.is_image()).map(|f| f.path.as_str())
+}
+
+/// The paths of the images a SendUserFile call sent that are read again where they were read before: those to be shown,
+/// and those offered as files that are offered to be saved where they could not be read, which are not to be opened, nor
+/// offered so, by what they were.
+fn images_read_again(block: &TranscriptBlock) -> impl Iterator<Item = &str> {
+    let (files, offered) = match block {
+        TranscriptBlock::ToolUse { sent: Some(sent), .. } => (sent.files.as_slice(), sent.attach),
+        _ => (&[][..], false),
+    };
     files
         .iter()
-        .filter(|f| f.kind == SentFileKind::Image)
+        .filter(move |f| f.is_image() && (!offered || trial::saved_unread(f)))
         .map(|f| f.path.as_str())
 }
 
@@ -1378,6 +1391,9 @@ struct Detail {
     /// The images Claude sent in this session, by their path on the working server, and those of its replies drawn as
     /// pictures, by that path or their address on the web.
     media: Versioned<HashMap<String, MediaEntry>>,
+    /// The paths whose files were read to be of another format than the one of their names, which this app draws none of
+    /// ([`trial::never_drawn`]). It is not said of them as they are read again either.
+    misnamed: HashSet<String>,
     /// The images of Claude's replies asked for with `file.get`, by their path from the session's folder: where they are
     /// kept in `media`, and the generation they were asked with.
     asked_files: HashMap<String, (String, u64)>,
@@ -1470,7 +1486,7 @@ enum MediaEntry {
     /// Asked for, by the ask of this generation: an answer of another is dropped.
     Loading(u64),
     Loaded(Arc<gpui::RenderImage>),
-    /// Read, in a type GPUI does not draw.
+    /// Not drawn, by its type: GPUI does not draw it, or [`trial::not_drawn`] says why.
     Unsupported(String),
     /// Not read, or not decoded. Why is written to the standard error, as a browser writes it to its console: the
     /// screen says only that it cannot be shown (gasho-web's `Unavailable`).
@@ -1542,6 +1558,7 @@ impl Detail {
             composer_height: px(0.),
             toggled: Versioned::default(),
             media: Versioned::default(),
+            misnamed: HashSet::new(),
             asked_files: HashMap::new(),
             cwd: None,
             reading: Reading::default(),
@@ -1832,7 +1849,7 @@ impl Live {
         }
         let new = entries.iter().filter(|e| !detail.transcript.shows(&e.uuid));
         new.flat_map(|e| &e.blocks)
-            .flat_map(shown_images)
+            .flat_map(images_read_again)
             .filter(|path| detail.media.contains_key(*path))
             .map(str::to_owned)
             .collect()
@@ -2391,6 +2408,9 @@ enum Picture {
 
 /// The image `key` of type `mime` decoded, or that it cannot be shown, as [`Root::media_done`] keeps it.
 fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRenderer) -> (String, MediaEntry) {
+    if let Some(entry) = trial::read_image(mime, &bytes, &svg_renderer) {
+        return (key.to_owned(), entry);
+    }
     let entry = match gpui::ImageFormat::from_mime_type(mime) {
         None => MediaEntry::Unsupported(mime.to_owned()),
         Some(format) => {
@@ -3657,6 +3677,9 @@ impl Root {
                             detail.media.make_mut().remove(&path);
                         }
                     }
+                    // Only Gasho Canary reads those offered as files again, which are not read with those shown.
+                    #[cfg(feature = "canary")]
+                    self.read_viewed_image(cx);
                 }
                 if let Some((request_id, result)) = answered {
                     #[cfg(feature = "canary")]
@@ -4327,7 +4350,7 @@ impl Root {
         let at = path.clone();
         self.spawn_image(
             path,
-            async move { hub::fetch_media(&agent, &server, &device, &machine, &session_id, &at).await },
+            async move { trial::fetch_media(&agent, &server, &device, &machine, &session_id, &at).await },
             cx,
         );
     }
@@ -4355,7 +4378,7 @@ impl Root {
                 Ok(media) => decoded(&key, &media.mime, media.bytes, svg_renderer),
                 Err(e) => {
                     eprintln!("画像を読めませんでした（{key}）: {e}");
-                    (key, MediaEntry::Failed)
+                    (key, trial::not_read(&e))
                 }
             }
         });
@@ -4386,6 +4409,17 @@ impl Root {
             MediaEntry::Loaded(image) => Some(image.clone()),
             _ => None,
         };
+        if let Some(MediaEntry::Unsupported(named)) = trial::never_drawn(path) {
+            match &entry {
+                MediaEntry::Unsupported(mime) if *mime == named => {
+                    detail.misnamed.remove(path);
+                }
+                MediaEntry::Loaded(_) | MediaEntry::Unsupported(_) => {
+                    detail.misnamed.insert(path.to_owned());
+                }
+                MediaEntry::Loading(_) | MediaEntry::Failed => {}
+            }
+        }
         *slot = entry;
         // The image pushes what is below it down: the latest entries stay in view when they were. An image the user
         // sent is shown over the conversation, which it leaves where it was.
@@ -12691,6 +12725,41 @@ mod tests {
                 root.detail_mut().unwrap().media.make_mut().clear();
                 root.ws_events(vec![s1_status(3, "idle"), sent_image("b", "/b.png")], cx);
                 assert_eq!(media_asked(root), ["/a.png", "/b.png"]);
+            });
+            cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
+        });
+    }
+
+    /// A TIFF, or an AVIF, which gasho-daemon lists as an image, offered as a file and opened, then sent again under its
+    /// name: it is not opened as it was.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn gasho_canary_reads_again_a_tiff_or_an_avif_offered_as_a_file_that_is_sent_again() {
+        use serde_json::json;
+
+        gpui_platform::headless().run(|cx| {
+            let root = cx.new(|cx| root_for_test("m1", "s1", cx));
+            root.update(cx, |root, cx| {
+                let offered = |uuid: &str| {
+                    hub_event(json!({
+                        "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+                        "entries": [{"uuid": uuid, "role": "assistant", "blocks": [{
+                            "type": "tool_use", "id": uuid, "name": "SendUserFile",
+                            "sent": {"files": [
+                                {"path": "/a.tiff", "kind": "file"}, {"path": "/b.avif", "kind": "image"}
+                            ], "attach": true}
+                        }]}]
+                    }))
+                };
+                root.ws_event(numbered_snapshot(true), cx);
+                root.ws_event(offered("a"), cx);
+                assert!(media_asked(root).is_empty(), "neither is opened yet");
+                for (path, mime) in [("/a.tiff", "image/tiff"), ("/b.avif", "image/avif")] {
+                    let broken = MediaEntry::Unsupported(mime.into());
+                    (root.detail_mut().unwrap().media.make_mut()).insert(path.into(), broken);
+                }
+                root.ws_event(offered("b"), cx);
+                assert!(media_asked(root).is_empty(), "neither is kept as it was");
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

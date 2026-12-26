@@ -5,16 +5,19 @@
 //! Gasho's side of [`super`]: none of the trial features.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use egpui::SidebarLook;
-use gasho_gpui::config::Config;
+use gasho_gpui::config::{Config, Device};
+use gasho_gpui::http::Agent;
+use gasho_gpui::hub;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
-use gasho_gpui::state::{MachineInfo, SessionInfo};
+use gasho_gpui::state::{FileContent, FileImage, MachineInfo, SentFile, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle,
-    StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, RenderImage, ScrollHandle,
+    StatefulInteractiveElement, SvgRenderer, Window,
 };
 
 use super::super::dialogs::Menu;
@@ -22,7 +25,7 @@ use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
+use super::super::{Detail, Live, MediaEntry, Root, SidebarState, sidebar, tooltip};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -137,6 +140,67 @@ pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
 /// …and only when it starts again is under it.
 pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
+}
+
+/// more-images: gpui reads every image, or says it does not.
+pub(in crate::ui) fn read_image(_mime: &str, _bytes: &[u8], _: &SvgRenderer) -> Option<MediaEntry> {
+    None
+}
+
+pub(in crate::ui) fn not_drawn(_mime: &str) -> Option<&'static str> {
+    None
+}
+
+/// Why an image is not drawn is on one line.
+pub(in crate::ui) fn on_lines(said: Div) -> Div {
+    said
+}
+
+pub(in crate::ui) fn image_note(_: &Arc<RenderImage>) -> Option<String> {
+    None
+}
+
+pub(in crate::ui) fn panel_file(file: FileContent) -> FileContent {
+    file
+}
+
+/// The image the file panel shows of `file`: an image not every screen draws is a file that is not text.
+pub(in crate::ui) fn panel_image(file: &FileContent) -> Option<FileImage> {
+    file.image.clone()
+}
+
+pub(in crate::ui) fn no_panel_image(_path: &str, _: &FileContent) -> Option<String> {
+    None
+}
+
+/// A file read again is drawn again.
+pub(in crate::ui) fn same_picture(_old: &FileContent, _new: &FileContent) -> bool {
+    false
+}
+
+/// The image at `path`, read whole through gasho-hub's `/media/`.
+pub(in crate::ui) async fn fetch_media(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+) -> Result<hub::Media, hub::Error> {
+    hub::fetch_media(agent, server, device, machine, session_id, path).await
+}
+
+pub(in crate::ui) fn never_drawn(_path: &str) -> Option<MediaEntry> {
+    None
+}
+
+/// An image that cannot be shown is not offered to be saved.
+pub(in crate::ui) fn saved_unread(_: &SentFile) -> bool {
+    false
+}
+
+pub(in crate::ui) fn not_read(_: &hub::Error) -> MediaEntry {
+    MediaEntry::Failed
 }
 
 /// The window opens in the colors of the theme plugin enabled last (no theme-setting), whatever `gpui.json` says was

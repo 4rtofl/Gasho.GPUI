@@ -18,6 +18,7 @@ use web_time::Instant;
 
 use crate::automation::{Automation, AutomationRun};
 use crate::bulk_update::version_key;
+use crate::image_view::is_more_image;
 use crate::plugin::{PluginCatalog, PluginInfo};
 use crate::worktree::{self, WorktreeEntry};
 
@@ -1721,6 +1722,10 @@ pub struct FileContent {
     pub hash: Option<String>,
     pub text: Option<String>,
     pub image: Option<FileImage>,
+    /// An image not every screen draws (a TIFF, a HEIC), of which the rest is told as of any file: [`Self::binary`], or
+    /// over 1 MB [`Self::too_large`]. Gasho, which draws neither, does not keep it.
+    #[cfg_attr(not(feature = "canary"), serde(skip))]
+    pub other_image: Option<FileImage>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub binary: bool,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -2750,6 +2755,17 @@ pub struct SentFile {
     pub path: String,
     #[serde(default)]
     pub kind: SentFileKind,
+}
+
+impl SentFile {
+    /// Whether it is shown as an image. gasho-daemon lists as files those not every screen draws.
+    pub fn is_image(&self) -> bool {
+        match self.kind {
+            SentFileKind::Image => true,
+            SentFileKind::Video => false,
+            SentFileKind::File => is_more_image(&self.path),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
