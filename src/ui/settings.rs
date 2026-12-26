@@ -41,7 +41,7 @@ use super::icons::icon;
 use super::info_tip::info_tip;
 use super::input::TextInput;
 use super::range::{OnChange, range};
-use super::scrollbar::ScrollbarsExt;
+use super::scrollbar::{Scrollbars, ScrollbarsExt};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pressable};
 use super::tabs::animated_tabs;
 use super::theme::*;
@@ -915,7 +915,7 @@ fn scrolled_page(
     gap: f32,
     items: Vec<Div>,
     before: usize,
-) -> AnyElement {
+) -> Scrollbars {
     let settings = page.settings;
     if settings.to_plugin.borrow_mut().take().is_some()
         && let Some(at) = settings.plugin_item.get()
@@ -940,7 +940,6 @@ fn scrolled_page(
         )
         .scrollbars()
         .handle(&settings.scroll)
-        .into_any_element()
 }
 
 /// The sections of the settings of the category `only`, always open, in the order gasho-web's category has them.

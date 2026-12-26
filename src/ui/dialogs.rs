@@ -1159,6 +1159,7 @@ pub fn modal_at(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(panel)
                 .scrollbars()
+                .inside_corners(RADIUS_2XL, RADIUS_2XL, 1.)
                 .when_some(scroll, |b, scroll| b.handle(scroll)),
         ));
     deferred(enter::backdrop(

@@ -531,7 +531,7 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
     items.extend(sections(page, shown.id, cx));
     // gasho-web's `gap-5 p-4 md:px-8 md:py-10`.
     let pad = if page.narrow { (16., 16.) } else { (32., 40.) };
-    scrolled_page(("settings", shown.id as usize), page, pad, 20., items, before)
+    scrolled_page(("settings", shown.id as usize), page, pad, 20., items, before).into_any_element()
 }
 
 /// A narrow window's first page of the settings: the categories, to be searched, each opening its sections.
