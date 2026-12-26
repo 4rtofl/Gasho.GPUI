@@ -11,6 +11,7 @@ use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void};
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::alsa::{Alsa, Pcm};
 use super::{Shared, Source};
@@ -22,6 +23,8 @@ const NONBLOCK: c_int = 1;
 #[derive(Default)]
 struct Device {
     is_busy: bool,
+    /// How many waits say first that it has room as it takes nothing, as a plugin of alsa-lib's may.
+    takes_nothing: usize,
     /// How many frames it has room for at each wait: 0 where that ended with none, and below that what failed.
     rooms: VecDeque<c_int>,
     /// Told once there are no more of `rooms`. A device without it never has room again.
@@ -31,6 +34,8 @@ struct Device {
     /// How long each wait was let be, in milliseconds.
     waits: Vec<c_int>,
     waits_once_stopped: usize,
+    /// How long was slept, a time each.
+    slept: Vec<Duration>,
     heard: Vec<f32>,
     recovered: usize,
     ended: Vec<&'static str>,
@@ -58,6 +63,11 @@ unsafe extern "C" fn wait(_: Pcm, timeout: c_int) -> c_int {
         device.waits.push(timeout);
         let stopped = device.stop.as_ref().is_some_and(|stop| stop.load(Ordering::Relaxed));
         device.waits_once_stopped += usize::from(stopped);
+        if device.takes_nothing > 0 {
+            device.takes_nothing -= 1;
+            device.room = 0;
+            return 1;
+        }
         let Some(room) = device.rooms.pop_front() else {
             if let Some(stop) = &device.stop {
                 stop.store(true, Ordering::Relaxed);
@@ -105,6 +115,10 @@ unsafe extern "C" fn said(_: c_int) -> *const c_char {
     c"Device or resource busy".as_ptr()
 }
 
+fn sleep(time: Duration) {
+    DEVICE.with_borrow_mut(|device| device.slept.push(time));
+}
+
 /// Each of its frames is one more than the one before.
 struct Steps(f32);
 
@@ -136,6 +150,7 @@ fn play(device: Device) -> (Result<(), String>, Device) {
         drop,
         close,
         said,
+        sleep,
     };
     let source: Shared = Arc::new(Mutex::new(Steps(0.)));
     let played = alsa.play(&source, &stop);
@@ -163,6 +178,7 @@ fn a_device_another_app_has_is_not_waited_for_and_is_said_to_be_so() {
 #[test]
 fn a_sound_is_written_as_the_device_has_room_and_stopped_while_it_has_none() {
     let (played, device) = play(Device {
+        takes_nothing: 2,
         // Less than what is written at a time, none, one that ran out of the sound, more, and none until it is stopped.
         rooms: [500, 0, 0, -libc::EPIPE, 700, 961].into(),
         stop: Some(Arc::default()),
@@ -179,6 +195,7 @@ fn a_sound_is_written_as_the_device_has_room_and_stopped_while_it_has_none() {
         device.waits
     );
     assert_eq!(device.waits_once_stopped, 0);
+    assert_eq!(device.slept.len(), 2, "only where it said it had room and took nothing");
     assert_eq!(
         device.ended,
         ["drop", "close"],
@@ -205,5 +222,22 @@ fn a_device_that_stands_still_or_is_taken_away_is_said_to_be_so_and_let_go() {
     });
     let why = played.unwrap_err();
     assert!(why.contains("見つかりません"), "{why}");
+    assert_eq!(device.ended, ["drop", "close"]);
+}
+
+#[test]
+fn a_device_that_says_it_has_room_and_takes_nothing_is_not_asked_without_a_rest_and_is_let_go() {
+    let (played, device) = play(Device {
+        takes_nothing: 100_000,
+        ..Device::default()
+    });
+    let why = played.unwrap_err();
+    assert!(why.contains("応えません"), "{why}");
+    let rests = Duration::from_millis(1)..=Duration::from_millis(100);
+    assert!(device.slept.iter().all(|time| rests.contains(time)));
+    let slept: Duration = device.slept.iter().sum();
+    assert!((3..=10).contains(&slept.as_secs()), "{slept:?}");
+    assert!(device.waits.len() <= device.slept.len() + 1, "a rest after each");
+    assert!(device.heard.is_empty());
     assert_eq!(device.ended, ["drop", "close"]);
 }
