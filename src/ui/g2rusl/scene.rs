@@ -359,7 +359,7 @@ fn look(card: &Rc<Card>, key: &Key, picture: Rc<RefCell<Option<Arc<RenderImage>>
                         if !needed {
                             stage.drawing = None;
                             stage.shown = None;
-                            stage.held = None;
+                            stage.leave();
                             stage.looked = false;
                         }
                         needed
@@ -496,7 +496,7 @@ fn ready(of: &Of, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> 
     stage.layer = Some(window.current_view());
     let sent = card.is_sent();
     if sent {
-        stage.held = None;
+        stage.leave();
     }
 
     let mut scene = scene.clone();
