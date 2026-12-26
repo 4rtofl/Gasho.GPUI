@@ -342,6 +342,10 @@ mod tests {
             assert_eq!(found, [('\u{A015}', file.clone())]);
             std::fs::write(&file, "const A: char = '✻';\n").unwrap();
         }
+        // A crate's tests draw nothing.
+        std::fs::create_dir_all(root.join("crates/a/tests")).unwrap();
+        std::fs::write(root.join("crates/a/tests/a.rs"), "const A: char = '\u{A015}';\n").unwrap();
+        assert_eq!(undrawable(&root), std::collections::BTreeMap::new());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -539,7 +539,7 @@ const SAVE_TO: &str = "GASHO_TEST_SAVE_TO";
 /// it, or fails as on a full disk once `trap` ignores the signal.
 #[cfg(unix)]
 fn save_without_room(path: &Path, trap: &str) -> std::process::Output {
-    std::process::Command::new("sh")
+    let saved = std::process::Command::new("sh")
         .arg("-c")
         .arg(format!(
             r#"ulimit -c 0; ulimit -f 1; {trap} exec "$0" --exact saves_without_room --ignored"#
@@ -547,7 +547,14 @@ fn save_without_room(path: &Path, trap: &str) -> std::process::Output {
         .arg(std::env::current_exe().unwrap())
         .env(SAVE_TO, path)
         .output()
-        .unwrap()
+        .unwrap();
+    // With another name than the test's, none runs, and the process ends as if it had saved.
+    let said = String::from_utf8_lossy(&saved.stdout);
+    assert!(
+        said.contains("running 1 test\n"),
+        "saves_without_room did not run: {said}"
+    );
+    saved
 }
 
 #[cfg(unix)]
