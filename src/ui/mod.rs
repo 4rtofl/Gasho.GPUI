@@ -5886,7 +5886,9 @@ impl Render for Root {
             && !self.terminal_focused(window)
             && !self.dialog_control_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
-            && !self.home_tiles.focused(window)
+            // Not once the home is left: its controls, no longer drawn, keep the focus and get no key.
+            && !(matches!(&self.screen, Screen::Connected(live) if home::home_shown(live))
+                && self.home_tiles.focused(window))
             && !self.notifications.focused(window, cx)
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
