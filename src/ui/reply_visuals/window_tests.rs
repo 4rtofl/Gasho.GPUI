@@ -616,6 +616,28 @@ fn a_long_name_s_tooltip_stays_within_its_chart() {
     }
 }
 
+// gasho-web's chips are at most as wide as their figure, their names wrapping in them.
+#[test]
+fn a_long_name_wraps_in_the_legend_within_its_figure() {
+    let name = "東京都と神奈川県と千葉県と埼玉県の、店と通信販売を合わせた、税を除いた売上の合計".repeat(3);
+    let legend = |label: &str| {
+        let mut app = TestAppContext::single();
+        let (root, cx) = figure(&mut app, 720., &two_series(label));
+        ["figure-bar-chart", "bar-legend-0", "bar-legend-1"].map(|part| drawn(&root, cx, part))
+    };
+    let [_, short, beside] = legend("A");
+    assert_eq!(short.size.height, px(32.));
+    near(beside.left(), short.right() + px(4.));
+    assert_eq!(beside.top(), short.top());
+    let [figure, long, below] = legend(&name);
+    assert!(
+        long.left() >= figure.left() - px(0.5) && long.right() <= figure.right() + px(0.5),
+        "{long:?} in {figure:?}"
+    );
+    assert!(long.size.height > px(32.), "{long:?}");
+    assert!(below.top() >= long.bottom(), "{below:?} under {long:?}");
+}
+
 // gasho-web's `transition-[opacity,background-color] duration-150` of a chip.
 #[test]
 fn the_ground_of_a_legend_s_chip_changes_over_150ms() {
