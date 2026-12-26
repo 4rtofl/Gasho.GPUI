@@ -192,7 +192,9 @@ impl Root {
         }
         self.close_model_picker(window, cx);
         round_until(back, window, cx, |window, cx| self.settings_focused(window, cx));
-        if let Some(stop) = self.settings.stops.focused_stop(window) {
+        let stops = &self.settings.stops;
+        let field = || stops.holding(&window.focused(cx)?, window);
+        if let Some(stop) = stops.focused_stop(window).or_else(field) {
             reveal(stop.bounds(), &stop.within);
         }
         focus_ring::moved_by_key(window, cx);
