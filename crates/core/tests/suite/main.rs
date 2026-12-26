@@ -28,6 +28,7 @@ mod i18n;
 mod just_chat;
 mod launch;
 mod markdown;
+mod media_controller;
 mod model;
 mod model_catalog;
 mod orchestration;
