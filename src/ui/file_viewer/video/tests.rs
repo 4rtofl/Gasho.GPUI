@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use super::messages::{Facts, Shown};
 use super::movie::{BROKEN, Decoder, Pictures, Sample, Samples};
@@ -211,6 +212,51 @@ fn boxes(mut video: &[u8]) -> Vec<&[u8]> {
     boxes
 }
 
+// As After Effects ends what it tells of a mov for people, which was read on for ever, or past the end of the file.
+#[test]
+fn a_mov_is_played_whatever_it_tells_for_people() {
+    let mut boxes: Vec<Vec<u8>> = boxes(CUT).into_iter().map(<[u8]>::to_vec).collect();
+    let moov = boxes.last_mut().unwrap();
+    assert_eq!(&moov[4..8], b"moov");
+    moov.extend_from_slice(b"\0\0\0\x0cudta\0\0\0\0");
+    let size = moov.len() as u32;
+    moov[..4].copy_from_slice(&size.to_be_bytes());
+    for after in [&b""[..], b"\0\0\0\x08free"] {
+        let video = [&boxes.concat()[..], after].concat();
+        let (mut reading, facts) = read(&video).unwrap();
+        assert!(near(facts.length, 1.5), "{} s", facts.length);
+        let picture = reading.picture(Some(0.), 0., WITHIN).unwrap().expect("a picture");
+        assert_eq!(color(&picture), "green");
+    }
+}
+
+// As one that was not written whole: a box that tells that it has nothing was read again and again, for 30 seconds.
+#[test]
+fn a_mov_whose_tables_stop_short_is_refused_at_once() {
+    let mut boxes: Vec<Vec<u8>> = boxes(CUT).into_iter().map(<[u8]>::to_vec).collect();
+    let moov = boxes.last_mut().unwrap();
+    moov.extend_from_slice(&[0; 16]);
+    let size = moov.len() as u32;
+    moov[..4].copy_from_slice(&size.to_be_bytes());
+    let started = Instant::now();
+    assert_eq!(read(&boxes.concat()).err().as_deref(), Some(BROKEN));
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+// As one that was not downloaded whole: its second fragment is told of, and not there.
+#[test]
+fn a_video_whose_end_is_missing_shows_its_last_picture_there() {
+    let boxes = boxes(FRAGMENTS);
+    let mut fragments = (boxes.iter().enumerate()).filter(|(_, one)| &one[4..8] == b"moof");
+    let (second, _) = fragments.nth(1).unwrap();
+    let (mut reading, facts) = read(&boxes[..=second].concat()).unwrap();
+    assert!((1.99..2.1).contains(&facts.length), "{} s", facts.length);
+    let picture = reading.picture(Some(1.55), 0., WITHIN).unwrap().expect("a picture");
+    assert!(near(picture.at, 0.9) && color(&picture) == "red", "{}", picture.at);
+    assert!(reading.picture(None, 0., WITHIN).unwrap().is_none());
+    assert!(reading.sound(0).is_ok());
+}
+
 // It was all read before it played: what tells of each fragment is before it.
 #[test]
 fn a_video_in_fragments_is_played_long_before_it_is_all_read() {
@@ -278,8 +324,9 @@ fn a_video_whose_times_start_late_starts_at_once() {
 }
 
 /// A webm of `seconds` as a browser records one, which tells neither where its clusters are nor how long it is: those of
-/// [`OPUS`], a second each, by turns, each with `apart` bytes of nothing after it that start as a cluster does.
-fn recorded(seconds: usize, apart: usize) -> Vec<u8> {
+/// [`OPUS`], a second each, by turns, each with `apart` bytes of nothing after it that start as a cluster does. The first
+/// is at `late` seconds.
+fn recorded(seconds: usize, apart: usize, late: u32) -> Vec<u8> {
     const CLUSTER: [u8; 4] = [0x1f, 0x43, 0xb6, 0x75];
     let at = |mark: &[u8]| {
         (OPUS.windows(mark.len()).enumerate())
@@ -308,7 +355,7 @@ fn recorded(seconds: usize, apart: usize) -> Vec<u8> {
         let start = OPUS[from + 2..blocks]
             .iter()
             .fold(0, |start, &byte| (start << 8) | u32::from(byte));
-        let start = start + (second - second % 3) as u32 * 1000;
+        let start = start + (late + (second - second % 3) as u32) * 1000;
         video.extend_from_slice(&CLUSTER);
         video.extend_from_slice(&long(6 + end - blocks));
         video.extend_from_slice(&[0xe7, 0x84]);
@@ -325,15 +372,39 @@ fn recorded(seconds: usize, apart: usize) -> Vec<u8> {
 #[test]
 fn a_recorded_webm_is_as_long_as_it_goes_whatever_is_after_its_last_picture() {
     for apart in [100, 5 << 20] {
-        let (_, facts) = read(&recorded(3, apart)).unwrap();
+        let (_, facts) = read(&recorded(3, apart, 0)).unwrap();
         assert!((2.85..3.1).contains(&facts.length), "{} s", facts.length);
+    }
+}
+
+// As a part of a longer one that keeps its times, whatever it tells of how long it is.
+#[test]
+fn a_webm_whose_times_start_late_starts_at_once() {
+    let length = (OPUS.windows(3))
+        .position(|three| three == [0x44, 0x89, 0x88])
+        .expect("ffmpeg writes one");
+    for told in [None, Some(13_008_f64), Some(3008.)] {
+        let mut video = recorded(3, 100, 10);
+        if let Some(told) = told {
+            video[length..length + 2].copy_from_slice(&[0x44, 0x89]);
+            video[length + 3..length + 11].copy_from_slice(&told.to_be_bytes());
+        }
+        let (mut reading, facts) = read(&video).unwrap();
+        assert!((2.85..3.1).contains(&facts.length), "{told:?}: {} s", facts.length);
+        for (at, shown, of) in [(0., 0., "red"), (1.55, 1.5, "green"), (2.05, 2., "blue")] {
+            let picture = reading.picture(Some(at), 0., WITHIN).unwrap().expect("a picture");
+            assert!(near(picture.at, shown), "{told:?} at {at}: {}", picture.at);
+            assert_eq!(color(&picture), of, "{told:?} at {at}");
+        }
+        let heard = (reading.sound(0).unwrap().iter()).position(|side| side.unsigned_abs() > 2500);
+        assert!(heard.is_some_and(|at| at < 9600), "{told:?}: {heard:?}");
     }
 }
 
 // It was read from its start to where it was gone to, some of it many times over.
 #[test]
 fn a_recorded_webm_is_gone_to_the_end_of_without_what_is_before_being_read() {
-    let video = recorded(120, 1 << 20);
+    let video = recorded(120, 1 << 20, 0);
     let size = video.len() as u64;
     let (parts, asked) = parts(video);
     let (mut reading, facts) = read_parts(parts, size).unwrap();
@@ -458,10 +529,8 @@ fn a_broken_video_is_refused_or_ends_where_it_is_cut() {
 #[cfg(unix)]
 #[test]
 fn a_process_that_reads_a_video_is_ended_once_the_viewer_closes_and_its_crash_is_said() {
-    use std::process::Command;
-    use std::time::{Duration, Instant};
-
     use super::super::reader::Failure;
+    use std::process::Command;
 
     let start = |script: &str, stop: Arc<AtomicBool>| {
         let mut command = Command::new("sh");
@@ -667,7 +736,11 @@ fn a_window_that_turns_slowly_ends_as_it_was_asked_to_be_last() {
             back: false,
         };
         window.turn();
-        (window, Way::new(false))
+        let way = Way {
+            slow: true,
+            ..Way::new(false)
+        };
+        (window, way)
     };
     // Put back while it still goes there.
     let (mut window, mut way) = there();
@@ -682,11 +755,26 @@ fn a_window_that_turns_slowly_ends_as_it_was_asked_to_be_last() {
         assert_eq!(window.looked(&mut way, true, 90), Step::Wait, "after {looks}");
         assert!(window.full && window.moves == 0, "after {looks}");
     }
-    // The person has the OS put it back.
+    // The person has the OS put it back; also after it was not wanted for a while on its way there.
+    for (unwanted, there_for) in [(0, 30), (3, 30), (10, 11)] {
+        let (mut window, mut way) = there();
+        assert_eq!(window.looked(&mut way, true, 5), Step::Wait);
+        assert_eq!(window.looked(&mut way, false, unwanted), Step::Wait);
+        assert_eq!(window.looked(&mut way, true, there_for), Step::Wait);
+        assert!(window.full && window.moves == 0);
+        window.turn();
+        assert_eq!(window.looked(&mut way, true, 30), Step::PutBack, "after {unwanted}");
+    }
+    // It takes no notice of the first time it is asked to go there.
     let (mut window, mut way) = there();
-    assert_eq!(window.looked(&mut way, true, 30), Step::Wait);
-    window.turn();
-    assert_eq!(window.looked(&mut way, true, 30), Step::PutBack);
+    (window.full, window.moves) = (false, 0);
+    assert_eq!(window.looked(&mut way, true, 90), Step::Wait);
+    assert!(window.full);
+    // It never goes there, as where nothing can.
+    let mut way = Way::new(false);
+    let asked = (0..1000).filter(|_| way.next(false, true) == Step::Turn).count();
+    assert!(asked < 5, "{asked} times");
+    assert_eq!(way.next(false, false), Step::End);
     // It was the whole screen before the video was.
     let (mut window, mut way) = (there().0, Way::new(true));
     assert_eq!(window.looked(&mut way, true, 30), Step::Wait);
@@ -1318,6 +1406,31 @@ mod window {
             root.update(cx, |root, _| lock(&root.viewed_video().unwrap().playback).speed),
             1.
         );
+    }
+
+    // As in the Viewer: what was pressed or gone to before does not keep them.
+    #[test]
+    fn the_keys_go_to_a_full_screen_that_is_pressed() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        click(&root, cx, "player-full-screen");
+        let has_keys = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let detail = root.read(cx).detail_ref().expect("the session is open");
+                super::super::super::text_focused(detail, window)
+            })
+        };
+        for pressed in ["file-viewer-video", "player-time 0:00 / 0:03"] {
+            click(&root, cx, "player-volume");
+            assert!(!has_keys(cx), "the volume has them");
+            click(&root, cx, pressed);
+            assert!(has_keys(cx), "{pressed}");
+        }
+        assert!(stopped());
+        cx.simulate_keystrokes("space");
+        redraw(&root, cx);
+        assert!(!stopped());
     }
 
     #[test]
