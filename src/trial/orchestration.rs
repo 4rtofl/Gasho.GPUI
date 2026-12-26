@@ -7,8 +7,8 @@
 //! ([`MachineInfo::can_launch_orchestration`]).
 
 use crate::launch::{Orchestration, launch_account};
-use crate::model::{Choice, Listed, catalog_choices, own_choices, session_choices};
-use crate::state::{CLAUDE, MachineInfo, Machines, OTHER_AGENTS, QWEN};
+use crate::model::{Choice, Listed, MODELS, catalog_choices, own_choices, session_choices};
+use crate::state::{CLAUDE, CatalogModel, MachineInfo, Machines, OTHER_AGENTS, QWEN};
 
 pub mod settings;
 
@@ -101,23 +101,31 @@ impl Picks {
         account: Option<&str>,
         now: f64,
     ) -> Vec<ModelChoice> {
-        let own = machine.agents.get(agent).filter(|_| agent != CLAUDE);
-        let unread = machine.can_launch_agent_model && own.is_some_and(|info| info.models.is_empty());
-        let set = (self.set.as_ref()).filter(|set| unread && set.form.0 == Some(agent));
-        let Some(model) = set.and_then(|set| set.model.clone()) else {
-            return model_choices(machines, machine, agent, account, now);
+        let mut choices = model_choices(machines, machine, agent, account, now);
+        let set = self.set.as_ref().filter(|set| set.form.0 == Some(agent));
+        let Some(model) = set.and_then(|set| set.model.as_ref()) else {
+            return choices;
         };
-        let default = ModelChoice {
-            id: None,
-            name: "既定".to_owned(),
+        let unread = if agent == CLAUDE {
+            // Its aliases are known without the list.
+            claude_catalog(machine, account).is_some_and(<[_]>::is_empty) && MODELS.iter().all(|(id, ..)| id != model)
+        } else {
+            let own = machine.agents.get(agent);
+            machine.can_launch_agent_model && own.is_some_and(|info| info.models.is_empty())
         };
-        vec![
-            default,
-            ModelChoice {
+        if unread {
+            if choices.is_empty() {
+                choices.push(ModelChoice {
+                    id: None,
+                    name: "既定".to_owned(),
+                });
+            }
+            choices.push(ModelChoice {
+                id: Some(model.clone()),
                 name: model.clone(),
-                id: Some(model),
-            },
-        ]
+            });
+        }
+        choices
     }
 
     /// Picks a model of `agent`, or none for its default.
@@ -201,27 +209,34 @@ pub fn model_choices(
     if choices.len() > 1 { choices } else { vec![] }
 }
 
-/// Claude Code's models for `account` (none: the default one), with the one its own default stands for marked, or that
-/// default ("default") among them.
-fn claude_models(machine: &MachineInfo, account: Option<&str>, now: f64) -> Vec<Choice> {
+/// Claude Code's list for `account` (none: the default one): empty while it is not read. None for an API connection,
+/// which runs its own model alone.
+fn claude_catalog<'a>(machine: &'a MachineInfo, account: Option<&str>) -> Option<&'a [CatalogModel]> {
     let account = account.and_then(|id| {
         let accounts = &machine.agent_accounts(CLAUDE)?.accounts;
         accounts.iter().find(|a| a.id == id)
     });
     if account.is_some_and(|a| a.api.is_some()) {
-        return vec![];
+        return None;
     }
     let catalog = match account {
         Some(account) => account.model_catalog.as_deref(),
         None => machine.model_catalog.as_deref(),
     };
-    match catalog.filter(|c| !c.is_empty()) {
-        Some(catalog) => {
+    Some(catalog.unwrap_or_default())
+}
+
+/// Claude Code's models for `account` (none: the default one), with the one its own default stands for marked, or that
+/// default ("default") among them.
+fn claude_models(machine: &MachineInfo, account: Option<&str>, now: f64) -> Vec<Choice> {
+    match claude_catalog(machine, account) {
+        None => vec![],
+        Some(catalog) if !catalog.is_empty() => {
             let Listed { mut top, more } = catalog_choices(catalog, None, None, true);
             top.extend(more);
             top
         }
-        None => {
+        Some(_) => {
             let can_pick_fable = machine.claude_subscription_type.as_deref() != Some("pro");
             session_choices(
                 &machine.models,
