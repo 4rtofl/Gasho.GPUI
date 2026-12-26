@@ -546,6 +546,8 @@ fn a_page_with_views_stays_where_it_is_read_as_its_server_goes_and_comes_back() 
                     machines.list[0].connected = connected;
                     machines.plugins = serde_json::from_value(json!([plugin])).unwrap();
                     root.plugin_views_changed(cx);
+                    // As what gasho-hub says is taken: the page and what is under it are drawn together.
+                    cx.notify();
                 });
                 settles(&root, cx);
             };
