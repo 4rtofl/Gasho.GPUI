@@ -586,7 +586,7 @@ pub fn reset_label_in(resets_at: f64, now: f64, offset: i64) -> String {
     format!("{month}月{date}日（{weekday}）{time} にリセット")
 }
 
-/// The footer's short word on a reset (gasho-web's `shortReset`): how long until it for the 5-hour limit ("2:00 後"),
+/// The footer's short word on a reset (gasho-web's `shortReset`): how long until it for the 5-hour limit ("2h00m 後"),
 /// the day of it for the others ("11/29 まで"; the time, "17:00 まで", when it is today).
 pub fn short_reset(kind: LimitKind, resets_at: f64, now: f64) -> String {
     short_reset_in(
@@ -601,7 +601,7 @@ pub fn short_reset(kind: LimitKind, resets_at: f64, now: f64) -> String {
 pub fn short_reset_in(kind: LimitKind, resets_at: f64, now: f64, offset: i64) -> String {
     if kind == LimitKind::FiveHour {
         let minutes = ((resets_at - now) / MINUTE_MS).round().max(0.) as i64;
-        return format!("{}:{:02} 後", minutes / 60, minutes % 60);
+        return format!("{}h{:02}m 後", minutes / 60, minutes % 60);
     }
     let (day, minute) = local_minute(to_minute(resets_at), offset);
     if day == local_minute(now, offset).0 {
