@@ -1179,39 +1179,43 @@ let some = all.filter((x, i) => i < most)
 // 完了の条件 3 と 5: a card is an agent's: it has no shell, no command of the agent's and no file read.
 #[test]
 fn what_would_do_more_than_say_it_is_not_sent_and_the_card_says_why() {
-    for starts in ["", " starts"] {
+    // Words go, with a path and an address in them.
+    const WORDS: &str = "/home/a/b で ls を実行し、a@example.com に知らせてください";
+    const REFUSED: [(&str, char); 4] = [
+        ("!ls", '!'),
+        ("　 !ls", '!'),
+        ("/compact 要点だけ", '/'),
+        ("まず @src/main.rs を見て", '@'),
+    ];
+    for (starts, (text, mark)) in ["", " starts"]
+        .into_iter()
+        .flat_map(|starts| REFUSED.map(|text| (starts, text)))
+    {
         let source = format!(
             "state what = \"\"\n<Card title=\"頼む\">\n  <Field bind={{what}} label=\"すること\" />\n  <Send text={{what}}{starts}>頼む</Send>\n</Card>"
         );
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &source);
+        // One for each text: it goes once nothing came for a few seconds.
         let next = hub(&root, cx, &["session.input"]);
         settle(&root, cx);
         let send = |cx: &mut VisualTestContext| match starts {
             "" => click(&root, cx, "g2-send"),
             _ => pull(&root, cx, 0.97),
         };
-        for (text, mark) in [
-            ("!ls", '!'),
-            ("　 !ls", '!'),
-            ("/compact 要点だけ", '/'),
-            ("まず @src/main.rs を見て", '@'),
-        ] {
-            the_card().set_for_test("what", text);
-            settle(&root, cx);
-            send(cx);
-            assert!(!the_card().is_sent(), "{text}{starts}");
-            assert!(root.read_with(cx, |root, _| root.resends.is_empty()), "{text}{starts}");
-            assert!(is_shown(cx, "g2-error"), "{text}{starts}");
-            let why = the_card().error().expect("why it was not sent");
-            assert!(why.contains(mark), "{text}: {why}");
-        }
-        // Words go, with a path and an address in them.
-        const WORDS: &str = "/home/a/b で ls を実行し、a@example.com に知らせてください";
+        the_card().set_for_test("what", text);
+        settle(&root, cx);
+        send(cx);
+        assert!(!the_card().is_sent(), "{text}{starts}");
+        assert!(root.read_with(cx, |root, _| root.resends.is_empty()), "{text}{starts}");
+        assert!(is_shown(cx, "g2-error"), "{text}{starts}");
+        let why = the_card().error().expect("why it was not sent");
+        assert!(why.contains(mark), "{text}: {why}");
+
         the_card().set_for_test("what", WORDS);
         settle(&root, cx);
         send(cx);
-        assert_eq!(next()["text"], WORDS, "{starts}");
+        assert_eq!(next()["text"], WORDS, "{text}{starts}");
     }
 }
 
