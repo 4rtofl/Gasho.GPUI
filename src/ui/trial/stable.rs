@@ -5,6 +5,7 @@
 //! Gasho's side of [`super`]: none of the trial features.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
@@ -13,15 +14,16 @@ use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle,
-    StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, Img, InteractiveElement, IntoElement, RenderImage, Rgba,
+    ScrollHandle, StatefulInteractiveElement, Window,
 };
 
+use super::super::anim::Slots;
 use super::super::dialogs::Menu;
 use super::super::input::TextInput;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
-use super::super::tab_stops::{KeyedExt, act};
+use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
@@ -137,6 +139,47 @@ pub(in crate::ui) fn limit_meter(_: &LimitRow, _now: f64, meter: Div) -> Div {
 /// …and only when it starts again is under it.
 pub(in crate::ui) fn limit_reset(_: &LimitRow, _now: f64, reset: Div) -> Div {
     reset
+}
+
+/// An image of several frames stands at its first (no animated-images).
+#[derive(Default)]
+pub(in crate::ui) struct Playback {}
+
+/// The slot of an image Claude sent shows it itself.
+pub(in crate::ui) fn sent_frames(
+    _: &Detail,
+    _id: &str,
+    _path: &str,
+    _: &Arc<RenderImage>,
+    _cell: bool,
+    _: Option<&Slots>,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn played(_: &Playback, _: &Arc<RenderImage>, still: Img) -> AnyElement {
+    still.into_any_element()
+}
+
+pub(in crate::ui) fn frame_controls(
+    _: &Playback,
+    _: &Arc<RenderImage>,
+    _color: Rgba,
+    _ring: Rgba,
+    _stop: impl Fn(&'static str) -> Stop,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+/// No image is played over the page.
+pub(in crate::ui) fn over_the_images(
+    draw: impl Fn() -> AnyElement + 'static,
+    _: Option<&Slots>,
+    _: &Context<Root>,
+) -> AnyElement {
+    draw()
 }
 
 /// The window opens in the colors of the theme plugin enabled last (no theme-setting), whatever `gpui.json` says was

@@ -10,6 +10,8 @@ mod accounts;
 mod agent_activity;
 mod anchored_list;
 mod anim;
+#[cfg(feature = "canary")]
+mod animated_image;
 #[cfg(not(target_family = "wasm"))]
 mod app_update;
 #[cfg(target_family = "wasm")]
@@ -1299,8 +1301,10 @@ pub struct Viewer {
     index: usize,
     /// The image is shown at its own size, to scroll around in, rather than fit to the window.
     actual: bool,
-    /// Where the image is shown, as last laid out: what it fits in.
+    /// Where the image is shown, as last laid out, with the buttons under it: what the two fit in.
     stage: Option<Bounds<Pixels>>,
+    /// Its frames, where it has several (the trial feature animated-images).
+    playback: trial::Playback,
 }
 
 /// The screen of one session: its transcript, its permission requests, and the input to send it.
@@ -1453,6 +1457,9 @@ struct Detail {
     /// The `schedule.create` and `schedule.cancel` not answered yet.
     #[cfg(feature = "canary")]
     scheduling: Vec<scheduled::Waiting>,
+    /// The frames of the images Claude sent that have several (animated-images).
+    #[cfg(feature = "canary")]
+    playbacks: animated_image::Playbacks,
     /// Waits for the next minute, while the screen says how long until a message goes.
     #[cfg(feature = "canary")]
     send_tick: Option<Task<()>>,
@@ -1584,6 +1591,8 @@ impl Detail {
             send_at: None,
             #[cfg(feature = "canary")]
             scheduling: Vec::new(),
+            #[cfg(feature = "canary")]
+            playbacks: animated_image::Playbacks::default(),
             #[cfg(feature = "canary")]
             send_tick: None,
             transcript_cache: detail::TranscriptCache::default(),
@@ -2389,6 +2398,59 @@ enum Picture {
     Text(String),
 }
 
+/// The image of the file `bytes`, or why there is none.
+fn read_image(
+    format: gpui::ImageFormat,
+    bytes: Vec<u8>,
+    svg_renderer: gpui::SvgRenderer,
+) -> Result<Arc<gpui::RenderImage>, String> {
+    match format {
+        gpui::ImageFormat::Gif => read_gif(bytes),
+        _ => (gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer)).map_err(|error| error.to_string()),
+    }
+}
+
+/// How many errors in a row a GIF is read past. The next frame may be read after one (its data was not of its size), but
+/// where the file is cut short, or is no longer a GIF, the same error comes back for ever.
+const GIF_ERRORS: usize = 64;
+
+/// The frames of the GIF `bytes` that can be read, as gpui reads them; but gpui reads past every error, and so never
+/// comes to the end of a GIF gone wrong, and takes as much memory as a file says its picture is large.
+fn read_gif(bytes: Vec<u8>) -> Result<Arc<gpui::RenderImage>, String> {
+    use image::{AnimationDecoder as _, ImageDecoder as _};
+
+    let read = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes));
+    let mut gif = read.map_err(|error| error.to_string())?;
+    let (width, height) = gif.dimensions();
+    if width == 0 || height == 0 {
+        return Err("GIF has no size".into());
+    }
+    let mut limits = image::Limits::no_limits();
+    // Three pictures of 4 bytes a pixel: the frame, what it is drawn over, and the two together.
+    limits.max_alloc = Some(3 * 4 * attachment::MAX_THUMBNAIL_PIXELS);
+    gif.set_limits(limits).map_err(|error| error.to_string())?;
+    let mut frames = Vec::new();
+    let mut errors = 0;
+    for frame in gif.into_frames() {
+        match frame {
+            Ok(mut frame) => {
+                // gpui draws BGRA.
+                for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
+                }
+                frames.push(frame);
+                errors = 0;
+            }
+            Err(_) if errors == GIF_ERRORS => break,
+            Err(_) => errors += 1,
+        }
+    }
+    if frames.is_empty() {
+        return Err("GIF could not be decoded: all frames failed".into());
+    }
+    Ok(Arc::new(gpui::RenderImage::new(frames)))
+}
+
 /// The image `key` of type `mime` decoded, or that it cannot be shown, as [`Root::media_done`] keeps it.
 fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRenderer) -> (String, MediaEntry) {
     let entry = match gpui::ImageFormat::from_mime_type(mime) {
@@ -2396,10 +2458,7 @@ fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRendere
         Some(format) => {
             let image = image_size::to_decode(format, bytes)
                 .ok_or_else(|| "大きすぎるか、大きさを読めません".to_owned())
-                .and_then(|bytes| {
-                    let image = gpui::Image::from_bytes(format, bytes);
-                    image.to_image_data(svg_renderer).map_err(|e| e.to_string())
-                });
+                .and_then(|bytes| read_image(format, bytes, svg_renderer));
             match image {
                 Ok(image) => MediaEntry::Loaded(image),
                 Err(e) => {
@@ -5865,7 +5924,7 @@ impl Render for Root {
             && !self
                 .additional_fields()
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
-            && !self.panel_image_focused(window)
+            && !self.panel_image_focused(window, cx)
             && !self.new_file_button_focused(window)
             && !self.revise_focused(window)
             && !self.terminal_focused(window)
@@ -7425,7 +7484,7 @@ impl Root {
                 if !m.modified()
                     && self.palette.is_none()
                     && !self.modal_open()
-                    && self.panel_image_focused(window)
+                    && self.panel_image_focused(window, cx)
                     && self.panel_image_has_others() =>
             {
                 self.step_panel_image(if keystroke.key == "left" { -1 } else { 1 }, cx);
@@ -9009,6 +9068,7 @@ impl Root {
                 index,
                 actual: false,
                 stage: None,
+                playback: Default::default(),
             });
         }
         self.read_viewed_image(cx);
@@ -9018,7 +9078,12 @@ impl Root {
     fn step_viewer(&mut self, by: isize, cx: &mut Context<Self>) {
         if let Some(viewer) = self.detail_mut().and_then(|d| d.viewer.as_mut()) {
             let len = viewer.paths.len() as isize;
-            viewer.index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;
+            let index = (viewer.index as isize + by).rem_euclid(len.max(1)) as usize;
+            if index != viewer.index {
+                // The keys are not for the image it was at, while the next one is read.
+                viewer.playback = Default::default();
+            }
+            viewer.index = index;
             viewer.actual = false;
         }
         self.read_viewed_image(cx);
@@ -9497,7 +9562,7 @@ fn decode_thumbnail(
             let as_wide = gpui::SvgSize::Size(gpui::size(edge, edge));
             renderer.render_parsed(&svg, as_wide).ok()?
         }
-        gpui::ImageFormat::Gif => decode(attachment::first_gif_frame(bytes)?).0?,
+        gpui::ImageFormat::Gif => read_gif(attachment::first_gif_frame(bytes)?).ok()?,
         _ => {
             let (decoded, file) = decode(std::mem::take(bytes));
             *bytes = file;
@@ -9896,6 +9961,21 @@ mod tests {
         bytes.extend(24u16.to_le_bytes());
         bytes.extend([0; 24]);
         bytes.resize(bytes.len() + data as usize, 0x80);
+        bytes
+    }
+
+    /// A GIF of one pixel, black and white in turn, with a frame for each of `delays` (in 100ths of a second).
+    pub(super) fn gif(delays: &[u16]) -> Vec<u8> {
+        let mut bytes = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+        for (i, delay) in delays.iter().enumerate() {
+            bytes.extend([0x21, 0xf9, 4, 4]);
+            bytes.extend(delay.to_le_bytes());
+            bytes.extend([0, 0]);
+            bytes.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0]);
+            // The pixel's color, in LZW.
+            bytes.extend([2, 2, if i.is_multiple_of(2) { 0x44 } else { 0x4c }, 1, 0]);
+        }
+        bytes.push(0x3b);
         bytes
     }
 

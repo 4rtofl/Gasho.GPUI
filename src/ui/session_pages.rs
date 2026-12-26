@@ -24,10 +24,10 @@ use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
 use gasho_gpui::usage::{iso_time, now_ms, parse_iso};
 use gpui::{
-    Anchor, Animation, AnimationExt, AnyElement, Bounds, Context, Div, ElementId, Entity, FontWeight,
+    Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FontWeight,
     HoverListenerMode, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    ScrollEvent, ScrollHandle, SharedString, StyleRefinement, Window, anchored, deferred, div, point, prelude::*, px,
-    rgba,
+    ScrollEvent, ScrollHandle, SharedString, Stateful, StyleRefinement, Window, anchored, deferred, div, point,
+    prelude::*, px, rgba,
 };
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
@@ -51,7 +51,7 @@ use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, act};
 use super::theme::*;
 use super::trial::ConversationEnds;
-use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
+use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen, trial};
 
 /// The most entries read at once to reach a page far back, as gasho-web reads them.
 const MAX_PAGE: u64 = 500;
@@ -1140,8 +1140,13 @@ pub(super) fn render(
                 .into_any_element(),
         }
     } else {
+        let now = cx.background_executor().now();
+        let reduced = anim::motion_reduced(cx);
         let shown = Shown {
-            files,
+            files: detail::Files {
+                turning: !reduced && turning(paging, cur, now).is_some(),
+                ..files
+            },
             operations: &live.machines.operations,
             cards,
             wide,
@@ -1169,13 +1174,7 @@ pub(super) fn render(
             }
             (None, None) => page_view(detail, turns, cur, &states, skills, &shown, cx),
         };
-        page_turn(
-            page,
-            paging,
-            cur,
-            cx.background_executor().now(),
-            anim::motion_reduced(cx),
-        )
+        page_turn(page, paging, cur, now, reduced)
     };
     let end = (latest.then(|| super::trial::conversation_end(ends, cx))).flatten();
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
@@ -1221,28 +1220,8 @@ pub(super) fn render(
         )
         // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
-            let latest = div()
-                .id("page-latest")
-                .debug_selector(|| "page-latest".into())
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .h(px(PILL_HEIGHT))
-                .px(px(14.))
-                .rounded_full()
-                .border_1()
-                .border_color(border())
-                .bg(SURFACE_RAISED())
-                // `shadow-lg`, as gasho-web's: it is over the page.
-                .shadow(TwShadow::Lg.layers())
-                .text_size(px(13.))
-                .text_color(alpha(FOREGROUND(), 0xd9))
-                .cursor_pointer()
-                .hover_now(|b| b.text_color(FOREGROUND()))
-                .child(pill)
-                .child(icon("chevron-right", 14., MUTED_FG()));
             let stop = detail.over.stop("page-latest", cx);
-            let go = act(cx, |this, _, cx| this.go_page(usize::MAX, cx));
+            let go = Rc::new(act(cx, |this, _, cx| this.go_page(usize::MAX, cx)));
             b.child(
                 div()
                     .absolute()
@@ -1259,11 +1238,47 @@ pub(super) fn render(
                                 .flex()
                                 .justify_center()
                                 .mb(px(PILL_GAP))
-                                .child(stop.button(latest, Some(go)).button_outline()),
+                                .child(trial::over_the_images(
+                                    move || {
+                                        let go = go.clone();
+                                        stop.button(
+                                            latest_pill(&pill),
+                                            Some(move |window: &mut Window, cx: &mut App| go(window, cx)),
+                                        )
+                                        .button_outline()
+                                        .into_any_element()
+                                    },
+                                    layer,
+                                    cx,
+                                )),
                         ),
                     ),
             )
         })
+}
+
+/// The way to the latest page, which says `said` of its turn; its tab stop adds the press.
+fn latest_pill(said: &str) -> egpui::hover::Hovered<Stateful<Div>> {
+    div()
+        .id("page-latest")
+        .debug_selector(|| "page-latest".into())
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(PILL_HEIGHT))
+        .px(px(14.))
+        .rounded_full()
+        .border_1()
+        .border_color(border())
+        .bg(SURFACE_RAISED())
+        // `shadow-lg`, as gasho-web's: it is over the page.
+        .shadow(TwShadow::Lg.layers())
+        .text_size(px(13.))
+        .text_color(alpha(FOREGROUND(), 0xd9))
+        .cursor_pointer()
+        .hover_now(|b| b.text_color(FOREGROUND()))
+        .child(said.to_owned())
+        .child(icon("chevron-right", 14., MUTED_FG()))
 }
 
 /// The pages' row at the top of the message box (gasho-web's `PageControls`), with the list over it while it is open:
@@ -2123,6 +2138,7 @@ fn answers(
                 error,
                 detail,
                 files,
+                layer,
                 scale,
                 cx,
             ))
@@ -3580,7 +3596,7 @@ mod layer_tests {
 
     /// The window narrowed to a phone's screen, and the list opened there: it is a sheet, drawn at once still below
     /// the window.
-    fn sheet_opened(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(super) fn sheet_opened(root: &Entity<Root>, cx: &mut VisualTestContext) {
         cx.simulate_resize(gpui::size(px(600.), px(900.)));
         cx.run_until_parked();
         let toggle = cx.debug_bounds("turn-list-toggle").expect("一覧");
@@ -3589,7 +3605,7 @@ mod layer_tests {
     }
 
     /// The window drawn `by` later.
-    fn later(root: &Entity<Root>, cx: &mut VisualTestContext, by: Duration) {
+    pub(super) fn later(root: &Entity<Root>, cx: &mut VisualTestContext, by: Duration) {
         cx.executor().advance_clock(by);
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
@@ -5569,6 +5585,101 @@ mod content_tests {
         );
         assert!(answered.bottom() < before.top());
         assert!(before.bottom() <= answer.top() && answer.bottom() <= after.top());
+    }
+
+    /// A window on the first of `pages` pages, on which Claude sent a GIF that stands still until it is played.
+    #[cfg(feature = "canary")]
+    fn on_a_page_with_a_gif(app: &mut TestAppContext, pages: usize) -> (Entity<Root>, &mut VisualTestContext) {
+        use super::super::{MediaEntry, tests::gif};
+
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Gif, gif(&[10, 10]));
+        let sent = json!({"type": "tool_use", "id": "f1", "name": "SendUserFile", "input": "{}",
+            "sent": {"files": [{"path": "/repo/a.gif", "kind": "image"}]}});
+        let text = |text: &str| json!({"type": "text", "text": text});
+        let entries: Vec<Value> = (0..pages)
+            .flat_map(|page| {
+                let answer = if page == 0 { sent.clone() } else { text("はい。") };
+                [
+                    json!({"uuid": format!("e{}", 2 * page), "role": "user", "blocks": [text("撮って")]}),
+                    json!({"uuid": format!("e{}", 2 * page + 1), "role": "assistant", "blocks": [answer]}),
+                ]
+            })
+            .collect();
+        let turns: Vec<Value> = (0..pages)
+            .map(|page| {
+                json!({"index": 2 * page, "uuid": format!("e{}", 2 * page), "prompt": "撮って",
+                    "endTs": format!("2026-12-13T03:{}:00Z", 10 + page)})
+            })
+            .collect();
+        let (root, cx) = window(app, entries.into(), turns.into(), json!([]), 16);
+        root.update(cx, |root, cx| {
+            super::super::anim::set_motion_reduced(cx, true);
+            let image = image.to_image_data(cx.svg_renderer()).expect("a GIF");
+            let detail = root.detail_mut().unwrap();
+            detail
+                .media
+                .make_mut()
+                .insert("/repo/a.gif".into(), MediaEntry::Loaded(image));
+            root.go_page(0, cx);
+        });
+        cx.run_until_parked();
+        (root, cx)
+    }
+
+    // 4rtofl/Gasho.Epic#1271: the layer draws an image that moves over the page, so what lies over the page's end is
+    // drawn there after it, and is pressed as before.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_way_to_the_latest_page_is_drawn_after_an_image_that_moves() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = on_a_page_with_a_gif(&mut app, 2);
+        let ids = root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).laid_out_ids());
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        assert!(ids[0].starts_with("play-"), "{ids:?}");
+        assert_eq!(ids[1], "over-the-images");
+
+        let picks = root.read_with(cx, |root, _| root.detail_ref().unwrap().text_picks.clone());
+        let heading = "撮って";
+        let [from, to] = [0, heading.len()].map(|at| picks.place_in(heading, at).expect("the page's heading"));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        assert_eq!(picks.text().as_deref(), Some(heading));
+
+        let pill = cx
+            .debug_bounds("page-latest")
+            .expect("the way to the latest page")
+            .center();
+        cx.simulate_mouse_down(pill, MouseButton::Left, Modifiers::none());
+        assert_eq!(picks.text(), None, "a press lets go of the text picked on the page");
+        cx.simulate_mouse_up(pill, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("page-latest").is_none());
+    }
+
+    // In a narrow window the list of the turns comes up over the page's end: it is pressed there, and not the way to the
+    // latest page behind it, which the layer draws.
+    #[cfg(feature = "canary")]
+    #[test]
+    fn the_sheet_over_the_way_to_the_latest_page_is_what_is_pressed() {
+        use super::layer_tests::{later, sheet_opened};
+
+        let mut app = TestAppContext::single();
+        let (root, cx) = on_a_page_with_a_gif(&mut app, 12);
+        sheet_opened(&root, cx);
+        later(&root, cx, Duration::from_secs(5));
+        let pill = cx.debug_bounds("page-latest").expect("it is behind the sheet").center();
+        let sheet = cx.debug_bounds("turn-sheet").expect("the sheet");
+        assert!(sheet.contains(&pill), "{sheet:?} {pill:?}");
+        cx.simulate_mouse_down(pill, MouseButton::Left, Modifiers::none());
+        let grabbed = root.read_with(cx, |root, _| {
+            let detail = root.detail_ref().expect("the session is open");
+            detail.paging.sheet.grab.is_some()
+        });
+        assert!(grabbed, "the sheet is pressed");
+        cx.simulate_mouse_up(pill, MouseButton::Left, Modifiers::none());
+        let page = root.read_with(cx, |root, _| root.detail_ref().unwrap().paging.current(12));
+        assert_ne!(page, 11, "the latest page");
     }
 
     // The px sizes of gasho-web's pages stay as they are at any text size picked; the page's lines are 1.8 times

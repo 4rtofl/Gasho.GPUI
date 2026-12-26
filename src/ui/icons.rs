@@ -330,6 +330,15 @@ pub(super) const ICONS: &[(&str, &str)] = &[
         "play",
         r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>"#,
     ),
+    // The frames before and after of an image that moves (4rtofl/Gasho.Epic#1271).
+    (
+        "step-back",
+        r#"<path d="M13.971 4.285A2 2 0 0 1 17 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432z"/><path d="M21 20V4"/>"#,
+    ),
+    (
+        "step-forward",
+        r#"<path d="M10.029 4.285A2 2 0 0 0 7 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z"/><path d="M3 4v16"/>"#,
+    ),
     ("arrow-up-right", r#"<path d="M7 7h10v10"/><path d="M7 17 17 7"/>"#),
     // 「アカウントを切り替え」 of a session's 「＋」 (4rtofl/Gasho.Epic#994).
     (

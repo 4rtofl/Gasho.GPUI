@@ -6,22 +6,24 @@
 //! a working server whose gasho-daemon has every trial feature, drawn by each build. Each feature's own tests (beside
 //! its code) try it further.
 
+use std::sync::Arc;
 use std::time::Duration;
 
+use gasho_gpui::attachment::base64_encode;
 #[cfg(not(feature = "canary"))]
 use gasho_gpui::worktree;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
+use gpui::{Entity, Modifiers, MouseButton, RenderImage, TestAppContext, VisualTestContext, px, size};
 use serde_json::json;
 
 use super::super::dialogs::Dialog;
 use super::super::parts::window_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::session_tabs::{Unread, session_status_dot};
-use super::super::tests::root_for_test;
+use super::super::tests::{gif, root_for_test};
 #[cfg(not(feature = "canary"))]
 use super::super::theme::{BACKGROUND, Ping, StatusDot, rgb};
-use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, ws};
+use super::super::{INPUT, LaunchPlacement, MediaEntry, PALETTE, Root, Route, Screen, ws};
 
 /// A window on the session s1 of m1, whose gasho-daemon pins tabs, switches accounts, keeps messages to send later and
 /// Reactions, and switches the model, the effort, Ultracode and Fast; s2 is pinned.
@@ -378,4 +380,93 @@ fn gasho_canary_registers_repositories_in_the_sidebar_s_panel() {
     pick_register_in_palette(&root, cx);
     assert!(drawn(cx, "repo-add-panel"));
     assert!(!closes_dialog(&root, cx, |_| true));
+}
+
+const GIF: &str = "/repo/a.gif";
+
+/// A GIF of two frames that Claude sent, in the conversation. `reduced`: the OS asks for less motion.
+fn gif_sent(app: &mut TestAppContext, reduced: bool) -> (Entity<Root>, Arc<RenderImage>, &mut VisualTestContext) {
+    let (root, cx) = window(app);
+    let image = root.update(cx, |root, cx| {
+        super::super::anim::set_motion_reduced(cx, reduced);
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Gif, gif(&[10, 10]))
+            .to_image_data(cx.svg_renderer())
+            .expect("a GIF");
+        let detail = root.detail_mut().expect("the session is open");
+        detail.transcript.entries = vec![
+            serde_json::from_value(json!({
+                "uuid": "a", "role": "assistant", "blocks": [
+                    {"type": "tool_use", "id": "t1", "name": "SendUserFile",
+                     "sent": {"files": [{"path": GIF, "kind": "image"}]}}
+                ]
+            }))
+            .expect("an entry"),
+        ];
+        detail.transcript.revision += 1;
+        let media = detail.media.make_mut();
+        media.insert(GIF.into(), MediaEntry::Loaded(image.clone()));
+        root.parts.conversation.update(cx, |_, cx| cx.notify());
+        image
+    });
+    settle(&root, cx);
+    assert!(drawn(cx, "sent-slot"), "the GIF is in the conversation");
+    (root, image, cx)
+}
+
+/// Which of the frames of the GIF sent are drawn in two seconds, ten times as long as they are shown for.
+fn frames_drawn(app: &mut TestAppContext) -> [bool; 2] {
+    let (_, image, cx) = gif_sent(app, false);
+    for _ in 0..20 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    }
+    [0, 1].map(|frame| cx.update(|window, _| window.has_image_frame_atlas_entry(image.id, frame)))
+}
+
+/// What the GIF sent has, where the OS asks for less motion: a part drawn over the conversation, a button in the
+/// conversation, and buttons under it in the viewer, as an image the user sent and in the panel.
+fn gif_parts(app: &mut TestAppContext) -> [bool; 5] {
+    let (root, _, cx) = gif_sent(app, true);
+    let over = root.read_with(cx, |root, cx| root.parts.over_conversation.read(cx).laid_out() > 0);
+    let button = drawn(cx, "sent-play");
+    root.update(cx, |root, cx| root.open_viewer(vec![GIF.into()], 0, cx));
+    settle(&root, cx);
+    assert!(drawn(cx, "viewer-picture"), "the GIF is in the viewer");
+    let in_viewer = drawn(cx, "frame-toggle");
+    root.update(cx, |root, cx| {
+        root.close_viewer(cx);
+        root.open_attached_image(GIF.into(), "a.gif".into(), cx);
+    });
+    settle(&root, cx);
+    assert!(root.read_with(cx, |root, _| root.detail_ref().is_some_and(|detail| detail.viewing())));
+    let attached = drawn(cx, "frame-toggle");
+    root.update(cx, |root, cx| {
+        root.close_viewer(cx);
+        root.open_file("pics/a.gif".into(), cx);
+        let file = json!({
+            "path": "pics/a.gif", "size": 1, "mtime": 0, "writable": true,
+            "image": {"mime": "image/gif", "data": base64_encode(&gif(&[10, 10]))}
+        });
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+    });
+    settle(&root, cx);
+    assert!(drawn(cx, "panel-picture"), "the GIF is in the panel");
+    [over, button, in_viewer, attached, drawn(cx, "frame-toggle")]
+}
+
+/// Gasho: 完了の条件 7 of 4rtofl/Gasho.GPUI#694. A GIF that Claude sent stands at its first frame, painted with the
+/// conversation, and has no buttons (no animated-images).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_a_gif_s_first_frame_with_no_buttons() {
+    assert_eq!(frames_drawn(&mut TestAppContext::single()), [true, false]);
+    assert_eq!(gif_parts(&mut TestAppContext::single()), [false; 5]);
+}
+
+/// Gasho Canary: it goes on to its next frame, and has them.
+#[cfg(feature = "canary")]
+#[test]
+fn gasho_canary_plays_a_gif() {
+    assert_eq!(frames_drawn(&mut TestAppContext::single()), [true, true]);
+    assert_eq!(gif_parts(&mut TestAppContext::single()), [true; 5]);
 }

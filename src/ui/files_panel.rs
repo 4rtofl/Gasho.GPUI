@@ -31,7 +31,7 @@ use gasho_gpui::{
 };
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, FocusHandle, Focusable, Font,
-    FontWeight, Image, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    FontWeight, ImageFormat, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     PinchEvent, Pixels, PromptButton, PromptLevel, RenderImage, ScrollEvent, ScrollHandle, SharedString, Subscription,
     Task, TextRun, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
@@ -54,10 +54,10 @@ use super::{
     tab_stops::{LINK_KEYS, Stops, act},
     theme::{
         AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
-        RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
-        soft,
+        RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, RING, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover,
+        edge, soft,
     },
-    tooltip,
+    tooltip, trial,
 };
 
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
@@ -247,6 +247,8 @@ pub(super) struct Files {
     /// The image's preview, which takes ← → to the other images of its folder.
     image_focus: Option<FocusHandle>,
     focus_image: bool,
+    /// The image's frames, where it has several (the trial feature animated-images).
+    pub(super) playback: trial::Playback,
     /// 「新しいファイル」, which gets the focus back as the form it opened closes without a file (gasho-web's
     /// `FolderPanel`).
     new_file_focus: Option<FocusHandle>,
@@ -491,11 +493,17 @@ impl Root {
         if let Some((key, false)) = &self.files.active {
             self.files.reads.insert(key.clone(), (file.clone(), at));
         }
+        // Read again as it was, an image is not drawn anew: one that moves would start again.
+        let same = image.is_some()
+            && matches!(self.files.image, Some(PreviewImage::Loading | PreviewImage::Ready(_)))
+            && (self.files.file.as_ref()).is_some_and(|old| old.path == file.path && old.image == image);
         self.files.at = Some(at);
         self.files.shown = file.text.as_deref().map(Shown::new);
         self.files.file = Some(file);
         self.files.text_focus.get_or_insert_with(|| cx.focus_handle());
-        self.draw_panel_picture(image, cx);
+        if !same {
+            self.draw_panel_picture(image, cx);
+        }
     }
 
     /// Draws the picture of the file read: the image gasho-daemon sent, or an SVG's from its text, as gasho-daemon
@@ -528,7 +536,7 @@ impl Root {
                 }
                 Picture::Svg(bytes) => (ImageFormat::Svg, bytes),
             };
-            match Image::from_bytes(format, bytes).to_image_data(svg) {
+            match super::read_image(format, bytes, svg) {
                 Ok(image) => PreviewImage::Ready(image),
                 Err(error) => PreviewImage::Failed(format!("画像をデコードできませんでした。{error}")),
             }
@@ -591,13 +599,22 @@ impl Root {
                 .is_some_and(|focus| focus.is_focused(window))
     }
 
-    pub(super) fn panel_image_focused(&self, window: &Window) -> bool {
+    /// Whether the image shown, or a button under it, has the focus.
+    pub(super) fn panel_image_focused(&self, window: &Window, cx: &App) -> bool {
         matches!(&self.panel, SidePanel::File { path } if is_previewed_image(path))
             && self
                 .files
                 .image_focus
                 .as_ref()
-                .is_some_and(|focus| focus.is_focused(window))
+                .is_some_and(|focus| focus.contains_focused(window, cx))
+    }
+
+    /// The image shown, where one of the buttons under it has the focus: it takes the keys as they go, while the file is
+    /// read again.
+    pub(super) fn panel_image_of_button(&self, window: &Window) -> Option<FocusHandle> {
+        let button = self.files.stops.focused_id(window)?;
+        let image = self.files.image_focus.clone()?;
+        (button.starts_with("frame-") && image.is_rendered(window)).then_some(image)
     }
 
     /// Opens the image `by` steps from the open one in its folder (-1: the one before), if there is one.
@@ -1957,21 +1974,17 @@ fn picture_box() -> gpui::Div {
 }
 
 /// gasho-web's ground of a picture, which shows what of it is transparent (`repeating-conic-gradient(#ffffff0d 0% 25%,
-/// transparent 0% 50%)` in squares of 16px): squares of 8px, every other one white at 5%.
+/// transparent 0% 50%)` in squares of 16px): squares of 8px, every other one white at 5%, the first at its top left. In
+/// one quad, as the panel is drawn again for each frame of an image that moves.
 fn checkerboard() -> impl IntoElement {
     canvas(
         |_, _, _| (),
         |bounds, (), window, _| {
             const CELL: f32 = 8.;
-            let columns = (f32::from(bounds.size.width) / CELL).ceil() as usize;
-            let rows = (f32::from(bounds.size.height) / CELL).ceil() as usize;
-            for row in 0..rows {
-                for column in (row % 2..columns).step_by(2) {
-                    let origin = bounds.origin + gpui::point(px(column as f32 * CELL), px(row as f32 * CELL));
-                    let cell = Bounds::new(origin, gpui::size(px(CELL), px(CELL))).intersect(&bounds);
-                    window.paint_quad(gpui::fill(cell, rgba(0xffffff0d)));
-                }
-            }
+            let squares = gpui::checkerboard(rgba(0xffffff0d), CELL * window.scale_factor());
+            // gpui leaves the first square out: it is one to the left, which the box cuts.
+            let from = gpui::point(bounds.left() - px(CELL), bounds.top());
+            window.paint_quad(gpui::fill(Bounds::from_corners(from, bounds.bottom_right()), squares));
         },
     )
     .absolute()
@@ -2519,6 +2532,14 @@ fn image_preview(
             .py(px(24.))
             .child(notice(text, MUTED_FG()).text_center())
     };
+    let controls = match (&files.image, &said) {
+        (Some(PreviewImage::Ready(image)), None) => {
+            let stop = |id: &'static str| files.stops.stop_in(id, &files.scroll, cx);
+            let (color, ring) = (rgb(FOREGROUND()), alpha(RING(), 0x80));
+            trial::frame_controls(&files.playback, image, color, ring, stop, cx)
+        }
+        _ => None,
+    };
     let stage = match (&files.image, said) {
         (_, Some(said)) => saying(stage, said.into()),
         (Some(PreviewImage::Loading), _) | (None, _) => saying(stage, "画像を読み込み中…".into()),
@@ -2527,6 +2548,7 @@ fn image_preview(
             let root = cx.entity().downgrade();
             let dragging = files.image_drag.is_some();
             stage
+                .debug_selector(|| "panel-picture".into())
                 .child(
                     canvas(
                         move |bounds, _, cx| {
@@ -2551,7 +2573,9 @@ fn image_preview(
                             CursorStyle::OpenHand
                         })
                     })
-                    .child(
+                    .child(trial::played(
+                        &files.playback,
+                        image,
                         img(image.clone())
                             .absolute()
                             .left(px(view.x))
@@ -2559,7 +2583,7 @@ fn image_preview(
                             .w(px(natural.width * view.scale))
                             .h(px(natural.height * view.scale))
                             .object_fit(ObjectFit::Fill),
-                    )
+                    ))
                 })
                 // The wheel zooms the image, and does not scroll the panel.
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
@@ -2625,6 +2649,7 @@ fn image_preview(
         .flex_col()
         .gap_2()
         .child(div().relative().child(stage).children(arrows.into_iter().flatten()))
+        .children(controls)
         .child(
             div()
                 .flex()
@@ -2947,7 +2972,7 @@ mod tests {
             window.focus(&focus, cx);
         });
         cx.run_until_parked();
-        assert!(cx.update(|window, cx| root.read(cx).panel_image_focused(window)));
+        assert!(cx.update(|window, cx| root.read(cx).panel_image_focused(window, cx)));
     }
 
     fn open(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
@@ -2986,7 +3011,7 @@ mod tests {
             let focus = root.read(cx).focus.clone();
             window.focus(&focus, cx);
         });
-        assert!(!cx.update(|window, cx| root.read(cx).panel_image_focused(window)));
+        assert!(!cx.update(|window, cx| root.read(cx).panel_image_focused(window, cx)));
         cx.simulate_keystrokes("right");
         assert_eq!(open(&root, cx), "pics/b.png", "the image does not have the keys");
 
@@ -3507,7 +3532,7 @@ mod tests {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, cx| {
                 root.open_file("pics/a.bmp".into(), cx);
-                let image = Image::from_bytes(ImageFormat::Bmp, bmp(80, 60))
+                let image = gpui::Image::from_bytes(ImageFormat::Bmp, bmp(80, 60))
                     .to_image_data(cx.svg_renderer())
                     .unwrap();
                 root.files.image = Some(PreviewImage::Ready(image));

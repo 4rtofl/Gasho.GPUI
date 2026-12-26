@@ -44,7 +44,13 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
         cx.set_global(LastInput::Pointer);
         egpui::focus::note_mouse_down(cx);
     })
-    .capture_key_down(|_, _, cx| cx.set_global(LastInput::Keyboard))
+    .capture_key_down(|_, _window, cx| {
+        #[cfg(feature = "canary")]
+        if !tabbed_to_focus(_window, cx) {
+            cx.set_global(TabbedTo::default());
+        }
+        cx.set_global(LastInput::Keyboard);
+    })
     // egpui's components keep this for themselves, to draw their outlines.
     .capture_key_down(egpui::focus::note_key_down)
 }
@@ -53,6 +59,8 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
 /// there.
 pub(super) fn moved_by_key(window: &mut Window, cx: &mut App) {
     if let Some(focus) = window.focused(cx) {
+        #[cfg(feature = "canary")]
+        cx.set_global(TabbedTo(Some(focus.downgrade())));
         egpui::focus::focus_from_key(&focus, window, cx);
     }
 }
@@ -70,6 +78,40 @@ pub(super) fn focus_by_last_input(handle: &FocusHandle, window: &mut Window, cx:
 /// Whether the focus that `focus` has came by the keyboard, as `:focus-visible` finds it of a button.
 pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
     focus.is_focused(window) && by_keyboard(cx)
+}
+
+/// What Tab brought the focus to last: none once the pointer is used, or a key with the focus elsewhere.
+/// [`focus_visible`] is also of what has the focus on its own, as the first button of a viewer the keys opened.
+#[cfg(feature = "canary")]
+#[derive(Default)]
+struct TabbedTo(Option<gpui::WeakFocusHandle>);
+
+#[cfg(feature = "canary")]
+impl Global for TabbedTo {}
+
+/// Forgets what Tab brought the focus to as the pointer is pressed anywhere in the window: [`watch_input`] does not hear
+/// of a press on what keeps the mouse from all under it, as an image open over the window does.
+#[cfg(feature = "canary")]
+pub(super) fn forget_tab_as_pressed() -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        |_, (), window, _| {
+            window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, cx| {
+                if phase.capture() {
+                    cx.set_global(TabbedTo::default());
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// Whether Tab brought the focus to what has it.
+#[cfg(feature = "canary")]
+pub(super) fn tabbed_to_focus(window: &Window, cx: &App) -> bool {
+    let to = cx.try_global::<TabbedTo>().and_then(|to| to.0.as_ref());
+    to.is_some_and(|to| window.focused(cx).is_some_and(|focus| *to == focus))
 }
 
 fn by_keyboard(cx: &App) -> bool {

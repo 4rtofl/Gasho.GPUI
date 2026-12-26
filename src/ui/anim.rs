@@ -118,7 +118,8 @@ pub(super) fn read_reduced_motion(cx: &mut App) {
 #[derive(Clone)]
 pub(super) struct Motion {
     id: ElementId,
-    animation: Animation,
+    /// None for a part that asks for its next frame itself, as it is drawn.
+    animation: Option<Animation>,
     draw: Rc<dyn Fn(f32) -> AnyElement>,
     /// The delta it stands still at where the OS asks for less motion; where none, it moves all the same.
     reduced: Option<f32>,
@@ -133,7 +134,18 @@ impl Motion {
     ) -> Self {
         Self {
             id: id.into(),
-            animation,
+            animation: Some(animation),
+            draw: Rc::new(draw),
+            reduced: None,
+        }
+    }
+
+    /// The part `draw` draws, which asks for its next frame itself, at a time of its own.
+    #[cfg(feature = "canary")]
+    pub(super) fn timing_itself(id: impl Into<ElementId>, draw: impl Fn(f32) -> AnyElement + 'static) -> Self {
+        Self {
+            id: id.into(),
+            animation: None,
             draw: Rc::new(draw),
             reduced: None,
         }
@@ -180,15 +192,17 @@ impl Element for Motion {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, AnyElement) {
-        let mut part = match self.reduced.filter(|_| motion_reduced(cx)) {
-            Some(delta) => (self.draw)(delta),
-            None => {
+        let still = self.reduced.filter(|_| motion_reduced(cx));
+        let mut part = match (still, &self.animation) {
+            (Some(delta), _) => (self.draw)(delta),
+            (None, None) => (self.draw)(0.),
+            (None, Some(animation)) => {
                 #[cfg(test)]
                 moving::count(window.current_view());
                 let draw = self.draw.clone();
                 Empty
                     .into_any_element()
-                    .with_animation(self.id.clone(), self.animation.clone(), move |_, delta| draw(delta))
+                    .with_animation(self.id.clone(), animation.clone(), move |_, delta| draw(delta))
                     .into_any_element()
             }
         };
@@ -256,24 +270,60 @@ struct Slot {
     at: At,
 }
 
-/// The parts that move in a cached view, where the view laid them out, for its [`Layer`] to draw them.
+/// A part as its layer draws it ([`Slots::shown`]).
+struct Shown {
+    motion: Motion,
+    /// Where it was laid out.
+    bounds: Bounds<Pixels>,
+    /// What it is cut to, for the pointer.
+    clip: Bounds<Pixels>,
+    /// What it is cut to, as it is drawn.
+    drawn: Bounds<Pixels>,
+}
+
+/// The parts that move in a cached view, where the view laid them out, for its [`Layer`] to draw them, and how much of
+/// the view's end is under a part that takes the pointer there ([`Slots::end_under`]).
 #[derive(Clone, Default)]
-pub(super) struct Slots(Rc<RefCell<Vec<Slot>>>);
+pub(super) struct Slots(Rc<RefCell<Vec<Slot>>>, Rc<Cell<Pixels>>);
 
 impl Slots {
     /// Forgets the parts: run as the cached view is drawn again, which lays out the parts it still has.
     pub(super) fn clear(&self) {
         self.0.borrow_mut().clear();
+        self.1.set(px(0.));
     }
 
-    /// The parts laid out where they can be seen, where they were laid out, and the bounds they are cut to.
-    fn shown(&self) -> Vec<(Motion, Bounds<Pixels>, Bounds<Pixels>)> {
+    /// Its last `under` pixels take no pointer ([`super::detail::hit_above`]): the view lays its parts out cut to above
+    /// them, and draws them down to its end.
+    pub(super) fn end_under(&self, under: Pixels) {
+        self.1.set(under);
+    }
+
+    /// Whether one of the parts laid out asks for its frames itself ([`Motion::timing_itself`]).
+    #[cfg(feature = "canary")]
+    pub(super) fn any_timing_itself(&self) -> bool {
+        self.0.borrow().iter().any(|slot| slot.motion.animation.is_none())
+    }
+
+    /// The parts laid out where they can be seen in `view`.
+    fn shown(&self, view: Bounds<Pixels>) -> Vec<Shown> {
+        let end = view.bottom() - self.1.get();
         self.0
             .borrow()
             .iter()
             .filter_map(|slot| {
                 let (bounds, clip) = slot.at.get()?;
-                bounds.intersects(&clip).then(|| (slot.motion.clone(), bounds, clip))
+                let mut drawn = clip;
+                // An image that moves would be seen to end above its ground, which the view draws.
+                if slot.motion.animation.is_none() && (clip.bottom() - end).abs() < px(0.5) {
+                    drawn.size.height = view.bottom() - clip.top();
+                }
+                bounds.intersects(&drawn).then(|| Shown {
+                    motion: slot.motion.clone(),
+                    bounds,
+                    clip,
+                    drawn,
+                })
             })
             .collect()
     }
@@ -359,25 +409,25 @@ impl Render for Layer {
         #[cfg(all(test, target_os = "linux"))]
         let drew = self.drew.clone();
         canvas(
-            move |_, window, cx| {
+            move |view, window, cx| {
                 slots
-                    .shown()
+                    .shown(view)
                     .into_iter()
-                    .map(|(motion, bounds, clip)| {
-                        let mut part = motion.into_any_element();
-                        window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                            part.layout_as_root(bounds.size.into(), window, cx);
-                            part.prepaint_at(bounds.origin, window, cx);
+                    .map(|shown| {
+                        let mut part = shown.motion.into_any_element();
+                        window.with_content_mask(Some(ContentMask { bounds: shown.clip }), |window| {
+                            part.layout_as_root(shown.bounds.size.into(), window, cx);
+                            part.prepaint_at(shown.bounds.origin, window, cx);
                         });
-                        (part, clip)
+                        (part, shown.drawn)
                     })
                     .collect::<Vec<_>>()
             },
             move |_, parts, window, cx| {
                 #[cfg(all(test, target_os = "linux"))]
                 drew.set(parts.len());
-                for (mut part, clip) in parts {
-                    window.with_content_mask(Some(ContentMask { bounds: clip }), |window| part.paint(window, cx));
+                for (mut part, drawn) in parts {
+                    window.with_content_mask(Some(ContentMask { bounds: drawn }), |window| part.paint(window, cx));
                 }
             },
         )
@@ -750,8 +800,9 @@ mod tests {
             (pinging_dot("ping", 0xf59e0b, 8.), 1),
             (pulse("pulse", 1., div), 2),
         ] {
-            assert!(!part.animation.oneshot, "{:?}", part.id);
-            assert_eq!(part.animation.duration, Duration::from_secs(secs), "{:?}", part.id);
+            let animation = part.animation.as_ref().expect("its animation");
+            assert!(!animation.oneshot, "{:?}", part.id);
+            assert_eq!(animation.duration, Duration::from_secs(secs), "{:?}", part.id);
         }
     }
 
@@ -799,16 +850,19 @@ mod tests {
         laid_out(&slots, "laid-out", Some((spot(20.), view)));
         laid_out(&slots, "scrolled-away", Some((spot(320.), view)));
         laid_out(&slots, "not-laid-out", None);
-        let shown = slots.shown();
+        let shown = slots.shown(view);
         assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].0.id, ElementId::from("laid-out"));
-        assert_eq!((shown[0].1, shown[0].2), (spot(20.), view));
+        assert_eq!(shown[0].motion.id, ElementId::from("laid-out"));
+        assert_eq!(
+            (shown[0].bounds, shown[0].clip, shown[0].drawn),
+            (spot(20.), view, view)
+        );
 
         // A cached view drawn from its last frame lays nothing out again: the layer goes on drawing what it laid out.
-        assert_eq!(slots.shown().len(), 1);
+        assert_eq!(slots.shown(view).len(), 1);
         slots.clear();
         assert!(
-            slots.shown().is_empty(),
+            slots.shown(view).is_empty(),
             "drawn without the part, the layer asks for no frames"
         );
     }

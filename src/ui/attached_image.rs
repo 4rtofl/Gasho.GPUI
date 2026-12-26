@@ -19,8 +19,8 @@ use super::detail::{VIEWER_BUTTON, viewer_icon};
 use super::dock_panel::panel_button;
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, act};
-use super::theme::{MUTED_FG, RADIUS_XL, TwText, border};
-use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip};
+use super::theme::{MUTED_FG, RADIUS_XL, TwText, border, rgb};
+use super::{MediaEntry, Root, Screen, enter, icons::icon, tooltip, trial};
 
 /// What is said when the image cannot be shown (gasho-web's `AttachedImage`).
 const UNREADABLE: &str =
@@ -36,6 +36,8 @@ pub struct AttachedViewer {
     stage: Option<Bounds<Pixels>>,
     /// Where the pointer was as the image is dragged.
     drag: Option<gpui::Point<Pixels>>,
+    /// Its frames, where it has several (the trial feature animated-images).
+    pub(super) playback: trial::Playback,
 }
 
 /// What the viewer shows in the image's place while it has none to show: nothing while it is read (gasho-web's image is
@@ -96,6 +98,7 @@ impl Root {
             view: None,
             stage: None,
             drag: None,
+            playback: Default::default(),
         });
         if read {
             self.spawn_media(path, cx);
@@ -237,6 +240,11 @@ pub(super) fn render(
             .absolute()
             .size_full(),
         );
+    let controls = image.as_ref().and_then(|image| {
+        let stop = |id: &'static str| stops.stop(id, cx);
+        // The ring of the button that closes it.
+        trial::frame_controls(&viewer.playback, image, rgb(0xffffff), rgba(0xffffff99), stop, cx)
+    });
     let stage = match (image, stand_in(entry, online)) {
         (Some(image), _) => {
             let dragging = viewer.drag.is_some();
@@ -253,15 +261,17 @@ pub(super) fn render(
                             CursorStyle::OpenHand
                         })
                     })
-                    .child(
-                        img(image)
+                    .child(trial::played(
+                        &viewer.playback,
+                        &image,
+                        img(image.clone())
                             .absolute()
                             .left(px(view.x))
                             .top(px(view.y))
                             .w(px(natural.width * view.scale))
                             .h(px(natural.height * view.scale))
                             .object_fit(ObjectFit::Fill),
-                    )
+                    ))
                 })
                 .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                     this.zoom_attached_image(event, cx);
@@ -393,7 +403,15 @@ pub(super) fn render(
                 .scroll_down()
                 .px(px(if wide { 16. } else { 8. }))
                 .pb(px(if wide { 16. } else { 8. }))
-                .child(div().flex().flex_col().gap_2().child(stage).children(info))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(stage)
+                        .children(controls)
+                        .children(info),
+                )
                 .scrollbars(),
         );
     enter::backdrop(

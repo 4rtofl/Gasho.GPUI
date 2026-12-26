@@ -55,7 +55,7 @@ use super::theme::*;
 use super::tooltip;
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
-    composer, footer, reply_card, session_pages, session_tabs,
+    composer, footer, reply_card, session_pages, session_tabs, trial,
 };
 
 /// The width of the transcript's column and of the message box (`max-w-3xl`).
@@ -95,6 +95,8 @@ pub(super) struct Files {
     /// on a working server that reads GitHub).
     pub(super) github_refs: bool,
     pub(super) visual_turn: VisualTurn,
+    /// The page it is on is still coming in to its place, and fades in: a layer over it would not.
+    pub(super) turning: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -130,6 +132,7 @@ impl Files {
                 gasho_gpui::github_refs::cards_for(&live.machines, &machine.id, &session.session_id).is_some()
             }),
             visual_turn: VisualTurn::Past,
+            turning: false,
         }
     }
 }
@@ -2297,7 +2300,8 @@ fn render_entry(
                         TranscriptBlock::ToolResult { content, .. } => Some(content.as_str()),
                         _ => None,
                     });
-                    render_sent(&fold_key(number, block), sent, error, detail, files, scale, cx).into_any_element()
+                    render_sent(&fold_key(number, block), sent, error, detail, files, layer, scale, cx)
+                        .into_any_element()
                 }
                 _ => div().into_any_element(),
             },
@@ -3588,15 +3592,18 @@ pub(super) fn image_mark(scale: f32) -> Div {
 /// The files Claude sent with SendUserFile, as gasho-web's `SentFiles` (`sent-files.tsx`): its images (one alone large,
 /// several a grid), then the other files by name, Claude's caption, and why the call failed when it did. While the
 /// working server is offline, none is shown: they are all listed, and none can be pressed.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_sent(
     key: &str,
     sent: &SentFiles,
     error: Option<&str>,
     detail: &Detail,
     files: Files,
+    layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
+    let layer = layer.filter(|_| !files.turning);
     let online = files.online;
     let (shown, listed, viewable) = sent_layout(sent);
     let media = !sent.attach && sent.files.iter().any(|f| f.kind != SentFileKind::File);
@@ -3607,10 +3614,11 @@ pub(super) fn render_sent(
         sent_picture(
             (&id, &detail.stops.stop(format!("picture-{id}"), cx)),
             &file.path,
-            detail.media.get(file.path.as_str()),
+            detail,
             cell,
             files.narrow,
             open(&file.path),
+            layer,
             scale,
             cx,
         )
@@ -3780,7 +3788,7 @@ fn slot_height(cell: bool, narrow: bool) -> f32 {
 
 /// Where an image goes in its slot (gasho-web's `MEDIA`): as large as it is, or as the slot holds it with its border of
 /// 1px, at the slot's left, or in the middle of a cell. The bounds are those of its border.
-fn picture_bounds(natural: image_view::Size, slot: Bounds<Pixels>, cell: bool) -> Bounds<Pixels> {
+pub(super) fn picture_bounds(natural: image_view::Size, slot: Bounds<Pixels>, cell: bool) -> Bounds<Pixels> {
     let room = image_view::Size {
         width: f32::from(slot.size.width) - 2.,
         height: f32::from(slot.size.height) - 2.,
@@ -3801,10 +3809,11 @@ fn picture_bounds(natural: image_view::Size, slot: Bounds<Pixels>, cell: bool) -
 fn sent_picture(
     (id, stop): (&str, &Stop),
     path: &str,
-    entry: Option<&MediaEntry>,
+    detail: &Detail,
     cell: bool,
     narrow: bool,
     open: Option<(Vec<String>, usize)>,
+    layer: Option<&Slots>,
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
@@ -3813,9 +3822,11 @@ fn sent_picture(
         .h(px(slot_height(cell, narrow)))
         .w_full()
         .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(rgba(0xffffff08)));
-    match entry {
+    match detail.media.get(path) {
         None | Some(MediaEntry::Loading(_)) => slot.into_any_element(),
         Some(MediaEntry::Loaded(image)) => {
+            let played = trial::sent_frames(detail, id, path, image, cell, layer, cx);
+            let still = played.is_none();
             let image = image.clone();
             // The slot is a `<button>`, ringed at its picture (`[&:focus-visible>img]:ring-2 ring-ring/60`).
             let ringed = open.is_some().then(|| stop.focus.clone());
@@ -3851,9 +3862,18 @@ fn sent_picture(
                                 fill(frame, checkerboard(rgba(0x88888811), 8. * window.scale_factor()))
                                     .corner_radii(px(RADIUS_LG)),
                             );
-                            window
-                                .paint_image(inner, inner, Corners::all(px(RADIUS_LG - 1.)), image.clone(), 0, false)
-                                .ok();
+                            if still {
+                                window
+                                    .paint_image(
+                                        inner,
+                                        inner,
+                                        Corners::all(px(RADIUS_LG - 1.)),
+                                        image.clone(),
+                                        0,
+                                        false,
+                                    )
+                                    .ok();
+                            }
                             window.paint_quad(
                                 outline(frame, fold_border(), BorderStyle::Solid).corner_radii(px(RADIUS_LG)),
                             );
@@ -3871,6 +3891,7 @@ fn sent_picture(
                     )
                     .size_full(),
                 )
+                .when_some(played, |b, played| b.relative().child(played))
                 .into_any_element()
         }
         Some(MediaEntry::Unsupported(mime)) => {
@@ -3946,6 +3967,9 @@ pub(super) fn viewer_icon(name: &'static str, size: f32) -> impl IntoElement {
     icon(name, size, rgba(0xffffffd9)).group_hover_now(VIEWER_BUTTON, |icon| icon.text_color(rgba(0xffffffff)))
 }
 
+/// How high the row of the buttons under an image of several frames is, with its margins.
+const FRAME_CONTROLS: f32 = 48.;
+
 /// The images of a SendUserFile call over the whole window, as gasho-web's `Viewer` (`sent-files.tsx`): an image fits the
 /// window; pressed, it is shown at its own size, to scroll around in, and pressed again it fits again. A press beside it
 /// closes, as Esc does; ←→ (or the buttons at the sides) go to the others. Its backdrop and what it shows each fade in.
@@ -3967,6 +3991,16 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             .hover_group(VIEWER_BUTTON)
             .child(viewer_icon(name, size_px))
     };
+    // `focus-visible:ring-white/60`.
+    let ring = rgba(0xffffff99);
+    let controls = match detail.media.get(&path) {
+        Some(MediaEntry::Loaded(image)) => {
+            let stop = |id: &'static str| detail.viewer_stops.stop(id, cx);
+            trial::frame_controls(&viewer.playback, image, rgb(0xffffff), ring, stop, cx)
+        }
+        _ => None,
+    };
+    let under = if controls.is_some() { FRAME_CONTROLS } else { 0. };
     let root = cx.entity().downgrade();
     let stage = div()
         .id("viewer-stage")
@@ -3976,7 +4010,10 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         .on_click(cx.listener(|this, _, _, cx| this.close_viewer(cx)))
         .child(
             canvas(
-                move |bounds, _, cx| {
+                move |mut bounds, _, cx| {
+                    // With the buttons, which the next image may have or not: its first frame is drawn before it is
+                    // measured.
+                    bounds.size.height += px(under);
                     cx.defer(move |cx| {
                         let _ = root.update(cx, |this, cx| this.measure_viewer_stage(bounds, cx));
                     });
@@ -3997,7 +4034,14 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                 cx.stop_propagation();
                 this.toggle_viewer_size(cx);
             }))
-            .child(img(image).w(px(width)).h(px(height)).object_fit(ObjectFit::Fill))
+            .child(trial::played(
+                &viewer.playback,
+                &image,
+                img(image.clone())
+                    .w(px(width))
+                    .h(px(height))
+                    .object_fit(ObjectFit::Fill),
+            ))
     };
     let said = |text: String| {
         div()
@@ -4021,7 +4065,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
             };
             let room = image_view::Size {
                 width: f32::from(bounds.size.width),
-                height: f32::from(bounds.size.height),
+                height: f32::from(bounds.size.height) - under,
             };
             if viewer.actual {
                 // As large as the image with its margin, and at least as the stage, so that it scrolls to each edge.
@@ -4067,8 +4111,6 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
         }
         _ => stage.into_any_element(),
     };
-    // `focus-visible:ring-white/60`.
-    let ring = rgba(0xffffff99);
     // In the middle of the window, over the image whether it fits or scrolls (gasho-web's `fixed top-1/2`).
     let side = |id: &'static str, stop: &'static str, name: &'static str, by: isize, title: &'static str| {
         let button = round(id, name, 20., title)
@@ -4148,6 +4190,7 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
                 ),
         )
         .child(stage)
+        .children(controls.map(|controls| div().flex_none().h(px(FRAME_CONTROLS)).py(px(6.)).child(controls)))
         .when(several, |b| {
             b.child(side("viewer-previous", "previous", "chevron-left", -1, "前へ（←）").left_2())
                 .child(side("viewer-next", "next", "chevron-right", 1, "次へ（→）").right_2())
@@ -6348,6 +6391,7 @@ mod attachment_tests {
                 data_table: false,
                 github_refs: false,
                 visual_turn: VisualTurn::Past,
+                turning: false,
             };
             let off = Files {
                 thumbnails: false,
@@ -6455,6 +6499,7 @@ mod attachment_tests {
                     data_table: false,
                     github_refs: false,
                     visual_turn: VisualTurn::Past,
+                    turning: false,
                 };
                 let image = Image::from_bytes(ImageFormat::Bmp, bmp(4, 3))
                     .to_image_data(cx.svg_renderer())
