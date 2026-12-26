@@ -2383,12 +2383,14 @@ mod window {
             let plain = "<table><tr><td>a</td><td>1</td></tr><tr><td>b</td><td>2</td></tr></table>";
             let long = format!("{}{}", "段落".repeat(100), link("端"));
             let (short, lines) = (link("短い言葉を並べる"), "ここは一つの行です<br/>".repeat(40));
-            let word = link(&format!("internationalization{}", " a".repeat(300)));
+            let wide = |count: usize| link(&format!("internationalization{}", " a".repeat(count)));
             let chapter = [
                 plain.to_owned(),
                 table("注意", &long),
                 table(&short, &lines),
-                table(&link("1939-1945"), &word),
+                table(&link("（HTTP）"), &wide(300)),
+                table(&link("1200 1350"), &wide(3000)),
+                table(&link("1939-1945"), &wide(300)),
             ]
             .concat();
             book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
@@ -2413,12 +2415,58 @@ mod window {
         assert!(at_the_end.right() <= view.right(), "{at_the_end:?} in {view:?}");
         let (short, _) = link(2);
         assert!(short.size.height < px(30.), "{short:?} is on a line");
+        // Of a word in brackets, which stay beside it; and of two as wide as each other, a line each.
+        let (bracketed, _) = link(3);
+        assert!(bracketed.size.height < px(30.), "{bracketed:?} is on a line");
+        let (two, _) = link(4);
+        assert!(two.size.height < px(50.), "{two:?} is on two lines");
         // A column of a word that has just the room it needs, beside the only one that can be narrower.
-        let (word, _) = link(3);
+        let (word, _) = link(5);
         assert!(word.size.height < px(30.), "{word:?} is on a line");
-        let (beside, _) = link(3);
-        let part = (cx.debug_bounds("file-viewer-book-part 0 3")).expect("the table is drawn");
+        let (beside, _) = link(5);
+        let part = (cx.debug_bounds("file-viewer-book-part 0 5")).expect("the table is drawn");
         assert!(beside.right() <= part.right(), "{beside:?} in {part:?}");
+    }
+
+    // The keys come to the links of a table wider than the text too, which stays where they scrolled it.
+    #[test]
+    fn a_table_wider_than_the_text_is_scrolled_to_the_link_with_the_keys() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let link = |label: &str| format!(r#"<a href="https://example.com/">{label}</a>"#);
+            let cells: String = (0..60).map(|i| format!("<td>{i}</td>")).collect();
+            let chapter = format!(
+                "<p>{}</p><table><tr>{cells}<td>{}</td></tr></table><p>{}</p>{}<p>{}</p>",
+                link("a"),
+                link("端"),
+                link("b"),
+                "<p>段落</p>".repeat(200),
+                link("c")
+            );
+            book_of([&chapter, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        let at_the_end = tab_until(&root, cx, |at| at.starts_with("viewer:file-viewer-book-0-1-"));
+        redraw(&root, cx);
+        let id = at_the_end.trim_start_matches("viewer:").to_owned();
+        let assert_in_view = |cx: &mut VisualTestContext| {
+            root.read_with(cx, |root, cx| {
+                let stop = root.detail_ref().unwrap().viewer_stops.stop(id.clone(), cx);
+                let view = stop.within.as_ref().expect("the chapter scrolls").bounds();
+                let link = stop.bounds();
+                assert!(
+                    view.left() <= link.left() && link.right() <= view.right(),
+                    "{link:?} in {view:?}"
+                );
+            });
+        };
+        assert_in_view(cx);
+        tab_until(&root, cx, |at| at.starts_with("viewer:file-viewer-book-0-203-"));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-book-part 0 1"), "it is far above the view");
+        wheel(&root, cx, -10_000_000.);
+        assert!(drawn(cx, "file-viewer-book-part 0 1"));
+        assert_in_view(cx);
     }
 
     // Its headings turn out higher than told, and its end further down than the bar has it.
