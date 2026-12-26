@@ -424,6 +424,15 @@ pub(super) struct Drawn<'a> {
     pub(super) files: Files,
     /// The pages' box, by which the steps beside a page's card are laid out (none for the conversation shown whole).
     pub(super) pages: Option<PagesBox<'a>>,
+    /// What the plugins put at the end of the latest reply's card (none for a card out of the session open).
+    pub(super) ends: Option<&'a super::trial::ConversationEnds>,
+}
+
+impl Drawn<'_> {
+    /// What the plugins put at the end of `turn`'s card: of the latest alone, while there is something in it.
+    fn end_of(&self, turn: &Turn<'_>, cx: &Context<Root>) -> Option<gpui::Div> {
+        super::trial::reply_card_end(self.ends.filter(|_| turn.latest)?, cx)
+    }
 }
 
 /// The box the pages scroll in (gasho-web's `@container/chat`): how wide it is decides where the steps beside a card
@@ -602,6 +611,10 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
                 .child(format!("再生成できませんでした：{error}"))
                 .into_any_element(),
         );
+    }
+    if let Some(end) = drawn.end_of(turn, cx) {
+        let end = end.mt_2().pt_3().border_t_1().border_color(border_60());
+        card = card.child(end.into_any_element());
     }
     match waiting {
         Some((steps, awaiting)) => waiting::card_with_steps(turn, steps, awaiting, card.into_any_element(), drawn, cx),

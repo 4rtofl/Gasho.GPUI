@@ -99,10 +99,10 @@ pub(in crate::ui) fn take_command(root: &mut Root, window: &mut Window, cx: &mut
 /// those that follow).
 pub(in crate::ui) const REGISTER_HINT: &str = "サイドバーの「リポジトリを追加」から、このフォルダーを登録できます。";
 
-/// The button beside the worktrees' title that brings a repository in: 「リポジトリを追加」, with its panel. `ordered`: the
-/// button that puts the order back is at its right.
-pub(in crate::ui) fn repo_button(root: &Root, live: &Live, ordered: bool, cx: &Context<Root>) -> AnyElement {
-    add_repo::button(root, live, ordered, cx)
+/// The button beside the worktrees' title that brings a repository in: 「リポジトリを追加」, with its panel. `beside`: how
+/// many buttons are at its right.
+pub(in crate::ui) fn repo_button(root: &Root, live: &Live, beside: usize, cx: &Context<Root>) -> AnyElement {
+    add_repo::button(root, live, beside, cx)
 }
 
 /// The filter's menu has no 「リポジトリを登録・解除…」: the panel is beside it.
