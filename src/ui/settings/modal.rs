@@ -489,19 +489,18 @@ fn holds(page: &Page, id: Category, cx: &Context<Root>) -> AnyElement {
         .enumerate()
         .map(|(i, item)| item.when(i > 0, |b| b.border_t_1().border_color(border())))
         .collect();
-    let pad = if page.narrow { (0., 0.) } else { (8., 0.) };
+    // Where the dialog fills the window it has no round corners.
+    let (pad, radius) = if page.narrow {
+        ((0., 0.), 0.)
+    } else {
+        ((8., 0.), RADIUS_2XL)
+    };
+    let held = scrolled_page(("settings-modal-page", id as usize), page, pad, 0., items, 0);
     div()
         .debug_selector(|| "settings-modal-page".into())
         .flex_1()
         .min_h_0()
         .flex()
-        .child(scrolled_page(
-            ("settings-modal-page", id as usize),
-            page,
-            pad,
-            0.,
-            items,
-            0,
-        ))
+        .child(held.inside_corners(0., radius, 1.))
         .into_any_element()
 }
