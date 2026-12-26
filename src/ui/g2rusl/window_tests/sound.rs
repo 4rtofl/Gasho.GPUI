@@ -9,7 +9,9 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::super::player::{TICK, turned_on};
+use gasho_gpui::state::Transcript;
+
+use super::super::player::{TICK, plays, turned_on};
 use super::*;
 use crate::ui::sound_output::{DEVICE, Shared, lock};
 
@@ -34,6 +36,21 @@ state high = false
 <Card title="2 つ">
   <Sound bind={low} label="低い" loop><Note pitch={220} length={1} /></Sound>
   <Sound bind={high} label="高い" loop><Note pitch={880} length={1} /></Sound>
+</Card>"#;
+
+/// Two sounds in a card, and two clocks, each with what has it go on.
+const TWO_OF_EACH: &str = r#"state low = false
+state high = false
+state left = false
+state right = false
+live one = clock(left ? 1 : 0)
+live other = clock(right ? 1 : 0)
+<Card title="2 つずつ">
+  <Sound bind={low} label="低い" loop><Note pitch={220} length={1} /></Sound>
+  <Sound bind={high} label="高い" loop><Note pitch={880} length={1} /></Sound>
+  <Play bind={left} label="左" />
+  <Play bind={right} label="右" />
+  <Text>{`${round(one, 1)} と ${round(other, 1)}`}</Text>
 </Card>"#;
 
 /// A text that says its sound is on from the first.
@@ -343,6 +360,70 @@ fn a_sound_stops_as_another_card_plays_one() {
     assert_eq!(opened(), 1, "one device for all");
 }
 
+// What becomes of one sound of a card, or of what goes on in it, is not said of another.
+#[test]
+fn two_sounds_and_two_clocks_of_a_card_are_told_apart() {
+    fn at_low(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        let card = the_card();
+        assert!(is_on("low") && plays(&card.key, "low"));
+        assert!(!is_on("high") && !plays(&card.key, "high"));
+        let out = hear(root, cx, 0.3);
+        let heard = pitch(&out[RATE as usize / 20..]);
+        assert!((heard - 220.).abs() < 10., "{heard}");
+    }
+    let clocks = |left: bool, right: bool| assert_eq!((is_on("left"), is_on("right")), (left, right));
+    let mut app = TestAppContext::single();
+    let (root, cx) = with_sound(&mut app, TWO_OF_EACH);
+    click(&root, cx, "g2-low");
+    at_low(&root, cx);
+
+    // Stopped as it is not the one played.
+    cx.update(|_, cx| the_card().play("high", false, cx));
+    settle(&root, cx);
+    at_low(&root, cx);
+
+    // Pressed on one, and let go on the other, and out of the card.
+    let (low, high) = (shown(cx, "g2-low").center(), shown(cx, "g2-high").center());
+    for (from, to) in [(high, low), (low, high), (low, point(px(1.), px(1.)))] {
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        settle(&root, cx);
+        at_low(&root, cx);
+    }
+
+    // The buttons of what goes on, each its own, and no sound's.
+    click(&root, cx, "g2-left");
+    clocks(true, false);
+    click(&root, cx, "g2-right");
+    clocks(true, true);
+    click(&root, cx, "g2-left");
+    clocks(false, true);
+    at_low(&root, cx);
+
+    // One that is stopped does not have the one before go on again.
+    click(&root, cx, "g2-high");
+    assert!(is_on("high") && !is_on("low"));
+    click(&root, cx, "g2-high");
+    assert!(!is_on("high") && !is_on("low"));
+    assert!(!is_heard(&hear(&root, cx, 0.5)[RATE as usize / 20..]));
+    clocks(false, true);
+
+    // Why one was not played is said of that one, and no more once the other is played.
+    let unheard = || the_card().unheard().map(|(name, _)| name.to_string());
+    DEVICE.set(Some(|_, _| Err("音を出す機器が見つかりません。".into())));
+    for name in ["low", "high"] {
+        click(&root, cx, if name == "low" { "g2-low" } else { "g2-high" });
+        look(&root, cx);
+        assert_eq!(unheard().as_deref(), Some(name));
+        assert!(!is_on("low") && !is_on("high"));
+    }
+    DEVICE.set(Some(device));
+    click(&root, cx, "g2-low");
+    assert_eq!(unheard(), None);
+    at_low(&root, cx);
+}
+
 // 完了の条件 6
 #[test]
 fn a_sound_stops_as_its_conversation_is_left() {
@@ -371,6 +452,90 @@ fn a_sound_stops_as_its_conversation_is_left() {
     }
 }
 
+// 完了の条件 6: on another page, nothing is seen that stops it.
+#[test]
+fn a_sound_stops_as_its_page_is_left() {
+    fn plays_on(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        for _ in 0..3 {
+            assert!(is_heard(&hear(root, cx, 0.3)) && is_on("low"));
+        }
+    }
+    fn change(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Transcript)) {
+        root.update(cx, |root, cx| {
+            change(&mut root.detail_mut().expect("open").transcript);
+            cx.notify();
+        });
+        settle(root, cx);
+    }
+    fn is_stopped(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        look(root, cx);
+        assert!(!is_on("low"));
+        assert!(!is_heard(&hear(root, cx, 0.5)[RATE as usize / 20..]));
+        assert!(let_go());
+    }
+    let mut app = TestAppContext::single();
+    DEVICE.set(Some(device));
+    PLAYED.take();
+    let (root, cx) = paged(&mut app, TWO);
+    // The pages turn at once: the button is where it was.
+    cx.update(|_, cx| set_motion_reduced(cx, true));
+    page(&root, cx, 0);
+    click(&root, cx, "g2-low");
+    plays_on(&root, cx);
+    page(&root, cx, 1);
+    is_stopped(&root, cx);
+
+    // Off as it is come back to, and played by a press alone.
+    page(&root, cx, 0);
+    look(&root, cx);
+    assert!(!is_on("low"));
+    assert_eq!(opened(), 1);
+    click(&root, cx, "g2-low");
+    assert_eq!(opened(), 2);
+    plays_on(&root, cx);
+
+    // The page shown is the latest, which moves on as another turn comes.
+    page(&root, cx, 1);
+    is_stopped(&root, cx);
+    let (mut turn, mut said) = (None, Vec::new());
+    change(&root, cx, |transcript| {
+        turn = transcript.turns.as_mut().expect("turns").pop();
+        said = transcript.entries.split_off(2);
+    });
+    assert!(is_shown(cx, "g2-card"));
+    click(&root, cx, "g2-low");
+    plays_on(&root, cx);
+    change(&root, cx, |transcript| {
+        transcript.turns.as_mut().expect("turns").extend(turn);
+        transcript.entries.extend(said);
+    });
+    assert!(!is_shown(cx, "g2-card"));
+    is_stopped(&root, cx);
+}
+
+// Scrolled out of sight, it is on the page still, and goes on.
+#[test]
+fn a_sound_goes_on_as_its_card_is_scrolled_out_of_sight() {
+    let mut app = TestAppContext::single();
+    DEVICE.set(Some(device));
+    PLAYED.take();
+    let (root, cx) = among_much(&mut app, TWO);
+    bring(&root, cx, "g2-low", px(400.));
+    click(&root, cx, "g2-low");
+    root.read_with(cx, |root, _| {
+        let scroll = &root.detail_ref().expect("open").scroll;
+        scroll.set_offset(point(px(0.), px(0.)));
+    });
+    settle(&root, cx);
+    assert!(!the_card().is_seen());
+    for _ in 0..3 {
+        assert!(is_heard(&hear(&root, cx, 0.3)) && is_on("low"));
+    }
+    bring(&root, cx, "g2-low", px(400.));
+    click(&root, cx, "g2-low");
+    assert!(!is_on("low"));
+}
+
 // 完了の条件 6: a card a message was sent from is done with.
 #[test]
 fn a_sound_stops_as_its_card_is_sent_from() {
@@ -384,6 +549,14 @@ fn a_sound_stops_as_its_card_is_sent_from() {
     assert!(the_card().is_sent());
     assert!(!is_heard(&hear(&root, cx, 0.3)[RATE as usize / 20..]));
     assert!(let_go());
+
+    // The card given back, as its message was not sent, says that it is off, and a press plays it.
+    answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
+    assert!(!the_card().is_sent() && !is_on("on"));
+    assert_eq!(opened(), 1);
+    click(&root, cx, "g2-on");
+    assert_eq!(opened(), 2);
+    assert!(is_on("on") && is_heard(&hear(&root, cx, 0.2)));
 }
 
 // 完了の条件 7

@@ -20,6 +20,7 @@ use g2rusl::tree::{
 };
 use g2rusl::{Scalar, Tree};
 use gasho_gpui::reply_visual::cards::path::{Point as At, Segment, ellipse, read, rounded};
+use gasho_gpui::reply_visual::cards::seen::{dashes, laps, within};
 use gasho_gpui::reply_visual::cards::ticks::{ACROSS, UP, between, step};
 use gpui::{
     Animation, AnyElement, App, BorderStyle, Bounds, ContentMask, CursorStyle, FocusHandle, FontWeight, Hitbox,
@@ -41,6 +42,19 @@ use crate::ui::fonts::sans;
 /// The size of the words of a mark and of a plot, and how high a mark is.
 const SMALL: f64 = 11.;
 const TAG: f64 = 20.;
+/// The largest words are drawn, whatever holds them: their glyphs are made at the size they are drawn at.
+const LARGEST: f32 = 512.;
+/// How far from its frame a drawing goes at most, and how much of what is around the frame a path is drawn in: no more
+/// than that is gone through, and what is seen of a larger one is the same.
+const FAR: f64 = 1e7;
+const AROUND: f64 = 1e4;
+/// The widest line.
+const WIDE: f32 = 1e5;
+/// The most dashes of a line, and of a drawing: a line of more is drawn whole. One of fewer than [`DASHED`], seen or
+/// not, is left to gpui.
+const DASHES: usize = 2000;
+const ALL_DASHES: usize = 10_000;
+const DASHED: f64 = 1000.;
 /// What is pressed is at least this wide and high on the screen.
 const PRESSED: f32 = 24.;
 
@@ -408,6 +422,7 @@ impl Drawing {
     }
 
     fn paint(&self, shown: &[f64], seat: &Seat, colors: &Palette, window: &mut Window, cx: &mut App) {
+        let mut dashes_left = ALL_DASHES;
         for mark in &self.marks {
             let Some(n) = shown.get(mark.numbers.clone()) else {
                 return;
@@ -420,7 +435,7 @@ impl Drawing {
             match &mark.drawn {
                 Drawn::Rect { fill, stroke } => {
                     let width = if stroke.is_some() { seat.long(n[1]) } else { px(0.) };
-                    let bounds = Bounds::new(seat.at((n[2], n[3])), size(seat.long(n[4]), seat.long(n[5])));
+                    let bounds = Bounds::from_corners(seat.at((n[2], n[3])), seat.at((n[2] + n[4], n[3] + n[5])));
                     let half = width / 2.;
                     window.paint_quad(quad(
                         bounds.dilate(half),
@@ -437,38 +452,44 @@ impl Drawing {
                     stroke,
                     dash,
                 } => {
-                    let trace = |mut path: PathBuilder| {
-                        let mut points = n[2..].as_chunks::<2>().0.iter().map(|p| seat.at((p[0], p[1])));
-                        let mut next = || points.next().unwrap_or_default();
-                        for step in steps {
-                            match step {
-                                Step::Move => path.move_to(next()),
-                                Step::Line => path.line_to(next()),
-                                Step::Curve => {
-                                    let (a, b, to) = (next(), next(), next());
-                                    path.cubic_bezier_to(to, a, b);
-                                }
-                                Step::Close => path.close(),
-                            }
-                        }
-                        path.build()
-                    };
+                    let mut points = n[2..].as_chunks::<2>().0.iter().map(|p| seat.spot((p[0], p[1])));
+                    let mut next = || points.next().unwrap_or_default();
+                    let whole: Vec<Segment> = (steps.iter())
+                        .map(|step| match step {
+                            Step::Move => Segment::Move(next()),
+                            Step::Line => Segment::Line(next()),
+                            Step::Curve => Segment::Curve(next(), next(), next()),
+                            Step::Close => Segment::Close,
+                        })
+                        .collect();
+                    let width = seat.long(n[1]).min(px(WIDE));
+                    let near = within(&whole, seat.around(AROUND + f64::from(width)));
+                    let path = near.as_deref().unwrap_or(&whole);
                     if let Some(fill) = fill
-                        && let Ok(path) = trace(PathBuilder::fill())
+                        && let Some(path) = trace(PathBuilder::fill(), path)
                     {
                         window.paint_path(path, tint(*fill));
                     }
                     if let Some(stroke) = stroke.filter(|_| n[1] > 0.) {
                         let line = PathBuilder::default().with_style(PathStyle::Stroke(StrokeOptions {
-                            line_width: seat.long(n[1]).into(),
+                            line_width: width.into(),
                             line_cap: LineCap::Round,
                             line_join: LineJoin::Round,
                             ..StrokeOptions::default()
                         }));
-                        let dash: Vec<Pixels> = dash.iter().map(|length| seat.long(*length)).collect();
-                        let dashed = dash.iter().any(|length| *length > px(0.));
-                        let line = if dashed { line.dash_array(&dash) } else { line };
-                        if let Ok(path) = trace(line) {
+                        let most = DASHES.min(dashes_left);
+                        let line = match dashed(&whole, near.is_none(), dash, seat, width, most) {
+                            Dashed::Not => trace(line, path),
+                            Dashed::Whole(lengths, count) => {
+                                dashes_left -= count;
+                                trace(line.dash_array(&lengths), path)
+                            }
+                            Dashed::Seen(dashes, count) => {
+                                dashes_left -= count;
+                                trace(line, &dashes)
+                            }
+                        };
+                        if let Some(path) = line {
                             window.paint_path(path, tint(stroke));
                         }
                     }
@@ -483,7 +504,7 @@ impl Drawing {
                     write(
                         text,
                         seat.at((n[2], n[3])),
-                        seat.long(n[1]),
+                        seat.words(n[1]),
                         weight,
                         tint(*color),
                         *align,
@@ -493,21 +514,24 @@ impl Drawing {
                 }
                 Drawn::Tag { text, on } => {
                     let at = seat.at((n[2], n[3]));
-                    let half = point(seat.long(tag_width(text) / 2. * n[1]), seat.long(TAG / 2. * n[1]));
+                    let half = (tag_width(text) / 2. * n[1], TAG / 2. * n[1]);
                     let (ground, ink) = if *on {
                         (colors.ink, colors.ground)
                     } else {
                         (colors.ground, colors.ink)
                     };
                     window.paint_quad(quad(
-                        Bounds::from_corners(at - half, at + half),
+                        Bounds::from_corners(
+                            seat.at((n[2] - half.0, n[3] - half.1)),
+                            seat.at((n[2] + half.0, n[3] + half.1)),
+                        ),
                         seat.long(6. * n[1]),
                         tint(ground),
                         px(1.),
                         tint(colors.soft),
                         BorderStyle::Solid,
                     ));
-                    let size = seat.long(SMALL * n[1]);
+                    let size = seat.words(SMALL * n[1]);
                     write(
                         text,
                         at,
@@ -521,6 +545,49 @@ impl Drawing {
                 }
             }
         }
+    }
+}
+
+/// `segments`, on the screen, as `path` draws them.
+fn trace(mut path: PathBuilder, segments: &[Segment]) -> Option<gpui::Path> {
+    #[cfg(all(test, target_os = "linux"))]
+    TRACED.with_borrow_mut(|traced| traced.push(segments.len()));
+    let at = |(x, y): At| point(px(x as f32), px(y as f32));
+    for segment in segments {
+        match *segment {
+            Segment::Move(to) => path.move_to(at(to)),
+            Segment::Line(to) => path.line_to(at(to)),
+            Segment::Curve(a, b, to) => path.cubic_bezier_to(at(to), at(a), at(b)),
+            Segment::Close => path.close(),
+        }
+    }
+    path.build().ok()
+}
+
+/// How a line is dashed, and how many dashes that is.
+enum Dashed {
+    Not,
+    /// By gpui, with these lengths.
+    Whole(Vec<Pixels>, usize),
+    /// These are its dashes that are seen.
+    Seen(Vec<Segment>, usize),
+}
+
+/// How the line `segments`, `width` wide on the screen, is dashed by `lengths`, with no more than `most`. `near`: all of
+/// it is near its frame.
+fn dashed(segments: &[Segment], near: bool, lengths: &[f64], seat: &Seat, width: Pixels, most: usize) -> Dashed {
+    let lengths: Vec<f64> = lengths.iter().map(|length| length * f64::from(seat.scale)).collect();
+    if !lengths.iter().any(|length| *length > 0.) {
+        return Dashed::Not;
+    }
+    let all = laps(segments, &lengths);
+    if near && all <= DASHED.min(most as f64) {
+        let lengths = lengths.iter().map(|length| px(*length as f32)).collect();
+        return Dashed::Whole(lengths, all as usize);
+    }
+    match dashes(segments, &lengths, seat.around(f64::from(width) + 1.), most) {
+        Some((dashes, count)) => Dashed::Seen(dashes, count),
+        None => Dashed::Not,
     }
 }
 
@@ -579,6 +646,7 @@ pub(super) fn one_line(text: &str) -> SharedString {
 pub(super) struct Seat {
     origin: Point<Pixels>,
     scale: f32,
+    frame: Bounds<Pixels>,
 }
 
 impl Seat {
@@ -591,6 +659,7 @@ impl Seat {
         Self {
             origin: bounds.center() - half,
             scale,
+            frame: bounds,
         }
     }
 
@@ -599,7 +668,26 @@ impl Seat {
     }
 
     fn long(&self, length: f64) -> Pixels {
-        px(length as f32 * self.scale)
+        px((length * f64::from(self.scale)).clamp(-FAR, FAR) as f32)
+    }
+
+    /// As [`Self::at`], for what is cut before it is drawn: however far it is, but for what is no place.
+    fn spot(&self, (x, y): At) -> At {
+        const PLACE: f64 = 1e12;
+        let on = |origin: Pixels, by: f64| f64::from(origin) + (by * f64::from(self.scale)).clamp(-PLACE, PLACE);
+        (on(self.origin.x, x), on(self.origin.y, y))
+    }
+
+    /// The frame and `by` around it: its left, top, right and bottom.
+    fn around(&self, by: f64) -> [f64; 4] {
+        let [left, top] = [self.frame.left(), self.frame.top()].map(|edge| f64::from(edge) - by);
+        let [right, bottom] = [self.frame.right(), self.frame.bottom()].map(|edge| f64::from(edge) + by);
+        [left, top, right, bottom]
+    }
+
+    /// The size of words of `size`: no larger than the frame they are cut at is high.
+    fn words(&self, size: f64) -> Pixels {
+        self.long(size).min(self.frame.size.height)
     }
 
     /// The box `[left, top, right, bottom]`, no smaller than is pressed.
@@ -626,6 +714,9 @@ pub(super) fn write(
     if text.is_empty() || size < px(1.) {
         return;
     }
+    let size = size.min(px(LARGEST));
+    #[cfg(all(test, target_os = "linux"))]
+    WRITTEN.with_borrow_mut(|written| written.push(size));
     let mut family = font(sans());
     family.weight = weight;
     let run = TextRun {
@@ -646,6 +737,24 @@ pub(super) fn write(
     let origin = point(at.x - left, at.y - high / 2.);
     // A glyph that is not drawn is one the system's fonts lack.
     line.paint(origin, high, TextAlign::Left, None, window, cx).ok();
+}
+
+#[cfg(all(test, target_os = "linux"))]
+thread_local! {
+    static WRITTEN: std::cell::RefCell<Vec<Pixels>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TRACED: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// How many segments each path traced since it was last asked had, before gpui dashed it.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn traced() -> Vec<usize> {
+    TRACED.take()
+}
+
+/// The sizes of the words written since it was last asked.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn written() -> Vec<Pixels> {
+    WRITTEN.take()
 }
 
 /// How wide a plot is drawn.
@@ -913,8 +1022,11 @@ fn under_mouse(presses: &[(Press, Hitbox)], at: Point<Pixels>, window: &Window) 
         .map(|(i, _)| i)
 }
 
+/// Paints the drawing `name` of `card`.
+#[allow(clippy::too_many_arguments)]
 fn paint(
     card: &Rc<Card>,
+    name: &SharedString,
     ready: Ready,
     colors: &Palette,
     stops: &[FocusHandle],
@@ -947,31 +1059,33 @@ fn paint(
         return;
     }
     let presses = Rc::new(ready.presses);
-    let (down, pressed, picks) = (presses.clone(), card.clone(), picks.clone());
+    let (down, pressed, picks, own) = (presses.clone(), card.clone(), picks.clone(), name.clone());
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
-        if phase.bubble() && event.button == MouseButton::Left {
-            let press = under_mouse(&down, event.position, window).map(|i| down[i].0.clone());
-            if press.is_some() {
-                picks.hold(event.position);
-            }
-            // Of several drawings of a card, the one under the mouse says which.
-            if press.is_some() || pressed.pressing.borrow().is_some() {
-                pressed.pressing.replace(press);
-            }
+        if event.button != MouseButton::Left {
+            return;
+        }
+        // Each drawing of the card hears of it: all let go of what was pressed before, and then the one under the mouse
+        // says what is now.
+        if !phase.bubble() {
+            pressed.pressing.replace(None);
+        } else if let Some(at) = under_mouse(&down, event.position, window) {
+            picks.hold(event.position);
+            pressed.pressing.replace(Some((own.clone(), down[at].0.clone())));
         }
     });
-    let card = card.clone();
+    let (card, own) = (card.clone(), name.clone());
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
         if !phase.bubble() || event.button != MouseButton::Left {
             return;
         }
-        let Some(at) = under_mouse(&presses, event.position, window) else {
+        // What went down on another drawing is that one's to take.
+        let began = card.pressing.borrow_mut().take_if(|(drawing, _)| *drawing == own);
+        let (Some((_, began)), Some(at)) = (began, under_mouse(&presses, event.position, window)) else {
             return;
         };
         let press = &presses[at].0;
-        let began = card.pressing.take();
         // `on` may have changed between the two.
-        if began.is_some_and(|began| began.name == press.name && began.value == press.value) {
+        if began.name == press.name && began.value == press.value {
             card.change(cx, |state| state.press(&press.name, press.value.clone()));
         }
     });
@@ -982,13 +1096,14 @@ fn seat(ui: &Ui, id: NodeId, stops: Vec<FocusHandle>) -> AnyElement {
     let (card, colors, sent) = (ui.card.clone(), ui.colors, ui.sent);
     let (stops, picks): (Rc<[FocusHandle]>, _) = (stops.into(), ui.md.picks.clone());
     let name = SharedString::from(format!("{}-g2-drawing-{id}", ui.key));
-    let drawing = Motion::new(name, Animation::new(STILL), move |_| {
+    let drawing = Motion::new(name.clone(), Animation::new(STILL), move |_| {
         let (ready_card, card, stops, picks) = (card.clone(), card.clone(), stops.clone(), picks.clone());
+        let name = name.clone();
         let drawn = painted(
             move |bounds, window, cx| ready(&ready_card, id, &colors, bounds, window, cx),
             move |_, ready, window, cx| {
                 if let Some(ready) = ready {
-                    paint(&card, ready, &colors, &stops, &picks, window, cx);
+                    paint(&card, &name, ready, &colors, &stops, &picks, window, cx);
                 }
             },
         )
@@ -1014,6 +1129,7 @@ pub(super) fn canvas(ui: &Ui, id: NodeId, canvas: &Canvas) -> AnyElement {
     let seat_at = Seat {
         origin: Point::default(),
         scale,
+        frame: Bounds::new(Point::default(), size(px(w as f32 * scale), px(h as f32 * scale))),
     };
     let mut stops = Vec::new();
     let presses: Vec<AnyElement> = (drawing.presses.iter().enumerate())

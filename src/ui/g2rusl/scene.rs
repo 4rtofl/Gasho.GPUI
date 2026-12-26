@@ -816,7 +816,7 @@ pub(super) fn scene(ui: &Ui, id: NodeId, scene: &Scene) -> AnyElement {
 
     let (name, selector) = ui.id(&format!("scene-{order}"));
     let whole = ui.mark(div().id(name.clone()), selector).absolute().inset_0();
-    let stop = (!ui.sent).then(|| ui.md.detail.stops.stop(name, ui.md.cx));
+    let stop = (!ui.sent).then(|| ui.md.stops.stop(name, ui.md.cx));
     let whole = whole
         .role(Role::Image)
         .aria_label(SharedString::from(scene.label.to_string()));

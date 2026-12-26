@@ -207,7 +207,7 @@ pub fn alike(a: &Tree, b: &Tree) -> bool {
                 let (mut on, mut of) = (Vec::new(), Vec::new());
                 presses(&a.shapes, &mut on);
                 presses(&b.shapes, &mut of);
-                a.width == b.width && a.height == b.height && a.label == b.label && on == of
+                a.width == b.width && a.height == b.height && a.label == b.label && a.omitted == b.omitted && on == of
             }
             (Part::Scene(a), Part::Scene(b)) => {
                 a.width == b.width
@@ -219,6 +219,7 @@ pub fn alike(a: &Tree, b: &Tree) -> bool {
             (Part::Plot(a), Part::Plot(b)) => {
                 a.height == b.height
                     && a.label == b.label
+                    && a.omitted == b.omitted
                     && a.series.len() == b.series.len()
                     && (a.series.iter().zip(&b.series)).all(|(a, b)| {
                         // Bars that lie down are laid out with the rest.

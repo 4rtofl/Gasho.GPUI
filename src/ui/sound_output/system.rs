@@ -12,7 +12,7 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Error, ErrorKind, OutputCallbackInfo};
 
-use super::{NO_DEVICE, Shared, lock, not_played};
+use super::{BUSY, NO_DEVICE, Shared, lock, not_played};
 
 /// How often it is looked at whether to stop.
 const LOOK: Duration = Duration::from_millis(20);
@@ -20,6 +20,7 @@ const LOOK: Duration = Duration::from_millis(20);
 fn why(error: Error) -> String {
     match error.kind() {
         ErrorKind::DeviceNotAvailable => NO_DEVICE.into(),
+        ErrorKind::DeviceBusy => BUSY.into(),
         _ => not_played(error),
     }
 }

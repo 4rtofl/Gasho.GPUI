@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What a card shows of now (`live`): a pull request, read with the working server's `gh` through gasho-daemon
-//! (`github.refs`), and the session it is in, which the app knows. Read while the card is seen, and no more.
+//! (`github.refs`), and the session it is in, which the app knows. Read while the card is seen, and no more, nor once a
+//! message was sent from it: it stays as it was then.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -74,15 +75,15 @@ fn pulls(card: &Card) -> Vec<(String, GitHubRefKey)> {
 
 /// Looks at what `card` shows of now for as long as it is seen: from where it is drawn, so once drawn.
 pub(super) fn look(card: &Rc<Card>, root: &WeakEntity<Root>, cx: &mut App) {
-    if card.live.looking.get() || !card.seen.get() || card.lives().is_empty() {
+    if card.live.looking.get() || !card.seen.get() || card.is_sent() || card.lives().is_empty() {
         return;
     }
     card.live.looking.set(true);
     let (card, root) = (Rc::downgrade(card), root.clone());
     cx.spawn(async move |cx| {
         while let Some(card) = card.upgrade() {
-            let shown = card.seen.get() && root.update(cx, |root, cx| root.look_at(&card, cx)).unwrap_or(false);
-            if !shown {
+            let looked_at = card.seen.get() && !card.is_sent();
+            if !looked_at || !root.update(cx, |root, cx| root.look_at(&card, cx)).unwrap_or(false) {
                 card.live.looking.set(false);
                 return;
             }
@@ -186,6 +187,11 @@ pub(in crate::ui) fn answered(_: &mut Root, request_id: &str, result: &CommandRe
         return;
     };
     card.live.request.take();
+    if card.is_sent() {
+        // Read again at once, if that is not sent.
+        card.live.asked_at.set(None);
+        return;
+    }
     let Some(read) = result.github_refs.as_ref().filter(|_| result.ok) else {
         say(&card, Some(why(result.github_error)), cx);
         return;

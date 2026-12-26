@@ -21,6 +21,8 @@ use system::play;
 mod tests;
 
 const NO_DEVICE: &str = "音を出す機器が見つかりません。";
+#[cfg(not(target_family = "wasm"))]
+const BUSY: &str = "ほかのアプリが、音を出す機器を使っています。そのアプリの音を止めてから、もう一度押してください。";
 /// How long before it is heard a sound is asked for at most, in seconds: what the device holds of it.
 pub(super) const AHEAD: f64 = if cfg!(target_os = "linux") { 0.1 } else { 0.03 };
 

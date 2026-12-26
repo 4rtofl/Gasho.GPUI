@@ -6,7 +6,8 @@ use g2rusl::{Now, State, Tree, check};
 
 use super::follow::Follow;
 use super::layout::{self, Kind};
-use super::path::{Segment, read, rounded};
+use super::path::{Point, Segment, read, rounded};
+use super::seen::{dashes, laps, within};
 use super::ticks::{ACROSS, UP, between, snap, step};
 use super::{Cut, cut, ticket_of};
 use crate::markdown::{Block, Html, Inline, parse};
@@ -148,6 +149,145 @@ fn the_numbers_of_a_side_are_round_and_few() {
         assert_eq!(step(none, UP), 1.);
     }
     assert!(between(f64::NAN, 1., 1.).is_empty());
+    // As far apart as numbers go.
+    for step in [1., 1e300, f64::MAX] {
+        let numbers = between(-1.7e308, 1.7e308, step);
+        assert!(
+            numbers.len() <= 24 && numbers.iter().all(|n| n.is_finite()),
+            "{numbers:?}"
+        );
+    }
+}
+
+/// The points of `segments`.
+fn points(segments: &[Segment]) -> Vec<Point> {
+    let of = |segment: &Segment| match *segment {
+        Segment::Move(p) | Segment::Line(p) => vec![p],
+        Segment::Curve(a, b, p) => vec![a, b, p],
+        Segment::Close => Vec::new(),
+    };
+    segments.iter().flat_map(of).collect()
+}
+
+const ROOM: [f64; 4] = [-1e4, -1e4, 1e4, 1e4];
+
+#[test]
+fn what_is_far_out_of_sight_goes_along_the_edge_and_the_rest_stays() {
+    let (from, to) = (Segment::Move((0., 0.)), Segment::Line((300., 200.)));
+    let curve = Segment::Curve((10., 0.), (0., 10.), (5., 5.));
+    assert_eq!(within(&[from, to, curve, Segment::Close], ROOM), None);
+    // It leaves the room as steep as it was.
+    assert_eq!(
+        within(&[from, Segment::Line((1.048576e10, 2.097152e10))], ROOM),
+        Some(vec![from, Segment::Line((5e3, 1e4)), Segment::Line((1e4, 1e4))])
+    );
+    // Around a corner out of sight, it does not come through the middle.
+    let around = [Segment::Move((-1e5, -1e4)), Segment::Line((1e4, 1.5e4))];
+    let around = within(&around, ROOM).expect("cut");
+    assert!(points(&around).contains(&(-1e4, 1e4)), "{around:?}");
+
+    for d in [
+        "M0 0 C1e18 0 0 1e18 0 0",
+        "M0 0 C1e12 0 0 1e12 -1e12 -1e12 S5 5 100 100 Z",
+        "M-1e9 50 A1e9 1e9 0 1 1 1e9 50 Z",
+    ] {
+        let cut = within(&read(d), ROOM).expect("cut");
+        assert!(cut.len() < 400, "{d}: {}", cut.len());
+        let inside = |p: &Point| p.0.abs() <= 1e4 && p.1.abs() <= 1e4;
+        assert!(points(&cut).iter().all(inside), "{d}");
+    }
+    // Of a circle that goes through the middle, what is seen is where it was.
+    let circle = within(&read("M0 0 A1e6 1e6 0 1 1 0 2e6 A1e6 1e6 0 1 1 0 0 Z"), ROOM).expect("cut");
+    let ends = circle.iter().filter_map(|segment| match *segment {
+        Segment::Move(p) | Segment::Line(p) | Segment::Curve(_, _, p) => Some(p),
+        Segment::Close => None,
+    });
+    for (x, y) in ends.filter(|p| p.1 < 9e3) {
+        let off = x.hypot(y - 1e6) - 1e6;
+        assert!(off.abs() < 1. || x.abs() == 1e4, "({x}, {y}) is {off} off");
+    }
+}
+
+#[test]
+fn a_curve_through_no_place_is_not_halved_for_ever() {
+    let seen = [0., 0., 400., 100.];
+    for none in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let start = Segment::Move((0., 50.));
+        let on = Segment::Line((200., 50.));
+        // One that bends there goes straight to its end.
+        let bent = [start, Segment::Curve((none, 50.), (60., none), (100., 50.)), on];
+        let (drawn, count) = dashes(&bent, &[5., 5.], seen, 1000).expect("few");
+        assert_eq!((count, drawn.len()), (20, 40), "{none}");
+        // Of one that ends there, nothing is seen.
+        let lost = [start, Segment::Curve((30., 50.), (60., 50.), (none, none)), on];
+        assert_eq!(dashes(&lost, &[5., 5.], seen, 1000), Some((Vec::new(), 0)), "{none}");
+
+        for path in [bent, lost, [Segment::Move((none, 50.)), on, Segment::Line((50., none))]] {
+            let cut = within(&path, ROOM).expect("cut");
+            let inside = |p: &Point| p.0.abs() <= 1e4 && p.1.abs() <= 1e4;
+            assert!(cut.len() < 10 && points(&cut).iter().all(inside), "{none}: {cut:?}");
+        }
+    }
+}
+
+#[test]
+fn a_number_goes_from_one_end_of_all_numbers_to_the_other() {
+    let mut follow = Follow::default();
+    follow.jump(1, &[-1e308, 0.]);
+    for seconds in [0., 0.016, 0.016] {
+        follow.go(1, &[1e308, 100.], seconds);
+        assert!(follow.shown().iter().all(|n| n.is_finite()), "{:?}", follow.shown());
+    }
+    follow.go(1, &[1e308, 100.], 10.);
+    assert!(!follow.go(1, &[1e308, 100.], 0.016), "it is there");
+    assert_eq!(follow.shown(), [1e308, 100.]);
+}
+
+#[test]
+fn the_dashes_that_are_seen_are_where_they_were() {
+    let seen = [0., 0., 400., 100.];
+    let long = [Segment::Move((-1e6, 50.)), Segment::Line((1e6, 50.))];
+    assert_eq!(laps(&long, &[5., 5.]), 2e5);
+    let (drawn, count) = dashes(&long, &[5., 5.], seen, 1000).expect("few");
+    assert_eq!((count, drawn.len()), (40, 80));
+    for (i, dash) in drawn.as_chunks::<2>().0.iter().enumerate() {
+        let [Segment::Move(from), Segment::Line(to)] = dash else {
+            panic!("no dash: {dash:?}");
+        };
+        let left = i as f64 * 10.;
+        assert!(
+            (from.0 - left).abs() < 1e-3 && (to.0 - left - 5.).abs() < 1e-3,
+            "{dash:?}"
+        );
+    }
+    // Lengths of an odd number are gone through twice.
+    let (odd, _) = dashes(&long, &[5.], seen, 1000).expect("few");
+    assert_eq!(points(&odd).len(), points(&drawn).len());
+    // One dash goes round a corner.
+    let corner = [
+        Segment::Move((0., 0.)),
+        Segment::Line((12., 0.)),
+        Segment::Line((12., 50.)),
+    ];
+    let (drawn, _) = dashes(&corner, &[5., 5.], seen, 1000).expect("few");
+    assert_eq!(
+        drawn[2..5],
+        [
+            Segment::Move((10., 0.)),
+            Segment::Line((12., 0.)),
+            Segment::Line((12., 3.))
+        ]
+    );
+    // Too many to be told apart, or none.
+    for lengths in [&[0.01][..], &[1e-300], &[0., 0.], &[]] {
+        assert_eq!(dashes(&long, lengths, seen, 1000), None, "{lengths:?}");
+    }
+    // Out of sight, none.
+    let away = [
+        Segment::Move((0., 500.)),
+        Segment::Curve((1e6, 500.), (0., 9e6), (1e6, 1e6)),
+    ];
+    assert_eq!(dashes(&away, &[5., 5.], seen, 1000), Some((Vec::new(), 0)));
 }
 
 #[test]
@@ -313,4 +453,30 @@ fn a_tree_whose_drawing_alone_moved_is_laid_out_alike() {
     assert!(layout::alike(&first, &next));
     state.set("pick", "木星").expect("a planet");
     assert!(!layout::alike(&next, &program.run(&mut state, &now).expect("a tree")));
+}
+
+#[test]
+fn a_drawing_that_leaves_out_more_is_laid_out_anew() {
+    for source in [
+        r#"live t = clock(100)
+<Card title="点">
+  <Canvas width={400} height={100} label="点の列">
+    <Each of={range(0, 250 + floor(t))} as="i"><Circle x={i} y={50} r={2} /></Each>
+  </Canvas>
+</Card>"#,
+        r#"live t = clock(100)
+<Card title="線">
+  <Plot label="線の束">
+    <Each of={range(0, 250 + floor(t))} as="i"><Series points={[{ x: 0, y: i }, { x: 1, y: i }]} /></Each>
+  </Plot>
+</Card>"#,
+    ] {
+        let checked = check(source);
+        let program = checked.program.unwrap_or_else(|| panic!("{:?}", checked.diagnostics));
+        let (mut state, mut now) = (program.start(), Now::default());
+        let first = program.run(&mut state, &now).expect("a tree");
+        assert!(program.tick(&state, &mut now, 0.1).expect("ticks"));
+        let next = program.run(&mut state, &now).expect("a tree");
+        assert!(!layout::alike(&first, &next), "{source}");
+    }
 }
