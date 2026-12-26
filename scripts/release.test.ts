@@ -132,7 +132,7 @@ test("the same series with no change in the sources releases nothing", async () 
 
 for (const [name, file] of [
   ["build.rs", "build.rs"],
-  ["a crate of crates/", "crates/core/src/empty.rs"],
+  ["a crate of crates/", "crates/core/src/lib.rs"],
   ["how the app is signed", "scripts/sign.ts"],
   ["the entitlements the app is signed with", "scripts/gasho-gpui.entitlements"],
   ["how the app is put together", "scripts/app.ts"],

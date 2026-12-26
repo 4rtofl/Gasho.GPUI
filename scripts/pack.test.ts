@@ -27,7 +27,7 @@ let roots = 0;
 const CANARY = { GASHO_NATIVE_FEATURES: "canary" };
 const STABLE = {};
 
-/** A stand-in for the program of `platform` as `app` is built: it carries the app's own icon, as src/app_icon.rs has it.
+/** A stand-in for the program of `platform` as `app` is built: it carries the app's own icon, as crates/core/src/app_icon.rs has it.
  * Linux's asks each library of `needs` for the versions beside it (fake-elf.ts). */
 function programOf(platform: string, app: MacApp, needs?: Record<string, string[]>): Buffer {
   if (platform.startsWith("windows-")) {
@@ -325,7 +325,7 @@ test("a Cargo.lock without one of the app's crates is refused, and says which", 
 
 for (const [name, file] of [
   ["a built-in plugin", "plugins/just-chat/src/lib.rs"],
-  ["a crate of crates/", "crates/core/src/empty.rs"],
+  ["a crate of crates/", "crates/core/src/lib.rs"],
 ]) {
   test(`pack refuses a program built before ${name} changed`, () => {
     const root = source();
