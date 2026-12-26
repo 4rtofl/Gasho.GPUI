@@ -87,21 +87,21 @@ impl Element {
 
     /// The text in it on one line, without the readings of its kanji.
     pub(super) fn text(&self) -> String {
-        self.on_one_line(false)
+        self.on_one_line(None)
     }
 
-    /// As [`Self::text`], with what its pictures are called.
+    /// As [`Self::text`], with what its pictures are called where that does not say it.
     pub(super) fn label(&self) -> String {
-        self.on_one_line(true)
+        self.on_one_line(Some(&self.text()))
     }
 
-    fn on_one_line(&self, with_pictures: bool) -> String {
+    fn on_one_line(&self, beside_pictures: Option<&str>) -> String {
         let mut text = String::new();
-        self.write_text(with_pictures, &mut text);
+        self.write_text(beside_pictures, &mut text);
         text.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    fn write_text(&self, with_pictures: bool, text: &mut String) {
+    fn write_text(&self, beside_pictures: Option<&str>, text: &mut String) {
         for node in &self.children {
             match node {
                 Node::Text(words) => text.push_str(words),
@@ -109,8 +109,13 @@ impl Element {
                     "br" => text.push('\n'),
                     // Nor a formula once more in TeX.
                     "annotation" | "annotation-xml" | "rp" | "rt" => {}
-                    "img" if with_pictures => text.push_str(element.attribute("alt").unwrap_or_default()),
-                    _ => element.write_text(with_pictures, text),
+                    "img" => {
+                        let alt = element.attribute("alt").unwrap_or_default().trim();
+                        if beside_pictures.is_some_and(|words| !words.contains(alt)) {
+                            text.push_str(alt);
+                        }
+                    }
+                    _ => element.write_text(beside_pictures, text),
                 },
             }
         }
@@ -329,11 +334,13 @@ impl Tree<'_> {
     }
 
     fn text(&mut self, text: &str) {
+        // Where a word may be hyphenated, gpui would break it without a hyphen.
+        let text = text.replace('\u{ad}', "");
         let children = &mut self.innermost().children;
         if let Some(Node::Text(before)) = children.last_mut() {
-            before.push_str(text);
+            before.push_str(&text);
         } else {
-            children.push(Node::Text(text.to_owned()));
+            children.push(Node::Text(text));
         }
     }
 

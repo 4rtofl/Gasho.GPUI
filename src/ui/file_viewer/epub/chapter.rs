@@ -796,7 +796,8 @@ impl Writer<'_> {
                     }
                     Flow::Block(_) | Flow::Anchor(_) => self.written.push(flow),
                     Flow::Picture { .. } | Flow::Drawing { .. } => {
-                        if !blocks.is_empty() {
+                        // One that begins with it still has its number.
+                        if !blocks.is_empty() || (ordered && own.is_some() && !parted) {
                             let blocks = mem::take(&mut blocks);
                             items.push(ListItem { checked, blocks });
                         }
