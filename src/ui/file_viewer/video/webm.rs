@@ -56,12 +56,20 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     let reader = webm.reader(webm.known[0]).ok_or(BROKEN)?;
     let info = reader.media_info();
     webm.tick = info.time_base.ok_or(BROKEN)?;
-    webm.end = (info.duration)
+    let told = (info.duration)
         .map(|duration| duration.get() as i64)
-        .filter(|&end| end > 0)
-        .or_else(|| webm.last())
-        .ok_or(BROKEN)?;
-    let length = seconds(webm.end, webm.tick);
+        .filter(|&end| end > 0);
+    let first = webm.known[0].start;
+    // A part of a longer one that keeps its times starts at once all the same. What it tells is either its length or when
+    // it ends: which of them, it does not tell.
+    let (first, end) = if seconds(first, webm.tick) > APART {
+        (first, webm.last().or(told))
+    } else {
+        (0, told.or_else(|| webm.last()))
+    };
+    webm.end = end.filter(|&end| end > first).ok_or(BROKEN)?;
+    let length = seconds(webm.end - first, webm.tick);
+    let late = -seconds(first, webm.tick);
     let webm = Rc::new(RefCell::new(webm));
     let mut pictures = Err(NO_PICTURE.to_owned());
     let mut sound = None;
@@ -71,6 +79,7 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
                 webm: webm.clone(),
                 track: track.id,
                 tick: track.time_base?,
+                late,
                 reader: None,
                 held: None,
             })
@@ -105,7 +114,7 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
         turn: Turn::None,
         pixel,
         voice,
-        pictures: Pictures::new(Box::new(pictures), Box::new(Vp9::new())),
+        pictures: Pictures::new(Box::new(pictures), Box::new(Vp9::new())).placed(late, f64::INFINITY),
     })
 }
 
@@ -342,6 +351,9 @@ struct Coded {
     track: u32,
     /// How long a tick, which its times are told in, lasts.
     tick: TimeBase,
+    /// How much later, in seconds, it is shown or heard in the video than its own times tell: negative where those start
+    /// late.
+    late: f64,
     /// What reads it from where it was gone to.
     reader: Option<MkvReader<'static>>,
     /// Read from it, and not given yet.
@@ -432,19 +444,20 @@ impl Packets for Coded {
     fn go_to(&mut self, at: f64) {
         let cluster = {
             let mut webm = self.webm.borrow_mut();
-            let from = ticks(at - APART, webm.tick);
+            let from = ticks(at - self.late - APART, webm.tick);
             webm.cluster(from)
         };
-        let at = ticks(at, self.tick);
+        let whole = at <= 0.;
+        let at = ticks(at - self.late, self.tick);
         self.start(cluster, |packet| {
-            at <= 0 || packet.pts.get().saturating_add_unsigned(packet.dur.get()) >= at
+            whole || packet.pts.get().saturating_add_unsigned(packet.dur.get()) >= at
         });
     }
 
     fn next(&mut self) -> Option<voice::Packet> {
         let packet = self.packet()?;
         Some(voice::Packet {
-            at: seconds(packet.pts.get(), self.tick),
+            at: seconds(packet.pts.get(), self.tick) + self.late,
             data: packet.data.into_vec(),
         })
     }

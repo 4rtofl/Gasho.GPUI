@@ -659,15 +659,21 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
     if let Stage::Video(pane) = &viewer.stage
         && pane.is_full()
     {
+        // In what comes in as the Viewer opens, which would come in again as it is back.
+        let full = div().size_full().child(pane.render(&detail.viewer_stops, cx));
         return Some(
-            div()
-                .id("file-viewer")
-                .debug_selector(|| "file-viewer".into())
-                .absolute()
-                .inset_0()
-                .occlude()
-                .child(pane.render(&detail.viewer_stops, cx))
-                .into_any_element(),
+            enter::backdrop(
+                "file-viewer-backdrop",
+                div()
+                    .id("file-viewer")
+                    .debug_selector(|| "file-viewer".into())
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .child(enter::fade_in("file-viewer-enter", full)),
+                rgba(0x000000e6),
+            )
+            .into_any_element(),
         );
     }
     // gasho-web's `sm:`, from 640px on: wider margins.

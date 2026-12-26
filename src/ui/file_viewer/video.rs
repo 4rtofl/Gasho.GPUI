@@ -31,8 +31,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, FocusHandle, Keystroke, MouseMoveEvent, ObjectFit,
-    SharedString, Stateful, Task, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
+    AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, FocusHandle, Keystroke, MouseDownEvent, MouseMoveEvent,
+    ObjectFit, SharedString, Stateful, Task, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use self::messages::Facts;
@@ -67,11 +67,13 @@ const BEHIND: f64 = 0.5;
 const SLOW: Duration = Duration::from_millis(500);
 /// How long its controls are shown over the whole screen once the mouse is still.
 const STILL: Duration = Duration::from_secs(3);
-/// How often it is looked at whether the window is as large as it is asked to be; how many of those after it was asked it
-/// is not waited for any more; and how many after it was asked to be put back, it is asked again.
+/// How often it is looked at whether the window is as large as it is asked to be, and how many looks after it was asked
+/// it is not waited for any more.
 const LOOK: Duration = Duration::from_millis(50);
 const LOOKS: usize = 100;
-const ASK_AGAIN: usize = 20;
+/// How many looks macOS moves a window for, most times, and how many times one that does not move is asked to.
+const MOVES: usize = 20;
+const TRIES: usize = 5;
 /// The box its first picture is made for, before the one it is shown in is laid out.
 const WITHIN: (u32, u32) = (1920, 1080);
 
@@ -184,14 +186,17 @@ async fn keep_full(
     }
 }
 
-/// How far the window is on its way to the whole screen, or back: macOS moves it for a while, and takes no notice of what
-/// it is asked meanwhile.
+/// How far the window is on its way to the whole screen, or back.
 struct Way {
     /// It was the whole screen before the video was: it stays so.
     already: bool,
-    /// Whether it was asked last to be the whole screen, whether it has been as it was asked since, and how many looks it
-    /// was not.
+    /// It moves for a while, as macOS has it: it is the whole screen from when it starts to go there until it is back, and
+    /// takes no notice of what it is asked meanwhile.
+    slow: bool,
+    /// Whether it was asked last to be the whole screen, and how many times in a row it was; whether it has been as it was
+    /// asked since, and how many looks ago that was.
     asked: bool,
+    tries: usize,
     done: bool,
     looks: usize,
 }
@@ -211,7 +216,9 @@ impl Way {
     fn new(already: bool) -> Self {
         Self {
             already,
+            slow: cfg!(target_os = "macos"),
             asked: true,
+            tries: 1,
             done: already,
             looks: 0,
         }
@@ -219,32 +226,40 @@ impl Way {
 
     /// The window is the whole screen, or is not (`full`), and is `wanted` to be.
     fn next(&mut self, full: bool, wanted: bool) -> Step {
-        if full != self.asked {
-            if self.done {
-                return if wanted { Step::PutBack } else { Step::End };
-            }
-            self.looks += 1;
-            if self.looks >= LOOKS {
-                // It does not go where it was asked to.
-                if !wanted {
-                    return Step::End;
-                }
-                (self.asked, self.done) = (true, full);
-            } else if !self.asked && !wanted && self.looks.is_multiple_of(ASK_AGAIN) {
-                return Step::Turn;
-            }
-            return Step::Wait;
+        self.looks = self.looks.saturating_add(1);
+        if full == self.asked {
+            self.done = true;
+            return match (full, wanted) {
+                (true, true) => Step::Wait,
+                (false, false) => Step::End,
+                (true, false) if self.already => Step::End,
+                // It may still be on its way there.
+                (true, false) if self.slow && self.looks < MOVES => Step::Wait,
+                _ => self.turn(wanted),
+            };
         }
-        self.done = true;
-        match (self.asked, wanted) {
-            (true, true) => Step::Wait,
-            (false, false) => Step::End,
-            (true, false) if self.already => Step::End,
-            _ => {
-                (self.asked, self.done, self.looks) = (wanted, false, 0);
-                Step::Turn
-            }
+        if self.done {
+            return if wanted { Step::PutBack } else { Step::End };
         }
+        if wanted == self.asked {
+            if self.slow && self.looks >= MOVES && self.tries < TRIES {
+                return self.turn(wanted);
+            }
+        } else if wanted && self.looks >= 2 * MOVES {
+            // It took no notice of being asked to go back, which is not wanted any more.
+            (self.asked, self.done) = (true, true);
+        }
+        if !wanted && self.looks >= LOOKS {
+            // It does not go where it was asked to.
+            return Step::End;
+        }
+        Step::Wait
+    }
+
+    fn turn(&mut self, to: bool) -> Step {
+        self.tries = if to == self.asked { self.tries + 1 } else { 1 };
+        (self.asked, self.done, self.looks) = (to, false, 0);
+        Step::Turn
     }
 }
 
@@ -598,7 +613,17 @@ impl VideoPane {
                 .size_full()
                 .capture_key_down(cx.listener(|this, _, _, cx| this.viewed_video_touched(cx)))
                 .map(|b| {
-                    let pictures = pictures.occlude().on_mouse_move(touched());
+                    // They keep the mouse from what is around them, which the keys would go to.
+                    let focus = self.focus.clone();
+                    let take_keys = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                        if !window.default_prevented() {
+                            window.focus(&focus, cx);
+                        }
+                    };
+                    let pictures = pictures
+                        .occlude()
+                        .on_mouse_move(touched())
+                        .on_any_mouse_down(take_keys.clone());
                     let under = under
                         .absolute()
                         .left_0()
@@ -606,6 +631,7 @@ impl VideoPane {
                         .bottom_0()
                         .occlude()
                         .on_mouse_move(touched())
+                        .on_any_mouse_down(take_keys)
                         .bg(alpha(SURFACE(), 0xe6));
                     // Its controls lie over it, so that it stays as large as they go. Pressed, they are, and it is not.
                     // They go under it, where the keys still come to them.

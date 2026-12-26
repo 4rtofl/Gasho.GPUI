@@ -5,7 +5,7 @@
 //! An mp4 or a mov, by `re_mp4`: where each coded picture and each packet of the sound is, all told at its start or at
 //! its end, and none of what is in them read before it is asked for.
 
-use std::io::{Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 
 use re_mp4::{Mp4, StsdBoxContent, Track};
 use symphonia::core::codecs::audio::AudioCodecParameters;
@@ -24,12 +24,11 @@ const AAC_RATES: [u32; 13] = [
 ];
 /// What is said of an AAC sound that symphonia does not decode: HE-AAC is one.
 const AAC: &str = "この種類の AAC の音";
+/// How many times in a row `re_mp4` may read the same place: a box that tells that it takes no room, it reads for ever.
+const AGAIN: u32 = 16;
 
 pub(super) fn open(file: &File) -> Result<Movie, String> {
-    // It is read from the start, where the clone of a file that was read a little is not.
-    let mut start = file.clone();
-    start.seek(SeekFrom::Start(0)).map_err(|_| BROKEN)?;
-    let mp4 = Mp4::read(start, file.size()).map_err(|_| BROKEN)?;
+    let mp4 = Mp4::read(Tables::of(file.clone()), file.size()).map_err(|_| BROKEN)?;
     // A cover comes beside the pictures as a track of its own: the first that can be decoded is shown.
     let mut why = NO_PICTURE.to_owned();
     let mut shown = None;
@@ -132,6 +131,103 @@ fn voice(track: &Track, mp4: &Mp4, packets: Coded, length: f64) -> Result<Voice,
         .with_sample_rate(rate)
         .with_extra_data(Box::new(told));
     Voice::by_symphonia(&params, AAC, Box::new(packets), length)
+}
+
+/// The file as `re_mp4` is to read what it tells, from its start.
+struct Tables {
+    file: File,
+    /// Where the types are of the boxes that tell people what it is and whom it is by, which are given as free room:
+    /// `re_mp4` cannot read some that QuickTime ends with no more than a zero, and nothing is taken from them here.
+    for_people: Vec<u64>,
+    at: u64,
+    /// Where it was read last, and how many times in a row before that.
+    last: u64,
+    again: u32,
+}
+
+impl Tables {
+    fn of(mut file: File) -> Self {
+        Self {
+            for_people: for_people(&mut file).unwrap_or_default(),
+            file,
+            at: 0,
+            last: u64::MAX,
+            again: 0,
+        }
+    }
+}
+
+impl Read for Tables {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        self.again = if self.at == self.last { self.again + 1 } else { 0 };
+        self.last = self.at;
+        if self.again == AGAIN {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.file.seek(SeekFrom::Start(self.at))?;
+        let count = self.file.read(into)?;
+        let from = self.at;
+        self.at += count as u64;
+        let first = self.for_people.partition_point(|kind| kind + 4 <= from);
+        for kind in self.for_people[first..].iter().take_while(|kind| **kind < self.at) {
+            for (place, byte) in (*kind..).zip(*b"free") {
+                if (from..self.at).contains(&place) {
+                    into[(place - from) as usize] = byte;
+                }
+            }
+        }
+        Ok(count)
+    }
+}
+
+impl Seek for Tables {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        // Where the file is, it is only as it is read.
+        self.file.seek(SeekFrom::Start(self.at))?;
+        self.at = self.file.seek(to)?;
+        Ok(self.at)
+    }
+}
+
+/// Where the types are of the boxes for people in the `moov` of `file` and in its tracks, in the order they are in.
+fn for_people(file: &mut File) -> Option<Vec<u64>> {
+    let mut at = 0;
+    let moov = loop {
+        let (kind, from, end) = head(file, at)?;
+        if kind == *b"moov" {
+            break (from, end);
+        }
+        at = end;
+    };
+    let mut found = Vec::new();
+    let mut within = vec![moov];
+    while let Some((mut at, end)) = within.pop() {
+        while let Some((kind, from, next)) = head(file, at).filter(|(_, _, next)| *next <= end) {
+            match &kind {
+                b"trak" => within.push((from, next)),
+                b"udta" | b"meta" => found.push(at + 4),
+                _ => {}
+            }
+            at = next;
+        }
+    }
+    found.sort_unstable();
+    Some(found)
+}
+
+/// Of the box at `at` in `file`, the type, and where what is in it starts and ends.
+fn head(file: &mut File, at: u64) -> Option<([u8; 4], u64, u64)> {
+    let head = file.part(at, 8)?;
+    let (size, kind) = (*head.first_chunk::<4>()?, *head.last_chunk::<4>()?);
+    let (from, size) = match u32::from_be_bytes(size) {
+        1 => {
+            let size = file.part(at + 8, 8)?;
+            (at + 16, u64::from_be_bytes(*size.first_chunk::<8>()?))
+        }
+        size => (at + 8, u64::from(size)),
+    };
+    let end = at.checked_add(size).filter(|end| *end >= from)?;
+    Some((kind, from, end))
 }
 
 /// What a track has coded, in the order it is decoded.
@@ -277,7 +373,10 @@ fn seconds(ticks: i64, sample: &re_mp4::Sample) -> f64 {
 
 impl movie::Samples for Coded {
     fn go_to(&mut self, at: f64) -> Result<(), String> {
-        self.next = self.last_until(at, |sample| sample.is_sync);
+        // A file cut short tells of more than it has.
+        let size = self.file.size();
+        let there = |sample: &re_mp4::Sample| (sample.offset.checked_add(sample.size)).is_some_and(|end| end <= size);
+        self.next = self.last_until(at, |sample| sample.is_sync && there(sample));
         Ok(())
     }
 
