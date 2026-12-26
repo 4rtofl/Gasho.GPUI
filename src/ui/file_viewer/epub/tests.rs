@@ -341,6 +341,8 @@ fn the_text_is_put_together_as_a_browser_does() {
             ])],
         ),
         ("<p>吾輩は\n    猫である。</p>", vec![p("吾輩は猫である。")]),
+        // Where a word may be hyphenated, which gpui would break it at without a hyphen.
+        ("<p>de&#173;vel\u{ad}op</p>", vec![p("develop")]),
         // The readings of each of its characters are one reading.
         (
             "<p><ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>の<ruby>点<rt>﹅</rt></ruby></p>",
@@ -576,6 +578,32 @@ fn a_picture_in_a_list_parts_the_list_whose_numbers_go_on() {
             list(5, &["c"]),
         ]
     );
+    // An item that begins with one has its number over it.
+    let number = |start: u32| {
+        Flow::Block(Block::List(List {
+            ordered: true,
+            start,
+            loose: false,
+            items: vec![ListItem {
+                checked: None,
+                blocks: Vec::new(),
+            }],
+        }))
+    };
+    assert_eq!(
+        read_body(
+            r#"<ol><li><img src="x.png"/><img src="x.png"/>after</li><li><img src="x.png"/></li><li>c</li></ol>"#
+        ),
+        [
+            number(1),
+            picture.clone(),
+            picture.clone(),
+            Flow::Block(p("after")),
+            number(2),
+            picture.clone(),
+            list(3, &["c"]),
+        ]
+    );
     // What is between the items, as the number of a page of the printed book, is none of them.
     assert_eq!(
         read_body(r#"<ol><li>a</li><a id="page_12"/><li>b</li><img src="x.png"/><li></li><li>c</li></ol>"#),
@@ -672,21 +700,18 @@ fn a_table_has_a_heading_where_the_book_says_so() {
             rows: vec![vec![text("h"), Vec::new()], row(["a", "1"]), row(["b", "2"])],
         })]
     );
-    let spaces = blocks(&format!("<table><tr><td>&#160;</td><td>&#160;</td></tr>{rows}</table>"));
-    assert!(
-        matches!(&spaces[..], [Block::Table(read)] if read.head == none && read.rows.len() == 3),
-        "{spaces:?}"
-    );
     // The lines between the rows, as TeX4ht writes them; and nothing.
     let line = r#"<tr class="hline"><td><hr/></td><td><hr/></td></tr>"#;
     let ruled = rows.replace("</tr><tr>", &format!("</tr>{line}<tr>"));
     assert_eq!(blocks(&format!("<table>{line}{ruled}{line}</table>")), table(none));
-    let empty = "<tr><td></td><td></td></tr>";
-    assert_eq!(
-        blocks(&format!("<table>{empty}{head}{rows}</table>")),
-        table(row(["h", "i"]))
-    );
-    assert!(blocks(&format!("<table>{empty}</table>")).is_empty());
+    for cell in ["", "&#160;"] {
+        let empty = format!("<tr><td>{cell}</td><td>{cell}</td></tr>");
+        assert_eq!(
+            blocks(&format!("<table>{empty}{head}{rows}</table>")),
+            table(row(["h", "i"]))
+        );
+        assert!(blocks(&format!("<table>{empty}</table>")).is_empty());
+    }
 }
 
 // A file made to exhaust what reads it.
@@ -1299,6 +1324,10 @@ fn the_contents_are_those_of_epub_2_where_those_of_epub_3_lead_nowhere() {
     // A picture is named as the book names it.
     let picture = r#"<nav epub:type="toc"><ol><li><a href="b.xhtml"><img src="b.png" alt="表紙"/></a></li></ol></nav>"#;
     assert_eq!(contents_of(picture), [("表紙".to_owned(), 0, 1)]);
+    // Once, where its name is beside it.
+    let named =
+        r#"<nav epub:type="toc"><ol><li><a href="b.xhtml"><img src="b.png" alt="第一章"/>第一章</a></li></ol></nav>"#;
+    assert_eq!(contents_of(named), [("第一章".to_owned(), 0, 1)]);
 }
 
 #[test]
