@@ -51,7 +51,7 @@ use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, act};
 use super::theme::*;
 use super::trial::ConversationEnds;
-use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
+use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen, trial};
 
 /// The most entries read at once to reach a page far back, as gasho-web reads them.
 const MAX_PAGE: u64 = 500;
@@ -953,6 +953,10 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
+        // Under a file open over the window it is not seen, and takes the keys once that is closed.
+        if trial::viewing_file(detail) {
+            return;
+        }
         if detail.paging.keyed.as_deref() == Some(id.as_str()) {
             if in_box {
                 detail.paging.keys_in_box = Some(id);

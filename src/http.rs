@@ -32,6 +32,10 @@ pub(crate) struct Times {
     /// From the request to the head of its answer. The page has no such time, only the two others.
     #[cfg_attr(target_family = "wasm", expect(dead_code))]
     pub response: Option<Duration>,
+    /// From one part of the answer to the next, for one with no time in all: nothing tells of a connection cut on its
+    /// way. The page has no such time either.
+    #[cfg_attr(target_family = "wasm", expect(dead_code))]
+    pub read: Option<Duration>,
     /// From the start to the end of the answer's body.
     pub total: Option<Duration>,
 }
@@ -71,6 +75,10 @@ pub(crate) struct Request<'a> {
 impl Agent {
     pub(crate) fn get(&self, url: impl Into<String>) -> Request<'_> {
         self.request("GET", url)
+    }
+
+    pub(crate) fn head(&self, url: impl Into<String>) -> Request<'_> {
+        self.request("HEAD", url)
     }
 
     pub(crate) fn post(&self, url: impl Into<String>) -> Request<'_> {

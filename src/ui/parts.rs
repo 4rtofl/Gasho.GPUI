@@ -681,6 +681,8 @@ struct ConversationKey {
     pending: Vec<(String, PendingState, bool)>,
     chat_text_size: u16,
     sent_prompts: bool,
+    /// An image or a file is open over the window: the button of the messages sent is not drawn.
+    viewing: bool,
     sent_highlight: Option<usize>,
     composer_height: Pixels,
     files: Files,
@@ -731,6 +733,7 @@ impl Root {
             pending,
             chat_text_size: self.chat_text_size,
             sent_prompts: self.popover == Some(Popover::SentPrompts),
+            viewing: detail.viewing(),
             sent_highlight: detail.sent_highlight,
             composer_height: detail.composer_height,
             files: Files {
@@ -854,6 +857,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
     };
     let viewer_online = live.open_session().is_some_and(|(m, _)| m.connected);
     let window_size = super::touch::room(window);
+    let mut file_viewer_drawn = false;
     let viewer = live
         .detail
         .as_ref()
@@ -864,8 +868,14 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
                 let (entry, stops) = (d.media.get(&a.path), &d.viewer_stops);
                 Some(attached_image::render(entry, a, viewer_online, window_size, stops, cx).into_any_element())
             }
-            (None, None) => None,
+            (None, None) => {
+                let file = super::trial::file_viewer(root, viewer_online, window_size, cx);
+                file_viewer_drawn = file.is_some();
+                file
+            }
         });
+    // The palette opens over the Viewer, and what is in it says its tooltips.
+    super::tooltip::cover(file_viewer_drawn && root.palette.is_none(), cx);
     div()
         .relative()
         .size_full()

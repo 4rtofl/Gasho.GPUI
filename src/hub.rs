@@ -11,6 +11,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 #[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -114,7 +115,8 @@ pub enum Error {
     Unreachable,
     /// gasho-hub answered 404: it has no device of the id asked for. What it says is of it.
     NotFound(String),
-    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name.
+    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name. Or
+    /// gasho-daemon does not let the file asked for be read ([`media_size`]).
     Refused(String),
     Other(String),
 }
@@ -162,15 +164,18 @@ pub fn agent() -> Agent {
     Agent::new(Times {
         connect: Duration::from_secs(5),
         response: None,
+        read: None,
         total: Some(Duration::from_secs(15)),
     })
 }
 
-/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s.
+/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s,
+/// but gives up one that stands still.
 pub fn download_agent() -> Agent {
     Agent::new(Times {
         connect: Duration::from_secs(10),
         response: Some(Duration::from_secs(30)),
+        read: Some(Duration::from_secs(30)),
         total: None,
     })
 }
@@ -653,6 +658,49 @@ pub async fn fetch_media_with_limit(
     path: &str,
     max_bytes: usize,
 ) -> Result<Media, Error> {
+    let stop = AtomicBool::new(false);
+    fetch_media_until(agent, server, device, machine, session_id, path, max_bytes, &stop).await
+}
+
+/// The size of the file at `path` on `machine` that `session_id` may show, which gasho-hub tells without reading it.
+pub async fn media_size(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+) -> Result<u64, Error> {
+    let url = media_url(server, machine, session_id, path);
+    let response = agent
+        .head(url)
+        .header("cookie", cookie(device))
+        .call()
+        .await
+        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+    // An answer to HEAD has no body to say why.
+    match response.status() {
+        200 => content_length(&response).ok_or_else(|| other("ファイルの容量が分かりませんでした")),
+        401 => Err(Error::Unauthorized),
+        403 => Err(Error::Refused("ファイルを読めませんでした（403）".into())),
+        404 => Err(other("ファイルがありません（消されたか、移された）")),
+        status => Err(other(format!("ファイルを読めませんでした（{status}）"))),
+    }
+}
+
+/// [`fetch_media_with_limit`], given up with an error once `stop` is set: gasho-hub, whose connection is closed then,
+/// reads no more of the file.
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_media_until(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+    max_bytes: usize,
+    stop: &AtomicBool,
+) -> Result<Media, Error> {
     let url = media_url(server, machine, session_id, path);
     let mut response = agent
         .get(url)
@@ -675,7 +723,7 @@ pub async fn fetch_media_with_limit(
             format!("ファイルを読めませんでした（{status}）: {}", clip(why, 200))
         }));
     }
-    read_media(&mut response, max_bytes)
+    read_media(&mut response, max_bytes, stop)
 }
 
 /// A plugin's component (plugin API 2) gasho-hub keeps, by its SHA-256 (`PluginInfo.components`): the bytes, at most
@@ -731,21 +779,24 @@ pub async fn fetch_web_image(agent: &Agent, url: &str) -> Result<Media, Error> {
     if status != 200 {
         return Err(other(format!("画像を読めませんでした（{status}）")));
     }
-    read_media(&mut response, MAX_MEDIA_BYTES)
+    read_media(&mut response, MAX_MEDIA_BYTES, &AtomicBool::new(false))
 }
 
-/// The body of `response`, of the type it says, refused once it is larger than `max_bytes`.
-fn read_media(response: &mut Response, max_bytes: usize) -> Result<Media, Error> {
+/// How long the body of `response` is, as its server says.
+fn content_length(response: &Response) -> Option<u64> {
+    response.header("content-length").and_then(|v| v.trim().parse().ok())
+}
+
+/// The body of `response`, of the type it says, refused once it is larger than `max_bytes`, and given up once `stop` is
+/// set.
+fn read_media(response: &mut Response, max_bytes: usize, stop: &AtomicBool) -> Result<Media, Error> {
     let too_large = || {
         other(format!(
             "ファイルが大きすぎます（上限 {} MiB）",
             max_bytes / (1024 * 1024)
         ))
     };
-    let length = response
-        .header("content-length")
-        .and_then(|v| v.trim().parse::<u64>().ok());
-    if length.is_some_and(|l| l > max_bytes as u64) {
+    if content_length(response).is_some_and(|l| l > max_bytes as u64) {
         return Err(too_large());
     }
     let mime = response
@@ -754,7 +805,7 @@ fn read_media(response: &mut Response, max_bytes: usize) -> Result<Media, Error>
         .map(|v| v.trim().to_ascii_lowercase())
         .unwrap_or_default();
     let bytes = response
-        .read_up_to(max_bytes as u64 + 1)
+        .read_up_to(max_bytes as u64 + 1, stop)
         .map_err(|e| other(format!("ファイルを読み切れませんでした: {e}")))?;
     if bytes.len() > max_bytes {
         return Err(too_large());
@@ -811,6 +862,10 @@ pub async fn download_media(
     Ok(written)
 }
 
+/// What the name of the file a download is staged into begins with. One is left where the app ends meanwhile.
+#[cfg(not(target_family = "wasm"))]
+pub const STAGED: &str = ".gasho-download-";
+
 #[cfg(not(target_family = "wasm"))]
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -823,7 +878,7 @@ fn create_sibling_temp(dest: &Path) -> Result<(File, PathBuf), Error> {
     let pid = std::process::id();
     for _ in 0..64 {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".gasho-download-{pid}-{seq}.tmp"));
+        let candidate = parent.join(format!("{STAGED}{pid}-{seq}.tmp"));
         match OpenOptions::new().write(true).create_new(true).open(&candidate) {
             Ok(file) => return Ok((file, candidate)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

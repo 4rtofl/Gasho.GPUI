@@ -4,9 +4,10 @@
 
 //! [`super`] with ureq. A request waits where it is polled: callers poll it off the window's thread.
 
-use std::io::Read;
+use std::io::{self, Read};
 use std::pin::pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::Duration;
@@ -30,6 +31,7 @@ impl Agent {
             .max_redirects(MAX_REDIRECTS)
             .timeout_connect(Some(times.connect))
             .timeout_recv_response(times.response)
+            .timeout_per_read(times.read)
             .timeout_global(times.total)
             .build()
             .into();
@@ -98,10 +100,14 @@ impl Response {
         self.0.body_mut().read_to_string().map_err(|e| e.to_string())
     }
 
-    /// The body's bytes, `max` of them at most: the rest is not read.
-    pub fn read_up_to(&mut self, max: u64) -> Result<Vec<u8>, String> {
+    /// The body's bytes, `max` of them at most: the rest is not read. Given up with an error once `stop` is set.
+    pub fn read_up_to(&mut self, max: u64, stop: &AtomicBool) -> Result<Vec<u8>, String> {
         let mut bytes = Vec::new();
-        let read = self.reader().take(max).read_to_end(&mut bytes);
+        let body = Stoppable {
+            inner: self.reader(),
+            stop,
+        };
+        let read = body.take(max).read_to_end(&mut bytes);
         read.map(|_| bytes).map_err(|e| e.to_string())
     }
 
@@ -113,7 +119,42 @@ impl Response {
 
     /// The body as it comes, of any length.
     pub fn reader(&mut self) -> impl Read + '_ {
-        self.0.body_mut().as_reader()
+        Told(self.0.body_mut().as_reader())
+    }
+}
+
+/// What `0` reads, a body that stands still or is cut off told in words: ureq's are "timeout: per read" and "Peer
+/// disconnected".
+struct Told<R>(R);
+
+impl<R: Read> Read for Told<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf).map_err(|e| {
+            let why = e.get_ref().and_then(|why| why.downcast_ref::<ureq::Error>());
+            if matches!(why, Some(ureq::Error::Timeout(ureq::Timeout::PerRead))) {
+                io::Error::other("通信が途中で止まりました")
+            } else if e.kind() == io::ErrorKind::UnexpectedEof {
+                io::Error::other("通信が途中で切れました")
+            } else {
+                e
+            }
+        })
+    }
+}
+
+/// What `inner` reads, until `stop` is set.
+struct Stoppable<'a, R> {
+    inner: R,
+    stop: &'a AtomicBool,
+}
+
+impl<R: Read> Read for Stoppable<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.stop.load(Ordering::Relaxed) {
+            // Not `Interrupted`, on which `read_to_end` reads again.
+            return Err(io::Error::other("stopped"));
+        }
+        self.inner.read(buf)
     }
 }
 

@@ -240,6 +240,77 @@ fn gasho_canary_has_the_trial_features() {
     assert!(drawn(cx, "reactions-heading"), "reactions");
 }
 
+/// Gasho (4rtofl/Gasho.GPUI#661): a zip Claude sent is saved as it is pressed, one the person sent opens nothing, and
+/// the file panel only says that it does not show one, of which gasho-hub is asked nothing. (Gasho Canary's Viewer is
+/// tried in `file_viewer/tests.rs`.)
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_opens_no_viewer_of_a_file() {
+    use super::super::test_hub::{Server, not_found};
+
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let hub = Server::start(|_| not_found());
+    let url = hub.url.clone();
+    let redraw = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            root.update(cx, |root, cx| {
+                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+    };
+    let viewing = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| root.detail_ref().expect("the session is open").viewing())
+    };
+    root.update(cx, |root, _| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.connected.server = url;
+        let detail = live.detail.as_mut().expect("the session is open");
+        detail.transcript.entries = [
+            json!({"uuid": "u", "role": "user", "blocks": [
+                {"type": "text", "text": "見て\n@/home/me/gasho/attachments/s1/20261222T123456-1-a.zip"}
+            ]}),
+            json!({"uuid": "a", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t1", "name": "SendUserFile",
+                 "sent": {"files": [{"path": "/repo/a.zip", "kind": "file"}]}}
+            ]}),
+        ]
+        .map(|entry| serde_json::from_value(entry).expect("an entry"))
+        .to_vec();
+        detail.transcript.revision += 1;
+    });
+    redraw(&root, cx);
+
+    let chip = cx.debug_bounds("attachment-chip").expect("the person's file is drawn");
+    cx.simulate_click(chip.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(!cx.did_prompt_for_new_path());
+
+    let chip = cx.debug_bounds("sent-file-chip").expect("Claude's file is drawn");
+    cx.simulate_click(chip.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+    cx.simulate_new_path_selection(|_| None);
+
+    root.update(cx, |root, cx| {
+        root.open_file("a.zip".into(), cx);
+        let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        cx.notify();
+    });
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(drawn(cx, "panel-content"));
+    assert!(!drawn(cx, "panel-file-viewer"));
+    assert_eq!(hub.routes(), Vec::<String>::new());
+}
+
 /// Gasho: the sidebar's items are rows with their names, and 設定 › サイドバー has no card of how they show
 /// (sidebar-tiles), with a `gpui.json` that Gasho Canary wrote too.
 #[cfg(not(feature = "canary"))]

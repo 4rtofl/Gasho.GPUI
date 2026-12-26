@@ -1,0 +1,329 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+//! A text in the Viewer, shown as the file panel shows one: its Markdown drawn, or its lines with their numbers, picked
+//! out with the mouse and copied, wrapped or not as the panel's are.
+
+use std::ops::Range;
+
+use gasho_gpui::file_text::is_markdown;
+use gpui::{
+    AnyElement, App, Context, CursorStyle, FocusHandle, Keystroke, MouseButton, MouseDownEvent, Pixels, Point,
+    ScrollHandle, SharedString, Window, div, point, prelude::*, px,
+};
+
+use super::super::conversation_pick::TextPicks;
+use super::super::detail::markdown_body_on_viewer;
+use super::super::files_panel::{
+    Files, LINE_HEIGHT, MAX_NUMBERED_LINES, Shown, TEXT_SIZE, follow_pick, gutter_width, line_number, sideways,
+};
+use super::super::lazy_rows::lazy_rows;
+use super::super::pick_text::Pick;
+use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
+use super::super::theme::MONO;
+use super::super::touch::ScrollsDown as _;
+use super::super::{Detail, Root};
+
+/// How far an arrow scrolls the text, and how much of what is seen of it Page Down does, as Chromium.
+const ARROW: f32 = 40.;
+const PAGE: f32 = 0.875;
+
+/// What the ids of the Markdown drawn begin with, those of its links and its code among them.
+const MARKDOWN: &str = "file-viewer";
+
+/// Whether the text of the file `name` is drawn as Markdown, as `files`, the panel's, are left to be shown.
+pub(super) fn draws_markdown(name: &str, files: &Files) -> bool {
+    is_markdown(name) && !files.source
+}
+
+pub(super) struct TextPane {
+    shown: Shown,
+    /// What is picked of the text, to be copied: of its lines, and of them wrapped, which can be other pieces of it.
+    pub(super) picks: [Pick; 2],
+    /// What is picked of the Markdown drawn, to be copied.
+    markdown_picks: TextPicks,
+    /// Has the keys once the text is pressed, for Space to scroll it and press no button.
+    focus: FocusHandle,
+    pub(super) scroll: ScrollHandle,
+}
+
+impl TextPane {
+    pub(super) fn new(text: &str, cx: &App) -> Self {
+        Self {
+            shown: Shown::new(text),
+            picks: Default::default(),
+            markdown_picks: TextPicks::default(),
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// Whether the text pressed has the keys.
+    pub(super) fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
+    /// The text in one piece, as the panel shows one of too many lines to number, wrapped.
+    fn whole(&self, wrap: bool) -> bool {
+        wrap && self.shown.line_count > MAX_NUMBERED_LINES
+    }
+
+    /// The pieces of the text a pick is made of.
+    fn pieces(&self, wrap: bool) -> Vec<SharedString> {
+        if self.whole(wrap) {
+            vec![self.shown.text.clone()]
+        } else {
+            self.shown.lines().lines.clone()
+        }
+    }
+
+    /// What is picked of the text, drawn as Markdown (`markdown`) or its lines.
+    pub(super) fn picked(&self, markdown: bool, wrap: bool) -> Option<String> {
+        if markdown {
+            self.markdown_picks.text()
+        } else {
+            self.picks[usize::from(wrap)].text(&self.pieces(wrap))
+        }
+    }
+
+    fn pick_all(&mut self, markdown: bool, wrap: bool) {
+        if markdown {
+            self.markdown_picks.all();
+        } else {
+            let pieces = self.pieces(wrap);
+            self.picks[usize::from(wrap)].all(&pieces);
+        }
+    }
+
+    /// Scrolls the text as `key` does a page in a browser: whether it is a key that does.
+    fn scroll_by(&self, key: &str) -> bool {
+        let (at, end) = (self.scroll.offset(), self.scroll.max_offset().y);
+        let page = self.scroll.bounds().size.height * PAGE;
+        let y = match key {
+            "up" => at.y + px(ARROW),
+            "down" => at.y - px(ARROW),
+            "pageup" => at.y + page,
+            "pagedown" => at.y - page,
+            "home" => px(0.),
+            "end" => -end,
+            _ => return false,
+        };
+        self.scroll.set_offset(point(at.x, y.clamp(-end, px(0.))));
+        true
+    }
+
+    /// Whether `at`, out of the text, is on the scrollbar beside it.
+    fn on_scrollbar(&self, at: Point<Pixels>) -> bool {
+        let frame = self.scroll.bounds();
+        frame.contains(&at) && at.x >= frame.right() - px(THICKNESS)
+    }
+
+    /// The text of the file `name`, as `files`, the panel's, are left to be shown.
+    pub(super) fn render(
+        &self,
+        name: &str,
+        files: &Files,
+        detail: &Detail,
+        cx: &Context<Root>,
+    ) -> impl IntoElement + use<> {
+        let text = if draws_markdown(name, files) {
+            self.markdown_picks.forget_drawn();
+            div()
+                .min_w_0()
+                .px_4()
+                .py_3()
+                .track_focus(&self.focus)
+                .child(markdown_body_on_viewer(
+                    MARKDOWN,
+                    self.shown.markdown(&self.shown.text),
+                    detail,
+                    &self.markdown_picks,
+                    &self.scroll,
+                    cx,
+                ))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        this.let_go_of_text(cx);
+                        if let Some(pane) = this.viewed_text() {
+                            window.focus(&pane.focus, cx);
+                            pane.markdown_picks
+                                .press(event.position, event.modifiers.shift, event.click_count);
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    if event.button == MouseButton::Left
+                        && (this.viewed_text())
+                            .is_some_and(|pane| !pane.on_scrollbar(event.position) && pane.markdown_picks.clear())
+                    {
+                        cx.notify();
+                    }
+                }))
+                .child(self.markdown_picks.over(self.scroll.clone()))
+                .into_any_element()
+        } else {
+            self.markdown_picks.clear();
+            self.lines(files.wrap, cx)
+        };
+        div()
+            .id("file-viewer-text")
+            .debug_selector(|| "file-viewer-text".into())
+            .flex_1()
+            .min_h_0()
+            .scroll_down()
+            .restrict_scroll_to_axis()
+            .track_scroll(&self.scroll)
+            .child(text)
+            .scrollbars()
+            .handle(&self.scroll)
+    }
+
+    fn lines(&self, wrap: bool, cx: &Context<Root>) -> AnyElement {
+        let at = usize::from(wrap);
+        let pick = &self.picks[at];
+        let pieces = if self.whole(wrap) {
+            1
+        } else {
+            self.shown.lines().lines.len()
+        };
+        let view = div()
+            .id("file-viewer-lines")
+            .debug_selector(|| "file-viewer-lines".into())
+            .track_focus(&self.focus)
+            .relative()
+            .min_w_0()
+            .py_2()
+            .text_size(px(TEXT_SIZE))
+            .font_family(MONO)
+            .line_height(px(LINE_HEIGHT))
+            .cursor(CursorStyle::IBeam)
+            .when(!wrap, |b| b.whitespace_nowrap())
+            .child(pick.frame(pieces))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.let_go_of_text(cx);
+                    if let Some(pane) = this.viewed_text() {
+                        window.focus(&pane.focus, cx);
+                        pane.picks[at].press(event.position, event.modifiers.shift, event.click_count);
+                        cx.notify();
+                    }
+                }),
+            );
+        let follow = follow_pick(
+            |root| {
+                let at = usize::from(root.files.wrap);
+                let pane = root.viewed_text()?;
+                Some((&mut pane.picks[at], &pane.scroll))
+            },
+            cx,
+        );
+        if self.whole(wrap) {
+            return view
+                .px_3()
+                .child(pick.piece(0, self.shown.text.clone()))
+                .child(follow)
+                .into_any_element();
+        }
+        let lines = self.shown.lines();
+        let numbered = self.shown.line_count <= MAX_NUMBERED_LINES;
+        let gutter = gutter_width(lines.lines.len());
+        if wrap {
+            // Wrapped, a line takes as many rows as it needs, and its number stays beside it.
+            return view
+                .flex()
+                .flex_col()
+                .children(lines.lines.iter().enumerate().map(|(i, line)| {
+                    div()
+                        .flex()
+                        .min_h(px(LINE_HEIGHT))
+                        .child(line_number(i, gutter))
+                        .child(div().flex_1().min_w_0().pr_4().child(pick.piece(i, line.clone())))
+                }))
+                .child(follow)
+                .into_any_element();
+        }
+        // The numbers apart from the lines, which scroll sideways under none of them.
+        let numbers = numbered.then(|| {
+            div()
+                .flex_none()
+                .w(px(gutter))
+                .child(lazy_rows(lines.lines.len(), move |rows, _, _| {
+                    rows.map(|i| line_number(i, gutter).into_any_element()).collect()
+                }))
+        });
+        let widest = lines.clone();
+        view.flex()
+            .children(numbers)
+            .child(
+                sideways("file-viewer-sideways").flex_1().child(
+                    lazy_rows(
+                        lines.lines.len(),
+                        cx.processor(move |root: &mut Root, rows: Range<usize>, _, _| {
+                            root.viewed_text()
+                                .map(|pane| pane.rows(rows, numbered))
+                                .unwrap_or_default()
+                        }),
+                    )
+                    .width_from(move |window, _| widest.widest(window)),
+                ),
+            )
+            .child(follow)
+            .into_any_element()
+    }
+
+    /// The lines `rows`, beside their numbers (`numbered`) or in the box's padding.
+    fn rows(&self, rows: Range<usize>, numbered: bool) -> Vec<AnyElement> {
+        let lines = self.shown.lines();
+        rows.filter_map(|i| {
+            let line = lines.lines.get(i)?.clone();
+            Some(
+                div()
+                    .min_h(px(LINE_HEIGHT))
+                    .when(numbered, |b| b.pr_4())
+                    .when(!numbered, |b| b.px_3())
+                    .child(self.picks[0].piece(i, line))
+                    .into_any_element(),
+            )
+        })
+        .collect()
+    }
+}
+
+impl Root {
+    /// The keys that scroll a page in a browser scroll the text, and Ctrl+A (⌘A) picks all of it, whatever of the Viewer
+    /// has the focus: whether `keystroke` was one of them. Space presses the button it is on, and no link or code.
+    pub(in crate::ui) fn viewed_text_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(detail) = self.detail_ref() else {
+            return false;
+        };
+        let on_button = (detail.viewer_stops.focused_id(window)).is_some_and(|id| !id.starts_with(MARKDOWN));
+        let markdown = (detail.file_viewing.open.as_ref()).is_some_and(|v| draws_markdown(&v.name, &self.files));
+        let wrap = self.files.wrap;
+        let Some(pane) = self.viewed_text() else {
+            return false;
+        };
+        let modifiers = keystroke.modifiers;
+        let taken = match keystroke.key.as_str() {
+            "a" if modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift => {
+                pane.pick_all(markdown, wrap);
+                true
+            }
+            "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => false,
+            "space" => pane.scroll_by(if modifiers.shift { "pageup" } else { "pagedown" }),
+            key => !modifiers.modified() && pane.scroll_by(key),
+        };
+        if taken {
+            cx.notify();
+        }
+        taken
+    }
+}

@@ -3398,8 +3398,7 @@ impl Root {
         live.launcher = None;
         live.dialog = Some(dialog);
         if let Some(detail) = &mut live.detail {
-            detail.viewer = None;
-            detail.attached = None;
+            detail.stop_viewing();
         }
         self.menu = None;
         self.palette = None;

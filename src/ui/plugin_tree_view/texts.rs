@@ -138,6 +138,7 @@ impl Drawing {
             }),
             layer: Some(&self.kept.moving),
             picks: &picks,
+            on_viewer: None,
             cx,
         };
         div()
