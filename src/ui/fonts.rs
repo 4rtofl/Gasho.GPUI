@@ -26,18 +26,19 @@ const GEN_INTERFACE_JP_FILES: [&[u8]; 3] = [
     include_bytes!("../../assets/fonts/GenInterfaceJP-SemiBold.ttf"),
 ];
 
-/// [`MONO`](super::theme::MONO) on the web, where the app has no fonts but its own: Liberation Mono 2.1.5's
-/// (<https://github.com/liberationfonts/liberation-fonts>; SIL OFL 1.1, `assets/licenses/liberation-fonts-OFL.txt`).
-#[cfg(any(target_family = "wasm", test))]
+/// [`MONO`](super::theme::MONO) on the web, where the app has no fonts but its own, and on Android, which has no
+/// Liberation Mono: that of 2.1.5 (<https://github.com/liberationfonts/liberation-fonts>; SIL OFL 1.1,
+/// `assets/licenses/liberation-fonts-OFL.txt`).
+#[cfg(any(target_family = "wasm", target_os = "android", test))]
 const LIBERATION_MONO_FILES: [&[u8]; 2] = [
     include_bytes!("../../assets/fonts/LiberationMono-Regular.ttf"),
     include_bytes!("../../assets/fonts/LiberationMono-Bold.ttf"),
 ];
 
-/// The symbols neither of the two above has (✻, ✕, ❯, the braille of a spinner), on the web alone: the text system looks
-/// for what a font lacks in every font added. DejaVu Sans 2.37 (<https://dejavu-fonts.github.io/>; Bitstream Vera's
-/// license and Arev's, `assets/licenses/dejavu-fonts-LICENSE.txt`).
-#[cfg(any(target_family = "wasm", test))]
+/// The symbols neither of the two above has (✻, ✕, ❯, the braille of a spinner), on the web and on Android: the text
+/// system looks for what a font lacks in every font added. DejaVu Sans 2.37 (<https://dejavu-fonts.github.io/>;
+/// Bitstream Vera's license and Arev's, `assets/licenses/dejavu-fonts-LICENSE.txt`).
+#[cfg(any(target_family = "wasm", target_os = "android", test))]
 const DEJAVU_SANS_FILE: &[u8] = include_bytes!("../../assets/fonts/DejaVuSans.ttf");
 
 /// What gasho-web's `--font-sans` falls back to after Gen Interface JP, in its order.
@@ -59,7 +60,7 @@ pub fn load(cx: &App) {
         }
     };
     SANS.get_or_init(|| family);
-    #[cfg(target_family = "wasm")]
+    #[cfg(any(target_family = "wasm", target_os = "android"))]
     {
         let files = LIBERATION_MONO_FILES.into_iter().chain([DEJAVU_SANS_FILE]);
         if let Err(e) = cx.text_system().add_fonts(files.map(Cow::Borrowed).collect()) {

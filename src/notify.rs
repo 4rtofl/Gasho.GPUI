@@ -5,11 +5,16 @@
 //! OS desktop notifications of gasho-hub's notifications, as Gasho.Web's Web Push settings choose them.
 
 use std::collections::HashSet;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 use std::sync::mpsc;
 
 use crate::config::Notify;
 use crate::state::{GashoNotification, Machines, SessionInfo};
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod android;
+#[cfg(target_os = "android")]
+pub use android::Desktop;
 
 /// The kinds turned on with the notifications: "idle" mostly follows "done".
 pub const DEFAULT_KINDS: [&str; 3] = ["done", "permission", "error"];
@@ -119,12 +124,12 @@ type Clicked = Box<dyn FnOnce() + Send>;
 ///
 /// On Linux, a session's takes the place of its last one while that is still there. notify-rust 4.19.0 has no way to
 /// do so on macOS (`NSUserNotificationCenter`, by ids it makes itself) and Windows (no tag): there they pile up.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 pub struct Desktop {
     queue: mpsc::Sender<(Notice, Clicked)>,
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 impl Desktop {
     /// `told` is called with what became of each: that it was shown, or why the OS did not. macOS does not say that the
     /// user has not allowed the notifications.
@@ -222,7 +227,7 @@ impl Desktop {
 }
 
 /// Which notification of the service's a session's next one takes the place of.
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 mod replacing {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, Ordering};

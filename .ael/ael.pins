@@ -1,5 +1,28 @@
 {
   "entities": {
+    "requirement.runs_in_an_android_app": {
+      "verifier_symbols": {
+        "tests::app::another_crate_starts_the_screens_on_the_application_it_gives": {
+          "file": "tests/app.rs",
+          "signature_hash": "4767001d7316d1cd17d7c421e9b8539aab860e93808f58f7020fbd3bcec24b95",
+          "body_hash": "8fd42d82c0bda83693c4237918efbbb2821d1386fe4351b56d4805adb7172e67"
+        }
+      }
+    },
+    "invariant.android_asks_the_shell": {
+      "verifier_symbols": {
+        "crate::android_host::tests::a_notification_is_shown_by_the_host_asked_once": {
+          "file": "src/android_host/tests.rs",
+          "signature_hash": "22b4f07296923a94c7603cf8a71df8dde1801eec9a980fb2a93d0b04de80d19b",
+          "body_hash": "962f2108693cc62fd0a0e1ddbb688b2e6b4855a11d7364df8754ec4e263acfbc"
+        },
+        "crate::android_host::tests::the_settings_saved_are_read_back_through_the_host": {
+          "file": "src/android_host/tests.rs",
+          "signature_hash": "bd43f4dcb9d7ebde6bf473846b59cc7d3f24bb2a7dfd919c4aaf1447e4d2bc63",
+          "body_hash": "65a6caba6d58c8e17096774f656e4cf8a0013c9fd49f85956422fcdb3578f3ab"
+        }
+      }
+    },
     "invariant.config_readable_only_by_the_user": {
       "verifier_symbols": {
         "tests::config::only_the_user_can_read_it": {

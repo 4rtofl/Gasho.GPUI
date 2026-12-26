@@ -72,7 +72,7 @@ struct Field {
     /// The wait for the typing to stop.
     typing: Option<Task<()>>,
     /// The text it was made with, or was given since, before anything was written in it.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     given: String,
     _said: Subscription,
 }
@@ -340,7 +340,7 @@ impl PluginView {
 
     /// Whether something is written in one of its fields: other than what the field was made with, and than what the
     /// plugin has of it by now; or in its message box, and not sent. A search is not looked at.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(super) fn written(&self, cx: &App) -> bool {
         let Some(tree) = &self.tree else { return false };
         let in_box = |text: &str| !text.trim().is_empty();
@@ -400,7 +400,7 @@ impl PluginView {
             let Part::Field {
                 kind,
                 placeholder,
-                #[cfg(not(target_family = "wasm"))]
+                #[cfg(not(any(target_family = "wasm", target_os = "android")))]
                 value,
                 ..
             } = &node.part
@@ -424,7 +424,7 @@ impl PluginView {
                             state.type_text(&tree, id, &typed);
                         } else {
                             input.set_text(&text, cx);
-                            #[cfg(not(target_family = "wasm"))]
+                            #[cfg(not(any(target_family = "wasm", target_os = "android")))]
                             if text == *value {
                                 field.given = input.text().to_owned();
                             }
@@ -452,7 +452,7 @@ impl PluginView {
                     });
                     Field {
                         // One of another kind has what was written in the one before it, which the plugin may not have.
-                        #[cfg(not(target_family = "wasm"))]
+                        #[cfg(not(any(target_family = "wasm", target_os = "android")))]
                         given: if text == *value {
                             input.read(cx).text().to_owned()
                         } else {

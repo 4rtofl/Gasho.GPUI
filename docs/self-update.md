@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # アプリの自己更新
 
-配ったアプリは、自分の新しいリリースを見つけ、押されたら自分を置き換えて開き直します（[4rtofl/Gasho.Epic#998](https://github.com/4rtofl/Gasho.Epic/issues/998)）。知らせと操作は、端末の画面の「GPUI」のカードにあります（[4rtofl/Gasho.Epic#1752](https://github.com/4rtofl/Gasho.Epic/issues/1752)）。処理は `src/self_update.rs` とその下、カードの中身は `src/ui/app_update.rs` にあります。ページの中で動く wasm32 のアプリ（[web-host.md](web-host.md)）には、この機能はありません。
+配ったアプリは、自分の新しいリリースを見つけ、押されたら自分を置き換えて開き直します（[4rtofl/Gasho.Epic#998](https://github.com/4rtofl/Gasho.Epic/issues/998)）。知らせと操作は、端末の画面の「GPUI」のカードにあります（[4rtofl/Gasho.Epic#1752](https://github.com/4rtofl/Gasho.Epic/issues/1752)）。処理は `src/self_update.rs` とその下、カードの中身は `src/ui/app_update.rs` にあります。ページの中で動く wasm32 のアプリ（[web-host.md](web-host.md)）と Android のアプリ（[android-host.md](android-host.md)）には、この機能はありません。
 
 ## 流れ
 

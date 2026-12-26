@@ -10,9 +10,9 @@ mod accounts;
 mod agent_activity;
 mod anchored_list;
 mod anim;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 mod app_update;
-#[cfg(target_family = "wasm")]
+#[cfg(any(target_family = "wasm", target_os = "android"))]
 #[path = "no_updates.rs"]
 mod app_update;
 mod attached_image;
@@ -121,6 +121,10 @@ mod undo_toast;
 mod unreadable_tests;
 #[cfg(feature = "canary")]
 mod week_pace;
+#[cfg(not(target_os = "android"))]
+pub mod window_controls;
+#[cfg(target_os = "android")]
+#[path = "no_window_controls.rs"]
 pub mod window_controls;
 
 pub use app_update::Back;
@@ -1720,7 +1724,7 @@ impl Detail {
 
     /// Whether something is written in the card of a permission request (an answer to a question, what to change in a
     /// plan, why a screen tool is refused) that was not taken yet.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     fn answer_written(&self, cx: &App) -> bool {
         self.forms
             .iter()
@@ -2651,11 +2655,11 @@ pub struct Root {
     /// How many sessions wait for a confirmation, on the app icon.
     app_badge: AppBadge,
     desktop: desktop_notices::Show,
-    /// Has the page allow the notifications ([`Self::ask_to_allow_notices`]).
-    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    /// Has the page, or Android, allow the notifications ([`Self::ask_to_allow_notices`]).
+    #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
     allow_notices: desktop_notices::Allow,
     /// The id of the notification pressed, until its session opened ([`Self::open_pressed_notification`]).
-    #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+    #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
     pressed_notification: Option<String>,
     settings: settings::Settings,
     accounts: accounts::Accounts,
@@ -2891,9 +2895,9 @@ impl Root {
             plugins: plugins::Plugins::new(cx),
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
-            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
             allow_notices: desktop_notices::page(),
-            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
             pressed_notification: None,
             settings,
             accounts: accounts::Accounts::default(),
@@ -2911,6 +2915,8 @@ impl Root {
         root.restore_sidebar(kept);
         #[cfg(target_family = "wasm")]
         on_web::follow(cx);
+        #[cfg(any(target_family = "wasm", target_os = "android"))]
+        desktop_notices::follow_pressed(cx);
         root.connect(cx);
         root.watch_updates(cx);
         root
@@ -3007,7 +3013,7 @@ impl Root {
         match result {
             Ok(Some(connected)) => {
                 self.connected(connected, cx);
-                #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+                #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
                 self.ask_to_allow_notices(cx);
             }
             Ok(None) => self.screen = Screen::Pair,
@@ -3292,7 +3298,7 @@ impl Root {
         if after.restore {
             self.restore_selected(cx);
         }
-        #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+        #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
         self.open_pressed_notification(cx);
         // A session has come to the worktree open without one (started elsewhere): it opens, as on gasho-web.
         if let Screen::Connected(live) = &self.screen
@@ -3471,7 +3477,7 @@ impl Root {
                     && notify::should_show(
                         &self.notify,
                         notification,
-                        desktop_notices::in_front(desktop_notices::ON_WEB, self.window_active, cx),
+                        desktop_notices::in_front(desktop_notices::ONE_WINDOW, self.window_active, cx),
                     )
                 {
                     Self::show_notification(&self.desktop, notification, &live.machines, cx);
@@ -3482,7 +3488,7 @@ impl Root {
                 let version = live.machines.list.version();
                 let message = live.machines.apply(message);
                 if let Some(known) = known {
-                    let in_front = desktop_notices::in_front(desktop_notices::ON_WEB, self.window_active, cx);
+                    let in_front = desktop_notices::in_front(desktop_notices::ONE_WINDOW, self.window_active, cx);
                     Self::show_missed(&self.desktop, &self.notify, &known, &live.machines, in_front, cx);
                 }
                 after.machines_changed |= live.machines.list.version() != version;
@@ -5785,8 +5791,17 @@ fn default_name() -> String {
         .unwrap_or_else(|| "Web".into())
 }
 
+/// The phone's name, as the app of Android that holds this library tells it.
+#[cfg(target_os = "android")]
+fn default_name() -> String {
+    gasho_gpui::android_host::device_name()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "Android".into())
+}
+
 /// The machine's name, which gasho-web lists the device by until it is renamed.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn default_name() -> String {
     ["COMPUTERNAME", "HOSTNAME"]
         .iter()
@@ -10138,9 +10153,9 @@ mod tests {
             plugins: plugins::Plugins::new(cx),
             app_badge: AppBadge::default(),
             desktop: desktop_notices::os(cx),
-            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
             allow_notices: desktop_notices::page(),
-            #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
+            #[cfg(any(target_family = "wasm", target_os = "android", all(test, target_os = "linux")))]
             pressed_notification: None,
             settings: settings::Settings::default(),
             accounts: accounts::Accounts::default(),

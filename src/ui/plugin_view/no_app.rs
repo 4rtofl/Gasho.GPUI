@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! No app parts on the web, which has no wasmtime: a view goes to the next of its parts, and none is ever asked here.
+//! No app parts on the web, which has no wasmtime, nor on Android: a view goes to the next of its parts, and none is
+//! ever asked here.
 
 use gasho_gpui::plugin_views::ViewOpen;
 use gasho_gpui::state::HubToClient;

@@ -51,9 +51,9 @@ pub(super) mod tiles;
 mod view;
 
 /// The app parts of the plugins, and their answers.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
 mod app;
-#[cfg(target_family = "wasm")]
+#[cfg(any(target_family = "wasm", target_os = "android"))]
 #[path = "plugin_view/no_app.rs"]
 mod app;
 
@@ -161,7 +161,7 @@ impl Views {
     }
 
     /// Whether something is written in a field of a view open ([`PluginView::written`]).
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     pub(super) fn written(&self, cx: &App) -> bool {
         self.all().any(|view| view.read(cx).written(cx))
     }

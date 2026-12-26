@@ -34,7 +34,7 @@ use super::super::{
     FOLDER_NAME, HEADING_NEW, INPUT, LaunchPlacement, Launcher, NAME, Popover, Root, Route, Screen, Tool, URL,
     WORKTREE_NAME,
 };
-use super::{asked_for_test, set_for_test};
+use super::{asked_for_test, by_touch, set_for_test};
 
 mod chart_tests;
 mod field_tests;
@@ -191,6 +191,16 @@ fn scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Pixels, Pixels)
         let scroll = &root.detail_ref().expect("the session is open").scroll;
         (scroll.offset().y, scroll.max_offset().y)
     })
+}
+
+// 4rtofl/Gasho.GPUI#902's 完了の条件 6.
+#[test]
+fn gasho_canary_is_used_by_touch_on_android_and_elsewhere_where_the_first_pointer_is_a_finger() {
+    let canary = gasho_gpui::trial::TOUCH;
+    assert!(by_touch(canary, true, || false), "Android, whatever else is asked");
+    assert!(by_touch(canary, false, || true), "an iPhone's page");
+    assert!(!by_touch(canary, false, || false), "a computer");
+    assert!(!by_touch(false, true, || true), "Gasho has no trial feature");
 }
 
 // 完了の条件 1.

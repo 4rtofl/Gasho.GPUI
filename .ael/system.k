@@ -2,19 +2,19 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Gasho.GPUI の作り：ライブラリの crate `gasho-gpui`（src/ の main.rs と ui/ のほか）、窓を描くバイナリ（src/main.rs と
-# src/ui/）、Just Chat の型の crate（plugins/just-chat）、配る道具。決めた理由は reasoning.k に、守ることは intent.k にある。
+# Gasho.GPUI の作り：ライブラリの crate `gasho-gpui`（src/。窓を描く画面 src/ui/ も入る）、それを始めるバイナリ
+# （src/main.rs）、Just Chat の型の crate（plugins/just-chat）、配る道具。決めた理由は reasoning.k に、守ることは intent.k にある。
 
 import ael
 import ael.impl
 import ael.ref
 
-# ライブラリ（src/lib.rs から下）。窓を開かずに tests/ の試験から使える。
+# ライブラリ（src/lib.rs から下。画面は下の ui）。窓を開かずに tests/ の試験から使える。
 
 ael.Component("library") {
     title = "アプリのライブラリ"
     statement = "gasho-hub とのやりとり、画面に出す状態、設定の保存、画面に依らない計算を、窓を開かずに試せる形で持つ。"
-    description = "Cargo の package `gasho-gpui` のライブラリ（src/lib.rs）。バイナリの ui からは `gasho_gpui::…` で使う。"
+    description = "Cargo の package `gasho-gpui` のライブラリ（src/lib.rs）。画面（component.ui）も同じ crate に入るが、ここの外に分けて置き、ほかの crate と同じく `gasho_gpui::…` で使う（lib.rs の `extern crate self as gasho_gpui`）。"
     satisfies = [ref.requirement("work_with_sessions")]
 }
 
@@ -24,7 +24,7 @@ impl.Bind(ref.component("library")) {
 
 ael.Component("library_crate") {
     title = "ライブラリの crate の名前"
-    statement = "バイナリと別の crate がライブラリを `gasho_gpui::…` で名指しする import を、ライブラリに結ぶための外の component。"
+    statement = "画面・バイナリと別の crate がライブラリを `gasho_gpui::…` で名指しする import を、ライブラリに結ぶための外の component。"
     parent = ref.component("library")
     external = True
 }
@@ -36,7 +36,7 @@ impl.Bind(ref.component("library_crate")) {
 ael.Component("hub_client") {
     title = "gasho-hub との接続"
     statement = "gasho-hub の /api/ への HTTP と /ws/client の WebSocket を、画面のスレッドと別のところで送り受けする。"
-    description = "src/hub.rs が HTTP（pair・me・logout・メディアの取得）、src/session.rs が画面の手順（接続・再接続・pair・logout）、src/ws.rs と src/ws/ が /ws/client につなぎ続けるもの。送り方は、デスクトップ（src/http/native.rs・src/ws/native.rs）が http_stack とスレッド、wasm32（src/http/web.rs・src/ws/web.rs）がページの gashoHost とページのタスク（docs/web-host.md）。wasm32 のつなぎ直しは、src/ws/link.rs が時刻と出来事だけで決める。"
+    description = "src/hub.rs が HTTP（pair・me・logout・メディアの取得）、src/session.rs が画面の手順（接続・再接続・pair・logout）、src/ws.rs と src/ws/ が /ws/client につなぎ続けるもの。送り方は、デスクトップと Android（src/http/native.rs・src/ws/native.rs）が http_stack とスレッド、wasm32（src/http/web.rs・src/ws/web.rs）がページの gashoHost とページのタスク（docs/web-host.md）。wasm32 のつなぎ直しは、src/ws/link.rs が時刻と出来事だけで決める。"
     parent = ref.component("library")
     consumes = [ref.interface("hub_api")]
     satisfies = [ref.requirement("pair_and_stay_connected")]
@@ -71,13 +71,14 @@ impl.Bind(ref.component("hub_client")) {
 ael.Component("local_config") {
     title = "設定ファイル"
     statement = "端末のトークンと画面の覚えておく値を、アプリごとの設定ファイルに保存し、次に開いたときに読み直す。"
-    description = "保存先は GASHO_GPUI_CONFIG、なければ OS ごとの設定のフォルダーの gasho/ の下の、Gasho は gpui.json、Gasho Canary は gpui-canary.json（src/config.rs）。Gasho Canary は、自分のファイルが無ければ Gasho のものを 1 度だけ写して始める（docs/canary.md）。wasm32 では、同じ JSON をページの gashoHost に渡して保存する（src/config/page.rs）。"
+    description = "保存先は GASHO_GPUI_CONFIG、なければ OS ごとの設定のフォルダーの gasho/ の下の、Gasho は gpui.json、Gasho Canary は gpui-canary.json（src/config.rs）。Gasho Canary は、自分のファイルが無ければ Gasho のものを 1 度だけ写して始める（docs/canary.md）。wasm32 では、同じ JSON をページの gashoHost に渡して保存する（src/config/page.rs）。Android では、殻が渡したホストに渡して保存する（src/config/android.rs）。"
     parent = ref.component("library")
     preserves = [ref.invariant("config_readable_only_by_the_user")]
     uses = [
         ael.Use(ref.component("screen_state")) {purpose = "サイドバーや外のセッションの覚えておく形を、状態の型で書く。"}
         ael.Use(ref.component("platform")) {purpose = "通知の設定の型を使う。"}
         ael.Use(ref.component("web_host")) {purpose = "wasm32 で、設定をページから読み、ページに保存を頼む。"}
+        ael.Use(ref.component("android_host")) {purpose = "Android で、設定を殻から読み、殻に保存を頼む。"}
         ael.Use(ref.component("edition")) {purpose = "設定のファイル名と、最初に写すもう片方のアプリのファイル名を読む。"}
     ]
     forbids = [
@@ -225,12 +226,14 @@ impl.Bind(ref.component("ui_support")) {
 ael.Component("platform") {
     title = "OS とのつなぎ"
     statement = "アイコン・バッジ・通知・動きを減らす設定・時刻のずれを、macOS・Linux・Windows と、wasm32 のページのそれぞれの仕組みで扱う。"
+    description = "Android では、通知（src/notify/android.rs）とバッジを、殻が渡したホストに頼む。アイコン（src/app_icon.rs）は、wasm32 と Android では組まない。"
     parent = ref.component("library")
     uses = [
         ael.Use(ref.component("screen_state")) {purpose = "通知の中身と日付の計算を使う。"}
         ael.Use(ref.component("local_config")) {purpose = "通知の設定を読む。"}
         ael.Use(ref.component("gpui")) {purpose = "バッジを描くときに窓の型を使う。"}
         ael.Use(ref.component("web_host")) {purpose = "wasm32 で、通知とバッジをページに頼む。"}
+        ael.Use(ref.component("android_host")) {purpose = "Android で、通知とバッジを殻に頼む。"}
         ael.Use(ref.component("edition")) {purpose = "アイコンとデスクトップのエントリー、通知に出すアプリの名前・ID・絵を読む。"}
     ]
     forbids = [
@@ -244,6 +247,7 @@ impl.Bind(ref.component("platform")) {
         impl.glob("src/app_icon.rs")
         impl.glob("src/local_time.rs")
         impl.glob("src/notify.rs")
+        impl.glob("src/notify/**")
         impl.glob("src/reduced_motion.rs")
     ]
 }
@@ -251,7 +255,7 @@ impl.Bind(ref.component("platform")) {
 ael.Component("self_update") {
     title = "アプリの自己更新"
     statement = "自分の新しいリリースを調べ、落として確かめ、今のアプリと置き換え、起動しなければ前の版に戻す。"
-    description = "手順と約束は docs/self-update.md（4rtofl/Gasho.Epic#998）。画面の帯は ui が持つ。wasm32 では組まない（プログラムは、表示するアプリが運ぶ）。"
+    description = "手順と約束は docs/self-update.md（4rtofl/Gasho.Epic#998）。画面の帯は ui が持つ。wasm32 と Android では組まない（プログラムは、表示するアプリが運ぶ）。"
     parent = ref.component("library")
     uses = [
         ael.Use(ref.component("hub_client")) {purpose = "リリースを読んで落とす（hub.rs の Releases）。HTTP の crate は直に使わない。"}
@@ -286,10 +290,32 @@ impl.Bind(ref.component("web_host")) {
     owns = [impl.glob("src/web_host.rs")]
 }
 
+ael.Component("android_host") {
+    title = "Android の殻との約束事"
+    statement = "Android のアプリの殻（Gasho.Android）が渡すホストに、端末の名前・設定の保存・通知・バッジを頼む入口を持つ。"
+    description = "約束の正は docs/android-host.md（4rtofl/Gasho.GPUI#902）。gpui-mobile にも JNI にも依らない。Android のほかでは、試験のときだけ組む。"
+    parent = ref.component("library")
+    satisfies = [ref.requirement("runs_in_an_android_app")]
+    preserves = [ref.invariant("android_asks_the_shell")]
+    uses = [
+        ael.Use(ref.component("platform")) {purpose = "通知の中身（Notice）を渡す。試験で、通知を出す。"}
+        ael.Use(ref.component("local_config")) {purpose = "試験で、設定を保存して読み直す。"}
+    ]
+    forbids = [
+        ael.Forbid(ref.component("hub_client")) {per = [ref.decision("android_shell_keeps_and_tells")]}
+        ael.Forbid(ref.component("http_stack")) {per = [ref.decision("android_shell_keeps_and_tells")]}
+        ael.Forbid(ref.component("gpui")) {per = [ref.decision("android_shell_keeps_and_tells")]}
+    ]
+}
+
+impl.Bind(ref.component("android_host")) {
+    owns = [impl.glob("src/android_host.rs"), impl.glob("src/android_host/**")]
+}
+
 ael.Component("app_parts") {
     title = "プラグインの app の部分と view の木"
     statement = "plugin API 2 のプラグインの app の部分（app.wasm）を wasmtime で動かし、app・daemon・hub の部分が返す view の木を読み、どの部分で描くかを選ぶ。"
-    description = "Gasho Canary だけの trial の機能 wasm-plugins（4rtofl/Gasho.Epic#1177、docs/canary.md）。src/app_part.rs と src/app_part/ が app の部分を動かす host（gasho-wasm-host）、src/plugin_tree.rs が revision 1 の木の読み方とタブ・開閉・打った文字の保ち方、src/unified_diff.rs が部品 diff の差分の読み方、src/plugin_views.rs が場所と部分の選び方、src/session_list.rs がサイドバーのセッションの一覧をプラグインの分け方で並べる計算。cargo の feature canary のときだけ組む。"
+    description = "Gasho Canary だけの trial の機能 wasm-plugins（4rtofl/Gasho.Epic#1177、docs/canary.md）。src/app_part.rs と src/app_part/ が app の部分を動かす host（gasho-wasm-host）、src/plugin_tree.rs が revision 1 の木の読み方とタブ・開閉・打った文字の保ち方、src/unified_diff.rs が部品 diff の差分の読み方、src/plugin_views.rs が場所と部分の選び方、src/session_list.rs がサイドバーのセッションの一覧をプラグインの分け方で並べる計算。cargo の feature canary のときだけ組む。app の部分は、wasm32 と Android では組まない。"
     parent = ref.component("library")
     uses = [
         ael.Use(ref.component("screen_state")) {purpose = "プラグインの情報と /ws/client の型（plugin.request・plugin.view.*）を使う。"}
@@ -333,13 +359,17 @@ impl.Bind(ref.component("wasm_probe")) {
     owns = [impl.glob("wasm-probe/**")]
 }
 
-# バイナリ（src/main.rs と src/ui/）。
+# 画面（src/ui/）と、それを始める所（src/app.rs と、バイナリの src/main.rs）。
 
 ael.Component("ui") {
     title = "画面"
     statement = "gpui の窓に、ホーム・サイドバー・セッション・設定などの画面を描き、操作をライブラリの手順と送るメッセージに変える。"
-    description = "Cargo のバイナリ `gasho-gpui`（src/main.rs の `mod ui`）。ライブラリは `gasho_gpui::…` で使う。"
-    satisfies = [ref.requirement("work_with_sessions"), ref.requirement("same_answers_as_gasho_web")]
+    description = "ライブラリの crate の中のモジュール `ui`（src/ui/）。src/app.rs の `run` が、渡された gpui の Application で始める。Cargo のバイナリ `gasho-gpui`（src/main.rs）と、Android のアプリの殻が、それを呼ぶ。ライブラリのほかは `gasho_gpui::…` で使う。"
+    satisfies = [
+        ref.requirement("work_with_sessions")
+        ref.requirement("same_answers_as_gasho_web")
+        ref.requirement("runs_in_an_android_app")
+    ]
     consumes = [ref.interface("hub_api")]
     uses = [
         ael.Use(ref.component("library_crate")) {purpose = "状態・接続・設定・計算と、アプリの名前・ID を `gasho_gpui::…` で使う。"}
@@ -352,7 +382,7 @@ ael.Component("ui") {
 }
 
 impl.Bind(ref.component("ui")) {
-    owns = [impl.glob("src/main.rs"), impl.glob("src/ui/**")]
+    owns = [impl.glob("src/app.rs"), impl.glob("src/main.rs"), impl.glob("src/ui/**")]
 }
 
 # ほかの crate とファイル。
