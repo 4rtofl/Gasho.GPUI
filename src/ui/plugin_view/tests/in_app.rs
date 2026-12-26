@@ -255,7 +255,7 @@ fn tells(root: &Entity<Root>, name: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// 4rtofl/Gasho.GPUI#853 (16): an app part that ends each time it draws is not started again by each of what the working
+/// 4rtofl/Gasho.GPUI#853 (16): an app part that ends each time it draws is not started again by all that the working
 /// servers tell: by one a minute. It starts at once as a view of it is opened, and in another version.
 #[test]
 fn an_app_part_that_keeps_ending_is_started_again_once_a_minute() {

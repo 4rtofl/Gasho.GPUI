@@ -72,6 +72,7 @@ mod told;
 mod typing_tests;
 mod unsent;
 mod view;
+mod writing;
 
 /// The app parts of the plugins, and their answers.
 #[cfg(not(target_family = "wasm"))]
@@ -95,7 +96,7 @@ use serde_json::{Value, json};
 use super::dialogs::{Dialog, PluginButtonAsk};
 use super::input::TextInput;
 use super::tab_stops::round_until;
-use super::{Link, Live, Root, Screen, focus_ring};
+use super::{INPUT, Link, Live, Root, Screen, focus_ring};
 
 pub(super) use layer::Layer;
 // For the places of the views (4rtofl/Gasho.Epic#1678), which come after the bubble.
@@ -147,6 +148,8 @@ pub(super) struct Views {
     leaving: HashMap<(String, u64), (Owner, Drafts)>,
     /// What this device keeps of them.
     on_device: Option<Rc<on_device::OnDevice>>,
+    /// What was being written in their message boxes that are gone.
+    writing: writing::Writing,
     /// What was sent to sessions from them.
     sends: embeds::Sends,
     /// How many were opened, for their instances.
@@ -248,10 +251,11 @@ impl Views {
         self.apps.answer(message)
     }
 
-    /// Whether something is written in a field of a view open ([`PluginView::written`]).
+    /// Whether something is written in a field of a view open ([`PluginView::written`]), or was in the message box of
+    /// one closed since.
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn written(&self, cx: &App) -> bool {
-        self.all().any(|view| view.read(cx).written(cx))
+        self.writing.any() || self.all().any(|view| view.read(cx).written(cx))
     }
 
     /// [`Root`] is being drawn again, which lays out again the rooms it still keeps ([`room`]).
@@ -310,9 +314,11 @@ impl Root {
         );
         let app = (self.agent.clone(), cx.weak_entity());
         let on_device = self.plugin_on_device();
+        let writing = self.live_mut()?.plugin_views.writing.clone();
         let view = cx.new(|cx| {
             let mut view = PluginView::new(instance.clone(), key, label, item.clone(), open, app, cx);
             view.on_device = on_device;
+            view.writing = writing;
             view
         });
         let said = cx.subscribe(&view, Self::plugin_view_said);
@@ -377,6 +383,7 @@ impl Root {
         // What was typed, and what waits for the answer to what was done before it, is told before that.
         let (rest, done) = view.update(cx, |view, cx| {
             view.leave(cx);
+            view.leave_writing(cx);
             view.leaving()
         });
         let owner = view.read(cx).owner();
@@ -679,7 +686,9 @@ impl Root {
         if waited && !(view.read(cx).away || view.read(cx).lost) {
             self.send_plugin_events(instance, cx);
         }
-        if next != Next::Nothing {
+        // An app part that ended starts again as the view is opened, or as [`Root::app_parts_changed`] has it.
+        let ended = next == Next::Again && self.app_part_ended(&view, cx);
+        if next != Next::Nothing && !ended {
             self.draw_plugin_view(instance, cx);
         }
     }
@@ -884,7 +893,7 @@ impl Root {
         if let Some(live) = self.live_mut() {
             live.plugin_views.ran.told(&live.machines.plugins);
         }
-        let started_again = self.app_parts_changed();
+        let started_again = self.app_parts_changed(cx);
         self.session_list_changed(cx);
         self.plugin_pages_changed(cx);
         let Some(live) = self.live_mut() else { return };
@@ -915,6 +924,8 @@ impl Root {
             if started_again {
                 view.update(cx, |view, _| view.made_anew());
             }
+            // One whose app part ended, and is not started again yet, is told what changed once it is.
+            changed &= !self.app_part_ended(&view, cx);
             let again = self.pick_part(&instance, cx) || changed || started_again;
             if again && !cleared {
                 self.draw_plugin_view(&instance, cx);
@@ -1076,6 +1087,17 @@ impl Root {
 
 /// The keys.
 impl Root {
+    /// Whether the person is typing: in a text field, or in a terminal, of the app's own or of a view. The message box,
+    /// which the app gives the keys when nothing else has them, is not typed in while it is empty.
+    fn types(&self, window: &Window, cx: &App) -> bool {
+        let waits = || {
+            let input = self.inputs[INPUT].read(cx);
+            input.text().is_empty() && input.focus_handle(cx).is_focused(window)
+        };
+        let in_field = (window.context_stack().iter()).any(|context| context.contains("TextInput"));
+        (in_field && !waits()) || self.terminal_focused(window)
+    }
+
     fn plugin_views(&self) -> Option<&Views> {
         match &self.screen {
             Screen::Connected(live) => Some(&live.plugin_views),

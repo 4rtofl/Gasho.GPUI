@@ -15,8 +15,8 @@ use gasho_gpui::hub;
 use gasho_gpui::plugin_drafts::{Owner, OwnerOf, left_of};
 use gasho_gpui::plugin_host::asset_of;
 use gasho_gpui::plugin_tree::{
-    Confirm, FieldKind, Header, MenuEntry, NodeId, Part, Press, Sent, SessionRef, Target, Tree, ViewState, WorktreeRef,
-    event, number_text,
+    Confirm, FieldKind, Header, MenuEntry, NodeId, Part, Press, Sent, Target, Tree, ViewState, WorktreeRef, event,
+    number_text,
 };
 use gasho_gpui::plugin_views::{
     AddedTab, AppTries, Contributed, Events, OLD_DAEMON, Renders, STARTING, Source, ViewFor, ViewKey, ViewOpen,
@@ -44,13 +44,14 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, pressable, reveal};
 use super::super::theme::*;
 use super::super::touch::{self, ScrollsDown as _};
-use super::super::{INPUT, MediaEntry, Root, Screen, decoded};
+use super::super::{MediaEntry, Root, Screen, decoded};
 use super::embeds::{Errand, Turnover};
 use super::ends::IN_CONVERSATION;
 use super::head::Head;
 use super::on_device::OnDevice;
 use super::opening::{Opened, node_of};
 use super::shortcut::Holding;
+use super::writing::Writing;
 use super::{Drafts, target};
 
 /// How long the typing in a field stops before its part is told of its text (gasho-web's `TYPING_MS`).
@@ -286,8 +287,8 @@ pub(in crate::ui) struct PluginView {
     slow_waits: HashMap<String, Task<()>>,
     /// The sessions whose id /clear changed, each with the one it goes on under: its part may still name the one before.
     pub(super) cleared: HashMap<(String, String), String>,
-    /// What was being written to the sessions its message box was of.
-    pub(super) drafts: Vec<(SessionRef, String)>,
+    /// What was being written to the sessions whose message box is gone, which the views share.
+    pub(super) writing: Writing,
     /// Hears its message box.
     pub(super) box_said: Option<Subscription>,
     /// The terminals that came and went, whose keys are given on as it is drawn.
@@ -388,7 +389,7 @@ impl PluginView {
             slow: HashSet::new(),
             slow_waits: HashMap::new(),
             cleared: HashMap::new(),
-            drafts: Vec::new(),
+            writing: Writing::default(),
             box_said: None,
             turnover: Turnover::default(),
             agent,
@@ -998,10 +999,7 @@ impl PluginView {
     #[cfg(not(target_family = "wasm"))]
     pub(super) fn written(&self, cx: &App) -> bool {
         let Some(tree) = &self.tree else { return false };
-        let in_box = |text: &str| !text.trim().is_empty();
-        if self.drafts.iter().any(|(_, text)| in_box(text))
-            || (self.message_box(tree)).is_some_and(|(_, input)| in_box(input.read(cx).text()))
-        {
+        if (self.message_box(tree)).is_some_and(|(_, input)| !input.read(cx).text().trim().is_empty()) {
             return true;
         }
         tree.nodes.iter().enumerate().any(|(id, node)| {
@@ -1869,27 +1867,21 @@ impl PluginView {
         }
     }
 
-    /// The field that appeared to be typed in at once has the keys, unless the person types elsewhere: the message box,
-    /// which the app gives them when nothing else has them, is not typed in while it is empty.
+    /// The field that appeared to be typed in at once has the keys, unless the person types elsewhere
+    /// ([`Root::types`]).
     fn focus_first(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.autofocus.take() else { return };
         let input = self.kept.inputs.borrow().get(&key).cloned();
         let Some(focus) = input.map(|input| input.read(cx).focus_handle(cx)) else {
             return;
         };
-        let message_box = self.root.upgrade().map(|root| root.read(cx).inputs[INPUT].clone());
-        let view = cx.weak_entity();
+        let (root, view) = (self.root.clone(), cx.weak_entity());
         window.defer(cx, move |window, cx| {
             // How it is laid out, and whose dialog shows, is known by now.
             if !view.upgrade().is_some_and(|view| view.read(cx).may_focus(&key, cx)) {
                 return;
             }
-            let types = (window.context_stack().iter()).any(|context| context.contains("TextInput"));
-            let waits = message_box.is_some_and(|input| {
-                let input = input.read(cx);
-                input.text().is_empty() && input.focus_handle(cx).is_focused(window)
-            });
-            if waits || !types {
+            if !root.upgrade().is_some_and(|root| root.read(cx).types(window, cx)) {
                 window.focus(&focus, cx);
             }
         });
@@ -2164,8 +2156,9 @@ impl Render for PluginView {
         }
         self.follow_ctrl_enter(cx);
         self.follow_windows(window, cx);
-        self.follow_terminals(window, cx);
+        // Before the terminals that come with it, which the person types in from then on.
         self.focus_first(window, cx);
+        self.follow_terminals(window, cx);
         // A key held down for a button is one typed, once a field has the keys.
         if self.holding.is_some() && (self.root.upgrade()).is_some_and(|root| root.read(cx).types_in_field(window, cx))
         {

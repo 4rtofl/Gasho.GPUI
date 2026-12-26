@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use gasho_gpui::plugin_tree::SessionRef;
 use gasho_gpui::plugin_views::Tone;
-use gasho_gpui::state::{ClientToHub, HubToClient, NOT_CONNECTED};
+use gasho_gpui::state::{ClientToHub, HubToClient, NOT_CONNECTED, RESULT_LOST};
 use gpui::Context;
 
 use super::super::plugin_tree_view::{may_not_send, talkable};
@@ -97,11 +97,11 @@ impl Root {
         true
     }
 
-    /// The connection to gasho-hub ended: no answer comes.
+    /// The connection to gasho-hub ended: no answer comes to what was sent, which may have reached the session.
     pub(super) fn plugin_inputs_lost(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         for _ in std::mem::take(&mut live.plugin_views.sent.0) {
-            self.plugin_notice_of(NOT_SENT.into(), Tone::Error, cx);
+            self.plugin_notice_of(RESULT_LOST.into(), Tone::Error, cx);
         }
     }
 }

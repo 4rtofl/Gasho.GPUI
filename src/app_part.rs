@@ -10,7 +10,8 @@
 //! a store of its own on a thread of its own: 512 MB at most, its code stopped by the epoch when it runs too long, its
 //! WASI only its data-dir, no environment, no network (gasho-wasm-host's watch and sandbox). A part that traps (past a
 //! limit, or a bug of its own) ends with why, which its views show; the app goes on, and the part starts again when a
-//! view of it is opened again.
+//! view of it is opened again, when the plugin comes in another version, and, once a minute at most, when what
+//! gasho-hub tells of the plugins and the working servers changes.
 //!
 //! What the app part asks of the working servers goes through gasho-hub, as this app's screens ask (imports.rs): its
 //! daemon part's methods (`daemons.call`) and its hub part's (`hub.call`) as `plugin.request`, with the caller "app".

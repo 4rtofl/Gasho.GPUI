@@ -261,12 +261,6 @@ impl PluginView {
         }
         let of = (from.machine.clone(), from.session_id.clone());
         self.cleared.insert(of, to.session_id.clone());
-        if let Some(at) = self.drafts.iter().position(|(of, _)| of == from) {
-            let (_, text) = self.drafts.swap_remove(at);
-            if !self.drafts.iter().any(|(of, _)| of == to) {
-                self.drafts.push((to.clone(), text));
-            }
-        }
         let input = {
             let mut kept = self.kept.talk.borrow_mut();
             let Some(talk) = kept.as_mut() else { return false };
@@ -279,9 +273,8 @@ impl PluginView {
         };
         // Its part drew the view for the new id first: what was being written is back in the box.
         if let Some(input) = input.filter(|input| input.read(cx).text().is_empty())
-            && let Some(at) = self.drafts.iter().position(|(of, _)| of == to)
+            && let Some(text) = self.writing.take(to)
         {
-            let (_, text) = self.drafts.swap_remove(at);
             input.update(cx, |input, cx| input.set_text(&text, cx));
         }
         false
@@ -299,12 +292,8 @@ impl PluginView {
             && (input.is_none() || !goes_on(&*talk))
             && let Some(input) = talk.input.take()
         {
-            // What was being written to the session waits for the view to have its box again.
-            let text = input.read(cx).text().to_owned();
-            self.drafts.retain(|(of, _)| *of != talk.session);
-            if !text.is_empty() {
-                self.drafts.push((talk.session.clone(), text));
-            }
+            // What was being written to the session waits for a view to have its box again.
+            self.writing.put(&talk.session, input.read(cx).text());
         }
         let Some(wanted) = &wanted else { return };
         let mut talk = (kept.filter(goes_on)).unwrap_or_else(|| Talk::new(wanted.session.clone()));
@@ -314,9 +303,7 @@ impl PluginView {
             match &talk.input {
                 Some(input) => input.update(cx, |input, cx| input.set_placeholder(placeholder, cx)),
                 None => {
-                    let draft = (self.drafts.iter().position(|(of, _)| *of == talk.session))
-                        .map(|at| self.drafts.swap_remove(at).1)
-                        .unwrap_or_default();
+                    let draft = self.writing.take(&talk.session).unwrap_or_default();
                     let input = cx.new(|cx| TextInput::new(true, &draft, placeholder, cx).prompt().pass_tab());
                     self.box_said = Some(cx.subscribe(&input, |view, _, event: &InputEvent, cx| match event {
                         InputEvent::Submit => view.send_message(cx),
@@ -328,6 +315,15 @@ impl PluginView {
             }
         }
         self.kept.talk.replace(Some(talk));
+    }
+
+    /// It closes: what was being written in its message box waits for another view to have a box of the session.
+    pub(super) fn leave_writing(&self, cx: &App) {
+        if let Some(talk) = self.kept.talk.borrow_mut().as_mut()
+            && let Some(input) = talk.input.take()
+        {
+            self.writing.put(&talk.session, input.read(cx).text());
+        }
     }
 
     /// The box of its conversation, by its node.
@@ -510,10 +506,10 @@ impl PluginView {
             input.update(cx, |input, cx| input.set_text(text, cx));
             return None;
         }
-        // Or it waits for the view to have that box again.
+        // Or it waits for a view to have that box again.
         drop(kept);
-        if !self.drafts.iter().any(|(of, _)| *of == from.session) {
-            self.drafts.push((from.session.clone(), text.clone()));
+        if !self.writing.has(&from.session) {
+            self.writing.put(&from.session, text);
         }
         Some(not_sent(result))
     }
@@ -735,6 +731,7 @@ impl Root {
                 }
             }
         }
+        live.plugin_views.writing.goes_on(&from, &to);
         let views: Vec<_> = live.plugin_views.all().cloned().collect();
         for view in views {
             if view.update(cx, |view, cx| view.session_cleared(&from, &to, cx)) {

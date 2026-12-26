@@ -631,8 +631,8 @@ fn to_message_box(root: &Entity<Root>, cx: &mut VisualTestContext) {
     redraw(root, cx);
 }
 
-/// 4rtofl/Gasho.GPUI#853 (14): a panel whose arguments alone change leaves the keys where they are: on the control of it
-/// pressed, or elsewhere. One of the first parts, whose view is made anew, has those that were in it.
+/// 4rtofl/Gasho.GPUI#853 (14): a panel whose arguments alone change leaves the keys where they are: on its control that
+/// was pressed, or elsewhere. One of the first parts, whose view is made anew, has those that were in it.
 #[test]
 fn the_keys_stay_as_the_arguments_of_the_panel_change() {
     for (revision, how) in [(2, "replace-panel"), (2, "open-panel"), (1, "replace-panel")] {
@@ -678,8 +678,8 @@ fn the_keys_stay_as_the_arguments_of_the_panel_change() {
     }
 }
 
-/// 4rtofl/Gasho.GPUI#853 (14): another panel that a plugin opens takes no keys from what the person types in, but for the
-/// message box while it is empty, and for a field that goes as the panel comes; Esc closes it then.
+/// 4rtofl/Gasho.GPUI#853 (14): another panel that a plugin opens takes no keys from what the person types in, but from
+/// the message box while it is empty, and from a field that goes as the panel comes; Esc closes it then.
 #[gpui::test]
 fn a_panel_a_plugin_opens_leaves_the_person_typing(app: &mut TestAppContext) {
     let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));

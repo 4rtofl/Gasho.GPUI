@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
@@ -16,12 +17,16 @@ use gasho_gpui::app_part::{self, AppHub, AppPartOptions, AppParts, EVENT_WAIT, P
 use gasho_gpui::plugin_host::Now;
 use gasho_gpui::plugin_views::{Source, ViewOpen};
 use gasho_gpui::state::{ClientToHub, HubToClient};
-use gpui::{Context, Task};
+use gpui::{App, Context, Entity, Task};
 use serde_json::Value;
 
 use super::super::Root;
 use super::view::PluginView;
 use super::{NO_ANSWER, plugin};
+
+/// The plugins or the working servers changed, which they do all the time: a part that ended is started again for that
+/// once in so long. One that ends each time it draws would do nothing else.
+const AGAIN: Duration = Duration::from_mins(1);
 
 /// What an app part says to the screen.
 pub(super) enum Said {
@@ -78,6 +83,8 @@ pub(super) struct Apps {
     parts: Option<Arc<AppParts>>,
     /// The component of each part that was started, by plugin.
     started: HashMap<String, String>,
+    /// When each part was started again last as the plugins or the working servers changed.
+    again: HashMap<String, Instant>,
     _said: Option<Task<()>>,
 }
 
@@ -206,8 +213,10 @@ impl Root {
     }
 
     /// The plugins or the working servers changed: the app parts running are told, and stop with their plugins. Those
-    /// started again, in another version or as they had ended, whose views are to be made again.
-    pub(super) fn app_parts_changed(&mut self) -> Vec<String> {
+    /// started again, in another version or as they had ended (not each time: [`AGAIN`]), whose views are to be made
+    /// again.
+    pub(super) fn app_parts_changed(&mut self, cx: &mut Context<Self>) -> Vec<String> {
+        let now = cx.background_executor().now();
         let mut again = Vec::new();
         let Some(live) = self.live_mut() else { return again };
         let Some(parts) = live.plugin_views.apps.parts.clone() else {
@@ -219,18 +228,37 @@ impl Root {
             let Some(info) = runs else {
                 parts.stop(&id);
                 live.plugin_views.apps.started.remove(&id);
+                live.plugin_views.apps.again.remove(&id);
                 continue;
             };
-            let component = app_part::app_component(info).map(|(sha256, _)| sha256.to_owned());
+            let Some((component, _)) = app_part::app_component(info) else {
+                continue;
+            };
+            let component = component.to_owned();
+            let apps = &live.plugin_views.apps;
+            let another = apps.started.get(&id) != Some(&component);
             let ended = ended(&parts, &id);
-            if parts.ensure(info).is_ok()
-                && let Some(component) = component
-                && (live.plugin_views.apps.started.insert(id.clone(), component.clone()) != Some(component) || ended)
-            {
+            let lately = (apps.again.get(&id)).is_some_and(|at| now.saturating_duration_since(*at) < AGAIN);
+            if ended && !another && lately {
+                continue;
+            }
+            if parts.ensure(info).is_ok() && (another || ended) {
+                let apps = &mut live.plugin_views.apps;
+                apps.started.insert(id.clone(), component);
+                apps.again.insert(id.clone(), now);
                 again.push(id);
             }
         }
         again
+    }
+
+    /// Whether the app part that draws `view` ended, and is not started again yet.
+    pub(super) fn app_part_ended(&self, view: &Entity<PluginView>, cx: &App) -> bool {
+        let view = view.read(cx);
+        view.parts.current() == Some(&Source::App)
+            && (self.plugin_views())
+                .and_then(|views| views.apps.parts.as_ref())
+                .is_some_and(|parts| ended(parts, &view.key.plugin))
     }
 
     /// Asks the app part of `plugin` for the render `n` of the view `instance`, opened with `open`, `told` what the app is

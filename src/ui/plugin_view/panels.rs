@@ -19,7 +19,7 @@ use gasho_gpui::plugin::{Contribution, PartKind, PluginAt, When};
 use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, slot, sources};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::worktree;
-use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Entity, FocusHandle, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::{GroupHoverExt, HoverColorsExt};
 use super::super::dock_panel::Heading;
@@ -80,8 +80,21 @@ struct Placed {
 pub(super) struct Places {
     panel: Option<Placed>,
     tab: Option<Placed>,
-    /// The panel was opened by the person, or by a view of theirs: the keys go to it as it is drawn.
-    focus: bool,
+    /// The panel was opened: whether the keys go to it as it is drawn.
+    focus: Option<Keys>,
+}
+
+/// Whose the keys are once a panel opens.
+enum Keys {
+    /// The panel's, for Esc to close it: the person opened it.
+    Panels,
+    /// A plugin opened it: they stay with what the person types in ([`Root::types`]), and, where the panel is the one
+    /// that was open, but for its arguments (not `another`), wherever they are. What was in the view shown before goes
+    /// with it.
+    Asked {
+        another: bool,
+        before: Option<Entity<PluginView>>,
+    },
 }
 
 impl Places {
@@ -364,23 +377,60 @@ impl Root {
         cx.notify();
     }
 
+    /// [`Root::show_plugin_panel`], as a plugin asked.
+    fn show_asked_panel(&mut self, at: PluginAt, another: bool, cx: &mut Context<Self>) {
+        self.open_panel(SidePanel::Plugin(at), cx);
+        if let Some(live) = self.live_mut() {
+            let before = placed_view(live, Kind::Panel).cloned();
+            match &mut live.plugin_views.places.focus {
+                // It is not drawn yet since.
+                Some(Keys::Panels) => {}
+                Some(Keys::Asked { another: other, .. }) => *other |= another,
+                focus @ None => *focus = Some(Keys::Asked { another, before }),
+            }
+        }
+        cx.notify();
+    }
+
     /// The keys go to the panel open, as it is drawn.
     pub(super) fn keys_to_plugin_panel(&mut self) {
         if let Some(live) = self.live_mut() {
-            live.plugin_views.places.focus = true;
+            live.plugin_views.places.focus = Some(Keys::Panels);
         }
     }
 
-    /// [`Root`] is being drawn: the keys go to the panel just opened, for Esc to close it.
+    /// [`Root`] is being drawn: the keys go to the panel just opened, if they are to ([`Keys`]).
     pub(in crate::ui) fn focus_plugin_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
-        if !std::mem::take(&mut live.plugin_views.places.focus) {
+        let Some(keys) = live.plugin_views.places.focus.take() else {
             return;
+        };
+        let Some(view) = placed_view(live, Kind::Panel).cloned() else {
+            return;
+        };
+        let focus = view.read(cx).focus.clone();
+        if let Keys::Asked { another, before } = keys {
+            let went = before.is_some_and(|before| before != view && before.read(cx).focused(window, cx));
+            if !went && !another {
+                return;
+            }
+            if !went && self.types(window, cx) {
+                self.focus_unless_typing(focus, window, cx);
+                return;
+            }
         }
-        if let Some(view) = placed_view(live, Kind::Panel) {
-            let focus = view.read(cx).focus.clone();
-            window.focus(&focus, cx);
-        }
+        window.focus(&focus, cx);
+    }
+
+    /// The keys go to `focus` if what the person types in is gone once this is drawn.
+    fn focus_unless_typing(&self, focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+        let (root, typed_in) = (cx.weak_entity(), window.focused(cx));
+        window.defer(cx, move |window, cx| {
+            let types = root.upgrade().is_some_and(|root| root.read(cx).types(window, cx));
+            if !types || window.focused(cx) != typed_in {
+                window.focus(&focus, cx);
+            }
+        });
     }
 
     /// Esc in the panel closes it: whether it did. In a narrow window, which it covers, from anywhere.
@@ -436,12 +486,14 @@ impl Root {
             return;
         }
         let left = self.place();
+        let beside = self.panel_session() == Some((machine.as_str(), session_id.as_str()));
+        let open = matches!(&self.panel, SidePanel::Plugin(open) if (&open.plugin, &open.id) == (&at.plugin, &at.id));
         // The session and its panel are one place.
         self.replacing(cx, |this, cx| {
-            if this.panel_session() != Some((machine.as_str(), session_id.as_str())) {
+            if !beside {
                 this.open_session(machine, session_id, cx);
             }
-            this.show_plugin_panel(at, cx);
+            this.show_asked_panel(at, !(beside && open), cx);
         });
         if !replace {
             self.passed(left);
