@@ -908,7 +908,7 @@ impl Root {
         cx.notify();
     }
 
-    fn edit_panel_file(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn edit_panel_file(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.files.key(false).cloned() else {
             return;
         };
@@ -1814,7 +1814,12 @@ fn render_file(
             })
             .child(draft.input.clone());
     } else if let Some(file) = file {
-        rest = rest.child(file_view(files, path, file, detail, stage, cx));
+        // One that is no text has the button under why it is not shown, and an empty one has none.
+        let is_written = file.text.as_ref().is_some_and(|text| !text.is_empty());
+        let button = is_written.then(|| trial::panel_file_button(detail, path, cx)).flatten();
+        rest = rest
+            .children(button.map(|button| div().flex().child(button)))
+            .child(file_view(files, path, file, detail, stage, cx));
     }
     body.child(rest).into_any_element()
 }

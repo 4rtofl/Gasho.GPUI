@@ -10,6 +10,7 @@ use std::io::Write;
 use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Listing};
+use super::mail::{self, Mail};
 use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
@@ -19,6 +20,7 @@ pub(super) enum Contents {
     Text(String),
     /// The files an archive holds.
     Archive(Listing),
+    Mail(Mail),
     /// Why the file cannot be read: it has a password, or is broken.
     Refused(String),
     /// The bytes are not of the format.
@@ -50,6 +52,13 @@ static FORMATS: &[Format] = &[
         read: archive::read,
     },
     Format {
+        id: "mail",
+        takes: |name| has_extension(name, &["eml", "msg"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: mail::read,
+    },
+    Format {
         id: "text",
         takes: |_| true,
         // As gasho-daemon reads one for the file panel.
@@ -64,6 +73,7 @@ static FORMATS: &[Format] = &[
 pub(super) fn take(format: &Format, bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), &'static str> {
     match format.id {
         "archive" => archive::take(bytes, part, to),
+        "mail" => mail::take(bytes, part, to),
         _ => Err(NOT_SHOWN),
     }
 }
@@ -89,13 +99,19 @@ impl Format {
         FORMATS.iter().find(|format| (format.takes)(name))
     }
 
+    /// Whether the Viewer opens the file of this name also when the file panel has it as a text: an eml is one as it was
+    /// sent, often in no letters that can be read. A msg of Outlook's is none, and a text of that name is another file.
+    pub(super) fn opens_over_text(name: &str) -> bool {
+        has_extension(name, &["eml"])
+    }
+
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
     }
 }
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     match String::from_utf8(bytes) {
         Ok(text) if !text.contains('\0') => Contents::Text(text),
         _ => Contents::Unknown,

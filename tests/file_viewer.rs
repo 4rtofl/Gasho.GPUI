@@ -40,6 +40,11 @@ macro_rules! fixture {
     };
 }
 
+const MAILS: [&[u8]; 2] = [
+    include_bytes!("fixtures/mail/mail.eml"),
+    include_bytes!("fixtures/mail/mail.msg"),
+];
+
 /// What an archive is read into, and the number of the file `name` in it.
 fn archive(bytes: &[u8], name: &str) -> (Value, String) {
     let read = read(&["archive", GIB, "0"], bytes);
@@ -119,6 +124,59 @@ fn a_broken_archive_is_said_to_be_and_its_reading_ends_as_any_other() {
         let contents: Value = serde_json::from_slice(&read.stdout).unwrap();
         assert!(contents["refused"].is_string(), "{contents}");
         let taken = run("--take-file", &["archive", GIB, "0", "30"], bytes);
+        assert_eq!(taken.status.code(), Some(4), "{taken:?}");
+    }
+}
+
+fn mail(bytes: &[u8]) -> Value {
+    let read = read(&["mail", GIB, "0"], bytes);
+    assert_eq!(read.status.code(), Some(0), "{read:?}");
+    serde_json::from_slice(&read.stdout).unwrap()
+}
+
+// Conditions 1 to 4 of 4rtofl/Gasho.GPUI#746.
+#[test]
+fn reads_a_mail_and_gives_a_file_attached_to_it_as_it_is() {
+    for bytes in MAILS {
+        let contents = mail(bytes);
+        let mail = &contents["mail"];
+        assert_eq!(mail["subject"], "打ち合わせの日程と、資料の表について（①と②）");
+        assert_eq!(mail["from"], "山田 花子 <hanako@example.jp>");
+        assert_eq!(mail["attachments"][0]["name"], "shot.png");
+        let taken = run("--take-file", &["mail", GIB, "0", "30"], bytes);
+        assert_eq!(taken.status.code(), Some(0), "{taken:?}");
+        assert_eq!(taken.stdout, fixture!("shot.png"));
+    }
+}
+
+// Condition 6 of #746: nothing its HTML points to is asked for.
+#[test]
+fn a_mail_that_points_elsewhere_is_read_without_asking_anyone() {
+    let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    elsewhere.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", elsewhere.local_addr().unwrap());
+    let html = format!(
+        "From: a@example.jp\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+         <link rel=\"stylesheet\" href=\"{url}/a.css\"><script src=\"{url}/a.js\"></script>\
+         <p style=\"background: url({url}/a.png)\">本文<img src=\"{url}/b.png\"></p>\
+         <iframe src=\"{url}/c\"></iframe>"
+    );
+    assert_eq!(mail(html.as_bytes())["mail"]["body"], "本文");
+    let asked = elsewhere.accept().map(|(_, from)| from);
+    assert_eq!(asked.unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+}
+
+// Condition 7 of #746.
+#[test]
+fn a_broken_mail_is_said_to_be_and_its_reading_ends_as_any_other() {
+    for bytes in [
+        &MAILS[1][..600],
+        b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+        b"PK\x03\x04\x00\x00",
+    ] {
+        let contents = mail(bytes);
+        assert!(contents["refused"].is_string(), "{contents}");
+        let taken = run("--take-file", &["mail", GIB, "0", "30"], bytes);
         assert_eq!(taken.status.code(), Some(4), "{taken:?}");
     }
 }

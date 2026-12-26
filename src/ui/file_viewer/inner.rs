@@ -179,11 +179,9 @@ pub(in crate::ui) fn close_inner(detail: &mut Detail) -> bool {
         holder.pressed |= viewing.open.take().is_some_and(|closed| closed.pressed);
         viewing.open = Some(holder);
     }
-    viewing.to_focus = match &viewing.open {
-        Some(FileViewer {
-            stage: Stage::Archive(pane),
-            ..
-        }) => pane.opener(),
+    viewing.to_focus = match viewing.open.as_ref().map(|viewer| &viewer.stage) {
+        Some(Stage::Archive(pane)) => pane.opener(),
+        Some(Stage::Mail(pane)) => pane.opener(),
         _ => None,
     };
     true

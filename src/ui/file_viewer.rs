@@ -15,6 +15,8 @@ mod archive_pane;
 mod formats;
 mod inner;
 mod local;
+mod mail;
+mod mail_pane;
 mod memory;
 mod reader;
 #[cfg(test)]
@@ -41,6 +43,7 @@ use self::archive_pane::ArchivePane;
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
 pub(super) use self::inner::close_inner;
 use self::inner::{InnerFile, close_image};
+use self::mail_pane::MailPane;
 use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
@@ -132,6 +135,7 @@ enum Stage {
     Reading,
     Text(Box<TextPane>),
     Archive(Box<ArchivePane>),
+    Mail(Box<MailPane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
 }
@@ -143,12 +147,14 @@ impl Drop for FileViewer {
 }
 
 impl FileViewer {
-    /// The file's kind and its size, and those of the files it holds.
+    /// The file's kind and its size, and what files it holds.
     fn facts(&self) -> String {
         let mut facts = vec![kind(&self.name)];
         facts.extend(self.size.map(format_bytes));
-        if let Stage::Archive(pane) = &self.stage {
-            facts.push(pane.facts());
+        match &self.stage {
+            Stage::Archive(pane) => facts.push(pane.facts()),
+            Stage::Mail(pane) => facts.extend(pane.facts()),
+            _ => {}
         }
         facts.join(" · ")
     }
@@ -248,14 +254,23 @@ pub(super) fn is_open(detail: &Detail) -> bool {
 
 /// Whether the text of the file open in the Viewer has the keys.
 pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
-    matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
+    let text = match detail.file_viewing.open.as_ref().map(|viewer| &viewer.stage) {
+        Some(Stage::Text(pane)) => Some(pane.as_ref()),
+        Some(Stage::Mail(pane)) if pane.is_focused(window) => return true,
+        Some(Stage::Mail(pane)) => pane.text(),
+        _ => None,
+    };
+    text.is_some_and(|text| text.is_focused(window))
 }
 
 /// What is picked of the text of the file open in the Viewer.
 pub(super) fn picked_text(root: &Root) -> Option<String> {
-    let viewer = root.detail_ref()?.file_viewing.open.as_ref()?;
+    let viewing = &root.detail_ref()?.file_viewing;
+    let viewer = viewing.open.as_ref()?;
     match &viewer.stage {
         Stage::Text(pane) => pane.picked(draws_markdown(&viewer.name, &root.files), root.files.wrap),
+        // Under an image of the mail, it is not seen.
+        Stage::Mail(pane) if viewing.image.is_none() => pane.text()?.picked(false, true),
         _ => None,
     }
 }
@@ -415,6 +430,7 @@ impl Root {
             Ok((Contents::Archive(listing), bytes)) => {
                 Stage::Archive(Box::new(ArchivePane::new(format, bytes, listing)))
             }
+            Ok((Contents::Mail(mail), bytes)) => Stage::Mail(Box::new(MailPane::new(format, bytes, mail, cx))),
             Ok((Contents::Unknown, _)) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
             Ok((Contents::Unknown, _)) => Stage::Said(NOT_SHOWN.into()),
             Ok((Contents::Refused(why), _)) | Err(why) => Stage::Said(why.into()),
@@ -422,9 +438,11 @@ impl Root {
         cx.notify();
     }
 
+    /// The text open, a file's own or a mail's.
     fn viewed_text(&mut self) -> Option<&mut TextPane> {
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Text(pane) => Some(pane.as_mut()),
+            Stage::Mail(pane) => pane.text_mut(),
             _ => None,
         }
     }
@@ -432,6 +450,13 @@ impl Root {
     fn viewed_archive(&mut self) -> Option<&mut ArchivePane> {
         match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
             Stage::Archive(pane) => Some(pane.as_mut()),
+            _ => None,
+        }
+    }
+
+    fn viewed_mail(&mut self) -> Option<&mut MailPane> {
+        match &mut self.detail_mut()?.file_viewing.open.as_mut()?.stage {
+            Stage::Mail(pane) => Some(pane.as_mut()),
             _ => None,
         }
     }
@@ -542,7 +567,8 @@ impl Root {
 
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
     /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
-    /// panel's all the same, which says why it does not show it.
+    /// panel's all the same, which says why it does not show it. An eml is opened also when the panel has it to show
+    /// ([`Format::opens_over_text`]), unless it is empty.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -552,6 +578,7 @@ impl Root {
             Some(panel) if panel.path == path => Some(panel.at),
             _ => None,
         };
+        let shown = shown && !Format::opens_over_text(path);
         let full = (!shown && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();
@@ -564,8 +591,10 @@ impl Root {
         if matches!(asked, Some(PanelFileAt::Checking { .. } | PanelFileAt::Readable)) {
             return;
         }
+        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
+        let is_empty = text.is_some_and(|text| nothing_in(path, text));
         let checking = PanelFileAt::Checking {
-            opens: asked == Some(PanelFileAt::Asked),
+            opens: asked == Some(PanelFileAt::Asked) && !is_empty,
         };
         self.set_panel_file(Some((path, checking)));
         let path = path.to_owned();
@@ -596,6 +625,7 @@ impl Root {
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     && !this.keys_owned()
+                    && this.panel_file_input().is_none()
                     && this
                         .detail_ref()
                         .is_some_and(|detail| !detail.viewing() && detail.file_viewing.written == written)
@@ -627,7 +657,8 @@ impl Root {
     }
 }
 
-/// The way from the file panel, which cannot show the file at `path`, back to the Viewer, which was closed over it.
+/// The way from the file panel, which cannot show what is in the file at `path`, back to the Viewer, which was closed
+/// over it.
 pub(super) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
     detail
         .file_viewing
@@ -774,7 +805,7 @@ fn render_stage(
         .text_color(FOREGROUND())
         // The second of a double click on the row it was opened by presses nothing of it.
         .when(
-            viewer.inner.is_some() || matches!(viewer.stage, Stage::Archive(_)),
+            viewer.inner.is_some() || matches!(viewer.stage, Stage::Archive(_) | Stage::Mail(_)),
             |b| {
                 b.capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     let detail = this.detail_mut();
@@ -797,6 +828,7 @@ fn render_stage(
             // The app keeps its window at least 720px wide, but not every window manager does.
             return stage.bg(SURFACE()).child(pane.render(window.width >= px(720.), cx));
         }
+        Stage::Mail(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => "読み込み中…".into(),
     };

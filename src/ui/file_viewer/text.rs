@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A text in the Viewer, shown as the file panel shows one: its Markdown drawn, or its lines with their numbers, picked
-//! out with the mouse and copied, wrapped or not as the panel's are.
+//! out with the mouse and copied, wrapped or not as the panel's are. The text of a mail (`mail_pane.rs`) is its lines.
 
 use std::ops::Range;
 
@@ -46,6 +46,8 @@ pub(super) struct TextPane {
     /// Has the keys once the text is pressed, for Space to scroll it and press no button.
     focus: FocusHandle,
     pub(super) scroll: ScrollHandle,
+    /// The text of a mail, which is wrapped whichever way the panel's is left.
+    of_mail: bool,
 }
 
 /// Scrolls what `scroll` does as `key` does a page in a browser: whether it is a key that does.
@@ -73,7 +75,22 @@ impl TextPane {
             markdown_picks: TextPicks::default(),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            of_mail: false,
         }
+    }
+
+    /// The text of a mail, which `scroll` scrolls with what is said above it.
+    pub(super) fn of_mail(text: &str, scroll: ScrollHandle, cx: &App) -> Self {
+        Self {
+            scroll,
+            of_mail: true,
+            ..Self::new(text, cx)
+        }
+    }
+
+    /// Whether the text is wrapped, when the panel's is left so or not (`wrap`).
+    pub(super) fn wrapped(&self, wrap: bool) -> bool {
+        wrap || self.of_mail
     }
 
     /// Whether the text pressed has the keys.
@@ -166,7 +183,7 @@ impl TextPane {
                 .into_any_element()
         } else {
             self.markdown_picks.clear();
-            self.lines(files.wrap, cx)
+            self.lines(files.wrap, true, cx)
         };
         div()
             .id("file-viewer-text")
@@ -181,7 +198,13 @@ impl TextPane {
             .handle(&self.scroll)
     }
 
-    fn lines(&self, wrap: bool, cx: &Context<Root>) -> AnyElement {
+    /// The text of a mail, which scrolls with what is said above it: wrapped, and its lines without their numbers.
+    pub(super) fn body(&self, cx: &Context<Root>) -> AnyElement {
+        self.lines(true, false, cx)
+    }
+
+    /// The lines of the text, with their numbers (`numbered`) unless there are too many of them.
+    fn lines(&self, wrap: bool, numbered: bool, cx: &Context<Root>) -> AnyElement {
         let at = usize::from(wrap);
         let pick = &self.picks[at];
         let pieces = if self.whole(wrap) {
@@ -215,21 +238,22 @@ impl TextPane {
             );
         let follow = follow_pick(
             |root| {
-                let at = usize::from(root.files.wrap);
+                let wrap = root.files.wrap;
                 let pane = root.viewed_text()?;
+                let at = usize::from(pane.wrapped(wrap));
                 Some((&mut pane.picks[at], &pane.scroll))
             },
             cx,
         );
         if self.whole(wrap) {
             return view
-                .px_3()
+                .px(px(if numbered { 12. } else { 16. }))
                 .child(pick.piece(0, self.shown.text.clone()))
                 .child(follow)
                 .into_any_element();
         }
         let lines = self.shown.lines();
-        let numbered = self.shown.line_count <= MAX_NUMBERED_LINES;
+        let numbered = numbered && self.shown.line_count <= MAX_NUMBERED_LINES;
         let gutter = gutter_width(lines.lines.len());
         if wrap {
             // Wrapped, a line takes as many rows as it needs, and its number stays beside it.
@@ -240,7 +264,8 @@ impl TextPane {
                     div()
                         .flex()
                         .min_h(px(LINE_HEIGHT))
-                        .child(line_number(i, gutter))
+                        .when(numbered, |b| b.child(line_number(i, gutter)))
+                        .when(!numbered, |b| b.pl_4())
                         .child(div().flex_1().min_w_0().pr_4().child(pick.piece(i, line.clone())))
                 }))
                 .child(follow)
@@ -305,12 +330,17 @@ impl Root {
         let Some(detail) = self.detail_ref() else {
             return false;
         };
+        // Under an image of the file that holds it, it is not seen.
+        if detail.file_viewing.image.is_some() {
+            return false;
+        }
         let on_button = (detail.viewer_stops.focused_id(window)).is_some_and(|id| !id.starts_with(MARKDOWN));
         let markdown = (detail.file_viewing.open.as_ref()).is_some_and(|v| draws_markdown(&v.name, &self.files));
         let wrap = self.files.wrap;
         let Some(pane) = self.viewed_text() else {
             return false;
         };
+        let wrap = pane.wrapped(wrap);
         let modifiers = keystroke.modifiers;
         let taken = match keystroke.key.as_str() {
             "a" if modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift => {

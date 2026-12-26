@@ -40,8 +40,12 @@ web-time = "1.1"
 # What Gasho does itself on a computer, and asks the page for on the web (src/web_host.rs, docs/web-host.md): HTTP, the
 # WebSocket and the desktop notifications; and the app parts and the app's own updates, which do not run there.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-# The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs): the version gpui 0.3.0
-# already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
+# A msg in the Viewer (src/ui/file_viewer/mail/msg.rs): the storages and the streams that hold its properties. Gasho
+# Canary's alone, as the Viewer.
+cfb = { version = "0.17", optional = true }
+# The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs), and the texts of a msg in
+# the code pages of Windows (src/ui/file_viewer/mail/msg.rs): the version gpui 0.3.0 already brings in Cargo.lock. Gasho
+# Canary's alone, as the Viewer.
 encoding_rs = { version = "0.8", optional = true }
 # flate2, sha2, tar and zip check and unpack the app's own updates (src/self_update.rs), as Gasho.Installer does: flate2 and
 # sha2 at the versions gpui 0.3.0 already brings in Cargo.lock.
@@ -57,6 +61,9 @@ gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "c2bc7
 # How large an image of an archive is once decoded, and the frames of a GIF of it (src/ui/file_viewer/inner.rs): the
 # version and the formats gpui 0.3.0 already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
 image = { version = "0.25", default-features = false, optional = true }
+# An eml in the Viewer (src/ui/file_viewer/mail/eml.rs), in the encodings of Japanese, Chinese and Korean too, and the
+# text of an HTML, of a msg as well. Gasho Canary's alone, as the Viewer.
+mail-parser = { version = "1.0", features = ["full_encoding"], optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
@@ -135,7 +142,16 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:encoding_rs", "dep:gasho-wasm-host", "dep:futures", "dep:image", "dep:sevenz-rust2", "dep:tokio"]
+canary = [
+    "dep:cfb",
+    "dep:encoding_rs",
+    "dep:futures",
+    "dep:gasho-wasm-host",
+    "dep:image",
+    "dep:mail-parser",
+    "dep:sevenz-rust2",
+    "dep:tokio",
+]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The conditions of 4rtofl/Gasho.GPUI#661, tried on Gasho Canary's window through a gasho-hub of the test's own
-//! (Linux), and on the parts under it. Those of #727 are on the files an archive holds, with `archive/tests.rs`.
+//! (Linux), and on the parts under it. Those of #727 are on the files an archive holds, with `archive/tests.rs`, and
+//! those of #746 on a mail, with `mail/tests.rs`.
 
 use std::path::Path;
 
@@ -745,6 +746,7 @@ mod window {
         root.read_with(cx, |root, _| {
             match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
                 Stage::Text(pane) => take(pane),
+                Stage::Mail(pane) => take(pane.text().expect("the mail has a text")),
                 _ => panic!("a text is open"),
             }
         })
@@ -2002,12 +2004,13 @@ mod window {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    /// How far down the list open in the Viewer is scrolled, and how far it can be.
+    /// How far down the list or the mail open in the Viewer is scrolled, and how far it can be.
     fn list_scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Pixels, Pixels) {
         root.read_with(cx, |root, _| {
             match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
                 Stage::Archive(pane) => (-pane.scroll.offset().y, pane.scroll.max_offset().y),
-                _ => panic!("an archive is open"),
+                Stage::Mail(pane) => (-pane.scroll.offset().y, pane.scroll.max_offset().y),
+                _ => panic!("an archive or a mail is open"),
             }
         })
     }
@@ -2128,6 +2131,409 @@ mod window {
                 Some("ApplicationConfiguration.java")
             );
         }
+    }
+
+    /// A process that reads a mail as one of the same, and takes out the files attached to it, as [`archive`] does. The
+    /// mail attached to it is `old`.
+    fn mail() -> Command {
+        sh(concat!(
+            r#"bytes=$(cat)
+            case "$1 $0 $bytes" in
+              "take 0 "*) cat '"#,
+            env!("CARGO_MANIFEST_DIR"),
+            r#"/tests/fixtures/archive/shot.png' ;;
+              "take 1 "*) printf hello ;;
+              "take 2 "*) printf old ;;
+              *hello) printf '{"text":"hello"}' ;;
+              *old) printf '%s' '{"mail":{"subject":"","from":"","to":"","cc":"","date":"","attachments":[],
+                "body":"","note":"本文に文字はありません。"}}' ;;
+              *) printf '%s' '{"mail":{"subject":"資料","from":"山田 花子 <hanako@example.jp>",
+                "to":"佐藤 太郎 <taro@example.jp>","cc":"","date":"2025/12/14 15:07:05","attachments":[
+                {"name":"shot.png","size":98},{"name":"notes.txt","size":5},{"name":"old.eml","size":3}],
+                "body":"佐藤さん\n資料を送ります。","note":null}}' ;;
+            esac"#
+        ))
+    }
+
+    fn mail_open<'a>(app: &'a mut TestAppContext, hub: &Server) -> (Entity<Root>, &'a mut VisualTestContext) {
+        mail_read_by(app, hub, mail)
+    }
+
+    fn mail_read_by<'a>(
+        app: &'a mut TestAppContext,
+        hub: &Server,
+        reader: fn() -> Command,
+    ) -> (Entity<Root>, &'a mut VisualTestContext) {
+        let (root, cx) = window(app, hub, reader);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.eml");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-mail"));
+        (root, cx)
+    }
+
+    // Conditions 1 and 6 of #746.
+    #[test]
+    fn a_mail_is_shown_with_who_wrote_it_to_whom_and_when_and_its_text_is_copied() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_open(&mut app, &hub);
+        for shown in [
+            "file-viewer-facts EML ファイル · 4 B · 添付 3 件",
+            "file-viewer-mail-subject 資料",
+            "file-viewer-mail-line 差出人 山田 花子 <hanako@example.jp>",
+            "file-viewer-mail-line 宛先 佐藤 太郎 <taro@example.jp>",
+            "file-viewer-mail-line 日時 2025/12/14 15:07:05",
+        ] {
+            assert!(drawn(cx, shown), "{shown}");
+        }
+        assert!(!drawn(cx, "file-viewer-mail-line Cc "), "it went to no one else");
+
+        click(&root, cx, "file-viewer-lines");
+        cx.simulate_keystrokes("ctrl-a");
+        redraw(&root, cx);
+        cx.simulate_keystrokes("ctrl-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()).as_deref(),
+            Some("佐藤さん\n資料を送ります。")
+        );
+        close(&root, cx);
+        assert!(
+            hub.routes().iter().all(|route| route.ends_with("a.eml")),
+            "nothing else is asked for: {:?}",
+            hub.routes()
+        );
+    }
+
+    // What the panel has of it as a text is how it was sent, and not what it says.
+    #[test]
+    fn a_mail_that_is_a_text_opens_from_the_panel_too() {
+        let hub = hub(&[("a.eml", "From"), ("a.msg", "From"), ("empty.eml", "")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, mail);
+        let pressed = |root: &Entity<Root>, cx: &mut VisualTestContext, path: &str| {
+            let text = if path == "empty.eml" { "" } else { "From" };
+            let file = json!({"path": path, "size": text.len(), "mtime": 1, "text": text, "writable": true});
+            root.update(cx, |root, cx| {
+                root.open_file(path.into(), cx);
+                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                cx.notify();
+            });
+            redraw(root, cx);
+        };
+        // Outlook's is no text: this is another file of that name.
+        pressed(&root, cx, "a.msg");
+        assert!(drawn(cx, "panel-file-text"));
+        assert!(!drawn(cx, "file-viewer") && !drawn(cx, "panel-file-viewer"));
+        // The panel says that this one is empty.
+        pressed(&root, cx, "empty.eml");
+        assert!(!drawn(cx, "file-viewer") && !drawn(cx, "panel-file-viewer"));
+        // Once a mail is written in it, as a save leaves it, it can be opened.
+        root.update(cx, |root, cx| {
+            root.files.file.as_mut().expect("a file").text = Some("From".into());
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer") && drawn(cx, "panel-file-viewer"));
+
+        pressed(&root, cx, "a.eml");
+        assert!(drawn(cx, "file-viewer-mail-subject 資料"));
+        close(&root, cx);
+        assert!(drawn(cx, "panel-file-text"), "the panel shows it as before");
+        click(&root, cx, "panel-file-viewer");
+        assert!(drawn(cx, "file-viewer-mail-subject 資料"));
+        close(&root, cx);
+
+        // What is written over it in the panel is not covered, nor are its keys taken.
+        root.update(cx, |root, cx| root.edit_panel_file(cx));
+        pressed(&root, cx, "a.eml");
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // Condition 3 of #746.
+    #[test]
+    fn a_file_pressed_in_a_mail_opens_over_it_and_closing_it_goes_back_there() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_open(&mut app, &hub);
+        let subject = "file-viewer-mail-subject 資料";
+
+        click(&root, cx, "file-viewer-attachment shot.png");
+        assert!(drawn(cx, "attached-viewer-stage"));
+        assert_eq!(
+            root.read_with(cx, |root, _| {
+                let image = root.detail_ref().unwrap().attached.as_ref();
+                image.map(|image| image.name.clone())
+            }),
+            Some("shot.png".into())
+        );
+        cx.simulate_keystrokes("escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "attached-viewer-stage"));
+        assert!(drawn(cx, subject), "the mail is back");
+
+        click(&root, cx, "file-viewer-attachment notes.txt");
+        assert!(drawn(cx, "file-viewer-text"));
+        click(&root, cx, "file-viewer-close");
+        assert!(drawn(cx, subject), "the mail is back");
+
+        // A mail attached to it opens as it did itself.
+        click(&root, cx, "file-viewer-attachment old.eml");
+        assert!(drawn(cx, "file-viewer-mail-subject （件名なし）"));
+        assert!(drawn(cx, "file-viewer-mail-note 本文に文字はありません。"));
+        assert!(!drawn(cx, "file-viewer-lines"));
+        click(&root, cx, "file-viewer-close");
+        assert!(drawn(cx, subject), "the mail is back");
+        close(&root, cx);
+    }
+
+    // Condition 4 of #746.
+    #[test]
+    fn a_file_attached_to_a_mail_is_saved_as_it_was_attached() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_open(&mut app, &hub);
+        let folder = std::env::temp_dir().join(format!("gasho-gpui-mail-{}", std::process::id()));
+        let picked = folder.join("picked.png");
+        std::fs::create_dir_all(&folder).unwrap();
+
+        let saving = |root: &Entity<Root>, cx: &mut VisualTestContext, file: Option<(u64, String)>| {
+            root.update(cx, |root, _| root.detail_mut().unwrap().saving_file = file);
+            redraw(root, cx);
+        };
+        saving(&root, cx, Some((0, "another".into())));
+        click(&root, cx, "file-viewer-attachment-save shot.png");
+        assert!(drawn(cx, "file-viewer-mail"), "it does not open while another is saved");
+        assert!(!cx.did_prompt_for_new_path());
+        saving(&root, cx, None);
+
+        click(&root, cx, "file-viewer-attachment-save shot.png");
+        assert!(drawn(cx, "file-viewer-mail"), "the button does not open the file");
+        assert!(cx.did_prompt_for_new_path());
+        for (part, said) in [
+            ("file-viewer-attachment-name shot.png", "shot.png"),
+            ("file-viewer-attachment-save shot.png", "この端末に保存する"),
+            (
+                "file-viewer-attachment-save old.eml",
+                "ほかのファイルを保存しています。終わったら、保存できます。",
+            ),
+        ] {
+            assert_eq!(
+                tooltip::said_over(cx, part).map(|(said, _)| said).as_deref(),
+                Some(said),
+                "{part}"
+            );
+        }
+        let to = picked.clone();
+        cx.simulate_new_path_selection(move |_| Some(to));
+        redraw(&root, cx);
+        let shot = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/archive/shot.png");
+        assert_eq!(std::fs::read(&picked).unwrap(), std::fs::read(shot).unwrap());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    // Each picture pasted into a mail is an `image.png` for some mail programs, and another may be called as we would
+    // tell them apart.
+    #[test]
+    fn of_two_files_of_one_name_in_a_mail_only_the_one_being_saved_says_so() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_read_by(&mut app, &hub, || {
+            sh(concat!(
+                r#"cat > /dev/null; printf '%s' '{"mail":{"subject":"","from":"","to":"","cc":"","date":"","#,
+                r#""attachments":[{"name":"image.png","size":98},{"name":"image.png","size":98},"#,
+                r#"{"name":"image.png (2)","size":98}],"body":"","note":null}}'"#
+            ))
+        });
+        // The one drawn last of the two.
+        click(&root, cx, "file-viewer-attachment-save image.png");
+        assert!(cx.did_prompt_for_new_path());
+        assert!(drawn(cx, "file-viewer-attachment-saving 1"));
+        assert!(!drawn(cx, "file-viewer-attachment-saving 0"));
+        assert!(!drawn(cx, "file-viewer-attachment-saving 2"));
+    }
+
+    // As an archive's: Tab comes to each file and to its 「保存」, and a file closed gives the keys back to its row.
+    #[test]
+    fn a_mail_is_gone_through_opened_and_saved_by_the_keys_alone() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_open(&mut app, &hub);
+        assert_eq!(at(&root, cx), "viewer:close");
+        for control in [
+            "mail-row-0",
+            "mail-save-0",
+            "mail-row-1",
+            "mail-save-1",
+            "mail-row-2",
+            "mail-save-2",
+            "open-elsewhere",
+            "save",
+            "close",
+        ] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), format!("viewer:{control}"));
+        }
+        for (row, opened) in [
+            ("viewer:mail-row-0", "attached-viewer-stage"),
+            ("viewer:mail-row-1", "file-viewer-text"),
+        ] {
+            tab_to(&root, cx, row);
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, opened), "{row}");
+            assert_eq!(at(&root, cx), "viewer:close", "the first of its buttons: {row}");
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer-mail"), "{row}");
+            assert_eq!(at(&root, cx), row, "it has the keys again");
+        }
+        tab_to(&root, cx, "viewer:mail-save-1");
+        press_and_let_go(&root, cx, "space");
+        assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+        assert!(drawn(cx, "file-viewer-mail"), "the button does not open the file");
+        assert_eq!(at(&root, cx), "viewer:mail-save-1", "it keeps the keys");
+    }
+
+    // Space goes on with the file, and does not close the Viewer by the button that had the keys as it opened.
+    #[test]
+    fn what_is_pressed_in_a_mail_by_the_mouse_has_the_keys_from_then() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_open(&mut app, &hub);
+        click(&root, cx, "file-viewer-attachment notes.txt");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:close");
+        click(&root, cx, "file-viewer-close");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:mail-row-1");
+        click(&root, cx, "file-viewer-attachment-save shot.png");
+        assert!(cx.did_prompt_for_new_path());
+        assert_eq!(at(&root, cx), "viewer:mail-save-0");
+    }
+
+    // What the mail shows is under the pointer by the second of the clicks.
+    #[test]
+    fn a_double_click_on_a_mail_in_the_conversation_presses_nothing_of_it() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, mail);
+        sent(&root, cx, "/repo/a.eml");
+        press(&root, cx, "sent-file-chip", 1);
+        press(&root, cx, "file-viewer-attachment notes.txt", 2);
+        assert!(drawn(cx, "file-viewer-mail"), "its file is not opened");
+        press(&root, cx, "file-viewer-attachment notes.txt", 1);
+        assert!(drawn(cx, "file-viewer-text"));
+    }
+
+    /// A process that reads any mail as one with an image attached, whose text is of 300 lines.
+    fn long_mail() -> Command {
+        sh(concat!(
+            "cat > /dev/null; [ \"$1\" = take ] && exec cat '",
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/archive/shot.png'",
+            r#"
+            printf '{"mail":{"subject":"","from":"","to":"","cc":"","date":"","note":null,'
+            printf '"attachments":[{"name":"shot.png","size":98}],"body":"1 行目'
+            i=2
+            while [ $i -le 300 ]; do printf '\\n%s 行目' $i; i=$((i + 1)); done
+            printf '"}}'"#
+        ))
+    }
+
+    // As a text's, whichever way the text of the file panel is left: a mail's is always wrapped, and scrolls with what
+    // is above it.
+    #[test]
+    fn the_keys_and_a_drag_go_through_a_mail_as_through_a_text() {
+        let hub = hub(&[("a.eml", "From")]);
+        for wrap in [false, true] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = mail_read_by(&mut app, &hub, long_mail);
+            root.update(cx, |root, _| root.files.wrap = wrap);
+            redraw(&root, cx);
+            let (_, end) = list_scrolled(&root, cx);
+            assert!(end > px(1000.), "{end:?}");
+            let mut press = |keys: &str| {
+                cx.simulate_keystrokes(keys);
+                redraw(&root, cx);
+                list_scrolled(&root, cx).0
+            };
+            let line = press("down");
+            assert!(line > px(0.), "a line: {wrap}");
+            assert!(press("pagedown") > line + px(200.), "a page: {wrap}");
+            assert_eq!(press("end"), end, "{wrap}");
+            assert_eq!(press("home"), px(0.), "{wrap}");
+            press("ctrl-a");
+            let whole = copied(cx).expect("a text");
+            assert_eq!(whole.lines().count(), 300, "{wrap}: {whole}");
+
+            let from = pane(&root, cx, |pane| pane.picks[1].place_in(2, 0)).expect("the third line is drawn");
+            let mail = cx.debug_bounds("file-viewer-mail").expect("the mail is drawn");
+            let foot = point(from.x, mail.bottom() + px(30.));
+            cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(foot, Some(MouseButton::Left), Modifiers::none());
+            redraw(&root, cx);
+            redraw(&root, cx);
+            cx.simulate_mouse_up(foot, MouseButton::Left, Modifiers::none());
+            assert!(list_scrolled(&root, cx).0 > px(0.), "{wrap}");
+            let picked = copied(cx).expect("a text");
+            assert!(picked.starts_with("3 行目\n4 行目\n"), "{wrap}: {picked}");
+        }
+    }
+
+    // Space goes on with the mail, and does not close it by the button that had the keys as it opened.
+    #[test]
+    fn what_is_said_above_the_text_of_a_mail_gives_it_the_keys_when_pressed() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_read_by(&mut app, &hub, long_mail);
+        assert_eq!(at(&root, cx), "viewer:close");
+        click(&root, cx, "file-viewer-mail-subject （件名なし）");
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, "file-viewer-mail"), "it is not closed");
+        assert!(list_scrolled(&root, cx).0 > px(100.));
+    }
+
+    // What is under the image is not seen.
+    #[test]
+    fn the_keys_do_nothing_to_a_mail_under_an_image_of_it() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_read_by(&mut app, &hub, long_mail);
+        cx.simulate_keystrokes("ctrl-a");
+        redraw(&root, cx);
+        click(&root, cx, "file-viewer-attachment shot.png");
+        assert!(drawn(cx, "attached-viewer-stage"));
+        assert_eq!(copied(cx).as_deref(), Some(""));
+        cx.simulate_keystrokes("end");
+        redraw(&root, cx);
+        assert_eq!(list_scrolled(&root, cx).0, px(0.));
+    }
+
+    #[test]
+    fn a_mail_with_no_text_is_scrolled_by_the_keys_too() {
+        let hub = hub(&[("a.eml", "From")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = mail_read_by(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                printf '{"mail":{"subject":"","from":"","to":"","cc":"","date":"","body":"","note":null,"attachments":['
+                i=0
+                while [ $i -lt 200 ]; do
+                  [ $i = 0 ] || printf ,
+                  printf '{"name":"%s.txt","size":1}' $i
+                  i=$((i + 1))
+                done
+                printf ']}}'"#)
+        });
+        // Space too, once the mail is pressed: it does not press the button that had the keys.
+        click(&root, cx, "file-viewer-mail-subject （件名なし）");
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, "file-viewer-mail"), "it is not closed");
+        assert!(list_scrolled(&root, cx).0 > px(100.));
+        cx.simulate_keystrokes("end");
+        redraw(&root, cx);
+        let (at_end, end) = list_scrolled(&root, cx);
+        assert!(end > px(5000.) && at_end == end, "{at_end:?} of {end:?}");
     }
 
     // A tooltip comes by where its part is, whatever lies over the part: the one of a file pressed before it came

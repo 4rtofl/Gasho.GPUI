@@ -27,14 +27,17 @@ pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool
     viewer::text_focused(detail, window)
 }
 
-/// The keys that scroll the text or the list of the file open in the Viewer, and pick all of a text: whether `keystroke` was one.
+/// The keys that scroll the text, the list or the mail open in the Viewer, and pick all of a text: whether `keystroke`
+/// was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
     window: &Window,
     cx: &mut Context<Root>,
 ) -> bool {
-    root.viewed_text_key(keystroke, window, cx) || root.viewed_archive_key(keystroke, cx)
+    root.viewed_text_key(keystroke, window, cx)
+        || root.viewed_archive_key(keystroke, cx)
+        || root.viewed_mail_key(keystroke, window, cx)
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.
@@ -51,7 +54,8 @@ pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
 }
 
-/// Closes a file or an image opened from an archive in the Viewer, which is then shown again: false when none is open.
+/// Closes a file or an image opened from an archive or a mail in the Viewer, which is then shown again: false when none
+/// is open.
 pub(in crate::ui) fn close_inner_file(detail: &mut Detail) -> bool {
     viewer::close_inner(detail)
 }
@@ -81,7 +85,7 @@ pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, c
     root.panel_file_read(path, shown, cx);
 }
 
-/// …and opens it again, once closed, from under what the panel says of it.
+/// …and opens it again, once closed, from beside what the panel says or shows of it.
 pub(in crate::ui) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
     viewer::panel_file_button(detail, path, cx)
 }
