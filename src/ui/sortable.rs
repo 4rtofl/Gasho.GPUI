@@ -161,6 +161,8 @@ struct Shared<L> {
     /// What the item laid out now lies in: the offset it is drawn at, and where it was laid out (the corner of the item
     /// around it, if any).
     around: Around,
+    /// Among what is deferred, where the item over the others is drawn ([`Sorter::over`]).
+    priority: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -258,10 +260,17 @@ impl<L: Clone + Eq + Hash + 'static> Sorter<L> {
                 active: None,
                 scroller: None,
                 around: Around::default(),
+                priority: 0,
             })),
             drag: None,
             swallow: false,
         }
+    }
+
+    /// The items are in what is deferred with `priority`: the one over the others is drawn over it too, not behind it.
+    pub(super) fn over(self, priority: usize) -> Self {
+        self.shared.borrow_mut().priority = priority;
+        self
     }
 
     /// The items are scrolled in `scroller`: it scrolls while one is dragged near its ends.
@@ -674,6 +683,7 @@ impl<L: Clone + Eq + Hash + 'static> Element for Sortable<L> {
             shared.active = None;
             lifted = false;
         }
+        let priority = shared.priority;
         drop(shared);
         self.lift.set(Some((
             window.content_mask(),
@@ -684,7 +694,7 @@ impl<L: Clone + Eq + Hash + 'static> Element for Sortable<L> {
         )));
         let mut child = self.child.take().expect("prepainted once");
         if lifted {
-            window.defer_draw(child, window.element_offset() + offset, 0, None);
+            window.defer_draw(child, window.element_offset() + offset, priority, None);
         } else {
             window.with_element_offset(offset, |window| child.prepaint(window, cx));
             self.child = Some(child);

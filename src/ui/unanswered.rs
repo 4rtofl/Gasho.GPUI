@@ -113,7 +113,7 @@ impl Root {
                 }
                 return;
             }
-            Some(LaunchOutcome::NeedsTrust) if !self.modal_open() => {
+            Some(LaunchOutcome::NeedsTrust) if !self.dialog_open() => {
                 return self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx);
             }
             // Asked over what is being written in the dialog open, it would take its place.

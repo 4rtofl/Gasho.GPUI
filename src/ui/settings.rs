@@ -46,13 +46,15 @@ use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pres
 use super::tabs::animated_tabs;
 use super::theme::*;
 use super::tooltip;
-use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, headings};
+use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, SETTINGS_QUERY, Screen, headings, trial};
 
 #[cfg(all(test, target_os = "linux"))]
 mod heading_tests;
 #[cfg(feature = "canary")]
 pub(super) mod item_look;
 mod items;
+#[cfg(feature = "canary")]
+pub(super) mod modal;
 mod nav;
 #[cfg(feature = "canary")]
 pub(super) mod orchestration;
@@ -66,6 +68,10 @@ pub(super) use nav::Category;
 /// What the section of a plugin's settings is known by among the sections left open, after it the plugin's id.
 const PLUGIN_KEY: &str = "plugin:";
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
+/// Where the dialog the settings are in ([`trial::SETTINGS_MODAL`]) is drawn among what is deferred: over the popovers and
+/// the bubbles of the screen under it, of the same priority and deferred before it, and under the dialogs and the menus,
+/// which open over it.
+const PRIORITY: usize = 1;
 
 fn trim_heading_title(title: &str) -> &str {
     // Match JavaScript's trim(), which gasho-web and gasho-hub use for heading names.
@@ -262,6 +268,8 @@ pub(super) struct Settings {
     copied: Option<gpui::Task<()>>,
     /// Where the settings screen is.
     pub(super) nav: nav::Nav,
+    #[cfg(feature = "canary")]
+    pub(super) modal: modal::Modal,
     /// The focus of each control the keys come to.
     pub(super) stops: Stops,
     /// The conversation the size of its text is seen by, made as it is first drawn.
@@ -748,6 +756,22 @@ impl Root {
         cx.notify();
     }
 
+    /// Esc in a field of the settings: a heading's name is what it was again, and gasho-web's search box is cleared, or
+    /// left once it is empty, the window's keys coming here. Whether one of them has the focus.
+    pub(super) fn escape_settings_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) {
+            self.revert_heading_title(cx);
+        } else if !self.focus(SETTINGS_QUERY, cx).is_focused(window) {
+            return false;
+        } else if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
+            window.focus(&self.focus, cx);
+        } else {
+            self.set_value(SETTINGS_QUERY, "", cx);
+            cx.notify();
+        }
+        true
+    }
+
     /// Enter in the field of a heading's name keeps it, and the keys go back to the name, as gasho-web's `blur()`.
     pub(super) fn submit_heading_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.settings.renaming.clone() else {
@@ -952,7 +976,8 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         Category::Codex => return agent_cards(page, CODEX, cx),
         Category::Antigravity => return agent_cards(page, ANTIGRAVITY, cx),
         Category::Qwen => return agent_cards(page, QWEN, cx),
-        Category::Orchestration => return super::trial::orchestration_cards(page, cx),
+        Category::Defaults => return trial::default_sections(page, cx),
+        Category::Orchestration => return trial::orchestration_cards(page, cx),
         _ => {}
     }
     let mut shown = Vec::new();
@@ -992,7 +1017,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         ));
     }
     if wanted(Category::Sidebar) {
-        shown.extend(super::trial::item_look_card(sidebar, settings, cx));
+        shown.extend(trial::item_look_card(sidebar, settings, cx));
     }
     // Above the headings, while the trial feature `sidebar-items` is on, gasho-hub's items set or not.
     if wanted(Category::Sidebar) && super::sidebar::items::kept(live).is_some() {
@@ -1103,16 +1128,24 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
             m.focus_ring_offset = 0.;
         })
         .animated(!motion_reduced(cx));
-    let section = div()
+    let section = framed()
         .flex()
         .flex_col()
+        .debug_selector(move || key.to_string())
+        .child(accordion);
+    act_on_key_down(section, &focus, move |window, cx| by_key(window, cx))
+}
+
+/// What holds a section: a card, but in the dialog the settings are in, where a line sets it apart from the one before.
+fn framed() -> Div {
+    if trial::SETTINGS_MODAL {
+        return div();
+    }
+    div()
         .rounded(px(RADIUS_2XL))
         .bg(alpha(SURFACE(), 0x66))
         .border_1()
         .border_color(border())
-        .debug_selector(move || key.to_string())
-        .child(accordion);
-    act_on_key_down(section, &focus, move |window, cx| by_key(window, cx))
 }
 
 /// A card always open under the heading of its category on the settings screen (gasho-web's `SettingsCard`):
@@ -1135,13 +1168,9 @@ fn card(
         format!("settings-body-{key}"),
         format!("settings-action-{key}"),
     );
-    div()
+    framed()
         .flex()
         .flex_col()
-        .rounded(px(RADIUS_2XL))
-        .bg(alpha(SURFACE(), 0x66))
-        .border_1()
-        .border_color(border())
         .debug_selector(move || card)
         .child(
             div()
@@ -1224,13 +1253,10 @@ struct ModelCard {
 /// How many columns the model cards are laid in on `page` (gasho-web's `grid-cols-[repeat(auto-fill,minmax(min(13rem,
 /// 100%),1fr))] gap-2`): as many 208px ones as the card's body has room for, 8px apart.
 fn card_columns(page: &Page) -> u16 {
-    (((card_body(page) + 8.) / 216.).floor() as u16).max(1)
-}
-
-/// The width of a card's body on `page`: the page's column (`max-w-3xl`) less the card's border and padding.
-fn card_body(page: &Page) -> f32 {
     let padding = if page.narrow { 32. } else { 64. };
-    page.width.min(768.) - padding - 34.
+    // The page's column (`max-w-3xl`), and the card's border and padding.
+    let body = page.width.min(768.) - padding - 34.;
+    (((body + 8.) / 216.).floor() as u16).max(1)
 }
 
 /// What picking the card at an index does.
@@ -1589,6 +1615,20 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
     shown
 }
 
+/// What the 「i」 beside the default model of `agent` (not Claude Code) says of it and of its effort level.
+fn agent_says(agent: &str) -> SharedString {
+    let name = agent_name(agent);
+    let how = if model::adjusts_effort(agent) {
+        format!("working server の {name} に無いモデルは使わずに起動し、そのモデルに無い Effort は近いものに寄せて、")
+    } else {
+        format!("working server の {name} に無いモデルや Effort は使わずに起動し、")
+    };
+    format!(
+        "新しく起動する {name} のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。{how}そのことを画面に出します。開き直し・フォークには使いません。どの端末でも同じです。"
+    )
+    .into()
+}
+
 /// An agent's category besides Claude Code's: whether it is the default agent, and the model and effort level its new sessions
 /// start with, with why a saved one will not be used as it is (gasho-web's `AgentDefaults`).
 fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div> {
@@ -1649,20 +1689,10 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
         });
         Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as PickCard
     });
-    let how = if model::adjusts_effort(agent) {
-        format!("working server の {name} に無いモデルは使わずに起動し、そのモデルに無い Effort は近いものに寄せて、")
-    } else {
-        format!("working server の {name} に無いモデルや Effort は使わずに起動し、")
-    };
     shown.push(card(
         (section as usize).to_string(),
         "モデル".into(),
-        Some(
-            format!(
-                "新しく起動する {name} のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。{how}そのことを画面に出します。開き直し・フォークには使いません。どの端末でも同じです。"
-            )
-            .into(),
-        ),
+        Some(agent_says(agent)),
         None,
         notes(error(change.error.as_ref())),
         Some(
@@ -1670,10 +1700,7 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(
-                    model_cards(id, cards, at, pick, page, cx)
-                        .debug_selector(move || format!("{id}-field")),
-                )
+                .child(model_cards(id, cards, at, pick, page, cx).debug_selector(move || format!("{id}-field")))
                 .when(models.is_empty(), |b| {
                     b.child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
                         "{name} のセッションを開くと、{name} のモデルの一覧から選べます。"
@@ -1853,13 +1880,9 @@ fn headed(
 ) -> Div {
     let action_key = format!("settings-action-{key}");
     let title = titled(&key, glyph, title.into(), says, settings, cx);
-    div()
+    framed()
         .flex()
         .flex_col()
-        .rounded(px(RADIUS_2XL))
-        .bg(alpha(SURFACE(), 0x66))
-        .border_1()
-        .border_color(border())
         .debug_selector(move || format!("settings-card-{key}"))
         .child(
             div()
@@ -3714,6 +3737,8 @@ mod tests {
                     ..Default::default()
                 };
 
+                // From the home: Gasho Canary's settings leave the session they are opened from shown behind them.
+                root.go(Route::Home, cx);
                 root.go(Route::Settings, cx);
                 assert_eq!(next()["type"], "transcript.watch");
 
@@ -3821,6 +3846,8 @@ mod tests {
                     assert!(agent_efforts(&models, Some("orchestrator")).is_empty());
                 };
 
+                // From the home: Gasho Canary's settings leave the session they are opened from shown behind them.
+                root.go(Route::Home, cx);
                 root.go(Route::Settings, cx);
                 let watch = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(watch["type"], "transcript.watch");
@@ -4084,7 +4111,7 @@ mod screen_tests {
                 let server = json!({"version": "1.0.0", "defaultModel": default_model});
                 live.machines.server = Some(serde_json::from_value(server).unwrap());
                 live.machines.list = serde_json::from_value(json!([machine])).unwrap();
-                nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send)
+                nav::agent_rows(live)
                     .into_iter()
                     .find(|row| row.id == Category::Claude)
                     .expect("its row")
@@ -4502,7 +4529,8 @@ mod screen_tests {
     }
 
     // gasho-web's `EffortTabs` are radios: the one picked takes the focus, and the arrows pick the next or the one
-    // before, round the ends, the focus staying on the tabs.
+    // before, round the ends, the focus staying on the tabs. Gasho Canary's have no 既定 (`modal::tests`).
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_arrows_pick_an_effort_level_and_the_focus_stays_on_the_tabs() {
         let (url, next) = crate::ui::test_hub::ws_hub(&["defaultEffort.set"]);
@@ -4577,7 +4605,9 @@ mod screen_tests {
     }
 
     // 4rtofl/Gasho.Epic#524: the card of Effort shows once there are levels to pick, or the model saved has none, which
-    // it then says while no effort is saved; with no models listed and none saved, there is no card.
+    // it then says while no effort is saved; with no models listed and none saved, there is no card. Gasho Canary has no
+    // cards (`modal::tests`).
+    #[cfg(not(feature = "canary"))]
     #[gpui::test]
     fn the_effort_s_card_shows_its_levels_or_says_the_model_has_none(app: &mut TestAppContext) {
         let models = json!([

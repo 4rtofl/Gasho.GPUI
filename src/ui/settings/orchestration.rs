@@ -17,8 +17,8 @@ use gasho_gpui::trial::orchestration::settings::{
     MAX_TAG, MAX_TAGS, ModelRef, RECOMMENDED, Role, Standing,
 };
 use gpui::{
-    App, Context, CursorStyle, Div, Entity, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
-    SharedString, Stateful, Subscription, Svg, Window, div, prelude::*, px,
+    AnyElement, App, Context, CursorStyle, Div, Entity, Focusable, FontWeight, MouseButton, MouseDownEvent, Pixels,
+    Point, SharedString, Stateful, Subscription, Svg, Window, div, prelude::*, px,
 };
 
 use super::super::accounts::{primary_button, small_button};
@@ -28,11 +28,13 @@ use super::super::input::{InputEvent, TextInput};
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::session_tabs::mark_of;
 use super::super::sortable::{Mode, Sorter, moved};
-use super::super::tab_stops::{BUTTON_KEYS, act, focusable, pressable};
+use super::super::tab_stops::{BUTTON_KEYS, Stop, act, focusable, pressable};
 use super::super::theme::*;
 use super::super::{Live, Root, Screen, tooltip, touch};
 use super::items::step_button;
-use super::{Page, SETTINGS_TIMEOUT, Settings, agent_effort, card, headed, heading_button, notes};
+use super::{
+    Category, PRIORITY, Page, SETTINGS_TIMEOUT, Settings, agent_effort, card, headed, heading_button, modal, notes,
+};
 
 mod limits;
 
@@ -57,7 +59,7 @@ const NAME: f32 = 192.;
 const EFFORT: f32 = 112.;
 /// …and of what a row ends with: its chevron, or the button that takes a candidate out.
 const END: f32 = 28.;
-/// A card's body narrower than this has no room for the columns: what takes a role is under its name.
+/// A section narrower than this has no room for the columns: what takes a role is under its name.
 const COLUMNS: f32 = 560.;
 /// How far in the text of a small field is: a level shown without its field stays where it is in it.
 const FIELD_PAD: f32 = 7.;
@@ -67,7 +69,7 @@ const FIELD_PAD: f32 = 7.;
 enum Place {
     #[default]
     Roles,
-    /// In a role: said there while it is open, else as [`Place::Roles`].
+    /// In a role: said there while it is open and not removed, else as [`Place::Roles`].
     Role(String),
     Limits,
     Models,
@@ -120,7 +122,7 @@ impl Default for Orchestration {
             error: None,
             place: Place::Roles,
             open: None,
-            sort: Sorter::new(Mode::List),
+            sort: Sorter::new(Mode::List).over(PRIORITY),
             new_role: None,
             editing: None,
             asking: false,
@@ -446,6 +448,28 @@ impl Root {
         self.change_orchestration(Place::Models, cx, |set, _| set.forget_profile(of));
     }
 
+    /// Esc, while the category is shown: closes the question, or a form that is open (the one with the keys before the
+    /// other), and what opened it has the keys again. Whether there was one.
+    pub(super) fn escape_orchestration(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.settings.category() != Some(Category::Orchestration) {
+            return false;
+        }
+        let state = &mut self.settings.orchestration;
+        let naming = (state.new_role.as_ref()).is_some_and(|new| new.name.read(cx).focus_handle(cx).is_focused(window));
+        let opener = if std::mem::take(&mut state.asking) {
+            "orchestration-reset".to_owned()
+        } else if let Some(editing) = state.editing.take_if(|_| !naming) {
+            format!("orchestration-edit-{}", editing.of.key())
+        } else if state.new_role.take().is_some() {
+            "orchestration-new-role".to_owned()
+        } else {
+            return false;
+        };
+        window.focus(&self.settings.stops.get(opener, cx), cx);
+        cx.notify();
+        true
+    }
+
     fn show_all_models(&mut self, on: bool, cx: &mut Context<Self>) {
         self.settings.orchestration.all_models = on;
         cx.notify();
@@ -521,6 +545,63 @@ impl Drawn<'_> {
         kept::standing(self.machines, of) == Standing::Unread
     }
 
+    /// The control `id`, which the category scrolls into view as the keys come to it: where it is drawn is kept by one
+    /// of those below, or by [`Stop::drawn`].
+    fn stop(&self, id: impl Into<SharedString>) -> Stop {
+        self.settings.stops.stop_in(id, &self.settings.scroll, self.cx)
+    }
+
+    /// `control`, which the keys come to as `id`.
+    fn focusable<E: StatefulInteractiveElement + Styled + IntoElement + 'static>(
+        &self,
+        id: &'static str,
+        control: E,
+    ) -> AnyElement {
+        let stop = self.stop(id);
+        focusable(stop.drawn(control), &stop.focus)
+    }
+
+    /// `around`, as large as the control `id` it is for.
+    fn place(&self, id: impl Into<SharedString>, around: Div) -> Stateful<Div> {
+        let id = id.into();
+        let stop = self.stop(id.clone());
+        stop.drawn(around.id(SharedString::from(format!("{id}-place"))))
+    }
+
+    /// `input`, which has a focus of its own.
+    fn field(&self, id: &'static str, input: &Entity<TextInput>) -> Stateful<Div> {
+        self.stop(id)
+            .around(div().id(id))
+            .debug_selector(move || id.into())
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(input.clone())
+    }
+
+    /// A section of the category, the 「i」 beside its title saying what it is `about`.
+    fn section(
+        &self,
+        key: &str,
+        (glyph, title): (&'static str, &'static str),
+        about: &'static str,
+        action: Option<AnyElement>,
+        notes: Option<Div>,
+    ) -> Div {
+        // The 「i」 keeps where it is itself.
+        self.stop(format!("info-tip-settings-{key}"));
+        let title = (Some(glyph), title);
+        headed(
+            key.to_owned(),
+            title,
+            Some(about.into()),
+            action,
+            notes,
+            self.settings,
+            self.cx,
+        )
+    }
+
     /// A button of a card, as those of the headings'.
     fn button(
         &self,
@@ -530,7 +611,7 @@ impl Drawn<'_> {
         title: Option<&'static str>,
         secondary: bool,
         act: Option<impl Fn(&mut Window, &mut App) + 'static>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         let id = SharedString::from(id);
         let button = heading_button(
             id.clone(),
@@ -543,7 +624,9 @@ impl Drawn<'_> {
             self.settings,
             self.cx,
         );
-        div().flex_none().debug_selector(move || id.to_string()).child(button)
+        self.place(id.clone(), div().flex_none())
+            .debug_selector(move || id.to_string())
+            .child(button)
     }
 
     /// A field to pick one of `options` in.
@@ -564,12 +647,15 @@ impl Drawn<'_> {
     /// Why what shows is not kept, where the last change was made, and what to do about it.
     fn unkept_at(&self, place: &Place) -> Option<Div> {
         let state = &self.settings.orchestration;
+        // One of one's own that was removed has no row to say it in.
+        let open = |role: &String| {
+            state.open.as_ref() == Some(role) && self.set.roles_over(self.defaults).iter().any(|r| r.name == *role)
+        };
         let at = match &state.place {
-            Place::Role(role) if state.open.as_ref() != Some(role) => &Place::Roles,
+            Place::Role(role) if !open(role) => &Place::Roles,
             at => at,
         };
         let why = self.unkept.filter(|_| at == place)?;
-        let stop = |id: &'static str| self.settings.stops.get(id, self.cx);
         Some(
             notice()
                 .debug_selector(|| "orchestration-unkept".into())
@@ -581,17 +667,17 @@ impl Drawn<'_> {
                 )
                 .child(
                     choices()
-                        .child(focusable(
+                        .child(self.focusable(
+                            "orchestration-discard",
                             small_button("orchestration-discard", "変更を捨てる", None, true)
                                 .debug_selector(|| "orchestration-discard".into())
                                 .on_click(self.cx.listener(|this, _, _, cx| this.discard_orchestration(cx))),
-                            &stop("orchestration-discard"),
                         ))
-                        .child(focusable(
+                        .child(self.focusable(
+                            "orchestration-retry",
                             primary_button("orchestration-retry", "もう一度保存", None, true)
                                 .debug_selector(|| "orchestration-retry".into())
                                 .on_click(self.cx.listener(|this, _, _, cx| this.retry_orchestration(cx))),
-                            &stop("orchestration-retry"),
                         )),
                 ),
         )
@@ -606,7 +692,7 @@ fn notice() -> Div {
         .flex_col()
         .gap_1()
         .rounded(px(RADIUS_LG))
-        .bg(SURFACE())
+        .bg(SURFACE_RAISED())
         .tw_text_xs()
 }
 
@@ -640,7 +726,7 @@ pub(in crate::ui) fn cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
         machines: &live.machines.list,
         known: kept::known(&live.machines.list),
         unkept: settings.orchestration.unkept(told),
-        wide: super::card_body(page) >= COLUMNS,
+        wide: modal::section_width(page) >= COLUMNS,
         cx,
     };
     (std::iter::once(roles_card(&drawn)))
@@ -753,39 +839,36 @@ fn roles_card(drawn: &Drawn) -> Div {
             )
             .into_any_element()
     });
-    let stop = |id: &'static str| drawn.settings.stops.get(id, cx);
     let asked = (state.asking && !drawn.set.is_empty()).then(|| {
         notice().child(ASK_RESET).child(
             choices()
-                .child(focusable(
-                    small_button("orchestration-reset-dismiss", "やめる", None, true)
-                        .debug_selector(|| "orchestration-reset-dismiss".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.ask_orchestration_reset(false, cx))),
-                    &stop("orchestration-reset-dismiss"),
-                ))
-                .child(focusable(
-                    primary_button("orchestration-reset-confirm", "組込の既定に戻す", None, true)
-                        .debug_selector(|| "orchestration-reset-confirm".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.reset_orchestration(cx))),
-                    &stop("orchestration-reset-confirm"),
-                )),
+                .child(
+                    drawn.focusable(
+                        "orchestration-reset-dismiss",
+                        small_button("orchestration-reset-dismiss", "やめる", None, true)
+                            .debug_selector(|| "orchestration-reset-dismiss".into())
+                            .on_click(cx.listener(|this, _, _, cx| this.ask_orchestration_reset(false, cx))),
+                    ),
+                )
+                .child(
+                    drawn.focusable(
+                        "orchestration-reset-confirm",
+                        primary_button("orchestration-reset-confirm", "組込の既定に戻す", None, true)
+                            .debug_selector(|| "orchestration-reset-confirm".into())
+                            .on_click(cx.listener(|this, _, _, cx| this.reset_orchestration(cx))),
+                    ),
+                ),
         )
     });
     let roles = drawn.set.roles_over(drawn.defaults);
-    headed(
-        "orchestration-roles".to_owned(),
-        (Some("workflow"), ROLES),
-        Some(ROLES_ABOUT.into()),
-        reset,
-        notes(asked.into_iter().chain(drawn.unkept_at(&Place::Roles))),
-        drawn.settings,
-        cx,
-    )
-    .child(commander_row(drawn).mx_2())
-    .child(line())
-    .child(columns_head(drawn.wide).mx_2())
-    .child(rows(roles.iter().map(|role| role_row(role, drawn))))
-    .child(foot(new_role(drawn)))
+    let notes = notes(asked.into_iter().chain(drawn.unkept_at(&Place::Roles)));
+    drawn
+        .section("orchestration-roles", ("workflow", ROLES), ROLES_ABOUT, reset, notes)
+        .child(commander_row(drawn).mx_2())
+        .child(line())
+        .child(columns_head(drawn.wide).mx_2())
+        .child(rows(roles.iter().map(|role| role_row(role, drawn))))
+        .child(foot(new_role(drawn)))
 }
 
 /// The agents, in the order their models are listed.
@@ -853,7 +936,11 @@ fn commander_row(drawn: &Drawn) -> Div {
             .flex_col()
             .gap_1()
             .tw_text_xs()
-            .child(div().w(px(260.)).max_w_full().child(field))
+            .child(
+                drawn
+                    .place("orchestration-commander", div().w(px(260.)).max_w_full())
+                    .child(field),
+            )
             .children(why)
             .child(div().text_color(MUTED_FG()).child(COMMANDER_ABOUT)),
         drawn.wide,
@@ -983,10 +1070,10 @@ fn role_row(role: &Role, drawn: &Drawn) -> Div {
         Some(chevron(open)),
         drawn.wide,
     );
-    let stop = drawn.settings.stops.get(id.clone(), cx);
+    let stop = drawn.stop(id.clone());
     let name = role.name.clone();
     let toggle = act(cx, move |this, _, cx| this.toggle_role(&name, cx));
-    let head = pressable(opens(row, id), &stop, BUTTON_KEYS, Some(toggle));
+    let head = pressable(stop.drawn(opens(row, id)), &stop.focus, BUTTON_KEYS, Some(toggle));
     div()
         .flex()
         .flex_col()
@@ -1081,7 +1168,7 @@ fn open_role(role: &Role, drawn: &Drawn) -> Div {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().w(px(192.)).child(field))
+            .child(drawn.place("orchestration-effort", div().w(px(192.))).child(field))
             .child(field_label(effort_about(role, &role.effort))),
         drawn.wide,
     );
@@ -1096,7 +1183,8 @@ fn open_role(role: &Role, drawn: &Drawn) -> Div {
             .collect();
         let models: Vec<ModelRef> = addable.iter().map(|k| k.of.clone()).collect();
         let name = role.name.clone();
-        div().w(px(260.)).max_w_full().child(
+        let around = div().w(px(260.)).max_w_full();
+        drawn.place("orchestration-add-model", around).child(
             drawn
                 .select("orchestration-add-model", options, 0, move |root, i, cx| {
                     let Some(of) = i.checked_sub(1).and_then(|i| models.get(i)).cloned() else {
@@ -1214,7 +1302,7 @@ fn candidate_row(
         ];
         let (ids, options, selected) = effort_options(first, efforts, candidate.effort.as_deref());
         let (role, of) = (role.name.clone(), of.clone());
-        drawn
+        let field = drawn
             .select(id("candidate-effort"), options, selected, move |root, i, cx| {
                 root.change_candidates(&role, cx, |candidates| {
                     if let Some(candidate) = candidates.iter_mut().find(|c| c.of == of) {
@@ -1222,7 +1310,10 @@ fn candidate_row(
                     }
                 });
             })
-            .small()
+            .small();
+        drawn
+            .place(id("candidate-effort"), div().w_full())
+            .child(field)
             .into_any_element()
     };
     // Its own level shows also at rest, where its field has it.
@@ -1255,7 +1346,8 @@ fn candidate_row(
             let (role, keys) = (role.name.clone(), moved(keys, at, to));
             act(cx, move |this, _, cx| this.order_candidates(&role, &keys, cx))
         });
-        step_button(id(part), glyph, title, step, drawn.settings, cx)
+        let button = step_button(id(part), glyph, title, step, drawn.settings, cx);
+        drawn.place(id(part), div().flex_none()).child(button)
     };
     let steps_id = id(if shown { "controls-shown" } else { "controls" });
     let steps = reveal(
@@ -1279,6 +1371,7 @@ fn candidate_row(
         })
     });
     let remove = step_button(id("remove"), "x", "候補から外す", remove, drawn.settings, cx);
+    let remove = drawn.place(id("remove"), div()).child(remove);
     let remove = reveal(div().flex_none().child(remove));
 
     let name = div()
@@ -1410,18 +1503,27 @@ fn new_role(drawn: &Drawn) -> Div {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().flex_basis(px(180.)).min_w_0().child(new.name.clone()))
-                .child(div().w(px(240.)).max_w_full().child(drawn.select(
-                    "orchestration-new-role-model",
-                    options,
-                    selected.map_or(0, |at| at + 1),
-                    move |root, i, cx| {
-                        if let Some(new) = &mut root.settings.orchestration.new_role {
-                            new.first = i.checked_sub(1).and_then(|i| models.get(i)).cloned();
-                            cx.notify();
-                        }
-                    },
-                )))
+                .child(
+                    drawn
+                        .field("orchestration-new-role-name", &new.name)
+                        .flex_1()
+                        .flex_basis(px(180.)),
+                )
+                .child(
+                    drawn
+                        .place("orchestration-new-role-model", div().w(px(240.)).max_w_full())
+                        .child(drawn.select(
+                            "orchestration-new-role-model",
+                            options,
+                            selected.map_or(0, |at| at + 1),
+                            move |root, i, cx| {
+                                if let Some(new) = &mut root.settings.orchestration.new_role {
+                                    new.first = i.checked_sub(1).and_then(|i| models.get(i)).cloned();
+                                    cx.notify();
+                                }
+                            },
+                        )),
+                )
                 .child(drawn.button(
                     "orchestration-new-role-add".to_owned(),
                     "plus",
@@ -1467,25 +1569,21 @@ fn models_card(drawn: &Drawn) -> Div {
             format!("いま使えないモデル {folded} 個も出す")
         };
         let id = "orchestration-all-models";
-        div().flex().child(focusable(
-            small_button(id, label, None, true)
-                .debug_selector(move || id.into())
-                .on_click(cx.listener(move |this, _, _, cx| this.show_all_models(!all, cx))),
-            &drawn.settings.stops.get(id, cx),
-        ))
+        div().flex().child(
+            drawn.focusable(
+                id,
+                small_button(id, label, None, true)
+                    .debug_selector(move || id.into())
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_all_models(!all, cx))),
+            ),
+        )
     });
     let last = more.is_none();
-    headed(
-        "orchestration-models".to_owned(),
-        (Some("tag"), MODELS),
-        Some(MODELS_ABOUT.into()),
-        None,
-        notes(drawn.unkept_at(&Place::Models)),
-        drawn.settings,
-        drawn.cx,
-    )
-    .child(rows(shown.into_iter().map(|of| model_row(of, set(of), drawn))).when(last, |b| b.pb_2()))
-    .children(more.map(foot))
+    let notes = notes(drawn.unkept_at(&Place::Models));
+    drawn
+        .section("orchestration-models", ("tag", MODELS), MODELS_ABOUT, None, notes)
+        .child(rows(shown.into_iter().map(|of| model_row(of, set(of), drawn))).when(last, |b| b.pb_2()))
+        .children(more.map(foot))
 }
 
 /// A model with what it is good at in a line; open, its fields. `set`: it is not as it is built in.
@@ -1546,7 +1644,7 @@ fn model_row(of: &ModelRef, set: bool, drawn: &Drawn) -> Div {
                 .child(chevron(open)),
         );
     let id = format!("orchestration-edit-{key}");
-    let stop = drawn.settings.stops.get(id.clone(), cx);
+    let stop = drawn.stop(id.clone());
     let of = of.clone();
     let toggle = act(cx, move |this, window, cx| {
         if open {
@@ -1555,7 +1653,7 @@ fn model_row(of: &ModelRef, set: bool, drawn: &Drawn) -> Div {
             this.edit_model(&of, window, cx)
         }
     });
-    let head = pressable(opens(row, id), &stop, BUTTON_KEYS, Some(toggle));
+    let head = pressable(stop.drawn(opens(row, id)), &stop.focus, BUTTON_KEYS, Some(toggle));
     let row_id = format!("orchestration-model-{key}");
     div()
         .debug_selector(move || row_id)
@@ -1567,9 +1665,8 @@ fn model_row(of: &ModelRef, set: bool, drawn: &Drawn) -> Div {
 
 fn model_fields(editing: &Editing, set: bool, drawn: &Drawn) -> Div {
     let cx = drawn.cx;
-    let stop = |id: &'static str| drawn.settings.stops.get(id, cx);
-    let field = |label: &'static str, input: &Entity<TextInput>| {
-        let input = div().flex().flex_col().child(input.clone());
+    let field = |label: &'static str, id: &'static str, input: &Entity<TextInput>| {
+        let input = div().flex().flex_col().child(drawn.field(id, input));
         labelled(field_label(label), 34., input, drawn.wide)
     };
     let unread = drawn.unread(&editing.of).then(|| unread_about(&editing.of));
@@ -1582,8 +1679,12 @@ fn model_fields(editing: &Editing, set: bool, drawn: &Drawn) -> Div {
         .gap_3()
         .pt_1()
         .pb_3()
-        .child(field("得意なこと（、で区切ります）", &editing.tags))
-        .child(field("メモ", &editing.note))
+        .child(field(
+            "得意なこと（、で区切ります）",
+            "orchestration-model-tags",
+            &editing.tags,
+        ))
+        .child(field("メモ", "orchestration-model-note", &editing.note))
         .children(unread.map(|unread| field_label(unread).px_2()))
         .children(super::error(editing.error.as_ref()).map(|error| error.px_2()))
         .child(
@@ -1594,24 +1695,30 @@ fn model_fields(editing: &Editing, set: bool, drawn: &Drawn) -> Div {
                 .gap_2()
                 .px_2()
                 .when(set, |b| {
-                    b.child(focusable(
-                        small_button("orchestration-model-forget", forget, None, true)
-                            .debug_selector(|| "orchestration-model-forget".into())
-                            .on_click(cx.listener(move |this, _, _, cx| this.forget_model(&of, cx))),
-                        &stop("orchestration-model-forget"),
-                    ))
+                    b.child(
+                        drawn.focusable(
+                            "orchestration-model-forget",
+                            small_button("orchestration-model-forget", forget, None, true)
+                                .debug_selector(|| "orchestration-model-forget".into())
+                                .on_click(cx.listener(move |this, _, _, cx| this.forget_model(&of, cx))),
+                        ),
+                    )
                 })
-                .child(focusable(
-                    small_button("orchestration-model-dismiss", "やめる", None, true)
-                        .debug_selector(|| "orchestration-model-dismiss".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.close_model(cx))),
-                    &stop("orchestration-model-dismiss"),
-                ))
-                .child(focusable(
-                    primary_button("orchestration-model-save", "保存", None, true)
-                        .debug_selector(|| "orchestration-model-save".into())
-                        .on_click(cx.listener(|this, _, _, cx| this.save_model(cx))),
-                    &stop("orchestration-model-save"),
-                )),
+                .child(
+                    drawn.focusable(
+                        "orchestration-model-dismiss",
+                        small_button("orchestration-model-dismiss", "やめる", None, true)
+                            .debug_selector(|| "orchestration-model-dismiss".into())
+                            .on_click(cx.listener(|this, _, _, cx| this.close_model(cx))),
+                    ),
+                )
+                .child(
+                    drawn.focusable(
+                        "orchestration-model-save",
+                        primary_button("orchestration-model-save", "保存", None, true)
+                            .debug_selector(|| "orchestration-model-save".into())
+                            .on_click(cx.listener(|this, _, _, cx| this.save_model(cx))),
+                    ),
+                ),
         )
 }
