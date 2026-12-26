@@ -18,7 +18,7 @@ use gasho_gpui::pending::{PendingRef, match_recorded};
 use gasho_gpui::plugin_tree::SessionRef;
 use gasho_gpui::state::{
     ClientToHub, CommandResult, HubToClient, MachineInfo, SessionInfo, SessionStatus, Transcript, TranscriptBlock,
-    TranscriptEntry, TranscriptRole,
+    TranscriptRole,
 };
 use gasho_gpui::transcript_group::{self, Call, Item, Part as Shown};
 use gasho_gpui::worktree::shown_status;
