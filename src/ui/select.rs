@@ -4,17 +4,18 @@
 
 //! A field to pick one of a few options, as a browser's `<select>` is: it shows the option picked, and opens the list of
 //! them under it when pressed, or with Enter, Space or Alt+↓. Closed, ↑/↓ pick the option before or after the one picked,
-//! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc or a press
-//! outside closes the list. An option that is not enabled is shown but not picked. gasho-web's settings draw it as
-//! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it. Where it does not fit
-//! under the field, it is moved up into the window, over the field.
+//! and Home and End the first and the last; open, they move the highlight, which the list scrolls to, Enter or Space
+//! picks it, and Esc or a press outside closes the list. An option that is not enabled is shown but not picked.
+//! gasho-web's settings draw it as `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS
+//! draw it. Where it does not fit under the field, it is moved up into the window, over the field.
 
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, SharedString, Window, deferred, div, prelude::*, px,
+    AnyElement, App, FocusHandle, KeyDownEvent, MouseButton, ScrollHandle, SharedString, Window, deferred, div,
+    prelude::*, px,
 };
 
 use super::dialogs::MENU_PRIORITY;
@@ -62,11 +63,12 @@ pub(super) struct Select {
     small: bool,
 }
 
-/// Whether its list is open, and the option the list highlights.
+/// Whether its list is open, the option the list highlights, and how far it is scrolled.
 #[derive(Default)]
 struct Open {
     open: bool,
     highlight: usize,
+    scroll: ScrollHandle,
 }
 
 impl Select {
@@ -119,7 +121,7 @@ pub(super) fn end(enabled: &[bool], last: bool) -> Option<usize> {
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| Open::default());
-        let Open { open, highlight } = *state.read(cx);
+        let Open { open, highlight, .. } = *state.read(cx);
         let open = open && self.pick.is_some();
         let enabled: Rc<[bool]> = self.options.iter().map(|option| option.enabled).collect();
         let selected = self.selected;
@@ -139,6 +141,8 @@ impl RenderOnce for Select {
                         .filter(|&i| enabled[i])
                         .or_else(|| end(&enabled, false))
                         .unwrap_or(0);
+                    state.scroll = ScrollHandle::new();
+                    state.scroll.scroll_to_item(state.highlight);
                     cx.notify();
                 })
             }
@@ -190,7 +194,7 @@ impl RenderOnce for Select {
                             if m.control || m.platform || m.shift {
                                 return;
                             }
-                            let Open { open, highlight } = *state.read(cx);
+                            let Open { open, highlight, .. } = *state.read(cx);
                             let moved = match key {
                                 "up" if !m.alt => step(&enabled, if open { Some(highlight) } else { selected }, -1),
                                 "down" if m.alt && !open => {
@@ -232,6 +236,7 @@ impl RenderOnce for Select {
                             if open {
                                 state.update(cx, |state, cx| {
                                     state.highlight = to;
+                                    state.scroll.scroll_to_item(to);
                                     cx.notify();
                                 });
                             } else if Some(to) != selected {
@@ -302,6 +307,7 @@ impl RenderOnce for Select {
                         .mt_1()
                         .max_h(touch::at_most(320., 16.))
                         .scroll_down()
+                        .track_scroll(&state.read(cx).scroll)
                         .p_1()
                         .flex()
                         .flex_col()
@@ -425,6 +431,19 @@ mod tests {
         cx.run_until_parked();
         click(field, cx, "s-field");
         (cx.debug_bounds("s-field").unwrap(), cx.debug_bounds("s-list").unwrap())
+    }
+
+    /// That the option `i` is in what the list shows, whole.
+    #[track_caller]
+    fn assert_seen(cx: &mut VisualTestContext, i: usize) {
+        let list = cx.debug_bounds("s-list").expect("the list is open");
+        let option = cx
+            .debug_bounds(format!("s-option-{i}").leak())
+            .unwrap_or_else(|| panic!("option {i} is not drawn"));
+        assert!(
+            option.top() >= list.top() && option.bottom() <= list.bottom(),
+            "option {i} at {option:?}, in {list:?}"
+        );
     }
 
     /// `keys` pressed and let go one after another, as GPUI clicks what has the focus as Enter and Space are let go.
@@ -560,5 +579,64 @@ mod tests {
             );
             press(&field, cx, "escape");
         }
+    }
+
+    // 4rtofl/Gasho.GPUI#958, 完了の条件 1.
+    #[gpui::test]
+    fn the_keys_bring_the_option_they_highlight_into_what_the_list_shows(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        opened_at(&field, cx, 16., 20);
+        press(&field, cx, "end");
+        assert_seen(cx, 23);
+        press(&field, cx, "home");
+        assert_seen(cx, 0);
+        // The option 1 is not enabled.
+        for i in 2..24 {
+            press(&field, cx, "down");
+            assert_seen(cx, i);
+        }
+        for i in (2..23).rev() {
+            press(&field, cx, "up");
+            assert_seen(cx, i);
+        }
+        assert_eq!(press(&field, cx, "enter"), (vec![2], false));
+    }
+
+    // 完了の条件 2.
+    #[gpui::test]
+    fn the_list_opens_with_the_option_picked_in_what_it_shows(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        let (_, list) = opened_at(&field, cx, 16., 20);
+        let first = cx.debug_bounds("s-option-0").unwrap();
+        assert_eq!(
+            first.top(),
+            list.top() + px(5.),
+            "at its top, under the border and the padding"
+        );
+        assert_eq!(press(&field, cx, "escape end"), (vec![23], false));
+        press(&field, cx, "enter");
+        assert_seen(cx, 23);
+        // Moved into the window too.
+        press(&field, cx, "escape");
+        opened_at(&field, cx, 440., 20);
+        assert_seen(cx, 23);
+    }
+
+    // 完了の条件 3: nor is one that the list shows a part of brought in as the pointer comes over it.
+    #[gpui::test]
+    fn the_pointer_over_an_option_highlights_it_and_leaves_the_list_in_place(app: &mut TestAppContext) {
+        let (field, cx) = field(app);
+        let (_, list) = opened_at(&field, cx, 16., 20);
+        let option = cx.debug_bounds("s-option-9").unwrap();
+        assert!(
+            option.top() < list.bottom() && option.bottom() > list.bottom(),
+            "{option:?}"
+        );
+        let at = point(option.center().x, option.top() + px(4.));
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        field.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds("s-option-9").unwrap(), option);
+        assert_eq!(press(&field, cx, "enter"), (vec![9], false));
     }
 }
