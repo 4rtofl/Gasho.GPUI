@@ -22,6 +22,17 @@ use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
 use super::*;
 
+/// The ends of the latest reply's card and of the conversation (4rtofl/Gasho.GPUI#844).
+mod ends;
+/// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
+mod list;
+/// The pages, the panels beside them and the settings (4rtofl/Gasho.GPUI#843).
+mod pages;
+/// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).
+mod panels;
+/// The tiles of the home (4rtofl/Gasho.GPUI#844).
+mod tiles;
+
 const KINDS: [&str; 4] = [
     "plugin.view.render",
     "plugin.view.event",
@@ -42,7 +53,9 @@ fn on_m1() -> Value {
 
 /// A window on the session s1, at work, of the working server m1, with the plugins p and q; and what is sent to
 /// gasho-hub of [`KINDS`].
-fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
+pub(super) fn window(
+    app: &mut TestAppContext,
+) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
     let entries = json!([{"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "こんにちは"}]},
         {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": "合掌です。"}]}]);
     let (root, cx) = session(app, true, entries, json!([]));
@@ -76,7 +89,7 @@ fn of_s1() -> ViewOpen {
 }
 
 /// The view of `plugin`, opened for the session s1.
-fn opened(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+pub(super) fn opened(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let view = root.update(cx, |root, cx| {
         let item = item(root, plugin);
         root.open_plugin_view(&item, of_s1(), cx).unwrap()
@@ -86,7 +99,7 @@ fn opened(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Enti
 }
 
 /// The bubble opened on the view of `plugin`, as its item of the menu of the text picked is pressed.
-fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+pub(super) fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let view = root.update(cx, |root, cx| {
         let item = item(root, plugin);
         root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
@@ -100,7 +113,7 @@ fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> E
 }
 
 /// What gasho-hub says, taken; and all of it drawn.
-fn says(root: &Entity<Root>, message: Value, cx: &mut VisualTestContext) {
+pub(super) fn says(root: &Entity<Root>, message: Value, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| root.ws_event(hub_event(message), cx));
     cx.run_until_parked();
 }
@@ -124,7 +137,7 @@ fn tree(text: &str, more: &[Value]) -> Value {
     json!({"nodes": nodes})
 }
 
-fn button(label: &str, action: &str) -> Value {
+pub(super) fn button(label: &str, action: &str) -> Value {
     json!({"key": action, "part": {"tag": "button", "val": {"label": label, "style": "primary", "icon": null,
         "disabled": false, "action": action, "confirm": null}}})
 }
@@ -135,31 +148,31 @@ fn field(name: &str) -> Value {
 }
 
 /// Answers the render `wire` asked for with `tree`.
-fn draws(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
+pub(super) fn draws(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
     assert_eq!(wire["type"], "plugin.view.render", "{wire}");
     let message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 1, "tree": tree});
     says(root, message, cx);
 }
 
-fn invalidate(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+pub(super) fn invalidate(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
     let (plugin, instance) = view.read_with(cx, |view, _| (view.key.plugin.clone(), view.instance.clone()));
     let message = json!({"type": "plugin.view.invalidate", "machine": "m1", "plugin": plugin, "instance": instance});
     says(root, message, cx);
 }
 
 /// Where the control `what` of the node of `view` with the key `key` is.
-fn control(view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+pub(super) fn control(view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
     cx.update(|_, cx| view.read(cx).stops.stop(format!("{what}-k:{key}"), cx).bounds())
 }
 
-fn bubble_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+pub(super) fn bubble_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     root.update(cx, |root, _| {
         root.live_mut().unwrap().plugin_views.bubble.view().is_some()
     })
 }
 
 /// The window's text, written down.
-fn written() -> (Arc<Written>, TestAppContext) {
+pub(super) fn written() -> (Arc<Written>, TestAppContext) {
     let written = Arc::new(Written::default());
     let app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
     (written, app)
@@ -207,8 +220,8 @@ fn a_view_drawn_again_draws_neither_another_nor_the_conversation() {
 }
 
 /// Keeps room for `view` beside the bubble, as its place in [`Root`]'s drawing does ([`room`]).
-fn place(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
-    let bounds = Bounds::new(point(px(900.), px(100.)), size(px(300.), px(300.)));
+pub(super) fn place(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+    let bounds = Bounds::new(point(px(900.), px(100.)), size(px(300.), px(600.)));
     view.read_with(cx, |view, _| view.room.put(Place { bounds, mask: bounds }));
     root.update(cx, |root, cx| root.redraw_plugin_layer(cx));
     cx.run_until_parked();
@@ -661,7 +674,7 @@ fn the_bubble_closes_as_another_session_is_gone_to(app: &mut TestAppContext) {
     cx.run_until_parked();
     in_bubble(&root, "p", cx);
     assert!(bubble_open(&root, cx));
-    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    root.update(cx, |root, cx| root.go(Route::Home, cx));
     cx.run_until_parked();
     assert!(!bubble_open(&root, cx));
 }
@@ -742,6 +755,7 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
                 label: label.to_owned(),
                 danger: true,
                 event: event.clone(),
+                over: None,
             }));
         });
         redraw(&root, cx);
@@ -795,8 +809,8 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
     assert_eq!(sent(), None, "not to a view that is gone");
 }
 
-/// What is written in any of the views open is seen, for the app not to end over it: in a field that went from its view
-/// and came back too.
+/// What is written in any of the views open is seen, for the app not to end over it. It goes with its field
+/// (`ViewState::follow`), which comes back as its part has it.
 #[gpui::test]
 fn what_is_written_in_any_of_the_views_is_seen(app: &mut TestAppContext) {
     let (root, cx, sent) = window(app);
@@ -808,21 +822,26 @@ fn what_is_written_in_any_of_the_views_is_seen(app: &mut TestAppContext) {
     let written =
         |cx: &mut VisualTestContext| root.update(cx, |root, cx| root.live_mut().unwrap().plugin_views.written(cx));
     assert!(!written(cx));
-    let input = views[1].read_with(cx, |view, _| view.fields()[0].clone());
-    // Typed, which the view hears of, as it does not of a text set.
-    cx.update(|window, cx| {
-        input.update(cx, |input, cx| {
-            input.replace_text_in_range(None, "書きかけ", window, cx)
+    let write = |cx: &mut VisualTestContext| {
+        let input = views[1].read_with(cx, |view, _| view.fields()[0].clone());
+        // Typed, which the view hears of, as it does not of a text set.
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "書きかけ", window, cx)
+            });
         });
-    });
-    cx.run_until_parked();
+        cx.run_until_parked();
+    };
+    write(cx);
     assert!(written(cx));
 
     for fields in [Vec::new(), vec![field("f")]] {
         invalidate(&root, &views[1], cx);
         draws(&root, &sent().unwrap(), tree("q", &fields), cx);
     }
-    assert!(written(cx), "the field came back with it");
+    assert!(!written(cx), "it went with its field");
+    write(cx);
+    assert!(written(cx));
     let instance = views[1].read_with(cx, |view, _| view.instance.clone());
     root.update(cx, |root, cx| root.close_plugin_view(&instance, cx));
     assert!(!written(cx), "the view is closed");
@@ -844,11 +863,13 @@ impl Root {
                 };
                 let open = ViewOpen::default();
                 let key = ViewKey::new("p", &open);
-                let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, cx));
+                let app = (self.agent.clone(), cx.weak_entity());
+                let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, app, cx));
                 let said = cx.subscribe(&view, Self::plugin_view_said);
                 let held = Held {
                     view: view.clone(),
                     fields: Vec::new(),
+                    embeds: embeds::Held::default(),
                     _said: said,
                 };
                 self.live_mut().unwrap().plugin_views.open.insert(INSTANCE.into(), held);

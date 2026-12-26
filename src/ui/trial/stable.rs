@@ -24,7 +24,7 @@ use super::super::launcher::Drawn;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Launcher, Live, Root, SidebarState, sidebar, tooltip};
+use super::super::{Detail, Launcher, Live, Root, Route, Screen, SidebarState, sidebar, tooltip};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -32,7 +32,7 @@ pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
 }
 
 /// No message is kept to send later (scheduled-messages): nothing over the box.
-pub(in crate::ui) fn scheduled_over_box(_: &MachineInfo, _: &SessionInfo, _: &Detail, _carded: bool) -> bool {
+pub(in crate::ui) fn scheduled_over_box(_: &MachineInfo, _: &SessionInfo, _: &Detail) -> bool {
     false
 }
 
@@ -40,7 +40,6 @@ pub(in crate::ui) fn scheduled_messages(
     _: &MachineInfo,
     _: &SessionInfo,
     _: &Detail,
-    _carded: bool,
     _: &Context<Root>,
 ) -> Option<AnyElement> {
     None
@@ -77,7 +76,7 @@ pub(in crate::ui) const REGISTER_HINT: &str =
     "絞り込みのメニューの「リポジトリを登録・解除…」から、このフォルダーを登録できます。";
 
 /// The button beside the worktrees' title that brings a repository in: it clones one from GitHub.
-pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _ordered: bool, cx: &Context<Root>) -> AnyElement {
+pub(in crate::ui) fn repo_button(root: &Root, _: &Live, _beside: usize, cx: &Context<Root>) -> AnyElement {
     let state = &root.sidebar;
     sidebar::section_button("repo-clone", "book-open", false, false)
         .debug_selector(|| "repo-clone".into())
@@ -212,4 +211,48 @@ pub(in crate::ui) fn launch_option_stops(_: &Live, _: &Launcher, _: &MachineInfo
 /// …and its launch asks for none.
 pub(in crate::ui) fn launch_orchestration(_: &Live, _: &Launcher, _: &MachineInfo) -> Option<Orchestration> {
     None
+}
+
+/// The settings are a screen (no settings-modal), its sections in cards…
+pub(in crate::ui) const SETTINGS_MODAL: bool = false;
+
+/// …which is gone to as the others are…
+pub(in crate::ui) fn go_over(_: &mut Root, _: &Route, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn settings_shown(root: &Root) -> bool {
+    matches!(&root.screen, Screen::Connected(live) if live.route == Route::Settings)
+}
+
+pub(in crate::ui) fn settings_narrow(sidebar: &SidebarState) -> bool {
+    sidebar.narrow
+}
+
+/// …and never over them.
+pub(in crate::ui) fn settings_modal_open(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn sync_settings_modal(_: &mut Root, _: &mut Window, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn escape_settings_modal(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn tab_settings_modal(_: &mut Root, _back: bool, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn settings_modal(_: &Root, _: &Live, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+/// Nor is there a category of all the agents' defaults: each has its own.
+pub(in crate::ui) fn default_sections(_: &Page, _: &Context<Root>) -> Vec<Div> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn model_picker_key(_: &mut Root, _key: &str, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
 }

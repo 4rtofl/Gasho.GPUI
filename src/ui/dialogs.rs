@@ -74,7 +74,7 @@ use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
 #[cfg(feature = "canary")]
-pub use plugin_button::PluginButtonAsk;
+pub use plugin_button::{OverDetail, PluginButtonAsk};
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
 pub use remove_in_turn::RemoveInTurn;
@@ -766,6 +766,15 @@ impl Dialog {
             return true;
         }
         matches!(self, Self::ScreenGrant(_))
+    }
+
+    /// The plugin whose detail is open under it, for what the view of its settings asks.
+    pub(super) fn over_detail(&self) -> Option<&str> {
+        #[cfg(feature = "canary")]
+        if let Self::PluginButton(asked) = self {
+            return asked.over.as_ref().map(|over| over.plugin.as_str());
+        }
+        None
     }
 
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
@@ -2562,7 +2571,7 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             if m.can_do(s.agent(), "fork") {
                 actions.push((ok && m.can_launch).then(|| action(SessionAction::Fork)));
             }
-            if let Some(pin) = pin_action(s) {
+            if let Some(pin) = pin_action(live, s) {
                 actions.push((m.connected && m.can_pin_sessions).then(|| action(pin)));
             }
             actions.push(ok.then(|| action(SessionAction::Remove)));
@@ -2987,7 +2996,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let unavailable = session_actions_unavailable(m);
             let fork = m.can_do(s.agent(), "fork");
-            let pin = pin_action(s).is_some();
+            let pin = pin_action(live, s).is_some();
             let pin_at = 1 + usize::from(fork);
             let remove = pin_at + usize::from(pin);
             div()
@@ -3282,7 +3291,7 @@ impl Root {
             let Some(opener) = self.menu_opener.take() else {
                 return;
             };
-            if self.modal_open() {
+            if self.dialog_open() {
                 if self.dialog_opener.as_ref().is_none_or(|f| *f == self.focus) {
                     self.dialog_opener = Some(opener);
                 }
@@ -3306,9 +3315,9 @@ pub enum SessionAction {
 
 /// What the menu of a session's tab has between 「フォーク…」 and 「削除…」 (gasho-web's `onPin`), in Gasho Canary
 /// (session-tab-pin): 「固定を解除」 on a pinned tab, else 「タブを固定」, but none on the tab of a
-/// session a Reaction started, which is not pinned from it.
-fn pin_action(session: &SessionInfo) -> Option<SessionAction> {
-    if !gasho_gpui::trial::SESSION_TAB_PIN {
+/// session a Reaction started, which is not pinned from it, nor while the sessions have no tabs.
+fn pin_action(live: &Live, session: &SessionInfo) -> Option<SessionAction> {
+    if !gasho_gpui::trial::SESSION_TAB_PIN || super::trial::hides_session_tabs(live) {
         None
     } else if session.pinned {
         Some(SessionAction::Unpin)
@@ -3328,14 +3337,22 @@ impl Root {
         }
     }
 
-    /// Whether a dialog is open over the screen.
+    /// Whether a dialog, or the settings in one, is open over the screen, which has neither the keys nor the mouse.
     pub(super) fn modal_open(&self) -> bool {
+        self.dialog_open() || trial::settings_modal_open(self)
+    }
+
+    /// Whether a dialog is open over the screen, and over the settings where they are in one.
+    pub(super) fn dialog_open(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live)
             if live.dialog.is_some() || live.launcher_at(LaunchPlacement::Modal).is_some())
     }
 
     /// Closes the dialog open, unless something waits for its answer.
     pub(super) fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if super::trial::back_to_plugin_detail(self, cx) {
+            return;
+        }
         let Some(live) = self.live_mut() else {
             return;
         };
@@ -3582,7 +3599,7 @@ impl Root {
             Stop::RepoField(machine) => repo_field(machine).is_some_and(|f| f.is_focused(window)),
         });
         // The home's form takes Tab only from its own controls: the rest of the home is the page's.
-        if at.is_none() && !self.modal_open() {
+        if at.is_none() && !self.dialog_open() {
             return false;
         }
         let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
@@ -4584,7 +4601,10 @@ impl Root {
 
 fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[String]) -> bool {
     match route {
-        Route::Worktree { machine: m, path: p } => m == machine && p == path,
+        Route::Worktree { machine: m, path: p }
+        | Route::PluginTab {
+            machine: m, path: p, ..
+        } => m == machine && p == path,
         Route::Session { machine: m, session_id } => m == machine && ended.contains(session_id),
         _ => false,
     }

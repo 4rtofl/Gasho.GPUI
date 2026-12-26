@@ -1042,7 +1042,7 @@ mod tests {
 
     use super::super::dialogs::PluginConfirm;
     use super::super::sidebar::heading::tests::connect_to;
-    use super::super::tests::root_for_test;
+    use super::super::{tests::root_for_test, trial};
     use super::*;
 
     fn result(json: Value) -> CommandResult {
@@ -1409,7 +1409,7 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("not connected");
                 };
-                assert_eq!(live.route, Route::Settings);
+                assert!(live.dialog.is_none() && trial::settings_shown(root));
                 assert!(root.plugins.open.contains("github"));
                 let mut keys: Vec<&str> = root.plugins.fields.keys().map(|(_, key)| key.as_str()).collect();
                 keys.sort();

@@ -61,6 +61,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | theme-setting | Canary だけのモジュール（`ui/settings/themes.rs`・`ui/theme/builtin.rs`） | 設定の「表示」の「テーマ」（Gasho（標準）・ayu Dark・VS Code Dark 2026）。テーマのプラグインの値は画面の色に当てない |
 | sidebar-tiles | Canary だけのモジュール（`ui/sidebar/tiles.rs`・`ui/settings/item_look.rs`） | サイドバーの上の項目を、アイコンだけのタイルで出す設定（設定 › サイドバーの「サイドバーの項目の表示」）と、そのタイル |
 | orchestration | Canary だけのモジュール（`trial/orchestration.rs`・`ui/launcher/orchestration.rs`） | 新しいセッションの開始画面の「オーケストレーション」の切り替えと、司令塔のモデルの選択（`session.launch` の `orchestration` と `model`）。切り替えは `canLaunchOrchestration` を言う gasho-daemon でだけ、Qwen Code のほかのエージェントに出す（gasho-daemon は Qwen Code を司令塔にしない）。Claude Code のほかのモデルは `canLaunchAgentModel` を言う gasho-daemon でだけ出す |
+| settings-modal | Canary だけのモジュール（`ui/settings/modal.rs` と `ui/settings/modal/`）。各項目のカードの枠は、`ui/trial.rs` の定数 `SETTINGS_MODAL` で外す | 設定を、開く前の画面の上に Modal で開く（狭い窓と指で使う端末では画面いっぱい）。エージェントごとの分類は、「既定」の 1 つの画面にまとめ、モデルは API の価格の出る一覧から選ぶ |
 | sidebar-items | 定数 `SIDEBAR_ITEMS` | サイドバーの項目の並べ替え・隠す・「その他のツール」 |
 | unified-accounts | 定数 `UNIFIED_ACCOUNTS` | working server ごとにまとめたアカウントの一覧 |
 | prompt-tools | 定数 `PROMPT_TOOLS` | 入力欄のツールのボタン（Ultracode と Fast） |
@@ -77,7 +78,7 @@ trial の機能（gasho-hub の Beta の機能だったもの）は、Gasho Cana
 | session-stopped-reaction | `stopped_trigger`・`stopped_conditions`・`stopped_event`・定数 `STOPPED_FOLDER` | セッションが質問で止まったとき・ターンを終えたときに動く Reaction の、きっかけ・条件・フォルダー・起動の記録の文。Gasho では「この版の Gasho では読めないきっかけ」になる |
 | slash-commands | Canary だけのモジュール（`ui/slash_commands.rs`） | 入力欄に打った `/model`・`/effort`・`/ultracode`・`/fast`・`/usage`（`/cost`・`/stats`）を、gasho-daemon に送らずに、入力欄のボタンや使用量の詳細を押したのと同じに動かす。Gasho では今までどおり送り、gasho-daemon が断る |
 | cvp-model-label | 定数 `CVP_MODEL_LABEL` | Cyber Verification Program のセッションのモデル名の後ろの「CVP」と、アカウントの一覧の「CVP が有効」 |
-| wasm-plugins | Canary だけのモジュール（`plugin_tree`・`plugin_views`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/plugin_tree_view.rs`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し）と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く |
+| wasm-plugins | Canary だけのモジュール（`plugin_tree`・`unified_diff`・`plugin_views`・`session_list`・`ui/plugin_view.rs` と `ui/plugin_view/`・`ui/sidebar/plugin_list.rs`・`ui/plugin_tree_view.rs` と `ui/plugin_tree_view/`・`ui/dialogs/plugin_button.rs`、app の部分の `app_part`・`ui/plugin_view/app.rs`。依存の gasho-wasm-host（wasmtime）も feature `canary` だけで入る）・定数 `BOUNDED`（`src/markdown.rs`。計算だけのファイルは `trial` を読まない） | plugin API 2 のプラグインの view（回答の文字を選んだときの吹き出し、セッションの右のパネルとそれを開く上のボタン、worktree のタブ、サイドバーから開くページとその右のパネル、プラグインの詳細の中の設定、ホームのタイル、いちばん新しい返答のカードの終わり、会話の終わり）と、サイドバーの worktree の一覧に代わる、プラグインの分け方のセッションの一覧と、アプリで動かす app の部分（wasmtime）。ページで動く Gasho Canary（[web-host.md](web-host.md)）には wasmtime が無いので、app の部分だけを入れず、view は daemon の部分か hub の部分の木で描く。プラグインが出す文と画像のための上限（Markdown の 1 行の印は 100、入れ子は 32 段、画像はデコードして 256 MB）は、同じ読み方をする返答にもかかる |
 
 gasho-daemon は、どちらのアプリにも同じ `can*` を送ります。Gasho が出さないものは、Gasho の側で出しません（Qwen Code は、gasho-daemon が見つければいつも知らせるので、Gasho は一覧から外します）。
 
