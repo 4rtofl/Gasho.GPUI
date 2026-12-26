@@ -164,3 +164,26 @@ pub(super) fn stringify(v: &Value) -> String {
     write(v, &mut out);
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trim_takes_the_blanks_of_javascript_off_and_no_others() {
+        for blank in [
+            '\t', '\u{b}', '\u{a0}', '\u{1680}', '\u{200a}', '\u{2028}', '\u{202f}', '\u{3000}', '\u{feff}',
+        ] {
+            let text = format!("{blank}a{blank}");
+            assert_eq!(
+                (trim(&text), trim_start(&text)),
+                ("a", &text[blank.len_utf8()..]),
+                "{blank:?}"
+            );
+            assert_eq!(trim_end(&text), &text[..text.len() - blank.len_utf8()], "{blank:?}");
+        }
+        for other in ['\u{85}', '\u{180e}', '\u{200b}'] {
+            assert_eq!(trim(&other.to_string()), other.to_string(), "{other:?}");
+        }
+    }
+}
