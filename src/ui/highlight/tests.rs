@@ -436,6 +436,33 @@ fn the_code_blocks_painted_last_are_read_first() {
     }
 }
 
+// A short one over a long one.
+#[test]
+fn a_code_block_in_view_does_not_wait_for_what_is_out_of_view_of_another() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = BlockColors::default();
+    let (short, long) = (SharedString::from("# short"), SharedString::from(toml(64 * 1024)));
+    let is_read = |code: &SharedString| {
+        let blocks = blocks.blocks.borrow();
+        let mut colors = blocks.values().map(|block| block.coloring.colors.borrow());
+        colors.any(|colors| colors.text() == code && colors.is_read())
+    };
+    for _ in 0..1000 {
+        root.update(cx, |_, cx| {
+            for code in [&short, &long] {
+                blocks.draw("toml", code, cx)(0);
+            }
+        });
+        if is_read(&short) {
+            break;
+        }
+        cx.executor().tick();
+    }
+    assert!(is_read(&short));
+    assert!(!is_read(&long));
+}
+
 // The page turned back to, and the session come back to.
 #[test]
 fn a_code_block_shown_again_has_its_colors_at_once() {
