@@ -166,7 +166,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     mod in_window {
-        use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+        use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
         use serde_json::{Value, json};
 
         use super::super::super::dialogs::{Dialog, Repos};
@@ -267,6 +267,55 @@ mod tests {
             in_message_box(&root, cx, "ctrl-,");
             assert!(root.read_with(cx, |root, _| root.settings_modal_open()));
             assert_eq!(route(&root, cx), on("s1"), "over the session");
+        }
+
+        /// Opens s2 by a press on its card on the home, and presses nothing else.
+        fn open_from_the_home(root: &Entity<Root>, cx: &mut VisualTestContext) {
+            // Tall enough for the card to be in the window.
+            cx.simulate_resize(size(px(1200.), px(3000.)));
+            root.update(cx, |root, cx| root.go(Route::Home, cx));
+            cx.run_until_parked();
+            let card = cx.debug_bounds("home-card-s2").expect("the card is drawn");
+            cx.simulate_click(card.center(), Modifiers::none());
+            assert_eq!(route(root, cx), on("s2"));
+        }
+
+        #[test]
+        fn from_a_card_of_the_home_just_pressed_ctrl_tab_goes_over_the_tabs() {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app);
+            for (key, to) in [("ctrl-tab", "s3"), ("ctrl-shift-tab", "s1")] {
+                open_from_the_home(&root, cx);
+                cx.simulate_keystrokes(key);
+                assert_eq!(route(&root, cx), on(to), "{key}");
+            }
+        }
+
+        #[test]
+        fn from_a_card_of_the_home_just_pressed_the_comma_opens_the_settings() {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app);
+            open_from_the_home(&root, cx);
+            // 「Ctrl+Enter で送信する」, of the settings' first category.
+            assert!(cx.debug_bounds("ctrl-enter-send").is_none());
+            cx.simulate_keystrokes("ctrl-,");
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("ctrl-enter-send").is_some());
+        }
+
+        #[test]
+        fn from_a_card_of_the_home_just_pressed_the_numbers_go_to_the_tabs_and_n_opens_the_launch_form() {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app);
+            for (key, to) in [("ctrl-1", "s1"), ("ctrl-3", "s3"), ("ctrl-9", "s3")] {
+                open_from_the_home(&root, cx);
+                cx.simulate_keystrokes(key);
+                assert_eq!(route(&root, cx), on(to), "{key}");
+            }
+            open_from_the_home(&root, cx);
+            assert!(!launching(&root, cx));
+            cx.simulate_keystrokes("ctrl-n");
+            assert!(launching(&root, cx));
         }
 
         const KEYS: [&str; 6] = ["ctrl-tab", "ctrl-shift-tab", "ctrl-2", "ctrl-9", "ctrl-n", "ctrl-,"];
