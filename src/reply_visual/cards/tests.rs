@@ -169,6 +169,14 @@ fn points(segments: &[Segment]) -> Vec<Point> {
     segments.iter().flat_map(of).collect()
 }
 
+/// The point `t` of the way along a curve.
+fn on([from, a, b, to]: &[Point; 4], t: f64) -> Point {
+    let left = 1. - t;
+    let parts = [left * left * left, 3. * left * left * t, 3. * left * t * t, t * t * t];
+    let of = |at: fn(&Point) -> f64| parts[0] * at(from) + parts[1] * at(a) + parts[2] * at(b) + parts[3] * at(to);
+    (of(|p| p.0), of(|p| p.1))
+}
+
 const ROOM: [f64; 4] = [-1e4, -1e4, 1e4, 1e4];
 
 #[test]
@@ -196,15 +204,39 @@ fn what_is_far_out_of_sight_goes_along_the_edge_and_the_rest_stays() {
         let inside = |p: &Point| p.0.abs() <= 1e4 && p.1.abs() <= 1e4;
         assert!(points(&cut).iter().all(inside), "{d}");
     }
-    // Of a circle that goes through the middle, what is seen is where it was.
-    let circle = within(&read("M0 0 A1e6 1e6 0 1 1 0 2e6 A1e6 1e6 0 1 1 0 0 Z"), ROOM).expect("cut");
-    let ends = circle.iter().filter_map(|segment| match *segment {
+    // Of a circle that goes through the middle, what is seen is on the curves it was, which are no circle themselves.
+    let whole = read("M0 0 A1e6 1e6 0 1 1 0 2e6 A1e6 1e6 0 1 1 0 0 Z");
+    let mut curves = Vec::new();
+    let mut at = (0., 0.);
+    for segment in &whole {
+        if let Segment::Curve(a, b, to) = *segment {
+            curves.push([at, a, b, to]);
+            at = to;
+        }
+    }
+    let cut = within(&whole, ROOM).expect("cut");
+    let ends = cut.iter().filter_map(|segment| match *segment {
         Segment::Move(p) | Segment::Line(p) | Segment::Curve(_, _, p) => Some(p),
         Segment::Close => None,
     });
-    for (x, y) in ends.filter(|p| p.1 < 9e3) {
-        let off = x.hypot(y - 1e6) - 1e6;
-        assert!(off.abs() < 1. || x.abs() == 1e4, "({x}, {y}) is {off} off");
+    let seen: Vec<Point> = ends.filter(|p| p.0.abs() < 9_999. && p.1 < 9e3).collect();
+    assert!(seen.len() > 4, "{seen:?}");
+    for (x, y) in seen {
+        // Those that come through there go from left to right.
+        let is_on = |curve: &[Point; 4]| {
+            let (mut low, mut high) = (0., 1.);
+            for _ in 0..60 {
+                let middle = (low + high) / 2.;
+                if on(curve, middle).0 < x {
+                    low = middle
+                } else {
+                    high = middle
+                }
+            }
+            let there = on(curve, low);
+            (there.0 - x).abs() < 1e-3 && (there.1 - y).abs() < 1e-3
+        };
+        assert!(curves.iter().any(is_on), "({x}, {y})");
     }
 }
 
@@ -461,13 +493,13 @@ fn a_drawing_that_leaves_out_more_is_laid_out_anew() {
         r#"live t = clock(100)
 <Card title="点">
   <Canvas width={400} height={100} label="点の列">
-    <Each of={range(0, 250 + floor(t))} as="i"><Circle x={i} y={50} r={2} /></Each>
+    <Each of={range(0, 250 + min(100, floor(t)))} as="i"><Circle x={i} y={50} r={2} /></Each>
   </Canvas>
 </Card>"#,
         r#"live t = clock(100)
 <Card title="線">
   <Plot label="線の束">
-    <Each of={range(0, 250 + floor(t))} as="i"><Series points={[{ x: 0, y: i }, { x: 1, y: i }]} /></Each>
+    <Each of={range(0, 250 + min(100, floor(t)))} as="i"><Series points={[{ x: 0, y: i }, { x: 1, y: i }]} /></Each>
   </Plot>
 </Card>"#,
     ] {

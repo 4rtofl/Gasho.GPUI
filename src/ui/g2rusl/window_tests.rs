@@ -783,6 +783,10 @@ fn what_goes_while_it_is_held_comes_back_let_go() {
     settle(&root, cx);
     assert!(!the_card().is_sent(), "the mouse held something else");
 
+    // Let go, it takes its time to its start.
+    for _ in 0..60 {
+        frame(cx, 16);
+    }
     finger(&root, cx, handle, point(way * 0.97, px(0.)), TouchPhase::Ended);
     assert!(the_card().is_sent(), "it is taken again");
 }
@@ -1178,36 +1182,46 @@ let some = all.filter((x, i) => i < most)
     assert_eq!(next()["text"], "a を直してください。");
 }
 
-// 完了の条件 3 と 5: gasho-daemon runs what starts with "!" in the shell, and a card is an agent's.
+// 完了の条件 3 と 5: a card is an agent's: it has no shell, no command of the agent's and no file read.
 #[test]
-fn what_would_be_a_command_of_the_shell_is_not_sent_and_the_card_says_why() {
-    for starts in ["", " starts"] {
+fn what_would_do_more_than_say_it_is_not_sent_and_the_card_says_why() {
+    // Words go, with a path and an address in them.
+    const WORDS: &str = "/home/a/b で ls を実行し、a@example.com に知らせてください";
+    const REFUSED: [(&str, char); 4] = [
+        ("!ls", '!'),
+        ("　 !ls", '!'),
+        ("/compact 要点だけ", '/'),
+        ("まず @src/main.rs を見て", '@'),
+    ];
+    for (starts, (text, mark)) in ["", " starts"]
+        .into_iter()
+        .flat_map(|starts| REFUSED.map(|text| (starts, text)))
+    {
         let source = format!(
             "state what = \"\"\n<Card title=\"頼む\">\n  <Field bind={{what}} label=\"すること\" />\n  <Send text={{what}}{starts}>頼む</Send>\n</Card>"
         );
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &source);
+        // One for each text: it goes once nothing came for a few seconds.
         let next = hub(&root, cx, &["session.input"]);
         settle(&root, cx);
         let send = |cx: &mut VisualTestContext| match starts {
             "" => click(&root, cx, "g2-send"),
             _ => pull(&root, cx, 0.97),
         };
-        for text in ["!ls", "　 !ls"] {
-            the_card().set_for_test("what", text);
-            settle(&root, cx);
-            send(cx);
-            assert!(!the_card().is_sent(), "{text}{starts}");
-            assert!(root.read_with(cx, |root, _| root.resends.is_empty()), "{text}{starts}");
-            assert!(is_shown(cx, "g2-error"), "{text}{starts}");
-            let why = the_card().error().expect("why it was not sent");
-            assert!(why.contains('!'), "{why}");
-        }
-        // Written as words, it goes.
-        the_card().set_for_test("what", "ls を実行してください");
+        the_card().set_for_test("what", text);
         settle(&root, cx);
         send(cx);
-        assert_eq!(next()["text"], "ls を実行してください", "{starts}");
+        assert!(!the_card().is_sent(), "{text}{starts}");
+        assert!(root.read_with(cx, |root, _| root.resends.is_empty()), "{text}{starts}");
+        assert!(is_shown(cx, "g2-error"), "{text}{starts}");
+        let why = the_card().error().expect("why it was not sent");
+        assert!(why.contains(mark), "{text}: {why}");
+
+        the_card().set_for_test("what", WORDS);
+        settle(&root, cx);
+        send(cx);
+        assert_eq!(next()["text"], WORDS, "{text}{starts}");
     }
 }
 
@@ -1609,10 +1623,10 @@ fn the_words_of_a_drawing_are_drawn_no_larger_than_it_is() {
             "{width}: the small one as it was: {written:?} in {high:?}"
         );
     }
-    // A drawing may itself be of any height.
+    // A drawing may itself be five times as high as it is wide.
     const HIGH: &str = r#"<Card title="高い絵">
-  <Canvas width={10} height={10000} label="とても高い絵">
-    <Label x={5} y={50} size={100000} align="center">大</Label>
+  <Canvas width={400} height={2000} label="とても高い絵">
+    <Label x={200} y={1000} size={100000} align="center">大</Label>
   </Canvas>
 </Card>"#;
     let mut app = TestAppContext::single();

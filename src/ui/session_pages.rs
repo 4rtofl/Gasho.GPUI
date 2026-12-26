@@ -1035,8 +1035,8 @@ fn asked(detail: &Detail) -> bool {
 /// Why the pages have no page to show (gasho-web's `SessionPages`).
 #[derive(Debug, PartialEq)]
 enum NoPage {
-    /// Not asked for while the working server is offline, which the note under the page says
-    /// ([`detail::offline_note`]): it is read once that connects.
+    /// Not asked for while the working server is offline, which the note over the message box says
+    /// ([`detail::offline_over_box`]): it is read once that connects.
     Offline,
     Loading,
     /// Why the latest page, with its turns, could not be read.
@@ -1209,11 +1209,7 @@ pub(super) fn render(
                         .pt_6()
                         .pb(px(PAGE_END + under))
                         .child(body)
-                        .children(end.map(|end| end.mt_4()))
-                        .children(
-                            detail::offline(live)
-                                .map(|name| detail::offline_note(name).when(!turns.is_empty(), |note| note.mt_6())),
-                        ),
+                        .children(end.map(|end| end.mt_4())),
                 ))
                 .scrollbars()
                 .handle(&paging.scroll)
@@ -3277,7 +3273,7 @@ mod tests {
     fn the_pages_say_why_they_have_no_page_yet() {
         let mut detail = Detail::new("m1", "s1", false);
         assert_eq!(no_page(&detail, false), NoPage::Offline);
-        assert_eq!(NoPage::Offline.text(), "", "the note at the end of the page says it");
+        assert_eq!(NoPage::Offline.text(), "", "the note over the message box says it");
         assert_eq!(no_page(&detail, true), NoPage::Loading);
         detail.loading = Some(super::super::Loading::Last);
         assert_eq!(no_page(&detail, false), NoPage::Loading, "asked for, offline or not");
