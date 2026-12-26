@@ -13,13 +13,16 @@ use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Stateful, Window,
+};
 
-use super::super::dialogs::{Menu, Stop};
+use super::super::anim::Hovered;
+use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{Page, Settings, item_look, modal, themes};
+use super::super::settings::{self, Page, Settings, item_look, modal, themes};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Launcher, Live, Root, Route, SidebarState, dialogs, question_bubble, scheduled, slash_commands, touch,
@@ -245,6 +248,46 @@ pub(in crate::ui) fn launch_orchestration(
     machine: &MachineInfo,
 ) -> Option<Orchestration> {
     launcher::orchestration::asked(live, launcher, machine)
+}
+
+/// 「オーケストレーションで起動…」, the last of the menu of a 「＋」 that starts in the worktree `key` (orchestration,
+/// 4rtofl/Gasho.Epic#1736): what it does, none where gasho-daemon does not take it…
+pub(in crate::ui) fn launch_menu_action(machine: &MachineInfo, key: &str) -> Option<MenuAction> {
+    launcher::orchestration::in_menu(machine).then(|| MenuAction::Orchestrate(key.to_owned()))
+}
+
+/// …and how it shows (`lit`: highlighted).
+pub(in crate::ui) fn launch_menu_item(machine: &MachineInfo, lit: bool) -> Option<Hovered<Stateful<Div>>> {
+    launcher::orchestration::in_menu(machine).then(|| launcher::orchestration::menu_item(lit))
+}
+
+/// 設定 › オーケストレーション (orchestration, 4rtofl/Gasho.Epic#1736): what its row says it is set to…
+pub(in crate::ui) fn orchestration_summary(live: &Live) -> Option<String> {
+    Some(settings::orchestration::summary(live))
+}
+
+/// …its cards…
+pub(in crate::ui) fn orchestration_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
+    settings::orchestration::cards(page, cx)
+}
+
+/// …the fields shown in them…
+pub(in crate::ui) fn orchestration_fields(settings: &Settings) -> impl Iterator<Item = &Entity<TextInput>> {
+    settings.orchestration.fields()
+}
+
+/// …and a candidate of a role dragged there, once the window is left, at Esc (whether one was dragged), and as the
+/// window is about to be drawn.
+pub(in crate::ui) fn release_candidate(root: &mut Root, cx: &mut Context<Root>) {
+    root.release_candidate(cx);
+}
+
+pub(in crate::ui) fn cancel_candidate_drag(root: &mut Root, cx: &mut Context<Root>) -> bool {
+    root.cancel_candidate_drag(cx)
+}
+
+pub(in crate::ui) fn candidates_sorting_frame(root: &mut Root, window: &mut Window, cx: &App) {
+    root.candidates_sorting_frame(window, cx);
 }
 
 /// The settings are in a dialog over the screen they are opened from (settings-modal, 4rtofl/Gasho.Epic#1143), a line

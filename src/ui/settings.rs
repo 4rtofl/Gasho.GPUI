@@ -57,6 +57,10 @@ mod items;
 pub(super) mod modal;
 mod nav;
 #[cfg(feature = "canary")]
+pub(super) mod orchestration;
+#[cfg(all(test, target_os = "linux"))]
+mod orchestration_tests;
+#[cfg(feature = "canary")]
 pub(super) mod themes;
 
 pub(super) use nav::Category;
@@ -256,6 +260,9 @@ pub(super) struct Settings {
     home_kinds: HomeKinds,
     /// The changes of the sidebar's items (the trial feature `sidebar-items`).
     items: items::ItemChanges,
+    /// 「オーケストレーション」 and the changes of it (the trial feature orchestration).
+    #[cfg(feature = "canary")]
+    pub(super) orchestration: orchestration::Orchestration,
     /// The id of the heading whose name is being changed in [`HEADING_TITLE`].
     pub(super) renaming: Option<String>,
     copied: Option<gpui::Task<()>>,
@@ -370,6 +377,10 @@ impl Settings {
         if self.headings.answered(id, refused) || self.items.answered(id, refused) {
             return false;
         }
+        #[cfg(feature = "canary")]
+        if self.orchestration.answered(id, refused) {
+            return false;
+        }
         let why = || {
             result
                 .error
@@ -429,6 +440,8 @@ impl Settings {
             headings.error = Some(format!("保存できませんでした：{RESULT_LOST}").into());
         }
         self.items.connection_lost();
+        #[cfg(feature = "canary")]
+        self.orchestration.connection_lost();
         let home = &mut self.home_kinds;
         if !home.pending.is_empty() {
             home.pending.clear();
@@ -963,6 +976,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         Category::Antigravity => return agent_cards(page, ANTIGRAVITY, cx),
         Category::Qwen => return agent_cards(page, QWEN, cx),
         Category::Defaults => return trial::default_sections(page, cx),
+        Category::Orchestration => return trial::orchestration_cards(page, cx),
         _ => {}
     }
     let mut shown = Vec::new();

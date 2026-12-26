@@ -118,6 +118,7 @@ impl Root {
             .into_iter()
             .map(|i| &self.inputs[i])
             .chain(self.plugins.setting_inputs(&self.settings))
+            .chain(self.settings.orchestration.fields())
     }
 
     /// Whether a control or a field of the settings has the focus.
@@ -167,11 +168,13 @@ impl Root {
             return true;
         }
         let renaming = self.settings.renaming.is_some();
-        if !self.escape_settings_field(window, cx) {
+        if self.escape_settings_field(window, cx) {
+            if renaming {
+                // The heading has its name back: the next Esc closes them.
+                self.cancel_heading_rename(cx);
+            }
+        } else if !self.escape_orchestration(window, cx) {
             self.close_settings(cx);
-        } else if renaming {
-            // The heading has its name back: the next Esc closes them.
-            self.cancel_heading_rename(cx);
         }
         true
     }
@@ -189,7 +192,9 @@ impl Root {
         }
         self.close_model_picker(window, cx);
         round_until(back, window, cx, |window, cx| self.settings_focused(window, cx));
-        if let Some(stop) = self.settings.stops.focused_stop(window) {
+        let stops = &self.settings.stops;
+        let field = || stops.holding(&window.focused(cx)?, window);
+        if let Some(stop) = stops.focused_stop(window).or_else(field) {
             reveal(stop.bounds(), &stop.within);
         }
         focus_ring::moved_by_key(window, cx);
@@ -324,8 +329,8 @@ fn over(held: Div, full: bool, cx: &Context<Root>) -> AnyElement {
     .into_any_element()
 }
 
-/// Follows the item of the sidebar dragged in its order wherever the mouse goes: the settings keep the mouse from the
-/// window under them, which follows it otherwise.
+/// Follows the item of the sidebar, or the candidate of a role, dragged in its order wherever the mouse goes: the
+/// settings keep the mouse from the window under them, which follows it otherwise.
 fn follow_item(cx: &Context<Root>) -> impl IntoElement + use<> {
     let (moved, released) = (cx.entity(), cx.entity());
     canvas(
@@ -333,12 +338,18 @@ fn follow_item(cx: &Context<Root>) -> impl IntoElement + use<> {
         move |_, (), window, _| {
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
                 if phase.bubble() {
-                    moved.update(cx, |this, cx| this.drag_sidebar_item(event.position, cx));
+                    moved.update(cx, |this, cx| {
+                        this.drag_sidebar_item(event.position, cx);
+                        this.drag_candidate(event.position, cx);
+                    });
                 }
             });
             window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                 if phase.bubble() && event.button == MouseButton::Left {
-                    released.update(cx, |this, cx| this.release_sidebar_item(cx));
+                    released.update(cx, |this, cx| {
+                        this.release_sidebar_item(cx);
+                        this.release_candidate(cx);
+                    });
                 }
             });
         },
@@ -458,6 +469,17 @@ fn category(row: &Row, on: bool, page: &Page, cx: &Context<Root>) -> AnyElement 
         BUTTON_KEYS,
         Some(act(cx, move |this, _, cx| this.pick_settings_category(id, cx))),
     )
+}
+
+/// How wide the rows of a section are on `page`: the panel, less its border, the categories beside them, and the
+/// paddings of the page and of the section.
+pub(super) fn section_width(page: &Page) -> f32 {
+    let window = page.sidebar.window_width;
+    if page.narrow {
+        window.min(768.) - 32.
+    } else {
+        WIDTH.min(window - 32.) - 2. - CATEGORIES - 16. - 32.
+    }
 }
 
 /// What the category `id` holds, a line between its sections.

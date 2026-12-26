@@ -2452,6 +2452,10 @@ pub enum MenuAction {
         agent: &'static str,
         account: Option<String>,
     },
+    /// Opens the launch form on the folder of the worktree of this key, with orchestration on (the trial feature
+    /// orchestration).
+    #[cfg(feature = "canary")]
+    Orchestrate(String),
     UnregisterRepo {
         machine: String,
         path: String,
@@ -2542,6 +2546,7 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
                         account: item.account,
                     })
                 })
+                .chain(super::trial::launch_menu_action(machine, key).map(Some))
                 .collect()
         }
         Menu::Repo { machine, path, title } => {
@@ -2716,7 +2721,7 @@ fn worktree_header(entry: &worktree::WorktreeEntry) -> gpui::Div {
         })
 }
 
-fn menu_item(
+pub(super) fn menu_item(
     id: &'static str,
     name: &'static str,
     label: impl Into<SharedString>,
@@ -2930,8 +2935,9 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 return div().into_any_element();
             };
             let (label, items, problems) = super::sidebar::launch_menu_items(machine, key);
+            let agents = items.len();
             div()
-                .child(header(label.to_owned()))
+                .when(agents > 0, |b| b.child(header(label.to_owned())))
                 .children(items.into_iter().enumerate().map(|(i, item)| {
                     // The account in the muted color after the agent (gasho-web's `text-muted-foreground` span).
                     let from = item.label.len();
@@ -2950,6 +2956,9 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     entry(text_item(("menu-launch", i), label, item.enabled, lit(i)), i)
                 }))
                 .children(problems.into_iter().map(note))
+                .when_some(super::trial::launch_menu_item(machine, lit(agents)), |b, item| {
+                    b.when(agents > 0, |b| b.child(separator())).child(entry(item, agents))
+                })
         }
         Menu::Repo { machine, path, title } => {
             let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
@@ -3215,6 +3224,8 @@ impl Root {
                     self.launch_in(&key, Some(agent), account, cx);
                 }
             }
+            #[cfg(feature = "canary")]
+            MenuAction::Orchestrate(key) => self.open_orchestration(&key, cx),
             MenuAction::UnregisterRepo { machine, path, title } => {
                 self.open_repo_unregister(&machine, &path, &title, cx)
             }

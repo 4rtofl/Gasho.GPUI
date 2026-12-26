@@ -6,14 +6,20 @@
 //! orchestrator, which hands work to sessions of other agents and models, where gasho-daemon takes it
 //! ([`MachineInfo::can_launch_orchestration`]).
 
-use crate::launch::Orchestration;
-use crate::model::{Choice, Listed, catalog_choices, own_choices, session_choices};
-use crate::state::{CLAUDE, MachineInfo, Machines, QWEN};
+use crate::launch::{Orchestration, launch_account};
+use crate::model::{Choice, Listed, MODELS, catalog_choices, own_choices, session_choices};
+use crate::state::{CLAUDE, CatalogModel, MachineInfo, Machines, OTHER_AGENTS, QWEN};
 
-/// Whether gasho-daemon starts an orchestrator of `agent` on `machine`: none of Qwen Code, which work can still be given
-/// to.
+pub mod settings;
+
+/// Whether an orchestrator can be of `agent`: not of Qwen Code, which work can still be given to.
+pub fn orchestrates(agent: &str) -> bool {
+    agent != QWEN
+}
+
+/// Whether gasho-daemon starts an orchestrator of `agent` on `machine`.
 pub fn can_orchestrate(machine: &MachineInfo, agent: &str) -> bool {
-    machine.can_launch_orchestration && agent != QWEN
+    machine.can_launch_orchestration && orchestrates(agent)
 }
 
 /// A model the orchestrator can start with.
@@ -24,15 +30,104 @@ pub struct ModelChoice {
     pub name: String,
 }
 
+/// The agent and the account a launch form has picked: none for the default.
+pub type Form = (Option<&'static str>, Option<String>);
+
+/// The orchestrator set for every client ([`settings::Commander`]), as the form picks it on `machine`, and its model
+/// (none: the default). None while none is set, and where it cannot start there.
+pub fn commander(machines: &Machines, machine: &MachineInfo) -> Option<(Form, Option<String>)> {
+    let set = machines.server.as_ref()?.orchestration.as_ref()?.commander.as_ref()?;
+    let agent = std::iter::once(CLAUDE)
+        .chain(OTHER_AGENTS)
+        .find(|&agent| agent == set.agent && orchestrates(agent) && machine.usable(agent))?;
+    let account = match set.account.as_deref() {
+        Some(id) => Some(launch_account(machine, agent, Some(id))?),
+        None => None,
+    };
+    Some(((Some(agent), account), set.model.clone()))
+}
+
 /// What is picked of it in the launch form: off until it is switched on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Picks {
     pub on: bool,
     /// The model picked, with the agent it is of: another agent starts with its default.
     model: Option<(String, String)>,
+    /// The orchestrator set, which took the place of what the form had picked.
+    set: Option<Set>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Set {
+    form: Form,
+    model: Option<String>,
+    /// What the form had picked.
+    before: Form,
 }
 
 impl Picks {
+    /// Switches it on or off in a form that has `form` picked, and gives what the form is to pick then: on, the
+    /// orchestrator set (`commander`, as [`commander()`] gives it) where there is one; off again, what it had, unless
+    /// another was picked meanwhile.
+    pub fn switch(&mut self, form: Form, commander: Option<(Form, Option<String>)>) -> Form {
+        self.on = !self.on;
+        if !self.on {
+            return match self.set.take() {
+                Some(set) if set.form == form => set.before,
+                _ => form,
+            };
+        }
+        let Some((set, model)) = commander else {
+            return form;
+        };
+        if let Some(agent) = set.0 {
+            self.pick_model(agent, model.as_deref());
+        }
+        self.set = Some(Set {
+            form: set.clone(),
+            model,
+            before: form,
+        });
+        set
+    }
+
+    /// The models the form offers for `agent` ([`model_choices`]). Where its list was not read yet, the model of the
+    /// orchestrator set is still offered: gasho-daemon looks it up as it starts, and says so where there is none such.
+    pub fn choices(
+        &self,
+        machines: &Machines,
+        machine: &MachineInfo,
+        agent: &str,
+        account: Option<&str>,
+        now: f64,
+    ) -> Vec<ModelChoice> {
+        let mut choices = model_choices(machines, machine, agent, account, now);
+        let set = self.set.as_ref().filter(|set| set.form.0 == Some(agent));
+        let Some(model) = set.and_then(|set| set.model.as_ref()) else {
+            return choices;
+        };
+        let unread = if agent == CLAUDE {
+            // Its aliases are known without the list.
+            claude_catalog(machine, account).is_some_and(<[_]>::is_empty) && MODELS.iter().all(|(id, ..)| id != model)
+        } else {
+            let own = machine.agents.get(agent);
+            machine.can_launch_agent_model && own.is_some_and(|info| info.models.is_empty())
+        };
+        if unread {
+            if choices.is_empty() {
+                choices.push(ModelChoice {
+                    id: None,
+                    name: "既定".to_owned(),
+                });
+            }
+            choices.push(ModelChoice {
+                id: Some(model.clone()),
+                name: model.clone(),
+            });
+        }
+        choices
+    }
+
     /// Picks a model of `agent`, or none for its default.
     pub fn pick_model(&mut self, agent: &str, model: Option<&str>) {
         self.model = model.map(|model| (agent.to_owned(), model.to_owned()));
@@ -59,7 +154,7 @@ impl Picks {
         now: f64,
     ) -> Option<Orchestration> {
         (self.on && can_orchestrate(machine, agent)).then(|| {
-            let choices = model_choices(machines, machine, agent, account, now);
+            let choices = self.choices(machines, machine, agent, account, now);
             let at = self.picked(agent, &choices);
             Orchestration {
                 model: choices.into_iter().nth(at).and_then(|choice| choice.id),
@@ -114,27 +209,34 @@ pub fn model_choices(
     if choices.len() > 1 { choices } else { vec![] }
 }
 
-/// Claude Code's models for `account` (none: the default one), with the one its own default stands for marked, or that
-/// default ("default") among them.
-fn claude_models(machine: &MachineInfo, account: Option<&str>, now: f64) -> Vec<Choice> {
+/// Claude Code's list for `account` (none: the default one): empty while it is not read. None for an API connection,
+/// which runs its own model alone.
+fn claude_catalog<'a>(machine: &'a MachineInfo, account: Option<&str>) -> Option<&'a [CatalogModel]> {
     let account = account.and_then(|id| {
         let accounts = &machine.agent_accounts(CLAUDE)?.accounts;
         accounts.iter().find(|a| a.id == id)
     });
     if account.is_some_and(|a| a.api.is_some()) {
-        return vec![];
+        return None;
     }
     let catalog = match account {
         Some(account) => account.model_catalog.as_deref(),
         None => machine.model_catalog.as_deref(),
     };
-    match catalog.filter(|c| !c.is_empty()) {
-        Some(catalog) => {
+    Some(catalog.unwrap_or_default())
+}
+
+/// Claude Code's models for `account` (none: the default one), with the one its own default stands for marked, or that
+/// default ("default") among them.
+fn claude_models(machine: &MachineInfo, account: Option<&str>, now: f64) -> Vec<Choice> {
+    match claude_catalog(machine, account) {
+        None => vec![],
+        Some(catalog) if !catalog.is_empty() => {
             let Listed { mut top, more } = catalog_choices(catalog, None, None, true);
             top.extend(more);
             top
         }
-        None => {
+        Some(_) => {
             let can_pick_fable = machine.claude_subscription_type.as_deref() != Some("pro");
             session_choices(
                 &machine.models,

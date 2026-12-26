@@ -50,6 +50,8 @@ pub(in crate::ui) enum Category {
     General,
     /// The agents' in one ([`Category::listed`]).
     Defaults,
+    /// Gasho Canary's alone (the trial feature orchestration), and after the last for the reason above.
+    Orchestration,
 }
 
 impl Category {
@@ -89,6 +91,7 @@ impl Category {
             }
             // Found by the plugins' names and their settings' too (`Row::words`).
             Self::Plugins => "プラグインの設定",
+            Self::Orchestration => "司令塔 役割を受け持つモデル 候補 Effort 役割を足す モデルの特徴 初期設定に戻す",
             Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui プラグインの API コピー 更新",
         }
     }
@@ -112,7 +115,7 @@ const GROUPS: [(Option<&str>, &[Category]); 5] = [
         Some(AGENTS_HEADING),
         &[Category::Claude, Category::Codex, Category::Antigravity, Category::Qwen],
     ),
-    (Some("エージェント"), &[Category::Defaults]),
+    (Some("エージェント"), &[Category::Defaults, Category::Orchestration]),
     (None, &[Category::Sidebar, Category::Plugins]),
     (None, &[Category::About]),
 ];
@@ -208,6 +211,15 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     } else {
         rows.extend(agents);
     }
+    rows.extend(trial::orchestration_summary(live).map(|value| Row {
+        id: Category::Orchestration,
+        name: "オーケストレーション",
+        icon: "workflow",
+        tile: ORANGE_700,
+        value,
+        default: false,
+        words: String::new(),
+    }));
     let items = super::items::summary(live);
     if items.is_some() || headings(live).is_some() {
         let value = match (items, headings(live)) {
