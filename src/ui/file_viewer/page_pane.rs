@@ -32,6 +32,8 @@ use super::{Stage, dim};
 
 /// How far around the box what was drawn is kept, in boxes.
 const KEPT: f32 = 1.;
+/// How much of a page, or of the box if that is smaller, is more than the edge of one that is nearly out of it.
+const EDGE: f32 = 0.25;
 /// How long a page is white in the box before it says that it is being drawn.
 const SLOW: Duration = Duration::from_secs(1);
 /// The least width that what is said of a page is read in, in full and in short, the space at each side of it there, and
@@ -314,23 +316,34 @@ impl PagePane {
         }
     }
 
-    /// Which of what is `wanted` to draw now: what is in the box first, and there last what could not be drawn for
-    /// another zoom, which can take as long again.
+    /// When `part` has its turn to be drawn: what is in the box first, and there last what only its edge is of.
+    fn turn(&self, part: &Part) -> u8 {
+        let shown = (self.layout()).map_or(0., |layout| layout.shown(part, self.scrolled()));
+        if shown >= EDGE {
+            0
+        } else if shown > 0. {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// Which of what is `wanted` to draw now: of those whose turn it is, last what could not be drawn for another zoom,
+    /// which can take as long again.
     fn next(&self, wanted: &[Part]) -> Option<Part> {
-        let in_box = self.near(0.);
         let failed = |part: &Part| self.failed.iter().any(|(page, ..)| *page == part.page);
         wanted
             .iter()
             .filter(|part| self.lacks(part))
-            .min_by_key(|part| (!in_box.contains(part), failed(part)))
+            .min_by_key(|part| (self.turn(part), failed(part)))
             .copied()
     }
 
-    /// Whether what is being drawn is none of what is `wanted`, or is out of the box, where another part waits for it.
+    /// Whether what is being drawn is none of what is `wanted`, or another part waits for it whose turn is before its.
     fn keeps_waiting(&self, wanted: &[Part]) -> bool {
         self.drawing.as_ref().is_some_and(|Drawing { part, .. }| {
-            let in_box = self.near(0.);
-            !wanted.contains(part) || !in_box.contains(part) && in_box.iter().any(|part| self.lacks(part))
+            let turn = self.turn(part);
+            !wanted.contains(part) || wanted.iter().any(|part| self.lacks(part) && self.turn(part) < turn)
         })
     }
 

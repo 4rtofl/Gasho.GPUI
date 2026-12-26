@@ -120,6 +120,12 @@ fn away(start: f32, long: f32, from: f32, room: f32) -> f32 {
     (from - (start + long)).max(start - (from + room)).max(0.) / room
 }
 
+/// How much of what `room` from `from` can show at once of what is `long` from `start` it does: from none to 1.
+fn shown(start: f32, long: f32, from: f32, room: f32) -> f32 {
+    let both = (start + long).min(from + room) - start.max(from);
+    (both / long.min(room)).max(0.)
+}
+
 /// The pages of a file, by their size.
 pub(super) struct Sheets {
     sizes: Vec<PageSize>,
@@ -352,6 +358,14 @@ impl Layout<'_> {
         let across = away(sheet.x + on_page.x, on_page.width, scrolled.x, self.width);
         let down = away(sheet.y + on_page.y, on_page.height, scrolled.y, self.height);
         across.max(down)
+    }
+
+    /// How much of `part` is in the box scrolled by `scrolled`, of what can be at once: from none to 1.
+    pub(super) fn shown(&self, part: &Part, scrolled: Spot) -> f32 {
+        let (sheet, on_page) = (self.page(part.page), self.on_page(part));
+        let across = shown(sheet.x + on_page.x, on_page.width, scrolled.x, self.width);
+        let down = shown(sheet.y + on_page.y, on_page.height, scrolled.y, self.height);
+        across.min(down)
     }
 
     /// The parts of the pages in the box scrolled by `scrolled`, and within `margin` of its size around it, for a screen
