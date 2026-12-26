@@ -1411,9 +1411,10 @@ fn the_words_of_a_drawing_are_drawn_no_larger_than_it_is() {
         redraw(&root, cx);
         let high = shown(cx, "g2-picture").size.height;
         let written = super::picture::written();
-        let near = |size: Pixels| written.iter().any(|written| (*written - size).abs() < px(0.1));
+        // What is laid out is at whole pixels.
+        let near = |size: Pixels| written.iter().any(|written| (*written - size).abs() < px(1.));
         assert!(
-            written.iter().all(|size| *size <= high),
+            written.iter().all(|size| *size < high + px(1.)),
             "{width}: {written:?} in {high:?}"
         );
         assert!(near(high), "{width}: as high as it is: {written:?} in {high:?}");
