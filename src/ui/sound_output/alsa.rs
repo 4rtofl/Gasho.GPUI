@@ -10,6 +10,7 @@ use std::mem::transmute;
 use std::ptr::null_mut;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use super::{BUSY, NO_DEVICE, Shared, lock, not_played};
 
@@ -40,7 +41,7 @@ type Recover = unsafe extern "C" fn(Pcm, c_int, c_int) -> c_int;
 type End = unsafe extern "C" fn(Pcm) -> c_int;
 type Said = unsafe extern "C" fn(c_int) -> *const c_char;
 
-/// The functions of alsa-lib a sound is played with.
+/// The functions of alsa-lib a sound is played with, and what sleeps between them.
 pub(super) struct Alsa {
     pub(super) open: Open,
     pub(super) set_params: SetParams,
@@ -50,6 +51,7 @@ pub(super) struct Alsa {
     pub(super) drop: End,
     pub(super) close: End,
     pub(super) said: Said,
+    pub(super) sleep: fn(Duration),
 }
 
 impl Alsa {
@@ -75,6 +77,7 @@ impl Alsa {
                 drop: transmute::<*mut c_void, End>(find(c"snd_pcm_drop")?),
                 close: transmute::<*mut c_void, End>(find(c"snd_pcm_close")?),
                 said: transmute::<*mut c_void, Said>(find(c"snd_strerror")?),
+                sleep: std::thread::sleep,
             })
         }
     }
@@ -129,25 +132,26 @@ impl Alsa {
             while !left.is_empty() && !stop.load(Ordering::Relaxed) {
                 // SAFETY: the device is open.
                 let ready = unsafe { (self.wait)(pcm, LOOK) };
-                if ready == 0 {
-                    still += LOOK;
-                    if still >= STILL {
-                        return Err(NO_ANSWER.into());
-                    }
-                    continue;
-                }
                 let written = if ready > 0 {
                     // SAFETY: the device is open, and there are as many frames of two samples in `left` as it is told.
                     unsafe { (self.write)(pcm, left.as_ptr().cast(), (left.len() / 2) as c_ulong) }
                 } else {
                     c_long::from(ready)
                 };
-                if written >= 0 {
+                if written > 0 {
                     still = 0;
                     left = &left[(written as usize * 2).min(left.len())..];
                     continue;
                 }
-                if written == -c_long::from(libc::EAGAIN) {
+                if written == 0 || written == -c_long::from(libc::EAGAIN) {
+                    // A plugin's may say it has room, and take nothing: the wait was none, then.
+                    if ready != 0 {
+                        (self.sleep)(Duration::from_millis(LOOK as u64));
+                    }
+                    still += LOOK;
+                    if still >= STILL {
+                        return Err(NO_ANSWER.into());
+                    }
                     continue;
                 }
                 // SAFETY: the device is open.
