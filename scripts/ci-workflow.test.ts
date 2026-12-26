@@ -34,6 +34,36 @@ test("Linux's clippy and test check Gasho and Gasho Canary, under the names the 
   assert.match(linux, /cargo test --locked --features canary/);
 });
 
+// 4rtofl/Gasho.GPUI#915: the test profile inherits dev's, so that dev's variable is the tests' too.
+const LESS_DEBUG = "\n      CARGO_PROFILE_DEV_DEBUG: line-tables-only\n";
+
+test("Linux's and Windows's jobs build the tests with line tables alone for debug info", () => {
+  for (const name of ["linux", "other"]) {
+    const text = job(name);
+    // The job's own env, which rust-cache's key and every cargo of the job read.
+    const env = /\n {4}env:\n(?: {6}.*\n)+/.exec(text)?.[0] ?? "";
+    assert.ok(env.includes(LESS_DEBUG), `${name} has it in its env`);
+    assert.equal(text.match(/CARGO_PROFILE_/g)?.length, 1, `${name} sets no other profile`);
+  }
+});
+
+// 4rtofl/Gasho.GPUI#915: Linux's Rust links with its own lld already.
+test("Windows's job links with Rust's own lld, and no other job of CI has its linker set", () => {
+  const env = /\n {4}env:\n(?: {6}.*\n)+/.exec(job("other"))?.[0] ?? "";
+  assert.ok(env.includes("\n      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld.exe\n"));
+  assert.equal(code("ci.yml").match(/_LINKER\b/g)?.length, 1);
+});
+
+test("No other build has its debug info or its linker set: the release's, macOS's, the web's and a developer's own", () => {
+  const files = fs.readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml") && f !== "ci.yml");
+  assert.ok(files.includes("release-build.yml"));
+  for (const f of files) assert.doesNotMatch(code(f), /CARGO_PROFILE_|CARGO_TARGET_\w+_LINKER|RUSTFLAGS/, f);
+  assert.equal(code("ci.yml").match(/CARGO_PROFILE_/g)?.length, 2, "ci.yml sets it in the two jobs alone");
+  const root = new URL("../", import.meta.url);
+  assert.doesNotMatch(fs.readFileSync(new URL("Cargo.toml", root), "utf8"), /^\[profile\.(?:dev|test)\b/m);
+  for (const f of [".cargo/config.toml", ".cargo/config"]) assert.ok(!fs.existsSync(new URL(f, root)), f);
+});
+
 // 4rtofl/Gasho.GPUI#921: how many of the heavy jobs may run at once, of the 20 the organization has for everything.
 const WINDOWS_CAP = 4;
 const LINUX_CAP = 8;
