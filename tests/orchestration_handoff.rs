@@ -60,7 +60,7 @@ fn what_happened_is_said_with_the_share_used_where_it_is_told() {
     assert_eq!(near.happened(None), "Codex の週の上限が近づいています。");
     assert_eq!(near.reason(None), "Codex の週の上限が近づいていたため");
     let reached = week("reached", json!(100));
-    assert_eq!(reached.happened(None), "Codex の週の上限に達して、作業が止まりました。");
+    assert_eq!(reached.happened(None), "Codex の週の上限に達しました。");
     assert_eq!(reached.reason(None), "Codex の週の上限に達したため");
 }
 
