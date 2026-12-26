@@ -59,11 +59,13 @@ pub(super) struct TableFigure {
     pub(super) id: SharedString,
     pub(super) spec: Value,
     pub(super) animate: bool,
+    /// The OS asks for less motion: the rows do not move to their new order.
+    pub(super) reduced: bool,
     pub(super) texts: Texts,
 }
 
 /// Where the text of the table's cells is picked from with the mouse (its rows are `tr`s, its cells `td`s), but what a
-/// delta's pill and a line's axis say, which EGPUI draws.
+/// line's axis says, which EGPUI draws.
 #[derive(Clone)]
 pub(super) struct Texts {
     pub(super) picks: TextPicks,
@@ -89,24 +91,18 @@ impl RenderOnce for TableFigure {
         // Its cells say where they are drawn to the picks it was made with.
         self.texts.picks.place().hash(&mut hash);
         let key = SharedString::from(format!("{}-{:x}", self.id, hash.finish()));
-        let Self {
-            id,
-            spec,
-            animate,
-            texts,
-        } = self;
-        window.use_keyed_state(key, cx, move |window, cx| table(id, &spec, animate, &texts, window, cx))
+        window.use_keyed_state(key, cx, move |window, cx| table(self, window, cx))
     }
 }
 
-fn table(
-    id: SharedString,
-    spec: &Value,
-    animate: bool,
-    texts: &Texts,
-    window: &mut Window,
-    cx: &mut gpui::Context<DataTable<Row>>,
-) -> DataTable<Row> {
+fn table(figure: TableFigure, window: &mut Window, cx: &mut gpui::Context<DataTable<Row>>) -> DataTable<Row> {
+    let TableFigure {
+        id,
+        spec,
+        animate,
+        reduced,
+        texts,
+    } = figure;
     let block = Format::read(spec.get("format")).unwrap_or_default();
     let columns = spec["columns"].as_array().map(Vec::as_slice).unwrap_or_default();
     let primary = columns.iter().position(|c| c["primary"] == true).unwrap_or(0);
@@ -126,7 +122,7 @@ fn table(
     let columns: Vec<_> = columns
         .iter()
         .enumerate()
-        .map(|(i, c)| column(&id, c, i == primary, &block, animate, texts))
+        .map(|(i, c)| column(&id, c, i == primary, &block, animate, &texts))
         .collect();
     let table = DataTable::new(id, rows, columns, window, cx)
         .selectable(false)
@@ -147,12 +143,13 @@ fn table(
             l.showing = |shown, total| format!("{total} 件中 {shown} 件を表示");
             l.show_more = |n| format!("さらに {n} 件を表示");
         })
-        .default_sort(default_sort(spec))
+        .default_sort(default_sort(&spec))
         .page_size(PAGE)
         // Web's `maxHeight={Infinity}`, its text cells breaking.
         .wrap_rows()
         .density(Density::Compact)
-        .background(BACKGROUND());
+        .background(BACKGROUND())
+        .reduce_motion(reduced);
     match search {
         Some(search) => searched_by(table, search),
         None => table,
@@ -312,7 +309,15 @@ fn column(
             };
             base.align(ColumnAlign::Right).width(ColumnWidth::Px(104.)).cell(
                 move |row: &Row, _: &mut Window, _: &mut App| match row.cells.get(&key).and_then(Value::as_f64) {
-                    Some(v) => DeltaPill::new(v as f32).good_when(good_when).into_any_element(),
+                    Some(v) => {
+                        // `Math.round`, a half up. EGPUI's pill rounds as an `f32`, so what it says is written here.
+                        let change = (v * 10. + 0.5).floor() / 10.;
+                        let text = said(row, format!("{:.1}%", change.abs()));
+                        DeltaPill::new(change as f32)
+                            .good_when(good_when)
+                            .label(move |_| text)
+                            .into_any_element()
+                    }
                     None => empty(row),
                 },
             )
@@ -336,7 +341,7 @@ fn column(
                             .into_any_element(),
                         _ => Sparkline::new(
                             SharedString::from(format!("{table}-{}-{key}", row.id)),
-                            points.iter().map(|&n| n as f32),
+                            from_the_least(&points),
                         )
                         .width(104.)
                         .color(rgb(SERIES[0]))
@@ -354,6 +359,13 @@ fn column(
             },
         ),
     }
+}
+
+/// `numbers` as the `f32`s EGPUI's line takes, each less the least of them: what tells large ones apart is not rounded
+/// away, and the line, drawn from the least to the greatest, is the same.
+fn from_the_least(numbers: &[f64]) -> Vec<f32> {
+    let least = numbers.iter().copied().fold(f64::INFINITY, f64::min);
+    numbers.iter().map(|n| (n - least) as f32).collect()
 }
 
 #[cfg(test)]
@@ -381,6 +393,15 @@ mod tests {
         assert_eq!(found(" ALPHA "), [0]);
         assert_eq!(found("3.5"), [1]);
         assert_eq!(found("null"), [] as [usize; 0]);
+    }
+
+    // 123,456,785, 123,456,786 and 123,456,787 are one `f32`.
+    #[test]
+    fn the_line_of_large_numbers_is_not_flat() {
+        assert_eq!(
+            from_the_least(&[123_456_786., 123_456_785., 123_456_787.]),
+            [1., 0., 2.]
+        );
     }
 
     #[test]

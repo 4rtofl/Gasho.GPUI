@@ -334,7 +334,7 @@ fn skeleton(repo: &str, number: &str, reduced: bool) -> AnyElement {
     .into_any_element()
 }
 
-impl super::markdown_view::Md<'_> {
+impl super::markdown_view::Reply<'_> {
     /// The cards of the numbers of a reply's text: what they hold as the session's screen knows it, and what reads
     /// them once one opens.
     pub(super) fn peeks(&self) -> Peeks {

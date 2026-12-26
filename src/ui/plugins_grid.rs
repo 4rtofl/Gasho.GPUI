@@ -46,7 +46,7 @@ use super::theme::{
     TwText, alpha, border, border_hover,
 };
 use super::undo_toast::UndoToast;
-use super::{Link, Live, Root, Screen};
+use super::{Link, Live, Root, Screen, trial};
 
 /// What an action of the detail does to the screen.
 type RootAct = Rc<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
@@ -936,7 +936,16 @@ pub(super) fn detail(live: &Live, plugins: &Plugins, id: &str, desktop: bool, cx
         return div().into_any_element();
     };
     let state = card_state(e, live, plugins);
-    let body = detail_body(e, catalog, &live.machines.list, &state, &plugins.grid.stops, cx);
+    let settings = trial::plugin_settings(live, cx);
+    let body = detail_body(
+        e,
+        catalog,
+        &live.machines.list,
+        &state,
+        &plugins.grid.stops,
+        settings,
+        cx,
+    );
     // Tab goes round the detail's controls alone, held by its focus.
     let body = match &plugins.grid.detail_focus {
         Some(focus) => body.track_focus(focus),
@@ -965,6 +974,7 @@ fn detail_body(
     machines: &[MachineInfo],
     state: &CardState,
     stops: &Stops,
+    settings: Option<AnyElement>,
     cx: &Context<Root>,
 ) -> Div {
     let info = e.info;
@@ -1078,6 +1088,8 @@ fn detail_body(
                     b.child(machine_states(info, machines))
                 }),
         )
+        // What its own part draws of its settings (plugin API 2).
+        .children(settings)
         .when(to_settings, |b| {
             let id = id.clone();
             b.child(focusable(

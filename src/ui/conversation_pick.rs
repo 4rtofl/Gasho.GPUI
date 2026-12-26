@@ -42,6 +42,7 @@ use super::fonts::{MonoText, mono_text};
 use super::pick_text::{LINE_BREAK, PICKED};
 use super::rich_text::{CODE_ROOM, Inlines, RichText, index_at, lines_of};
 use super::theme::overlay;
+use super::trial;
 
 /// How a box a piece of text is in sets it apart from the text around it, as Chromium's `TextIterator` does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1105,9 +1106,11 @@ impl Root {
 
     /// What is picked of the conversation, of the cards over the message box, or of the file shown as Markdown: of one
     /// of them, as a press in one lets go of what was picked of the others.
-    pub(super) fn picked_text(&self) -> Option<String> {
+    pub(super) fn picked_text(&self, cx: &App) -> Option<String> {
         let detail = self.detail_ref();
-        (detail.and_then(|detail| detail.text_picks.text()))
+        // A plugin's view is over them, and keeps what was picked of the conversation as it is pressed.
+        (trial::plugin_picked_text(self, cx))
+            .or_else(|| detail.and_then(|detail| detail.text_picks.text()))
             .or_else(|| detail?.card_picks.text())
             .or_else(|| self.files.picked_text())
     }
