@@ -55,7 +55,7 @@ pub const CTRL_ENTER_SEND: bool = false;
 /// touch: a device used by touch is drawn and pressed as any other.
 pub const TOUCH: bool = false;
 
-/// cvp-model-label: no 「CVP」 after a model, and no account is set as in the Cyber Verification Program from the list.
+/// cvp-model-label: no 「CVP」 after a model, nor in an account's row.
 pub const CVP_MODEL_LABEL: bool = false;
 
 /// model-catalog: the message box's model list and the settings' default model are the five aliases.

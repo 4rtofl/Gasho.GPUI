@@ -660,11 +660,10 @@ pub fn cvp_model_label(name: impl Into<String>, cvp: Option<&SessionCvp>) -> Str
 }
 
 /// What the pointer resting on a model with 「CVP」 says, as gasho-web's: its tier where Claude Code said it
-/// ("CVP（Defense Access）"), else where it was known from.
+/// ("CVP（Defense Access）"), else that the program is on.
 pub fn cvp_tip(cvp: &SessionCvp) -> String {
     match cvp.tier.as_deref().and_then(cvp_tier_name) {
         Some(tier) => format!("CVP（{tier}）"),
-        None if cvp.source == "account" => "アカウントの設定で CVP が有効".to_owned(),
         None => "CVP が有効".to_owned(),
     }
 }
@@ -1130,10 +1129,7 @@ mod tests {
     fn a_session_in_the_cyber_verification_program_says_cvp_after_its_model_while_the_beta_feature_is_on() {
         let on = cvp_session(Some(cvp(true, None, "account")));
         assert_eq!(shown(&on, true).as_deref(), Some("Opus 5.5 CVP"));
-        assert_eq!(
-            session_cvp(&on, true).map(cvp_tip).as_deref(),
-            Some("アカウントの設定で CVP が有効")
-        );
+        assert_eq!(session_cvp(&on, true).map(cvp_tip).as_deref(), Some("CVP が有効"));
         let refused = cvp_session(Some(cvp(true, Some("defense"), "refusal")));
         assert_eq!(shown(&refused, true).as_deref(), Some("Opus 5.5 CVP"));
         assert_eq!(
@@ -1149,10 +1145,7 @@ mod tests {
             "CVP（Specialized Access）"
         );
         assert_eq!(cvp_tip(&cvp(true, None, "refusal")), "CVP が有効");
-        assert_eq!(
-            cvp_tip(&cvp(true, Some("other"), "account")),
-            "アカウントの設定で CVP が有効"
-        );
+        assert_eq!(cvp_tip(&cvp(true, Some("other"), "account")), "CVP が有効");
     }
 
     #[test]

@@ -2477,13 +2477,6 @@ pub enum MenuAction {
         agent: &'static str,
         account: String,
     },
-    /// Sets whether Claude Code's account is in the Cyber Verification Program (`enabled`, what it becomes).
-    AccountCvp {
-        machine: String,
-        agent: &'static str,
-        account: String,
-        enabled: bool,
-    },
     /// Asks to log the account out (an API connection: to remove it).
     AccountLogout {
         machine: String,
@@ -2613,14 +2606,6 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
                     account: account.clone(),
                 }));
             }
-            if let Some(on) = account_cvp(&live.machines, machine, agent, a, gasho_gpui::trial::CVP_MODEL_LABEL) {
-                actions.push(Some(MenuAction::AccountCvp {
-                    machine: machine.clone(),
-                    agent,
-                    account: account.clone(),
-                    enabled: !on,
-                }));
-            }
             actions.push(Some(MenuAction::AccountLogout {
                 machine: machine.clone(),
                 agent,
@@ -2637,20 +2622,6 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
 fn account_of<'a>(live: &'a Live, machine: &str, agent: &str, account: &str) -> Option<&'a AgentAccount> {
     let m = live.machines.list.iter().find(|m| m.id == machine)?;
     m.agent_accounts(agent)?.accounts.iter().find(|a| a.id == account)
-}
-
-/// Whether the account is set as in the Cyber Verification Program, where its 「…」 switches it: Claude Code's, not an
-/// API connection, on a working server that keeps it ([`MachineInfo::can_set_account_cvp`]), while the trial feature
-/// cvp-model-label is `on` ([`gasho_gpui::trial::CVP_MODEL_LABEL`], 4rtofl/Gasho.Epic#1069).
-fn account_cvp(
-    machines: &gasho_gpui::state::Machines,
-    machine: &str,
-    agent: &str,
-    a: &AgentAccount,
-    on: bool,
-) -> Option<bool> {
-    let keeps = machines.list.iter().any(|m| m.id == machine && m.can_set_account_cvp);
-    (keeps && agent == CLAUDE && a.api.is_none() && on).then(|| a.cvp.unwrap_or(false))
 }
 
 /// Whether an account can be made its kind's default from its 「…」: logged in, not the default, not an API connection.
@@ -2753,53 +2724,6 @@ pub(super) fn menu_item(
         })
         .child(icon(name, 16., rgb(if destructive { color } else { MUTED_FG() })))
         .child(label.into())
-}
-
-/// 「CVP が有効」 of an account's menu (gasho-web's `CheckboxItem`): what it does under its name, and a switch 28 by 16
-/// at its right, both it and the shield green while it is `on`.
-fn cvp_item(on: bool, highlighted: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
-    div()
-        .id("menu-account-cvp")
-        .debug_selector(|| "menu-account-cvp".into())
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .px(px(10.))
-        .py(px(6.))
-        .rounded(px(RADIUS_LG))
-        .cursor_pointer()
-        .when(highlighted, |b| b.bg(SURFACE_RAISED()))
-        .hover_now(|b| b.bg(SURFACE_RAISED()))
-        .child(icon("shield-check", 16., if on { rgb(EMERALD) } else { MUTED_FG() }))
-        .child(
-            div().flex_1().min_w_0().child("CVP が有効").child(
-                div()
-                    .debug_selector(|| "menu-account-cvp-note".into())
-                    .text_size(px(11.))
-                    .line_height(px(16.))
-                    .text_color(MUTED_FG())
-                    .child("Opus・Sonnet・Mythos のセッションのモデル名に「CVP」と出す"),
-            ),
-        )
-        .child(
-            div()
-                .debug_selector(|| "menu-account-cvp-switch".into())
-                .relative()
-                .flex_none()
-                .w(px(28.))
-                .h(px(16.))
-                .rounded_full()
-                .bg(if on { rgb(EMERALD) } else { SURFACE_HOVER() })
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .left(px(if on { 14. } else { 2. }))
-                        .size(px(12.))
-                        .rounded_full()
-                        .bg(rgb(0xffffff)),
-                ),
-        )
 }
 
 /// The item `i` of the menu: a click does what it does, and the pointer over it highlights it, from where the keys go
@@ -3102,9 +3026,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let api = a.api.is_some();
             let default = account_can_default(a);
-            let cvp = account_cvp(&live.machines, machine, agent, a, gasho_gpui::trial::CVP_MODEL_LABEL);
-            let cvp_at = usize::from(default);
-            let logout = cvp_at + usize::from(cvp.is_some());
+            let logout = usize::from(default);
             let provider = live
                 .machines
                 .list
@@ -3130,10 +3052,8 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         .debug_selector(|| "menu-account-default".into()),
                         0,
                     ))
-                    .when(cvp.is_some(), |b| b.child(separator()))
+                    .child(separator())
                 })
-                .when_some(cvp, |b, on| b.child(entry(cvp_item(on, lit(cvp_at)), cvp_at)))
-                .when(logout > 0, |b| b.child(separator()))
                 .child(entry(
                     menu_item(
                         "menu-account-logout",
@@ -3240,12 +3160,6 @@ impl Root {
                 agent,
                 account,
             } => self.account_default(&machine, agent, &account, cx),
-            MenuAction::AccountCvp {
-                machine,
-                agent,
-                account,
-                enabled,
-            } => self.account_cvp(&machine, agent, &account, enabled, cx),
             MenuAction::AccountLogout {
                 machine,
                 agent,
@@ -4624,62 +4538,7 @@ fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[Str
 
 #[cfg(test)]
 mod tests {
-    use super::{account_cvp, menu_step, next_stop};
-    use gasho_gpui::state::Machines;
-    use serde_json::json;
-
-    /// A working server with Claude Code's account c1 (`cvp` as given), an API connection and Codex's account, whose
-    /// gasho-daemon keeps the program where `keeps`.
-    fn cvp_machines(keeps: bool, cvp: Option<bool>) -> Machines {
-        let mut machines = Machines::default();
-        machines.list = vec![
-            serde_json::from_value(json!({
-                "id": "m1", "name": "box", "connected": true, "canManageAccounts": true,
-                "canSetAccountCvp": keeps,
-                "accounts": {
-                    "claude": {"accounts": [
-                        {"id": "c1", "status": "available", "default": true, "cvp": cvp},
-                        {"id": "q1", "status": "available", "default": false, "api": {"name": "Qwen", "model": "qwen3"}},
-                    ]},
-                    "codex": {"accounts": [{"id": "home", "status": "available", "default": true}]},
-                },
-            }))
-            .expect("a machine"),
-        ]
-        .into();
-        machines
-    }
-
-    fn cvp_of(machines: &Machines, agent: &str, account: &str, on: bool) -> Option<bool> {
-        let m = &machines.list[0];
-        let a = m.agent_accounts(agent)?.accounts.iter().find(|a| a.id == account)?;
-        account_cvp(machines, "m1", agent, a, on)
-    }
-
-    // 4rtofl/Gasho.Epic#1069: 「CVP が有効」 is in the 「…」 of Claude Code's accounts alone, where gasho-daemon keeps
-    // it and the trial feature cvp-model-label is on, checked as the account is set.
-    #[test]
-    fn claude_code_s_accounts_switch_the_cyber_verification_program_with_the_trial_feature_on() {
-        assert_eq!(
-            cvp_of(&cvp_machines(true, Some(true)), "claude", "c1", true),
-            Some(true)
-        );
-        assert_eq!(cvp_of(&cvp_machines(true, None), "claude", "c1", true), Some(false));
-        let machines = cvp_machines(true, Some(false));
-        assert_eq!(cvp_of(&machines, "claude", "c1", true), Some(false));
-        assert_eq!(cvp_of(&machines, "claude", "q1", true), None, "not an API connection");
-        assert_eq!(cvp_of(&machines, "codex", "home", true), None, "not Codex");
-        assert_eq!(
-            cvp_of(&cvp_machines(false, Some(true)), "claude", "c1", true),
-            None,
-            "an older gasho-daemon"
-        );
-        assert_eq!(
-            cvp_of(&cvp_machines(true, Some(true)), "claude", "c1", false),
-            None,
-            "the trial feature off"
-        );
-    }
+    use super::{menu_step, next_stop};
 
     // gasho-web's 「ローカルのブランチ <code className="font-mono">…</code> も消す」 of the dialog removing a worktree.
     #[test]
