@@ -461,8 +461,8 @@ fn the_panel_opens_beside_the_sidebar_or_below_its_button_and_closes() {
     assert!(drawn(cx, "repo-add-panel"));
 }
 
-/// The panel goes with the sidebar's list it is in: the window narrowed, or another screen in the list's place, the keys
-/// go on elsewhere.
+/// The panel goes with the sidebar's list it is in: the window narrowed, or the settings opened over it, the keys go on
+/// elsewhere.
 #[test]
 fn the_panel_closes_with_the_list_it_is_in() {
     for narrowed in [true, false] {
@@ -485,7 +485,7 @@ fn the_panel_closes_with_the_list_it_is_in() {
     }
 }
 
-/// The command palette's item opens it however the sidebar is: folded, in the drawer, or the settings in its place.
+/// The command palette's item opens it however the sidebar is: folded, in the drawer, or behind the settings.
 #[test]
 fn the_command_palette_s_item_shows_the_panel_however_the_sidebar_is() {
     for (width, collapsed, route) in [

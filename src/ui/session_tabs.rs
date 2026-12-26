@@ -27,7 +27,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use gasho_gpui::dashboard::waiting_label;
 use gasho_gpui::folders::daemon_at_least;
 use gasho_gpui::hub;
 use gasho_gpui::launch::{account_choices, launch_menu, launch_title};
@@ -58,7 +57,7 @@ use super::parts::RootLayers;
 use super::scrollbar::ScrollbarsExt;
 use super::select::{OnPick, Select, SelectOption};
 use super::sortable::{Mode, Sorter};
-use super::tab_stops::{KeyedExt, Stops, act};
+use super::tab_stops::{KeyedExt, Stop, Stops, act};
 use super::theme::*;
 use super::tooltip;
 use super::touch;
@@ -100,6 +99,21 @@ impl TabSort {
             keyed: None,
             history_opener: None,
         }
+    }
+
+    /// The focus of the control `id` of the row, which the row scrolls into view.
+    pub(super) fn stop(&self, id: impl Into<SharedString>, cx: &App) -> Stop {
+        self.stops.stop_in(id, &self.scroll, cx)
+    }
+
+    /// Scrolls the tab at `at` among what is in the row into view, once as `open` comes to be the one open.
+    pub(super) fn opened(&self, open: (String, String), at: usize) {
+        if self.scrolled_to.borrow().as_ref() == Some(&open) {
+            return;
+        }
+        self.scroll.set_offset(Point::default());
+        self.scroll.scroll_to_item(at);
+        *self.scrolled_to.borrow_mut() = Some(open);
     }
 
     /// The order kept for the worktree `key`.
@@ -229,9 +243,20 @@ fn tab_lists(machine: &MachineInfo, session: &SessionInfo, sort: &TabSort) -> (S
     (key, started, shown)
 }
 
-/// The open session's worktree: its key, its machine, and the sessions Gasho shows in it in the order they started.
+/// A session of the worktree whose tabs show, and its machine: the open one, or, on a plugin's tab, any of those there.
+fn tabbed(live: &Live) -> Option<(&MachineInfo, &SessionInfo)> {
+    let Route::PluginTab { machine, path, .. } = &live.route else {
+        return live.open_session();
+    };
+    let machine = live.machines.list.iter().find(|m| m.id == *machine)?;
+    let session = (machine.sessions.iter())
+        .find(|s| s.managed && machine.lists(s) && s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == path)?;
+    Some((machine, session))
+}
+
+/// The open worktree: its key, its machine, and the sessions Gasho shows in it in the order they started.
 fn worktree_tabs(live: &Live) -> Option<(String, &MachineInfo, Vec<&SessionInfo>)> {
-    let (machine, open) = live.open_session()?;
+    let (machine, open) = tabbed(live)?;
     let (folder, tabs) = worktree_sessions(machine, open);
     Some((worktree::key(&machine.id, folder), machine, tabs))
 }
@@ -284,7 +309,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        let (machine, open) = live.open_session()?;
+        let (machine, open) = tabbed(live)?;
         Some(tab_lists(machine, open, &self.tab_sort))
     }
 
@@ -295,10 +320,15 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        let Some((machine, open)) = live.open_session() else {
+        let Some((machine, _)) = tabbed(live) else {
             return false;
         };
-        let (machine, open) = (machine.id.clone(), open.session_id.clone());
+        let machine = machine.id.clone();
+        // None on a plugin's tab.
+        let open = live
+            .open_session()
+            .map(|(_, s)| s.session_id.clone())
+            .unwrap_or_default();
         let Some(to) = self
             .tab_ids()
             .and_then(|(_, _, shown)| key.pick(&shown.flat(), &open).cloned())
@@ -696,10 +726,11 @@ impl<'a> Unread<'a> {
     }
 }
 
+/// The tabs of the worktree of the session shown, `detail`; none on a plugin's tab.
 #[allow(clippy::too_many_arguments)]
 pub fn render_tabs(
     live: &Live,
-    detail: &Detail,
+    detail: Option<&Detail>,
     sort: &TabSort,
     // The header's toggle, with whether the header is open; none while the window is narrow, whose top bar has it.
     toggle: Option<bool>,
@@ -709,7 +740,9 @@ pub fn render_tabs(
     room: bool,
     narrow: bool,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> gpui::Div {
+    let open_id = detail.map_or("", |detail| detail.transcript.session_id.as_str());
+    let hidden = super::trial::hides_session_tabs(live);
     let (machine, worktree, sessions, reactions) = if let Some((key, machine, tabs)) = worktree_tabs(live) {
         let unread = Unread::of(&live.machines);
         let kind_of = tab_kind();
@@ -730,20 +763,17 @@ pub fn render_tabs(
                 tabs.into_iter().map(move |s| (list.clone(), s))
             })
             .collect();
+        // The sidebar lists the sessions of a plugin's categories instead.
+        let tabs = if hidden { Vec::new() } else { tabs };
         let mut hasher = DefaultHasher::new();
         for (_, s) in &tabs {
             s.session_id.hash(&mut hasher);
         }
         let generation = hasher.finish();
-        let open = (machine.id.clone(), detail.transcript.session_id.clone());
-        if sort.scrolled_to.borrow().as_ref() != Some(&open)
-            && let Some((i, (list, _))) = tabs.iter().enumerate().find(|(_, (_, s))| s.session_id == open.1)
-        {
-            sort.scroll.set_offset(Point::default());
+        if let Some((i, (list, _))) = tabs.iter().enumerate().find(|(_, (_, s))| s.session_id == open_id) {
             // After the past conversations' button, and those of a Reaction after "+" and their line too.
             let before = if list.kind == TabKind::Reaction { 3 } else { 1 };
-            sort.scroll.scroll_to_item(i + before);
-            *sort.scrolled_to.borrow_mut() = Some(open);
+            sort.opened((machine.id.clone(), open_id.to_owned()), i + before);
         }
         let (sessions, reactions): (Vec<_>, Vec<_>) = tabs
             .into_iter()
@@ -753,7 +783,7 @@ pub fn render_tabs(
                 let tab = render_tab(
                     machine,
                     s,
-                    s.session_id == detail.transcript.session_id,
+                    s.session_id == open_id,
                     live,
                     &unread,
                     sort,
@@ -782,13 +812,7 @@ pub fn render_tabs(
                     MouseButton::Left,
                     cx.listener(move |this, event: &MouseDownEvent, _, _| this.press_tab(&pressed, event.position)),
                 )
-                .children(super::trial::tab_bubble(
-                    live,
-                    &detail.transcript.session_id,
-                    &machine.id,
-                    &id,
-                    cx,
-                ));
+                .children(super::trial::tab_bubble(live, open_id, &machine.id, &id, cx));
                 let kind = list.kind;
                 (kind, sort.sort.item(list, id, generation, tab).into_any_element())
             })
@@ -802,7 +826,7 @@ pub fn render_tabs(
         live,
         machine,
         worktree,
-        &detail.history,
+        detail.map_or(&live.worktree_history, |detail| &detail.history),
         popover,
         Tabbed { sessions, reactions },
         sort,
@@ -876,6 +900,7 @@ pub(super) fn header_toggle(
         .button_outline()
 }
 
+/// The tabs over a worktree's page, or over a plugin's view of it.
 pub(super) fn render_worktree_tabs(
     live: &Live,
     machine: &MachineInfo,
@@ -884,9 +909,15 @@ pub(super) fn render_worktree_tabs(
     layers: RootLayers,
     narrow: bool,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> gpui::Div {
+    let room = super::window_controls::shown();
     let worktree = match &live.route {
-        Route::Worktree { machine, path } => Some(worktree::key(machine, path)),
+        Route::PluginTab { .. } if tabbed(live).is_some() => {
+            return render_tabs(live, None, sort, None, popover, layers, room, narrow, cx);
+        }
+        Route::Worktree { machine, path } | Route::PluginTab { machine, path, .. } => {
+            Some(worktree::key(machine, path))
+        }
         _ => None,
     };
     tab_bar(
@@ -899,7 +930,7 @@ pub(super) fn render_worktree_tabs(
         sort,
         false,
         layers,
-        super::window_controls::shown(),
+        room,
         narrow,
         cx,
     )
@@ -931,8 +962,16 @@ fn tab_bar(
     narrow: bool,
     cx: &Context<Root>,
 ) -> gpui::Div {
-    let scroll = scrolls.then_some(&sort.scroll);
-    let stop = |id: &'static str| sort.stops.stop_in(id, &sort.scroll, cx);
+    let hidden = super::trial::hides_session_tabs(live);
+    // The past conversations' button and "+", the tabs, and the line before a Reaction's.
+    let before = 1
+        + usize::from(!hidden)
+        + tabbed.sessions.len()
+        + tabbed.reactions.len()
+        + usize::from(!tabbed.reactions.is_empty());
+    let plugins = super::trial::plugin_tabs(live, sort, before, cx);
+    let scroll = (scrolls || !plugins.is_empty()).then_some(&sort.scroll);
+    let stop = |id: &'static str| sort.stop(id, cx);
     let launching = live.tab_launching();
     let can_launch = !launching && machine.is_some_and(|m| m.connected && m.can_launch);
     // A past conversation opens again as a session started (gasho-web's `SessionHistory`: `canResume && canLaunch`).
@@ -941,7 +980,7 @@ fn tab_bar(
     let history_open = popover == Some(Popover::History);
     // The worktree's folder: its past conversations in folders inside it say where, from it.
     let folder = match &live.route {
-        Route::Worktree { path, .. } => Some(path.clone()),
+        Route::Worktree { path, .. } | Route::PluginTab { path, .. } => Some(path.clone()),
         _ => live
             .open_session()
             .map(|(_, s)| s.worktree.as_ref().map_or(&s.cwd, |w| &w.path).clone()),
@@ -1028,7 +1067,7 @@ fn tab_bar(
                 }),
         )
         .children(tabbed.sessions)
-        .child(launch)
+        .children((!hidden).then_some(launch))
         // `before:my-2 before:mr-1 before:w-px before:bg-border`.
         .when(!tabbed.reactions.is_empty(), |b| {
             b.child(
@@ -1042,6 +1081,7 @@ fn tab_bar(
             )
         })
         .children(tabbed.reactions)
+        .children(plugins)
         .when_some(live.tab_launch_error.clone(), |b, error| {
             b.child(
                 div()
@@ -1169,7 +1209,7 @@ fn render_tab(
     let (close_m, close_s) = (machine.id.clone(), session.session_id.clone());
     let keyed = (machine.id.clone(), session.session_id.clone());
     let (open_key, close_key) = (keyed.clone(), keyed);
-    let stop = |part: &str| (sort.stops).stop_in(format!("{part}-{}", session.session_id), &sort.scroll, cx);
+    let stop = |part: &str| sort.stop(format!("{part}-{}", session.session_id), cx);
     let close_stop = stop("tab-close");
     // Removed at once, it spins until it is gone, as bright as it was. Another tab's removal does not wait for it.
     let removing = live.tab_removing(&machine.id, &session.session_id);
@@ -1374,7 +1414,7 @@ fn render_tab(
 
 /// The account a session runs with, when it is not its agent's default and the agent's accounts are picked here
 /// (gasho-web's `otherAccount`).
-fn other_account<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a AgentAccount> {
+pub(super) fn other_account<'a>(machine: &'a MachineInfo, session: &SessionInfo) -> Option<&'a AgentAccount> {
     machine
         .session_account(session)
         .filter(|_| machine.can_pick(session.agent()))
@@ -1857,52 +1897,48 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                                 ))
                             })
                             .when(!narrow, |b| {
-                                b.child(status_badge("header-ping", &live.machines, machine, session, over))
+                                b.children(status_badge("header-ping", &live.machines, machine, session, over).map(
+                                    |state| div().debug_selector(|| "header-state".into()).flex_none().child(state),
+                                ))
                             }),
                     )
                 }),
         )
         .when_some(open, |b, (machine, session)| {
-            b.child(render_meta(
+            let meta = render_meta(machine, session, view.panel, view.popover == Some(Popover::Repos), cx);
+            b.child(meta.children(super::trial::plugin_buttons(
+                live,
                 machine,
-                session,
                 view.panel,
-                view.popover == Some(Popover::Repos),
+                &view.tabs.stops,
                 cx,
-            ))
+            )))
         })
 }
 
-/// The state of the session (gasho-web's `SessionState`): its `StatusBadge`, or "オフライン" while its working server is
-/// not connected.
+/// The state of the session over its conversation (gasho-web's `SessionState`): its `StatusBadge`. None while it waits
+/// for an answer, which the panel over the message box, its tab, the sidebar and its activity say, nor while its working
+/// server is offline, which the conversation says (4rtofl/Gasho.Epic#1751).
 pub(super) fn status_badge(
     id: &'static str,
     machines: &Machines,
     machine: &MachineInfo,
     session: &SessionInfo,
     over: &Slots,
-) -> AnyElement {
-    if !machine.connected {
-        return div()
-            .flex_none()
-            .whitespace_nowrap()
-            .tw_text_xs()
-            .text_color(MUTED_FG())
-            .child("オフライン")
-            .into_any_element();
-    }
-    badge::status_badge(id, session, machines.stopped_by_error(machine, session), over)
+) -> Option<AnyElement> {
+    (machine.connected && shown_status(session) != SessionStatus::Waiting)
+        .then(|| badge::status_badge(id, session, machines.stopped_by_error(machine, session), over))
 }
 
-/// What the session is in, under its name (gasho-web's line of the header): why it waits, its repositories, or its
-/// repository and branch, its files, its pull requests, when it was last used, its cost.
+/// What the session is in, under its name (gasho-web's line of the header): its repositories, or its repository and
+/// branch, its files, its pull requests, when it was last used, its cost.
 fn render_meta(
     machine: &MachineInfo,
     session: &SessionInfo,
     panel: &SidePanel,
     repos_open: bool,
     cx: &Context<Root>,
-) -> impl IntoElement + use<> {
+) -> gpui::Div {
     // On a device used by touch, one longer than the window is cut at its edge.
     let cut = touch::on();
     let item = || {
@@ -1961,15 +1997,6 @@ fn render_meta(
         .gap_y_1()
         .tw_text_xs()
         .text_color(MUTED_FG())
-        .when(session.status == SessionStatus::Waiting, |b| {
-            b.child(
-                div()
-                    .debug_selector(|| "meta-waiting".into())
-                    .when(cut, |b| b.max_w_full())
-                    .text_color(rgb(AMBER_400))
-                    .child(waiting_label(session.waiting_for.as_deref()).unwrap_or_else(|| "確認待ち".into())),
-            )
-        })
         .map(|b| {
             if several {
                 b.child(repo_picker(&session.repos, repos_open, cx)).child(

@@ -164,7 +164,7 @@ fn tab_comes_to_the_buttons_that_start_a_chat(app: &mut TestAppContext) {
     tab_to(&root, cx, "chat:chat-settings");
     press_and_let_go(&root, cx, "enter");
     root.update(cx, |root, _| {
-        assert!(matches!(root.chat_live().unwrap().route, Route::Settings));
+        assert!(trial::settings_shown(root));
     });
 }
 

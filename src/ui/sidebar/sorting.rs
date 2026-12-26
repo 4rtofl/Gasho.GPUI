@@ -16,7 +16,7 @@ use gasho_gpui::worktree::{self, Row};
 use gpui::{App, Context, KeyDownEvent, Pixels, Point, Window};
 
 use super::super::sortable::{Dropped, moved, previewed};
-use super::super::{Placing, Refused, Root, Screen, sort_key};
+use super::super::{Placing, Refused, Root, Screen, sort_key, trial};
 use super::List;
 
 /// A list of the sidebar whose items are dragged into another order.
@@ -44,7 +44,7 @@ impl SortList {
 const HEADING: &str = "\u{1e}heading\u{1e}";
 
 /// The id of the heading of the category `id` in [`SortList::Moving`].
-pub(super) fn heading_id(id: &str) -> String {
+pub(in crate::ui) fn heading_id(id: &str) -> String {
     format!("{HEADING}{id}")
 }
 
@@ -178,7 +178,7 @@ impl<'a> List<'a> {
 
 /// The ids of the categories after a drop in [`SortList::Moving`], with the keys of their rows, by heading (gasho-web's
 /// `itemsByGroup`): a row before the first heading stays in its own, `home`.
-fn items_by_group(order: &[String], home: impl Fn(&str) -> Option<String>) -> Vec<(String, Vec<String>)> {
+pub(super) fn items_by_group(order: &[String], home: impl Fn(&str) -> Option<String>) -> Vec<(String, Vec<String>)> {
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
     let mut current: Option<usize> = None;
     for id in order {
@@ -200,7 +200,7 @@ fn items_by_group(order: &[String], home: impl Fn(&str) -> Option<String>) -> Ve
 
 /// What a drop in [`SortList::Moving`] did (gasho-web's `GroupDrop`).
 #[derive(Debug, PartialEq)]
-enum GroupDrop {
+pub(super) enum GroupDrop {
     /// The row `key` went from the category `from` to `to`, whose rows are then `keys`.
     Move {
         key: String,
@@ -213,7 +213,7 @@ enum GroupDrop {
 }
 
 /// `before`: the categories with their rows before the drop; `after`: after it ([`items_by_group`]).
-fn group_drop(before: &[(String, Vec<String>)], after: &[(String, Vec<String>)]) -> Option<GroupDrop> {
+pub(super) fn group_drop(before: &[(String, Vec<String>)], after: &[(String, Vec<String>)]) -> Option<GroupDrop> {
     let home: HashMap<&str, &str> = before
         .iter()
         .flat_map(|(g, keys)| keys.iter().map(move |k| (k.as_str(), g.as_str())))
@@ -284,7 +284,7 @@ fn moves_of_drop(
 
 /// `saved` once the rows of the category `id` were put in the order `keys` (gasho-web's `withSessionOrder`): those of at
 /// most [`MAX_SAVED_CATEGORIES`] categories are kept, those of categories not among `current` going first.
-fn with_rows(saved: &mut BTreeMap<String, Vec<String>>, id: &str, keys: Vec<String>, current: &[String]) {
+pub(super) fn with_rows(saved: &mut BTreeMap<String, Vec<String>>, id: &str, keys: Vec<String>, current: &[String]) {
     let kept = worktree::remember_order(keys, saved.get(id).map_or(&[][..], Vec::as_slice));
     saved.insert(id.to_owned(), kept);
     while saved.len() > MAX_SAVED_CATEGORIES {
@@ -314,6 +314,9 @@ fn move_held(held: &mut [grouping::Held], key: &str, to: &str, index: usize) {
 impl Root {
     /// The ids of the items of `list` as the sidebar shows them while nothing is dragged.
     fn sort_ids(&self, list: &SortList) -> Vec<String> {
+        if let Some(ids) = trial::plugin_list_ids(self, list) {
+            return ids;
+        }
         let Screen::Connected(live) = &self.screen else {
             return Vec::new();
         };
@@ -415,6 +418,9 @@ impl Root {
 
     /// Puts the items of `list` in the order `next`.
     pub(super) fn reorder(&mut self, list: SortList, next: Vec<String>, cx: &mut Context<Self>) {
+        let Some(next) = trial::reorder_plugin_list(self, &list, next, cx) else {
+            return;
+        };
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -590,6 +596,7 @@ impl Root {
     /// and is the latest once it is let go. The time a worktree was used last changes as Claude works, and its row
     /// would move away from under the pointer; in a grouping, its category changes too.
     pub(super) fn hold_list(&mut self, on: bool) {
+        trial::hold_plugin_list(self, on);
         if on == self.sidebar.held.is_some() {
             return;
         }

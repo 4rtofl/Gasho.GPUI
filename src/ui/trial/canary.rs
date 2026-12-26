@@ -23,10 +23,11 @@ use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{self, Page, Settings, item_look, themes};
+use super::super::settings::{self, Page, Settings, item_look, modal, themes};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
-    Detail, Launcher, Live, Root, SidebarState, dialogs, question_bubble, scheduled, slash_commands, week_pace,
+    Detail, Launcher, Live, Root, Route, SidebarState, dialogs, question_bubble, scheduled, slash_commands, touch,
+    week_pace,
 };
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
@@ -43,23 +44,17 @@ pub(in crate::ui) fn plus_items(live: &Live) -> Vec<PlusItem> {
 
 /// Whether the session's messages kept to send later, or the time picked for the one written, are over the box
 /// (scheduled-messages).
-pub(in crate::ui) fn scheduled_over_box(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    carded: bool,
-) -> bool {
-    scheduled::shown(machine, session, detail, carded)
+pub(in crate::ui) fn scheduled_over_box(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+    scheduled::shown(machine, session, detail)
 }
 
 pub(in crate::ui) fn scheduled_messages(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
-    carded: bool,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    scheduled::render(machine, session, detail, carded, cx)
+    scheduled::render(machine, session, detail, cx)
 }
 
 /// What the tab of the session `session_id` of `machine` holds on the page of the session `page`: the bubble
@@ -96,10 +91,10 @@ pub(in crate::ui) fn take_command(root: &mut Root, window: &mut Window, cx: &mut
 /// those that follow).
 pub(in crate::ui) const REGISTER_HINT: &str = "サイドバーの「リポジトリを追加」から、このフォルダーを登録できます。";
 
-/// The button beside the worktrees' title that brings a repository in: 「リポジトリを追加」, with its panel. `ordered`: the
-/// button that puts the order back is at its right.
-pub(in crate::ui) fn repo_button(root: &Root, live: &Live, ordered: bool, cx: &Context<Root>) -> AnyElement {
-    add_repo::button(root, live, ordered, cx)
+/// The button beside the worktrees' title that brings a repository in: 「リポジトリを追加」, with its panel. `beside`: how
+/// many buttons are at its right.
+pub(in crate::ui) fn repo_button(root: &Root, live: &Live, beside: usize, cx: &Context<Root>) -> AnyElement {
+    add_repo::button(root, live, beside, cx)
 }
 
 /// The filter's menu has no 「リポジトリを登録・解除…」: the panel is beside it.
@@ -298,4 +293,59 @@ pub(in crate::ui) fn cancel_candidate_drag(root: &mut Root, cx: &mut Context<Roo
 
 pub(in crate::ui) fn candidates_sorting_frame(root: &mut Root, window: &mut Window, cx: &App) {
     root.candidates_sorting_frame(window, cx);
+}
+
+/// The settings are in a dialog over the screen they are opened from (settings-modal, 4rtofl/Gasho.Epic#1143), a line
+/// between their sections…
+pub(in crate::ui) const SETTINGS_MODAL: bool = true;
+
+/// …so that no screen is gone to for them (true), and going to another closes them…
+pub(in crate::ui) fn go_over(root: &mut Root, route: &Route, cx: &mut Context<Root>) -> bool {
+    root.go_over(route, cx)
+}
+
+pub(in crate::ui) fn settings_shown(root: &Root) -> bool {
+    root.settings_modal_open()
+}
+
+/// Whether they fill the window, their categories and what those hold taking turns.
+pub(in crate::ui) fn settings_narrow(sidebar: &SidebarState) -> bool {
+    sidebar.narrow || touch::on()
+}
+
+/// …while they are open, the screen under them has neither the keys nor the mouse…
+pub(in crate::ui) fn settings_modal_open(root: &Root) -> bool {
+    root.settings_modal_open()
+}
+
+pub(in crate::ui) fn sync_settings_modal(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    root.sync_settings_modal(window, cx);
+}
+
+/// …Esc closing them, and Tab staying in them.
+pub(in crate::ui) fn escape_settings_modal(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.escape_settings_modal(window, cx)
+}
+
+pub(in crate::ui) fn tab_settings_modal(
+    root: &mut Root,
+    back: bool,
+    window: &mut Window,
+    cx: &mut Context<Root>,
+) -> bool {
+    root.tab_settings_modal(back, window, cx)
+}
+
+pub(in crate::ui) fn settings_modal(root: &Root, live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
+    modal::render(root, live, cx)
+}
+
+/// Among them, what the agents' new sessions start with is in one category…
+pub(in crate::ui) fn default_sections(page: &Page, cx: &Context<Root>) -> Vec<Div> {
+    modal::defaults::sections(page, cx)
+}
+
+/// …whose list of models takes the keys while it is open.
+pub(in crate::ui) fn model_picker_key(root: &mut Root, key: &str, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.model_picker_key(key, window, cx)
 }

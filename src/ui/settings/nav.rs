@@ -28,11 +28,11 @@ use super::super::theme::{
     EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
     SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600,
 };
-use super::super::touch;
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
+use super::super::{touch, trial};
 use super::{
-    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_model_name, offers, scrolled_page, sections,
-    shows_default_agent,
+    EFFORTS, Page, agent_effort_name, agent_efforts, agent_models, default_catalog, default_model_name, offers,
+    scrolled_page, sections, shows_default_agent,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,9 +46,11 @@ pub(in crate::ui) enum Category {
     Sidebar,
     Plugins,
     About,
-    /// Last, though listed first: a category's controls are known by its number here.
+    /// After the others, though listed first: a category's controls are known by its number here.
     General,
-    /// Gasho Canary's alone (the trial feature orchestration), and after the last for the same reason.
+    /// The agents' in one ([`Category::listed`]).
+    Defaults,
+    /// Gasho Canary's alone (the trial feature orchestration), and after the last for the reason above.
     Orchestration,
 }
 
@@ -59,6 +61,15 @@ impl Category {
             CODEX => Self::Codex,
             QWEN => Self::Qwen,
             _ => Self::Antigravity,
+        }
+    }
+
+    /// The category its settings are listed in: the agents' are in one in the dialog the settings are in
+    /// ([`trial::SETTINGS_MODAL`]).
+    fn listed(self) -> Self {
+        match self {
+            Self::Claude | Self::Codex | Self::Antigravity | Self::Qwen if trial::SETTINGS_MODAL => Self::Defaults,
+            _ => self,
         }
     }
 
@@ -73,6 +84,8 @@ impl Category {
             Self::Codex => "既定のエージェント モデル Effort",
             Self::Antigravity => "既定のエージェント モデル Effort",
             Self::Qwen => "既定のエージェント モデル Effort 思考なし",
+            // Found by the agents' rows too (`Row::words`).
+            Self::Defaults => "既定のエージェント モデル Effort 価格",
             Self::Sidebar => {
                 "worktree の見出し 手で決めた状態 サイドバーの項目 並べ替え その他のツール はじめの並びに戻す"
             }
@@ -104,7 +117,7 @@ const GROUPS: [(Option<&str>, &[Category]); 5] = [
         Some(AGENTS_HEADING),
         &[Category::Claude, Category::Codex, Category::Antigravity, Category::Qwen],
     ),
-    (None, &[Category::Orchestration]),
+    (Some("エージェント"), &[Category::Defaults, Category::Orchestration]),
     (None, &[Category::Sidebar, Category::Plugins]),
     (None, &[Category::About]),
 ];
@@ -112,8 +125,8 @@ const GROUPS: [(Option<&str>, &[Category]); 5] = [
 /// A category as listed.
 pub(super) struct Row {
     pub(super) id: Category,
-    name: &'static str,
-    icon: &'static str,
+    pub(super) name: &'static str,
+    pub(super) icon: &'static str,
     /// The color of its icon's tile.
     tile: u32,
     /// What it is set to now: its row's second line.
@@ -149,20 +162,15 @@ impl Nav {
 
     /// The category shown: the one picked when it is listed, otherwise the first on a wide window and none (the list)
     /// on a narrow one, as gasho-web's `shownCategory`.
-    fn shown<'a>(&self, rows: &'a [Row], narrow: bool) -> Option<&'a Row> {
+    pub(super) fn shown<'a>(&self, rows: &'a [Row], narrow: bool) -> Option<&'a Row> {
         rows.iter()
-            .find(|row| Some(row.id) == self.category)
+            .find(|row| Some(row.id) == self.category.map(Category::listed))
             .or_else(|| rows.first().filter(|_| !narrow))
     }
 }
 
 /// The categories shown, in their order: those whose settings this Gasho server and its working servers have.
 pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_enter_send: bool) -> Vec<Row> {
-    let server = live.machines.server.as_ref();
-    let machines = &live.machines.list;
-    let default_agent = server
-        .and_then(|s| s.default_agent.as_deref())
-        .filter(|_| shows_default_agent(live));
     // It has only 「Ctrl+Enter で送信する」, so it is there only where the trial feature ctrl-enter-send is Gasho's, and
     // not on a device used by touch, whose return key always breaks the line.
     let general = (gasho_gpui::trial::CTRL_ENTER_SEND && !touch::on()).then(|| Row {
@@ -199,6 +207,81 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
             words: String::new(),
         },
     ]);
+    let agents = agent_rows(live);
+    if trial::SETTINGS_MODAL {
+        rows.extend(defaults_row(&agents, live));
+    } else {
+        rows.extend(agents);
+    }
+    rows.extend(trial::orchestration_summary(live).map(|value| Row {
+        id: Category::Orchestration,
+        name: "オーケストレーション",
+        icon: "workflow",
+        tile: TEAL_700,
+        value,
+        default: false,
+        words: String::new(),
+    }));
+    let items = super::items::summary(live);
+    if items.is_some() || headings(live).is_some() {
+        let value = match (items, headings(live)) {
+            (Some(items), _) => items,
+            (None, Some([])) => "worktree の見出し なし".to_owned(),
+            (None, Some(headings)) => format!("worktree の見出し {} 個", headings.len()),
+            (None, None) => String::new(),
+        };
+        rows.push(Row {
+            id: Category::Sidebar,
+            name: "サイドバー",
+            icon: "panel-left",
+            tile: VIOLET_600,
+            value,
+            default: false,
+            words: if trial::ITEM_LOOK {
+                "サイドバーの項目の表示 名前も出す アイコンだけ タイル".to_owned()
+            } else {
+                String::new()
+            },
+        });
+    }
+    let plugins = super::super::plugins::with_settings(live);
+    if !plugins.is_empty() {
+        rows.push(Row {
+            id: Category::Plugins,
+            name: "プラグイン",
+            icon: "puzzle",
+            tile: FUCHSIA_700,
+            value: plugins.iter().map(|p| p.name()).collect::<Vec<_>>().join("・"),
+            default: false,
+            words: plugins
+                .iter()
+                .flat_map(|p| {
+                    std::iter::once(p.name()).chain(p.manifest.settings.iter().map(|(_, s)| s.label.as_str()))
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+        });
+    }
+    rows.push(Row {
+        id: Category::About,
+        name: "バージョン",
+        icon: "info",
+        tile: NEUTRAL_600,
+        value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
+        default: false,
+        words: String::new(),
+    });
+    rows
+}
+
+/// The rows of the agents' categories: Claude Code's, and those of the agents some working server can start.
+pub(super) fn agent_rows(live: &Live) -> Vec<Row> {
+    let server = live.machines.server.as_ref();
+    let machines = &live.machines.list;
+    let default_agent = server
+        .and_then(|s| s.default_agent.as_deref())
+        .filter(|_| shows_default_agent(live));
+    let mut rows = Vec::new();
     if let Some(server) = server {
         let model = default_model_name(machines, server.default_model.as_deref());
         let effort = EFFORTS
@@ -248,65 +331,36 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
                 }),
         );
     }
-    rows.extend(super::super::trial::orchestration_summary(live).map(|value| Row {
-        id: Category::Orchestration,
-        name: "オーケストレーション",
-        icon: "workflow",
-        tile: TEAL_700,
-        value,
-        default: false,
-        words: String::new(),
-    }));
-    let items = super::items::summary(live);
-    if items.is_some() || headings(live).is_some() {
-        let value = match (items, headings(live)) {
-            (Some(items), _) => items,
-            (None, Some([])) => "worktree の見出し なし".to_owned(),
-            (None, Some(headings)) => format!("worktree の見出し {} 個", headings.len()),
-            (None, None) => String::new(),
-        };
-        rows.push(Row {
-            id: Category::Sidebar,
-            name: "サイドバー",
-            icon: "panel-left",
-            tile: VIOLET_600,
-            value,
-            default: false,
-            words: if super::super::trial::ITEM_LOOK {
-                "サイドバーの項目の表示 名前も出す アイコンだけ タイル".to_owned()
-            } else {
-                String::new()
-            },
-        });
-    }
-    let plugins = super::super::plugins::with_settings(live);
-    if !plugins.is_empty() {
-        rows.push(Row {
-            id: Category::Plugins,
-            name: "プラグイン",
-            icon: "puzzle",
-            tile: FUCHSIA_700,
-            value: plugins.iter().map(|p| p.name()).collect::<Vec<_>>().join("・"),
-            default: false,
-            words: plugins
-                .iter()
-                .flat_map(|p| {
-                    std::iter::once(p.name()).chain(p.manifest.settings.iter().map(|(_, s)| s.label.as_str()))
-                })
-                .collect::<Vec<_>>()
-                .join(" "),
-        });
-    }
-    rows.push(Row {
-        id: Category::About,
-        name: "バージョン",
-        icon: "info",
-        tile: NEUTRAL_600,
-        value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
-        default: false,
-        words: String::new(),
-    });
     rows
+}
+
+/// 「既定」, in the place of `agents`, their rows: found by all these are, and by the names of the models to pick. None
+/// where they are none.
+fn defaults_row(agents: &[Row], live: &Live) -> Option<Row> {
+    if agents.is_empty() {
+        return None;
+    }
+    let machines = &live.machines.list;
+    let words = (agents.iter())
+        .flat_map(|row| [row.name, &row.value, row.id.words()].map(str::to_owned))
+        .chain(default_catalog(machines).into_iter().flatten().map(|m| m.display_name))
+        .chain(
+            (OTHER_AGENTS.into_iter())
+                .filter(|agent| offers(machines, agent))
+                .flat_map(|agent| agent_models(machines, agent))
+                .map(|m| m.name.clone()),
+        )
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(Row {
+        id: Category::Defaults,
+        name: "既定",
+        icon: "bot",
+        tile: ORANGE_700,
+        value: String::new(),
+        default: false,
+        words,
+    })
 }
 
 /// What a row says of an agent's default model and effort level: both its own, the agent's own default.
@@ -381,14 +435,14 @@ fn matches_query(query: &str, texts: &[&str]) -> bool {
 }
 
 /// The categories found by `query`: by their names, what they are set to, and their settings' names.
-fn search<'a>(rows: &'a [Row], query: &str) -> Vec<&'a Row> {
+pub(super) fn search<'a>(rows: &'a [Row], query: &str) -> Vec<&'a Row> {
     rows.iter()
         .filter(|row| matches_query(query, &[row.name, &row.value, row.id.words(), &row.words]))
         .collect()
 }
 
 /// The categories in the groups they are listed in; one group while searched for.
-fn groups<'a>(found: &[&'a Row], searching: bool) -> Vec<(Option<&'static str>, Vec<&'a Row>)> {
+pub(super) fn groups<'a>(found: &[&'a Row], searching: bool) -> Vec<(Option<&'static str>, Vec<&'a Row>)> {
     if searching {
         return vec![(None, found.to_vec())];
     }
@@ -404,18 +458,18 @@ fn groups<'a>(found: &[&'a Row], searching: bool) -> Vec<(Option<&'static str>, 
         .collect()
 }
 
-fn query(inputs: &[Entity<TextInput>], cx: &App) -> String {
+pub(super) fn query(inputs: &[Entity<TextInput>], cx: &App) -> String {
     inputs[SETTINGS_QUERY].read(cx).text().to_owned()
 }
 
 impl Root {
-    fn pick_settings_category(&mut self, category: Category, cx: &mut Context<Self>) {
+    pub(super) fn pick_settings_category(&mut self, category: Category, cx: &mut Context<Self>) {
         self.settings.nav.category = Some(category);
         cx.notify();
     }
 
     /// From a category's sections back to the list, on a narrow window.
-    fn settings_list(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn settings_list(&mut self, cx: &mut Context<Self>) {
         self.settings.nav.category = None;
         cx.notify();
     }
@@ -439,14 +493,16 @@ impl Root {
     }
 
     /// The fields the settings screen shows, in Tab order: 「設定を探す」 while it is shown (in the sidebar on a wide
-    /// window, over the list on a narrow one) and the headings' while their category is.
+    /// window, or in the dialog the settings are in, over the list on a narrow one) and the headings' while their
+    /// category is.
     pub(in crate::ui) fn settings_fields(&self, live: &Live) -> &'static [usize] {
         let rows = categories(live, self.chat_text_size, &self.notify, self.ctrl_enter_send);
-        let shown = self.settings.nav.shown(&rows, self.sidebar.narrow);
-        let search = if self.sidebar.narrow {
+        let narrow = trial::settings_narrow(&self.sidebar);
+        let shown = self.settings.nav.shown(&rows, narrow);
+        let search = if narrow {
             shown.is_none()
         } else {
-            !self.sidebar.collapsed
+            trial::SETTINGS_MODAL || !self.sidebar.collapsed
         };
         let headings = shown.is_some_and(|row| row.id == Category::Sidebar) && headings(live).is_some();
         match (search, headings, self.settings.renaming.is_some()) {
@@ -583,7 +639,7 @@ fn list_row(row: &Row, page: &Page, cx: &Context<Root>) -> AnyElement {
 }
 
 /// The stop of the category `id`, in the list and in the sidebar.
-fn category_stop(id: Category) -> String {
+pub(super) fn category_stop(id: Category) -> String {
     format!("settings-category-{}", id as usize)
 }
 
@@ -774,7 +830,7 @@ fn tile(row: &Row, size: f32, glyph: f32) -> Div {
         .child(icon(row.icon, glyph, rgb(0xffffff)))
 }
 
-fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> SearchBar {
+pub(super) fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> SearchBar {
     search_bar(
         "settings-search",
         &inputs[SETTINGS_QUERY],
@@ -786,7 +842,7 @@ fn search_field(inputs: &[Entity<TextInput>], cx: &Context<Root>) -> SearchBar {
     )
 }
 
-fn none_found() -> Div {
+pub(super) fn none_found() -> Div {
     div()
         .tw_text_xs()
         .text_color(MUTED_FG())
@@ -795,7 +851,7 @@ fn none_found() -> Div {
 
 /// A link back, over a page: to the list (「設定」) or to the screen the settings were opened from (「戻る」), a button
 /// the keys come to by `focus` that does `back` (gasho-web's `button`).
-fn back(
+pub(super) fn back(
     id: &'static str,
     label: &'static str,
     focus: &FocusHandle,
@@ -805,6 +861,7 @@ fn back(
     div().flex().child(pressable(
         div()
             .id(id)
+            .debug_selector(move || id.to_owned())
             .flex()
             .items_center()
             .gap_1()
@@ -917,7 +974,8 @@ mod tests {
         assert!(nav.category.is_none());
     }
 
-    #[cfg(target_os = "linux")]
+    // Gasho's: Gasho Canary's settings are over the screen they are opened from (`modal::tests`).
+    #[cfg(all(target_os = "linux", not(feature = "canary")))]
     #[test]
     fn the_settings_open_at_their_categories_and_go_back_where_they_were_opened() {
         use serde_json::json;
@@ -1026,7 +1084,7 @@ mod tests {
         use gpui::{Bounds, Pixels, TestAppContext, VisualTestContext, size};
         use serde_json::json;
 
-        use super::super::super::{Screen, tests::root_for_test};
+        use super::super::super::{Screen, parts::window_for_test, tests::root_for_test};
         use super::super::Section;
 
         fn bounds(cx: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
@@ -1036,7 +1094,7 @@ mod tests {
         }
 
         let mut cx = TestAppContext::single();
-        let (root, cx) = cx.add_window_view(|_, cx| {
+        let (root, cx) = window_for_test(&mut cx, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             root.notify.enabled = true;
             let Screen::Connected(live) = &mut root.screen else {
@@ -1104,16 +1162,22 @@ mod tests {
             (Category::Sidebar, vec![key(Section::Headings)]),
             (Category::About, vec![key(Section::Versions)]),
         ];
-        // Gasho offers no Qwen Code (the trial feature qwen-code), and so has no category of it.
+        // Gasho offers no Qwen Code (the trial feature qwen-code), and so has no category of it. Gasho Canary's settings
+        // have the agents in one, without cards (`modal::tests`).
         let shown: Vec<_> = (shown.into_iter())
             .filter(|(category, _)| gasho_gpui::trial::offers_agent(QWEN) || !matches!(category, Category::Qwen))
+            .filter(|(category, _)| category.listed() == *category)
             .collect();
+        // A card's padding is 16px on each side, and its border, which Gasho Canary's has none of, 1px.
+        let beside = if trial::SETTINGS_MODAL { 32. } else { 34. };
         for width in [2464., 480.] {
             cx.simulate_resize(size(px(width), px(1400.)));
             for (category, cards) in &shown {
                 let category = *category;
-                root.update(cx, |root, cx| root.pick_settings_category(category, cx));
-                cx.run_until_parked();
+                for _ in 0..2 {
+                    root.update(cx, |root, cx| root.pick_settings_category(category, cx));
+                    cx.run_until_parked();
+                }
                 let at = format!("{category:?} at {width}px");
                 for name in cards {
                     let card = bounds(cx, format!("settings-card-{name}"));
@@ -1122,9 +1186,8 @@ mod tests {
                         card.right() <= px(width),
                         "{name}'s card runs out of the window in {at}"
                     );
-                    // The card's border and padding are 1px and 16px on each side.
                     if let Some(body) = cx.debug_bounds(format!("settings-body-{name}").leak()) {
-                        assert_eq!(body.size.width, card.size.width - px(34.), "{name}'s body in {at}");
+                        assert_eq!(body.size.width, card.size.width - px(beside), "{name}'s body in {at}");
                     } else {
                         assert!(name.starts_with("default-agent-"), "{name}'s body is not drawn in {at}");
                     }
@@ -1251,8 +1314,8 @@ mod tests {
     }
 
     // gasho-web's sidebar items with a description (`min-h-9 py-1` and `text-[11px] leading-4`, `space-y-0.5` apart):
-    // a category every 46px.
-    #[cfg(target_os = "linux")]
+    // a category every 46px. Gasho Canary's categories are not in the sidebar.
+    #[cfg(all(target_os = "linux", not(feature = "canary")))]
     #[test]
     fn the_sidebar_s_categories_are_46px_apart() {
         use gpui::{TestAppContext, size};
@@ -1304,7 +1367,7 @@ mod tests {
             root.go(Route::Settings, cx);
             root
         });
-        let in_settings = |root: &Root, _: &gpui::App| matches!(&root.screen, Screen::Connected(live) if live.route == Route::Settings);
+        let in_settings = |root: &Root, _: &gpui::App| trial::settings_shown(root);
         cx.run_until_parked();
         let field = root.read_with(cx, |root, cx| root.focus(SETTINGS_QUERY, cx));
         assert!(
@@ -1383,7 +1446,6 @@ mod tests {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
             root.update(cx, |root, _| {
-                let (size, notify) = (root.chat_text_size, root.notify.clone());
                 let Screen::Connected(live) = &mut root.screen else {
                     panic!("expected connected screen");
                 };
@@ -1403,17 +1465,13 @@ mod tests {
                     live.machines.server = Some(
                         serde_json::from_value(json!({"version": "1.0.0", "agentDefaults": {"codex": saved}})).unwrap(),
                     );
-                    let row = categories(live, size, &notify, false)
+                    let row = agent_rows(live)
                         .into_iter()
                         .find(|row| row.id == Category::Codex)
                         .map(|row| row.value);
                     assert_eq!(row.as_deref(), Some(value), "{saved}");
                 }
-                assert!(
-                    categories(live, size, &notify, false)
-                        .iter()
-                        .all(|row| row.id != Category::Qwen)
-                );
+                assert!(agent_rows(live).iter().all(|row| row.id != Category::Qwen));
                 // Qwen Code's row comes last of the agents' (here after Codex's), on gasho-web's violet-700 tile, in
                 // Gasho Canary; Gasho has no Qwen Code (the trial feature qwen-code), though gasho-daemon tells of it.
                 live.machines.list[0].agents.insert(
@@ -1429,7 +1487,7 @@ mod tests {
                     }}))
                     .unwrap(),
                 );
-                let rows = categories(live, size, &notify, false);
+                let rows = agent_rows(live);
                 if !cfg!(feature = "canary") {
                     assert!(rows.iter().all(|row| row.id != Category::Qwen));
                     return;
