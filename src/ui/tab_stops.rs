@@ -607,6 +607,8 @@ impl Root {
             });
         } else if let Some(opener) = detail.viewer_opener.take() {
             self.focus_back(&opener, window, cx);
+            // A plugin's panel that opened under it has waited for them.
+            trial::focus_plugin_panel(self, window, cx);
         }
     }
 

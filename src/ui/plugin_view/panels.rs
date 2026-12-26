@@ -78,8 +78,8 @@ struct Placed {
 pub(super) struct Places {
     panel: Option<Placed>,
     tab: Option<Placed>,
-    /// The panel was opened by the person, or by a view of theirs: the keys go to it as it is drawn.
-    focus: bool,
+    /// What the panel was opened for by the person, or by a view of theirs: the keys go to it as it is drawn.
+    focus: Option<ViewFor>,
 }
 
 impl Places {
@@ -301,26 +301,28 @@ impl Root {
 
     fn show_plugin_panel(&mut self, at: PluginAt, cx: &mut Context<Self>) {
         self.open_panel(SidePanel::Plugin(at), cx);
+        let opened_for = self.wanted(Kind::Panel).map(|(_, view_for)| view_for);
         if let Some(live) = self.live_mut() {
-            live.plugin_views.places.focus = true;
+            live.plugin_views.places.focus = opened_for;
         }
         cx.notify();
     }
 
-    /// [`Root`] is being drawn: the keys go to the panel just opened, for Esc to close it. An image or a file open over
-    /// the window meanwhile keeps them, and leaves them to the panel as it closes.
+    /// [`Root`] is being drawn: the keys go to the panel just opened, for Esc to close it. While an image or a file is
+    /// open over the window they stay there, and go to the panel once that gave them back ([`Root::sync_viewer_focus`]).
     pub(in crate::ui) fn focus_plugin_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
-        if !std::mem::take(&mut live.plugin_views.places.focus) {
+        if (live.detail.as_ref()).is_some_and(|detail| detail.viewing() || detail.viewer_opener.is_some()) {
             return;
         }
-        let Some(focus) = placed_view(live, Kind::Panel).map(|view| view.read(cx).focus.clone()) else {
-            return;
-        };
-        let over = live.detail.as_mut().filter(|detail| detail.viewing());
-        match over.and_then(|detail| detail.viewer_opener.as_mut()) {
-            Some(opener) => *opener = focus,
-            None => window.focus(&focus, cx),
+        let places = &mut live.plugin_views.places;
+        let Some(opened_for) = places.focus.take() else { return };
+        // Not another session's, gone to from under what was open over the window.
+        if (places.panel.as_ref()).is_some_and(|placed| placed.view_for == opened_for)
+            && let Some(view) = placed_view(live, Kind::Panel)
+        {
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
         }
     }
 
