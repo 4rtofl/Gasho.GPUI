@@ -16,9 +16,10 @@ use serde_json::{Value, json};
 use crate::ui::anim::set_motion_reduced;
 use crate::ui::focus_ring::focus_visible;
 use crate::ui::parts::painted_boxes;
+use crate::ui::scrollbar::{out_of_panel, thumbs_on};
 use crate::ui::settings::Category;
 use crate::ui::tab_stops::session_tests::{self, hub, session};
-use crate::ui::theme::{PRIMARY, to_hex};
+use crate::ui::theme::{PRIMARY, RADIUS_2XL, to_hex};
 use crate::ui::trail::Way;
 use crate::ui::{HEADING_NEW, INPUT, Root, Route, SETTINGS_QUERY, Screen, SidePanel, touch, ws};
 
@@ -854,4 +855,107 @@ fn the_panel_beside_the_conversation_stays_as_it_was(app: &mut TestAppContext) {
     open(&root, cx);
     press_and_let_go(&root, cx, "escape");
     assert!(root.read_with(cx, |root, _| root.panel == SidePanel::Graph { repo: None }));
+}
+
+/// The settings open at 「表示」 in a window `width` wide, lower than what it holds.
+fn long_page(app: &mut TestAppContext, width: f32) -> (Entity<Root>, &mut VisualTestContext) {
+    let (root, cx) = window(app, unset());
+    cx.simulate_resize(size(px(width), px(420.)));
+    settle(&root, cx);
+    open(&root, cx);
+    press(&root, cx, "settings-category:表示");
+    (root, cx)
+}
+
+/// The thumb beside what 「表示」 holds.
+#[track_caller]
+fn page_thumb() -> Bounds<Pixels> {
+    let id = format!("settings-modal-page-{}", Category::Display as usize);
+    let thumbs = thumbs_on(&id).unwrap_or_else(|| panic!("{id} has no scrollbar"));
+    let [thumb] = thumbs[..] else {
+        panic!("{id} has one thumb, not {thumbs:?}")
+    };
+    thumb
+}
+
+/// How far the page is scrolled, and how far it scrolls.
+fn page_scrolled(root: &Entity<Root>, cx: &mut VisualTestContext) -> (f32, f32) {
+    root.read_with(cx, |root, _| {
+        let scroll = &root.settings.scroll;
+        (-f32::from(scroll.offset().y), f32::from(scroll.max_offset().y))
+    })
+}
+
+/// The thumb held at its middle and dragged far below the window.
+fn drag_to_the_end(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    let (from, to) = (page_thumb().center(), point(page_thumb().center().x, px(2000.)));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(root, cx);
+}
+
+// 4rtofl/Gasho.Epic#1815: the page scrolls along the dialog's side, down to its round corner.
+#[gpui::test]
+fn the_thumb_stays_inside_the_round_corner_at_the_dialog_s_foot(app: &mut TestAppContext) {
+    let (root, cx) = long_page(app, 1000.);
+    let page = at(cx, "settings-modal-page");
+    assert_eq!(
+        page_thumb().top(),
+        page.top(),
+        "under the title, clear of the corner above"
+    );
+
+    drag_to_the_end(&root, cx);
+    let (scrolled, max) = page_scrolled(&root, cx);
+    assert!(max > 0. && (max - scrolled).abs() < 0.5, "{scrolled} of {max}");
+    let (thumb, panel) = (page_thumb(), at(cx, "settings-modal"));
+    let out = out_of_panel(thumb, panel, RADIUS_2XL);
+    assert!(out < 0.01, "{thumb:?} is {out}px out of {panel:?}");
+}
+
+#[gpui::test]
+fn the_thumb_goes_to_the_foot_of_a_window_the_settings_fill(app: &mut TestAppContext) {
+    let (root, cx) = long_page(app, 600.);
+    drag_to_the_end(&root, cx);
+    assert_eq!(page_thumb().bottom(), px(420.));
+}
+
+#[gpui::test]
+fn a_press_at_the_track_s_foot_scrolls_to_the_end_and_one_below_it_does_nothing(app: &mut TestAppContext) {
+    let (root, cx) = long_page(app, 1000.);
+    let head = page_thumb().top() + px(0.5);
+    drag_to_the_end(&root, cx);
+    let foot = page_thumb().bottom();
+    let x = page_thumb().center().x;
+    let mut pressed = |y: Pixels, button: MouseButton, modifiers: Modifiers| {
+        cx.simulate_mouse_down(point(x, y), button, modifiers);
+        cx.simulate_mouse_up(point(x, y), button, modifiers);
+        settle(&root, cx);
+        page_scrolled(&root, cx)
+    };
+
+    for (button, modifiers) in [
+        (MouseButton::Left, Modifiers::shift()),
+        (MouseButton::Middle, Modifiers::none()),
+    ] {
+        assert_eq!(pressed(head, button, modifiers).0, 0., "{button:?} at the head");
+        let (scrolled, max) = pressed(foot - px(0.5), button, modifiers);
+        assert!((max - scrolled).abs() < 0.5, "{button:?}: {scrolled} of {max}");
+    }
+
+    pressed(head, MouseButton::Middle, Modifiers::none());
+    let below = foot + (at(cx, "settings-modal").bottom() - foot) / 2.;
+    let mut pressed = |y: Pixels| {
+        cx.simulate_click(point(x, y), Modifiers::none());
+        settle(&root, cx);
+        page_scrolled(&root, cx)
+    };
+    assert_eq!(pressed(below).0, 0., "below the track");
+    let pages = (1..20).find(|_| {
+        let (scrolled, max) = pressed(foot - px(0.5));
+        (max - scrolled).abs() < 0.5
+    });
+    assert!(pages.is_some(), "page after page");
+    assert!(is_open(&root, cx), "no press came to what is behind, which closes them");
 }
