@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 #[cfg(feature = "canary")]
-use gpui::{Bounds, Modifiers, Pixels};
+use gpui::{Bounds, Modifiers, Pixels, ScrollDelta, ScrollEvent, point};
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
@@ -230,6 +230,33 @@ mod canary {
                 ),
             ]
         );
+    }
+
+    // However often its work went on elsewhere, the conversation and the message box stay in the window, and what does
+    // not fit is scrolled to.
+    #[test]
+    fn a_long_history_of_models_scrolls_and_leaves_the_conversation_its_room() {
+        for (width, height) in [(1400., 700.), (400., 700.), (1400., 480.)] {
+            let case = format!("{width} × {height}");
+            let mut app = TestAppContext::single();
+            let rerouted: Vec<Value> = (0..60).map(|_| json!({"from": astra(), "limit": week()})).collect();
+            let (root, cx) = window(&mut app, json!({"rerouted": rerouted}), shares());
+            cx.simulate_resize(size(px(width), px(height)));
+            settle(&root, cx);
+            let note = at(cx, NOTE);
+            assert!(note.size.height <= px(140.), "{case}: {note:?}");
+            assert!(at(cx, "pages-room").size.height >= px(40.), "{case}");
+            assert!(at(cx, "message-box").bottom() <= px(height), "{case}");
+            assert!(note.contains(&at(cx, "rerouted-0").center()), "{case}");
+            assert!(!note.contains(&at(cx, "rerouted-59").center()), "{case}");
+            cx.simulate_event(ScrollEvent {
+                position: note.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-10_000.))),
+                ..Default::default()
+            });
+            settle(&root, cx);
+            assert!(note.contains(&at(cx, "rerouted-59").center()), "{case}");
+        }
     }
 
     // 完了の条件 3.
