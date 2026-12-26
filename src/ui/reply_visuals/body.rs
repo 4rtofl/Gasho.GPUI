@@ -13,7 +13,7 @@ use egpui::{
 use gasho_gpui::dashboard::civil_from_days;
 use gasho_gpui::reply_visual::{Format, MAX_SERIES, Style, currency_digits};
 use gasho_gpui::usage::parse_iso;
-use gpui::{AnyElement, App, Empty, Hsla, SharedString, Window, canvas, div, hsla, prelude::*, px};
+use gpui::{AnyElement, App, Empty, SharedString, Window, canvas, div, hsla, prelude::*, px};
 use serde_json::Value;
 
 use super::data_table;
@@ -362,26 +362,23 @@ pub(super) fn draw(key: &str, spec: &Value, md: &Md, reply: &Reply, path: &Path)
     let component = text(spec, "component");
     // The rows of a table are lit under the pointer, and tell nothing more.
     let tells = component != "data-table";
-    // gasho-web's `outline-none`: these show the rings of their own alone. The link under a candlestick chart and the
-    // box of a table's rows have none, and the page's outline is all that tells where the focus is.
-    let outline = (!matches!(component.as_str(), "candlestick-chart" | "data-table")).then(gpui::transparent_black);
     let figure = div()
         .debug_selector(move || format!("figure-{component}"))
         .min_w_0()
-        .child(ChartOutline(outline))
+        .child(OutlineNone(true))
         .child(part)
-        .child(ChartOutline(None));
+        .child(OutlineNone(false));
     Some(if tells { touch::stays(figure) } else { figure }.into_any_element())
 }
 
-/// Sets the page's focus outline of the egpui charts after it in the same box: a chart reads it as it is laid out, and
-/// a box lays its children out in order.
+/// Whether the page's focus outline goes where `outline-none` says in the egpui charts after it in the same box, as in
+/// gasho-web: a chart reads it as it is laid out, and a box lays its children out in order.
 #[derive(IntoElement)]
-struct ChartOutline(Option<Hsla>);
+struct OutlineNone(bool);
 
-impl RenderOnce for ChartOutline {
+impl RenderOnce for OutlineNone {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        egpui::focus::set_chart_outline(self.0, cx);
+        egpui::focus::set_chart_outline_none(self.0, cx);
         Empty
     }
 }
