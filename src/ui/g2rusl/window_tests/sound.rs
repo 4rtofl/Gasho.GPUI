@@ -549,6 +549,14 @@ fn a_sound_stops_as_its_card_is_sent_from() {
     assert!(the_card().is_sent());
     assert!(!is_heard(&hear(&root, cx, 0.3)[RATE as usize / 20..]));
     assert!(let_go());
+
+    // The card given back, as its message was not sent, says that it is off, and a press plays it.
+    answer(&root, cx, json!({"ok": false, "error": "忙しい"}));
+    assert!(!the_card().is_sent() && !is_on("on"));
+    assert_eq!(opened(), 1);
+    click(&root, cx, "g2-on");
+    assert_eq!(opened(), 2);
+    assert!(is_on("on") && is_heard(&hear(&root, cx, 0.2)));
 }
 
 // 完了の条件 7
