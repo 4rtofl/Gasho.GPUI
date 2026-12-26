@@ -132,3 +132,56 @@ fn what_is_written_waits_for_its_session_as_it_is_cleared(app: &mut TestAppConte
     let view = opens(&root, &sent, "s9", cx);
     assert_eq!(typed(&view, cx), "書きかけ");
 }
+
+/// A message on its way as its view closes is not lost once it is refused: it is back in the next box of its session,
+/// under the id /clear gave that too. One taken is not.
+#[test]
+fn a_message_refused_once_its_view_is_closed_is_back() {
+    for (taken, cleared) in [(false, false), (false, true), (true, false)] {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = embedding(&mut app);
+        let view = opens(&root, &sent, "s2", cx);
+        let wire = sends(&root, &view, &sent, "進めて", cx);
+        closes(&root, false, cx);
+        if cleared {
+            clears(&root, cx);
+        }
+        let result = if taken { json!({"ok": true}) } else { refused() };
+        answers(&root, &wire, result, cx);
+        assert_eq!(unsent(&root, cx), !taken);
+        let view = opens(&root, &sent, if cleared { "s9" } else { "s2" }, cx);
+        assert_eq!(typed(&view, cx), if taken { "" } else { "進めて" }, "{cleared}");
+    }
+}
+
+/// What the person wrote since is there alone.
+#[gpui::test]
+fn a_message_refused_leaves_what_is_written_since(app: &mut TestAppContext) {
+    let (root, cx, sent) = embedding(app);
+    let view = opens(&root, &sent, "s2", cx);
+    let wire = sends(&root, &view, &sent, "進めて", cx);
+    writes(&root, &view, "別の文", cx);
+    closes(&root, false, cx);
+    answers(&root, &wire, refused(), cx);
+    let view = opens(&root, &sent, "s2", cx);
+    assert_eq!(typed(&view, cx), "別の文");
+}
+
+/// The box may be open again by then, in another view: the message is back there at once, unless something is written.
+#[test]
+fn a_message_refused_is_back_in_the_box_open_again() {
+    for (written, back) in [("", "進めて"), ("別の文", "別の文")] {
+        let mut app = TestAppContext::single();
+        let (root, cx, sent) = embedding(&mut app);
+        let view = opens(&root, &sent, "s2", cx);
+        let wire = sends(&root, &view, &sent, "進めて", cx);
+        closes(&root, false, cx);
+        let view = opens(&root, &sent, "s2", cx);
+        writes(&root, &view, written, cx);
+        answers(&root, &wire, refused(), cx);
+        assert_eq!(typed(&view, cx), back);
+        closes(&root, false, cx);
+        let view = opens(&root, &sent, "s2", cx);
+        assert_eq!(typed(&view, cx), back, "once");
+    }
+}
