@@ -40,7 +40,7 @@ pub struct LimitWindow {
 pub enum LimitKind {
     /// The share set ([`super::settings::Limits`]) was used: work goes to another before it stops.
     Near,
-    /// All of it was, and the work stopped.
+    /// All of it was. What stopped may be a subtask alone.
     Reached,
 }
 
@@ -82,7 +82,7 @@ impl Limit {
     pub fn happened(&self, account: Option<&str>) -> String {
         let name = self.name(account);
         match (self.kind, self.percent) {
-            (LimitKind::Reached, _) => format!("{name}に達して、作業が止まりました。"),
+            (LimitKind::Reached, _) => format!("{name}に達しました。"),
             (LimitKind::Near, Some(percent)) => format!("{name}を {}% 使いました。", clamp_percent(percent)),
             (LimitKind::Near, None) => format!("{name}が近づいています。"),
         }
