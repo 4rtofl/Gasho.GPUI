@@ -1657,7 +1657,8 @@ fn render_notifications(
             m.title_ellipsis = true;
             m.title_fills = false;
             m.focus_as_border = true;
-            m.actions_gap = 12.;
+            // Not gasho-web's `gap-3`: egpui's buttons add 5px on each side of their words, 4px and the ring's border.
+            m.actions_gap = 2.;
             m.toggle_from = 2;
         })
         .colors(|c| {
@@ -1686,7 +1687,7 @@ fn render_notifications(
             s.read_all = Some("notifications-read-all".into());
             s.toggle = Some("notifications-toggle".into());
         });
-    div()
+    focus_ring::watch_pointer(div())
         .track_focus(&state.focus)
         // Let the enclosing tile receive the drop when a tile is dragged over the cards.
         .when(!cx.has_active_drag(), |b| b.block_mouse_except_scroll())
@@ -2676,6 +2677,23 @@ mod home_window_tests {
         assert!(cx.debug_bounds("home-titled-トークンの使用量").is_some());
     }
 
+    // 4rtofl/Gasho.Epic#1820: the card pressed took the focus, and is not drawn on the session's screen.
+    #[test]
+    fn the_window_takes_its_keys_right_after_a_card_is_pressed() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = home(&mut app, true);
+        cx.simulate_resize(size(px(1280.), px(3000.)));
+        card_height(&root, cx, "idle");
+        let at = card(cx, "home-card-s1").center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        assert!(root.read_with(
+            cx,
+            |root, _| matches!(&root.screen, Screen::Connected(live) if !home_shown(live))
+        ));
+        cx.simulate_keystrokes("ctrl-k");
+        assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+    }
+
     // gasho-web's `focus-visible:ring-2` on a number tile, in place of `TILE`'s ring: only where a key gave it the focus.
     #[test]
     fn a_number_tile_is_keyed_only_by_a_key_s_focus() {
@@ -3027,6 +3045,86 @@ mod home_window_tests {
         redraw(&root, cx);
         assert_eq!(ids.map(|id| card(cx, id).left()), [from[0] + px(20.), from[1]]);
         cx.simulate_mouse_up(at + point(px(20.), px(0.)), MouseButton::Left, Modifiers::none());
+    }
+
+    /// The left and the right of `words`, written in 11px in the middle of the box `id`.
+    fn words_in(cx: &mut VisualTestContext, id: &'static str, words: &'static str) -> [Pixels; 2] {
+        let middle = card(cx, id).center().x;
+        let width = cx.update(|window, _| {
+            let run = window.text_style().to_run(words.len());
+            window
+                .text_system()
+                .shape_line(words.into(), px(11.), &[run], None)
+                .width()
+        });
+        [middle - width / 2., middle + width / 2.]
+    }
+
+    // 4rtofl/Gasho.Epic#1818: gasho-web's `gap-3`, between buttons with neither a padding nor a border.
+    #[test]
+    fn the_words_of_the_buttons_over_the_notifications_are_12px_apart_and_clear_of_each_other_s_ring() {
+        let mut app = TestAppContext::single();
+        let (root, cx, _) = stacked_notifications(&mut app);
+        let ring = |cx: &mut VisualTestContext| {
+            redraw(&root, cx);
+            let boxes = painted_boxes(cx);
+            let ring = boxes
+                .iter()
+                .find(|b| b.sides == [true; 4] && b.border == 0x737373ff)
+                .expect("the ring of the button a key gave the focus");
+            (ring.bounds.left(), ring.bounds.right())
+        };
+        for label in ["すべて表示", "重ねる"] {
+            let read_all = words_in(cx, "notifications-read-all", "すべて既読");
+            let toggle = words_in(cx, "notifications-toggle", label);
+            // gpui rounds the width of a text up to a whole pixel.
+            let apart = toggle[0] - read_all[1];
+            assert!((apart - px(12.)).abs() <= px(1.), "{apart:?}, beside 「{label}」");
+
+            root.update_in(cx, |root, window, cx| {
+                assert!(root.notifications.stops.focus_first(window, cx));
+            });
+            let (left, right) = ring(cx);
+            assert!(left < read_all[0] && read_all[1] < right, "around 「すべて既読」");
+            assert!(right <= toggle[0], "{right:?}, over 「{label}」 at {toggle:?}");
+            cx.simulate_keystrokes("tab");
+            let (left, right) = ring(cx);
+            assert!(left < toggle[0] && toggle[1] < right, "around 「{label}」");
+            assert!(read_all[1] <= left, "{left:?}, over 「すべて既読」 at {read_all:?}");
+
+            // 「すべて表示」 pressed, it reads 「重ねる」.
+            let toggle = card(cx, "notifications-toggle").center();
+            cx.simulate_click(toggle, gpui::Modifiers::none());
+            redraw(&root, cx);
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1847: the notifications let nothing under them hear the pointer, the element the window draws
+    // first either. egpui keeps which button the keys came to last, so that it was ringed again by a press.
+    #[test]
+    fn a_button_over_the_notifications_the_keys_left_has_no_ring_as_the_pointer_presses_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx, _) = stacked_notifications(&mut app);
+        let ringed = |cx: &mut VisualTestContext| {
+            redraw(&root, cx);
+            (painted_boxes(cx).iter()).any(|b| b.sides == [true; 4] && b.border == 0x737373ff)
+        };
+        root.update_in(cx, |root, window, cx| {
+            assert!(root.notifications.stops.focus_first(window, cx));
+        });
+        assert!(ringed(cx), "a key came to 「すべて既読」");
+        cx.simulate_keystrokes("tab");
+        assert!(ringed(cx), "Tab came to 「すべて表示」");
+
+        let toggle = card(cx, "notifications-toggle").center();
+        let heading = gpui::point(card(cx, "home-notifications").left() + px(24.), toggle.y);
+        cx.simulate_click(heading, gpui::Modifiers::none());
+        assert!(!ringed(cx), "the focus left it");
+        cx.simulate_click(toggle, gpui::Modifiers::none());
+        assert!(!ringed(cx), "pressed with the pointer");
+
+        cx.simulate_keystrokes("shift-tab");
+        assert!(ringed(cx), "Shift+Tab came to 「すべて既読」");
     }
 
     /// The left of the card of a notification titled `title` 5 minutes ago, then its title, its time and its 「×」.

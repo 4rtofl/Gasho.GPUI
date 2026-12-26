@@ -346,6 +346,11 @@ pub enum ClientToHub {
         /// gasho-daemon refuses a launch that has it.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         tables: bool,
+        /// Starts it as an orchestrator, which hands work to sessions of other agents and models it starts
+        /// ([`crate::launch::Launch::orchestration`]): Gasho Canary's only, where
+        /// [`MachineInfo::can_launch_orchestration`]. gasho-hub refuses it for any other working server.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        orchestration: bool,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -612,6 +617,14 @@ pub enum ClientToHub {
         request_id: String,
         order: Vec<String>,
         hidden: Vec<String>,
+    },
+    /// Replaces the whole of what is set of orchestration ([`ServerInfo::orchestration`]); empty, all is as gasho-daemon
+    /// has it built in. Answered with `server.result`, and every client gets the server again.
+    #[cfg(feature = "canary")]
+    #[serde(rename = "orchestration.set", rename_all = "camelCase")]
+    OrchestrationSet {
+        request_id: String,
+        settings: crate::trial::orchestration::settings::Settings,
     },
     #[serde(rename = "agentDefault.set", rename_all = "camelCase")]
     AgentDefaultSet {
@@ -1224,6 +1237,18 @@ pub struct MachineInfo {
     /// that has it. Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_tables: bool,
+    /// Whether gasho-daemon takes `session.launch`'s `orchestration` (4rtofl/Gasho.Daemon#500). Absent from an older one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch_orchestration: bool,
+    /// Whether gasho-daemon takes `session.launch`'s `model` of an agent besides Claude Code, by the id its list gives it
+    /// ([`AgentInfo::models`]; 4rtofl/Gasho.Daemon#499). Absent from an older one, which takes Claude Code's alone.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch_agent_model: bool,
+    /// What gasho-daemon has built in of orchestration: one that says it takes what is set of it
+    /// ([`ServerInfo::orchestration`]; 4rtofl/Gasho.Daemon#507). Absent from an older one.
+    #[cfg(feature = "canary")]
+    #[serde(default)]
+    pub orchestration_defaults: Option<crate::trial::orchestration::settings::Defaults>,
     /// The messages to be sent at a time and those that could not be sent, the earliest made first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub scheduled_messages: Vec<ScheduledMessage>,
@@ -2094,6 +2119,11 @@ pub struct ServerInfo {
     /// the first order, none hidden.
     #[serde(default)]
     pub sidebar_items: Option<SidebarItems>,
+    /// What is set of orchestration, the same for every client (the trial feature orchestration, Gasho Canary's):
+    /// empty while nothing is. Absent from an older gasho-hub, which keeps none (4rtofl/Gasho.Hub#416).
+    #[cfg(feature = "canary")]
+    #[serde(default)]
+    pub orchestration: Option<Box<crate::trial::orchestration::settings::Settings>>,
 }
 
 /// How the sidebar's items are set ([`crate::sidebar_items`]), by their ids (`home`, `devices`, `plugins`,

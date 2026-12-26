@@ -864,10 +864,13 @@ mod conversation_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use gpui::{Entity, FocusHandle, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext, px, size};
+    use gpui::{
+        Entity, FocusHandle, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
+    };
     use serde_json::json;
 
     use super::super::dialogs::Dialog;
+    use super::super::focus_ring::drawn;
     use super::super::parts::window_for_test;
     use super::super::tests::root_for_test;
     // The message box: in the test of the accounts by agent, Gasho's.
@@ -1003,6 +1006,67 @@ mod tests {
             })
         });
         assert!(!taken, "the session's Tab, as it was");
+    }
+
+    // 4rtofl/Gasho.Epic#1847: the open accounts occlude the window under them, whose own element hears nothing of what
+    // is pressed in them.
+    #[gpui::test]
+    fn a_button_of_the_open_accounts_pressed_with_the_pointer_has_no_ring(app: &mut TestAppContext) {
+        let (root, cx) = window(app, None);
+        let rings = |cx: &mut VisualTestContext| {
+            let before = drawn::times();
+            redraw(&root, cx);
+            drawn::times() - before
+        };
+        root.update(cx, |root, cx| root.toggle_accounts(cx));
+        redraw(&root, cx);
+        cx.simulate_keystrokes("tab");
+        assert!(rings(cx) > 0, "Tab goes among its controls");
+
+        #[cfg(feature = "canary")]
+        {
+            root.update(cx, |root, cx| root.account_logout("m1", "codex", "work", cx));
+            redraw(&root, cx);
+        }
+        let button = if cfg!(feature = "canary") {
+            "account-dismiss"
+        } else {
+            "account-add"
+        };
+        // Not let go: that would log in, or dismiss what is asked.
+        let pressed = cx.debug_bounds(button).expect("a button of the accounts");
+        cx.simulate_mouse_down(pressed.center(), MouseButton::Left, Modifiers::none());
+        assert!(
+            cx.update(|window, cx| root.read(cx).accounts.has_focus(window, cx)),
+            "the press gave it the focus"
+        );
+        assert_eq!(rings(cx), 0, "pressed with the pointer");
+
+        cx.simulate_keystrokes("tab");
+        assert!(rings(cx) > 0, "Tab again");
+    }
+
+    // Radix's menu on gasho-web, left as it was by 4rtofl/Gasho.Epic#1847.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn the_menu_that_adds_an_account_leaves_its_button_ringed_after_a_key(app: &mut TestAppContext) {
+        let (root, cx) = window(app, None);
+        root.update(cx, |root, cx| root.toggle_accounts(cx));
+        redraw(&root, cx);
+        cx.simulate_keystrokes("tab");
+        redraw(&root, cx);
+        let add = cx.debug_bounds("account-add").expect("＋ is drawn").center();
+        cx.simulate_click(add, Modifiers::none());
+        redraw(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.menu.is_some()), "＋ opens its menu");
+
+        // Low in the list, where nothing is.
+        cx.simulate_click(gpui::point(add.x, px(860.)), Modifiers::none());
+        redraw(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.menu.is_none() && root.accounts.open));
+        let before = drawn::times();
+        redraw(&root, cx);
+        assert!(drawn::times() > before, "＋ has the focus back with its ring");
     }
 
     // gasho-web's switches and buttons: Tab comes to each automation's switch, as a browser's.
@@ -1527,7 +1591,7 @@ pub(super) mod session_tests {
     }
 
     /// The rings drawn as the window is drawn again: how many, the color of the last, and whether it was Chromium's.
-    fn rings(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, Option<Hsla>, bool) {
+    pub(in crate::ui) fn rings(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, Option<Hsla>, bool) {
         let before = drawn::times();
         redraw(root, cx);
         (drawn::times() - before, drawn::last(), drawn::last_outline())

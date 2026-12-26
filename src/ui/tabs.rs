@@ -10,7 +10,7 @@
 
 use crate::ui::theme::rgb;
 use egpui::{AnimatedTabs, AnimatedTabsVariant, TabItem};
-use gpui::{FocusHandle, SharedString, div, prelude::*, px, transparent_black};
+use gpui::{ElementId, FocusHandle, SharedString, div, prelude::*, px, transparent_black};
 
 use super::gauge::Pick;
 use super::theme::{
@@ -30,6 +30,17 @@ pub(super) fn animated_tabs(
     focus: Option<&FocusHandle>,
 ) -> AnimatedTabs {
     let items = (tabs.into_iter().enumerate()).map(|(i, label)| TabItem::new(i.to_string(), label));
+    tab_bar(id, items.collect(), at, pick, focus)
+}
+
+/// [`animated_tabs`] of `items`, whose ids are their places among them.
+pub(super) fn tab_bar(
+    id: impl Into<ElementId>,
+    items: Vec<TabItem>,
+    at: Option<usize>,
+    pick: Option<Pick>,
+    focus: Option<&FocusHandle>,
+) -> AnimatedTabs {
     let bar = AnimatedTabs::new(id)
         .tabs(items)
         // An id no tab has, where none is picked.

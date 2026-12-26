@@ -8,18 +8,26 @@ use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Stateful, Window,
+};
 
-use super::super::dialogs::Menu;
+use super::super::anim::Hovered;
+use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::input::TextInput;
+use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{Page, Settings, item_look, themes};
+use super::super::settings::{self, Page, Settings, item_look, modal, themes};
 use super::super::sidebar::{add_repo, tiles};
-use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, slash_commands, week_pace};
+use super::super::{
+    Detail, Launcher, Live, Root, Route, SidebarState, dialogs, question_bubble, scheduled, slash_commands, touch,
+    week_pace,
+};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -215,4 +223,124 @@ pub(in crate::ui) const ITEM_LOOK: bool = true;
 
 pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
+}
+
+/// 「オーケストレーション」 of the launch form on `machine`, over its folder, with the orchestrator's model while it is
+/// on (orchestration, 4rtofl/Gasho.Epic#1735)…
+pub(in crate::ui) fn launch_options(
+    live: &Live,
+    launcher: &Launcher,
+    machine: &MachineInfo,
+    drawn: &Drawn,
+) -> Option<Div> {
+    launcher::orchestration::render(live, launcher, machine, drawn)
+}
+
+/// …what Tab comes to of it, each with whether it can be used now…
+pub(in crate::ui) fn launch_option_stops(live: &Live, launcher: &Launcher, machine: &MachineInfo) -> Vec<(Stop, bool)> {
+    launcher::orchestration::stops(live, launcher, machine)
+}
+
+/// …and what the form's launch asks for of it: none while it is off.
+pub(in crate::ui) fn launch_orchestration(
+    live: &Live,
+    launcher: &Launcher,
+    machine: &MachineInfo,
+) -> Option<Orchestration> {
+    launcher::orchestration::asked(live, launcher, machine)
+}
+
+/// 「オーケストレーションで起動…」, the last of the menu of a 「＋」 that starts in the worktree `key` (orchestration,
+/// 4rtofl/Gasho.Epic#1736): what it does, none where gasho-daemon does not take it…
+pub(in crate::ui) fn launch_menu_action(machine: &MachineInfo, key: &str) -> Option<MenuAction> {
+    launcher::orchestration::in_menu(machine).then(|| MenuAction::Orchestrate(key.to_owned()))
+}
+
+/// …and how it shows (`lit`: highlighted).
+pub(in crate::ui) fn launch_menu_item(machine: &MachineInfo, lit: bool) -> Option<Hovered<Stateful<Div>>> {
+    launcher::orchestration::in_menu(machine).then(|| launcher::orchestration::menu_item(lit))
+}
+
+/// 設定 › オーケストレーション (orchestration, 4rtofl/Gasho.Epic#1736): what its row says it is set to…
+pub(in crate::ui) fn orchestration_summary(live: &Live) -> Option<String> {
+    Some(settings::orchestration::summary(live))
+}
+
+/// …its cards…
+pub(in crate::ui) fn orchestration_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
+    settings::orchestration::cards(page, cx)
+}
+
+/// …the fields shown in them…
+pub(in crate::ui) fn orchestration_fields(settings: &Settings) -> impl Iterator<Item = &Entity<TextInput>> {
+    settings.orchestration.fields()
+}
+
+/// …and a candidate of a role dragged there, once the window is left, at Esc (whether one was dragged), and as the
+/// window is about to be drawn.
+pub(in crate::ui) fn release_candidate(root: &mut Root, cx: &mut Context<Root>) {
+    root.release_candidate(cx);
+}
+
+pub(in crate::ui) fn cancel_candidate_drag(root: &mut Root, cx: &mut Context<Root>) -> bool {
+    root.cancel_candidate_drag(cx)
+}
+
+pub(in crate::ui) fn candidates_sorting_frame(root: &mut Root, window: &mut Window, cx: &App) {
+    root.candidates_sorting_frame(window, cx);
+}
+
+/// The settings are in a dialog over the screen they are opened from (settings-modal, 4rtofl/Gasho.Epic#1143), a line
+/// between their sections…
+pub(in crate::ui) const SETTINGS_MODAL: bool = true;
+
+/// …so that no screen is gone to for them (true), and going to another closes them…
+pub(in crate::ui) fn go_over(root: &mut Root, route: &Route, cx: &mut Context<Root>) -> bool {
+    root.go_over(route, cx)
+}
+
+pub(in crate::ui) fn settings_shown(root: &Root) -> bool {
+    root.settings_modal_open()
+}
+
+/// Whether they fill the window, their categories and what those hold taking turns.
+pub(in crate::ui) fn settings_narrow(sidebar: &SidebarState) -> bool {
+    sidebar.narrow || touch::on()
+}
+
+/// …while they are open, the screen under them has neither the keys nor the mouse…
+pub(in crate::ui) fn settings_modal_open(root: &Root) -> bool {
+    root.settings_modal_open()
+}
+
+pub(in crate::ui) fn sync_settings_modal(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    root.sync_settings_modal(window, cx);
+}
+
+/// …Esc closing them, and Tab staying in them.
+pub(in crate::ui) fn escape_settings_modal(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.escape_settings_modal(window, cx)
+}
+
+pub(in crate::ui) fn tab_settings_modal(
+    root: &mut Root,
+    back: bool,
+    window: &mut Window,
+    cx: &mut Context<Root>,
+) -> bool {
+    root.tab_settings_modal(back, window, cx)
+}
+
+pub(in crate::ui) fn settings_modal(root: &Root, live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
+    modal::render(root, live, cx)
+}
+
+/// Among them, what the agents' new sessions start with is in one category…
+pub(in crate::ui) fn default_sections(page: &Page, cx: &Context<Root>) -> Vec<Div> {
+    modal::defaults::sections(page, cx)
+}
+
+/// …whose list of models takes the keys while it is open.
+pub(in crate::ui) fn model_picker_key(root: &mut Root, key: &str, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.model_picker_key(key, window, cx)
 }

@@ -410,6 +410,7 @@ fn launch_command(request_id: String, key: &Key, chat: &Chat, tables: bool) -> C
         profile: Some(SessionProfile::Chat),
         account: None,
         tables,
+        orchestration: false,
     }
 }
 
@@ -1452,7 +1453,7 @@ mod tests {
                 assert!(settings(&info, &machines, true, &errors, &stops, cx).is_none());
 
                 root.chat_settings(cx);
-                assert_eq!(root.chat_live().unwrap().route, Route::Settings);
+                assert!(trial::settings_shown(root));
                 assert!(root.settings.plugin_shown(JustChat::ID));
                 // Pressed again, its section stays open.
                 root.go(Route::JustChat, cx);

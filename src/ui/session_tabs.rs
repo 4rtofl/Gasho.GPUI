@@ -988,7 +988,10 @@ fn tab_bar(
     let default = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
     let launch_title = machine.map(|m| launch_title(m, default, "この worktree で新しいセッションを起動"));
     // The menu of agents and accounts to start with, on a right-click, where there is a choice.
-    let menu = worktree.filter(|_| can_launch && machine.is_some_and(|m| !launch_menu(m).is_empty()));
+    let menu = worktree.filter(|key| {
+        let has = |m| !launch_menu(m).is_empty() || super::trial::launch_menu_action(m, key).is_some();
+        can_launch && machine.is_some_and(has)
+    });
     let launch = if launching {
         let spinner = loader("tabs-launching", 16., MUTED_FG(), 0.4, layers.root);
         row_button("tabs-launch", false, false, move |_| spinner)

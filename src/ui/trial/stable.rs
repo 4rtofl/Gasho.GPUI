@@ -8,21 +8,24 @@ use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Stateful,
     StatefulInteractiveElement, Window,
 };
 
-use super::super::dialogs::Menu;
+use super::super::anim::Hovered;
+use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::input::TextInput;
+use super::super::launcher::Drawn;
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings};
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::{Detail, Live, Root, SidebarState, sidebar, tooltip};
+use super::super::{Detail, Launcher, Live, Root, Route, Screen, SidebarState, sidebar, tooltip};
 
 /// The open session's 「＋」 has no items beyond 「ファイルを添付」: the box keeps its attach button.
 pub(in crate::ui) fn plus_items(_live: &Live) -> Vec<PlusItem> {
@@ -194,4 +197,94 @@ pub(in crate::ui) const ITEM_LOOK: bool = false;
 
 pub(in crate::ui) fn item_look_card(_: &SidebarState, _: &Settings, _: &Context<Root>) -> Option<Div> {
     None
+}
+
+/// The launch form offers no orchestration, whatever the working server takes (no orchestration)…
+pub(in crate::ui) fn launch_options(_: &Live, _: &Launcher, _: &MachineInfo, _: &Drawn) -> Option<Div> {
+    None
+}
+
+/// …which Tab does not come to…
+pub(in crate::ui) fn launch_option_stops(_: &Live, _: &Launcher, _: &MachineInfo) -> Vec<(Stop, bool)> {
+    Vec::new()
+}
+
+/// …and its launch asks for none.
+pub(in crate::ui) fn launch_orchestration(_: &Live, _: &Launcher, _: &MachineInfo) -> Option<Orchestration> {
+    None
+}
+
+/// The menu of a 「＋」 has only its agents and accounts (no orchestration).
+pub(in crate::ui) fn launch_menu_action(_: &MachineInfo, _key: &str) -> Option<MenuAction> {
+    None
+}
+
+pub(in crate::ui) fn launch_menu_item(_: &MachineInfo, _lit: bool) -> Option<Hovered<Stateful<Div>>> {
+    None
+}
+
+/// The settings have no 「オーケストレーション」 (no orchestration), whatever gasho-hub keeps of it: no cards, no fields
+/// and nothing dragged in them.
+pub(in crate::ui) fn orchestration_summary(_: &Live) -> Option<String> {
+    None
+}
+
+pub(in crate::ui) fn orchestration_cards(_: &Page, _: &Context<Root>) -> Vec<Div> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn orchestration_fields(_: &Settings) -> impl Iterator<Item = &Entity<TextInput>> {
+    std::iter::empty()
+}
+
+pub(in crate::ui) fn release_candidate(_: &mut Root, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn cancel_candidate_drag(_: &mut Root, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn candidates_sorting_frame(_: &mut Root, _: &mut Window, _: &App) {}
+
+/// The settings are a screen (no settings-modal), its sections in cards…
+pub(in crate::ui) const SETTINGS_MODAL: bool = false;
+
+/// …which is gone to as the others are…
+pub(in crate::ui) fn go_over(_: &mut Root, _: &Route, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn settings_shown(root: &Root) -> bool {
+    matches!(&root.screen, Screen::Connected(live) if live.route == Route::Settings)
+}
+
+pub(in crate::ui) fn settings_narrow(sidebar: &SidebarState) -> bool {
+    sidebar.narrow
+}
+
+/// …and never over them.
+pub(in crate::ui) fn settings_modal_open(_: &Root) -> bool {
+    false
+}
+
+pub(in crate::ui) fn sync_settings_modal(_: &mut Root, _: &mut Window, _: &mut Context<Root>) {}
+
+pub(in crate::ui) fn escape_settings_modal(_: &mut Root, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn tab_settings_modal(_: &mut Root, _back: bool, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
+}
+
+pub(in crate::ui) fn settings_modal(_: &Root, _: &Live, _: &Context<Root>) -> Option<AnyElement> {
+    None
+}
+
+/// Nor is there a category of all the agents' defaults: each has its own.
+pub(in crate::ui) fn default_sections(_: &Page, _: &Context<Root>) -> Vec<Div> {
+    Vec::new()
+}
+
+pub(in crate::ui) fn model_picker_key(_: &mut Root, _key: &str, _: &mut Window, _: &mut Context<Root>) -> bool {
+    false
 }

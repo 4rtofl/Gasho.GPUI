@@ -43,7 +43,7 @@ use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Mo
 use super::clock::Clock;
 use super::conversation_pick::{Kind, TextPicks};
 use super::enter;
-use super::focus_ring::{FocusRingExt, focus_visible};
+use super::focus_ring::{FocusRingExt, focus_visible, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -3991,7 +3991,8 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
     let several = viewer.paths.len() > 1;
     let round = |id: &'static str, name: &'static str, size_px: f32, title: &'static str| {
-        div()
+        // Not the whole layer: a press beside the image closes it, and leaves the ring a key had the picture have.
+        watch_pointer(div())
             .id(id)
             .tooltip(tooltip::text(title))
             .size(px(36.))

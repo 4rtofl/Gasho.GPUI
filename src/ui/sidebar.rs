@@ -4658,7 +4658,7 @@ pub(super) mod tests {
                 root.open_drawer(cx);
                 root.pick_page(Route::Settings, cx);
                 assert!(!root.sidebar.drawer);
-                assert_eq!(route(root), Route::Settings);
+                assert!(trial::settings_shown(root));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

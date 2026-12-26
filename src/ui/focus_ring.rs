@@ -15,10 +15,10 @@
 //! The window learns which was pressed last from [`watch_input`], on the element its window draws first.
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, BorderStyle, Bounds, Corners, CornersRefinement, DispatchPhase, Edges, Element,
-    ElementId, FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement, Interactivity,
-    IntoElement, LayoutId, MouseDownEvent, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement,
-    StyleRefinement, Styled, Window, canvas, point, px, quad, transparent_black,
+    AbsoluteLength, AnyElement, App, BorderStyle, Bounds, Corners, CornersRefinement, Edges, Element, ElementId,
+    FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement, Interactivity, IntoElement,
+    LayoutId, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement, StyleRefinement, Styled, Window, point, px,
+    quad, transparent_black,
 };
 
 use super::theme::alpha;
@@ -39,23 +39,20 @@ impl Global for LastInput {}
 
 /// `root`, keeping what is pressed in the window before anything in it handles it: the element the window draws
 /// first, which all it holds is in.
-pub(super) fn watch_input<E: InteractiveElement + ParentElement>(root: E) -> E {
-    // Not `capture_any_mouse_down`, which hears nothing of a press in what is over the rest (`occlude`).
-    let presses = canvas(
-        |_, _, _| (),
-        |_, (), window, _| {
-            window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture {
-                    cx.set_global(LastInput::Pointer);
-                    egpui::focus::note_mouse_down(cx);
-                }
-            });
-        },
-    );
-    root.child(presses.absolute().size_0())
+pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
+    watch_pointer(root)
         .capture_key_down(|_, _, cx| cx.set_global(LastInput::Keyboard))
         // egpui's components keep this for themselves, to draw their outlines.
         .capture_key_down(egpui::focus::note_key_down)
+}
+
+/// `layer`, keeping what the pointer presses in it, as [`watch_input`] does: a layer that occludes what is under it keeps
+/// the presses in it from the element the window draws first.
+pub(super) fn watch_pointer<E: InteractiveElement>(layer: E) -> E {
+    layer.capture_any_mouse_down(|_, _, cx| {
+        cx.set_global(LastInput::Pointer);
+        egpui::focus::note_mouse_down(cx);
+    })
 }
 
 /// Tells egpui that a key has moved the focus where Gasho moved it (Tab), so that its components draw their outline
@@ -553,7 +550,7 @@ mod tests {
                     .rounded(self.radius)
                     .track_focus(&self.focus)
                     .focus_ring(Some(&self.focus))
-                    .when(self.over, |button| button.occlude()),
+                    .when(self.over, |button| watch_pointer(button).occlude()),
             )
         }
     }
