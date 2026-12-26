@@ -291,8 +291,8 @@ impl Card {
     pub(super) fn play(&self, name: &str, on: bool, cx: &mut App) {
         let asked = |sound: &str, was_off: bool| was_off || on && sound == name;
         self.change_and_play(asked, cx, |state| state.set(name, on));
-        if !on {
-            // Stopped even where its text cannot go on with that.
+        if !on && player::plays(&self.key, name) {
+            // Stopped even where its text cannot go on with that. Another of its sounds goes on.
             player::leave(self);
         }
     }
