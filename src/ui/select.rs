@@ -6,7 +6,8 @@
 //! them under it when pressed, or with Enter, Space or Alt+↓. Closed, ↑/↓ pick the option before or after the one picked,
 //! and Home and End the first and the last; open, they move the highlight, Enter or Space picks it, and Esc or a press
 //! outside closes the list. An option that is not enabled is shown but not picked. gasho-web's settings draw it as
-//! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it.
+//! `FIELD` (`views/settings.tsx`); the list is drawn here, where a browser has the OS draw it. Where it does not fit
+//! under the field, it is moved up into the window, over the field.
 
 use crate::ui::theme::rgb;
 use crate::ui::touch::ScrollsDown as _;
@@ -285,38 +286,41 @@ impl RenderOnce for Select {
                         }
                     })
             });
-            deferred(touch::fit(
-                div()
-                    .id("list")
-                    .debug_selector({
-                        let id = id.clone();
-                        move || format!("{id}-list")
-                    })
-                    .occlude()
-                    .absolute()
-                    .top_full()
-                    .left_0()
-                    .w_full()
-                    .mt_1()
-                    .max_h(touch::at_most(320., 16.))
-                    .scroll_down()
-                    .p_1()
-                    .flex()
-                    .flex_col()
-                    .rounded(px(RADIUS_LG))
-                    .border_1()
-                    .border_color(border())
-                    .bg(BACKGROUND())
-                    .shadow(TwShadow::Lg.layers())
-                    .tw_text_sm()
-                    .on_mouse_down_out({
-                        let closing = closing.clone();
-                        move |_, _, cx| closing(cx)
-                    })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .children(options),
-                8.,
-            ))
+            deferred(
+                touch::fit(
+                    div()
+                        .id("list")
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("{id}-list")
+                        })
+                        .occlude()
+                        .absolute()
+                        .top_full()
+                        .left_0()
+                        .w_full()
+                        .mt_1()
+                        .max_h(touch::at_most(320., 16.))
+                        .scroll_down()
+                        .p_1()
+                        .flex()
+                        .flex_col()
+                        .rounded(px(RADIUS_LG))
+                        .border_1()
+                        .border_color(border())
+                        .bg(BACKGROUND())
+                        .shadow(TwShadow::Lg.layers())
+                        .tw_text_sm()
+                        .on_mouse_down_out({
+                            let closing = closing.clone();
+                            move |_, _, cx| closing(cx)
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .children(options),
+                    8.,
+                )
+                .anywhere(),
+            )
             .with_priority(MENU_PRIORITY)
         });
         div().id(self.id).relative().w_full().child(field).children(list)
