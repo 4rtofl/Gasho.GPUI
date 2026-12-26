@@ -132,6 +132,7 @@ ael.Component("hub_client") {
 
 impl.Bind(ref.component("hub_client")) {
     owns = [
+        impl.glob("crates/core/src/auth_session.rs", purpose = "認証の寿命と世代。前の認証の応答を捨てる")
         impl.glob("crates/core/src/http.rs")
         impl.glob("crates/core/src/http/**")
         impl.glob("crates/core/src/hub.rs")
