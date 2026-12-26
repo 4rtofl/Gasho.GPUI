@@ -57,7 +57,7 @@ use super::{
         RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
         soft,
     },
-    tooltip,
+    tooltip, trial,
 };
 
 /// Beyond this many lines, a text is shown without line numbers (gasho-web's `MAX_NUMBERED_LINES`).
@@ -227,12 +227,13 @@ pub(super) struct Files {
     reads: HashMap<FileKey, (FileContent, f64)>,
     /// The text of `file`.
     shown: Option<Shown>,
+    pub(super) colors: trial::FileColors,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
     drafts: HashMap<FileKey, Draft>,
     writes: HashMap<String, Write>,
     create: Option<CreateForm>,
-    wrap: bool,
+    pub(super) wrap: bool,
     source: bool,
     image: Option<PreviewImage>,
     image_task: Option<Task<()>>,
@@ -463,6 +464,7 @@ impl Root {
         self.files.dir = dir;
         self.files.at = at;
         self.files.shown = file.as_ref().and_then(|file| file.text.as_deref()).map(Shown::new);
+        self.files.colors.pause();
         let image = file.as_ref().and_then(|file| file.image.clone());
         self.files.file = file;
         if self.files.file.is_some() {
@@ -2054,7 +2056,7 @@ fn file_view(
             .child(files.picks.over(files.scroll.clone()))
             .into_any_element();
     }
-    text_view(files, shown, cx)
+    text_view(files, path, shown, cx)
 }
 
 /// The text's size and lines (`font-mono text-[12.5px] leading-[1.6]`).
@@ -2070,7 +2072,7 @@ fn gutter_width(lines: usize) -> f32 {
 
 /// The text with its line numbers, which stay in place while long lines scroll sideways (gasho-web's `TextView`); its
 /// text is picked out with the mouse and copied, and its numbers are not copied with it.
-fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
+fn text_view(files: &Files, path: &str, shown: &Shown, cx: &Context<Root>) -> AnyElement {
     let numbered = shown.line_count <= MAX_NUMBERED_LINES;
     let wrap = files.wrap;
     let lines = shown.lines();
@@ -2103,13 +2105,14 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
             }),
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.panel_text_key(event, cx)));
+    files.colors.draw(path, &shown.text, cx);
     let follow = follow_pick(cx);
     if !numbered {
         // Too many lines to number (as gasho-web's `pre`).
         if wrap {
             return viewer
                 .px_3()
-                .child(files.pick.piece(0, shown.text.clone()))
+                .child(files.colors.lines_from(0, files.pick.piece(0, shown.text.clone())))
                 .child(follow)
                 .into_any_element();
         }
@@ -2134,11 +2137,13 @@ fn text_view(files: &Files, shown: &Shown, cx: &Context<Root>) -> AnyElement {
             .flex()
             .flex_col()
             .children(lines.lines.iter().enumerate().map(|(i, line)| {
-                div()
-                    .flex()
-                    .min_h(px(LINE_HEIGHT))
-                    .child(line_number(i, gutter))
-                    .child(div().flex_1().min_w_0().pr_4().child(files.pick.piece(i, line.clone())))
+                div().flex().min_h(px(LINE_HEIGHT)).child(line_number(i, gutter)).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .pr_4()
+                        .child(files.colors.lines_from(i, files.pick.piece(i, line.clone()))),
+                )
             }))
             .child(follow)
             .into_any_element();
@@ -2229,7 +2234,7 @@ fn text_rows(root: &mut Root, rows: Range<usize>, numbered: bool) -> Vec<AnyElem
                 .min_h(px(LINE_HEIGHT))
                 .when(numbered, |b| b.pr_4())
                 .when(!numbered, |b| b.px_3())
-                .child(pick.piece(i, line))
+                .child(root.files.colors.lines_from(i, pick.piece(i, line)))
                 .into_any_element(),
         )
     })

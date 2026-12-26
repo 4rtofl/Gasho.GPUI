@@ -28,6 +28,10 @@ icu_normalizer = { version = "2.4", default-features = false, features = ["compi
 # they come: the version gpui 0.3.0 already brings in Cargo.lock.
 indexmap = "2.14"
 markdown = "1.0.0"
+# The syntaxes of a code's colors (src/ui/highlight.rs, Gasho Canary's alone): syntect with its regexes in Rust, and
+# bat's syntaxes, of which syntect itself has neither TypeScript, TOML, Kotlin nor Swift.
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"], optional = true }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"], optional = true }
 serde = { version = "1", features = ["derive"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
 # order, the numbers to the last bit. gpui 0.3.0 already has `preserve_order` on.
@@ -126,7 +130,7 @@ default = ["just-chat"]
 just-chat = ["dep:gasho-gpui-just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
 # wasm-plugins' app parts run with gasho-wasm-host (wasmtime), which Gasho is built without.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
+canary = ["dep:syntect", "dep:two-face", "dep:gasho-wasm-host", "dep:futures", "dep:tokio"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"

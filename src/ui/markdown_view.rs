@@ -35,7 +35,7 @@ use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{BUTTON_KEYS, Stop, Stops};
 use super::theme::*;
 use super::touch::ScrollsAcross as _;
-use super::{Detail, MediaEntry, Root};
+use super::{Detail, MediaEntry, Root, trial};
 
 /// How long a copy button says it copied (`useCopy`).
 pub(super) const COPIED_FOR: Duration = Duration::from_millis(1800);
@@ -629,7 +629,12 @@ impl Md<'_> {
                                 let path = figure.inside(format!("{key}-pre"), Kind::Block);
                                 let mark =
                                     Mark::new(format!("{key}-code-text"), drawn.clone(), path, Copied::code(code));
-                                self.piece(mono_text(drawn), mark)
+                                match self.reply.as_ref() {
+                                    Some(reply) => {
+                                        self.piece(trial::code_text(reply.detail, lang, drawn, reply.cx), mark)
+                                    }
+                                    None => self.piece(mono_text(drawn), mark),
+                                }
                             }),
                     )
                     .scrollbars()

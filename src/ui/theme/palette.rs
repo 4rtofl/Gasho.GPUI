@@ -61,6 +61,18 @@ variables! {
     Neutral800 = "neutral-800", 0x262626ff;
     Neutral900 = "neutral-900", 0x171717ff;
     Neutral950 = "neutral-950", 0x0a0a0aff;
+    // Of a code (code-highlight), Gasho.GPUI's own: a gray between neutral-400 and neutral-500, and Tailwind's
+    // emerald-300, violet-300, amber-300, blue-300, cyan-200 and red-300, the last and the first again for the lines of a
+    // diff.
+    CodeComment = "code-comment", 0x949494ff;
+    CodeString = "code-string", 0x5ee9b5ff;
+    CodeKeyword = "code-keyword", 0xc4b4ffff;
+    CodeConstant = "code-constant", 0xffd230ff;
+    CodeFunction = "code-function", 0x8ec5ffff;
+    CodeType = "code-type", 0xa2f4fdff;
+    CodeTag = "code-tag", 0xffa2a2ff;
+    CodeDeleted = "code-deleted", 0xffa2a2ff;
+    CodeInserted = "code-inserted", 0x5ee9b5ff;
 }
 
 const COUNT: usize = NAMES.len();
@@ -368,6 +380,18 @@ colors! {
     NEUTRAL_DOT = Neutral500;
     /// A state not known, as while its working server is offline (neutral-700).
     UNKNOWN_DOT = Neutral700;
+    CODE_COMMENT = CodeComment;
+    CODE_STRING = CodeString;
+    CODE_KEYWORD = CodeKeyword;
+    /// Numbers, `true` and `null`, and what is escaped in a string.
+    CODE_CONSTANT = CodeConstant;
+    CODE_FUNCTION = CodeFunction;
+    CODE_TYPE = CodeType;
+    /// The names of tags, of attributes and of keys.
+    CODE_TAG = CodeTag;
+    /// The lines a diff removes, and those it adds.
+    CODE_DELETED = CodeDeleted;
+    CODE_INSERTED = CodeInserted;
 }
 
 /// `--border`: white at 10%.

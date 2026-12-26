@@ -146,6 +146,8 @@ pub(super) struct TranscriptCache {
     laid_out: Cell<Layout>,
     /// The items of the entries of the page shown, while the conversation shows a turn at a time.
     page: RefCell<Option<PageItems>>,
+    #[cfg(feature = "canary")]
+    pub(super) code_colors: Rc<super::highlight::BlockColors>,
 }
 
 /// The entries as they were grouped: [`Transcript::revision`] goes up with each page taken and each entry added.
@@ -390,6 +392,8 @@ impl TranscriptCache {
         cache.parsed.retain(|_, parsed| parsed.drawn >= kept_from);
         cache.visuals.retain(|_, (_, drawn)| *drawn >= kept_from);
         cache.seen.retain(|_, drawn| conversation && *drawn >= kept_from);
+        #[cfg(feature = "canary")]
+        self.code_colors.sweep(cache.frame - kept_from);
         cache.frame += 1;
     }
 

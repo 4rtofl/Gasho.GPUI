@@ -6,7 +6,8 @@
 
 //! ayu Dark's colors, as the `theme` of the plugin ayu-dark 1.0.4 (4rtofl/Gasho.Plugins) sets them: taken from
 //! `ayu-dark.json` of ayu-theme/vscode-ayu, which makes them from ayu-theme/ayu-colors. The plugin's README tells which
-//! are not ayu's. Those of the variables this app does not draw with are left out.
+//! are not ayu's. Those of the variables this app does not draw with are left out. Those of a code, which the plugin does
+//! not have, are from the `tokenColors` of the same file, but for its comments', too dark to read (3.0 to 1).
 
 pub(super) const VALUES: &[(&str, &str)] = &[
     ("background", "#10141c"),
@@ -33,4 +34,12 @@ pub(super) const VALUES: &[(&str, &str)] = &[
     ("neutral-800", "#1b1f29"),
     ("neutral-900", "#141821"),
     ("neutral-950", "#0d1017"),
+    ("code-string", "#aad94c"),
+    ("code-keyword", "#ff8f40"),
+    ("code-constant", "#d2a6ff"),
+    ("code-function", "#ffb454"),
+    ("code-type", "#59c2ff"),
+    ("code-tag", "#39bae6"),
+    ("code-deleted", "#f26d78"),
+    ("code-inserted", "#70bf56"),
 ];
