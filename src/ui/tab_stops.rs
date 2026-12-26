@@ -39,6 +39,8 @@ pub(super) struct Stop {
     layout: ScrollHandle,
     /// What scrolls it into view, of a control that is in none of the conversation's ([`Stops::stop_in`]).
     pub(super) within: Option<ScrollHandle>,
+    /// What scrolls it into view sideways, in that ([`Stops::stop_across`]).
+    across: Option<ScrollHandle>,
 }
 
 impl Stop {
@@ -47,6 +49,7 @@ impl Stop {
             focus: cx.focus_handle().tab_stop(true),
             layout: ScrollHandle::new(),
             within: None,
+            across: None,
         }
     }
 
@@ -165,6 +168,21 @@ impl Stops {
         let mut stops = self.0.borrow_mut();
         let stop = stops.entry(id.into()).or_insert_with(|| Stop::new(cx));
         stop.within = Some(within.clone());
+        stop.clone()
+    }
+
+    /// The control `id`, which `across` scrolls into view sideways, and `within`, which that is in, up and down.
+    pub(super) fn stop_across(
+        &self,
+        id: impl Into<SharedString>,
+        within: &ScrollHandle,
+        across: &ScrollHandle,
+        cx: &App,
+    ) -> Stop {
+        let mut stops = self.0.borrow_mut();
+        let stop = stops.entry(id.into()).or_insert_with(|| Stop::new(cx));
+        stop.within = Some(within.clone());
+        stop.across = Some(across.clone());
         stop.clone()
     }
 
@@ -410,6 +428,9 @@ impl Root {
             }
         } else if let Some(stop) = viewed.and_then(|viewed| viewed.viewer_stops.focused_stop(window)) {
             reveal(stop.bounds(), &stop.within);
+            if let Some(across) = &stop.across {
+                reveal_across(stop.bounds(), across);
+            }
         }
         super::focus_ring::moved_by_key(window, cx);
         true

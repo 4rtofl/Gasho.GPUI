@@ -19,9 +19,10 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::reply_visual;
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, SharedString,
+    InspectorElementId, LayoutId, LineLayout, Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, SharedString,
     StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
 };
+use icu_segmenter::LineSegmenter;
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
 use super::conversation_pick::{Copied, Kind, Laid, Mark, Path, TextPicks};
@@ -332,7 +333,7 @@ impl Md<'_> {
     /// `inlines` drawn as `id`, its links controls the keys come to: ringed in a card as gasho-web's `Link` is, elsewhere
     /// as Chromium rings an `<a>` (`components/markdown.tsx`'s have no ring of their own).
     fn rich(&self, id: SharedString, inlines: Inlines) -> RichText {
-        let stops = self.link_stops(&id, &inlines);
+        let stops = self.link_stops(&id, &inlines, None);
         let peeks = inlines.links.iter().any(|link| link.peek.is_some());
         let rich = rich_text(id, Rc::new(inlines)).keys(stops, self.look == Look::Text);
         if peeks { rich.peeks(self.peeks()) } else { rich }
@@ -349,10 +350,16 @@ impl Md<'_> {
         self.picks.piece(element, mark).into_any_element()
     }
 
-    /// The focus of each of the links of `inlines`, drawn as `id`.
-    fn link_stops(&self, id: &str, inlines: &Inlines) -> Vec<Stop> {
+    /// The focus of each of the links of `inlines`, drawn as `id`, in what `across` scrolls sideways.
+    fn link_stops(&self, id: &str, inlines: &Inlines, across: Option<&ScrollHandle>) -> Vec<Stop> {
         (0..inlines.links.len())
-            .map(|n| self.stop(format!("{id}-link-{n}")))
+            .map(|n| {
+                let id = format!("{id}-link-{n}");
+                match self.on_viewer.zip(across) {
+                    Some((within, across)) => (self.detail.viewer_stops).stop_across(id, within, across, self.cx),
+                    None => self.stop(id),
+                }
+            })
             .collect()
     }
 
@@ -672,12 +679,15 @@ impl Md<'_> {
     }
 
     fn table(&self, key: &str, table: &Table, path: &Path) -> impl IntoElement + use<> {
+        // A book's is scrolled sideways to the link the keys come to, and stays there while it is not drawn.
+        let across = (self.of_book).then(|| self.stop(format!("{key}-table")).scroll().clone());
         let cells = |row: &[Vec<Inline>], r: usize| {
             (row.iter().enumerate())
                 .map(|(c, cell)| {
                     let inlines = inlines_in(cell, self.look);
+                    let id = format!("{key}-{r}-{c}");
                     TableCell {
-                        stops: self.link_stops(&format!("{key}-{r}-{c}"), &inlines),
+                        stops: self.link_stops(&id, &inlines, across.as_ref()),
                         inlines: Rc::new(inlines),
                     }
                 })
@@ -710,6 +720,7 @@ impl Md<'_> {
                 path: path.inside(key.to_owned(), Kind::Block),
             })
             .scrollbars()
+            .when_some(across.as_ref(), |bars, across| bars.handle(across))
     }
 }
 
@@ -922,18 +933,20 @@ impl TableFit {
                 let line = window
                     .text_system()
                     .layout_line(&cell.inlines.text, font_size, &runs, None);
-                let wide = |text: Range<usize>| f32::from(line.x_for_index(text.end) - line.x_for_index(text.start));
-                let max = if self.look == TableLook::Book {
-                    lines(&cell.inlines.text).map(wide).fold(0., f32::max)
+                let (min, max) = if self.look == TableLook::Book {
+                    widths(&cell.inlines.text, &line)
                 } else {
-                    f32::from(line.width)
-                };
-                // `whitespace-nowrap` for the heads, and for a figure's numbers.
-                let min = if (head && self.look != TableLook::Book) || self.numeric(c) {
-                    max
-                } else {
-                    let of_book = self.look == TableLook::Book;
-                    (words(&cell.inlines.text, of_book).into_iter().map(wide)).fold(0., f32::max)
+                    let max = f32::from(line.width);
+                    // `whitespace-nowrap` for the heads, and for a figure's numbers.
+                    let min = if head || self.numeric(c) {
+                        max
+                    } else {
+                        words(&cell.inlines.text)
+                            .into_iter()
+                            .map(|word| f32::from(line.x_for_index(word.end) - line.x_for_index(word.start)))
+                            .fold(0., f32::max)
+                    };
+                    (min, max)
                 };
                 fit.min = fit.min.max(min + room);
                 fit.max = fit.max.max(max + room);
@@ -1065,32 +1078,35 @@ impl Element for TableFit {
     }
 }
 
-/// The lines that `text` has itself.
-fn lines(text: &str) -> impl Iterator<Item = Range<usize>> {
-    let mut start = 0;
-    text.split('\n').map(move |line| {
-        let own = start..start + line.len();
-        start = own.end + 1;
-        own
-    })
+/// How wide `text`, laid out as `line`, is at its narrowest, broken wherever gpui may break it, and at its widest, broken
+/// only where it is itself. The spaces after a word count, which gpui wants room for on the word's line.
+fn widths(text: &str, line: &LineLayout) -> (f32, f32) {
+    let breaks: Vec<usize> = LineSegmenter::new_for_non_complex_scripts(Default::default())
+        .segment_str(text)
+        .collect();
+    let ends: Vec<usize> = text.match_indices('\n').map(|(end, _)| end).collect();
+    let (mut stretches, mut lines) = (vec![0_f32; breaks.len() + 1], vec![0_f32; ends.len() + 1]);
+    let mut glyphs = line.runs.iter().flat_map(|run| run.glyphs.iter()).peekable();
+    while let Some(glyph) = glyphs.next() {
+        let at = glyph.index;
+        if text.as_bytes().get(at) == Some(&b'\n') {
+            continue;
+        }
+        let next = glyphs.peek().map_or(line.width, |next| next.position.x);
+        let wide = f32::from(next - glyph.position.x);
+        stretches[breaks.partition_point(|start| *start <= at)] += wide;
+        lines[ends.partition_point(|end| *end < at)] += wide;
+    }
+    let widest = |widths: Vec<f32>| widths.into_iter().fold(0., f32::max);
+    (widest(stretches), widest(lines))
 }
 
-/// The stretches of `text` no line may break inside: between spaces, a CJK character each, a hyphen ending one. In a
-/// book's table, as its lines are broken: neither before a digit after a hyphen, as in 1939-1945, nor at a space that
-/// keeps what is beside it together.
-fn words(text: &str, of_book: bool) -> Vec<Range<usize>> {
+/// The stretches of `text` no line may break inside: between spaces, a CJK character each, a hyphen ending one.
+fn words(text: &str) -> Vec<Range<usize>> {
     let mut words = Vec::new();
     let mut start = 0;
     for (i, c) in text.char_indices() {
         let end = i + c.len_utf8();
-        let is_kept = match c {
-            '-' => text[end..].starts_with(|after: char| after.is_ascii_digit()),
-            '\u{a0}' | '\u{2007}' | '\u{202f}' => true,
-            _ => false,
-        };
-        if of_book && is_kept {
-            continue;
-        }
         if c.is_whitespace() {
             words.push(start..i);
         } else if is_cjk(c) {
@@ -1614,7 +1630,7 @@ mod tests {
     #[test]
     fn a_table_cell_breaks_between_words_after_hyphens_and_around_cjk() {
         let text = "ab cd-ef 日本x";
-        let words: Vec<&str> = words(text, false).into_iter().map(|w| &text[w]).collect();
+        let words: Vec<&str> = words(text).into_iter().map(|w| &text[w]).collect();
         assert_eq!(words, ["ab", "cd-", "ef", "", "日", "", "本", "x"]);
     }
 
