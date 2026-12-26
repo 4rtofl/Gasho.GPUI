@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gasho_gpui::state::TranscriptTurn;
+use gasho_gpui::state::Transcript;
 
 use super::super::player::{TICK, plays, turned_on};
 use super::*;
@@ -460,10 +460,9 @@ fn a_sound_stops_as_its_page_is_left() {
             assert!(is_heard(&hear(root, cx, 0.3)) && is_on("low"));
         }
     }
-    fn turns(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Vec<TranscriptTurn>)) {
+    fn change(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Transcript)) {
         root.update(cx, |root, cx| {
-            let transcript = &mut root.detail_mut().expect("open").transcript;
-            change(transcript.turns.as_mut().expect("turns"));
+            change(&mut root.detail_mut().expect("open").transcript);
             cx.notify();
         });
         settle(root, cx);
@@ -498,12 +497,18 @@ fn a_sound_stops_as_its_page_is_left() {
     // The page shown is the latest, which moves on as another turn comes.
     page(&root, cx, 1);
     is_stopped(&root, cx);
-    let mut next = None;
-    turns(&root, cx, |turns| next = turns.pop());
+    let (mut turn, mut said) = (None, Vec::new());
+    change(&root, cx, |transcript| {
+        turn = transcript.turns.as_mut().expect("turns").pop();
+        said = transcript.entries.split_off(2);
+    });
     assert!(is_shown(cx, "g2-card"));
     click(&root, cx, "g2-low");
     plays_on(&root, cx);
-    turns(&root, cx, |turns| turns.extend(next));
+    change(&root, cx, |transcript| {
+        transcript.turns.as_mut().expect("turns").extend(turn);
+        transcript.entries.extend(said);
+    });
     assert!(!is_shown(cx, "g2-card"));
     is_stopped(&root, cx);
 }
