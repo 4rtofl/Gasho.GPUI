@@ -2850,6 +2850,36 @@ mod window {
         assert!(from.abs() < px(1.), "{from:?} from it");
     }
 
+    // As the person sends a message meanwhile, which is at the end.
+    #[test]
+    fn the_conversation_stops_where_something_else_scrolled_it_also_as_a_diagram_in_it_is_drawn() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
+        said_around(&root, cx, 0, &fenced(TALL), 60);
+        redraw(&root, cx);
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), px(0.))));
+        let now = cx.executor().now();
+        draw_once(&root, cx, |root| {
+            root.detail_mut().unwrap().scroll_to_sent(30, now, false);
+        });
+        cx.executor().advance_clock(Duration::from_millis(200));
+        draw_once(&root, cx, |root| {
+            let detail = root.detail_mut().unwrap();
+            let to = detail.glide.get().expect("it glides").to();
+            assert!(-to < detail.scroll.max_offset().y - px(100.), "{to:?}");
+            // Its text again, until it is read.
+            detail.file_viewing.fences = Fences::default();
+            detail.scroll_to_bottom();
+        });
+        for _ in 0..3 {
+            cx.executor().advance_clock(Duration::from_millis(400));
+            redraw(&root, cx);
+        }
+        assert!(from_end(&scroll).abs() < px(1.), "{:?}", from_end(&scroll));
+    }
+
     // Its text may be much higher than it is: the diagram asked for went out of view above.
     #[test]
     fn a_diagram_shown_again_from_under_its_text_is_in_view() {
@@ -3013,6 +3043,10 @@ mod window {
         click(&root, cx, "diagram-save");
         picked(&root, cx);
         assert!(drawn(cx, "diagram-saved"));
+        // It was closed, or gone as something else was done, before the session ended.
+        root.update(cx, |root, _| root.detail_mut().unwrap().notice = None);
+        redraw(&root, cx);
+        assert!(!drawn(cx, "diagram-saved"));
     }
 
     /// What the conversation says went wrong.
