@@ -1687,7 +1687,7 @@ fn render_notifications(
             s.read_all = Some("notifications-read-all".into());
             s.toggle = Some("notifications-toggle".into());
         });
-    div()
+    focus_ring::watch_pointer(div())
         .track_focus(&state.focus)
         // Let the enclosing tile receive the drop when a tile is dragged over the cards.
         .when(!cx.has_active_drag(), |b| b.block_mouse_except_scroll())
@@ -3097,6 +3097,34 @@ mod home_window_tests {
             cx.simulate_click(toggle, gpui::Modifiers::none());
             redraw(&root, cx);
         }
+    }
+
+    // 4rtofl/Gasho.Epic#1847: the notifications let nothing under them hear the pointer, the element the window draws
+    // first either. egpui keeps which button the keys came to last, so that it was ringed again by a press.
+    #[test]
+    fn a_button_over_the_notifications_the_keys_left_has_no_ring_as_the_pointer_presses_it() {
+        let mut app = TestAppContext::single();
+        let (root, cx, _) = stacked_notifications(&mut app);
+        let ringed = |cx: &mut VisualTestContext| {
+            redraw(&root, cx);
+            (painted_boxes(cx).iter()).any(|b| b.sides == [true; 4] && b.border == 0x737373ff)
+        };
+        root.update_in(cx, |root, window, cx| {
+            assert!(root.notifications.stops.focus_first(window, cx));
+        });
+        assert!(ringed(cx), "a key came to 「すべて既読」");
+        cx.simulate_keystrokes("tab");
+        assert!(ringed(cx), "Tab came to 「すべて表示」");
+
+        let toggle = card(cx, "notifications-toggle").center();
+        let heading = gpui::point(card(cx, "home-notifications").left() + px(24.), toggle.y);
+        cx.simulate_click(heading, gpui::Modifiers::none());
+        assert!(!ringed(cx), "the focus left it");
+        cx.simulate_click(toggle, gpui::Modifiers::none());
+        assert!(!ringed(cx), "pressed with the pointer");
+
+        cx.simulate_keystrokes("shift-tab");
+        assert!(ringed(cx), "Shift+Tab came to 「すべて既読」");
     }
 
     /// The left of the card of a notification titled `title` 5 minutes ago, then its title, its time and its 「×」.
