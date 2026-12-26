@@ -24,7 +24,7 @@ use super::super::anim::hover_seen;
 use super::super::auth::{asks_server, code_input, server_field};
 use super::super::dialogs::Menu;
 use super::super::input::{InputEvent, TextInput};
-use super::super::parts::window_for_test;
+use super::super::parts::{run_until, window_for_test};
 use super::super::plus_menu::PlusItem;
 use super::super::select::{OnPick, SelectOption, select};
 use super::super::settings::Category;
