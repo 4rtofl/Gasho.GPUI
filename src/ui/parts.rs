@@ -751,6 +751,7 @@ impl Root {
 
     /// Tells the parts whose state changed to be drawn again. Run each time [`Root`] is notified.
     pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
+        super::trial::follow_plugin_places(self, cx);
         let key = self.conversation_key();
         if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
             self.parts.conversation_key = key;
@@ -805,6 +806,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         layer: Some(&root.parts.conversation_motion),
         cards: reply_card::cards_of(live),
         wide: super::touch::room(window).width >= gpui::px(reply_card::WIDE),
+        ends: super::trial::conversation_ends(root),
     };
     let clock = Clock::new(now_ms());
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);

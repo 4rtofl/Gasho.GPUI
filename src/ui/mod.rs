@@ -44,6 +44,7 @@ mod graph_panel;
 mod heatmap;
 mod home;
 pub mod icons;
+mod image_size;
 mod info_tip;
 #[cfg(all(test, target_os = "linux"))]
 mod info_tip_tests;
@@ -152,7 +153,7 @@ use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
 use gasho_gpui::pending;
-use gasho_gpui::plugin::PluginInfo;
+use gasho_gpui::plugin::{PluginAt, PluginInfo};
 use gasho_gpui::prompt_history::PromptHistory;
 use gasho_gpui::question::QuestionDraft;
 #[cfg(feature = "canary")]
@@ -270,6 +271,12 @@ pub enum Route {
         machine: String,
         path: String,
     },
+    /// A plugin's view of a worktree, under the worktree's tabs (the trial feature wasm-plugins).
+    PluginTab {
+        machine: String,
+        path: String,
+        view: PluginAt,
+    },
     Devices,
     Plugins,
     /// The automations of the working servers, shown in the sidebar.
@@ -279,6 +286,9 @@ pub enum Route {
     Settings,
     /// The accounts on a screen of their own, which a narrow window's drawer opens (gasho-web's `#/accounts`).
     Accounts,
+    /// A page of a plugin of plugin API 2 (wasm-plugins), with the panel beside it.
+    #[cfg(feature = "canary")]
+    Plugin(gasho_gpui::plugin_views::PagePlace),
 }
 
 impl Route {
@@ -341,6 +351,9 @@ pub struct SidebarState {
     order: Vec<String>,
     grouping: Grouping,
     folded_groups: BTreeMap<Grouping, Vec<String>>,
+    /// What this device keeps of the plugins' lists of the sessions ([`config::Sidebar::plugin_lists`]), which Gasho Canary
+    /// shows.
+    plugin_lists: config::PluginLists,
     /// The categories' order dragged into, by grouping ([`config::Sidebar::group_order`]).
     group_order: BTreeMap<Grouping, Vec<String>>,
     /// The rows' order dragged into in each category, by grouping ([`config::Sidebar::row_order`]).
@@ -448,6 +461,7 @@ impl SidebarState {
             order: kept.order.clone(),
             grouping: kept.grouping,
             folded_groups: kept.folded_groups.clone(),
+            plugin_lists: kept.plugin_lists.clone(),
             group_order: kept.group_order.clone(),
             row_order: {
                 let mut rows = kept.row_order.clone();
@@ -1891,18 +1905,25 @@ impl Live {
     }
 
     /// Tells gasho-hub which conversations are shown, when it was not told that yet: the open one, and those of the
-    /// sessions the posts at work are in ([`Self::posts_at_work`]); it sends the appends of those only. Then asks for what
-    /// is to be read of those sessions.
+    /// sessions the posts at work are in ([`Self::posts_at_work`]), and those the plugins' views show; it sends the
+    /// appends of those only. Then asks for what is to be read of the posts' sessions.
     fn sync_watch(&mut self) {
         let at_work = self.posts_at_work();
         let open = (self.detail.as_ref()).map(|d| (d.transcript.machine.as_str(), d.transcript.session_id.as_str()));
-        let shown: Vec<(&str, &str)> = (open.into_iter())
+        let mut shown: Vec<(&str, &str)> = (open.into_iter())
             .chain(
                 at_work
                     .iter()
                     .map(|(machine, session_id)| (machine.as_str(), session_id.as_str())),
             )
             .collect();
+        let talks = trial::plugin_talks(&self.plugin_views);
+        for (machine, session_id) in &talks {
+            let talk = (machine.as_str(), session_id.as_str());
+            if !shown.contains(&talk) {
+                shown.push(talk);
+            }
+        }
         if let Some(message) = self.watching.tell(&shown)
             && self.send(&message).is_err()
         {
@@ -2386,13 +2407,21 @@ enum Picture {
 fn decoded(key: &str, mime: &str, bytes: Vec<u8>, svg_renderer: gpui::SvgRenderer) -> (String, MediaEntry) {
     let entry = match gpui::ImageFormat::from_mime_type(mime) {
         None => MediaEntry::Unsupported(mime.to_owned()),
-        Some(format) => match gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer) {
-            Ok(image) => MediaEntry::Loaded(image),
-            Err(e) => {
-                eprintln!("画像をデコードできませんでした（{key}）: {e}");
-                MediaEntry::Failed
+        Some(format) => {
+            let image = image_size::to_decode(format, bytes)
+                .ok_or_else(|| "大きすぎるか、大きさを読めません".to_owned())
+                .and_then(|bytes| {
+                    let image = gpui::Image::from_bytes(format, bytes);
+                    image.to_image_data(svg_renderer).map_err(|e| e.to_string())
+                });
+            match image {
+                Ok(image) => MediaEntry::Loaded(image),
+                Err(e) => {
+                    eprintln!("画像をデコードできませんでした（{key}）: {e}");
+                    MediaEntry::Failed
+                }
             }
-        },
+        }
     };
     (key.to_owned(), entry)
 }
@@ -2454,10 +2483,19 @@ pub(crate) const REACTION_NAME: usize = 27;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
     None,
-    Graph { repo: Option<String> },
-    Folder { path: String },
-    File { path: String },
+    Graph {
+        repo: Option<String>,
+    },
+    Folder {
+        path: String,
+    },
+    File {
+        path: String,
+    },
     Terminal,
+    /// A plugin's (the trial feature wasm-plugins).
+    #[cfg_attr(not(feature = "canary"), allow(dead_code))]
+    Plugin(PluginAt),
 }
 
 pub struct Root {
@@ -2509,6 +2547,8 @@ pub struct Root {
     last_opened: HashMap<String, String>,
     /// The key of the worktree whose page or session was open last: opened again when the app starts.
     selected: Option<String>,
+    /// The plugin's tab open in it.
+    selected_tab: Option<PluginAt>,
     /// The sidebar as `gpui.json` holds it, last read or written: [`Self::keep_sidebar`] leaves the file alone while
     /// it stays so.
     kept_sidebar: Option<config::Sidebar>,
@@ -2578,7 +2618,7 @@ pub struct Root {
     /// A menu has taken the keys ([`Root::sync_menu_focus`]).
     menu_keys: bool,
     panel: SidePanel,
-    terminal: Option<terminal::Panel>,
+    terminal: Option<Entity<terminal::Panel>>,
     terminal_focus: FocusHandle,
     /// What the panel beside the conversation holds, which takes the keys as it is clicked, as a page's element does:
     /// Esc pressed in it closes it ([`Self::in_docked_panel`]).
@@ -2792,6 +2832,7 @@ impl Root {
             show_server: auth::asks_server(server.as_deref()),
             last_opened: HashMap::new(),
             selected: None,
+            selected_tab: None,
             kept_sidebar: None,
             restoring: false,
             message: None,
@@ -2879,6 +2920,7 @@ impl Root {
         self.sidebar = SidebarState::restore(&kept);
         self.last_opened = kept.last_opened.into_iter().collect();
         self.selected = kept.selected;
+        self.selected_tab = kept.selected_tab.filter(|_| trial::PLUGIN_TABS);
     }
 
     fn value(&self, index: usize, cx: &App) -> String {
@@ -3306,6 +3348,11 @@ impl Root {
         if matches!(event, ws::Event::Connected | ws::Event::Reconnecting { .. }) {
             self.answers_lost(after, cx);
         }
+        if let ws::Event::Message(message) = &event
+            && trial::plugin_talk_message(self, message, cx)
+        {
+            return;
+        }
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
@@ -3657,7 +3704,7 @@ impl Root {
                 }
                 self.update_all_step(cx);
                 if snapshot {
-                    self.terminal_snapshot();
+                    self.terminal_snapshot(cx);
                 }
                 if reload_devices {
                     self.devices_reload(cx);
@@ -4014,10 +4061,12 @@ impl Root {
         let same = self
             .detail_ref()
             .is_some_and(|d| d.transcript.machine == machine && d.transcript.session_id == session_id);
+        let mut carried = None;
         if !same {
             self.devices.leave();
             self.plugins_leave(cx);
             self.keep_draft(cx);
+            carried = trial::panel_carried_to(self, machine).filter(|_| ordinary);
             self.close_panel(cx);
             // gasho-web's `closeSmallSessionHeader`.
             self.header.small = false;
@@ -4078,6 +4127,9 @@ impl Root {
             detail.attachments = draft_attachments;
             detail.attachment_thumbs = draft_thumbs;
             detail.picks = picks;
+        }
+        if let Some(panel) = carried {
+            self.panel = panel;
         }
         self.set_value(INPUT, &draft_text, cx);
         self.sync_forms(cx);
@@ -5496,7 +5548,7 @@ impl Root {
         let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
             trial::picked_of_viewed_file(self)
         } else {
-            self.picked_text()
+            self.picked_text(cx)
         };
         let Some(text) = picked else {
             return;
@@ -5766,6 +5818,7 @@ impl Render for Root {
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
         trial::follow_plugin_views(self, cx);
+        trial::focus_plugin_panel(self, window, cx);
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
         self.ask_worktree_again(cx);
@@ -6012,6 +6065,7 @@ impl Render for Root {
                 pages::render_worktree(live, machine, entry, tabs, popover, outside_banner, layers, narrow, cx)
                     .into_any_element()
             }
+            (Route::PluginTab { machine, path, .. }, _, _) => trial::plugin_tab_page(self, live, machine, path, cx),
             (Route::Devices, _, _) => {
                 let viewport = f32::from(room.width);
                 devices::render(
@@ -6037,6 +6091,8 @@ impl Render for Root {
             }
             #[cfg(feature = "just-chat")]
             (Route::JustChat, _, _) => just_chat::render(self, live, f32::from(room.width), cx),
+            #[cfg(feature = "canary")]
+            (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live), cx),
             (Route::Accounts, _, _) => accounts::render_page(self, live, self.sidebar.narrow, cx),
             (Route::Home | Route::Session { .. }, _, _) => {
@@ -6106,6 +6162,7 @@ impl Render for Root {
             )
         });
         let turn_sheet = session_pages::turn_sheet(live, &self.inputs[PAGE_QUERY], &self.parts.root_motion, window, cx);
+        let desktop = room.width >= px(plugins_grid::DESKTOP);
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
             (Some(dialogs::Dialog::ClonePalette(d)), _) => Some(clone_palette::render(
                 live,
@@ -6115,13 +6172,9 @@ impl Render for Root {
                 &self.parts.modal_motion,
                 cx,
             )),
-            (Some(dialogs::Dialog::PluginDetail(id)), _) => Some(plugins_grid::detail(
-                live,
-                &self.plugins,
-                id,
-                room.width >= px(plugins_grid::DESKTOP),
-                cx,
-            )),
+            (Some(dialogs::Dialog::PluginDetail(id)), _) => {
+                Some(plugins_grid::detail(live, &self.plugins, id, desktop, cx))
+            }
             (Some(dialog), _) => Some(dialogs::render(
                 live,
                 dialog,
@@ -6141,6 +6194,8 @@ impl Render for Root {
             )),
             (None, None) => None,
         };
+        let under_modal = (live.dialog.as_ref().and_then(dialogs::Dialog::over_detail))
+            .map(|id| plugins_grid::detail(live, &self.plugins, id, desktop, cx));
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
         let page = page.when(
@@ -6163,6 +6218,7 @@ impl Render for Root {
             )
             .child(main);
         page.children(turn_sheet)
+            .children(under_modal)
             .children(modal)
             .children(menu)
             .children(palette)
@@ -6185,7 +6241,9 @@ fn open_worktree_key(live: &Live, entries: &[WorktreeEntry]) -> Option<String> {
 /// for a session not known yet.
 fn route_worktree_key(live: &Live) -> Option<Option<String>> {
     match &live.route {
-        Route::Worktree { machine, path } => Some(Some(worktree::key(machine, path))),
+        Route::Worktree { machine, path } | Route::PluginTab { machine, path, .. } => {
+            Some(Some(worktree::key(machine, path)))
+        }
         Route::Session { machine, session_id } => {
             let (_, session) = live.machines.session(machine, session_id)?;
             let path = session.worktree.as_ref().map_or(&session.cwd, |w| &w.path);
@@ -6196,6 +6254,8 @@ fn route_worktree_key(live: &Live) -> Option<Option<String>> {
         }
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some(None),
+        #[cfg(feature = "canary")]
+        Route::Plugin(_) => Some(None),
     }
 }
 
@@ -6305,6 +6365,8 @@ struct ListInputs {
     sidebar_items: Option<gasho_gpui::state::SidebarItems>,
     /// [`reactions::shown`]: the palette has 「Reactions」 in place of 「自動処理」.
     reactions: bool,
+    /// [`trial::plugin_list_made`]: the palette goes through the rows of the sidebar's list.
+    plugin_list: Option<u64>,
 }
 
 impl ListInputs {
@@ -6338,6 +6400,7 @@ impl ListInputs {
             failures: live.machines.failures().clone(),
             sidebar_items: sidebar::items::kept(live).cloned(),
             reactions: reactions::shown(live),
+            plugin_list: trial::plugin_list_made(root, live),
         }
     }
 
@@ -6366,10 +6429,12 @@ impl ListInputs {
             failures,
             sidebar_items,
             reactions,
+            plugin_list,
         } = self;
         let sidebar = &root.sidebar;
         *machines == live.machines.list.version()
             && *reactions == reactions::shown(live)
+            && *plugin_list == trial::plugin_list_made(root, live)
             && sidebar_items.as_ref() == sidebar::items::kept(live)
             && kept_headings.as_deref() == headings(live)
             && *plugins == live.machines.plugins
@@ -6650,7 +6715,11 @@ impl Root {
                 reasons.push(&r.reason);
             }
         }
-        let text = format!("{names}を移せませんでした（{}）。", reasons.join("、"));
+        self.tell_move_error(format!("{names}を移せませんでした（{}）。", reasons.join("、")), cx);
+    }
+
+    /// Tells `text` under the list's heading, for [`MOVE_ERROR`].
+    fn tell_move_error(&mut self, text: String, cx: &mut Context<Self>) {
         let clear = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MOVE_ERROR).await;
             this.update(cx, |this, cx| {
@@ -6721,12 +6790,14 @@ impl Root {
             item_tiles: self.sidebar.item_tiles,
             grouping: self.sidebar.grouping,
             folded_groups: self.sidebar.folded_groups.clone(),
+            plugin_lists: self.sidebar.plugin_lists.clone(),
             group_order: self.sidebar.group_order.clone(),
             row_order: self.sidebar.row_order.clone(),
             heading_order: BTreeMap::new(),
             kept: self.sidebar.kept.clone(),
             last_opened: self.last_opened.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             selected: self.selected.clone(),
+            selected_tab: self.selected_tab.clone(),
         };
         if self.kept_sidebar.as_ref() == Some(&sidebar) {
             return Ok(());
@@ -6896,8 +6967,13 @@ impl Root {
         let Some(key) = route_worktree_key(live) else {
             return false;
         };
-        let changed = self.selected != key;
+        let tab = match &live.route {
+            Route::PluginTab { view, .. } => Some(view.clone()),
+            _ => None,
+        };
+        let changed = self.selected != key || self.selected_tab != tab;
         self.selected = key;
+        self.selected_tab = tab;
         changed
     }
 
@@ -6911,11 +6987,20 @@ impl Root {
             return;
         }
         let entries = live.machines.list.worktrees();
-        let Some(key) = worktree::to_restore(entries, self.selected.as_deref()).map(|e| e.key.clone()) else {
+        let Some(entry) = worktree::to_restore(entries, self.selected.as_deref()) else {
             return;
         };
+        let key = entry.key.clone();
+        let tab = self.selected_tab.clone().map(|view| Route::PluginTab {
+            machine: entry.machine_id.clone(),
+            path: entry.path.clone(),
+            view,
+        });
         // The place the app starts at, as gasho-web's page loaded: none before it.
-        self.replacing(cx, |this, cx| this.open_worktree(&key, cx));
+        self.replacing(cx, |this, cx| match tab {
+            Some(tab) => this.go(tab, cx),
+            None => this.open_worktree(&key, cx),
+        });
     }
 
     /// Opens a worktree of the sidebar: the session it had open last, or the one used last, or its page without one.
@@ -6960,6 +7045,12 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
+        if let Some(next) = trial::session_from(self, live, step) {
+            if let Some((machine, session_id)) = next {
+                self.open_session(&machine, &session_id, cx);
+            }
+            return;
+        }
         let next = self.lists(live).worktree_from(step).map(str::to_owned);
         if let Some(key) = next {
             self.open_worktree(&key, cx);
@@ -7080,6 +7171,9 @@ impl Root {
     }
 
     fn toggle_fold_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        if trial::fold_plugin_category(self, id, cx) {
+            return;
+        }
         let grouping = self.sidebar.grouping;
         let folded = self.sidebar.folded_groups.entry(grouping).or_default();
         if let Some(i) = folded.iter().position(|key| key == id) {
@@ -7144,6 +7238,9 @@ impl Root {
     /// the session on the page, if Gasho started it; or the logo.
     fn top_bar(&self, live: &Live, cx: &Context<Self>) -> sidebar::TopBar {
         if let Some(heading) = self.panel_alone().then(|| self.panel_bar(cx)).flatten() {
+            return sidebar::TopBar::Panel(heading);
+        }
+        if let Some(heading) = trial::plugin_panel_bar(self, cx) {
             return sidebar::TopBar::Panel(heading);
         }
         match live.open_session() {
@@ -7214,6 +7311,7 @@ impl Root {
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
+            .chain(trial::plugin_settings_fields(self).filter(move |_| self.palette.is_none()))
             .chain(self.accounts.inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(
@@ -7612,6 +7710,10 @@ impl Root {
         };
         let several = live.machines.list.len() > 1;
         let unread = session_tabs::Unread::of(&live.machines);
+        // The rows of the sidebar's list: the worktrees, or the sessions of a plugin's categories.
+        let from = |step| trial::session_from(self, live, step);
+        let rows_are = from(1).map_or("の worktree ", |_| "のセッション");
+        let goes = |step| from(step).map_or_else(|| lists.worktree_from(step).is_some(), |next| next.is_some());
         let mut items = vec![
             PaletteEntry {
                 keys: palette::shortcut_keys(false, "B"),
@@ -7619,19 +7721,13 @@ impl Root {
             },
             PaletteEntry {
                 keys: palette::shortcut_keys(true, "↓"),
-                unavailable: lists
-                    .worktree_from(1)
-                    .is_none()
-                    .then(|| "サイドバーの一番下の worktree です。".into()),
-                ..operation("1 つ下の worktree へ移る", "arrow-down", Command::Next)
+                unavailable: (!goes(1)).then(|| format!("サイドバーの一番下{rows_are}です。")),
+                ..operation(&format!("1 つ下{rows_are}へ移る"), "arrow-down", Command::Next)
             },
             PaletteEntry {
                 keys: palette::shortcut_keys(true, "↑"),
-                unavailable: lists
-                    .worktree_from(-1)
-                    .is_none()
-                    .then(|| "サイドバーの一番上の worktree です。".into()),
-                ..operation("1 つ上の worktree へ移る", "arrow-up", Command::Previous)
+                unavailable: (!goes(-1)).then(|| format!("サイドバーの一番上{rows_are}です。")),
+                ..operation(&format!("1 つ上{rows_are}へ移る"), "arrow-up", Command::Previous)
             },
             PaletteEntry {
                 keys: palette::shortcut_keys(true, "W"),
@@ -8555,7 +8651,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        if let Route::Worktree { machine, path } = &live.route {
+        if let Route::Worktree { machine, path } | Route::PluginTab { machine, path, .. } = &live.route {
             return Some((machine.clone(), path.clone()));
         }
         let (machine, session) = live.open_session()?;
@@ -8697,7 +8793,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if let Route::Worktree { machine, .. } = &live.route
+        if let Route::Worktree { machine, .. } | Route::PluginTab { machine, .. } = &live.route
             && let Some(session) = live.worktree_history.result(id, result)
         {
             let machine = machine.clone();
@@ -9969,6 +10065,7 @@ mod tests {
             show_server: false,
             last_opened: HashMap::new(),
             selected: None,
+            selected_tab: None,
             kept_sidebar: None,
             restoring: false,
             message: None,

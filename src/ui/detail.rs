@@ -47,7 +47,7 @@ use super::focus_ring::{FocusRingExt, focus_visible};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::markdown_view::{self, Look, Md, Pictures};
+use super::markdown_view::{self, COPIED_FOR, CopyCode, Look, Md, Pictures, ReadPicture, Reply};
 use super::parts::RootLayers;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
@@ -530,6 +530,8 @@ pub struct TranscriptView<'a> {
     pub(super) cards: Option<reply_card::CardsOf>,
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub(super) wide: bool,
+    /// What the plugins put at the end of the latest reply's card and of the conversation.
+    pub(super) ends: super::trial::ConversationEnds,
 }
 
 /// A part of the transcript that goes on moving, where it is laid out.
@@ -582,7 +584,7 @@ pub fn render(
         })
         .child(session_tabs::render_tabs(
             live,
-            detail,
+            Some(detail),
             view.tabs,
             (!view.narrow).then_some(view.header_open),
             view.popover,
@@ -859,7 +861,7 @@ pub(super) fn render_transcript_area(
         Some(pages) => {
             let cards = view.cards.as_ref();
             session_pages::render(
-                live, detail, &pages, files, cards, view.wide, view.layer, scale, clock, cx,
+                live, detail, &pages, files, cards, view.wide, view.layer, &view.ends, scale, clock, cx,
             )
             .into_any_element()
         }
@@ -1267,6 +1269,7 @@ fn render_transcript(
                         detail,
                         files,
                         pages: None,
+                        ends: Some(&view.ends),
                     };
                     reply_card::render(&turn, body, &drawn, cx)
                 }
@@ -1305,6 +1308,7 @@ fn render_transcript(
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
+        .children(super::trial::conversation_end(&view.ends, cx).map(|end| column(end).flex_none()))
         .children(offline.map(|name| column(offline_note(name)).flex_none()))
         // `pb-12` under the rows, and the message box over the end of the conversation.
         .child(div().flex_none().h(px(32.) + detail.composer_height))
@@ -2886,7 +2890,7 @@ pub(super) struct FoldPart<'a> {
 }
 
 impl<'a> FoldPart<'a> {
-    fn result(content: &'a str, is_error: bool) -> Self {
+    pub(super) fn result(content: &'a str, is_error: bool) -> Self {
         Self {
             label: result_label(content, is_error),
             text: if content.is_empty() {
@@ -2923,8 +2927,8 @@ pub(super) fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
 
 /// The call at `call`, and its result once it has come.
 pub(super) struct CallShown<'a> {
-    name: &'a str,
-    summary: Cow<'a, str>,
+    pub(super) name: &'a str,
+    pub(super) summary: Cow<'a, str>,
     input: &'a str,
     /// The arguments of a skill's, where they are shown in place of the input.
     args: Option<String>,
@@ -3003,7 +3007,7 @@ impl<'a> CallShown<'a> {
         ]
     }
 
-    fn is_error(&self) -> bool {
+    pub(super) fn is_error(&self) -> bool {
         self.result.is_some_and(|(_, is_error)| is_error)
     }
 }
@@ -3474,6 +3478,15 @@ pub(super) fn render_markdown(
     markdown_body(key, &detail.transcript_cache.markdown(text), detail, 1., picks, cx)
 }
 
+/// Copies a code block of the open session's, which says it copied for a while.
+fn copies_code(cx: &Context<Root>) -> CopyCode {
+    let root = cx.weak_entity();
+    Rc::new(move |key: &str, code: &str, cx: &mut App| {
+        root.update(cx, |root, cx| root.copy_code(key, code, COPIED_FOR, cx))
+            .ok();
+    })
+}
+
 /// Markdown as gasho-web's `MarkdownText` draws it, its text picked out with the mouse (`picks`).
 pub(super) fn markdown_body(
     key: &str,
@@ -3512,14 +3525,16 @@ fn markdown_in(
         key,
         blocks,
         &Md {
-            detail,
             scale,
             look: Look::Text,
-            reply: false,
-            data_table: false,
-            github_refs: false,
-            visual_turn: VisualTurn::Past,
-            wide: false,
+            stops: if on_viewer.is_some() {
+                &detail.viewer_stops
+            } else {
+                &detail.stops
+            },
+            copied: detail.copied.as_deref(),
+            copy_code: copies_code(cx),
+            reply: None,
             pictures: None,
             layer: None,
             picks,
@@ -3541,20 +3556,31 @@ pub(super) fn reply_body(
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let find = |src: &str| markdown_view::reply_picture(detail, src, files.online);
+    let root = cx.weak_entity();
+    let read: ReadPicture = Rc::new(move |src: &str, cx: &mut App| {
+        root.update(cx, |root, cx| root.read_reply_image(src, cx)).ok();
+    });
     markdown_view::body(
         key,
         blocks,
         &Md {
-            detail,
             scale,
             look,
-            reply: true,
-            data_table: files.data_table,
-            github_refs: files.github_refs,
-            visual_turn: files.visual_turn,
-            wide: files.wide,
+            stops: &detail.stops,
+            copied: detail.copied.as_deref(),
+            copy_code: copies_code(cx),
+            reply: Some(Reply {
+                detail,
+                data_table: files.data_table,
+                github_refs: files.github_refs,
+                visual_turn: files.visual_turn,
+                wide: files.wide,
+                cx,
+            }),
             pictures: files.pictures.then_some(Pictures {
-                online: files.online,
+                find: &find,
+                read: &read,
                 window_height: files.window_height,
             }),
             layer,
