@@ -70,6 +70,7 @@ pub mod reply_image;
 pub mod reply_turns;
 pub mod reply_visual;
 pub mod schedule;
+pub mod selectable_list;
 #[cfg(not(target_family = "wasm"))]
 pub mod self_update;
 pub mod senju;

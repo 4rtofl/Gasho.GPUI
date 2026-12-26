@@ -269,6 +269,7 @@ impl.Bind(ref.component("pure_logic")) {
         impl.glob("crates/core/src/reply_image.rs")
         impl.glob("crates/core/src/reply_visual.rs")
         impl.glob("crates/core/src/reply_visual/**")
+        impl.glob("crates/core/src/selectable_list.rs")
         impl.glob("crates/core/src/version.rs")
     ]
 }
