@@ -48,7 +48,7 @@ use self::parts::{Palette, Ui};
 use super::anim::Motion;
 use super::conversation_pick::{Kind, Path};
 use super::detail::place;
-use super::markdown_view::Md;
+use super::markdown_view::{Md, Reply};
 use super::reply_visuals::{JSON_COPIED_FOR, action, said};
 use super::theme::*;
 use super::{Detail, Root};
@@ -66,14 +66,14 @@ const BESIDE_PICTURE: f32 = 14.;
 
 /// The paragraph `spans` of a reply, drawn as `key`, with the cards its tickets are the places of: none where it has
 /// none, and it is drawn as any other. The lines around a card are drawn as they were.
-pub(super) fn reply_cards(md: &Md, key: &str, spans: &[Inline], path: &Path) -> Option<AnyElement> {
+pub(super) fn reply_cards(md: &Md, reply: &Reply, key: &str, spans: &[Inline], path: &Path) -> Option<AnyElement> {
     let ticketed = |span: &Inline| matches!(span, Inline::Text(text) if text.contains("[g2:"));
     if !spans.iter().any(ticketed) {
         return None;
     }
-    let entry = entry_of(md.detail, key, spans)?;
+    let entry = entry_of(reply.detail, key, spans)?;
     let cuts = cut(spans, |ticket| card_of(entry, ticket).is_some())?;
-    let transcript = &md.detail.transcript;
+    let transcript = &reply.detail.transcript;
     let mut taken = Vec::new();
     let drawn = cuts.iter().enumerate().map(|(i, cut)| {
         let ticket = match cut {
@@ -95,7 +95,7 @@ pub(super) fn reply_cards(md: &Md, key: &str, spans: &[Inline], path: &Path) -> 
         };
         let key = format!("{key}-{ticket}");
         match card::card(&at, &of.source) {
-            Some(card) => frame(md, &key, &card, path),
+            Some(card) => frame(md, reply, &key, &card, path),
             None => words_only(md, &key, of, path),
         }
     });
@@ -178,7 +178,7 @@ fn lines(md: &Md, key: &str, words: &str, path: &Path) -> AnyElement {
 }
 
 /// A card in its frame, with what is under it.
-fn frame(md: &Md, key: &str, card: &Rc<Card>, path: &Path) -> AnyElement {
+fn frame(md: &Md, reply: &Reply, key: &str, card: &Rc<Card>, path: &Path) -> AnyElement {
     let tree = card.draw();
     let Some(root) = layout::card(&tree) else {
         return div().into_any_element();
@@ -197,6 +197,7 @@ fn frame(md: &Md, key: &str, card: &Rc<Card>, path: &Path) -> AnyElement {
     let ui = Ui {
         card,
         md,
+        reply,
         key,
         path: &path,
         colors: Palette::of(root.theme.unwrap_or(g2rusl::tree::Theme::Ink)),
@@ -312,7 +313,7 @@ fn frame(md: &Md, key: &str, card: &Rc<Card>, path: &Path) -> AnyElement {
         .flex_col()
         .child(shell)
         .child(under(&ui, root))
-        .when(md.detail.toggled.contains(&words_key(key)), |card| {
+        .when(reply.detail.toggled.contains(&words_key(key)), |card| {
             card.child(
                 div()
                     .debug_selector(|| "g2-shown-words".into())
@@ -329,7 +330,7 @@ fn frame(md: &Md, key: &str, card: &Rc<Card>, path: &Path) -> AnyElement {
 /// What goes on over a card while it is seen, which draws nothing: its clocks, and what it shows of now. It also tells
 /// how wide the card is.
 fn clock(ui: &Ui) -> AnyElement {
-    let (card, root) = (ui.card.clone(), ui.md.cx.weak_entity());
+    let (card, root) = (ui.card.clone(), ui.reply.cx.weak_entity());
     let id = SharedString::from(format!("{}-g2-clock", ui.key));
     let shown_at = SharedString::from(format!("{}-g2-shown", ui.key));
     let over = Motion::new(id, Animation::new(STILL), move |_| {
@@ -413,9 +414,9 @@ fn words_key(key: &str) -> String {
 /// Under a card, as under a figure: why it stands, why a pull request is not read, where its numbers come from,
 /// 「文で見る」 and 「G2RUSL をコピー」.
 fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
-    let (md, key) = (ui.md, ui.key);
-    let open = md.detail.toggled.contains(&words_key(key));
-    let copied = md.detail.copied.as_deref() == Some(key);
+    let (md, reply, key) = (ui.md, ui.reply, ui.key);
+    let open = reply.detail.toggled.contains(&words_key(key));
+    let copied = md.copied == Some(key);
     let trouble = (ui.card.trouble()).map(|why| ("g2-trouble", format!("この値では続けられません。{why}")));
     let live = (ui.card.live.trouble.get()).map(|why| ("g2-live", why.to_owned()));
     let troubles = trouble.into_iter().chain(live).map(|(selector, why)| {
@@ -454,7 +455,7 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
                         (format!("{key}-g2-show-words"), "g2-show-words"),
                         ("file-text", None),
                         if open { "文を閉じる" } else { "文で見る" },
-                        md,
+                        reply,
                         move |root, _, cx| root.toggle_fold(&toggle, cx),
                     )
                 })
@@ -473,7 +474,7 @@ fn under(ui: &Ui, root: &g2rusl::tree::Card) -> AnyElement {
                         } else {
                             "G2RUSL をコピー"
                         },
-                        md,
+                        reply,
                         move |root, _, cx| root.copy_code(&copy_key, &card.source(), JSON_COPIED_FOR, cx),
                     )
                 }),

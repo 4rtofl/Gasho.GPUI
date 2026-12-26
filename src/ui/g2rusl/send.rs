@@ -92,8 +92,8 @@ pub(super) fn send(ui: &Ui, button: &Send) -> AnyElement {
     });
     let (id, selector) = ui.id("send");
     let control = if button.starts {
-        let holder = ui.md.detail.figures.stop(id.clone(), ui.md.cx);
-        let root = ui.md.cx.weak_entity();
+        let holder = ui.reply.detail.figures.stop(id.clone(), ui.md.cx);
+        let root = ui.reply.cx.weak_entity();
         let pull = Pull {
             card: ui.card.clone(),
             id: id.clone(),
@@ -126,7 +126,7 @@ pub(super) fn send(ui: &Ui, button: &Send) -> AnyElement {
             .child(SENT)
             .into_any_element()
     } else {
-        let (card, root, text) = (ui.card.clone(), ui.md.cx.weak_entity(), button.text.clone());
+        let (card, root, text) = (ui.card.clone(), ui.reply.cx.weak_entity(), button.text.clone());
         let label = SharedString::from(button.label.to_string());
         let primary = button.style == SendStyle::Primary;
         pressed(ui, id, selector, enabled, Look::of(ui, primary), label, move |cx| {
@@ -215,7 +215,7 @@ fn pressed(
     label: SharedString,
     act: impl Fn(&mut App) + 'static,
 ) -> AnyElement {
-    let stop = ui.md.detail.stops.stop(id.clone(), ui.md.cx);
+    let stop = ui.md.stops.stop(id.clone(), ui.md.cx);
     let button = ui.held(ui.mark(div().id(id), selector));
     let button = if enabled {
         (stop.presses(button, BUTTON_KEYS, move |_, cx| act(cx))).cursor_pointer()

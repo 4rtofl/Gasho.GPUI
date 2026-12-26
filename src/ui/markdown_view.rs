@@ -363,9 +363,9 @@ impl Md<'_> {
         match block {
             Block::Paragraph(spans) => {
                 let margin = place.paragraph_margin();
-                if self.reply
+                if let Some(reply) = &self.reply
                     && matches!(place, Place::Flow)
-                    && let Some(cards) = trial::reply_cards(self, key, spans, path)
+                    && let Some(cards) = trial::reply_cards(self, reply, key, spans, path)
                 {
                     return Flowed::new(cards, margin, margin);
                 }

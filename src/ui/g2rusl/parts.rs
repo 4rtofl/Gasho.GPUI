@@ -29,7 +29,7 @@ use crate::ui::detail::place;
 use crate::ui::focus_ring::FocusRingExt;
 use crate::ui::fonts::sans;
 use crate::ui::icons::{self, icon};
-use crate::ui::markdown_view::Md;
+use crate::ui::markdown_view::{Md, Reply};
 use crate::ui::reply_visuals::{self, figure, said};
 use crate::ui::tab_stops::{BUTTON_KEYS, LINK_KEYS};
 use crate::ui::theme::rgb;
@@ -136,6 +136,7 @@ impl Palette {
 pub(super) struct Ui<'a> {
     pub(super) card: &'a Rc<Card>,
     pub(super) md: &'a Md<'a>,
+    pub(super) reply: &'a Reply<'a>,
     /// What its ids start with.
     pub(super) key: &'a str,
     pub(super) path: &'a Path,
@@ -441,7 +442,7 @@ impl Ui<'_> {
         let at = self.count("open");
         let open = self.card.unfolded.borrow().get(&at).copied().unwrap_or(open);
         let (id, selector) = self.id(&format!("open-{at}"));
-        let stop = self.md.detail.stops.stop(id.clone(), self.md.cx);
+        let stop = self.md.stops.stop(id.clone(), self.md.cx);
         let (card, colors) = (self.card.clone(), self.colors);
         let head = self.held(self.mark(div().id(id), selector));
         let summary = SharedString::from(summary.to_owned());
@@ -567,7 +568,7 @@ impl Ui<'_> {
         if !opens(url) {
             return div().text_color(colors.soft).child(label).into_any_element();
         }
-        let stop = self.md.detail.stops.stop(id.clone(), self.md.cx);
+        let stop = self.md.stops.stop(id.clone(), self.md.cx);
         let url = url.to_owned();
         let link = self.held(self.mark(div().id(id), selector));
         let link = stop
@@ -586,10 +587,10 @@ impl Ui<'_> {
     /// The same figures as a `gasho-ui` block's, drawn as those are.
     fn figure(&self, spec: &serde_json::Value) -> AnyElement {
         let key = format!("{}-figure-{}", self.key, self.count("figure"));
-        let read = (self.md.detail.transcript_cache).visual(&spec.to_string(), self.md.data_table);
+        let read = (self.reply.detail.transcript_cache).visual(&spec.to_string(), self.reply.data_table);
         match (&read.visual, &read.check.spec) {
-            (Some(visual), Some(spec)) => figure(&key, visual, spec, self.md, self.path),
-            _ => reply_visuals::not_drawn(&key, &read, &spec.to_string(), self.md, self.path),
+            (Some(visual), Some(spec)) => figure(&key, visual, spec, self.md, self.reply, self.path),
+            _ => reply_visuals::not_drawn(&key, &read, &spec.to_string(), self.md, self.reply, self.path),
         }
     }
 

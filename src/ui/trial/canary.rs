@@ -19,7 +19,7 @@ use super::super::conversation_pick::Path;
 use super::super::dialogs::Menu;
 use super::super::g2rusl;
 use super::super::input::TextInput;
-use super::super::markdown_view::Md;
+use super::super::markdown_view::{Md, Reply};
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{Page, Settings, item_look, themes};
 use super::super::sidebar::{add_repo, tiles};
@@ -223,8 +223,14 @@ pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings,
 
 /// The paragraph `spans` of a reply, drawn as `key`, with the cards its tickets are the places of (g2rusl,
 /// 4rtofl/Gasho.Epic#1460); none where it has none…
-pub(in crate::ui) fn reply_cards(md: &Md, key: &str, spans: &[Inline], path: &Path) -> Option<AnyElement> {
-    g2rusl::reply_cards(md, key, spans, path)
+pub(in crate::ui) fn reply_cards(
+    md: &Md,
+    reply: &Reply,
+    key: &str,
+    spans: &[Inline],
+    path: &Path,
+) -> Option<AnyElement> {
+    g2rusl::reply_cards(md, reply, key, spans, path)
 }
 
 /// …and what became of the message the reply card or the card `card` of `session` sent: `error`, why it was not.
