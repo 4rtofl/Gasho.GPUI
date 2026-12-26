@@ -1337,6 +1337,12 @@ mod tests {
         assert_eq!(decoded("image/gif", &base64_encode(&gif)), Ok((1, (1., 1.))));
     }
 
+    #[test]
+    fn a_picture_of_no_size_is_said_not_to_be_shown() {
+        let gif = b"GIF89a\0\0\0\0\x80\0\0\0\0\0\xff\xff\xff\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x4c\x01\0\x3b";
+        assert_eq!(decoded("image/gif", &base64_encode(gif)), Err(NOT_READ));
+    }
+
     // gpui draws one no larger than 8,192px, at twice its size.
     #[test]
     fn a_long_svg_is_as_large_as_it_says() {
@@ -1349,6 +1355,55 @@ mod tests {
             assert!((width - 600.).abs() < 6., "{width} of {height}");
             assert!((high / height as f32 - 1.).abs() < 0.01, "{high} of {height}");
         }
+    }
+
+    // Condition 1.
+    #[test]
+    fn a_cell_of_markdown_is_its_blocks() {
+        let cell = json!({"cell_type": "markdown", "source": "# 売上\n\n|a|\n|-|\n|1|"});
+        let read = super::super::notebook::read(json!({"cells": [cell]}).to_string().into());
+        let Contents::Notebook(notebook) = read else {
+            panic!("{read:?}");
+        };
+        let parts = parts(notebook);
+        let [
+            Part {
+                shown: Shown::Blocks(blocks),
+                ..
+            },
+        ] = &parts[..]
+        else {
+            panic!("{} parts", parts.len());
+        };
+        assert!(
+            matches!(blocks[..], [Block::Heading { level: 1, .. }, Block::Table(_)]),
+            "{blocks:?}"
+        );
+    }
+
+    #[test]
+    fn the_parts_of_a_file_read_again_are_those_there_were() {
+        let said = |texts: &str| -> Vec<Part> {
+            let part = |text: char| Part {
+                id: 0,
+                cell: 1,
+                output: None,
+                first: None,
+                last: false,
+                changed: false,
+                shown: Shown::Said(text.to_string().into()),
+            };
+            texts.chars().map(part).collect()
+        };
+        let paired = |before: &str, now: &str| paired(&said(before), &said(now));
+        assert_eq!(paired("abc", "axbc"), [Some(0), None, Some(1), Some(2)]);
+        assert_eq!(paired("abcd", "ad"), [Some(0), Some(3)]);
+        assert_eq!(paired("abc", "axc"), [Some(0), Some(1), Some(2)], "changed");
+        assert_eq!(
+            paired("abcde", "ybxcze"),
+            [Some(0), Some(1), None, Some(2), Some(3), Some(4)]
+        );
+        assert_eq!(paired("", "a"), [None]);
     }
 
     // Condition 3.
@@ -1418,6 +1473,22 @@ mod tests {
                 let (a, b) = (luminance(drawn) + 0.05, luminance(ground) + 0.05);
                 let contrast = a.max(b) / a.min(b);
                 assert!(contrast > LEAST_CONTRAST - 0.01, "{color:?} on {ground:?}: {contrast}");
+            }
+        }
+        // On a ground of its own too: IPython marks what failed in an error, in the colors of its code.
+        for tone in [Tone::Plain, Tone::Warning, Tone::Error] {
+            for ground in [Color::Indexed(3), Color::Indexed(7), Color::Rgb(0, 0, 255)] {
+                for text in [1, 4, 8, 21, 28, 124, 241].map(Color::Indexed) {
+                    let style = Style {
+                        text: Some(text),
+                        ground: Some(ground),
+                        ..Style::default()
+                    };
+                    let drawn = highlight(style, tone).color.expect("it has a color");
+                    let (a, b) = (luminance(drawn.into()) + 0.05, luminance(under(style, tone)) + 0.05);
+                    let contrast = a.max(b) / a.min(b);
+                    assert!(contrast > LEAST_CONTRAST - 0.05, "{style:?} of {tone:?}: {contrast}");
+                }
             }
         }
         // One that is read already stays as it is.

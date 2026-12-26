@@ -2819,6 +2819,64 @@ mod window {
         assert_eq!(seen(cx)[0].0, 1, "another starts from its top");
     }
 
+    // Claude adds a cell over what is read, and another writes more than it did.
+    #[test]
+    fn what_is_read_of_a_notebook_stays_as_it_is_as_the_file_is_read_again() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let wide: String = (100..200).map(|word| format!("w{word} ")).collect();
+        let mut cells: Vec<_> = (1..=40)
+            .map(|n| code(Some(n), &wide, printed(&format!("r{n}\n{wide}\n"))))
+            .collect();
+        read_in_panel(&root, cx, "a.ipynb", &cells_of(&cells));
+        wheel(&root, cx, "panel-file-view", -2000.);
+        let result = |cx: &mut VisualTestContext, at: usize, n: usize| {
+            cx.debug_bounds(format!("notebook-output {at}.1 text: r{n}").leak())
+        };
+        let view = cx.debug_bounds("panel-file-view").expect("the notebook is drawn");
+        let n = (1..=40)
+            .find(|&n| {
+                result(cx, n, n).is_some_and(|result| {
+                    result.top() > view.top() + px(80.) && result.bottom() < view.bottom() - px(20.)
+                })
+            })
+            .expect("a result is seen");
+        assert!(n > 5, "{n}");
+        let before = result(cx, n, n).expect("it is seen");
+        // On the code over the result, and on its second line.
+        let lines = [-36., 36.].map(|down| point(before.left() + px(200.), before.top() + px(down)));
+        let words = |cx: &mut VisualTestContext| {
+            lines.map(|at| {
+                press(&root, cx, at, 2);
+                copied(cx).expect("a word")
+            })
+        };
+        let first = words(cx);
+        for position in lines {
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(-600.), px(0.))),
+                ..Default::default()
+            });
+            redraw(&root, cx);
+        }
+        let across = words(cx);
+        for (word, first) in across.iter().zip(&first) {
+            assert!(word.starts_with('w') && word > first, "{across:?} after {first}");
+        }
+
+        cells[2] = code(Some(3), &wide, printed(&"1\n".repeat(20)));
+        cells.insert(0, markdown("足したセル"));
+        read_in_panel(&root, cx, "a.ipynb", &cells_of(&cells));
+        let now = result(cx, n + 1, n).expect("it is seen still");
+        assert!(
+            (f32::from(now.top()) - f32::from(before.top())).abs() < 1.,
+            "{now:?} from {before:?}"
+        );
+        assert_eq!(words(cx), across);
+    }
+
     // The lines of each cell are wrapped again in the new width, over what is seen too.
     #[test]
     fn what_is_seen_of_a_notebook_stays_in_view_as_the_window_gets_narrower() {

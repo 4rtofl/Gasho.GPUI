@@ -552,46 +552,30 @@ fn a_tiff_tells_its_size_in_both_byte_orders() {
     assert_eq!(image_dimensions(Some("image/tiff"), &tiff(true)[..20]), None);
 }
 
-// gpui decodes every frame of a GIF, each as large as the picture: the thumbnail is of the first.
+// gpui decodes every frame of a GIF, each as large as the picture, and never comes to the end of a broken one.
 #[test]
-fn the_first_frame_of_a_gif_is_a_gif_of_its_own() {
+fn the_first_frame_of_a_gif_is_decoded_alone() {
+    let first = |gif: &[&[u8]]| first_gif_frame(&gif.concat()).map(|frame| frame.into_buffer().into_raw());
     // 1px square, with a table of 2 colours.
-    let head = [&b"GIF89a\x01\x00\x01\x00\x80\x00\x00"[..], &[0xff, 0, 0, 0, 0, 0xff]].concat();
+    let head = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff";
     let looping = b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00";
     let control = b"\x21\xf9\x04\x00\x0a\x00\x00\x00";
     let image = b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00";
-    // The second has a table of its own.
-    let local = [
-        &b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x80"[..],
-        &[0; 6],
-        b"\x02\x02\x4c\x01\x00",
-    ]
-    .concat();
-    let one = [&head[..], looping, control, image, b"\x3b"].concat();
-    let two = [&head[..], looping, control, image, control, &local[..], b"\x3b"].concat();
-    assert_eq!(first_gif_frame(&two), Some(one.clone()));
-    assert_eq!(first_gif_frame(&one), Some(one.clone()));
-    let own_colours = [&head[..], &local[..], b"\x3b"].concat();
-    assert_eq!(first_gif_frame(&own_colours), Some(own_colours.clone()));
-    // Cut short, or with nothing drawn.
-    assert_eq!(first_gif_frame(&one[..one.len() - 4]), None);
-    assert_eq!(first_gif_frame(&[&head[..], b"\x3b"].concat()), None);
-    // The decoder gives the same error for ever: a control of 3 bytes, an extension of no known label, and codes of 0
-    // and of 12 bits.
-    let short_control = b"\x21\xf9\x03\x00\x0a\x00\x00";
-    let unknown = b"\x21\xce\x01\x00\x00";
-    for extension in [&short_control[..], unknown] {
-        assert_eq!(first_gif_frame(&[&head[..], extension, image, b"\x3b"].concat()), None);
-    }
-    for bits in [0, 12] {
-        let mut image = image.to_vec();
-        image[10] = bits;
-        assert_eq!(
-            first_gif_frame(&[&head[..], &image[..], b"\x3b"].concat()),
-            None,
-            "{bits}"
-        );
-    }
+    // With a table of its own, both black.
+    let local = b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\x00\x02\x02\x4c\x01\x00";
+    let (red, black) = (Some(vec![0, 0, 0xff, 0xff]), Some(vec![0, 0, 0, 0xff]));
+    assert_eq!(first(&[head, looping, control, image, control, local, b"\x3b"]), red);
+    assert_eq!(first(&[head, local, b"\x3b"]), black);
+    assert_eq!(first(&[head, image]), red, "cut short after it");
+    // Cut short in it, or with nothing drawn.
+    assert_eq!(first(&[head, &image[..12]]), None);
+    assert_eq!(first(&[head, b"\x3b"]), None);
+    // A control of 3 bytes, an extension of no known label, codes of 0 bits, and one of a code that is not there yet.
+    assert_eq!(first(&[head, b"\x21\xf9\x03\x00\x0a\x00\x00", image, b"\x3b"]), None);
+    assert_eq!(first(&[head, b"\x21\xce\x01\x00\x00", image, b"\x3b"]), None);
+    assert_eq!(first(&[head, &image[..10], b"\x00\x02\x44\x01\x00\x3b"]), None);
+    let wider = b"GIF89a\x02\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\xff\x2c\x00\x00\x00\x00\x02\x00\x01\x00\x00";
+    assert_eq!(first(&[wider, b"\x02\x02\xcc\xff\x00\x3b"]), None);
 }
 
 // gpui decodes every frame of a WebP too, at once.

@@ -275,6 +275,16 @@ fn html_is_said_not_to_be_shown_unless_there_is_its_text() {
         result(json!({"text/html": "<b>1</b>", "text/plain": object})),
         [said(html), text(Tone::Plain, object)]
     );
+    // Markdown that is HTML alone is one too, whose source says what is in it.
+    let object = "<IPython.core.display.Markdown object>";
+    assert_eq!(
+        result(json!({"text/markdown": "<div>売上</div>", "text/plain": object})),
+        [said(html), text(Tone::Plain, "<div>売上</div>")]
+    );
+    assert_eq!(
+        result(json!({"text/markdown": "<div>売上</div>", "text/plain": "売上"})),
+        [text(Tone::Plain, "売上")]
+    );
     // Nor does what Python writes for what has no text of its own.
     let object = "<pandas.io.formats.style.Styler at 0x7f0a>";
     assert_eq!(
