@@ -71,6 +71,12 @@ impl Coloring {
             reading: Cell::default(),
         })
     }
+
+    /// Whether some of its lines have their colors, or none will.
+    fn is_begun(&self) -> bool {
+        let colors = self.colors.borrow();
+        colors.has_lines() || colors.is_read()
+    }
 }
 
 /// How many codes are read at a time, for each in view not to wait for the others.
@@ -261,8 +267,11 @@ impl BlockColors {
         let lang = parse::language_of(lang);
         let key = (text.len(), self.hasher.hash_one((lang, text.as_ref())));
         let coloring = match blocks.remove(&key) {
-            Some(block) => block.coloring,
-            None => written_on(&mut blocks, lang, text)
+            Some(block) if block.coloring.is_begun() => block.coloring,
+            // Another of the same code may not be read yet, as out of view on the web: this one had colors as it was
+            // written.
+            same => written_on(&mut blocks, lang, text, same.is_some())
+                .or(same.map(|block| block.coloring))
                 .unwrap_or_else(|| Coloring::new(Colors::new(Language::Named(lang.to_owned()), text.clone()))),
         };
         self.reading.draw(&coloring, text, self.wait, Root::code_read, cx);
@@ -303,21 +312,30 @@ impl BlockColors {
 
 /// The colors of the block `text` was until more of it was written, or until the fence that closes it was, which the
 /// line break before it goes with, and what came of the fence before the rest of it. A blank one has none, and does not
-/// tell how a PHP block is to be read yet.
-fn written_on(blocks: &mut HashMap<(usize, u64), Block>, lang: &str, text: &SharedString) -> Option<Rc<Coloring>> {
+/// tell how a PHP block is to be read yet. One that `has_lines` in their colors goes before one with none, or is the only
+/// one taken.
+fn written_on(
+    blocks: &mut HashMap<(usize, u64), Block>,
+    lang: &str,
+    text: &SharedString,
+    has_lines: bool,
+) -> Option<Rc<Coloring>> {
     let before = blocks
         .iter()
         .filter(|(_, block)| {
             let colors = block.coloring.colors.borrow();
+            if has_lines && !colors.has_lines() {
+                return false;
+            }
             let written = colors.text().trim_end().trim_end_matches(['`', '~']).trim_end();
             !written.is_empty()
                 && text.starts_with(written)
                 && matches!(colors.language(), Language::Named(name) if name == lang)
         })
-        .max_by_key(|((len, _), _)| *len)
+        .max_by_key(|((len, _), block)| (block.coloring.colors.borrow().has_lines(), *len))
         .map(|(key, _)| *key)?;
     let block = blocks.get_mut(&before)?;
-    if !block.coloring.colors.borrow().is_read() {
+    if !has_lines && !block.coloring.colors.borrow().is_read() {
         // Taken as it reads: begun anew each time more is written, a reading would never end.
         return blocks.remove(&before).map(|block| block.coloring);
     }

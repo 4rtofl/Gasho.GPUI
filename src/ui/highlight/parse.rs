@@ -462,6 +462,11 @@ impl Colors {
         self.marks.last().map_or(0, |mark| mark.lines)
     }
 
+    /// Whether some of its lines have their colors.
+    pub fn has_lines(&self) -> bool {
+        !self.lines.is_empty()
+    }
+
     /// What to read next; none once all of it is.
     pub fn next_step(&self) -> Option<Step> {
         if self.is_read() {
