@@ -7,6 +7,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgb, RgbImage, RgbaImage};
+use oxml_layout::font::WHOLE;
 
 use super::super::pages::Part;
 use super::super::pdf;
@@ -1317,6 +1318,30 @@ fn with_geometry(geometry: &str) -> Vec<u8> {
     })
 }
 
+// Some of their lines are parts of a circle that is not as wide as it is high, some of one of no size, and some are bent
+// toward one point.
+#[test]
+fn a_shape_with_bent_lines_is_of_its_form() {
+    // Whether the first of `spots` is in it and the other is not.
+    let is_of = |form: &str, spots: [(usize, usize); 2]| {
+        let fill = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+        let [its, other] = colors(with_geometry(&format!("{form}{fill}")), 1, spots);
+        is_near(its, [255, 0, 0]) && other == [255; 3]
+    };
+    for (name, spots) in [
+        ("cloud", [(352, 120), (104, 104)]),
+        ("teardrop", [(112, 272), (104, 104)]),
+        ("moon", [(130, 250), (264, 224)]),
+        ("circularArrow", [(128, 240), (250, 250)]),
+        ("round2SameRect", [(112, 144), (102, 102)]),
+    ] {
+        let form = format!(r#"<a:prstGeom prst="{name}"><a:avLst/></a:prstGeom>"#);
+        assert!(is_of(&form, spots), "{name}");
+    }
+    let bent = r#"<a:custGeom><a:avLst/><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:quadBezTo><a:pt x="100" y="0"/><a:pt x="100" y="100"/></a:quadBezTo><a:lnTo><a:pt x="0" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"#;
+    assert!(is_of(bent, [(300, 190), (385, 115)]));
+}
+
 #[test]
 fn a_line_ends_as_powerpoint_has_it() {
     let [white, red] = [[255; 3], [255, 0, 0]];
@@ -1530,6 +1555,85 @@ fn a_text_or_a_cell_in_a_gradient_is_in_the_middle_of_it() {
     let its = cell(&gradient("FF0000", "FF0000").replacen(from, to, 1));
     let half = cell(r#"<a:solidFill><a:srgbClr val="FF0000"><a:alpha val="50000"/></a:srgbClr></a:solidFill>"#);
     assert!(is_near(its, half) && !is_near(its, [255, 0, 0]), "{its:?} {half:?}");
+}
+
+// PowerPoint tells the lines of such a cell in it alone, and rpptx draws those of the cells that it goes over.
+#[test]
+fn a_cell_that_goes_over_others_has_its_lines_all_around() {
+    let lines = ["L", "R", "T", "B"]
+        .map(|its| format!(r#"<a:ln{its} w="50800"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln{its}>"#));
+    let its = format!("<a:tcPr>{}</a:tcPr>", lines.concat());
+    let cell = |attributes: &str, properties: &str| {
+        format!(r#"<a:tc {attributes}><a:txBody><a:bodyPr/><a:lstStyle/><a:p/></a:txBody>{properties}</a:tc>"#)
+    };
+    let rows = [
+        [
+            cell(r#"gridSpan="2" rowSpan="2""#, &its),
+            cell(r#"rowSpan="2" hMerge="1""#, ""),
+        ],
+        [
+            cell(r#"gridSpan="2" vMerge="1""#, "<a:tcPr/>"),
+            cell(r#"hMerge="1" vMerge="1""#, r#"<a:tcPr anchor="ctr"></a:tcPr>"#),
+        ],
+    ];
+    let rows = rows
+        .map(|row| format!(r#"<a:tr h="762000">{}</a:tr>"#, row.concat()))
+        .concat();
+    let deck = deck_after(|package| {
+        let slide = "/ppt/slides/slide1.xml";
+        let xml = String::from_utf8(package.get_part(slide).unwrap().to_vec()).unwrap();
+        let [from, to] = ["<a:tr ", "</a:tbl>"].map(|its| xml.find(its).unwrap());
+        put(package, slide, &xml[from..to], &rows);
+    });
+    // It is from 60 to 300 across and from 300 to 420 down. The last one is in the middle of it.
+    let around = [
+        (100, 300),
+        (240, 300),
+        (60, 330),
+        (60, 400),
+        (300, 330),
+        (300, 400),
+        (100, 420),
+        (240, 420),
+        (180, 360),
+    ];
+    let [around @ .., middle] = colors(deck, 0, around);
+    assert!(around.iter().all(|its| is_near(*its, [255, 0, 0])), "{around:?}");
+    assert!(!is_near(middle, [255, 0, 0]), "{middle:?}");
+}
+
+// PowerPoint has the text of a shape as the deck tells, and that of a table as the master does for all other text. The two
+// differ in what pandoc writes.
+#[test]
+fn the_text_of_a_shape_has_the_style_of_the_deck_and_that_of_a_table_that_of_its_master() {
+    let plain = |package: &mut OpcPackage| put(package, "/ppt/slides/slide2.xml", r#"<a:rPr sz="20000"/>"#, "");
+    let drawn = |deck: &[u8], page: usize| pixels(pdf_on_machine(&[], deck.to_vec()), page);
+    let alike = deck_after(plain);
+    let other = changed(&alike, |package| {
+        let master = "/ppt/slideMasters/slideMaster1.xml";
+        let xml = String::from_utf8(package.get_part(master).unwrap().to_vec()).unwrap();
+        let [from, to] = ["<p:otherStyle>", "</p:otherStyle>"].map(|its| xml.find(its).unwrap());
+        let its = xml[from..to]
+            .replace(r#"algn="l""#, r#"algn="r""#)
+            .replace(r#"sz="1800""#, r#"sz="4000""#);
+        put(package, master, &xml[from..to], &its);
+    });
+    assert!(drawn(&other, 1) == drawn(&alike, 1));
+
+    // Its table is as one that tells the same itself.
+    let told = changed(&alike, |package| {
+        for text in ["品目", "金額", "りんご", "120 円"] {
+            let its = format!(r#"<a:pPr algn="r"/><a:r><a:rPr sz="4000"/><a:t>{text}</a:t>"#);
+            put(
+                package,
+                "/ppt/slides/slide1.xml",
+                &format!("<a:r><a:t>{text}</a:t>"),
+                &its,
+            );
+        }
+    });
+    let its = drawn(&other, 0);
+    assert!(its == drawn(&told, 0) && its != drawn(&alike, 0));
 }
 
 // PptxGenJS writes every table so.
@@ -1947,6 +2051,78 @@ fn drawn_with(paragraph: &str) -> Vec<[u8; 4]> {
     pixels(pdf_on_machine(&[], deck), 1)
 }
 
+// As the address of a page, or a path. One that is wider by a little may be so for its font alone.
+#[test]
+fn a_word_that_is_wider_than_its_shape_goes_on_in_the_next_line() {
+    // Of letters of 28.6 points each, from 100 to 400 across, in lines of 48.8.
+    let drawn = |letters: usize| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            put(package, slide, r#"wrap="none""#, r#"wrap="square""#);
+            put(package, slide, r#"sz="20000""#, r#"lang="en-US" sz="4000""#);
+            put(package, slide, "日", &"w".repeat(letters));
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let long = drawn(24);
+    for (line, across) in [(105..145, 300..380), (155..190, 300..380), (205..240, 100..200)] {
+        assert!(has_ink(&long, &line, across), "{line:?}");
+    }
+    assert!(!has_ink(&long, &(0..540), 402..960) && !has_ink(&long, &(205..240), 230..400));
+    let little = drawn(11);
+    assert!(has_ink(&little, &(105..145), 402..420) && !has_ink(&little, &(155..540), 0..960));
+}
+
+// PowerPoint keeps an equation in what rpptx leaves out, and in letters that are slanted on their own.
+#[test]
+fn an_equation_is_drawn_on_the_line_that_it_is_on() {
+    const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+    const A14: &str = "http://schemas.microsoft.com/office/drawing/2010/main";
+    const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    let said = |its: &str| {
+        format!(r#"<m:r><m:rPr/><a:rPr sz="6000"><a:latin typeface="Cambria Math"/></a:rPr><m:t>{its}</m:t></m:r>"#)
+    };
+    let fraction = format!(
+        "<m:f><m:fPr><m:ctrlPr/></m:fPr><m:num>{}</m:num><m:den>{}</m:den></m:f>",
+        said("𝑎"),
+        said("𝑏+1")
+    );
+    let raised = format!("<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>", said("𝑦"), said("2"));
+    let its = format!("{}{fraction}{}{raised}", said("𝑥="), said("+"));
+    let equation = format!(
+        r#"<a14:m xmlns:a14="{A14}"><m:oMathPara xmlns:m="{M}"><m:oMathParaPr><m:jc m:val="left"/></m:oMathParaPr><m:oMath>{its}</m:oMath></m:oMathPara></a14:m>"#
+    );
+    let start = format!(r#"<mc:AlternateContent xmlns:mc="{MC}"><mc:Choice xmlns:a14="{A14}" Requires="a14">"#);
+
+    let written = drawn_with(
+        r#"<a:p><a:pPr algn="l"/><a:r><a:rPr sz="6000"/><a:t>x=a/(b+1)+y</a:t></a:r><a:r><a:rPr sz="6000" baseline="30000"/><a:t>2</a:t></a:r></a:p>"#,
+    );
+    assert!(has_ink(&written, &(0..540), 100..960));
+    for (what, paragraph) in [
+        ("alone", format!("<a:p>{equation}</a:p>")),
+        (
+            "one of two",
+            format!("<a:p>{start}{equation}</mc:Choice><mc:Fallback/></mc:AlternateContent></a:p>"),
+        ),
+    ] {
+        assert!(is_as(&drawn_with(&paragraph), &written), "{what}");
+    }
+
+    // A shape that is for what knows equations alone.
+    let deck = deck_after(|package| {
+        let slide = "/ppt/slides/slide2.xml";
+        put(
+            package,
+            slide,
+            r#"<a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r>"#,
+            &equation,
+        );
+        put(package, slide, "<p:sp>", &format!("{start}<p:sp>"));
+        put(package, slide, "</p:sp>", "</p:sp></mc:Choice></mc:AlternateContent>");
+    });
+    assert!(is_as(&pixels(pdf_on_machine(&[], deck), 1), &written));
+}
+
 // The fonts of symbols are on Windows alone, and rpptx draws a letter of one as that letter.
 #[test]
 fn a_symbol_and_a_number_before_a_text_are_what_powerpoint_draws() {
@@ -2106,6 +2282,33 @@ fn a_deck_with_what_rpptx_does_not_take_is_opened() {
     );
 }
 
+// PowerPoint 2007 has the picture of a table of Excel in the VML of its slide.
+#[test]
+fn a_table_of_another_app_is_drawn_as_the_picture_of_it() {
+    let drawn = |vml: &str| {
+        let deck = deck_after(|package| {
+            let [slide, drawing, picture] =
+                ["slides/slide2.xml", "drawings/vmlDrawing1.vml", "media/image9.png"].map(|its| format!("/ppt/{its}"));
+            let green = DynamicImage::from(RgbImage::from_pixel(8, 8, Rgb([0, 0xC0, 0])));
+            package.set_part(&picture, written(&green, ImageFormat::Png));
+            package.content_types.add_override(&picture, "image/png");
+            let id = related(package, &drawing, "image", &picture);
+            package.set_part(&drawing, vml.replace("rId", &id).into_bytes());
+            let kind = "application/vnd.openxmlformats-officedocument.vmlDrawing";
+            package.content_types.add_override(&drawing, kind);
+            related(package, &slide, "vmlDrawing", &drawing);
+            let its = r#"<p:oleObj spid="_x0000_s1026" name="Worksheet" r:id="rId99" imgW="100" imgH="100" progId="Excel.Sheet.12"><p:embed/></p:oleObj>"#;
+            put(package, &slide, "</p:spTree>", &frame("ole", its));
+        });
+        colors(deck, 1, [(700, 100), (480, 270)])
+    };
+    let shapes = r#"<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><v:shape id="_x0000_s1025"/><v:shape id="_x0000_s1026"><v:imagedata o:relid="rId" o:title=""/></v:shape></xml>"#;
+    assert!(drawn(shapes).iter().all(|its| is_near(*its, [0, 0xC0, 0])));
+    // It is crossed out where its picture is not found.
+    let [beside, middle] = drawn(&shapes.replace("s1026", "s1027"));
+    assert!(beside == [255; 3] && middle != [255; 3], "{beside:?} {middle:?}");
+}
+
 // PowerPoint keeps with a diagram the shapes that it drew it with.
 #[test]
 fn a_diagram_is_drawn_with_its_text() {
@@ -2246,6 +2449,8 @@ fn a_chart_that_is_not_drawn_does_not_go_without_a_word() {
         drawn.contains("gradFill") && drawn.contains("名古屋") && !drawn.contains("graphicFrame"),
         "{drawn}"
     );
+    // How wide its names are is not known where they are placed: none is to go on in the next line in a word.
+    assert!(drawn.contains(WHOLE), "{drawn}");
 }
 
 // What stands in the file for a value that a label looks up is 「[値]」, in the language of who made it.
