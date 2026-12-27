@@ -312,6 +312,19 @@ fn a_character_that_the_font_of_a_text_does_not_have_is_drawn_as_the_rest_of_it(
     assert!(run("Cambria", "Kế") == run(LAST_RESORT, "Kế"));
 }
 
+// PptxGenJS names one font for all of the scripts, which is most often one that has no Japanese.
+#[test]
+fn the_letters_beside_japanese_are_as_wide_as_in_a_text_of_their_own() {
+    let run = |font: &str, text: &str| {
+        format!(
+            r#"<a:r><a:rPr sz="10000"><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr><a:t>{text}</a:t></a:r>"#
+        )
+    };
+    let drawn = |runs: &[String]| drawn_with(&format!("<a:p>{}</a:p>", runs.concat()));
+    let apart = [run("Calibri", "A"), run(LAST_RESORT, "々中")];
+    assert!(drawn(&[run("Calibri", "A々中")]) == drawn(&apart));
+}
+
 // Not each in the first font that has it: that of the app has some of the characters of Chinese, but not all.
 #[test]
 fn what_the_font_of_a_text_does_not_have_is_drawn_in_one_font() {
@@ -369,6 +382,41 @@ fn a_text_that_goes_from_side_to_side_takes_all_of_its_width() {
         assert!(is_as(&is, &left, 90..176), "{align}: the first character");
         assert!(is_as(&is, &right, 324..410), "{align}: the last one");
         assert!(!is_as(&left, &right, 324..410));
+    }
+    // Its last line is as long as it is.
+    assert!(drawn("thaiDist", "none", "日本") == drawn("l", "none", "日本"));
+}
+
+#[test]
+fn what_is_after_a_tab_is_in_a_column() {
+    let drawn = |text: &str| {
+        drawn_with(&format!(
+            r#"<a:p><a:r><a:rPr sz="4000"><a:latin typeface="Calibri"/></a:rPr><a:t>{text}</a:t></a:r></a:p>"#
+        ))
+    };
+    // The text is from 100 across, with a stop at each 72 of it.
+    let column = |text: &str| -> Vec<_> { drawn(text).chunks(960).flat_map(|row| row[172..].to_vec()).collect() };
+    assert!(column("A\tB") == column("AAA\tB"));
+    assert!(column("A\tB") != column("A"));
+    assert!(drawn("A\t") == drawn("A"), "a box in place of it");
+}
+
+#[test]
+fn a_line_with_nothing_in_it_is_as_high_as_the_others() {
+    let drawn = |lines: &[&str]| {
+        let run = |text: &&str| match *text {
+            "" => String::new(),
+            text => format!(r#"<a:r><a:rPr sz="4000"/><a:t>{text}</a:t></a:r>"#),
+        };
+        let runs: Vec<String> = lines.iter().map(run).collect();
+        drawn_with(&format!("<a:p>{}</a:p>", runs.join("<a:br/>")))
+    };
+    // The text is from 100 down, and each of its lines 48 high.
+    let third = |lines: &[&str]| drawn(lines)[190 * 960..].to_vec();
+    let its = third(&["A", "A", "A"]);
+    assert!(its != third(&["A", "A"]));
+    for nothing in ["", "\t"] {
+        assert!(its == third(&["A", nothing, "A"]), "{nothing:?}");
     }
 }
 
