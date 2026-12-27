@@ -33,8 +33,18 @@ pub(super) const FORMAT: &str = "mermaid";
 /// What a diagram is painted on, as its theme below has it.
 pub(super) const GROUND: u32 = 0x121212;
 
+/// [`GROUND`], to paint over.
+const UNDER: Color = {
+    let [_, red, green, blue] = GROUND.to_be_bytes();
+    Color::rgb(red, green, blue)
+};
+
 /// What its letters are written in, as its theme below has it.
 const INK: Color = Color::rgb(0xfa, 0xfa, 0xfa);
+/// What those of its notes are.
+const NOTE_INK: Color = Color::rgb(0xfd, 0xe6, 0x8a);
+/// What they are written in over a light ground, as `merman` has it.
+const DARK_INK: Color = Color::rgb(0x0f, 0x17, 0x2a);
 
 /// The app's dark colors. A diagram's own `theme` gives way to them, being often made for a light ground, and the colors
 /// it gives its parts do not.
@@ -124,7 +134,12 @@ fn without_mark(text: &str) -> &str {
 fn draw(text: &str) -> Result<(String, usvg::Size), String> {
     let renderer = renderer().ok_or(FAILED)?;
     let svg = renderer.render_svg(text).map_err(|error| why(text, &error))?;
-    let tree = shaped(&readable(svg.svg())).ok_or(FAILED)?;
+    let svg = numbered(&readable(svg.svg()));
+    let mut tree = shaped(&svg).ok_or(FAILED)?;
+    let over_light = over_light(&tree);
+    if !over_light.is_empty() {
+        tree = shaped(&darkened(&svg, &over_light)).ok_or(FAILED)?;
+    }
     let svg = tree.to_string(&usvg::WriteOptions {
         // Enough for 32 times as large, the most it is magnified.
         coordinates_precision: 3,
@@ -323,8 +338,135 @@ fn readable(svg: &str) -> String {
 
 /// Whether what is written over `fill` cannot be read, as WCAG has it.
 fn is_light(fill: &str) -> bool {
-    let [_, red, green, blue] = GROUND.to_be_bytes();
-    parse_css_color(fill).is_some_and(|fill| INK.contrast(fill.composite(Color::rgb(red, green, blue), 1.)) < 4.5)
+    parse_css_color(fill).is_some_and(|fill| INK.contrast(fill.composite(UNDER, 1.)) < 4.5)
+}
+
+/// What a `text` of an SVG is called, before its number ([`parts`]).
+const TEXT: &str = "gasho-text-";
+
+/// `svg` with each of its `text`s called by its number.
+fn numbered(svg: &str) -> String {
+    let mut numbered = String::with_capacity(svg.len() + svg.len() / 8);
+    for (part, text) in parts(svg) {
+        match part.strip_prefix("<text ").zip(text) {
+            Some((rest, text)) if !part.contains(r#" id=""#) => {
+                let _ = write!(numbered, r#"<text id="{TEXT}{text}" {rest}"#);
+            }
+            _ => numbered.push_str(part),
+        }
+    }
+    numbered
+}
+
+/// The numbers of the `text`s of `tree` written light over a light ground. `merman` writes them dark over a fill of
+/// their own part, but not where that is seen through, nor where it has none and what it is in has a light one.
+fn over_light(tree: &usvg::Tree) -> HashSet<usize> {
+    let mut painted = Painted::default();
+    painted.add(tree.root(), 1.);
+    painted.over_light
+}
+
+/// What is painted so far.
+#[derive(Default)]
+struct Painted {
+    grounds: Vec<(usvg::Rect, Color)>,
+    some_light: bool,
+    over_light: HashSet<usize>,
+}
+
+impl Painted {
+    fn add(&mut self, group: &usvg::Group, opacity: f32) {
+        let opacity = opacity * group.opacity().get();
+        for node in group.children() {
+            match node {
+                usvg::Node::Group(group) => self.add(group, opacity),
+                usvg::Node::Path(path) => {
+                    if let Some((fill, color)) = path.fill().and_then(|fill| Some((fill, color_of(fill)?))) {
+                        let [red, green, blue, _] = color.channels();
+                        let alpha = (opacity * fill.opacity().get() * 255.).round() as u8;
+                        let ground = Color::rgba(red, green, blue, alpha);
+                        self.some_light |= takes_dark(color);
+                        self.grounds.push((path.abs_bounding_box(), ground));
+                    }
+                }
+                usvg::Node::Text(text) if self.some_light => {
+                    let mut spans = text.chunks().iter().flat_map(|chunk| chunk.spans());
+                    if spans.any(|span| span.fill().and_then(color_of).is_some_and(is_ink))
+                        && takes_dark(self.under(text.abs_bounding_box()))
+                        && let Some(number) = text.id().strip_prefix(TEXT)
+                    {
+                        self.over_light.extend(number.parse::<usize>());
+                    }
+                }
+                usvg::Node::Text(_) | usvg::Node::Image(_) => {}
+            }
+        }
+    }
+
+    /// What a line at `place` is written over, of what is under all of it.
+    fn under(&self, place: usvg::Rect) -> Color {
+        let middle = (place.top() + place.bottom()) / 2.;
+        let grounds = self.grounds.iter().filter(|(ground, _)| {
+            ground.left() <= place.left()
+                && place.right() <= ground.right()
+                && ground.top() <= middle
+                && middle <= ground.bottom()
+        });
+        grounds.fold(UNDER, |under, (_, ground)| ground.composite(under, 1.))
+    }
+}
+
+/// The color of `fill`, where it is one.
+fn color_of(fill: &usvg::Fill) -> Option<Color> {
+    match fill.paint() {
+        usvg::Paint::Color(color) => Some(Color::rgb(color.red, color.green, color.blue)),
+        _ => None,
+    }
+}
+
+/// Whether `color` is one [`THEME`] writes in, rather than the diagram's own.
+fn is_ink(color: Color) -> bool {
+    [INK, NOTE_INK].contains(&color)
+}
+
+/// Whether dark letters are easier to read over `ground` than light ones.
+fn takes_dark(ground: Color) -> bool {
+    DARK_INK.contrast(ground) > INK.contrast(ground)
+}
+
+/// `svg` with what those of its `text`s write light written dark.
+fn darkened(svg: &str, texts: &HashSet<usize>) -> String {
+    let mut darkened = String::with_capacity(svg.len());
+    for (part, text) in parts(svg) {
+        let is_dark = text.is_some_and(|text| texts.contains(&text));
+        let is_to_change = match declared_fill(part) {
+            Some(fill) => parse_css_color(fill).is_some_and(is_ink),
+            // It is that of what it is in, or of the style sheet.
+            None => part.starts_with("<text "),
+        };
+        let tag = ["<text ", "<tspan "].into_iter().find(|tag| part.starts_with(tag));
+        let Some(tag) = tag.filter(|_| is_dark && is_to_change) else {
+            darkened.push_str(part);
+            continue;
+        };
+        // The first that is important is the one taken.
+        let ink = format!("fill:{DARK_INK} !important;");
+        let _ = match part.split_once(r#" style=""#) {
+            Some((before, after)) => write!(darkened, r#"{before} style="{ink}{after}"#),
+            None => write!(darkened, r#"{tag}style="{ink}" {}"#, &part[tag.len()..]),
+        };
+    }
+    darkened
+}
+
+/// The `fill` the `style` of `tag` has.
+fn declared_fill(tag: &str) -> Option<&str> {
+    let (style, _) = tag.split_once(r#" style=""#)?.1.split_once('"')?;
+    style.split(';').find_map(|declaration| {
+        let (property, value) = declaration.split_once(':')?;
+        let value = value.trim();
+        (property.trim() == "fill").then(|| value.strip_suffix("!important").unwrap_or(value).trim_end())
+    })
 }
 
 /// What joins others, picks how they look or which way they are written.
