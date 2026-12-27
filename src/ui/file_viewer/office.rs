@@ -48,18 +48,30 @@ pub(super) fn font_folders() -> Vec<PathBuf> {
     folders.into_iter().flatten().collect()
 }
 
-/// The family that docxide-pdf looks for after every other one, for Chinese, Japanese and Korean text whose font the
-/// machine does not have.
-pub(super) const LAST_RESORT: &str = "Arial Unicode MS";
+/// The family of the app's own font.
+pub(super) const OWN: &str = "Gen Interface JP";
 
-/// The app's own font, regular and bold, under the name [`LAST_RESORT`]: what draws Japanese on a machine that has no
-/// font for it.
-pub(super) fn last_resort() -> [Vec<u8>; 2] {
+/// The family that docxide-pdf looks for after every other one, for a character that the font of its text does not have,
+/// or text whose font the machine does not have.
+const LAST_RESORT: &str = "Arial Unicode MS";
+/// The font of that name, as macOS and Office bring it.
+const LAST_RESORT_FILES: [&str; 2] = ["Arial Unicode.ttf", "ARIALUNI.TTF"];
+
+/// The app's own font under the name [`LAST_RESORT`], unless the machine has that one in one of `folders`: what draws
+/// Japanese on a machine that has no font for it. The font of that name has more characters, as ☑ and those of Thai.
+pub(super) fn last_resort(folders: &[PathBuf]) -> Vec<Vec<u8>> {
+    let installed = |folder: &PathBuf| LAST_RESORT_FILES.iter().any(|file| folder.join(file).is_file());
+    if folders.iter().any(installed) {
+        Vec::new()
+    } else {
+        own_font(LAST_RESORT).into()
+    }
+}
+
+/// The app's own font, regular and bold, under the name `family`.
+pub(super) fn own_font(family: &str) -> [Vec<u8>; 2] {
     let [regular, _, semibold] = GEN_INTERFACE_JP_FILES;
-    [
-        renamed(regular, LAST_RESORT, false),
-        renamed(semibold, LAST_RESORT, true),
-    ]
+    [renamed(regular, family, false), renamed(semibold, family, true)]
 }
 
 /// The TrueType font `font` as the regular or the bold one of `family`.

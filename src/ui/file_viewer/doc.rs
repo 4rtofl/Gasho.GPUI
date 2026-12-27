@@ -3,20 +3,23 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The text and the tables of a doc, as the docx that is laid out in its place (`word.rs`): the paragraphs, with the
-//! numbers and the bullets of the lists, how large each text is and whether it is bold, and the tables, in one font on
-//! pages of A4. The pictures, the notes, and what is over and under each page are left out.
+//! numbers and the bullets of the lists, how large each text is and whether it is bold, struck through or raised, where
+//! a new page starts, and the tables, in one font on pages of A4. The pictures, the notes, and what is over and under
+//! each page are left out.
 
 use std::io::{Cursor, Write};
+use std::mem;
 
 use docboss_model::{
-    Block, Document, Inline, NumberingCounter, Paragraph, RevisionKind, Run, RunContent, Table, TableRow,
-    VerticalMerge, linear_text,
+    Block, Break, Document, Drawing, Inline, NumberFormat, Numbering, NumberingCounter, NumberingRef, Paragraph,
+    RevisionKind, Run, RunContent, RunProperties, SectionBreak, Table, TableRow, VerticalAlign, VerticalMerge,
+    linear_text,
 };
 use zip::result::ZipResult;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use super::office::LAST_RESORT;
+use super::office::OWN;
 
 /// What each text of [`body`] comes after.
 pub(super) const TEXT: &str = r#"<w:t xml:space="preserve">"#;
@@ -32,10 +35,15 @@ const LEVEL: i32 = 360;
 /// What is left on each side of the text of a cell.
 const CELL_MARGIN: i32 = 108;
 
+/// What is on each side of a number of a list, for [`Body::label`] to write it as the doc has it ([`marked`]).
+const MARK: char = '\u{1}';
+/// What an `EQ` field draws a character in.
+const ENCLOSING: [&str; 6] = ["○", "◯", "〇", "□", "△", "◇"];
+
 /// A docx of `body` ([`body`]), with the parts docxide-pdf reads.
 pub(super) fn docx(body: &str) -> ZipResult<Vec<u8>> {
     let styles = format!(
-        r#"<w:styles {NAMESPACE}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{LAST_RESORT}" w:hAnsi="{LAST_RESORT}" w:eastAsia="{LAST_RESORT}" w:cs="{LAST_RESORT}"/><w:sz w:val="20"/><w:lang w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>"#
+        r#"<w:styles {NAMESPACE}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{OWN}" w:hAnsi="{OWN}" w:eastAsia="{OWN}" w:cs="{OWN}"/><w:sz w:val="20"/><w:lang w:eastAsia="ja-JP"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0"/></w:pPr></w:pPrDefault></w:docDefaults></w:styles>"#
     );
     let document = format!("<w:document {NAMESPACE}><w:body>{body}{PAGE}</w:body></w:document>");
     let mut file = ZipWriter::new(Cursor::new(Vec::new()));
@@ -50,12 +58,22 @@ pub(super) fn docx(body: &str) -> ZipResult<Vec<u8>> {
 
 /// What the body of the docx has.
 pub(super) fn body(document: &Document) -> String {
+    let numbering = marked(&document.numbering);
     let mut body = Body {
         document,
-        labels: document.numbering.counter(),
+        labels: numbering.counter(),
+        starts_page: false,
+        breaks_page: false,
+        look: String::new(),
         xml: String::new(),
     };
-    for section in &document.sections {
+    for (at, section) in document.sections.iter().enumerate() {
+        // The first starts one whatever it says.
+        body.starts_page |= at > 0
+            && matches!(
+                section.properties.start,
+                SectionBreak::NextPage | SectionBreak::EvenPage | SectionBreak::OddPage
+            );
         body.blocks(&section.blocks, WIDTH);
     }
     body.xml
@@ -65,6 +83,12 @@ struct Body<'a> {
     document: &'a Document,
     /// The numbers and the bullets of the lists, in the order of their paragraphs.
     labels: NumberingCounter<'a>,
+    /// Whether what comes next is at the top of a page.
+    starts_page: bool,
+    /// Whether a page ends within the paragraph being written: docxide-pdf ends no other in the same one.
+    breaks_page: bool,
+    /// The `<w:rPr>` of the last run.
+    look: String,
     xml: String,
 }
 
@@ -74,30 +98,83 @@ impl<'a> Body<'a> {
         for block in blocks {
             match block {
                 Block::Paragraph(paragraph) => self.paragraph(paragraph, width),
-                Block::Table(table) => self.table(table, width),
+                Block::Table(table) => {
+                    if mem::take(&mut self.starts_page) {
+                        self.xml += "<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p>";
+                    }
+                    self.table(table, width);
+                }
             }
         }
     }
 
     fn paragraph(&mut self, paragraph: &'a Paragraph, width: i32) {
-        self.xml += "<w:p>";
         let Document { styles, numbering, .. } = self.document;
-        if let Some(list) = styles.resolve_paragraph(paragraph, numbering).numbering
-            && let Some(label) = self.labels.next(list)
-            && !label.is_empty()
-        {
-            let left = LEVEL * (i32::from(list.level) + 1);
-            self.xml += &format!(r#"<w:pPr><w:ind w:left="{left}" w:hanging="{LEVEL}"/></w:pPr><w:r>"#);
+        let style = paragraph.style_id.as_deref();
+        let mark = styles.resolve_run(style, &paragraph.mark);
+        self.breaks_page = false;
+        self.look = look(&mark);
+        let before = mem::take(&mut self.xml);
+        let mut boxes = Vec::new();
+        self.inlines(&paragraph.inlines, style, &mut boxes);
+        let runs = mem::replace(&mut self.xml, before);
+        let mut inlines = paragraph.inlines.iter();
+        let deleted =
+            inlines.any(|inline| matches!(inline, Inline::Revision(change) if change.kind == RevisionKind::Deletion));
+        // One deleted while its changes were tracked, or hidden to its end, has no line left, and no number.
+        if runs.is_empty() && boxes.is_empty() && (deleted || mark.is_hidden()) {
+            return;
+        }
+        let properties = styles.resolve_paragraph(paragraph, numbering);
+        self.xml += "<w:p><w:pPr>";
+        if mem::take(&mut self.starts_page) || properties.page_break_before == Some(true) {
+            self.xml += "<w:pageBreakBefore/>";
+        }
+        let label = properties
+            .numbering
+            .and_then(|list| Some((list.level, self.label(list)?)))
+            .filter(|(_, label)| !label.is_empty());
+        if let Some((level, label)) = label {
+            let left = LEVEL * (i32::from(level) + 1);
+            self.xml += &format!(r#"<w:ind w:left="{left}" w:hanging="{LEVEL}"/></w:pPr><w:r>"#);
             // A bullet of a font of symbols, which has no other character for it.
             self.text(&label.replace(|bullet: char| ('\u{E000}'..='\u{F8FF}').contains(&bullet), "•"));
             self.xml += "<w:tab/></w:r>";
+        } else {
+            self.xml += "</w:pPr>";
         }
-        let mut boxes = Vec::new();
-        self.inlines(&paragraph.inlines, paragraph.style_id.as_deref(), &mut boxes);
+        self.xml += &runs;
         self.xml += "</w:p>";
         for text_box in boxes {
             self.blocks(text_box, width);
         }
+    }
+
+    /// The number or the bullet of the next paragraph of `list`.
+    fn label(&mut self, list: NumberingRef) -> Option<String> {
+        let label = self.labels.next(list)?;
+        let numbering = &self.document.numbering;
+        let in_digits = numbering.level(list).is_some_and(|level| level.legal);
+        let mut said = String::new();
+        // Each second part is between two marks: the digit of a level, and its number.
+        for (at, part) in label.split(MARK).enumerate() {
+            let Some((level, number)) = part.split_at_checked(1).filter(|_| at % 2 == 1) else {
+                said += part;
+                continue;
+            };
+            let level = level.parse::<u8>().ok().and_then(|level| level.checked_sub(1));
+            let format = level
+                .and_then(|level| numbering.level(NumberingRef { level, ..list }))
+                .map(|level| &level.format);
+            let own = match format {
+                Some(NumberFormat::Other(name)) if !in_digits => {
+                    number.parse().ok().and_then(|value| written(name, value))
+                }
+                _ => None,
+            };
+            said += own.as_deref().unwrap_or(number);
+        }
+        Some(said)
     }
 
     /// `inlines` of a paragraph of the style `style`. What is in its boxes of text is added to `boxes`.
@@ -106,6 +183,13 @@ impl<'a> Body<'a> {
             match inline {
                 Inline::Run(run) => self.run(run, style, boxes),
                 Inline::Hyperlink(link) => self.inlines(&link.inlines, style, boxes),
+                Inline::Field(field) if field.result.is_empty() => {
+                    if let Some(drawn) = equation(&field.instruction) {
+                        self.xml += &format!("<w:r>{}", self.look);
+                        self.text(&drawn);
+                        self.xml += "</w:r>";
+                    }
+                }
                 Inline::Field(field) => self.inlines(&field.result, style, boxes),
                 Inline::Revision(revision) if revision.kind == RevisionKind::Insertion => {
                     self.inlines(&revision.inlines, style, boxes);
@@ -120,36 +204,59 @@ impl<'a> Body<'a> {
         if properties.is_hidden() {
             return;
         }
-        self.xml += "<w:r><w:rPr>";
-        if properties.is_bold() {
-            self.xml += "<w:b/>";
-        }
-        if let Some(size) = properties.size {
-            // In halves of a point: Word's own go from 1 to 1638 points.
-            self.xml += &format!(r#"<w:sz w:val="{}"/>"#, size.clamp(2, 3276));
-        }
-        self.xml += "</w:rPr>";
+        self.look = look(&properties);
+        self.xml += &format!("<w:r>{}", self.look);
         for content in &run.content {
             match content {
-                RunContent::Text(text) => self.text(text),
+                RunContent::Text(text) => self.text_in(text, properties.fonts.ascii.as_deref()),
                 RunContent::Tab => self.xml += "<w:tab/>",
+                RunContent::Break(Break::Page) if !self.breaks_page => {
+                    self.breaks_page = true;
+                    self.xml += r#"<w:br w:type="page"/>"#;
+                }
                 RunContent::Break(_) | RunContent::CarriageReturn => self.xml += "<w:br/>",
                 RunContent::NoBreakHyphen => self.text("-"),
-                RunContent::Symbol { font, char } => {
-                    let font = escaped(font.as_deref().unwrap_or("Symbol"));
-                    self.xml += &format!(r#"<w:sym w:font="{font}" w:char="{char:04X}"/>"#);
-                }
+                RunContent::Symbol { font, char } => self.symbol(font.as_deref(), *char),
                 RunContent::Math(math) => self.text(&linear_text(&math.nodes)),
-                RunContent::Drawing(drawing) => {
-                    if let Some(math) = &drawing.math {
-                        self.text(&linear_text(&math.nodes));
-                    }
-                    boxes.push(&drawing.text_box);
-                }
+                RunContent::Drawing(drawing) => self.drawing(drawing, boxes),
                 _ => {}
             }
         }
         self.xml += "</w:r>";
+    }
+
+    /// The text of `drawing`: its equation here, and what is in its boxes, or in those grouped in it, into `boxes`.
+    fn drawing(&mut self, drawing: &'a Drawing, boxes: &mut Vec<&'a [Block]>) {
+        if let Some(math) = &drawing.math {
+            self.text(&linear_text(&math.nodes));
+        }
+        if !drawing.text_box.is_empty() {
+            boxes.push(&drawing.text_box);
+        }
+        for member in &drawing.members {
+            self.drawing(&member.drawing, boxes);
+        }
+    }
+
+    /// `text`, which is in the font `font`: one of symbols, as Wingdings, has them at characters of its own.
+    fn text_in(&mut self, text: &str, font: Option<&str>) {
+        let mut rest = text;
+        while let Some(at) = rest.find(|character: char| ('\u{F020}'..='\u{F0FF}').contains(&character)) {
+            let (before, from) = rest.split_at(at);
+            self.text(before);
+            let mut characters = from.chars();
+            if let Some(symbol) = characters.next() {
+                self.symbol(font, symbol.into());
+            }
+            rest = characters.as_str();
+        }
+        self.text(rest);
+    }
+
+    /// What `font`, one of symbols, has at `character`.
+    fn symbol(&mut self, font: Option<&str>, character: u32) {
+        let font = escaped(font.unwrap_or("Symbol"));
+        self.xml += &format!(r#"<w:sym w:font="{font}" w:char="{character:04X}"/>"#);
     }
 
     fn text(&mut self, text: &str) {
@@ -175,8 +282,9 @@ impl<'a> Body<'a> {
         }
         self.xml += "</w:tblGrid>";
         for row in table.rows.iter().filter(|row| !row.cells.is_empty()) {
-            self.xml += "<w:tr>";
-            let mut left = &columns[..];
+            let before = before(row, &table.grid, columns.len());
+            self.xml += &format!(r#"<w:tr><w:trPr><w:gridBefore w:val="{before}"/></w:trPr>"#);
+            let mut left = &columns[before..];
             for cell in &row.cells {
                 let (over, rest) = left.split_at(left.len().min(cell.span() as usize));
                 left = rest;
@@ -191,7 +299,7 @@ impl<'a> Body<'a> {
                 self.xml += "</w:tcPr>";
                 self.blocks(&cell.blocks, width - 2 * CELL_MARGIN);
                 // A cell ends with a paragraph.
-                if !matches!(cell.blocks.last(), Some(Block::Paragraph(_))) {
+                if !self.xml.ends_with("</w:p>") {
                     self.xml += "<w:p/>";
                 }
                 self.xml += "</w:tc>";
@@ -200,6 +308,35 @@ impl<'a> Body<'a> {
         }
         self.xml += "</w:tbl>";
     }
+}
+
+/// How many of the `count` columns of a table are left of `row`, which can start more to the right than another: those
+/// before the ones as wide as its cells are, in the `grid` the doc has. docboss-doc tells only over how many columns each
+/// cell is, and how wide.
+fn before(row: &TableRow, grid: &[i32], count: usize) -> usize {
+    let spans: usize = row.cells.iter().map(|cell| cell.span() as usize).sum();
+    if grid.len() != count || spans >= count {
+        return 0;
+    }
+    // How much wider or narrower than its columns each cell is, all together, with the first at `start`.
+    let apart = |start: usize| -> i64 {
+        let mut at = start;
+        let mut apart = 0;
+        for cell in &row.cells {
+            let over = &grid[at..at + cell.span() as usize];
+            at += over.len();
+            let columns: i64 = over.iter().map(|column| i64::from(*column)).sum();
+            apart += cell
+                .properties
+                .width
+                .map_or(0, |width| (i64::from(width) - columns).abs());
+        }
+        apart
+    };
+    // A row has at most 63 cells: one that starts after more columns than that is of a broken file.
+    (0..=(count - spans).min(63))
+        .min_by_key(|start| apart(*start))
+        .unwrap_or(0)
 }
 
 /// How wide each column of `table` is: as in the doc, unless that is wider than `width` in all.
@@ -218,6 +355,178 @@ fn columns(table: &Table, width: i32) -> Vec<i32> {
         }
     };
     table.grid.iter().map(|column| fit(*column).max(1)).collect()
+}
+
+/// The `<w:rPr>` of what is kept of the look of a text of `properties`.
+fn look(properties: &RunProperties) -> String {
+    let mut look = String::from("<w:rPr>");
+    if properties.is_bold() {
+        look += "<w:b/>";
+    }
+    if properties.strike == Some(true) || properties.double_strike == Some(true) {
+        look += "<w:strike/>";
+    }
+    if let Some(size) = properties.size {
+        // In halves of a point: Word's own go from 1 to 1638 points.
+        look += &format!(r#"<w:sz w:val="{}"/>"#, size.clamp(2, 3276));
+    }
+    look += match properties.vertical_align {
+        Some(VerticalAlign::Superscript) => r#"<w:vertAlign w:val="superscript"/>"#,
+        Some(VerticalAlign::Subscript) => r#"<w:vertAlign w:val="subscript"/>"#,
+        _ => "",
+    };
+    look + "</w:rPr>"
+}
+
+/// `numbering`, with each number in its labels between two [`MARK`]s, after the digit that tells its level: docboss-model
+/// writes 1, 2, 3 for every format it does not know.
+fn marked(numbering: &Numbering) -> Numbering {
+    let mut numbering = numbering.clone();
+    let defined = numbering.abstracts.iter_mut().flat_map(|list| list.levels.iter_mut());
+    let overridden = numbering
+        .instances
+        .iter_mut()
+        .flat_map(|list| list.level_overrides.iter_mut());
+    for level in defined.chain(overridden) {
+        let mut text = String::new();
+        let mut characters = level.text.chars().filter(|character| *character != MARK).peekable();
+        while let Some(character) = characters.next() {
+            match characters.next_if(|next| character == '%' && next.is_ascii_digit()) {
+                Some(digit) => text.extend([MARK, digit, '%', digit, MARK]),
+                None => text.push(character),
+            }
+        }
+        level.text = text;
+    }
+    numbering
+}
+
+/// `value` as Word writes the numbers of a list in the format that docboss-doc names `format`, by its code (MSONFC in
+/// \[MS-OSHARED\]). `None` for one that is written 1, 2, 3, and for the formats of other languages than Japanese.
+fn written(format: &str, value: u32) -> Option<String> {
+    fn nth(mut all: impl Iterator<Item = char>, value: u32) -> Option<String> {
+        all.nth(value.checked_sub(1)? as usize).map(String::from)
+    }
+    let in_digits = |zero_to_nine: &str| -> Option<String> {
+        let digits = value.to_string();
+        let digits = digits
+            .chars()
+            .map(|digit| zero_to_nine.chars().nth(digit.to_digit(10)? as usize));
+        digits.collect()
+    };
+    let katakana = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン";
+    let halfwidth = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜｦﾝ";
+    let iroha = "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセスン";
+    // It has none for ヰ and ヱ.
+    let halfwidth_iroha = "ｲﾛﾊﾆﾎﾍﾄﾁﾘﾇﾙｦﾜｶﾖﾀﾚｿﾂﾈﾅﾗﾑｳ";
+    match format.strip_prefix("msonfc")?.parse::<u8>().ok()? {
+        10 | 17 => in_digits("〇一二三四五六七八九"),
+        11 | 33 | 35 | 37 | 39 => counted(value, "一二三四五六七八九", ["千", "百", "十", ""], false),
+        12 => nth(halfwidth.chars(), value),
+        13 => nth(halfwidth_iroha.chars(), value),
+        14 | 19 => in_digits("０１２３４５６７８９"),
+        16 => counted(value, "壱弐参四伍六七八九", ["阡", "百", "拾", ""], true),
+        18 | 28 => nth(('①'..='⑳').chain('㉑'..='㉟').chain('㊱'..='㊿'), value),
+        20 => nth(katakana.chars(), value),
+        21 => nth(iroha.chars(), value),
+        26 => nth('⒈'..='⒛', value),
+        27 => nth('⑴'..='⒇', value),
+        29 => nth('㊀'..='㊉', value),
+        30 => nth("甲乙丙丁戊己庚辛壬癸".chars(), value),
+        31 => nth("子丑寅卯辰巳午未申酉戌亥".chars(), value),
+        _ => None,
+    }
+}
+
+/// `value`, of up to four digits, as 二十一: its `digits`, from the one for 1, each with that of `units` which tells its
+/// place, from the thousands. A 1 is told before a unit if `ones`, as in 壱拾.
+fn counted(value: u32, digits: &str, units: [&str; 4], ones: bool) -> Option<String> {
+    let mut counted = String::new();
+    for (place, unit) in [1000, 100, 10, 1].into_iter().zip(units) {
+        let digit = value / place % 10;
+        if digit > 1 || digit == 1 && (ones || place == 1) {
+            counted.extend(digits.chars().nth(digit as usize - 1));
+        }
+        if digit > 0 {
+            counted += unit;
+        }
+    }
+    (1..10_000).contains(&value).then_some(counted)
+}
+
+/// What the field of the instruction `code` draws, if it is an `EQ` one, of which a doc has no result: Word writes a text
+/// with its ruby, or a character in a circle, as one. The ruby is after what it is over, in parentheses.
+fn equation(code: &str) -> Option<String> {
+    let (name, rest) = code.trim_start().split_at_checked(2)?;
+    let is_one = name.eq_ignore_ascii_case("EQ") && !rest.starts_with(|next: char| next.is_ascii_alphanumeric());
+    is_one.then(|| drawn(rest, 0).trim().to_owned())
+}
+
+/// What `code`, of an `EQ` field, draws. It is in the parentheses of `within` others.
+fn drawn(code: &str, within: usize) -> String {
+    let mut said = String::new();
+    // Those before the next parenthesis, as in `\o\ad(`.
+    let mut switches = String::new();
+    let mut characters = code.chars();
+    while let Some(character) = characters.next() {
+        let rest = characters.as_str();
+        match character {
+            '\\' if rest.starts_with(|next: char| next.is_ascii_alphabetic()) => {
+                let (switch, after) = rest.split_at(rest.find(['\\', '(']).unwrap_or(rest.len()));
+                switches += switch;
+                characters = after.chars();
+            }
+            // How it looks, as in `\* "Font:ＭＳ 明朝"`.
+            '\\' if rest.starts_with('*') => {
+                characters = rest[rest.find('\\').unwrap_or(rest.len())..].chars();
+            }
+            // The character after it.
+            '\\' => said.extend(characters.next()),
+            '(' if !switches.is_empty() && within < 8 => {
+                let (parts, after) = arguments(rest);
+                characters = after.chars();
+                let texts: Vec<String> = parts.iter().map(|part| drawn(part, within + 1)).collect();
+                match (mem::take(&mut switches).chars().next(), &texts[..]) {
+                    (Some('o' | 'O'), [ruby, under @ ..]) if parts[0].contains("\\up") && !under.is_empty() => {
+                        said += &format!("{}({ruby})", under.concat());
+                    }
+                    (Some('o' | 'O'), [around, inside @ ..])
+                        if ENCLOSING.contains(&around.trim()) && !inside.is_empty() =>
+                    {
+                        said += &inside.concat();
+                    }
+                    (Some('f' | 'F'), _) => said += &texts.join("/"),
+                    _ => said += &texts.concat(),
+                }
+            }
+            _ => said.push(character),
+        }
+    }
+    said
+}
+
+/// What `code` has before the parenthesis that ends it, apart where it has a comma, and what is after that.
+fn arguments(code: &str) -> (Vec<&str>, &str) {
+    let (mut parts, mut from, mut within, mut escaped) = (Vec::new(), 0, 0, false);
+    for (at, character) in code.char_indices() {
+        match character {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '(' => within += 1,
+            ')' if within > 0 => within -= 1,
+            ')' => {
+                parts.push(&code[from..at]);
+                return (parts, &code[at + 1..]);
+            }
+            ',' | ';' if within == 0 => {
+                parts.push(&code[from..at]);
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&code[from..]);
+    (parts, "")
 }
 
 /// `text` within XML, without the characters XML does not take.

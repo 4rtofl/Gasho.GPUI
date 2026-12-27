@@ -8,13 +8,20 @@
 //!
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
+use std::io::Cursor;
+
 use docboss_doc::Error;
 use docxide_pdf::{Compression, ConvertOptions};
+use zip::result::ZipResult;
+use zip::{ZipArchive, ZipWriter};
 
 use super::pdf::LOCKED;
 use super::{doc, office};
 
-const BROKEN: &str = "ファイルを開けませんでした。Word のファイルとして読めません。壊れている可能性があります。";
+const BROKEN: &str =
+    "ファイルを開けませんでした。Word のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。";
+const NO_TEXT: &str =
+    "ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。";
 
 /// The PDF of a docx, or why it cannot be opened. What was deleted while its changes were tracked is left out, and so
 /// are its comments.
@@ -22,19 +29,8 @@ pub(super) fn pdf_of_docx(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     if office::is_locked(&bytes) {
         return Err(LOCKED.into());
     }
-    let [regular, bold] = office::last_resort();
-    let options = ConvertOptions::new()
-        .font(regular)
-        .font(bold)
-        .font_dirs(office::font_folders())
-        .system_fonts(false)
-        // It would be written in the person's folder of caches.
-        .font_cache(false)
-        .compression(Compression::Fast);
-    match docxide_pdf::convert(&bytes, &options) {
-        Ok(made) => Ok(made.pdf),
-        Err(_) => Err(BROKEN.into()),
-    }
+    let named = named(&bytes).ok().flatten();
+    converted(&named.unwrap_or(bytes), None)
 }
 
 /// The PDF of the text and the tables of a doc, or why it cannot be opened.
@@ -46,7 +42,64 @@ pub(super) fn pdf_of_doc(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     let body = doc::body(&document);
     // Of a broken file it reads what it can, and says what it could not: that can be all of it.
     if !document.diagnostics.is_empty() && !body.contains(doc::TEXT) {
-        return Err(BROKEN.into());
+        return Err(NO_TEXT.into());
     }
-    pdf_of_docx(doc::docx(&body).map_err(|_| BROKEN)?)
+    let docx = doc::docx(&body).map_err(|_| BROKEN)?;
+    converted(&docx, Some(office::own_font(office::OWN)))
+}
+
+/// The PDF of `docx`, laid out in the fonts of this machine, and in `own` before them.
+fn converted(docx: &[u8], own: Option<[Vec<u8>; 2]>) -> Result<Vec<u8>, String> {
+    let folders = office::font_folders();
+    let fonts = own.into_iter().flatten().chain(office::last_resort(&folders));
+    let options = fonts
+        .fold(ConvertOptions::new(), ConvertOptions::font)
+        .font_dirs(folders)
+        .system_fonts(false)
+        // It would be written in the person's folder of caches.
+        .font_cache(false)
+        .compression(Compression::Fast);
+    match docxide_pdf::convert(docx, &options) {
+        Ok(made) => Ok(made.pdf),
+        Err(_) => Err(BROKEN.into()),
+    }
+}
+
+/// `docx` with its parts under the names Word gives them, which docxide-pdf looks for: Word on the web can save them with
+/// a number, as `word/document2.xml`. `None` if it has the first of them.
+fn named(docx: &[u8]) -> ZipResult<Option<Vec<u8>>> {
+    let mut file = ZipArchive::new(Cursor::new(docx))?;
+    if file.index_for_name("word/document.xml").is_some() {
+        return Ok(None);
+    }
+    let mut named = ZipWriter::new(Cursor::new(Vec::new()));
+    for at in 0..file.len() {
+        let part = file.by_index_raw(at)?;
+        let name = without_number(&part.name()?);
+        named.raw_copy_file_rename(part, name)?;
+    }
+    Ok(Some(named.finish()?.into_inner()))
+}
+
+/// `name` of a part of a docx, without the number of one that a docx has one of.
+fn without_number(name: &str) -> String {
+    let parts = [
+        "document",
+        "styles",
+        "numbering",
+        "settings",
+        "fontTable",
+        "footnotes",
+        "endnotes",
+        "comments",
+    ];
+    // `word/document2.xml`, and `word/_rels/document2.xml.rels` of what it refers to.
+    let own = |folder: &str| {
+        let (part, kind) = name.strip_prefix(folder)?.split_once('.')?;
+        let part = part.trim_end_matches(|last: char| last.is_ascii_digit());
+        parts.contains(&part).then(|| format!("{folder}{part}.{kind}"))
+    };
+    own("word/_rels/")
+        .or_else(|| own("word/"))
+        .unwrap_or_else(|| name.to_owned())
 }
