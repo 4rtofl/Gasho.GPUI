@@ -1159,6 +1159,7 @@ pub fn modal_at(
                 .shadow(TwShadow::Xl2.layers()),
             focus_ring::watch_pointer(div())
                 .id(id)
+                .debug_selector(move || format!("{id}-dialog"))
                 .occlude()
                 .min_h_0()
                 .scroll_down()

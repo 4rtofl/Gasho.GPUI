@@ -55,6 +55,7 @@ mod markdown_view;
 mod md_input;
 #[cfg(target_family = "wasm")]
 mod on_web;
+mod overlay_host;
 mod pages;
 mod palette;
 mod parts;
