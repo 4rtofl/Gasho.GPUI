@@ -72,12 +72,12 @@ impl Drop for Covers {
 
 impl Covers {
     /// Those that could not be read because gasho-hub or the working server was away are read again, once asked for:
-    /// whether there are some.
+    /// whether some, these or others, are as high as their pictures again.
     pub(in crate::ui) fn forget_failed(&mut self) -> bool {
-        let before = self.covers.len();
+        let high = self.covers.values().any(|cover| !matches!(cover, Cover::Refused));
         self.covers.retain(|_, cover| !matches!(cover, Cover::Failed));
         self.again = self.reading.is_some();
-        self.covers.len() < before
+        high
     }
 
     /// Goes before the box `scroll` scrolls the conversation in: what is read there stays where it is as a video over it
@@ -249,7 +249,7 @@ pub(in crate::ui) fn card(
         None => "sent-video".into(),
     };
     let name = remote_file_name(path).to_owned();
-    let stop = detail.stops.stop(format!("video-{id}"), cx);
+    let stop = detail.stops.stop(id.to_owned(), cx);
     let opened = path.to_owned();
     let card = div()
         .id(SharedString::from(format!("video-{id}")))

@@ -75,8 +75,9 @@ pub(super) trait Samples {
     fn go_to(&mut self, track: usize, at: f64) -> Result<(), String>;
     /// None at the end, and where the file is cut.
     fn next(&mut self) -> Option<Sample>;
-    /// The first one of the track it is in, without going there: none where what decodes them has no need of it.
-    fn first(&mut self) -> Option<Sample> {
+    /// The first one coded in the way `way` of the track it is in, without going there: none where what decodes them has
+    /// no need of it.
+    fn first(&mut self, _way: usize) -> Option<Sample> {
         None
     }
 }
@@ -319,11 +320,11 @@ impl Pictures {
         }
     }
 
-    /// Decodes `sample`, told to need no other, once more, now after the first of its track. It needs some picture before
+    /// Decodes `sample`, told to need no other, once more, now after the first coded as it is. It needs some picture before
     /// it all the same, whatever that shows, where each picture has only a part of it coded anew (x264's `intra-refresh`):
     /// all of it is as it should be once every part was.
     fn decode_after_first(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
-        if let Some(first) = self.samples.first() {
+        if let Some(first) = self.samples.first(sample.way) {
             self.decoder.decode(&first, &mut Vec::new())?;
         }
         self.decoder.decode(sample, decoded)

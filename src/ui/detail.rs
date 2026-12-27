@@ -920,13 +920,15 @@ impl Glide {
     /// then.
     #[cfg(all(feature = "canary", not(target_family = "wasm")))]
     pub(super) fn moved(self, moved: impl Fn(Pixels) -> Pixels) -> Self {
-        let put = moved(self.put);
-        Self {
-            from: self.from + (put - self.put),
-            to: moved(self.to),
-            put,
-            ..self
-        }
+        let (to, put) = (moved(self.to), moved(self.put));
+        // From where it would have come here by now.
+        let left = self.to - self.put;
+        let from = if left == px(0.) {
+            put
+        } else {
+            to - (to - put) * ((self.to - self.from) / left)
+        };
+        Self { from, to, put, ..self }
     }
 
     /// Where it has the transcript at `now`, and whether it goes on after.
@@ -3711,13 +3713,19 @@ pub(super) fn render_sent(
         )
     };
     let mut chips: Vec<&SentFile> = if online { listed } else { sent.files.iter().collect() };
+    // By its place among them all: a video that turns out not to be played goes from its picture to the names, and takes
+    // the keys there from no other.
+    let id = |file: &SentFile| {
+        let place = sent.files.iter().position(|sent| std::ptr::eq(sent, file));
+        format!("{key}-file-{}", place.unwrap_or_default())
+    };
     let mut videos = Vec::new();
     if online && !sent.attach {
         chips.retain(|file| {
             let card = (file.kind == SentFileKind::Video)
                 .then(|| {
-                    let id = format!("{key}-{}", videos.len());
-                    video_card(detail, &id, &file.path, slot_height(false, files.narrow), scale, cx)
+                    let height = slot_height(false, files.narrow);
+                    video_card(detail, &id(file), &file.path, height, scale, cx)
                 })
                 .flatten();
             let listed = card.is_none();
@@ -3759,30 +3767,24 @@ pub(super) fn render_sent(
                 .gap_2()
                 .children(videos)
                 .when(!chips.is_empty(), |b| {
-                    b.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(6.))
-                            .children(chips.iter().enumerate().map(|(i, file)| {
-                                let press = match file.kind {
-                                    _ if !online => None,
-                                    SentFileKind::Image => open(&file.path).map(ChipPress::Open),
-                                    _ => Some(match opens_file(&file.path, file_name(&file.path)) {
-                                        Some(open) => ChipPress::File(open),
-                                        None => ChipPress::Save {
-                                            saving: detail
-                                                .saving_file
-                                                .as_ref()
-                                                .map(|(_, p)| p.as_str() == file.path.as_str()),
-                                        },
-                                    }),
-                                };
-                                let id = format!("{key}-file-{i}");
-                                let stop = detail.stops.stop(id.clone(), cx);
-                                file_chip((&id, &stop), file, press, scale, cx)
-                            })),
-                    )
+                    b.child(div().flex().flex_wrap().gap(px(6.)).children(chips.iter().map(|file| {
+                        let press = match file.kind {
+                            _ if !online => None,
+                            SentFileKind::Image => open(&file.path).map(ChipPress::Open),
+                            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
+                                Some(open) => ChipPress::File(open),
+                                None => ChipPress::Save {
+                                    saving: detail
+                                        .saving_file
+                                        .as_ref()
+                                        .map(|(_, p)| p.as_str() == file.path.as_str()),
+                                },
+                            }),
+                        };
+                        let id = id(file);
+                        let stop = detail.stops.stop(id.clone(), cx);
+                        file_chip((&id, &stop), file, press, scale, cx)
+                    })))
                 });
             b.child(place_videos(detail, key, files))
         })

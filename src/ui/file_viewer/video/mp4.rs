@@ -721,8 +721,10 @@ impl movie::Samples for Coded {
         Some(next)
     }
 
-    fn first(&mut self) -> Option<movie::Sample> {
-        let next = std::mem::take(&mut self.tracks[self.track].next);
+    fn first(&mut self, way: usize) -> Option<movie::Sample> {
+        let listed = &mut self.tracks[self.track];
+        let first = listed.samples.iter().position(|sample| listed.way(sample) == way)?;
+        let next = std::mem::replace(&mut listed.next, first);
         let first = movie::Samples::next(self);
         self.tracks[self.track].next = next;
         first
