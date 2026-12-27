@@ -4209,6 +4209,11 @@ mod window {
         let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
         read_in_panel(&root, cx, "a.mmd", FLOW);
         let stage = cx.debug_bounds("diagram-stage").unwrap();
+        let view = cx.debug_bounds("panel-file-view").unwrap();
+        assert!(
+            stage.bottom() <= view.bottom(),
+            "none of {stage:?} is cut off by {view:?}"
+        );
         cx.simulate_event(ScrollEvent {
             position: stage.center(),
             delta: ScrollDelta::Lines(point(0., 30.)),
