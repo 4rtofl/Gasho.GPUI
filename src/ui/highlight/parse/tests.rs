@@ -424,9 +424,12 @@ fn a_code_still_being_written_keeps_its_colors_and_is_read_on_from_its_last_line
 fn a_step_is_taken_though_the_text_went_on_meanwhile() {
     let mut colors = Colors::new(named("toml"), "# a note\nkey = \"te".into());
     let step = colors.next_step().expect("not read yet");
-    colors.set_text("# a note\nkey = \"text\"\n".into());
+    colors.set_text("# a note\nkey = \"text\"\n# under".into());
     assert!(colors.take(step.run()));
     assert_eq!(kind(&colors, "# a note"), Some(Kind::Comment));
+    // Another like it is read before the rest of it is.
+    colors.fill(&[&read(named("toml"), "key = 1\n# under")]);
+    assert_eq!(colors.line(2).collect::<Vec<_>>(), [(0..7, Kind::Comment)]);
     read_on(&mut colors);
     assert_eq!(kind(&colors, "\"text\""), Some(Kind::String));
 }

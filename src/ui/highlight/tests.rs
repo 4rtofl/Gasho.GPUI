@@ -655,6 +655,64 @@ fn a_code_block_changed_as_one_not_read_keeps_the_colors_of_its_other_lines() {
     }
 }
 
+// In a Markdown file, not drawn while it is edited, some of whose lines are each in a block of the conversation.
+#[test]
+fn a_code_block_changed_while_others_are_drawn_keeps_the_colors_of_its_other_lines() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors::default());
+    let lines = ["a = 1", "b = 2", "c = 3", "d = 4"];
+    let before = format!("# above\n{}\n# under", lines.join("\n"));
+    draw_block(&blocks, &root, cx, "toml", &before);
+    for _ in 0..3 {
+        cx.run_until_parked();
+        blocks.sweep(0);
+        for line in lines {
+            draw_block(&blocks, &root, cx, "toml", line);
+        }
+    }
+    let changed = before.replace("a = 1", "e = 5\na = 1");
+    let colors = root.update(cx, |_, cx| blocks.draw("toml", &changed.into(), cx));
+    let comment = [(0..7, Kind::Comment.color())];
+    assert_eq!([colors(0), colors(6)], [comment.clone(), comment]);
+}
+
+// The longer one has more of its lines in color: those that are in others too.
+#[test]
+fn a_code_block_read_in_part_is_not_read_anew_for_the_colors_of_one_that_starts_the_same() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors {
+        wait: true,
+        ..BlockColors::default()
+    });
+    let draw = |cx: &mut VisualTestContext, text: &str| {
+        root.update(cx, |_, cx| blocks.draw("toml", &text.to_owned().into(), cx))
+    };
+    let read_step = |text: &str| {
+        for block in blocks.blocks.borrow().values() {
+            let mut colors = block.coloring.colors.borrow_mut();
+            if colors.text()[..] == *text {
+                let step = colors.next_step().expect("not read yet");
+                colors.take(step.run());
+            }
+        }
+    };
+    let text = format!("# one\n{}# two\n# three", "a = 1\n".repeat(1000));
+    let longer = format!("{text}\n# four");
+    let (with_two, with_three) = ("# two\nb = 1", "# three\nb = 1");
+    draw(cx, with_two);
+    read_step(with_two);
+    for text in [with_three, &longer, &text] {
+        draw(cx, text);
+    }
+    read_step(&text);
+    read_step(with_three);
+    blocks.sweep(0);
+    draw(cx, &longer);
+    assert_eq!(draw(cx, &text)(0), [(0..5, Kind::Comment.color())]);
+}
+
 // In another session, which has a longer one out of view: on the web, it is not read.
 #[test]
 fn a_code_block_shown_again_after_one_that_starts_as_it_does_has_its_colors_at_once() {
