@@ -14,12 +14,15 @@
 //!
 //! The window learns which was pressed last from [`watch_input`], on the element its window draws first.
 
+use std::time::Duration;
+
 use gpui::{
     AbsoluteLength, AnyElement, App, BorderStyle, Bounds, Corners, CornersRefinement, Edges, Element, ElementId,
     FocusHandle, Global, GlobalElementId, Hsla, InspectorElementId, InteractiveElement, Interactivity, IntoElement,
     Keystroke, LayoutId, MouseDownEvent, PaintQuad, ParentElement, Pixels, StatefulInteractiveElement, StyleRefinement,
     Styled, Window, point, px, quad, transparent_black,
 };
+use web_time::Instant;
 
 use super::theme::alpha;
 use super::theme::{RADIUS_SM, RING};
@@ -50,11 +53,19 @@ pub(super) fn acted(cx: &mut App) {
     cx.default_global::<Acts>().0 += 1;
 }
 
+/// Whether a key held down comes again without being said to be (`is_held`), as under X11.
+pub(super) const REPEATS_UNSAID: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
+/// X11 says of a key held down that it was let go, and that it went down again, at the same time. gpui drops the first
+/// where it reads both together; else the second comes well within this, sooner than a person presses a key twice.
+pub(super) const GONE_AFTER: Duration = Duration::from_millis(30);
+
 /// The key pressed last in the window, until it is let go of, a button of the pointer is pressed or the keys go to
 /// another window, and whether the window was last told of it as it was only kept down.
 #[derive(Default)]
 struct Down {
     key: Option<Keystroke>,
+    /// When it was said to be let go of, which it is unless it goes down again at once ([`GONE_AFTER`]).
+    going: Option<Instant>,
     kept: bool,
 }
 
@@ -88,17 +99,26 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
         .capture_key_down(|event, _, cx| {
             cx.set_global(LastInput::Keyboard);
             let (key, with_command) = (&event.keystroke, event.keystroke.modifiers.platform);
+            let now = cx.background_executor().now();
             let down = cx.default_global::<Down>();
+            let gone = (down.going.take()).is_some_and(|at| now.saturating_duration_since(at) >= GONE_AFTER);
             // `is_held` is never set on X11, nor of Esc on macOS, which sets it of a key pressed with ⌘.
-            down.kept = event.is_held || (!with_command && down.key.as_ref() == Some(key));
+            down.kept = event.is_held || (!with_command && !gone && down.key.as_ref() == Some(key));
             down.key = Some(key.clone());
             if !kept_down(cx) {
                 acted(cx);
             }
         })
         .capture_key_up(|event, _, cx| {
-            let down = &mut cx.default_global::<Down>().key;
-            down.take_if(|key| key.key == event.keystroke.key);
+            let now = cx.background_executor().now();
+            let down = cx.default_global::<Down>();
+            if down.key.as_ref().is_some_and(|key| key.key == event.keystroke.key) {
+                if REPEATS_UNSAID {
+                    down.going = Some(now);
+                } else {
+                    down.key = None;
+                }
+            }
         })
         // macOS tells of no key let go of while ⌘ is down.
         .on_modifiers_changed(|event, _, cx| {

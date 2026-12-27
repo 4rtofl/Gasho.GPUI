@@ -13,16 +13,11 @@ use std::time::Duration;
 use gasho_gpui::plugin_tree::{NodeId, Part, Press, Tree, key_name, same_key};
 use gpui::{App, Context, Entity, Focusable, KeyDownEvent, KeyUpEvent, Modifiers, Task, Window};
 
+use super::super::focus_ring::{GONE_AFTER, REPEATS_UNSAID};
 use super::super::plugin_tree_view::Act;
 use super::super::{INPUT, Root, Screen};
 use super::detail_shown;
 use super::view::PluginView;
-
-/// Whether a key held down comes again without being said to be (`is_held`), as under X11.
-const REPEATS_UNSAID: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
-/// X11 says of a key held down that it was let go, and that it went down again, at the same time. gpui drops the first
-/// where it reads both together; else the second comes well within this, sooner than a person presses a key twice.
-const GONE_AFTER: Duration = Duration::from_millis(30);
 
 /// The key that went down last, and with which modifiers, until it is let go.
 #[derive(Default)]
