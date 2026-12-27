@@ -773,7 +773,13 @@ mod doc {
             ("Wingdings", "◦", "□"),
             ("Wingdings", "▪", "□"),
             ("Wingdings", "•", "▪"),
+            ("Wingdings", "➢", "➢"),
+            ("Wingdings", "✓", "✓"),
             ("Symbol", "•", "•"),
+            ("Symbol", "▪", "♦"),
+            ("Wingdings 2", "▪", "▣"),
+            ("Wingdings 3", "❖", "◁"),
+            ("Arial", "▪", "▪"),
             ("Webdings", "\u{F061}", "✓"),
             ("Webdings", "\u{F021}", "•"),
             ("ＭＳ 明朝", "・", "・"),
@@ -1145,7 +1151,7 @@ fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
         "Arial Unicode MS",
         "Arial Unicode MS",
         // For ☐, ➢ and the like.
-        "Noto Sans Symbols 2",
+        "Segoe UI Emoji",
         "Symbol",
         "Wingdings",
         "Wingdings 2",
@@ -1155,11 +1161,10 @@ fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
     assert_eq!(families(&[]), all);
     let without = |taken: &[&str]| -> Vec<&str> { all.into_iter().filter(|family| !taken.contains(family)).collect() };
     for (file, taken) in [
-        ("Arial Unicode.ttf", &["Arial Unicode MS", "Noto Sans Symbols 2"][..]),
-        ("ARIALUNI.TTF", &["Arial Unicode MS", "Noto Sans Symbols 2"]),
-        ("seguisym.ttf", &["Noto Sans Symbols 2"]),
-        ("NotoSansSymbols2-Regular.ttf", &["Noto Sans Symbols 2"]),
-        ("DejaVuSans.ttf", &["Noto Sans Symbols 2"]),
+        ("Arial Unicode.ttf", &["Arial Unicode MS", "Segoe UI Emoji"][..]),
+        ("ARIALUNI.TTF", &["Arial Unicode MS", "Segoe UI Emoji"]),
+        ("seguisym.ttf", &["Segoe UI Emoji"]),
+        ("DejaVuSans.ttf", &["Segoe UI Emoji"]),
         ("Symbol.ttf", &["Symbol"]),
         ("Wingdings.ttf", &["Wingdings"]),
         ("wingding.ttf", &["Wingdings"]),
@@ -1174,6 +1179,18 @@ fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
             std::fs::remove_file(folder.join(file)).unwrap();
         }
     }
+    // One that has some of the symbols alone: it draws those, and the app's the others.
+    std::fs::write(within.join("NotoSansSymbols2-Regular.ttf"), "").unwrap();
+    assert_eq!(families(&[]), all);
+    let fonts = super::office::last_resort(&folders, &[]);
+    let others = fonts.iter().find(|font| family_of(font) == "Segoe UI Emoji").unwrap();
+    let others = ttf_parser::Face::parse(others, 0).unwrap();
+    for (symbols, draws) in [("⋅☐☑☒➢", false), ("ℑ℘ℜ⇑⇓∗∼≒☹☺", true)] {
+        for symbol in symbols.chars() {
+            assert_eq!(others.glyph_index(symbol).is_some(), draws, "{symbol}");
+        }
+    }
+    std::fs::remove_file(within.join("NotoSansSymbols2-Regular.ttf")).unwrap();
     // Those that the file has in it, which docxide-pdf takes after them, and for a bold symbol only if it is bold: one of
     // the app's that is, it takes for no other.
     let bold = |embedded: &[String]| -> Vec<String> {
@@ -1238,13 +1255,13 @@ fn the_app_s_font_has_its_symbols_where_a_font_of_symbols_has_them() {
         ("Wingdings 2", '\u{F0A8}', '▣'),
         ("Wingdings 2", '\u{F0A3}', '□'),
         // As they are typed, for a machine that has no font with them.
-        ("Noto Sans Symbols 2", '☐', '□'),
-        ("Noto Sans Symbols 2", '☑', '✓'),
-        ("Noto Sans Symbols 2", '☒', '✗'),
-        ("Noto Sans Symbols 2", '➢', '►'),
-        ("Noto Sans Symbols 2", '⋅', '·'),
-        ("Noto Sans Symbols 2", '≒', '≈'),
-        ("Noto Sans Symbols 2", '⇑', '□'),
+        ("Segoe UI Emoji", '☐', '□'),
+        ("Segoe UI Emoji", '☑', '✓'),
+        ("Segoe UI Emoji", '☒', '✗'),
+        ("Segoe UI Emoji", '➢', '►'),
+        ("Segoe UI Emoji", '⋅', '·'),
+        ("Segoe UI Emoji", '≒', '≈'),
+        ("Segoe UI Emoji", '⇑', '□'),
         ("Wingdings 3", '\u{F07D}', '▶'),
         ("Webdings", '\u{F061}', '✓'),
         // What Word writes for `:)`.
@@ -1261,10 +1278,7 @@ fn the_app_s_font_has_its_symbols_where_a_font_of_symbols_has_them() {
         assert_eq!(glyph, own.glyph_index(drawn), "{place:?} of {family}");
     }
     // Each that a doc has written in place of one of its own is drawn, whatever fonts the machine has.
-    let others = fonts
-        .iter()
-        .find(|font| family_of(font) == "Noto Sans Symbols 2")
-        .unwrap();
+    let others = fonts.iter().find(|font| family_of(font) == "Segoe UI Emoji").unwrap();
     let others = ttf_parser::Face::parse(others, 0).unwrap();
     for family in ["Symbol", "Wingdings", "Wingdings 2", "Wingdings 3", "Webdings"] {
         for known in (0xF020..=0xF0FF).filter_map(|place| super::office::in_unicode(family, place)) {
