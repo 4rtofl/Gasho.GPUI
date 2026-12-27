@@ -222,6 +222,11 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
         "<div>\n売上\n</div>",
         "<img src=\"a.png\">\n",
         "<style>b {}</style>\n<div>売上</div>",
+        // Of these, line breaks, spaces, a link or a table are left, and nothing is in them.
+        "<a href=\"b\"><img src=\"a.png\"/></a>\n<a href=\"d\"><img src=\"c.png\"/></a>",
+        "<img src=\"a.png\"> &nbsp; <img src=\"b.png\">",
+        "[<img src=\"a.png\">](b)",
+        "| <img src=\"a.png\"> | <img src=\"b.png\"> |\n|---|---|",
     ] {
         assert_eq!(
             markdown(html, json!({})),
@@ -235,6 +240,8 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
         "<!-- 売上 -->",
         "<!-- 売上 -> <b>1</b> -->",
         "<style>\nh1 > b { color: red }\n</style>",
+        "<br>&nbsp;\n<br>",
+        "[//]: # (<img src=\"a.png\">)",
         "",
     ] {
         assert_eq!(markdown(source, json!({})), (source.to_owned(), Vec::new()));
