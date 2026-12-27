@@ -106,6 +106,8 @@ pub(super) struct Keys {
     pub(super) within: Option<ScrollHandle>,
     /// Whether the tabs of its sheets are under the table, in the same box.
     pub(super) over_tabs: bool,
+    /// Whether the list of the tables is at the left of the table, in the same box.
+    pub(super) beside_list: bool,
 }
 
 impl Keys {
@@ -589,6 +591,7 @@ impl Render for TablePane {
             // Its ring is within the round corners of the box the table is in, which gpui does not cut it to.
             .rounded_t(px(RADIUS_XL - 1.))
             .when(!self.keys.over_tabs, |b| b.rounded_b(px(RADIUS_XL - 1.)))
+            .when(self.keys.beside_list, |b| b.rounded_l(px(0.)))
             .focus_ring(Some(&self.keys.table(cx).focus))
             .inset()
     }

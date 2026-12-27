@@ -480,6 +480,7 @@ impl Root {
                 .unwrap_or_default(),
             within: None,
             over_tabs: false,
+            beside_list: false,
         };
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;

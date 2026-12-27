@@ -20,7 +20,7 @@ use super::super::files_panel::TEXT_SIZE;
 use super::super::focus_ring::FocusRingExt as _;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
-use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, TwText, border};
+use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, RADIUS_XL, TwText, border};
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
 use super::formats::Format;
@@ -63,6 +63,10 @@ impl DatabasePane {
         keys: Keys,
         cx: &mut App,
     ) -> Self {
+        let keys = Keys {
+            beside_list: true,
+            ..keys
+        };
         let mut pane = Self {
             format,
             bytes,
@@ -217,6 +221,8 @@ impl DatabasePane {
                     .text_size(px(TEXT_SIZE))
                     .child(self.render_tables(cx))
                     .children(wal)
+                    // Its ring is within the round corners of the box the list is in, which gpui does not cut it to.
+                    .rounded_l(px(RADIUS_XL - 1.))
                     .focus_ring(Some(&tables))
                     .inset(),
             )
@@ -234,22 +240,31 @@ impl DatabasePane {
 
     fn render_tables(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
         let (tables, shown, root) = (self.tables.clone(), self.shown, cx.weak_entity());
+        let (list, wal) = (self.list.clone(), self.wal);
         div()
             .id("file-viewer-database-tables")
             .flex_1()
             .min_h_0()
             .scroll_down()
+            .restrict_scroll_to_axis()
             .track_scroll(&self.list)
             .child(lazy_rows(tables.len(), move |rows, _, _| {
-                rows.map(|i| table_row(&tables[i], i, i == shown, &root)).collect()
+                // The last comes to the bottom of the box where there is no room for them all.
+                let to_bottom = !wal && list.max_offset().y > px(0.);
+                rows.map(|i| {
+                    let ends = (i == 0, to_bottom && i + 1 == tables.len());
+                    table_row(&tables[i], i, i == shown, ends, &root)
+                })
+                .collect()
             }))
             .scrollbars()
             .handle(&self.list)
     }
 }
 
-/// The table `table`, the `i`th of the list: pressed, its rows are shown.
-fn table_row(table: &DatabaseTable, i: usize, picked: bool, root: &WeakEntity<Root>) -> AnyElement {
+/// The table `table`, the `i`th of the list: pressed, its rows are shown. `ends`: whether it is at the top of the box the
+/// list is in, and at the bottom, whose round corners gpui does not cut its ground to.
+fn table_row(table: &DatabaseTable, i: usize, picked: bool, ends: (bool, bool), root: &WeakEntity<Root>) -> AnyElement {
     let name = SharedString::from(name_said(&table.name));
     let more = if table.broken { "以上" } else { "" };
     let count = table.rows.map(|rows| format!("{} 行{more}", with_commas(rows)));
@@ -270,6 +285,8 @@ fn table_row(table: &DatabaseTable, i: usize, picked: bool, root: &WeakEntity<Ro
         .cursor_pointer()
         .text_color(if picked { FOREGROUND() } else { MUTED_FG() })
         .when(picked, |b| b.bg(HIGHLIGHT()))
+        .when(ends.0, |b| b.rounded_tl(px(RADIUS_XL - 1.)))
+        .when(ends.1, |b| b.rounded_bl(px(RADIUS_XL - 1.)))
         .hover_now(|b| b.text_color(FOREGROUND()))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| {

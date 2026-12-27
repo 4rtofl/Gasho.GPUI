@@ -88,6 +88,7 @@ impl PanelView {
                         stops: stops.clone(),
                         within: Some(scroll.clone()),
                         over_tabs: false,
+                        beside_list: false,
                     };
                     self.view = Some(View::table(table, keys, cx));
                 }
