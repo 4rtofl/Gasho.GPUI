@@ -490,4 +490,8 @@ fn the_lines_between_two_changes_of_a_text_keep_their_colors() {
         read_on(&mut colors);
         assert_eq!(found(&colors), found(&read(of_file("a.toml"), now)));
     }
+    // A comment, and a line of a string written as it is.
+    let mut colors = read(of_file("a.toml"), "a = 1\n# two\nb = '''\n# two\n'''\nc = 2\n");
+    colors.set_text("a = 3\n# two\nb = '''\n# two\n'''\nc = 4\n".into());
+    assert_ne!(colors.line(1).collect::<Vec<_>>(), [(0..5, Kind::String)]);
 }
