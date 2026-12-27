@@ -101,6 +101,12 @@ fn colors<const N: usize>(deck: Vec<u8>, page: usize, spots: [(usize, usize); N]
     })
 }
 
+/// Whether something dark is in that part of a slide.
+fn has_ink(pixels: &[[u8; 4]], down: &Range<usize>, across: Range<usize>) -> bool {
+    let mut rows = pixels.chunks(960).skip(down.start).take(down.len());
+    rows.any(|row| row[across.clone()].iter().any(|pixel| pixel[1] < 128))
+}
+
 fn is_near(is: [u8; 3], its: [u8; 3]) -> bool {
     is.iter().zip(its).all(|(is, its)| is.abs_diff(its) <= 3)
 }
@@ -417,10 +423,6 @@ fn a_text_that_goes_to_the_left_starts_from_the_right() {
         });
         pixels(pdf_on_machine(&[], deck), 1)
     };
-    let has_ink = |pixels: &[[u8; 4]], down: &Range<usize>, across: Range<usize>| {
-        let mut rows = pixels.chunks(960).skip(down.start).take(down.len());
-        rows.any(|row| row[across.clone()].iter().any(|pixel| pixel[1] < 128))
-    };
     // The text is from 100 to 400 across, and each B is 22 wide.
     let [first, second] = [100..148, 148..196];
 
@@ -438,6 +440,105 @@ fn a_text_that_goes_to_the_left_starts_from_the_right() {
     assert!(has_ink(&justified, &first, 100..122) && !has_ink(&justified, &first, 124..304));
     assert!(has_ink(&justified, &first, 306..328));
     assert!(has_ink(&justified, &second, 380..400) && !has_ink(&justified, &second, 100..220));
+}
+
+#[test]
+fn a_text_in_columns_goes_on_in_the_next_one_from_the_top() {
+    let drawn = |columns: &str, paragraphs: &[&str]| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            let body = r#"<a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"><a:spAutoFit/>"#;
+            let of_columns = format!(r#"<a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" {columns}>"#);
+            put(package, slide, body, &of_columns);
+            let of = |text: &&str| format!(r#"<a:p><a:r><a:rPr sz="4000"/><a:t>{text}</a:t></a:r></a:p>"#);
+            let text = r#"<a:p><a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r></a:p>"#;
+            put(package, slide, text, &paragraphs.iter().map(of).collect::<String>());
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    // From 100 to 240 across, and from 260 to 400; from 100 to 400 down, which is six lines of 48.
+    let two = r#"numCol="2" spcCol="254000""#;
+    let eight = drawn(two, &["日"; 8]);
+    for line in 0..6 {
+        let down = 100 + line * 48..148 + line * 48;
+        assert!(has_ink(&eight, &down, 100..140), "{line}");
+        assert!(!has_ink(&eight, &down, 140..260), "{line}");
+        assert_eq!(has_ink(&eight, &down, 260..300), line < 2, "{line}");
+    }
+    assert!(!has_ink(&eight, &(400..540), 0..960));
+
+    // A line is as long as its column is wide.
+    let long = drawn(two, &["日日日日"]);
+    assert!(has_ink(&long, &(148..196), 100..140) && !has_ink(&long, &(100..148), 240..400));
+
+    // One that the first has room for is as it would be without another.
+    assert!(drawn(two, &["日"; 2]) == drawn("", &["日"; 2]));
+}
+
+#[test]
+fn a_text_that_goes_down_has_its_characters_of_east_asia_upright() {
+    // From its right, 400 across, and from its top, 100 down.
+    let drawn = |text: &str| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            put(package, slide, r#"wrap="none""#, r#"wrap="square" vert="eaVert""#);
+            put(
+                package,
+                slide,
+                r#"<a:rPr sz="20000"/>"#,
+                r#"<a:rPr lang="ja-JP" sz="10000"/>"#,
+            );
+            put(package, slide, "日", text);
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    // How far that goes across, and how far down, where it is in `down` and `across`.
+    let ink = |is_ink: &dyn Fn(usize, usize) -> bool, down: Range<usize>, across: Range<usize>| {
+        let mut ink = [[usize::MAX, 0]; 2];
+        for (x, y) in down.flat_map(|y| across.clone().map(move |x| (x, y))) {
+            if is_ink(x, y) {
+                for (of, at) in ink.iter_mut().zip([x, y]) {
+                    *of = [of[0].min(at), of[1].max(at)];
+                }
+            }
+        }
+        ink
+    };
+    let of_text = |text: &str| {
+        let pixels = drawn(text);
+        ink(&|x, y| pixels[y * 960 + x][1] < 128, 0..540, 0..960)
+    };
+    let is_wide = |[[left, right], [top, bottom]]: [[usize; 2]; 2]| {
+        assert!(left < right && top < bottom);
+        right - left > bottom - top
+    };
+    // A line that joins two others goes down with them, and a letter lies on its side.
+    for (text, expected) in [("一", true), ("ー", false), ("I", true)] {
+        assert_eq!(is_wide(of_text(text)), expected, "{text}");
+    }
+    // At the top right of its place, the middle of which is at 343 across and 150 down.
+    let [[left, _], [_, bottom]] = of_text("。");
+    assert!(left > 343 && bottom < 150, "{left} {bottom}");
+    // Each has as much of the line as it is high, whatever its width is.
+    let two = drawn("トト");
+    let rows: Vec<bool> = (0..540).map(|y| has_ink(&two, &(y..y + 1), 0..960)).collect();
+    let starts: Vec<usize> = (1..540).filter(|y| rows[*y] && !rows[y - 1]).collect();
+    assert!(
+        starts.len() == 2 && starts[1].abs_diff(starts[0] + 100) <= 1,
+        "{starts:?}"
+    );
+
+    // A cell tells of it beside its text.
+    for (way, expected) in [("", true), (r#" vert="eaVert""#, false)] {
+        let deck = deck_after(|package| {
+            let rest = "</a:t></a:r></a:p></a:txBody><a:tcPr";
+            let [from, to] = [format!("品目{rest}"), format!("ー{rest}{way}")];
+            put(package, "/ppt/slides/slide1.xml", &from, &to);
+        });
+        let pixels = pixels(pdf_on_machine(&[], deck), 0);
+        let ink = ink(&|x, y| pixels[y * 960 + x][1].abs_diff(0xC0) > 40, 304..356, 64..176);
+        assert_eq!(is_wide(ink), expected, "{way}");
+    }
 }
 
 #[test]
@@ -476,19 +577,15 @@ fn what_is_after_a_tab_is_in_a_column() {
     .map(|run| drawn(0.5, as_it_is, run));
     assert!(plain == alone, "a box in place of it");
     // As the place to write a name in is.
-    let has_ink = |pixels: &[[u8; 4]], down: Range<usize>, across: Range<usize>| {
-        let mut rows = pixels.chunks(960).skip(down.start).take(down.len());
-        rows.any(|row| row[across.clone()].iter().any(|pixel| pixel[1] < 128))
-    };
-    assert!(has_ink(&underlined, 100..148, 126..134) && !has_ink(&plain, 100..148, 126..134));
+    assert!(has_ink(&underlined, &(100..148), 126..134) && !has_ink(&plain, &(100..148), 126..134));
 
     // Four stops of a centimeter, which is no whole number of points: 113 from the side.
     let fourth = drawn(1. / 2.54, as_it_is, [r#"sz="4000""#, "A\t\t\t\tB"]);
-    assert!(has_ink(&fourth, 100..148, 213..235) && !has_ink(&fourth, 100..148, 130..213));
+    assert!(has_ink(&fourth, &(100..148), 213..235) && !has_ink(&fourth, &(100..148), 130..213));
 
     // Where there is less than an inch: a line that ends at the side of its place, and one that goes on.
     let narrow = drawn(1., ["635000", "square"], [r#"sz="1000""#, "A\tB"]);
-    assert!(has_ink(&narrow, 100..112, 110..150), "on another line");
+    assert!(has_ink(&narrow, &(100..112), 110..150), "on another line");
     let run = [r#"sz="4000""#, "A\tB"];
     assert!(drawn(1., ["635000", "none"], run) == drawn(1., as_it_is, run));
 
