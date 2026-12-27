@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgb, RgbImage};
 
 use super::super::pages::Part;
+use super::super::pdf;
 use super::*;
 
 /// `deck.pptx` after `change`.

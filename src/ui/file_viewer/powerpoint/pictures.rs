@@ -32,6 +32,9 @@ const MOST_PIXELS_KEPT: u64 = 8 * MOST_PIXELS;
 /// many that they do not all have the room for that.
 const JPEG_FROM: u64 = 1024 * 1024;
 
+/// The largest number that rpptx reads.
+const MOST_SCALE: f64 = i32::MAX as f64;
+
 /// The least that a side of one laid side by side is, in points.
 const LEAST_TILE: f64 = 45.;
 
@@ -531,7 +534,7 @@ fn tiled(file: &[u8], fill: Node, tile: Node, least: f64) -> Option<(Option<Tile
 
 /// The XML for `tile` after [`tiled`]: over the whole of its place if that gave nothing.
 fn laid_out(prefix: &str, tile: Node, together: Option<Tile>, scale: Option<[f64; 2]>) -> String {
-    let Some([across, down]) = scale.map(|scale| scale.map(|its| its * 100_000.)) else {
+    let Some([across, down]) = scale.map(|scale| scale.map(|its| (its * 100_000.).min(MOST_SCALE))) else {
         return format!("<{prefix}stretch><{prefix}fillRect/></{prefix}stretch>");
     };
     let its = |name: &str, or: &'static str| tile.attribute(name).unwrap_or(or).to_owned();

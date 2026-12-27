@@ -309,6 +309,16 @@ fn written(value: f64, format: &str) -> String {
         if let Some(date) = date(value, format) {
             return date;
         }
+        // What is there for a number as it is, by what of the format is for one like it.
+        let parts: Vec<&str> = format.split(';').collect();
+        let (part, its) = match parts[..] {
+            [_, below, ..] if value < 0. => (below, -value),
+            [_, _, zero, ..] if value == 0. => (zero, value),
+            _ => (parts[0], value),
+        };
+        if let Some((before, after)) = part.split_once("General") {
+            return said(before) + &written(its, "General") + &said(after);
+        }
         let its = NumberFormat::new(with_commas_first(format), false).and_then(|its| its.format_value(value));
         if let Ok(its) = its {
             return its;
@@ -318,6 +328,25 @@ fn written(value: f64, format: &str) -> String {
     let places = 9 - value.abs().max(1e-90).log10().floor() as i32;
     let unit = 10_f64.powi(places);
     ((value * unit).round() / unit + 0.).to_string()
+}
+
+/// What the part `format` of one says for itself.
+fn said(format: &str) -> String {
+    let mut made = String::new();
+    let mut signs = format.chars();
+    while let Some(sign) = signs.next() {
+        match sign {
+            '"' => made.extend(signs.by_ref().take_while(|its| *its != '"')),
+            '\\' => made.extend(signs.next()),
+            '_' | '*' => {
+                let _ = signs.next();
+            }
+            // A color, or a language.
+            '[' => signs.by_ref().take_while(|its| *its != ']').for_each(drop),
+            _ => made.push(sign),
+        }
+    }
+    made
 }
 
 /// `format` with the commas that each make a number a thousand times smaller before its point, where oxml-chart looks for
@@ -356,13 +385,18 @@ fn with_commas_first(format: &str) -> String {
     made
 }
 
-/// The date that `value` is, by the days after the last one but one of 1899, or the time, if `format` is one of those.
+/// The date and the time that `value` is, by the days after the last one but one of 1899, if `format` is of one.
 fn date(value: f64, format: &str) -> Option<String> {
     // Each sign of it, and whether that is for itself.
     let mut signs: Vec<(char, bool)> = Vec::new();
     // Whether it is of a time that may be longer than a day.
     let mut is_whole = false;
-    let mut rest = format.split(';').next()?.chars();
+    let format = ["AM/PM", "am/pm", "A/P"]
+        .iter()
+        .fold(format.split(';').next()?.to_owned(), |format, halves| {
+            format.replace(halves, "p")
+        });
+    let mut rest = format.chars();
     while let Some(sign) = rest.next() {
         match sign {
             '"' => signs.extend(rest.by_ref().take_while(|its| *its != '"').map(|its| (its, true))),
@@ -388,12 +422,11 @@ fn date(value: f64, format: &str) -> Option<String> {
     if has("0#?") || !has("ymdhs") || !(0. ..2_958_466.).contains(&value) {
         return None;
     }
-    if is_whole || has("hs") && !has("yd") {
-        return Some(time(value, is_whole, &signs));
-    }
 
+    // To the second: a time is not kept as exactly as it is told.
+    let seconds = (value * 86_400.).round() as i64;
+    let (days, of_day) = (seconds / 86_400, seconds % 86_400);
     // By years from March on, of which the leap day is the last, 400 of them at a time.
-    let days = value as i64;
     let from_march = days + 693_899;
     let (cycle, day) = (from_march / 146_097, from_march % 146_097);
     let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
@@ -402,65 +435,57 @@ fn date(value: f64, format: &str) -> Option<String> {
     let day = day - (153 * month + 2) / 5 + 1;
     let month = if month < 10 { month + 3 } else { month - 9 };
     let year = year + cycle * 400 + i64::from(month <= 2);
-    // One with the years of an emperor, or with a time.
-    if has("gehs") {
-        return Some(format!("{year}/{month}/{day}"));
-    }
 
     const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
     const DAYS: &str = "SatSunMonTueWedThuFri";
     const DAYS_IN_JAPANESE: [&str; 7] = ["土", "日", "月", "火", "水", "木", "金"];
     let of_week = (days % 7) as usize;
     let mut made = String::new();
-    for same in signs.chunk_by(|one, other| one == other) {
-        let _ = match same[0] {
-            (_, true) => {
-                made.extend(same.iter().map(|its| its.0));
-                Ok(())
+    // The letter before the one that is written.
+    let mut before = ' ';
+    let units: Vec<&[(char, bool)]> = signs.chunk_by(|one, other| one == other).collect();
+    for (at, same) in units.iter().enumerate() {
+        let (sign, is_itself) = same[0];
+        if is_itself {
+            made.extend(same.iter().map(|its| its.0));
+            continue;
+        }
+        let long = same.len();
+        let after = units[at + 1..].iter().find(|its| !its[0].1).map(|its| its[0].0);
+        let is_of_minutes = is_whole || before == 'h' || after == Some('s');
+        before = sign;
+        // How many seconds it has, and how many of it the next larger one has.
+        let of_time = match sign {
+            'h' => Some((3600, 24)),
+            'm' if is_of_minutes => Some((60, 60)),
+            's' => Some((1, 60)),
+            _ => None,
+        };
+        let _ = match (sign, of_time) {
+            (_, Some((each, count))) => {
+                // The first one of a time that is whole has all of that.
+                let its = if std::mem::take(&mut is_whole) {
+                    seconds / each
+                } else if sign == 'h' && has("p") {
+                    (of_day / each + 11) % 12 + 1
+                } else {
+                    of_day / each % count
+                };
+                write!(made, "{its:0long$}", long = long.min(2))
             }
-            ('y', _) if same.len() < 3 => write!(made, "{:02}", year % 100),
-            ('y', _) => write!(made, "{year}"),
-            ('m', _) if same.len() < 3 => write!(made, "{month:0long$}", long = same.len()),
+            ('p', _) => write!(made, "{}", if of_day < 43_200 { "AM" } else { "PM" }),
+            // The years of an emperor are told as the others are.
+            ('y', _) if long < 3 => write!(made, "{:02}", year % 100),
+            ('y' | 'e', _) => write!(made, "{year}"),
+            ('m', _) if long < 3 => write!(made, "{month:0long$}"),
             ('m', _) => write!(made, "{}", &MONTHS[month as usize * 3 - 3..month as usize * 3]),
-            ('d', _) if same.len() < 3 => write!(made, "{day:0long$}", long = same.len()),
+            ('d', _) if long < 3 => write!(made, "{day:0long$}"),
             ('d', _) => write!(made, "{}", &DAYS[of_week * 3..of_week * 3 + 3]),
             ('a', _) => write!(made, "{}", DAYS_IN_JAPANESE[of_week]),
             _ => Ok(()),
         };
     }
     Some(made)
-}
-
-/// The time of the day that `value` is, or all of it if it is `whole`, in those of the hours, the minutes and the seconds
-/// that `signs` has.
-fn time(value: f64, is_whole: bool, signs: &[(char, bool)]) -> String {
-    let count = |letter: char| signs.iter().filter(|its| **its == (letter, false)).count();
-    let [has_hours, has_minutes, has_seconds] = ['h', 'm', 's'].map(|letter| count(letter) > 0);
-    let days = if is_whole { value } else { value.fract() };
-    let seconds = if has_seconds {
-        (days * 86_400.).round()
-    } else {
-        (days * 1440.).round() * 60.
-    };
-    let minutes = (seconds / 60.).floor();
-    let mut units = Vec::new();
-    if has_hours {
-        units.push(('h', (minutes / 60.).floor()));
-    }
-    // The largest of them has all of a time that is whole.
-    if has_hours || has_minutes {
-        let is_all = is_whole && units.is_empty();
-        units.push(('m', if is_all { minutes } else { minutes % 60. }));
-    }
-    if has_seconds {
-        let is_all = is_whole && units.is_empty();
-        units.push(('s', if is_all { seconds } else { seconds % 60. }));
-    }
-    let written = units.iter().enumerate().map(|(at, (letter, its))| {
-        let long = if at == 0 { count(*letter).min(2) } else { 2 };
-        format!("{its:0long$}")
-    });
-    written.collect::<Vec<_>>().join(":")
 }
 
 /// How a text looks.

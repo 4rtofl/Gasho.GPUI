@@ -363,8 +363,9 @@ fn table(group: &[u8], outline: &[Text], depth: usize) -> Option<Text> {
 }
 
 impl Deck {
-    /// A docx of a page for each slide, as large as the slide, with its text in `tenths` of that at the most.
-    pub(super) fn docx(&self, tenths: i64) -> ZipResult<Vec<u8>> {
+    /// A docx of a page for each slide, as large as the slide, with its text in as many of the tenths of that as `tenths`
+    /// has for it. The bookmark of all of a slide is called by its place among them.
+    pub(super) fn docx(&self, tenths: &[i64]) -> ZipResult<Vec<u8>> {
         let [width, height] = [self.width, self.height].map(|side| (side * UNIT / 2) as i32);
         let page = Page {
             width,
@@ -372,8 +373,8 @@ impl Deck {
             margin: width.min(height) / 12,
         };
         let mut body = String::new();
-        for (at, slide) in self.slides.iter().enumerate() {
-            add_page(&mut body, slide, &page, at > 0, tenths);
+        for (at, (slide, tenths)) in self.slides.iter().zip(tenths).enumerate() {
+            add_page(&mut body, slide, &page, at, *tenths);
         }
         doc::docx(&body, &page)
     }
@@ -385,9 +386,9 @@ const SMALLEST: i32 = 2;
 /// How many spaces a tab is.
 const TAB: usize = 4;
 
-/// Adds the page of a slide of `texts` to `body`, after another page or not. Its text is as large as leaves it in
-/// `tenths` of that page.
-fn add_page(body: &mut String, texts: &[Text], page: &Page, after: bool, tenths: i64) {
+/// Adds the page of a slide of `texts` to `body`, after `at` others. Its text is as large as leaves it in `tenths` of that
+/// page.
+fn add_page(body: &mut String, texts: &[Text], page: &Page, at: usize, tenths: i64) {
     let paragraphs: Vec<(bool, bool, &str)> = texts
         .iter()
         .map(|text| (text.title, text.said.trim_end()))
@@ -412,13 +413,14 @@ fn add_page(body: &mut String, texts: &[Text], page: &Page, after: bool, tenths:
         })
         .unwrap_or(SMALLEST);
 
-    let mut breaks = if after { "<w:pageBreakBefore/>" } else { "" };
+    let mut breaks = if at > 0 { "<w:pageBreakBefore/>" } else { "" };
+    let bookmark = format!(r#"<w:bookmarkStart w:id="{at}" w:name="{at}"/>"#);
     for (title, first, said) in &paragraphs {
         let size = size_of(*title, size);
         let (line, before) = (line_height(size), if *first { space(size) } else { 0 });
         let bold = if *title { "<w:b/>" } else { "" };
         *body += &format!(
-            r#"<w:p><w:pPr>{breaks}<w:spacing w:before="{before}" w:line="{line}" w:lineRule="exact"/></w:pPr><w:r><w:rPr>{bold}<w:sz w:val="{size}"/></w:rPr>"#
+            r#"<w:p><w:pPr>{breaks}<w:spacing w:before="{before}" w:line="{line}" w:lineRule="exact"/></w:pPr>{bookmark}<w:r><w:rPr>{bold}<w:sz w:val="{size}"/></w:rPr>"#
         );
         for (at, line) in said.split('\u{B}').enumerate() {
             if at > 0 {
@@ -431,7 +433,7 @@ fn add_page(body: &mut String, texts: &[Text], page: &Page, after: bool, tenths:
     }
     if paragraphs.is_empty() {
         // A page of nothing at all is not made.
-        *body += &format!("<w:p><w:pPr>{breaks}</w:pPr><w:r>{TEXT}\u{A0}</w:t></w:r></w:p>");
+        *body += &format!("<w:p><w:pPr>{breaks}</w:pPr>{bookmark}<w:r>{TEXT}\u{A0}</w:t></w:r></w:p>");
     }
 }
 

@@ -30,7 +30,7 @@ use self::pictures::Pictures;
 use super::super::fonts::GEN_INTERFACE_JP_FILES;
 use super::office::LAST_RESORT;
 use super::pdf::LOCKED;
-use super::{office, pdf, ppt, word};
+use super::{office, ppt, word};
 
 pub(super) const BROKEN: &str =
     "ファイルを開けませんでした。PowerPoint のファイルとして読めません。壊れている可能性があります。";
@@ -157,18 +157,22 @@ pub(super) fn pdf_of_ppt(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
 
 /// A PDF with a page for each slide of `deck`.
 pub(super) fn pdf_of_deck(deck: &ppt::Deck) -> Result<Vec<u8>, String> {
-    let mut made = Vec::new();
-    // How much of a page a text takes is not known before it is on it. One that goes on to another would give the slides
-    // after it the wrong numbers.
-    for tenths in [10, 7, 4] {
-        let docx = deck.docx(tenths).map_err(|_| BROKEN)?;
-        made = word::pdf_of_docx(docx).map_err(|_| BROKEN)?;
-        let pages = pdf::open(made.clone()).map_or(0, |pdf| pdf.pages().len());
-        if pages <= deck.slides.len() {
-            break;
+    // How much of its page the text of a slide takes is not known before it is there. One that went on to another page
+    // would give the slides after it the wrong numbers: it is made smaller until it does not.
+    let mut tenths = vec![10; deck.slides.len()];
+    loop {
+        let docx = deck.docx(&tenths).map_err(|_| BROKEN)?;
+        let made = word::laid_out(&docx).map_err(|_| BROKEN)?;
+        let too_long = made.bookmarks.iter().filter(|slide| slide.end_page > slide.page);
+        let too_long = too_long.filter_map(|slide| slide.name.parse().ok());
+        let too_long: Vec<usize> = too_long.filter(|at: &usize| tenths[*at] > 1).collect();
+        if too_long.is_empty() {
+            return Ok(made.pdf);
+        }
+        for at in too_long {
+            tenths[at] -= 3;
         }
     }
-    Ok(made)
 }
 
 /// The fonts to draw a pptx of `parts` in, each with a name it is asked for by: those of `machine` that it names, those
