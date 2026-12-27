@@ -103,6 +103,8 @@ pub(super) struct NotebookPane {
     texts: Vec<usize>,
     /// The control that had the keys as this was drawn last.
     had_keys: Option<SharedString>,
+    /// The control that had the keys as its part was read again, which may be there no more.
+    kept: Option<SharedString>,
     /// Has the keys in the Viewer once the text is pressed, for Space to scroll it and press no button.
     focus: FocusHandle,
     /// What is picked of the Markdown and the code; and the part pressed last, when it is lines, which have their own.
@@ -241,20 +243,21 @@ impl Laid {
 
     /// Where the part `i` starts, from the top of them all.
     fn top(&self, i: usize) -> f32 {
-        PADDING + self.heights[..i].iter().sum::<f32>()
+        PADDING + together(&self.heights[..i])
     }
 
     /// What is at `y`, below the top of the first.
     fn at(&self, y: f32) -> Option<Top> {
-        let mut down = y - PADDING;
+        let mut down = f64::from(y) - f64::from(PADDING);
         if !self.known || down <= 0. {
             return None;
         }
         for (part, &height) in self.heights.iter().enumerate() {
-            if down < height {
+            if down < f64::from(height) {
+                let down = down as f32;
                 return Some(Top { part, down, height });
             }
-            down -= height;
+            down -= f64::from(height);
         }
         None
     }
@@ -322,6 +325,7 @@ impl NotebookPane {
             keyed: Vec::new(),
             texts: Vec::new(),
             had_keys: None,
+            kept: None,
             focus: cx.focus_handle(),
             picks: TextPicks::keeping_boxes(),
             picking: None,
@@ -519,7 +523,7 @@ impl NotebookPane {
             return None;
         }
         let seen = f32::from(self.scroll.bounds().size.height);
-        let end = laid.heights.iter().sum::<f32>();
+        let end = together(&laid.heights);
         // Scrolled past the end, it is put back only as it is laid out.
         let top = (-f32::from(self.scroll.offset().y) - PADDING).clamp(0., (end - seen).max(0.));
         Some((top, seen))
@@ -763,13 +767,20 @@ impl Render for NotebookPane {
         let stops = self.place.stops.clone();
         let has_keys = stops.focused_id(window);
         let focused = has_keys.clone().filter(|id| self.place_of(id).is_some());
+        // Once the keys are elsewhere, Tab does not look for it where it was: which parts have a control is seen anew.
+        let left = self.kept.take_if(|kept| has_keys.as_ref() != Some(&*kept));
+        if let Some(left) = &left {
+            stops.forget(|id| id == left.as_str());
+        }
         if std::mem::take(&mut self.read_again) {
             let part = |id: &str| part_of(&self.key, id).map(|part| self.places.get(&part).map(|&i| &self.parts[i]));
             self.picks.forget_boxes(|key| matches!(part(key), Some(None)));
             // Also of a part that is gone, the one that has the keys stays, as in [`Self::new`].
-            stops.forget(|id| {
-                part(id).is_some_and(|part| part.is_none_or(|part| part.changed)) && has_keys.as_deref() != Some(id)
-            });
+            let goes = |id: &str| part(id).is_some_and(|part| part.is_none_or(|part| part.changed));
+            stops.forget(|id| goes(id) && has_keys.as_deref() != Some(id));
+            if has_keys.as_deref().is_some_and(goes) {
+                self.kept = has_keys.clone();
+            }
             for part in &mut self.parts {
                 part.changed = false;
             }
@@ -796,14 +807,14 @@ impl Render for NotebookPane {
             let at_top = laid.kept.or_else(|| laid.at(-f32::from(offset)));
             (laid.again, laid.known, at_top)
         };
-        let near = self.around(DRAWN).filter(|_| !picking_all && !again);
+        let near = self.around(DRAWN).filter(|_| !picking_all && !again && left.is_none());
         self.drew_all = near.is_none();
         self.drawn = match near {
             Some(near) => self.to_draw(near, focused.and_then(|id| self.place_of(&id))),
             None => iter::once(0..count).filter(|all| !all.is_empty()).collect(),
         };
         let room = |parts: Range<usize>| {
-            let height = self.laid.borrow().heights[parts].iter().sum::<f32>();
+            let height = together(&self.laid.borrow().heights[parts]);
             (None, div().flex_none().h(px(height)).into_any_element())
         };
         let parts = self.root.update(cx, |root, cx| {
@@ -1071,6 +1082,12 @@ fn part_of(key: &str, id: &str) -> Option<usize> {
     part.parse().ok()
 }
 
+/// How high parts of these `heights` are, one under another. They are added up in f64: of a few thousand that are not
+/// whole, what f32 rounds away comes to more than a pixel.
+fn together(heights: &[f32]) -> f32 {
+    heights.iter().copied().map(f64::from).sum::<f64>() as f32
+}
+
 /// The parts of `heights`, one under another, that are in part between `top` and `bottom`.
 fn parts_between(heights: &[f32], top: f32, bottom: f32) -> Range<usize> {
     let mut end = 0_f32;
@@ -1090,9 +1107,9 @@ fn parts_between(heights: &[f32], top: f32, bottom: f32) -> Range<usize> {
 /// another. They are in the order of how near they are to a point that goes from the top of all the parts to their end as
 /// they are scrolled through: each of them is the first somewhere.
 fn nearest(heights: &[f32], near: Range<usize>, (top, seen): (f32, f32)) -> Vec<usize> {
-    let end = heights.iter().sum::<f32>();
+    let end = together(heights);
     let at = if end > seen { top / (end - seen) * end } else { 0. };
-    let mut under = heights[..near.start].iter().sum::<f32>();
+    let mut under = together(&heights[..near.start]);
     let far = near.map(|i| {
         let from = under;
         under += heights[i];

@@ -357,12 +357,28 @@ fn is_html(source: &str) -> bool {
         return false;
     }
     let source = without_unseen(&source.to_ascii_lowercase());
-    let text: String = (source.split('<'))
-        .map(|part| part.split_once('>').map_or(part, |(_, text)| text))
-        .collect();
+    let no_text = |part: &str| is_space(part.split_once('>').map_or(part, |(_, text)| text));
     let shown = ["<img", "<svg", "<iframe", "<video", "<audio"];
-    // Read as Markdown too, for the spaces written as `&nbsp;` and the like.
-    !are_blank(&parse(&text, Html::Skip)) || shown.iter().any(|tag| source.contains(tag))
+    !source.split('<').all(no_text) || shown.iter().any(|tag| source.contains(tag))
+}
+
+/// Whether `text`, of an HTML in lower case, has spaces alone, written as they are or as `&nbsp;` and `&#160;` are.
+fn is_space(text: &str) -> bool {
+    const NAMES: [&str; 5] = ["nbsp", "ensp", "emsp", "thinsp", "hairsp"];
+    let mut rest = text.trim_start();
+    while let Some((name, after)) = rest.strip_prefix('&').and_then(|rest| rest.split_once(';')) {
+        let number = name
+            .strip_prefix('#')
+            .and_then(|number| match number.strip_prefix('x') {
+                Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                None => number.parse().ok(),
+            });
+        if !NAMES.contains(&name) && !number.and_then(char::from_u32).is_some_and(char::is_whitespace) {
+            return false;
+        }
+        rest = after.trim_start();
+    }
+    rest.is_empty()
 }
 
 /// Whether nothing is written in `blocks`: what is left of a Markdown whose HTML is left out may be its line breaks, or
