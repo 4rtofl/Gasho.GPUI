@@ -65,6 +65,8 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | 既読にする | `o awen e ni: sina lukin e …` | 使う人が見たことを残す。通知の見出しのボタンは、幅が足りないので `o lukin pini e ale`（見終わったことにする） |
 | 予約する | `o pana lon tenpo kama` | あとの時に渡す |
 | タブを固定する | `o awen lon open` | 始めのほうに置いておく |
+| 司令塔を引き継いで続行・切り替えない | `o ante, o awen pali`・`o ante ala` | |
+| 初期設定に戻す | `o tawa nasin open` | 始めのしかたに行く |
 
 ## 状態
 
@@ -83,6 +85,9 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | 接続中・オフライン | `linja`・`linja ala` | 線がある・線が無い |
 | バックグラウンドで実行中 | `pali lon monsi` | 後ろで働く |
 | 既定 | `nanpa wan` | いちばんの |
+| 組込（Gasho に始めからあるもの）・独自 | `tan ilo Gasho`・`tan sina` | |
+| おすすめ・推奨 | `pona` | |
+| 固定（Effort） | `ante ala` | 変わらない |
 
 ## 物
 
@@ -102,6 +107,7 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | 会話 | `toki` | |
 | 言語 | `nasin toki` | 話し方。言語の名前は `toki Inli`（英語）のように書く |
 | テーマ・配色 | `nasin kule` | 色のしかた |
+| ライト（明るい配色） | `walo` | 白 |
 | 説明（題の横の「i」） | `sona` | |
 | チャット（Just Chat） | `toki musi` | 気楽な話 |
 | 指示 | `wile` | してほしいこと |
@@ -109,6 +115,10 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | やりとり | `wan toki` | 会話の一部。「3 件目」は `nanpa 3` |
 | 返答 | `toki pi jan ilo` | |
 | エージェント・サブエージェント | `jan ilo`・`jan ilo lili` | 機械の人 |
+| オーケストレーション | `lawa kulupu` | まとまりを率いること |
+| 司令塔 | `jan ilo lawa` | まとめる、機械の人 |
+| 役割 | `nimi pali` | 作業の名前 |
+| 任せた作業 | `pali pana` | 渡した作業 |
 | ツール（エージェントが使う） | `ilo luka` | 手の道具。`ilo` だけにすると端末と区別が付かない |
 | スキル | `sona pali` | 作業の知識 |
 | 質問 | `toki seme` | 「何？」という話 |
@@ -116,6 +126,8 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | 計画 | `nasin pali` | 作業のしかた |
 | 作業の工程 | `wan pali` | 作業の部分 |
 | モデル | `lawa sona` | 考える頭 |
+| モデルの特徴・得意なこと | `pona pi lawa sona`・`pali pona` | |
+| メモ | `sitelen awen` | 取っておく、書いたもの |
 | 通知 | `toki kama` | 届く話 |
 | トークン | `nimi lili` | 小さな語 |
 | コンテキスト | `poki toki` | 会話の入れ物 |
@@ -131,6 +143,8 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | サイドバー・フッター・ヘッダー・タブ | `poka`・`noka`・`sewi`・`lipu lili` | |
 | 入力欄 | `poki sitelen` | 書く箱 |
 | ボタン | `nena` | |
+| メニュー | `pali ken` | できること |
+| 開始画面 | `lipu open` | |
 | ファイル・フォルダー | `lipu`・`poki` | |
 | 画像・動画・図 | `sitelen`・`sitelen tawa`・`sitelen` | |
 | 表 | `lipu nanpa` | |
@@ -178,4 +192,5 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 
 - 言語の名前：`Inli`（英語）・`Nijon`（日本語）
 - 製品：`Gasho`・`Anthropic`・`Claude`・`GitHub`
+- 画面の言葉：`worktree`・`Effort`
 - 単位と通貨：`h`・`min`・`s`・`K`・`M`・`B`・`T`・`CN`

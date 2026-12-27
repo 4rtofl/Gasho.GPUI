@@ -27,6 +27,8 @@ usage-five-hour-limit-of = selo pi 5 h ({ $name })
 usage-plan-limit = selo kepeken
 # { $span }: one of usage-week and usage-span-….
 usage-span-limit = selo pi { $span }
+# { $name }: the model it is of alone.
+usage-span-limit-of = selo pi { $span } ({ $name })
 
 ## When a limit starts again
 

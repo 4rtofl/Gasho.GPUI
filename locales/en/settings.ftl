@@ -11,6 +11,8 @@ settings-title = Settings
 settings-none-found = No matching settings.
 # Over the agents, each with the model and Effort its new sessions start with.
 settings-agents-heading = Defaults for new sessions
+# The heading over 「既定」 and 「オーケストレーション」.
+settings-agents = Agents
 
 ## 一般
 
@@ -35,8 +37,9 @@ settings-display-words = conversation text size font sample reset to default
 
 settings-theme = Theme
 settings-theme-description = The colors of the whole screen. Until you pick a theme, the colors are those of the theme plugin you have enabled. This setting is for this device only.
-# Gasho's own theme. The others go by their names, the same in every language.
+# Gasho's own themes. The others go by their names, the same in every language.
 settings-theme-gasho = Gasho (default)
+settings-theme-light = Light
 settings-theme-not-saved = Couldn’t save the theme. { $error }
 # On the card of a theme plugin, on the plugins screen.
 settings-theme-plugin-note = You can pick a theme in Settings, under “Display”.
@@ -107,11 +110,21 @@ settings-no-effort = No Effort
 settings-claude-words = default agent default model default Effort Opus Fable Sonnet Haiku
 settings-agent-words = default agent model Effort
 settings-qwen-words = default agent model Effort no thinking
+# Of 「既定」, which has all of the agents' in one category.
+settings-defaults-words = default agent model Effort prices
 
 settings-default-agent = Make this the default agent
 # 「＋」 is the button that starts a session.
 settings-default-agent-claude = “+” starts Claude Code. This turns off when you make another agent the default. The same on every device.
 settings-default-agent-other = “+” starts { $agent }, or Claude Code on a working server that can’t use { $agent }. Turn this off to go back to Claude Code. The same on every device.
+# Of the settings in a window of their own, where the agents' defaults are in one category.
+settings-defaults-agent = Default agent
+settings-defaults-agent-description = The agent “+” starts. A working server that can’t use the agent you pick starts Claude Code. The same on every device.
+settings-defaults-claude-description = The model and Effort for new Claude Code sessions, whether started from the screen, a plugin, or gasho-daemon session launch. If the model doesn’t have the Effort, the session starts with the closest one the model has. After a session starts, you can switch both in the message box. Not used when you reopen or fork a session. The same on every device.
+settings-defaults-pick-model = Choose a model
+settings-defaults-models = { $agent } models
+settings-defaults-price = ${ $input } in · ${ $output } out
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = The model for new Claude Code sessions, whether started from the screen, a plugin, or gasho-daemon session launch. After a session starts, you can switch its model in the message box. Not used when you reopen or fork a session. The same on every device.
 settings-claude-effort-description = The Effort for new Claude Code sessions. If the model doesn’t have it, the session starts with the closest one the model has. Not used when you reopen or fork a session. The same on every device.
@@ -216,6 +229,8 @@ settings-move-down = Move down
 settings-plugins = Plugins
 # What 「設定を探す」 finds 「プラグイン」 by, besides the plugins' names and their settings', never shown.
 settings-plugins-words = plugin settings
+# Of 「オーケストレーション」.
+settings-orchestration-words = lead roles models that take them candidates Effort add role low usage limits what models are good at restore defaults
 
 ## バージョン
 

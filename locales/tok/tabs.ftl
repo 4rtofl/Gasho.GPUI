@@ -45,7 +45,6 @@ tabs-home = tomo
 tabs-session-account = nimi jan pi tenpo pali ni (ona li nanpa wan ala)
 # { $model }: the model asked for through an API key.
 tabs-session-api = linja API pi tenpo pali ni ({ $model })
-tabs-waiting = wile e sina
 tabs-files = lipu
 tabs-files-tip = o open e lipu pi tenpo pali ni
 # { $ago }: how long ago, such as 3 hours ago.

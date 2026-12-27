@@ -116,6 +116,7 @@ pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
         Route::Home,
         (unread > 0).then(|| unread.to_string()),
     )];
+    let mut of_plugins = super::super::trial::plugin_page_items(live);
     #[cfg(feature = "just-chat")]
     if live.has_chat() {
         let name = live
@@ -124,7 +125,7 @@ pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
             .iter()
             .find(|info| info.id == gasho_gpui_just_chat::JustChat::ID)
             .map_or("Just Chat", |info| info.name());
-        items.push(Item {
+        of_plugins.push(Item {
             id: CHAT,
             page: "chat",
             label: "Chat".into(),
@@ -134,6 +135,10 @@ pub(in crate::ui) fn first(live: &Live) -> Vec<Item> {
             plugin: Some(name.to_owned()),
         });
     }
+    // In the plugins' order, by name.
+    let name = |item: &Item| item.plugin.clone().unwrap_or_default();
+    of_plugins.sort_by(|a, b| gasho_gpui::worktree::by_name(&name(a), &name(b)));
+    items.extend(of_plugins);
     items.push(page(
         "devices",
         "sidebar-devices",

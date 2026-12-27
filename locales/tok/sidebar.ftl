@@ -45,6 +45,10 @@ sidebar-worktrees-of = worktree · { $repos }
 # The buttons at the title's right, under the pointer.
 sidebar-clone = o clone e poki pali
 sidebar-order-reset = o tawa nasin pi kepeken pini
+# The list of the sessions a plugin makes in the sidebar, where it cannot be shown. { $why }: why, such as the first of them.
+sidebar-list-not-started = ona li open ala
+sidebar-list-not-shown = mi ken ala pana e kulupu pi { $plugin }. tan ni la worktree li lon ni (tan li lon lipu pi ilo sin ni).
+sidebar-list-trouble = kulupu pi tenpo pali lon poka: { $why }
 # At a worktree's right, in little room: it is being deleted, or a session in it waits for the person.
 sidebar-worktree-deleting = mi weka
 sidebar-worktree-waiting = wile e sina

@@ -65,6 +65,8 @@ plugins-may-github-write = sitelen lon ilo GitHub
 plugins-may-files-read = lukin e lipu pi poki pali
 plugins-may-session-read = lukin e toki pi tenpo pali
 plugins-may-session-ask = pana e toki seme tawa sama pi tenpo pali
+# { $name }: plugins-may-process. { $commands }: the commands it may run, with common-dot between them.
+plugins-may-process-only = { $name } ({ $commands })
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = ken: { $permissions }
 
@@ -72,6 +74,9 @@ plugins-permissions = ken: { $permissions }
 
 plugins-not-running = ona li ken ala pali lon ilo pali.
 plugins-old-daemon = ilo gasho-daemon lon ilo pali li sin ala.
+# Before one, or all of them, are updated. { $servers }: working servers. { $plugins }: the plugins’ names.
+plugins-old-daemons = { $servers } la ilo gasho-daemon li sin ala. tan ni la nanpa ni li ken ala pali lon ona. nanpa 1 la o sin e ilo gasho-daemon.
+plugins-old-daemons-of-all = { $servers } la ilo gasho-daemon li sin ala. tan ni la nanpa sin pi ilo sin ni li ken ala pali lon ona: { $plugins }. nanpa 1 la o sin e ilo gasho-daemon.
 plugins-not-in-catalog = ona li lon ala kulupu GashoPlugins.
 plugins-absorbed = ona li kama wan pi ilo Gasho. o weka e ona.
 plugins-two-themes = kule ilo 2 anu mute li pali. { $theme } li lon tenpo ni. o lape e kule ilo ante.
@@ -81,6 +86,7 @@ plugins-needs-api = ilo Gasho ni li ken ala kepeken e ona (ona li wile e API { $
 plugins-disabled = ona li lape.
 plugins-in-development = pali li pini ala (ona li kama tan linja)
 plugins-web-part = wan ona pi sitelen ilo li pali ala lon ilo Gasho ni (ona li pali lon ilo lipu).
+plugins-component-views = wan ona pi sitelen ilo li pali ala lon ilo Gasho ni (ona li pali lon ilo Gasho Canary).
 
 ## Its detail
 
@@ -161,7 +167,6 @@ plugins-part-stopped = ilo sin li pini e pali.
 # The app itself failed at running it.
 plugins-part-panicked = mi kepeken e ilo sin la mi pakala. tan ni la mi pini e pali ona.
 plugins-part-failed = pakala li lon. o lukin e lipu pali pi ilo Gasho.
-plugins-component-not-started = mi ken ala open e component: { $error }
 plugins-component-wrong-shape = nasin component li pakala: { $error }
 plugins-component-too-large = component li suli ike ({ $size } B).
 plugins-component-unread = mi ken ala lukin e component: { $error }
@@ -177,6 +182,9 @@ plugins-view-missing = view ni li lon ala. o open sin e ona.
 plugins-view-unknown-part = nanpa Gasho ni li ken ala sitelen e wan ni
 plugins-view-bad-tree = nasin pi wan lipu li pakala.
 plugins-view-no-part = wan pi ilo sin li pana e lipu ni. ona li pali ala lon tenpo ni.
+plugins-view-starting = mi open…
+plugins-view-old-daemon = ilo gasho-daemon lon ilo pali ni li sin ala. tan ni la ona li ken ala open e ilo sin ni. o sin e ilo gasho-daemon.
+plugins-view-part-failed = mi ken ala open e ilo sin.
 plugins-view-server-missing = ilo pali pi lipu ni li lon ala.
 plugins-view-server-offline = { $server } li linja ala. tan ni la mi ken ala pana e lipu ni.
 # { $why }: one of the two after it, plugins-state-off and the others like it, or what failed.
@@ -185,5 +193,55 @@ plugins-view-why-old = nanpa ona li ken ala pana e lipu ni
 plugins-view-why-not-there = ona li lon ala
 plugins-view-too-many = lipu open pi ilo sin li mute ike. o len e lipu ante.
 plugins-view-timed-out = ona li wile e tenpo mute ike. tan ni la mi pini e pali ona.
-# In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
-plugins-view-session = tenpo pali { $id }
+# What was done in a view, and is not told to its part. { $why }: one of the texts here, as a sentence.
+plugins-view-offline = ilo pali li linja ala. ona li linja la sina ken awen pali.
+plugins-view-still-loading = mi lukin e lipu ni. o awen lon tenpo lili, o luka sin.
+plugins-view-not-sent-why = mi ken ala pana. { $why }
+plugins-view-hub-lost-unsent = linja tawa ilo lawa Gasho li pakala. tan ni la mi ken ala pana.
+plugins-view-server-lost = linja tawa ilo pali li pakala. tan ni la mi sona ala e pini.
+plugins-view-server-lost-unsent = linja tawa ilo pali li pakala. tan ni la mi ken ala pana.
+plugins-view-part-lost = ilo sin li pini e pali. tan ni la mi sona ala e pini.
+plugins-view-part-lost-unsent = ilo sin li pini e pali. tan ni la mi ken ala pana.
+plugins-view-no-terminal = ilo sitelen pi tenpo pali ni li open ala.
+# Under a field of numbers.
+plugins-number-between = o pana e nanpa { $min } – { $max }.
+plugins-number-at-least = o pana e nanpa { $min } anu suli.
+plugins-number-at-most = o pana e nanpa { $max } anu lili.
+# The parts of a view.
+plugins-view-board-keys = o tawa e ona kepeken nena palisa, o pana kepeken Enter. Esc la ona li tawa ma open.
+plugins-view-menu = pali ken
+plugins-view-details = sona mute
+plugins-view-pick = o wile
+plugins-view-choose = o wile e ijo
+plugins-view-option = { $option } ({ $hint })
+plugins-view-remove = o weka e { $name }
+plugins-view-lines-before = o lukin e linja sewi { $count }
+plugins-view-lines-after = o lukin e linja anpa { $count }
+plugins-view-bad-image = mi ken ala lukin e nasin ona
+# The list to pick from, under a button of a view.
+plugins-view-filter = o alasa
+plugins-view-create = o pali e “{ $name }”
+plugins-view-picker-loading = mi lukin…
+plugins-view-picker-none = ijo ala li lon.
+plugins-view-picker-more = ijo ante li lon. o awen sitelen e nimi.
+plugins-view-picker-apply = o kepeken
+# The sessions, worktrees and conversations in a view.
+plugins-view-unknown-server = mi sona ala e ilo pali { $server }.
+plugins-view-no-session = tenpo pali ni ({ $id }) li lon ala. ken la ona li pini. ken la ilo gasho-daemon lon ilo pali li linja ala.
+plugins-view-no-worktree = poki worktree ni ({ $path }) li lon ala.
+plugins-view-one-talk = lipu 1 li ken jo e toki 1 taso.
+plugins-view-not-managed = ilo Gasho li open ala e tenpo pali ni. tan ni la mi pana ala e ona.
+plugins-view-may-not-send = { $plugin } li ken ala pana e toki tawa tenpo pali (permissions lon gasho-plugin.json).
+plugins-view-talk-unread = mi ken ala lukin e toki: { $why }
+plugins-view-talk-waits = ona li wile e sina. o pana e sona lon lipu pi tenpo pali.
+plugins-view-talk-works = pali…
+# In place of what was to be opened: the plugin has none such.
+plugins-no-page = lipu ni li lon ala.
+plugins-no-panel = supa ni li lon ala.
+plugins-no-settings = lipu pi nasin ilo li lon ala.
+plugins-no-tile = supa tomo ni li lon ala.
+plugins-no-view = lipu ni li lon ala.
+plugins-not-on-server = ilo lawa Gasho li jo ala e ilo sin ni.
+# At the top or the bottom of the screen. { $why }: what the plugin or the Gasho server says.
+plugins-says = { $plugin }: { $why }
+plugins-list-not-moved = mi ken ala tawa e “{ $session }” ({ $why }).

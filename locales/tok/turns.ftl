@@ -34,7 +34,6 @@ turns-placeholder-after-work-number = pali li pini la ona li kama nanpa { $turn 
 
 turns-latest = o tawa sin (nanpa { $turn })
 turns-latest-working = nanpa { $turn } li pali · o lukin
-turns-latest-waiting = nanpa { $turn } li awen e sina · o lukin
 # It ended by asking something.
 turns-latest-ask = nanpa { $turn } li wile e sina · o lukin
 turns-latest-done = nanpa { $turn } li pini · o lukin
@@ -92,8 +91,6 @@ turns-sent-starting = pali li open…
 turns-working-tool = pali · ilo luka nanpa { $call }
 turns-answer-comes = pali li pini la toki li kama lon ni.
 # How long follows, such as 1:05.
-turns-waiting = ona li awen e sina
-turns-waiting-tip = o pana e sona lon poki sitelen
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -110,6 +107,8 @@ turns-answer-revise = wile e ante lon nasin pali: { $what }
 # Before a skill's name and arguments, on the line of a step.
 turns-skill = sona pali
 turns-skill-started = { $skill } li open
+# In place of the tool Claude Code asks for a plan to be approved with, where the calls of tools are listed.
+turns-plan-presented = pana e nasin pali
 # Before the names of those used in the turn.
 turns-skills-used = sona pali kepeken
 turns-skill-by-person = sina sitelen e ni
@@ -167,6 +166,8 @@ turns-waiting-steps-at = wan pali { $step } / { $steps }
 turns-step-tools = ilo luka { $count }
 turns-step-errors = pakala { $count }
 turns-step-running = pali
+# Under way, while the session waits for an answer.
+turns-step-asking = wile e sina
 turns-step-success = pona
 turns-step-error = pakala
 turns-step-stopped = pini lon insa

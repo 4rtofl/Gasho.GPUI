@@ -27,6 +27,8 @@ usage-five-hour-limit-of = 5時間の上限（{ $name }）
 usage-plan-limit = 使用量の上限
 # { $span }: one of usage-week and usage-span-….
 usage-span-limit = { $span }の上限
+# { $name }: the model it is of alone.
+usage-span-limit-of = { $span }の上限（{ $name }）
 
 ## When a limit starts again
 

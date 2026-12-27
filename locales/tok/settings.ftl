@@ -11,6 +11,8 @@ settings-title = nasin ilo
 settings-none-found = nasin ala li sama.
 # Over the agents, each with the model and Effort its new sessions start with.
 settings-agents-heading = nanpa wan pi tenpo pali sin
+# The heading over 「既定」 and 「オーケストレーション」.
+settings-agents = jan ilo
 
 ## 一般
 
@@ -35,8 +37,9 @@ settings-display-words = suli pi sitelen toki ijo lukin nanpa wan
 
 settings-theme = nasin kule
 settings-theme-description = ni li kule pi lipu ale. sina wile ala e nasin la kule li tan ilo sin open pi nasin kule. nasin ni li lon ilo ni taso.
-# Gasho's own theme. The others go by their names, the same in every language.
+# Gasho's own themes. The others go by their names, the same in every language.
 settings-theme-gasho = Gasho (nanpa wan)
+settings-theme-light = walo
 settings-theme-not-saved = mi ken ala awen e nasin kule. { $error }
 # On the card of a theme plugin, on the plugins screen.
 settings-theme-plugin-note = sina ken ante e nasin kule lon “lukin” pi nasin ilo.
@@ -104,11 +107,21 @@ settings-no-effort = Effort ala
 settings-claude-words = jan ilo nanpa wan lawa sona nanpa wan Effort nanpa wan Opus Fable Sonnet Haiku
 settings-agent-words = jan ilo nanpa wan lawa sona Effort
 settings-qwen-words = jan ilo nanpa wan lawa sona Effort sona ala
+# Of 「既定」, which has all of the agents' in one category.
+settings-defaults-words = jan ilo nanpa wan lawa sona Effort mani
 
 settings-default-agent = ni o jan ilo nanpa wan
 # 「＋」 is the button that starts a session.
 settings-default-agent-claude = “＋” li open e ilo Claude Code. jan ilo ante li kama nanpa wan la ni li lape. nasin ni li sama lon ilo ale.
 settings-default-agent-other = “＋” li open e ilo { $agent }. ilo pali li ken ala kepeken e ilo { $agent } la ilo Claude Code li open. sina lape e ni la ilo Claude Code li kama nanpa wan. nasin ni li sama lon ilo ale.
+# Of the settings in a window of their own, where the agents' defaults are in one category.
+settings-defaults-agent = jan ilo nanpa wan
+settings-defaults-agent-description = “＋” li open e jan ilo ni. ilo pali li ken ala kepeken e ona la ilo Claude Code li open. nasin ni li sama lon ilo ale.
+settings-defaults-claude-description = ni li lawa sona li Effort pi tenpo pali sin Claude Code (tan ilo Gasho, tan ilo sin, tan gasho-daemon session launch). lawa sona li jo ala e Effort ni la mi kepeken e Effort poka. ona li open la poki sitelen li ken ante e nasin pi tenpo pali ona taso. toki li open sin anu kama tu la ni li pali ala. nasin ni li sama lon ilo ale.
+settings-defaults-pick-model = o wile e lawa sona
+settings-defaults-models = lawa sona { $agent }
+settings-defaults-price = kama ${ $input } · pana ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = ni li lawa sona pi tenpo pali sin Claude Code (tan ilo Gasho, tan ilo sin, tan gasho-daemon session launch). ona li open la poki sitelen li ken ante e lawa sona pi tenpo pali ona taso. toki li open sin anu kama tu la ni li pali ala. nasin ni li sama lon ilo ale.
 settings-claude-effort-description = ni li Effort pi tenpo pali sin Claude Code. lawa sona li jo ala e Effort ni la mi kepeken e Effort poka. toki li open sin anu kama tu la ni li pali ala. nasin ni li sama lon ilo ale.
@@ -201,6 +214,8 @@ settings-move-down = o tawa anpa
 settings-plugins = ilo sin
 # What 「設定を探す」 finds 「プラグイン」 by, besides the plugins' names and their settings', never shown.
 settings-plugins-words = nasin pi ilo sin
+# Of 「オーケストレーション」.
+settings-orchestration-words = jan ilo lawa nimi pali lawa sona kulupu Effort o kama jo e nimi pali poka selo kepeken pona pi lawa sona pali pona o tawa nasin open
 
 ## バージョン
 

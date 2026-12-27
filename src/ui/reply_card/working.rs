@@ -9,7 +9,7 @@
 //! stop button (`BackgroundList`, `components/background-tasks.tsx`), and the rows of the turn that are not steps. Its
 //! calls of `gasho-daemon session wait` are neither shown nor counted.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_TEXT, DESTRUCTIVE_ON_RED, RED_400, Shade, alpha, overlay, rgb};
 use std::borrow::Cow;
 
 use gasho_gpui::i18n;
@@ -86,7 +86,7 @@ pub(super) fn render(
         None => reply_turns::last_said(&steps, turn.entries),
     };
     let now_box = (awaiting.is_some() || said.is_some()).then(|| {
-        let mark = if generating {
+        let mark = if generating && !live.asking {
             div().mt(px(2.)).flex_none().child(place(
                 anim::spinner(
                     SharedString::from(format!("working-spinner-{}", turn.key)),
@@ -104,7 +104,7 @@ pub(super) fn render(
                 .flex_none()
                 .size(px(8.))
                 .rounded_full()
-                .bg(rgb(SKY_400))
+                .bg(rgb(if live.asking { AMBER_400 } else { SKY_400 }))
         };
         let words = match awaiting {
             Some(awaiting) => {
@@ -148,7 +148,7 @@ pub(super) fn render(
                             .flex()
                             .text_size(px(11.))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(MUTED_FG())
+                            .text_color(MUTED_ON_GRAY())
                             .children(
                                 i18n::text("turns-now")
                                     .chars()
@@ -181,12 +181,15 @@ pub(super) fn render(
                 )),
         )
         .children(body)
+        .children(drawn.end_of(turn, cx))
         .into_any_element()
 }
 
-/// What a call's state is called on its row in a step (`STEP_STATUS_WORDS`), as its circle's `title` says.
-fn call_word(status: Status) -> Cow<'static, str> {
+/// What a call's state is called on its row in a step (`STEP_STATUS_WORDS`), as its circle's `title` says: one under way
+/// waits while the session waits for an answer (`asking`).
+fn call_word(status: Status, asking: bool) -> Cow<'static, str> {
     i18n::text(match status {
+        Status::Running if asking => "turns-step-asking",
         Status::Running => "turns-step-running",
         Status::Success => "turns-step-success",
         Status::Error => "turns-step-error",
@@ -205,6 +208,9 @@ fn call_status(call: &WorkCall<'_>) -> Status {
 
 /// What a call worked on, for its row in a step (`callTarget`): a skill's name, else the call's summary.
 fn call_target(call: &WorkCall<'_>) -> (String, String) {
+    if let Some(said) = turns::plan_line(call.name) {
+        return (said.into(), String::new());
+    }
     match turns::skill_line(call.name, call.input) {
         Some(line) => (i18n::text("turns-skill").into(), line),
         None => (
@@ -221,7 +227,7 @@ fn failed(calls: &[WorkCall<'_>]) -> usize {
 }
 
 /// `text-red-600 dark:text-red-400`.
-const RED: u32 = RED_400;
+const RED: Shade = RED_400;
 
 /// A step's calls as its row says them (`StepCount`): 「ツール 3 件」, and 「 · エラー 1 件」 in red when some failed.
 fn step_count(calls: usize, errors: usize, scale: f32) -> gpui::Div {
@@ -265,7 +271,7 @@ fn step_now(key: &str, calls: &[WorkCall<'_>], drawn: &Drawn<'_>) -> Option<gpui
             .tw_text_xs_by(drawn.scale)
             .line_height(relative(RELAXED))
             .text_color(MUTED_FG())
-            .when(latest.state == CallState::Running, |b| {
+            .when(latest.state == CallState::Running && !drawn.cards.live.asking, |b| {
                 b.child(
                     stepper::progress_ring(SharedString::from(format!("step-now-ring-{key}")), drawn.layer)
                         .self_center(),
@@ -293,6 +299,7 @@ fn step_now(key: &str, calls: &[WorkCall<'_>], drawn: &Drawn<'_>) -> Option<gpui
 fn call_row(key: &str, call: &WorkCall<'_>, drawn: &Drawn<'_>) -> gpui::Div {
     let status = call_status(call);
     let (tool, target) = call_target(call);
+    let asking = drawn.cards.live.asking;
     div()
         .debug_selector(|| "work-call".into())
         .flex()
@@ -313,8 +320,8 @@ fn call_row(key: &str, call: &WorkCall<'_>, drawn: &Drawn<'_>) -> gpui::Div {
                 .id(SharedString::from(format!("work-call-state-{key}")))
                 .flex_none()
                 .self_center()
-                .tooltip(tooltip::text(call_word(status)))
-                .child(agent_activity::state_circle(status, key, drawn.layer)),
+                .tooltip(tooltip::text(call_word(status, asking)))
+                .child(agent_activity::state_circle(status, key, asking, drawn.layer)),
         )
         .child(div().flex_none().max_w(relative(0.45)).truncate().child(tool))
         .child(
@@ -432,6 +439,9 @@ fn work_steps_view(
                         .text_color(FOREGROUND())
                         .child(i18n::text("turns-steps")),
                 )
+                .when(drawn.cards.live.asking, |b| {
+                    b.child(agent_activity::asking_label().tw_text_xs_by(drawn.scale))
+                })
                 .child(
                     div()
                         .debug_selector(|| "work-steps-done".into())
@@ -483,6 +493,7 @@ fn activity_of(
         look: Look::Peek {
             all: state.peek_all,
             waiting,
+            asking: drawn.cards.live.asking,
         },
         key: turn.key.clone(),
         steps: activity_steps(turn, steps, &statuses, from, state),
@@ -511,7 +522,7 @@ fn awaited(awaiting: &SessionAwaiting, scale: f32) -> gpui::Div {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child(terms[at].clone())
                     .child(div().h_0().overflow_hidden().invisible().child(terms[1 - at].clone())),
             )
@@ -613,7 +624,7 @@ pub(super) fn background_list(
                 .truncate()
                 .tw_text_xs_by(scale)
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(MUTED_FG())
+                .text_color(MUTED_ON_GRAY())
                 .child(title),
         )
         .child(
@@ -625,7 +636,7 @@ pub(super) fn background_list(
                 .py(px(1.))
                 .text_size(px(10.5))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(MUTED_FG())
+                .text_color(MUTED_ON_GRAY())
                 .tabular_nums()
                 .child(live.background.len().to_string()),
         );
@@ -656,7 +667,7 @@ pub(super) fn background_list(
                             .tooltip(tooltip::text(task.title.clone()))
                             .child(task.title.clone()),
                     )
-                    .child(task_line(task, drawn).tw_text_xs_by(scale).text_color(MUTED_FG())),
+                    .child(task_line(task, drawn).tw_text_xs_by(scale).text_color(MUTED_ON_GRAY())),
             )
             .child(stop_button(key, task, (stopping, enabled), drawn, cx))
     });
@@ -664,7 +675,7 @@ pub(super) fn background_list(
         div()
             .debug_selector(|| "background-list-said".into())
             .tw_text_xs_by(scale)
-            .text_color(rgb(if *error { DESTRUCTIVE() } else { rgb(AMBER) }))
+            .text_color(if *error { DESTRUCTIVE_ON_RED() } else { rgb(AMBER_TEXT) })
             .child(words.clone())
     });
     Some(
@@ -676,7 +687,7 @@ pub(super) fn background_list(
             .rounded(px(RADIUS_XL))
             .border_1()
             // `border-border/70`.
-            .border_color(gpui::rgba(0xffffff12))
+            .border_color(overlay(0x12))
             .bg(alpha(FOREGROUND(), 0x05))
             .px_3()
             .py_2()
@@ -742,7 +753,7 @@ fn stop_button(
         .hover_along(move |b, along| {
             let along = if enabled { along } else { 0. };
             b.bg(mix_oklab(gpui::transparent_black(), alpha(RED_500, 0x1a).into(), along))
-                .text_color(mix_oklab(FOREGROUND().into(), DESTRUCTIVE().into(), along))
+                .text_color(mix_oklab(FOREGROUND().into(), DESTRUCTIVE_ON_RED().into(), along))
                 .child(i18n::text(if stopping {
                     "turns-task-stopping"
                 } else {
@@ -1049,6 +1060,27 @@ mod window_tests {
         change(&root, cx, session("idle", true, false), entries);
         assert!(!drawn(cx, "visual-being-made"));
         assert!(drawn(cx, "visual-not-drawn"));
+    }
+
+    // 4rtofl/Gasho.Epic#1751, 完了の条件 3: while the session waits for an answer, the activity says 確認待ち, and nothing
+    // turns; with the steps of set_steps, they say it.
+    #[test]
+    fn while_an_answer_is_waited_for_the_activity_says_so() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, session("waiting", false, false), conversation(false));
+        assert!(drawn(cx, "activity-asking"));
+        assert!(!drawn(cx, "activity-running"));
+        let ids = moving(&root, cx);
+        assert!(ids.is_empty(), "nothing turns: {ids:?}");
+
+        change(&root, cx, session("busy", false, false), conversation(false));
+        assert!(!drawn(cx, "activity-asking"));
+        assert!(drawn(cx, "activity-running"));
+
+        change_steps(&root, cx, session("waiting", false, false), working());
+        assert!(drawn(cx, "work-steps") && drawn(cx, "activity-asking"));
+        change_steps(&root, cx, session("busy", false, false), working());
+        assert!(drawn(cx, "work-steps") && !drawn(cx, "activity-asking"));
     }
 
     // `AIAgentActivity peek={2}`: the latest two steps, under a line that shows the ones before and takes them away.

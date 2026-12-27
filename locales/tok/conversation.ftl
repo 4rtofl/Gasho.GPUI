@@ -26,7 +26,7 @@ conversation-copied = mi pali sama
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = ilo pali li linja ala. tan ni la mi ken ala lukin e toki. ona li linja la mi lukin.
+conversation-offline = ilo pali “{ $server }” li linja ala. ona li linja la mi lukin e toki ante.
 conversation-not-loaded = mi ken ala lukin e toki: { $error }
 conversation-empty = toki li lon ala
 conversation-loading-older = mi lukin e toki pini…

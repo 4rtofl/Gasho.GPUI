@@ -61,6 +61,15 @@ composer-unsent = linja li pakala. mi sona ala e ni: wile pini sina li kama ala 
 # After it, the button that does so.
 composer-unsent-put-back = o tawa poki sitelen
 composer-unsent-put-back-of = o tawa poki sitelen (awen { $count })
+# After /model, /effort, /ultracode or /fast, where there is none to switch.
+composer-session-no-model = tenpo pali ni la sina ken ala ante e lawa sona.
+composer-session-no-effort = tenpo pali ni la sina ken ala ante e Effort.
+composer-session-no-ultracode = tenpo pali ni la sina ken ala kepeken e Ultracode.
+composer-session-no-fast = tenpo pali ni la sina ken ala kepeken e Fast.
+composer-model-no-model = lawa sona pi tenpo ni la sina ken ala ante e lawa sona.
+composer-model-no-effort = lawa sona pi tenpo ni la sina ken ala ante e Effort.
+composer-model-no-ultracode = lawa sona pi tenpo ni la sina ken ala kepeken e Ultracode.
+composer-model-no-fast = lawa sona pi tenpo ni la sina ken ala kepeken e Fast.
 
 ## Attachments (src/attachment.rs)
 
@@ -101,8 +110,15 @@ composer-waiting-to-join = ona li kama lon pali pi wile pini
 composer-schedule = o pana lon tenpo kama
 # { $date }: a month and a day (time-month-day). This is the { $time } of the texts below.
 composer-schedule-at = { $date }, { $hour }:{ $minute }
-composer-schedule-sends = mi pana lon { $time }
-composer-schedule-sends-note = mi pana lon { $time }. sina len e ilo Gasho la mi awen pana.
+# A message kept: { $left } is how long until it goes, one of the texts after it.
+composer-schedule-sending = mi pana lon { $time } ({ $left })
+composer-schedule-soon = tenpo kama lili
+composer-schedule-in-minutes = { $count } min kama
+composer-schedule-in-hours = { $count } h kama
+composer-schedule-in-hours-minutes = { $hours } h { $minutes } min kama
+composer-schedule-in-days = suno { $count } kama
+composer-schedule-in-days-hours = suno { $days } en { $hours } h kama
+composer-schedule-sends-note = { $sending }. sina len e ilo Gasho la mi awen pana.
 composer-schedule-failed = mi ken ala pana lon { $time }
 composer-schedule-change = o ante
 composer-schedule-cancel = o pana ala
@@ -128,7 +144,6 @@ composer-heading-of-turn = nanpa { $turn } · { $heading }
 composer-next-if-stopped = sina pini e pali li pana ala e sona la wile pana nanpa 1 li kama wile sin
 composer-next-if-denied = sina ken ala la wile pana nanpa 1 li kama wile sin
 # Shows the message box in the card’s place.
-composer-write-instead = o sitelen e wile
 
 ## A permission request
 

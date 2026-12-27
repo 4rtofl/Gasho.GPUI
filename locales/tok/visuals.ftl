@@ -96,6 +96,7 @@ visuals-candles-all = tenpo ale
 visuals-candles-zoom = o suli kepeken sike luka
 visuals-candles-pan = o tawa kepeken luka
 visuals-candles-reset = o luka lon tenpo 2: suli open
+visuals-candles-reset-zoom = o tawa suli open
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

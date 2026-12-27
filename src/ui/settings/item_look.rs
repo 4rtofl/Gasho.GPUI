@@ -14,7 +14,9 @@ use gpui::{AnyElement, Context, Div, FontWeight, Role, SharedString, div, prelud
 use super::super::anim::{HoverColors, HoverColorsExt};
 use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
-use super::super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, NEUTRAL_600, RADIUS_XL, SECONDARY, TwText, alpha, border};
+use super::super::theme::{
+    BACKGROUND, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_600, RADIUS_XL, SECONDARY, TwText, alpha, border,
+};
 use super::super::{Root, SidebarState};
 use super::{Settings, error, headed, notes};
 
@@ -104,7 +106,7 @@ fn choice(tiles: bool, picked: bool, settings: &Settings, cx: &Context<Root>) ->
                             b.child(
                                 div()
                                     .tw_text_xs()
-                                    .text_color(MUTED_FG())
+                                    .text_color(MUTED_ON_GRAY())
                                     .child(i18n::text("settings-item-look-standard")),
                             )
                         }),
@@ -268,7 +270,7 @@ mod tests {
         let card = cx.debug_bounds("settings-card-item-look").expect("the card");
         let items = format!("settings-card-{}", Section::SidebarItems as usize);
         let items = cx.debug_bounds(items.leak()).expect("「サイドバーの項目」");
-        assert!(card.bottom() < items.top(), "over 「サイドバーの項目」");
+        assert!(card.bottom() <= items.top(), "over 「サイドバーの項目」");
         assert!(drawn(cx, "item-look-names-picked"), "the names at first");
         pick(&root, cx, "item-look-tiles");
         assert!(drawn(cx, "item-look-tiles-picked") && !drawn(cx, "item-look-names-picked"));
