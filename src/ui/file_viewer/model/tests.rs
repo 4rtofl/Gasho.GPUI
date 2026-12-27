@@ -1055,7 +1055,7 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
         (
             "one it gives off beside white",
             json!({"emissiveFactor": [0, 0.62, 0.66]}),
-            [196.4, 253., 255.],
+            [196., 252.2, 255.],
         ),
         (
             "one it gives off that is its own",

@@ -714,8 +714,12 @@ impl Band {
                         .map_or([1.; 4], |((picture, sharp), place)| {
                             picture.at(place, paint.wrap, *sharp)
                         });
-                    // Nearly as a screen shows the light of both.
-                    color = from_fn(|channel| color[channel].hypot(light[channel] * pixel[channel]).min(255.));
+                    // Nearly as a screen shows the light of both. Lighter than it can, it is made darker as a whole: cut
+                    // off, a light on what is white would have no color.
+                    let [red, green, blue, hides] =
+                        from_fn(|channel| color[channel].hypot(light[channel] * pixel[channel]));
+                    let share = 255. / red.max(green).max(blue).max(255.);
+                    color = [red * share, green * share, blue * share, hides];
                 }
                 if paint.hides == Hides::Evenly {
                     color[3] = paint.color[3];

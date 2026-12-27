@@ -945,16 +945,7 @@ impl<'a> Glb<'a> {
             .map(|webp| webp.source)
             .or(texture.source)
             .unwrap_or(usize::MAX);
-        let at = images
-            .iter()
-            .position(|used| used.image == image)
-            .unwrap_or(images.len());
-        if at == images.len() {
-            images.push(Used { image, hides });
-        } else if hides > images[at].hides {
-            images[at].hides = hides;
-        }
-        Ok(at)
+        Ok(number(images, image, hides))
     }
 
     /// Reads the `images` the paints of `model` name, as large as there is room for.
@@ -994,6 +985,18 @@ impl<'a> Glb<'a> {
         };
         thinned(&picture.ok()?, MOST_PIXELS)
     }
+}
+
+/// Where an `image` is among `images`: added to them, unless it is there. It is kept once for all the paints it is on.
+pub(super) fn number(images: &mut Vec<Used>, image: usize, hides: Option<Hides>) -> usize {
+    let at = images.iter().position(|used| used.image == image);
+    let at = at.unwrap_or(images.len());
+    if at == images.len() {
+        images.push(Used { image, hides });
+    } else if hides > images[at].hides {
+        images[at].hides = hides;
+    }
+    at
 }
 
 /// Makes the `pictures`, of the images as they are `used`, smaller until they have no more than so many pixels: the largest
