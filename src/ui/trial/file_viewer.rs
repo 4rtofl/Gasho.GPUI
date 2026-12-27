@@ -23,13 +23,13 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
     viewer::is_open(detail)
 }
 
-/// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
+/// Whether the text or the pages of the file open in the Viewer have the keys, which the window then leaves to them.
 pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool {
     viewer::text_focused(detail, window)
 }
 
-/// The keys that scroll the text of the file open in the Viewer, and pick all of it, or go through its slides: whether
-/// `keystroke` was one.
+/// The keys that scroll the text or the pages of the file open in the Viewer, pick all of the text, or go through its
+/// slides: whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,

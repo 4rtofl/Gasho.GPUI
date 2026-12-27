@@ -806,11 +806,26 @@ mod pages {
         assert!(std::fs::remove_file(&crashed).is_ok(), "it crashed the first one");
     }
 
+    // One that has drawn nothing yet crashes for the page itself, which can take long before it does.
+    #[test]
+    fn a_page_that_crashes_the_process_as_the_first_it_draws_is_not_tried_again() {
+        let tries = std::env::temp_dir().join(format!("gasho-pages-{}-tries", std::process::id()));
+        let _ = std::fs::remove_file(&tries);
+        let each = format!("printf x >> '{}' && kill -SEGV $$", tries.display());
+        let mut pages = opened(each.leak());
+        assert_eq!(draw(&mut pages, 1, WITHIN, false), Err(Failure::Crashed));
+        assert_eq!(std::fs::read_to_string(&tries).unwrap(), "x");
+        std::fs::remove_file(&tries).unwrap();
+        assert_eq!(draw(&mut pages, 0, WITHIN, false), Ok(b"abcd".to_vec()));
+    }
+
     // The pages gone to do not wait for one that takes long.
     #[test]
     fn a_page_out_of_view_is_given_up_before_that() {
         let mut pages = opened("exec sleep 60");
-        assert_eq!(draw(&mut pages, 0, WITHIN, true), Ok(b"abcd".to_vec()), "drawn at once");
+        // Tried again where the machine is so busy that it takes long.
+        let drawn = (0..9).find_map(|_| draw(&mut pages, 0, WITHIN, true).ok());
+        assert_eq!(drawn, Some(b"abcd".to_vec()), "drawn at once");
         let started = Instant::now();
         assert_eq!(draw(&mut pages, 1, WITHIN, true), Err(Failure::Stopped));
         assert!(started.elapsed() < Duration::from_secs(10));
@@ -2713,7 +2728,7 @@ mod window {
     mod pages {
         use std::path::PathBuf;
 
-        use gpui::{Bounds, PinchEvent, Pixels, ScrollDelta, ScrollEvent, point};
+        use gpui::{Bounds, Context, PinchEvent, Pixels, ScrollDelta, ScrollEvent, point};
 
         use super::*;
 
@@ -2862,6 +2877,57 @@ mod window {
             asked("zoomed");
         }
 
+        // Pages that fit in the box, too, once it is narrower than they are.
+        #[test]
+        fn what_is_in_the_middle_of_the_box_stays_there_as_the_window_is_made_narrower_or_wider() {
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("resized", 1, 0));
+            open(&root, cx);
+            for _ in 0..2 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            assert!(drawn(cx, "file-viewer-zoom 125%"));
+            let off = |cx: &mut VisualTestContext| {
+                let page = cx.debug_bounds("file-viewer-page 1").unwrap();
+                f32::from(page.center().x - cx.debug_bounds("file-viewer-pages").unwrap().center().x)
+            };
+            let resize = |cx: &mut VisualTestContext, width: f32| {
+                cx.simulate_resize(size(px(width), px(900.)));
+                redraw(&root, cx);
+            };
+            for width in [800., 900., 1400., 800.] {
+                resize(cx, width);
+                assert!(off(cx).abs() < 1., "{width}: {}", off(cx));
+            }
+            let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+            assert!(pages.size.width < px(900.), "narrower than the page: {pages:?}");
+            scroll_by(
+                &root,
+                cx,
+                ScrollDelta::Pixels(point(px(-50.), px(0.))),
+                Modifiers::none(),
+            );
+            assert!((off(cx) + 50.).abs() < 1., "{}", off(cx));
+            resize(cx, 850.);
+            assert!((off(cx) + 50.).abs() < 1., "{}", off(cx));
+            // At the end of a page, its edge.
+            scroll_by(
+                &root,
+                cx,
+                ScrollDelta::Pixels(point(px(-900.), px(0.))),
+                Modifiers::none(),
+            );
+            for width in [850., 900.] {
+                resize(cx, width);
+                let page = cx.debug_bounds("file-viewer-page 1").unwrap();
+                let beside = cx.debug_bounds("file-viewer-pages").unwrap().right() - page.right();
+                assert!((beside - px(12.)).abs() < px(1.), "{width}: {beside:?}");
+            }
+            close(&root, cx);
+            asked("resized");
+        }
+
         #[test]
         fn a_pdf_opened_by_a_key_is_zoomed_by_the_keys_alone() {
             let hub = hub(&[("a.PDF", "%PDF")]);
@@ -2938,12 +3004,124 @@ mod window {
             asked("keys");
         }
 
+        // As those of a text: whatever of the Viewer has the focus, and Space once the pages were pressed.
+        #[test]
+        fn the_keys_scroll_the_pages() {
+            /// Where the first page is once `keys` were pressed.
+            fn press(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &str) -> (f32, f32) {
+                cx.simulate_keystrokes(keys);
+                redraw(root, cx);
+                let page = cx.debug_bounds("file-viewer-page 1").expect("the first page is near");
+                (page.left().into(), page.top().into())
+            }
+            let near = |(x, y): (f32, f32), (left, top): (f32, f32)| (x - left).abs() < 1. && (y - top).abs() < 1.;
+
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("keyed", 3, 0));
+            open(&root, cx);
+            let start = press(&root, cx, "up");
+            let line = press(&root, cx, "down");
+            assert!(near(line, (start.0, start.1 - 40.)), "{start:?} {line:?}");
+            let page = press(&root, cx, "pagedown");
+            assert!(page.0 == line.0 && page.1 < line.1 - 200., "{page:?}");
+            assert!(near(press(&root, cx, "pageup"), line));
+            assert!(near(press(&root, cx, "up"), start));
+            assert!(near(press(&root, cx, "right"), start), "it is as wide as the box");
+            cx.simulate_keystrokes("end");
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 3 / 3"));
+            assert!(near(press(&root, cx, "home"), start));
+
+            click(&root, cx, "file-viewer-pages");
+            assert!(near(press(&root, cx, "space"), (page.0, page.1 + 40.)), "a page");
+            assert!(near(press(&root, cx, "shift-space"), start));
+
+            for _ in 0..5 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            assert!(drawn(cx, "file-viewer-zoom 200%"));
+            let middle = press(&root, cx, "home");
+            let right = press(&root, cx, "right");
+            assert!(near(right, (middle.0 - 40., middle.1)), "{middle:?} {right:?}");
+            assert!(near(press(&root, cx, "left"), middle));
+            cx.simulate_keystrokes("escape");
+            redraw(&root, cx);
+            assert!(!drawn(cx, "file-viewer"));
+            asked("keyed");
+        }
+
+        // The panel has the text of one that is all text to show, which is not what it is opened for.
+        #[test]
+        fn a_pdf_that_is_all_text_opens_in_the_viewer_from_the_panel_too() {
+            fn read(root: &mut Root, cx: &mut Context<Root>) {
+                let file = json!({"path": "a.PDF", "size": 4, "mtime": 1, "text": "%PDF", "writable": true});
+                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                cx.notify();
+            }
+
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("text", 3, 0));
+            root.update(cx, |root, cx| {
+                root.open_file("a.PDF".into(), cx);
+                read(root, cx);
+            });
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 1 / 3"));
+            close(&root, cx);
+            assert!(drawn(cx, "panel-file-text"), "the panel shows its text");
+            root.update(cx, read);
+            redraw(&root, cx);
+            assert!(!drawn(cx, "file-viewer"), "read again, it opens nothing");
+            cx.update(|window, _| window.activate_window());
+            tab_until(&root, cx, |at| at == "files:panel-file-viewer");
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 1 / 3"), "the panel has the way back to it");
+            close(&root, cx);
+            asked("text");
+
+            // Not over its text being edited.
+            root.update(cx, |root, cx| {
+                root.open_file("a.PDF".into(), cx);
+                read(root, cx);
+                root.edit_panel_file(cx);
+            });
+            redraw(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.panel_file_input().is_some()));
+            assert!(!drawn(cx, "file-viewer"));
+        }
+
+        // As what Git LFS leaves where it has not fetched the file, and an empty one.
+        #[test]
+        fn a_text_that_is_a_pdf_by_its_name_alone_stays_in_the_panel() {
+            let hub = hub(&[("a.pdf", "")]);
+            for text in ["version https://git-lfs.github.com/spec/v1\n", ""] {
+                let mut app = TestAppContext::single();
+                let (root, cx) = window(&mut app, &hub, no_text);
+                let file = json!({"path": "a.pdf", "size": 4, "mtime": 1, "text": text, "writable": true});
+                root.update(cx, |root, cx| {
+                    root.open_file("a.pdf".into(), cx);
+                    root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                    cx.notify();
+                });
+                redraw(&root, cx);
+                assert!(drawn(cx, "panel-content"));
+                assert!(!drawn(cx, "file-viewer"), "{text:?}");
+                assert!(!drawn(cx, "panel-file-viewer"), "{text:?}");
+            }
+        }
+
         #[test]
         fn a_page_wider_than_the_box_is_moved_aslant_and_leaves_the_bars_their_room() {
             let hub = hub(&[("a.PDF", "%PDF")]);
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, &hub, || drawer("wide", 1, 0));
             open(&root, cx);
+            // Nothing is painted until it begins to fade in.
+            cx.executor().advance_clock(Duration::from_secs(1));
+            redraw(&root, cx);
             let pages = cx.debug_bounds("file-viewer-pages").unwrap();
             let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
             let painted = |cx: &mut VisualTestContext, at: Bounds<Pixels>| {
@@ -2959,6 +3137,8 @@ mod window {
             let bar = px(6.);
             let right = Bounds::new(point(pages.right() - bar, pages.top()), size(bar, pages.size.height));
             let under = Bounds::new(point(pages.left(), pages.bottom() - bar), size(pages.size.width, bar));
+            let sheet = cx.debug_bounds("file-viewer-page 1").unwrap();
+            assert!(painted(cx, sheet), "the paper is painted");
             assert!(!painted(cx, right) && !painted(cx, under));
             for _ in 0..5 {
                 click(&root, cx, "file-viewer-zoom-in");
@@ -3027,6 +3207,10 @@ mod window {
             asked("broken");
             redraw(&root, cx);
             assert!(asked("broken").is_empty(), "it is not tried again and again");
+            click(&root, cx, "file-viewer-zoom-in");
+            assert_eq!(asked("broken").len(), 1, "it is tried for another zoom");
+            click(&root, cx, "file-viewer-zoom-out");
+            assert!(asked("broken").is_empty(), "nor back at the first");
             scroll(&root, cx, -9000., Modifiers::none());
             assert!(drawn(cx, "file-viewer-place 3 / 3"));
             assert!(

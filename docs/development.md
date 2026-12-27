@@ -56,7 +56,15 @@ Gasho Canary の Viewer は、フォントを埋め込んでいない PDF の日
 
 - 縦書き：「ー」やかっこが、横書きの形のまま出ます
 - 名前に Arial・Helvetica・Times・Courier を含むフォントの日本語：欧文の書体で描くので、別の字になるか、出ません。文字の種類が `Identity` のフォントは、名前に Sans・Serif・Mono を含むものも同じです
-- 文字の種類が `Identity` で、どの文字かが PDF に書かれていない（`ToUnicode` が無い）もの：別の字になります
+- 文字の種類が `Identity` で、どの文字かが PDF に書かれていない（`ToUnicode` が無い）もの：別の字になります。合字のように、1 つが 2 文字以上だと書かれている字も同じです
+- 名前に Courier も Mono も無い等幅の欧文フォント（Consolas など）：等幅でない書体で描きます
+
+フォントのほかでは、次のものが、hayro の作りのために出ません。
+
+- 見た目（`AP`）が PDF に書かれていない、フォームの記入と注釈：何も出ません。未記入に見えます
+- 縦か横が 65,536 画素以上の画像：JPEG なら画像だけが抜けます。ほかの形式なら、等倍以上に拡大すると、ページごと「表示できません」になります
+- 切り抜きの枠（`CropBox`）の面積が 0 か、用紙（`MediaBox`）の外にあるページ：A4 の白紙になります
+- 半透明の切り抜き（ソフトマスク）が 1 ページに 100 個を超える図：切り抜きごとに、描く大きさと同じだけのメモリーを使うので、上限の 1 GiB を超えると、ページごと「表示できません」になります。縮小すると出ることがあります
 
 Word のファイルは PDF に変えてから描きます（`src/ui/file_viewer/word.rs`）。docx の文字は、ファイルが指す書体か、それに近い書体を、その端末に入っているものから選びます。日本語の書体が端末に無ければ、Gen Interface JP を使います。doc の文字は、どの OS でも Gen Interface JP です。docx を PDF に変える docxide-pdf と、pptx を PDF に変える rpptx は jpeg-encoder を使い、その一部は Independent JPEG Group のソフトウェアを元にしています（this software is based in part on the work of the Independent JPEG Group）。使用許諾の文面は `assets/licenses/jpeg-encoder-IJG.txt` にあり、リリースのアーカイブにも入ります。
 

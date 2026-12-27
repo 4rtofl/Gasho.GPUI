@@ -108,6 +108,11 @@ impl Format {
         FORMATS.iter().find(|format| (format.takes)(name))
     }
 
+    /// Whether a file it takes, all of which is `text`, is of it and no mere text: a PDF says that it is one.
+    pub(super) fn is_in(&self, text: &str) -> bool {
+        matches!(self.reads, Reads::Pages(_)) && text.contains("%PDF")
+    }
+
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
     }
