@@ -2616,9 +2616,6 @@ pub struct Root {
     inputs: [Entity<TextInput>; 18],
     /// The boxes of the registration code ([`CODE_GROUPS`]); the tests' roots have none unless they make it.
     code: Option<Entity<OTPInput>>,
-    /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
-    /// else spares for that dialog.
-    home_inputs: [Entity<TextInput>; 5],
     /// Where the keys go while no field has them: the shortcuts are read from them here.
     focus: FocusHandle,
     /// The buttons of the message box's toolbar that take the focus.
@@ -2738,11 +2735,9 @@ pub struct Root {
     auth_stops: tab_stops::Stops,
     /// The moves made now replace the place rather than leave it on the trail ([`Self::replacing`]).
     replace_moves: bool,
-    notifications: home::Notifications,
-    home_scroll: ScrollHandle,
+    home: Entity<home::HomeView>,
     /// The page drawn last ([`Self::top_of_page`]).
     drawn_page: Option<ShownPage>,
-    home_tiles: home::TileOrder,
     tab_sort: session_tabs::TabSort,
     graph: graph_panel::GraphPanel,
     files: files_panel::Files,
@@ -2876,14 +2871,17 @@ impl Root {
             })
             .detach();
         }
-        let home_inputs = LAUNCH_FIELDS.map(|index| {
-            let input = cx.new(|cx| launch_field(index, cx));
+        let home = {
+            let root = cx.weak_entity();
+            cx.new(|cx| home::HomeView::new(root, home_tiles, cx))
+        };
+        for (k, index) in LAUNCH_FIELDS.into_iter().enumerate() {
+            let input = home.read(cx).launch[k].clone();
             cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
                 this.input_event(index, event, window, cx)
             })
             .detach();
-            input
-        });
+        }
         let devices = {
             let root = cx.weak_entity();
             cx.new(|cx| devices::DevicesView::new(root, cx))
@@ -2963,7 +2961,6 @@ impl Root {
             screen: Screen::Connecting,
             inputs,
             code: Some(code),
-            home_inputs,
             focus: cx.focus_handle(),
             toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
             list_keys: toolbar_keys::ListKeys::default(),
@@ -3026,10 +3023,8 @@ impl Root {
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
             replace_moves: false,
-            notifications: home::Notifications::new(cx),
-            home_scroll: ScrollHandle::new(),
+            home,
             drawn_page: None,
-            home_tiles,
             tab_sort,
             graph: graph_panel::GraphPanel::new(!panel_flags.branches_folded),
             files: files_panel::Files::new(&panel_flags),
@@ -3078,21 +3073,38 @@ impl Root {
         self.selected_tab = kept.selected_tab.filter(|_| trial::PLUGIN_TABS);
     }
 
+    /// The field `index` in use: of those of a launch form, the home's while its form is open.
+    fn field<'a>(&'a self, index: usize, cx: &'a App) -> &'a Entity<TextInput> {
+        let form = LAUNCH_FIELDS.iter().position(|&field| field == index);
+        match (&self.screen, form) {
+            (Screen::Connected(live), Some(at)) if live.launcher_at(LaunchPlacement::Home).is_some() => {
+                &self.home.read(cx).launch[at]
+            }
+            _ => &self.inputs[index],
+        }
+    }
+
+    /// The fields of the launch form open.
+    fn launch_inputs<'a>(&'a self, cx: &'a App) -> launcher::LaunchInputs<'a> {
+        launcher::LaunchInputs(LAUNCH_FIELDS.map(|index| self.field(index, cx)))
+    }
+
     fn value(&self, index: usize, cx: &App) -> String {
-        self.inputs[index].read(cx).text().trim().to_owned()
+        self.field(index, cx).read(cx).text().trim().to_owned()
     }
 
     fn set_value(&self, index: usize, text: &str, cx: &mut Context<Self>) {
-        self.inputs[index].update(cx, |input, cx| input.set_text(text, cx));
+        let field = self.field(index, cx).clone();
+        field.update(cx, |input, cx| input.set_text(text, cx));
     }
 
     /// Whether the IME is converting in one of the fields: what it holds is not the text to send yet.
     fn composing(&self, fields: &[usize], cx: &App) -> bool {
-        fields.iter().any(|&i| self.inputs[i].read(cx).is_composing())
+        fields.iter().any(|&i| self.field(i, cx).read(cx).is_composing())
     }
 
     fn focus(&self, index: usize, cx: &App) -> FocusHandle {
-        self.inputs[index].read(cx).focus_handle(cx)
+        self.field(index, cx).read(cx).focus_handle(cx)
     }
 
     /// The characters typed in the boxes of the registration code.
@@ -3933,7 +3945,7 @@ impl Root {
                     return &[];
                 }
                 if let Some(launcher) = &live.launcher {
-                    return launcher::visible_fields(live, launcher, &self.inputs, cx);
+                    return launcher::visible_fields(live, launcher, self.launch_inputs(cx), cx);
                 }
                 if live.route == Route::JustChat {
                     // The name being changed too, unlike under an image, gives the keys to the Viewer.
@@ -6105,8 +6117,8 @@ impl Render for Root {
             && !self.clone_palette_focused(window, cx)
             // Not once the home is left: its controls, no longer drawn, keep the focus and get no key.
             && !(matches!(&self.screen, Screen::Connected(live) if home::home_shown(live))
-                && self.home_tiles.focused(window))
-            && !self.notifications.focused(window, cx)
+                && self.home.read(cx).tiles.focused(window))
+            && !self.home.read(cx).notifications.focused(window, cx)
             && !self.settings_page(cx).focused(window)
             && !self.screen_control_focused(window, cx)
             && !trial::plugin_views_focused(self, window, cx)
@@ -6177,7 +6189,6 @@ impl Render for Root {
             self.list_gone();
         }
         self.tab_sorting_frame(window, cx);
-        self.home_sorting_frame(window, cx);
         // Before the places the window is dragged by: on macOS they are the app's too.
         traffic_lights::lay(self, window);
         if let Screen::Connected(live) = &self.screen {
@@ -6192,6 +6203,9 @@ impl Render for Root {
             traffic_lights::new_page(tabs_first, told_over);
         }
         window_controls::new_page(cx);
+        if !matches!(&self.screen, Screen::Connected(live) if home::home_shown(live)) {
+            self.change_home(cx, home::HomeView::not_drawn);
+        }
         if !trial::settings_shown(self) {
             self.change_settings(cx, settings::Settings::not_drawn);
         }
@@ -6298,9 +6312,7 @@ impl Render for Root {
             (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
             (Route::Settings, _, _) => self.parts.screen(),
             (Route::Accounts, _, _) => self.parts.screen(),
-            (Route::Home | Route::Session { .. }, _, _) => {
-                home::render_home(live, self, main_width, window, cx).into_any_element()
-            }
+            (Route::Home | Route::Session { .. }, _, _) => self.parts.screen(),
         };
         let chat_stopped =
             just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
@@ -6391,7 +6403,7 @@ impl Render for Root {
             (None, Some(launcher)) => Some(launcher::render(
                 live,
                 launcher,
-                &self.inputs,
+                self.launch_inputs(cx),
                 &self.dialog_focus,
                 &self.parts.modal_motion,
                 self.sidebar.window_width,
@@ -7207,7 +7219,7 @@ impl Root {
             category,
         });
         let devices = self.devices.read(cx).page.scroll.clone();
-        for scroll in [&self.home_scroll, &devices, &self.settings_page(cx).scroll] {
+        for scroll in [&self.home.read(cx).scroll, &devices, &self.settings_page(cx).scroll] {
             scroll.set_offset(gpui::Point::default());
         }
         // Nor is the keyboard of a device used by touch up, until a field of the page is touched.
@@ -7217,6 +7229,7 @@ impl Root {
             for input in self.inputs.iter().chain([&device_name]).chain(add.iter()) {
                 input.update(cx, |input, _| input.set_touched(false));
             }
+            self.home_untouched(cx);
             self.settings_untouched(cx);
         }
     }
@@ -7548,7 +7561,7 @@ impl Root {
             return;
         };
         if placement == LaunchPlacement::Home {
-            self.home_scroll.set_offset(gpui::point(px(0.), px(0.)));
+            self.home.read(cx).scroll.set_offset(gpui::point(px(0.), px(0.)));
             if live.launcher_at(placement).is_some() {
                 cx.notify();
                 return;
@@ -7666,7 +7679,7 @@ impl Root {
         let own = self
             .visible_fields(cx)
             .iter()
-            .map(|&i| &self.inputs[i])
+            .map(|&i| self.field(i, cx))
             .chain(self.additional_fields(cx))
             .find(|field| field.read(cx).focus_handle(cx).is_focused(window))
             .or_else(|| self.dialog_focus.focused_repo_field(window, cx))
@@ -8201,34 +8214,41 @@ fn launch_placeholder(index: usize) -> Placeholder {
     }
 }
 
+/// What the fields of a launch form, `inputs`, say while empty, as gasho-web's: the name's who names a session started
+/// without one; the folder's and the repository's gasho-web's own; the clone's folder the name the repository gives.
+fn sync_launch_placeholders(live: &Live, launcher: Option<&Launcher>, inputs: launcher::LaunchInputs, cx: &mut App) {
+    let shown = launcher.and_then(|launcher| {
+        let machine = launcher::selected_machine(live, launcher)?;
+        Some(launcher::name_placeholder(
+            machine,
+            launcher.effective_agent(machine, live),
+        ))
+    });
+    let repo = inputs[CLONE_REPO].read(cx).text().trim().to_owned();
+    let placeholders: [(usize, Placeholder); 4] = match shown {
+        Some(name) => [
+            (LAUNCH_NAME, name.into()),
+            (FOLDER, Placeholder::Text(launcher::FOLDER_PLACEHOLDER)),
+            (CLONE_REPO, Placeholder::Text(launcher::REPO_PLACEHOLDER)),
+            (CLONE_AS, repo_folder_name(&repo).unwrap_or_default().into()),
+        ],
+        None => [LAUNCH_NAME, FOLDER, CLONE_REPO, CLONE_AS].map(|i| (i, launch_placeholder(i))),
+    };
+    for (i, placeholder) in placeholders {
+        inputs[i].update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+    }
+}
+
 /// Starting sessions.
 impl Root {
-    /// What the launch form's fields say while empty, as gasho-web's: the name's who names a session started without
-    /// one; the folder's and the repository's gasho-web's own; the clone's folder the name the repository gives.
+    /// What the fields of the launch form's dialog say while empty; the home's are its own ([`home::HomeView`]).
     pub(super) fn sync_launch_placeholders(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let shown = live.launcher.as_ref().and_then(|launcher| {
-            let machine = launcher::selected_machine(live, launcher)?;
-            Some(launcher::name_placeholder(
-                machine,
-                launcher.effective_agent(machine, live),
-            ))
-        });
-        let repo = self.inputs[CLONE_REPO].read(cx).text().trim().to_owned();
-        let placeholders: [(usize, Placeholder); 4] = match shown {
-            Some(name) => [
-                (LAUNCH_NAME, name.into()),
-                (FOLDER, Placeholder::Text(launcher::FOLDER_PLACEHOLDER)),
-                (CLONE_REPO, Placeholder::Text(launcher::REPO_PLACEHOLDER)),
-                (CLONE_AS, repo_folder_name(&repo).unwrap_or_default().into()),
-            ],
-            None => [LAUNCH_NAME, FOLDER, CLONE_REPO, CLONE_AS].map(|i| (i, launch_placeholder(i))),
-        };
-        for (i, placeholder) in placeholders {
-            self.inputs[i].update(cx, |input, cx| input.set_placeholder(placeholder, cx));
-        }
+        let launcher = live.launcher_at(LaunchPlacement::Modal);
+        let inputs = launcher::LaunchInputs(LAUNCH_FIELDS.map(|index| &self.inputs[index]));
+        sync_launch_placeholders(live, launcher, inputs, cx);
     }
 
     fn launcher_mut(&mut self) -> Option<&mut Launcher> {
@@ -8285,8 +8305,8 @@ impl Root {
         cx.notify();
     }
 
-    /// Puts the home's form away while a dialog is open over it, with what its fields hold: their fields stay with it,
-    /// and the dialog gets fields of its own.
+    /// Puts the home's form away while a dialog is open over it, with what its fields hold: they are its own, and the
+    /// dialog's start empty.
     pub(super) fn keep_home_launcher(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -8295,26 +8315,9 @@ impl Root {
             return;
         }
         live.home_kept = live.launcher.take();
-        self.swap_launch_fields();
         for i in LAUNCH_FIELDS {
             self.set_value(i, "", cx);
         }
-    }
-
-    /// The fields of the home's form in those of the launcher, and back.
-    fn swap_launch_fields(&mut self) {
-        for (k, &i) in LAUNCH_FIELDS.iter().enumerate() {
-            std::mem::swap(&mut self.inputs[i], &mut self.home_inputs[k]);
-        }
-    }
-
-    /// The fields the home's form is drawn with while it is kept under a dialog.
-    pub(super) fn kept_home_inputs(&self) -> Vec<Entity<TextInput>> {
-        let mut inputs = self.inputs.to_vec();
-        for (k, &i) in LAUNCH_FIELDS.iter().enumerate() {
-            inputs[i] = self.home_inputs[k].clone();
-        }
-        inputs
     }
 
     /// The home's form back, once the dialog over it has closed, while the home is still the screen: gone with it
@@ -8331,7 +8334,6 @@ impl Root {
             return;
         }
         live.launcher = kept;
-        self.swap_launch_fields();
         cx.notify();
     }
 
@@ -8368,10 +8370,14 @@ impl Root {
 
     /// A folder typed anew in the launcher: Claude Code's question for the one before goes.
     fn folder_typed(&mut self, cx: &mut Context<Self>) {
-        if let Some(launcher) = self.launcher_mut() {
+        if let Some(launcher) = self.launcher_mut()
+            && matches!(launcher.flow, LaunchFlow::NeedsTrust { .. })
+        {
             launcher.flow.cancel();
+            cx.notify();
         }
-        cx.notify();
+        // The tool open shows once a folder is typed: its button has its focus though the window's state is not drawn.
+        self.sync_dialog_focus(cx);
     }
 
     /// 「セッションを開く」 of a session that started with something to tell.
@@ -10417,7 +10423,6 @@ mod tests {
             screen: Screen::Connected(Box::new(live)),
             inputs,
             code: None,
-            home_inputs: LAUNCH_FIELDS.map(|index| cx.new(|cx| launch_field(index, cx))),
             focus: cx.focus_handle(),
             toolbar_focus: toolbar_keys::ToolbarFocus::new(cx),
             list_keys: toolbar_keys::ListKeys::default(),
@@ -10482,10 +10487,12 @@ mod tests {
             edge_focus: resize_edge::EdgeFocus::new(cx),
             auth_stops: tab_stops::Stops::default(),
             replace_moves: false,
-            notifications: home::Notifications::new(cx),
-            home_scroll: ScrollHandle::new(),
+            home: {
+                let root = cx.weak_entity();
+                let tiles = home::TileOrder::new(&[], cx);
+                cx.new(|cx| home::HomeView::new(root, tiles, cx))
+            },
             drawn_page: None,
-            home_tiles: home::TileOrder::new(&[], cx),
             tab_sort: session_tabs::TabSort::new(BTreeMap::new()),
             graph: graph_panel::GraphPanel::default(),
             files: files_panel::Files::default(),
@@ -12338,7 +12345,7 @@ mod tests {
                     unreachable!()
                 };
                 let launcher = live.launcher.as_ref().unwrap();
-                let stops = launcher::stops(live, launcher, &root.inputs, cx);
+                let stops = launcher::stops(live, launcher, root.launch_inputs(cx), cx);
                 assert!(stops.contains(&(dialogs::Stop::Control(dialogs::Control::Launch), true)));
                 assert!(
                     !stops
@@ -12363,7 +12370,7 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!()
                     };
-                    launcher::stops(live, live.launcher.as_ref().unwrap(), &root.inputs, cx)
+                    launcher::stops(live, live.launcher.as_ref().unwrap(), root.launch_inputs(cx), cx)
                 };
                 assert_eq!(
                     order(root, cx),

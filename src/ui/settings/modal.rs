@@ -103,6 +103,7 @@ impl Root {
             for input in &self.inputs {
                 input.update(cx, |input, _| input.set_touched(false));
             }
+            self.home_untouched(cx);
             self.settings_untouched(cx);
         }
     }

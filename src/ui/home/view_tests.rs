@@ -20,17 +20,17 @@ use super::tile_sort_tests::config_file;
 use super::*;
 
 /// What the home keeps of its tiles.
-fn tiles<'a>(root: &'a Root, _: &'a App) -> &'a TileOrder {
-    &root.home_tiles
+fn tiles<'a>(root: &Root, cx: &'a App) -> &'a TileOrder {
+    &root.home.read(cx).tiles
 }
 
-fn scroll(root: &Root, _: &App) -> ScrollHandle {
-    root.home_scroll.clone()
+fn scroll(root: &Root, cx: &App) -> ScrollHandle {
+    root.home.read(cx).scroll.clone()
 }
 
 /// The field `index` of the home's form, while it is open.
-fn form_field(root: &Root, index: usize, _: &App) -> Entity<TextInput> {
-    root.inputs[index].clone()
+fn form_field(root: &Root, index: usize, cx: &App) -> Entity<TextInput> {
+    root.home.read(cx).launch_inputs()[index].clone()
 }
 
 /// The home of a working server that starts sessions in /a or /b, with 11 sessions of Gasho's: high enough that all of
