@@ -395,6 +395,20 @@ fn a_column_that_cannot_be_made_of_the_others_leaves_them_to_be_read() {
     }
 }
 
+// SQLite says of these names that there is no such column, where it is asked for them in SQL.
+#[test]
+fn a_column_made_of_the_others_is_read_whatever_its_name() {
+    let bytes = database(r#"CREATE TABLE t (n, "true" AS (n > 1), zzzz AS (n + 1)); INSERT INTO t VALUES (1), (2);"#);
+    let bytes = put_as(bytes, b"zzzz", b"\x96\xbc\x91O");
+    for (sort, made) in [
+        (None, [["0", "1"], ["2", "3"]]),
+        (Sort::pressed(Sort::pressed(None, 1), 1), [["1", "0"], ["3", "2"]]),
+    ] {
+        let table = rows(&bytes, 0, sort, 0);
+        assert_eq!([texts(&table, 1), texts(&table, 2)], made);
+    }
+}
+
 // SQLite counts the rows by an index that is smaller than the table.
 #[test]
 fn a_broken_index_leaves_the_rows_to_be_read() {
