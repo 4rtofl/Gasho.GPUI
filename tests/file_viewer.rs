@@ -503,6 +503,66 @@ fn japanese_and_a_table_are_drawn_of_a_docx_and_of_a_doc() {
     }
 }
 
+// Linux has none of Word's fonts of symbols, and Windows not all of them without Office: a letter would be drawn for each.
+#[test]
+fn a_symbol_and_a_bullet_of_a_docx_are_drawn_on_every_machine() {
+    let drawn = |bullet: &str, paragraph: &str| {
+        let namespace = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
+        let body = format!("<w:document {namespace}><w:body><w:p>{paragraph}</w:p></w:body></w:document>");
+        let list = format!(
+            r#"<w:numbering {namespace}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>
+            <w:numFmt w:val="bullet"/><w:lvlText w:val="&#x{bullet};"/><w:rPr><w:rFonts w:ascii="Wingdings"
+            w:hAnsi="Wingdings"/><w:sz w:val="80"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId
+            w:val="0"/></w:num></w:numbering>"#
+        );
+        let mut file = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, part) in [("word/document.xml", body), ("word/numbering.xml", list)] {
+            file.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            file.write_all(part.as_bytes()).unwrap();
+        }
+        let (mut drawer, opened) = Drawer::open_as("docx", &file.finish().unwrap().into_inner());
+        assert_eq!(opened["Made"].as_array().map(Vec::len), Some(1), "{opened}");
+        drawer.answer();
+        let page = drawer.draw(0, 2., [0, 0, 1000, 1000]).concat();
+        drawer.close();
+        page
+    };
+    let run = |fonts: &str, said: &str| {
+        drawn(
+            "F06C",
+            &format!(r#"<w:r><w:rPr>{fonts}<w:sz w:val="80"/></w:rPr>{said}</w:r>"#),
+        )
+    };
+    let symbol = |font: &str, place: &str| run("", &format!(r#"<w:sym w:font="{font}" w:char="{place}"/>"#));
+    let letter = |letter: &str| {
+        let none = r#"<w:rFonts w:ascii="No Such Font" w:hAnsi="No Such Font"/>"#;
+        run(none, &format!("<w:t>{letter}</w:t>"))
+    };
+    // A bell, for which the app's font draws a square.
+    let square = symbol("Wingdings", "F025");
+    // ●, ☑ and ✓.
+    for (font, place, its_letter) in [
+        ("Wingdings", "F06C", "l"),
+        ("Wingdings 2", "F052", "R"),
+        ("Wingdings", "F0FC", "ü"),
+    ] {
+        let drawn = symbol(font, place);
+        assert!(dark(&drawn) > 200, "{} dark pixels for {place} of {font}", dark(&drawn));
+        assert!(drawn != letter(its_letter), "{its_letter} for {place} of {font}");
+        assert!(drawn != square, "a square for {place} of {font}");
+    }
+    let listed = |bullet: &str| {
+        drawn(
+            bullet,
+            r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>.</w:t></w:r>"#,
+        )
+    };
+    let bullet = listed("F06C");
+    // An l has less than 500, 40 points large.
+    assert!(dark(&bullet) > 1200, "{} dark pixels for ●", dark(&bullet));
+    assert!(bullet != listed("F025"), "a square for ●");
+}
+
 // Conditions 3 and 4.
 #[test]
 fn a_word_file_that_does_not_open_is_told_why() {
@@ -520,7 +580,10 @@ fn a_word_file_that_does_not_open_is_told_why() {
     // The version of the format, after what tells that it is of Word.
     let mut of_word_95 = doc.to_vec();
     of_word_95[at(b"\xEC\xA5\x01\x01") + 2..][..2].copy_from_slice(&[0x68, 0]);
-    let files: [(&str, &[u8], &str); 15] = [
+    // Of Word 2, with what tells that it has a password.
+    let mut locked_of_word_2 = vec![b' '; 512];
+    locked_of_word_2[..12].copy_from_slice(b"\xDB\xA5\x2D\0\0\0\x09\x04\0\0\0\x01");
+    let files: [(&str, &[u8], &str); 16] = [
         ("docx", locked_docx, locked),
         ("doc", include_bytes!("fixtures/word/locked.doc"), locked),
         ("docx", b"", empty),
@@ -538,6 +601,7 @@ fn a_word_file_that_does_not_open_is_told_why() {
         ("doc", &without_table, broken),
         ("doc", &of_word_95, word_95),
         ("doc", &of_word_95[..18_000], broken),
+        ("doc", &locked_of_word_2, locked),
     ];
     for (format, file, why) in files {
         let (drawer, opened) = Drawer::open_as(format, file);

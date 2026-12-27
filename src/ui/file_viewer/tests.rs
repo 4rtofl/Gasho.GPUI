@@ -8,6 +8,7 @@
 
 use std::path::Path;
 
+use super::super::fonts::GEN_INTERFACE_JP_FILES;
 use super::formats::{Contents, Format, Reads, kind};
 use super::local::{downloads_of, is_program, keep, keep_in, local_name, place_among, sweep};
 use super::{MAX_BYTES, TOO_LARGE, format_for, too_large};
@@ -364,7 +365,7 @@ fn said(body: &str) -> Vec<String> {
 #[test]
 fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
     let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/plain.doc")).unwrap();
-    let body = super::doc::body(&document);
+    let body = super::doc::body(&document, false);
     assert_eq!(
         said(&body),
         [
@@ -393,7 +394,7 @@ fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
 #[test]
 fn a_doc_has_its_numbers_its_ruby_its_symbols_and_its_pages_as_word_shows_them() {
     let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/japanese.doc")).unwrap();
-    let body = super::doc::body(&document);
+    let body = super::doc::body(&document, false);
     assert_eq!(
         said(&body),
         [
@@ -444,9 +445,9 @@ fn a_doc_has_its_numbers_its_ruby_its_symbols_and_its_pages_as_word_shows_them()
 /// What Word writes in a doc and LibreOffice, which wrote those of `tests/fixtures/word`, does not.
 mod doc {
     use docboss_model::{
-        AbstractNumbering, Block, Break, Document, Drawing, Field, GroupMember, Inline, Level, Media, NumberFormat,
-        NumberingInstance, NumberingRef, Paragraph, Revision, RevisionKind, Run, RunContent, RunProperties, Section,
-        SectionBreak, Table, TableCell, TableRow, VerticalAlign, VerticalMerge,
+        AbstractNumbering, Block, Break, Document, Drawing, Field, GroupMember, Hyperlink, Inline, Level, Media,
+        NumberFormat, NumberingInstance, NumberingRef, Paragraph, Revision, RevisionKind, Run, RunContent,
+        RunProperties, Section, SectionBreak, Table, TableCell, TableRow, VerticalAlign, VerticalMerge,
     };
 
     use super::super::doc::body;
@@ -480,7 +481,7 @@ mod doc {
             section.blocks = blocks;
             document.sections.push(section);
         }
-        body(&document)
+        body(&document, false)
     }
 
     /// The level `level` of a list, with `text` before each of its paragraphs: the number, in the format `format`, where
@@ -527,7 +528,7 @@ mod doc {
             blocks,
             ..Section::default()
         });
-        body(&document)
+        body(&document, false)
     }
 
     /// `said` in a run of these properties.
@@ -741,6 +742,8 @@ mod doc {
             ("Wingdings", 0xF083, "③"),
             ("Symbol", 0xF061, "α"),
             ("Symbol", 0xF0A3, "≤"),
+            ("Wingdings 2", 0xF052, "☑"),
+            ("Webdings", 0xF061, "✓"),
         ] {
             let symbol = RunContent::Symbol {
                 font: Some(font.into()),
@@ -750,7 +753,7 @@ mod doc {
             assert_eq!(said(&body), [drawn], "{character:X} of {font}");
         }
         // The upper part of a tall bracket, and a font whose symbols no other has.
-        for (font, character) in [("Symbol", "F0E9"), ("Webdings", "F061")] {
+        for (font, character) in [("Symbol", "F0E9"), ("Webdings", "F021")] {
             let symbol = RunContent::Symbol {
                 font: Some(font.into()),
                 char: u32::from_str_radix(character, 16).unwrap(),
@@ -767,7 +770,8 @@ mod doc {
             ("Wingdings", "▪", "□"),
             ("Wingdings", "•", "▪"),
             ("Symbol", "•", "•"),
-            ("Webdings", "\u{F061}", "•"),
+            ("Webdings", "\u{F061}", "✓"),
+            ("Webdings", "\u{F021}", "•"),
             ("ＭＳ 明朝", "・", "・"),
             // As Word 95 has them.
             ("Wingdings", "§", "▪"),
@@ -796,6 +800,15 @@ mod doc {
             let body = body_of(vec![vec![paragraph(vec![text_of(properties, text)])]]);
             assert_eq!(said(&body), [drawn], "{text} of {font}");
         }
+        // Word 95 opens in other languages alone.
+        let mut document = Document::default();
+        let mut properties = RunProperties::default();
+        properties.fonts.ascii = Some("Symbol".into());
+        document.sections.push(Section {
+            blocks: vec![paragraph(vec![text_of(properties, "3\u{A0}´\u{A0}5")])],
+            ..Section::default()
+        });
+        assert_eq!(said(&body(&document, true)), ["3\u{A0}×\u{A0}5"]);
         // No number, but what is written in its place.
         let body = listed(
             vec![level(0, NumberFormat::None, "注）")],
@@ -835,7 +848,7 @@ mod doc {
     fn a_doc_of_pictures_alone_is_said_to_have_no_text() {
         let mut document = Document::default();
         document.sections.push(Section::default());
-        assert!(word::body_of(&document).is_ok(), "nothing is in it, as in Word");
+        assert!(word::body_of(&document, false).is_ok(), "nothing is in it, as in Word");
         document.media.push(Media {
             name: "media/image1.png".into(),
             content_type: "image/png".into(),
@@ -843,9 +856,9 @@ mod doc {
         });
         let why =
             "ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。";
-        assert_eq!(word::body_of(&document), Err(why));
+        assert_eq!(word::body_of(&document, false), Err(why));
         document.sections[0].blocks = vec![paragraph(vec![text("図 1")])];
-        assert!(word::body_of(&document).is_ok());
+        assert!(word::body_of(&document, false).is_ok());
     }
 
     #[test]
@@ -899,6 +912,21 @@ mod doc {
         ]]);
         assert_eq!(body.matches("<w:p>").count(), 3, "with the empty one: {body}");
         assert_eq!(said(&body), ["前", "後"]);
+        // As a line of a table of contents that was made again.
+        let link = Inline::Hyperlink(Hyperlink {
+            inlines: vec![deleted.clone()],
+            ..Hyperlink::default()
+        });
+        let page = Inline::Field(Field {
+            instruction: "PAGEREF _Toc1".into(),
+            result: vec![deleted.clone()],
+        });
+        let mut line = item(1, 0, "");
+        line.inlines = vec![link, page];
+        let levels = vec![level(0, NumberFormat::Decimal, "%1.")];
+        let body = listed(levels, vec![instance(1)], vec![line, item(1, 0, "残した")]);
+        assert_eq!(said(&body), ["1.残した"]);
+        assert_eq!(body.matches("<w:p>").count(), 1, "{body}");
         // A cell has one paragraph at least.
         let mut only = table(&[1000], &[&[(1000, "")]]);
         if let Block::Table(table) = &mut only {
@@ -938,19 +966,85 @@ mod doc {
     }
 }
 
-// The machine's own font of that name has characters the app's has not, as ☑: docxide-pdf looks in no other after it.
+fn family_of(font: &[u8]) -> String {
+    let face = ttf_parser::Face::parse(font, 0).unwrap();
+    let mut names = face.names().into_iter();
+    let family = names.find(|name| name.name_id == ttf_parser::name_id::FAMILY);
+    family.unwrap().to_string().unwrap()
+}
+
+// The machine's own fonts of those names have characters the app's has not, as ☑: docxide-pdf takes the app's before
+// them.
 #[test]
-fn the_app_s_font_takes_the_name_of_the_last_one_looked_for_only_where_there_is_none() {
+fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
     let folder = std::env::temp_dir().join(format!("gasho-last-resort-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
+    let within = folder.join("truetype");
+    std::fs::create_dir_all(&within).unwrap();
     let folders = [folder.join("none"), folder.clone()];
-    assert_eq!(super::office::last_resort(&folders).len(), 2, "regular and bold");
-    for file in ["Arial Unicode.ttf", "ARIALUNI.TTF"] {
-        std::fs::write(folder.join(file), "").unwrap();
-        assert!(super::office::last_resort(&folders).is_empty(), "{file}");
-        std::fs::remove_file(folder.join(file)).unwrap();
+    let families = || -> Vec<String> {
+        let fonts = super::office::last_resort(&folders);
+        fonts.iter().map(|font| family_of(font)).collect()
+    };
+    let all = [
+        // Regular and bold.
+        "Arial Unicode MS",
+        "Arial Unicode MS",
+        "Symbol",
+        "Wingdings",
+        "Wingdings 2",
+        "Wingdings 3",
+        "Webdings",
+    ];
+    assert_eq!(families(), all);
+    for (file, family) in [
+        ("Arial Unicode.ttf", "Arial Unicode MS"),
+        ("ARIALUNI.TTF", "Arial Unicode MS"),
+        ("Symbol.ttf", "Symbol"),
+        ("Wingdings.ttf", "Wingdings"),
+        ("wingding.ttf", "Wingdings"),
+        ("Wingdings 2.ttf", "Wingdings 2"),
+        ("WINGDNG2.TTF", "Wingdings 2"),
+        ("WINGDNG3.TTF", "Wingdings 3"),
+        ("webdings.ttf", "Webdings"),
+    ] {
+        for folder in [&folder, &within] {
+            std::fs::write(folder.join(file), "").unwrap();
+            let others: Vec<&str> = all.into_iter().filter(|other| *other != family).collect();
+            assert_eq!(families(), others, "{file}");
+            std::fs::remove_file(folder.join(file)).unwrap();
+        }
     }
-    std::fs::remove_dir(&folder).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+// docxide-pdf would take the letter at the same place of another font.
+#[test]
+fn the_app_s_font_has_its_symbols_where_a_font_of_symbols_has_them() {
+    let own = ttf_parser::Face::parse(GEN_INTERFACE_JP_FILES[0], 0).unwrap();
+    let fonts = super::office::last_resort(&[]);
+    for (family, place, drawn) in [
+        ("Symbol", '\u{F061}', Some('α')),
+        ("Symbol", 'a', Some('α')),
+        ("Symbol", '\u{F0B7}', Some('•')),
+        ("Wingdings", '\u{F06C}', Some('●')),
+        ("Wingdings", '§', Some('▪')),
+        ("Wingdings", '\u{F0D8}', Some('►')),
+        // The app's font has no ☑, and □ would be one that is not checked.
+        ("Wingdings", '\u{F0FE}', Some('✓')),
+        ("Wingdings 2", '\u{F052}', Some('✓')),
+        ("Wingdings 2", '\u{F0A3}', Some('□')),
+        ("Wingdings 3", '\u{F07D}', Some('▶')),
+        ("Webdings", '\u{F061}', Some('✓')),
+        // A bell and a spider. It draws a square for one that no font has.
+        ("Wingdings", '\u{F025}', None),
+        ("Wingdings", '%', None),
+        ("Webdings", '\u{F021}', None),
+    ] {
+        let font = fonts.iter().find(|font| family_of(font) == family).unwrap();
+        let glyph = ttf_parser::Face::parse(font, 0).unwrap().glyph_index(place);
+        let its = drawn.map(|drawn| own.glyph_index(drawn).unwrap());
+        assert_eq!(glyph, its, "{place:?} of {family}");
+    }
 }
 
 /// What reads a file apart from the app: conditions 5, 6 and 7. The app itself, started to read one, is tried in
