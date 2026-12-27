@@ -14,6 +14,7 @@ mod messages;
 mod movie;
 mod mp4;
 mod picture;
+mod place;
 mod reading;
 mod serve;
 mod source;
@@ -51,6 +52,7 @@ use super::reader::Failure;
 use super::{FileViewer, Remote, Stage};
 
 pub(in crate::ui) use self::cover::{Covers, card};
+pub(in crate::ui) use self::place::Placed;
 pub(super) use self::serve::serve;
 pub(super) use self::source::Parts;
 
@@ -447,19 +449,18 @@ impl VideoPane {
 
     /// Shows the picture there is to show at `now`, or has the sound wait for it: whether it looks another way.
     fn go_on(&mut self, now: Instant) -> bool {
+        let mut playback = lock(&self.playback);
         // Only the device says that it failed: the pictures go on without it.
-        let no_device = lock(&self.playback).failed.take();
-        if let Some(why) = no_device {
+        if let Some(why) = playback.failed.take() {
             self.mute = Some(format!("音を出せません。{why}").into());
-            let mut playback = lock(&self.playback);
             // From what was heard last: the device had yet to play the rest of what it was given.
             let at = playback.at();
             playback.seek(at);
             playback.playing = at < playback.length();
             drop(playback);
             self.output = Some(Output::silent(self.playback.clone()));
+            playback = lock(&self.playback);
         }
-        let mut playback = lock(&self.playback);
         let at = playback.at();
         while (self.ready.front()).is_some_and(|next| next.at <= at + SAME) {
             self.shown = self.ready.pop_front();
@@ -910,7 +911,8 @@ impl Root {
         pane.look_closer();
         let changed = pane.go_on(now);
         pane.start_work(cx);
-        let goes_on = lock(&pane.playback).playing || pane.waits.is_some();
+        // As it was drawn: the device may have ended since, which is to be drawn too.
+        let goes_on = pane.drawn.as_ref().is_some_and(|look| look.playing) || pane.waits.is_some();
         if changed {
             self.redraw_overlays(cx);
         }

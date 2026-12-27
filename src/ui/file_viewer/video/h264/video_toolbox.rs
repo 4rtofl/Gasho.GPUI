@@ -174,7 +174,8 @@ type Made = Mutex<Vec<Decoded>>;
 
 pub(super) struct Hardware {
     format: Held,
-    /// Made again once the OS takes it back, as when the computer sleeps.
+    /// Made again where the pictures do not go on from the last, and once the OS takes it back, as when the computer
+    /// sleeps.
     session: Option<Session>,
     /// Nothing came of the last sample: each has its picture as it is decoded.
     lost: bool,
@@ -318,7 +319,9 @@ impl Decoder for Hardware {
         Ok(())
     }
 
+    // A key picture may not have it forget those before, which others after it would then be made from.
     fn reset(&mut self) -> Result<(), String> {
+        self.session = None;
         Ok(())
     }
 

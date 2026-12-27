@@ -37,8 +37,8 @@ use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gasho_gpui::state::TranscriptBlock;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels, Rgba,
-    SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
+    AnyElement, App, Canvas, Context, Div, Entity, FontWeight, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels,
+    Rgba, ScrollHandle, SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, is_text_name, kind};
@@ -55,7 +55,7 @@ use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
 use super::{Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, trial, window_controls};
 
-pub(super) use self::video::card as video_card;
+pub(super) use self::video::{Placed, card as video_card};
 
 /// The largest file whose contents are read whole, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
@@ -318,12 +318,26 @@ pub(super) fn takes_full_screen(detail: &Detail) -> bool {
 
 /// The videos of the conversation that could not be read, gasho-hub or the working server being away, are read again.
 pub(super) fn forget_failed_covers(detail: &mut Detail) {
-    detail.file_viewing.covers.forget_failed();
+    // As high as their pictures again, they leave the latest entries in view when they were.
+    if detail.file_viewing.covers.forget_failed() && detail.near_end() {
+        detail.scroll_to_bottom();
+    }
 }
 
 /// Those read already of the videos `block` sends.
 pub(super) fn read_videos<'a>(detail: &'a Detail, block: &'a TranscriptBlock) -> impl Iterator<Item = &'a str> {
     detail.file_viewing.covers.asked_for(block)
+}
+
+/// Goes before the box `scroll` scrolls the conversation in, for what is read there to stay where it is as a video over it
+/// takes more room or less.
+pub(super) fn hold_under_videos(detail: &Detail, scroll: &ScrollHandle) -> Canvas<()> {
+    detail.file_viewing.covers.hold(scroll)
+}
+
+/// `files`, which has the videos sent as `key`.
+pub(super) fn place_videos(detail: &Detail, key: &str, files: impl IntoElement) -> Placed {
+    detail.file_viewing.covers.place(key, files)
 }
 
 /// The video at `path` was sent again, perhaps changed.

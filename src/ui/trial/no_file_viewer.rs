@@ -5,7 +5,10 @@
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
 use gasho_gpui::state::TranscriptBlock;
-use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, Size, Window};
+use gpui::{
+    AnyElement, App, Canvas, Context, Entity, InteractiveElement, IntoElement, Keystroke, Pixels, ScrollHandle, Size,
+    Window,
+};
 
 use super::super::tab_stops::Stop;
 use super::super::{Detail, Root};
@@ -65,6 +68,14 @@ pub(in crate::ui) fn video_card(
     _: &Context<Root>,
 ) -> Option<AnyElement> {
     None
+}
+
+pub(in crate::ui) fn hold_under_videos(_: &Detail, _: &ScrollHandle) -> Option<Canvas<()>> {
+    None
+}
+
+pub(in crate::ui) fn place_videos<E: IntoElement>(_: &Detail, _key: &str, files: E) -> E {
+    files
 }
 
 pub(in crate::ui) fn file_viewer(

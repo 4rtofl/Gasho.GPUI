@@ -12,9 +12,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gasho_gpui::attachment::remote_file_name;
 use gasho_gpui::state::{SentFileKind, TranscriptBlock};
-use gpui::{AnyElement, Context, ObjectFit, SharedString, Task, div, img, prelude::*, px, rgba};
+use gpui::{AnyElement, Canvas, Context, ObjectFit, ScrollHandle, SharedString, Task, div, img, prelude::*, px, rgba};
 
-use super::super::super::detail::{Layout, prepend_anchor, row_ids};
 use super::super::super::focus_ring::FocusRingExt;
 use super::super::super::icons::icon;
 use super::super::super::tab_stops::{BUTTON_KEYS, act};
@@ -23,6 +22,7 @@ use super::super::super::{Detail, Root, Screen, tooltip};
 use super::super::formats::Format;
 use super::super::player_controls::told;
 use super::Opening;
+use super::place::{Placed, Places};
 use super::reading::{Picture, Why};
 
 /// The box the pictures are made for: the largest they are drawn in, on a screen of two pixels to one.
@@ -44,6 +44,7 @@ pub(in crate::ui) struct Covers {
     /// Set as the session closes, and as the one being read is sent again, to stop what reads it; it also tells what
     /// was read for these from what was for another session's.
     pub(super) stop: Arc<AtomicBool>,
+    places: Places,
 }
 
 enum Cover {
@@ -66,10 +67,24 @@ impl Drop for Covers {
 }
 
 impl Covers {
-    /// Those that could not be read because gasho-hub or the working server was away are read again, once asked for.
-    pub(in crate::ui) fn forget_failed(&mut self) {
+    /// Those that could not be read because gasho-hub or the working server was away are read again, once asked for:
+    /// whether there are some.
+    pub(in crate::ui) fn forget_failed(&mut self) -> bool {
+        let before = self.covers.len();
         self.covers.retain(|_, cover| !matches!(cover, Cover::Failed));
         self.again = self.reading.is_some();
+        self.covers.len() < before
+    }
+
+    /// Goes before the box `scroll` scrolls the conversation in: what is read there stays where it is as a video over it
+    /// takes more room or less.
+    pub(in crate::ui) fn hold(&self, scroll: &ScrollHandle) -> Canvas<()> {
+        self.places.hold(scroll)
+    }
+
+    /// `files`, which has the videos sent as `key`.
+    pub(in crate::ui) fn place(&self, key: &str, files: impl IntoElement) -> Placed {
+        self.places.place(key, files)
     }
 
     /// Those asked for already of the videos `block` sends.
@@ -179,11 +194,7 @@ impl Root {
 
     /// Keeps what the video at `path` was read into, unless the session was closed since, and reads the next.
     fn cover_read(&mut self, stop: &Arc<AtomicBool>, path: &str, cover: Cover, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &mut self.screen else {
-            return;
-        };
-        let layout = Layout::of(live);
-        let Some(detail) = &mut live.detail else {
+        let Some(detail) = self.detail_mut() else {
             return;
         };
         let covers = &mut detail.file_viewing.covers;
@@ -194,14 +205,10 @@ impl Root {
             covers.waiting.push(path.to_owned());
             return self.read_next_cover(cx);
         }
-        // The file it stays is not as high as it was: the latest entries stay in view when they were, and else what is.
-        let as_high = matches!(cover, Cover::Read { .. });
+        // The file it stays is not as high as it was: the latest entries stay in view when they were.
         covers.covers.insert(path.to_owned(), cover);
         if detail.near_end() {
             detail.scroll_to_bottom();
-        } else if !as_high && detail.prepend_anchor.get().is_none() {
-            let rows = row_ids(&detail.transcript.entries, layout);
-            (detail.prepend_anchor).set(prepend_anchor(&detail.scroll, &rows, &rows, 0));
         }
         self.redraw_conversation(cx);
         self.read_next_cover(cx);

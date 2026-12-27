@@ -53,7 +53,7 @@ use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
 use super::tooltip;
-use super::trial::{OpenFile, opens_file, video_card};
+use super::trial::{OpenFile, hold_under_videos, opens_file, place_videos, video_card};
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
     composer, footer, reply_card, session_pages, session_tabs,
@@ -1373,6 +1373,7 @@ fn render_transcript(
         // Before the transcript: its prepaint scrolls the transcript before the transcript is placed in the frame.
         .child(glide_frames(detail.glide.clone(), detail.scroll.clone()))
         .child(detail.text_picks.autoscroll_frames(detail.scroll.clone()))
+        .children(hold_under_videos(detail, &detail.scroll))
         .child(rows)
         .child(render_sent_prompts(
             grouped.sent.clone(),
@@ -3738,32 +3739,39 @@ pub(super) fn render_sent(
                     .children(shown.iter().enumerate().map(|(i, f)| picture(i, f, true))),
             )
         })
-        .children(videos)
-        .when(!chips.is_empty(), |b| {
-            b.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .children(chips.iter().enumerate().map(|(i, file)| {
-                        let press = match file.kind {
-                            _ if !online => None,
-                            SentFileKind::Image => open(&file.path).map(ChipPress::Open),
-                            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
-                                Some(open) => ChipPress::File(open),
-                                None => ChipPress::Save {
-                                    saving: detail
-                                        .saving_file
-                                        .as_ref()
-                                        .map(|(_, p)| p.as_str() == file.path.as_str()),
-                                },
-                            }),
-                        };
-                        let id = format!("{key}-file-{i}");
-                        let stop = detail.stops.stop(id.clone(), cx);
-                        file_chip((&id, &stop), file, press, scale, cx)
-                    })),
-            )
+        .when(!videos.is_empty() || !chips.is_empty(), |b| {
+            let files = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(videos)
+                .when(!chips.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .children(chips.iter().enumerate().map(|(i, file)| {
+                                let press = match file.kind {
+                                    _ if !online => None,
+                                    SentFileKind::Image => open(&file.path).map(ChipPress::Open),
+                                    _ => Some(match opens_file(&file.path, file_name(&file.path)) {
+                                        Some(open) => ChipPress::File(open),
+                                        None => ChipPress::Save {
+                                            saving: detail
+                                                .saving_file
+                                                .as_ref()
+                                                .map(|(_, p)| p.as_str() == file.path.as_str()),
+                                        },
+                                    }),
+                                };
+                                let id = format!("{key}-file-{i}");
+                                let stop = detail.stops.stop(id.clone(), cx);
+                                file_chip((&id, &stop), file, press, scale, cx)
+                            })),
+                    )
+                });
+            b.child(place_videos(detail, key, files))
         })
         .when_some(sent.caption.clone().filter(|c| !c.trim().is_empty()), |b, caption| {
             b.child(

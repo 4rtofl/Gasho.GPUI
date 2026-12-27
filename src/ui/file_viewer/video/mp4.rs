@@ -105,15 +105,13 @@ fn pixel_of(track: &Track, mp4: &Mp4) -> f64 {
 }
 
 /// The tracks of `mp4` that are of `handler` and have something in them. One all of which was taken out tells that it takes
-/// no time, as do all of those of a file in fragments.
+/// no time, as may any of a file in fragments.
 fn tracks(mp4: &Mp4, handler: [u8; 4]) -> impl Iterator<Item = &Track> {
-    let of_handler = move || {
-        (mp4.tracks().values())
-            .filter(move |track| track.trak(mp4).mdia.hdlr.handler_type.value == handler && !track.samples.is_empty())
-    };
     let takes_time = move |track: &Track| track.trak(mp4).tkhd.duration > 0;
-    let some_do = of_handler().any(takes_time);
-    of_handler().filter(move |track| !some_do || takes_time(track))
+    let told = mp4.moofs.is_empty() && mp4.tracks().values().any(takes_time);
+    (mp4.tracks().values())
+        .filter(move |track| track.trak(mp4).mdia.hdlr.handler_type.value == handler && !track.samples.is_empty())
+        .filter(move |track| !told || takes_time(track))
 }
 
 /// What decodes the pictures coded in `way`.

@@ -5,7 +5,10 @@
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
 use gasho_gpui::state::TranscriptBlock;
-use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, Size, Window};
+use gpui::{
+    AnyElement, App, Canvas, Context, Entity, InteractiveElement, IntoElement, Keystroke, Pixels, ScrollHandle, Size,
+    Window,
+};
 
 use super::super::tab_stops::Stop;
 use super::super::{Detail, Root, file_viewer as viewer};
@@ -96,6 +99,16 @@ pub(in crate::ui) fn video_card(
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
     viewer::video_card(detail, id, path, height, scale, cx)
+}
+
+/// What is read under one stays where it is as it takes more room or less: this goes before the box `scroll` scrolls…
+pub(in crate::ui) fn hold_under_videos(detail: &Detail, scroll: &ScrollHandle) -> Option<Canvas<()>> {
+    Some(viewer::hold_under_videos(detail, scroll))
+}
+
+/// …and this around `files`, which has those sent as `key`.
+pub(in crate::ui) fn place_videos(detail: &Detail, key: &str, files: impl IntoElement) -> viewer::Placed {
+    viewer::place_videos(detail, key, files)
 }
 
 pub(in crate::ui) fn file_viewer(
