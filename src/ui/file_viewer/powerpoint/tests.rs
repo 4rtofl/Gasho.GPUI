@@ -33,6 +33,18 @@ fn put(package: &mut OpcPackage, part: &str, from: &str, to: &str) {
     package.set_part(part, xml.replace(from, to).into_bytes());
 }
 
+/// Makes the text on the second slide of `package` one in a place that its layout has for it, with `properties` and `style`.
+fn in_a_place(package: &mut OpcPackage, properties: &str, style: &str) {
+    let slide = "/ppt/slides/slide2.xml";
+    let place = r#"<p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr>"#;
+    put(package, slide, r#"<p:cNvSpPr txBox="1"/><p:nvPr/>"#, place);
+    put(package, slide, "<a:spAutoFit/>", "");
+    let shape = format!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name=""/>{place}</p:nvSpPr><p:spPr/><p:txBody><a:bodyPr>{properties}</a:bodyPr><a:lstStyle>{style}</a:lstStyle><a:p/></p:txBody></p:sp></p:spTree>"#
+    );
+    put(package, "/ppt/slideLayouts/slideLayout7.xml", "</p:spTree>", &shape);
+}
+
 /// What `made` gives on a machine that has `fonts` alone.
 fn on_machine<T>(fonts: &[Vec<u8>], made: impl FnOnce(office::Fonts) -> T) -> T {
     static MACHINES: AtomicUsize = AtomicUsize::new(0);
@@ -434,19 +446,73 @@ fn what_is_after_a_tab_is_in_a_column() {
     };
     assert!(has_ink(&underlined, 100..148, 126..134) && !has_ink(&plain, 100..148, 126..134));
 
-    // Where there is less than an inch, and where the text would be made smaller until it is as wide as its place.
+    // Where there is less than an inch: a line that ends at the side of its place, and one that goes on.
     let narrow = drawn(1., ["635000", "square"], [r#"sz="1000""#, "A\tB"]);
     assert!(has_ink(&narrow, 100..112, 110..150), "on another line");
-    let [is, its] = ["normAutofit", "noAutofit"].map(|fit| {
+    let run = [r#"sz="4000""#, "A\tB"];
+    assert!(drawn(1., ["635000", "none"], run) == drawn(1., as_it_is, run));
+
+    // What is in a place of its layout's has the stops of that, or of the master: each is told apart from the others.
+    let in_place = |of_layout: &str, of_master: &str, own: &str| {
         let deck = deck_after(|package| {
-            let slide = "/ppt/slides/slide2.xml";
-            put(package, slide, r#"cx="3810000""#, r#"cx="635000""#);
-            put(package, slide, "<a:spAutoFit/>", &format!("<a:{fit}/>"));
-            put(package, slide, r#"sz="20000""#, r#"sz="4000""#);
-            put(package, slide, "日", "A\tB");
+            in_a_place(package, "", &format!("<a:lvl1pPr{of_layout}/>"));
+            put(
+                package,
+                "/ppt/slideMasters/slideMaster1.xml",
+                r#" defTabSz="457200""#,
+                of_master,
+            );
+            let text = r#"<a:p><a:r><a:rPr sz="20000"/><a:t>日"#;
+            let tabs = format!(r#"<a:p><a:pPr{own}/><a:r><a:rPr sz="4000"/><a:t>A{0}{0}B"#, '\t');
+            put(package, "/ppt/slides/slide2.xml", text, &tabs);
         });
         pixels(pdf_on_machine(&[], deck), 1)
-    });
+    };
+    let [half, inch] = [r#" defTabSz="457200""#, r#" defTabSz="914400""#];
+    let its = in_place("", &half, &inch);
+    assert!(its != in_place("", &half, ""));
+    assert!(its == in_place(&inch, &half, ""));
+    assert!(its == in_place("", &inch, ""));
+}
+
+// PowerPoint makes a text smaller as it is typed, and then tells how much smaller. python-pptx and PptxGenJS leave that to it.
+#[test]
+fn a_text_that_its_place_has_no_room_for_goes_out_of_it() {
+    let drawn = |of_layout: &str, own: &str| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            in_a_place(package, of_layout, "");
+            put(package, slide, r#"bIns="0">"#, &format!(r#"bIns="0">{own}"#));
+            put(package, slide, "日", "日日");
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let its = drawn("<a:noAutofit/>", "");
+    for [of_layout, own] in [["<a:normAutofit/>", ""], ["<a:noAutofit/>", "<a:normAutofit/>"]] {
+        assert!(drawn(of_layout, own) == its, "{of_layout}{own}");
+    }
+    for told in [r#"fontScale="50000""#, r#"lnSpcReduction="20000""#] {
+        assert!(drawn("", &format!("<a:normAutofit {told}/>")) != its, "{told}");
+    }
+}
+
+#[test]
+fn a_list_that_the_layout_numbers_is_numbered_as_any_other() {
+    let number = r#"<a:buAutoNum type="circleNumDbPlain"/>"#;
+    let with = |style: &str, own: &str| {
+        deck_after(|package| {
+            in_a_place(package, "", style);
+            let run = r#"<a:r><a:rPr sz="4000"/><a:t>日</a:t></a:r>"#;
+            let text = r#"<a:p><a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r></a:p>"#;
+            let paragraphs = [run, "<a:br/>", "", run].map(|its| format!("<a:p>{own}{its}</a:p>"));
+            put(package, "/ppt/slides/slide2.xml", text, &paragraphs.concat());
+        })
+    };
+    let of_layout = with(&format!("<a:lvl1pPr>{number}</a:lvl1pPr>"), "");
+    let own = with("", &format!("<a:pPr>{number}</a:pPr>"));
+    let xml = rewritten(&of_layout);
+    assert!(xml.contains('②') && !xml.contains('③'), "{xml}");
+    let [is, its] = [of_layout, own].map(|deck| pixels(pdf_on_machine(&[], deck), 1));
     assert!(is == its);
 }
 
@@ -464,6 +530,15 @@ fn a_line_with_nothing_in_it_is_as_high_as_its_break_is() {
     let tab = a.replace('A', "\t");
     assert!(its == third(&paragraph(&[a, &high, &tab, &high, a])));
 
+    // What is under a tab alone is as far down as what is under a text.
+    let under = |text: &str| -> Vec<[u8; 4]> {
+        let run = format!(r#"<a:r><a:rPr sz="4000" u="sng"/><a:t>{text}</a:t></a:r>"#);
+        let pixels = paragraph(&[a, &high, &run]);
+        pixels.chunks(960).flat_map(|row| row[126..134].to_vec()).collect()
+    };
+    assert!(under("\t") == under("A\t"));
+    assert!(under("\t").iter().any(|pixel| pixel[1] < 128));
+
     // The second line is 12 high, so that the third is 60 below the first.
     let pixels = paragraph(&[a, &high, &low, a]);
     let line = |from: usize| pixels[from * 960..][..40 * 960].as_flattened();
@@ -477,6 +552,12 @@ fn a_line_with_nothing_in_it_is_as_high_as_its_break_is() {
     let pixels = drawn_with(&nothing);
     assert!(third(&pixels) == its);
     assert!(pixels[..190 * 960].iter().all(|pixel| *pixel == pixels[0]));
+
+    // A bullet is as what is first in its paragraph is.
+    let green = r#"<a:br><a:rPr sz="4000"><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></a:rPr></a:br>"#;
+    let pixels = paragraph(&[r#"<a:pPr><a:buChar char="■"/></a:pPr>"#, green, a]);
+    let is_green = |pixel: &[u8; 4]| pixel[1] > 200 && pixel[0].max(pixel[2]) < 60;
+    assert!(pixels.iter().any(is_green));
 }
 
 // python-pptx leaves a text without its language, and an Office in Japanese has Japanese for that of any text.

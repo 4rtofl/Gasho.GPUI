@@ -494,6 +494,7 @@ fn picture_behind(package: &mut OpcPackage, part: &str, background: Node) -> Opt
 
 #[cfg(test)]
 mod tests {
+    use super::super::xml::edited;
     use super::*;
 
     #[test]
@@ -533,11 +534,43 @@ mod tests {
         let xml = format!("<txBody>{}</txBody>", paragraphs.concat());
         let document = Document::parse(&xml).unwrap();
         let mut edits = Edits::new();
-        numbers(&xml, document.root_element(), &mut edits);
+        numbers(&xml, document.root_element(), &[], &mut edits);
         let bullets: Vec<&str> = edits.iter().map(|(_, bullet)| bullet.as_str()).collect();
         assert_eq!(
             bullets,
             ["1.", "2.", "5.", "6.", "1."].map(|number| format!(r#"<buChar char="{number}"/>"#))
+        );
+    }
+
+    #[test]
+    fn a_number_that_a_style_gives_is_where_a_bullet_is_told() {
+        let paragraph = |properties: &str| format!("<p>{properties}<r><t>one</t></r></p>");
+        let style = r#"<lstStyle><lvl1pPr><buAutoNum type="arabicPeriod"/></lvl1pPr></lstStyle>"#;
+        let with = |properties: [&str; 6]| {
+            let paragraphs = properties.map(paragraph).concat();
+            format!("<sp><txBody>{style}{paragraphs}</txBody></sp>")
+        };
+        let xml = with([
+            "",
+            r#"<pPr lvl="0"/>"#,
+            "<pPr><spcBef/><buFont/></pPr>",
+            "<pPr><buFont/><tabLst/><defRPr/></pPr>",
+            "<pPr></pPr>",
+            "<pPr><buNone/></pPr>",
+        ]);
+        let document = Document::parse(&xml).unwrap();
+        let mut edits = Edits::new();
+        numbers(&xml, child(document.root_element(), "txBody").unwrap(), &[], &mut edits);
+        assert_eq!(
+            edited(&xml, edits),
+            with([
+                r#"<pPr><buChar char="1."/></pPr>"#,
+                r#"<pPr lvl="0"><buChar char="2."/></pPr>"#,
+                r#"<pPr><spcBef/><buFont/><buChar char="3."/></pPr>"#,
+                r#"<pPr><buFont/><buChar char="4."/><tabLst/><defRPr/></pPr>"#,
+                r#"<pPr><buChar char="5."/></pPr>"#,
+                "<pPr><buNone/></pPr>",
+            ])
         );
     }
 }
