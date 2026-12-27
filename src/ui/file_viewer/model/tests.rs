@@ -1243,6 +1243,14 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
         let quarters = Drawn::new(&model, View::FRONT).quarters();
         assert_eq!(quarters, [first, GREEN, BLUE, WHITE], "{name}");
     }
+    // On what is black, the picture of its color tells all the same what is cut out of it.
+    let glb = sheets_of(&cut_out(2, |x| x == 0), |_, document| {
+        document["materials"][0]["alphaMode"] = json!("MASK");
+        document["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = json!([0, 0, 0, 1]);
+        document["materials"][0]["emissiveFactor"] = json!([0, 1, 0]);
+    });
+    let quarters = Drawn::new(&model("glb", &glb), View::FRONT).quarters();
+    assert_eq!(quarters, [GREEN, BLUE, GREEN, BLUE]);
     // Alone on what has a color of its own, here nearly black.
     let model = red_sheet(|_, document| {
         document["materials"][0] = json!({
@@ -1272,6 +1280,28 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
         "{:?}",
         drawn.at(135, 50)
     );
+}
+
+// Condition 4: as a pattern on a wall, on the same corners as it.
+#[test]
+fn of_two_surfaces_in_one_place_the_one_laid_on_the_other_is_seen() {
+    for (mode, nodes, hides, seen) in [
+        ("OPAQUE", [0, 1], 1., BLUE),
+        ("OPAQUE", [1, 0], 1., RED),
+        ("MASK", [0, 1], 1., BLUE),
+        ("BLEND", [0, 1], 1., BLUE),
+        ("BLEND", [1, 0], 1., BLUE),
+        ("BLEND", [1, 0], 0.8, BLUE),
+    ] {
+        let model = red_sheet(|_, document| {
+            document["scenes"][0]["nodes"] = json!(nodes);
+            document["nodes"][1]["translation"] = document["nodes"][0]["translation"].clone();
+            document["materials"][1]["alphaMode"] = json!(mode);
+            document["materials"][1]["pbrMetallicRoughness"]["baseColorFactor"] = json!([0, 0, 1, hides]);
+        });
+        let quarters = Drawn::new(&model, View::FRONT).quarters();
+        assert_eq!(quarters, [seen; 4], "{mode} {nodes:?} {hides}");
+    }
 }
 
 // Condition 4: whichever is first in the file.
