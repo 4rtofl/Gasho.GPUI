@@ -3221,6 +3221,26 @@ mod window {
         assert_eq!(at(&root, cx), "the panel's", "for its folder");
     }
 
+    // Tab looked for the link where it had been, and passed by the next code, too far to be drawn.
+    #[test]
+    fn tab_passes_by_no_code_once_the_link_that_had_the_keys_is_gone() {
+        let hub = hub(&[]);
+        let long: Vec<_> = (1..=200).map(|i| format!("{i} 行目")).collect();
+        let long = markdown(&long.join("\n\n"));
+        let run = |source| code(Some(1), source, printed("1\n"));
+        let told = |what| cells_of(&[run("a"), markdown(what), long.clone(), run("b"), run("c")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = notebook_session(&mut app, &hub, json!([]));
+        read_in_panel(&root, cx, "a.ipynb", &told("[売上](https://a.example)"));
+        let codes = [(); 3].map(|()| tab_until(&root, cx, |at| at.ends_with("-code")));
+        tab_until(&root, cx, |at| at.contains("-link-"));
+        read_in_panel(&root, cx, "a.ipynb", &told("売上"));
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "the panel's");
+        let now = [(); 3].map(|()| tab_until(&root, cx, |at| at.ends_with("-code")));
+        assert_eq!(now, codes);
+    }
+
     // Only what is near the view is drawn, and Tab goes to what is drawn alone: a long result ended it.
     #[test]
     fn tab_goes_through_all_the_code_of_a_long_notebook_and_brings_it_into_view() {

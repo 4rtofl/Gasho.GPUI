@@ -1968,6 +1968,20 @@ mod tests {
         assert_eq!(laid.place(top, px(250.)), PADDING + 300.);
     }
 
+    // At 125%, as on Windows, the parts are of no whole height: what was rounded away of each came to more than a pixel over
+    // so many, and the notebook went on scrolling by itself.
+    #[test]
+    fn what_is_at_the_top_of_a_long_notebook_stays_there_on_a_screen_of_any_scale() {
+        let mut laid = Laid::new(4000);
+        laid.heights = (0..4000).map(|i| (33 + i * i % 997) as f32 / 1.25).collect();
+        assert!(laid.laid_out(px(500.), true));
+        for y in (1..=8).map(|n| n as f32 * 200_000.) {
+            let top = laid.at(y).expect("a part is there");
+            let moved = laid.place(top, px(500.)) - y;
+            assert!(moved.abs() < 0.5, "{y}: {moved}");
+        }
+    }
+
     // All of a long notebook laid out at each step would hold up the drag of the window's edge.
     #[test]
     fn all_the_parts_are_laid_out_again_only_once_the_width_no_longer_changes() {

@@ -222,6 +222,9 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
         "<div>\n売上\n</div>",
         "<img src=\"a.png\">\n",
         "<style>b {}</style>\n<div>売上</div>",
+        // Marks of an empty list in Markdown, and texts in HTML.
+        "<div>-</div>",
+        "<table>\n<tr><td>1.</td></tr>\n</table>",
         // Of these, line breaks, spaces, a link or a table are left, and nothing is in them.
         "<a href=\"b\"><img src=\"a.png\"/></a>\n<a href=\"d\"><img src=\"c.png\"/></a>",
         "<img src=\"a.png\"> &nbsp; <img src=\"b.png\">",
@@ -242,6 +245,7 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
         "<style>\nh1 > b { color: red }\n</style>",
         "<br>&nbsp;\n<br>",
         "<div>&emsp;&#160;</div>",
+        "<div>\n    &nbsp; &#xA0;\n</div>",
         "[//]: # (<img src=\"a.png\">)",
         "",
     ] {
