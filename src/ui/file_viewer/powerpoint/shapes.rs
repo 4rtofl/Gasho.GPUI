@@ -4,12 +4,12 @@
 
 //! The shapes that rpptx does not draw as a slide has them (`rewrites.rs`): those whose looks are told where their layout has
 //! a place for them, those with parts that have a fill or a line alone, those with nothing to draw, pictures with a fill
-//! behind them, and the ends of thin lines.
+//! behind them, the ends of thin lines, and dashes with round ends.
 
 use std::fmt::Write;
 
 use oxml_drawing::geometry::{CT_PresetGeometry2D, EvaluatedPathCommand};
-use oxml_layout::{Path, PathCommand, Point, PositionedElement};
+use oxml_layout::{LineCap, Path, PathCommand, PathElement, Point, PositionedElement, Stroke};
 use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
 use rpptx_layout::{ResolvedGeometry, ResolvedShape};
@@ -414,6 +414,12 @@ pub(super) fn of_text(shape: Node, [width, height]: [f64; 2]) -> [f64; 2] {
 pub(super) fn put_right(shape: &ResolvedShape, elements: &mut Vec<PositionedElement>) {
     /// The width that those of a thinner line are for.
     const LEAST: f64 = 2.;
+    for its in elements.iter_mut() {
+        if let PositionedElement::Path(PathElement { stroke: Some(line), .. }) = its {
+            shorten(line);
+        }
+    }
+
     let has_ends = shape.head_end.is_some() || shape.tail_end.is_some();
     let Some(line) = shape.line.as_ref().filter(|_| has_ends) else {
         return;
@@ -444,6 +450,20 @@ pub(super) fn put_right(shape: &ResolvedShape, elements: &mut Vec<PositionedElem
         }
         !goes_around
     });
+}
+
+/// Makes the dashes of `line` as much shorter as its round or square ends make each of them longer: PowerPoint has those in
+/// its dashes, and the gaps between them would be filled.
+fn shorten(line: &mut Stroke) {
+    if line.cap == LineCap::Butt {
+        return;
+    }
+    for [dash, gap] in line.dash.iter_mut().flat_map(|its| its.as_chunks_mut::<2>().0) {
+        // One with no length may go without its ends.
+        let by = *dash - (*dash - line.width).max(line.width / 100.);
+        *dash -= by;
+        *gap += by;
+    }
 }
 
 /// Makes the end of a line that `path` draws that many `times` as large, from its tip.
