@@ -6,6 +6,7 @@
 //! same, or nearly so: most gradients, the picture that a theme has behind its slides, a diagram, a chart, a bullet in a
 //! font of symbols, a hyphen that ends no line, the height of a line that a break leaves empty (`powerpoint.rs`).
 
+use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::fmt::Write;
 use std::ops::Range;
@@ -45,58 +46,68 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
             edits
         });
     }
-    for part in slides.iter().chain(&parts_of(package, &STYLES)) {
-        let styles = styles_of(package, part);
-        let styles = parsed(&styles);
-        edit(package, part, |_, xml, document| {
-            let mut edits = Edits::new();
-            for node in document.descendants().filter(Node::is_element) {
-                // rpptx has it as the one that spreads the last line of a paragraph too.
-                let thai = node.attribute_node("algn").filter(|its| its.value() == "thaiDist");
-                edits.extend(thai.map(|its| (its.range_value(), "just".to_owned())));
-                match node.tag_name().name() {
-                    "gradFill" => gradient(xml, node, &mut edits),
-                    "blipFill" if node.parent().is_some_and(|its| is(its, "fillStyleLst")) => {
-                        let prefix = prefix(xml, node);
-                        let color =
-                            format!(r#"<{prefix}solidFill><{prefix}schemeClr val="phClr"/></{prefix}solidFill>"#);
-                        edits.push((node.range(), color));
-                    }
-                    "buChar" => bullet(node, &mut edits),
-                    // One that is a picture.
-                    "buBlip" => edits.push((node.range(), format!(r#"<{}buChar char="•"/>"#, prefix(xml, node)))),
-                    // PowerPoint makes a text smaller as it is typed, and tells by how much: one that does not tell is as
-                    // large as it was written. rpptx would make that smaller until its place has room for it.
-                    "normAutofit"
-                        if !["fontScale", "lnSpcReduction"]
-                            .iter()
-                            .any(|its| node.has_attribute(*its)) =>
-                    {
-                        edits.push((node.range(), format!("<{}noAutofit/>", prefix(xml, node))));
-                    }
-                    "txBody" => numbers(xml, node, &styles, &mut edits),
-                    "p" => empty_lines(xml, node, &mut edits),
-                    "r" | "fld" => run(node, &mut edits),
-                    _ => {}
-                }
-            }
-            edits
-        });
+    // A text may have its style from what its part is made after, from the closest to it on, and then from the deck. Many
+    // slides are made after the same.
+    let decks = parts_of(package, &[".main+xml"]);
+    let others = parts_of(package, &STYLES);
+    let mut alike = BTreeMap::<Vec<String>, Vec<&String>>::new();
+    for part in slides.iter().chain(&others) {
+        let after = from_theme(package, part).into_iter().skip(1);
+        let after = after.chain(decks.iter().cloned()).collect();
+        alike.entry(after).or_default().push(part);
     }
-    for part in &slides {
-        let styles = styles_of(package, part);
-        let styles = parsed(&styles);
-        edit(package, part, |_, _, document| {
-            let texts = document.descendants().filter(|node| is(*node, "t"));
-            let texts = texts.filter_map(|its| its.first_child().filter(Node::is_text));
-            texts.filter_map(|its| characters(its, &styles)).collect()
-        });
+    for (after, parts) in alike {
+        let styles: Vec<String> = after.iter().filter_map(|its| text(package, its)).collect();
+        let styles: Vec<Document> = styles.iter().filter_map(|its| Document::parse(its).ok()).collect();
+        for part in parts {
+            edit(package, part, |_, xml, document| looks(xml, document, &styles));
+            edit(package, part, |_, _, document| {
+                let texts = document.descendants().filter(|node| is(*node, "t"));
+                let texts = texts.filter_map(|its| its.first_child().filter(Node::is_text));
+                texts.filter_map(|its| characters(its, &styles)).collect()
+            });
+        }
     }
-    for part in &parts_of(package, &[".main+xml"]) {
+    for part in &decks {
         edit(package, part, |_, xml, document| {
             Edits::from_iter(direction(xml, document))
         });
     }
+}
+
+/// What to write in `document`, a part with texts that may have their style from `styles`, for it to look the same.
+fn looks(xml: &str, document: &Document, styles: &[Document]) -> Edits {
+    let mut edits = Edits::new();
+    for node in document.descendants().filter(Node::is_element) {
+        // rpptx has it as the one that spreads the last line of a paragraph too.
+        let thai = node.attribute_node("algn").filter(|its| its.value() == "thaiDist");
+        edits.extend(thai.map(|its| (its.range_value(), "just".to_owned())));
+        match node.tag_name().name() {
+            "gradFill" => gradient(xml, node, &mut edits),
+            "blipFill" if node.parent().is_some_and(|its| is(its, "fillStyleLst")) => {
+                let prefix = prefix(xml, node);
+                let color = format!(r#"<{prefix}solidFill><{prefix}schemeClr val="phClr"/></{prefix}solidFill>"#);
+                edits.push((node.range(), color));
+            }
+            "buChar" => bullet(node, &mut edits),
+            // One that is a picture.
+            "buBlip" => edits.push((node.range(), format!(r#"<{}buChar char="•"/>"#, prefix(xml, node)))),
+            // PowerPoint makes a text smaller as it is typed, and tells by how much: one that does not tell is as
+            // large as it was written. rpptx would make that smaller until its place has room for it.
+            "normAutofit"
+                if !["fontScale", "lnSpcReduction"]
+                    .iter()
+                    .any(|its| node.has_attribute(*its)) =>
+            {
+                edits.push((node.range(), format!("<{}noAutofit/>", prefix(xml, node))));
+            }
+            "txBody" => numbers(xml, node, styles, &mut edits),
+            "p" => empty_lines(xml, node, &mut edits),
+            "r" | "fld" => run(node, &mut edits),
+            _ => {}
+        }
+    }
+    edits
 }
 
 /// Writes a file that PowerPoint saved as 「Strict Open XML」 as it writes any other: the two differ in what they call their
@@ -258,18 +269,6 @@ fn characters(said: Node, styles: &[Document]) -> Option<(Range<usize>, String)>
         its = its.replace('\t', &String::from_iter(['\t'].into_iter().chain(digits)));
     }
     Some((said.range(), escaped(&its)))
-}
-
-/// What the parts that `part` is made after say, from the closest to it on, and then the deck: a text in it may have its
-/// style from each of them.
-fn styles_of(package: &OpcPackage, part: &str) -> Vec<String> {
-    let after = from_theme(package, part).into_iter().skip(1);
-    let after = after.chain(parts_of(package, &[".main+xml"]));
-    after.filter_map(|its| text(package, &its)).collect()
-}
-
-fn parsed(styles: &[String]) -> Vec<Document<'_>> {
-    styles.iter().filter_map(|its| Document::parse(its).ok()).collect()
 }
 
 /// The first that `its` gives of the properties that `paragraph` has: its own, those of the shape it is in, and those of
