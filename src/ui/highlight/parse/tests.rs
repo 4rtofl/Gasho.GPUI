@@ -246,6 +246,23 @@ fn the_tags_in_a_javascript_are_read_as_tags_and_the_code_after_them_as_code() {
     }
 }
 
+#[test]
+fn a_swift_function_with_no_body_leaves_what_comes_after_it_its_colors() {
+    let code = "protocol Store {\n    func load() -> Item\n    /// Saves it.\n    func save(_ item: Item)\n    \
+        func all()\n        async -> Int\n}\nstruct Memory {\n}\n";
+    let colors = read(named("swift"), code);
+    for (piece, is) in [
+        ("load", Kind::Function),
+        ("/// Saves it.", Kind::Comment),
+        ("save", Kind::Function),
+        ("all", Kind::Function),
+        ("Int", Kind::Type),
+        ("struct", Kind::Keyword),
+    ] {
+        assert_eq!(kind(&colors, piece), Some(is), "{piece}");
+    }
+}
+
 // A Markdown file's code has the line breaks of the file.
 #[test]
 fn a_code_of_windows_line_breaks_has_the_colors_it_has_without() {
