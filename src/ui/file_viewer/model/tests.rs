@@ -16,8 +16,10 @@ use serde_json::{Value, json};
 
 use super::super::formats::{Contents, Format};
 use super::draw::{Depths, Frame, View, draw};
-use super::glb::thinned;
-use super::{BROKEN, EMPTY, Look, Model, PLAIN, Paint, Shape, UNPAINTED, dot, has_surface, minus};
+use super::glb::{fit, thinned};
+use super::{
+    BROKEN, EMPTY, Hides, Look, Model, PLAIN, Paint, Picture, Pixels, Shape, UNPAINTED, dot, has_surface, minus,
+};
 
 const WIDTH: usize = 200;
 const HEIGHT: usize = 100;
@@ -976,6 +978,14 @@ fn what_a_picture_has_nothing_of_is_seen_through_however_small_it_is_drawn() {
         let red: u32 = (70..130).map(|x| u32::from(narrow.at(x, 50)[0])).sum();
         assert!((35..58).contains(&(red / 60)), "{mode}: {red}");
     }
+    // Without a mode, what it tells of how much it hides counts for nothing: all of its colors are seen, here a quarter
+    // of the red and black.
+    let whole = Drawn::new(&model("glb", &glb_sheets(&cut_out(512, |x| x % 4 == 0))), View::FRONT);
+    let [red, _, blue, hides] = whole.at(100, 50);
+    assert!(
+        (65..85).contains(&red) && blue < 40 && hides == 255,
+        "{red} {blue} {hides}"
+    );
 }
 
 // Condition 4: a color is an amount of light, and a file has more than one way to tell it.
@@ -1093,6 +1103,22 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
             seen.contains(&red) && red == green && green == blue,
             "beside {beside:?}, {in_a_picture}: {red} {green} {blue}"
         );
+    }
+    // Of a picture, or of colors at its corners, it is as they are.
+    for told in ["in a picture", "at its corners"] {
+        let glb = sheets_of(&png(), |lists, document| {
+            for at in 0..2 {
+                document["materials"][at] = json!({"extensions": {"KHR_materials_unlit": {}}});
+            }
+            if told == "in a picture" {
+                document["materials"][0]["pbrMetallicRoughness"] = json!({"baseColorTexture": {"index": 0}});
+            } else {
+                let colors = lists.floats(&[[1f32, 0., 0.]; 4]);
+                document["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"] = json!(colors);
+            }
+        });
+        let [red, green, blue, _] = Drawn::new(&model("glb", &glb), View::FRONT).at(81, 40);
+        assert!(red > 245 && green < 10 && blue < 10, "{told}: {red} {green} {blue}");
     }
     // Glass, whatever its color says of how much it hides, which counts for nothing without `alphaMode`. Where a picture
     // tells which of it is glass, none is taken for it.
@@ -1358,6 +1384,22 @@ fn a_picture_is_as_fine_as_it_was_and_its_pixels_run_together_where_it_is_seen_s
     assert_eq!((read.width, read.height), (3, 2));
     let grays: Vec<u8> = read.colors.iter().map(|color| color[0]).collect();
     assert_eq!(grays, [0, 3, 6, 30, 33, 36]);
+
+    // One there is no room to keep is kept smaller. What is cut out of it is as before: of a line of one pixel, less than
+    // half would be left.
+    for (hides, seen) in [(Hides::From(0.5), 255), (Hides::Partly, 127)] {
+        let line = [[0; 4], [255, 0, 0, 255], [0; 4], [0; 4]];
+        let mut pictures = [Picture {
+            whole: Pixels {
+                width: 4,
+                height: 2,
+                colors: line.repeat(2),
+            },
+            halves: Default::default(),
+        }];
+        fit(&mut pictures, &[(0, hides)], 2);
+        assert_eq!(pictures[0].whole.colors, [[255, 0, 0, seen], [0; 4]], "{hides:?}");
+    }
 
     let squares = model("glb", &glb_sheets(&gray(512, |x, y| (x + y) % 2 == 0)));
     let drawn = Drawn::new(&squares, View::FRONT);
