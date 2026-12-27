@@ -312,15 +312,18 @@ fn rows(db: &Connection, ask: Ask) -> rusqlite::Result<Table> {
 }
 
 /// The places of those among `columns` that are made of the others, and cannot be in the rows `from` tells: by a
-/// function SQLite does not have here, or of a value it is not for, as a text that is no JSON. `SELECT *` would answer
-/// none of the others either.
+/// function SQLite does not have here, or of a value it is not for, as a text that is no JSON. `SELECT *` answers none
+/// of the others then: of a table it reads, there are none.
 fn unmade(db: &Connection, columns: &[(Column, bool)], from: &str) -> Vec<usize> {
-    let cannot_be = |places: &[usize]| {
-        let names: Vec<_> = places.iter().map(|&place| quoted(&columns[place].0.name)).collect();
-        // Asked for the most of each, SQLite makes them all.
-        let most: Vec<_> = names.iter().map(|name| format!("max({name})")).collect();
-        let select = format!("SELECT {} FROM (SELECT {} {from})", most.join(", "), names.join(", "));
-        match db.query_row(&select, [], |_| Ok(())) {
+    let cannot_be = |listed: &str| {
+        let read = db
+            .prepare(&format!("SELECT {listed} {from}"))
+            .and_then(|mut statement| {
+                let mut rows = statement.query([])?;
+                while rows.next()?.is_some() {}
+                Ok(())
+            });
+        match read {
             // A table that is broken is told by another.
             Err(Error::SqliteFailure(error, _) | Error::SqlInputError { error, .. }) => {
                 error.extended_code.get() == ffi::SQLITE_ERROR
@@ -328,12 +331,11 @@ fn unmade(db: &Connection, columns: &[(Column, bool)], from: &str) -> Vec<usize>
             _ => false,
         }
     };
-    let mut made: Vec<_> = (0..columns.len()).filter(|&place| columns[place].1).collect();
-    if made.is_empty() || !cannot_be(&made) {
+    if !columns.iter().any(|(_, made)| *made) || !cannot_be("*") {
         return Vec::new();
     }
-    made.retain(|&place| cannot_be(&[place]));
-    made
+    let unmade = (columns.iter().enumerate()).filter(|(_, (column, made))| *made && cannot_be(&quoted(&column.name)));
+    unmade.map(|(place, _)| place).collect()
 }
 
 /// What the column at `place` goes by in [`order`].
