@@ -1006,11 +1006,15 @@ mod window {
         cx.simulate_resize(size(px(740.), px(600.)));
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer"));
+        let viewing =
+            |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().unwrap().viewing_now.clone());
+        let file = viewing(cx);
 
         root.update(cx, |root, cx| root.run_sidebar_command(cx));
         redraw(&root, cx);
         assert!(root.read_with(cx, |root, _| root.sidebar.drawer));
         assert!(!drawn(cx, "file-viewer"));
+        assert!(!Rc::ptr_eq(&file, &viewing(cx)), "what is opened next is another");
         press_and_let_go(&root, cx, "escape");
         assert!(!root.read_with(cx, |root, _| root.sidebar.drawer));
     }
