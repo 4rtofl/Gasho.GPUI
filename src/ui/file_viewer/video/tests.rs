@@ -7,6 +7,8 @@
 //! app has its process read them, by a thread; and on Linux, played in Gasho Canary's window through a gasho-hub of the
 //! test's own.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -33,6 +35,12 @@ const CUT: &[u8] = include_bytes!("../../../../tests/fixtures/video/cut.mp4");
 /// Its first second is in the tables at its start too, the pictures and the sound of each fragment are by turns, and it
 /// has a list of edits: as what records a screen writes it.
 const RUNS: &[u8] = include_bytes!("../../../../tests/fixtures/video/runs.mp4");
+/// Two put together without being coded again: a second of red of one, then the last second, of blue, of another that is
+/// wider and whose sound has two sides and 44,100 frames a second. Each has its tone in its second half, and the first
+/// second of the other, of green, is in it all the same: its list of edits leaves it out.
+const JOINED: &[u8] = include_bytes!("../../../../tests/fixtures/video/joined.mp4");
+/// The same, but that its pictures are H.264.
+const JOINED_H264: &[u8] = include_bytes!("../../../../tests/fixtures/video/joined-h264.mp4");
 /// A red picture, with no sound, which does not tell how long it is.
 const ONE: &[u8] = include_bytes!("../../../../tests/fixtures/video/one.webm");
 const VIDEOS: [(&str, &[u8]); 8] = [
@@ -219,6 +227,55 @@ fn a_video_cut_without_being_coded_again_starts_and_ends_where_it_was_cut() {
     let sound = reading.sound(0).unwrap();
     let heard = sound.iter().position(|side| side.unsigned_abs() > 1500).unwrap() / 2;
     assert!((23_500..24_800).contains(&heard), "from the frame {heard}");
+}
+
+// As QuickTime Player leaves one that another was added to, or that something was taken out of: the pictures of the other
+// were not shown, and its sound was played at another speed.
+#[test]
+fn a_video_put_together_without_being_coded_again_shows_and_plays_each_of_its_parts() {
+    for (name, video) in [("joined.mp4", JOINED), ("joined-h264.mp4", JOINED_H264)] {
+        let Some((mut reading, facts)) = played(name, read(video)) else {
+            continue;
+        };
+        assert!(near(facts.length, 2.), "{name}: {} s", facts.length);
+        let mut next = 0.;
+        let mut shown = reading.picture(Some(0.), 0., WITHIN).unwrap();
+        while let Some(picture) = shown {
+            assert!(near(picture.at, next), "{name}: {} for {next}", picture.at);
+            let of = if next < 0.95 { ("red", 160) } else { ("blue", 240) };
+            assert_eq!((color(&picture), picture.image.size(0).width.0), of, "{name} at {next}");
+            next += 0.1;
+            shown = reading.picture(None, 0., WITHIN).unwrap();
+        }
+        assert!(near(next, 2.), "{name} ends at {next}");
+        for (at, shown, of) in [
+            (1.55, 1.5, "blue"),
+            (0.55, 0.5, "red"),
+            (1., 1., "blue"),
+            (9., 1.9, "blue"),
+        ] {
+            let picture = reading.picture(Some(at), 0., WITHIN).unwrap().expect("a picture");
+            assert!(near(picture.at, shown), "{name} at {at}: {}", picture.at);
+            assert_eq!(color(&picture), of, "{name} at {at}");
+        }
+
+        let last = reading.sound(1).unwrap();
+        let sound = [reading.sound(0).unwrap(), last].concat();
+        assert_eq!(sound.len(), 2 * 2 * 48_000, "{name}");
+        for (half, heard) in [false, true, false, true].into_iter().enumerate() {
+            // Its left, away from where it starts and ends.
+            let from = 24_000 * half + 2400;
+            let left: Vec<i16> = sound.iter().copied().step_by(2).skip(from).take(19_200).collect();
+            let waves = left.windows(2).filter(|two| two[0] < 0 && two[1] >= 0).count();
+            let loudest = left.iter().map(|side| side.unsigned_abs()).max().unwrap();
+            if heard {
+                assert!((174..=178).contains(&waves), "{name}: {half}: {waves} waves");
+                assert!((2500..6500).contains(&loudest), "{name}: {half}: {loudest}");
+            } else {
+                assert!(loudest < 500, "{name}: {half}: {loudest}");
+            }
+        }
+    }
 }
 
 /// The boxes of the mp4 `video`, each whole.
@@ -683,27 +740,49 @@ fn a_picture_is_as_wide_as_the_file_tells_and_not_as_it_is_coded() {
     }
 }
 
-/// A hundred pictures of a second, of which every fiftieth needs no other, by a decoder that cannot decode the sixth nor
-/// the one after sixty, nor what needs them.
+/// `count` pictures of a second, of which the first of every `apart` needs no other, by a decoder that cannot decode the
+/// sixth nor the one after sixty, nor what needs them.
 struct Damaged {
-    next: usize,
+    count: usize,
+    apart: usize,
+    /// Whether it says that it cannot. What VideoToolbox does shows nothing, and is not said.
+    says: bool,
+    /// How many of them were taken.
+    taken: Rc<Cell<usize>>,
     lost: bool,
+}
+
+impl Damaged {
+    /// The pictures, and how many of them are taken.
+    fn pictures(count: usize, apart: usize, says: bool) -> (Pictures, Rc<Cell<usize>>) {
+        let taken = Rc::new(Cell::new(0));
+        let damaged = || {
+            Box::new(Self {
+                count,
+                apart,
+                says,
+                taken: taken.clone(),
+                lost: false,
+            })
+        };
+        (Pictures::new(damaged(), damaged()), taken)
+    }
 }
 
 impl Samples for Damaged {
     fn go_to(&mut self, _: f64) -> Result<(), String> {
-        self.next = 0;
+        self.taken.set(0);
         Ok(())
     }
 
     fn next(&mut self) -> Option<Sample> {
-        let i = self.next;
-        self.next += 1;
-        (i < 100).then(|| Sample {
+        let i = self.taken.get();
+        self.taken.set(i + 1);
+        (i < self.count).then(|| Sample {
             data: Vec::new(),
             at: i as f64,
             settled: f64::INFINITY,
-            key: i % 50 == 0,
+            key: i % self.apart == 0,
         })
     }
 }
@@ -712,7 +791,7 @@ impl Decoder for Damaged {
     fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
         self.lost = sample.at == 5. || sample.at == 60. || (self.lost && !sample.key);
         if self.lost {
-            return Err(BROKEN.into());
+            return if self.says { Err(BROKEN.into()) } else { Ok(()) };
         }
         decoded.push(Decoded {
             at: sample.at,
@@ -730,20 +809,35 @@ impl Decoder for Damaged {
     }
 
     fn needs_key(&self) -> bool {
-        true
+        self.says
     }
 }
 
 #[test]
 fn a_picture_that_cannot_be_decoded_ends_no_more_than_those_that_need_it() {
-    let damaged = || Box::new(Damaged { next: 0, lost: false });
-    let mut pictures = Pictures::new(damaged(), damaged());
-    let mut shown = vec![pictures.at(0.).unwrap().expect("a picture").at];
-    while let Some(picture) = pictures.next(0.).unwrap() {
-        shown.push(picture.at);
-    }
     let told: Vec<f64> = (0..5).chain(50..60).map(f64::from).collect();
-    assert_eq!(shown, told);
+    for says in [true, false] {
+        let (mut pictures, _) = Damaged::pictures(100, 50, says);
+        let mut shown = vec![pictures.at(0.).unwrap().expect("a picture").at];
+        while let Some(picture) = pictures.next(0.).unwrap() {
+            shown.push(picture.at);
+        }
+        assert_eq!(shown, told, "says: {says}");
+    }
+}
+
+// The last picture stayed until all that is after it was read, and nothing said why.
+#[test]
+fn a_video_that_shows_nothing_more_is_given_up_long_before_its_end() {
+    for says in [true, false] {
+        let (mut pictures, taken) = Damaged::pictures(10_000, 10_000, says);
+        let mut shown = pictures.at(0.);
+        while let Ok(Some(_)) = shown {
+            shown = pictures.next(0.);
+        }
+        assert_eq!(shown.err().as_deref(), Some(BROKEN), "says: {says}");
+        assert!(taken.get() < 1000, "says: {says}: {}", taken.get());
+    }
 }
 
 /// A window as macOS has it: it is the whole screen from when it starts to go there until it is back, takes a second each
