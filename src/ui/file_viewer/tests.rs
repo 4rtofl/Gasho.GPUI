@@ -3026,6 +3026,15 @@ mod window {
         assert_eq!(all(cx), "delta epsilon\nzeta");
         cx.simulate_click(text, Modifiers::none());
         assert_eq!(all(cx), whole);
+        // The pointer that was dragging as they were pressed moves the end of that no more.
+        for (from, picked) in [(result, "delta epsilon\nzeta"), (text, whole.as_str())] {
+            let to = from + point(px(20.), px(0.));
+            cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+            redraw(&root, cx);
+            assert_eq!(all(cx), picked);
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        }
     }
 
     // All of a long one is not laid out at each frame for that, as it is scrolled.

@@ -1509,7 +1509,12 @@ fn drawn_color(color: Color) -> Rgba {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{self, Wake};
+
     use gasho_gpui::attachment::base64_encode;
+    use gasho_gpui::http::block_on;
     use serde_json::json;
 
     use super::super::super::theme::{self, builtin::BuiltinTheme};
@@ -1536,8 +1541,43 @@ mod tests {
         };
         let mut parts = parts(notebook);
         let shown = parts.iter_mut().find_map(Part::picture).expect("a picture");
-        let (image, size) = decode(&shown.picture, SvgRenderer::new(Arc::new(())))?;
-        Ok((image.frame_count(), size))
+        let svg = SvgRenderer::new(Arc::new(()));
+        let (drawn, size) = block_on(decode(shown.picture.clone(), svg, Arc::default()))?;
+        Ok((drawn.image.frame_count(), size))
+    }
+
+    struct Woken(AtomicBool);
+
+    impl Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    // A small file may have many, each of which says it is as large as all of them together may be.
+    #[test]
+    fn a_picture_waits_for_as_much_memory_as_it_takes_to_be_let_go_of() {
+        let room: Arc<Mutex<Room>> = Arc::default();
+        let woken = Arc::new(Woken(AtomicBool::new(false)));
+        let waker = Waker::from(woken.clone());
+        let take = |pixels| {
+            let taking = pin!(Taken::of(room.clone(), pixels));
+            match taking.poll(&mut task::Context::from_waker(&waker)) {
+                Poll::Ready(taken) => Some(taken),
+                Poll::Pending => None,
+            }
+        };
+        let mut first = take(MAX_PIXELS).expect("all of it is left");
+        assert!(take(9).is_none());
+        // How much it takes is known once it is decoded.
+        first.keep(MAX_PIXELS - 9);
+        assert!(woken.0.load(Ordering::Relaxed));
+        let second = take(9).expect("as much is left");
+        assert!(take(1).is_none());
+        drop(first);
+        assert!(take(MAX_PIXELS).is_none());
+        drop(second);
+        assert!(take(MAX_PIXELS).is_some());
     }
 
     // Each frame would take the memory of the whole picture, and gpui goes on for ever at the end of a file cut short.

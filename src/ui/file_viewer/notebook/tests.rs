@@ -130,6 +130,10 @@ fn the_language_is_the_kernels_when_the_notebook_does_not_say_it() {
         ),
         // Google Colab's may say its name alone.
         (json!({"kernelspec": {"name": "python3"}}), "python"),
+        (
+            json!({"language_info": {"name": ""}, "kernelspec": {"language": "julia"}}),
+            "julia",
+        ),
         (json!({}), "text"),
     ] {
         let read = notebook(&json!({"metadata": metadata, "cells": []}).to_string());
@@ -214,14 +218,25 @@ fn the_pictures_of_markdown_are_under_it_in_its_order() {
 #[test]
 fn a_cell_of_html_alone_is_said_not_to_be_shown() {
     let why = "このセルは HTML なので、ここでは表示できません。";
-    for html in ["<div>\n売上\n</div>", "<img src=\"a.png\">\n"] {
+    for html in [
+        "<div>\n売上\n</div>",
+        "<img src=\"a.png\">\n",
+        "<style>b {}</style>\n<div>売上</div>",
+    ] {
         assert_eq!(
             markdown(html, json!({})),
             (String::new(), vec![said(why), text(Tone::Plain, html)])
         );
     }
     // Markdown is drawn without the HTML in it, and nothing is lost of what has nothing to show.
-    for source in ["<b>売上</b>", "# 売上\n\n<div>1</div>", "<!-- 売上 -->", ""] {
+    for source in [
+        "<b>売上</b>",
+        "# 売上\n\n<div>1</div>",
+        "<!-- 売上 -->",
+        "<!-- 売上 -> <b>1</b> -->",
+        "<style>\nh1 > b { color: red }\n</style>",
+        "",
+    ] {
         assert_eq!(markdown(source, json!({})), (source.to_owned(), Vec::new()));
     }
 }
@@ -391,6 +406,8 @@ fn the_colors_of_a_text_are_the_16_the_256_and_any() {
     );
     assert_eq!(style("\u{1b}[1;31;44m\u{1b}[22;39;49m"), Style::default());
     assert_eq!(style("\u{1b}[31m\u{1b}[m"), Style::default());
+    // What asks a terminal how to tell of its keys.
+    assert_eq!(style("\u{1b}[>4;1m"), Style::default());
     // With colons, as newer programs ask for them.
     assert_eq!(style("\u{1b}[38:5:208m"), text(Color::Indexed(208)));
     assert_eq!(style("\u{1b}[38:2::1:2:3m"), text(Color::Rgb(1, 2, 3)));
