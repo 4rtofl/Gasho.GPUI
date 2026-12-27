@@ -763,9 +763,10 @@ fn a_recorded_webm_is_gone_to_the_end_of_without_what_is_before_being_read() {
 fn a_sound_that_tells_a_rate_no_device_has_is_not_played() {
     let (_, vorbis) = VIDEOS.iter().find(|(name, _)| *name == "vorbis.webm").unwrap();
     let mut video = vorbis.to_vec();
-    // Its head: a 1, its name, a version of 4 bytes, the channels, then the frames a second.
-    let head = video.windows(7).position(|seven| seven == b"\x01vorbis").unwrap();
-    video[head + 12..head + 16].copy_from_slice(&0x7fff_ffff_u32.to_le_bytes());
+    // Its track tells its frames a second, in 8 bytes, after what they are and how many bytes they take.
+    let told = [&[0xb5, 0x88][..], &48_000_f64.to_be_bytes()].concat();
+    let rate = video.windows(10).position(|ten| ten == told).unwrap() + 2;
+    video[rate..rate + 8].copy_from_slice(&f64::from(0x7fff_ffff_u32).to_be_bytes());
     let (_, facts) = read(&video).unwrap();
     assert_eq!(facts.rate, None);
     assert!(facts.mute.is_some());
@@ -1413,7 +1414,7 @@ mod window {
     use super::super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::super::test_hub::{Reply, Request, Server};
     use super::super::super::super::tests::hub_event;
-    use super::super::super::super::{Loading, Root, Route, Screen, window_controls};
+    use super::super::super::super::{Loading, Root, Route, Screen, SidePanel, window_controls};
     use super::super::super::output::DEVICE;
     use super::super::super::playback::{Shared, lock};
     use super::super::super::reader::Failure;
@@ -2767,6 +2768,35 @@ mod window {
         assert!(full(cx) && drawn(cx, "file-viewer-full"));
     }
 
+    fn resized(root: &Entity<Root>, cx: &mut VisualTestContext, width: f32, height: f32) {
+        cx.simulate_resize(size(px(width), px(height)));
+        redraw(root, cx);
+    }
+
+    /// Opens a video in the Viewer, on the whole screen `meanwhile`, and closes it once it is back in the window, which
+    /// tells how large it is after: so `wide` and `high`.
+    fn on_the_whole_screen(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        (wide, high): (f32, f32),
+        meanwhile: impl FnOnce(&mut VisualTestContext),
+    ) {
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.webm".into(), "a.webm".into(), None, cx);
+        });
+        redraw(root, cx);
+        click(root, cx, "player-full-screen");
+        resized(root, cx, 1800., 1300.);
+        assert!(full(cx) && drawn(cx, "file-viewer-full"));
+        meanwhile(cx);
+        press_and_let_go(root, cx, "escape");
+        settle(root, cx);
+        assert!(!full(cx));
+        resized(root, cx, wide, high);
+        settle(root, cx);
+        close(root, cx);
+    }
+
     // The window is larger meanwhile, and shows more of the conversation.
     #[test]
     fn a_conversation_stays_where_it_is_read_behind_a_video_on_the_whole_screen() {
@@ -2778,57 +2808,61 @@ mod window {
         let scroll = root.update(cx, |root, _| {
             root.detail_mut().expect("the session is open").scroll.clone()
         });
-        let resized = |cx: &mut VisualTestContext, width: f32, height: f32| {
-            cx.simulate_resize(size(px(width), px(height)));
-            redraw(&root, cx);
-        };
-        // On the whole screen, and back in the window, which tells its size after.
-        let there_and_back = |cx: &mut VisualTestContext, height: f32, comes: bool| {
-            root.update(cx, |root, cx| {
-                root.open_file_viewer("/repo/a.webm".into(), "a.webm".into(), None, cx);
-            });
-            redraw(&root, cx);
-            click(&root, cx, "player-full-screen");
-            resized(cx, 1800., 1300.);
-            assert!(full(cx) && drawn(cx, "file-viewer-full"));
-            if comes {
-                let reply = hub_event(json!({
-                    "type": "transcript.append", "machine": "m1", "sessionId": "s1",
-                    "entries": [{"uuid": "w", "role": "assistant", "blocks": [{"type": "text", "text": "答え。"}]}]
-                }));
-                root.update(cx, |root, cx| root.ws_event(reply, cx));
-                redraw(&root, cx);
-            }
-            press_and_let_go(&root, cx, "escape");
-            settle(&root, cx);
-            assert!(!full(cx));
-            resized(cx, 1400., height);
-            settle(&root, cx);
-            close(&root, cx);
-        };
         scrolled(&root, cx, 100_000.);
         let up = -scroll.max_offset().y + px(200.);
         scroll.set_offset(point(px(0.), up));
         redraw(&root, cx);
-        there_and_back(cx, 900., false);
+        on_the_whole_screen(&root, cx, (1400., 900.), |_| {});
         let offset = scroll.offset().y;
         assert!((offset - up).abs() < px(2.), "{up:?}, then {offset:?}");
 
         scrolled(&root, cx, 100_000.);
         let end = scroll.max_offset().y;
-        there_and_back(cx, 900., true);
+        on_the_whole_screen(&root, cx, (1400., 900.), |cx| {
+            let reply = hub_event(json!({
+                "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+                "entries": [{"uuid": "w", "role": "assistant", "blocks": [{"type": "text", "text": "答え。"}]}]
+            }));
+            root.update(cx, |root, cx| root.ws_event(reply, cx));
+            redraw(&root, cx);
+        });
         assert!(scroll.max_offset().y > end);
         let end = to_end(&root, cx);
         assert!(end < 2., "{end}");
 
         // It is laid out in the window as that is from then on, also where it is not as large as it was.
         let height = scroll.bounds().size.height;
-        resized(cx, 1400., 1000.);
+        resized(&root, cx, 1400., 1000.);
         assert!((scroll.bounds().size.height - height - px(100.)).abs() < px(2.));
-        there_and_back(cx, 700., false);
+        on_the_whole_screen(&root, cx, (1400., 700.), |_| {});
         cx.executor().advance_clock(Duration::from_secs(3));
         redraw(&root, cx);
         assert!((scroll.bounds().size.height - height + px(200.)).abs() < px(2.));
+    }
+
+    // The panel is shown in place of the conversation, for which there is room on the whole screen.
+    #[test]
+    fn a_conversation_under_the_panel_of_a_narrow_window_stays_at_its_end_behind_a_video_on_the_whole_screen() {
+        DEVICE.set(Some(device));
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        resized(&root, cx, 760., 900.);
+        among_messages(&root, cx, "/repo/a.webm", 40);
+        scrolled(&root, cx, 100_000.);
+        assert!(drawn(cx, "conversation") && to_end(&root, cx) < 2.);
+        root.update(cx, |root, cx| {
+            let path = "/repo/a.webm".into();
+            root.open_panel(SidePanel::File { path }, cx);
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "conversation"));
+        on_the_whole_screen(&root, cx, (760., 900.), |_| {});
+        root.update(cx, |root, cx| root.close_panel(cx));
+        redraw(&root, cx);
+        assert!(drawn(cx, "conversation"));
+        let end = to_end(&root, cx);
+        assert!(end < 2., "{end}");
     }
 
     // The first press takes the button from under the second, which the OS may not say is one.
