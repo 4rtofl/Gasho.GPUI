@@ -9,6 +9,7 @@
 settings-title = Tetapan
 settings-none-found = Tiada tetapan yang sepadan.
 settings-agents-heading = Lalai untuk sesi baharu
+settings-agents = Ejen
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = saiz teks perbualan fon tulisan sampel tetapkan semula 
 settings-theme = Tema
 settings-theme-description = Warna bagi seluruh skrin. Selagi anda belum memilih tema, warna daripada pemalam tema yang didayakan akan digunakan. Tetapan ini hanya untuk peranti ini.
 settings-theme-gasho = Gasho (lalai)
+settings-theme-light = Cerah
 settings-theme-not-saved = Tidak dapat menyimpan tema. { $error }
 settings-theme-plugin-note = Anda boleh memilih tema dalam Tetapan, di bawah “Paparan”.
 settings-theme-words = tema warna skema warna
@@ -84,10 +86,18 @@ settings-no-effort = Tiada Effort
 settings-claude-words = ejen lalai model lalai Effort lalai Opus Fable Sonnet Haiku
 settings-agent-words = ejen lalai model Effort
 settings-qwen-words = ejen lalai model Effort tanpa berfikir
+settings-defaults-words = ejen lalai model Effort harga
 
 settings-default-agent = Jadikan ejen lalai
 settings-default-agent-claude = “+” memulakan Claude Code. Tetapan ini dimatikan apabila anda menjadikan ejen lain sebagai lalai. Sama pada setiap peranti.
 settings-default-agent-other = “+” memulakan { $agent }, atau Claude Code pada pelayan kerja yang tidak boleh menggunakan { $agent }. Matikan tetapan ini untuk kembali kepada Claude Code. Sama pada setiap peranti.
+settings-defaults-agent = Ejen lalai
+settings-defaults-agent-description = Ejen yang dimulakan oleh “+”. Pelayan kerja yang tidak boleh menggunakan ejen pilihan anda akan memulakan Claude Code. Sama pada setiap peranti.
+settings-defaults-claude-description = Model dan Effort untuk sesi Claude Code baharu, sama ada dimulakan daripada skrin, pemalam atau gasho-daemon session launch. Jika model tiada Effort itu, sesi dimulakan dengan Effort terdekat yang ada pada model. Selepas sesi dimulakan, anda boleh menukar kedua-duanya dalam kotak mesej, untuk sesi itu sahaja. Tidak digunakan apabila anda membuka semula sesi atau membuat fork. Sama pada setiap peranti.
+settings-defaults-pick-model = Pilih model
+settings-defaults-models = Model { $agent }
+settings-defaults-price = Input ${ $input } · Output ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Model untuk sesi Claude Code baharu, sama ada dimulakan daripada skrin, pemalam atau gasho-daemon session launch. Selepas sesi dimulakan, anda boleh menukar modelnya dalam kotak mesej. Tidak digunakan apabila anda membuka semula sesi atau membuat fork. Sama pada setiap peranti.
 settings-claude-effort-description = Effort untuk sesi Claude Code baharu. Jika model tiada Effort itu, sesi dimulakan dengan Effort terdekat yang ada pada model. Tidak digunakan apabila anda membuka semula sesi atau membuat fork. Sama pada setiap peranti.
@@ -159,6 +169,7 @@ settings-move-down = Alih ke bawah
 
 settings-plugins = Pemalam
 settings-plugins-words = tetapan pemalam
+settings-orchestration-words = orkestrator model untuk setiap peranan calon Effort tambah peranan had penggunaan hampir dicapai kekuatan model tetapkan semula kepada lalai
 
 ## バージョン
 

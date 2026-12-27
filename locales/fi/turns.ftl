@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Lähetys aloittaa vuoron { $turn } tämän
 
 turns-latest = Takaisin uusimpaan (vuoro { $turn })
 turns-latest-working = Vuoro { $turn } työn alla · Näytä
-turns-latest-waiting = Vuoro { $turn } odottaa sinua · Näytä
 turns-latest-ask = Vuorossa { $turn } on kysymys sinulle · Näytä
 turns-latest-done = Vuoro { $turn } on valmis · Näytä
 
@@ -86,8 +85,6 @@ turns-sent-sending = Lähetetään…
 turns-sent-starting = Aloitetaan työtä…
 turns-working-tool = Työskentelee · työkalukutsu { $call }
 turns-answer-comes = Vastaus tulee tähän, kun työ on valmis.
-turns-waiting = Odottaa sinua
-turns-waiting-tip = Vastaa viestikentässä
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -102,6 +99,7 @@ turns-answer-revise = Suunnitelmaan pyydetty muutoksia: { $what }
 
 turns-skill = Taito
 turns-skill-started = { $skill } aloitettiin
+turns-plan-presented = Suunnitelma esitettiin
 turns-skills-used = Käytetyt taidot
 turns-skill-by-person = Kirjoitit itse
 turns-skill-by-claude = Claude käytti
@@ -158,6 +156,7 @@ turns-step-errors = { $count ->
    *[other] { $count } virhettä
 }
 turns-step-running = Käynnissä
+turns-step-asking = Odottaa sinua
 turns-step-success = Onnistui
 turns-step-error = Virhe
 turns-step-stopped = Pysäytetty

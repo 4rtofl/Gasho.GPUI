@@ -32,6 +32,7 @@ usage-week-limit-of = Εβδομαδιαίο όριο ({ $name })
 usage-five-hour-limit-of = Όριο 5 ωρών ({ $name })
 usage-plan-limit = Όριο χρήσης
 usage-span-limit = Όριο: { $span }
+usage-span-limit-of = Όριο: { $span } ({ $name })
 
 ## When a limit starts again
 

@@ -35,7 +35,7 @@ conversation-copied = Zkopírováno
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = Pracovní server je offline, takže konverzaci nelze načíst. Načte se, až se server připojí.
+conversation-offline = Pracovní server „{ $server }“ je offline. Zbytek se načte, až se připojí.
 conversation-not-loaded = Konverzaci se nepodařilo načíst: { $error }
 conversation-empty = Zatím žádné zprávy
 conversation-loading-older = Načítají se starší zprávy…

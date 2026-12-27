@@ -22,7 +22,7 @@ conversation-copied = कॉपी हो गया
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = वर्किंग सर्वर ऑफ़लाइन है, इसलिए बातचीत लोड नहीं हो सकती। सर्वर के कनेक्ट होने पर यह लोड हो जाएगी।
+conversation-offline = वर्किंग सर्वर “{ $server }” ऑफ़लाइन है। कनेक्ट होने पर बाकी हिस्सा लोड हो जाएगा।
 conversation-not-loaded = बातचीत लोड नहीं हो सकी: { $error }
 conversation-empty = अभी कोई मैसेज नहीं है
 conversation-loading-older = पिछले मैसेज लोड हो रहे हैं…

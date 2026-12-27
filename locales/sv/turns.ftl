@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Skicka för att starta omgång { $turn } e
 
 turns-latest = Tillbaka till den senaste (omgång { $turn })
 turns-latest-working = Arbetar med omgång { $turn } · Visa
-turns-latest-waiting = Omgång { $turn } väntar på dig · Visa
 turns-latest-ask = Omgång { $turn } har en fråga till dig · Visa
 turns-latest-done = Omgång { $turn } är klar · Visa
 
@@ -80,8 +79,6 @@ turns-sent-sending = Skickar…
 turns-sent-starting = Börjar arbeta…
 turns-working-tool = Arbetar · verktygsanrop { $call }
 turns-answer-comes = Svaret visas här när arbetet är klart.
-turns-waiting = Väntar på dig
-turns-waiting-tip = Svara i meddelandefältet
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -96,6 +93,7 @@ turns-answer-revise = Bad om ändringar i planen: { $what }
 
 turns-skill = Färdighet
 turns-skill-started = Startade { $skill }
+turns-plan-presented = Presenterade en plan
 turns-skills-used = Färdigheter som användes
 turns-skill-by-person = Skrevs av dig
 turns-skill-by-claude = Användes av Claude
@@ -140,6 +138,7 @@ turns-waiting-steps-at = Steg { $step } / { $steps }
 turns-step-tools = { $count } verktygsanrop
 turns-step-errors = { $count } fel
 turns-step-running = Körs
+turns-step-asking = Väntar på dig
 turns-step-success = Lyckades
 turns-step-error = Fel
 turns-step-stopped = Stoppades

@@ -9,6 +9,7 @@
 settings-title = Setări
 settings-none-found = Nicio setare găsită.
 settings-agents-heading = Valori implicite pentru sesiunile noi
+settings-agents = Agenți
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = dimensiunea textului conversației font literă mărime
 settings-theme = Temă
 settings-theme-description = Culorile întregului ecran. Până când alegeți o temă, se folosesc culorile pluginului de temă activat. Această setare este doar pentru acest dispozitiv.
 settings-theme-gasho = Gasho (implicit)
+settings-theme-light = Luminoasă
 settings-theme-not-saved = Nu s-a putut salva tema. { $error }
 settings-theme-plugin-note = Puteți alege o temă în Setări, la „Afișare”.
 settings-theme-words = temă culori schemă de culori
@@ -88,10 +90,18 @@ settings-no-effort = Fără Effort
 settings-claude-words = agent implicit model implicit Effort implicit Opus Fable Sonnet Haiku
 settings-agent-words = agent implicit model Effort
 settings-qwen-words = agent implicit model Effort fără gândire
+settings-defaults-words = agent implicit model Effort prețuri
 
 settings-default-agent = Setează ca agent implicit
 settings-default-agent-claude = „+” pornește Claude Code. Opțiunea se dezactivează când setați alt agent ca implicit. La fel pe toate dispozitivele.
 settings-default-agent-other = „+” pornește { $agent } sau, pe un server de lucru care nu poate folosi { $agent }, Claude Code. Dezactivați opțiunea pentru a reveni la Claude Code. La fel pe toate dispozitivele.
+settings-defaults-agent = Agentul implicit
+settings-defaults-agent-description = Agentul pe care îl pornește „+”. Pe un server de lucru care nu poate folosi agentul ales, „+” pornește Claude Code. La fel pe toate dispozitivele.
+settings-defaults-claude-description = Modelul și nivelul Effort pentru sesiunile Claude Code noi, pornite din ecran, dintr-un plugin sau cu gasho-daemon session launch. Dacă modelul nu are nivelul Effort, sesiunea pornește cu cel mai apropiat nivel pe care îl are modelul. După pornire, le puteți schimba pe amândouă din caseta de mesaj, doar pentru acea sesiune. Nu se folosesc la redeschiderea unei sesiuni sau la crearea unui fork. La fel pe toate dispozitivele.
+settings-defaults-pick-model = Alege un model
+settings-defaults-models = Modele { $agent }
+settings-defaults-price = Intrare ${ $input } · Ieșire ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Modelul pentru sesiunile Claude Code noi, pornite din ecran, dintr-un plugin sau cu gasho-daemon session launch. După pornire, puteți schimba modelul sesiunii din caseta de mesaj. Nu se folosește la redeschiderea unei sesiuni sau la crearea unui fork. La fel pe toate dispozitivele.
 settings-claude-effort-description = Nivelul Effort pentru sesiunile Claude Code noi. Dacă modelul nu îl are, sesiunea pornește cu cel mai apropiat nivel pe care îl are modelul. Nu se folosește la redeschiderea unei sesiuni sau la crearea unui fork. La fel pe toate dispozitivele.
@@ -179,6 +189,7 @@ settings-move-down = Mută în jos
 
 settings-plugins = Pluginuri
 settings-plugins-words = setările pluginurilor
+settings-orchestration-words = orchestrator modele pentru fiecare rol candidați Effort adaugă un rol când se apropie o limită utilizare punctele forte ale modelelor revino la setările implicite
 
 ## バージョン
 

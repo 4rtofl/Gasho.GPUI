@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = După ce se termină lucrul, promptul înc
 
 turns-latest = Înapoi la cea mai recentă rundă ({ $turn })
 turns-latest-working = Lucrează la runda { $turn } · Vezi
-turns-latest-waiting = Runda { $turn } vă așteaptă · Vezi
 turns-latest-ask = Runda { $turn } are o întrebare · Vezi
 turns-latest-done = Runda { $turn } s-a finalizat · Vezi
 
@@ -87,8 +86,6 @@ turns-sent-sending = Se trimite…
 turns-sent-starting = Se începe lucrul…
 turns-working-tool = Lucrează · apelul de instrument { $call }
 turns-answer-comes = Răspunsul va apărea aici când se termină lucrul.
-turns-waiting = Vă așteaptă
-turns-waiting-tip = Răspundeți în caseta de mesaj
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -103,6 +100,7 @@ turns-answer-revise = Modificări cerute la plan: { $what }
 
 turns-skill = Abilitate
 turns-skill-started = A început { $skill }
+turns-plan-presented = A prezentat un plan
 turns-skills-used = Abilități folosite
 turns-skill-by-person = Scrisă de utilizator
 turns-skill-by-claude = Folosită de Claude
@@ -163,6 +161,7 @@ turns-step-errors = { $count ->
    *[other] { $count } de erori
 }
 turns-step-running = Rulează
+turns-step-asking = Vă așteaptă
 turns-step-success = Reușit
 turns-step-error = Eroare
 turns-step-stopped = Oprit

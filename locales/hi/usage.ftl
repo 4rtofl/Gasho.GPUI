@@ -26,6 +26,7 @@ usage-week-limit-of = साप्ताहिक सीमा ({ $name })
 usage-five-hour-limit-of = 5 घंटे की सीमा ({ $name })
 usage-plan-limit = इस्तेमाल की सीमा
 usage-span-limit = सीमा ({ $span })
+usage-span-limit-of = सीमा ({ $span }, { $name })
 
 ## When a limit starts again
 

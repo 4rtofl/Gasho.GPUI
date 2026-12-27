@@ -76,6 +76,7 @@ visuals-candles-all = সব
 visuals-candles-zoom = জুম করতে স্ক্রল করুন
 visuals-candles-pan = সরাতে টেনে আনুন
 visuals-candles-reset = রিসেট করতে ডাবল-ক্লিক করুন
+visuals-candles-reset-zoom = জুম রিসেট করুন
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

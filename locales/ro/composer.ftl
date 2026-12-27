@@ -59,6 +59,14 @@ composer-waiting-elsewhere = La această cerere nu se poate răspunde din Gasho.
 composer-unsent = Conexiunea s-a pierdut, așa că este posibil ca ultimul prompt să nu fi ajuns.
 composer-unsent-put-back = Pune înapoi în caseta de mesaj
 composer-unsent-put-back-of = Pune înapoi în caseta de mesaj (rămase: { $count })
+composer-session-no-model = Modelul nu poate fi schimbat în această sesiune.
+composer-session-no-effort = Nivelul Effort nu poate fi schimbat în această sesiune.
+composer-session-no-ultracode = Ultracode nu poate fi folosit în această sesiune.
+composer-session-no-fast = Fast nu poate fi folosit în această sesiune.
+composer-model-no-model = Modelul curent nu permite trecerea la alt model.
+composer-model-no-effort = Modelul curent nu permite schimbarea nivelului Effort.
+composer-model-no-ultracode = Ultracode nu poate fi folosit cu modelul curent.
+composer-model-no-fast = Fast nu poate fi folosit cu modelul curent.
 
 ## Attachments (src/attachment.rs)
 
@@ -101,8 +109,22 @@ composer-waiting-to-join = Se alătură lucrului la promptul anterior
 
 composer-schedule = Programează un mesaj
 composer-schedule-at = { $date } la { $hour }:{ $minute }
-composer-schedule-sends = Se trimite pe { $time }
-composer-schedule-sends-note = Se trimite pe { $time }, chiar dacă Gasho este închis.
+composer-schedule-sending = Se trimite pe { $time } ({ $left })
+composer-schedule-soon = din clipă în clipă
+composer-schedule-in-minutes = peste { $count } min
+composer-schedule-in-hours = peste { $count } h
+composer-schedule-in-hours-minutes = peste { $hours } h { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] peste { $count } zi
+    [few] peste { $count } zile
+   *[other] peste { $count } de zile
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] peste { $days } zi și { $hours } h
+    [few] peste { $days } zile și { $hours } h
+   *[other] peste { $days } de zile și { $hours } h
+}
+composer-schedule-sends-note = { $sending }, chiar dacă acest ecran este închis.
 composer-schedule-failed = Mesajul programat pentru { $time } nu a putut fi trimis
 composer-schedule-change = Modifică
 composer-schedule-cancel = Anulează
@@ -123,7 +145,6 @@ composer-schedule-not-changed = Nu s-a putut modifica ora.
 composer-heading-of-turn = Runda { $turn } · { $heading }
 composer-next-if-stopped = Dacă opriți fără să răspundeți, urmează primul prompt trimis
 composer-next-if-denied = Dacă refuzați, urmează primul prompt trimis
-composer-write-instead = Scrie un prompt
 
 ## A permission request
 

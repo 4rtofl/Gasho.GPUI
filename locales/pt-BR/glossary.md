@@ -129,3 +129,9 @@ SPDX-License-Identifier: MPL-2.0
 | Copy | Copiar | |
 | Send | Enviar | |
 | Never mind（やめる） | Agora não | Cancelar と書かないところ |
+| orchestration | orquestração | 設定と、開始画面の切り替えの名前としては Orquestração |
+| orchestrator | orquestrador | 男性。セッションやモデルを指すときも、形を変えずに名詞で使う |
+| role | papel | 男性。複数は papéis。função は「機能」とも読めるので使わない |
+| candidate | candidato | |
+| hand over | transferir | 名詞は transferência。ただ別のモデルに替えるだけのときは trocar |
+| built-in | integrado | built-in defaults は padrões integrados |

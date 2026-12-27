@@ -124,3 +124,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Urungkan | |
 | Copy | Salin | |
 | Send | Kirim | |
+| orchestration | orkestrasi | |
+| orchestrator | orkestrator | |
+| role | peran | |
+| candidate | kandidat | |
+| hand over | alihkan | 名詞は pengalihan、文の中では mengalihkan。ただ別のモデルに替えるだけのときは ganti か berpindah |
+| built-in | bawaan | built-in defaults は default bawaan |

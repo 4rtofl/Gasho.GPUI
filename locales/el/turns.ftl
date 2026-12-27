@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Η αποστολή ξεκινά τον γ
 
 turns-latest = Επιστροφή στον πιο πρόσφατο (γύρος { $turn })
 turns-latest-working = Εργάζεται στον γύρο { $turn } · Προβολή
-turns-latest-waiting = Ο γύρος { $turn } σας περιμένει · Προβολή
 turns-latest-ask = Ο γύρος { $turn } έχει ερώτηση για εσάς · Προβολή
 turns-latest-done = Ο γύρος { $turn } ολοκληρώθηκε · Προβολή
 
@@ -83,8 +82,6 @@ turns-sent-sending = Αποστολή…
 turns-sent-starting = Έναρξη εργασίας…
 turns-working-tool = Εργάζεται · κλήση εργαλείου { $call }
 turns-answer-comes = Η απάντηση θα εμφανιστεί εδώ μόλις ολοκληρωθεί η εργασία.
-turns-waiting = Σας περιμένει
-turns-waiting-tip = Απαντήστε στο πλαίσιο μηνύματος
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -99,6 +96,7 @@ turns-answer-revise = Ζητήθηκαν αλλαγές στο σχέδιο: { $
 
 turns-skill = Δεξιότητα
 turns-skill-started = Ξεκίνησε: { $skill }
+turns-plan-presented = Παρουσιάστηκε ένα σχέδιο
 turns-skills-used = Δεξιότητες που χρησιμοποιήθηκαν
 turns-skill-by-person = Την πληκτρολογήσατε εσείς
 turns-skill-by-claude = Τη χρησιμοποίησε το Claude
@@ -155,6 +153,7 @@ turns-step-errors = { $count ->
    *[other] { $count } σφάλματα
 }
 turns-step-running = Εκτελείται
+turns-step-asking = Σας περιμένει
 turns-step-success = Πέτυχε
 turns-step-error = Σφάλμα
 turns-step-stopped = Διακόπηκε

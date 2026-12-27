@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Ao enviar, começa o turno { $turn } depoi
 
 turns-latest = Voltar ao mais recente (turno { $turn })
 turns-latest-working = A trabalhar no turno { $turn } · Ver
-turns-latest-waiting = O turno { $turn } está à sua espera · Ver
 turns-latest-ask = O turno { $turn } tem uma pergunta para si · Ver
 turns-latest-done = O turno { $turn } está concluído · Ver
 
@@ -86,8 +85,6 @@ turns-sent-sending = A enviar…
 turns-sent-starting = A começar o trabalho…
 turns-working-tool = A trabalhar · chamada de ferramenta { $call }
 turns-answer-comes = A resposta aparece aqui quando o trabalho terminar.
-turns-waiting = À sua espera
-turns-waiting-tip = Responda na caixa de mensagem
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -102,6 +99,7 @@ turns-answer-revise = Alterações ao plano pedidas: { $what }
 
 turns-skill = Skill
 turns-skill-started = Skill iniciada: { $skill }
+turns-plan-presented = Plano apresentado
 turns-skills-used = Skills usadas
 turns-skill-by-person = Escrita por si
 turns-skill-by-claude = Usada pelo Claude
@@ -158,6 +156,7 @@ turns-step-errors = { $count ->
    *[other] { $count } erros
 }
 turns-step-running = Em execução
+turns-step-asking = À sua espera
 turns-step-success = Êxito
 turns-step-error = Erro
 turns-step-stopped = Parado

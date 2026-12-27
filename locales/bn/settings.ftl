@@ -9,6 +9,7 @@
 settings-title = সেটিংস
 settings-none-found = কোনো সেটিংস মেলেনি।
 settings-agents-heading = নতুন সেশনের ডিফল্ট
+settings-agents = এজেন্ট
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = কথোপকথনের লেখার আকা�
 settings-theme = থিম
 settings-theme-description = পুরো স্ক্রিনের রঙ। কোনো থিম বেছে না নেওয়া পর্যন্ত, আপনার সক্রিয় করা থিম প্লাগইনের রঙ ব্যবহার হয়। এই সেটিংস শুধু এই ডিভাইসের জন্য।
 settings-theme-gasho = Gasho (ডিফল্ট)
+settings-theme-light = হালকা
 settings-theme-not-saved = থিম সেভ করা যায়নি। { $error }
 settings-theme-plugin-note = সেটিংসের “ডিসপ্লে” থেকে থিম বেছে নিতে পারবেন।
 settings-theme-words = থিম রঙ রং কালার স্কিম
@@ -84,10 +86,18 @@ settings-no-effort = Effort নেই
 settings-claude-words = ডিফল্ট এজেন্ট ডিফল্ট মডেল ডিফল্ট Effort Opus Fable Sonnet Haiku
 settings-agent-words = ডিফল্ট এজেন্ট মডেল Effort
 settings-qwen-words = ডিফল্ট এজেন্ট মডেল Effort ভাবনা ছাড়া
+settings-defaults-words = ডিফল্ট এজেন্ট মডেল Effort দাম
 
 settings-default-agent = এটিকে ডিফল্ট এজেন্ট করুন
 settings-default-agent-claude = “+” চাপলে Claude Code শুরু হয়। অন্য এজেন্টকে ডিফল্ট করলে এটি বন্ধ হয়ে যায়। সব ডিভাইসে একই।
 settings-default-agent-other = “+” চাপলে { $agent } শুরু হয়। যে ওয়ার্কিং সার্ভারে { $agent } ব্যবহার করা যায় না, সেখানে Claude Code শুরু হয়। এটি বন্ধ করলে আবার Claude Code ডিফল্ট হয়। সব ডিভাইসে একই।
+settings-defaults-agent = ডিফল্ট এজেন্ট
+settings-defaults-agent-description = “+” চাপলে যে এজেন্ট শুরু হয়। যে ওয়ার্কিং সার্ভারে আপনার বেছে নেওয়া এজেন্ট ব্যবহার করা যায় না, সেখানে Claude Code শুরু হয়। সব ডিভাইসে একই।
+settings-defaults-claude-description = নতুন Claude Code সেশনের মডেল ও Effort। সেশন স্ক্রিন, প্লাগইন বা gasho-daemon session launch, যেখান থেকেই শুরু হোক, এটিই ব্যবহার হয়। মডেলে এই Effort না থাকলে তার সবচেয়ে কাছের Effort দিয়ে সেশন শুরু হয়। শুরু হওয়ার পর মেসেজ বক্সে শুধু সেই সেশনের জন্য দুটিই বদলাতে পারবেন। সেশন আবার খোলা বা ফর্ক করার সময় এটি ব্যবহার হয় না। সব ডিভাইসে একই।
+settings-defaults-pick-model = মডেল বেছে নিন
+settings-defaults-models = { $agent }-এর মডেল
+settings-defaults-price = ইনপুট ${ $input } · আউটপুট ${ $output }
+settings-defaults-model-missing = { $model }: { $why }।
 
 settings-claude-model-description = নতুন Claude Code সেশনের মডেল। সেশন স্ক্রিন, প্লাগইন বা gasho-daemon session launch, যেখান থেকেই শুরু হোক, এটিই ব্যবহার হয়। শুরু হওয়ার পর মেসেজ বক্সে শুধু সেই সেশনের মডেল বদলাতে পারবেন। সেশন আবার খোলা বা ফর্ক করার সময় এটি ব্যবহার হয় না। সব ডিভাইসে একই।
 settings-claude-effort-description = নতুন Claude Code সেশনের Effort। মডেলে এই Effort না থাকলে তার সবচেয়ে কাছের Effort দিয়ে সেশন শুরু হয়। সেশন আবার খোলা বা ফর্ক করার সময় এটি ব্যবহার হয় না। সব ডিভাইসে একই।
@@ -159,6 +169,7 @@ settings-move-down = নিচে সরান
 
 settings-plugins = প্লাগইন
 settings-plugins-words = প্লাগইনের সেটিংস
+settings-orchestration-words = অর্কেস্ট্রেটর প্রতিটি ভূমিকার মডেল বিকল্প Effort ভূমিকা যোগ করুন ব্যবহারের সীমা শেষ হতে চললে মডেলের দক্ষতা ডিফল্টে ফেরান
 
 ## バージョン
 

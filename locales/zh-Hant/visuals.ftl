@@ -76,6 +76,7 @@ visuals-candles-all = 全部
 visuals-candles-zoom = 用滾輪縮放
 visuals-candles-pan = 拖曳以移動
 visuals-candles-reset = 按兩下重設
+visuals-candles-reset-zoom = 重設縮放
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

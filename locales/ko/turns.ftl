@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = 보내면 이 작업이 끝난 뒤 { $turn
 
 turns-latest = 최신(턴 { $turn })으로 돌아가기
 turns-latest-working = 턴 { $turn } 작업 중 · 보기
-turns-latest-waiting = 턴 { $turn } 확인 대기 · 보기
 turns-latest-ask = 턴 { $turn } 질문 있음 · 보기
 turns-latest-done = 턴 { $turn } 완료 · 보기
 
@@ -71,8 +70,6 @@ turns-sent-sending = 보내는 중…
 turns-sent-starting = 작업을 시작하는 중…
 turns-working-tool = 작업 중 · { $call }번째 도구 호출
 turns-answer-comes = 작업이 끝나면 여기에 응답이 표시됩니다.
-turns-waiting = 확인을 기다리는 중
-turns-waiting-tip = 입력창에서 답변하세요
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -87,6 +84,7 @@ turns-answer-revise = 계획 수정 요청: { $what }
 
 turns-skill = 스킬
 turns-skill-started = { $skill } 시작됨
+turns-plan-presented = 계획 제시됨
 turns-skills-used = 사용한 스킬
 turns-skill-by-person = 직접 입력함
 turns-skill-by-claude = Claude가 사용함
@@ -131,6 +129,7 @@ turns-waiting-steps-at = 단계 { $step } / { $steps }
 turns-step-tools = 도구 호출 { $count }회
 turns-step-errors = 오류 { $count }개
 turns-step-running = 실행 중
+turns-step-asking = 확인 대기
 turns-step-success = 성공
 turns-step-error = 오류
 turns-step-stopped = 중지됨

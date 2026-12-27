@@ -9,6 +9,7 @@
 settings-title = 設定
 settings-none-found = 沒有符合的設定。
 settings-agents-heading = 新工作階段的預設值
+settings-agents = 代理程式
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = 對話文字大小 字型 範例 重設為預設值
 settings-theme = 佈景主題
 settings-theme-description = 整個畫面的配色。選擇佈景主題之前，會使用已啟用的佈景主題外掛程式的配色。這項設定僅適用於這台裝置。
 settings-theme-gasho = Gasho（預設）
+settings-theme-light = 淺色
 settings-theme-not-saved = 無法儲存佈景主題。{ $error }
 settings-theme-plugin-note = 可以在「設定」的「顯示」中選擇佈景主題。
 settings-theme-words = 佈景主題 主題 配色 色彩 顏色
@@ -84,10 +86,18 @@ settings-no-effort = 沒有 Effort
 settings-claude-words = 預設代理程式 預設模型 預設 Effort Opus Fable Sonnet Haiku
 settings-agent-words = 預設代理程式 模型 Effort
 settings-qwen-words = 預設代理程式 模型 Effort 不思考
+settings-defaults-words = 預設代理程式 模型 Effort 價格
 
 settings-default-agent = 設為預設代理程式
 settings-default-agent-claude = 「+」會啟動 Claude Code。將其他代理程式設為預設時，這個選項就會關閉。這項設定在所有裝置上都相同。
 settings-default-agent-other = 「+」會啟動 { $agent }；在無法使用 { $agent } 的工作伺服器上，則會啟動 Claude Code。關閉這個選項，就會恢復成 Claude Code。這項設定在所有裝置上都相同。
+settings-defaults-agent = 預設代理程式
+settings-defaults-agent-description = 「+」會啟動的代理程式。在無法使用所選代理程式的工作伺服器上，則會啟動 Claude Code。這項設定在所有裝置上都相同。
+settings-defaults-claude-description = 新的 Claude Code 工作階段（從畫面、外掛程式或 gasho-daemon session launch 啟動）使用的模型和 Effort。如果模型沒有這個 Effort，會以該模型最接近的 Effort 啟動。啟動後，可以在輸入框中只切換該工作階段的模型和 Effort。重新開啟或分叉工作階段時，不會使用這項設定。這項設定在所有裝置上都相同。
+settings-defaults-pick-model = 選擇模型
+settings-defaults-models = { $agent } 的模型
+settings-defaults-price = 輸入 ${ $input } · 輸出 ${ $output }
+settings-defaults-model-missing = { $model }：{ $why }。
 
 settings-claude-model-description = 新的 Claude Code 工作階段（從畫面、外掛程式或 gasho-daemon session launch 啟動）使用的模型。啟動後，可以在輸入框中只切換該工作階段的模型。重新開啟或分叉工作階段時，不會使用這項設定。這項設定在所有裝置上都相同。
 settings-claude-effort-description = 新的 Claude Code 工作階段使用的 Effort。如果模型沒有這個 Effort，會以該模型最接近的 Effort 啟動。重新開啟或分叉工作階段時，不會使用這項設定。這項設定在所有裝置上都相同。
@@ -159,6 +169,7 @@ settings-move-down = 下移
 
 settings-plugins = 外掛程式
 settings-plugins-words = 外掛程式設定
+settings-orchestration-words = 協調者 各角色的模型 候選 Effort 新增角色 剩餘用量不多時 上限 模型的特點 重設為預設值
 
 ## バージョン
 

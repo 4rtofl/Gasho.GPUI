@@ -76,6 +76,7 @@ visuals-candles-all = सभी
 visuals-candles-zoom = ज़ूम के लिए स्क्रोल करें
 visuals-candles-pan = खिसकाने के लिए ड्रैग करें
 visuals-candles-reset = रीसेट के लिए डबल-क्लिक करें
+visuals-candles-reset-zoom = ज़ूम रीसेट करें
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

@@ -76,6 +76,7 @@ visuals-candles-all = Alt
 visuals-candles-zoom = Rull for å zoome
 visuals-candles-pan = Dra for å flytte
 visuals-candles-reset = Dobbeltklikk for å tilbakestille
+visuals-candles-reset-zoom = Tilbakestill zoom
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

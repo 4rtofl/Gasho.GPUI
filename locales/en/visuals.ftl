@@ -96,6 +96,7 @@ visuals-candles-all = All
 visuals-candles-zoom = Scroll to zoom
 visuals-candles-pan = Drag to pan
 visuals-candles-reset = Double-click to reset
+visuals-candles-reset-zoom = Reset zoom
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

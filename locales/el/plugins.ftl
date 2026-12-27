@@ -64,12 +64,15 @@ plugins-may-github-write = Εγγραφή δεδομένων στο GitHub
 plugins-may-files-read = Ανάγνωση αρχείων αποθετηρίων
 plugins-may-session-read = Ανάγνωση συνομιλιών των συνεδριών
 plugins-may-session-ask = Υποβολή ερωτήσεων σε αντίγραφο συνεδρίας
+plugins-may-process-only = { $name } ({ $commands })
 plugins-permissions = Άδειες: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
 
 plugins-not-running = Δεν εκτελείται σε διακομιστή εργασίας.
 plugins-old-daemon = Παλιό gasho-daemon σε διακομιστή εργασίας.
+plugins-old-daemons = Πολύ παλιό gasho-daemon σε: { $servers }. Αυτή η έκδοση του προσθέτου δεν θα εκτελείται εκεί. Ενημερώστε πρώτα το gasho-daemon.
+plugins-old-daemons-of-all = Πολύ παλιό gasho-daemon σε: { $servers }. Οι νέες εκδόσεις αυτών των προσθέτων δεν θα εκτελούνται εκεί: { $plugins }. Ενημερώστε πρώτα το gasho-daemon.
 plugins-not-in-catalog = Δεν είναι στον κατάλογο GashoPlugins.
 plugins-absorbed = Ενσωματώθηκε στο Gasho. Αφαιρέστε το.
 plugins-two-themes = Είναι ενεργά δύο ή περισσότερα θέματα και χρησιμοποιείται το { $theme }. Απενεργοποιήστε όσα δεν χρησιμοποιείτε.
@@ -78,6 +81,7 @@ plugins-needs-api = Μη συμβατό με αυτό το Gasho (θέλει API
 plugins-disabled = Είναι απενεργοποιημένο.
 plugins-in-development = Σε ανάπτυξη (συνδεδεμένο από φάκελο)
 plugins-web-part = Ό,τι προσθέτει στις οθόνες λειτουργεί μόνο με το Gasho στο πρόγραμμα περιήγησης.
+plugins-component-views = Ό,τι προσθέτει στις οθόνες δεν λειτουργεί σε αυτό το Gasho (λειτουργεί στο Gasho Canary).
 
 ## Its detail
 
@@ -150,7 +154,6 @@ plugins-part-no-runtime = Δεν είναι δυνατή η προετοιμασ
 plugins-part-stopped = Το πρόσθετο σταμάτησε.
 plugins-part-panicked = Το πρόσθετο διακόπηκε, επειδή παρουσιάστηκε πρόβλημα στο Gasho κατά την εκτέλεσή του.
 plugins-part-failed = Παρουσιάστηκε σφάλμα. Δείτε λεπτομέρειες στο αρχείο καταγραφής του Gasho.
-plugins-component-not-started = Δεν ήταν δυνατή η έναρξη του component: { $error }
 plugins-component-wrong-shape = Το component δεν έχει τη σωστή μορφή: { $error }
 plugins-component-too-large = Το component είναι πολύ μεγάλο ({ $size } B).
 plugins-component-unread = Δεν ήταν δυνατή η ανάγνωση του component: { $error }
@@ -162,6 +165,9 @@ plugins-view-missing = Αυτή η οθόνη δεν υπάρχει πια. Αν
 plugins-view-unknown-part = Αυτή η έκδοση του Gasho δεν μπορεί να εμφανίσει αυτό το στοιχείο
 plugins-view-bad-tree = Το δέντρο στοιχείων της οθόνης δεν έχει τη σωστή μορφή.
 plugins-view-no-part = Το τμήμα του προσθέτου που εμφανίζει αυτή την οθόνη δεν εκτελείται.
+plugins-view-starting = Έναρξη…
+plugins-view-old-daemon = Το gasho-daemon σε αυτόν τον διακομιστή εργασίας είναι πολύ παλιό και δεν μπορεί να εκτελέσει αυτό το πρόσθετο. Ενημερώστε το gasho-daemon.
+plugins-view-part-failed = Δεν ήταν δυνατή η εκτέλεση του προσθέτου.
 plugins-view-server-missing = Ο διακομιστής εργασίας αυτής της οθόνης δεν βρέθηκε.
 plugins-view-server-offline = Δεν υπάρχει σύνδεση με τον { $server }, οπότε δεν είναι δυνατή η εμφάνιση αυτής της οθόνης.
 plugins-view-unusable = Δεν είναι δυνατή η εμφάνιση αυτής της οθόνης, επειδή το πρόσθετο «{ $plugin }» δεν μπορεί να χρησιμοποιηθεί στον { $server } ({ $why }).
@@ -169,4 +175,54 @@ plugins-view-why-old = η έκδοση που εκτελείται εκεί δε
 plugins-view-why-not-there = δεν είναι εγκατεστημένο εκεί
 plugins-view-too-many = Υπάρχουν πάρα πολλές ανοιχτές οθόνες προσθέτων. Κλείστε τις άλλες.
 plugins-view-timed-out = Διακόπηκε, επειδή διαρκούσε πάρα πολύ.
-plugins-view-session = Συνεδρία { $id }
+plugins-view-offline = Ο διακομιστής εργασίας είναι offline. Μόλις συνδεθεί, μπορείτε να συνεχίσετε από εκεί που σταματήσατε.
+plugins-view-still-loading = Η οθόνη φορτώνεται. Περιμένετε λίγο και δοκιμάστε ξανά.
+plugins-view-not-sent-why = Δεν ήταν δυνατή η αποστολή. { $why }
+plugins-view-hub-lost-unsent = Δεν ήταν δυνατή η αποστολή: η σύνδεση με τον διακομιστή Gasho χάθηκε.
+plugins-view-server-lost = Η σύνδεση με τον διακομιστή εργασίας χάθηκε και το αποτέλεσμα είναι άγνωστο.
+plugins-view-server-lost-unsent = Δεν ήταν δυνατή η αποστολή: η σύνδεση με τον διακομιστή εργασίας χάθηκε.
+plugins-view-part-lost = Το πρόσθετο σταμάτησε και το αποτέλεσμα είναι άγνωστο.
+plugins-view-part-lost-unsent = Δεν ήταν δυνατή η αποστολή: το πρόσθετο σταμάτησε.
+plugins-view-no-terminal = Το τερματικό αυτής της συνεδρίας δεν είναι ανοιχτό.
+plugins-number-between = Πληκτρολογήστε έναν αριθμό από { $min } έως { $max }.
+plugins-number-at-least = Πληκτρολογήστε έναν αριθμό μεγαλύτερο ή ίσο με { $min }.
+plugins-number-at-most = Πληκτρολογήστε έναν αριθμό μικρότερο ή ίσο με { $max }.
+plugins-view-board-keys = Μετακινήστε την κάρτα με τα πλήκτρα βέλους και αφήστε την με το Enter. Το Esc την επαναφέρει στη θέση της.
+plugins-view-menu = Μενού
+plugins-view-details = Λεπτομέρειες
+plugins-view-pick = Επιλογή
+plugins-view-choose = Κάντε μια επιλογή
+plugins-view-option = { $option } ({ $hint })
+plugins-view-remove = Αφαίρεση: { $name }
+plugins-view-lines-before = { $count ->
+    [one] Εμφάνιση { $count } προηγούμενης γραμμής
+   *[other] Εμφάνιση { $count } προηγούμενων γραμμών
+}
+plugins-view-lines-after = { $count ->
+    [one] Εμφάνιση { $count } ακόμη γραμμής
+   *[other] Εμφάνιση { $count } ακόμη γραμμών
+}
+plugins-view-bad-image = Η μορφή δεν διαβάζεται
+plugins-view-filter = Φιλτράρισμα
+plugins-view-create = Δημιουργία «{ $name }»
+plugins-view-picker-loading = Φόρτωση…
+plugins-view-picker-none = Κανένα αποτέλεσμα.
+plugins-view-picker-more = Υπάρχουν κι άλλα. Συνεχίστε να πληκτρολογείτε το όνομα.
+plugins-view-picker-apply = Εφαρμογή
+plugins-view-unknown-server = Άγνωστος διακομιστής εργασίας: { $server }.
+plugins-view-no-session = Αυτή η συνεδρία ({ $id }) δεν βρέθηκε. Είτε τερματίστηκε είτε το gasho-daemon στον διακομιστή εργασίας της δεν είναι συνδεδεμένο.
+plugins-view-no-worktree = Αυτό το worktree ({ $path }) δεν βρέθηκε.
+plugins-view-one-talk = Μια οθόνη μπορεί να εμφανίζει μόνο μία συνομιλία.
+plugins-view-not-managed = Αυτή η συνεδρία δεν εμφανίζεται, επειδή δεν ξεκίνησε από το Gasho.
+plugins-view-may-not-send = Το πρόσθετο { $plugin } δεν έχει άδεια να στέλνει μηνύματα σε συνεδρίες (permissions στο gasho-plugin.json).
+plugins-view-talk-unread = Δεν ήταν δυνατή η ανάγνωση της συνομιλίας: { $why }
+plugins-view-talk-waits = Σας περιμένει. Απαντήστε στην οθόνη της συνεδρίας.
+plugins-view-talk-works = Εργάζεται…
+plugins-no-page = Αυτή η σελίδα δεν υπάρχει.
+plugins-no-panel = Αυτός ο πίνακας δεν υπάρχει.
+plugins-no-settings = Δεν υπάρχει οθόνη ρυθμίσεων.
+plugins-no-tile = Αυτό το πλακίδιο δεν υπάρχει.
+plugins-no-view = Αυτή η οθόνη δεν υπάρχει.
+plugins-not-on-server = Αυτό το πρόσθετο δεν είναι εγκατεστημένο στον διακομιστή Gasho.
+plugins-says = { $plugin }: { $why }
+plugins-list-not-moved = Δεν ήταν δυνατή η μετακίνηση της συνεδρίας «{ $session }» ({ $why }).

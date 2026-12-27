@@ -61,6 +61,14 @@ composer-unsent-put-back-of = { $count ->
     [one] Remettre dans la zone de saisie ({ $count } restant)
    *[other] Remettre dans la zone de saisie ({ $count } restants)
 }
+composer-session-no-model = Impossible de changer de modèle dans cette session.
+composer-session-no-effort = Impossible de modifier l’Effort dans cette session.
+composer-session-no-ultracode = Ultracode n’est pas utilisable dans cette session.
+composer-session-no-fast = Fast n’est pas utilisable dans cette session.
+composer-model-no-model = Le modèle actuel ne permet pas de changer de modèle.
+composer-model-no-effort = Le modèle actuel ne permet pas de modifier l’Effort.
+composer-model-no-ultracode = Ultracode n’est pas utilisable avec le modèle actuel.
+composer-model-no-fast = Fast n’est pas utilisable avec le modèle actuel.
 
 ## Attachments (src/attachment.rs)
 
@@ -101,8 +109,20 @@ composer-waiting-to-join = Rejoindra le travail du prompt précédent
 
 composer-schedule = Programmer un message
 composer-schedule-at = { $date } à { $hour }:{ $minute }
-composer-schedule-sends = Envoi le { $time }
-composer-schedule-sends-note = Envoi le { $time }, même si Gasho est fermé.
+composer-schedule-sending = Envoi le { $time } ({ $left })
+composer-schedule-soon = d’un instant à l’autre
+composer-schedule-in-minutes = dans { $count } min
+composer-schedule-in-hours = dans { $count } h
+composer-schedule-in-hours-minutes = dans { $hours } h { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] dans { $count } jour
+   *[other] dans { $count } jours
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] dans { $days } jour et { $hours } h
+   *[other] dans { $days } jours et { $hours } h
+}
+composer-schedule-sends-note = { $sending }, même si cet écran est fermé.
 composer-schedule-failed = Échec du message prévu le { $time }
 composer-schedule-change = Modifier
 composer-schedule-cancel = Annuler
@@ -123,7 +143,6 @@ composer-schedule-not-changed = Impossible de modifier l’heure d’envoi.
 composer-heading-of-turn = Tour { $turn } · { $heading }
 composer-next-if-stopped = Si vous arrêtez sans répondre, le premier prompt envoyé sera traité ensuite
 composer-next-if-denied = Si vous refusez, le premier prompt envoyé sera traité ensuite
-composer-write-instead = Écrire un prompt
 
 ## A permission request
 

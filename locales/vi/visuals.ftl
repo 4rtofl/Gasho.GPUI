@@ -76,6 +76,7 @@ visuals-candles-all = Tất cả
 visuals-candles-zoom = Cuộn để thu phóng
 visuals-candles-pan = Kéo để di chuyển
 visuals-candles-reset = Nhấp đúp để đặt lại
+visuals-candles-reset-zoom = Đặt lại mức thu phóng
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

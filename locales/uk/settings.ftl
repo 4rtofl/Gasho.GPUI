@@ -9,6 +9,7 @@
 settings-title = Налаштування
 settings-none-found = Відповідних налаштувань немає.
 settings-agents-heading = Типове для нових сеансів
+settings-agents = Агенти
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = розмір тексту розмови шрифт з�
 settings-theme = Тема
 settings-theme-description = Кольори всього екрана. Поки ви не виберете тему, використовуються кольори ввімкненого плагіна теми. Діє лише на цьому пристрої.
 settings-theme-gasho = Gasho (типово)
+settings-theme-light = Світла
 settings-theme-not-saved = Не вдалося зберегти тему. { $error }
 settings-theme-plugin-note = Тему можна вибрати в налаштуваннях, у розділі «Вигляд».
 settings-theme-words = тема колірна схема кольори оформлення
@@ -89,10 +91,18 @@ settings-no-effort = Без Effort
 settings-claude-words = типовий агент типова модель типовий Effort Opus Fable Sonnet Haiku
 settings-agent-words = типовий агент модель Effort
 settings-qwen-words = типовий агент модель Effort без міркувань
+settings-defaults-words = типовий агент модель Effort ціни
 
 settings-default-agent = Зробити типовим агентом
 settings-default-agent-claude = «+» запускає Claude Code. Вимикається, коли ви робите типовим іншого агента. Однаково на всіх пристроях.
 settings-default-agent-other = «+» запускає { $agent }, а на робочому сервері, де { $agent } недоступний, — Claude Code. Вимкніть, щоб повернутися до Claude Code. Однаково на всіх пристроях.
+settings-defaults-agent = Типовий агент
+settings-defaults-agent-description = Агент, якого запускає «+». На робочому сервері, де вибраний агент недоступний, запускається Claude Code. Однаково на всіх пристроях.
+settings-defaults-claude-description = Модель і Effort для нових сеансів Claude Code, запущених з екрана, плагіном чи командою gasho-daemon session launch. Якщо модель не має такого Effort, сеанс запускається з найближчим, який вона має. Після запуску модель і Effort сеансу можна змінити в полі повідомлення. Не діє, коли ви знову відкриваєте сеанс чи створюєте його форк. Однаково на всіх пристроях.
+settings-defaults-pick-model = Вибір моделі
+settings-defaults-models = Моделі { $agent }
+settings-defaults-price = Вхідні ${ $input } · вихідні ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Модель для нових сеансів Claude Code, запущених з екрана, плагіном чи командою gasho-daemon session launch. Після запуску модель сеансу можна змінити в полі повідомлення. Не діє, коли ви знову відкриваєте сеанс чи створюєте його форк. Однаково на всіх пристроях.
 settings-claude-effort-description = Effort для нових сеансів Claude Code. Якщо модель його не має, сеанс запускається з найближчим, який вона має. Не діє, коли ви знову відкриваєте сеанс чи створюєте його форк. Однаково на всіх пристроях.
@@ -184,6 +194,7 @@ settings-move-down = Вниз
 
 settings-plugins = Плагіни
 settings-plugins-words = налаштування плагінів
+settings-orchestration-words = оркестратор ролі моделі для ролей кандидати Effort додати роль ліміт майже вичерпано ліміти сильні сторони моделей скинути до типових
 
 ## バージョン
 

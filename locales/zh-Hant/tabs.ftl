@@ -38,7 +38,6 @@ tabs-history-open = 開啟
 tabs-home = 首頁
 tabs-session-account = 這個工作階段的帳號（非預設）
 tabs-session-api = 這個工作階段的 API 連線（{ $model }）
-tabs-waiting = 等你回應
 tabs-files = 檔案
 tabs-files-tip = 開啟這個工作階段資料夾中的檔案
 tabs-last-active = 上次活動：{ $ago }

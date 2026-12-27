@@ -76,6 +76,7 @@ visuals-candles-all = Tümü
 visuals-candles-zoom = Yakınlaştırmak için kaydır
 visuals-candles-pan = Taşımak için sürükle
 visuals-candles-reset = Sıfırlamak için çift tıkla
+visuals-candles-reset-zoom = Yakınlaştırmayı sıfırla
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

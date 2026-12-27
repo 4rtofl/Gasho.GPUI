@@ -19,7 +19,7 @@ conversation-copied = Másolva
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = A munkaszerver offline, ezért a beszélgetés nem tölthető be. Betöltődik, amint a munkaszerver csatlakozik.
+conversation-offline = Ez a munkaszerver offline: „{ $server }”. A többi betöltődik, amint csatlakozik.
 conversation-not-loaded = Nem sikerült betölteni a beszélgetést: { $error }
 conversation-empty = Még nincs üzenet
 conversation-loading-older = Korábbi üzenetek betöltése…

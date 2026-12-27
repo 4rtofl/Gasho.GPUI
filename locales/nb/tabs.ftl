@@ -44,7 +44,6 @@ tabs-history-open = Åpne
 tabs-home = Hjem
 tabs-session-account = Kontoen til denne økten (ikke standardkontoen)
 tabs-session-api = API-tilkoblingen til denne økten ({ $model })
-tabs-waiting = Venter på deg
 tabs-files = Filer
 tabs-files-tip = Åpne filene i mappen til denne økten
 tabs-last-active = Sist aktiv { $ago }

@@ -9,6 +9,7 @@
 settings-title = Ustawienia
 settings-none-found = Brak pasujących ustawień.
 settings-agents-heading = Domyślne dla nowych sesji
+settings-agents = Agenci
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = rozmiar tekstu rozmowy wielkość liter czcionka przyk�
 settings-theme = Motyw
 settings-theme-description = Kolory całego ekranu. Dopóki nie wybierzesz motywu, używane są kolory włączonej wtyczki z motywem. To ustawienie dotyczy tylko tego urządzenia.
 settings-theme-gasho = Gasho (domyślny)
+settings-theme-light = Jasny
 settings-theme-not-saved = Nie udało się zapisać motywu. { $error }
 settings-theme-plugin-note = Motyw możesz wybrać w ustawieniach, w sekcji „Wyświetlanie”.
 settings-theme-words = motyw schemat kolorów kolory
@@ -89,10 +91,18 @@ settings-no-effort = Bez Effort
 settings-claude-words = domyślny agent domyślny model domyślny Effort Opus Fable Sonnet Haiku
 settings-agent-words = domyślny agent model Effort
 settings-qwen-words = domyślny agent model Effort bez myślenia
+settings-defaults-words = domyślny agent model Effort ceny
 
 settings-default-agent = Ustaw jako domyślnego agenta
 settings-default-agent-claude = „+” uruchamia Claude Code. Ta opcja wyłącza się, gdy ustawisz innego domyślnego agenta. Wspólne dla wszystkich urządzeń.
 settings-default-agent-other = „+” uruchamia { $agent }, a na serwerze roboczym, na którym nie można używać { $agent }, uruchamia Claude Code. Wyłącz tę opcję, aby wrócić do Claude Code. Wspólne dla wszystkich urządzeń.
+settings-defaults-agent = Domyślny agent
+settings-defaults-agent-description = Agent, którego uruchamia „+”. Na serwerze roboczym, na którym nie można używać wybranego agenta, uruchamia się Claude Code. Wspólne dla wszystkich urządzeń.
+settings-defaults-claude-description = Model i Effort dla nowych sesji Claude Code, uruchamianych z ekranu, przez wtyczkę lub poleceniem gasho-daemon session launch. Jeśli model nie ma wybranego Effort, sesja uruchomi się z najbliższym dostępnym. Po uruchomieniu sesji można przełączyć jej model i Effort w polu wiadomości. Nie dotyczy ponownego otwierania ani forków sesji. Wspólne dla wszystkich urządzeń.
+settings-defaults-pick-model = Wybierz model
+settings-defaults-models = Modele { $agent }
+settings-defaults-price = Wejście ${ $input } · wyjście ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Model dla nowych sesji Claude Code, uruchamianych z ekranu, przez wtyczkę lub poleceniem gasho-daemon session launch. Po uruchomieniu sesji można przełączyć jej model w polu wiadomości. Nie dotyczy ponownego otwierania ani forków sesji. Wspólne dla wszystkich urządzeń.
 settings-claude-effort-description = Effort dla nowych sesji Claude Code. Jeśli model go nie ma, sesja uruchomi się z najbliższym dostępnym. Nie dotyczy ponownego otwierania ani forków sesji. Wspólne dla wszystkich urządzeń.
@@ -184,6 +194,7 @@ settings-move-down = Przenieś w dół
 
 settings-plugins = Wtyczki
 settings-plugins-words = ustawienia wtyczek
+settings-orchestration-words = orkiestrator role modele dla ról kandydaci Effort dodaj rolę limit prawie wyczerpany limity mocne strony modeli przywróć domyślne
 
 ## バージョン
 

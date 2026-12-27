@@ -118,3 +118,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | 復原 | |
 | Copy | 複製 | clone は「複製」と訳さず「clone」のまま |
 | Send | 傳送 | |
+| orchestration | 協調 | 起動の項目は「以協調模式啟動…」。「編排」は紙面のレイアウトに取られやすい |
+| orchestrator | 協調者 | |
+| role | 角色 | 助数詞は「個」 |
+| candidate | 候選 | 文の中でモデルを指すときは「候選模型」 |
+| hand over | 交接 | 受け取るモデルが主語のときは「接手」 |
+| built-in | 內建 | 「內建設定」「內建的預設值」と書く |

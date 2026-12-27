@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Gönderince bu işten sonra { $turn }. tur
 
 turns-latest = En son tura dön ({ $turn }. tur)
 turns-latest-working = { $turn }. tur üzerinde çalışıyor · Görüntüle
-turns-latest-waiting = { $turn }. tur sizi bekliyor · Görüntüle
 turns-latest-ask = { $turn }. turda size bir soru var · Görüntüle
 turns-latest-done = { $turn }. tur tamamlandı · Görüntüle
 
@@ -71,8 +70,6 @@ turns-sent-sending = Gönderiliyor…
 turns-sent-starting = İşe başlanıyor…
 turns-working-tool = Çalışıyor · { $call }. araç çağrısı
 turns-answer-comes = İş bitince yanıt burada görünecek.
-turns-waiting = Sizi bekliyor
-turns-waiting-tip = Mesaj kutusunda cevaplayın
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -87,6 +84,7 @@ turns-answer-revise = Planda değişiklik istendi: { $what }
 
 turns-skill = Beceri
 turns-skill-started = { $skill } başlatıldı
+turns-plan-presented = Plan sunuldu
 turns-skills-used = Kullanılan beceriler
 turns-skill-by-person = Siz yazdınız
 turns-skill-by-claude = Claude kullandı
@@ -131,6 +129,7 @@ turns-waiting-steps-at = Adım { $step } / { $steps }
 turns-step-tools = { $count } araç çağrısı
 turns-step-errors = { $count } hata
 turns-step-running = Çalışıyor
+turns-step-asking = Sizi bekliyor
 turns-step-success = Başarılı
 turns-step-error = Hata
 turns-step-stopped = Durdu

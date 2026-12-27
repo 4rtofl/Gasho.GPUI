@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Versturen start beurt { $turn } na dit wer
 
 turns-latest = Terug naar de nieuwste (beurt { $turn })
 turns-latest-working = Bezig met beurt { $turn } · Bekijken
-turns-latest-waiting = Beurt { $turn } wacht op jou · Bekijken
 turns-latest-ask = Beurt { $turn } heeft een vraag voor je · Bekijken
 turns-latest-done = Beurt { $turn } is voltooid · Bekijken
 
@@ -83,8 +82,6 @@ turns-sent-sending = Versturen…
 turns-sent-starting = Het werk begint…
 turns-working-tool = Bezig · toolaanroep { $call }
 turns-answer-comes = Het antwoord verschijnt hier zodra het werk voltooid is.
-turns-waiting = Wacht op jou
-turns-waiting-tip = Antwoord in het berichtveld
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -99,6 +96,7 @@ turns-answer-revise = Aanpassing van het plan gevraagd: { $what }
 
 turns-skill = Skill
 turns-skill-started = { $skill } gestart
+turns-plan-presented = Plan voorgelegd
 turns-skills-used = Gebruikte skills
 turns-skill-by-person = Door jou getypt
 turns-skill-by-claude = Door Claude gebruikt
@@ -155,6 +153,7 @@ turns-step-errors = { $count ->
    *[other] { $count } fouten
 }
 turns-step-running = Actief
+turns-step-asking = Wacht op jou
 turns-step-success = Geslaagd
 turns-step-error = Fout
 turns-step-stopped = Gestopt

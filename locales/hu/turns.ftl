@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Küldés: új forduló ({ $turn }.) a munk
 
 turns-latest = Vissza a legújabbhoz ({ $turn }. forduló)
 turns-latest-working = { $turn }. forduló: dolgozik · Megtekintés
-turns-latest-waiting = { $turn }. forduló: Önre vár · Megtekintés
 turns-latest-ask = { $turn }. forduló: kérdése van · Megtekintés
 turns-latest-done = { $turn }. forduló: kész · Megtekintés
 
@@ -71,8 +70,6 @@ turns-sent-sending = Küldés…
 turns-sent-starting = A munka kezdődik…
 turns-working-tool = Dolgozik · { $call }. eszközhívás
 turns-answer-comes = A válasz a munka végeztével itt jelenik meg.
-turns-waiting = Önre vár
-turns-waiting-tip = Válaszoljon az üzenetmezőben
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -87,6 +84,7 @@ turns-answer-revise = Tervmódosítás kérve: { $what }
 
 turns-skill = Készség
 turns-skill-started = Elindult: { $skill }
+turns-plan-presented = Terv bemutatva
 turns-skills-used = Használt készségek
 turns-skill-by-person = Ön írta be
 turns-skill-by-claude = Claude használta
@@ -131,6 +129,7 @@ turns-waiting-steps-at = Lépés: { $step } / { $steps }
 turns-step-tools = { $count } eszközhívás
 turns-step-errors = { $count } hiba
 turns-step-running = Fut
+turns-step-asking = Önre vár
 turns-step-success = Sikeres
 turns-step-error = Hiba
 turns-step-stopped = Leállt

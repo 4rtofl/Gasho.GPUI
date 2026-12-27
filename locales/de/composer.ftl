@@ -58,6 +58,14 @@ composer-waiting-elsewhere = Diese Anfrage kann nicht in Gasho beantwortet werde
 composer-unsent = Die Verbindung wurde unterbrochen. Ihr letzter Prompt ist möglicherweise nicht angekommen.
 composer-unsent-put-back = Ins Eingabefeld zurückholen
 composer-unsent-put-back-of = Ins Eingabefeld zurückholen (noch { $count })
+composer-session-no-model = In dieser Sitzung kann das Modell nicht gewechselt werden.
+composer-session-no-effort = In dieser Sitzung kann der Effort nicht geändert werden.
+composer-session-no-ultracode = In dieser Sitzung kann Ultracode nicht verwendet werden.
+composer-session-no-fast = In dieser Sitzung kann Fast nicht verwendet werden.
+composer-model-no-model = Vom aktuellen Modell kann nicht zu einem anderen gewechselt werden.
+composer-model-no-effort = Mit dem aktuellen Modell kann der Effort nicht geändert werden.
+composer-model-no-ultracode = Mit dem aktuellen Modell kann Ultracode nicht verwendet werden.
+composer-model-no-fast = Mit dem aktuellen Modell kann Fast nicht verwendet werden.
 
 ## Attachments (src/attachment.rs)
 
@@ -98,8 +106,20 @@ composer-waiting-to-join = Wird Teil der Arbeit am vorherigen Prompt
 
 composer-schedule = Nachricht planen
 composer-schedule-at = { $date } um { $hour }:{ $minute } Uhr
-composer-schedule-sends = Wird am { $time } gesendet
-composer-schedule-sends-note = Wird am { $time } gesendet, auch wenn Gasho geschlossen ist.
+composer-schedule-sending = Wird am { $time } gesendet ({ $left })
+composer-schedule-soon = in Kürze
+composer-schedule-in-minutes = in { $count } min
+composer-schedule-in-hours = in { $count } h
+composer-schedule-in-hours-minutes = in { $hours } h { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] in { $count } Tag
+   *[other] in { $count } Tagen
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] in { $days } Tag { $hours } h
+   *[other] in { $days } Tagen { $hours } h
+}
+composer-schedule-sends-note = { $sending }, auch wenn Gasho geschlossen ist.
 composer-schedule-failed = Geplante Nachricht fehlgeschlagen: { $time }
 composer-schedule-change = Ändern
 composer-schedule-cancel = Abbrechen
@@ -120,7 +140,6 @@ composer-schedule-not-changed = Die Sendezeit konnte nicht geändert werden.
 composer-heading-of-turn = Runde { $turn } · { $heading }
 composer-next-if-stopped = Wenn Sie ohne Antwort stoppen, folgt der erste Ihrer gesendeten Prompts
 composer-next-if-denied = Wenn Sie ablehnen, folgt der erste Ihrer gesendeten Prompts
-composer-write-instead = Prompt schreiben
 
 ## A permission request
 

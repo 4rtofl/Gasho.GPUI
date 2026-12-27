@@ -76,6 +76,7 @@ visuals-candles-all = 전체
 visuals-candles-zoom = 스크롤하여 확대/축소
 visuals-candles-pan = 드래그하여 이동
 visuals-candles-reset = 두 번 클릭하여 초기화
+visuals-candles-reset-zoom = 확대/축소 초기화
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

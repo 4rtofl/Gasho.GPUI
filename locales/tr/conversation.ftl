@@ -19,7 +19,7 @@ conversation-copied = Kopyalandı
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = İş sunucusu çevrimdışı olduğundan konuşma yüklenemiyor. Sunucu bağlanınca yüklenecek.
+conversation-offline = “{ $server }” iş sunucusu çevrimdışı. Bağlanınca devamı yüklenecek.
 conversation-not-loaded = Konuşma yüklenemedi: { $error }
 conversation-empty = Henüz mesaj yok
 conversation-loading-older = Önceki mesajlar yükleniyor…

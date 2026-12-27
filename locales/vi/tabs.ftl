@@ -38,7 +38,6 @@ tabs-history-open = Mở
 tabs-home = Trang chủ
 tabs-session-account = Tài khoản của phiên này (không phải mặc định)
 tabs-session-api = Kết nối API của phiên này ({ $model })
-tabs-waiting = Chờ bạn
 tabs-files = Tệp
 tabs-files-tip = Mở các tệp trong thư mục của phiên này
 tabs-last-active = Hoạt động gần nhất: { $ago }

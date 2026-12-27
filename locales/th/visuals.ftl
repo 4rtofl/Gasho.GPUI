@@ -76,6 +76,7 @@ visuals-candles-all = ทั้งหมด
 visuals-candles-zoom = หมุนล้อเมาส์เพื่อซูม
 visuals-candles-pan = ลากเพื่อเลื่อน
 visuals-candles-reset = ดับเบิลคลิกเพื่อรีเซ็ต
+visuals-candles-reset-zoom = รีเซ็ตการซูม
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

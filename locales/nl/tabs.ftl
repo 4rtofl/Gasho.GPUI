@@ -44,7 +44,6 @@ tabs-history-open = Openen
 tabs-home = Home
 tabs-session-account = Het account van deze sessie (niet de standaard)
 tabs-session-api = API-verbinding van deze sessie ({ $model })
-tabs-waiting = Wacht op jou
 tabs-files = Bestanden
 tabs-files-tip = De bestanden in de map van deze sessie openen
 tabs-last-active = Laatst actief: { $ago }

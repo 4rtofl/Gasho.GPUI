@@ -23,6 +23,7 @@ usage-week-limit-of = 주간 한도({ $name })
 usage-five-hour-limit-of = 5시간 한도({ $name })
 usage-plan-limit = 사용량 한도
 usage-span-limit = { $span } 한도
+usage-span-limit-of = { $span } 한도({ $name })
 
 ## When a limit starts again
 

@@ -66,12 +66,15 @@ plugins-may-github-write = Zapisovat na GitHub
 plugins-may-files-read = Číst soubory v repozitářích
 plugins-may-session-read = Číst konverzace v relacích
 plugins-may-session-ask = Klást otázky v kopii relace
+plugins-may-process-only = { $name } ({ $commands })
 plugins-permissions = Oprávnění: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
 
 plugins-not-running = Na pracovním serveru neběží.
 plugins-old-daemon = Některý pracovní server má starý gasho-daemon.
+plugins-old-daemons = gasho-daemon je příliš starý ({ $servers }), takže tam tato verze nepoběží. Nejdřív aktualizujte gasho-daemon.
+plugins-old-daemons-of-all = gasho-daemon je příliš starý ({ $servers }), takže tam nepoběží nové verze těchto pluginů: { $plugins }. Nejdřív aktualizujte gasho-daemon.
 plugins-not-in-catalog = Není v katalogu GashoPlugins.
 plugins-absorbed = Teď je součástí Gasho. Plugin odeberte.
 plugins-two-themes = Jsou zapnuté dva nebo více motivů a používá se { $theme }. Ty, které nepoužíváte, vypněte.
@@ -80,6 +83,7 @@ plugins-needs-api = V tomto Gasho nefunguje (vyžaduje API pluginů { $api }).
 plugins-disabled = Je vypnutý.
 plugins-in-development = Ve vývoji (propojený ze složky)
 plugins-web-part = To, co přidává na obrazovky, v desktopové aplikaci neběží (použijte Gasho v prohlížeči).
+plugins-component-views = To, co přidává na obrazovky, v tomto Gasho neběží (funguje v Gasho Canary).
 
 ## Its detail
 
@@ -152,7 +156,6 @@ plugins-part-no-runtime = Nelze připravit běhové prostředí pluginu: { $erro
 plugins-part-stopped = Plugin se zastavil.
 plugins-part-panicked = Plugin byl zastaven, protože při jeho běhu nastal problém v Gasho.
 plugins-part-failed = Něco se nepovedlo. Podrobnosti najdete v logu Gasho.
-plugins-component-not-started = Komponentu se nepodařilo spustit: { $error }
 plugins-component-wrong-shape = Komponenta nemá správnou podobu: { $error }
 plugins-component-too-large = Komponenta je příliš velká ({ $size } B).
 plugins-component-unread = Komponentu se nepodařilo přečíst: { $error }
@@ -164,6 +167,9 @@ plugins-view-missing = Toto zobrazení už neexistuje. Otevřete ho znovu.
 plugins-view-unknown-part = Tato verze Gasho neumí tento prvek zobrazit
 plugins-view-bad-tree = Strom zobrazení nemá správnou podobu.
 plugins-view-no-part = Část pluginu, která toto zobrazení vykresluje, teď neběží.
+plugins-view-starting = Spouští se…
+plugins-view-old-daemon = gasho-daemon na tomto pracovním serveru je na spuštění tohoto pluginu příliš starý. Aktualizujte gasho-daemon.
+plugins-view-part-failed = Plugin se nepodařilo spustit.
 plugins-view-server-missing = Pracovní server pro toto zobrazení nelze najít.
 plugins-view-server-offline = Chybí připojení k pracovnímu serveru { $server }, takže toto zobrazení nelze vykreslit.
 plugins-view-unusable = Toto zobrazení nelze vykreslit, protože plugin { $plugin } nelze na pracovním serveru { $server } používat ({ $why }).
@@ -171,4 +177,56 @@ plugins-view-why-old = verze, která tam běží, ho neumí vykreslit
 plugins-view-why-not-there = není tam nainstalovaný
 plugins-view-too-many = Je otevřeno příliš mnoho zobrazení pluginů. Zavřete ostatní.
 plugins-view-timed-out = Trvalo to příliš dlouho, proto bylo zpracování zastaveno.
-plugins-view-session = Relace { $id }
+plugins-view-offline = Pracovní server je offline. Až se připojí, můžete pokračovat tam, kde jste skončili.
+plugins-view-still-loading = Zobrazení se načítá. Chvíli počkejte a zkuste to znovu.
+plugins-view-not-sent-why = Odeslání se nezdařilo. { $why }
+plugins-view-hub-lost-unsent = Odeslání se nezdařilo: spojení se serverem Gasho se přerušilo.
+plugins-view-server-lost = Spojení s pracovním serverem se přerušilo, takže výsledek není známý.
+plugins-view-server-lost-unsent = Odeslání se nezdařilo: spojení s pracovním serverem se přerušilo.
+plugins-view-part-lost = Plugin se zastavil, takže výsledek není známý.
+plugins-view-part-lost-unsent = Odeslání se nezdařilo: plugin se zastavil.
+plugins-view-no-terminal = Terminál této relace není otevřený.
+plugins-number-between = Zadejte číslo od { $min } do { $max }.
+plugins-number-at-least = Zadejte číslo { $min } nebo vyšší.
+plugins-number-at-most = Zadejte číslo { $max } nebo nižší.
+plugins-view-board-keys = Přesouvejte šipkami a položte klávesou Enter. Esc vrátí na původní místo.
+plugins-view-menu = Nabídka
+plugins-view-details = Podrobnosti
+plugins-view-pick = Vybrat
+plugins-view-choose = Vyberte možnost
+plugins-view-option = { $option } ({ $hint })
+plugins-view-remove = Odebrat: { $name }
+plugins-view-lines-before = { $count ->
+    [one] Zobrazit { $count } předchozí řádek
+    [few] Zobrazit { $count } předchozí řádky
+   *[other] Zobrazit { $count } předchozích řádků
+}
+plugins-view-lines-after = { $count ->
+    [one] Zobrazit ještě { $count } řádek
+    [few] Zobrazit ještě { $count } řádky
+   *[other] Zobrazit ještě { $count } řádků
+}
+plugins-view-bad-image = Tento formát nelze přečíst
+plugins-view-filter = Filtrovat
+plugins-view-create = Vytvořit „{ $name }“
+plugins-view-picker-loading = Načítá se…
+plugins-view-picker-none = Nic nenalezeno.
+plugins-view-picker-more = Jsou tu i další. Pokračujte v psaní názvu.
+plugins-view-picker-apply = Použít
+plugins-view-unknown-server = Neznámý pracovní server: { $server }.
+plugins-view-no-session = Tuto relaci ({ $id }) nelze najít. Buď skončila, nebo není připojený gasho-daemon na jejím pracovním serveru.
+plugins-view-no-worktree = Tento worktree ({ $path }) nelze najít.
+plugins-view-one-talk = V jednom zobrazení může být jen jedna konverzace.
+plugins-view-not-managed = Tato relace se nezobrazuje, protože nebyla spuštěna z Gasho.
+plugins-view-may-not-send = Plugin { $plugin } nemá oprávnění odesílat zprávy do relací (permissions v gasho-plugin.json).
+plugins-view-talk-unread = Konverzaci se nepodařilo přečíst: { $why }
+plugins-view-talk-waits = Čeká na vás. Odpovězte na obrazovce relace.
+plugins-view-talk-works = Pracuje…
+plugins-no-page = Tato stránka neexistuje.
+plugins-no-panel = Tento panel neexistuje.
+plugins-no-settings = Obrazovka nastavení neexistuje.
+plugins-no-tile = Tato dlaždice neexistuje.
+plugins-no-view = Toto zobrazení neexistuje.
+plugins-not-on-server = Tento plugin není na serveru Gasho nainstalovaný.
+plugins-says = { $plugin }: { $why }
+plugins-list-not-moved = Relaci „{ $session }“ se nepodařilo přesunout ({ $why }).

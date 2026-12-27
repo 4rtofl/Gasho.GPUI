@@ -124,3 +124,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Annulla | macOS・Windows・Gmail とも、Cancel と同じ語 |
 | Copy | Copia | |
 | Send | Invia | |
+| orchestration | orchestrazione | |
+| orchestrator | orchestratore | 男性 |
+| role | ruolo | 男性。複数は ruoli |
+| candidate | candidato | 男性。複数は candidati |
+| hand over | passa le consegne | 名詞は passaggio di consegne、受け取る側は subentrare |
+| built-in | integrato | valori predefiniti integrati のように名詞に合わせる。設定の一覧の「組込のまま」は senza modifiche、「変更あり」は con modifiche |

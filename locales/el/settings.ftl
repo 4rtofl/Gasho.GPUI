@@ -9,6 +9,7 @@
 settings-title = Ρυθμίσεις
 settings-none-found = Δεν ταιριάζει καμία ρύθμιση.
 settings-agents-heading = Προεπιλογές για νέες συνεδρίες
+settings-agents = Πράκτορες
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = κείμενο συνομιλίας μέγεθος γρ
 settings-theme = Θέμα
 settings-theme-description = Τα χρώματα ολόκληρης της οθόνης. Μέχρι να επιλέξετε θέμα, χρησιμοποιούνται τα χρώματα του ενεργού προσθέτου θέματος. Ισχύει μόνο σε αυτή τη συσκευή.
 settings-theme-gasho = Gasho (προεπιλογή)
+settings-theme-light = Φωτεινό
 settings-theme-not-saved = Δεν ήταν δυνατή η αποθήκευση του θέματος. { $error }
 settings-theme-plugin-note = Μπορείτε να επιλέξετε θέμα στις Ρυθμίσεις, στην ενότητα «Εμφάνιση».
 settings-theme-words = θέμα χρώματα χρωματικός συνδυασμός
@@ -87,10 +89,18 @@ settings-no-effort = Χωρίς Effort
 settings-claude-words = προεπιλεγμένος πράκτορας προεπιλεγμένο μοντέλο προεπιλεγμένο Effort Opus Fable Sonnet Haiku
 settings-agent-words = προεπιλεγμένος πράκτορας μοντέλο Effort
 settings-qwen-words = προεπιλεγμένος πράκτορας μοντέλο Effort χωρίς σκέψη
+settings-defaults-words = προεπιλεγμένος πράκτορας μοντέλο Effort τιμές
 
 settings-default-agent = Ορισμός ως προεπιλεγμένου πράκτορα
 settings-default-agent-claude = Το «+» ξεκινά το Claude Code. Απενεργοποιείται όταν ορίσετε άλλον πράκτορα ως προεπιλογή. Ισχύει το ίδιο σε κάθε συσκευή.
 settings-default-agent-other = Το «+» ξεκινά το { $agent }, ή το Claude Code σε διακομιστή εργασίας που δεν μπορεί να χρησιμοποιήσει το { $agent }. Απενεργοποιήστε το για να επιστρέψετε στο Claude Code. Ισχύει το ίδιο σε κάθε συσκευή.
+settings-defaults-agent = Προεπιλεγμένος πράκτορας
+settings-defaults-agent-description = Ο πράκτορας που ξεκινά με το «+». Σε διακομιστή εργασίας που δεν μπορεί να χρησιμοποιήσει τον πράκτορα που επιλέγετε, ξεκινά το Claude Code. Ισχύει το ίδιο σε κάθε συσκευή.
+settings-defaults-claude-description = Το μοντέλο και το Effort για νέες συνεδρίες Claude Code, είτε ξεκινούν από την οθόνη, είτε από πρόσθετο, είτε με gasho-daemon session launch. Αν το μοντέλο δεν διαθέτει το Effort, η συνεδρία ξεκινά με το πλησιέστερο που έχει το μοντέλο. Αφού ξεκινήσει μια συνεδρία, μπορείτε να αλλάξετε και τα δύο στο πλαίσιο μηνύματος, μόνο για εκείνη τη συνεδρία. Δεν χρησιμοποιούνται όταν ανοίγετε ξανά ή διακλαδώνετε μια συνεδρία. Ισχύει το ίδιο σε κάθε συσκευή.
+settings-defaults-pick-model = Επιλογή μοντέλου
+settings-defaults-models = Μοντέλα του { $agent }
+settings-defaults-price = Είσοδος ${ $input } · Έξοδος ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Το μοντέλο για νέες συνεδρίες Claude Code, είτε ξεκινούν από την οθόνη, είτε από πρόσθετο, είτε με gasho-daemon session launch. Αφού ξεκινήσει μια συνεδρία, μπορείτε να αλλάξετε το μοντέλο της στο πλαίσιο μηνύματος. Δεν χρησιμοποιείται όταν ανοίγετε ξανά ή διακλαδώνετε μια συνεδρία. Ισχύει το ίδιο σε κάθε συσκευή.
 settings-claude-effort-description = Το Effort για νέες συνεδρίες Claude Code. Αν το μοντέλο δεν το διαθέτει, η συνεδρία ξεκινά με το πλησιέστερο που έχει το μοντέλο. Δεν χρησιμοποιείται όταν ανοίγετε ξανά ή διακλαδώνετε μια συνεδρία. Ισχύει το ίδιο σε κάθε συσκευή.
@@ -174,6 +184,7 @@ settings-move-down = Μετακίνηση κάτω
 
 settings-plugins = Πρόσθετα
 settings-plugins-words = ρυθμίσεις προσθέτων
+settings-orchestration-words = ενορχηστρωτής μοντέλα ανά ρόλο υποψήφια Effort προσθήκη ρόλου όταν πλησιάζει ένα όριο χρήση δυνατά σημεία των μοντέλων επαναφορά προεπιλογών
 
 ## バージョン
 

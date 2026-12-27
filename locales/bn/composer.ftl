@@ -55,6 +55,14 @@ composer-waiting-elsewhere = এটির উত্তর Gasho থেকে দ
 composer-unsent = সংযোগ বিচ্ছিন্ন হয়ে গেছে, তাই আপনার শেষ প্রম্পটটি হয়তো পৌঁছায়নি।
 composer-unsent-put-back = মেসেজ বক্সে ফিরিয়ে আনুন
 composer-unsent-put-back-of = মেসেজ বক্সে ফিরিয়ে আনুন (আরও { $count }টি বাকি)
+composer-session-no-model = এই সেশনে মডেল বদলানো যায় না।
+composer-session-no-effort = এই সেশনে Effort বদলানো যায় না।
+composer-session-no-ultracode = এই সেশনে Ultracode ব্যবহার করা যায় না।
+composer-session-no-fast = এই সেশনে Fast ব্যবহার করা যায় না।
+composer-model-no-model = বর্তমান মডেলটি বদলানো যায় না।
+composer-model-no-effort = বর্তমান মডেলে Effort বদলানো যায় না।
+composer-model-no-ultracode = বর্তমান মডেলে Ultracode ব্যবহার করা যায় না।
+composer-model-no-fast = বর্তমান মডেলে Fast ব্যবহার করা যায় না।
 
 ## Attachments (src/attachment.rs)
 
@@ -89,8 +97,14 @@ composer-waiting-to-join = আগের প্রম্পটের কাজে
 
 composer-schedule = মেসেজ শিডিউল করুন
 composer-schedule-at = { $date }, { $hour }:{ $minute }
-composer-schedule-sends = { $time }-এ পাঠানো হবে
-composer-schedule-sends-note = { $time }-এ পাঠানো হবে, Gasho বন্ধ থাকলেও।
+composer-schedule-sending = { $time }-এ পাঠানো হবে ({ $left })
+composer-schedule-soon = একটু পরেই
+composer-schedule-in-minutes = { $count } মিনিট পরে
+composer-schedule-in-hours = { $count } ঘণ্টা পরে
+composer-schedule-in-hours-minutes = { $hours } ঘণ্টা { $minutes } মিনিট পরে
+composer-schedule-in-days = { $count } দিন পরে
+composer-schedule-in-days-hours = { $days } দিন { $hours } ঘণ্টা পরে
+composer-schedule-sends-note = { $sending }, এই স্ক্রিন বন্ধ থাকলেও।
 composer-schedule-failed = { $time }-এর মেসেজটি পাঠানো যায়নি
 composer-schedule-change = বদলান
 composer-schedule-cancel = বাতিল করুন
@@ -111,7 +125,6 @@ composer-schedule-not-changed = সময় বদলানো যায়ন�
 composer-heading-of-turn = টার্ন { $turn } · { $heading }
 composer-next-if-stopped = উত্তর না দিয়ে থামালে, এরপর আপনার পাঠানো প্রথম প্রম্পটটি আসবে
 composer-next-if-denied = প্রত্যাখ্যান করলে, এরপর আপনার পাঠানো প্রথম প্রম্পটটি আসবে
-composer-write-instead = প্রম্পট লিখুন
 
 ## A permission request
 

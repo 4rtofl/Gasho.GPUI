@@ -128,3 +128,9 @@ SPDX-License-Identifier: MPL-2.0
 | Reaction, Reactions | Reaction, Reactions | 訳さない。女性（nová Reaction） |
 | uncommitted change | změna bez commitu | |
 | unpushed commit | neodeslaný commit | |
+| orchestration | orchestrace | |
+| orchestrator | orchestrátor | 男性。4 格は活動体の形 orchestrátora |
+| role | role | 女性。1 role・2 role・5 rolí |
+| candidate | kandidát | 男性・活動体（pl. kandidáti）。候補から外すのは odebrat z kandidátů |
+| hand over | předat (orchestraci) | 見出しは Předání orchestrace、進行中は Předává se… |
+| built-in | vestavěný | 「組込の既定」は vestavěné nastavení |

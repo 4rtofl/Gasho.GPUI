@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Hantar untuk memulakan giliran { $turn } s
 
 turns-latest = Kembali ke yang terkini (giliran { $turn })
 turns-latest-working = Giliran { $turn } sedang dikerjakan · Lihat
-turns-latest-waiting = Giliran { $turn } menunggu anda · Lihat
 turns-latest-ask = Giliran { $turn } ada soalan untuk anda · Lihat
 turns-latest-done = Giliran { $turn } selesai · Lihat
 
@@ -71,8 +70,6 @@ turns-sent-sending = Menghantar…
 turns-sent-starting = Memulakan kerja…
 turns-working-tool = Bekerja · panggilan alat ke-{ $call }
 turns-answer-comes = Jawapan akan muncul di sini setelah kerja selesai.
-turns-waiting = Menunggu anda
-turns-waiting-tip = Jawab dalam kotak mesej
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -87,6 +84,7 @@ turns-answer-revise = Perubahan pada rancangan diminta: { $what }
 
 turns-skill = Kemahiran
 turns-skill-started = { $skill } dimulakan
+turns-plan-presented = Rancangan dikemukakan
 turns-skills-used = Kemahiran yang digunakan
 turns-skill-by-person = Ditaip oleh anda
 turns-skill-by-claude = Digunakan oleh Claude
@@ -131,6 +129,7 @@ turns-waiting-steps-at = Langkah { $step } / { $steps }
 turns-step-tools = { $count } panggilan alat
 turns-step-errors = { $count } ralat
 turns-step-running = Berjalan
+turns-step-asking = Menunggu anda
 turns-step-success = Berjaya
 turns-step-error = Ralat
 turns-step-stopped = Terhenti

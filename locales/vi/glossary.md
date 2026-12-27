@@ -122,3 +122,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Hoàn tác | |
 | Copy | Sao chép | |
 | Send | Gửi | |
+| orchestration | điều phối | 見出しと機能の名前では Điều phối |
+| orchestrator | agent điều phối | |
+| role | vai trò | |
+| candidate | ứng viên | 並び全体は danh sách ứng viên |
+| hand over | bàn giao | 受け取るモデルが主語のときは tiếp nhận |
+| built-in | có sẵn | 名詞の後ろに置く（cài đặt có sẵn、mặc định có sẵn） |

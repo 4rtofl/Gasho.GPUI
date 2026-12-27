@@ -124,3 +124,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Ångra | |
 | Copy | Kopiera | |
 | Send | Skicka | |
+| orchestration | orkestrering | en。orkestreringen |
+| orchestrator | orkestrerare | en。orkestreraren。単数と複数が同じ |
+| role | roll | en。rollen・roller |
+| candidate | kandidat | en。kandidaten・kandidater |
+| hand over | lämna över | 名詞は överlämning。ボタンは Lämna över |
+| built-in | inbyggd | 組込の既定は inbyggd standard |

@@ -9,6 +9,7 @@
 settings-title = 설정
 settings-none-found = 일치하는 설정이 없습니다.
 settings-agents-heading = 새 세션의 기본값
+settings-agents = 에이전트
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = 대화 글자 크기 글꼴 폰트 미리 보기 기본
 settings-theme = 테마
 settings-theme-description = 화면 전체의 색상입니다. 테마를 선택하기 전까지는 활성화한 테마 플러그인의 색상이 적용됩니다. 이 기기에만 적용되는 설정입니다.
 settings-theme-gasho = Gasho(기본)
+settings-theme-light = 라이트
 settings-theme-not-saved = 테마를 저장하지 못했습니다. { $error }
 settings-theme-plugin-note = 테마는 설정의 ‘화면 표시’에서 선택할 수 있습니다.
 settings-theme-words = 테마 색상 배색 색 구성
@@ -84,10 +86,18 @@ settings-no-effort = Effort 없음
 settings-claude-words = 기본 에이전트 기본 모델 기본 Effort Opus Fable Sonnet Haiku
 settings-agent-words = 기본 에이전트 모델 Effort
 settings-qwen-words = 기본 에이전트 모델 Effort 사고 없음
+settings-defaults-words = 기본 에이전트 모델 Effort 가격
 
 settings-default-agent = 기본 에이전트로 설정
 settings-default-agent-claude = ‘+’로 Claude Code를 시작합니다. 다른 에이전트를 기본으로 설정하면 꺼집니다. 모든 기기에 동일하게 적용됩니다.
 settings-default-agent-other = ‘+’로 { $agent }을(를) 시작합니다. { $agent }을(를) 사용할 수 없는 작업 서버에서는 Claude Code를 시작합니다. 끄면 Claude Code로 돌아갑니다. 모든 기기에 동일하게 적용됩니다.
+settings-defaults-agent = 기본 에이전트
+settings-defaults-agent-description = ‘+’로 시작하는 에이전트입니다. 선택한 에이전트를 사용할 수 없는 작업 서버에서는 Claude Code를 시작합니다. 모든 기기에 동일하게 적용됩니다.
+settings-defaults-claude-description = 화면, 플러그인, gasho-daemon session launch에서 새로 시작하는 Claude Code 세션의 모델과 Effort입니다. 모델에 해당 Effort가 없으면 그 모델에서 가장 가까운 Effort로 시작합니다. 시작한 뒤에는 입력창에서 해당 세션의 모델과 Effort만 전환할 수 있습니다. 세션을 다시 열거나 포크할 때는 사용하지 않습니다. 모든 기기에 동일하게 적용됩니다.
+settings-defaults-pick-model = 모델 선택
+settings-defaults-models = { $agent } 모델
+settings-defaults-price = 입력 ${ $input } · 출력 ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = 화면, 플러그인, gasho-daemon session launch에서 새로 시작하는 Claude Code 세션의 모델입니다. 시작한 뒤에는 입력창에서 해당 세션의 모델만 전환할 수 있습니다. 세션을 다시 열거나 포크할 때는 사용하지 않습니다. 모든 기기에 동일하게 적용됩니다.
 settings-claude-effort-description = 새로 시작하는 Claude Code 세션의 Effort입니다. 모델에 해당 Effort가 없으면 그 모델에서 가장 가까운 Effort로 시작합니다. 세션을 다시 열거나 포크할 때는 사용하지 않습니다. 모든 기기에 동일하게 적용됩니다.
@@ -159,6 +169,7 @@ settings-move-down = 아래로 이동
 
 settings-plugins = 플러그인
 settings-plugins-words = 플러그인 설정
+settings-orchestration-words = 오케스트레이터 역할별 모델 후보 Effort 역할 추가 남은 사용량이 적을 때 한도 모델의 특징 기본값으로 재설정
 
 ## バージョン
 

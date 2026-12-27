@@ -38,7 +38,7 @@ conversation-copied = Copied
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = The working server is offline, so the conversation can’t be loaded. It will load once the server is connected.
+conversation-offline = The working server “{ $server }” is offline. The rest loads once it’s connected.
 conversation-not-loaded = Couldn’t load the conversation: { $error }
 conversation-empty = No messages yet
 conversation-loading-older = Loading earlier messages…

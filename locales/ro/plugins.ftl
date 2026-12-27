@@ -66,12 +66,15 @@ plugins-may-github-write = Scrie pe GitHub
 plugins-may-files-read = Citește fișierele din depozite
 plugins-may-session-read = Citește conversațiile sesiunilor
 plugins-may-session-ask = Pune întrebări într-o copie a unei sesiuni
+plugins-may-process-only = { $name } ({ $commands })
 plugins-permissions = Permisiuni: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
 
 plugins-not-running = Nu rulează pe un server de lucru.
 plugins-old-daemon = Un server de lucru are un gasho-daemon vechi.
+plugins-old-daemons = gasho-daemon este prea vechi pe { $servers }, așa că această versiune a pluginului nu va rula acolo. Actualizați mai întâi gasho-daemon.
+plugins-old-daemons-of-all = gasho-daemon este prea vechi pe { $servers }, așa că versiunile noi ale acestor pluginuri nu vor rula acolo: { $plugins }. Actualizați mai întâi gasho-daemon.
 plugins-not-in-catalog = Nu este în catalogul GashoPlugins.
 plugins-absorbed = Face parte acum din Gasho. Eliminați pluginul.
 plugins-two-themes = Sunt activate două sau mai multe teme, iar cea folosită este { $theme }. Dezactivați-le pe cele pe care nu le folosiți.
@@ -80,6 +83,7 @@ plugins-needs-api = Incompatibil cu acest Gasho (necesită API { $api }).
 plugins-disabled = Este dezactivat.
 plugins-in-development = În dezvoltare (legat dintr-un folder)
 plugins-web-part = Ce adaugă la ecrane nu rulează în aplicația desktop (folosiți Gasho în browser).
+plugins-component-views = Ce adaugă la ecrane nu rulează în acest Gasho (rulează în Gasho Canary).
 
 ## Its detail
 
@@ -152,7 +156,6 @@ plugins-part-no-runtime = Nu se poate pregăti mediul de execuție al pluginului
 plugins-part-stopped = Pluginul s-a oprit.
 plugins-part-panicked = Pluginul a fost oprit, pentru că Gasho a întâmpinat o problemă la rularea lui.
 plugins-part-failed = A apărut o eroare. Pentru detalii, verificați jurnalul Gasho.
-plugins-component-not-started = Nu s-a putut porni componenta: { $error }
 plugins-component-wrong-shape = Componenta nu are forma așteptată: { $error }
 plugins-component-too-large = Componenta este prea mare ({ $size } B).
 plugins-component-unread = Nu s-a putut citi componenta: { $error }
@@ -164,6 +167,9 @@ plugins-view-missing = Această vizualizare nu mai există. Redeschideți-o.
 plugins-view-unknown-part = Această versiune Gasho nu poate afișa acest element
 plugins-view-bad-tree = Arborele vizualizării nu are forma așteptată.
 plugins-view-no-part = Partea din plugin care afișează acest ecran nu rulează.
+plugins-view-starting = Se pornește…
+plugins-view-old-daemon = gasho-daemon de pe acest server de lucru este prea vechi pentru a rula acest plugin. Actualizați gasho-daemon.
+plugins-view-part-failed = Nu s-a putut rula pluginul.
 plugins-view-server-missing = Serverul de lucru al acestui ecran nu a fost găsit.
 plugins-view-server-offline = Acest ecran nu poate fi afișat, pentru că nu există conexiune la { $server }.
 plugins-view-unusable = Acest ecran nu poate fi afișat, pentru că { $plugin } nu poate fi folosit pe { $server } ({ $why }).
@@ -171,4 +177,56 @@ plugins-view-why-old = versiunea care rulează acolo nu îl poate afișa
 plugins-view-why-not-there = nu este instalat acolo
 plugins-view-too-many = Sunt deschise prea multe ecrane de pluginuri. Închideți-le pe celelalte.
 plugins-view-timed-out = Operațiunea a durat prea mult, așa că a fost oprită.
-plugins-view-session = Sesiunea { $id }
+plugins-view-offline = Serverul de lucru este offline. După ce se conectează, puteți continua de unde ați rămas.
+plugins-view-still-loading = Ecranul se încarcă. Așteptați puțin, apoi încercați din nou.
+plugins-view-not-sent-why = Nu s-a putut trimite. { $why }
+plugins-view-hub-lost-unsent = Nu s-a putut trimite: conexiunea la serverul Gasho s-a pierdut.
+plugins-view-server-lost = Conexiunea la serverul de lucru s-a pierdut, așa că rezultatul este necunoscut.
+plugins-view-server-lost-unsent = Nu s-a putut trimite: conexiunea la serverul de lucru s-a pierdut.
+plugins-view-part-lost = Pluginul s-a oprit, așa că rezultatul este necunoscut.
+plugins-view-part-lost-unsent = Nu s-a putut trimite: pluginul s-a oprit.
+plugins-view-no-terminal = Terminalul acestei sesiuni nu este deschis.
+plugins-number-between = Introduceți un număr între { $min } și { $max }.
+plugins-number-at-least = Introduceți un număr mai mare sau egal cu { $min }.
+plugins-number-at-most = Introduceți un număr mai mic sau egal cu { $max }.
+plugins-view-board-keys = Mutați cardul cu tastele săgeată și plasați-l cu Enter. Esc îl readuce la loc.
+plugins-view-menu = Meniu
+plugins-view-details = Detalii
+plugins-view-pick = Alege
+plugins-view-choose = Alegeți o variantă
+plugins-view-option = { $option } ({ $hint })
+plugins-view-remove = Elimină { $name }
+plugins-view-lines-before = { $count ->
+    [one] Afișează { $count } linie anterioară
+    [few] Afișează { $count } linii anterioare
+   *[other] Afișează { $count } de linii anterioare
+}
+plugins-view-lines-after = { $count ->
+    [one] Afișează încă { $count } linie
+    [few] Afișează încă { $count } linii
+   *[other] Afișează încă { $count } de linii
+}
+plugins-view-bad-image = Formatul nu poate fi citit
+plugins-view-filter = Filtrează
+plugins-view-create = Creează „{ $name }”
+plugins-view-picker-loading = Se încarcă…
+plugins-view-picker-none = Niciun rezultat.
+plugins-view-picker-more = Mai sunt și altele. Continuați să scrieți numele.
+plugins-view-picker-apply = Aplică
+plugins-view-unknown-server = Server de lucru necunoscut: { $server }.
+plugins-view-no-session = Această sesiune ({ $id }) nu a fost găsită. S-a încheiat sau gasho-daemon de pe serverul ei de lucru nu este conectat.
+plugins-view-no-worktree = Acest worktree ({ $path }) nu a fost găsit.
+plugins-view-one-talk = Un ecran poate afișa o singură conversație.
+plugins-view-not-managed = Această sesiune nu este afișată, pentru că nu a fost pornită din Gasho.
+plugins-view-may-not-send = { $plugin } nu are permisiunea de a trimite mesaje în sesiuni (permissions din gasho-plugin.json).
+plugins-view-talk-unread = Nu s-a putut citi conversația: { $why }
+plugins-view-talk-waits = Vă așteaptă. Răspundeți pe ecranul sesiunii.
+plugins-view-talk-works = Lucrează…
+plugins-no-page = Această pagină nu există.
+plugins-no-panel = Acest panou nu există.
+plugins-no-settings = Nu există un ecran de setări.
+plugins-no-tile = Această dală nu există.
+plugins-no-view = Acest ecran nu există.
+plugins-not-on-server = Acest plugin nu este instalat pe serverul Gasho.
+plugins-says = { $plugin }: { $why }
+plugins-list-not-moved = Nu s-a putut muta „{ $session }” ({ $why }).

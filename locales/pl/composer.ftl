@@ -60,6 +60,14 @@ composer-waiting-elsewhere = Na tę prośbę nie można odpowiedzieć z Gasho. O
 composer-unsent = Utracono połączenie, więc nie wiadomo, czy ostatni prompt dotarł.
 composer-unsent-put-back = Przywróć do pola wiadomości
 composer-unsent-put-back-of = Przywróć do pola wiadomości (pozostało: { $count })
+composer-session-no-model = W tej sesji nie można przełączyć modelu.
+composer-session-no-effort = W tej sesji nie można zmienić Effort.
+composer-session-no-ultracode = W tej sesji nie można używać Ultracode.
+composer-session-no-fast = W tej sesji nie można używać Fast.
+composer-model-no-model = Bieżącego modelu nie można przełączyć.
+composer-model-no-effort = W bieżącym modelu nie można zmienić Effort.
+composer-model-no-ultracode = Z bieżącym modelem nie można używać Ultracode.
+composer-model-no-fast = Z bieżącym modelem nie można używać Fast.
 
 ## Attachments (src/attachment.rs)
 
@@ -104,8 +112,24 @@ composer-waiting-to-join = Dołączy do pracy nad poprzednim promptem
 
 composer-schedule = Zaplanuj wiadomość
 composer-schedule-at = { $date }, { $hour }:{ $minute }
-composer-schedule-sends = Wysyłka: { $time }
-composer-schedule-sends-note = Wysyłka: { $time }. Nastąpi nawet wtedy, gdy Gasho będzie zamknięte.
+composer-schedule-sending = Wysyłka: { $time } ({ $left })
+composer-schedule-soon = lada chwila
+composer-schedule-in-minutes = za { $count } min
+composer-schedule-in-hours = za { $count } h
+composer-schedule-in-hours-minutes = za { $hours } h { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] za { $count } dzień
+    [few] za { $count } dni
+    [many] za { $count } dni
+   *[other] za { $count } dni
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] za { $days } dzień { $hours } h
+    [few] za { $days } dni { $hours } h
+    [many] za { $days } dni { $hours } h
+   *[other] za { $days } dni { $hours } h
+}
+composer-schedule-sends-note = { $sending }. Nastąpi nawet wtedy, gdy ten ekran będzie zamknięty.
 composer-schedule-failed = Nie udało się wysłać wiadomości zaplanowanej na { $time }
 composer-schedule-change = Zmień
 composer-schedule-cancel = Anuluj
@@ -126,7 +150,6 @@ composer-schedule-not-changed = Nie udało się zmienić czasu.
 composer-heading-of-turn = Tura { $turn } · { $heading }
 composer-next-if-stopped = Jeśli zatrzymasz bez odpowiedzi, następny będzie pierwszy z wysłanych promptów
 composer-next-if-denied = Jeśli odmówisz, następny będzie pierwszy z wysłanych promptów
-composer-write-instead = Napisz prompt
 
 ## A permission request
 

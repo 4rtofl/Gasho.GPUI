@@ -64,12 +64,15 @@ plugins-may-github-write = Skrive til GitHub
 plugins-may-files-read = Lese filer i repoer
 plugins-may-session-read = Lese samtaler i økter
 plugins-may-session-ask = Stille spørsmål i en kopi av en økt
+plugins-may-process-only = { $name } ({ $commands })
 plugins-permissions = Tillatelser: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
 
 plugins-not-running = Den kjører ikke på en arbeidsserver.
 plugins-old-daemon = En arbeidsserver har en utdatert gasho-daemon.
+plugins-old-daemons = gasho-daemon på { $servers } er for gammel, så denne versjonen kjører ikke der. Oppdater gasho-daemon først.
+plugins-old-daemons-of-all = gasho-daemon på { $servers } er for gammel, så de nye versjonene av disse pluginene kjører ikke der: { $plugins }. Oppdater gasho-daemon først.
 plugins-not-in-catalog = Den er ikke i GashoPlugins-katalogen.
 plugins-absorbed = Dette er nå en del av Gasho. Fjern pluginen.
 plugins-two-themes = To eller flere temaer er aktivert, og { $theme } er det som brukes. Deaktiver dem du ikke bruker.
@@ -78,6 +81,7 @@ plugins-needs-api = Denne Gasho kan ikke bruke den (trenger plugin-API { $api })
 plugins-disabled = Den er deaktivert.
 plugins-in-development = Under utvikling (lenket fra en mappe)
 plugins-web-part = Det den legger til på sidene, kjører ikke i skrivebordsappen (bruk Gasho i en nettleser).
+plugins-component-views = Det den legger til på sidene, kjører ikke i denne Gasho (det fungerer i Gasho Canary).
 
 ## Its detail
 
@@ -150,7 +154,6 @@ plugins-part-no-runtime = Kan ikke klargjøre kjøremiljøet for pluginen: { $er
 plugins-part-stopped = Pluginen stoppet.
 plugins-part-panicked = Pluginen ble stoppet fordi det oppsto et problem da Gasho kjørte den.
 plugins-part-failed = Noe gikk galt. Se loggen til Gasho for detaljer.
-plugins-component-not-started = Kunne ikke starte komponenten: { $error }
 plugins-component-wrong-shape = Komponenten har feil format: { $error }
 plugins-component-too-large = Komponenten er for stor ({ $size } byte).
 plugins-component-unread = Kunne ikke lese komponenten: { $error }
@@ -162,6 +165,9 @@ plugins-view-missing = Denne visningen finnes ikke lenger. Åpne den på nytt.
 plugins-view-unknown-part = Denne versjonen av Gasho kan ikke vise dette elementet
 plugins-view-bad-tree = Trestrukturen i visningen har feil format.
 plugins-view-no-part = Den delen av pluginen som tegner denne visningen, kjører ikke nå.
+plugins-view-starting = Starter …
+plugins-view-old-daemon = gasho-daemon på denne arbeidsserveren er for gammel til å kjøre denne pluginen. Oppdater gasho-daemon.
+plugins-view-part-failed = Kunne ikke kjøre pluginen.
 plugins-view-server-missing = Finner ikke arbeidsserveren for denne visningen.
 plugins-view-server-offline = Ikke tilkoblet { $server }, så denne visningen kan ikke vises.
 plugins-view-unusable = Denne visningen kan ikke vises fordi { $plugin } ikke kan brukes på { $server } ({ $why }).
@@ -169,4 +175,54 @@ plugins-view-why-old = versjonen som kjører der, kan ikke vise den
 plugins-view-why-not-there = pluginen er ikke installert der
 plugins-view-too-many = For mange pluginvisninger er åpne. Lukk de andre.
 plugins-view-timed-out = Det tok for lang tid, så det ble stoppet.
-plugins-view-session = Økt { $id }
+plugins-view-offline = Arbeidsserveren er frakoblet. Du kan fortsette der du slapp når den er tilkoblet igjen.
+plugins-view-still-loading = Visningen lastes inn. Vent litt, og prøv igjen.
+plugins-view-not-sent-why = Kunne ikke sende. { $why }
+plugins-view-hub-lost-unsent = Kunne ikke sende fordi tilkoblingen til Gasho-serveren ble brutt.
+plugins-view-server-lost = Tilkoblingen til arbeidsserveren ble brutt, så resultatet er ukjent.
+plugins-view-server-lost-unsent = Kunne ikke sende fordi tilkoblingen til arbeidsserveren ble brutt.
+plugins-view-part-lost = Pluginen stoppet, så resultatet er ukjent.
+plugins-view-part-lost-unsent = Kunne ikke sende fordi pluginen stoppet.
+plugins-view-no-terminal = Terminalen til denne økten er ikke åpen.
+plugins-number-between = Skriv inn et tall fra { $min } til { $max }.
+plugins-number-at-least = Skriv inn et tall som er minst { $min }.
+plugins-number-at-most = Skriv inn et tall som er høyst { $max }.
+plugins-view-board-keys = Flytt kortet med piltastene, og slipp det med Enter. Esc legger det tilbake.
+plugins-view-menu = Meny
+plugins-view-details = Detaljer
+plugins-view-pick = Velg
+plugins-view-choose = Velg et alternativ
+plugins-view-option = { $option } ({ $hint })
+plugins-view-remove = Fjern { $name }
+plugins-view-lines-before = { $count ->
+    [one] Vis { $count } tidligere linje
+   *[other] Vis { $count } tidligere linjer
+}
+plugins-view-lines-after = { $count ->
+    [one] Vis { $count } linje til
+   *[other] Vis { $count } linjer til
+}
+plugins-view-bad-image = Formatet kan ikke leses
+plugins-view-filter = Filtrer
+plugins-view-create = Opprett «{ $name }»
+plugins-view-picker-loading = Laster inn …
+plugins-view-picker-none = Ingen treff.
+plugins-view-picker-more = Det finnes flere. Fortsett å skrive navnet.
+plugins-view-picker-apply = Bruk
+plugins-view-unknown-server = Ukjent arbeidsserver: { $server }.
+plugins-view-no-session = Fant ikke denne økten ({ $id }). Den er avsluttet, eller så er ikke gasho-daemon på arbeidsserveren tilkoblet.
+plugins-view-no-worktree = Fant ikke dette worktreet ({ $path }).
+plugins-view-one-talk = En visning kan bare vise én samtale.
+plugins-view-not-managed = Denne økten vises ikke fordi den ikke ble startet fra Gasho.
+plugins-view-may-not-send = { $plugin } har ikke tillatelse til å sende meldinger til økter (permissions i gasho-plugin.json).
+plugins-view-talk-unread = Kunne ikke lese samtalen: { $why }
+plugins-view-talk-waits = Venter på deg. Svar på siden til økten.
+plugins-view-talk-works = Jobber …
+plugins-no-page = Denne siden finnes ikke.
+plugins-no-panel = Dette panelet finnes ikke.
+plugins-no-settings = Det finnes ingen side for innstillinger.
+plugins-no-tile = Denne flisen finnes ikke.
+plugins-no-view = Denne visningen finnes ikke.
+plugins-not-on-server = Denne pluginen er ikke installert på Gasho-serveren.
+plugins-says = { $plugin }: { $why }
+plugins-list-not-moved = Kunne ikke flytte «{ $session }» ({ $why }).

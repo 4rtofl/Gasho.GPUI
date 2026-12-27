@@ -55,6 +55,14 @@ composer-waiting-elsewhere = Permintaan ini tidak boleh dijawab daripada Gasho. 
 composer-unsent = Sambungan terputus, jadi gesaan terakhir anda mungkin tidak sampai.
 composer-unsent-put-back = Kembalikan ke kotak mesej
 composer-unsent-put-back-of = Kembalikan ke kotak mesej ({ $count } lagi)
+composer-session-no-model = Model tidak boleh ditukar dalam sesi ini.
+composer-session-no-effort = Effort tidak boleh ditukar dalam sesi ini.
+composer-session-no-ultracode = Ultracode tidak boleh digunakan dalam sesi ini.
+composer-session-no-fast = Fast tidak boleh digunakan dalam sesi ini.
+composer-model-no-model = Model semasa tidak boleh ditukar.
+composer-model-no-effort = Effort tidak boleh ditukar dengan model semasa.
+composer-model-no-ultracode = Ultracode tidak boleh digunakan dengan model semasa.
+composer-model-no-fast = Fast tidak boleh digunakan dengan model semasa.
 
 ## Attachments (src/attachment.rs)
 
@@ -89,8 +97,14 @@ composer-waiting-to-join = Akan menyertai kerja bagi gesaan sebelumnya
 
 composer-schedule = Jadualkan mesej
 composer-schedule-at = { $date }, { $hour }:{ $minute }
-composer-schedule-sends = Akan dihantar pada { $time }
-composer-schedule-sends-note = Akan dihantar pada { $time }, walaupun Gasho ditutup.
+composer-schedule-sending = Akan dihantar pada { $time } ({ $left })
+composer-schedule-soon = sebentar lagi
+composer-schedule-in-minutes = dalam { $count } minit
+composer-schedule-in-hours = dalam { $count } jam
+composer-schedule-in-hours-minutes = dalam { $hours } jam { $minutes } minit
+composer-schedule-in-days = dalam { $count } hari
+composer-schedule-in-days-hours = dalam { $days } hari { $hours } jam
+composer-schedule-sends-note = { $sending }, walaupun skrin ini ditutup.
 composer-schedule-failed = Mesej untuk { $time } gagal dihantar
 composer-schedule-change = Tukar
 composer-schedule-cancel = Batalkan
@@ -111,7 +125,6 @@ composer-schedule-not-changed = Tidak dapat menukar masa.
 composer-heading-of-turn = Giliran { $turn } · { $heading }
 composer-next-if-stopped = Jika anda menghentikannya tanpa menjawab, gesaan pertama yang anda hantar akan menyusul
 composer-next-if-denied = Jika anda menolaknya, gesaan pertama yang anda hantar akan menyusul
-composer-write-instead = Tulis gesaan
 
 ## A permission request
 

@@ -61,6 +61,14 @@ composer-unsent-put-back-of = { $count ->
     [one] Rimetti nella casella del messaggio ({ $count } rimasto)
    *[other] Rimetti nella casella del messaggio ({ $count } rimasti)
 }
+composer-session-no-model = Non puoi cambiare modello in questa sessione.
+composer-session-no-effort = Non puoi cambiare l’Effort in questa sessione.
+composer-session-no-ultracode = Non puoi usare Ultracode in questa sessione.
+composer-session-no-fast = Non puoi usare Fast in questa sessione.
+composer-model-no-model = Il modello attuale non permette di cambiare modello.
+composer-model-no-effort = Il modello attuale non permette di cambiare l’Effort.
+composer-model-no-ultracode = Non puoi usare Ultracode con il modello attuale.
+composer-model-no-fast = Non puoi usare Fast con il modello attuale.
 
 ## Attachments (src/attachment.rs)
 
@@ -101,8 +109,20 @@ composer-waiting-to-join = Si unirà al lavoro sul prompt precedente
 
 composer-schedule = Programma un messaggio
 composer-schedule-at = { $date }, { $hour }:{ $minute }
-composer-schedule-sends = Invio: { $time }
-composer-schedule-sends-note = Invio: { $time }. Verrà inviato anche se Gasho è chiuso.
+composer-schedule-sending = Invio: { $time } ({ $left })
+composer-schedule-soon = a momenti
+composer-schedule-in-minutes = tra { $count } min
+composer-schedule-in-hours = tra { $count } h
+composer-schedule-in-hours-minutes = tra { $hours } h { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] tra { $count } giorno
+   *[other] tra { $count } giorni
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] tra { $days } giorno e { $hours } h
+   *[other] tra { $days } giorni e { $hours } h
+}
+composer-schedule-sends-note = { $sending }. Verrà inviato anche se questa schermata è chiusa.
 composer-schedule-failed = Invio non riuscito: { $time }
 composer-schedule-change = Modifica
 composer-schedule-cancel = Annulla
@@ -123,7 +143,6 @@ composer-schedule-not-changed = Impossibile modificare l’ora.
 composer-heading-of-turn = Turno { $turn } · { $heading }
 composer-next-if-stopped = Se interrompi senza rispondere, si passa al primo prompt che hai inviato
 composer-next-if-denied = Se neghi, si passa al primo prompt che hai inviato
-composer-write-instead = Scrivi un prompt
 
 ## A permission request
 

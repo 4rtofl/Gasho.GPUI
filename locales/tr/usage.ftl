@@ -23,6 +23,7 @@ usage-week-limit-of = Haftalık sınır ({ $name })
 usage-five-hour-limit-of = 5 saatlik sınır ({ $name })
 usage-plan-limit = Kullanım sınırı
 usage-span-limit = { $span } sınır
+usage-span-limit-of = { $span } sınır ({ $name })
 
 ## When a limit starts again
 

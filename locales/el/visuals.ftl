@@ -76,6 +76,7 @@ visuals-candles-all = Όλα
 visuals-candles-zoom = Κύλιση για ζουμ
 visuals-candles-pan = Σύρσιμο για μετακίνηση
 visuals-candles-reset = Διπλό κλικ για επαναφορά
+visuals-candles-reset-zoom = Επαναφορά ζουμ
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

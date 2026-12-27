@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = ส่งเพื่อเริ่มร
 
 turns-latest = กลับไปที่รอบล่าสุด (รอบที่ { $turn })
 turns-latest-working = กำลังทำรอบที่ { $turn } · ดู
-turns-latest-waiting = รอบที่ { $turn } รอคุณตอบ · ดู
 turns-latest-ask = รอบที่ { $turn } มีคำถามถึงคุณ · ดู
 turns-latest-done = รอบที่ { $turn } เสร็จแล้ว · ดู
 
@@ -71,8 +70,6 @@ turns-sent-sending = กำลังส่ง…
 turns-sent-starting = กำลังเริ่มทำงาน…
 turns-working-tool = กำลังทำงาน · เรียกเครื่องมือครั้งที่ { $call }
 turns-answer-comes = คำตอบจะแสดงที่นี่เมื่อทำงานเสร็จ
-turns-waiting = รอคุณตอบ
-turns-waiting-tip = ตอบในช่องข้อความ
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -87,6 +84,7 @@ turns-answer-revise = ขอให้แก้แผน: { $what }
 
 turns-skill = สกิล
 turns-skill-started = เริ่ม { $skill } แล้ว
+turns-plan-presented = เสนอแผนแล้ว
 turns-skills-used = สกิลที่ใช้
 turns-skill-by-person = คุณพิมพ์
 turns-skill-by-claude = Claude ใช้
@@ -131,6 +129,7 @@ turns-waiting-steps-at = ขั้นตอน { $step } / { $steps }
 turns-step-tools = เรียกเครื่องมือ { $count } ครั้ง
 turns-step-errors = ผิดพลาด { $count } ครั้ง
 turns-step-running = กำลังรัน
+turns-step-asking = รอคุณตอบ
 turns-step-success = สำเร็จ
 turns-step-error = ผิดพลาด
 turns-step-stopped = หยุดแล้ว

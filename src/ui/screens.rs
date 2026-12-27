@@ -10,14 +10,14 @@
 
 use std::collections::HashMap;
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, RED_400, alpha, overlay, rgb};
 use gasho_gpui::i18n;
 use gasho_gpui::senju::{self, POLICIES, SenjuState};
 use gasho_gpui::state::{
     ClientToHub, CommandResult, MachineInfo, ScreenGrant, SenjuInfo, SenjuPolicy, SessionInfo, result_lost,
 };
 use gasho_gpui::usage::{now_ms, relative_time};
-use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::anim::{HoverColorsExt, Slots};
 use super::devices::{self, cards};
@@ -242,12 +242,12 @@ pub(super) fn grants_strip(
             .flex_col()
             .gap(px(6.))
             .border_t_1()
-            .border_color(rgba(0xffffff0f))
+            .border_color(overlay(0x0f))
             .px_3()
             .pt_2()
             .pb(px(10.))
             .text_size(px(11.))
-            .text_color(MUTED_FG())
+            .text_color(MUTED_ON_GRAY())
             .child(
                 div()
                     .flex()
@@ -262,9 +262,9 @@ pub(super) fn grants_strip(
                     .gap_2()
                     .child(
                         strip_button("screen-grant", i18n::text("senju-grant"), connected)
-                            .bg(rgba(0xffffff0f))
+                            .bg(overlay(0x0f))
                             .text_color(FOREGROUND())
-                            .hover_now(move |b| if connected { b.bg(rgba(0xffffff1a)) } else { b })
+                            .hover_now(move |b| if connected { b.bg(overlay(0x1a)) } else { b })
                             .when(connected, |b| {
                                 b.on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
@@ -374,7 +374,7 @@ pub(super) fn senju_card(
                                     div()
                                         .tw_text_xs()
                                         .font_weight(FontWeight::NORMAL)
-                                        .text_color(MUTED_FG())
+                                        .text_color(MUTED_ON_GRAY())
                                         .child(i18n::text("common-default")),
                                 )
                             }),

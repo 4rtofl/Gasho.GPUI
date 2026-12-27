@@ -61,6 +61,14 @@ composer-unsent-put-back-of = { $count ->
     [one] Επαναφορά στο πλαίσιο μηνύματος (απομένει { $count })
    *[other] Επαναφορά στο πλαίσιο μηνύματος (απομένουν { $count })
 }
+composer-session-no-model = Δεν μπορείτε να αλλάξετε μοντέλο σε αυτή τη συνεδρία.
+composer-session-no-effort = Δεν μπορείτε να αλλάξετε το Effort σε αυτή τη συνεδρία.
+composer-session-no-ultracode = Δεν μπορείτε να χρησιμοποιήσετε το Ultracode σε αυτή τη συνεδρία.
+composer-session-no-fast = Δεν μπορείτε να χρησιμοποιήσετε το Fast σε αυτή τη συνεδρία.
+composer-model-no-model = Το τρέχον μοντέλο δεν επιτρέπει την αλλαγή μοντέλου.
+composer-model-no-effort = Το τρέχον μοντέλο δεν επιτρέπει την αλλαγή του Effort.
+composer-model-no-ultracode = Δεν μπορείτε να χρησιμοποιήσετε το Ultracode με το τρέχον μοντέλο.
+composer-model-no-fast = Δεν μπορείτε να χρησιμοποιήσετε το Fast με το τρέχον μοντέλο.
 
 ## Attachments (src/attachment.rs)
 
@@ -101,8 +109,20 @@ composer-waiting-to-join = Θα ενταχθεί στην εργασία της 
 
 composer-schedule = Προγραμματισμός μηνύματος
 composer-schedule-at = { $date }, { $hour }:{ $minute }
-composer-schedule-sends = Αποστολή: { $time }
-composer-schedule-sends-note = Αποστολή: { $time }, ακόμη και όταν το Gasho είναι κλειστό.
+composer-schedule-sending = Αποστολή: { $time } ({ $left })
+composer-schedule-soon = από στιγμή σε στιγμή
+composer-schedule-in-minutes = σε { $count } λεπ.
+composer-schedule-in-hours = σε { $count } ώρ.
+composer-schedule-in-hours-minutes = σε { $hours } ώρ. { $minutes } λεπ.
+composer-schedule-in-days = { $count ->
+    [one] σε { $count } ημέρα
+   *[other] σε { $count } ημέρες
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] σε { $days } ημέρα και { $hours } ώρ.
+   *[other] σε { $days } ημέρες και { $hours } ώρ.
+}
+composer-schedule-sends-note = { $sending }, ακόμη και όταν αυτή η οθόνη είναι κλειστή.
 composer-schedule-failed = Το μήνυμα για τις { $time } απέτυχε
 composer-schedule-change = Αλλαγή
 composer-schedule-cancel = Ακύρωση
@@ -123,7 +143,6 @@ composer-schedule-not-changed = Δεν ήταν δυνατή η αλλαγή τ�
 composer-heading-of-turn = Γύρος { $turn } · { $heading }
 composer-next-if-stopped = Αν διακόψετε χωρίς να απαντήσετε, ακολουθεί η πρώτη προτροπή που στείλατε
 composer-next-if-denied = Αν το αρνηθείτε, ακολουθεί η πρώτη προτροπή που στείλατε
-composer-write-instead = Σύνταξη προτροπής
 
 ## A permission request
 

@@ -58,6 +58,14 @@ composer-waiting-elsewhere = Du kan ikke svare på dette fra Gasho. Svar i termi
 composer-unsent = Tilkoblingen ble brutt, så den siste prompten din kom kanskje ikke fram.
 composer-unsent-put-back = Legg tilbake i meldingsfeltet
 composer-unsent-put-back-of = Legg tilbake i meldingsfeltet ({ $count } igjen)
+composer-session-no-model = Kan ikke bytte modell i denne økten.
+composer-session-no-effort = Kan ikke endre Effort i denne økten.
+composer-session-no-ultracode = Kan ikke bruke Ultracode i denne økten.
+composer-session-no-fast = Kan ikke bruke Fast i denne økten.
+composer-model-no-model = Kan ikke bytte modell med den nåværende modellen.
+composer-model-no-effort = Kan ikke endre Effort med den nåværende modellen.
+composer-model-no-ultracode = Kan ikke bruke Ultracode med den nåværende modellen.
+composer-model-no-fast = Kan ikke bruke Fast med den nåværende modellen.
 
 ## Attachments (src/attachment.rs)
 
@@ -98,8 +106,20 @@ composer-waiting-to-join = Legges til arbeidet med forrige prompt
 
 composer-schedule = Planlegg en melding
 composer-schedule-at = { $date } kl. { $hour }:{ $minute }
-composer-schedule-sends = Sendes { $time }
-composer-schedule-sends-note = Sendes { $time }, selv om Gasho er lukket.
+composer-schedule-sending = Sendes { $time } ({ $left })
+composer-schedule-soon = om et øyeblikk
+composer-schedule-in-minutes = om { $count } min
+composer-schedule-in-hours = om { $count } t
+composer-schedule-in-hours-minutes = om { $hours } t { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] om { $count } dag
+   *[other] om { $count } dager
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] om { $days } dag { $hours } t
+   *[other] om { $days } dager { $hours } t
+}
+composer-schedule-sends-note = { $sending }, selv om Gasho er lukket.
 composer-schedule-failed = Meldingen planlagt til { $time } ble ikke sendt
 composer-schedule-change = Endre
 composer-schedule-cancel = Avbryt sending
@@ -120,7 +140,6 @@ composer-schedule-not-changed = Kunne ikke endre tidspunktet.
 composer-heading-of-turn = Runde { $turn } · { $heading }
 composer-next-if-stopped = Hvis du stopper uten å svare, står den første prompten du sendte, for tur
 composer-next-if-denied = Hvis du avslår, står den første prompten du sendte, for tur
-composer-write-instead = Skriv en prompt
 
 ## A permission request
 

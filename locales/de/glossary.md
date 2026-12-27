@@ -117,3 +117,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Rückgängig | |
 | Copy | Kopieren | |
 | Send | Senden | |
+| orchestration | Orchestrierung | 女性。起動の項目は Mit Orchestrierung starten |
+| orchestrator | Orchestrator | 男性。セッションやモデルを指す。引き継ぎの見出しは Übergabe der Orchestrierung |
+| role | Rolle | |
+| candidate | Kandidat | 弱変化（den Kandidaten） |
+| hand over | übergeben | 名詞は Übergabe。作業を任せるのは delegieren（delegierte Arbeit） |
+| built-in | integriert | 組込の既定は integrierter Standard。組込に戻すボタンは Auf Standard zurücksetzen |

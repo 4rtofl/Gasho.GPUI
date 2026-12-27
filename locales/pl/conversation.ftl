@@ -39,7 +39,7 @@ conversation-copied = Skopiowano
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = Serwer roboczy jest offline, więc nie można wczytać rozmowy. Wczyta się po ponownym połączeniu.
+conversation-offline = Serwer roboczy „{ $server }” jest offline. Reszta wczyta się po ponownym połączeniu.
 conversation-not-loaded = Nie udało się wczytać rozmowy: { $error }
 conversation-empty = Nie ma jeszcze wiadomości
 conversation-loading-older = Wczytywanie wcześniejszych wiadomości…

@@ -46,7 +46,6 @@ tabs-history-open = Otevřít
 tabs-home = Domů
 tabs-session-account = Účet této relace (není výchozí)
 tabs-session-api = Připojení této relace k API ({ $model })
-tabs-waiting = Čeká na vás
 tabs-files = Soubory
 tabs-files-tip = Otevřít soubory ve složce této relace
 tabs-last-active = Poslední aktivita { $ago }

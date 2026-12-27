@@ -19,7 +19,7 @@ conversation-copied = Đã sao chép
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = Máy chủ làm việc đang ngoại tuyến nên không thể tải cuộc trò chuyện. Cuộc trò chuyện sẽ được tải khi máy chủ kết nối lại.
+conversation-offline = Máy chủ làm việc “{ $server }” đang ngoại tuyến. Phần còn lại sẽ được tải khi máy chủ kết nối lại.
 conversation-not-loaded = Không thể tải cuộc trò chuyện: { $error }
 conversation-empty = Chưa có tin nhắn nào
 conversation-loading-older = Đang tải các tin nhắn trước đó…

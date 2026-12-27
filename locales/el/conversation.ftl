@@ -31,7 +31,7 @@ conversation-copied = Αντιγράφηκε
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = Ο διακομιστής εργασίας είναι offline, οπότε η συνομιλία δεν μπορεί να φορτωθεί. Θα φορτωθεί μόλις συνδεθεί.
+conversation-offline = Ο διακομιστής εργασίας «{ $server }» είναι offline. Τα υπόλοιπα θα φορτωθούν μόλις συνδεθεί.
 conversation-not-loaded = Δεν ήταν δυνατή η φόρτωση της συνομιλίας: { $error }
 conversation-empty = Δεν υπάρχουν ακόμη μηνύματα
 conversation-loading-older = Φόρτωση προηγούμενων μηνυμάτων…

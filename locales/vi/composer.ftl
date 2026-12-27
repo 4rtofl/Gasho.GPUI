@@ -55,6 +55,14 @@ composer-waiting-elsewhere = Không thể trả lời yêu cầu này từ Gasho
 composer-unsent = Đã mất kết nối nên prompt gần nhất của bạn có thể chưa đến nơi.
 composer-unsent-put-back = Đưa lại vào ô nhập
 composer-unsent-put-back-of = Đưa lại vào ô nhập (còn { $count })
+composer-session-no-model = Không thể chuyển mô hình trong phiên này.
+composer-session-no-effort = Không thể đổi Effort trong phiên này.
+composer-session-no-ultracode = Không thể dùng Ultracode trong phiên này.
+composer-session-no-fast = Không thể dùng Fast trong phiên này.
+composer-model-no-model = Mô hình hiện tại không hỗ trợ chuyển mô hình.
+composer-model-no-effort = Mô hình hiện tại không hỗ trợ đổi Effort.
+composer-model-no-ultracode = Mô hình hiện tại không hỗ trợ Ultracode.
+composer-model-no-fast = Mô hình hiện tại không hỗ trợ Fast.
 
 ## Attachments (src/attachment.rs)
 
@@ -89,8 +97,14 @@ composer-waiting-to-join = Sẽ gộp vào công việc của prompt trước đ
 
 composer-schedule = Lên lịch tin nhắn
 composer-schedule-at = { $date } lúc { $hour }:{ $minute }
-composer-schedule-sends = Gửi vào { $time }
-composer-schedule-sends-note = Gửi vào { $time }, kể cả khi Gasho đang đóng.
+composer-schedule-sending = Gửi vào { $time } ({ $left })
+composer-schedule-soon = sắp đến giờ
+composer-schedule-in-minutes = sau { $count } phút
+composer-schedule-in-hours = sau { $count } giờ
+composer-schedule-in-hours-minutes = sau { $hours } giờ { $minutes } phút
+composer-schedule-in-days = sau { $count } ngày
+composer-schedule-in-days-hours = sau { $days } ngày { $hours } giờ
+composer-schedule-sends-note = { $sending }, kể cả khi màn hình này đang đóng.
 composer-schedule-failed = Không thể gửi tin nhắn đã lên lịch vào { $time }
 composer-schedule-change = Đổi
 composer-schedule-cancel = Hủy
@@ -111,7 +125,6 @@ composer-schedule-not-changed = Không thể đổi thời điểm.
 composer-heading-of-turn = Lượt { $turn } · { $heading }
 composer-next-if-stopped = Nếu bạn dừng mà không trả lời, prompt đầu tiên bạn đã gửi sẽ là prompt tiếp theo
 composer-next-if-denied = Nếu bạn từ chối, prompt đầu tiên bạn đã gửi sẽ là prompt tiếp theo
-composer-write-instead = Viết prompt
 
 ## A permission request
 

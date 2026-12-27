@@ -48,7 +48,6 @@ tabs-history-open = Открыть
 tabs-home = Главная
 tabs-session-account = Аккаунт этого сеанса (не основной)
 tabs-session-api = API-подключение этого сеанса ({ $model })
-tabs-waiting = Ждёт вас
 tabs-files = Файлы
 tabs-files-tip = Открыть файлы из папки этого сеанса
 tabs-last-active = Последняя активность: { $ago }

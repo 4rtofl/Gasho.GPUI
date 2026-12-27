@@ -19,7 +19,7 @@ conversation-copied = Kopieret
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = Arbejdsserveren er offline, så samtalen kan ikke indlæses. Den indlæses, når serveren er forbundet.
+conversation-offline = Arbejdsserveren “{ $server }” er offline. Resten indlæses, når den er forbundet.
 conversation-not-loaded = Kunne ikke indlæse samtalen: { $error }
 conversation-empty = Ingen beskeder endnu
 conversation-loading-older = Indlæser tidligere beskeder…

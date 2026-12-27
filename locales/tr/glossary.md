@@ -123,3 +123,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Geri al | |
 | Copy | Kopyala | |
 | Send | Gönder | |
+| orchestration | orkestrasyon | |
+| orchestrator | orkestratör | |
+| role | rol | |
+| candidate | aday | |
+| hand over | devret | 名詞は devir、受け取るほうは devral。作業を任せるのは iş ver |
+| built-in | yerleşik | 組込の既定は yerleşik varsayılanlar |

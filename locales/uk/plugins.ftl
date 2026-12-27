@@ -68,12 +68,15 @@ plugins-may-github-write = Записувати дані на GitHub
 plugins-may-files-read = Читати файли репозиторіїв
 plugins-may-session-read = Читати розмови сеансів
 plugins-may-session-ask = Ставити запитання в копії сеансу
+plugins-may-process-only = { $name } ({ $commands })
 plugins-permissions = Дозволи: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
 
 plugins-not-running = Не працює на робочому сервері.
 plugins-old-daemon = Є робочий сервер зі старим gasho-daemon.
+plugins-old-daemons = gasho-daemon на { $servers } застарів, тож ця версія там не працюватиме. Спершу оновіть gasho-daemon.
+plugins-old-daemons-of-all = gasho-daemon на { $servers } застарів, тож нові версії цих плагінів там не працюватимуть: { $plugins }. Спершу оновіть gasho-daemon.
 plugins-not-in-catalog = Немає в каталозі GashoPlugins.
 plugins-absorbed = Це вже частина Gasho. Вилучіть плагін.
 plugins-two-themes = Увімкнено дві або більше тем, а використовується { $theme }. Вимкніть ті, які не потрібні.
@@ -82,6 +85,7 @@ plugins-needs-api = Не працює в цьому Gasho (потрібен API 
 plugins-disabled = Вимкнено.
 plugins-in-development = У розробці (за посиланням на папку)
 plugins-web-part = Те, що він додає до екранів, не працює в застосунку Gasho (лише в Gasho у браузері).
+plugins-component-views = Те, що він додає до екранів, не працює в цьому Gasho (працює в Gasho Canary).
 
 ## Its detail
 
@@ -154,7 +158,6 @@ plugins-part-no-runtime = Не вдається підготувати сере�
 plugins-part-stopped = Плагін зупинився.
 plugins-part-panicked = Плагін зупинено, бо під час його виконання в Gasho стався збій.
 plugins-part-failed = Сталася помилка. Докладніше — у журналі Gasho.
-plugins-component-not-started = Не вдалося запустити компонент: { $error }
 plugins-component-wrong-shape = Неправильний формат компонента: { $error }
 plugins-component-too-large = Компонент завеликий ({ $size } Б).
 plugins-component-unread = Не вдалося прочитати компонент: { $error }
@@ -166,6 +169,9 @@ plugins-view-missing = Цього екрана більше немає. Відк
 plugins-view-unknown-part = Ця версія Gasho не може показати цей елемент
 plugins-view-bad-tree = Дерево елементів екрана має неправильний формат.
 plugins-view-no-part = Частина плагіна, яка показує цей екран, зараз не працює.
+plugins-view-starting = Запуск…
+plugins-view-old-daemon = gasho-daemon на цьому робочому сервері застарів і не може запустити цей плагін. Оновіть gasho-daemon.
+plugins-view-part-failed = Не вдалося запустити плагін.
 plugins-view-server-missing = Робочий сервер для цього екрана не знайдено.
 plugins-view-server-offline = Немає з’єднання із { $server }, тож показати цей екран не можна.
 plugins-view-unusable = Показати цей екран не можна, бо плагін «{ $plugin }» недоступний на { $server } ({ $why }).
@@ -173,4 +179,58 @@ plugins-view-why-old = там працює версія, яка не підтр�
 plugins-view-why-not-there = його там не встановлено
 plugins-view-too-many = Відкрито забагато екранів плагінів. Закрийте інші.
 plugins-view-timed-out = Зупинено, бо виконання тривало надто довго.
-plugins-view-session = Сеанс { $id }
+plugins-view-offline = Робочий сервер офлайн. Коли він підключиться, можна буде продовжити з того самого місця.
+plugins-view-still-loading = Екран завантажується. Зачекайте трохи й спробуйте ще раз.
+plugins-view-not-sent-why = Не вдалося надіслати. { $why }
+plugins-view-hub-lost-unsent = Не вдалося надіслати: з’єднання із сервером Gasho втрачено.
+plugins-view-server-lost = З’єднання з робочим сервером втрачено, тож результат невідомий.
+plugins-view-server-lost-unsent = Не вдалося надіслати: з’єднання з робочим сервером втрачено.
+plugins-view-part-lost = Плагін зупинився, тож результат невідомий.
+plugins-view-part-lost-unsent = Не вдалося надіслати: плагін зупинився.
+plugins-view-no-terminal = Термінал цього сеансу не відкрито.
+plugins-number-between = Введіть число від { $min } до { $max }.
+plugins-number-at-least = Введіть число { $min } або більше.
+plugins-number-at-most = Введіть число { $max } або менше.
+plugins-view-board-keys = Переміщуйте стрілками й натисніть Enter, щоб поставити. Esc поверне на попереднє місце.
+plugins-view-menu = Меню
+plugins-view-details = Докладніше
+plugins-view-pick = Вибрати
+plugins-view-choose = Виберіть варіант
+plugins-view-option = { $option } ({ $hint })
+plugins-view-remove = Вилучити «{ $name }»
+plugins-view-lines-before = { $count ->
+    [one] Показати { $count } попередній рядок
+    [few] Показати { $count } попередні рядки
+    [many] Показати { $count } попередніх рядків
+   *[other] Показати { $count } попередніх рядків
+}
+plugins-view-lines-after = { $count ->
+    [one] Показати ще { $count } рядок
+    [few] Показати ще { $count } рядки
+    [many] Показати ще { $count } рядків
+   *[other] Показати ще { $count } рядків
+}
+plugins-view-bad-image = Не вдається прочитати цей формат
+plugins-view-filter = Фільтр
+plugins-view-create = Створити «{ $name }»
+plugins-view-picker-loading = Завантаження…
+plugins-view-picker-none = Нічого не знайдено.
+plugins-view-picker-more = Є й інші. Продовжуйте вводити назву.
+plugins-view-picker-apply = Застосувати
+plugins-view-unknown-server = Невідомий робочий сервер: { $server }.
+plugins-view-no-session = Цей сеанс ({ $id }) не знайдено. Він завершився, або gasho-daemon на його робочому сервері не підключено.
+plugins-view-no-worktree = Це worktree ({ $path }) не знайдено.
+plugins-view-one-talk = На одному екрані можна показати лише одну розмову.
+plugins-view-not-managed = Цей сеанс не показано, бо його запущено не з Gasho.
+plugins-view-may-not-send = { $plugin } не має дозволу надсилати повідомлення в сеанси (permissions у gasho-plugin.json).
+plugins-view-talk-unread = Не вдалося прочитати розмову: { $why }
+plugins-view-talk-waits = Чекає на вас. Дайте відповідь на екрані сеансу.
+plugins-view-talk-works = Працює…
+plugins-no-page = Такої сторінки немає.
+plugins-no-panel = Такої панелі немає.
+plugins-no-settings = Екрана налаштувань немає.
+plugins-no-tile = Такої плитки немає.
+plugins-no-view = Такого екрана немає.
+plugins-not-on-server = Цей плагін не встановлено на сервері Gasho.
+plugins-says = { $plugin }: { $why }
+plugins-list-not-moved = Не вдалося перемістити сеанс «{ $session }» ({ $why }).

@@ -19,7 +19,7 @@ conversation-copied = 복사됨
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = 작업 서버가 오프라인이라 대화를 불러올 수 없습니다. 연결되면 불러옵니다.
+conversation-offline = 작업 서버 ‘{ $server }’이(가) 오프라인입니다. 연결되면 나머지를 불러옵니다.
 conversation-not-loaded = 대화를 불러오지 못했습니다: { $error }
 conversation-empty = 아직 메시지가 없습니다
 conversation-loading-older = 이전 메시지를 불러오는 중…

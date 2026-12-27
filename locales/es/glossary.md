@@ -124,3 +124,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Deshacer | |
 | Copy | Copiar | |
 | Send | Enviar | |
+| orchestration | orquestación | 設定と、開始画面の切り替えの名前としては Orquestación |
+| orchestrator | orquestador | 男性。セッションやモデルを指すときも、形を変えずに名詞で使う |
+| role | rol | 男性。複数は roles |
+| candidate | candidato | |
+| hand over | traspasar | 名詞は traspaso。ただ別のモデルに替えるだけのときは cambiar |
+| built-in | integrado | built-in defaults は valores por defecto integrados。狭い所とボタンでは valores integrados |

@@ -23,6 +23,7 @@ usage-week-limit-of = Giới hạn tuần ({ $name })
 usage-five-hour-limit-of = Giới hạn 5 giờ ({ $name })
 usage-plan-limit = Giới hạn sử dụng
 usage-span-limit = Giới hạn ({ $span })
+usage-span-limit-of = Giới hạn ({ $span }, { $name })
 
 ## When a limit starts again
 

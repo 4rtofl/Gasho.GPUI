@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Po této práci začne kolo { $turn }
 
 turns-latest = Zpět na nejnovější (kolo { $turn })
 turns-latest-working = Pracuje na kole { $turn } · Zobrazit
-turns-latest-waiting = Kolo { $turn } čeká na vás · Zobrazit
 turns-latest-ask = V kole { $turn } je na vás otázka · Zobrazit
 turns-latest-done = Kolo { $turn } je hotové · Zobrazit
 
@@ -87,8 +86,6 @@ turns-sent-sending = Odesílá se…
 turns-sent-starting = Začíná práce…
 turns-working-tool = Pracuje · { $call }. volání nástroje
 turns-answer-comes = Až bude práce hotová, objeví se tu odpověď.
-turns-waiting = Čeká na vás
-turns-waiting-tip = Odpovězte v poli pro zprávu
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -103,6 +100,7 @@ turns-answer-revise = Vyžádány změny plánu: { $what }
 
 turns-skill = Dovednost
 turns-skill-started = Spuštěna dovednost { $skill }
+turns-plan-presented = Předložen plán
 turns-skills-used = Použité dovednosti
 turns-skill-by-person = Zadáno vámi
 turns-skill-by-claude = Použil Claude
@@ -163,6 +161,7 @@ turns-step-errors = { $count ->
    *[other] { $count } chyb
 }
 turns-step-running = Probíhá
+turns-step-asking = Čeká na vás
 turns-step-success = Úspěch
 turns-step-error = Chyba
 turns-step-stopped = Zastaveno

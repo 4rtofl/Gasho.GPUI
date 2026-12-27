@@ -32,6 +32,7 @@ usage-week-limit-of = Veckogräns ({ $name })
 usage-five-hour-limit-of = 5-timmarsgräns ({ $name })
 usage-plan-limit = Användningsgräns
 usage-span-limit = Gräns för { $span }
+usage-span-limit-of = Gräns för { $span } ({ $name })
 
 ## When a limit starts again
 

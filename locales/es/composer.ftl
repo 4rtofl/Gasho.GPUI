@@ -61,6 +61,14 @@ composer-unsent-put-back-of = { $count ->
     [one] Devolver al campo de mensaje (queda { $count })
    *[other] Devolver al campo de mensaje (quedan { $count })
 }
+composer-session-no-model = No se puede cambiar de modelo en esta sesión.
+composer-session-no-effort = No se puede cambiar el Effort en esta sesión.
+composer-session-no-ultracode = No se puede usar Ultracode en esta sesión.
+composer-session-no-fast = No se puede usar Fast en esta sesión.
+composer-model-no-model = No se puede cambiar de modelo con el modelo actual.
+composer-model-no-effort = No se puede cambiar el Effort con el modelo actual.
+composer-model-no-ultracode = No se puede usar Ultracode con el modelo actual.
+composer-model-no-fast = No se puede usar Fast con el modelo actual.
 
 ## Attachments (src/attachment.rs)
 
@@ -101,8 +109,20 @@ composer-waiting-to-join = Se sumará al trabajo del prompt anterior
 
 composer-schedule = Programar un mensaje
 composer-schedule-at = { $date }, { $hour }:{ $minute }
-composer-schedule-sends = Se envía el { $time }
-composer-schedule-sends-note = Se envía el { $time }, aunque Gasho esté cerrado.
+composer-schedule-sending = Se envía el { $time } ({ $left })
+composer-schedule-soon = en unos instantes
+composer-schedule-in-minutes = en { $count } min
+composer-schedule-in-hours = en { $count } h
+composer-schedule-in-hours-minutes = en { $hours } h { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] en { $count } día
+   *[other] en { $count } días
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] en { $days } día y { $hours } h
+   *[other] en { $days } días y { $hours } h
+}
+composer-schedule-sends-note = { $sending }, aunque cierres esta pantalla.
 composer-schedule-failed = Falló el mensaje programado para el { $time }
 composer-schedule-change = Cambiar
 composer-schedule-cancel = Cancelar
@@ -123,7 +143,6 @@ composer-schedule-not-changed = No se pudo cambiar la hora.
 composer-heading-of-turn = Turno { $turn } · { $heading }
 composer-next-if-stopped = Si lo detienes sin responder, el siguiente será el primer prompt que enviaste
 composer-next-if-denied = Si la deniegas, el siguiente será el primer prompt que enviaste
-composer-write-instead = Escribir un prompt
 
 ## A permission request
 

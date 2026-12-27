@@ -23,6 +23,7 @@ usage-week-limit-of = Batas mingguan ({ $name })
 usage-five-hour-limit-of = Batas 5 jam ({ $name })
 usage-plan-limit = Batas penggunaan
 usage-span-limit = Batas { $span }
+usage-span-limit-of = Batas { $span } ({ $name })
 
 ## When a limit starts again
 

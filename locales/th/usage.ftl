@@ -23,6 +23,7 @@ usage-week-limit-of = ขีดจำกัดรายสัปดาห์ ({ 
 usage-five-hour-limit-of = ขีดจำกัด 5 ชั่วโมง ({ $name })
 usage-plan-limit = ขีดจำกัดการใช้งาน
 usage-span-limit = ขีดจำกัด { $span }
+usage-span-limit-of = ขีดจำกัด { $span } ({ $name })
 
 ## When a limit starts again
 

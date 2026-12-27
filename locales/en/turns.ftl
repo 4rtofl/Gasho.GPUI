@@ -34,7 +34,6 @@ turns-placeholder-after-work-number = Sending starts turn { $turn } after this w
 
 turns-latest = Back to the latest (turn { $turn })
 turns-latest-working = Working on turn { $turn } · View
-turns-latest-waiting = Turn { $turn } is waiting for you · View
 # It ended by asking something.
 turns-latest-ask = Turn { $turn } has a question for you · View
 turns-latest-done = Turn { $turn } is done · View
@@ -104,8 +103,6 @@ turns-sent-starting = Starting work…
 turns-working-tool = Working · tool call { $call }
 turns-answer-comes = The answer will appear here when the work is done.
 # How long follows, such as 1:05.
-turns-waiting = Waiting for you
-turns-waiting-tip = Answer in the message box
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -122,6 +119,8 @@ turns-answer-revise = Asked for changes to the plan: { $what }
 # Before a skill's name and arguments, on the line of a step.
 turns-skill = Skill
 turns-skill-started = Started { $skill }
+# In place of the tool Claude Code asks for a plan to be approved with, where the calls of tools are listed.
+turns-plan-presented = Presented a plan
 # Before the names of those used in the turn.
 turns-skills-used = Skills used
 turns-skill-by-person = Typed by you
@@ -191,6 +190,8 @@ turns-step-errors = { $count ->
    *[other] { $count } errors
 }
 turns-step-running = Running
+# Under way, while the session waits for an answer.
+turns-step-asking = Waiting for you
 turns-step-success = Succeeded
 turns-step-error = Error
 turns-step-stopped = Stopped

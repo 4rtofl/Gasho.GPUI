@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = 发送后，将在当前工作完成后开
 
 turns-latest = 回到最新（第 { $turn } 轮）
 turns-latest-working = 第 { $turn } 轮工作中 · 查看
-turns-latest-waiting = 第 { $turn } 轮等待你确认 · 查看
 turns-latest-ask = 第 { $turn } 轮有问题要问你 · 查看
 turns-latest-done = 第 { $turn } 轮已完成 · 查看
 
@@ -71,8 +70,6 @@ turns-sent-sending = 正在发送…
 turns-sent-starting = 正在开始工作…
 turns-working-tool = 工作中 · 第 { $call } 次工具调用
 turns-answer-comes = 工作完成后，回答会显示在这里。
-turns-waiting = 正在等你确认
-turns-waiting-tip = 请在输入框中答复
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -87,6 +84,7 @@ turns-answer-revise = 已要求修改计划：{ $what }
 
 turns-skill = 技能
 turns-skill-started = 已启动 { $skill }
+turns-plan-presented = 已提出计划
 turns-skills-used = 使用的技能
 turns-skill-by-person = 由你输入
 turns-skill-by-claude = 由 Claude 使用
@@ -131,6 +129,7 @@ turns-waiting-steps-at = 步骤 { $step } / { $steps }
 turns-step-tools = { $count } 次工具调用
 turns-step-errors = { $count } 个错误
 turns-step-running = 正在运行
+turns-step-asking = 等待确认
 turns-step-success = 成功
 turns-step-error = 错误
 turns-step-stopped = 已停止

@@ -19,7 +19,7 @@ conversation-copied = Kopiert
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = Arbeidsserveren er frakoblet, så samtalen kan ikke lastes inn. Den lastes inn når serveren er tilkoblet.
+conversation-offline = Arbeidsserveren «{ $server }» er frakoblet. Resten lastes inn når den er tilkoblet.
 conversation-not-loaded = Kunne ikke laste inn samtalen: { $error }
 conversation-empty = Ingen meldinger ennå
 conversation-loading-older = Laster inn tidligere meldinger …

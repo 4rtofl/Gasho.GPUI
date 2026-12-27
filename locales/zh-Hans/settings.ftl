@@ -9,6 +9,7 @@
 settings-title = 设置
 settings-none-found = 没有匹配的设置。
 settings-agents-heading = 新会话的默认设置
+settings-agents = 智能体
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = 对话文字大小 字号 字体 示例 恢复默认
 settings-theme = 主题
 settings-theme-description = 整个界面的配色。选择主题之前，使用已启用的主题插件的配色。此设置仅适用于此设备。
 settings-theme-gasho = Gasho（默认）
+settings-theme-light = 浅色
 settings-theme-not-saved = 无法保存主题。{ $error }
 settings-theme-plugin-note = 可以在“设置”的“显示”中选择主题。
 settings-theme-words = 主题 配色 配色方案 颜色
@@ -84,10 +86,18 @@ settings-no-effort = 无 Effort
 settings-claude-words = 默认智能体 默认模型 默认 Effort Opus Fable Sonnet Haiku
 settings-agent-words = 默认智能体 模型 Effort
 settings-qwen-words = 默认智能体 模型 Effort 不思考
+settings-defaults-words = 默认智能体 模型 Effort 价格
 
 settings-default-agent = 设为默认智能体
 settings-default-agent-claude = 点击“+”会启动 Claude Code。将其他智能体设为默认后，此项会关闭。此设置在所有设备上都相同。
 settings-default-agent-other = 点击“+”会启动 { $agent }；在无法使用 { $agent } 的工作服务器上，则启动 Claude Code。关闭此项后，恢复为 Claude Code。此设置在所有设备上都相同。
+settings-defaults-agent = 默认智能体
+settings-defaults-agent-description = 点击“+”时启动的智能体。在无法使用所选智能体的工作服务器上，则启动 Claude Code。此设置在所有设备上都相同。
+settings-defaults-claude-description = 新启动的 Claude Code 会话（从界面、插件或 gasho-daemon session launch 启动）使用的模型和 Effort。如果模型没有该 Effort，则使用该模型最接近的 Effort 启动。启动后，可以在输入框中为该会话单独切换。重新打开或分叉会话时不使用。此设置在所有设备上都相同。
+settings-defaults-pick-model = 选择模型
+settings-defaults-models = { $agent } 的模型
+settings-defaults-price = 输入 ${ $input } · 输出 ${ $output }
+settings-defaults-model-missing = { $model } { $why }。
 
 settings-claude-model-description = 新启动的 Claude Code 会话（从界面、插件或 gasho-daemon session launch 启动）使用的模型。启动后，可以在输入框中为该会话单独切换模型。重新打开或分叉会话时不使用。此设置在所有设备上都相同。
 settings-claude-effort-description = 新启动的 Claude Code 会话使用的 Effort。如果模型没有该 Effort，则使用该模型最接近的 Effort 启动。重新打开或分叉会话时不使用。此设置在所有设备上都相同。
@@ -159,6 +169,7 @@ settings-move-down = 下移
 
 settings-plugins = 插件
 settings-plugins-words = 插件设置
+settings-orchestration-words = 编排者 各角色的模型 候选 Effort 添加角色 剩余用量不多时 限额 模型的特点 恢复默认
 
 ## バージョン
 

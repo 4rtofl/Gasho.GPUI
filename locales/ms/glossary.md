@@ -125,3 +125,9 @@ SPDX-License-Identifier: MPL-2.0
 | command | perintah | 指示（gesaan）と別 |
 | browser | penyemak imbas | pelayar は pelayan（サーバー）と紛らわしいので使わない |
 | review | semakan | PR のレビュー |
+| orchestration | orkestrasi | |
+| orchestrator | orkestrator | |
+| role | peranan | |
+| candidate | calon | |
+| hand over | serahkan | 名詞は serah tugas。作業を任せるのは mengagihkan kerja |
+| built-in | terbina dalam | 「組込の既定」は lalai terbina dalam |

@@ -9,6 +9,7 @@
 settings-title = Ayarlar
 settings-none-found = Eşleşen ayar yok.
 settings-agents-heading = Yeni oturumların varsayılanları
+settings-agents = Ajanlar
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = konuşma metni boyutu yazı tipi yazı boyutu örnek va
 settings-theme = Tema
 settings-theme-description = Tüm ekranın renkleri. Tema seçene kadar, etkin olan tema eklentisinin renkleri kullanılır. Bu ayar yalnızca bu cihaz için geçerlidir.
 settings-theme-gasho = Gasho (varsayılan)
+settings-theme-light = Açık
 settings-theme-not-saved = Tema kaydedilemedi. { $error }
 settings-theme-plugin-note = Temayı Ayarlar’daki “Görünüm” bölümünden seçebilirsiniz.
 settings-theme-words = tema renk düzeni renk şeması renkler
@@ -84,10 +86,18 @@ settings-no-effort = Effort yok
 settings-claude-words = varsayılan ajan varsayılan model varsayılan Effort Opus Fable Sonnet Haiku
 settings-agent-words = varsayılan ajan model Effort
 settings-qwen-words = varsayılan ajan model Effort düşünme yok
+settings-defaults-words = varsayılan ajan model Effort fiyatlar
 
 settings-default-agent = Varsayılan ajan yap
 settings-default-agent-claude = “+” Claude Code’u başlatır. Başka bir ajanı varsayılan yaptığınızda bu kapanır. Tüm cihazlarda aynıdır.
 settings-default-agent-other = “+” { $agent } ile, { $agent } kullanamayan iş sunucularında ise Claude Code ile oturum başlatır. Claude Code’a dönmek için bunu kapatın. Tüm cihazlarda aynıdır.
+settings-defaults-agent = Varsayılan ajan
+settings-defaults-agent-description = “+” ile başlatılan ajan. Seçtiğiniz ajanı kullanamayan iş sunucularında Claude Code başlatılır. Tüm cihazlarda aynıdır.
+settings-defaults-claude-description = Yeni Claude Code oturumlarının modeli ve Effort düzeyi (ekrandan, bir eklentiden veya gasho-daemon session launch ile başlatılanlar). Modelde bu Effort düzeyi yoksa oturum, modeldeki en yakın düzeyle başlar. Oturum başladıktan sonra ikisini de yalnızca o oturum için mesaj kutusundan değiştirebilirsiniz. Bir oturumu yeniden açarken veya çatallarken kullanılmaz. Tüm cihazlarda aynıdır.
+settings-defaults-pick-model = Model seç
+settings-defaults-models = { $agent } modelleri
+settings-defaults-price = Girdi ${ $input } · Çıktı ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Yeni Claude Code oturumlarının modeli (ekrandan, bir eklentiden veya gasho-daemon session launch ile başlatılanlar). Oturum başladıktan sonra modelini mesaj kutusundan değiştirebilirsiniz. Bir oturumu yeniden açarken veya çatallarken kullanılmaz. Tüm cihazlarda aynıdır.
 settings-claude-effort-description = Yeni Claude Code oturumlarının Effort düzeyi. Modelde bu düzey yoksa oturum, modeldeki en yakın düzeyle başlar. Bir oturumu yeniden açarken veya çatallarken kullanılmaz. Tüm cihazlarda aynıdır.
@@ -159,6 +169,7 @@ settings-move-down = Aşağı taşı
 
 settings-plugins = Eklentiler
 settings-plugins-words = eklenti ayarları
+settings-orchestration-words = orkestratör roller rollere göre modeller adaylar Effort rol ekle kullanım sınırı azalan kullanım modellerin güçlü yönleri varsayılana dön
 
 ## バージョン
 

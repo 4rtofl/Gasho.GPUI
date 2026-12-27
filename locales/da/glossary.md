@@ -121,3 +121,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Fortryd | |
 | Copy | Kopiér | |
 | Send | Send | |
+| orchestration | orkestrering | en。起動の項目は Start med orkestrering |
+| orchestrator | orkestrator | en。定形は orkestratoren。引き継ぎの見出しは Overdragelse af orkestreringen |
+| role | rolle | en。複数は roller |
+| candidate | kandidat | en。複数は kandidater |
+| hand over | overdrag | 名詞は overdragelse。作業を任せるのは uddeleger（uddelegeret arbejde） |
+| built-in | indbygget | 組込の既定は indbygget standard。組込に戻すボタンは Nulstil til standard |

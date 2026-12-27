@@ -58,6 +58,14 @@ composer-waiting-elsewhere = इसका जवाब Gasho से नहीं
 composer-unsent = कनेक्शन टूट गया, इसलिए हो सकता है कि आपका आखिरी प्रॉम्प्ट न पहुँचा हो।
 composer-unsent-put-back = वापस मैसेज बॉक्स में डालें
 composer-unsent-put-back-of = वापस मैसेज बॉक्स में डालें ({ $count } बाकी)
+composer-session-no-model = इस सेशन में मॉडल नहीं बदला जा सकता।
+composer-session-no-effort = इस सेशन में Effort नहीं बदला जा सकता।
+composer-session-no-ultracode = इस सेशन में Ultracode इस्तेमाल नहीं किया जा सकता।
+composer-session-no-fast = इस सेशन में Fast इस्तेमाल नहीं किया जा सकता।
+composer-model-no-model = मौजूदा मॉडल को बदला नहीं जा सकता।
+composer-model-no-effort = मौजूदा मॉडल का Effort नहीं बदला जा सकता।
+composer-model-no-ultracode = मौजूदा मॉडल के साथ Ultracode इस्तेमाल नहीं किया जा सकता।
+composer-model-no-fast = मौजूदा मॉडल के साथ Fast इस्तेमाल नहीं किया जा सकता।
 
 ## Attachments (src/attachment.rs)
 
@@ -98,8 +106,14 @@ composer-waiting-to-join = इससे पहले वाले प्रॉ�
 
 composer-schedule = मैसेज शेड्यूल करें
 composer-schedule-at = { $date }, { $hour }:{ $minute } बजे
-composer-schedule-sends = { $time } भेजा जाएगा
-composer-schedule-sends-note = { $time } भेजा जाएगा, Gasho बंद होने पर भी।
+composer-schedule-sending = { $time } भेजा जाएगा ({ $left })
+composer-schedule-soon = बस कुछ ही देर में
+composer-schedule-in-minutes = { $count } मि॰ में
+composer-schedule-in-hours = { $count } घं॰ में
+composer-schedule-in-hours-minutes = { $hours } घं॰ { $minutes } मि॰ में
+composer-schedule-in-days = { $count } दिन में
+composer-schedule-in-days-hours = { $days } दिन { $hours } घं॰ में
+composer-schedule-sends-note = { $sending }, यह स्क्रीन बंद होने पर भी।
 composer-schedule-failed = { $time } का मैसेज नहीं भेजा जा सका
 composer-schedule-change = बदलें
 composer-schedule-cancel = रद्द करें
@@ -120,7 +134,6 @@ composer-schedule-not-changed = समय नहीं बदला जा स�
 composer-heading-of-turn = टर्न { $turn } · { $heading }
 composer-next-if-stopped = जवाब दिए बिना रोकने पर, आपका भेजा पहला प्रॉम्प्ट अगला होगा
 composer-next-if-denied = अस्वीकार करने पर, आपका भेजा पहला प्रॉम्प्ट अगला होगा
-composer-write-instead = प्रॉम्प्ट लिखें
 
 ## A permission request
 

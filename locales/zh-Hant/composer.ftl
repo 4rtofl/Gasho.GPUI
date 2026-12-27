@@ -55,6 +55,14 @@ composer-waiting-elsewhere = 無法從 Gasho 回應這個要求。請在終端�
 composer-unsent = 連線已中斷，無法確定最後一個提示詞是否已送達。
 composer-unsent-put-back = 放回輸入框
 composer-unsent-put-back-of = 放回輸入框（剩下 { $count } 則）
+composer-session-no-model = 這個工作階段無法切換模型。
+composer-session-no-effort = 這個工作階段無法切換 Effort。
+composer-session-no-ultracode = 這個工作階段無法使用 Ultracode。
+composer-session-no-fast = 這個工作階段無法使用 Fast。
+composer-model-no-model = 目前的模型不支援切換模型。
+composer-model-no-effort = 目前的模型不支援切換 Effort。
+composer-model-no-ultracode = 目前的模型不支援 Ultracode。
+composer-model-no-fast = 目前的模型不支援 Fast。
 
 ## Attachments (src/attachment.rs)
 
@@ -89,8 +97,14 @@ composer-waiting-to-join = 會加入前一個提示詞的工作
 
 composer-schedule = 排程訊息
 composer-schedule-at = { $date } { $hour }:{ $minute }
-composer-schedule-sends = 將於 { $time } 傳送
-composer-schedule-sends-note = 將於 { $time } 傳送，即使關閉 Gasho 也會傳送。
+composer-schedule-sending = 將於 { $time } 傳送（{ $left }）
+composer-schedule-soon = 馬上
+composer-schedule-in-minutes = { $count } 分鐘後
+composer-schedule-in-hours = { $count } 小時後
+composer-schedule-in-hours-minutes = { $hours } 小時 { $minutes } 分鐘後
+composer-schedule-in-days = { $count } 天後
+composer-schedule-in-days-hours = { $days } 天 { $hours } 小時後
+composer-schedule-sends-note = { $sending }。即使關閉這個畫面，也會照常傳送。
 composer-schedule-failed = { $time } 的訊息傳送失敗
 composer-schedule-change = 變更
 composer-schedule-cancel = 取消
@@ -111,7 +125,6 @@ composer-schedule-not-changed = 無法變更時間。
 composer-heading-of-turn = 第 { $turn } 回合 · { $heading }
 composer-next-if-stopped = 如果不回答就停止，接著會處理你傳送的第一個提示詞
 composer-next-if-denied = 如果拒絕，接著會處理你傳送的第一個提示詞
-composer-write-instead = 輸入提示詞
 
 ## A permission request
 

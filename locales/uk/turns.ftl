@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Промпт почне хід { $turn } �
 
 turns-latest = До найновішого (хід { $turn })
 turns-latest-working = Триває хід { $turn } · Переглянути
-turns-latest-waiting = Хід { $turn } чекає на вас · Переглянути
 turns-latest-ask = У ході { $turn } є запитання до вас · Переглянути
 turns-latest-done = Хід { $turn } завершено · Переглянути
 
@@ -91,8 +90,6 @@ turns-sent-sending = Надсилання…
 turns-sent-starting = Початок роботи…
 turns-working-tool = У роботі · виклик інструмента { $call }
 turns-answer-comes = Відповідь з’явиться тут, коли робота завершиться.
-turns-waiting = Чекає на вас
-turns-waiting-tip = Дайте відповідь у полі повідомлення
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -107,6 +104,7 @@ turns-answer-revise = Надіслано побажання до плану: { $
 
 turns-skill = Навичка
 turns-skill-started = Запущено { $skill }
+turns-plan-presented = Запропоновано план
 turns-skills-used = Використані навички
 turns-skill-by-person = Введено вами
 turns-skill-by-claude = Використано Claude
@@ -171,6 +169,7 @@ turns-step-errors = { $count ->
    *[other] { $count } помилок
 }
 turns-step-running = Виконується
+turns-step-asking = Чекає на вас
 turns-step-success = Успішно
 turns-step-error = Помилка
 turns-step-stopped = Зупинено

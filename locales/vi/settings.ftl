@@ -9,6 +9,7 @@
 settings-title = Cài đặt
 settings-none-found = Không có cài đặt nào khớp.
 settings-agents-heading = Mặc định cho phiên mới
+settings-agents = Agent
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = cỡ chữ cuộc trò chuyện phông chữ mẫu đ�
 settings-theme = Chủ đề
 settings-theme-description = Màu sắc của toàn bộ màn hình. Khi bạn chưa chọn chủ đề, màu sắc sẽ theo plugin chủ đề đang bật. Chỉ áp dụng trên thiết bị này.
 settings-theme-gasho = Gasho (mặc định)
+settings-theme-light = Sáng
 settings-theme-not-saved = Không thể lưu chủ đề. { $error }
 settings-theme-plugin-note = Bạn có thể chọn chủ đề trong “Cài đặt”, ở mục “Hiển thị”.
 settings-theme-words = chủ đề bảng màu phối màu màu sắc
@@ -84,10 +86,18 @@ settings-no-effort = Không có Effort
 settings-claude-words = agent mặc định mô hình mặc định Effort mặc định Opus Fable Sonnet Haiku
 settings-agent-words = agent mặc định mô hình Effort
 settings-qwen-words = agent mặc định mô hình Effort không suy nghĩ
+settings-defaults-words = agent mặc định mô hình Effort giá
 
 settings-default-agent = Đặt làm agent mặc định
 settings-default-agent-claude = “+” sẽ khởi chạy Claude Code. Mục này tự tắt khi bạn đặt agent khác làm mặc định. Giống nhau trên mọi thiết bị.
 settings-default-agent-other = “+” sẽ khởi chạy { $agent }, hoặc Claude Code trên máy chủ làm việc không dùng được { $agent }. Tắt mục này để trở lại Claude Code. Giống nhau trên mọi thiết bị.
+settings-defaults-agent = Agent mặc định
+settings-defaults-agent-description = Agent mà “+” sẽ khởi chạy. Trên máy chủ làm việc không dùng được agent bạn chọn, Claude Code sẽ được khởi chạy. Giống nhau trên mọi thiết bị.
+settings-defaults-claude-description = Mô hình và Effort cho các phiên Claude Code mới, dù bắt đầu từ màn hình, từ plugin hay bằng gasho-daemon session launch. Nếu mô hình không có mức Effort này, phiên sẽ bắt đầu với mức gần nhất mà mô hình có. Sau khi phiên bắt đầu, bạn có thể chuyển mô hình và Effort của phiên đó ở ô nhập. Không áp dụng khi mở lại hoặc fork phiên. Giống nhau trên mọi thiết bị.
+settings-defaults-pick-model = Chọn mô hình
+settings-defaults-models = Mô hình của { $agent }
+settings-defaults-price = Đầu vào ${ $input } · Đầu ra ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Mô hình cho các phiên Claude Code mới, dù bắt đầu từ màn hình, từ plugin hay bằng gasho-daemon session launch. Sau khi phiên bắt đầu, bạn có thể chuyển mô hình của phiên đó ở ô nhập. Không áp dụng khi mở lại hoặc fork phiên. Giống nhau trên mọi thiết bị.
 settings-claude-effort-description = Effort cho các phiên Claude Code mới. Nếu mô hình không có mức này, phiên sẽ bắt đầu với mức gần nhất mà mô hình có. Không áp dụng khi mở lại hoặc fork phiên. Giống nhau trên mọi thiết bị.
@@ -159,6 +169,7 @@ settings-move-down = Di chuyển xuống
 
 settings-plugins = Plugin
 settings-plugins-words = cài đặt plugin
+settings-orchestration-words = agent điều phối mô hình cho từng vai trò ứng viên Effort thêm vai trò khi sắp hết mức sử dụng giới hạn đặc điểm của các mô hình đặt lại về mặc định
 
 ## バージョン
 

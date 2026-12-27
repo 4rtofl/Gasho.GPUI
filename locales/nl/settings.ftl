@@ -9,6 +9,7 @@
 settings-title = Instellingen
 settings-none-found = Geen instellingen gevonden.
 settings-agents-heading = Standaard voor nieuwe sessies
+settings-agents = Agents
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = gesprekstekst tekstgrootte lettertype voorbeeld standaa
 settings-theme = Thema
 settings-theme-description = De kleuren van de hele app. Zolang je geen thema kiest, gelden de kleuren van de themaplug-in die je hebt ingeschakeld. Deze instelling geldt alleen voor dit apparaat.
 settings-theme-gasho = Gasho (standaard)
+settings-theme-light = Licht
 settings-theme-not-saved = Kon het thema niet opslaan. { $error }
 settings-theme-plugin-note = Je kunt een thema kiezen in Instellingen, onder “Weergave”.
 settings-theme-words = thema thema’s kleuren kleurenschema
@@ -87,10 +89,18 @@ settings-no-effort = Geen Effort
 settings-claude-words = standaardagent standaardmodel standaard Effort Opus Fable Sonnet Haiku
 settings-agent-words = standaardagent model Effort
 settings-qwen-words = standaardagent model Effort zonder nadenken
+settings-defaults-words = standaardagent model Effort prijzen
 
 settings-default-agent = Als standaardagent instellen
 settings-default-agent-claude = “+” start Claude Code. Dit gaat uit als je een andere agent als standaard instelt. Hetzelfde op elk apparaat.
 settings-default-agent-other = “+” start { $agent }, of Claude Code op een werkserver die { $agent } niet kan gebruiken. Zet dit uit om weer Claude Code te gebruiken. Hetzelfde op elk apparaat.
+settings-defaults-agent = Standaardagent
+settings-defaults-agent-description = De agent die “+” start. Een werkserver die de gekozen agent niet kan gebruiken, start Claude Code. Hetzelfde op elk apparaat.
+settings-defaults-claude-description = Het model en de Effort voor nieuwe sessies van Claude Code, gestart vanaf het scherm, door een plug-in of met gasho-daemon session launch. Als het model die Effort niet heeft, start de sessie met de dichtstbijzijnde die het model wel heeft. Als een sessie loopt, kun je beide voor die sessie wijzigen in het berichtveld. Geldt niet als je een sessie heropent of forkt. Hetzelfde op elk apparaat.
+settings-defaults-pick-model = Model kiezen
+settings-defaults-models = Modellen van { $agent }
+settings-defaults-price = ${ $input } invoer · ${ $output } uitvoer
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Het model voor nieuwe sessies van Claude Code, gestart vanaf het scherm, door een plug-in of met gasho-daemon session launch. Als een sessie loopt, kun je het model ervan wijzigen in het berichtveld. Geldt niet als je een sessie heropent of forkt. Hetzelfde op elk apparaat.
 settings-claude-effort-description = De Effort voor nieuwe sessies van Claude Code. Als het model die niet heeft, start de sessie met de dichtstbijzijnde die het model wel heeft. Geldt niet als je een sessie heropent of forkt. Hetzelfde op elk apparaat.
@@ -174,6 +184,7 @@ settings-move-down = Omlaag
 
 settings-plugins = Plug-ins
 settings-plugins-words = instellingen van plug-ins plugins
+settings-orchestration-words = orkestrator modellen per rol kandidaten Effort rol toevoegen limiet bijna bereikt gebruik limieten sterke punten van de modellen standaard herstellen
 
 ## バージョン
 

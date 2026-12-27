@@ -28,6 +28,7 @@ usage-week-limit-of = Тижневий ліміт ({ $name })
 usage-five-hour-limit-of = 5-годинний ліміт ({ $name })
 usage-plan-limit = Ліміт використання
 usage-span-limit = Ліміт на { $span }
+usage-span-limit-of = Ліміт на { $span } ({ $name })
 
 ## When a limit starts again
 

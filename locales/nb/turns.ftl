@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Når du sender, starter runde { $turn } et
 
 turns-latest = Tilbake til nyeste (runde { $turn })
 turns-latest-working = Jobber med runde { $turn } · Vis
-turns-latest-waiting = Runde { $turn } venter på deg · Vis
 turns-latest-ask = Runde { $turn } har et spørsmål til deg · Vis
 turns-latest-done = Runde { $turn } er ferdig · Vis
 
@@ -80,8 +79,6 @@ turns-sent-sending = Sender …
 turns-sent-starting = Starter arbeidet …
 turns-working-tool = Jobber · verktøykall { $call }
 turns-answer-comes = Svaret vises her når arbeidet er ferdig.
-turns-waiting = Venter på deg
-turns-waiting-tip = Svar i meldingsfeltet
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -96,6 +93,7 @@ turns-answer-revise = Ba om endringer i planen: { $what }
 
 turns-skill = Skill
 turns-skill-started = Startet { $skill }
+turns-plan-presented = La fram en plan
 turns-skills-used = Skills som ble brukt
 turns-skill-by-person = Skrevet av deg
 turns-skill-by-claude = Brukt av Claude
@@ -140,6 +138,7 @@ turns-waiting-steps-at = Trinn { $step } / { $steps }
 turns-step-tools = { $count } verktøykall
 turns-step-errors = { $count } feil
 turns-step-running = Kjører
+turns-step-asking = Venter på deg
 turns-step-success = Vellykket
 turns-step-error = Feil
 turns-step-stopped = Stoppet

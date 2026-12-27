@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = পাঠালে এই কাজের 
 
 turns-latest = সর্বশেষ টার্নে ফিরে যান (টার্ন { $turn })
 turns-latest-working = টার্ন { $turn }-এ কাজ চলছে · দেখুন
-turns-latest-waiting = টার্ন { $turn } আপনার অপেক্ষায় · দেখুন
 turns-latest-ask = টার্ন { $turn }-এ আপনার জন্য প্রশ্ন আছে · দেখুন
 turns-latest-done = টার্ন { $turn } সম্পন্ন · দেখুন
 
@@ -71,8 +70,6 @@ turns-sent-sending = পাঠানো হচ্ছে…
 turns-sent-starting = কাজ শুরু হচ্ছে…
 turns-working-tool = কাজ চলছে · টুল কল { $call }
 turns-answer-comes = কাজ শেষ হলে উত্তর এখানে দেখা যাবে।
-turns-waiting = আপনার অপেক্ষায়
-turns-waiting-tip = মেসেজ বক্সে উত্তর দিন
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -87,6 +84,7 @@ turns-answer-revise = পরিকল্পনায় পরিবর্তন
 
 turns-skill = স্কিল
 turns-skill-started = { $skill } শুরু হয়েছে
+turns-plan-presented = পরিকল্পনা পেশ করা হয়েছে
 turns-skills-used = ব্যবহৃত স্কিল
 turns-skill-by-person = আপনি টাইপ করেছেন
 turns-skill-by-claude = Claude ব্যবহার করেছে
@@ -131,6 +129,7 @@ turns-waiting-steps-at = ধাপ { $step } / { $steps }
 turns-step-tools = { $count }টি টুল কল
 turns-step-errors = { $count }টি ত্রুটি
 turns-step-running = চলছে
+turns-step-asking = আপনার অপেক্ষায়
 turns-step-success = সফল
 turns-step-error = ত্রুটি
 turns-step-stopped = থেমে গেছে

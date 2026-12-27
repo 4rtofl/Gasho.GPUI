@@ -64,6 +64,15 @@ composer-unsent = The connection was lost, so your last prompt may not have arri
 # After it, the button that does so.
 composer-unsent-put-back = Put it back in the message box
 composer-unsent-put-back-of = Put it back in the message box ({ $count } left)
+# After /model, /effort, /ultracode or /fast, where there is none to switch.
+composer-session-no-model = You can’t switch models in this session.
+composer-session-no-effort = You can’t change the Effort in this session.
+composer-session-no-ultracode = You can’t use Ultracode in this session.
+composer-session-no-fast = You can’t use Fast in this session.
+composer-model-no-model = You can’t switch models with the current model.
+composer-model-no-effort = You can’t change the Effort with the current model.
+composer-model-no-ultracode = You can’t use Ultracode with the current model.
+composer-model-no-fast = You can’t use Fast with the current model.
 
 ## Attachments (src/attachment.rs)
 
@@ -110,8 +119,21 @@ composer-waiting-to-join = Will join the work on the prompt before it
 composer-schedule = Schedule a message
 # { $date }: a month and a day (time-month-day). This is the { $time } of the texts below.
 composer-schedule-at = { $date } at { $hour }:{ $minute }
-composer-schedule-sends = Sends on { $time }
-composer-schedule-sends-note = Sends on { $time }, even while Gasho is closed.
+# A message kept: { $left } is how long until it goes, one of the texts after it.
+composer-schedule-sending = Sends on { $time } ({ $left })
+composer-schedule-soon = any moment now
+composer-schedule-in-minutes = in { $count } min
+composer-schedule-in-hours = in { $count } hr
+composer-schedule-in-hours-minutes = in { $hours } hr { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] in { $count } day
+   *[other] in { $count } days
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] in { $days } day { $hours } hr
+   *[other] in { $days } days { $hours } hr
+}
+composer-schedule-sends-note = { $sending }, even with this screen closed.
 composer-schedule-failed = The message for { $time } failed
 composer-schedule-change = Change
 composer-schedule-cancel = Cancel
@@ -137,7 +159,6 @@ composer-heading-of-turn = Turn { $turn } · { $heading }
 composer-next-if-stopped = If you stop without answering, the first prompt you sent comes next
 composer-next-if-denied = If you deny it, the first prompt you sent comes next
 # Shows the message box in the card’s place.
-composer-write-instead = Write a prompt
 
 ## A permission request
 

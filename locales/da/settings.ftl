@@ -9,6 +9,7 @@
 settings-title = Indstillinger
 settings-none-found = Ingen matchende indstillinger.
 settings-agents-heading = Standard for nye sessioner
+settings-agents = Agenter
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = samtale tekststørrelse skriftstørrelse eksempel nulst
 settings-theme = Tema
 settings-theme-description = Farverne i hele appen. Indtil du vælger et tema, bruges farverne fra det temaplugin, du har aktiveret. Denne indstilling gælder kun for denne enhed.
 settings-theme-gasho = Gasho (standard)
+settings-theme-light = Lyst
 settings-theme-not-saved = Kunne ikke gemme temaet. { $error }
 settings-theme-plugin-note = Du kan vælge et tema i Indstillinger under “Visning”.
 settings-theme-words = tema temaer farver farveskema
@@ -87,10 +89,18 @@ settings-no-effort = Ingen Effort
 settings-claude-words = standardagent standardmodel standard-Effort Opus Fable Sonnet Haiku
 settings-agent-words = standardagent model Effort
 settings-qwen-words = standardagent model Effort ingen tænkning
+settings-defaults-words = standardagent model Effort priser
 
 settings-default-agent = Gør til standardagent
 settings-default-agent-claude = “+” starter Claude Code. Dette slås fra, når du gør en anden agent til standard. Ens på alle enheder.
 settings-default-agent-other = “+” starter { $agent }, men Claude Code på en arbejdsserver, der ikke kan bruge { $agent }. Slå dette fra for at vende tilbage til Claude Code. Ens på alle enheder.
+settings-defaults-agent = Standardagent
+settings-defaults-agent-description = Den agent, som “+” starter. En arbejdsserver, der ikke kan bruge den valgte agent, starter Claude Code. Ens på alle enheder.
+settings-defaults-claude-description = Model og Effort til nye Claude Code-sessioner, uanset om de startes fra appen, et plugin eller gasho-daemon session launch. Hvis modellen ikke har det niveau, starter sessionen med det nærmeste, modellen har. Når en session er startet, kan du skifte begge dele for den i beskedfeltet. Bruges ikke, når du genåbner eller forker en session. Ens på alle enheder.
+settings-defaults-pick-model = Vælg en model
+settings-defaults-models = Modeller i { $agent }
+settings-defaults-price = ${ $input } input · ${ $output } output
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Modellen til nye Claude Code-sessioner, uanset om de startes fra appen, et plugin eller gasho-daemon session launch. Når en session er startet, kan du skifte dens model i beskedfeltet. Bruges ikke, når du genåbner eller forker en session. Ens på alle enheder.
 settings-claude-effort-description = Effort til nye Claude Code-sessioner. Hvis modellen ikke har det niveau, starter sessionen med det nærmeste, modellen har. Bruges ikke, når du genåbner eller forker en session. Ens på alle enheder.
@@ -174,6 +184,7 @@ settings-move-down = Flyt ned
 
 settings-plugins = Plugins
 settings-plugins-words = pluginindstillinger
+settings-orchestration-words = orkestrator modeller til hver rolle kandidater Effort tilføj rolle grænse næsten nået forbrug grænser modellernes styrker nulstil til standard
 
 ## バージョン
 

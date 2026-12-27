@@ -118,3 +118,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Angre | |
 | Copy | Kopier | |
 | Send | Send | |
+| orchestration | orkestrering | orkestreringen |
+| orchestrator | orkestrator | 男性。orkestratoren |
+| role | rolle | rollen、roller |
+| candidate | kandidat | 男性。kandidaten、kandidater |
+| hand over | overføre | 名詞は overføring。ボタンは Overfør。overlevere は命令形が「生き残る」と同じ形になるので使わない |
+| built-in | innebygd | 組込の既定は innebygd standard |

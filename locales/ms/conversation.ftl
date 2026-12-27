@@ -19,7 +19,7 @@ conversation-copied = Disalin
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = Pelayan kerja berada di luar talian, jadi perbualan tidak dapat dimuatkan. Perbualan akan dimuatkan setelah pelayan disambungkan.
+conversation-offline = Pelayan kerja “{ $server }” berada di luar talian. Selebihnya akan dimuatkan setelah pelayan disambungkan.
 conversation-not-loaded = Tidak dapat memuatkan perbualan: { $error }
 conversation-empty = Belum ada mesej
 conversation-loading-older = Memuatkan mesej terdahulu…

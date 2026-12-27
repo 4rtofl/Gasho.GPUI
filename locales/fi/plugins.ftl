@@ -64,12 +64,15 @@ plugins-may-github-write = Tietojen kirjoitus GitHubiin
 plugins-may-files-read = Repojen tiedostojen luku
 plugins-may-session-read = Istuntojen keskustelujen luku
 plugins-may-session-ask = Kysymysten lähetys istunnon kopioon
+plugins-may-process-only = { $name } ({ $commands })
 plugins-permissions = Luvat: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
 
 plugins-not-running = Ei käynnissä millään työpalvelimella.
 plugins-old-daemon = Jollakin työpalvelimella on vanha gasho-daemon.
+plugins-old-daemons = gasho-daemon on liian vanha ({ $servers }), joten tämä versio ei toimi siellä. Päivitä ensin gasho-daemon.
+plugins-old-daemons-of-all = gasho-daemon on liian vanha ({ $servers }), joten näiden lisäosien uudet versiot eivät toimi siellä: { $plugins }. Päivitä ensin gasho-daemon.
 plugins-not-in-catalog = Ei GashoPlugins-luettelossa.
 plugins-absorbed = Tämä on nyt osa Gashoa. Poista lisäosa.
 plugins-two-themes = Käytössä on vähintään kaksi teemaa, joista voimassa on { $theme }. Poista käytöstä ne, joita et tarvitse.
@@ -78,6 +81,7 @@ plugins-needs-api = Ei toimi tässä Gashossa (vaatii lisäosa-API:n { $api }).
 plugins-disabled = Pois käytöstä.
 plugins-in-development = Kehitteillä (linkitetty kansiosta)
 plugins-web-part = Sen sivuille lisäämä osa ei toimi työpöytäsovelluksessa (käytä Gashoa selaimessa).
+plugins-component-views = Sen sivuille lisäämä osa ei toimi tässä Gashossa (käytä Gasho Canarya).
 
 ## Its detail
 
@@ -150,7 +154,6 @@ plugins-part-no-runtime = Lisäosan suoritusympäristöä ei voi valmistella: { 
 plugins-part-stopped = Lisäosa pysähtyi.
 plugins-part-panicked = Lisäosa pysäytettiin, koska Gashossa ilmeni ongelma sitä suoritettaessa.
 plugins-part-failed = Jokin meni vikaan. Katso tarkemmat tiedot Gashon lokista.
-plugins-component-not-started = Komponentin käynnistys ei onnistunut: { $error }
 plugins-component-wrong-shape = Komponentti ei ole oikeassa muodossa: { $error }
 plugins-component-too-large = Komponentti on liian suuri ({ $size }{ "\u00A0" }t).
 plugins-component-unread = Komponentin luku ei onnistunut: { $error }
@@ -162,6 +165,9 @@ plugins-view-missing = Tätä näkymää ei enää ole. Avaa se uudelleen.
 plugins-view-unknown-part = Tämä Gashon versio ei osaa näyttää tätä elementtiä
 plugins-view-bad-tree = Näkymän puurakenne ei ole oikeassa muodossa.
 plugins-view-no-part = Lisäosan osa, joka näyttää tämän näkymän, ei ole käynnissä.
+plugins-view-starting = Käynnistetään…
+plugins-view-old-daemon = Tämän työpalvelimen gasho-daemon on liian vanha suorittamaan tätä lisäosaa. Päivitä gasho-daemon.
+plugins-view-part-failed = Lisäosan suoritus ei onnistunut.
 plugins-view-server-missing = Tämän näkymän työpalvelinta ei löydy.
 plugins-view-server-offline = Työpalvelimeen { $server } ei ole yhteyttä, joten tätä näkymää ei voi näyttää.
 plugins-view-unusable = Tätä näkymää ei voi näyttää, koska { $plugin } ei ole käytettävissä työpalvelimella { $server } ({ $why }).
@@ -169,4 +175,54 @@ plugins-view-why-old = käynnissä oleva versio ei tue tätä näkymää
 plugins-view-why-not-there = sitä ei ole asennettu
 plugins-view-too-many = Lisäosien näkymiä on auki liian monta. Sulje muita näkymiä.
 plugins-view-timed-out = Suoritus kesti liian kauan, joten se pysäytettiin.
-plugins-view-session = Istunto { $id }
+plugins-view-offline = Työpalvelin on offline-tilassa. Kun se on yhteydessä, voit jatkaa siitä, mihin jäit.
+plugins-view-still-loading = Näkymää ladataan vielä. Odota hetki ja yritä uudelleen.
+plugins-view-not-sent-why = Lähetys ei onnistunut. { $why }
+plugins-view-hub-lost-unsent = Lähetys ei onnistunut, koska yhteys Gasho-palvelimeen katkesi.
+plugins-view-server-lost = Yhteys työpalvelimeen katkesi, joten tulos ei ole tiedossa.
+plugins-view-server-lost-unsent = Lähetys ei onnistunut, koska yhteys työpalvelimeen katkesi.
+plugins-view-part-lost = Lisäosa pysähtyi, joten tulos ei ole tiedossa.
+plugins-view-part-lost-unsent = Lähetys ei onnistunut, koska lisäosa pysähtyi.
+plugins-view-no-terminal = Tämän istunnon pääte ei ole auki.
+plugins-number-between = Anna luku väliltä { $min }–{ $max }.
+plugins-number-at-least = Anna luku, joka on vähintään { $min }.
+plugins-number-at-most = Anna luku, joka on enintään { $max }.
+plugins-view-board-keys = Siirrä korttia nuolinäppäimillä ja pudota se Enterillä. Esc palauttaa sen.
+plugins-view-menu = Valikko
+plugins-view-details = Tiedot
+plugins-view-pick = Valitse
+plugins-view-choose = Valitse vaihtoehto
+plugins-view-option = { $option } ({ $hint })
+plugins-view-remove = Poista { $name }
+plugins-view-lines-before = { $count ->
+    [one] Näytä { $count } aiempi rivi
+   *[other] Näytä { $count } aiempaa riviä
+}
+plugins-view-lines-after = { $count ->
+    [one] Näytä vielä { $count } rivi
+   *[other] Näytä vielä { $count } riviä
+}
+plugins-view-bad-image = Muotoa ei voi lukea
+plugins-view-filter = Suodata
+plugins-view-create = Luo ”{ $name }”
+plugins-view-picker-loading = Ladataan…
+plugins-view-picker-none = Ei tuloksia.
+plugins-view-picker-more = Tuloksia on enemmän. Jatka nimen kirjoittamista.
+plugins-view-picker-apply = Käytä
+plugins-view-unknown-server = Tuntematon työpalvelin: { $server }.
+plugins-view-no-session = Istuntoa ({ $id }) ei löydy. Se on päättynyt, tai sen työpalvelimen gasho-daemon ei ole yhteydessä.
+plugins-view-no-worktree = Worktreetä ({ $path }) ei löydy.
+plugins-view-one-talk = Näkymässä voi näyttää vain yhden keskustelun.
+plugins-view-not-managed = Tätä istuntoa ei näytetä, koska sitä ei käynnistetty Gashosta.
+plugins-view-may-not-send = Lisäosalla { $plugin } ei ole lupaa lähettää viestejä istuntoihin (permissions tiedostossa gasho-plugin.json).
+plugins-view-talk-unread = Keskustelun luku ei onnistunut: { $why }
+plugins-view-talk-waits = Odottaa sinua. Vastaa istunnon sivulla.
+plugins-view-talk-works = Työskentelee…
+plugins-no-page = Tätä sivua ei ole.
+plugins-no-panel = Tätä paneelia ei ole.
+plugins-no-settings = Asetussivua ei ole.
+plugins-no-tile = Tätä ruutua ei ole.
+plugins-no-view = Tätä näkymää ei ole.
+plugins-not-on-server = Tätä lisäosaa ei ole asennettu Gasho-palvelimelle.
+plugins-says = { $plugin }: { $why }
+plugins-list-not-moved = Istunnon ”{ $session }” siirto ei onnistunut ({ $why }).

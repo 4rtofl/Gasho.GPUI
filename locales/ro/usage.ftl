@@ -35,6 +35,7 @@ usage-week-limit-of = Limită săptămânală ({ $name })
 usage-five-hour-limit-of = Limită pe 5 ore ({ $name })
 usage-plan-limit = Limită de utilizare
 usage-span-limit = Limită pe { $span }
+usage-span-limit-of = Limită pe { $span } ({ $name })
 
 ## When a limit starts again
 

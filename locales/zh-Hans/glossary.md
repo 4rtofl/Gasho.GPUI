@@ -137,3 +137,9 @@ SPDX-License-Identifier: MPL-2.0
 | token | token | 見出しの頭では Token |
 | catalog（GashoPlugins） | 插件列表 | 「目录」はフォルダーの意味にもなるので使わない |
 | screen（Gasho の画面） | 页面 | Senju が見る・操作する画面は「屏幕」。全体を指すときは「界面」 |
+| orchestration | 编排 | 起動の項目は「以编排模式启动…」 |
+| orchestrator | 编排者 | |
+| role | 角色 | 量詞は「个」 |
+| candidate | 候选 | 文の中でモデルを指すときは「候选模型」 |
+| hand over | 交接 | 受け取るモデルが主語のときは「接手」 |
+| built-in | 内置 | 「内置设置」「内置的默认设置」と書く |

@@ -9,6 +9,7 @@
 settings-title = Pengaturan
 settings-none-found = Tidak ada pengaturan yang cocok.
 settings-agents-heading = Default untuk sesi baru
+settings-agents = Agen
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = ukuran teks percakapan font huruf contoh kembalikan ke 
 settings-theme = Tema
 settings-theme-description = Warna seluruh tampilan. Sebelum Anda memilih tema, warnanya mengikuti plugin tema yang aktif. Pengaturan ini hanya untuk perangkat ini.
 settings-theme-gasho = Gasho (default)
+settings-theme-light = Terang
 settings-theme-not-saved = Gagal menyimpan tema. { $error }
 settings-theme-plugin-note = Tema dapat dipilih di Pengaturan, pada bagian “Tampilan”.
 settings-theme-words = tema warna skema warna
@@ -84,10 +86,18 @@ settings-no-effort = Tanpa Effort
 settings-claude-words = agen default model default Effort default Opus Fable Sonnet Haiku
 settings-agent-words = agen default model Effort
 settings-qwen-words = agen default model Effort tanpa berpikir
+settings-defaults-words = agen default model Effort harga
 
 settings-default-agent = Jadikan agen default
 settings-default-agent-claude = “+” menjalankan Claude Code. Opsi ini menjadi nonaktif jika Anda menjadikan agen lain sebagai default. Sama di semua perangkat.
 settings-default-agent-other = “+” menjalankan { $agent }, atau Claude Code di server kerja yang tidak dapat menggunakan { $agent }. Nonaktifkan untuk kembali ke Claude Code. Sama di semua perangkat.
+settings-defaults-agent = Agen default
+settings-defaults-agent-description = Agen yang dijalankan “+”. Server kerja yang tidak dapat menggunakan agen pilihan Anda akan menjalankan Claude Code. Sama di semua perangkat.
+settings-defaults-claude-description = Model dan Effort untuk sesi Claude Code baru, baik yang dimulai dari aplikasi, plugin, maupun gasho-daemon session launch. Jika model tidak memiliki Effort itu, sesi dimulai dengan Effort terdekat yang dimilikinya. Setelah sesi dimulai, keduanya dapat diganti di kotak pesan. Tidak digunakan saat Anda membuka kembali sesi atau membuat fork. Sama di semua perangkat.
+settings-defaults-pick-model = Pilih model
+settings-defaults-models = Model { $agent }
+settings-defaults-price = Input ${ $input } · Output ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Model untuk sesi Claude Code baru, baik yang dimulai dari aplikasi, plugin, maupun gasho-daemon session launch. Setelah sesi dimulai, modelnya dapat diganti di kotak pesan. Tidak digunakan saat Anda membuka kembali sesi atau membuat fork. Sama di semua perangkat.
 settings-claude-effort-description = Effort untuk sesi Claude Code baru. Jika model tidak memilikinya, sesi dimulai dengan Effort terdekat yang dimiliki model itu. Tidak digunakan saat Anda membuka kembali sesi atau membuat fork. Sama di semua perangkat.
@@ -159,6 +169,7 @@ settings-move-down = Pindahkan ke bawah
 
 settings-plugins = Plugin
 settings-plugins-words = pengaturan plugin
+settings-orchestration-words = orkestrasi orkestrator model untuk setiap peran kandidat Effort tambah peran sisa penggunaan tinggal sedikit batas keunggulan model kembalikan ke default
 
 ## バージョン
 

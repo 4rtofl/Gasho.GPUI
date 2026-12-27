@@ -58,6 +58,14 @@ composer-waiting-elsewhere = Je kunt dit verzoek niet vanuit Gasho beantwoorden.
 composer-unsent = De verbinding is verbroken, dus je laatste prompt is misschien niet aangekomen.
 composer-unsent-put-back = Terugzetten in het berichtveld
 composer-unsent-put-back-of = Terugzetten in het berichtveld (nog { $count })
+composer-session-no-model = In deze sessie kun je niet van model wisselen.
+composer-session-no-effort = In deze sessie kun je de Effort niet wijzigen.
+composer-session-no-ultracode = In deze sessie kun je Ultracode niet gebruiken.
+composer-session-no-fast = In deze sessie kun je Fast niet gebruiken.
+composer-model-no-model = Met het huidige model kun je niet van model wisselen.
+composer-model-no-effort = Met het huidige model kun je de Effort niet wijzigen.
+composer-model-no-ultracode = Met het huidige model kun je Ultracode niet gebruiken.
+composer-model-no-fast = Met het huidige model kun je Fast niet gebruiken.
 
 ## Attachments (src/attachment.rs)
 
@@ -98,8 +106,20 @@ composer-waiting-to-join = Wordt toegevoegd aan het werk voor de vorige prompt
 
 composer-schedule = Bericht inplannen
 composer-schedule-at = { $date } om { $hour }:{ $minute }
-composer-schedule-sends = Wordt verstuurd op { $time }
-composer-schedule-sends-note = Wordt verstuurd op { $time }, ook als Gasho gesloten is.
+composer-schedule-sending = Wordt verstuurd op { $time } ({ $left })
+composer-schedule-soon = zo meteen
+composer-schedule-in-minutes = over { $count } min
+composer-schedule-in-hours = over { $count } uur
+composer-schedule-in-hours-minutes = over { $hours } uur { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] over { $count } dag
+   *[other] over { $count } dagen
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] over { $days } dag { $hours } uur
+   *[other] over { $days } dagen { $hours } uur
+}
+composer-schedule-sends-note = { $sending }, ook als Gasho gesloten is.
 composer-schedule-failed = Het bericht voor { $time } is niet verstuurd
 composer-schedule-change = Wijzigen
 composer-schedule-cancel = Annuleren
@@ -120,7 +140,6 @@ composer-schedule-not-changed = Kon het tijdstip niet wijzigen.
 composer-heading-of-turn = Beurt { $turn } · { $heading }
 composer-next-if-stopped = Als je stopt zonder te antwoorden, volgt de eerste prompt die je hebt verstuurd
 composer-next-if-denied = Als je weigert, volgt de eerste prompt die je hebt verstuurd
-composer-write-instead = Prompt schrijven
 
 ## A permission request
 

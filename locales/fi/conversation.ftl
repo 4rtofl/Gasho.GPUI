@@ -31,7 +31,7 @@ conversation-copied = Kopioitu
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = Työpalvelin on offline-tilassa, joten keskustelua ei voi ladata. Se latautuu, kun palvelin on yhteydessä.
+conversation-offline = Työpalvelin ”{ $server }” on offline-tilassa. Loput ladataan, kun se on yhteydessä.
 conversation-not-loaded = Keskustelun lataus ei onnistunut: { $error }
 conversation-empty = Ei vielä viestejä
 conversation-loading-older = Ladataan aiempia viestejä…

@@ -120,3 +120,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Cofnij | |
 | Copy | Kopiuj | |
 | Send | Wyślij | |
+| orchestration | orkiestracja | |
+| orchestrator | orkiestrator | |
+| role | rola | 1 rola・2 role・5 ról |
+| candidate | kandydat | 候補から外すのは usuń z kandydatów |
+| hand over | przekaż (orkiestrację) | 見出しは Przekazanie orkiestracji、進行中は Przekazywanie… |
+| built-in | wbudowany | 「組込の既定」は wbudowane ustawienia |

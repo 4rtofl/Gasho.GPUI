@@ -23,6 +23,7 @@ usage-week-limit-of = Viikkoraja ({ $name })
 usage-five-hour-limit-of = 5 tunnin raja ({ $name })
 usage-plan-limit = Käyttöraja
 usage-span-limit = Raja: { $span }
+usage-span-limit-of = Raja: { $span } ({ $name })
 
 ## When a limit starts again
 

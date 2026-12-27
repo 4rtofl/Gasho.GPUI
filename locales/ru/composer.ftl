@@ -60,6 +60,14 @@ composer-waiting-elsewhere = На этот запрос нельзя ответ�
 composer-unsent = Соединение прервалось, поэтому последний промпт мог не дойти.
 composer-unsent-put-back = Вернуть в поле ввода
 composer-unsent-put-back-of = Вернуть в поле ввода (осталось { $count })
+composer-session-no-model = В этом сеансе нельзя сменить модель.
+composer-session-no-effort = В этом сеансе нельзя изменить Effort.
+composer-session-no-ultracode = В этом сеансе нельзя использовать Ultracode.
+composer-session-no-fast = В этом сеансе нельзя использовать Fast.
+composer-model-no-model = Текущую модель нельзя сменить.
+composer-model-no-effort = Для текущей модели нельзя изменить Effort.
+composer-model-no-ultracode = С текущей моделью нельзя использовать Ultracode.
+composer-model-no-fast = С текущей моделью нельзя использовать Fast.
 
 ## Attachments (src/attachment.rs)
 
@@ -104,8 +112,24 @@ composer-waiting-to-join = Присоединится к работе над п�
 
 composer-schedule = Запланировать сообщение
 composer-schedule-at = { $date } в { $hour }:{ $minute }
-composer-schedule-sends = Отправка { $time }
-composer-schedule-sends-note = Отправка { $time }, даже если Gasho закрыт.
+composer-schedule-sending = Отправка { $time } ({ $left })
+composer-schedule-soon = с минуты на минуту
+composer-schedule-in-minutes = через { $count } мин
+composer-schedule-in-hours = через { $count } ч
+composer-schedule-in-hours-minutes = через { $hours } ч { $minutes } мин
+composer-schedule-in-days = { $count ->
+    [one] через { $count } день
+    [few] через { $count } дня
+    [many] через { $count } дней
+   *[other] через { $count } дней
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] через { $days } день { $hours } ч
+    [few] через { $days } дня { $hours } ч
+    [many] через { $days } дней { $hours } ч
+   *[other] через { $days } дней { $hours } ч
+}
+composer-schedule-sends-note = { $sending }, даже если этот экран закрыт.
 composer-schedule-failed = Сообщение на { $time } не отправлено
 composer-schedule-change = Изменить
 composer-schedule-cancel = Отменить
@@ -126,7 +150,6 @@ composer-schedule-not-changed = Не удалось изменить время.
 composer-heading-of-turn = Ход { $turn } · { $heading }
 composer-next-if-stopped = Если остановить без ответа, следующим станет первый из отправленных промптов
 composer-next-if-denied = Если отклонить, следующим станет первый из отправленных промптов
-composer-write-instead = Написать промпт
 
 ## A permission request
 

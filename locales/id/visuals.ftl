@@ -76,6 +76,7 @@ visuals-candles-all = Semua
 visuals-candles-zoom = Gulir untuk memperbesar
 visuals-candles-pan = Seret untuk menggeser
 visuals-candles-reset = Klik dua kali untuk mereset
+visuals-candles-reset-zoom = Kembalikan zoom
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

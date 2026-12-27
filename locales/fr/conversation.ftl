@@ -31,7 +31,7 @@ conversation-copied = Copié
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = Le serveur d’exécution est hors ligne : impossible de charger la conversation. Elle se chargera dès qu’il sera connecté.
+conversation-offline = Le serveur d’exécution « { $server } » est hors ligne. La suite se chargera dès qu’il sera connecté.
 conversation-not-loaded = Impossible de charger la conversation : { $error }
 conversation-empty = Aucun message pour le moment
 conversation-loading-older = Chargement des messages précédents…

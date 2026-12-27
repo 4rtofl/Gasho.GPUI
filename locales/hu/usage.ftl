@@ -23,6 +23,7 @@ usage-week-limit-of = Heti korlát ({ $name })
 usage-five-hour-limit-of = 5 órás korlát ({ $name })
 usage-plan-limit = Használati korlát
 usage-span-limit = { $span } korlát
+usage-span-limit-of = { $span } korlát ({ $name })
 
 ## When a limit starts again
 

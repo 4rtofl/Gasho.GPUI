@@ -19,7 +19,7 @@ conversation-copied = คัดลอกแล้ว
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = เครื่องรันงานออฟไลน์อยู่ จึงโหลดบทสนทนาไม่ได้ จะโหลดเมื่อเชื่อมต่อแล้ว
+conversation-offline = เครื่องรันงาน “{ $server }” ออฟไลน์อยู่ จะโหลดส่วนที่เหลือเมื่อเชื่อมต่อแล้ว
 conversation-not-loaded = โหลดบทสนทนาไม่ได้: { $error }
 conversation-empty = ยังไม่มีข้อความ
 conversation-loading-older = กำลังโหลดข้อความก่อนหน้า…

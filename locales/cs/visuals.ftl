@@ -76,6 +76,7 @@ visuals-candles-all = Vše
 visuals-candles-zoom = Kolečkem přiblížíte
 visuals-candles-pan = Tažením posunete
 visuals-candles-reset = Dvojklikem obnovíte
+visuals-candles-reset-zoom = Zrušit přiblížení
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

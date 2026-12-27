@@ -59,6 +59,14 @@ composer-waiting-elsewhere = Na tuto žádost nelze z Gasho odpovědět. Odpově
 composer-unsent = Spojení se přerušilo, takže poslední prompt možná nedorazil.
 composer-unsent-put-back = Vrátit do pole pro zprávu
 composer-unsent-put-back-of = Vrátit do pole pro zprávu (zbývá { $count })
+composer-session-no-model = V této relaci nelze přepnout model.
+composer-session-no-effort = V této relaci nelze změnit Effort.
+composer-session-no-ultracode = V této relaci nelze používat Ultracode.
+composer-session-no-fast = V této relaci nelze používat Fast.
+composer-model-no-model = Aktuální model nelze přepnout.
+composer-model-no-effort = U aktuálního modelu nelze změnit Effort.
+composer-model-no-ultracode = S aktuálním modelem nelze používat Ultracode.
+composer-model-no-fast = S aktuálním modelem nelze používat Fast.
 
 ## Attachments (src/attachment.rs)
 
@@ -101,8 +109,22 @@ composer-waiting-to-join = Připojí se k práci na předchozím promptu
 
 composer-schedule = Naplánovat zprávu
 composer-schedule-at = { $date } { $hour }:{ $minute }
-composer-schedule-sends = Odešle se { $time }
-composer-schedule-sends-note = Odešle se { $time }, i když bude Gasho zavřené.
+composer-schedule-sending = Odešle se { $time } ({ $left })
+composer-schedule-soon = každou chvíli
+composer-schedule-in-minutes = za { $count } min
+composer-schedule-in-hours = za { $count } h
+composer-schedule-in-hours-minutes = za { $hours } h { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] za { $count } den
+    [few] za { $count } dny
+   *[other] za { $count } dní
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] za { $days } den { $hours } h
+    [few] za { $days } dny { $hours } h
+   *[other] za { $days } dní { $hours } h
+}
+composer-schedule-sends-note = { $sending }, i když bude tato obrazovka zavřená.
 composer-schedule-failed = Zprávu naplánovanou na { $time } se nepodařilo odeslat
 composer-schedule-change = Změnit
 composer-schedule-cancel = Zrušit
@@ -123,7 +145,6 @@ composer-schedule-not-changed = Čas se nepodařilo změnit.
 composer-heading-of-turn = Kolo { $turn } · { $heading }
 composer-next-if-stopped = Pokud zastavíte bez odpovědi, přijde na řadu první z odeslaných promptů
 composer-next-if-denied = Pokud žádost zamítnete, přijde na řadu první z odeslaných promptů
-composer-write-instead = Napsat prompt
 
 ## A permission request
 

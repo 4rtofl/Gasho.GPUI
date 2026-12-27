@@ -122,3 +122,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Ongedaan maken | |
 | Copy | Kopiëren | |
 | Send | Versturen | |
+| orchestration | orkestratie | de。起動の項目は Starten met orkestratie |
+| orchestrator | orkestrator | de。セッションやモデルを指す。引き継ぎの見出しは Overdracht van de orkestratie |
+| role | rol | de。複数は rollen |
+| candidate | kandidaat | de。複数は kandidaten |
+| hand over | overdragen | 名詞は overdracht。作業を任せるのは delegeren（gedelegeerd werk） |
+| built-in | ingebouwd | 組込の既定は ingebouwde standaard。組込に戻すボタンは Standaard herstellen |

@@ -35,7 +35,7 @@ conversation-copied = Copiat
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = Serverul de lucru este offline, așa că nu se poate încărca conversația. Se va încărca după ce serverul se conectează.
+conversation-offline = Serverul de lucru „{ $server }” este offline. Restul se va încărca după ce serverul se conectează.
 conversation-not-loaded = Nu s-a putut încărca conversația: { $error }
 conversation-empty = Niciun mesaj deocamdată
 conversation-loading-older = Se încarcă mesajele mai vechi…

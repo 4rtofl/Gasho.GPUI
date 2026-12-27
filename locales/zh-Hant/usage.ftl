@@ -23,6 +23,7 @@ usage-week-limit-of = 每週上限（{ $name }）
 usage-five-hour-limit-of = 5 小時上限（{ $name }）
 usage-plan-limit = 用量上限
 usage-span-limit = { $span }上限
+usage-span-limit-of = { $span }上限（{ $name }）
 
 ## When a limit starts again
 

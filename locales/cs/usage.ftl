@@ -35,6 +35,7 @@ usage-week-limit-of = Týdenní limit ({ $name })
 usage-five-hour-limit-of = 5hodinový limit ({ $name })
 usage-plan-limit = Limit využití
 usage-span-limit = Limit: { $span }
+usage-span-limit-of = Limit: { $span } ({ $name })
 
 ## When a limit starts again
 

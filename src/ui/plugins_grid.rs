@@ -9,7 +9,7 @@
 //! what it asks Gasho to do, where it runs, how it stands on each working server, and one button to update, disable or
 //! enable it, with removing beside it. A removal waits while 「元に戻す」 is offered and is never sent if it is pressed.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, rgb};
 use crate::ui::touch::ScrollsDown as _;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -45,10 +45,10 @@ use super::tab_stops::{Stops, focusable};
 use super::tabs::{ListTab, animated_tab_list};
 use super::theme::{
     AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, RED_400,
-    SURFACE_RAISED, TwText, alpha, border, border_hover,
+    TwText, alpha, border, border_hover,
 };
 use super::undo_toast::UndoToast;
-use super::{Link, Live, Root, Screen};
+use super::{Link, Live, Root, Screen, trial};
 
 /// What an action of the detail does to the screen.
 type RootAct = Rc<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
@@ -292,6 +292,8 @@ struct CardState {
     done: Option<bool>,
     error: Option<SharedString>,
     status: Vec<(String, Tone)>,
+    /// That a gasho-daemon is too old for what its button adds or updates it to.
+    old_daemons: Option<String>,
     updating_all: bool,
 }
 
@@ -311,6 +313,7 @@ fn card_state(e: &PluginEntry, live: &Live, plugins: &Plugins) -> CardState {
         status: super::trial::plugin_status(e, &live.machines.plugins, |note| {
             plugin::status_of(e, &machines, missing, note, e.info.is_some_and(web_unused))
         }),
+        old_daemons: e.old_daemons_note(&live.machines.list),
         updating_all: plugins.updating_all(),
     }
 }
@@ -624,7 +627,7 @@ fn tile(name: &str, large: bool) -> Div {
         .rounded(px(radius))
         .border_1()
         .border_color(alpha_hsla(border_hover(), 0.6))
-        .bg(SURFACE_RAISED())
+        .bg(HIGHLIGHT())
         .text_size(px(text))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(FOREGROUND())
@@ -832,6 +835,13 @@ fn card_button(e: &PluginEntry, state: &CardState, layer: &Slots, cx: &Context<R
         _ if e.info.is_some() => (2, "plugins-is-installed", Look::Plain, Press::Open, true),
         _ => (6, "plugins-install", Look::Primary, Press::Install, installable),
     };
+    // Where nothing asks first, the detail tells of an old gasho-daemon before it goes on.
+    let asks = press == Press::Install && e.catalog.is_some_and(|c| !c.asks().is_empty());
+    let press = if state.old_daemons.is_some() && !asks {
+        Press::Open
+    } else {
+        press
+    };
     // 「入れる」 and its states: an icon alone.
     let icon_only = matches!(key, 0 | 2 | 6);
     let (edge, ground, text): (Hsla, Hsla, gpui::Rgba) = match look {
@@ -943,7 +953,16 @@ pub(super) fn detail(live: &Live, plugins: &Plugins, id: &str, desktop: bool, cx
         return div().into_any_element();
     };
     let state = card_state(e, live, plugins);
-    let body = detail_body(e, catalog, &live.machines.list, &state, &plugins.grid.stops, cx);
+    let settings = trial::plugin_settings(live, cx);
+    let body = detail_body(
+        e,
+        catalog,
+        &live.machines.list,
+        &state,
+        &plugins.grid.stops,
+        settings,
+        cx,
+    );
     // Tab goes round the detail's controls alone, held by its focus.
     let body = match &plugins.grid.detail_focus {
         Some(focus) => body.track_focus(focus),
@@ -972,6 +991,7 @@ fn detail_body(
     machines: &[MachineInfo],
     state: &CardState,
     stops: &Stops,
+    settings: Option<AnyElement>,
     cx: &Context<Root>,
 ) -> Div {
     let info = e.info;
@@ -987,6 +1007,7 @@ fn detail_body(
     if let Some(error) = &state.error {
         lines.push((error.to_string(), rgb(RED_400)));
     }
+    lines.extend(state.old_daemons.iter().map(|t| (t.clone(), tone(Tone::Warning))));
     lines.extend(state.status.iter().map(|(t, s)| (t.clone(), tone(*s))));
     div()
         .flex()
@@ -1019,7 +1040,7 @@ fn detail_body(
                         .justify_center()
                         .rounded(px(RADIUS_LG))
                         .cursor_pointer()
-                        .hover_now(|b| b.bg(SURFACE_RAISED()))
+                        .hover_now(|b| b.bg(HIGHLIGHT()))
                         .child(icon("x", 18., MUTED_FG()))
                         .on_click(cx.listener(|this, _, _, cx| this.close_modal(cx))),
                     &stops.get("detail-close", cx),
@@ -1084,6 +1105,8 @@ fn detail_body(
                     b.child(machine_states(info, machines))
                 }),
         )
+        // What its own part draws of its settings (plugin API 2).
+        .children(settings)
         .when(to_settings, |b| {
             let id = id.clone();
             b.child(focusable(
@@ -1502,6 +1525,142 @@ mod tests {
         redraw(&root, cx);
         assert!(!root.read_with(cx, |root, _| root.modal_open()), "nothing to say first");
         assert_eq!(sent().expect("it is added")["plugin"], "none");
+    }
+
+    // 4rtofl/Gasho.GPUI#853 (6): the dialog before a plugin is added, and 「すべて更新」's, tell that a working server's
+    // gasho-daemon is too old for it, and go on all the same. In Gasho and in Gasho Canary alike.
+    #[test]
+    fn an_old_gasho_daemon_is_told_of_before_a_plugin_is_added_or_updated() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        let sent = root.update(cx, |root, cx| {
+            let machines = &mut live(root).machines;
+            machines.plugins = serde_json::from_value(json!([
+                {"id": "a", "enabled": true, "manifest": {"name": "Alpha", "version": "1.0.0"}}]))
+            .unwrap();
+            machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1, "plugins": [
+                {"id": "a", "name": "Alpha", "version": "2.0.0", "api": "2.2", "daemon": true, "wasm": {"api": "2.2"}},
+                {"id": "b", "name": "Bravo", "version": "2.0.0", "api": "2.2", "daemon": true,
+                    "wasm": {"api": "2.2", "permissions": ["session.input"]}}]}))
+            .unwrap();
+            super::super::sidebar::heading::tests::connect(root, "plugin.install", cx)
+        });
+        let one = "linux の gasho-daemon は古いので、このバージョンは、そこでは動きません。先に gasho-daemon を更新してください。";
+        let all = "linux の gasho-daemon は古いので、次のプラグインの新しいバージョンは、そこでは動きません：Alpha。\
+                   先に gasho-daemon を更新してください。";
+        for (api, old) in [("2.0", true), ("2.2", false)] {
+            root.update(cx, |root, cx| {
+                live(root).machines.list =
+                    serde_json::from_value(json!([{"id": "m1", "name": "linux", "connected": true, "wasmApi": api}]))
+                        .unwrap();
+                cx.notify();
+            });
+            written.clear();
+            root.update(cx, |root, cx| root.grid_install("b", false, false, cx));
+            redraw(&root, cx);
+            assert!(root.read_with(cx, |root, _| root.modal_open()));
+            assert_eq!(written.drew(one), old, "{api}");
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+
+            written.clear();
+            root.update(cx, |root, cx| {
+                let machines = &live(root).machines;
+                let targets = plugin::update_targets(&machines.plugins, machines.catalog.as_ref());
+                let ask = super::super::dialogs::PluginConfirm::new(PluginAsk::UpdateAll(targets));
+                root.open_dialog(Dialog::Plugin(ask), cx);
+            });
+            redraw(&root, cx);
+            assert_eq!(written.drew(all), old, "{api}");
+            root.update(cx, |root, cx| root.close_modal(cx));
+            redraw(&root, cx);
+            if old {
+                root.update(cx, |root, cx| root.grid_install("b", false, false, cx));
+                redraw(&root, cx);
+                root.update(cx, |root, cx| root.confirm_plugin_dialog(cx));
+                assert_eq!(sent().expect("it is added all the same")["plugin"], "b");
+                root.update(cx, |root, _| root.plugins.connection_lost());
+                redraw(&root, cx);
+            }
+        }
+    }
+
+    // 4rtofl/Gasho.GPUI#853 (6): where nothing asks before a plugin is added or updated, an old gasho-daemon is told of in
+    // its detail, which its card's button then opens; the detail's goes on. With nothing to tell, the card's does at once.
+    #[test]
+    fn the_card_of_a_plugin_an_old_gasho_daemon_does_not_run_opens_its_detail_first() {
+        let written = std::sync::Arc::new(Written::default());
+        let mut app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
+        let (root, cx) = window(&mut app);
+        cx.update(|_, cx| anim::set_motion_reduced(cx, true));
+        let sent = root.update(cx, |root, cx| {
+            let machines = &mut live(root).machines;
+            machines.plugins = serde_json::from_value(json!([
+                {"id": "a", "enabled": true, "manifest": {"name": "Alpha", "version": "1.0.0"}},
+                {"id": "off", "enabled": false, "manifest": {"name": "Off", "version": "1.0.0"}}]))
+            .unwrap();
+            let newer = |id: &str, name: &str| {
+                json!({"id": id, "name": name, "version": "2.0.0", "api": "2.2", "daemon": true, "wasm": {"api": "2.2"}})
+            };
+            machines.catalog = serde_json::from_value(json!({"repo": "r", "checkedAt": 1,
+                "plugins": [newer("a", "Alpha"), newer("b", "Bravo"), newer("off", "Off")]}))
+            .unwrap();
+            super::super::sidebar::heading::tests::connect_to(root, vec!["plugin.install", "plugin.update"], cx)
+        });
+        let daemon = |api: &str, cx: &mut VisualTestContext| {
+            root.update(cx, |root, _| {
+                live(root).machines.list =
+                    serde_json::from_value(json!([{"id": "m1", "name": "linux", "connected": true, "wasmApi": api}]))
+                        .unwrap();
+                root.plugins.connection_lost();
+                root.plugins.errors.clear();
+            });
+            redraw(&root, cx);
+        };
+        let press = |at: &'static str, cx: &mut VisualTestContext| {
+            let at = cx.debug_bounds(at).expect("the button is drawn").center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            redraw(&root, cx);
+        };
+        let asked = || {
+            sent()
+                .map(|wire| (wire["type"].clone(), wire["plugin"].clone()))
+                .expect("it is sent")
+        };
+        let note = "linux の gasho-daemon は古いので、このバージョンは、そこでは動きません。先に gasho-daemon を更新してください。";
+        for (id, card, button, kind) in [
+            ("a", "plugin-card-label-a", "plugin-detail-actions", "plugin.update"),
+            ("b", "plugin-card-label-b", "plugin-detail-install", "plugin.install"),
+        ] {
+            daemon("2.0", cx);
+            written.clear();
+            press(card, cx);
+            assert!(root.read_with(cx, |root, _| root.modal_open()), "{id}'s detail is open");
+            assert!(written.drew(note), "{id}");
+            let at = cx.debug_bounds(button).expect("the detail's button is drawn");
+            cx.simulate_click(at.center(), gpui::Modifiers::none());
+            assert_eq!(
+                asked(),
+                (json!(kind), json!(id)),
+                "the detail's goes on: the first sent"
+            );
+            root.update(cx, |root, cx| root.close_modal(cx));
+
+            daemon("2.2", cx);
+            press(card, cx);
+            assert!(
+                !root.read_with(cx, |root, _| root.modal_open()),
+                "{id}: nothing to say first"
+            );
+            assert_eq!(asked(), (json!(kind), json!(id)));
+        }
+        // Disabled, it runs nowhere: it is updated at once.
+        daemon("2.0", cx);
+        press("plugin-card-label-off", cx);
+        assert!(!root.read_with(cx, |root, _| root.modal_open()));
+        assert_eq!(asked(), (json!("plugin.update"), json!("off")));
     }
 
     // 4rtofl/Gasho.Epic#1234 (6-2), as gasho-web's `useRemoval` (`if (r.ok) return`): a removal sent that is not

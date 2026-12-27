@@ -21,7 +21,7 @@ mod working;
 
 pub(super) use working::task_words;
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_TEXT, EMERALD_TEXT, alpha, rgb};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -84,6 +84,8 @@ pub(super) struct CardsOf {
 /// agent waits for, and the work running in the background, which can be stopped from there.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct LiveTurn {
+    /// The session waits for an answer: the activity of its turn at work says 確認待ち, and nothing of it turns.
+    pub(super) asking: bool,
     pub(super) awaiting: Option<SessionAwaiting>,
     pub(super) background: Vec<BackgroundTask>,
     /// The session's working server is connected: the work in the background can be stopped.
@@ -133,6 +135,7 @@ pub(super) fn cards_of(live: &Live) -> Option<CardsOf> {
         can_send: machine.connected,
         agent: SharedString::from(session.agent().to_owned()),
         live: LiveTurn {
+            asking: session.status == SessionStatus::Waiting,
             awaiting: session.awaiting.clone(),
             background: session.background.clone(),
             connected: machine.connected,
@@ -153,6 +156,7 @@ pub(super) fn cards_of_post(machine: &MachineInfo, session: &SessionInfo, detail
         can_send: false,
         agent: SharedString::from(CLAUDE),
         live: LiveTurn {
+            asking: session.status == SessionStatus::Waiting,
             awaiting: session.awaiting.clone(),
             background: session.background.clone(),
             connected: machine.connected,
@@ -422,6 +426,16 @@ pub(super) struct Drawn<'a> {
     pub(super) files: Files,
     /// The pages' box, by which the steps beside a page's card are laid out (none for the conversation shown whole).
     pub(super) pages: Option<PagesBox<'a>>,
+    /// What the plugins put at the end of the latest reply's card (none for a card out of the session open).
+    pub(super) ends: Option<&'a super::trial::ConversationEnds>,
+}
+
+impl Drawn<'_> {
+    /// What the plugins put at the end of `turn`'s card: of the latest alone, while there is something in it.
+    fn end_of(&self, turn: &Turn<'_>, cx: &Context<Root>) -> Option<gpui::Div> {
+        let apart = |end: gpui::Div| end.mt_2().pt_3().border_t_1().border_color(border_60());
+        super::trial::reply_card_end(self.ends.filter(|_| turn.latest)?, apart, cx)
+    }
 }
 
 /// The box the pages scroll in (gasho-web's `@container/chat`): how wide it is decides where the steps beside a card
@@ -504,7 +518,7 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
             // `ring-1 ring-border`.
             c.ring = border().into();
             c.shadow = Vec::new();
-            c.copied = rgb(EMERALD).into();
+            c.copied = rgb(EMERALD_TEXT).into();
             c.button_hover_background = SURFACE_HOVER().into();
             c.button_text = MUTED_FG().into();
             c.button_hover_text = FOREGROUND().into();
@@ -606,6 +620,9 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
                 ))
                 .into_any_element(),
         );
+    }
+    if let Some(end) = drawn.end_of(turn, cx) {
+        card = card.child(end.into_any_element());
     }
     match waiting {
         Some((steps, awaiting)) => waiting::card_with_steps(turn, steps, awaiting, card.into_any_element(), drawn, cx),
@@ -720,6 +737,9 @@ fn step_title(step: &TurnStep, entries: &[TranscriptEntry]) -> Title {
         TurnStep::Said(_) => Title::Said(first_line(said_text(step, entries)).to_owned()),
         TurnStep::Call(call) => {
             let call = call_of(call, entries);
+            if let Some(said) = turns::plan_line(call.name) {
+                return Title::Said(said.into());
+            }
             match turns::skill_line(call.name, call.input) {
                 Some(line) => Title::Skill(line),
                 None => Title::Call {
@@ -782,7 +802,7 @@ fn state(
                 drawn.layer,
             )),
         ReplyStatus::Error => div().text_color(DESTRUCTIVE()).child(label),
-        ReplyStatus::Cancelled => div().text_color(rgb(AMBER)).child(label),
+        ReplyStatus::Cancelled => div().text_color(rgb(AMBER_TEXT)).child(label),
         ReplyStatus::Complete => div().child(label),
     };
     words.debug_selector(|| "reply-card-status".into()).into_any_element()
@@ -1270,6 +1290,26 @@ mod tests {
         assert_eq!(first_line("  ## 調べる\n本文"), "調べる");
         assert_eq!(first_line("確かめます。\n次"), "確かめます。");
         assert_eq!(first_line("#タグ"), "タグ");
+    }
+
+    // 4rtofl/Gasho.Epic#1751, 完了の条件 5: a plan is a long Markdown text, whose JSON says nothing on a line.
+    #[test]
+    fn a_plan_s_step_says_that_it_was_put_forward_and_not_its_input() {
+        let input = serde_json::json!({"plan": "# 計画\n\n1. 直す"}).to_string();
+        for summary in [None, Some("# 計画")] {
+            let entries = entries(serde_json::json!([
+                {"uuid": "a1", "role": "assistant", "blocks": [
+                    {"type": "tool_use", "id": "t1", "name": "ExitPlanMode", "input": input, "summary": summary}
+                ]}
+            ]));
+            let items = gasho_gpui::transcript_group::group(&entries);
+            let steps = reply_turns::reply_steps(&items, &entries, true);
+            let [step] = steps.as_slice() else {
+                panic!("one step");
+            };
+            assert!(matches!(step_title(step, &entries), Title::Said(said) if said == "計画を出した"));
+            assert_eq!(step_parts(step, &entries)[0].label, "入力", "open, as any call");
+        }
     }
 
     // gasho-web's `toolResultsOf(entries, generating, before)` (4rtofl/Gasho.Epic#1005): the calls the latest page goes

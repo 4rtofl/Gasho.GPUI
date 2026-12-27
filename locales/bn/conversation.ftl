@@ -19,7 +19,7 @@ conversation-copied = কপি হয়েছে
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = ওয়ার্কিং সার্ভারটি অফলাইনে আছে, তাই কথোপকথন লোড করা যাচ্ছে না। সার্ভার সংযুক্ত হলে লোড হবে।
+conversation-offline = ওয়ার্কিং সার্ভার “{ $server }” অফলাইনে আছে। সংযুক্ত হলে বাকিটা লোড হবে।
 conversation-not-loaded = কথোপকথন লোড করা যায়নি: { $error }
 conversation-empty = এখনও কোনো মেসেজ নেই
 conversation-loading-older = আগের মেসেজ লোড হচ্ছে…

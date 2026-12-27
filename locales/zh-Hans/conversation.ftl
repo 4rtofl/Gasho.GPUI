@@ -19,7 +19,7 @@ conversation-copied = 已复制
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = 工作服务器已离线，无法加载对话。连接后将自动加载。
+conversation-offline = 工作服务器“{ $server }”已离线。连接后将继续加载其余内容。
 conversation-not-loaded = 无法加载对话：{ $error }
 conversation-empty = 还没有消息
 conversation-loading-older = 正在加载更早的消息…

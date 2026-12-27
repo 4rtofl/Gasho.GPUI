@@ -61,6 +61,14 @@ composer-unsent-put-back-of = { $count ->
     [one] Devolver à caixa de mensagem (resta { $count })
    *[other] Devolver à caixa de mensagem (restam { $count })
 }
+composer-session-no-model = Não é possível trocar de modelo nesta sessão.
+composer-session-no-effort = Não é possível alterar o Effort nesta sessão.
+composer-session-no-ultracode = Não é possível usar o Ultracode nesta sessão.
+composer-session-no-fast = Não é possível usar o Fast nesta sessão.
+composer-model-no-model = Não é possível trocar de modelo com o modelo atual.
+composer-model-no-effort = Não é possível alterar o Effort com o modelo atual.
+composer-model-no-ultracode = Não é possível usar o Ultracode com o modelo atual.
+composer-model-no-fast = Não é possível usar o Fast com o modelo atual.
 
 ## Attachments (src/attachment.rs)
 
@@ -104,8 +112,20 @@ composer-schedule-at = { $hour ->
     [one] { $date } à { $hour }:{ $minute }
    *[other] { $date } às { $hour }:{ $minute }
 }
-composer-schedule-sends = Será enviada em { $time }
-composer-schedule-sends-note = Será enviada em { $time }, mesmo com o Gasho fechado.
+composer-schedule-sending = Será enviada em { $time } ({ $left })
+composer-schedule-soon = em instantes
+composer-schedule-in-minutes = em { $count } min
+composer-schedule-in-hours = em { $count } h
+composer-schedule-in-hours-minutes = em { $hours } h { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] em { $count } dia
+   *[other] em { $count } dias
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] em { $days } dia e { $hours } h
+   *[other] em { $days } dias e { $hours } h
+}
+composer-schedule-sends-note = { $sending }, mesmo com esta tela fechada.
 composer-schedule-failed = A mensagem de { $time } falhou
 composer-schedule-change = Alterar
 composer-schedule-cancel = Cancelar
@@ -126,7 +146,6 @@ composer-schedule-not-changed = Não foi possível alterar o horário.
 composer-heading-of-turn = Turno { $turn } · { $heading }
 composer-next-if-stopped = Se você parar sem responder, o primeiro prompt que você enviou será o próximo
 composer-next-if-denied = Se você negar, o primeiro prompt que você enviou será o próximo
-composer-write-instead = Escrever um prompt
 
 ## A permission request
 

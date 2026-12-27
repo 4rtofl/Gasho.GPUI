@@ -9,6 +9,7 @@
 settings-title = Asetukset
 settings-none-found = Ei vastaavia asetuksia.
 settings-agents-heading = Uusien istuntojen oletukset
+settings-agents = Agentit
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = keskustelun tekstin koko fontti esimerkki palauta oletu
 settings-theme = Teema
 settings-theme-description = Koko käyttöliittymän värit. Ennen kuin valitset teeman, värit tulevat käytössä olevasta teemalisäosasta. Tämä asetus koskee vain tätä laitetta.
 settings-theme-gasho = Gasho (oletus)
+settings-theme-light = Vaalea
 settings-theme-not-saved = Teeman tallennus ei onnistunut. { $error }
 settings-theme-plugin-note = Voit valita teeman asetusten kohdassa ”Ulkoasu”.
 settings-theme-words = teema teemat värit väriteema värimalli
@@ -87,10 +89,18 @@ settings-no-effort = Ei Effortia
 settings-claude-words = oletusagentti oletusmalli oletus Effort Opus Fable Sonnet Haiku
 settings-agent-words = oletusagentti malli Effort
 settings-qwen-words = oletusagentti malli Effort ei ajattelua
+settings-defaults-words = oletusagentti malli Effort hinnat
 
 settings-default-agent = Aseta oletusagentiksi
 settings-default-agent-claude = ”+” käynnistää Claude Coden. Tämä menee pois päältä, kun asetat oletukseksi toisen agentin. Sama kaikilla laitteilla.
 settings-default-agent-other = ”+” käynnistää agentin { $agent } tai Claude Coden, jos { $agent } ei ole käytettävissä työpalvelimella. Palaa Claude Codeen ottamalla tämä pois päältä. Sama kaikilla laitteilla.
+settings-defaults-agent = Oletusagentti
+settings-defaults-agent-description = Agentti, jonka ”+” käynnistää. Jos valitsemasi agentti ei ole käytettävissä työpalvelimella, siellä käynnistyy Claude Code. Sama kaikilla laitteilla.
+settings-defaults-claude-description = Uusien Claude Code -istuntojen malli ja Effort, käynnistitpä ne sovelluksesta, lisäosasta tai komennolla gasho-daemon session launch. Jos mallissa ei ole valittua Effortia, istunto käynnistyy mallin lähimmällä Effortilla. Käynnistyksen jälkeen voit vaihtaa istunnon mallin ja Effortin viestikentässä. Ei käytetä, kun avaat istunnon uudelleen tai forkkaat sen. Sama kaikilla laitteilla.
+settings-defaults-pick-model = Valitse malli
+settings-defaults-models = Agentin { $agent } mallit
+settings-defaults-price = syöte { $input } $ · tuloste { $output } $
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Uusien Claude Code -istuntojen malli, käynnistitpä ne sovelluksesta, lisäosasta tai komennolla gasho-daemon session launch. Käynnistyksen jälkeen voit vaihtaa istunnon mallin viestikentässä. Ei käytetä, kun avaat istunnon uudelleen tai forkkaat sen. Sama kaikilla laitteilla.
 settings-claude-effort-description = Uusien Claude Code -istuntojen Effort. Jos mallissa ei ole sitä, istunto käynnistyy mallin lähimmällä Effortilla. Ei käytetä, kun avaat istunnon uudelleen tai forkkaat sen. Sama kaikilla laitteilla.
@@ -174,6 +184,7 @@ settings-move-down = Siirrä alas
 
 settings-plugins = Lisäosat
 settings-plugins-words = lisäosien asetukset
+settings-orchestration-words = orkestroija roolien mallit ehdokkaat Effort lisää rooli raja lähes saavutettu käyttö käyttörajat mallien vahvuudet palauta oletukset
 
 ## バージョン
 

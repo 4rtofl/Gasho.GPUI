@@ -135,3 +135,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | 실행 취소 | |
 | Copy | 복사 | |
 | Send | 보내기 | |
+| orchestration | 오케스트레이션 | |
+| orchestrator | 오케스트레이터 | |
+| role | 역할 | |
+| candidate | 후보 | |
+| hand over | 인계 | 受け取るモデルが主語のときは「이어받다」 |
+| built-in | 내장 | 「내장 설정」「내장 기본값」と書く。「기본 제공」は 기본값（default）と紛れるので使わない |

@@ -38,7 +38,6 @@ tabs-history-open = เปิด
 tabs-home = หน้าแรก
 tabs-session-account = บัญชีของเซสชันนี้ (ไม่ใช่ค่าเริ่มต้น)
 tabs-session-api = การเชื่อมต่อ API ของเซสชันนี้ ({ $model })
-tabs-waiting = รอคุณตอบ
 tabs-files = ไฟล์
 tabs-files-tip = เปิดไฟล์ในโฟลเดอร์ของเซสชันนี้
 tabs-last-active = ใช้งานล่าสุด { $ago }

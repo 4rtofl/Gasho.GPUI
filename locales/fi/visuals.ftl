@@ -79,6 +79,7 @@ visuals-candles-all = Kaikki
 visuals-candles-zoom = Zoomaa vierittämällä
 visuals-candles-pan = Siirrä vetämällä
 visuals-candles-reset = Palauta kaksoisnapsauttamalla
+visuals-candles-reset-zoom = Palauta zoomaus
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

@@ -55,6 +55,14 @@ composer-waiting-elsewhere = Bu, Gasho’dan cevaplanamaz. Terminalde veya resm�
 composer-unsent = Bağlantı kesildiğinden son isteminiz ulaşmamış olabilir.
 composer-unsent-put-back = Mesaj kutusuna geri koy
 composer-unsent-put-back-of = Mesaj kutusuna geri koy ({ $count } kaldı)
+composer-session-no-model = Bu oturumda model değiştirilemez.
+composer-session-no-effort = Bu oturumda Effort düzeyi değiştirilemez.
+composer-session-no-ultracode = Bu oturumda Ultracode kullanılamaz.
+composer-session-no-fast = Bu oturumda Fast kullanılamaz.
+composer-model-no-model = Geçerli model kullanılırken başka modele geçilemez.
+composer-model-no-effort = Geçerli modelde Effort düzeyi değiştirilemez.
+composer-model-no-ultracode = Geçerli modelde Ultracode kullanılamaz.
+composer-model-no-fast = Geçerli modelde Fast kullanılamaz.
 
 ## Attachments (src/attachment.rs)
 
@@ -89,8 +97,14 @@ composer-waiting-to-join = Önceki istemin işine katılacak
 
 composer-schedule = Mesaj zamanla
 composer-schedule-at = { $date } { $hour }:{ $minute }
-composer-schedule-sends = Gönderilme: { $time }
-composer-schedule-sends-note = Gönderilme: { $time }. Gasho kapalı olsa bile gönderilir.
+composer-schedule-sending = Gönderilme: { $time } ({ $left })
+composer-schedule-soon = birazdan
+composer-schedule-in-minutes = { $count } dk sonra
+composer-schedule-in-hours = { $count } sa sonra
+composer-schedule-in-hours-minutes = { $hours } sa { $minutes } dk sonra
+composer-schedule-in-days = { $count } gün sonra
+composer-schedule-in-days-hours = { $days } gün { $hours } sa sonra
+composer-schedule-sends-note = { $sending }. Gasho kapalı olsa bile gönderilir.
 composer-schedule-failed = { $time } için zamanlanan mesaj gönderilemedi
 composer-schedule-change = Değiştir
 composer-schedule-cancel = İptal
@@ -111,7 +125,6 @@ composer-schedule-not-changed = Zaman değiştirilemedi.
 composer-heading-of-turn = { $turn }. tur · { $heading }
 composer-next-if-stopped = Cevaplamadan durdurursanız gönderdiğiniz ilk istemle devam edilir
 composer-next-if-denied = Reddederseniz gönderdiğiniz ilk istemle devam edilir
-composer-write-instead = İstem yaz
 
 ## A permission request
 

@@ -9,6 +9,7 @@
 settings-title = Impostazioni
 settings-none-found = Nessuna impostazione corrispondente.
 settings-agents-heading = Valori predefiniti per le nuove sessioni
+settings-agents = Agenti
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = dimensione del testo della conversazione carattere font
 settings-theme = Tema
 settings-theme-description = I colori di tutta la schermata. Finché non scegli un tema, sono quelli del plugin di tema che hai attivato. Questa impostazione vale solo per questo dispositivo.
 settings-theme-gasho = Gasho (predefinito)
+settings-theme-light = Chiaro
 settings-theme-not-saved = Impossibile salvare il tema. { $error }
 settings-theme-plugin-note = Puoi scegliere un tema in Impostazioni, sotto “Aspetto”.
 settings-theme-words = tema colori combinazione di colori
@@ -87,10 +89,18 @@ settings-no-effort = Senza Effort
 settings-claude-words = agente predefinito modello predefinito Effort predefinito Opus Fable Sonnet Haiku
 settings-agent-words = agente predefinito modello Effort
 settings-qwen-words = agente predefinito modello Effort nessun ragionamento
+settings-defaults-words = agente predefinito modello Effort prezzi
 
 settings-default-agent = Rendi predefinito questo agente
 settings-default-agent-claude = “+” avvia Claude Code. Si disattiva quando rendi predefinito un altro agente. Uguale su tutti i dispositivi.
 settings-default-agent-other = “+” avvia { $agent }, oppure Claude Code sui server di lavoro che non possono usare { $agent }. Disattiva questa opzione per tornare a Claude Code. Uguale su tutti i dispositivi.
+settings-defaults-agent = Agente predefinito
+settings-defaults-agent-description = L’agente avviato da “+”. Sui server di lavoro che non possono usare l’agente scelto, “+” avvia Claude Code. Uguale su tutti i dispositivi.
+settings-defaults-claude-description = Il modello e l’Effort delle nuove sessioni di Claude Code, avviate dall’app, da un plugin o con gasho-daemon session launch. Se il modello non supporta l’Effort, la sessione si avvia con il livello più vicino tra quelli del modello. Dopo l’avvio di una sessione, puoi cambiarli entrambi nella casella del messaggio, solo per quella sessione. Non si usano quando riapri una sessione o ne crei un fork. Uguale su tutti i dispositivi.
+settings-defaults-pick-model = Scegli un modello
+settings-defaults-models = Modelli di { $agent }
+settings-defaults-price = Input ${ $input } · Output ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Il modello delle nuove sessioni di Claude Code, avviate dall’app, da un plugin o con gasho-daemon session launch. Dopo l’avvio di una sessione, puoi cambiarne il modello nella casella del messaggio. Non si usa quando riapri una sessione o ne crei un fork. Uguale su tutti i dispositivi.
 settings-claude-effort-description = L’Effort delle nuove sessioni di Claude Code. Se il modello non lo supporta, la sessione si avvia con il livello più vicino tra quelli del modello. Non si usa quando riapri una sessione o ne crei un fork. Uguale su tutti i dispositivi.
@@ -174,6 +184,7 @@ settings-move-down = Sposta giù
 
 settings-plugins = Plugin
 settings-plugins-words = impostazioni dei plugin
+settings-orchestration-words = orchestratore modelli per ogni ruolo candidati Effort aggiungi un ruolo quando un limite è vicino utilizzo punti di forza dei modelli ripristina predefinite
 
 ## バージョン
 

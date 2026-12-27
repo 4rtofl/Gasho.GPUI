@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = भेजने पर इस काम �
 
 turns-latest = सबसे नए पर वापस जाएँ (टर्न { $turn })
 turns-latest-working = टर्न { $turn } पर काम जारी · देखें
-turns-latest-waiting = टर्न { $turn } को आपका इंतज़ार है · देखें
 turns-latest-ask = टर्न { $turn } में आपके लिए सवाल है · देखें
 turns-latest-done = टर्न { $turn } पूरा हुआ · देखें
 
@@ -74,8 +73,6 @@ turns-sent-sending = भेजा जा रहा है…
 turns-sent-starting = काम शुरू हो रहा है…
 turns-working-tool = काम जारी · टूल कॉल { $call }
 turns-answer-comes = काम पूरा होने पर जवाब यहाँ दिखेगा।
-turns-waiting = आपका इंतज़ार है
-turns-waiting-tip = मैसेज बॉक्स में जवाब दें
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -90,6 +87,7 @@ turns-answer-revise = योजना में बदलाव माँगे:
 
 turns-skill = स्किल
 turns-skill-started = { $skill } शुरू हुई
+turns-plan-presented = योजना पेश की गई
 turns-skills-used = इस्तेमाल हुई स्किल
 turns-skill-by-person = आपने टाइप की
 turns-skill-by-claude = Claude ने इस्तेमाल की
@@ -140,6 +138,7 @@ turns-step-errors = { $count ->
    *[other] { $count } गड़बड़ियाँ
 }
 turns-step-running = चल रहा है
+turns-step-asking = आपका इंतज़ार
 turns-step-success = सफल
 turns-step-error = गड़बड़ी
 turns-step-stopped = रुक गया

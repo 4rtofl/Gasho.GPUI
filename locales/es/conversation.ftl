@@ -31,7 +31,7 @@ conversation-copied = Copiado
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = El servidor de trabajo está sin conexión, así que no se puede cargar la conversación. Se cargará cuando se conecte.
+conversation-offline = El servidor de trabajo “{ $server }” está sin conexión. El resto se cargará cuando se conecte.
 conversation-not-loaded = No se pudo cargar la conversación: { $error }
 conversation-empty = Aún no hay mensajes
 conversation-loading-older = Cargando mensajes anteriores…

@@ -122,3 +122,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Annuler | フランス語では Cancel と同じ語になる。操作のあとの知らせにだけ出る |
 | Copy | Copier | |
 | Send | Envoyer | |
+| orchestration | orchestration | 女性 |
+| orchestrator | orchestrateur | 男性 |
+| role | rôle | 男性 |
+| candidate | candidat | 役割を受け持つモデルの候補 |
+| hand over | passer le relais | 名詞は passage de relais、受け取る側は prendre le relais |
+| built-in | intégré | valeurs par défaut intégrées のように名詞に合わせる。設定の一覧の「組込のまま」は sans modification、「変更あり」は avec modifications |

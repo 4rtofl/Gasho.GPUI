@@ -9,6 +9,7 @@
 settings-title = การตั้งค่า
 settings-none-found = ไม่มีการตั้งค่าที่ตรงกัน
 settings-agents-heading = ค่าเริ่มต้นของเซสชันใหม่
+settings-agents = เอเจนต์
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = ขนาดตัวอักษรของบทส�
 settings-theme = ธีม
 settings-theme-description = สีของทั้งหน้าจอ ถ้ายังไม่ได้เลือกธีม จะใช้สีของปลั๊กอินธีมที่เปิดใช้อยู่ การตั้งค่านี้ใช้เฉพาะในอุปกรณ์นี้
 settings-theme-gasho = Gasho (ค่าเริ่มต้น)
+settings-theme-light = สว่าง
 settings-theme-not-saved = บันทึกธีมไม่ได้ { $error }
 settings-theme-plugin-note = เลือกธีมได้ที่ “การแสดงผล” ในการตั้งค่า
 settings-theme-words = ธีม สี ชุดสี โทนสี
@@ -84,10 +86,18 @@ settings-no-effort = ไม่มี Effort
 settings-claude-words = เอเจนต์เริ่มต้น โมเดลเริ่มต้น Effort เริ่มต้น Opus Fable Sonnet Haiku
 settings-agent-words = เอเจนต์เริ่มต้น โมเดล Effort
 settings-qwen-words = เอเจนต์เริ่มต้น โมเดล Effort ไม่คิด
+settings-defaults-words = เอเจนต์เริ่มต้น โมเดล Effort ราคา
 
 settings-default-agent = ตั้งเป็นเอเจนต์เริ่มต้น
 settings-default-agent-claude = “+” จะเริ่ม Claude Code ตัวเลือกนี้จะปิด เมื่อตั้งเอเจนต์อื่นเป็นค่าเริ่มต้น การตั้งค่านี้เหมือนกันทุกอุปกรณ์
 settings-default-agent-other = “+” จะเริ่ม { $agent } หรือเริ่ม Claude Code ในเครื่องรันงานที่ใช้ { $agent } ไม่ได้ ปิดตัวเลือกนี้เพื่อกลับไปใช้ Claude Code การตั้งค่านี้เหมือนกันทุกอุปกรณ์
+settings-defaults-agent = เอเจนต์เริ่มต้น
+settings-defaults-agent-description = เอเจนต์ที่ “+” จะเริ่ม ถ้าเครื่องรันงานใช้เอเจนต์ที่เลือกไม่ได้ จะเริ่ม Claude Code แทน การตั้งค่านี้เหมือนกันทุกอุปกรณ์
+settings-defaults-claude-description = โมเดลและ Effort ของเซสชัน Claude Code ที่เริ่มใหม่ (จากหน้าจอ ปลั๊กอิน หรือ gasho-daemon session launch) ถ้าโมเดลไม่มี Effort นั้น จะเริ่มด้วยระดับใกล้เคียงที่โมเดลมี หลังเริ่มแล้ว สลับทั้งสองอย่างเฉพาะเซสชันนั้นได้ ในช่องข้อความ ไม่ใช้เมื่อเปิดเซสชันอีกครั้งหรือฟอร์ก การตั้งค่านี้เหมือนกันทุกอุปกรณ์
+settings-defaults-pick-model = เลือกโมเดล
+settings-defaults-models = โมเดลของ { $agent }
+settings-defaults-price = อินพุต ${ $input } · เอาต์พุต ${ $output }
+settings-defaults-model-missing = { $model }: { $why }
 
 settings-claude-model-description = โมเดลของเซสชัน Claude Code ที่เริ่มใหม่ (จากหน้าจอ ปลั๊กอิน หรือ gasho-daemon session launch) หลังเริ่มแล้ว สลับโมเดลเฉพาะเซสชันนั้นได้ ในช่องข้อความ ไม่ใช้เมื่อเปิดเซสชันอีกครั้งหรือฟอร์ก การตั้งค่านี้เหมือนกันทุกอุปกรณ์
 settings-claude-effort-description = Effort ของเซสชัน Claude Code ที่เริ่มใหม่ ถ้าโมเดลไม่มี Effort นั้น จะเริ่มด้วยระดับใกล้เคียงที่โมเดลมี ไม่ใช้เมื่อเปิดเซสชันอีกครั้งหรือฟอร์ก การตั้งค่านี้เหมือนกันทุกอุปกรณ์
@@ -159,6 +169,7 @@ settings-move-down = เลื่อนลง
 
 settings-plugins = ปลั๊กอิน
 settings-plugins-words = การตั้งค่าปลั๊กอิน
+settings-orchestration-words = ออร์เคสเตรเตอร์ โมเดลของแต่ละบทบาท ตัวเลือก Effort เพิ่มบทบาท ใกล้ถึงขีดจำกัดการใช้งาน จุดเด่นของโมเดล คืนค่าเริ่มต้น
 
 ## バージョン
 

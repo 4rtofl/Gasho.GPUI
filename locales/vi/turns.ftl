@@ -29,7 +29,6 @@ turns-placeholder-after-work-number = Khi gửi sẽ bắt đầu lượt { $tur
 
 turns-latest = Về lượt mới nhất (lượt { $turn })
 turns-latest-working = Đang làm việc ở lượt { $turn } · Xem
-turns-latest-waiting = Lượt { $turn } đang chờ bạn · Xem
 turns-latest-ask = Lượt { $turn } có câu hỏi cho bạn · Xem
 turns-latest-done = Lượt { $turn } đã xong · Xem
 
@@ -71,8 +70,6 @@ turns-sent-sending = Đang gửi…
 turns-sent-starting = Đang bắt đầu làm việc…
 turns-working-tool = Đang làm việc · lần gọi công cụ thứ { $call }
 turns-answer-comes = Câu trả lời sẽ hiện ở đây khi xong việc.
-turns-waiting = Đang chờ bạn
-turns-waiting-tip = Hãy trả lời trong ô nhập
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -87,6 +84,7 @@ turns-answer-revise = Đã yêu cầu sửa kế hoạch: { $what }
 
 turns-skill = Kỹ năng
 turns-skill-started = Đã bắt đầu { $skill }
+turns-plan-presented = Đã đưa ra kế hoạch
 turns-skills-used = Kỹ năng đã dùng
 turns-skill-by-person = Bạn đã nhập
 turns-skill-by-claude = Claude đã dùng
@@ -131,6 +129,7 @@ turns-waiting-steps-at = Bước { $step } / { $steps }
 turns-step-tools = { $count } lần gọi công cụ
 turns-step-errors = { $count } lỗi
 turns-step-running = Đang chạy
+turns-step-asking = Chờ bạn
 turns-step-success = Thành công
 turns-step-error = Lỗi
 turns-step-stopped = Đã dừng

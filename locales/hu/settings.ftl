@@ -9,6 +9,7 @@
 settings-title = Beállítások
 settings-none-found = Nincs egyező beállítás.
 settings-agents-heading = Új munkamenetek alapértékei
+settings-agents = Ügynökök
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = beszélgetés szövegmérete betűméret minta alapért
 settings-theme = Téma
 settings-theme-description = A teljes felület színei. Amíg nem választ témát, a bekapcsolt témabővítmény színei láthatók. Ez a beállítás csak ezen az eszközön érvényes.
 settings-theme-gasho = Gasho (alapértelmezett)
+settings-theme-light = Világos
 settings-theme-not-saved = Nem sikerült menteni a témát. { $error }
 settings-theme-plugin-note = A témát a Beállítások „Megjelenítés” részében választhatja ki.
 settings-theme-words = téma színtéma színséma színek
@@ -84,10 +86,18 @@ settings-no-effort = Nincs Effort
 settings-claude-words = alapértelmezett ügynök alapértelmezett modell alapértelmezett Effort Opus Fable Sonnet Haiku
 settings-agent-words = alapértelmezett ügynök modell Effort
 settings-qwen-words = alapértelmezett ügynök modell Effort gondolkodás nélkül
+settings-defaults-words = alapértelmezett ügynök modell Effort árak
 
 settings-default-agent = Legyen ez az alapértelmezett ügynök
 settings-default-agent-claude = A „+” a Claude Code-ot indítja. Kikapcsol, ha másik ügynököt tesz alapértelmezetté. Minden eszközön azonos.
 settings-default-agent-other = A „+” ezt indítja: { $agent }. Azokon a munkaszervereken, amelyeken { $agent } nem használható, a Claude Code indul. Ha kikapcsolja, ismét a Claude Code lesz az alapértelmezett. Minden eszközön azonos.
+settings-defaults-agent = Alapértelmezett ügynök
+settings-defaults-agent-description = A „+” ezt az ügynököt indítja. Azokon a munkaszervereken, amelyeken a kiválasztott ügynök nem használható, a Claude Code indul. Minden eszközön azonos.
+settings-defaults-claude-description = Az új Claude Code-munkamenetek modellje és Effort-szintje, akár a képernyőről, akár bővítményből, akár a gasho-daemon session launch paranccsal indulnak. Ha a modellnek nincs ilyen szintje, a munkamenet a hozzá legközelebbivel indul. Indítás után az üzenetmezőben mindkettőt módosíthatja az adott munkamenetben. Újranyitáskor és elágaztatáskor nem érvényes. Minden eszközön azonos.
+settings-defaults-pick-model = Modell kiválasztása
+settings-defaults-models = { $agent } modelljei
+settings-defaults-price = Be: { $input } $ · Ki: { $output } $
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Az új Claude Code-munkamenetek modellje, akár a képernyőről, akár bővítményből, akár a gasho-daemon session launch paranccsal indulnak. Indítás után az üzenetmezőben válthat modellt az adott munkamenetben. Újranyitáskor és elágaztatáskor nem érvényes. Minden eszközön azonos.
 settings-claude-effort-description = Az új Claude Code-munkamenetek Effort-szintje. Ha a modellnek nincs ilyen szintje, a munkamenet a hozzá legközelebbivel indul. Újranyitáskor és elágaztatáskor nem érvényes. Minden eszközön azonos.
@@ -159,6 +169,7 @@ settings-move-down = Lejjebb
 
 settings-plugins = Bővítmények
 settings-plugins-words = bővítmények beállításai
+settings-orchestration-words = orkesztrátor szerepkörök modellek szerepkörönként jelöltek Effort szerepkör hozzáadása használati korlát kevés maradt modellek erősségei alapértelmezés visszaállítása
 
 ## バージョン
 

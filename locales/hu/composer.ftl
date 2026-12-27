@@ -58,6 +58,14 @@ composer-waiting-elsewhere = Erre nem lehet a Gashóból válaszolni. Válaszolj
 composer-unsent = Megszakadt a kapcsolat, ezért lehet, hogy az utolsó utasítás nem érkezett meg.
 composer-unsent-put-back = Vissza az üzenetmezőbe
 composer-unsent-put-back-of = Vissza az üzenetmezőbe (még { $count })
+composer-session-no-model = Ebben a munkamenetben nem lehet modellt váltani.
+composer-session-no-effort = Ebben a munkamenetben nem módosítható az Effort-szint.
+composer-session-no-ultracode = Ebben a munkamenetben nem használható az Ultracode.
+composer-session-no-fast = Ebben a munkamenetben nem használható a Fast.
+composer-model-no-model = A jelenlegi modellnél nem lehet modellt váltani.
+composer-model-no-effort = A jelenlegi modellnél nem módosítható az Effort-szint.
+composer-model-no-ultracode = A jelenlegi modellnél nem használható az Ultracode.
+composer-model-no-fast = A jelenlegi modellnél nem használható a Fast.
 
 ## Attachments (src/attachment.rs)
 
@@ -92,8 +100,14 @@ composer-waiting-to-join = Az előző utasítás munkájához csatlakozik
 
 composer-schedule = Üzenet ütemezése
 composer-schedule-at = { $date } { $hour }:{ $minute }
-composer-schedule-sends = Küldés: { $time }
-composer-schedule-sends-note = Küldés: { $time }, akkor is, ha a Gasho be van zárva.
+composer-schedule-sending = Küldés: { $time } ({ $left })
+composer-schedule-soon = hamarosan
+composer-schedule-in-minutes = { $count } perc múlva
+composer-schedule-in-hours = { $count } óra múlva
+composer-schedule-in-hours-minutes = { $hours } óra { $minutes } perc múlva
+composer-schedule-in-days = { $count } nap múlva
+composer-schedule-in-days-hours = { $days } nap { $hours } óra múlva
+composer-schedule-sends-note = { $sending }, akkor is, ha a Gasho be van zárva.
 composer-schedule-failed = Nem sikerült az ütemezett küldés: { $time }
 composer-schedule-change = Módosítás
 composer-schedule-cancel = Visszavonás
@@ -114,7 +128,6 @@ composer-schedule-not-changed = Nem sikerült módosítani az időpontot.
 composer-heading-of-turn = { $turn }. forduló · { $heading }
 composer-next-if-stopped = Ha válasz nélkül leállítja, az elsőként elküldött utasítás következik
 composer-next-if-denied = Ha elutasítja, az elsőként elküldött utasítás következik
-composer-write-instead = Utasítás írása
 
 ## A permission request
 

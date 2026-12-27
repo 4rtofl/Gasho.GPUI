@@ -9,6 +9,7 @@
 settings-title = Einstellungen
 settings-none-found = Keine passenden Einstellungen.
 settings-agents-heading = Standard für neue Sitzungen
+settings-agents = Agenten
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = Textgröße Schriftgröße Unterhaltung Schrift Beispie
 settings-theme = Theme
 settings-theme-description = Die Farben der gesamten Oberfläche. Solange Sie kein Theme auswählen, gelten die Farben des aktivierten Theme-Plugins. Diese Einstellung gilt nur für dieses Gerät.
 settings-theme-gasho = Gasho (Standard)
+settings-theme-light = Hell
 settings-theme-not-saved = Das Theme konnte nicht gespeichert werden. { $error }
 settings-theme-plugin-note = Ein Theme können Sie in den Einstellungen unter „Anzeige“ auswählen.
 settings-theme-words = Theme Themes Design Farben Farbschema
@@ -87,10 +89,18 @@ settings-no-effort = Ohne Effort
 settings-claude-words = Standardagent Standardmodell Standard-Effort Opus Fable Sonnet Haiku
 settings-agent-words = Standardagent Modell Effort
 settings-qwen-words = Standardagent Modell Effort ohne Nachdenken
+settings-defaults-words = Standardagent Modell Effort Preise
 
 settings-default-agent = Als Standardagent festlegen
 settings-default-agent-claude = „+“ startet Claude Code. Schaltet sich aus, wenn Sie einen anderen Agenten als Standard festlegen. Gleich auf allen Geräten.
 settings-default-agent-other = „+“ startet { $agent }, auf Arbeitsservern ohne { $agent } dagegen Claude Code. Ausschalten, um zu Claude Code zurückzukehren. Gleich auf allen Geräten.
+settings-defaults-agent = Standardagent
+settings-defaults-agent-description = Der Agent, den „+“ startet. Arbeitsserver, die den gewählten Agenten nicht verwenden können, starten Claude Code. Gleich auf allen Geräten.
+settings-defaults-claude-description = Modell und Effort für neue Sitzungen mit Claude Code, egal ob in der App, von einem Plugin oder mit gasho-daemon session launch gestartet. Hat das Modell diese Stufe nicht, startet die Sitzung mit der nächstliegenden Stufe des Modells. Nach dem Start können Sie beides für die Sitzung im Eingabefeld wechseln. Gilt nicht, wenn Sie eine Sitzung wieder öffnen oder forken. Gleich auf allen Geräten.
+settings-defaults-pick-model = Modell auswählen
+settings-defaults-models = Modelle von { $agent }
+settings-defaults-price = Eingabe { $input } $ · Ausgabe { $output } $
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Das Modell für neue Sitzungen mit Claude Code, egal ob in der App, von einem Plugin oder mit gasho-daemon session launch gestartet. Nach dem Start können Sie das Modell der Sitzung im Eingabefeld wechseln. Gilt nicht, wenn Sie eine Sitzung wieder öffnen oder forken. Gleich auf allen Geräten.
 settings-claude-effort-description = Der Effort für neue Sitzungen mit Claude Code. Hat das Modell diese Stufe nicht, startet die Sitzung mit der nächstliegenden Stufe des Modells. Gilt nicht, wenn Sie eine Sitzung wieder öffnen oder forken. Gleich auf allen Geräten.
@@ -174,6 +184,7 @@ settings-move-down = Nach unten
 
 settings-plugins = Plugins
 settings-plugins-words = Plugin-Einstellungen Einstellungen für Plugins
+settings-orchestration-words = Orchestrator Modelle für die Rollen Kandidaten Effort Rolle hinzufügen Limit fast erreicht Nutzung Limits Stärken der Modelle auf Standard zurücksetzen
 
 ## バージョン
 

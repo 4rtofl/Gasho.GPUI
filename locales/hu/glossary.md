@@ -135,3 +135,9 @@ SPDX-License-Identifier: MPL-2.0
 | run（自動処理） | futás | |
 | plan（契約） | csomag | 計画（terv）と区別する |
 | catalog | katalógus | |
+| orchestration | orkesztráció | vezénylés は軍の指揮も指すので使わない |
+| orchestrator | orkesztrátor | |
+| role | szerepkör | |
+| candidate | jelölt | |
+| hand over | átadás | 受け取るほうは átvesz |
+| built-in | beépített | 組込の既定は beépített alapértékek |

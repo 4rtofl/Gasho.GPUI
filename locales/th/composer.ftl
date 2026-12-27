@@ -55,6 +55,14 @@ composer-waiting-elsewhere = ตอบคำขอนี้จาก Gasho ไ�
 composer-unsent = การเชื่อมต่อขาดหาย พรอมต์ล่าสุดจึงอาจยังไปไม่ถึง
 composer-unsent-put-back = นำกลับมาใส่ช่องข้อความ
 composer-unsent-put-back-of = นำกลับมาใส่ช่องข้อความ (เหลือ { $count })
+composer-session-no-model = สลับโมเดลในเซสชันนี้ไม่ได้
+composer-session-no-effort = เปลี่ยน Effort ในเซสชันนี้ไม่ได้
+composer-session-no-ultracode = ใช้ Ultracode ในเซสชันนี้ไม่ได้
+composer-session-no-fast = ใช้ Fast ในเซสชันนี้ไม่ได้
+composer-model-no-model = สลับจากโมเดลปัจจุบันไปใช้โมเดลอื่นไม่ได้
+composer-model-no-effort = เปลี่ยน Effort ของโมเดลปัจจุบันไม่ได้
+composer-model-no-ultracode = ใช้ Ultracode กับโมเดลปัจจุบันไม่ได้
+composer-model-no-fast = ใช้ Fast กับโมเดลปัจจุบันไม่ได้
 
 ## Attachments (src/attachment.rs)
 
@@ -89,8 +97,14 @@ composer-waiting-to-join = จะรวมเข้ากับงานขอ�
 
 composer-schedule = ตั้งเวลาส่งข้อความ
 composer-schedule-at = { $date } เวลา { $hour }:{ $minute }
-composer-schedule-sends = จะส่ง { $time }
-composer-schedule-sends-note = จะส่ง { $time } แม้ปิด Gasho อยู่
+composer-schedule-sending = จะส่ง { $time } ({ $left })
+composer-schedule-soon = อีกสักครู่
+composer-schedule-in-minutes = อีก { $count } นาที
+composer-schedule-in-hours = อีก { $count } ชม.
+composer-schedule-in-hours-minutes = อีก { $hours } ชม. { $minutes } นาที
+composer-schedule-in-days = อีก { $count } วัน
+composer-schedule-in-days-hours = อีก { $days } วัน { $hours } ชม.
+composer-schedule-sends-note = { $sending } แม้ปิดหน้าจอนี้อยู่
 composer-schedule-failed = ข้อความที่ตั้งเวลาไว้ { $time } ส่งไม่สำเร็จ
 composer-schedule-change = เปลี่ยน
 composer-schedule-cancel = ยกเลิก
@@ -111,7 +125,6 @@ composer-schedule-not-changed = เปลี่ยนเวลาไม่ได
 composer-heading-of-turn = รอบที่ { $turn } · { $heading }
 composer-next-if-stopped = ถ้าหยุดโดยไม่ตอบ พรอมต์แรกที่ส่งไว้จะเป็นพรอมต์ถัดไป
 composer-next-if-denied = ถ้าปฏิเสธ พรอมต์แรกที่ส่งไว้จะเป็นพรอมต์ถัดไป
-composer-write-instead = เขียนพรอมต์
 
 ## A permission request
 

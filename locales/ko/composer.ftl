@@ -55,6 +55,14 @@ composer-waiting-elsewhere = 이 요청에는 Gasho에서 답변할 수 없습�
 composer-unsent = 연결이 끊어져 마지막 프롬프트가 전달되었는지 알 수 없습니다.
 composer-unsent-put-back = 입력창으로 되돌리기
 composer-unsent-put-back-of = 입력창으로 되돌리기({ $count }개 남음)
+composer-session-no-model = 이 세션에서는 모델을 전환할 수 없습니다.
+composer-session-no-effort = 이 세션에서는 Effort를 전환할 수 없습니다.
+composer-session-no-ultracode = 이 세션에서는 Ultracode를 사용할 수 없습니다.
+composer-session-no-fast = 이 세션에서는 Fast를 사용할 수 없습니다.
+composer-model-no-model = 현재 모델에서는 모델을 전환할 수 없습니다.
+composer-model-no-effort = 현재 모델에서는 Effort를 전환할 수 없습니다.
+composer-model-no-ultracode = 현재 모델에서는 Ultracode를 사용할 수 없습니다.
+composer-model-no-fast = 현재 모델에서는 Fast를 사용할 수 없습니다.
 
 ## Attachments (src/attachment.rs)
 
@@ -89,8 +97,14 @@ composer-waiting-to-join = 앞 프롬프트의 작업에 합쳐집니다
 
 composer-schedule = 메시지 예약
 composer-schedule-at = { $date } { $hour }:{ $minute }
-composer-schedule-sends = { $time }에 전송
-composer-schedule-sends-note = Gasho를 닫아 두어도 { $time }에 전송됩니다.
+composer-schedule-sending = { $time }에 전송({ $left })
+composer-schedule-soon = 곧
+composer-schedule-in-minutes = { $count }분 후
+composer-schedule-in-hours = { $count }시간 후
+composer-schedule-in-hours-minutes = { $hours }시간 { $minutes }분 후
+composer-schedule-in-days = { $count }일 후
+composer-schedule-in-days-hours = { $days }일 { $hours }시간 후
+composer-schedule-sends-note = { $sending }. 이 화면을 닫아 두어도 전송됩니다.
 composer-schedule-failed = { $time }에 예약한 메시지를 보내지 못했습니다
 composer-schedule-change = 변경
 composer-schedule-cancel = 취소
@@ -111,7 +125,6 @@ composer-schedule-not-changed = 시간을 변경하지 못했습니다.
 composer-heading-of-turn = 턴 { $turn } · { $heading }
 composer-next-if-stopped = 답변하지 않고 중지하면, 보내 둔 프롬프트 중 첫 번째가 다음 프롬프트가 됩니다
 composer-next-if-denied = 거부하면, 보내 둔 프롬프트 중 첫 번째가 다음 프롬프트가 됩니다
-composer-write-instead = 프롬프트 작성
 
 ## A permission request
 

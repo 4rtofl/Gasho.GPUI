@@ -119,3 +119,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Kumoa | |
 | Copy | Kopioi | |
 | Send | Lähetä | |
+| orchestration | orkestrointi | 起動の項目は Käynnistä orkestrointi |
+| orchestrator | orkestroija | セッションやモデルを指す。属格は orkestroijan |
+| role | rooli | |
+| candidate | ehdokas | 属格は ehdokkaan、複数は ehdokkaat |
+| hand over | siirrä | ボタンは Siirrä ja jatka、名詞は siirto。作業を任せるのは delegoi（delegoitu työ） |
+| built-in | sisäänrakennettu | 組込の既定は sisäänrakennetut oletukset。モデルの特徴を組込に戻すボタンは Palauta oletus |

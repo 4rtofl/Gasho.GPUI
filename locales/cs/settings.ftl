@@ -9,6 +9,7 @@
 settings-title = Nastavení
 settings-none-found = Žádné odpovídající nastavení.
 settings-agents-heading = Výchozí pro nové relace
+settings-agents = Agenti
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = velikost textu konverzace písmo ukázka obnovit výcho
 settings-theme = Motiv
 settings-theme-description = Barvy celé obrazovky. Dokud si nevyberete motiv, použijí se barvy zapnutého pluginu s motivem. Toto nastavení platí jen pro toto zařízení.
 settings-theme-gasho = Gasho (výchozí)
+settings-theme-light = Světlý
 settings-theme-not-saved = Motiv se nepodařilo uložit. { $error }
 settings-theme-plugin-note = Motiv si můžete vybrat v Nastavení v části „Zobrazení“.
 settings-theme-words = motiv barevné schéma barvy
@@ -88,10 +90,18 @@ settings-no-effort = Bez Effort
 settings-claude-words = výchozí agent výchozí model výchozí Effort Opus Fable Sonnet Haiku
 settings-agent-words = výchozí agent model Effort
 settings-qwen-words = výchozí agent model Effort bez přemýšlení
+settings-defaults-words = výchozí agent model Effort ceny
 
 settings-default-agent = Nastavit jako výchozího agenta
 settings-default-agent-claude = Tlačítko „+“ spouští Claude Code. Vypne se, když nastavíte jako výchozího jiného agenta. Na všech zařízeních stejné.
 settings-default-agent-other = Tlačítko „+“ spouští { $agent }, nebo Claude Code na pracovním serveru, který { $agent } použít nemůže. Vypnutím se vrátíte ke Claude Code. Na všech zařízeních stejné.
+settings-defaults-agent = Výchozí agent
+settings-defaults-agent-description = Agent, kterého spouští tlačítko „+“. Na pracovním serveru, který vybraného agenta použít nemůže, se spustí Claude Code. Na všech zařízeních stejné.
+settings-defaults-claude-description = Model a Effort pro nové relace Claude Code, ať už spuštěné z obrazovky, z pluginu, nebo příkazem gasho-daemon session launch. Pokud model daný Effort nemá, relace se spustí s nejbližším, který má. Po spuštění můžete model i Effort relace přepnout v poli pro zprávu. Nepoužijí se, když relaci znovu otevřete nebo vytvoříte její fork. Na všech zařízeních stejné.
+settings-defaults-pick-model = Vybrat model
+settings-defaults-models = Modely agenta { $agent }
+settings-defaults-price = Vstup ${ $input } · výstup ${ $output }
+settings-defaults-model-missing = { $model }: { $why }.
 
 settings-claude-model-description = Model pro nové relace Claude Code, ať už spuštěné z obrazovky, z pluginu, nebo příkazem gasho-daemon session launch. Po spuštění můžete model relace přepnout v poli pro zprávu. Nepoužije se, když relaci znovu otevřete nebo vytvoříte její fork. Na všech zařízeních stejné.
 settings-claude-effort-description = Effort pro nové relace Claude Code. Pokud ho model nemá, relace se spustí s nejbližším, který má. Nepoužije se, když relaci znovu otevřete nebo vytvoříte její fork. Na všech zařízeních stejné.
@@ -179,6 +189,7 @@ settings-move-down = Posunout dolů
 
 settings-plugins = Pluginy
 settings-plugins-words = nastavení pluginů
+settings-orchestration-words = orchestrátor role modely pro role kandidáti Effort přidat roli limit téměř vyčerpaný limity silné stránky modelů obnovit výchozí
 
 ## バージョン
 

@@ -26,7 +26,7 @@ conversation-copied = コピーしました
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = working server がオフラインなので、会話を読めません。つながったら読み込みます。
+conversation-offline = working server「{ $server }」がオフラインです。つながったら、続きを読み込みます。
 conversation-not-loaded = 会話を読み込めませんでした：{ $error }
 conversation-empty = まだ会話がありません
 conversation-loading-older = 前の会話を読み込んでいます…

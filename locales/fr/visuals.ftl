@@ -76,6 +76,7 @@ visuals-candles-all = Tout
 visuals-candles-zoom = Molette : zoomer
 visuals-candles-pan = Glisser : déplacer
 visuals-candles-reset = Double-clic : réinitialiser
+visuals-candles-reset-zoom = Réinitialiser le zoom
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

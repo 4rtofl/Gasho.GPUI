@@ -38,7 +38,6 @@ tabs-history-open = Aç
 tabs-home = Ana sayfa
 tabs-session-account = Bu oturumun hesabı (varsayılan değil)
 tabs-session-api = Bu oturumun API bağlantısı ({ $model })
-tabs-waiting = Sizi bekliyor
 tabs-files = Dosyalar
 tabs-files-tip = Bu oturumun klasöründeki dosyaları aç
 tabs-last-active = Son etkinlik: { $ago }

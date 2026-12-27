@@ -9,6 +9,7 @@
 settings-title = सेटिंग
 settings-none-found = इससे मेल खाती कोई सेटिंग नहीं है।
 settings-agents-heading = नए सेशन के लिए डिफ़ॉल्ट
+settings-agents = एजेंट
 
 ## 一般
 
@@ -30,6 +31,7 @@ settings-display-words = बातचीत के टेक्स्ट का 
 settings-theme = थीम
 settings-theme-description = पूरी स्क्रीन के रंग। जब तक आप कोई थीम नहीं चुनते, तब तक आपके चालू किए हुए थीम प्लगइन के रंग दिखते हैं। यह सेटिंग सिर्फ़ इस डिवाइस के लिए है।
 settings-theme-gasho = Gasho (डिफ़ॉल्ट)
+settings-theme-light = लाइट
 settings-theme-not-saved = थीम सेव नहीं हो सकी। { $error }
 settings-theme-plugin-note = थीम “सेटिंग” में “डिस्प्ले” के नीचे चुनी जा सकती है।
 settings-theme-words = थीम रंग कलर स्कीम
@@ -84,10 +86,18 @@ settings-no-effort = कोई Effort नहीं
 settings-claude-words = डिफ़ॉल्ट एजेंट डिफ़ॉल्ट मॉडल डिफ़ॉल्ट Effort Opus Fable Sonnet Haiku
 settings-agent-words = डिफ़ॉल्ट एजेंट मॉडल Effort
 settings-qwen-words = डिफ़ॉल्ट एजेंट मॉडल Effort बिना सोचे
+settings-defaults-words = डिफ़ॉल्ट एजेंट मॉडल Effort कीमत
 
 settings-default-agent = इसे डिफ़ॉल्ट एजेंट बनाएँ
 settings-default-agent-claude = “+” से Claude Code शुरू होता है। किसी दूसरे एजेंट को डिफ़ॉल्ट बनाने पर यह बंद हो जाता है। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
 settings-default-agent-other = “+” से { $agent } शुरू होता है। जिस वर्किंग सर्वर पर { $agent } इस्तेमाल नहीं किया जा सकता, वहाँ Claude Code शुरू होता है। वापस Claude Code पर जाने के लिए इसे बंद करें। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
+settings-defaults-agent = डिफ़ॉल्ट एजेंट
+settings-defaults-agent-description = “+” से शुरू होने वाला एजेंट। जिस वर्किंग सर्वर पर आपका चुना एजेंट इस्तेमाल नहीं किया जा सकता, वहाँ Claude Code शुरू होता है। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
+settings-defaults-claude-description = नए Claude Code सेशन का मॉडल और Effort, चाहे सेशन स्क्रीन से शुरू हो, प्लगइन से या gasho-daemon session launch से। अगर मॉडल में यह Effort नहीं है, तो सेशन उस मॉडल के सबसे करीबी Effort से शुरू होता है। सेशन शुरू होने के बाद, सिर्फ़ उस सेशन के लिए दोनों को मैसेज बॉक्स में बदला जा सकता है। सेशन फिर से खोलने या फ़ोर्क करने पर यह लागू नहीं होता। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
+settings-defaults-pick-model = मॉडल चुनें
+settings-defaults-models = { $agent } के मॉडल
+settings-defaults-price = इनपुट ${ $input } · आउटपुट ${ $output }
+settings-defaults-model-missing = { $model }: { $why }।
 
 settings-claude-model-description = नए Claude Code सेशन का मॉडल, चाहे सेशन स्क्रीन से शुरू हो, प्लगइन से या gasho-daemon session launch से। सेशन शुरू होने के बाद उसका मॉडल मैसेज बॉक्स में बदला जा सकता है। सेशन फिर से खोलने या फ़ोर्क करने पर यह लागू नहीं होता। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
 settings-claude-effort-description = नए Claude Code सेशन का Effort। अगर मॉडल में यह Effort नहीं है, तो सेशन उस मॉडल के सबसे करीबी Effort से शुरू होता है। सेशन फिर से खोलने या फ़ोर्क करने पर यह लागू नहीं होता। यह सेटिंग हर डिवाइस पर एक जैसी रहती है।
@@ -162,6 +172,7 @@ settings-move-down = नीचे ले जाएँ
 
 settings-plugins = प्लगइन
 settings-plugins-words = प्लगइन की सेटिंग
+settings-orchestration-words = ऑर्केस्ट्रेटर हर रोल के मॉडल विकल्प Effort रोल जोड़ें इस्तेमाल की सीमा पूरी होने वाली मॉडल की खूबियाँ डिफ़ॉल्ट पर रीसेट करें
 
 ## バージョン
 

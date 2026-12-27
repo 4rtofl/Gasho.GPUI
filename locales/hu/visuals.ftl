@@ -76,6 +76,7 @@ visuals-candles-all = Teljes
 visuals-candles-zoom = Nagyítás görgetéssel
 visuals-candles-pan = Mozgatás húzással
 visuals-candles-reset = Visszaállítás dupla kattintással
+visuals-candles-reset-zoom = Nagyítás visszaállítása
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

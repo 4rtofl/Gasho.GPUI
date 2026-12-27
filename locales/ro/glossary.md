@@ -125,3 +125,9 @@ SPDX-License-Identifier: MPL-2.0
 | Undo | Anulează acțiunea | Anulează だけだと、キャンセルと同じになる |
 | Copy | Copiază | |
 | Send | Trimite | |
+| orchestration | orchestrare | |
+| orchestrator | orchestrator | 冠詞の付いた形は orchestratorul |
+| role | rol | 中性。複数は roluri |
+| candidate | candidat | 複数は candidați |
+| hand over | a preda ștafeta | 名詞は predarea ștafetei、受け取る側は a prelua ștafeta |
+| built-in | încorporat | valorile implicite încorporate のように名詞に合わせる。設定の一覧の「組込のまま」は fără modificări、「変更あり」は cu modificări |

@@ -76,6 +76,7 @@ visuals-candles-all = Tot
 visuals-candles-zoom = Derulați pentru zoom
 visuals-candles-pan = Trageți pentru a deplasa
 visuals-candles-reset = Dublu clic pentru a reveni
+visuals-candles-reset-zoom = Resetează zoomul
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

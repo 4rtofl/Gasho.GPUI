@@ -39,7 +39,7 @@ conversation-copied = Скопировано
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = Рабочий сервер не в сети, поэтому беседу нельзя загрузить. Она загрузится, когда сервер подключится.
+conversation-offline = Рабочий сервер «{ $server }» не в сети. Остальное загрузится, когда он подключится.
 conversation-not-loaded = Не удалось загрузить беседу: { $error }
 conversation-empty = Сообщений пока нет
 conversation-loading-older = Загрузка предыдущих сообщений…

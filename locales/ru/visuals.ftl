@@ -76,6 +76,7 @@ visuals-candles-all = Всё
 visuals-candles-zoom = Прокрутка — масштаб
 visuals-candles-pan = Перетаскивание — сдвиг
 visuals-candles-reset = Двойной щелчок — сброс
+visuals-candles-reset-zoom = Сбросить масштаб
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

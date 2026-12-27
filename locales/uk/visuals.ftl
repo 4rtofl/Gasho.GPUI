@@ -76,6 +76,7 @@ visuals-candles-all = Увесь
 visuals-candles-zoom = Прокрутіть, щоб збільшити
 visuals-candles-pan = Перетягніть, щоб зсунути
 visuals-candles-reset = Двічі клацніть, щоб скинути
+visuals-candles-reset-zoom = Скинути масштаб
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

@@ -38,7 +38,6 @@ tabs-history-open = Buka
 tabs-home = Laman utama
 tabs-session-account = Akaun sesi ini (bukan akaun lalai)
 tabs-session-api = Sambungan API sesi ini ({ $model })
-tabs-waiting = Menunggu anda
 tabs-files = Fail
 tabs-files-tip = Buka fail dalam folder sesi ini
 tabs-last-active = Terakhir aktif { $ago }

@@ -31,7 +31,7 @@ conversation-copied = Gekopieerd
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = De werkserver is offline, dus het gesprek kan niet worden geladen. Het wordt geladen zodra de werkserver verbonden is.
+conversation-offline = De werkserver “{ $server }” is offline. De rest wordt geladen zodra de werkserver verbonden is.
 conversation-not-loaded = Kon het gesprek niet laden: { $error }
 conversation-empty = Nog geen berichten
 conversation-loading-older = Eerdere berichten laden…

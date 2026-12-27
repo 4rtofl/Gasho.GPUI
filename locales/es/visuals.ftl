@@ -76,6 +76,7 @@ visuals-candles-all = Todo
 visuals-candles-zoom = Rueda para ampliar
 visuals-candles-pan = Arrastra para mover
 visuals-candles-reset = Doble clic para restablecer
+visuals-candles-reset-zoom = Restablecer el zoom
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

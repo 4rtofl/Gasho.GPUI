@@ -55,6 +55,14 @@ composer-waiting-elsewhere = Permintaan ini tidak dapat dijawab dari Gasho. Jawa
 composer-unsent = Koneksi terputus, jadi prompt terakhir Anda mungkin belum sampai.
 composer-unsent-put-back = Kembalikan ke kotak pesan
 composer-unsent-put-back-of = Kembalikan ke kotak pesan (tersisa { $count })
+composer-session-no-model = Tidak dapat mengganti model di sesi ini.
+composer-session-no-effort = Tidak dapat mengubah Effort di sesi ini.
+composer-session-no-ultracode = Tidak dapat menggunakan Ultracode di sesi ini.
+composer-session-no-fast = Tidak dapat menggunakan Fast di sesi ini.
+composer-model-no-model = Tidak dapat mengganti model saat menggunakan model ini.
+composer-model-no-effort = Tidak dapat mengubah Effort dengan model saat ini.
+composer-model-no-ultracode = Tidak dapat menggunakan Ultracode dengan model saat ini.
+composer-model-no-fast = Tidak dapat menggunakan Fast dengan model saat ini.
 
 ## Attachments (src/attachment.rs)
 
@@ -89,8 +97,14 @@ composer-waiting-to-join = Akan bergabung dengan pekerjaan dari prompt sebelumny
 
 composer-schedule = Jadwalkan pesan
 composer-schedule-at = { $date } pukul { $hour }:{ $minute }
-composer-schedule-sends = Akan dikirim pada { $time }
-composer-schedule-sends-note = Akan dikirim pada { $time }, meskipun Gasho ditutup.
+composer-schedule-sending = Akan dikirim pada { $time } ({ $left })
+composer-schedule-soon = sebentar lagi
+composer-schedule-in-minutes = { $count } mnt lagi
+composer-schedule-in-hours = { $count } jam lagi
+composer-schedule-in-hours-minutes = { $hours } jam { $minutes } mnt lagi
+composer-schedule-in-days = { $count } hari lagi
+composer-schedule-in-days-hours = { $days } hari { $hours } jam lagi
+composer-schedule-sends-note = { $sending }, meskipun halaman ini ditutup.
 composer-schedule-failed = Pesan untuk { $time } gagal dikirim
 composer-schedule-change = Ubah
 composer-schedule-cancel = Batalkan
@@ -111,7 +125,6 @@ composer-schedule-not-changed = Gagal mengubah waktu.
 composer-heading-of-turn = Giliran { $turn } · { $heading }
 composer-next-if-stopped = Jika Anda menghentikannya tanpa menjawab, prompt pertama yang Anda kirim akan dikerjakan berikutnya
 composer-next-if-denied = Jika Anda menolak, prompt pertama yang Anda kirim akan dikerjakan berikutnya
-composer-write-instead = Tulis prompt
 
 ## A permission request
 

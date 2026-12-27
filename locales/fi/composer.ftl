@@ -58,6 +58,14 @@ composer-waiting-elsewhere = Tähän pyyntöön ei voi vastata Gashosta. Vastaa 
 composer-unsent = Yhteys katkesi, joten viimeisin kehote ei ehkä mennyt perille.
 composer-unsent-put-back = Palauta viestikenttään
 composer-unsent-put-back-of = Palauta viestikenttään ({ $count } jäljellä)
+composer-session-no-model = Tässä istunnossa ei voi vaihtaa mallia.
+composer-session-no-effort = Tässä istunnossa ei voi vaihtaa Effortia.
+composer-session-no-ultracode = Tässä istunnossa ei voi käyttää Ultracodea.
+composer-session-no-fast = Tässä istunnossa ei voi käyttää Fastia.
+composer-model-no-model = Nykyisestä mallista ei voi vaihtaa toiseen malliin.
+composer-model-no-effort = Nykyisellä mallilla ei voi vaihtaa Effortia.
+composer-model-no-ultracode = Nykyisellä mallilla ei voi käyttää Ultracodea.
+composer-model-no-fast = Nykyisellä mallilla ei voi käyttää Fastia.
 
 ## Attachments (src/attachment.rs)
 
@@ -101,8 +109,14 @@ composer-waiting-to-join = Liittyy edellisen kehotteen työhön
 
 composer-schedule = Ajasta viesti
 composer-schedule-at = { $date } klo { $hour }:{ $minute }
-composer-schedule-sends = Lähetetään { $time }
-composer-schedule-sends-note = Lähetetään { $time }, vaikka Gasho olisi suljettu.
+composer-schedule-sending = Lähetetään { $time } ({ $left })
+composer-schedule-soon = hetken kuluttua
+composer-schedule-in-minutes = { $count } min kuluttua
+composer-schedule-in-hours = { $count } h kuluttua
+composer-schedule-in-hours-minutes = { $hours } h { $minutes } min kuluttua
+composer-schedule-in-days = { $count } päivän kuluttua
+composer-schedule-in-days-hours = { $days } päivän { $hours } h kuluttua
+composer-schedule-sends-note = { $sending }, vaikka Gasho olisi suljettu.
 composer-schedule-failed = Ajastetun viestin lähetys ei onnistunut ({ $time })
 composer-schedule-change = Muuta
 composer-schedule-cancel = Peruuta
@@ -123,7 +137,6 @@ composer-schedule-not-changed = Ajan muutos ei onnistunut.
 composer-heading-of-turn = Vuoro { $turn } · { $heading }
 composer-next-if-stopped = Jos pysäytät vastaamatta, seuraavaksi tulee ensimmäinen lähettämäsi kehote
 composer-next-if-denied = Jos kiellät, seuraavaksi tulee ensimmäinen lähettämäsi kehote
-composer-write-instead = Kirjoita kehote
 
 ## A permission request
 

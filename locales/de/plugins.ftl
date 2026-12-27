@@ -64,12 +64,15 @@ plugins-may-github-write = Auf GitHub schreiben
 plugins-may-files-read = Dateien in Repositorys lesen
 plugins-may-session-read = Unterhaltungen von Sitzungen lesen
 plugins-may-session-ask = Fragen an die Kopie einer Sitzung stellen
+plugins-may-process-only = { $name } ({ $commands })
 plugins-permissions = Berechtigungen: { $permissions }
 
 ## What is to know of a plugin, on its card and in its detail
 
 plugins-not-running = Läuft auf einem Arbeitsserver nicht.
 plugins-old-daemon = Ein Arbeitsserver hat einen alten gasho-daemon.
+plugins-old-daemons = gasho-daemon auf { $servers } ist zu alt, deshalb läuft diese Version dort nicht. Bitte zuerst gasho-daemon aktualisieren.
+plugins-old-daemons-of-all = gasho-daemon auf { $servers } ist zu alt, deshalb laufen die neuen Versionen dieser Plugins dort nicht: { $plugins }. Bitte zuerst gasho-daemon aktualisieren.
 plugins-not-in-catalog = Nicht im GashoPlugins-Katalog enthalten.
 plugins-absorbed = Jetzt Teil von Gasho. Bitte das Plugin entfernen.
 plugins-two-themes = Es sind mehrere Themes aktiviert, verwendet wird { $theme }. Bitte nicht verwendete deaktivieren.
@@ -78,6 +81,7 @@ plugins-needs-api = In diesem Gasho nicht nutzbar (benötigt Plugin-API { $api }
 plugins-disabled = Deaktiviert.
 plugins-in-development = In Entwicklung (mit einem Ordner verknüpft)
 plugins-web-part = Erweiterungen der Oberfläche laufen nur in Gasho im Browser, nicht in der Desktop-App.
+plugins-component-views = Erweiterungen der Oberfläche laufen nicht in diesem Gasho, sondern nur in Gasho Canary.
 
 ## Its detail
 
@@ -150,7 +154,6 @@ plugins-part-no-runtime = Die Laufzeitumgebung des Plugins kann nicht eingericht
 plugins-part-stopped = Das Plugin wurde gestoppt.
 plugins-part-panicked = Das Plugin wurde gestoppt, weil Gasho beim Ausführen auf ein Problem gestoßen ist.
 plugins-part-failed = Etwas ist schiefgelaufen. Einzelheiten stehen im Protokoll von Gasho.
-plugins-component-not-started = Die Komponente konnte nicht gestartet werden: { $error }
 plugins-component-wrong-shape = Die Komponente hat nicht das richtige Format: { $error }
 plugins-component-too-large = Die Komponente ist zu groß ({ $size } Byte).
 plugins-component-unread = Die Komponente konnte nicht gelesen werden: { $error }
@@ -162,6 +165,9 @@ plugins-view-missing = Diese Ansicht gibt es nicht mehr. Bitte erneut öffnen.
 plugins-view-unknown-part = Diese Version von Gasho kann dieses Element nicht anzeigen
 plugins-view-bad-tree = Die Baumstruktur der Ansicht hat nicht das richtige Format.
 plugins-view-no-part = Der Teil des Plugins, der diese Ansicht bereitstellt, läuft nicht.
+plugins-view-starting = Wird gestartet …
+plugins-view-old-daemon = gasho-daemon auf diesem Arbeitsserver ist zu alt, um dieses Plugin auszuführen. Bitte gasho-daemon aktualisieren.
+plugins-view-part-failed = Das Plugin konnte nicht ausgeführt werden.
 plugins-view-server-missing = Der Arbeitsserver für diese Ansicht wurde nicht gefunden.
 plugins-view-server-offline = Diese Ansicht kann nicht angezeigt werden, weil keine Verbindung zu { $server } besteht.
 plugins-view-unusable = Diese Ansicht kann nicht angezeigt werden, weil { $plugin } auf { $server } nicht verwendet werden kann ({ $why }).
@@ -169,4 +175,54 @@ plugins-view-why-old = die dort laufende Version unterstützt diese Ansicht nich
 plugins-view-why-not-there = dort nicht installiert
 plugins-view-too-many = Es sind zu viele Ansichten von Plugins geöffnet. Bitte andere Ansichten schließen.
 plugins-view-timed-out = Der Vorgang hat zu lange gedauert und wurde abgebrochen.
-plugins-view-session = Sitzung { $id }
+plugins-view-offline = Der Arbeitsserver ist offline. Sobald er verbunden ist, können Sie hier weitermachen.
+plugins-view-still-loading = Die Ansicht wird noch geladen. Bitte kurz warten und dann erneut versuchen.
+plugins-view-not-sent-why = Senden fehlgeschlagen. { $why }
+plugins-view-hub-lost-unsent = Senden fehlgeschlagen, weil die Verbindung zum Gasho-Server unterbrochen wurde.
+plugins-view-server-lost = Die Verbindung zum Arbeitsserver wurde unterbrochen. Das Ergebnis ist deshalb unbekannt.
+plugins-view-server-lost-unsent = Senden fehlgeschlagen, weil die Verbindung zum Arbeitsserver unterbrochen wurde.
+plugins-view-part-lost = Das Plugin wurde gestoppt. Das Ergebnis ist deshalb unbekannt.
+plugins-view-part-lost-unsent = Senden fehlgeschlagen, weil das Plugin gestoppt wurde.
+plugins-view-no-terminal = Das Terminal dieser Sitzung ist nicht geöffnet.
+plugins-number-between = Bitte eine Zahl von { $min } bis { $max } eingeben.
+plugins-number-at-least = Die Zahl muss mindestens { $min } sein.
+plugins-number-at-most = Die Zahl darf höchstens { $max } sein.
+plugins-view-board-keys = Mit den Pfeiltasten verschieben und mit Enter ablegen. Esc bringt die Karte zurück.
+plugins-view-menu = Menü
+plugins-view-details = Details
+plugins-view-pick = Auswählen
+plugins-view-choose = Bitte auswählen
+plugins-view-option = { $option } ({ $hint })
+plugins-view-remove = { $name } entfernen
+plugins-view-lines-before = { $count ->
+    [one] { $count } frühere Zeile anzeigen
+   *[other] { $count } frühere Zeilen anzeigen
+}
+plugins-view-lines-after = { $count ->
+    [one] { $count } weitere Zeile anzeigen
+   *[other] { $count } weitere Zeilen anzeigen
+}
+plugins-view-bad-image = Format nicht lesbar
+plugins-view-filter = Filtern
+plugins-view-create = „{ $name }“ erstellen
+plugins-view-picker-loading = Wird geladen …
+plugins-view-picker-none = Keine Treffer.
+plugins-view-picker-more = Es gibt weitere Treffer. Bitte den Namen weiter eingeben.
+plugins-view-picker-apply = Übernehmen
+plugins-view-unknown-server = Unbekannter Arbeitsserver: { $server }.
+plugins-view-no-session = Diese Sitzung ({ $id }) wurde nicht gefunden. Sie ist beendet, oder gasho-daemon auf ihrem Arbeitsserver ist nicht verbunden.
+plugins-view-no-worktree = Dieser Worktree ({ $path }) wurde nicht gefunden.
+plugins-view-one-talk = Eine Ansicht kann nur eine Unterhaltung zeigen.
+plugins-view-not-managed = Diese Sitzung wird nicht angezeigt, weil sie nicht in Gasho gestartet wurde.
+plugins-view-may-not-send = { $plugin } hat keine Berechtigung, Nachrichten an Sitzungen zu senden (permissions in gasho-plugin.json).
+plugins-view-talk-unread = Die Unterhaltung konnte nicht gelesen werden: { $why }
+plugins-view-talk-waits = Wartet auf Sie. Bitte auf der Seite der Sitzung antworten.
+plugins-view-talk-works = Arbeitet …
+plugins-no-page = Diese Seite gibt es nicht.
+plugins-no-panel = Diesen Bereich gibt es nicht.
+plugins-no-settings = Es gibt keine Einstellungsseite.
+plugins-no-tile = Diese Kachel gibt es nicht.
+plugins-no-view = Diese Ansicht gibt es nicht.
+plugins-not-on-server = Dieses Plugin ist auf dem Gasho-Server nicht installiert.
+plugins-says = { $plugin }: { $why }
+plugins-list-not-moved = „{ $session }“ konnte nicht verschoben werden ({ $why }).

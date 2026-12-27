@@ -61,6 +61,14 @@ composer-unsent-put-back-of = { $count ->
     [one] Voltar a colocar na caixa de mensagem (resta { $count })
    *[other] Voltar a colocar na caixa de mensagem (restam { $count })
 }
+composer-session-no-model = Não é possível mudar de modelo nesta sessão.
+composer-session-no-effort = Não é possível alterar o Effort nesta sessão.
+composer-session-no-ultracode = Não é possível usar o Ultracode nesta sessão.
+composer-session-no-fast = Não é possível usar o Fast nesta sessão.
+composer-model-no-model = Não é possível mudar de modelo com o modelo atual.
+composer-model-no-effort = Não é possível alterar o Effort com o modelo atual.
+composer-model-no-ultracode = Não é possível usar o Ultracode com o modelo atual.
+composer-model-no-fast = Não é possível usar o Fast com o modelo atual.
 
 ## Attachments (src/attachment.rs)
 
@@ -101,8 +109,20 @@ composer-waiting-to-join = Vai juntar-se ao trabalho do prompt anterior
 
 composer-schedule = Agendar uma mensagem
 composer-schedule-at = { $date }, às { $hour }:{ $minute }
-composer-schedule-sends = Envio agendado: { $time }
-composer-schedule-sends-note = Envio agendado: { $time }. A mensagem é enviada mesmo com o Gasho fechado.
+composer-schedule-sending = Envio agendado: { $time } ({ $left })
+composer-schedule-soon = dentro de instantes
+composer-schedule-in-minutes = daqui a { $count } min
+composer-schedule-in-hours = daqui a { $count } h
+composer-schedule-in-hours-minutes = daqui a { $hours } h { $minutes } min
+composer-schedule-in-days = { $count ->
+    [one] daqui a { $count } dia
+   *[other] daqui a { $count } dias
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] daqui a { $days } dia e { $hours } h
+   *[other] daqui a { $days } dias e { $hours } h
+}
+composer-schedule-sends-note = { $sending }. A mensagem é enviada mesmo com este ecrã fechado.
 composer-schedule-failed = O envio agendado falhou: { $time }
 composer-schedule-change = Alterar
 composer-schedule-cancel = Cancelar
@@ -123,7 +143,6 @@ composer-schedule-not-changed = Não foi possível alterar a hora.
 composer-heading-of-turn = Turno { $turn } · { $heading }
 composer-next-if-stopped = Se parar sem responder, segue-se o primeiro prompt que enviou
 composer-next-if-denied = Se recusar, segue-se o primeiro prompt que enviou
-composer-write-instead = Escrever um prompt
 
 ## A permission request
 

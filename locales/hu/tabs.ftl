@@ -38,7 +38,6 @@ tabs-history-open = Megnyitás
 tabs-home = Kezdőlap
 tabs-session-account = A munkamenet fiókja (nem az alapértelmezett)
 tabs-session-api = A munkamenet API-kapcsolata ({ $model })
-tabs-waiting = Önre vár
 tabs-files = Fájlok
 tabs-files-tip = A munkamenet mappájában lévő fájlok megnyitása
 tabs-last-active = Utolsó aktivitás: { $ago }

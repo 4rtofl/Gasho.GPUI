@@ -23,6 +23,7 @@ usage-week-limit-of = Had mingguan ({ $name })
 usage-five-hour-limit-of = Had 5 jam ({ $name })
 usage-plan-limit = Had penggunaan
 usage-span-limit = Had { $span }
+usage-span-limit-of = Had { $span } ({ $name })
 
 ## When a limit starts again
 
