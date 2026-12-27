@@ -191,14 +191,19 @@ fn names(db: &Connection) -> rusqlite::Result<Vec<String>> {
 /// Whether a search keeps the table `name` for itself. SQLite tells it by its name alone, which one of the app's own may
 /// have, as the table `docs_content` that the search `docs` is over: its second column is another.
 fn is_kept_by_a_search(db: &Connection, name: &str) -> bool {
+    let Some((search, kept)) = name.rsplit_once('_') else {
+        return false;
+    };
+    // One that cannot be read here, as made with a tokenizer of the app's own, has its texts in these alone.
+    if columns(db, search).is_err() {
+        return false;
+    }
     let columns = columns(db, name).unwrap_or_default();
     let second = columns.get(1).map_or("", |(column, _)| column.name.as_str());
-    match name.to_ascii_lowercase().rsplit('_').next() {
-        Some("content") => {
-            (second.strip_prefix('c')).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-        }
-        Some("docsize") => ["sz", "size"].contains(&second),
-        Some("stat") => second == "value",
+    match kept.to_ascii_lowercase().as_str() {
+        "content" => (second.strip_prefix('c')).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit())),
+        "docsize" => ["sz", "size"].contains(&second),
+        "stat" => second == "value",
         _ => true,
     }
 }
