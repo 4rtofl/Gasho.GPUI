@@ -9,6 +9,7 @@
 //!
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
+mod backgrounds;
 mod charts;
 mod colors;
 mod diagrams;

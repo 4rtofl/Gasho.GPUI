@@ -81,7 +81,7 @@ Word のファイルのうち、次のものは、読むのに使うライブラ
 
 PowerPoint のファイルも PDF に変えてから描きます（`src/ui/file_viewer/powerpoint.rs`）。pptx の文字は、ファイルが指す書体が端末にあれば、それで描きます。無ければ、日本語は Gen Interface JP で、Calibri や Arial などは、字の幅を合わせて作られた Carlito・Liberation などで描きます。中国語・韓国語など、Gen Interface JP に無い字は、端末に入っている書体（Malgun Gothic や Hiragino Sans GB など）で描きます。端末にも無ければ □ になります。絵文字は、どの OS でも白黒の Noto Emoji（SIL OFL 1.1。`assets/fonts/NotoEmoji-Regular.ttf`、作り方は `REUSE.toml` にある）で描きます。Carlito などの書体は、pptx を PDF に変える rpptx の `oxml-layout` が持ちます。Caladea が Apache-2.0、Carlito・Gelasio・Liberation・Selawik・Noto が SIL OFL 1.1 です。使用許諾の文面は `assets/licenses/` の `caladea-Apache.txt`・`carlito-OFL.txt`・`gelasio-OFL.txt`・`liberation-OFL.txt`・`selawik-OFL.txt`・`noto-OFL.txt` にあり、リリースのアーカイブにも入ります。ppt の文字は、どの OS でも Gen Interface JP で描き、それに無いハングルなどの字は、端末に入っている書体で描きます。
 
-rpptx が出さないもの（グラフ・SmartArt・テーマの背景画像・多くのグラデーション・Wingdings などの記号）は、rpptx に渡す前に、同じように見える図形や塗りに書き換えます（`src/ui/file_viewer/powerpoint/rewrites.rs`）。次のものは、PowerPoint と違って出ます。
+rpptx が出さないもの（グラフ・SmartArt・テーマの背景画像・背景やグループと同じ塗り・多くのグラデーション・Wingdings などの記号）は、rpptx に渡す前に、同じように見える図形や塗りに書き換えます（`src/ui/file_viewer/powerpoint/rewrites.rs`）。次のものは、PowerPoint と違って出ます。
 
 - グラフの題・凡例・軸の位置：手で動かしたものも、決まった場所に置きます。3D のグラフは平面で、補助円グラフ付きの円グラフは 1 つの円で描きます。近似曲線・誤差範囲・データ テーブルは出ません
 - 株価・等高線・バブルのグラフ：「このグラフは表示できません。」と出ます

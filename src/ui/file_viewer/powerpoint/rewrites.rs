@@ -3,8 +3,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What rpptx leaves out of a slide without a word, written in the pptx as something that it draws and that looks the
-//! same, or nearly so: most gradients, the picture that a theme has behind its slides, a diagram, a chart, a bullet in a
-//! font of symbols, a hyphen that ends no line, the height of a line that a break leaves empty (`powerpoint.rs`).
+//! same, or nearly so: most gradients, the picture that a theme has behind its slides, a shape in the fill of that or of
+//! its group, a diagram, a chart, a bullet in a font of symbols, a hyphen that ends no line, the height of a line that a
+//! break leaves empty (`powerpoint.rs`).
 
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -15,13 +16,12 @@ use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
 
 use super::super::office::LAST_RESORT;
-use super::colors::Colors;
 use super::symbols::{Symbols, is_symbol, of_webdings};
 use super::xml::{
-    Edits, IMAGE, NAMESPACES, R, SLIDES, at, called, child, children, copied, edit, escaped, from_theme, is, number,
-    parts_of, prefix, text,
+    Edits, SLIDES, at, child, children, edit, edited, escaped, fill_in, from_theme, is, number, parts_of, prefix, text,
+    written_in,
 };
-use super::{charts, diagrams};
+use super::{backgrounds, charts, diagrams};
 
 /// The parts besides the slides that tell how things on them look.
 const STYLES: [&str; 3] = [".main+xml", ".theme+xml", ".tableStyles+xml"];
@@ -34,7 +34,7 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
         edit(package, part, |package, _, document| {
             let ids = document.descendants().filter(|node| is(*node, "cNvPr"));
             let mut last = ids.filter_map(|node| number(node, "id")).fold(0., f64::max) as u32;
-            let mut edits = behind(package, part, document);
+            let mut edits = backgrounds::behind(package, part, document);
             for frame in document.descendants().filter(|node| is(*node, "graphicFrame")) {
                 let shapes = diagrams::shapes(package, part, frame, &mut last)
                     .or_else(|| charts::shapes(package, part, frame, &mut last));
@@ -60,6 +60,9 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
         let styles: Vec<String> = after.iter().filter_map(|its| text(package, its)).collect();
         let styles: Vec<Document> = styles.iter().filter_map(|its| Document::parse(its).ok()).collect();
         for part in parts {
+            edit(package, part, |package, xml, document| {
+                backgrounds::in_shapes(package, part, xml, document, &after, &styles)
+            });
             edit(package, part, |_, xml, document| looks(xml, document, &styles));
             edit(package, part, |_, _, document| {
                 let texts = document.descendants().filter(|node| is(*node, "t"));
@@ -84,6 +87,9 @@ fn looks(xml: &str, document: &Document, styles: &[Document]) -> Edits {
         edits.extend(thai.map(|its| (its.range_value(), "just".to_owned())));
         match node.tag_name().name() {
             "gradFill" => gradient(xml, node, &mut edits),
+            "grpFill" if node.parent().is_some_and(|its| is(its, "spPr")) => {
+                edits.push((node.range(), of_group(xml, node)));
+            }
             "blipFill" if node.parent().is_some_and(|its| is(its, "fillStyleLst")) => {
                 let prefix = prefix(xml, node);
                 let color = format!(r#"<{prefix}solidFill><{prefix}schemeClr val="phClr"/></{prefix}solidFill>"#);
@@ -204,6 +210,23 @@ fn gradient(xml: &str, fill: Node, edits: &mut Edits) {
         format!(r#"<{prefix}lin ang="{angle:.0}" scaled="1"/>"#)
     };
     edits.push((path.range(), made));
+}
+
+/// The fill of the shape that has `fill`, which tells that it is that of its group: rpptx does not look for that.
+fn of_group(xml: &str, fill: Node) -> String {
+    let mut groups = fill.ancestors().filter_map(|its| child(its, "grpSpPr"));
+    let Some(its) = groups.find_map(fill_in) else {
+        return format!("<{}noFill/>", prefix(xml, fill));
+    };
+    let mut edits = Edits::new();
+    if is(its, "gradFill") {
+        gradient(xml, its, &mut edits);
+    }
+    let Range { start, end } = its.range();
+    for (range, _) in &mut edits {
+        *range = range.start - start..range.end - start;
+    }
+    edited(&xml[start..end], edits)
 }
 
 /// Writes the character that `bullet`, one in a font of symbols, looks like.
@@ -455,18 +478,9 @@ fn with_bullet(xml: &str, paragraph: Node, bullet: &str) -> Option<(Range<usize>
     if let Some(its) = child(properties, "buAutoNum") {
         return Some((its.range(), bullet));
     }
-    let after = ["tabLst", "defRPr", "extLst"];
-    let mut children = properties.children();
-    if let Some(its) = children.find(|its| after.contains(&its.tag_name().name())) {
-        let at = its.range().start;
-        return Some((at..at, bullet));
-    }
-    let Range { start, end } = properties.range();
-    if xml[start..end].ends_with("/>") {
-        return Some((end - 2..end, format!(">{bullet}</{prefix}pPr>")));
-    }
-    let at = start + xml[start..end].rfind("</")?;
-    Some((at..at, bullet))
+    written_in(xml, properties, &bullet, |name| {
+        ["tabLst", "defRPr", "extLst"].contains(&name)
+    })
 }
 
 /// The number `at` of a list of `kind`.
@@ -547,52 +561,8 @@ fn kanji(at: u32) -> String {
         .collect()
 }
 
-/// The picture that the theme has behind the slide `part`, as one of its own: rpptx does not look for those of a theme.
-fn behind(package: &mut OpcPackage, part: &str, document: &Document) -> Edits {
-    let background = at(document.root_element(), &["cSld", "bg", "bgRef"]);
-    let made = background.and_then(|its| Some((its.range(), picture_behind(package, part, its)?)));
-    made.into_iter().collect()
-}
-
-fn picture_behind(package: &mut OpcPackage, part: &str, background: Node) -> Option<String> {
-    let style = (number(background, "idx")? as usize).checked_sub(1001)?;
-    let theme = from_theme(package, part).pop()?;
-    let xml = text(package, &theme)?;
-    let styles = Document::parse(&xml).ok()?;
-    let styles = at(styles.root_element(), &["themeElements", "fmtScheme", "bgFillStyleLst"])?;
-    let fill = styles.children().filter(Node::is_element).nth(style)?;
-    let blip = child(fill, "blip")?;
-    let picture = called(package, &theme, blip.attribute((R, "embed"))?)?;
-
-    let colors = Colors::of(package, part);
-    let of_slide = background.first_element_child().and_then(|its| colors.color(its, None));
-    let mut two_colors = String::new();
-    for its in child(blip, "duotone")
-        .into_iter()
-        .flat_map(|its| its.children())
-        .filter(Node::is_element)
-    {
-        let _ = write!(two_colors, r#"<a:srgbClr val="{}"/>"#, colors.color(its, of_slide)?);
-    }
-    if !two_colors.is_empty() {
-        two_colors = format!("<a:duotone>{two_colors}</a:duotone>");
-    }
-    let as_it_is = |id: &str| id.to_owned();
-    let fades = child(blip, "alphaModFix")
-        .map(|its| copied(its, &as_it_is))
-        .unwrap_or_default();
-    let placed: String = (fill.children().filter(|its| !is(*its, "blip")))
-        .map(|its| copied(its, &as_it_is))
-        .collect();
-    let id = package.get_or_create_part_rels(part).add(IMAGE, &picture);
-    Some(format!(
-        r#"<p:bgPr {NAMESPACES}><a:blipFill><a:blip r:embed="{id}">{two_colors}{fades}</a:blip>{placed}</a:blipFill><a:effectLst/></p:bgPr>"#
-    ))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::xml::edited;
     use super::*;
 
     #[test]

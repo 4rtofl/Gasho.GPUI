@@ -77,6 +77,12 @@ pub(super) fn at<'a, 'i: 'a>(node: Node<'a, 'i>, names: &[&str]) -> Option<Node<
     names.iter().try_fold(node, |node, name| child(node, name))
 }
 
+/// The fill that `node` has of its own.
+pub(super) fn fill_in<'a, 'i: 'a>(node: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
+    const FILLS: [&str; 5] = ["noFill", "solidFill", "gradFill", "blipFill", "pattFill"];
+    node.children().find(|its| FILLS.contains(&its.tag_name().name()))
+}
+
 /// The number that the attribute `name` of `node` is.
 pub(super) fn number(node: Node, name: &str) -> Option<f64> {
     let its: f64 = node.attribute(name)?.trim().parse().ok()?;
@@ -180,6 +186,27 @@ pub(super) fn brought(package: &mut OpcPackage, part: &str, to: &str) -> HashMap
             (its.id, id)
         })
         .collect()
+}
+
+/// Writes `made` in `node`, a part of `xml`, before the first in it whose name `comes_after` it.
+pub(super) fn written_in(
+    xml: &str,
+    node: Node,
+    made: &str,
+    comes_after: impl Fn(&str) -> bool,
+) -> Option<(Range<usize>, String)> {
+    let mut children = node.children().filter(Node::is_element);
+    if let Some(its) = children.find(|its| comes_after(its.tag_name().name())) {
+        let at = its.range().start;
+        return Some((at..at, made.to_owned()));
+    }
+    let Range { start, end } = node.range();
+    if xml[start..end].ends_with("/>") {
+        let name = format!("{}{}", prefix(xml, node), node.tag_name().name());
+        return Some((end - 2..end, format!(">{made}</{name}>")));
+    }
+    let at = start + xml[start..end].rfind("</")?;
+    Some((at..at, made.to_owned()))
 }
 
 /// What is before the name of `node` in the `xml` it is in: 「a:」, most often.

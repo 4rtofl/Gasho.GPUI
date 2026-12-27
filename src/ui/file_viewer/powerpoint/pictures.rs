@@ -443,7 +443,7 @@ fn least_tile(size: [f64; 2]) -> f64 {
 }
 
 /// How far in `rect` tells to begin at the left, the top, the right and the bottom, in parts of the whole.
-fn edges(rect: Option<Node>) -> [f64; 4] {
+pub(super) fn edges(rect: Option<Node>) -> [f64; 4] {
     ["l", "t", "r", "b"].map(|side| rect.and_then(|its| number(its, side)).unwrap_or(0.) / 100_000.)
 }
 
