@@ -3202,31 +3202,49 @@ mod window {
         stays(cx, scroll);
     }
 
-    // It is another block by its text, in the same place.
+    /// The panel has read its file again, as `text`.
+    fn read_again(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
+        let file = json!({"path": "a.md", "size": text.len(), "mtime": 2, "text": text, "writable": true});
+        root.update(cx, |root, cx| {
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            cx.notify();
+        });
+    }
+
+    // The one before it is there until it is read, all of it above what is seen or not.
     #[test]
     fn what_is_read_in_the_panel_stays_in_place_as_a_diagram_above_it_is_written_again() {
         let hub = hub(&[]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
         let text = |code: &str| format!("{}{}", fenced(code), "\n\n続きです。".repeat(80));
-        read_in_panel(&root, cx, "a.md", &text(TALL));
-        assert!(drawn(cx, "diagram-picture"));
-        let scroll = root.read_with(cx, |root, _| root.files.scroll.clone());
-        draw_once(&root, cx, |_| {
-            scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(400.)))
-        });
-        READER.set(Some(|| reads(mermaid::read, FLOW)));
-        // As its text first, and of one read before, as its diagram at once.
-        for code in [FLOW, TALL] {
-            let text = text(code);
-            let file = json!({"path": "a.md", "size": text.len(), "mtime": 2, "text": text, "writable": true});
-            root.update(cx, |root, cx| {
-                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
-                cx.notify();
+        for is_seen in [false, true] {
+            READER.set(Some(|| reads(mermaid::read, TALL)));
+            root.update(cx, |root, _| {
+                root.detail_mut().unwrap().file_viewing.fences = Fences::default();
             });
+            read_in_panel(&root, cx, "a.md", &text(TALL));
+            let scroll = root.read_with(cx, |root, _| root.files.scroll.clone());
+            draw_once(&root, cx, |_| scroll.set_offset(Point::default()));
+            let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+            let to = if is_seen {
+                scroll.bounds().top() + px(100.) - picture.bottom()
+            } else {
+                px(400.) - scroll.max_offset().y
+            };
+            draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), to)));
+            let at = from_end(&scroll);
+            let stays = || (from_end(&scroll) - at).abs() < px(1.);
+
+            READER.set(Some(|| reads(mermaid::read, FLOW)));
+            read_again(&root, cx, &text(FLOW));
+            let before = cx.debug_bounds("diagram-picture").expect("the one before it is drawn");
+            assert_eq!(before.size, picture.size);
+            assert!(stays(), "{is_seen}: {:?} from {at:?}", from_end(&scroll));
             redraw(&root, cx);
-            assert!(drawn(cx, "diagram-picture"));
-            assert!((from_end(&scroll) - px(400.)).abs() < px(1.), "{:?}", from_end(&scroll));
+            let after = cx.debug_bounds("diagram-picture").expect("it is drawn");
+            assert!(after.size.height < picture.size.height / 2., "{after:?}");
+            assert!(stays(), "{is_seen}: {:?} from {at:?}", from_end(&scroll));
         }
     }
 
@@ -3246,14 +3264,51 @@ mod window {
         let (at, end) = (scroll.offset(), scroll.max_offset().y);
         // The second is as many blocks after the first.
         let text = format!("# 題\n\n段落です。\n\n段落です。\n\n{text}");
-        let file = json!({"path": "a.md", "size": text.len(), "mtime": 2, "text": text, "writable": true});
-        root.update(cx, |root, cx| {
-            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
-            cx.notify();
+        read_again(&root, cx, &text);
+        redraw(&root, cx);
+        let longer = scroll.max_offset().y;
+        assert!(longer > end);
+        assert_eq!(scroll.offset(), at);
+
+        // Nor is one not read yet drawn as the one that was there, which is as high as a diagram may be.
+        let new = fenced("flowchart LR\n  A --> C\n");
+        read_again(
+            &root,
+            cx,
+            &format!("段落です。\n\n段落です。\n\n段落です。\n\n{new}\n\n{text}"),
+        );
+        let by = scroll.max_offset().y - longer;
+        assert!(by > px(0.) && by < px(480.), "{by:?}");
+    }
+
+    // It goes on above and under what is seen.
+    #[test]
+    fn the_text_of_a_diagram_stays_in_place_as_it_turns_out_to_be_none() {
+        fn long() -> String {
+            format!("{PIE}{}", "  %% 注\n".repeat(200))
+        }
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, &long()));
+        said_around(&root, cx, 0, &fenced(&long()), 0);
+        redraw(&root, cx);
+        assert!(drawn(cx, NO_PIE));
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        // Its text alone again, until it is read.
+        draw_once(&root, cx, |root| {
+            root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+        });
+        assert!(!drawn(cx, NO_PIE));
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(2000.)))
         });
         redraw(&root, cx);
-        assert!(scroll.max_offset().y > end, "it is longer");
-        assert_eq!(scroll.offset(), at);
+        assert!(drawn(cx, NO_PIE));
+        assert!(
+            (from_end(&scroll) - px(2000.)).abs() < px(1.),
+            "{:?}",
+            from_end(&scroll)
+        );
     }
 
     // The conversation is by the panel, which has its own.
