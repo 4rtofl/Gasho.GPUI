@@ -1778,12 +1778,18 @@ mod tests {
         assert!(Taken::of(room, MAX_PIXELS).is_some());
     }
 
-    // One far from the view that was decoded first would leave a white box in the middle of it.
+    // One far from the view that was decoded first would leave a white box in the middle of it, and one that is never the
+    // first would be a white box wherever it is scrolled to.
     #[test]
-    fn the_pictures_nearest_to_the_middle_of_the_view_are_kept_and_as_many_others_as_there_is_memory_for() {
+    fn the_pictures_seen_are_kept_first_each_of_them_somewhere_and_as_many_others_as_there_is_memory_for() {
         let heights = [10., 20., 30., 40.];
-        assert_eq!(nearest(&heights, 0..4, 35.), [2, 1, 0, 3]);
-        assert_eq!(nearest(&heights, 1..4, 100.), [3, 2, 1]);
+        assert_eq!(nearest(&heights, 0..4, (0., 60.)), [0, 1, 2, 3], "at the top");
+        assert_eq!(nearest(&heights, 1..4, (40., 60.)), [3, 2, 1], "at the end");
+        assert_eq!(
+            nearest(&heights, 0..4, (10., 55.)),
+            [1, 2, 3, 0],
+            "the first is not seen"
+        );
         let half = MAX_PIXELS / 2;
         let kept = kept_together([(2, half), (1, MAX_PIXELS), (0, half), (3, 1)].into_iter());
         assert_eq!(kept, HashSet::from([2, 0]));
@@ -1804,7 +1810,7 @@ mod tests {
             block_on(decode(picture, SvgRenderer::new(Arc::new(())), room, known))
         };
         // The second is too thin for gpui to draw it small.
-        for (width, height, most) in [(9_u16, 20_u16, 32 * 48), (60, 4, 120 * 8)] {
+        for (width, height, most) in [(300_u16, 200_u16, 608 * 416), (60, 4, 121 * 9)] {
             let size = format!(r#"width="{width}" height="{height}""#);
             let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {size}><rect width="9" height="9"/></svg>"#);
             let Ok(Read::Pixels(pixels)) = room_for(&svg, most, None) else {
