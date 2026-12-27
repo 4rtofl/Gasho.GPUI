@@ -444,7 +444,7 @@ fn the_code_blocks_painted_last_are_read_first() {
 // A short one over a long one.
 #[test]
 fn a_code_block_in_view_does_not_wait_for_what_is_out_of_view_of_another() {
-    let (short, long) = (SharedString::from("# short"), SharedString::from(toml(64 * 1024)));
+    let (short, long) = (SharedString::from("# short"), SharedString::from(toml(256 * 1024)));
     // Read one at a time, the long one from its top; and with others, to where it is scrolled to in the side panel.
     for (wait, line) in [(true, 0), (false, long.lines().count() - 1)] {
         let mut app = TestAppContext::single();
@@ -558,6 +558,37 @@ fn a_code_block_whose_closing_fence_comes_in_parts_keeps_its_colors() {
     }
     let note = [(0..8, Kind::Comment.color())];
     assert_eq!(draw_block(&blocks, &root, cx, "toml", "# a note"), note);
+}
+
+// One that is not read, as out of view on the web: above it, or in another session.
+#[test]
+fn a_code_block_written_as_one_not_read_yet_keeps_its_colors() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let not_read = "# a note\na = 1";
+    for (written, drawn_still) in [
+        (not_read, true),
+        (not_read, false),
+        ("# a note\na = 1\nb = 2", true),
+        ("# a note\na = 1\nb = 2", false),
+    ] {
+        let blocks = BlockColors {
+            wait: true,
+            ..BlockColors::default()
+        };
+        let mut colors = Vec::new();
+        for (drawn, text) in [(true, "# a note"), (drawn_still, written)] {
+            blocks.sweep(0);
+            colors = root.update(cx, |_, cx| {
+                if drawn {
+                    blocks.draw("toml", &not_read.into(), cx);
+                }
+                blocks.draw("toml", &text.into(), cx)(0)
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(colors, [(0..8, Kind::Comment.color())], "{written:?}, {drawn_still}");
+    }
 }
 
 // In the side panel, which is not drawn again with the rest of the window.
