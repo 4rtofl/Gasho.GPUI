@@ -32,13 +32,11 @@ use gpui::{
 use super::super::conversation_pick::TextPicks;
 use super::super::detail::markdown_body_among;
 use super::super::files_panel::{LINE_HEIGHT, Lines, TEXT_SIZE, follow_pick, sideways};
-use super::super::focus_ring::key_pressed_last;
 use super::super::fonts::is_cjk;
 use super::super::lazy_rows::lazy_rows;
 use super::super::pick_text::Pick;
 use super::super::rich_text::{Inlines, Piece, rich_text};
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
-use super::super::tab_stops::reveal;
 use super::super::theme::{
     AMBER, AMBER_200, AMBER_300, BLUE_300, BLUE_400, CYAN_200, CYAN_300, EMERALD_300, EMERALD_400, FOREGROUND, MONO,
     MUTED_FG, RADIUS_MD, RED_300, RED_400, RED_500, SURFACE, TwText, VIOLET_300, VIOLET_400, rgb, soft,
@@ -104,8 +102,6 @@ pub(super) struct NotebookPane {
     /// The parts with a control Tab comes to, and those with a text of the picks.
     keyed: Vec<usize>,
     texts: Vec<usize>,
-    /// The control that had the keys as this was drawn last.
-    had_keys: Option<SharedString>,
     /// The control that had the keys as its part was read again, which may be there no more.
     kept: Option<SharedString>,
     /// Has the keys in the Viewer once the text is pressed, for Space to scroll it and press no button.
@@ -358,7 +354,6 @@ impl NotebookPane {
             drawn: Vec::new(),
             keyed: Vec::new(),
             texts: Vec::new(),
-            had_keys: None,
             kept: None,
             focus: cx.focus_handle(),
             picks: TextPicks::keeping_boxes(),
@@ -810,7 +805,7 @@ impl Render for NotebookPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stops = self.place.stops.clone();
         let has_keys = stops.focused_id(window);
-        let focused = has_keys.clone().filter(|id| self.place_of(id).is_some());
+        let focused = has_keys.as_deref().and_then(|id| self.place_of(id));
         // Once the keys are elsewhere, Tab does not look for it where it was: which parts have a control is seen anew.
         let left = self.kept.take_if(|kept| has_keys.as_ref() != Some(&*kept));
         if let Some(left) = &left {
@@ -828,13 +823,6 @@ impl Render for NotebookPane {
             for part in &mut self.parts {
                 part.changed = false;
             }
-        }
-        // Brought into view here, where the parts are measured, and not by what moved the keys to it.
-        let had_keys = std::mem::replace(&mut self.had_keys, focused.clone());
-        // One the mouse pressed stays under it, ringed or not.
-        if let Some(id) = focused.clone().filter(|_| focused != had_keys && key_pressed_last(cx)) {
-            let stop = stops.stop(id, cx);
-            reveal(stop.bounds(), iter::once(&self.scroll).chain(&self.place.within));
         }
         let at_end = self.make_room();
         self.read_pictures(cx);
@@ -854,7 +842,7 @@ impl Render for NotebookPane {
         let near = self.around(DRAWN).filter(|_| !picking_all && !again && left.is_none());
         self.drew_all = near.is_none();
         self.drawn = match near {
-            Some(near) => self.to_draw(near, focused.and_then(|id| self.place_of(&id))),
+            Some(near) => self.to_draw(near, focused),
             None => iter::once(0..count).filter(|all| !all.is_empty()).collect(),
         };
         let room = |parts: Range<usize>| {
@@ -876,9 +864,16 @@ impl Render for NotebookPane {
             parts
         });
         if self.drew_all {
-            // Their controls have been made with them.
-            let ids = stops.ids();
-            self.keyed = in_order(ids.iter().filter_map(|id| self.place_of(id)));
+            // Their controls have been made with them. Tab brings the one it comes to into view.
+            let ids = stops.ids().into_iter();
+            let keyed: Vec<_> = ids.filter_map(|id| Some((self.place_of(&id)?, id))).collect();
+            self.keyed = in_order(keyed.iter().map(|&(i, _)| i));
+            for (_, id) in keyed {
+                match &self.place.within {
+                    Some(panel) => stops.stop_in_each(id, [&self.scroll, panel], cx),
+                    None => stops.stop_in(id, &self.scroll, cx),
+                };
+            }
         }
         let column = Column {
             parts: parts.unwrap_or_default(),
