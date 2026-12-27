@@ -2832,7 +2832,10 @@ mod window {
             root.update(cx, read);
             redraw(&root, cx);
             assert!(!drawn(cx, "file-viewer"), "read again, it opens nothing");
-            click(&root, cx, "panel-file-viewer");
+            cx.update(|window, _| window.activate_window());
+            tab_until(&root, cx, |at| at == "files:panel-file-viewer");
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
             assert!(drawn(cx, "file-viewer-place 1 / 3"), "the panel has the way back to it");
             close(&root, cx);
             asked("text");
