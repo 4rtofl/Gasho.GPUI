@@ -551,6 +551,39 @@ fn the_keys_come_to_the_buttons_under_an_image_and_press_them() {
     pressed(&root, cx, "files");
 }
 
+// 4rtofl/Gasho.Epic#1847: an image open over the window occludes it, and the element the window draws first hears nothing
+// of what is pressed there.
+#[test]
+fn a_button_under_an_image_pressed_with_the_pointer_leaves_no_ring() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, true, vec![gif]);
+    cx.update(|window, _| window.activate_window());
+
+    let pressed = |root: &Entity<Root>, cx: &mut VisualTestContext, of: &str| {
+        tab_to(root, cx, &format!("{of}:frame-next"));
+        assert!(ringed(root, cx), "{of}: Tab brought the focus there");
+        press(cx, "frame-toggle");
+        assert!(!ringed(root, cx), "{of}: another pressed with the pointer");
+    };
+
+    open_viewer(&root, cx, &[path]);
+    pressed(&root, cx, "viewer");
+    root.update(cx, |root, cx| root.close_viewer(cx));
+    redraw(&root, cx);
+
+    root.update(cx, |root, cx| root.open_attached_image(path.into(), "a.gif".into(), cx));
+    redraw(&root, cx);
+    redraw(&root, cx);
+    pressed(&root, cx, "viewer");
+    root.update(cx, |root, cx| root.close_viewer(cx));
+    redraw(&root, cx);
+
+    read_in_panel(&root, cx, &super::super::tests::gif(&[10, 20, 30]));
+    pressed(&root, cx, "files");
+}
+
 // Opened by the pointer, the viewer gives its first button the focus with no ring: Space plays the image all the same,
 // after another of its keys too.
 #[test]
