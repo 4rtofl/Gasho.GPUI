@@ -1161,6 +1161,11 @@ fn a_vp9_picture_tells_which_colors_it_was_made_with() {
     assert_eq!(key(1, 0), Some((Some(false), false)), "BT.601");
     assert_eq!(key(2, 1), Some((Some(true), true)), "BT.709");
     assert_eq!(
+        key(7, 0),
+        Some((Some(true), true)),
+        "what is made of green, blue and red"
+    );
+    assert_eq!(
         vp9::colors(&[0x86, 0x49, 0x83, 0x42, 0x40, 0]),
         None,
         "it goes on from another"
@@ -1767,7 +1772,7 @@ mod window {
         let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
         click(&root, cx, "player-play");
         let (mut near, mut far) = (0, 0);
-        for wide in (400_u16..=640).step_by(8) {
+        for wide in (320_u16..=640).step_by(8) {
             cx.simulate_resize(size(px(f32::from(wide)), px(600.)));
             redraw(&root, cx);
             let within = cx.debug_bounds("file-viewer-video").expect("it is drawn").size;

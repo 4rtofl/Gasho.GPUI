@@ -31,8 +31,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, Keystroke, MouseMoveEvent, ObjectFit, SharedString,
-    Stateful, Task, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
+    AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, ImageId, Keystroke, MouseMoveEvent, ObjectFit,
+    SharedString, Stateful, Task, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use self::messages::Facts;
@@ -112,8 +112,9 @@ pub(super) struct VideoPane {
     /// Why it cannot be read any more, and why it plays without its sound.
     failed: Option<SharedString>,
     mute: Option<SharedString>,
-    /// The size its pictures are shown at, in the screen's pixels.
+    /// The size its pictures are shown at, in the screen's pixels, and how many of them one of the window's is.
     within: Rc<Cell<(u32, u32)>>,
+    scale: Rc<Cell<f32>>,
     full: Option<FullScreen>,
     /// When its button was last pressed.
     turned: Option<Instant>,
@@ -276,7 +277,7 @@ impl Way {
 /// What of it changes on the screen as it goes on.
 #[derive(PartialEq)]
 struct Look {
-    picture: Option<f64>,
+    picture: Option<ImageId>,
     /// Where it is, in tenths of a second.
     at: u64,
     playing: bool,
@@ -381,6 +382,7 @@ impl VideoPane {
             failed: None,
             mute: None,
             within: Rc::new(Cell::new(WITHIN)),
+            scale: Rc::new(Cell::new(1.)),
             full: None,
             turned: None,
             touched: cx.background_executor().now(),
@@ -472,18 +474,32 @@ impl VideoPane {
             self.output = None;
         }
         let look = Look {
-            picture: self.shown.as_ref().map(|shown| shown.at),
+            picture: self.shown.as_ref().map(|shown| shown.image.id),
             at: (at * 10.) as u64,
             playing,
             slow: self.waits.is_some_and(|since| now.duration_since(since) >= SLOW),
             still: playing && !self.held.get() && !self.volume_held.get() && now.duration_since(self.touched) >= STILL,
             failed: self.failed.is_some(),
             mute: self.mute.is_some(),
-            corners: (self.shown.as_ref()).is_some_and(|shown| comes_to_corners(shown, self.within.get())),
+            corners: self.comes_to_corners(),
         };
         let changed = self.drawn.as_ref() != Some(&look);
         self.drawn = Some(look);
         changed
+    }
+
+    /// Whether its picture comes to the corners of the box it is shown in, or nearly.
+    fn comes_to_corners(&self) -> bool {
+        let Some(shown) = &self.shown else {
+            return false;
+        };
+        let (across, down) = self.within.get();
+        let [across, down] = [across, down].map(|side| side as f32);
+        let size = shown.image.size(0);
+        let [width, height] = [size.width.0, size.height.0].map(|side| side as f32);
+        let times = (across / width).min(down / height);
+        let beside = (across - width * times).max(down - height * times) / 2.;
+        beside < CORNER * self.scale.get()
     }
 
     /// What its process is to do next, the most urgent first.
@@ -644,7 +660,7 @@ impl VideoPane {
     /// The picture it is at, as large as there is room for it, on black: pressed, it plays and pauses.
     fn pictures(&self, slow: bool, press: &OnPress, cx: &Context<Root>) -> Stateful<Div> {
         let press = press.clone();
-        let within = self.within.clone();
+        let (within, scale) = (self.within.clone(), self.scale.clone());
         let me = cx.weak_entity();
         let corners = !self.is_full() && self.drawn.as_ref().is_some_and(|look| look.corners);
         div()
@@ -664,6 +680,7 @@ impl VideoPane {
                         let [width, height] = [bounds.size.width, bounds.size.height]
                             .map(|side| (f32::from(side) * window.scale_factor()).ceil() as u32);
                         let size = (width.max(1), height.max(1));
+                        scale.set(window.scale_factor());
                         if within.replace(size) != size {
                             cx.defer(move |cx| {
                                 me.update(cx, |this, cx| this.go_on_with_viewed_video(cx)).ok();
@@ -706,15 +723,6 @@ impl VideoPane {
                 )
             })
     }
-}
-
-/// Whether `picture` comes to the corners of the box `within` it is shown in, or nearly.
-fn comes_to_corners(picture: &Picture, within: (u32, u32)) -> bool {
-    let [across, down] = [within.0, within.1].map(|side| side as f32);
-    let size = picture.image.size(0);
-    let [width, height] = [size.width.0, size.height.0].map(|side| side as f32);
-    let times = (across / width).min(down / height);
-    (across - width * times).max(down - height * times) < 2. * CORNER
 }
 
 /// Why it does not play (`red`), or plays without its sound.
@@ -770,14 +778,18 @@ impl Root {
             .spawn(async move { opening.first(WITHIN) })
             .await;
         this.update(cx, |this, cx| {
+            let seen = this.viewer_shown();
             let Some(viewer) = this.file_viewer_of(&stop) else {
                 return;
             };
             viewer.stage = match opened {
                 Ok(opened) => {
                     let mut pane = VideoPane::new(remote, size, format, stop, opened, cx);
-                    pane.play();
-                    pane.ticking = Some(tick(cx));
+                    // Under the settings, opened meanwhile, nothing could stop it.
+                    if seen {
+                        pane.play();
+                        pane.ticking = Some(tick(cx));
+                    }
                     Stage::Video(Box::new(pane))
                 }
                 Err(why) => Stage::Said(why.opening().into()),

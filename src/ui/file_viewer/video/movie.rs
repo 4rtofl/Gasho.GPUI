@@ -270,6 +270,10 @@ impl Pictures {
                     if self.nothing > NOTHING_AFTER {
                         return Err(BROKEN.into());
                     }
+                    // VideoToolbox decodes nothing more once it was given one that needs others it was not.
+                    if sample.at < self.from {
+                        continue;
+                    }
                     if self.failed > 0 && !sample.key && self.decoder.needs_key() {
                         continue;
                     }
