@@ -14,6 +14,7 @@ use gasho_gpui::attachment::remote_file_name;
 use gasho_gpui::state::{SentFileKind, TranscriptBlock};
 use gpui::{AnyElement, Context, ObjectFit, SharedString, Task, div, img, prelude::*, px, rgba};
 
+use super::super::super::detail::{Layout, prepend_anchor, row_ids};
 use super::super::super::focus_ring::FocusRingExt;
 use super::super::super::icons::icon;
 use super::super::super::tab_stops::{BUTTON_KEYS, act};
@@ -178,7 +179,11 @@ impl Root {
 
     /// Keeps what the video at `path` was read into, unless the session was closed since, and reads the next.
     fn cover_read(&mut self, stop: &Arc<AtomicBool>, path: &str, cover: Cover, cx: &mut Context<Self>) {
-        let Some(detail) = self.detail_mut() else {
+        let Screen::Connected(live) = &mut self.screen else {
+            return;
+        };
+        let layout = Layout::of(live);
+        let Some(detail) = &mut live.detail else {
             return;
         };
         let covers = &mut detail.file_viewing.covers;
@@ -189,10 +194,14 @@ impl Root {
             covers.waiting.push(path.to_owned());
             return self.read_next_cover(cx);
         }
-        // It is not as high as its picture, or as the file it stays: the latest entries stay in view when they were.
+        // The file it stays is not as high as it was: the latest entries stay in view when they were, and else what is.
+        let as_high = matches!(cover, Cover::Read { .. });
         covers.covers.insert(path.to_owned(), cover);
         if detail.near_end() {
             detail.scroll_to_bottom();
+        } else if !as_high && detail.prepend_anchor.get().is_none() {
+            let rows = row_ids(&detail.transcript.entries, layout);
+            (detail.prepend_anchor).set(prepend_anchor(&detail.scroll, &rows, &rows, 0));
         }
         self.redraw_conversation(cx);
         self.read_next_cover(cx);

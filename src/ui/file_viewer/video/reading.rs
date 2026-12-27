@@ -115,9 +115,10 @@ pub(super) struct Reading {
 
 impl Drop for Reading {
     fn drop(&mut self) {
-        if let Some(process) = &mut self.process {
+        if let Some(mut process) = self.process.take() {
             let _ = process.kill();
-            let _ = process.wait();
+            // The window's thread may be the one that drops it.
+            std::thread::spawn(move || process.wait());
         }
     }
 }

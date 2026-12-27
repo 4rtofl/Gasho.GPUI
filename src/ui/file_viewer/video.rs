@@ -112,6 +112,8 @@ pub(super) struct VideoPane {
     /// Why it cannot be read any more, and why it plays without its sound.
     failed: Option<SharedString>,
     mute: Option<SharedString>,
+    /// It is being dragged along.
+    dragged: bool,
     /// The size its pictures are shown at, in the screen's pixels, and how many of them one of the window's is.
     within: Rc<Cell<(u32, u32)>>,
     scale: Rc<Cell<f32>>,
@@ -381,6 +383,7 @@ impl VideoPane {
             waits: None,
             failed: None,
             mute: None,
+            dragged: false,
             within: Rc::new(Cell::new(WITHIN)),
             scale: Rc::new(Cell::new(1.)),
             full: None,
@@ -468,7 +471,12 @@ impl VideoPane {
             playback.stands = false;
         }
         let playing = playback.playing;
-        self.waits = (playing && (playback.stands || playback.waits())).then(|| self.waits.unwrap_or(now));
+        let waits = if playing {
+            playback.stands || playback.waits()
+        } else {
+            self.go_to.is_some() && self.failed.is_none()
+        };
+        self.waits = waits.then(|| self.waits.unwrap_or(now));
         drop(playback);
         if !playing {
             self.output = None;
@@ -563,6 +571,7 @@ impl VideoPane {
             Done::At(picture) => {
                 // Dragged along, it is shown on the way too.
                 self.shown = picture.or(self.shown.take());
+                self.waits = None;
                 if gone == self.gone {
                     self.go_to = None;
                 }
@@ -821,11 +830,24 @@ impl Root {
                 pane.ticking = Some(tick(cx));
             }
             Press::Seek(share) => {
+                // One that could not be read is read again, once for all the way it is dragged.
+                if !pane.dragged {
+                    pane.failed = None;
+                }
+                pane.dragged = true;
                 lock(&pane.playback).drag(share * length);
                 pane.look_there();
+                pane.ticking = Some(tick(cx));
             }
-            Press::LetGo => lock(&pane.playback).let_go(),
-            Press::Skip(by) => pane.seek(at + by),
+            Press::LetGo => {
+                pane.dragged = false;
+                lock(&pane.playback).let_go();
+            }
+            Press::Skip(by) => {
+                pane.failed = None;
+                pane.seek(at + by);
+                pane.ticking = Some(tick(cx));
+            }
             Press::Volume(volume) => lock(&pane.playback).volume = volume,
             Press::Speed(speed) => lock(&pane.playback).speed = speed,
             Press::FullScreen => {
@@ -879,7 +901,7 @@ impl Root {
         true
     }
 
-    /// Goes on with the video, and draws it again where it changed: false once it does not play.
+    /// Goes on with the video, and draws it again where it changed: false once it neither plays nor waits for its picture.
     fn go_on_with_viewed_video(&mut self, cx: &mut Context<Self>) -> bool {
         let now = cx.background_executor().now();
         let Some(pane) = self.viewed_video() else {
@@ -888,11 +910,11 @@ impl Root {
         pane.look_closer();
         let changed = pane.go_on(now);
         pane.start_work(cx);
-        let playing = lock(&pane.playback).playing;
+        let goes_on = lock(&pane.playback).playing || pane.waits.is_some();
         if changed {
             self.redraw_overlays(cx);
         }
-        playing
+        goes_on
     }
 
     fn viewed_video_worked(
@@ -950,7 +972,7 @@ fn video_of(viewer: &mut FileViewer) -> Option<&mut VideoPane> {
     }
 }
 
-/// Goes on with the video of the Viewer as long as it plays.
+/// Goes on with the video of the Viewer as long as it plays, or waits for its picture.
 fn tick(cx: &mut Context<Root>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         loop {

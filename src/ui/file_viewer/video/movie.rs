@@ -88,6 +88,10 @@ pub(super) trait Decoder {
     fn needs_key(&self) -> bool {
         false
     }
+    /// It could not decode the last sample, which it may not have said.
+    fn lost(&self) -> bool {
+        false
+    }
 }
 
 /// How the pictures of a track are to be shown.
@@ -270,7 +274,11 @@ impl Pictures {
                     if self.nothing > NOTHING_AFTER {
                         return Err(BROKEN.into());
                     }
-                    // VideoToolbox decodes nothing more once it was given one that needs others it was not.
+                    if sample.key && self.decoder.lost() {
+                        self.from = sample.at - SAME;
+                    }
+                    // VideoToolbox decodes nothing more once it was given one that needs others it was not, or could not
+                    // decode.
                     if sample.at < self.from {
                         continue;
                     }

@@ -176,6 +176,8 @@ pub(super) struct Hardware {
     format: Held,
     /// Made again once the OS takes it back, as when the computer sleeps.
     session: Option<Session>,
+    /// Nothing came of the last sample: each has its picture as it is decoded.
+    lost: bool,
 }
 
 struct Session {
@@ -214,6 +216,7 @@ impl Hardware {
         Ok(Self {
             format,
             session: Some(session),
+            lost: false,
         })
     }
 }
@@ -293,12 +296,14 @@ impl Session {
 
 impl Decoder for Hardware {
     fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+        self.lost = true;
         if self.session.is_none() {
             self.session = Some(Session::new(&self.format)?);
         }
         let made = (self.session.as_ref()).map_or(Ok(Vec::new()), |session| session.decode(&self.format, sample));
         match made {
             Ok(made) => {
+                self.lost = made.is_empty();
                 decoded.extend(made);
                 Ok(())
             }
@@ -320,6 +325,10 @@ impl Decoder for Hardware {
     // The session it goes on with is a new one.
     fn needs_key(&self) -> bool {
         true
+    }
+
+    fn lost(&self) -> bool {
+        self.lost
     }
 }
 

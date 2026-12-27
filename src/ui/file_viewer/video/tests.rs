@@ -1085,6 +1085,10 @@ impl Decoder for Open {
     fn reset(&mut self) -> Result<(), String> {
         Ok(())
     }
+
+    fn lost(&self) -> bool {
+        self.lost
+    }
 }
 
 #[test]
