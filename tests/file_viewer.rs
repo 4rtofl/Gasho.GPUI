@@ -423,18 +423,30 @@ fn what_is_in_a_docx_is_drawn_on_pages_in_its_order() {
 #[test]
 fn a_docx_with_numbers_in_the_names_of_its_parts_is_the_same() {
     let file = include_bytes!("fixtures/word/report.docx");
-    let mut parts = zip::ZipArchive::new(Cursor::new(&file[..])).unwrap();
-    let mut numbered = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    for at in 0..parts.len() {
-        let part = parts.by_index_raw(at).unwrap();
-        let mut name = part.name().unwrap().into_owned();
-        for own in ["document.xml", "styles.xml", "numbering.xml", "settings.xml"] {
-            name = name.replace(own, &own.replace('.', "2."));
+    let with_numbers = |parts: &[&str]| {
+        let mut file = zip::ZipArchive::new(Cursor::new(&file[..])).unwrap();
+        let mut numbered = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for at in 0..file.len() {
+            let part = file.by_index_raw(at).unwrap();
+            let mut name = part.name().unwrap().into_owned();
+            for own in parts {
+                name = name.replace(own, &own.replace('.', "2."));
+            }
+            numbered.raw_copy_file_rename(part, name).unwrap();
         }
-        numbered.raw_copy_file_rename(part, name).unwrap();
-    }
-    let numbered = numbered.finish().unwrap().into_inner();
-    let [page, same] = [&file[..], &numbered].map(|file| {
+        // One that is there under both names.
+        for name in ["word/comments.xml", "word/comments2.xml"] {
+            numbered
+                .start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            let none = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#;
+            numbered.write_all(none.as_bytes()).unwrap();
+        }
+        numbered.finish().unwrap().into_inner()
+    };
+    let numbered = with_numbers(&["document.xml", "styles.xml", "numbering.xml", "settings.xml"]);
+    let some = with_numbers(&["styles.xml", "numbering.xml"]);
+    let [page, same, too] = [&file[..], &numbered, &some].map(|file| {
         let (mut drawer, opened) = Drawer::open_as("docx", file);
         assert_eq!(opened["Made"].as_array().map(Vec::len), Some(2), "{opened}");
         drawer.answer();
@@ -443,6 +455,7 @@ fn a_docx_with_numbers_in_the_names_of_its_parts_is_the_same() {
         page
     });
     assert!(page == same);
+    assert!(page == too);
 }
 
 // Conditions 2 and 6. On a machine that has no Japanese font, as Linux in CI, a docx is drawn in the app's own.

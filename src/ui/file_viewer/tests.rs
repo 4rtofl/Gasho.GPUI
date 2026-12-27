@@ -446,7 +446,7 @@ mod doc {
     use docboss_model::{
         AbstractNumbering, Block, Break, Document, Drawing, Field, GroupMember, Inline, Level, Media, NumberFormat,
         NumberingInstance, NumberingRef, Paragraph, Revision, RevisionKind, Run, RunContent, RunProperties, Section,
-        SectionBreak, Table, TableCell, TableRow,
+        SectionBreak, Table, TableCell, TableRow, VerticalAlign, VerticalMerge,
     };
 
     use super::super::doc::body;
@@ -515,14 +515,27 @@ mod doc {
 
     /// The body of a doc of `items`, with a list of these levels.
     fn listed(levels: Vec<Level>, instances: Vec<NumberingInstance>, items: Vec<Paragraph>) -> String {
+        with_list(levels, instances, items.into_iter().map(Block::Paragraph).collect())
+    }
+
+    /// The body of a doc of `blocks`, with a list of these levels.
+    fn with_list(levels: Vec<Level>, instances: Vec<NumberingInstance>, blocks: Vec<Block>) -> String {
         let mut document = Document::default();
         document.numbering.abstracts = vec![AbstractNumbering { id: 7, levels }];
         document.numbering.instances = instances;
         document.sections.push(Section {
-            blocks: items.into_iter().map(Block::Paragraph).collect(),
+            blocks,
             ..Section::default()
         });
         body(&document)
+    }
+
+    /// `said` in a run of these properties.
+    fn text_of(properties: RunProperties, said: &str) -> Inline {
+        Inline::Run(Run {
+            properties,
+            content: vec![RunContent::Text(said.into())],
+        })
     }
 
     /// A table of these rows of cells, each as wide as told and with its text, on columns as wide as `grid`.
@@ -579,10 +592,13 @@ mod doc {
             (r"EQ \o(\s\up 8(株式),\s\do 3(会社))", "株式会社"),
             (" MACROBUTTON NoMacro [ここをクリック] ", "[ここをクリック]"),
             ("GOTOBUTTON 図1 図 1 を見る", "図 1 を見る"),
+            (r#" SYMBOL 183 \f "Symbol" \s 10 \h "#, "•"),
+            (r"SYMBOL 0xFC \f Wingdings", "✓"),
             // None that is drawn.
             (" PAGE ", ""),
             ("EQUAL(1)", ""),
             (" MACROBUTTON NoMacro", ""),
+            ("SYMBOL", ""),
             ("", ""),
             // Of a broken file.
             (r"EQ \o\ad(\s\up 9(とう", "とう"),
@@ -634,6 +650,30 @@ mod doc {
             said(&body),
             ["1.起票", "2.実装", "1.確認", "2.公開", "3.続き", "(5)付録", "(6)索引"]
         );
+    }
+
+    // Word shows the first of the cells alone.
+    #[test]
+    fn a_number_in_a_cell_joined_to_the_one_over_it_is_not_counted() {
+        let row = |merge: Option<VerticalMerge>| {
+            let mut cell = TableCell::default();
+            cell.properties.vertical_merge = merge;
+            cell.blocks = vec![Block::Paragraph(item(1, 0, "。"))];
+            TableRow {
+                cells: vec![cell],
+                ..TableRow::default()
+            }
+        };
+        let (first, under) = (Some(VerticalMerge::Restart), Some(VerticalMerge::Continue));
+        let table = Block::Table(Table {
+            grid: vec![1000],
+            rows: [None, first, under, None].map(row).into(),
+            ..Table::default()
+        });
+        let levels = vec![level(0, NumberFormat::Decimal, "%1")];
+        let body = with_list(levels, vec![instance(1)], vec![table]);
+        assert_eq!(said(&body), ["1。", "2。", "3。"]);
+        assert_eq!(body.matches("<w:vMerge/></w:tcPr><w:p/></w:tc>").count(), 1);
     }
 
     #[test]
@@ -729,11 +769,25 @@ mod doc {
             ("Symbol", "•", "•"),
             ("Webdings", "\u{F061}", "•"),
             ("ＭＳ 明朝", "・", "・"),
+            // Its last two digits are those of ✗ in Wingdings.
+            ("Wingdings", "・", "・"),
         ] {
             let mut level = level(0, NumberFormat::Bullet, bullet);
             level.run.fonts.ascii = Some(font.into());
             let body = listed(vec![level], vec![instance(1)], vec![item(1, 0, "")]);
             assert_eq!(said(&body), [drawn], "{bullet:?} of {font}");
+        }
+        // Before Word 97 they were at the places of letters. That one is typed in Japanese, in the font for that.
+        for (font, text, drawn) in [
+            ("Symbol", "m", "μ"),
+            ("Symbol", "a×b", "α×β"),
+            ("Wingdings", "\u{FC}", "✓"),
+            ("ＭＳ 明朝", "m", "m"),
+        ] {
+            let mut properties = RunProperties::default();
+            properties.fonts.ascii = Some(font.into());
+            let body = body_of(vec![vec![paragraph(vec![text_of(properties, text)])]]);
+            assert_eq!(said(&body), [drawn], "{text} of {font}");
         }
         // No number, but what is written in its place.
         let body = listed(
@@ -742,6 +796,32 @@ mod doc {
             vec![item(1, 0, "火気厳禁")],
         );
         assert_eq!(said(&body), ["注）火気厳禁"]);
+    }
+
+    #[test]
+    fn a_word_with_its_ruby_does_not_look_as_a_note_before_it() {
+        let note = RunProperties {
+            bold: Some(true),
+            size: Some(32),
+            strike: Some(true),
+            vertical_align: Some(VerticalAlign::Superscript),
+            ..RunProperties::default()
+        };
+        let ruby = Inline::Field(Field {
+            instruction: r"EQ \o\ad(\s\up 9(とう),東)".into(),
+            result: Vec::new(),
+        });
+        let body = body_of(vec![vec![paragraph(vec![text_of(note, "注1"), ruby])]]);
+        assert_eq!(said(&body), ["注1東(とう)"]);
+        let word = r#"<w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">東(とう)</w:t></w:r>"#;
+        assert!(body.contains(word), "{body}");
+    }
+
+    // As docboss-doc has one of Word 2.
+    #[test]
+    fn a_tab_within_a_text_is_kept() {
+        let body = body_of(vec![vec![paragraph(vec![text("品名\t金額")])]]);
+        assert_eq!(said(&body), ["品名\t金額"]);
     }
 
     #[test]
@@ -836,6 +916,18 @@ mod doc {
             1,
             "本文 is under the table"
         );
+        // docxide-pdf ends no page within a cell, and would have the two on one line.
+        let mut only = table(&[1000], &[&[(1000, "")]]);
+        if let Block::Table(table) = &mut only {
+            table.rows[0].cells[0].blocks = vec![paragraph(vec![text("前"), page(), text("後")])];
+        }
+        let body = body_of(vec![vec![only, paragraph(vec![text("表紙"), page()])]]);
+        let (cell, after) = body.split_once("</w:tbl>").unwrap();
+        assert!(
+            cell.contains("<w:br/>") && !cell.contains(r#"<w:br w:type="page"/>"#),
+            "{cell}"
+        );
+        assert!(after.contains(r#"<w:br w:type="page"/>"#), "{after}");
     }
 }
 
