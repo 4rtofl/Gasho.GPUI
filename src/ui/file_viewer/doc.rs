@@ -661,7 +661,7 @@ fn arguments(code: &str) -> (Vec<&str>, &str) {
     (parts, "")
 }
 
-/// `text` within XML, without the characters XML does not take.
+/// `text` within XML, without the characters XML does not take. docxide-pdf reads a tab as one of Word.
 fn escaped(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for character in text.chars() {
@@ -670,6 +670,7 @@ fn escaped(text: &str) -> String {
             '<' => escaped += "&lt;",
             '>' => escaped += "&gt;",
             '"' => escaped += "&quot;",
+            '\t' => escaped.push(character),
             '\0'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}' => {}
             _ => escaped.push(character),
         }
