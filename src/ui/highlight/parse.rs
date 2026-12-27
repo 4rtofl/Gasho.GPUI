@@ -155,6 +155,20 @@ static NAMES: LazyLock<[Scope; 3]> = LazyLock::new(|| {
 static YAML_COLON: LazyLock<Scope> =
     LazyLock::new(|| Scope::new("punctuation.separator.key-value.mapping.yaml").expect("a scope's name"));
 
+/// The scopes of the head of a function of Swift's, and of what it returns. Its syntax ends them with the function's
+/// body alone, and one in a protocol has none: they go on over what comes after it, comments too, in no color.
+static SWIFT_HEAD: LazyLock<[Scope; 3]> = LazyLock::new(|| {
+    [
+        "source.swift",
+        "meta.function-declaration.swift",
+        "meta.function-result.swift",
+    ]
+    .map(|name| Scope::new(name).expect("a scope's name"))
+});
+
+/// What a line that goes on with the head of a function of Swift's starts with.
+const SWIFT_HEAD_GOES_ON: [&str; 6] = ["->", "async", "rethrows", "throws", "where", "{"];
+
 /// What `text` is, in the scopes `scopes`, the outermost first.
 fn kind_of(scopes: &[Scope], text: &str) -> Option<Kind> {
     let is_in = |of: &[Scope]| scopes.iter().any(|around| of.iter().any(|of| of.is_prefix_of(*around)));
@@ -329,6 +343,13 @@ impl Reader {
     fn read(&mut self, line: &str, at: usize, pieces: &mut Vec<Piece>) -> Option<()> {
         if line.len() > LONGEST_LINE {
             return Some(());
+        }
+        let (scopes, start) = (self.scopes.as_slice(), line.trim_start());
+        if scopes.len() > 1
+            && SWIFT_HEAD.starts_with(scopes)
+            && !SWIFT_HEAD_GOES_ON.iter().any(|word| start.starts_with(word))
+        {
+            *self = Self::new(&Language::Named("swift".to_owned()), "")?;
         }
         // The syntaxes tell the end of a line by `\n` alone, and a Markdown file's code can have `\r\n`.
         let in_lf = line.strip_suffix("\r\n").map(|line| format!("{line}\n"));
