@@ -83,12 +83,12 @@ enum Shown {
     Diagram,
 }
 
-/// A block as it is drawn, with its text and what it is laid out as once it is.
-type Laid = (Shown, SharedString, Rc<Cell<Option<LayoutId>>>);
+/// A block as it is drawn, with what it is laid out as once it is.
+type Laid = (Shown, Rc<Cell<Option<LayoutId>>>);
 
 /// Where a block is under where [`held`] is drawn, as if what scrolls it were not scrolled.
 struct Place {
-    shown: (Shown, SharedString),
+    shown: Shown,
     top: Pixels,
     bottom: Pixels,
 }
@@ -322,17 +322,7 @@ pub(in crate::ui) fn render(
         &fences.laid
     };
     let layout = Rc::new(Cell::new(None));
-    let code = fence.code.clone();
-    // One of a file read again is in the same place, whatever its text is by then.
-    let place = if fence.key.starts_with(IN_PANEL) {
-        Fence {
-            code: SharedString::default(),
-            ..fence
-        }
-    } else {
-        fence
-    };
-    laid.borrow_mut().insert(place, (shown, code, layout.clone()));
+    laid.borrow_mut().insert(fence, (shown, layout.clone()));
     let block = AnchorElement {
         child: block.into_any_element(),
         layout,
@@ -429,10 +419,9 @@ fn held(
             let origin = bounds.top();
             let places: HashMap<Fence, Place> = laid
                 .into_iter()
-                .filter_map(|(fence, (shown, code, layout))| {
+                .filter_map(|(fence, (shown, layout))| {
                     let bounds = window.layout_bounds(layout.get()?);
                     let (top, bottom) = (bounds.top() - origin, bounds.bottom() - origin);
-                    let shown = (shown, code);
                     Some((fence, Place { shown, top, bottom }))
                 })
                 .collect();
@@ -467,6 +456,18 @@ fn held(
     .into_any_element()
 }
 
+/// Where the block that was `fence` is `now`, its text being another as the panel's file is read again: in its place,
+/// unless what was there is elsewhere, or what is there was.
+fn written_again<'a>(fence: &Fence, last: &HashMap<Fence, Place>, now: &'a HashMap<Fence, Place>) -> Option<&'a Place> {
+    if !fence.key.starts_with(IN_PANEL) {
+        return None;
+    }
+    let (other, place) = now.iter().find(|(other, _)| other.key == fence.key)?;
+    let is_moved =
+        now.keys().any(|other| other.code == fence.code) || last.keys().any(|fence| fence.code == other.code);
+    (!is_moved).then_some(place)
+}
+
 /// `view` is from where to where `scroll` showed it, and `glide` what the text glides by at `time`. Whether it goes on to
 /// another place.
 fn keep_in_place(
@@ -480,10 +481,12 @@ fn keep_in_place(
 ) -> bool {
     let changed: Vec<(&Place, &Place)> = last
         .iter()
-        .filter_map(|(fence, last)| Some((last, now.get(fence)?)))
-        .filter(|(last, now)| last.shown != now.shown)
+        .filter_map(|(fence, before)| match now.get(fence) {
+            Some(place) => (before.shown != place.shown).then_some((before, place)),
+            None => Some((before, written_again(fence, last, now)?)),
+        })
         .collect();
-    if at_end && changed.iter().any(|(last, _)| last.shown.0 == Shown::Asked) {
+    if at_end && changed.iter().any(|(last, _)| last.shown == Shown::Asked) {
         scroll.scroll_to_bottom();
         return false;
     }
