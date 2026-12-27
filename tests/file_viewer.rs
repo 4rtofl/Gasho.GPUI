@@ -135,6 +135,17 @@ fn the_ground_of_some_messages_or_actors_leaves_what_is_over_it_readable() {
     }
 }
 
+// Several of those tints in one another are light all the same.
+#[test]
+fn the_letters_over_tints_in_one_another_are_dark() {
+    let (open, close) = ("  rect rgb(255, 255, 255)\n".repeat(3), "  end\n".repeat(3));
+    let answer = mermaid(&format!(
+        "sequenceDiagram\n{open}    A->>B: 送る\n    B->>A: 返す\n{close}"
+    ));
+    let svg = answer["mermaid"]["svg"].as_str().unwrap_or_else(|| panic!("{answer}"));
+    assert_eq!(svg.matches("#0f172a").count(), 2, "those of the messages: {svg}");
+}
+
 // So are those of a flowchart, but over a light ground, whichever part it is of.
 #[test]
 fn the_letters_over_a_light_part_of_a_flowchart_are_dark() {
