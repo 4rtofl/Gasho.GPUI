@@ -2810,8 +2810,28 @@ mod window {
         press_and_let_go(&root, cx, "space");
         assert!(drawn(cx, "file-viewer-text"), "it is not closed");
         click(&root, cx, "file-viewer-close");
-        settle(&root, cx);
-        assert_eq!(at(&root, cx), "viewer:mail-row-1");
+        // Nor is a file closed opened again by its row.
+        for (file, opened, close) in [
+            (
+                "file-viewer-attachment notes.txt",
+                "file-viewer-text",
+                "file-viewer-close",
+            ),
+            (
+                "file-viewer-attachment shot.png",
+                "attached-viewer-stage",
+                "attached-viewer-close",
+            ),
+        ] {
+            click(&root, cx, file);
+            assert!(drawn(cx, opened));
+            click(&root, cx, close);
+            settle(&root, cx);
+            assert_eq!(at(&root, cx), "the window's", "{file}");
+            press_and_let_go(&root, cx, "space");
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer-mail") && !drawn(cx, opened), "{file}");
+        }
         click(&root, cx, "file-viewer-attachment-save shot.png");
         assert!(cx.did_prompt_for_new_path());
         assert_eq!(at(&root, cx), "viewer:mail-save-0");

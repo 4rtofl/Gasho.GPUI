@@ -290,13 +290,27 @@ fn a_mail_of_html_alone_is_read_as_its_text() {
         let words = mail("no end of the head", bytes).body;
         assert_eq!(words.split_whitespace().collect::<Vec<_>>(), ["お知らせ", "本文"]);
     }
-    // And the beginning of the body too.
-    let html = concat!(
-        "<html><head>\n<!-- <p> --><meta charset=utf-8><title>題</title>",
-        "<style>p { color: red }</style>\n<p>本文</p></html>"
-    );
-    let eml = format!("From: a@example.jp\r\nContent-Type: text/html\r\n\r\n{html}");
-    assert_eq!(mail("no body", eml.as_bytes()).body.trim(), "本文");
+    // And the beginning of the body too, whose first words may be in no tag.
+    for (html, text) in [
+        (
+            concat!(
+                "<head>\n<!-- <p> --><meta charset=utf-8><title>題</title>",
+                "<style>p { color: red }</style>\n<p>本文</p>"
+            ),
+            "本文",
+        ),
+        (
+            "<head><meta charset=utf-8><title>通知</title>\n止まりました。<br>確かめてください。",
+            "止まりました。\n確かめてください。",
+        ),
+        (
+            "<head><title>1 <br> 2</title><meta name=a content = '1 > 0'>止まりました。",
+            "止まりました。",
+        ),
+    ] {
+        let eml = format!("From: a@example.jp\r\nContent-Type: text/html\r\n\r\n<html>{html}</html>");
+        assert_eq!(mail("no body", eml.as_bytes()).body.trim(), text, "{html}");
+    }
 }
 
 // RFC 2045, 5.2: as an old mail program or a script writes one.
