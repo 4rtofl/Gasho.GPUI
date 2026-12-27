@@ -12,7 +12,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::Duration;
 
-use super::{MAX_REDIRECTS, Request, SendError, Times};
+use super::{CUT_OFF, MAX_REDIRECTS, Request, SendError, Times};
 
 #[derive(Clone)]
 pub struct Agent(ureq::Agent);
@@ -58,8 +58,17 @@ impl Request<'_> {
             Some(body) => run(&self, request.body(body.as_str())),
             None => run(&self, request.body(())),
         };
-        sent.map(Response).map_err(|e| SendError(e.to_string()))
+        sent.map(Response).map_err(|e| match e {
+            ureq::Error::Io(e) if closed(&e) => SendError(CUT_OFF.to_owned()),
+            e => SendError(e.to_string()),
+        })
     }
+}
+
+/// Whether `e` tells that the server closed the connection.
+fn closed(e: &io::Error) -> bool {
+    use io::ErrorKind::{ConnectionAborted, ConnectionReset, UnexpectedEof};
+    matches!(e.kind(), UnexpectedEof | ConnectionReset | ConnectionAborted)
 }
 
 fn run<B: ureq::AsSendBody>(
@@ -133,8 +142,8 @@ impl<R: Read> Read for Told<R> {
             let why = e.get_ref().and_then(|why| why.downcast_ref::<ureq::Error>());
             if matches!(why, Some(ureq::Error::Timeout(ureq::Timeout::PerRead))) {
                 io::Error::other("通信が途中で止まりました")
-            } else if e.kind() == io::ErrorKind::UnexpectedEof {
-                io::Error::other("通信が途中で切れました")
+            } else if closed(&e) {
+                io::Error::other(CUT_OFF)
             } else {
                 e
             }
