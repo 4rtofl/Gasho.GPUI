@@ -552,6 +552,31 @@ fn a_picture_that_is_not_of_the_shape_of_its_place_is_as_wide_as_it_is_high() {
     }
 }
 
+// rpptx opens no file with a number of more than 32 bits in it.
+#[test]
+fn a_picture_laid_side_by_side_that_is_miles_wide_is_drawn() {
+    // A pixel of it is an inch: 72,000 points across.
+    let mut wide = Vec::new();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut wide);
+    encoder.set_pixel_density(image::codecs::jpeg::PixelDensity::dpi(1));
+    let pink = RgbImage::from_pixel(1000, 1000, Rgb([255, 0, 255]));
+    encoder.encode_image(&pink).unwrap();
+    let deck = deck_after(|package| {
+        package.set_part("/ppt/media/image1.jpg", wide);
+        package
+            .content_types
+            .add_override("/ppt/media/image1.jpg", "image/jpeg");
+        let slide = "/ppt/slides/slide2.xml";
+        let id = related(package, slide, "image", "/ppt/media/image1.jpg");
+        let behind = format!(
+            r#"<p:cSld><p:bg><p:bgPr><a:blipFill><a:blip r:embed="{id}"/><a:tile tx="0" ty="0" sx="100000" sy="100000" flip="none" algn="tl"/></a:blipFill><a:effectLst/></p:bgPr></p:bg>"#
+        );
+        put(package, slide, "<p:cSld>", &behind);
+        Pictures::taken_from(package);
+    });
+    assert!(Presentation::from_bytes(&deck).is_ok());
+}
+
 #[test]
 fn a_picture_laid_side_by_side_over_more_than_a_slide_is_drawn() {
     // 48 points across.
@@ -913,7 +938,7 @@ fn a_chart_with_a_theme_of_its_own_is_in_the_colors_of_that() {
     let deck = changed(&with_chart(&pie), |package| {
         let (chart, theme) = ("/ppt/charts/chart1.xml", "/ppt/theme/themeOverride1.xml");
         let xml = r#"<a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:clrScheme name="Office"><a:dk1><a:srgbClr val="112233"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:accent1><a:srgbClr val="FF00FF"/></a:accent1></a:clrScheme></a:themeOverride>"#;
-        package.set_part(theme, xml.into());
+        package.set_part(theme, xml.as_bytes().to_vec());
         let kind = "application/vnd.openxmlformats-officedocument.themeOverride+xml";
         package.content_types.add_override(theme, kind);
         related(package, chart, "themeOverride", theme);

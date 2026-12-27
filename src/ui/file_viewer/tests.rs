@@ -605,7 +605,7 @@ fn a_slide_of_a_ppt_with_much_on_it_is_one_page_with_its_tables_in_rows() {
     let last = put(atom(4085, &[256, 0, 0, directory, 1, 7, 0]));
     let user = atom(4086, &[20, 0xE391_C05F, last]);
 
-    let deck = super::ppt::deck(&file, &user).unwrap();
+    let mut deck = super::ppt::deck(&file, &user).unwrap();
     let rows: Vec<&str> = deck.slides[0].iter().flat_map(|text| text.said.split('\r')).collect();
     assert_eq!(rows.len(), 8);
     assert_eq!(
@@ -616,8 +616,23 @@ fn a_slide_of_a_ppt_with_much_on_it_is_one_page_with_its_tables_in_rows() {
             " | 2 1 | 2 2 | 2 3 | 2 4"
         ]
     );
-    let pdf = super::powerpoint::pdf_of_deck(&deck).unwrap();
-    assert_eq!(super::pdf::sizes(&super::pdf::open(pdf).unwrap()).len(), 5);
+    let made = |deck: &super::ppt::Deck| super::powerpoint::pdf_of_deck(deck).unwrap();
+    let drawn = |pdf: Vec<u8>| {
+        let part = super::pages::Part {
+            page: 0,
+            scale: 1.,
+            x: 0,
+            y: 0,
+            width: 720,
+            height: 540,
+        };
+        super::pdf::Drawing::new(&super::pdf::open(pdf).unwrap()).draw(&part)
+    };
+    let pdf = made(&deck);
+    assert_eq!(super::pdf::sizes(&super::pdf::open(pdf.clone()).unwrap()).len(), 5);
+    // What is on the others does not make the text of the first one smaller.
+    deck.slides.truncate(1);
+    assert!(drawn(pdf) == drawn(made(&deck)));
 }
 
 /// As PowerPoint 97 saves one for PowerPoint 95 too: the streams of its own are in a folder in the file.
