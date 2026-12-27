@@ -1215,6 +1215,30 @@ mod window {
         assert!(!drawn(cx, "file-viewer"), "Esc closes the Viewer");
     }
 
+    // Space, to go on in the text, presses the button that has the focus back: it is seen to have it, as is a control of
+    // the session with nothing open over it.
+    #[test]
+    fn the_palette_closed_by_the_mouse_over_the_viewer_gives_a_button_the_keys_back_with_its_ring() {
+        let mut app = TestAppContext::single();
+        let (_hub, root, cx) = text_open(&mut app, "notes.txt", "一行");
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        tab(&root, cx, false);
+        cx.simulate_keystrokes("ctrl-k");
+        settle(&root, cx);
+        let palette = cx.debug_bounds("palette").expect("the palette is open");
+        let beside = point(palette.left() - px(20.), palette.center().y);
+        cx.simulate_click(beside, Modifiers::none());
+        settle(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+        assert_eq!(at(&root, cx), "viewer:close");
+        let ringed = cx.update(|window, cx| {
+            let focus = window.focused(cx).expect("the button has the focus");
+            focus_visible(&focus, window, cx)
+        });
+        assert!(ringed);
+    }
+
     // Condition 3.
     #[test]
     fn a_program_is_only_saved() {

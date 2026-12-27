@@ -646,7 +646,7 @@ impl Root {
         let Some(detail) = self.detail_ref().filter(|detail| detail.viewing()) else {
             return;
         };
-        if trial::viewing_file(detail) && !super::focus_ring::by_keyboard(cx) {
+        if trial::viewing_file(detail) && !super::focus_ring::key_pressed_last(cx) {
             window.focus(&self.focus, cx);
         } else {
             focus_into(window, cx, |window, _| detail.viewer_stops.focused(window));
