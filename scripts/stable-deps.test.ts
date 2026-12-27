@@ -111,6 +111,19 @@ test("gasho-gpui-ui-kit draws the Markdown with nothing of the screens", () => {
   }
 });
 
+// 4rtofl/Gasho.GPUI#1001: the dialogs are given what they say and do by the app.
+test("gasho-gpui-ui-kit draws the dialogs with nothing of the screens", () => {
+  for (const name of ["modal.rs", "confirm.rs", "enter.rs"]) {
+    const code = readFileSync(new URL(`crates/ui-kit/src/${name}`, ROOT), "utf8")
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("//"))
+      .join("\n");
+    for (const what of ["gasho_gpui::", "gasho_gpui_core", "Root", "Live", "AppStore", "ClientToHub", "CommandResult"]) {
+      assert.ok(!new RegExp(`\\b${what}`).test(code), `crates/ui-kit/src/${name} names ${what}`);
+    }
+  }
+});
+
 // Its feature test-support keeps what the tests read of what was drawn, and gives each thread colors of its own.
 test("no build of the app has gasho-gpui-ui-kit's test-support", () => {
   for (const features of [[], ["--features", "canary"]]) {
