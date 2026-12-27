@@ -17,7 +17,7 @@ pub use font::{
 pub use line::{
     Align, ForcedBreakKind, InlineItem, LayoutLine, LineBreakParams, LineItem, LineSpacing,
     NoteRef, NoteStream, TabAlign, TabLeader, TabStop, TextSegment, Underline, break_into_lines,
-    break_multilingual_into_lines, set_slide_tab_interval_pt,
+    break_multilingual_into_lines,
 };
 pub use output::{
     Color, Diagnostic, DocumentMetadata, DocumentStructure, Effect, FieldKind, FieldSource,

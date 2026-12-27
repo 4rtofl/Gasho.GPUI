@@ -1541,6 +1541,13 @@ pub(crate) fn is_unseen(ch: char) -> bool {
     )
 }
 
+/// The digit that `ch` is the tag character of, which is drawn as nothing.
+pub(crate) fn tag_digit(ch: char) -> Option<u32> {
+    ('\u{e0030}'..='\u{e0039}')
+        .contains(&ch)
+        .then(|| u32::from(ch) - 0xe0030)
+}
+
 const RESOLUTION_CACHE_MAX_ENTRIES: usize = 256;
 const COVERAGE_FALLBACK_MAX_ENTRIES: usize = 256;
 const COVERAGE_MISS_MAX_ENTRIES: usize = 4_096;
@@ -3776,9 +3783,12 @@ impl FontManager {
                 script
             };
             let level = levels[grapheme_start];
-            // A tab is alone, for the line to put what follows it at a stop.
+            // A tab is alone, for the line to put what follows it at a stop,
+            // and so is the number after it that tells where the stops are.
+            let before = &segment.text[..grapheme_start];
             let is_at_tab = segment.text[grapheme_start..].starts_with('\t')
-                || segment.text[..grapheme_start].ends_with('\t');
+                || before.ends_with('\t')
+                || before.ends_with(|ch: char| tag_digit(ch).is_some());
             if grapheme_start > start
                 && ((!legacy_shaping && (script != current_script || is_at_tab))
                     || level != current_level)

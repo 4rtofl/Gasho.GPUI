@@ -46,7 +46,7 @@ pub(super) fn edit(
 }
 
 /// `xml` after `edits`: of one in another, the outer one alone.
-fn edited(xml: &str, mut edits: Edits) -> String {
+pub(super) fn edited(xml: &str, mut edits: Edits) -> String {
     edits.sort_by_key(|(range, _)| (range.start, Reverse(range.end)));
     let mut made = String::with_capacity(xml.len());
     let mut from = 0;

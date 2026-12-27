@@ -2,12 +2,10 @@
 //!
 //! Uses a greedy algorithm with unicode-linebreak for break opportunities.
 
-use std::cell::Cell;
-
 use crate::error::{LayoutError, Result};
 use crate::font::{
     FontManager, MultilingualTextSegment, TextDirection, TextScript, explicit_direction_levels,
-    is_unseen,
+    is_unseen, tag_digit,
 };
 use crate::output::{
     Color, FieldKind, FieldSource, FontId, GroupElement, MediaId, SourceSpan, StructureId,
@@ -1233,58 +1231,89 @@ pub fn break_multilingual_into_lines(
     fm: &FontManager,
     base_direction: TextDirection,
 ) -> Result<Vec<LayoutLine>> {
-    let mut tabs = items.iter().filter_map(tab).peekable();
-    let mut lines = if tabs.peek().is_some() {
+    let is_tab = |item: &InlineItem| rich_text(item).is_some_and(|span| span.text() == "\t");
+    let tabs = items.iter().filter(|item| is_tab(item)).collect::<Vec<_>>();
+    let mut lines = if tabs.is_empty() {
+        break_into_lines(items, params, fm)?
+    } else {
+        let interval =
+            |item: &InlineItem| rich_text(item).and_then(|span| tab_interval_pt(span.text()));
+        let mut interval_pt = items
+            .iter()
+            .find_map(interval)
+            .unwrap_or(SLIDE_TAB_INTERVAL_PT);
+        // A first stop past the end of the line would leave no text beside it.
+        if params.wrap && interval_pt >= params.available_width {
+            interval_pt = params.available_width / 2.0;
+        }
         let with_tabs = items
             .iter()
-            .map(|item| match tab(item) {
-                Some(_) => InlineItem::Tab,
-                None => item.clone(),
+            .filter(|item| interval(item).is_none())
+            .map(|item| {
+                if is_tab(item) {
+                    InlineItem::Tab
+                } else {
+                    item.clone()
+                }
             })
             .collect::<Vec<_>>();
-        // A first stop past the end of the line would leave no text beside it.
-        let mut interval = SLIDE_TAB_INTERVAL_PT.get();
-        if interval >= params.available_width {
-            interval = params.available_width / 2.0;
-        }
         let params = LineBreakParams {
-            default_tab_interval_pt: interval,
+            default_tab_interval_pt: interval_pt,
             ..params.clone()
         };
         break_into_lines(&with_tabs, &params, fm)?
-    } else {
-        break_into_lines(items, params, fm)?
     };
-    // What a tab is underlined or marked with goes on to its stop.
-    for item in lines.iter_mut().flat_map(|line| &mut line.items) {
-        if let LineItem::Tab { width, leader, .. } = item
-            && let Some(tab) = tabs.next()
-        {
-            let space = fm.shape_text(tab.font_id, " ", tab.font_size)?;
+    let height = |item: &InlineItem| {
+        let (_, ascent, descent, natural, font_size) = item_metrics(item);
+        let line_gap = effective_line_gap(ascent, descent, natural);
+        compute_line_height(ascent, descent, line_gap, font_size, params)
+    };
+    let has_text = |line: &LayoutLine| {
+        line.items
+            .iter()
+            .any(|item| matches!(item, LineItem::Text(_) | LineItem::MultilingualText(_)))
+    };
+    // What a tab is underlined or marked with goes on to its stop, and a line
+    // of tabs alone is as one with a text of theirs.
+    let mut its_tabs = tabs.iter();
+    for line in &mut lines {
+        let mut tabs_height = has_text(line).then_some(line.height);
+        for item in &mut line.items {
+            let LineItem::Tab { width, leader, .. } = item else {
+                continue;
+            };
+            let Some((item, span)) = its_tabs
+                .next()
+                .and_then(|item| Some((item, rich_text(item)?.base())))
+            else {
+                break;
+            };
+            let space = fm.shape_text(span.font_id, " ", span.font_size)?;
             *leader = (space.glyph_ids.len() == 1).then(|| TextSegment {
                 text: " ".to_owned(),
                 glyph_ids: space.glyph_ids,
                 advances: vec![*width],
                 width: *width,
-                ..tab.clone()
+                ..span.clone()
             });
+            if tabs_height.is_none() {
+                line.ascent = span.ascent;
+                line.descent = span.descent;
+                tabs_height = Some(height(item));
+            }
         }
+        line.height = tabs_height.unwrap_or(line.height);
     }
     reorder_multilingual_lines(&mut lines, base_direction, None)?;
 
     // A line without a text is as high as the text before it, or as the first.
-    let mut text_height = items.iter().find_map(|item| {
-        let (_, ascent, descent, natural, font_size) = item_metrics(item);
-        let line_gap = effective_line_gap(ascent, descent, natural);
-        matches!(item, InlineItem::Text(_) | InlineItem::MultilingualText(_))
-            .then(|| compute_line_height(ascent, descent, line_gap, font_size, params))
-    });
+    let mut text_height = items
+        .iter()
+        .find(|item| matches!(item, InlineItem::Text(_) | InlineItem::MultilingualText(_)))
+        .map(height);
     for line in &mut lines {
-        let has_text = line
-            .items
-            .iter()
-            .any(|item| matches!(item, LineItem::Text(_) | LineItem::MultilingualText(_)));
-        if has_text {
+        let is_tab = |item: &LineItem| matches!(item, LineItem::Tab { .. });
+        if has_text(line) || line.items.iter().any(is_tab) {
             text_height = Some(line.height);
         } else if let Some(height) = text_height {
             line.height = height;
@@ -1294,25 +1323,24 @@ pub fn break_multilingual_into_lines(
     Ok(lines)
 }
 
-thread_local! {
-    static SLIDE_TAB_INTERVAL_PT: Cell<f64> = const { Cell::new(72.0) };
+/// How far from each other a slide has its tab stops if nothing tells: an inch.
+const SLIDE_TAB_INTERVAL_PT: f64 = 72.0;
+
+/// How far from each other `text` tells that the tab stops are, in the tag
+/// characters for the digits of a number, in EMU. A slide has that after a tab,
+/// for the parameters of its lines do not tell.
+fn tab_interval_pt(text: &str) -> Option<f64> {
+    let digits = text.chars().map(tag_digit).collect::<Option<Vec<_>>>()?;
+    let interval = digits
+        .iter()
+        .fold(0.0, |number, digit| number * 10.0 + f64::from(*digit));
+    (interval > 0.0).then_some(interval / 12_700.0)
 }
 
-/// Sets how far from each other the tab stops are in what this thread lays out
-/// with [`break_multilingual_into_lines`] from now on, which its caller does
-/// not tell.
-pub fn set_slide_tab_interval_pt(interval: f64) {
-    SLIDE_TAB_INTERVAL_PT.set(interval);
-}
-
-/// The text of `item` if it is a tab, which is shaped alone.
-fn tab(item: &InlineItem) -> Option<&TextSegment> {
+/// The text of `item` that is shaped by script, if it is one.
+fn rich_text(item: &InlineItem) -> Option<&MultilingualTextSegment> {
     match item {
-        InlineItem::MultilingualText(span)
-            if span.text() == "\t" && !span.uses_legacy_shaping() =>
-        {
-            Some(span.base())
-        }
+        InlineItem::MultilingualText(span) if !span.uses_legacy_shaping() => Some(span),
         _ => None,
     }
 }

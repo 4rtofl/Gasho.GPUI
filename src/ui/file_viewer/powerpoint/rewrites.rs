@@ -46,6 +46,8 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
         });
     }
     for part in slides.iter().chain(&parts_of(package, &STYLES)) {
+        let styles = styles_of(package, part);
+        let styles = parsed(&styles);
         edit(package, part, |_, xml, document| {
             let mut edits = Edits::new();
             for node in document.descendants().filter(Node::is_element) {
@@ -63,10 +65,16 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
                     "buChar" => bullet(node, &mut edits),
                     // One that is a picture.
                     "buBlip" => edits.push((node.range(), format!(r#"<{}buChar char="•"/>"#, prefix(xml, node)))),
-                    "txBody" => {
-                        numbers(xml, node, &mut edits);
-                        edits.extend(size_with_tabs(xml, node));
+                    // PowerPoint makes a text smaller as it is typed, and tells by how much: one that does not tell is as
+                    // large as it was written. rpptx would make that smaller until its place has room for it.
+                    "normAutofit"
+                        if !["fontScale", "lnSpcReduction"]
+                            .iter()
+                            .any(|its| node.has_attribute(*its)) =>
+                    {
+                        edits.push((node.range(), format!("<{}noAutofit/>", prefix(xml, node))));
                     }
+                    "txBody" => numbers(xml, node, &styles, &mut edits),
                     "p" => empty_lines(xml, node, &mut edits),
                     "r" | "fld" => run(node, &mut edits),
                     _ => {}
@@ -76,10 +84,12 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
         });
     }
     for part in &slides {
+        let styles = styles_of(package, part);
+        let styles = parsed(&styles);
         edit(package, part, |_, _, document| {
             let texts = document.descendants().filter(|node| is(*node, "t"));
             let texts = texts.filter_map(|its| its.first_child().filter(Node::is_text));
-            texts.filter_map(hyphens).collect()
+            texts.filter_map(|its| characters(its, &styles)).collect()
         });
     }
     for part in &parts_of(package, &[".main+xml"]) {
@@ -231,32 +241,77 @@ fn run(run: Node, edits: &mut Edits) {
     }
 }
 
-/// Writes `said` with 「-」 for the hyphen that ends no line, and with U+2060 after it for that to end none either: few fonts
-/// have the former.
-fn hyphens(said: Node) -> Option<(Range<usize>, String)> {
-    let its = said.text().filter(|its| its.contains('\u{2011}'))?;
-    Some((said.range(), escaped(&its.replace('\u{2011}', "-\u{2060}"))))
+/// Writes `said` with what rpptx has nothing for told in another way: 「-」 for the hyphen that ends no line, which few fonts
+/// have, with U+2060 after it for that to end none either; and after a tab, how far from each other its paragraph, or one of
+/// `styles`, has the stops. That is a number in the digits that no font draws, which the copy of oxml-layout reads.
+fn characters(said: Node, styles: &[Document]) -> Option<(Range<usize>, String)> {
+    let its = said.text().filter(|its| its.contains(['\u{2011}', '\t']))?;
+    let mut its = its.replace('\u{2011}', "-\u{2060}");
+    if its.contains('\t') {
+        let paragraph = said.ancestors().find(|its| is(*its, "p"))?;
+        let is_one = |its: &f64| (1. ..=51_206_400.).contains(its);
+        let interval = told(paragraph, styles, |its| number(its, "defTabSz").filter(is_one));
+        let digits = format!("{:.0}", interval.unwrap_or(914_400.));
+        let digits = digits
+            .chars()
+            .filter_map(|its| char::from_u32(0xE_0000 + u32::from(its)));
+        its = its.replace('\t', &String::from_iter(['\t'].into_iter().chain(digits)));
+    }
+    Some((said.range(), escaped(&its)))
 }
 
-/// How far from each other the tab stops of the deck in `package` are, in points: at each inch unless it tells.
-pub(super) fn tab_interval(package: &OpcPackage) -> f64 {
-    let parts = parts_of(package, &[".main+xml"]);
-    let its = parts.iter().find_map(|part| {
-        let xml = text(package, part)?;
-        let document = Document::parse(&xml).ok()?;
-        document.descendants().find_map(|node| number(node, "defTabSz"))
-    });
-    its.filter(|its| *its > 0.).map_or(72., |its| its / 12_700.)
+/// What the parts that `part` is made after say, from the closest to it on, and then the deck: a text in it may have its
+/// style from each of them.
+fn styles_of(package: &OpcPackage, part: &str) -> Vec<String> {
+    let after = from_theme(package, part).into_iter().skip(1);
+    let after = after.chain(parts_of(package, &[".main+xml"]));
+    after.filter_map(|its| text(package, &its)).collect()
 }
 
-/// Writes that the text in `body` stays of its size, if it has a tab and ends no line but at a break. rpptx makes one that
-/// does not tell its size smaller until it is as wide as its place, but not its tabs.
-fn size_with_tabs(xml: &str, body: Node) -> Option<(Range<usize>, String)> {
-    let properties = child(body, "bodyPr").filter(|its| its.attribute("wrap") == Some("none"))?;
-    let size = child(properties, "normAutofit").filter(|its| !its.has_attribute("fontScale"))?;
-    let mut texts = body.descendants().filter(|node| is(*node, "t"));
-    let has_tab = texts.any(|its| its.text().is_some_and(|its| its.contains('\t')));
-    has_tab.then(|| (size.range(), format!("<{}noAutofit/>", prefix(xml, size))))
+fn parsed(styles: &[String]) -> Vec<Document<'_>> {
+    styles.iter().filter_map(|its| Document::parse(its).ok()).collect()
+}
+
+/// The first that `its` gives of the properties that `paragraph` has: its own, those of the shape it is in, and those of
+/// `styles`.
+fn told<T>(paragraph: Node, styles: &[Document], its: impl Fn(Node) -> Option<T>) -> Option<T> {
+    let own = child(paragraph, "pPr");
+    let level = own.and_then(|its| number(its, "lvl")).unwrap_or(0.).clamp(0., 8.) + 1.;
+    let level = [format!("lvl{level:.0}pPr"), "defPPr".to_owned()];
+    let of = |style: Option<Node>| level.iter().find_map(|name| its(child(style?, name)?));
+
+    let body = paragraph.parent()?;
+    let shape = body.parent()?;
+    let place = at(shape, &["nvSpPr", "nvPr", "ph"]);
+    let of_shape = own.and_then(&its).or_else(|| of(child(body, "lstStyle")));
+    of_shape.or_else(|| {
+        styles.iter().find_map(|document| {
+            let root = document.root_element();
+            if is(root, "presentation") {
+                return of(child(root, "defaultTextStyle"));
+            }
+            let place = place?;
+            // Those of a master are not called as those of its layouts are.
+            let is_called_so = |other: Node| {
+                let names = other.attribute("idx").zip(place.attribute("idx"));
+                is(root, "sldMaster") || names.is_none_or(|(one, its)| one == its)
+            };
+            let mut places = document.descendants().filter(|other| is(*other, "ph"));
+            let other = places.find(|other| style_of(*other) == style_of(place) && is_called_so(*other));
+            let other = other.and_then(|other| other.ancestors().find(|other| is(*other, "sp")));
+            of(other.and_then(|other| at(other, &["txBody", "lstStyle"])))
+                .or_else(|| of(at(root, &["txStyles", style_of(place)])))
+        })
+    })
+}
+
+/// What a master calls the style of a text in `place`, one of those that a layout has for them.
+fn style_of(place: Node) -> &'static str {
+    match place.attribute("type") {
+        Some("title" | "ctrTitle") => "titleStyle",
+        Some("dt" | "ftr" | "sldNum") => "otherStyle",
+        _ => "bodyStyle",
+    }
 }
 
 /// Writes a space on each line of `paragraph` that a break leaves empty, in the size of that break. rpptx has such a line at
@@ -278,25 +333,19 @@ fn empty_lines(xml: &str, paragraph: Node, edits: &mut Edits) {
     // One without any text has no bullet, and is not to have that of the spaces.
     if !parts.iter().any(is_drawn) {
         let properties = child(paragraph, "pPr");
-        let attributes = properties.iter().flat_map(|its| its.attributes());
-        let attributes: Vec<&str> = attributes.map(|its| &xml[its.range()]).collect();
-        let spacing = properties.iter().flat_map(|its| its.children());
-        let spacing = spacing.filter(|its| ["lnSpc", "spcBef", "spcAft"].contains(&its.tag_name().name()));
-        let spacing: String = spacing.map(|its| &xml[its.range()]).collect();
+        let [level, spacing] = kept(xml, properties, &["lvl", "lnSpc", "spcBef", "spcAft"]);
         let at = parts[0].range().start;
         edits.push((
             properties.map_or(at..at, |its| its.range()),
-            format!(
-                "<{prefix}pPr {}>{spacing}<{prefix}buNone/></{prefix}pPr>",
-                attributes.join(" ")
-            ),
+            format!("<{prefix}pPr{level}>{spacing}<{prefix}buNone/></{prefix}pPr>"),
         ));
     }
 
+    // A bullet is as the first text after it, which a space can be. Nothing is under one or across it.
     let space = |properties: Option<Node>| {
-        let size = properties.and_then(|its| its.attribute_node("sz"));
-        let size = size.map_or("", |its| &xml[its.range()]);
-        format!("<{prefix}r><{prefix}rPr {size}/><{prefix}t> </{prefix}t></{prefix}r>")
+        let names = ["sz", "b", "i", "solidFill", "latin", "ea", "cs", "sym"];
+        let [attributes, children] = kept(xml, properties, &names);
+        format!("<{prefix}r><{prefix}rPr{attributes}>{children}</{prefix}rPr><{prefix}t> </{prefix}t></{prefix}r>")
     };
     let mut is_empty = true;
     for its in &parts {
@@ -313,6 +362,22 @@ fn empty_lines(xml: &str, paragraph: Node, edits: &mut Edits) {
         let at = end.map_or_else(|| parts[parts.len() - 1].range().end, |its| its.range().start);
         edits.push((at..at, space(end)));
     }
+}
+
+/// The attributes of `node` that are of `names`, and its children that are, as they are in `xml`.
+fn kept(xml: &str, node: Option<Node>, names: &[&str]) -> [String; 2] {
+    let mut kept = [String::new(), String::new()];
+    let Some(node) = node else {
+        return kept;
+    };
+    for its in node.attributes().filter(|its| names.contains(&its.name())) {
+        kept[0] += " ";
+        kept[0] += &xml[its.range()];
+    }
+    for its in node.children().filter(|its| names.contains(&its.tag_name().name())) {
+        kept[1] += &xml[its.range()];
+    }
+    kept
 }
 
 /// Tells that a text goes from left to right where nothing else tells which way it goes, as PowerPoint takes it to. rpptx
@@ -343,32 +408,66 @@ fn direction(xml: &str, document: &Document) -> Option<(Range<usize>, String)> {
     Some((at..at, its.to_owned()))
 }
 
-/// Writes the numbers of the paragraphs in `body` as bullets: 「①」, say. rpptx has 「1.」 for many kinds of them, counts the
-/// paragraphs without a text, which have none, and goes on from the one before where another is to be the first.
-fn numbers(xml: &str, body: Node, edits: &mut Edits) {
+/// Writes the numbers of the paragraphs in `body`, their own or those that `styles` give, as bullets: 「①」, say. rpptx has
+/// 「1.」 for many kinds of them, counts the paragraphs without a text, which have none, and goes on from the one before where
+/// another is to be the first.
+fn numbers(xml: &str, body: Node, styles: &[Document], edits: &mut Edits) {
+    /// The kind of a number and the first of its list, or that there is none, if `property` tells what is before a text.
+    fn kind(property: Node) -> Option<Option<(String, u32)>> {
+        match property.tag_name().name() {
+            "buAutoNum" => {
+                let first = number(property, "startAt").unwrap_or(1.).min(32_767.) as u32;
+                Some(Some((property.attribute("type").unwrap_or_default().to_owned(), first)))
+            }
+            "buNone" | "buChar" | "buBlip" => Some(None),
+            _ => None,
+        }
+    }
     // The kind of the last number at each level, the first of its list, and the one after it.
-    let mut last: [Option<(&str, u32, u32)>; 9] = [None; 9];
+    let mut last = <[Option<(String, u32, u32)>; 9]>::default();
     for paragraph in children(body, "p") {
-        let properties = child(paragraph, "pPr");
-        let own = properties.and_then(|its| child(its, "buAutoNum"));
+        let numbered_as = told(paragraph, styles, |its| its.children().find_map(kind)).flatten();
         let has_text = |its: Node| is(its, "t") && its.text().is_some_and(|its| !its.is_empty());
-        if own.is_some() && !paragraph.descendants().any(has_text) {
+        if numbered_as.is_some() && !paragraph.descendants().any(has_text) {
             continue;
         }
-        let level = properties.and_then(|its| number(its, "lvl")).unwrap_or(0.);
+        let level = child(paragraph, "pPr").and_then(|its| number(its, "lvl")).unwrap_or(0.);
         let level = (level as usize).min(last.len() - 1);
         last[level + 1..].fill(None);
-        last[level] = own.map(|its| {
-            let kind = its.attribute("type").unwrap_or_default();
-            let first = number(its, "startAt").unwrap_or(1.).min(32_767.) as u32;
+        last[level] = numbered_as.map(|(kind, first)| {
             let at = last[level]
-                .filter(|(of, from, _)| (*of, *from) == (kind, first))
-                .map_or(first, |(_, _, next)| next);
-            let number = format!(r#"<{}buChar char="{}"/>"#, prefix(xml, its), numbered(kind, at));
-            edits.push((its.range(), number));
+                .as_ref()
+                .filter(|(of, from, _)| (of, *from) == (&kind, first))
+                .map_or(first, |(_, _, next)| *next);
+            edits.extend(with_bullet(xml, paragraph, &numbered(&kind, at)));
             (kind, first, at + 1)
         });
     }
+}
+
+/// Writes `bullet` in the place of the number of `paragraph`, or where it would have one.
+fn with_bullet(xml: &str, paragraph: Node, bullet: &str) -> Option<(Range<usize>, String)> {
+    let prefix = prefix(xml, paragraph);
+    let bullet = format!(r#"<{prefix}buChar char="{bullet}"/>"#);
+    let Some(properties) = child(paragraph, "pPr") else {
+        let at = paragraph.first_element_child()?.range().start;
+        return Some((at..at, format!("<{prefix}pPr>{bullet}</{prefix}pPr>")));
+    };
+    if let Some(its) = child(properties, "buAutoNum") {
+        return Some((its.range(), bullet));
+    }
+    let after = ["tabLst", "defRPr", "extLst"];
+    let mut children = properties.children();
+    if let Some(its) = children.find(|its| after.contains(&its.tag_name().name())) {
+        let at = its.range().start;
+        return Some((at..at, bullet));
+    }
+    let Range { start, end } = properties.range();
+    if xml[start..end].ends_with("/>") {
+        return Some((end - 2..end, format!(">{bullet}</{prefix}pPr>")));
+    }
+    let at = start + xml[start..end].rfind("</")?;
+    Some((at..at, bullet))
 }
 
 /// The number `at` of a list of `kind`.
