@@ -6,12 +6,13 @@
 //! one picked (`grid.rs`), read as they come into view (`grid/parts.rs`). The keys come to the list once, and go along
 //! it.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, KeyDownEvent, ScrollHandle, SharedString, WeakEntity, Window, div, point,
-    prelude::*, px, relative,
+    AnyElement, App, Context, Div, Entity, KeyDownEvent, Pixels, ScrollHandle, SharedString, WeakEntity, Window,
+    canvas, div, point, prelude::*, px, relative,
 };
 
 use super::super::Root;
@@ -51,6 +52,8 @@ pub(super) struct DatabasePane {
     keys: Keys,
     /// What the list of the tables scrolls by.
     list: ScrollHandle,
+    /// How high the list was as it was drawn last.
+    height: Rc<Cell<Pixels>>,
 }
 
 impl DatabasePane {
@@ -76,6 +79,7 @@ impl DatabasePane {
             wal,
             keys,
             list: ScrollHandle::new(),
+            height: Rc::default(),
         };
         pane.show(0, cx);
         pane
@@ -103,17 +107,6 @@ impl DatabasePane {
             _ => return None,
         };
         Some(table.min(last))
-    }
-
-    /// Scrolls the list to the table picked.
-    fn reveal(&self) {
-        let top = |table: usize| table as f64 * f64::from(LISTED);
-        let at = nearest(
-            -f64::from(self.list.offset().y),
-            top(self.shown)..top(self.shown + 1),
-            f64::from(self.list.bounds().size.height),
-        );
-        self.list.set_offset(point(px(0.), px(-at as f32)));
     }
 
     /// Shows the rows of the table `table`.
@@ -199,6 +192,18 @@ impl DatabasePane {
         });
         let (tables, table) = (self.keys.stops.get(TABLES, cx), self.keys.table(cx).focus);
         let pressed = tables.clone();
+        let (list, height, shown) = (self.list.clone(), self.height.clone(), self.shown);
+        // The table picked stays in view as the window is made lower.
+        let kept = canvas(
+            move |_, window, _| {
+                let now = list.bounds().size.height;
+                if now < height.replace(now) {
+                    reveal(&list, shown);
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        );
         div()
             .flex_1()
             .min_h_0()
@@ -220,6 +225,7 @@ impl DatabasePane {
                     .border_color(border())
                     .text_size(px(TEXT_SIZE))
                     .child(self.render_tables(cx))
+                    .child(kept.absolute().size_0())
                     .children(wal)
                     // Its ring is within the round corners of the box the list is in, which gpui does not cut it to.
                     .rounded_l(px(RADIUS_XL - 1.))
@@ -249,11 +255,9 @@ impl DatabasePane {
             .restrict_scroll_to_axis()
             .track_scroll(&self.list)
             .child(lazy_rows(tables.len(), move |rows, _, _| {
-                // The last comes to the bottom of the box where there is no room for them all.
-                let to_bottom = !wal && list.max_offset().y > px(0.);
                 rows.map(|i| {
-                    let ends = (i == 0, to_bottom && i + 1 == tables.len());
-                    table_row(&tables[i], i, i == shown, ends, &root)
+                    let ground = (i == shown).then(|| ground(i, &list, wal));
+                    table_row(&tables[i], i, ground, &root)
                 })
                 .collect()
             }))
@@ -262,9 +266,38 @@ impl DatabasePane {
     }
 }
 
-/// The table `table`, the `i`th of the list: pressed, its rows are shown. `ends`: whether it is at the top of the box the
-/// list is in, and at the bottom, whose round corners gpui does not cut its ground to.
-fn table_row(table: &DatabaseTable, i: usize, picked: bool, ends: (bool, bool), root: &WeakEntity<Root>) -> AnyElement {
+/// Scrolls `list` to the table `table`.
+fn reveal(list: &ScrollHandle, table: usize) {
+    let top = |table: usize| table as f64 * f64::from(LISTED);
+    let at = nearest(
+        -f64::from(list.offset().y),
+        top(table)..top(table + 1),
+        f64::from(list.bounds().size.height),
+    );
+    list.set_offset(point(px(0.), px(-at as f32)));
+}
+
+/// The ground of the table picked, the `i`th of `list`: as much of it as is in view, within the round corners of the box
+/// the list is in, which gpui does not cut it to. `over`: whether something is under the list in that box.
+fn ground(i: usize, list: &ScrollHandle, over: bool) -> Div {
+    let none = px(0.);
+    let above = px(i as f32 * LISTED) + list.offset().y;
+    let below = list.bounds().size.height - above - px(LISTED);
+    let round = |to_edge: Pixels| (px(RADIUS_XL - 1.) - to_edge.max(none)).max(none);
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top((-above).max(none))
+        .bottom((-below).max(none))
+        .rounded_tl(round(above))
+        .rounded_bl(if over { none } else { round(below) })
+        .bg(HIGHLIGHT())
+}
+
+/// The table `table`, the `i`th of the list, on its `ground` while it is the one picked: pressed, its rows are shown.
+fn table_row(table: &DatabaseTable, i: usize, ground: Option<Div>, root: &WeakEntity<Root>) -> AnyElement {
+    let picked = ground.is_some();
     let name = SharedString::from(name_said(&table.name));
     let more = if table.broken { "以上" } else { "" };
     let count = table.rows.map(|rows| format!("{} 行{more}", with_commas(rows)));
@@ -284,10 +317,8 @@ fn table_row(table: &DatabaseTable, i: usize, picked: bool, ends: (bool, bool), 
         .px_3()
         .cursor_pointer()
         .text_color(if picked { FOREGROUND() } else { MUTED_FG() })
-        .when(picked, |b| b.bg(HIGHLIGHT()))
-        .when(ends.0, |b| b.rounded_tl(px(RADIUS_XL - 1.)))
-        .when(ends.1, |b| b.rounded_bl(px(RADIUS_XL - 1.)))
         .hover_now(|b| b.text_color(FOREGROUND()))
+        .children(ground)
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| {
             div()
@@ -321,7 +352,7 @@ impl Root {
             && let Some(table) = pane.next(&event.keystroke.key)
         {
             pane.show(table, cx);
-            pane.reveal();
+            reveal(&pane.list, table);
             // They pick a cell elsewhere in the Viewer ([`Root::viewed_table_key`]).
             cx.stop_propagation();
             cx.notify();
