@@ -1336,6 +1336,61 @@ fn a_line_ends_as_powerpoint_has_it() {
 }
 
 #[test]
+fn the_tip_of_an_arrow_is_not_as_wide_as_its_line() {
+    let across = r#"<a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom>"#;
+    // From 100 to 400 across at 100 down, and ten points wide.
+    let line = |end: &str| {
+        let line = format!(
+            r#"<a:ln w="127000"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:headEnd type="{end}"/><a:tailEnd type="{end}"/></a:ln>"#
+        );
+        changed(&with_geometry(&format!("{across}{line}")), |package| {
+            put(package, "/ppt/slides/slide2.xml", r#"cy="3810000""#, r#"cy="0""#);
+        })
+    };
+    let [white, red] = [[255; 3], [255, 0, 0]];
+    let spots = [(102, 97), (120, 108), (250, 97), (380, 108), (397, 97)];
+    let arrow = colors(line("triangle"), 1, spots);
+    assert!(arrow[0] == white && arrow[4] == white, "{arrow:?}");
+    assert!(arrow[1..4].iter().all(|its| is_near(*its, red)), "{arrow:?}");
+    // A round one is around where the line ends.
+    let [before, after, out] = colors(line("oval"), 1, [(88, 100), (412, 100), (418, 100)]);
+    assert!(
+        is_near(before, red) && is_near(after, red) && out == white,
+        "{before:?} {after:?} {out:?}"
+    );
+}
+
+#[test]
+fn what_a_path_goes_around_twice_is_a_hole() {
+    let square = |near: u32, far: u32| {
+        format!(
+            r#"<a:moveTo><a:pt x="{near}" y="{near}"/></a:moveTo><a:lnTo><a:pt x="{far}" y="{near}"/></a:lnTo><a:lnTo><a:pt x="{far}" y="{far}"/></a:lnTo><a:lnTo><a:pt x="{near}" y="{far}"/></a:lnTo><a:close/>"#
+        )
+    };
+    let its = format!(
+        r#"<a:custGeom><a:avLst/><a:pathLst><a:path w="4" h="4">{}{}</a:path></a:pathLst></a:custGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+        square(0, 4),
+        square(1, 3)
+    );
+    let [side, hole] = colors(with_geometry(&its), 1, [(120, 250), (250, 250)]);
+    assert!(is_near(side, [255, 0, 0]) && hole == [255; 3], "{side:?} {hole:?}");
+
+    // Nor are two marks of a chart one path: they may be over one another.
+    let marked = r#"<c:order val="0"/><c:marker><c:symbol val="circle"/></c:marker>"#;
+    let series = series(0, [3, 5, 4]).replace(r#"<c:order val="0"/>"#, marked);
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let drawn = rewritten(&with_chart(&format!(
+        "<c:lineChart>{series}{on}</c:lineChart>{}",
+        axes(1, 2)
+    )));
+    let mut forms = drawn
+        .split("<a:pathLst>")
+        .skip(1)
+        .map(|its| its.split("</a:pathLst>").next().unwrap());
+    assert!(forms.any(|its| its.matches("<a:path ").count() == 3), "{drawn}");
+}
+
+#[test]
 fn the_gaps_between_round_dots_are_seen() {
     // Dots of ten points from 100 on, each as far from the next one as it is long.
     let across = r#"<a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom>"#;
@@ -1564,6 +1619,119 @@ fn a_slide_has_the_colors_that_its_layout_has_for_its_names() {
 }
 
 // PowerPoint writes all of these with a gradient that is chosen from its list.
+/// The deck with all that is behind the slide `at` in blue.
+fn on_blue(deck: &[u8], at: usize) -> Vec<u8> {
+    let behind =
+        r#"<p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill><a:effectLst/></p:bgPr></p:bg>"#;
+    changed(deck, |package| {
+        put(package, &format!("/ppt/slides/slide{at}.xml"), "<p:cSld>", behind);
+    })
+}
+
+#[test]
+fn what_is_behind_a_gradient_is_seen_through_it() {
+    let stop = |at: u32, alpha: u32| {
+        format!(r#"<a:gs pos="{at}"><a:srgbClr val="FF0000"><a:alpha val="{alpha}"/></a:srgbClr></a:gs>"#)
+    };
+    let stops = [stop(0, 100_000), stop(50_000, 50_000), stop(100_000, 0)].concat();
+    let gradient = |way: u32| format!(r#"<a:gradFill><a:gsLst>{stops}</a:gsLst><a:lin ang="{way}"/></a:gradFill>"#);
+    let blue = r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>"#;
+    let square = |way: u32| deck_after(|package| put(package, "/ppt/slides/slide1.xml", blue, &gradient(way)));
+    // A line from 100 to 400 across at 100 down.
+    let line = format!(
+        r#"<a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom><a:ln w="127000">{}</a:ln>"#,
+        gradient(0)
+    );
+    let line = changed(&with_geometry(&line), |package| {
+        put(package, "/ppt/slides/slide2.xml", r#"cy="3810000""#, r#"cy="0""#);
+    });
+    for (deck, slide, spots) in [
+        (square(0), 1, [(483, 120), (540, 120), (597, 120)]),
+        (square(2_700_000), 1, [(483, 63), (560, 100), (597, 177)]),
+        (line, 2, [(107, 103), (250, 97), (393, 100)]),
+    ] {
+        let [from, middle, to] = colors(on_blue(&deck, slide), slide - 1, spots);
+        assert!(from[0] > 235 && from[2] < 20, "{from:?}");
+        assert!(middle[0].abs_diff(127) < 8 && middle[2].abs_diff(127) < 8, "{middle:?}");
+        assert!(to[0] < 20 && to[2] > 235, "{to:?}");
+        assert!([from, middle, to].iter().all(|its| its[1] < 4), "white is in it");
+    }
+}
+
+#[test]
+fn nothing_is_seen_between_the_squares_that_a_fill_is_made_of() {
+    let slide = "/ppt/slides/slide1.xml";
+    let blue = r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>"#;
+    let pattern = |other: &str| {
+        format!(
+            r#"<a:pattFill prst="lgCheck"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr><a:bgClr><a:srgbClr val="{other}"/></a:bgClr></a:pattFill>"#
+        )
+    };
+    let stops = [0, 100_000].map(|at| format!(r#"<a:gs pos="{at}"><a:srgbClr val="FF0000"/></a:gs>"#));
+    let round = format!(
+        r#"<a:gradFill><a:gsLst>{}</a:gsLst><a:path path="circle"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path></a:gradFill>"#,
+        stops.concat()
+    );
+    // The square, from 480 to 600 across and from 60 to 180 down.
+    let square = |deck: Vec<u8>| -> Vec<[u8; 3]> {
+        let pixels = pixels(pdf_on_machine(&[], deck), 0);
+        let rows = pixels.chunks(960).skip(62).take(116);
+        rows.flat_map(|row| row[482..598].iter().map(|[blue, green, red, _]| [*red, *green, *blue]))
+            .collect()
+    };
+    for fill in [&round, &pattern("FF0000")] {
+        let of_shape = deck_after(|package| put(package, slide, blue, fill));
+        let behind = deck_after(|package| {
+            let behind = format!("<p:cSld><p:bg><p:bgPr>{fill}<a:effectLst/></p:bgPr></p:bg>");
+            put(package, slide, "<p:cSld>", &behind);
+            put(package, slide, blue, "<a:noFill/>");
+        });
+        for deck in [of_shape, behind] {
+            assert!(square(deck).iter().all(|its| is_near(*its, [255, 0, 0])), "{fill}");
+        }
+    }
+    // Both colors of a pattern are there.
+    let both = square(deck_after(|package| put(package, slide, blue, &pattern("0000FF"))));
+    assert!(both.iter().any(|its| its[0] > 200) && both.iter().any(|its| its[2] > 200));
+}
+
+#[test]
+fn a_shadow_is_under_its_shape_and_its_picture() {
+    let [white, green, blue] = [[255; 3], [0, 255, 0], [0, 0, 255]];
+    let deck = |blur: u32, turned: &str| {
+        // Twenty points to the right of a square from 480 to 600 across, and of a picture from 60 to 300, both from 60 to
+        // 180 down.
+        let shadow = format!(
+            r#"<a:effectLst><a:outerShdw blurRad="{blur}" dist="254000" dir="0" rotWithShape="0"><a:srgbClr val="00FF00"/></a:outerShdw></a:effectLst>"#
+        );
+        deck_after(|package| {
+            let slide = "/ppt/slides/slide1.xml";
+            put(package, slide, "<a:effectLst/>", &shadow);
+            put(
+                package,
+                slide,
+                "</a:prstGeom></p:spPr></p:pic>",
+                &format!("</a:prstGeom>{shadow}</p:spPr></p:pic>"),
+            );
+            let place = r#"<a:xfrm><a:off x="6096000" y="762000"/>"#;
+            put(package, slide, place, &place.replace("xfrm", &format!("xfrm{turned}")));
+        })
+    };
+    for turned in ["", r#" rot="5400000""#, r#" flipH="1""#] {
+        let spots = [(590, 120), (615, 120), (625, 120), (540, 190), (315, 120), (325, 120)];
+        let its = colors(deck(0, turned), 0, spots);
+        assert_eq!(its, [blue, green, white, white, green, white], "{turned}");
+
+        // Out of sight from ten points in it to ten out of it.
+        let [inside, edge, outside] = colors(deck(127_000, turned), 0, [(605, 120), (620, 120), (636, 120)]);
+        assert!(
+            is_near(inside, green) && outside == white,
+            "{turned} {inside:?} {outside:?}"
+        );
+        assert!(edge[1] > 250 && (90..165).contains(&edge[0]), "{turned} {edge:?}");
+    }
+}
+
 #[test]
 fn a_gradient_is_drawn_whichever_way_it_goes() {
     for (attributes, way, [red, blue]) in [
@@ -1575,6 +1743,12 @@ fn a_gradient_is_drawn_whichever_way_it_goes() {
         (
             r#" flip="none" rotWithShape="1""#,
             r#"<a:path path="circle"><a:fillToRect l="100000" t="100000"/></a:path><a:tileRect r="-100000" b="-100000"/>"#,
+            [(595, 175), (485, 65)],
+        ),
+        // As Google writes it.
+        (
+            "",
+            r#"<a:path path="circle"><a:fillToRect l="100%" t="100%"/></a:path><a:tileRect/>"#,
             [(595, 175), (485, 65)],
         ),
         (
@@ -1840,6 +2014,65 @@ fn a_deck_saved_as_strict_open_xml_is_opened() {
 fn a_deck_with_properties_that_cannot_be_read_is_opened() {
     let deck = deck_after(|package| add_properties(package, "<Properties/>"));
     pdf_on_machine(&[], deck);
+}
+
+// rpptx opens no file with any of these, each of which is in files that PowerPoint opens.
+#[test]
+fn a_deck_with_what_rpptx_does_not_take_is_opened() {
+    let [slide, layout, master, styles] = [
+        "slides/slide1",
+        "slideLayouts/slideLayout7",
+        "slideMasters/slideMaster1",
+        "tableStyles",
+    ]
+    .map(|its| format!("/ppt/{its}.xml"));
+    let timing = |its: &str| format!("<p:timing><p:tnLst><p:par>{its}</p:par></p:tnLst></p:timing>");
+    // As Google has it on a slide with anything that moves.
+    let of_google = timing(r#"<p:cTn dur="indefinite" nodeType="tmRoot" restart="never"/>"#);
+    // One that goes along a path.
+    let of_path = timing(
+        r#"<p:cTn id="1" dur="indefinite" nodeType="tmRoot"><p:childTnLst><p:animMotion origin="layout" path="M 0 0 L 0.2 0 E"><p:cBhvr><p:cTn id="2" dur="2000" fill="hold"/><p:tgtEl><p:spTgt spid="5"/></p:tgtEl><p:attrNameLst><p:attrName>ppt_x</p:attrName><p:attrName>ppt_y</p:attrName></p:attrNameLst></p:cBhvr></p:animMotion></p:childTnLst></p:cTn>"#,
+    );
+    let of_layout = timing(r#"<p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"/>"#);
+    let coming = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" Requires="p14"><p:transition spd="slow" p14:dur="2000"/></mc:Choice><mc:Fallback><p:transition spd="slow"/></mc:Fallback></mc:AlternateContent>"#;
+    let [end, end_of_layout] = ["</p:clrMapOvr></p:sld>", "</p:clrMapOvr></p:sldLayout>"];
+    let as_the_table = r#"def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"><a:tblStyle styleId="{5940675A-B579-460E-94D1-54222C63F5DA}" styleName="A"><a:wholeTbl><a:tcTxStyle b="def" i="def"/><a:tcStyle><a:tcBdr/></a:tcStyle></a:wholeTbl></a:tblStyle></a:tblStyleLst>"#;
+    let square = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="0000FF"/>"#;
+    let corners = [("0", "0"), ("x", "0"), ("x", "x"), ("0", "x")].map(|(x, y)| format!(r#"<a:pt x="{x}" y="{y}"/>"#));
+    let [from, to @ ..] = corners;
+    let to = to.map(|its| format!("<a:lnTo>{its}</a:lnTo>")).concat();
+    let by_formula = format!(
+        r#"<a:custGeom><a:avLst/><a:gdLst><a:gd name="x" fmla="+- 100 0 0 7"/></a:gdLst><a:pathLst><a:path w="100" h="100"><a:moveTo>{from}</a:moveTo>{to}<a:close/></a:path></a:pathLst></a:custGeom><a:solidFill><a:srgbClr val="0000FF"/>"#
+    );
+
+    let as_it_is = pixels(pdf_on_machine(&[], deck_after(|_| {})), 0);
+    for (part, from, to) in [
+        (&slide, end, format!("</p:clrMapOvr>{of_google}</p:sld>")),
+        (&slide, end, format!("</p:clrMapOvr>{coming}{of_path}</p:sld>")),
+        (
+            &layout,
+            end_of_layout,
+            format!("</p:clrMapOvr>{coming}{of_layout}</p:sldLayout>"),
+        ),
+        (
+            &styles,
+            r#"def="{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"/>"#,
+            as_the_table.to_owned(),
+        ),
+        (&slide, square, by_formula),
+    ] {
+        let deck = deck_after(|package| put(package, part, from, &to));
+        assert!(pixels(pdf_on_machine(&[], deck), 0) == as_it_is, "{to}");
+    }
+    let deck = deck_after(|package| {
+        let xml = String::from_utf8(package.get_part(&master).unwrap().to_vec()).unwrap();
+        let [from, to] = ["<p:otherStyle>", "</p:otherStyle>"].map(|its| xml.find(its).unwrap());
+        put(package, &master, &xml[from..to + "</p:otherStyle>".len()], "");
+    });
+    assert!(
+        pixels(pdf_on_machine(&[], deck), 0) == as_it_is,
+        "a style of the master"
+    );
 }
 
 // PowerPoint keeps with a diagram the shapes that it drew it with.
