@@ -1624,8 +1624,10 @@ mod tests {
         let mut parts = parts(notebook);
         let shown = parts.iter_mut().find_map(Part::picture).expect("a picture");
         let svg = SvgRenderer::new(Arc::new(()));
-        let (drawn, size) = block_on(decode(shown.picture.clone(), svg, Arc::default()))?;
-        Ok((drawn.image.frame_count(), size))
+        match block_on(decode(shown.picture.clone(), svg, Arc::default(), None))? {
+            Read::Image(drawn, size) => Ok((drawn.image.frame_count(), size)),
+            Read::Pixels(pixels) => panic!("there is no memory for {pixels}"),
+        }
     }
 
     struct Woken(AtomicBool);
@@ -1643,7 +1645,7 @@ mod tests {
         let woken = Arc::new(Woken(AtomicBool::new(false)));
         let waker = Waker::from(woken.clone());
         let take = |pixels| {
-            let taking = pin!(Taken::of(room.clone(), pixels));
+            let taking = pin!(Taken::once_left(room.clone(), pixels));
             match taking.poll(&mut task::Context::from_waker(&waker)) {
                 Poll::Ready(taken) => Some(taken),
                 Poll::Pending => None,
@@ -1660,6 +1662,46 @@ mod tests {
         assert!(take(MAX_PIXELS).is_none());
         drop(second);
         assert!(take(MAX_PIXELS).is_some());
+        // None of what did not wait to the end is left taken.
+        assert!(Taken::of(room, MAX_PIXELS).is_some());
+    }
+
+    // One far from the view that was decoded first would leave a white box in the middle of it.
+    #[test]
+    fn the_pictures_nearest_to_the_middle_of_the_view_are_kept_and_as_many_others_as_there_is_memory_for() {
+        let heights = [10., 20., 30., 40.];
+        assert_eq!(nearest(&heights, 0..4, 35.), [2, 1, 0, 3]);
+        assert_eq!(nearest(&heights, 1..4, 100.), [3, 2, 1]);
+        let half = MAX_PIXELS / 2;
+        let kept = kept_together([(2, half), (1, MAX_PIXELS), (0, half), (3, 1)].into_iter());
+        assert_eq!(kept, HashSet::from([2, 0]));
+    }
+
+    // One beside a large picture would else never be drawn: it may be as large as gpui draws any.
+    #[test]
+    fn a_small_svg_there_is_no_memory_for_says_how_little_it_takes() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="20"><rect width="9" height="9"/></svg>"#;
+        let picture = Arc::new(Picture {
+            mime: "image/svg+xml".into(),
+            data: svg.into(),
+            size: None,
+            asked: [None; 2],
+        });
+        let room: Arc<Mutex<Room>> = Arc::default();
+        let _large = Taken::of(room.clone(), MAX_PIXELS - 32 * 48);
+        let read = |known| {
+            let svg = SvgRenderer::new(Arc::new(()));
+            let reading = pin!(decode(picture.clone(), svg, room.clone(), known));
+            reading.poll(&mut task::Context::from_waker(Waker::noop()))
+        };
+        let Poll::Ready(Ok(Read::Pixels(pixels))) = read(None) else {
+            panic!("there is no memory for it");
+        };
+        assert_eq!(pixels, 32 * 48);
+        let Poll::Ready(Ok(Read::Image(drawn, size))) = read(Some(pixels)) else {
+            panic!("there is memory for it");
+        };
+        assert_eq!((drawn.taken.pixels, size), (18 * 40, (9., 20.)));
     }
 
     // Each frame would take the memory of the whole picture, and gpui goes on for ever at the end of a file cut short.
