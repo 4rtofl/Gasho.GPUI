@@ -28,9 +28,6 @@ gasho-gpui-ui-kit = { path = "crates/ui-kit" }
 gpui = "0.3.0"
 # Without `multithreaded` (its default), which is for the web alone and needs a nightly Rust.
 gpui_platform = { version = "0.3.0", default-features = false, features = ["x11", "wayland", "font-kit"] }
-# The words a double click picks in the conversation (src/ui/conversation_pick.rs), by ICU's dictionary in Chinese and
-# Japanese as Chromium's: the version and the data gpui 0.3.0 already brings in Cargo.lock (it breaks lines with it).
-icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
 # The syntaxes of a code's colors (src/ui/highlight.rs, Gasho Canary's alone): syntect with its regexes in Rust, and
 # bat's syntaxes, of which syntect itself has neither TypeScript, TOML, Kotlin nor Swift.
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"], optional = true }

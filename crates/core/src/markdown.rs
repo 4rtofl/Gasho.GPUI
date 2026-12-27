@@ -4,7 +4,7 @@
 
 //! Markdown as gasho-web draws it with react-markdown (`components/markdown.tsx`): CommonMark with GitHub's extensions
 //! (remark-gfm) and a single newline as a line break (remark-breaks). markdown-rs builds the same syntax tree as remark
-//! (both are micromark's), which [`parse`] reads into the blocks and spans `ui::markdown_view` draws.
+//! (both are micromark's), which [`parse`] reads into the blocks and spans gasho-gpui's `ui::markdown_view` draws.
 
 use std::borrow::Cow;
 use std::cell::RefCell;

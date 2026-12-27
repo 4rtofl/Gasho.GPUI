@@ -7,7 +7,7 @@
 
 use std::time::Duration;
 
-use gpui::{ClipboardItem, Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{ClipboardItem, Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
 
 use super::super::Screen;

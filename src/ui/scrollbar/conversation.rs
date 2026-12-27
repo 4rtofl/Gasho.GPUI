@@ -5,7 +5,9 @@
 //! The scrollbars of the conversation's boxes, each where gasho-web's has one: `::-webkit-scrollbar` is of every box
 //! that scrolls.
 
-use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
+use std::time::Duration;
+
+use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size};
 use serde_json::{Value, json};
 
 use super::super::parts::window_for_test;
@@ -85,13 +87,10 @@ fn has_one_down(id: &str) {
 #[track_caller]
 fn has_one_across(end: &str) {
     let bars = format!("{end}-scrollbars");
-    let id = PAINTED_ON.with_borrow(|on| {
-        (on.keys().find_map(|id| {
-            id.ends_with(&bars)
-                .then(|| id.trim_end_matches("-scrollbars").to_owned())
-        }))
-        .unwrap_or_else(|| panic!("no scrollbar on what ends with {end}: {:?}", on.keys()))
-    });
+    let painted = painted_ids();
+    let id = (painted.iter().find(|id| id.ends_with(&bars)))
+        .map(|id| id.trim_end_matches("-scrollbars").to_owned())
+        .unwrap_or_else(|| panic!("no scrollbar on what ends with {end}: {painted:?}"));
     let thumb = thumb(&id);
     assert!(
         thumb.size.height == px(6.) && thumb.size.width >= px(MIN_THUMB),

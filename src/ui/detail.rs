@@ -41,6 +41,7 @@ use std::time::Duration;
 
 use web_time::Instant;
 
+pub(super) use super::anim::place;
 use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Motion, Slots, TransitionExt, Turn};
 use super::clock::Clock;
 use super::conversation_pick::{Kind, TextPicks};
@@ -49,7 +50,7 @@ use super::focus_ring::{FocusRingExt, focus_visible, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::markdown_view::{self, COPIED_FOR, CopyCode, Look, Md, Pictures, ReadPicture, Reply};
+use super::markdown_view::{self, COPIED_FOR, CopyCode, FindPicture, Look, Md, Pictures, ReadPicture, Reply};
 use super::media::ImageState;
 use super::parts::{BoxLayers, under_tabs};
 use super::reading;
@@ -581,14 +582,6 @@ pub struct TranscriptLook<'a> {
     pub(super) ends: super::trial::ConversationEnds,
     /// How much of its top is under the header, in px: what it holds starts under that.
     pub(super) covered: f32,
-}
-
-/// A part of the transcript that goes on moving, where it is laid out.
-pub(super) fn place(motion: Motion, layer: Option<&Slots>) -> AnyElement {
-    match layer {
-        Some(layer) => motion.over(layer).into_any_element(),
-        None => motion.into_any_element(),
-    }
 }
 
 /// framer-motion's `{ duration: 0.16 }`, by which the pill of the instructions sent and the way to the latest come and
@@ -3652,7 +3645,7 @@ fn markdown_in(
     let code = |lang: &str, text: SharedString| super::trial::code_text(detail, lang, text, cx);
     markdown_view::body(
         key,
-        blocks,
+        &markdown_view::shown(blocks, None, None),
         &Md {
             scale,
             look: Look::Text,
@@ -3660,7 +3653,8 @@ fn markdown_in(
             copied: detail.copied.as_deref(),
             copy_code: copies_code(cx),
             code: &code,
-            reply: None,
+            fence: None,
+            peeks: None,
             pictures: None,
             layer: None,
             picks,
@@ -3684,16 +3678,24 @@ pub(super) fn reply_body(
     cx: &Context<Root>,
 ) -> AnyElement {
     let code = |lang: &str, text: SharedString| super::trial::code_text(detail, lang, text, cx);
-    let find = |src: &str| markdown_view::reply_picture(detail, src, files.online);
+    let find: FindPicture = &|src: &str| markdown_view::reply_picture(detail, src, files.online);
     let root = cx.weak_entity();
     let at = trial::Conversation::now();
     let read: ReadPicture = Rc::new(move |src: &str, cx: &mut App| {
         root.update(cx, |root, cx| at.on(root, |root| root.read_reply_image(src, cx)))
             .ok();
     });
+    let reply = Reply {
+        detail,
+        data_table: files.data_table,
+        github_refs: files.github_refs,
+        visual_turn: files.visual_turn,
+        wide: files.wide,
+        cx,
+    };
     markdown_view::body(
         key,
-        blocks,
+        &markdown_view::shown(blocks, reply.reading(), files.pictures.then_some(find)),
         &Md {
             scale,
             look,
@@ -3701,16 +3703,9 @@ pub(super) fn reply_body(
             copied: detail.copied.as_deref(),
             copy_code: copies_code(cx),
             code: &code,
-            reply: Some(Reply {
-                detail,
-                data_table: files.data_table,
-                github_refs: files.github_refs,
-                visual_turn: files.visual_turn,
-                wide: files.wide,
-                cx,
-            }),
+            fence: Some(&|fence, md| reply.figure(fence, md)),
+            peeks: Some(reply.peeks()),
             pictures: files.pictures.then_some(Pictures {
-                find: &find,
                 read: &read,
                 window_height: files.window_height,
             }),
