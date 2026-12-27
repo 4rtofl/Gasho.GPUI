@@ -38,7 +38,6 @@ mod dialogs;
 mod dock_panel;
 mod effects;
 mod effort_slider;
-mod enter;
 mod file_reads;
 #[cfg(all(test, target_os = "linux"))]
 mod file_reads_tests;
@@ -142,7 +141,7 @@ pub mod window_controls;
 
 pub use app_update::Back;
 pub use gasho_gpui_ui_kit::fonts;
-use gasho_gpui_ui_kit::{focus_ring, input, rich_text, tooltip};
+use gasho_gpui_ui_kit::{enter, focus_ring, input, rich_text, tooltip};
 pub use parts::Shell;
 
 /// gasho-gpui-ui-kit's moving parts, and what asks the OS for less motion.
