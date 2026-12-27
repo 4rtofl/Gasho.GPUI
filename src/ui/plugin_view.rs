@@ -1133,9 +1133,9 @@ impl Root {
         let within =
             detail.is_some() && matches!(&self.screen, Screen::Connected(live) if detail_shown(live) == detail);
         if within {
-            self.keys_over_dialogs()
+            self.keys_over_dialogs(cx)
         } else {
-            self.own_keys()
+            self.own_keys(cx)
         }
     }
 
@@ -1225,7 +1225,7 @@ impl Root {
         keyed.is_some_and(|view| view.update(cx, |view, cx| view.close_inner(cx)))
             || self.close_bubble(cx)
             || self.escape_plugin_panel(window, cx)
-            || (!self.keys_owned() && self.close_page_panel(cx))
+            || (!self.keys_owned(cx) && self.close_page_panel(cx))
     }
 
     /// What had the keys in a view is no longer drawn (a button its new tree has not): the view around it takes them.

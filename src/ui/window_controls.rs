@@ -1328,14 +1328,18 @@ mod window_tests {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
-            live.machines.list = vec![
-                serde_json::from_value(json!({
-                    "id": "m1", "name": "box", "connected": true, "sessions": [],
-                    "canAutomations": true, "automations": [{"id": "a1", "name": "ci-fix", "enabled": true}],
-                }))
-                .unwrap(),
-            ]
-            .into();
+            // Two, for the button of the first's accounts to be scrolled up to the window's top.
+            live.machines.list = ["m1", "m2"]
+                .map(|id| {
+                    serde_json::from_value(json!({
+                        "id": id, "name": id, "connected": true, "sessions": [],
+                        "canAutomations": true, "automations": [{"id": "a1", "name": "ci-fix", "enabled": true}],
+                        "canManageAccounts": true, "agents": {"claude": {"status": "loggedIn"}},
+                    }))
+                    .unwrap()
+                })
+                .to_vec()
+                .into();
             live.machines.received = true;
             let run = super::super::automations::RunRow {
                 machine: "m1".into(),

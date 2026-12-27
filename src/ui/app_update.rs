@@ -369,7 +369,7 @@ impl Root {
         let on_the_screen = match &self.screen {
             Screen::Connected(live) => {
                 live.plugin_views.written(cx)
-                    || matches!(&live.dialog, Some(Dialog::AccountAdd(d)) if d.form_written(&self.inputs, cx))
+                    || matches!(&live.dialog, Some(Dialog::AccountAdd(d, fields)) if d.form_written(fields, cx))
                     || (live.detail.as_ref())
                         .is_some_and(|detail| !detail.attachments.is_empty() || detail.answer_written(cx))
             }

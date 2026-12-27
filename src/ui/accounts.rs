@@ -38,8 +38,11 @@ use super::theme::{
 use super::{Link, Live, Root, Route, Screen, sidebar, tooltip, window_controls};
 
 pub(super) mod unified;
+mod view;
 #[cfg(all(test, target_os = "linux"))]
 mod view_tests;
+
+pub(super) use view::AccountsView;
 
 /// The agents whose accounts the list shows without unified-accounts (whose usage is read), in its order.
 const AGENTS: [&str; 2] = [CLAUDE, CODEX];
@@ -50,6 +53,7 @@ pub(super) fn unified() -> bool {
     gasho_gpui::trial::UNIFIED_ACCOUNTS
 }
 
+/// What the accounts keep and show, on their screen ([`AccountsView`]) and beside the button.
 #[derive(Default)]
 pub(super) struct Accounts {
     /// Whether the list is open beside the sidebar's アカウント button.
@@ -375,33 +379,107 @@ impl Accounts {
         }
     }
 
-    pub fn prepare_inputs(&mut self, cx: &mut Context<Root>) {
-        if !self.shown() {
-            return;
-        }
-        for (machine, agents) in &mut self.machines {
-            for (&agent, row) in agents {
-                if let Some(login) = &row.login
-                    && login.info.needs_code
-                    && row.code.is_none()
-                {
-                    let field = cx.new(|cx| {
-                        TextInput::new(false, "", Placeholder::Text("accounts-code"), cx)
-                            .small_code()
-                            .pass_tab()
-                    });
-                    let machine = machine.clone();
-                    let id = login.info.login_id.clone();
-                    let submit = cx.subscribe(&field, move |root, _, event, cx| {
-                        if matches!(event, InputEvent::Submit) {
-                            root.send_account(&machine, agent, Operation::Code(id.clone()), cx);
-                        }
-                    });
-                    cx.observe(&field, |_, _, cx| cx.notify()).detach();
-                    row.code = Some(CodeInput { field, _submit: submit });
-                }
+    /// Sends `operation` as the request `id`, unless one it waits behind is not answered yet: how long its answer is
+    /// waited for, once it is sent.
+    fn send(
+        &mut self,
+        live: &Live,
+        id: String,
+        machine: &str,
+        agent: &'static str,
+        operation: Operation,
+        cx: &App,
+    ) -> Option<Duration> {
+        let rows = self.machines.entry(machine.to_owned()).or_default();
+        if unified() {
+            if rows.values().any(|row| row.pending.is_some()) {
+                return None;
+            }
+            for row in rows.values_mut() {
+                row.notice = None;
             }
         }
+        let row = rows.entry(agent).or_default();
+        if row.pending.is_some() {
+            return None;
+        }
+
+        let request_id = id.clone();
+        let target = machine.to_owned();
+        let message = match &operation {
+            Operation::Start(_) => ClientToHub::AccountLoginStart {
+                request_id,
+                machine: target,
+                agent,
+            },
+            Operation::Code(login_id) => {
+                let field = row.code.as_ref()?;
+                let field = field.field.read(cx);
+                let code = field.text().trim();
+                if code.is_empty() || field.is_composing() {
+                    return None;
+                }
+                ClientToHub::AccountLoginCode {
+                    request_id,
+                    machine: target,
+                    login_id: login_id.clone(),
+                    code: code.to_owned(),
+                }
+            }
+            Operation::Cancel(login_id) => ClientToHub::AccountLoginCancel {
+                request_id,
+                machine: target,
+                login_id: login_id.clone(),
+            },
+            Operation::Logout { account, in_use, .. } => ClientToHub::AccountLogout {
+                request_id,
+                machine: target,
+                agent,
+                account: account.clone(),
+                force: (!in_use.is_empty()).then_some(true),
+            },
+            Operation::Switch { account, .. } => ClientToHub::AccountDefaultSet {
+                request_id,
+                machine: target,
+                agent,
+                account: account.clone(),
+            },
+            Operation::Cvp { account, enabled, .. } => ClientToHub::AccountCvpSet {
+                request_id,
+                machine: target,
+                agent,
+                account: account.clone(),
+                enabled: *enabled,
+            },
+        };
+        row.confirm = None;
+        row.notice = None;
+        row.code_error = None;
+        if let Err(error) = live.send(&message) {
+            row.notice = Some(Err(error.to_string()));
+            return None;
+        }
+        let wait = operation.timeout();
+        // The code stays in its field until it worked: a wrong one is put right and sent again.
+        row.pending = Some((id, operation));
+        Some(wait)
+    }
+
+    /// The logins shown that take a code and have no field for it yet: of which working server and agent, and their id.
+    fn codes_without_field(&self) -> Vec<(String, &'static str, String)> {
+        if !self.shown() {
+            return vec![];
+        }
+        let rows = self
+            .machines
+            .iter()
+            .flat_map(|(machine, agents)| agents.iter().map(move |(&agent, row)| (machine, agent, row)));
+        rows.filter(|(_, _, row)| row.code.is_none())
+            .filter_map(|(machine, agent, row)| {
+                let info = &row.login.as_ref()?.info;
+                info.needs_code.then(|| (machine.clone(), agent, info.login_id.clone()))
+            })
+            .collect()
     }
 }
 
@@ -524,75 +602,127 @@ fn codex_turns(machine: &MachineInfo, agent: &str) -> usize {
 }
 
 impl Root {
+    /// What the accounts keep.
+    pub(super) fn accounts_page<'a>(&self, cx: &'a App) -> &'a Accounts {
+        &self.accounts.read(cx).page
+    }
+
+    /// `change` of what the accounts keep, which by itself draws nothing again ([`Self::accounts_changed`]).
+    pub(super) fn change_accounts<T>(&self, cx: &mut App, change: impl FnOnce(&mut Accounts) -> T) -> T {
+        self.accounts.update(cx, |accounts, _| change(&mut accounts.page))
+    }
+
+    /// What the accounts keep changed, and is drawn again where it shows, if it does: on their screen, or beside the
+    /// button.
+    fn accounts_changed(&self, cx: &mut Context<Self>) {
+        let accounts = self.accounts_page(cx);
+        let (page, open) = (accounts.page, accounts.open);
+        if page {
+            self.accounts.update(cx, |_, cx| cx.notify());
+        }
+        if open {
+            self.parts.redraw_overlays(cx);
+        }
+    }
+
     pub(super) fn toggle_accounts(&mut self, cx: &mut Context<Self>) {
-        if self.accounts.open {
+        let accounts = self.accounts_page(cx);
+        if accounts.open {
             self.close_accounts(cx);
-        } else if !self.accounts.page {
-            self.accounts.open = true;
-            if let Screen::Connected(live) = &mut self.screen {
-                self.accounts.usage_read = None;
-                if self.accounts.usage_to_read(&live.machines) {
-                    live.read_account_usage(None);
-                }
-            }
+        } else if !accounts.page {
+            self.change_accounts(cx, |accounts| {
+                accounts.open = true;
+                accounts.usage_read = None;
+            });
+            self.read_accounts_usage(cx);
             cx.notify();
         }
     }
 
     pub(super) fn close_accounts(&mut self, cx: &mut Context<Self>) {
-        self.accounts.close();
+        self.change_accounts(cx, Accounts::close);
         cx.notify();
+    }
+
+    /// Asks for the usage of the accounts shown, unless it was asked for since they changed.
+    fn read_accounts_usage(&mut self, cx: &mut Context<Self>) {
+        if let Screen::Connected(live) = &mut self.screen
+            && self
+                .accounts
+                .update(cx, |accounts, _| accounts.page.usage_to_read(&live.machines))
+        {
+            live.read_account_usage(None);
+        }
+    }
+
+    /// Gives each login shown that takes a code its field, as the window is drawn.
+    pub(super) fn prepare_account_codes(&mut self, cx: &mut Context<Self>) {
+        for (machine, agent, login) in self.accounts_page(cx).codes_without_field() {
+            let field = cx.new(|cx| {
+                TextInput::new(false, "", Placeholder::Text("accounts-code"), cx)
+                    .small_code()
+                    .pass_tab()
+            });
+            let submit = cx.subscribe(&field, {
+                let machine = machine.clone();
+                move |root, _, event, cx| {
+                    if matches!(event, InputEvent::Submit) {
+                        root.send_account(&machine, agent, Operation::Code(login.clone()), cx);
+                    }
+                }
+            });
+            self.change_accounts(cx, |accounts| {
+                let row = accounts.machines.entry(machine).or_default().entry(agent).or_default();
+                row.code = Some(CodeInput { field, _submit: submit });
+            });
+        }
     }
 
     /// Follows whether the accounts' screen is shown, as the window is drawn: shown, the usage of the accounts is read,
     /// as it is as the list opens beside the button; left, what it said and asked goes.
-    pub(super) fn sync_accounts_page(&mut self) {
-        let live = match &mut self.screen {
-            Screen::Connected(live) => Some(live),
-            _ => None,
-        };
-        let page = live.as_ref().is_some_and(|live| live.route == Route::Accounts);
-        if self.accounts.page == page {
+    pub(super) fn sync_accounts_page(&mut self, cx: &mut Context<Self>) {
+        let page = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Accounts);
+        if self.accounts_page(cx).page == page {
             return;
         }
-        self.accounts.page = page;
-        match live {
-            Some(live) if page => {
+        self.change_accounts(cx, |accounts| {
+            accounts.page = page;
+            if page {
                 // The list beside the button closes: the screen has it.
-                self.accounts.open = false;
-                if self.accounts.usage_to_read(&live.machines) {
-                    live.read_account_usage(None);
-                }
+                accounts.open = false;
+            } else {
+                accounts.leave();
             }
-            _ => self.accounts.leave(),
+        });
+        if page {
+            self.read_accounts_usage(cx);
         }
     }
 
     fn confirm_account(&mut self, machine: &str, agent: &'static str, operation: Operation, cx: &mut Context<Self>) {
-        let rows = self.accounts.machines.entry(machine.to_owned()).or_default();
-        // The one list asks one thing at a time, and says what was done in one place.
-        if unified() {
-            for row in rows.values_mut() {
-                row.confirm = None;
-                row.notice = None;
+        self.change_accounts(cx, |accounts| {
+            let rows = accounts.machines.entry(machine.to_owned()).or_default();
+            // The one list asks one thing at a time, and says what was done in one place.
+            if unified() {
+                for row in rows.values_mut() {
+                    row.confirm = None;
+                    row.notice = None;
+                }
             }
-        }
-        let row = rows.entry(agent).or_default();
-        row.confirm = Some(operation);
-        row.notice = None;
-        cx.notify();
+            let row = rows.entry(agent).or_default();
+            row.confirm = Some(operation);
+            row.notice = None;
+        });
+        self.accounts_changed(cx);
     }
 
     fn dismiss_account(&mut self, machine: &str, agent: &'static str, cx: &mut Context<Self>) {
-        if let Some(row) = self
-            .accounts
-            .machines
-            .get_mut(machine)
-            .and_then(|rows| rows.get_mut(agent))
-        {
-            row.confirm = None;
-        }
-        cx.notify();
+        self.change_accounts(cx, |accounts| {
+            if let Some(row) = accounts.machines.get_mut(machine).and_then(|rows| rows.get_mut(agent)) {
+                row.confirm = None;
+            }
+        });
+        self.accounts_changed(cx);
     }
 
     fn send_account(&mut self, machine: &str, agent: &'static str, operation: Operation, cx: &mut Context<Self>) {
@@ -607,100 +737,30 @@ impl Root {
         {
             return;
         }
-        let rows = self.accounts.machines.entry(machine.to_owned()).or_default();
-        if unified() {
-            if rows.values().any(|row| row.pending.is_some()) {
-                return;
-            }
-            for row in rows.values_mut() {
-                row.notice = None;
-            }
-        }
-        let row = rows.entry(agent).or_default();
-        if row.pending.is_some() {
-            return;
-        }
-
-        let request_id = id.clone();
-        let target = machine.to_owned();
-        let message = match &operation {
-            Operation::Start(_) => ClientToHub::AccountLoginStart {
-                request_id,
-                machine: target,
-                agent,
-            },
-            Operation::Code(login_id) => {
-                let Some(field) = &row.code else { return };
-                let field = field.field.read(cx);
-                let code = field.text().trim();
-                if code.is_empty() || field.is_composing() {
-                    return;
-                }
-                ClientToHub::AccountLoginCode {
-                    request_id,
-                    machine: target,
-                    login_id: login_id.clone(),
-                    code: code.to_owned(),
-                }
-            }
-            Operation::Cancel(login_id) => ClientToHub::AccountLoginCancel {
-                request_id,
-                machine: target,
-                login_id: login_id.clone(),
-            },
-            Operation::Logout { account, in_use, .. } => ClientToHub::AccountLogout {
-                request_id,
-                machine: target,
-                agent,
-                account: account.clone(),
-                force: (!in_use.is_empty()).then_some(true),
-            },
-            Operation::Switch { account, .. } => ClientToHub::AccountDefaultSet {
-                request_id,
-                machine: target,
-                agent,
-                account: account.clone(),
-            },
-            Operation::Cvp { account, enabled, .. } => ClientToHub::AccountCvpSet {
-                request_id,
-                machine: target,
-                agent,
-                account: account.clone(),
-                enabled: *enabled,
-            },
-        };
-        row.confirm = None;
-        row.notice = None;
-        row.code_error = None;
-        match live.send(&message) {
-            Ok(()) => {
-                let wait = operation.timeout();
-                // The code stays in its field until it worked: a wrong one is put right and sent again.
-                row.pending = Some((id.clone(), operation));
-                let machine = machine.to_owned();
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(wait).await;
-                    this.update(cx, |this, cx| {
-                        if let Screen::Connected(live) = &this.screen {
-                            this.accounts.result(
-                                &live.machines.list,
-                                &machine,
-                                &id,
-                                &CommandResult {
-                                    error: Some(i18n::text("common-no-reply").into()),
-                                    ..Default::default()
-                                },
-                            );
-                            cx.notify();
-                        }
-                    })
-                    .ok();
+        let sent = self.accounts.update(cx, |accounts, cx| {
+            accounts.page.send(live, id.clone(), machine, agent, operation, cx)
+        });
+        if let Some(wait) = sent {
+            let machine = machine.to_owned();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |this, cx| {
+                    if let Screen::Connected(live) = &this.screen {
+                        let lost = CommandResult {
+                            error: Some(i18n::text("common-no-reply").into()),
+                            ..Default::default()
+                        };
+                        this.accounts.update(cx, |accounts, _| {
+                            accounts.page.result(&live.machines.list, &machine, &id, &lost);
+                        });
+                        this.accounts_changed(cx);
+                    }
                 })
-                .detach();
-            }
-            Err(error) => row.notice = Some(Err(error.to_string())),
+                .ok();
+            })
+            .detach();
         }
-        cx.notify();
+        self.accounts_changed(cx);
     }
 }
 
@@ -778,7 +838,7 @@ pub(in crate::ui) fn small_note(text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
-pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Root>) -> AnyElement {
+pub(super) fn render(root: &Root, live: &Live, accounts: &Accounts, window: &Window, cx: &Context<Root>) -> AnyElement {
     let window_size = super::touch::room(window);
     let sidebar_width = px(if root.sidebar.collapsed {
         sidebar::COLLAPSED
@@ -833,7 +893,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                         .scroll_down()
                         .px_3()
                         .pb_3()
-                        .child(panel(root, live, &root.parts.overlays_motion, cx))
+                        .child(panel(live, accounts, &root.parts.overlays_motion, cx))
                         .scrollbars(),
                 ),
         )
@@ -841,8 +901,9 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
 }
 
 /// The accounts' screen (gasho-web's `AccountsView`, `#/accounts`): the list of the popover, under its title, as a
-/// narrow window's drawer opens it. `narrow`: gasho-web's below `md`, with less room round it.
-pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<Root>) -> AnyElement {
+/// narrow window's drawer opens it. `narrow`: gasho-web's below `md`, with less room round it. Its moving parts are laid
+/// out over `layer`.
+fn render_page(live: &Live, accounts: &Accounts, narrow: bool, layer: &Slots, cx: &Context<Root>) -> AnyElement {
     div()
         .id("accounts-page")
         .size_full()
@@ -866,7 +927,7 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(i18n::text("accounts-title")),
                 )
-                .child(panel(root, live, &root.parts.root_motion, cx)),
+                .child(panel(live, accounts, layer, cx)),
         )
         .scrollbars()
         .into_any_element()
@@ -874,7 +935,7 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
 
 /// The working servers' accounts, those connected first, or why there are none (gasho-web's `AccountsPanel`): their
 /// moving parts are laid out over `layer`.
-fn panel(root: &Root, live: &Live, layer: &Slots, cx: &Context<Root>) -> Div {
+fn panel(live: &Live, accounts: &Accounts, layer: &Slots, cx: &Context<Root>) -> Div {
     let mut machines: Vec<_> = live.machines.list.iter().collect();
     machines.sort_by_key(|m| !m.connected);
     let online = matches!(live.link, Link::Online);
@@ -897,17 +958,17 @@ fn panel(root: &Root, live: &Live, layer: &Slots, cx: &Context<Root>) -> Div {
         })
         .children(machines.into_iter().map(|m| {
             if unified() {
-                unified::render_machine(root, live, m, online, layer, cx)
+                unified::render_machine(live, accounts, m, online, layer, cx)
             } else {
-                render_machine(root, live, m, online, layer, cx).into_any_element()
+                render_machine(live, accounts, m, online, layer, cx).into_any_element()
             }
         }))
 }
 
 /// A working server's accounts, by agent: each with its accounts and its own login.
 fn render_machine(
-    root: &Root,
     live: &Live,
+    accounts: &Accounts,
     m: &MachineInfo,
     online: bool,
     layer: &Slots,
@@ -972,10 +1033,10 @@ fn render_machine(
                                 m,
                                 &live.machines,
                                 agent,
-                                root.accounts.machines.get(&m.id).and_then(|a| a.get(agent)),
+                                accounts.machines.get(&m.id).and_then(|a| a.get(agent)),
                                 m.connected && online,
                                 m.can_read_account_usage,
-                                &root.accounts.stops,
+                                &accounts.stops,
                                 layer,
                                 cx,
                             )
@@ -2038,7 +2099,8 @@ mod window_tests {
                     .expect("a machine"),
                 ]
                 .into();
-                root.accounts.sync(&live.machines.list, false);
+                let list = live.machines.list.clone();
+                root.change_accounts(cx, |accounts| accounts.sync(&list, false));
             }
             root
         });
