@@ -744,6 +744,47 @@ fn a_code_block_in_two_places_is_drawn_again_in_both_for_the_colors_it_has_from_
     }
 }
 
+// In the conversation, and then in the side panel once a longer one is drawn between them.
+#[test]
+fn a_code_block_drawn_twice_in_a_frame_is_in_the_same_colors_in_both_places() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = BlockColors {
+        wait: true,
+        ..BlockColors::default()
+    };
+    let text = format!("{}# two\n# three", "a = 1\n".repeat(1000));
+    let longer = format!("{text}\n# four");
+    let draw = |text: &str, cx: &Context<Root>| blocks.draw("toml", &text.to_owned().into(), cx);
+    for text in [&longer, &text] {
+        root.update(cx, |_, cx| drop(draw(text, cx)));
+        read_step(&blocks, &longer);
+        blocks.sweep(0);
+    }
+    let colors = root.update(cx, |_, cx| {
+        let above = draw(&text, cx);
+        draw(&longer, cx);
+        let beside = draw(&text, cx);
+        [above(1000), beside(1000)]
+    });
+    let comment = [(0..5, Kind::Comment.color())];
+    assert_eq!(colors, [comment.clone(), comment]);
+}
+
+// A file of the side panel goes on, drawn without the conversation.
+#[test]
+fn a_code_block_in_view_is_read_though_it_goes_on_in_another_place() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors::default());
+    draw_block(&blocks, &root, cx, "toml", "# one\n# two");
+    blocks.sweep(0);
+    draw_block(&blocks, &root, cx, "toml", "# one\n# two\n# three");
+    cx.run_until_parked();
+    let blocks = blocks.blocks.borrow();
+    assert!(blocks.values().all(|block| block.coloring.colors.borrow().is_read()));
+}
+
 // In another session, which has a longer one out of view: on the web, it is not read.
 #[test]
 fn a_code_block_shown_again_after_one_that_starts_as_it_does_has_its_colors_at_once() {
