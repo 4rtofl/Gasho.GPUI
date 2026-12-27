@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::ansi::{self, Written};
-use super::formats::{Contents, MAX_TEXT};
+use super::formats::{Contents, MAX_TEXT, has_nul_at_start};
 
 #[cfg(test)]
 mod tests;
@@ -107,7 +107,10 @@ pub(super) struct Picture {
 }
 
 pub(super) fn read(bytes: Vec<u8>) -> Contents {
-    let Some(text) = String::from_utf8(bytes).ok().filter(|text| !text.contains('\0')) else {
+    if has_nul_at_start(&bytes) {
+        return Contents::Unknown;
+    }
+    let Ok(text) = String::from_utf8(bytes) else {
         return Contents::Unknown;
     };
     let text = match text.strip_prefix('\u{feff}') {
