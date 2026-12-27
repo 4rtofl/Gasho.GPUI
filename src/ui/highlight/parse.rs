@@ -156,7 +156,8 @@ static YAML_COLON: LazyLock<Scope> =
     LazyLock::new(|| Scope::new("punctuation.separator.key-value.mapping.yaml").expect("a scope's name"));
 
 /// The scopes of the head of a function of Swift's, and of what it returns. Its syntax ends them with the function's
-/// body alone, and one in a protocol has none: they go on over what comes after it, comments too, in no color.
+/// body alone, and one in a protocol has none: they go on over what comes after it, comments too, in no color. That is
+/// read from a start of its own.
 static SWIFT_HEAD: LazyLock<[Scope; 3]> = LazyLock::new(|| {
     [
         "source.swift",
@@ -344,13 +345,38 @@ impl Reader {
         if line.len() > LONGEST_LINE {
             return Some(());
         }
-        let (scopes, start) = (self.scopes.as_slice(), line.trim_start());
-        if scopes.len() > 1
-            && SWIFT_HEAD.starts_with(scopes)
-            && !SWIFT_HEAD_GOES_ON.iter().any(|word| start.starts_with(word))
-        {
-            *self = Self::new(&Language::Named("swift".to_owned()), "")?;
+        let start = line.trim_start();
+        if self.is_in_swift_head() && !SWIFT_HEAD_GOES_ON.iter().any(|word| start.starts_with(word)) {
+            *self = Self::of_swift()?;
         }
+        let comment = (line.match_indices('/').map(|(at, _)| at))
+            .find(|at| line[at + 1..].starts_with(['/', '*']))
+            .filter(|at| !line[..*at].trim_start().is_empty());
+        if let Some(comment) = comment
+            && (self.scopes.as_slice().first()).is_none_or(|scope| *scope == SWIFT_HEAD[0])
+        {
+            let (mut head, mut of_head) = (self.clone(), Vec::new());
+            let is_read = head.read_part(&line[..comment], at, &mut of_head).is_some();
+            if is_read && head.is_in_swift_head() {
+                *self = Self::of_swift()?;
+                pieces.extend(of_head);
+                return self.read_part(&line[comment..], at + comment, pieces);
+            }
+        }
+        self.read_part(line, at, pieces)
+    }
+
+    fn of_swift() -> Option<Self> {
+        Self::new(&Language::Named("swift".to_owned()), "")
+    }
+
+    fn is_in_swift_head(&self) -> bool {
+        let scopes = self.scopes.as_slice();
+        scopes.len() > 1 && SWIFT_HEAD.starts_with(scopes)
+    }
+
+    /// Reads `line`, or a part of one, as its syntax alone tells.
+    fn read_part(&mut self, line: &str, at: usize, pieces: &mut Vec<Piece>) -> Option<()> {
         // The syntaxes tell the end of a line by `\n` alone, and a Markdown file's code can have `\r\n`.
         let in_lf = line.strip_suffix("\r\n").map(|line| format!("{line}\n"));
         let line = in_lf.as_deref().unwrap_or(line);
