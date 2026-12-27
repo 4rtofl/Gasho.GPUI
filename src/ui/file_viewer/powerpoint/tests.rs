@@ -254,6 +254,41 @@ fn an_emoji_is_drawn_in_outlines_on_any_machine() {
     assert!(drawn("🚀") != drawn("📊"), "the same box in place of each");
 }
 
+// rpptx has one font for all of a run where its own has not all of it, and that of the emoji has no letters.
+#[test]
+fn a_character_is_drawn_in_the_font_of_its_text_whatever_is_beside_it() {
+    let [_, bold] = office::own_font(LAST_RESORT);
+    let machine = [office::renamed(&bold, "Test", false)];
+    // How dark the left of the first character is.
+    let ink = |text: &str, tells_direction: bool| -> u64 {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            let fonts = r#"<a:rPr sz="20000"><a:latin typeface="Test"/><a:ea typeface="Test"/></a:rPr>"#;
+            put(package, slide, r#"<a:rPr sz="20000"/>"#, fonts);
+            put(package, slide, "日", text);
+            // As PowerPoint does, but not everything else that makes a deck.
+            for part in ["/ppt/presentation.xml", "/ppt/slideMasters/slideMaster1.xml"] {
+                if !tells_direction {
+                    put(package, part, r#" rtl="0""#, "");
+                }
+            }
+        });
+        let pixels = pixels(pdf_on_machine(&machine, deck), 1);
+        let left = pixels.chunks(960).flat_map(|row| &row[100..200]);
+        left.map(|[_, green, ..]| u64::from(255 - green)).sum()
+    };
+    for tells_direction in [true, false] {
+        // The last one is a character with which of its forms it is to have.
+        for (text, alone) in [("A🚀", "A"), ("永🚀", "永"), ("永\u{E0100}", "永")] {
+            let [is, its] = [text, alone].map(|text| ink(text, tells_direction));
+            assert!(
+                its > 0 && is.abs_diff(its) * 50 < its,
+                "{text}, {tells_direction}: {is} {its}"
+            );
+        }
+    }
+}
+
 // python-pptx leaves a text without its language, and an Office in Japanese has Japanese for that of any text.
 #[test]
 fn a_text_is_drawn_in_a_font_that_has_it_whatever_language_it_is_said_to_be_in() {
@@ -664,6 +699,29 @@ fn a_symbol_in_a_text_is_what_powerpoint_draws() {
         ))
     };
     assert!(run("Wingdings", '\u{F0E0}') == run(LAST_RESORT, '→'));
+}
+
+#[test]
+fn a_symbol_is_apart_from_what_is_beside_it() {
+    let runs = |text: &str| -> Vec<String> {
+        let deck = deck_after(|package| put(package, "/ppt/slides/slide2.xml", "日", text));
+        let xml = rewritten(&deck);
+        let runs = xml.split(r#"<a:r><a:rPr sz="20000"/><a:t>"#).skip(1);
+        runs.map(|run| run.split_once("</a:t></a:r>").unwrap().0.to_owned())
+            .collect()
+    };
+    for (text, its) in [
+        ("🚀 Launch &amp; land", &["🚀", " Launch &amp; land"][..]),
+        ("完了✅✅です", &["完了", "✅✅", "です"]),
+        // The font of a Japanese text has these: one in the place of that has them of another width.
+        ("現状→①改善", &["現状→①改善"]),
+        ("Growth → 20%", &["Growth ", "→", " 20%"]),
+        // Each of more characters than one.
+        ("1️⃣準備", &["1️⃣", "準備"]),
+        ("家族👨‍❤️‍👨と👍🏽", &["家族", "👨‍❤️‍👨", "と", "👍🏽"]),
+    ] {
+        assert_eq!(runs(text), its);
+    }
 }
 
 /// `deck` as PowerPoint saves it as 「Strict Open XML」: as any other, but for the names of everything in it, and for how
