@@ -29,8 +29,6 @@ const MAX_NESTED: usize = 12;
 const MAX_COLUMNS: usize = 100;
 /// The most lines of a paragraph, items of a list, or blocks of a quotation in one part of a chapter ([`parted`]).
 const MAX_LINES: usize = 40;
-/// The line between two others that is left empty, which Markdown has no block for.
-const EMPTY_LINE: &str = "\u{a0}";
 
 /// What a chapter is made of, in its order.
 #[derive(Debug, Clone, PartialEq)]
@@ -295,7 +293,7 @@ impl Writer<'_> {
     /// Whether `image`, which is in `element`, is there for a letter that the fonts do not have: it is small, in a text,
     /// and said to be one; or the book calls it so.
     fn stands_for_a_letter(&mut self, image: &Element, element: &Element) -> bool {
-        if alt(image).is_empty() || image.attribute("hidden").is_some() {
+        if alt(image).is_empty() || is_hidden(image) {
             return false;
         }
         // One that is not in the fonts may have a mark after it for its form.
@@ -316,11 +314,11 @@ impl Writer<'_> {
     }
 
     fn element(&mut self, element: &Element, style: &Style) {
-        if element.attribute("hidden").is_some() {
+        if is_hidden(element) {
             return;
         }
         let name = element.name.as_str();
-        let is_box = is_box(name);
+        let is_box = is_box(name) || element.has_word("role", "tab");
         if is_box {
             self.end_line();
         }
@@ -338,7 +336,7 @@ impl Writer<'_> {
             return self.element(math, style);
         }
         match name {
-            "audio" | "head" | "iframe" | "script" | "style" | "template" | "title" | "video" => {}
+            name if is_no_text(name) => {}
             "br" => self.line_break(),
             "hr" => self.block(Block::Rule),
             "img" => self.image(element, style),
@@ -456,7 +454,7 @@ impl Writer<'_> {
         }
         self.room = self.room.saturating_sub(line.pieces.len() * BLOCK_ROOM);
         if line.is_blank() {
-            let empty = Block::Paragraph(vec![Inline::Text(EMPTY_LINE.into())]);
+            let empty = empty_line();
             let before = self.written.iter().rfind(|flow| !matches!(flow, Flow::Anchor(_)));
             if matches!(before, Some(Flow::Block(block)) if *block != empty) {
                 self.block(empty);
@@ -576,8 +574,14 @@ impl Writer<'_> {
             };
             end_line(code);
             match part.name.as_str() {
+                _ if is_hidden(part) => {}
+                name if is_no_text(name) => {}
                 "br" => code.push('\n'),
                 "rp" | "rt" => {}
+                "math" => {
+                    let (Formula::Line(formula) | Formula::Source(formula)) = math::read(part);
+                    code.push_str(&formula);
+                }
                 "img" => {
                     let (src, alt) = (part.attribute("src"), alt(part));
                     if !alt.is_empty() && src.is_some_and(|src| (self.is_letter)(src)) {
@@ -727,7 +731,7 @@ impl Writer<'_> {
         let is_reversed = ordered && element.attribute("reversed").is_some();
         let first = element.attribute("start").and_then(|start| start.trim().parse().ok());
         let mut number: u32 = first.filter(|_| ordered).unwrap_or_else(|| {
-            let is_item = |item: &&Element| item.name == "li" && item.attribute("hidden").is_none();
+            let is_item = |item: &&Element| item.name == "li" && !is_hidden(item);
             if is_reversed {
                 element.elements().filter(is_item).count() as u32
             } else {
@@ -743,7 +747,7 @@ impl Writer<'_> {
             }
             let is_none = match node {
                 Node::Text(text) => text.trim().is_empty(),
-                Node::Element(element) => element.attribute("hidden").is_some(),
+                Node::Element(element) => is_hidden(element),
             };
             if is_none {
                 continue;
@@ -829,6 +833,10 @@ impl Writer<'_> {
     fn items(&mut self, kind: Option<&str>, start: u32, mut items: Vec<ListItem>) {
         if items.is_empty() {
             return;
+        }
+        // Its number is as high as a line, also where a picture is under it.
+        for item in items.iter_mut().filter(|item| item.blocks.is_empty()) {
+            item.blocks.push(empty_line());
         }
         // The lists of the app have numbers alone: a letter, which the text may speak of, is at the start of its item.
         let label = |number: u32| kind.and_then(|kind| lettered(number, kind));
@@ -968,6 +976,32 @@ impl Writer<'_> {
             rows: mem::take(&mut table.rows).into_iter().map(whole).collect(),
         }));
     }
+}
+
+/// A line that is left empty, which Markdown has no block for.
+fn empty_line() -> Block {
+    Block::Paragraph(vec![Inline::Text("\u{a0}".into())])
+}
+
+/// Whether the page has `element` not drawn: but for what a reader opens from the text, a note or the tabs that are not
+/// open, which nothing does here.
+fn is_hidden(element: &Element) -> bool {
+    let is_none = |rule: &str| {
+        rule.split_once(':').is_some_and(|(name, value)| {
+            name.trim().eq_ignore_ascii_case("display") && value.trim().to_ascii_lowercase().starts_with("none")
+        })
+    };
+    let is_undrawn = || (element.attribute("style")).is_some_and(|style| style.split(';').any(is_none));
+    let is_opened = element.name == "aside" || element.has_word("role", "tabpanel");
+    !is_opened && (element.attribute("hidden").is_some() || is_undrawn())
+}
+
+/// Whether the element `name` has nothing that is read as a text.
+fn is_no_text(name: &str) -> bool {
+    matches!(
+        name,
+        "audio" | "head" | "iframe" | "script" | "style" | "template" | "title" | "video"
+    )
 }
 
 /// The rows of a table, as they are read.
