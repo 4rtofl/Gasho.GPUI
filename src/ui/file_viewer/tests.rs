@@ -962,6 +962,17 @@ mod window {
         let hub = hub(&[("a.zip", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            // The palette lists those Gasho started.
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true,
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+            }]))
+            .expect("a machine");
+        });
         sent(&root, cx, "/repo/a.zip");
 
         click(&root, cx, "sent-file-chip");

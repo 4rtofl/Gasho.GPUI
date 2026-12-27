@@ -5,6 +5,7 @@
 //! The plugins' panels beside a session, and their tabs of a worktree (4rtofl/Gasho.GPUI#842), in a window.
 
 use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_tree::{SessionRef, Target};
 use gasho_gpui::{config, worktree};
 
 use super::super::super::tab_stops::session_tests::press_and_let_go;
@@ -363,6 +364,39 @@ fn a_panel_a_handler_opens_under_the_viewer_leaves_it_the_keys(app: &mut TestApp
     assert!(focused(&shown(&root, cx), cx));
     press_and_let_go(&root, cx, "escape");
     assert_eq!(panel(&root, cx), SidePanel::None);
+}
+
+/// 4rtofl/Gasho.Epic#1260: a button of a plugin's, over the Viewer, that leads to the session under it, or to a panel
+/// beside that, closes the file; not one that leads to a panel the plugin does not have.
+#[gpui::test]
+fn what_a_button_over_the_viewer_leads_to_under_it_closes_the_file(app: &mut TestAppContext) {
+    let (root, cx, _sent) = screen(app, json!([placed("p", on_m1())]));
+    click(&root, "meta-plugin-p-panel", cx);
+    let s1 = SessionRef {
+        machine: "m1".into(),
+        session_id: "s1".into(),
+    };
+    let to_panel = |id: &str| Target::Panel {
+        id: id.into(),
+        params: vec![],
+    };
+    for (to, closes) in [
+        (to_panel("none"), false),
+        (Target::Session(s1), true),
+        (to_panel("more"), true),
+    ] {
+        root.update(cx, |root, cx| {
+            // Too large to be read, which no gasho-hub is asked for.
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("file-viewer").is_some());
+        let view = shown(&root, cx);
+        root.update(cx, |root, cx| root.plugin_view_said(view, &Said::Go(to.clone()), cx));
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("file-viewer").is_none(), closes, "{to:?}");
+    }
+    assert_eq!(panel(&root, cx), SidePanel::Plugin(plugin_at("more", &[])));
 }
 
 /// 4rtofl/Gasho.Epic#1260: what the panel shows may come once the person has gone on to a file: what they type would go
