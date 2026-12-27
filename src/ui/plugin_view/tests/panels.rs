@@ -11,7 +11,7 @@ use super::super::super::tab_stops::session_tests::press_and_let_go;
 use super::super::super::trail::Way;
 use super::super::super::{CLONE_QUERY, SidePanel};
 use super::super::part_tests::part;
-use super::super::typing_tests::{field, of};
+use super::super::typing_tests::{self, of};
 use super::pages::render;
 use super::*;
 
@@ -380,7 +380,12 @@ fn a_field_that_appears_under_the_viewer_leaves_it_the_keys(app: &mut TestAppCon
     redraw(&root, cx);
     assert_eq!(at(&root, cx), "viewer:close");
 
-    draws(&root, &wire, of(&[field("t", json!({"autofocus": true}))]), cx);
+    draws(
+        &root,
+        &wire,
+        of(&[typing_tests::field("t", json!({"autofocus": true}))]),
+        cx,
+    );
     redraw(&root, cx);
     assert_eq!(at(&root, cx), "viewer:close");
 }
