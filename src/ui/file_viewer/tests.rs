@@ -3421,6 +3421,9 @@ mod window {
         cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
         sent(&root, cx, "/repo/app.db");
         click(&root, cx, "sent-file-chip");
+        // Once it has faded in.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
         let picked = cx.debug_bounds("file-viewer-database-table fruit 4 行").unwrap();
         let near = |one: Pixels, other: Pixels| (one - other).abs() < px(1.);
         let boxes = painted_boxes(cx);
