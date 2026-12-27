@@ -14,12 +14,15 @@ mod charts;
 mod colors;
 mod diagrams;
 mod drawings;
+mod equations;
 mod numbers;
+mod objects;
 mod paints;
 mod pictures;
 mod rewrites;
 mod shapes;
 mod symbols;
+mod tables;
 #[cfg(test)]
 mod tests;
 mod texts;

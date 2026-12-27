@@ -211,6 +211,12 @@ rev = "ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e"
 [patch.crates-io.oxml-layout]
 path = "vendor/oxml-layout"
 
+# rpptx's `oxml-drawing` 0.16.0 as crates.io has it but for how the shapes with a name, such as clouds and curved arrows,
+# are drawn in its src/geometry.rs and src/preset_shape_data.rs, which nothing outside of it can change: docs/development.md
+# tells each. To be taken out once a version of it draws them as PowerPoint does.
+[patch.crates-io.oxml-drawing]
+path = "vendor/oxml-drawing"
+
 [profile.release.package.gasho-gpui]
 strip = "symbols"
 

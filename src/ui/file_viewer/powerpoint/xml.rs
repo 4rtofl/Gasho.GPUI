@@ -13,7 +13,7 @@ use std::ops::Range;
 use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
 
-const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+pub(super) const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
 /// How the shapes of a diagram are written, which is as those of a slide are.
 const DSP: &str = "http://schemas.microsoft.com/office/drawing/2008/diagram";

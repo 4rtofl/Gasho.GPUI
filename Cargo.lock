@@ -4673,8 +4673,6 @@ dependencies = [
 [[package]]
 name = "oxml-drawing"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a5f6d1d47f9a37016d9282e653f7b644268a2bc1761e4c8c69534b9e7187287"
 dependencies = [
  "oxml-core",
  "quick-xml",

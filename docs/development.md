@@ -81,7 +81,7 @@ Word のファイルのうち、次のものは、読むのに使うライブラ
 
 PowerPoint のファイルも PDF に変えてから描きます（`src/ui/file_viewer/powerpoint.rs`）。pptx の文字は、ファイルが指す書体が端末にあれば、それで描きます。無ければ、日本語は Gen Interface JP で、Calibri や Arial などは、字の幅を合わせて作られた Carlito・Liberation などで描きます。中国語・韓国語など、Gen Interface JP に無い字は、端末に入っている書体（Malgun Gothic や Hiragino Sans GB など）で描きます。端末にも無ければ □ になります。絵文字は、どの OS でも白黒の Noto Emoji（SIL OFL 1.1。`assets/fonts/NotoEmoji-Regular.ttf`、作り方は `REUSE.toml` にある）で描きます。Carlito などの書体は、pptx を PDF に変える rpptx の `oxml-layout` が持ちます。Caladea が Apache-2.0、Carlito・Gelasio・Liberation・Selawik・Noto が SIL OFL 1.1 です。使用許諾の文面は `assets/licenses/` の `caladea-Apache.txt`・`carlito-OFL.txt`・`gelasio-OFL.txt`・`liberation-OFL.txt`・`selawik-OFL.txt`・`noto-OFL.txt` にあり、リリースのアーカイブにも入ります。ppt の文字は、どの OS でも Gen Interface JP で描き、それに無いハングルなどの字は、端末に入っている書体で描きます。
 
-rpptx が出さないもの（グラフ・SmartArt・テーマの背景画像・背景やグループと同じ塗り・レイアウトが決めたプレースホルダーの塗りと線・多くのグラデーション・透けた画像の後ろの塗り・Wingdings などの記号・リンクの色と下線・名前や色相で書いた色）と、rpptx が違う形で出すもの（かっこや立方体の部分ごとの塗りと線・上付きと下付きの文字の大きさ・スタイルを決めていない表・何も入っていないプレースホルダー）は、rpptx に渡す前に、同じように見える図形や塗りに書き換えます（`src/ui/file_viewer/powerpoint/rewrites.rs`）。rpptx がファイルごと開けなくなる書き方（アニメーションと画面の切り替え・Keynote の表のスタイルなど）も、ここで消すか書き換えます。段組みの文を次の段へ送ること、縦書きの漢字やかなを立てること、反転した図形の文を裏返さずに出すこと、細い線の矢印を見える大きさにすること、線を矢印の先の手前で止めること、端の丸い点線の間を空けることは、rpptx が行を組んだあとに行います（同じフォルダーの `texts.rs` と `shapes.rs`）。影・透けるグラデーション・中心から広がるグラデーション・模様の塗りは、PDF にそのまま書けないので、そのあとに画像にします（`paints.rs`）。次のものは、PowerPoint と違って出ます。
+rpptx が出さないもの（グラフ・SmartArt・テーマの背景画像・背景やグループと同じ塗り・レイアウトが決めたプレースホルダーの塗りと線・多くのグラデーション・透けた画像の後ろの塗り・数式・PowerPoint 2007 で貼った Excel の表などの絵・Wingdings などの記号・リンクの色と下線・名前や色相で書いた色）と、rpptx が違う形で出すもの（かっこや立方体の部分ごとの塗りと線・上付きと下付きの文字の大きさ・文字枠の既定の書式・スタイルを決めていない表・結合したセルの罫線・何も入っていないプレースホルダー）は、rpptx に渡す前に、同じように見える図形や塗りに書き換えます（`src/ui/file_viewer/powerpoint/rewrites.rs`）。rpptx がファイルごと開けなくなる書き方（アニメーションと画面の切り替え・Keynote の表のスタイルなど）も、ここで消すか書き換えます。段組みの文を次の段へ送ること、縦書きの漢字やかなを立てること、反転した図形の文を裏返さずに出すこと、細い線の矢印を見える大きさにすること、線を矢印の先の手前で止めること、端の丸い点線の間を空けることは、rpptx が行を組んだあとに行います（同じフォルダーの `texts.rs` と `shapes.rs`）。影・透けるグラデーション・中心から広がるグラデーション・模様の塗りは、PDF にそのまま書けないので、そのあとに画像にします（`paints.rs`）。次のものは、PowerPoint と違って出ます。
 
 - グラフの題・凡例・軸の位置：手で動かしたものも、決まった場所に置きます。日付の軸の名前は、一定の間隔でなく、点のある日に出します。3D のグラフは平面で、補助円グラフ付きの円グラフは 1 つの円で描きます。近似曲線・誤差範囲・データ テーブルと、折れ線の高低線・降下線・ローソク、積み上げ棒の区分線は出ません
 - 株価・等高線・バブルのグラフ：「このグラフは表示できません。」と出ます
@@ -91,7 +91,8 @@ rpptx が出さないもの（グラフ・SmartArt・テーマの背景画像・
 - 段組み：四角形とプレースホルダーのほかの図形の文と、縦書きの文は、1 段で出ます
 - 文字の輪郭・影・変形（ワードアート）：出ません。輪郭だけの文字は、輪郭の色で塗ります
 - 文字と表のセルのグラデーション：中ほどの色 1 色で塗ります。セルの画像の塗りは出ません
-- 影：塗りのある図形と、透ける所の無い画像にだけ付きます。線・文字・グループの影は出ません
+- 数式：1 行の文字で出ます。分数は「a/b」、上付きと下付きは小さい字、根号は「√」です。数式を知らないアプリのための画像がファイルにあれば、それを出します
+- 影：塗りのある図形と、透ける所の無い画像にだけ付きます。線・文字・グループの影は出ません。立方体や円柱などを画像か透ける色で塗ったときは、正面などの 1 つの面の影だけが出ます
 - ほかの効果（光彩・ぼかし・反射・面取り・3D 回転など）：出ません
 - 透けるグラデーションの線：まっすぐな実線のほかは、下にあるものの代わりに白と混ぜた色で出ます
 - 表のセルの斜めの罫線：出ません
@@ -117,12 +118,12 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 
 `cargo update` のあとは、この 2 つが上がっていないかを確かめてください。
 
-### oxml-layout の写しを置いている理由
+### oxml-layout と oxml-drawing の写しを置いている理由
 
-`vendor/oxml-layout` は、rpptx が使う crate `oxml-layout` 0.16.0 の写しです。`Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。
+`vendor/oxml-layout` は、rpptx が使う crate `oxml-layout` 0.16.0 の、`vendor/oxml-drawing` は `oxml-drawing` 0.16.0 の写しです。`Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。
 
 - `oxml-layout` 0.16.0 は、`icu_segmenter` を `=2.3.0` と指定しています。Gasho が直接使う `icu_normalizer` 2.4 は ICU の crate の 2.4 を求めるので、そのまま足すと、両方に合う版が無く、依存が決まりません（`cargo` がエラーで止まります）
-- 変えたのは、写しの `Cargo.toml` の `icu_segmenter` の版（`=2.3.0` を `2.3` に）と、次の所だけです。`fonts/*.ttf` は、その crate の試験だけが読むので入れていません（プログラムに入るのは `fonts/*.ttf.zlib`）
+- `oxml-layout` で変えたのは、写しの `Cargo.toml` の `icu_segmenter` の版（`=2.3.0` を `2.3` に）と、次の所だけです。`fonts/*.ttf` は、その crate の試験だけが読むので入れていません（プログラムに入るのは `fonts/*.ttf.zlib`）
   - `src/font.rs` の `fontdb::Source` の `match`：`fontdb` に `memmap` を付けると、crate の `system-fonts` を付けない限りコンパイルできません
   - `src/font.rs` の `face_style_adjustment`：可変の書体の太字でない文字を、書体の既定の太さでなく標準の太さ（400）で描きます（Noto Sans JP の既定は、いちばん細い 100）
   - 文の書体に無い字を描く書体の選び方（`src/font.rs` の `resolve_font_for_text`・`font_for_multilingual_span`・`font_covering`・`uncovered`・`BROAD_COVERAGE_FAMILIES`）：元のままだと、「①AWS」の「①」のように書体に無い字が 1 つあるだけで、隣の英字まで別の書体になります。写しでは、無い字だけを別の書体で描きます。その書体は、その資料の東アジアの書体、アプリの書体（Gen Interface JP）、ほかの書体の順に探し、無い字を全部持つものがあれば、それで揃えます。文の書体が端末に無く、代わりの書体に「ế」のような英字と並ぶ文字が無いときと、幅の合う代わりの書体が決まっていないときは、文の全体を 1 つの書体で描きます。異体字セレクター（人の名前の「葛󠄀」のように、字の形を選ぶ符号）や幅の無い空白のような、何も描かない字は、書体に無くても数えません
@@ -130,5 +131,10 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
   - 右から左に書く段落（`src/line.rs` の `mirror_line` と `spread_rich_text`）：rpptx は、字下げを左に付け、箇条書きの記号を文に接して置き、両端揃えの最後の行を左に寄せるので、右から置き直します
   - タブ（`src/font.rs` の `shape_multilingual_with_levels` と、`src/line.rs` の `break_multilingual_into_lines`）：元のままだと □ が出ます。写しでは、後ろの文字を、既定の間隔（`defTabSz`。無ければ 1 インチ）ごとの位置に置き、下線や蛍光ペンもそこまで引きます。間隔は、`src/ui/file_viewer/powerpoint/rewrites.rs` が、タブの後ろに、描かれない数字（U+E0030〜U+E0039）で書いて渡します。`next_tab` では、計算の誤差で、続けて打ったタブが同じ位置から進まなくなるのを防ぎます
   - 縦書きの漢字やかな（`src/font.rs` の `is_upright` と `shape_multilingual_with_levels`）：字の幅によらず、1 字分の長さを取ります。`src/ui/file_viewer/powerpoint/texts.rs` が、文の言語の後ろに `-x-upright`（半角の文字も立てる縦書きでは `-x-stacked`）と書いて渡します
+  - 枠より長い語（`src/line.rs` の `split_wide_word`）：元のままだと、長い URL などが枠の外まで続きます。写しでは、字の境目で次の行に送ります。代わりの書体の幅の違いで最後の字だけが送られないように、はみ出しが 1 割までの語は送りません。幅を見積もって置くグラフの文字も、`src/ui/file_viewer/powerpoint/charts.rs` が文の言語の後ろに `-x-whole` と書いて渡し、送りません
   - タブだけの行の高さと、その下線の位置（`src/line.rs` の `break_multilingual_into_lines`）：文字のある行と同じにします
-- rpptx を上げるときは、同じ版の `oxml-layout` で写しを作り直します。どれも要らない `oxml-layout` が出たら、写しと `[patch.crates-io]` を消します
+- `oxml-drawing` で変えたのは、名前のある図形（雲・吹き出し・歯車・曲がった矢印など）と、点を結んで描いた図形の、線の計算だけです
+  - `src/geometry.rs` の `flatten_arc`：弧の角度は中心から見た角度ですが、元のままだと円の角度として計算するので、縦と横の長さが違うと、雲や月の形が崩れます。長さが 0 の弧があるだけで図形ごと消えることもなくします
+  - `src/geometry.rs` の `QuadTo`：2 次の曲線（`quadBezTo`）を読みます。元のままだとその線が無くなり、しずくや、カーブしたリボンの形が崩れます
+  - `src/preset_shape_data.rs`：円弧の矢印の式に余分な項があり、元のままだと矢印が 1 つも出ないので、その項を消しました
+- rpptx を上げるときは、同じ版の `oxml-layout` と `oxml-drawing` で写しを作り直します。どれも要らない版が出たら、写しと、`Cargo.toml` のその crate の `[patch.crates-io]` を消します

@@ -4,10 +4,11 @@
 
 //! What rpptx leaves out of a slide without a word, written in the pptx as something that it draws and that looks the
 //! same, or nearly so: most gradients, the picture that a theme has behind its slides, a shape in the fill of that or of
-//! its group, or in the looks of its place, one with a line along a part of it, a diagram, a chart, a bullet in a font of
-//! symbols, a link in its color, a hyphen that ends no line, the height of a line that a break leaves empty, how small a
-//! raised text is, a color told in another way than most are (`powerpoint.rs`). So is what it opens no file with. What it
-//! does not do with the lines of a text is done after it (`texts.rs`).
+//! its group, or in the looks of its place, one with a line along a part of it, a diagram, a chart, an equation, an object
+//! of another app, the lines around a cell that goes over others, a bullet in a font of symbols, a link in its color, a
+//! hyphen that ends no line, the height of a line that a break leaves empty, how small a raised text is, a color told in
+//! another way than most are (`powerpoint.rs`). So is what it opens no file with. What it does not do with the lines of a
+//! text is done after it (`texts.rs`).
 
 use std::cell::LazyCell;
 use std::collections::BTreeMap;
@@ -27,7 +28,7 @@ use super::xml::{
     Edits, SLIDES, alone, at, child, children, copied, edit, edited, escaped, fill_in, from_theme, has_text, is,
     last_id, number, parts_of, prefix, set, text, written_in,
 };
-use super::{backgrounds, charts, diagrams, shapes};
+use super::{backgrounds, charts, diagrams, equations, objects, shapes, tables};
 
 /// The parts besides the slides that tell how things on them look.
 const STYLES: [&str; 3] = [".main+xml", ".theme+xml", ".tableStyles+xml"];
@@ -45,12 +46,20 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
     }
     let slides = parts_of(package, &SLIDES);
     for part in &slides {
+        equations::as_text(package, part);
+    }
+    tables::styles(package, &slides);
+    for part in &slides {
+        if text(package, part).is_some_and(|xml| xml.contains("Merge=")) {
+            edit(package, part, |_, xml, document| tables::lines(xml, document));
+        }
         edit(package, part, |package, _, document| {
             let mut last = last_id(document);
             let mut edits = backgrounds::behind(package, part, document);
             for frame in document.descendants().filter(|node| is(*node, "graphicFrame")) {
                 let shapes = diagrams::shapes(package, part, frame, &mut last)
-                    .or_else(|| charts::shapes(package, part, frame, &mut last));
+                    .or_else(|| charts::shapes(package, part, frame, &mut last))
+                    .or_else(|| objects::picture(package, part, frame));
                 // One of which there is another kind for what does not know it: rpptx would take that, or nothing.
                 let choice = frame.parent().filter(|its| is(*its, "Choice"));
                 let whole = choice.and_then(|its| its.parent()).unwrap_or(frame);
@@ -523,9 +532,8 @@ fn characters(said: Node, styles: &[Document]) -> Option<(Range<usize>, String)>
 /// `styles`.
 fn told<T>(paragraph: Node, styles: &[Document], its: impl Fn(Node) -> Option<T>) -> Option<T> {
     let own = child(paragraph, "pPr");
-    let level = own.and_then(|its| number(its, "lvl")).unwrap_or(0.).clamp(0., 8.) + 1.;
-    let level = [format!("lvl{level:.0}pPr"), "defPPr".to_owned()];
-    let of = |style: Option<Node>| level.iter().find_map(|name| its(child(style?, name)?));
+    let levels = levels(own);
+    let of = |style: Option<Node>| levels.iter().find_map(|name| its(child(style?, name)?));
 
     let body = paragraph.parent()?;
     let shape = body.parent()?;
@@ -542,6 +550,12 @@ fn told<T>(paragraph: Node, styles: &[Document], its: impl Fn(Node) -> Option<T>
                 .or_else(|| of(at(root, &["txStyles", place.map_or("otherStyle", style_of)])))
         })
     })
+}
+
+/// What a style has for a paragraph with `properties`, by its level and for all of them.
+pub(super) fn levels(properties: Option<Node>) -> [String; 2] {
+    let level = properties.and_then(|its| number(its, "lvl")).unwrap_or(0.);
+    [format!("lvl{:.0}pPr", level.clamp(0., 8.) + 1.), "defPPr".to_owned()]
 }
 
 /// The shape that `document`, a layout or a master, has for what is in `place`.
@@ -626,7 +640,7 @@ fn empty_lines(xml: &str, paragraph: Node, edits: &mut Edits) {
 }
 
 /// The attributes of `node` that are of `names`, and its children that are, as they are in `xml`.
-fn kept(xml: &str, node: Option<Node>, names: &[&str]) -> [String; 2] {
+pub(super) fn kept(xml: &str, node: Option<Node>, names: &[&str]) -> [String; 2] {
     let mut kept = [String::new(), String::new()];
     let Some(node) = node else {
         return kept;

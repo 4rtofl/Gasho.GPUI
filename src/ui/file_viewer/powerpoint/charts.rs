@@ -11,6 +11,7 @@ use std::f64::consts::TAU;
 use std::fmt::Write;
 use std::iter::once;
 
+use oxml_layout::font::WHOLE;
 use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
 
@@ -935,7 +936,7 @@ impl Canvas<'_> {
         for line in said.split('\n') {
             let _ = write!(
                 lines,
-                r#"<a:p><a:pPr algn="{along}"/><a:r><a:rPr sz="{size:.0}" b="{bold}" i="{italic}">{}{}</a:rPr><a:t>{}</a:t></a:r></a:p>"#,
+                r#"<a:p><a:pPr algn="{along}"/><a:r><a:rPr lang="und{WHOLE}" sz="{size:.0}" b="{bold}" i="{italic}">{}{}</a:rPr><a:t>{}</a:t></a:r></a:p>"#,
                 look.paint,
                 look.fonts,
                 escaped(line)

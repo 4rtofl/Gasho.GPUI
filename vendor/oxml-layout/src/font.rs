@@ -219,6 +219,11 @@ pub const UPRIGHT: &str = "-x-upright";
 /// The same of one with its letters and digits upright too.
 pub const STACKED: &str = "-x-stacked";
 
+/// What the language of a run has in it whose words go on past the end of a
+/// line that they are wider than, for they are in a place that is not of their
+/// own width but about as wide as they are taken to be.
+pub const WHOLE: &str = "-x-whole";
+
 /// Whether `character` is upright in a run of `language`, which ends as one of
 /// those if any is.
 pub fn is_upright(language: &str, character: char) -> bool {

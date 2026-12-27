@@ -4,8 +4,8 @@
 
 use crate::error::{LayoutError, Result};
 use crate::font::{
-    FontManager, MultilingualTextSegment, TextDirection, TextScript, explicit_direction_levels,
-    is_unseen, tag_digit,
+    FontManager, MultilingualTextSegment, TextDirection, TextScript, WHOLE,
+    explicit_direction_levels, is_unseen, tag_digit,
 };
 use crate::output::{
     Color, FieldKind, FieldSource, FontId, GroupElement, MediaId, SourceSpan, StructureId,
@@ -581,6 +581,31 @@ fn break_into_lines_recorded(
                     push_layout_line(&mut lines, &mut origins, &mut line, params, fm, false, None)?;
                 }
 
+                let mut seg_items = seg_items;
+                if params.wrap && line.items.is_empty() && seg_origins.is_empty() {
+                    let widths = |row: usize| match row {
+                        0 => line.limit,
+                        _ => line_width_at(params, line.index + row, false),
+                    };
+                    if let Some((rows, last)) = split_wide_word(&seg_items, widths, fm)? {
+                        for item_row in rows {
+                            for item in &item_row {
+                                line.push(item, fm, None)?;
+                            }
+                            push_layout_line(
+                                &mut lines,
+                                &mut origins,
+                                &mut line,
+                                params,
+                                fm,
+                                false,
+                                None,
+                            )?;
+                        }
+                        seg_items = last;
+                    }
+                }
+
                 // Add segment items to current line
                 for (item_index, item) in seg_items.iter().enumerate() {
                     // Update font context from text segments
@@ -672,6 +697,144 @@ fn break_into_lines_recorded(
     }
 
     Ok((lines, origins))
+}
+
+/// How much wider than its line a word may be before it goes on in the next
+/// one. A font in place of the one that a slide asks for may be wider by that
+/// much, and would take the last letter of a word to a line of its own.
+const WIDE_WORD_SLACK: f64 = 1.1;
+
+/// The rows of `items`, a word with what is beside it, and the last of them, if
+/// it is wider than a line: each has as many of its characters as go in what
+/// `widths` has for it, as in PowerPoint. Only text that is shaped by script is
+/// split.
+#[allow(clippy::type_complexity)]
+fn split_wide_word(
+    items: &[InlineItem],
+    widths: impl Fn(usize) -> f64,
+    fm: &FontManager,
+) -> Result<Option<(Vec<Vec<InlineItem>>, Vec<InlineItem>)>> {
+    let width = items.iter().map(inline_item_width).sum::<f64>();
+    let most = widths(0) * WIDE_WORD_SLACK + 0.01;
+    if width <= most || width - hanging_space_width(items, fm)? <= most {
+        return Ok(None);
+    }
+    let is_whole = |item: &InlineItem| {
+        rich_text(item)
+            .and_then(MultilingualTextSegment::language)
+            .is_some_and(|language| language.contains(WHOLE))
+    };
+    if items.iter().any(is_whole) {
+        return Ok(None);
+    }
+
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut used = 0.0;
+    let mut has_text = false;
+    for item in items {
+        let Some(span) = rich_text(item).filter(|span| !is_space_run(span.text())) else {
+            used += inline_item_width(item);
+            row.push(item.clone());
+            continue;
+        };
+        let mut clusters = span.clusters().to_vec();
+        clusters.sort_by_key(|cluster| cluster.char_start);
+        let parts = SpanParts::of(span);
+        let mut from = 0;
+        for (at, cluster) in clusters.iter().enumerate() {
+            let glyphs = cluster.glyph_start as usize..cluster.glyph_end as usize;
+            let width = span.x_advances()[glyphs].iter().sum::<f64>();
+            if has_text && width > 0.0 && used + width > widths(rows.len()) + 0.01 {
+                if at > from {
+                    row.push(parts.part(&clusters[from..at])?);
+                }
+                rows.push(std::mem::take(&mut row));
+                from = at;
+                used = 0.0;
+            }
+            used += width;
+            has_text = true;
+        }
+        if from < clusters.len() {
+            row.push(parts.part(&clusters[from..])?);
+        }
+    }
+    Ok((!rows.is_empty()).then_some((rows, row)))
+}
+
+/// What the parts of a span are made of, taken once for all of them.
+struct SpanParts<'a> {
+    span: &'a MultilingualTextSegment,
+    /// Its base without its text and its glyphs.
+    empty: TextSegment,
+    /// Where each of its characters starts in its text, and where that ends.
+    starts: Vec<usize>,
+}
+
+impl<'a> SpanParts<'a> {
+    fn of(span: &'a MultilingualTextSegment) -> Self {
+        let text = span.text();
+        let starts = text.char_indices().map(|(start, _)| start);
+        SpanParts {
+            span,
+            empty: TextSegment {
+                text: String::new(),
+                glyph_ids: Vec::new(),
+                advances: Vec::new(),
+                ..span.base().clone()
+            },
+            starts: starts.chain([text.len()]).collect(),
+        }
+    }
+
+    /// The part that `clusters` are, in the order of the text and next to one
+    /// another. Its glyphs are as they were shaped in the whole.
+    fn part(&self, clusters: &[crate::font::GlyphCluster]) -> Result<InlineItem> {
+        let span = self.span;
+        let mut clusters = clusters.to_vec();
+        let char_start = clusters[0].char_start;
+        let char_end = clusters[clusters.len() - 1].char_end;
+        clusters.sort_by_key(|cluster| cluster.glyph_start);
+        let glyph_start = clusters[0].glyph_start;
+        let glyph_end = clusters[clusters.len() - 1].glyph_end;
+        for cluster in &mut clusters {
+            cluster.glyph_start -= glyph_start;
+            cluster.glyph_end -= glyph_start;
+            cluster.char_start -= char_start;
+            cluster.char_end -= char_start;
+        }
+        let glyphs = glyph_start as usize..glyph_end as usize;
+        let x_advances = span.x_advances()[glyphs.clone()].to_vec();
+        let characters = self.starts[char_start as usize]..self.starts[char_end as usize];
+        let base = TextSegment {
+            text: span.text()[characters].to_owned(),
+            glyph_ids: span.glyph_ids()[glyphs.clone()].to_vec(),
+            advances: x_advances.clone(),
+            width: x_advances.iter().sum(),
+            source: self.empty.source.map(|source| SourceSpan {
+                node: source.node,
+                char_start: source.char_start + char_start,
+                char_end: source.char_start + char_end,
+            }),
+            ..self.empty.clone()
+        };
+        MultilingualTextSegment::new(
+            base,
+            span.logical_index(),
+            span.language().map(str::to_owned),
+            span.script(),
+            span.direction(),
+            span.bidi_level(),
+            x_advances,
+            span.y_advances()[glyphs.clone()].to_vec(),
+            span.x_offsets()[glyphs.clone()].to_vec(),
+            span.y_offsets()[glyphs].to_vec(),
+            clusters,
+            span.break_after(),
+        )
+        .map(|part| InlineItem::MultilingualText(part.inherit_shaping_context(span)))
+    }
 }
 
 /// Give the spaces that end a plain line an item of their own while retaining
