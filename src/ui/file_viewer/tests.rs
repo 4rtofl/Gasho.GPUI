@@ -499,9 +499,9 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
-        MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
-        Window, point, px, size,
+        Bounds, Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers,
+        MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
+        VisualTestContext, Window, point, px, size,
     };
     use serde_json::json;
 
@@ -3601,9 +3601,44 @@ mod window {
             assert_eq!(drawn(cx, "file-viewer-heading code"), orders, "{key}");
             assert_eq!(drawn(cx, "file-viewer-cell B1 りんご"), !orders, "{key}");
         }
+        // The rings are within the round corners of the box, which has the list at its left and the rows at its right.
+        let ring = || {
+            let corners = focus_ring::drawn::last_corners().expect("what the keys come to is ringed");
+            [
+                corners.top_left,
+                corners.bottom_left,
+                corners.top_right,
+                corners.bottom_right,
+            ]
+        };
+        let (round, square) = (px(theme::RADIUS_XL - 1.), px(0.));
+        assert_eq!(ring(), [round, round, square, square]);
         tab(&root, cx, false);
         press_and_let_go(&root, cx, "down");
         assert!(drawn(cx, "file-viewer-picked 2 行め · id 2"), "in the rows, to a cell");
+        assert_eq!(ring(), [square, square, round, round]);
+    }
+
+    /// How round what is drawn at `place` is at its left, at the top and at the bottom.
+    fn round_at_left(cx: &mut VisualTestContext, place: Bounds<Pixels>) -> [Pixels; 2] {
+        let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(1.);
+        let mut round = [px(0.); 2];
+        // gpui paints it in pieces, and the one in the middle has no round corners.
+        for quad in quads {
+            let bounds = quad.bounds.map(|at| px(at.0 / scale));
+            if near(bounds.top(), place.top())
+                && near(bounds.left(), place.left())
+                && near(bounds.size.width, place.size.width)
+                && near(bounds.size.height, place.size.height)
+            {
+                let corners = [quad.corner_radii.top_left, quad.corner_radii.bottom_left];
+                for (most, corner) in round.iter_mut().zip(corners) {
+                    *most = (*most).max(px(corner.0 / scale));
+                }
+            }
+        }
+        round
     }
 
     #[test]
@@ -3638,9 +3673,27 @@ mod window {
             .debug_bounds("file-viewer-database-table t100 0 行")
             .expect("it is in view");
         assert!(last.bottom() <= stage.bottom(), "{last:?} in {stage:?}");
+        // Once it has faded in: its ground is within the round corners of the box, which gpui does not cut it to.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        assert_eq!(round_at_left(cx, last), [px(0.), px(theme::RADIUS_XL - 1.)]);
         press_and_let_go(&root, cx, "home");
         settle(&root, cx);
-        assert!(drawn(cx, "file-viewer-database-table t1 0 行"));
+        let first = cx
+            .debug_bounds("file-viewer-database-table t1 0 行")
+            .expect("it is in view");
+        assert_eq!(round_at_left(cx, first), [px(theme::RADIUS_XL - 1.), px(0.)]);
+        cx.simulate_event(ScrollEvent {
+            position: first.center(),
+            delta: ScrollDelta::Pixels(point(px(-30.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(
+            cx.debug_bounds("file-viewer-database-table t1 0 行"),
+            Some(first),
+            "a move across does not scroll the list down"
+        );
     }
 
     // `--surface-raised` is white in Light, and so nearly is the list.
@@ -3668,6 +3721,7 @@ mod window {
         let ground = ground.unwrap_or_else(|| panic!("{picked:?} is in {boxes:?}")).ground;
         // The list is #fafafa.
         assert!(ground >> 24 < 0xf6, "{ground:08x}");
+        assert_eq!(round_at_left(cx, picked), [px(theme::RADIUS_XL - 1.), px(0.)]);
     }
 
     /// A process that reads a table of one row and two columns: in the first, which order the rows are asked for in, as
