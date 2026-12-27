@@ -156,8 +156,9 @@ enum Shown {
 
 struct ShownPicture {
     picture: Arc<Picture>,
-    /// How large it is drawn, once it is known.
+    /// How large it is drawn, once it is known; and how large the one was that was there before the file was read again.
     size: Option<(f32, f32)>,
+    before: Option<(f32, f32)>,
     /// How many pixels it is decoded into, once that is known.
     pixels: Option<u64>,
     state: State,
@@ -212,6 +213,8 @@ struct Longest {
 /// How the parts were laid out last.
 struct Laid {
     heights: Vec<f32>,
+    /// The pictures that came in since, and by how much each is higher than what was drawn for it.
+    came_in: Vec<(usize, f32)>,
     /// Each has been laid out, if in another width.
     known: bool,
     /// The width they were all laid out in, while none has been in another since.
@@ -236,6 +239,7 @@ impl Laid {
     fn new(parts: usize) -> Self {
         Self {
             heights: vec![0.; parts],
+            came_in: Vec::new(),
             known: false,
             width: None,
             last: None,
@@ -247,6 +251,18 @@ impl Laid {
     /// Where the part `i` starts, from the top of them all.
     fn top(&self, i: usize) -> f32 {
         PADDING + together(&self.heights[..i])
+    }
+
+    /// Makes room for the pictures that came in. How far down the view is then, that was `down`, or at the end of them all
+    /// where it was at that `end`: what is seen under each picture stays where it is, and so does the end.
+    fn make_room(&mut self, down: f32, end: Option<f32>) -> f32 {
+        let came_in = std::mem::take(&mut self.came_in);
+        let over = (came_in.iter()).filter(|&&(i, _)| end.is_some() || self.top(i) < down);
+        let grown: f32 = over.map(|&(_, grown)| grown).sum();
+        for (i, grown) in came_in {
+            self.heights[i] += grown;
+        }
+        (end.unwrap_or(down) + grown).max(0.)
     }
 
     /// The part `i` was laid out so `height`, with the `whole` of them or with those near the view: by how much it is
@@ -647,23 +663,28 @@ impl NotebookPane {
             }
             Err(why) => State::Failed(why),
         };
-        if let Some((room, before)) = room.zip(before) {
+        // Of a file read again, they are all laid out next.
+        if let Some((room, before)) = room.zip(before).filter(|_| laid.known) {
             let grown = shown.height(room) - before;
-            laid.heights[i] += grown;
-            // What is seen under it stays where it is, and so does the end of them all.
-            let offset = self.scroll.offset();
-            let by = if offset.y < px(0.) && is_at_end(offset.y, &self.scroll) {
-                // Past the end, wherever that is with the others that come in by the next frame: the box brings it back.
-                Some(grown.max(0.) + AT_END)
-            } else {
-                (laid.top(i) < -f32::from(offset.y)).then_some(grown)
-            };
-            if let Some(by) = by {
-                self.scroll.set_offset(point(offset.x, offset.y - px(by)));
-                self.moved.set(self.moved.get() + grown);
+            if grown != 0. {
+                laid.came_in.push((i, grown));
             }
         }
         cx.notify();
+    }
+
+    /// Makes room for the pictures that came in since this was drawn, all at once: where it is scrolled to, and the end of
+    /// that, are those of what was drawn. Whether it is at the end.
+    fn make_room(&self) -> bool {
+        let (offset, end) = (self.scroll.offset(), -self.scroll.max_offset().y);
+        let at_end = offset.y < px(0.) && offset.y <= end + px(AT_END);
+        let mut laid = self.laid.borrow_mut();
+        if !laid.came_in.is_empty() {
+            let down = laid.make_room(-f32::from(offset.y), at_end.then_some(-f32::from(end)));
+            self.scroll.set_offset(point(offset.x, px(-down)));
+            self.moved.set(self.moved.get() + down + f32::from(offset.y));
+        }
+        at_end
     }
 
     fn render_part(&self, i: usize, detail: &Detail, cx: &Context<Root>) -> AnyElement {
@@ -709,7 +730,7 @@ impl NotebookPane {
                         _ => None,
                     };
                     let known = if image.is_some() { "picture" } else { "picture to come" };
-                    let sheet = match shown.size {
+                    let sheet = match shown.size.or(shown.before) {
                         Some((width, height)) => div().w_full().max_w(px(width)).aspect_ratio(width / height),
                         None => div().size(px(UNKNOWN_SIZE)),
                     };
@@ -813,6 +834,7 @@ impl Render for NotebookPane {
                 reveal(stop.bounds(), iter::once(&self.scroll).chain(&self.place.within));
             }
         }
+        let at_end = self.make_room();
         self.read_pictures(cx);
         if std::mem::take(&mut self.drew_all) {
             let keys = self.picks.keys();
@@ -861,7 +883,7 @@ impl Render for NotebookPane {
             whole: self.drew_all,
             all: picking_all.then(|| self.picks.clone()),
             at_top,
-            at_end: known && at_top.is_some() && is_at_end(offset, &self.scroll),
+            at_end: known && at_top.is_some() && at_end,
             offset,
             seen: self.scroll.bounds().size.height,
             laid: self.laid.clone(),
@@ -1084,10 +1106,6 @@ impl Element for Column {
             part.paint(window, cx);
         }
     }
-}
-
-fn is_at_end(offset: Pixels, scroll: &ScrollHandle) -> bool {
-    offset <= px(AT_END) - scroll.max_offset().y
 }
 
 /// Draws `pane` in the next frame too.
@@ -1319,8 +1337,11 @@ impl Part {
             self.changed = before.changed;
             return;
         }
-        if let (Shown::Lines(now), Shown::Lines(before)) = (&mut self.shown, &before.shown) {
-            now.across = before.across.clone();
+        match (&mut self.shown, &before.shown) {
+            (Shown::Lines(now), Shown::Lines(before)) => now.across = before.across.clone(),
+            // Most often it is the same figure, drawn anew.
+            (Shown::Picture(now), Shown::Picture(before)) => now.before = before.size.or(before.before),
+            _ => {}
         }
         // Code has its own two, whatever it is.
         self.changed = before.changed || !(self.shown.is_code() && before.shown.is_code());
@@ -1340,6 +1361,7 @@ impl Shown {
             Output::Markdown(text) => Self::Blocks(parse(&text, Html::Skip)),
             Output::Picture(picture) => Self::Picture(Box::new(ShownPicture {
                 size: picture.size,
+                before: None,
                 pixels: None,
                 picture: Arc::new(picture),
                 state: State::Away,
@@ -1368,7 +1390,7 @@ impl Shown {
 impl ShownPicture {
     /// How high it, or what is said in its place, is drawn in a `room` this wide.
     fn height(&self, room: f32) -> f32 {
-        match (&self.state, self.size) {
+        match (&self.state, self.size.or(self.before)) {
             (State::Failed(_), _) => SAID,
             (_, Some((width, height))) => room.min(width) * height / width,
             (_, None) => UNKNOWN_SIZE,
@@ -1994,6 +2016,30 @@ mod tests {
         let (red, bold) = (Some(Hsla::from(rgb(RED_400))), Some(FontWeight::SEMIBOLD));
         assert_eq!(pieces(1), [(0..4, red, None), (5..6, None, bold)]);
         assert_eq!(pieces(2), [(0..1, None, bold)]);
+    }
+
+    // Two come in between two frames. By the end as it was drawn, what the first over the view moved down is at it.
+    #[test]
+    fn the_pictures_that_come_in_together_move_the_view_by_those_over_it_or_with_the_end() {
+        let laid = || Laid {
+            heights: vec![120., 1000., 120., 100.],
+            came_in: vec![(0, 300.), (2, 280.)],
+            ..Laid::new(4)
+        };
+        // 700px high, the view ends 100px over the end.
+        let end = 1364. - 700.;
+        let mut under = laid();
+        assert_eq!(under.make_room(end - 100., None), end + 200.);
+        assert_eq!(under.heights, [420., 1000., 400., 100.]);
+        assert!(under.came_in.is_empty());
+        assert_eq!(laid().make_room(end - 1., Some(end)), end + 580.);
+        assert_eq!(laid().make_room(0., None), 0., "it starts with the first");
+        let lower = Laid {
+            came_in: vec![(1, -990.)],
+            ..laid()
+        }
+        .make_room(200., None);
+        assert_eq!(lower, 0.);
     }
 
     #[test]

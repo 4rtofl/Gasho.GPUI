@@ -161,7 +161,7 @@ fn raw(text: &str) -> serde_json::Result<RawNotebook> {
             if mended == text {
                 return Err(error);
             }
-            raw(&mended).map_err(|_| error)
+            raw(&mended)
         }
         read => read,
     }
@@ -354,7 +354,10 @@ fn data_url(text: &str) -> Option<(&str, &str, &str)> {
 /// Whether the Markdown `source` is HTML alone, of which nothing is drawn, where a browser shows a text, or a picture
 /// other than `pictures`, which are drawn under it.
 fn is_html(source: &str, pictures: &[Output]) -> bool {
-    const SHOWN: [&str; 7] = ["img", "svg", "iframe", "video", "audio", "object", "embed"];
+    // What a browser draws with no text in it.
+    const SHOWN: [&str; 11] = [
+        "img", "svg", "iframe", "video", "audio", "object", "embed", "canvas", "input", "meter", "progress",
+    ];
     // What is left of the address of each of `pictures` ([`without_pictures`]).
     const UNDER: [&str; 3] = ["attachment:", ";base64,\"", ";base64,'"];
     let blank = |html| are_blank(&parse(source, html));
