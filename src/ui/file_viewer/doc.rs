@@ -303,8 +303,8 @@ impl<'a> Body<'a> {
     fn text_in(&mut self, text: &str, font: Option<&str>) {
         let mut said = String::new();
         for character in text.chars() {
-            // That one is typed in Japanese, which is in another font of the same text.
-            let its = font.filter(|_| character != '×');
+            // Those are typed in Japanese, which is in another font of the same text, or are a space in any font.
+            let its = font.filter(|_| !"\u{A0}§¨°±´¶×÷".contains(character));
             if let Some(known) = its.and_then(|font| in_unicode(font, character.into())) {
                 said.push(known);
             } else if ('\u{F020}'..='\u{F0FF}').contains(&character) {
@@ -511,10 +511,16 @@ fn in_unicode(font: &str, character: u32) -> Option<char> {
 /// of any font already, by its place in the font alone, which is not what Wingdings has there.
 fn bullet(font: Option<&str>, bullet: char) -> char {
     let of_wingdings = font.is_some_and(|font| font.eq_ignore_ascii_case("Wingdings"));
+    // Where Word has it from 97 on.
+    let place = match bullet {
+        ' '..='\u{FF}' => char::from_u32(0xF000 + u32::from(bullet)).unwrap_or(bullet),
+        _ => bullet,
+    };
     match bullet {
         '•' if of_wingdings => '▪',
         '◦' | '▪' if of_wingdings => '□',
-        '\u{E000}'..='\u{F8FF}' if font.and_then(|font| in_unicode(font, bullet.into())).is_none() => '•',
+        _ if font.is_some_and(|font| in_unicode(font, place.into()).is_some()) => place,
+        '\u{E000}'..='\u{F8FF}' => '•',
         _ => bullet,
     }
 }

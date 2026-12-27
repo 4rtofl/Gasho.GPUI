@@ -67,8 +67,10 @@ fn is_of_word_95(bytes: &[u8]) -> bool {
 /// The body of the docx of what is in `document`, or why it is not shown.
 pub(super) fn body_of(document: &Document) -> Result<String, &'static str> {
     // Of a broken file docboss-doc reads what it can. Without what tells how the text is written, it takes each byte from
-    // where the text starts (fcMin) for a character: right for English alone.
-    if document.diagnostics.iter().any(|said| said.message.contains("fcMin")) {
+    // where the text starts (fcMin) for a character: right for English alone. So it does in a doc of Word 95 that is cut,
+    // which it reads from the header it finds (the FIB) on.
+    let guessed = |said: &str| said.contains("fcMin") || said.contains("the FIB at offset");
+    if document.diagnostics.iter().any(|said| guessed(&said.message)) {
         return Err(BROKEN);
     }
     let body = doc::body(document);
