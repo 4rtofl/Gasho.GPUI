@@ -8,6 +8,7 @@
 use gpui::{AnyElement, App, Context, Entity, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
 use super::super::Root;
+use super::super::focus_ring::watch_pointer;
 use super::super::tab_stops::{Stop, Stops};
 use super::super::theme::{RADIUS_XL, SURFACE, border};
 use super::formats::{Contents, Format};
@@ -108,7 +109,8 @@ impl PanelView {
     pub(in crate::ui) fn render(&self, height: f32) -> Option<AnyElement> {
         let view = self.view.as_ref().filter(|_| self.is_drawn)?;
         Some(
-            div()
+            // The panel lies over the conversation in a narrow window, and keeps the presses in it from the window's own.
+            watch_pointer(div())
                 .debug_selector(|| "panel-file-view".into())
                 .max_h(px(height))
                 .flex()
