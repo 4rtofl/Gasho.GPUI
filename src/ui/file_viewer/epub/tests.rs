@@ -809,6 +809,28 @@ fn a_formula_is_on_a_line_that_says_the_same() {
         ),
         // Over a thin line.
         (r#"<mfrac linethickness="0.5pt"><mn>1</mn><mn>2</mn></mfrac>"#, "1/2"),
+        // Names among letters, which a book has upright.
+        (
+            "<mi>i</mi><mi>sin</mi><mo>(</mo><mi>θ</mi><mo>)</mo><mo>+</mo><mi>r</mi><mi>cos</mi><mn>2</mn>",
+            "i sin(θ) + r cos 2",
+        ),
+        // Equations under each other: the cells of a row are apart, but for those of an equation.
+        (
+            "<mtable><mtr><mtd><mi>x</mi></mtd><mtd><mo>=</mo><mo>-</mo><mn>1</mn></mtd><mtd/><mtd><mi>A</mi></mtd></mtr>
+                <mtr><mtd/><mtd><mo>=</mo></mtd><mtd><mi>y</mi><mo>,</mo></mtd></mtr>
+                <mtr><mtd><mi>y</mi></mtd><mtd><mo>=</mo></mtd><mtd><mn>1</mn></mtd></mtr></mtable>",
+            "x = -1\u{2003}A; = y, y = 1",
+        ),
+        (
+            "<mi>f</mi><mo>=</mo><mo>{</mo><mtable><mtr><mtd><mi>x</mi></mtd><mtd><mi>x</mi><mo>≥</mo><mn>0</mn></mtd></mtr>
+                <mtr><mtd><mo>-</mo><mi>x</mi></mtd><mtd><mtext>otherwise</mtext></mtd></mtr></mtable>",
+            "f = {x\u{2003}x ≥ 0; -x\u{2003}otherwise",
+        ),
+        (
+            r#"<mfenced open="[" close="]"><mrow><mtable><mtr><mtd><mn>1</mn></mtd><mtd/></mtr>
+                <mtr><mtd><mn>3</mn></mtd><mtd><mo>-</mo><mn>4</mn></mtd></mtr></mtable></mrow></mfenced>"#,
+            "[1, ; 3, -4]",
+        ),
         // Not its TeX as well.
         (
             r#"<semantics><mi>y</mi><annotation encoding="application/x-tex">y_0</annotation></semantics>"#,

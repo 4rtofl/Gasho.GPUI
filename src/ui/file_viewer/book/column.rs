@@ -747,6 +747,22 @@ mod tests {
         (heights.place_of(part, &placed), placed.scrolled)
     }
 
+    // At its end the box is scrolled as far as whole pixels go, which is a little past the parts: those above are told
+    // anew as the window is made wider, and turn out higher by less than what moves the box.
+    #[test]
+    fn a_box_a_little_past_the_end_of_its_parts_comes_to_rest() {
+        let line = heights().extents[0];
+        let mut heights = Heights::new(vec![line; 5]);
+        let mut rests = |width: f32, scrolled: f64| {
+            let mut placed = (0..4).map(|_| heights.place(fit(width), scrolled, HIGH, none, |_| 31.));
+            placed.any(|placed| !placed.again)
+        };
+        assert!(rests(500., 0.));
+        // They are 155px high together.
+        assert!(rests(500., 55.));
+        assert!(rests(520., 55.));
+    }
+
     #[test]
     fn the_controls_tab_goes_on_to_are_reached_out_of_view_too() {
         let reached = |focused| reached(&[3, 10, 20, 90], focused).into_iter().collect::<Vec<_>>();
