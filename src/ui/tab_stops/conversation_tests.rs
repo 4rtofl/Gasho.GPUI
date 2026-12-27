@@ -231,7 +231,8 @@ fn tab_passes_the_buttons_that_cannot_be_pressed(app: &mut TestAppContext) {
     });
     settle(&root, cx);
     let gone = round(&root, cx);
-    assert_eq!(over(&gone), ["perm-input-p1"], "{gone:?}");
+    // The bubble that says it is offline can be closed all the same.
+    assert_eq!(over(&gone), ["perm-input-p1", "bubble-close"], "{gone:?}");
 }
 
 // The keys 1, 2 and 3 answer for the card that takes the message box's place, not while the box has the focus: once

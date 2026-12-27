@@ -8,6 +8,7 @@
 //! 「…」 ([`card_items`]); a card says something only when something is to be done about it
 //! ([`gasho_gpui::devices_cards`]). Registering is the 「＋」 by the sections' headings ([`super::register`]).
 
+use crate::ui::touch::ScrollsDown as _;
 use std::iter;
 
 use gasho_gpui::{
@@ -57,12 +58,29 @@ const SUMMARY_MARK: f32 = 44.;
 /// Its bar as the updates go on (`transition-[width] duration-1000`).
 const SUMMARY_BAR: Tween = Tween::TRANSITION.lasting(1000);
 
+/// How wide this app's card is at least with its button beside its name; under it while the card is narrower.
+const APP_BUTTON_BESIDE: f32 = 390.;
+
+/// What this app's card shows of its update, which gasho-web's page has not ([`Root::app_update`]): nothing while it is
+/// the latest.
+#[derive(Default)]
+pub(in crate::ui) struct AppUpdate {
+    /// Where it stands, for the sentence at the top.
+    pub(in crate::ui) part: Option<Part>,
+    pub(in crate::ui) note: Option<CardNote>,
+    /// Its button.
+    pub(in crate::ui) action: Option<AnyElement>,
+    /// How much of the new version is downloaded (0 to 1).
+    pub(in crate::ui) done: Option<f32>,
+}
+
 /// The page, as gasho-web's `DevicesCards`. What goes on moving in it is laid out `over` [`Root`]'s layer; `viewport` is
 /// the window's width, which gasho-web's `sm:` and `md:` go by, and `room` what the sidebar leaves the page, which the
 /// sentence at the top goes by.
 pub(in crate::ui) fn render(
     live: &Live,
     devices: &Devices,
+    app: AppUpdate,
     viewport: f32,
     room: f32,
     over: &Slots,
@@ -115,6 +133,7 @@ pub(in crate::ui) fn render(
             logins: &logins,
             db_failing: connected && server.is_some_and(|s| s.db_write_failed.is_some()),
             version: server.map(|s| s.version.as_str()),
+            app: app.part.as_ref(),
         },
         clock,
     );
@@ -137,18 +156,12 @@ pub(in crate::ui) fn render(
         wide,
         over,
     );
-    // This app, where gasho-web's page has gasho-web's card: its version only, as it is not updated from Gasho.
-    let app_card = part_card(
-        "app",
-        "app-window",
-        "GPUI",
-        app_version(),
-        None,
-        vec![],
-        None,
-        wide,
-        over,
-    );
+    // `max-w-[920px] p-4 md:px-7 md:py-8`, its padding in its width.
+    let (px_page, py_page) = if viewport >= MD { (28., 32.) } else { (16., 16.) };
+    let page_width = room.min(PAGE_WIDTH) - 2. * px_page;
+    // This app, where gasho-web's page has gasho-web's card.
+    let app_width = if wide { (page_width - 12.) / 2. } else { page_width };
+    let app_card = app_card(app, app_width >= APP_BUTTON_BESIDE, wide, over);
     let server_cards = if wide {
         div()
             .flex()
@@ -259,10 +272,8 @@ pub(in crate::ui) fn render(
             .into_any_element()
     });
 
-    // `max-w-[920px] p-4 md:px-7 md:py-8`, its padding in its width. What the page holds is the scrolled box's own, one
-    // after another, so that the sentence at the top is its item to scroll to (gasho-web's `section: "updates"`, which
-    // the settings' versions open the screen with).
-    let (px_page, py_page) = if viewport >= MD { (28., 32.) } else { (16., 16.) };
+    // What the page holds is the scrolled box's own, one after another, so that the sentence at the top is its item to
+    // scroll to (gasho-web's `section: "updates"`, which the settings' versions open the screen with).
     let item = move |item: AnyElement| {
         div()
             .w_full()
@@ -275,7 +286,7 @@ pub(in crate::ui) fn render(
             .into_any_element()
     };
     // The sentence's own width: the page's, in its padding, less the sentence's border and padding.
-    let summary_wide = room.min(PAGE_WIDTH) - 2. * px_page - 2. * (SUMMARY_PX + 1.) >= SUMMARY_WIDE;
+    let summary_wide = page_width - 2. * (SUMMARY_PX + 1.) >= SUMMARY_WIDE;
     if devices.to_updates.take() {
         devices.scroll.scroll_to_top_of_item(UPDATES_ITEM);
     }
@@ -289,7 +300,7 @@ pub(in crate::ui) fn render(
         .size_full()
         .flex_1()
         .min_w_0()
-        .overflow_y_scroll()
+        .scroll_down()
         .track_scroll(&devices.scroll)
         .py(px(py_page))
         .flex()
@@ -768,7 +779,50 @@ pub(in crate::ui) fn notes(id: &str, notes: Vec<CardNote>, wide: bool) -> Option
     })
 }
 
-/// The Gasho server's card, or this app's (gasho-web's `PartCard`).
+/// This app's card: its version, and its update, asked for by the button at its right (`beside`) or under its name.
+fn app_card(app: AppUpdate, beside: bool, wide: bool, over: &Slots) -> AnyElement {
+    let sub = div()
+        .flex()
+        .flex_wrap()
+        .child(div().font_family(MONO).child(app_version()))
+        .child(" · このアプリ");
+    let (at_right, under) = if beside { (app.action, None) } else { (None, app.action) };
+    // In line with the notes under the name.
+    let inset = |b: Div| b.px_4().when(wide, |b| b.pl_12());
+    card()
+        .debug_selector(|| "devices-card-app".into())
+        .child(card_header(
+            "app",
+            "app-window",
+            "GPUI",
+            sub.into_any_element(),
+            None,
+            at_right.map(|action| div().flex_none().pr(px(6.)).child(action).into_any_element()),
+            over,
+        ))
+        .children(app.done.map(|done| {
+            inset(div()).pb(px(6.)).child(
+                div()
+                    .debug_selector(|| "app-progress".into())
+                    .h_1()
+                    .rounded_full()
+                    .bg(SURFACE_RAISED())
+                    .child(
+                        div()
+                            .debug_selector(|| "app-progress-done".into())
+                            .h_1()
+                            .rounded_full()
+                            .bg(alpha(FOREGROUND(), 0xcc))
+                            .w(relative(done)),
+                    ),
+            )
+        }))
+        .children(notes("app", app.note.into_iter().collect(), wide))
+        .children(under.map(|action| inset(div()).pb(px(14.)).flex().child(action)))
+        .into_any_element()
+}
+
+/// The Gasho server's card (gasho-web's `PartCard`).
 #[allow(clippy::too_many_arguments)]
 fn part_card(
     id: &'static str,

@@ -7,9 +7,10 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use icu_segmenter::GraphemeClusterSegmenter;
+use web_time::Instant;
 
 /// The text of a field, its selection and the IME's text not committed yet.
 ///

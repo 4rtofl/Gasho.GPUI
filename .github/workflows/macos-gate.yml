@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Whether the macOS check of a commit lets a release go on (4rtofl/Gasho.GPUI#814). A workflow that releases calls it
+# with the commit it is to build, before it builds, and goes on only when `ready` is true:
+#
+#   the commit's check passed          ready is true, and no macOS runner is taken
+#   it waits for a runner, or runs     ready is false: nothing is released now, and the next run looks again
+#   it failed                          this fails, and so does the release
+#   it has none (it gave way to a      the same check runs here (darwin-check.yml), and decides. Its result is kept on
+#   newer push, or was cancelled)      the commit, so that the next run does not check it again; if no runner took it,
+#                                      nothing is released or kept, and the next run checks again
+#
+# What decides is scripts/macos-ci.ts, of the commit this workflow is from; the check is of the commit to release. The
+# caller gives the permissions actions: read, checks: read, contents: read and statuses: write.
+name: macOS gate
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to release, or its tag
+        required: true
+        type: string
+    outputs:
+      ready:
+        description: true when the release may go on
+        value: ${{ jobs.gate.outputs.ready }}
+
+permissions:
+  contents: read
+
+jobs:
+  result:
+    name: result
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      checks: read
+      contents: read
+      statuses: read
+    outputs:
+      sha: ${{ steps.result.outputs.sha }}
+      result: ${{ steps.result.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: result
+        run: node scripts/macos-ci.ts result "$REF"
+        env:
+          REF: ${{ inputs.ref }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The code of the dependencies runs here: no secret is given to it, and it may write nothing (4rtofl/Gasho.Epic#1331).
+  check:
+    name: check
+    needs: result
+    if: needs.result.outputs.result == 'none'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/darwin-check.yml
+    with:
+      ref: ${{ needs.result.outputs.sha }}
+
+  gate:
+    name: gate
+    needs: [result, check]
+    if: ${{ !cancelled() && needs.result.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # the jobs of this run
+      contents: read
+      statuses: write
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: gate
+        run: node scripts/macos-ci.ts gate
+        env:
+          SHA: ${{ needs.result.outputs.sha }}
+          RESULT: ${{ needs.result.outputs.result }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

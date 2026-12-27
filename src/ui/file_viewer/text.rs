@@ -22,6 +22,7 @@ use super::super::lazy_rows::lazy_rows;
 use super::super::pick_text::Pick;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::MONO;
+use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root};
 
 pub(super) struct TextPane {
@@ -118,7 +119,7 @@ impl TextPane {
             .debug_selector(|| "file-viewer-text".into())
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .scroll_down()
             .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
             .child(text)

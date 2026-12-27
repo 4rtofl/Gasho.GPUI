@@ -45,7 +45,7 @@ const MAX_WIDTH: f32 = 480.;
 
 impl Render for Tip {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let room = window.viewport_size().width - px(16.);
+        let room = super::touch::room(window).width - px(16.);
         div()
             .pt(px(UNDER_POINTER))
             .child(face(self.0.clone()).whitespace_normal().max_w(room.min(px(MAX_WIDTH))))
@@ -84,8 +84,9 @@ pub(in crate::ui) fn text(label: impl Into<SharedString>) -> impl Fn(&mut Window
     said(label.into(), false)
 }
 
-/// [`text`] for a part of the Viewer, which says it over the Viewer. Only Gasho Canary has a Viewer of files.
-#[cfg(feature = "canary")]
+/// [`text`] for a part of the Viewer, which says it over the Viewer. Only Gasho Canary has a Viewer of files, and not on
+/// the web.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
 pub(in crate::ui) fn text_on_viewer(
     label: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
