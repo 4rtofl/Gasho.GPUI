@@ -1348,6 +1348,9 @@ struct Detail {
     viewer_stops: tab_stops::Stops,
     /// What had the focus as that opened, to give it back to as it closes.
     viewer_opener: Option<FocusHandle>,
+    /// Tells the image or the file open over the whole window from one opened since: another once it closes.
+    #[cfg(feature = "canary")]
+    viewing_now: Rc<()>,
     /// The marks of the controls of egpui's in the conversation, which have a focus of their own: the steps of its
     /// activities.
     marks: tab_stops::Stops,
@@ -1552,6 +1555,8 @@ impl Detail {
             over: tab_stops::Stops::default(),
             viewer_stops: tab_stops::Stops::default(),
             viewer_opener: None,
+            #[cfg(feature = "canary")]
+            viewing_now: Rc::default(),
             marks: tab_stops::Stops::default(),
             figures: tab_stops::Stops::default(),
             interrupting: None,
@@ -1642,6 +1647,10 @@ impl Detail {
         self.viewer = None;
         self.attached = None;
         trial::close_file(self);
+        #[cfg(feature = "canary")]
+        {
+            self.viewing_now = Rc::default();
+        }
     }
 
     /// Scrolls the transcript to its end, as it is laid out next.

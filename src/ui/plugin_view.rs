@@ -212,6 +212,11 @@ impl Views {
         self.dialogs.is_open()
     }
 
+    /// The dialog that shows gives the keys back to `opener` as it closes: whether one shows.
+    pub(super) fn dialog_opened_from(&self, opener: &FocusHandle) -> bool {
+        self.dialogs.opened_from(opener)
+    }
+
     /// The view whose dialog shows over the app.
     fn with_dialog(&self) -> Option<(&Entity<PluginView>, layer::Showing)> {
         let showing = self.dialogs.showing()?;

@@ -83,6 +83,16 @@ impl Dialogs {
     pub(super) fn is_open(&self) -> bool {
         self.0.borrow().showing.is_some()
     }
+
+    /// The one that shows gives the keys back to `opener` as it closes: whether one shows.
+    pub(super) fn opened_from(&self, opener: &FocusHandle) -> bool {
+        let mut turns = self.0.borrow_mut();
+        let Some(showing) = &mut turns.showing else {
+            return false;
+        };
+        showing.before = Some(opener.clone());
+        true
+    }
 }
 
 pub(in crate::ui) struct Layer {

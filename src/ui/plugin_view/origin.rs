@@ -8,6 +8,7 @@
 //! themselves since they did what it answers. A session /clear gave a new id is the same place.
 
 use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 
 use gasho_gpui::plugin_views::{Moves, ScreenAction, Source, ViewFor, ViewKey};
 use gpui::{Context, Entity};
@@ -29,8 +30,8 @@ struct Here {
     detail: Option<String>,
     /// Whether the settings are open over it.
     settings: bool,
-    /// Whether an image or a file is open over it, which makes it no other place.
-    viewing: bool,
+    /// Which image or file is open over it (`Detail::viewing_now`), which makes it no other place.
+    viewing: Option<Rc<()>>,
 }
 
 impl Here {
@@ -48,7 +49,7 @@ impl Here {
             panel: SidePanel::None,
             detail: self.detail.clone(),
             settings: self.settings,
-            viewing: self.viewing,
+            viewing: self.viewing.clone(),
         }
     }
 }
@@ -126,7 +127,7 @@ fn session_now(live: &Live, machine: &str, session_id: &str) -> String {
 /// The place `here` is, of its session by the id it has by now.
 fn by_now(live: &Live, here: &Here) -> Here {
     let mut here = Here {
-        viewing: false,
+        viewing: None,
         ..here.clone()
     };
     if let Route::Session { machine, session_id } = &mut here.route {
@@ -155,7 +156,7 @@ fn key_now(live: &Live, key: &ViewKey) -> ViewKey {
 impl Root {
     fn here(&mut self) -> Option<Here> {
         let (panel, settings) = (self.panel.clone(), self.settings_modal_open());
-        let viewing = self.detail_ref().is_some_and(|detail| detail.viewing());
+        let viewing = (self.detail_ref().filter(|detail| detail.viewing())).map(|detail| detail.viewing_now.clone());
         let live = self.live_mut()?;
         Some(Here {
             route: live.route.clone(),
@@ -248,9 +249,10 @@ impl Root {
                     }
                     let before = self.here();
                     // Not one opened since, which the person is at by now.
-                    let over = (self.live_mut())
-                        .and_then(|live| live.plugin_views.origins.since(instance, n))
-                        .is_some_and(|here| here.viewing);
+                    let then = (self.live_mut())
+                        .and_then(|live| live.plugin_views.origins.since(instance, n)?.viewing.clone());
+                    let now = before.as_ref().and_then(|before| before.viewing.clone());
+                    let over = then.zip(now).is_some_and(|(then, now)| Rc::ptr_eq(&then, &now));
                     self.leaving_viewer(over, cx, |root, cx| {
                         root.do_on_screen(&from, std::slice::from_ref(asked), cx);
                     });
@@ -326,7 +328,7 @@ impl Root {
         for here in done.map(|(_, here)| here).chain(&mut origin.last) {
             if by_now(live, here) == before {
                 *here = Here {
-                    viewing: here.viewing,
+                    viewing: here.viewing.clone(),
                     ..now.clone()
                 };
             }
