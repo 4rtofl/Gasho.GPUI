@@ -742,12 +742,12 @@ impl Band {
                     }
                 }
                 match paint.hides {
+                    // Nothing is of it there.
+                    Hides::Partly | Hides::Evenly if color[3] <= 0. => continue,
                     // What hides all is there already, and what is nearer may be over it.
                     Hides::Partly | Hides::Evenly if seen_through && behind == 0. && color[3] >= SOLID => continue,
                     Hides::Partly | Hides::Evenly if seen_through => {
-                        if color[3] > 0. {
-                            self.through[at] = self.through[at].max(near + behind);
-                        }
+                        self.through[at] = self.through[at].max(near + behind);
                         // The front of what has one side is seen in place of its back, and not over it.
                         let under = if behind == 0. && self.nearest[at] == BACK {
                             self.nearest[at] = f32::NEG_INFINITY;

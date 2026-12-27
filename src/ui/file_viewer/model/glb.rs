@@ -234,17 +234,18 @@ impl Material {
         let surface = self.extensions.glossiness.as_ref();
         let surface = surface.unwrap_or(&self.pbr_metallic_roughness);
         let color = surface.base_color_factor.unwrap_or([1.; 4]);
-        let light = (self.emissive_factor != [0.; 3]).then_some((self.emissive_factor, self.emissive_texture.as_ref()));
-        // One that is black all over is seen by the light it gives off, if it does. A picture on it may tell what is cut
-        // out of it.
+        // One that no light changes gives off none.
+        let gives_off = self.emissive_factor != [0.; 3] && self.extensions.unlit.is_none();
+        let light = gives_off.then_some((self.emissive_factor, self.emissive_texture.as_ref()));
+        // One that is black all over is seen by the light it gives off, if it does. What is seen through it is told by its
+        // own color and picture alone.
         if let Some(([red, green, blue], picture)) = light
             && color[..3] == [0.; 3]
             && surface.base_color_texture.is_none()
+            && !matches!(self.alpha_mode.as_deref(), Some("BLEND" | "MASK"))
         {
             return ([red, green, blue, color[3]], picture, None);
         }
-        // One that no light changes gives off none.
-        let light = light.filter(|_| self.extensions.unlit.is_none());
         (color, surface.base_color_texture.as_ref(), light)
     }
 }
