@@ -55,8 +55,13 @@ pub(super) struct Fonts(Database);
 
 impl Fonts {
     pub(super) fn of_machine() -> Self {
+        Self::of(font_folders())
+    }
+
+    /// Those in `folders`.
+    pub(super) fn of(folders: Vec<PathBuf>) -> Self {
         let mut fonts = Database::new();
-        for folder in font_folders() {
+        for folder in folders {
             fonts.load_fonts_dir(folder);
         }
         Self(fonts)
@@ -111,31 +116,39 @@ pub(super) fn last_resort() -> [Vec<u8>; 2] {
 }
 
 /// The TrueType font `font` as the regular or the bold one of `family`.
-fn renamed(font: &[u8], family: &str, bold: bool) -> Vec<u8> {
-    let mut font = font.to_vec();
-    // The table of names, version 0, with these two alone and their text at 30: for Windows (3) in Unicode (1) and English
-    // (0x409), the family (1) and the name for PostScript (6), without which fontdb takes no font.
+pub(super) fn renamed(font: &[u8], family: &str, bold: bool) -> Vec<u8> {
+    // The name for PostScript (6) too, without which fontdb takes no font.
     let style = if bold { "Bold" } else { "Regular" };
     let postscript = format!("{}-{style}", family.replace(' ', ""));
-    let (mut head, mut text) = (vec![0u16, 2, 30], Vec::<u8>::new());
-    for (id, name) in [(1, family), (6, postscript.as_str())] {
+    let mut font = with_names(font, &[(1, family), (6, postscript.as_str())]);
+    // `fsSelection` of the table OS/2: bold (bit 5) or regular (bit 6).
+    let metrics = record(&font, b"OS/2") + 8;
+    let metrics = u32::from_be_bytes([font[metrics], font[metrics + 1], font[metrics + 2], font[metrics + 3]]) as usize;
+    let style: u16 = if bold { 1 << 5 } else { 1 << 6 };
+    font[metrics + 62..metrics + 64].copy_from_slice(&style.to_be_bytes());
+    font
+}
+
+/// The TrueType font `font` with `names` alone, each with what it is: its family (1), say.
+pub(super) fn with_names(font: &[u8], names: &[(u16, &str)]) -> Vec<u8> {
+    let mut font = font.to_vec();
+    // The table of names, version 0, with their text after them, of 12 bytes each: for Windows (3) in Unicode (1) and
+    // English (0x409).
+    let count = names.len() as u16;
+    let (mut head, mut text) = (vec![0, count, 6 + 12 * count], Vec::<u8>::new());
+    for (id, name) in names {
         let from = text.len();
         text.extend(name.encode_utf16().flat_map(u16::to_be_bytes));
-        head.extend([3, 1, 0x409, id, (text.len() - from) as u16, from as u16]);
+        head.extend([3, 1, 0x409, *id, (text.len() - from) as u16, from as u16]);
     }
     font.resize(font.len().next_multiple_of(4), 0);
     let at = font.len();
     font.extend(head.into_iter().flat_map(u16::to_be_bytes));
     font.extend(text);
     let long = font.len() - at;
-    let names = record(&font, b"name");
-    font[names + 8..names + 12].copy_from_slice(&(at as u32).to_be_bytes());
-    font[names + 12..names + 16].copy_from_slice(&(long as u32).to_be_bytes());
-    // `fsSelection` of the table OS/2: bold (bit 5) or regular (bit 6).
-    let metrics = record(&font, b"OS/2") + 8;
-    let metrics = u32::from_be_bytes([font[metrics], font[metrics + 1], font[metrics + 2], font[metrics + 3]]) as usize;
-    let style: u16 = if bold { 1 << 5 } else { 1 << 6 };
-    font[metrics + 62..metrics + 64].copy_from_slice(&style.to_be_bytes());
+    let table = record(&font, b"name");
+    font[table + 8..table + 12].copy_from_slice(&(at as u32).to_be_bytes());
+    font[table + 12..table + 16].copy_from_slice(&(long as u32).to_be_bytes());
     font
 }
 

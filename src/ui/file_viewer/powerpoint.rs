@@ -43,6 +43,11 @@ const TRADITIONAL: &[&str] = &["Microsoft JhengHei", "Heiti TC", "Noto Sans CJK 
 
 /// The PDF of a pptx, or why it cannot be opened. The hidden slides are in it too.
 pub(super) fn pdf_of_pptx(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    pdf_in(bytes, office::Fonts::of_machine)
+}
+
+/// The same, on a machine with the fonts of `machine`.
+fn pdf_in(bytes: Vec<u8>, machine: impl FnOnce() -> office::Fonts) -> Result<Vec<u8>, String> {
     if office::is_locked(&bytes) {
         return Err(LOCKED.into());
     }
@@ -51,7 +56,7 @@ pub(super) fn pdf_of_pptx(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         return Err(EMPTY.into());
     }
     let package = OpcPackage::from_reader(Cursor::new(&bytes)).map_err(|_| BROKEN)?;
-    drawn(deck, &fonts(&package.parts)).map_err(|_| BROKEN.into())
+    drawn(deck, &fonts(&package.parts, &machine())).map_err(|_| BROKEN.into())
 }
 
 /// The PDF of `deck` in `fonts`, the last two of which are the app's own, and rpptx's stand-ins for Office's: not in all
@@ -81,11 +86,10 @@ pub(super) fn pdf_of_ppt(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     word::pdf_of_docx(deck.docx().map_err(|_| BROKEN)?).map_err(|_| BROKEN.into())
 }
 
-/// The fonts to draw a pptx of `parts` in, each with a name it is asked for by: this machine's that it names, and the
+/// The fonts to draw a pptx of `parts` in, each with a name it is asked for by: those of `machine` that it names, and the
 /// app's own for the Japanese whose font the machine does not have.
-fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>) -> Vec<(String, Vec<u8>)> {
+fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>, machine: &office::Fonts) -> Vec<(String, Vec<u8>)> {
     let named = Named::by(parts);
-    let machine = office::Fonts::of_machine();
     let mut files = BTreeMap::new();
     for font in &named.fonts {
         for (file, _) in machine.files(font) {
@@ -170,7 +174,230 @@ fn attribute<'a>(tag: &'a str, start: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgb, RgbImage};
+
+    use super::super::pages::Part;
+    use super::super::pdf;
     use super::*;
+
+    /// `deck.pptx` after `change`.
+    fn deck_after(change: impl FnOnce(&mut OpcPackage)) -> Vec<u8> {
+        let deck = include_bytes!("../../../tests/fixtures/slides/deck.pptx");
+        let mut package = OpcPackage::from_reader(Cursor::new(&deck[..])).unwrap();
+        change(&mut package);
+        let mut file = Cursor::new(Vec::new());
+        package.write_to_buffer(&mut file).unwrap();
+        file.into_inner()
+    }
+
+    /// Writes `to` in place of `from` in `part` of `package`.
+    fn put(package: &mut OpcPackage, part: &str, from: &str, to: &str) {
+        let xml = String::from_utf8(package.get_part(part).unwrap().to_vec()).unwrap();
+        assert!(xml.contains(from), "{part}: {from}");
+        package.set_part(part, xml.replace(from, to).into_bytes());
+    }
+
+    /// What `made` gives on a machine that has `fonts` alone.
+    fn on_machine<T>(fonts: &[Vec<u8>], made: impl FnOnce(office::Fonts) -> T) -> T {
+        static MACHINES: AtomicUsize = AtomicUsize::new(0);
+        let machine = MACHINES.fetch_add(1, Ordering::Relaxed);
+        let folder = std::env::temp_dir().join(format!("gasho-gpui-fonts-{}-{machine}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (at, font) in fonts.iter().enumerate() {
+            std::fs::write(folder.join(format!("{at}.ttf")), font).unwrap();
+        }
+        let made = made(office::Fonts::of(vec![folder.clone()]));
+        let _ = std::fs::remove_dir_all(folder);
+        made
+    }
+
+    /// The PDF of the pptx `bytes` on such a machine.
+    fn pdf_on_machine(fonts: &[Vec<u8>], bytes: Vec<u8>) -> Vec<u8> {
+        on_machine(fonts, |machine| pdf_in(bytes, || machine)).unwrap()
+    }
+
+    /// The names of the fonts in `pdf`, each with its weight at its end where that is not the font's own.
+    fn fonts_of(pdf: &[u8]) -> BTreeSet<String> {
+        let in_name = |character: char| character.is_ascii_alphanumeric() || character == '-';
+        (String::from_utf8_lossy(pdf).split("/BaseFont /").skip(1))
+            .map(|name| name.chars().take_while(|character| in_name(*character)).collect())
+            .collect()
+    }
+
+    /// The pixels of the slide `page` of `pdf`, which is of 960 by 540 points, one for each: blue, green, red and opaque.
+    fn pixels(pdf: Vec<u8>, page: usize) -> Vec<[u8; 4]> {
+        let pdf = pdf::open(pdf).unwrap();
+        let part = Part {
+            page,
+            scale: 1.,
+            x: 0,
+            y: 0,
+            width: 960,
+            height: 540,
+        };
+        pdf::Drawing::new(&pdf).draw(&part).as_chunks::<4>().0.to_vec()
+    }
+
+    fn written(picture: &DynamicImage, format: ImageFormat) -> Vec<u8> {
+        let mut file = Cursor::new(Vec::new());
+        picture.write_to(&mut file, format).unwrap();
+        file.into_inner()
+    }
+
+    // PowerPoint tells when a comment was written without how far from UTC that is.
+    #[test]
+    fn a_pptx_with_comments_is_opened() {
+        const OF_COMMENTS: &str = "http://schemas.microsoft.com/office/powerpoint/2018/8/main";
+        let deck = deck_after(|package| {
+            for (from, kind, target, content_type, xml) in [
+                (
+                    "/ppt/slides/slide1.xml",
+                    "comments",
+                    "../comments/modernComment_100_0.xml",
+                    "application/vnd.ms-powerpoint.comments+xml",
+                    format!(
+                        r#"<p188:cmLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p188="{OF_COMMENTS}"><p188:cm id="{{6B2D0FF4-9A5E-4A4C-8D53-0A3C2E0B7F11}}" authorId="{{0F8C7F35-5C7E-4E0B-9B56-5E6B0A5D2C11}}" created="2026-12-01T09:30:00.123"><pc:sldMkLst xmlns:pc="http://schemas.microsoft.com/office/powerpoint/2013/main/command"><pc:docMk/><pc:sldMk cId="0" sldId="256"/></pc:sldMkLst><p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="ja-JP"/><a:t>確認</a:t></a:r></a:p></p188:txBody></p188:cm></p188:cmLst>"#
+                    ),
+                ),
+                (
+                    "/ppt/presentation.xml",
+                    "authors",
+                    "authors.xml",
+                    "application/vnd.ms-powerpoint.authors+xml",
+                    format!(
+                        r#"<p188:authorLst xmlns:p188="{OF_COMMENTS}"><p188:author id="{{0F8C7F35-5C7E-4E0B-9B56-5E6B0A5D2C11}}" name="A" initials="A" userId="A" providerId="None"/></p188:authorLst>"#
+                    ),
+                ),
+            ] {
+                let part = OpcPackage::resolve_rel_target(from, target);
+                package.set_part(&part, xml.into_bytes());
+                package.content_types.add_override(&part, content_type);
+                let kind = format!("http://schemas.microsoft.com/office/2018/10/relationships/{kind}");
+                let id = package.get_or_create_part_rels(from).add(&kind, target);
+                if from.contains("/slides/") {
+                    let its = format!(
+                        r#"<p:extLst><p:ext uri="{{6950BFC3-D8DA-4A85-94F7-54DA5524770B}}"><p188:commentRel xmlns:p188="{OF_COMMENTS}" r:id="{id}"/></p:ext></p:extLst></p:sld>"#
+                    );
+                    put(package, from, "</p:sld>", &its);
+                }
+            }
+        });
+        let pdf = on_machine(&[], |machine| pdf_in(deck, || machine));
+        assert!(pdf.is_ok_and(|pdf| pdf.starts_with(b"%PDF")));
+    }
+
+    /// What is in the middle of the picture on the first slide with `file` in its place: blue, green and red.
+    fn drawn_of_picture(file: Vec<u8>) -> [u8; 3] {
+        let deck = deck_after(|package| package.set_part("/ppt/media/image1.png", file));
+        let [blue, green, red, _] = pixels(pdf_on_machine(&[], deck), 0)[120 * 960 + 180];
+        [blue, green, red]
+    }
+
+    #[test]
+    fn a_picture_is_drawn_whatever_it_is_kept_as() {
+        let pink = DynamicImage::from(RgbImage::from_pixel(40, 20, Rgb([255, 0, 255])));
+        let deep = DynamicImage::from(pink.to_rgb16());
+        let grey = DynamicImage::from(GrayImage::from_pixel(40, 20, Luma([128])));
+        for (picture, format, its) in [
+            (&pink, ImageFormat::Png, [255, 0, 255]),
+            (&pink, ImageFormat::Gif, [255, 0, 255]),
+            (&pink, ImageFormat::Bmp, [255, 0, 255]),
+            (&pink, ImageFormat::WebP, [255, 0, 255]),
+            (&pink, ImageFormat::Tiff, [255, 0, 255]),
+            (&deep, ImageFormat::Png, [255, 0, 255]),
+            (&grey, ImageFormat::Jpeg, [128, 128, 128]),
+        ] {
+            let drawn = drawn_of_picture(written(picture, format));
+            assert!(
+                drawn.iter().zip(its).all(|(is, its): (&u8, u8)| is.abs_diff(its) <= 3),
+                "{format:?}: {drawn:?}"
+            );
+        }
+    }
+
+    // As a WMF, whose first 4 bytes these are.
+    #[test]
+    fn a_picture_that_nothing_here_reads_does_not_go_without_a_mark() {
+        let wmf = [&[0xD7, 0xCD, 0xC6, 0x9A][..], &[0; 60]].concat();
+        assert_ne!(drawn_of_picture(wmf), [255; 3]);
+    }
+
+    #[test]
+    fn a_picture_laid_side_by_side_is_of_its_own_size() {
+        // 72 points across, red on its left and blue on its right.
+        let halves = RgbImage::from_fn(96, 96, |x, _| Rgb(if x < 48 { [255, 0, 0] } else { [0, 0, 255] }));
+        let deck = deck_after(|package| {
+            // The first slide has it too, whole.
+            package.set_part("/ppt/media/image1.png", written(&halves.into(), ImageFormat::Png));
+            let slide = "/ppt/slides/slide3.xml";
+            let id = package.get_or_create_part_rels(slide).add(
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+                "../media/image1.png",
+            );
+            let behind = format!(
+                r#"<p:cSld><p:bg><p:bgPr><a:blipFill><a:blip r:embed="{id}"/><a:srcRect/><a:tile tx="0" ty="0" sx="100000" sy="100000" flip="none" algn="tl"/></a:blipFill><a:effectLst/></p:bgPr></p:bg>"#
+            );
+            put(package, slide, "<p:cSld>", &behind);
+        });
+        let pixels = pixels(pdf_on_machine(&[], deck), 2);
+        let along = [18, 54, 90, 126].map(|x| pixels[10 * 960 + x][0] > 128);
+        assert_eq!(along, [false, true, false, true], "blue or not");
+    }
+
+    // No font of a machine need have these as outlines: macOS has theirs as pictures alone.
+    #[test]
+    fn an_emoji_is_drawn_in_outlines_on_any_machine() {
+        let drawn = |emoji: &str| {
+            let deck = deck_after(|package| put(package, "/ppt/slides/slide2.xml", "日", emoji));
+            let pdf = pdf_on_machine(&[], deck);
+            assert!(fonts_of(&pdf).contains("NotoEmoji"), "{emoji}: {:?}", fonts_of(&pdf));
+            pixels(pdf, 1)
+        };
+        assert!(drawn("🚀") != drawn("📊"), "the same box in place of each");
+    }
+
+    // python-pptx leaves a text without its language, and an Office in Japanese has Japanese for that of any text.
+    #[test]
+    fn a_text_is_drawn_in_a_font_that_has_it_whatever_language_it_is_said_to_be_in() {
+        let mut korean = Vec::new();
+        let packed = include_bytes!("../../../vendor/oxml-layout/fonts/NotoSansKR-F266a-subset.ttf.zlib");
+        flate2::read::ZlibDecoder::new(&packed[..])
+            .read_to_end(&mut korean)
+            .unwrap();
+        let korean = [office::renamed(&korean, "Malgun Gothic", false)];
+        let has_korean = |language: &str, text: &str| {
+            let slide = format!("<a:r><a:rPr{language}/><a:t>{text}</a:t></a:r>");
+            let parts = HashMap::from([("/ppt/slides/slide1.xml".to_owned(), Arc::new(slide.into_bytes()))]);
+            on_machine(&korean, |machine| {
+                fonts(&parts, &machine).iter().any(|(name, _)| name == "Malgun Gothic")
+            })
+        };
+        for language in ["", r#" lang="ja-JP""#] {
+            assert!(has_korean(language, "안녕하세요"), "{language}");
+            assert!(!has_korean(language, "こんにちは、世界 Hello"), "{language}");
+        }
+    }
+
+    // 「游ゴシック Light」 is a font of its own for Office, and one of 「游ゴシック」 for what knows of more weights than two.
+    #[test]
+    fn a_font_is_found_by_the_name_office_has_for_it() {
+        let [font, _] = office::last_resort();
+        let names = [(1, "Test Light"), (6, "Test-Light"), (16, "Test"), (17, "Light")];
+        let light = office::with_names(&font, &names);
+        let deck = deck_after(|package| {
+            put(
+                package,
+                "/ppt/slides/slide2.xml",
+                r#"<a:rPr sz="20000"/>"#,
+                r#"<a:rPr sz="20000"><a:ea typeface="Test Light"/></a:rPr>"#,
+            );
+        });
+        let fonts = fonts_of(&pdf_on_machine(&[light], deck));
+        assert!(fonts.contains("Test"), "{fonts:?}");
+    }
 
     // As python-pptx leaves a deck of today's Office it adds notes to: these have a theme of their own.
     #[test]
@@ -245,13 +472,8 @@ mod tests {
             let font = of_weights(&font, weights);
             let deck = Presentation::from_bytes(include_bytes!("../../../tests/fixtures/slides/deck.pptx")).unwrap();
             // 「」 is what the theme of this file asks for its Japanese.
-            let pdf = deck.to_pdf_deterministic_with_fonts(&[("", font.as_slice())]).unwrap();
-            let in_name = |character: char| character.is_ascii_alphanumeric() || character == '-';
-            (String::from_utf8_lossy(&pdf).split("/BaseFont /").skip(1))
-                .map(|name| name.chars().take_while(|character| in_name(*character)).collect())
-                .collect()
+            fonts_of(&deck.to_pdf_deterministic_with_fonts(&[("", font.as_slice())]).unwrap())
         };
-        // The name of a font in the PDF ends with its weight, where that is not the font's own.
         let (own, regular) = ("ArialUnicodeMS", "ArialUnicodeMS-wght400");
         let thin = names([100, 100, 900]);
         assert!(thin.contains(regular) && !thin.contains(own), "{thin:?}");
