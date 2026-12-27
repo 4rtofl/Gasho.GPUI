@@ -28,7 +28,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Cursor;
 use std::sync::Arc;
 
+use oxml_layout::{LayoutResult, PositionedElement};
 use rpptx::{OpcPackage, Presentation};
+use rpptx_layout::ResolvedSlide;
 
 use self::pictures::Pictures;
 use self::texts::Texts;
@@ -143,7 +145,7 @@ fn drawn(
     let drawn = |deck: &Presentation, fonts: &[(&str, &[u8])]| -> rpptx::Result<Vec<u8>> {
         let (input, mut layout) = deck.render_deterministic_with_fonts(fonts)?;
         pictures.put_back(&mut layout);
-        texts.put_right(&input.slides, &mut layout);
+        put_right(&input.slides, &mut layout, texts);
         Ok(oxml_pdf::render_to_pdf_checked(&layout)?)
     };
     drawn(&deck, &fonts)
@@ -154,6 +156,21 @@ fn drawn(
         })
         // So is one of the machine's: in the app's own alone.
         .or_else(|_| drawn(&deck, &fonts[fonts.len() - 2..]))
+}
+
+/// Does what rpptx does not for the shapes of `slides` once they are in `layout`.
+fn put_right(slides: &[ResolvedSlide], layout: &mut LayoutResult, texts: &Texts) {
+    for (page, slide) in layout.pages.iter_mut().zip(slides) {
+        let elements = &mut Arc::make_mut(page).elements;
+        // Each shape is one of them, after what is behind the slide.
+        let behind = elements.len().saturating_sub(slide.shapes.len());
+        for (element, shape) in elements.iter_mut().skip(behind).zip(&slide.shapes) {
+            if let PositionedElement::Group(group) = element {
+                shapes::put_right(shape, &mut group.children);
+                texts.put_right(shape, group);
+            }
+        }
+    }
 }
 
 /// The PDF of the text of each slide of a ppt, or why it cannot be opened.

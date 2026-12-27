@@ -3,13 +3,16 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The shapes that rpptx does not draw as a slide has them (`rewrites.rs`): those whose looks are told where their layout has
-//! a place for them, and those with parts that have a fill or a line alone.
+//! a place for them, those with parts that have a fill or a line alone, those with nothing to draw, pictures with a fill
+//! behind them, and the ends of thin lines.
 
 use std::fmt::Write;
 
 use oxml_drawing::geometry::{CT_PresetGeometry2D, EvaluatedPathCommand};
+use oxml_layout::{Path, PathCommand, Point, PositionedElement};
 use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
+use rpptx_layout::{ResolvedGeometry, ResolvedShape};
 
 use super::rewrites::of_place;
 use super::xml::{
@@ -165,18 +168,63 @@ static PARTS: [(&[Part], &str); 16] = [
 ];
 
 /// Writes each shape of `document` that has such parts as a shape for each of them: rpptx has the fill and the line of a shape
-/// in all of its parts.
+/// in all of its parts. One with nothing to draw is left out, which rpptx has a black line around, and a picture has a shape
+/// behind it with the fill of its own.
 pub(super) fn in_parts(document: &Document) -> Edits {
     let ids = document.descendants().filter(|node| is(*node, "cNvPr"));
     let mut last = ids.filter_map(|node| number(node, "id")).fold(0., f64::max) as u32;
     let is_slide = is(document.root_element(), "sld");
-    let shapes = document.descendants().filter(|node| is(*node, "sp"));
-    // A place for something is not drawn where it is made, and those made of it would be.
-    let is_drawn = |shape: &Node| is_slide || at(*shape, &["nvSpPr", "nvPr", "ph"]).is_none();
-    shapes
-        .filter(is_drawn)
-        .filter_map(|shape| Some((shape.range(), shapes_of(shape, &mut last)?)))
-        .collect()
+    let mut edits = Edits::new();
+    for shape in document.descendants().filter(Node::is_element) {
+        let mut names = ["nvSpPr", "nvPicPr"].into_iter();
+        // A place for something is not drawn where it is made, and those made of it would be.
+        if !is_slide && names.any(|its| at(shape, &[its, "nvPr", "ph"]).is_some()) {
+            continue;
+        }
+        if is(shape, "pic") {
+            let at = shape.range().start;
+            edits.extend(behind(shape, &mut last).map(|its| (at..at, its)));
+        } else if is(shape, "sp") {
+            let its = if has_nothing(shape) {
+                Some(String::new())
+            } else {
+                shapes_of(shape, &mut last)
+            };
+            edits.extend(its.map(|its| (shape.range(), its)));
+        }
+    }
+    edits
+}
+
+/// Whether `shape` tells of nothing to draw, as python-pptx leaves a place for a picture that has none.
+fn has_nothing(shape: Node) -> bool {
+    let has_form = child(shape, "spPr").is_some_and(|its| one_of(its, LOOKS[0]).is_some());
+    !has_form && child(shape, "txBody").is_none() && !paints(shape).contains(&true)
+}
+
+/// A shape with the fill that `picture` has for where nothing is in it.
+fn behind(picture: Node, last: &mut u32) -> Option<String> {
+    let as_it_is = |its: Node| copied(its, &|id| id.to_owned());
+    // There may be one in something else too, which that is shown as.
+    picture.parent().filter(|its| is(*its, "spTree") || is(*its, "grpSp"))?;
+    if is_on(at(picture, &["nvPicPr", "cNvPr"])?.attribute("hidden")) {
+        return None;
+    }
+    let properties = child(picture, "spPr")?;
+    let fill = as_it_is(fill_in(properties).filter(|its| !is(*its, "noFill"))?);
+    let place = as_it_is(child(properties, "xfrm")?);
+    let form = one_of(properties, LOOKS[0]).map(as_it_is);
+    let form = form.unwrap_or_else(|| r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#.to_owned());
+    let name = next(last);
+    Some(format!(
+        "<p:sp {NAMESPACES}>{name}<p:spPr>{place}{form}{fill}<a:ln><a:noFill/></a:ln></p:spPr></p:sp>"
+    ))
+}
+
+/// What the shape after the one with the id `last` is called.
+fn next(last: &mut u32) -> String {
+    *last += 1;
+    format!(r#"<p:nvSpPr><p:cNvPr id="{last}" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#)
 }
 
 /// The shapes that `shape` is written as. `last` is the last id that something on its slide has.
@@ -207,12 +255,7 @@ fn shapes_of(shape: Node, last: &mut u32) -> Option<String> {
     for (at, ((fill, has_line), paths)) in drawn.iter().enumerate() {
         // Its text is on all of them, and its shadow under them.
         let is_last = at + 1 == drawn.len();
-        let name = if is_last {
-            as_it_is(named)
-        } else {
-            *last += 1;
-            format!(r#"<p:nvSpPr><p:cNvPr id="{last}" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#)
-        };
+        let name = if is_last { as_it_is(named) } else { next(last) };
         let lighter = |parent: Node| lighter(parent, fill.unwrap_or(0));
         let of_shape = |name: &str| child(properties, name).map(as_it_is).unwrap_or_default();
         let look = match fill {
@@ -279,6 +322,10 @@ fn of_name(geometry: Node, size: Node) -> Option<Form> {
         .iter()
         .find(|(_, names)| names.split_whitespace().any(|its| its == name))?;
     let size = (number(size, "cx")?, number(size, "cy")?);
+    // One along a line has no such parts.
+    if size.0 <= 0. || size.1 <= 0. {
+        return None;
+    }
     let geometry = copied(geometry, &|id| id.to_owned());
     let its = CT_PresetGeometry2D::from_xml(geometry.as_bytes()).ok()?;
     let its = its.evaluate(size).ok()??;
@@ -312,6 +359,14 @@ fn path(commands: &[EvaluatedPathCommand], (width, height): (f64, f64)) -> Strin
 /// That of `geometry`, which is drawn in the file, if a part of it tells that it has no fill, another one or no line.
 fn of_file(geometry: Node) -> Option<Form> {
     let as_it_is = |its: Node| copied(its, &|id| id.to_owned());
+    let first = at(geometry, &["pathLst", "path"])?;
+    // The place of the text is told in what the first one is measured in.
+    let measure = |path: Node| ["w", "h"].map(|name| path.attribute(name).map(str::to_owned));
+    let [width, height] = ["w", "h"].map(|name| {
+        let its = first.attribute(name);
+        its.map_or_else(String::new, |its| format!(r#" {name}="{its}""#))
+    });
+    let start = format!(r#"<a:path{width}{height}><a:moveTo><a:pt x="0" y="0"/></a:moveTo></a:path>"#);
     let paths: Vec<(Part, String)> = children(child(geometry, "pathLst")?, "path")
         .map(|path| {
             let fill = match path.attribute("fill") {
@@ -323,10 +378,108 @@ fn of_file(geometry: Node) -> Option<Form> {
                 _ => FILL.0,
             };
             let has_line = !matches!(path.attribute("stroke"), Some("0" | "false"));
-            ((fill, has_line), as_it_is(path))
+            let its = as_it_is(path);
+            let its = if measure(path) == measure(first) {
+                its
+            } else {
+                format!("{start}{its}")
+            };
+            ((fill, has_line), its)
         })
         .collect();
     let before = geometry.children().filter(|its| !is(*its, "pathLst")).map(as_it_is);
     let is_whole = paths.iter().all(|(its, _)| *its == WHOLE);
     (!is_whole).then(|| (before.collect(), paths))
+}
+
+/// How large the place of its text is in `shape`, which is as large as `width` and `height`.
+pub(super) fn of_text(shape: Node, [width, height]: [f64; 2]) -> [f64; 2] {
+    let properties = child(shape, "spPr");
+    let of_name = || {
+        let its = copied(child(properties?, "prstGeom")?, &|id| id.to_owned());
+        let its = CT_PresetGeometry2D::from_xml(its.as_bytes()).ok()?;
+        let its = its.evaluate((width, height)).ok()??.text_rectangle?;
+        Some([its.right - its.left, its.bottom - its.top])
+    };
+    // One that `in_parts` has written tells it so.
+    let of_file = || {
+        let geometry = child(properties?, "custGeom")?;
+        let (place, path) = (child(geometry, "rect")?, at(geometry, &["pathLst", "path"])?);
+        let across = (number(place, "r")? - number(place, "l")?) / number(path, "w")?;
+        let down = (number(place, "b")? - number(place, "t")?) / number(path, "h")?;
+        Some([across * width, down * height])
+    };
+    let its = of_name().or_else(of_file);
+    its.filter(|its| its.iter().all(|its| its.is_finite()))
+        .unwrap_or([width, height])
+}
+
+/// Has the ends of the line of `shape`, which is drawn as `elements`, as PowerPoint does. rpptx has them on one that goes
+/// around too, and by how wide the line is however thin that is.
+pub(super) fn put_right(shape: &ResolvedShape, elements: &mut Vec<PositionedElement>) {
+    /// The width that those of a thinner line are for.
+    const LEAST: f64 = 2.;
+    let has_ends = shape.head_end.is_some() || shape.tail_end.is_some();
+    let Some(line) = shape.line.as_ref().filter(|_| has_ends) else {
+        return;
+    };
+    let (paths, goes_around) = match &shape.geometry {
+        ResolvedGeometry::Custom { paths, .. } => {
+            let is_closed = |its: &Path| matches!(its.commands.last(), Some(PathCommand::Close));
+            (paths.len(), paths.iter().all(is_closed))
+        }
+        _ => (1, true),
+    };
+    let mut at = 0;
+    elements.retain_mut(|its| {
+        let PositionedElement::Path(its) = its else {
+            return true;
+        };
+        at += 1;
+        // They are after what it is drawn with.
+        if at <= paths {
+            return true;
+        }
+        if line.width > 0. && line.width < LEAST {
+            enlarge(&mut its.path, LEAST / line.width);
+        }
+        !goes_around
+    });
+}
+
+/// Makes the end of a line that `path` draws that many `times` as large, from its tip.
+fn enlarge(path: &mut Path, times: f64) {
+    let Some(&PathCommand::MoveTo(tip)) = path.commands.first() else {
+        return;
+    };
+    let enlarge = |point: &mut Point| {
+        point.x = tip.x + (point.x - tip.x) * times;
+        point.y = tip.y + (point.y - tip.y) * times;
+    };
+    // One of two arms: they are as wide as the line is.
+    if let [
+        _,
+        PathCommand::LineTo(one),
+        PathCommand::LineTo(in_one),
+        PathCommand::LineTo(_),
+        PathCommand::LineTo(in_other),
+        PathCommand::LineTo(other),
+        PathCommand::Close,
+    ] = path.commands.as_mut_slice()
+    {
+        for (outer, inner) in [(one, in_one), (other, in_other)] {
+            let was = *outer;
+            enlarge(outer);
+            inner.x += outer.x - was.x;
+            inner.y += outer.y - was.y;
+        }
+        return;
+    }
+    for command in &mut path.commands {
+        match command {
+            PathCommand::MoveTo(to) | PathCommand::LineTo(to) => enlarge(to),
+            PathCommand::CurveTo { c1, c2, to } => [c1, c2, to].into_iter().for_each(enlarge),
+            PathCommand::Close => {}
+        }
+    }
 }

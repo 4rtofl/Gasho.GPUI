@@ -9,17 +9,14 @@
 
 use std::iter;
 use std::mem::take;
-use std::sync::Arc;
 
 use oxml_layout::font::{STACKED, UPRIGHT, is_upright, stays_upright};
-use oxml_layout::{GlyphCluster, GroupElement, LayoutResult, Point, PositionedElement, Rect, TextDirection, Transform};
+use oxml_layout::{GlyphCluster, GroupElement, Point, PositionedElement, Rect, TextDirection, Transform};
 use roxmltree::{Document, Node};
-use rpptx_layout::{
-    ParagraphAlignment, ResolvedContent, ResolvedGeometry, ResolvedShape, ResolvedSlide, ResolvedTextBody,
-};
+use rpptx_layout::{ParagraphAlignment, ResolvedContent, ResolvedGeometry, ResolvedShape, ResolvedTextBody};
 
 use super::rewrites::of_place;
-use super::shapes::paints;
+use super::shapes::{of_text, paints};
 use super::xml::{Edits, at, child, escaped, is, is_on, number, prefix, set, written_in};
 
 /// How the language of a text that is one of [`Texts`] ends, before which of them it is.
@@ -86,10 +83,16 @@ impl Texts {
                 edits.push(set(xml, properties, side, &format!("{inset:.0}")));
                 columns
             });
-            let turned = told("rot").and_then(|its| its.trim().parse::<f64>().ok());
+            let is_level = is_on(told("upright"));
+            if is_level && way == "horz" && columns.is_none() {
+                let insets = on_its_side(&shapes, told).into_iter();
+                edits.extend(insets.map(|(side, inset)| set(xml, properties, side, &inset)));
+            }
+            let turned = told("rot").filter(|_| !is_level);
+            let turned = turned.and_then(|its| its.trim().parse::<f64>().ok());
             let text = Text {
                 turned: turned.filter(|its| its.is_finite()).unwrap_or(0.) / 60_000.,
-                is_level: is_on(told("upright")),
+                is_level,
                 is_in_middle: is_on(told("anchorCtr")) && way == "horz" && columns.is_none(),
                 columns,
             };
@@ -116,28 +119,18 @@ impl Texts {
         edits
     }
 
-    /// Does for those in `layout`, that of `slides`, what rpptx does not.
-    pub(super) fn put_right(&self, slides: &[ResolvedSlide], layout: &mut LayoutResult) {
-        for (page, slide) in layout.pages.iter_mut().zip(slides) {
-            let elements = &mut Arc::make_mut(page).elements;
-            // Each shape is one of them, after what is behind the slide.
-            let behind = elements.len().saturating_sub(slide.shapes.len());
-            for (element, shape) in elements.iter_mut().skip(behind).zip(&slide.shapes) {
-                let PositionedElement::Group(group) = element else {
-                    continue;
-                };
-                let ResolvedContent::Text(text) = &shape.content else {
-                    self.put_right_among(&mut group.children);
-                    continue;
-                };
-                // The text is after what its shape is drawn with.
-                let is_of_shape = |its: &PositionedElement| matches!(its, PositionedElement::Path(_));
-                let of_shape = group.children.iter().rposition(is_of_shape).map_or(0, |at| at + 1);
-                let said = group.children.split_off(of_shape);
-                let is_mirrored = group.transform.a * group.transform.d < group.transform.b * group.transform.c;
-                group.children.extend(self.put_right_in(shape, text, is_mirrored, said));
-            }
-        }
+    /// Does for those in `shape`, which is laid out as `group`, what rpptx does not.
+    pub(super) fn put_right(&self, shape: &ResolvedShape, group: &mut GroupElement) {
+        let ResolvedContent::Text(text) = &shape.content else {
+            self.put_right_among(&mut group.children);
+            return;
+        };
+        // The text is after what its shape is drawn with.
+        let is_of_shape = |its: &PositionedElement| matches!(its, PositionedElement::Path(_));
+        let of_shape = group.children.iter().rposition(is_of_shape).map_or(0, |at| at + 1);
+        let said = group.children.split_off(of_shape);
+        let is_mirrored = group.transform.a * group.transform.d < group.transform.b * group.transform.c;
+        group.children.extend(self.put_right_in(shape, text, is_mirrored, said));
     }
 
     /// `said`, all that there is of `text`, as it is in `shape`, which may be mirrored.
@@ -239,15 +232,72 @@ impl Text {
     }
 }
 
+/// How far from each side of the first of `shapes`, one that is turned by itself, a text that is not turned with it is, for
+/// that to be in what is seen of it: as high as it is wide, where it lies on its side. The others are the places it is in,
+/// and `told` gives what the properties of the text do.
+fn on_its_side<'a>(shapes: &[Node], told: impl Fn(&str) -> Option<&'a str>) -> Vec<(&'static str, String)> {
+    let mut places = shapes.iter().filter_map(|its| at(*its, &["spPr", "xfrm"]));
+    let turned = places.next().and_then(|its| number(its, "rot")).unwrap_or(0.) / 60_000.;
+    if !(45. ..135.).contains(&turned.rem_euclid(180.)) {
+        return Vec::new();
+    }
+    let Some(size) = size_of(shapes) else {
+        return Vec::new();
+    };
+    let [width, height] = of_text(shapes[0], size);
+    let more = (width - height) / 2.;
+    let sides = [
+        ("lIns", 91_440., more),
+        ("rIns", 91_440., more),
+        ("tIns", 45_720., -more),
+        ("bIns", 45_720., -more),
+    ];
+    Vec::from(sides.map(|(side, or, more)| {
+        let inset = of_body(&told, side, or) + more;
+        (side, format!("{inset:.0}"))
+    }))
+}
+
+/// The number that `told` gives for `name`, or the one that PowerPoint has where nothing tells, `or`.
+fn of_body<'a>(told: &impl Fn(&str) -> Option<&'a str>, name: &str, or: f64) -> f64 {
+    let its = told(name).and_then(|its| its.trim().parse().ok());
+    its.filter(|its: &f64| its.is_finite()).unwrap_or(or)
+}
+
+/// How wide and how high the first of `shapes` is, which may have that from the others, the places it is in, once rpptx has
+/// it as large as its group does.
+fn size_of(shapes: &[Node]) -> Option<[f64; 2]> {
+    let size = |place: Node, name: &str| {
+        let its = child(place, name)?;
+        Some([number(its, "cx")?, number(its, "cy")?])
+    };
+    let mut places = shapes.iter().filter_map(|its| at(*its, &["spPr", "xfrm"]));
+    let [mut width, mut height] = places.find_map(|its| size(its, "ext"))?;
+    // It lays the text of one that nothing else is drawn of out as large as it is in its group, and then has all of it as
+    // large as the group makes it.
+    let has_shadow = at(shapes[0], &["spPr", "effectLst", "outerShdw"]).is_some();
+    let is_alone = !has_shadow && !paints(shapes[0]).contains(&true);
+    let groups = shapes[0].ancestors().filter(|its| is(*its, "grpSp") && !is_alone);
+    for group in groups {
+        let place = at(group, &["grpSpPr", "xfrm"]);
+        let sizes = place.and_then(|its| size(its, "ext").zip(size(its, "chExt")));
+        if let Some(([across, down], [of_width, of_height])) = sizes
+            && of_width > 0.
+            && of_height > 0.
+        {
+            width *= across / of_width;
+            height *= down / of_height;
+        }
+    }
+    Some([width, height])
+}
+
 impl Columns {
     /// Those of the text of the first of `shapes`, the others of which are the places it is in, and what the first of them
     /// has for the others: the inset of which side, and how much. `told` gives what its properties do.
     fn of<'a>(shapes: &[Node], told: impl Fn(&str) -> Option<&'a str>) -> Option<(Self, &'static str, f64)> {
         const POINT: f64 = 12_700.;
-        let of_body = |name: &str, or: f64| {
-            let its = told(name).and_then(|its| its.trim().parse().ok());
-            its.filter(|its: &f64| its.is_finite()).unwrap_or(or)
-        };
+        let of_body = |name: &str, or: f64| of_body(&told, name, or);
         let count = of_body("numCol", 1.);
         if !(2. ..=16.).contains(&count) || told("wrap") == Some("none") || !is(shapes[0], "sp") {
             return None;
@@ -264,28 +314,7 @@ impl Columns {
             return None;
         }
 
-        let size = |place: Node, name: &str| {
-            let its = child(place, name)?;
-            Some([number(its, "cx")?, number(its, "cy")?])
-        };
-        let mut places = shapes.iter().filter_map(|its| at(*its, &["spPr", "xfrm"]));
-        let [mut width, mut height] = places.find_map(|its| size(its, "ext"))?;
-        // rpptx lays the text of one that nothing else is drawn of out as large as it is in its group, and then has all of
-        // it as large as the group makes it.
-        let has_shadow = at(shapes[0], &["spPr", "effectLst", "outerShdw"]).is_some();
-        let is_alone = !has_shadow && !paints(shapes[0]).contains(&true);
-        let groups = shapes[0].ancestors().filter(|its| is(*its, "grpSp") && !is_alone);
-        for group in groups {
-            let place = at(group, &["grpSpPr", "xfrm"]);
-            let sizes = place.and_then(|its| size(its, "ext").zip(size(its, "chExt")));
-            if let Some(([across, down], [of_width, of_height])) = sizes
-                && of_width > 0.
-                && of_height > 0.
-            {
-                width *= across / of_width;
-                height *= down / of_height;
-            }
-        }
+        let [width, height] = size_of(shapes)?;
         let [left, right] = ["lIns", "rIns"].map(|name| of_body(name, 91_440.));
         let [top, bottom] = ["tIns", "bIns"].map(|name| of_body(name, 45_720.));
         let between = of_body("spcCol", 0.).max(0.);

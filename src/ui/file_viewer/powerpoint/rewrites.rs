@@ -5,23 +5,27 @@
 //! What rpptx leaves out of a slide without a word, written in the pptx as something that it draws and that looks the
 //! same, or nearly so: most gradients, the picture that a theme has behind its slides, a shape in the fill of that or of
 //! its group, or in the looks of its place, one with a line along a part of it, a diagram, a chart, a bullet in a font of
-//! symbols, a link in its color, a hyphen that ends no line, the height of a line that a break leaves empty
-//! (`powerpoint.rs`). What it does not do with the lines of a text is done after it (`texts.rs`).
+//! symbols, a link in its color, a hyphen that ends no line, the height of a line that a break leaves empty, how small a
+//! raised text is, a color told in another way than most are (`powerpoint.rs`). What it does not do with the lines of a
+//! text is done after it (`texts.rs`).
 
+use std::cell::LazyCell;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::fmt::Write;
 use std::ops::Range;
 
+use oxml_drawing::color::RgbColor;
 use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
 
 use super::super::office::LAST_RESORT;
+use super::colors::{Colors, OTHERS, plain};
 use super::symbols::{Symbols, is_symbol, of_webdings};
 use super::texts::Texts;
 use super::xml::{
-    Edits, SLIDES, at, child, children, edit, edited, escaped, fill_in, from_theme, has_text, is, number, parts_of,
-    prefix, set, text, written_in,
+    Edits, SLIDES, alone, at, child, children, copied, edit, edited, escaped, fill_in, from_theme, has_text, is,
+    number, parts_of, prefix, set, text, written_in,
 };
 use super::{backgrounds, charts, diagrams, shapes};
 
@@ -32,6 +36,12 @@ const STYLES: [&str; 3] = [".main+xml", ".theme+xml", ".tableStyles+xml"];
 pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
     let mut texts = Texts::default();
     from_strict(package);
+    for part in all(package) {
+        let its = text(package, &part).filter(|xml| OTHERS.iter().any(|name| xml.contains(name)));
+        if its.is_some() {
+            edit(package, &part, |_, xml, document| plain(xml, document));
+        }
+    }
     let slides = parts_of(package, &SLIDES);
     for part in &slides {
         edit(package, part, |package, _, document| {
@@ -69,7 +79,9 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
             edit(package, part, |package, xml, document| {
                 shapes::in_places(package, part, xml, document, &after, &styles)
             });
-            edit(package, part, |_, xml, document| looks(xml, document, &styles));
+            edit(package, part, |package, xml, document| {
+                looks(package, part, xml, document, &styles)
+            });
             edit(package, part, |_, _, document| {
                 let texts = document.descendants().filter(|node| is(*node, "t"));
                 let texts = texts.filter_map(|its| its.first_child().filter(Node::is_text));
@@ -87,27 +99,47 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
     texts
 }
 
-/// What to write in `document`, a part with texts that may have their style from `styles`, for it to look the same.
-fn looks(xml: &str, document: &Document, styles: &[Document]) -> Edits {
+/// All that `package` has in XML.
+fn all(package: &OpcPackage) -> Vec<String> {
+    let parts = package.parts.keys().filter(|part| part.ends_with(".xml"));
+    parts.cloned().collect()
+}
+
+/// What to write in `document`, the `part` of `xml` with texts that may have their style from `styles`, for it to look the
+/// same.
+fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, styles: &[Document]) -> Edits {
+    let colors = LazyCell::new(|| Colors::of(package, part));
     let mut edits = Edits::new();
     for node in document.descendants().filter(Node::is_element) {
         // rpptx has it as the one that spreads the last line of a paragraph too.
         let thai = node.attribute_node("algn").filter(|its| its.value() == "thaiDist");
         edits.extend(thai.map(|its| (its.range_value(), "just".to_owned())));
         match node.tag_name().name() {
-            "gradFill" => gradient(xml, node, &mut edits),
+            "gradFill" => {
+                // rpptx has a text in the first color of it, and a cell in the last.
+                let is_of_one = |its: &Node| ["rPr", "defRPr", "tcPr"].contains(&its.tag_name().name());
+                let color = node.parent().filter(is_of_one).and_then(|_| colors.middle(node));
+                match color {
+                    Some(color) => edits.push((node.range(), solid(prefix(xml, node), color))),
+                    None => gradient(xml, node, &mut edits),
+                }
+            }
             "grpFill" if node.parent().is_some_and(|its| is(its, "spPr")) => {
                 edits.push((node.range(), of_group(xml, node)));
             }
             // rpptx has a text without a fill in black.
             "noFill" if node.parent().is_some_and(|its| is(its, "rPr") || is(its, "defRPr")) => {
                 let around = node.parent().and_then(|its| fill_in(child(its, "ln")?));
-                let around = around.filter(|its| is(*its, "solidFill"));
                 let prefix = prefix(xml, node);
+                let around = around.and_then(|its| match its.tag_name().name() {
+                    "solidFill" => Some(xml[its.range()].to_owned()),
+                    "gradFill" => Some(solid(prefix, colors.middle(its)?)),
+                    _ => None,
+                });
                 let unseen = format!(
                     r#"<{prefix}solidFill><{prefix}srgbClr val="FFFFFF"><{prefix}alpha val="0"/></{prefix}srgbClr></{prefix}solidFill>"#
                 );
-                edits.push((node.range(), around.map_or(unseen, |its| xml[its.range()].to_owned())));
+                edits.push((node.range(), around.unwrap_or(unseen)));
             }
             "blipFill" if node.parent().is_some_and(|its| is(its, "fillStyleLst")) => {
                 let prefix = prefix(xml, node);
@@ -126,8 +158,33 @@ fn looks(xml: &str, document: &Document, styles: &[Document]) -> Edits {
             {
                 edits.push((node.range(), format!("<{}noAutofit/>", prefix(xml, node))));
             }
+            // None of these is drawn, and rpptx draws nothing of a shape with one in the color of its style.
+            "innerShdw" | "prstShdw" | "glow" | "softEdge" | "reflection" | "blur" | "fillOverlay"
+                if node.parent().is_some_and(|its| is(its, "effectLst")) =>
+            {
+                edits.push((node.range(), String::new()));
+            }
+            "effectDag" => edits.push((node.range(), format!("<{}effectLst/>", prefix(xml, node)))),
+            // Nor of one whose style tells no color for what its theme has in that.
+            "lnRef" | "fillRef" | "effectRef" if node.first_element_child().is_none() => {
+                let black = format!(r#"<{}prstClr val="black"/>"#, prefix(xml, node));
+                edits.extend(written_in(xml, node, &black, |_| false));
+            }
+            "tbl" => edits.extend(without_style(xml, node)),
+            // rpptx has the names of the colors as the master does where a slide does not tell, whatever its layout does.
+            "masterClrMapping" => {
+                let mut layouts = styles.iter().map(|its| its.root_element());
+                let own = layouts
+                    .find(|its| is(*its, "sldLayout"))
+                    .and_then(|its| at(its, &["clrMapOvr", "overrideClrMapping"]));
+                edits.extend(own.map(|its| (node.range(), alone(&copied(its, &|id| id.to_owned())))));
+            }
             "txBody" => numbers(xml, node, styles, &mut edits),
-            "p" => empty_lines(xml, node, &mut edits),
+            "p" => {
+                empty_lines(xml, node, &mut edits);
+                edits.extend(before_line(xml, node, styles));
+            }
+            "rPr" => raised(xml, node, styles, &mut edits),
             "hlinkClick" => link(xml, node, &mut edits),
             "r" | "fld" => run(node, &mut edits),
             _ => {}
@@ -161,11 +218,7 @@ fn from_strict(package: &mut OpcPackage) {
     for its in relationships.flat_map(|its| &mut its.items) {
         its.rel_type = as_any_other(&its.rel_type);
     }
-    let parts: Vec<String> = (package.parts.keys())
-        .filter(|part| part.ends_with(".xml"))
-        .cloned()
-        .collect();
-    for part in parts {
+    for part in all(package) {
         edit(package, &part, |_, _, document| {
             let nodes = document.descendants();
             let attributes = nodes.flat_map(|node| node.attributes().map(move |its| (node, its)));
@@ -183,6 +236,71 @@ fn from_strict(package: &mut OpcPackage) {
             package.set_part(&part, as_any_other(&xml).into_bytes());
         }
     }
+}
+
+/// The fill of `color` alone.
+fn solid(prefix: &str, color: RgbColor) -> String {
+    format!(r#"<{prefix}solidFill><{prefix}srgbClr val="{color}"/></{prefix}solidFill>"#)
+}
+
+/// Tells that `table` has no style if it does not tell which: rpptx takes the one that new tables are to have.
+fn without_style(xml: &str, table: Node) -> Option<(Range<usize>, String)> {
+    let prefix = prefix(xml, table);
+    let none = format!("<{prefix}tableStyleId>{{2D5ABB26-0587-4C30-8999-92F81FD0307C}}</{prefix}tableStyleId>");
+    let Some(properties) = child(table, "tblPr") else {
+        let at = table.first_element_child()?.range().start;
+        return Some((at..at, format!("<{prefix}tblPr>{none}</{prefix}tblPr>")));
+    };
+    if child(properties, "tableStyleId").is_some() {
+        return None;
+    }
+    written_in(xml, properties, &none, |name| name == "extLst")
+}
+
+/// Writes a text above or below its line, with `properties`, as small as PowerPoint has it, and as far from that as it is.
+fn raised(xml: &str, properties: Node, styles: &[Document], edits: &mut Edits) {
+    const SMALLER: f64 = 2. / 3.;
+    let Some(by) = number(properties, "baseline").filter(|its| *its != 0.) else {
+        return;
+    };
+    let Some(paragraph) = properties.ancestors().find(|its| is(*its, "p")) else {
+        return;
+    };
+    // What a paragraph tells of its own is not of its texts.
+    let of_style = |its: Node| number(child(its, "defRPr").filter(|_| !is(its, "pPr"))?, "sz");
+    let size = number(properties, "sz").or_else(|| told(paragraph, styles, of_style));
+    let size = (size.unwrap_or(1_800.) * SMALLER).max(100.);
+    edits.push(set(xml, properties, "sz", &format!("{size:.0}")));
+    edits.push(set(xml, properties, "baseline", &format!("{:.0}", by / SMALLER)));
+}
+
+/// Writes a text with nothing in it before the first one of `paragraph`, for its bullet to look as: rpptx has that with the
+/// line under or across the first one.
+fn before_line(xml: &str, paragraph: Node, styles: &[Document]) -> Option<(Range<usize>, String)> {
+    let mut parts = paragraph.children();
+    let first = parts.find(|its| is(*its, "r") || is(*its, "fld"))?;
+    let properties = child(first, "rPr")?;
+    let mut lines = [("u", "none"), ("strike", "noStrike"), ("baseline", "0")].into_iter();
+    let has_line = lines.any(|(name, none)| properties.attribute(name).is_some_and(|its| its != none));
+    if !has_line && child(properties, "hlinkClick").is_none() {
+        return None;
+    }
+    let bullet = |its: Node| match its.tag_name().name() {
+        "buNone" => Some(false),
+        "buChar" | "buAutoNum" | "buBlip" => Some(true),
+        _ => None,
+    };
+    told(paragraph, styles, |its| its.children().find_map(bullet)).filter(|its| *its)?;
+
+    let prefix = prefix(xml, paragraph);
+    let names = ["lang", "sz", "b", "i", "cap", "solidFill", "latin", "ea", "cs", "sym"];
+    let [attributes, children] = kept(xml, Some(properties), &names);
+    let none = r#"u="none" strike="noStrike" baseline="0""#;
+    let its = format!(
+        "<{prefix}r><{prefix}rPr{attributes} {none}>{children}</{prefix}rPr><{prefix}t></{prefix}t></{prefix}r>"
+    );
+    let at = first.range().start;
+    Some((at..at, its))
 }
 
 /// Writes the gradient `fill` without what keeps rpptx from drawing any of it.
@@ -311,7 +429,8 @@ fn link(xml: &str, link: Node, edits: &mut Edits) {
     let prefix = prefix(xml, link);
     let color = format!(r#"<{prefix}solidFill><{prefix}schemeClr val="hlink"/></{prefix}solidFill>"#);
     if let Some(its) = fill_in(properties) {
-        edits.push((its.range(), color));
+        // Of those in one place the first is written, and there may be one of this fill.
+        edits.insert(0, (its.range(), color));
     } else {
         edits.extend(written_in(xml, properties, &color, |name| name != "ln"));
     }
@@ -354,9 +473,9 @@ fn told<T>(paragraph: Node, styles: &[Document], its: impl Fn(Node) -> Option<T>
             if is(root, "presentation") {
                 return of(child(root, "defaultTextStyle"));
             }
-            let place = place?;
-            of(of_place(place, document).and_then(|other| at(other, &["txBody", "lstStyle"])))
-                .or_else(|| of(at(root, &["txStyles", style_of(place)])))
+            let other = place.and_then(|its| of_place(its, document));
+            of(other.and_then(|other| at(other, &["txBody", "lstStyle"])))
+                .or_else(|| of(at(root, &["txStyles", place.map_or("otherStyle", style_of)])))
         })
     })
 }
@@ -370,8 +489,17 @@ pub(super) fn of_place<'a, 'i>(place: Node, document: &'a Document<'i>) -> Optio
         is_master || names.is_none_or(|(one, its)| one == its)
     };
     let mut places = document.descendants().filter(|other| is(*other, "ph"));
-    let other = places.find(|other| style_of(*other) == style_of(place) && is_called_so(*other))?;
+    let other = places.find(|other| kind_of(*other) == kind_of(place) && is_called_so(*other))?;
     other.ancestors().find(|other| is(*other, "sp"))
+}
+
+/// What `place` is for, as far as that tells which one of a master those of its layouts are of.
+fn kind_of<'a>(place: Node<'a, '_>) -> &'a str {
+    match place.attribute("type") {
+        Some("title" | "ctrTitle") => "title",
+        Some(its @ ("dt" | "ftr" | "sldNum")) => its,
+        _ => "body",
+    }
 }
 
 /// What a master calls the style of a text in `place`, one of those that a layout has for them.
