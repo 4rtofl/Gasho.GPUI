@@ -93,6 +93,11 @@ pub(super) fn is_on(value: Option<&str>) -> bool {
     matches!(value, Some("1" | "true"))
 }
 
+/// Whether the child `name` of `node` is on, as one that does not say is: python-pptx writes `<c:delete/>`.
+pub(super) fn is_set(node: Node, name: &str) -> bool {
+    child(node, name).is_some_and(|its| !matches!(its.attribute("val"), Some("0" | "false")))
+}
+
 pub(super) fn escaped(text: &str) -> String {
     let mut made = String::with_capacity(text.len());
     for character in text.chars() {

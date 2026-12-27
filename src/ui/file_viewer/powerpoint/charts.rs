@@ -15,7 +15,9 @@ use rpptx::OpcPackage;
 
 use super::colors::Colors;
 use super::numbers::written;
-use super::xml::{R, at, brought, called, child, children, copied, escaped, in_place_of, is, is_on, number, text, val};
+use super::xml::{
+    R, at, brought, called, child, children, copied, escaped, in_place_of, is, is_on, is_set, number, text, val,
+};
 
 const NOT_DRAWN: &str = "このグラフは表示できません。";
 /// How a point is told on a slide.
@@ -86,6 +88,25 @@ pub(super) fn shapes(package: &mut OpcPackage, part: &str, frame: Node, last: &m
     in_place_of(frame, &canvas.shapes)
 }
 
+/// What is along a chart at one place, and what is over that and those beside it: 「Q1」 of 「2026年」.
+#[derive(Clone, Default)]
+struct Name {
+    its: String,
+    of: String,
+}
+
+impl Name {
+    fn whole(&self) -> String {
+        joined(&self.of, &self.its)
+    }
+}
+
+/// `over` and `its` after it, or the one that there is.
+fn joined(over: &str, its: &str) -> String {
+    let between = if over.is_empty() || its.is_empty() { "" } else { " " };
+    format!("{over}{between}{its}")
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Bar,
@@ -148,7 +169,7 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
             node,
             kind,
             series: series.collect(),
-            later: if is_on(val(node.document().root_element(), "date1904")) {
+            later: if is_set(node.document().root_element(), "date1904") {
                 1462.
             } else {
                 0.
@@ -156,8 +177,13 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
         })
     }
 
+    /// The names of what is along it.
+    fn names(&self) -> Vec<String> {
+        self.names_in(None).iter().map(Name::whole).collect()
+    }
+
     /// The names of what is along it, those that are numbers as `format` has them if there is one.
-    fn names(&self, format: Option<&str>) -> Vec<String> {
+    fn names_in(&self, format: Option<&str>) -> Vec<Name> {
         let mut nodes = self.series.iter().filter_map(|its| child(its.node, "cat"));
         let node = nodes.find(|its| kept(*its).is_some());
         let (names, own) = node.and_then(kept).unwrap_or_default();
@@ -176,18 +202,25 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
             (None, _) if names.is_empty() => (at + 1).to_string(),
             (None, _) => String::new(),
         };
-        let mut names: Vec<String> = (0..count).map(name).collect();
+        let names = (0..count).map(|at| Name {
+            its: name(at),
+            of: String::new(),
+        });
+        let mut names: Vec<Name> = names.collect();
 
-        // The first of those that are together under another name is told with that: 「2026年 Q1」.
+        // What is over them is told at the first of those that it is over.
         let levels = node.into_iter().flat_map(|its| its.descendants());
         for level in levels.filter(|its| is(*its, "lvl")).skip(1) {
+            let mut told = vec![None; names.len()];
             for point in children(level, "pt") {
-                let said = child(point, "v").and_then(|its| its.text());
-                if let Some((at, said)) = number(point, "idx").zip(said)
-                    && let Some(name) = names.get_mut(at as usize)
-                {
-                    *name = format!("{said} {name}");
+                if let Some(told) = number(point, "idx").and_then(|at| told.get_mut(at as usize)) {
+                    *told = child(point, "v").and_then(|its| its.text());
                 }
+            }
+            let mut over = "";
+            for (name, told) in names.iter_mut().zip(told) {
+                over = told.unwrap_or(over);
+                name.of = joined(over, &name.of);
             }
         }
         names
@@ -246,7 +279,7 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
     fn varies(&self) -> bool {
         match self.kind {
             Kind::Pie => !matches!(val(self.node, "varyColors"), Some("0" | "false")),
-            _ => self.series.len() == 1 && is_on(val(self.node, "varyColors")),
+            _ => self.series.len() == 1 && is_set(self.node, "varyColors"),
         }
     }
 
@@ -588,7 +621,7 @@ struct On<'a> {
     field: &'a Field,
     along: &'a Along,
     up: &'a Scale,
-    names: &'a [String],
+    names: &'a [Name],
     look: &'a Look,
 }
 
@@ -606,7 +639,7 @@ struct Axis<'a, 'i: 'a> {
     line: [[f64; 2]; 2],
     look: Look,
     /// What is told along it, and where.
-    names: Vec<(f64, String)>,
+    names: Vec<(f64, Name)>,
     /// How much of it each of them has.
     each: f64,
     /// Whether they may be in more than one row, or slanted.
@@ -899,7 +932,7 @@ impl Canvas<'_> {
     fn mark(&self, plot: &Plot, series: &Series) -> Option<Mark> {
         let its = child(series.node, "marker");
         let has_them = match plot.kind {
-            Kind::Line => is_on(val(plot.node, "marker")),
+            Kind::Line => is_set(plot.node, "marker"),
             Kind::Radar => val(plot.node, "radarStyle") == Some("marker"),
             _ => plot.kind == Kind::Scatter,
         };
@@ -970,7 +1003,7 @@ impl Canvas<'_> {
         let title = child(chart, "title");
         let its = title.and_then(|its| child(its, "tx")).map(told);
         let of_series = || {
-            let has_one = series.len() == 1 && !is_on(val(chart, "autoTitleDeleted"));
+            let has_one = series.len() == 1 && !is_set(chart, "autoTitleDeleted");
             has_one.then(|| series[0].name.clone())
         };
         if let Some(said) = its.or_else(of_series).filter(|its| !its.trim().is_empty()) {
@@ -980,6 +1013,7 @@ impl Canvas<'_> {
             };
             let look = title.map_or(larger.clone(), |its| self.look(&larger, its));
             let mut over = inside;
+            // PowerPoint takes one that does not say as off, unlike the others.
             let is_over = is_on(title.and_then(|its| val(its, "overlay")));
             let deep = look.high_in(&said, inside[RIGHT] - inside[LEFT], height * 0.4) + 4.;
             let place = cut(if is_over { &mut over } else { &mut inside }, TOP, deep);
@@ -1016,7 +1050,7 @@ impl Canvas<'_> {
             if plot.varies()
                 && let Some(series) = plot.series.first()
             {
-                let names = plot.names(None);
+                let names = plot.names();
                 let names = names.iter().enumerate();
                 keys.extend(names.map(|(at, name)| of_color(name, self.filled(plot, series, Some(at)))));
                 continue;
@@ -1038,7 +1072,7 @@ impl Canvas<'_> {
             }));
         }
         let left_out: Vec<f64> = children(legend, "legendEntry")
-            .filter(|its| is_on(val(*its, "delete")))
+            .filter(|its| is_set(*its, "delete"))
             .filter_map(|its| val(its, "idx").and_then(as_number))
             .collect();
         let mut at = -1.;
@@ -1147,7 +1181,8 @@ impl Canvas<'_> {
         let is_it = |its: &Node| val(*its, "idx").and_then(as_number) == Some(at as f64);
         let own = children(all, "dLbl").find(is_it);
         let told = |what: &str| own.and_then(|its| val(its, what)).or_else(|| val(all, what));
-        if is_on(told("delete")) {
+        let is_told = |what: &str| is_set(own.filter(|its| child(*its, what).is_some()).unwrap_or(all), what);
+        if is_told("delete") {
             return None;
         }
         let mut look = self.look(look, all);
@@ -1164,7 +1199,7 @@ impl Canvas<'_> {
         let value = || {
             let value = series.values.get(at).copied().flatten()?;
             // That of the shares, if both are told.
-            let format = format.filter(|its| share.is_none() || !its.contains('%'));
+            let format = format.filter(|its| !is_told("showPercent") || !its.contains('%'));
             let format = format.or(series.formats.get(&at).copied());
             let up = plot.node.parent().and_then(|area| plot.axes(area)[1]);
             Some(plot.told_on(up, value, format.unwrap_or(series.format)))
@@ -1189,16 +1224,16 @@ impl Canvas<'_> {
             return Some((told_with(said, &field), look, place));
         }
         let mut said = Vec::new();
-        if is_on(told("showSerName")) {
+        if is_told("showSerName") {
             said.push(series.name.clone());
         }
-        if is_on(told("showCatName")) {
+        if is_told("showCatName") {
             said.push(name.to_owned());
         }
-        if is_on(told("showVal")) {
+        if is_told("showVal") {
             said.push(value()?);
         }
-        if is_on(told("showPercent")) {
+        if is_told("showPercent") {
             said.extend(share());
         }
         let between = child(all, "separator").and_then(|its| its.text()).unwrap_or(", ");
@@ -1226,7 +1261,7 @@ impl Canvas<'_> {
 
     fn pie(&mut self, plot: &Plot, inside: Edges, look: &Look) {
         let is_ring = is(plot.node, "doughnutChart");
-        let names = plot.names(None);
+        let names = plot.names();
         // A pie is of the first series alone.
         let rings = if is_ring {
             plot.series.len()
@@ -1303,7 +1338,7 @@ impl Canvas<'_> {
     }
 
     fn radar<'a, 'i: 'a>(&mut self, plot: &Plot<'a, 'i>, area: Node<'a, 'i>, inside: Edges, look: &Look) {
-        let names = plot.names(None);
+        let names = plot.names();
         let [axis, up] = plot.axes(area);
         let of_names = axis.map_or(look.clone(), |its| self.look(look, its));
         let of_values = up.map_or(look.clone(), |its| self.look(look, its));
@@ -1353,7 +1388,7 @@ impl Canvas<'_> {
                 look: of_names.clone(),
             });
         }
-        let has_values = up.is_some_and(|its| !is_on(val(its, "delete")) && val(its, "tickLblPos") != Some("none"));
+        let has_values = up.is_some_and(|its| !is_set(its, "delete") && val(its, "tickLblPos") != Some("none"));
         let format = format_of(up)
             .or(plot.series.first().map(|its| its.format))
             .unwrap_or("General");
@@ -1411,7 +1446,7 @@ impl Canvas<'_> {
             .collect();
 
         let in_a_row = plots.iter().zip(&axes).filter(|(plot, _)| plot.kind != Kind::Scatter);
-        let names = in_a_row.map(|(plot, axes)| plot.names(format_of(axes[0])));
+        let names = in_a_row.map(|(plot, axes)| plot.names_in(format_of(axes[0])));
         let names = names.rev().max_by_key(Vec::len).unwrap_or_default();
         let is_at_ends = |its: Option<Node>| its.and_then(|its| val(its, "crossBetween")) == Some("midCat");
         let is_between = plots.iter().any(|its| its.kind == Kind::Bar) || !axes.iter().any(|its| is_at_ends(its[1]));
@@ -1435,7 +1470,7 @@ impl Canvas<'_> {
                 let Some(node) = axes[at][usize::from(is_up)] else {
                     continue;
                 };
-                if is_on(val(node, "delete")) || shown.iter().any(|its| its.node == node) {
+                if is_set(node, "delete") || shown.iter().any(|its| its.node == node) {
                     continue;
                 }
                 let (along, up) = (&alongs[at], &ups[at]);
@@ -1459,11 +1494,17 @@ impl Canvas<'_> {
                 };
                 let format = how(Some(node), plot, is_up);
                 let scale = if is_up { Some(up) } else { along.scale.as_ref() };
-                let mut told: Vec<(f64, String)> = match scale {
+                let mut told: Vec<(f64, Name)> = match scale {
                     Some(its) => its
                         .steps()
                         .into_iter()
-                        .map(|step| (its.at(step), plot.told_on(Some(node), step, &format)))
+                        .map(|step| {
+                            let name = Name {
+                                its: plot.told_on(Some(node), step, &format),
+                                ..Name::default()
+                            };
+                            (its.at(step), name)
+                        })
                         .collect(),
                     None => along.spots.iter().copied().zip(names.iter().cloned()).collect(),
                 };
@@ -1516,12 +1557,16 @@ impl Canvas<'_> {
 
             let look = &axis.look;
             let [across, down] = [inside[RIGHT] - inside[LEFT], inside[BOTTOM] - inside[TOP]];
-            let widest = axis.names.iter().map(|its| look.long(&its.1)).fold(0., f64::max);
+            let widest = axis
+                .names
+                .iter()
+                .map(|its| look.long(&its.1.whole()))
+                .fold(0., f64::max);
             if widest == 0. {
                 continue;
             }
             let slot = (axis.each * if is_upright { down } else { across }).max(0.01);
-            let rows = axis.names.iter().map(|its| look.rows(&its.1, slot * 0.9));
+            let rows = axis.names.iter().map(|its| look.rows(&its.1.whole(), slot * 0.9));
             let rows = rows.reduce(|most, its| Some(most?.max(its?))).flatten();
             let turned = at(axis.node, &["txPr", "bodyPr"]).and_then(|its| number(its, "rot"));
             // One larger than a right angle is for the program to choose.
@@ -1603,7 +1648,18 @@ impl Canvas<'_> {
             self.path(inside, &steps, &line);
         }
         for (axis, place, every, wide, is_slanted) in told {
-            for (spot, name) in axis.names.iter().step_by(every).filter(|its| !its.1.is_empty()) {
+            let mut last = "";
+            for (spot, name) in axis.names.iter().step_by(every) {
+                // What is over more than one is told with the first of those that are told.
+                let said = if name.of == last {
+                    name.its.clone()
+                } else {
+                    name.whole()
+                };
+                last = &name.of;
+                if said.is_empty() {
+                    continue;
+                }
                 let look = &axis.look;
                 let [x, y, width, height] = place;
                 let (place, placed) = match axis.side {
@@ -1644,7 +1700,7 @@ impl Canvas<'_> {
                         ([middle - wide / 2., y, wide, height - 5.], placed)
                     }
                 };
-                self.say(name, place, look, placed);
+                self.say(&said, place, look, placed);
             }
         }
         for (is_upright, [x, y, width, height], said, look, way) in titles {
@@ -1691,8 +1747,8 @@ impl Canvas<'_> {
                     None => paints.push((paint, vec![bar])),
                 }
 
-                let name = on.names.get(at).map_or("", String::as_str);
-                let Some((said, look, place)) = self.told_by(plot, series, (at, name), None, on.look) else {
+                let name = on.names.get(at).map(Name::whole).unwrap_or_default();
+                let Some((said, look, place)) = self.told_by(plot, series, (at, &name), None, on.look) else {
                     continue;
                 };
                 let [root, tip] = [from, to].map(|its| on.spot(start + wide / 2., its));
@@ -1730,8 +1786,8 @@ impl Canvas<'_> {
             let paint = self.filled(plot, series, None);
             self.path(within, &(through(over.chain(under), within) + "<a:close/>"), &paint);
             for at in 0..spans.len().min(MOST_LABELS) {
-                let name = on.names.get(at).map_or("", String::as_str);
-                let told = self.told_by(plot, series, (at, name), None, on.look);
+                let name = on.names.get(at).map(Name::whole).unwrap_or_default();
+                let told = self.told_by(plot, series, (at, &name), None, on.look);
                 if let Some(((said, look, _), (over, under))) = told.zip(spot(at, 1).zip(spot(at, 0))) {
                     let spot = [0, 1].map(|its| (over[its] + under[its]) / 2.);
                     labels.push(Label {
@@ -1753,7 +1809,7 @@ impl Canvas<'_> {
             // A point by two numbers is called by the first of them.
             let name = |at: usize| match (&on.along.scale, along.get(at)) {
                 (Some(_), Some(Some(its))) => written(*its, plot.later, of_numbers.unwrap_or("General")),
-                _ => on.names.get(at).cloned().unwrap_or_default(),
+                _ => on.names.get(at).map(Name::whole).unwrap_or_default(),
             };
             let spot = |at: usize| {
                 let along = match &on.along.scale {
@@ -1765,7 +1821,7 @@ impl Canvas<'_> {
             };
             let spots: Vec<Option<[f64; 2]>> = (0..spans.len()).map(spot).collect();
             let within = on.field.inside;
-            let is_smooth = is_on(val(series.node, "smooth"));
+            let is_smooth = is_set(series.node, "smooth");
             let mut steps = String::new();
             let whole: Vec<_> = spots
                 .iter()

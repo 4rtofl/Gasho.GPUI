@@ -72,6 +72,15 @@ const DAYS: [(&str, &str); 7] = [
     ("Friday", "金"),
 ];
 
+/// The first day and the first year of each emperor since those of Excel begin, and what those years go by.
+const REIGNS: [(i64, i64, &str, &str); 5] = [
+    (43_586, 2019, "R", "令和"),
+    (32_516, 1989, "H", "平成"),
+    (9_856, 1926, "S", "昭和"),
+    (4_595, 1912, "T", "大正"),
+    (0, 1868, "M", "明治"),
+];
+
 /// How a format writes some of the numbers.
 #[derive(Default)]
 struct Section {
@@ -387,6 +396,13 @@ impl Section {
         let day = day - (153 * month + 2) / 5 + 1;
         let month = if month < 10 { month + 3 } else { month - 9 };
         let year = year + cycle * 400 + i64::from(month <= 2);
+        // Excel has a 29th of February 1900, which there never was: those before it are a day off, down to a day 0.
+        let (year, month, day) = match days {
+            0..=31 => (1900, 1, days),
+            32..=60 => (1900, 2, days - 31),
+            _ => (year, month, day),
+        };
+        let (_, first, letter, reign) = REIGNS.into_iter().find(|its| days >= its.0).unwrap_or(REIGNS[4]);
         let (of_week, in_japanese) = DAYS[(days % 7) as usize];
         let of_year = MONTHS[month as usize - 1];
 
@@ -418,8 +434,11 @@ impl Section {
                     write!(made, "{}", if is_long { its } else { &its[..1] })
                 }
                 (Unit('y', 1 | 2), _) => write!(made, "{:02}", year % 100),
-                // The years of an emperor are told as the others are.
-                (Unit('y' | 'e', _), _) => write!(made, "{year}"),
+                (Unit('y', _), _) => write!(made, "{year}"),
+                (Unit('e', long), _) => write!(made, "{:0long$}", year - first + 1, long = long.min(2)),
+                (Unit('g', 1), _) => write!(made, "{letter}"),
+                (Unit('g', 2), _) => write!(made, "{}", &reign[..3]),
+                (Unit('g', _), _) => write!(made, "{reign}"),
                 (Unit('m', long @ (1 | 2)), _) => write!(made, "{month:0long$}"),
                 (Unit('m', 3), _) => write!(made, "{}", &of_year[..3]),
                 (Unit('m', 5), _) => write!(made, "{}", &of_year[..1]),
