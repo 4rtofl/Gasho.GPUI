@@ -11,13 +11,13 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use gasho_gpui::attachment::base64_encode;
-use image::{DynamicImage, GrayImage, ImageFormat, Luma, RgbaImage};
+use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgba, RgbaImage};
 use serde_json::{Value, json};
 
 use super::super::formats::{Contents, Format};
 use super::draw::{Depths, Frame, View, draw};
 use super::glb::thinned;
-use super::{BROKEN, EMPTY, Look, Model, PLAIN, Paint, Shape, UNPAINTED, dot, minus};
+use super::{BROKEN, EMPTY, Look, Model, PLAIN, Paint, Shape, UNPAINTED, dot, has_surface, minus};
 
 const WIDTH: usize = 200;
 const HEIGHT: usize = 100;
@@ -247,6 +247,16 @@ fn gray(side: u32, light: impl Fn(u32, u32) -> bool) -> Vec<u8> {
     png.into_inner()
 }
 
+/// A png of so many pixels across, red where it is `seen`, and nothing elsewhere.
+fn cut_out(side: u32, seen: impl Fn(u32) -> bool) -> Vec<u8> {
+    let picture = RgbaImage::from_fn(side, side, |x, _| Rgba(if seen(x) { [255, 0, 0, 255] } else { [0; 4] }));
+    let mut png = Cursor::new(Vec::new());
+    DynamicImage::from(picture)
+        .write_to(&mut png, ImageFormat::Png)
+        .unwrap();
+    png.into_inner()
+}
+
 fn read(format: &str, bytes: &[u8]) -> Contents {
     (Format::by_id(format).unwrap().read)(bytes.to_vec())
 }
@@ -453,6 +463,12 @@ fn a_file_is_read_as_other_programs_write_it() {
         ),
         ("OpenSCAD's", "obj", z_up("OpenSCAD obj exporter").into(), 12),
         (
+            "OpenSCAD's after a mark",
+            "obj",
+            format!("\u{feff}{}", z_up("OpenSCAD obj exporter")).into(),
+            12,
+        ),
+        (
             "FreeCAD's",
             "obj",
             z_up("Created by FreeCAD <https://www.freecad.org>").into(),
@@ -524,6 +540,14 @@ fn a_file_is_read_as_other_programs_write_it() {
     let upright = model("obj", format!("{corners}vn 0 0 1\nf 1//1 2//1 6//1\n").as_bytes());
     assert_eq!((&turned.points, &turned.normals), (&upright.points, &upright.normals));
     assert!(turned.z_up && !upright.z_up);
+    // The Viewer opens by itself over the texts of these.
+    for (name, text, has) in [
+        ("block.obj", obj(), true),
+        ("BLOCK.STL", stl_text(), true),
+        ("empty.stl", "solid empty\nendsolid empty\n".into(), false),
+    ] {
+        assert_eq!(has_surface(name, &text), has, "{name}");
+    }
     // What a compiler makes has the same extension.
     assert_eq!(read("obj", b"\x64\x86\x02\x00\nv .text\n"), Contents::Unknown);
 }
@@ -929,6 +953,28 @@ fn a_glb_has_its_colors_and_its_picture_and_what_is_nearer_hides_the_rest() {
         assert!(sheets.pictures_missing);
         let [red, green, blue, _] = Drawn::new(&sheets, View::FRONT).at(81, 40);
         assert!(red > 128 && red == green && green == blue);
+    }
+}
+
+// Condition 4: as the leaves of a tree, which would be gone as it is turned, and be there again as it is let go of.
+#[test]
+fn what_a_picture_has_nothing_of_is_seen_through_however_small_it_is_drawn() {
+    for mode in ["MASK", "BLEND"] {
+        let drawn = |picture: Vec<u8>| {
+            let glb = sheets_of(&picture, |_, document| {
+                document["materials"][0]["alphaMode"] = json!(mode);
+            });
+            Drawn::new(&model("glb", &glb), View::FRONT)
+        };
+        assert_eq!(
+            drawn(cut_out(2, |x| x == 0)).quarters(),
+            [RED, BLUE, RED, BLUE],
+            "{mode}"
+        );
+        // One column in four, each narrower than a sample: a quarter of the red of a whole one, which is 185.
+        let narrow = drawn(cut_out(512, |x| x % 4 == 0));
+        let red: u32 = (70..130).map(|x| u32::from(narrow.at(x, 50)[0])).sum();
+        assert!((35..58).contains(&(red / 60)), "{mode}: {red}");
     }
 }
 
