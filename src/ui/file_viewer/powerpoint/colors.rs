@@ -34,17 +34,56 @@ impl Colors {
             let root = document.root_element();
             let called = at(root, &["clrMapOvr", "overrideClrMapping"]).or_else(|| child(root, "clrMap"));
             if let Some(called) = called.filter(|_| colors.called.is_empty()) {
-                let its = called.attributes();
-                colors.called = its.map(|its| (its.name().to_owned(), its.value().to_owned())).collect();
+                colors.called = names(called);
             }
-            let its = at(root, &["themeElements", "clrScheme"]);
-            for its in its.into_iter().flat_map(|its| its.children()) {
-                if let Some(color) = its.first_element_child().and_then(|its| colors.color(its, None)) {
-                    colors.of_theme.insert(its.tag_name().name().to_owned(), color);
-                }
+            if let Some(scheme) = at(root, &["themeElements", "clrScheme"]) {
+                colors.take(scheme);
             }
         }
         colors
+    }
+
+    /// Those of the chart that `space` is, the part `chart`, on the slide `part`, if it has a theme of its own.
+    pub(super) fn of_chart(package: &OpcPackage, part: &str, chart: &str, space: Node) -> Option<Self> {
+        let its = &package.get_part_rels(chart)?.items;
+        let its = its.iter().find(|its| its.rel_type.ends_with("/themeOverride"))?;
+        let theme = text(package, &OpcPackage::resolve_rel_target(chart, &its.target))?;
+        let theme = Document::parse(&theme).ok()?;
+        let mut colors = Self::of(package, part);
+        colors.take(child(theme.root_element(), "clrScheme")?);
+        if let Some(called) = child(space, "clrMapOvr") {
+            colors.called = names(called);
+        }
+        Some(colors)
+    }
+
+    fn take(&mut self, scheme: Node) {
+        for its in scheme.children() {
+            if let Some(color) = its.first_element_child().and_then(|its| self.color(its, None)) {
+                self.of_theme.insert(its.tag_name().name().to_owned(), color);
+            }
+        }
+    }
+
+    /// `shapes` with each color that has a name in it told by what it is.
+    pub(super) fn told_in(&self, shapes: &str) -> String {
+        let mut parts = shapes.split(r#"<a:schemeClr val=""#);
+        let mut made = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            let its = part.split_once('"');
+            // No color is in another.
+            match its.and_then(|(name, rest)| Some((self.named(name)?, rest))) {
+                Some((color, rest)) => {
+                    let rest = rest.replacen("</a:schemeClr>", "</a:srgbClr>", 1);
+                    made += &format!(r#"<a:srgbClr val="{color}"{rest}"#);
+                }
+                None => {
+                    made += r#"<a:schemeClr val=""#;
+                    made += part;
+                }
+            }
+        }
+        made
     }
 
     /// The color that `node` tells, with `of_style` for that of what uses a style of the theme.
@@ -69,6 +108,12 @@ impl Colors {
         let its = self.called.get(name).map_or(name, String::as_str);
         self.of_theme.get(its).copied()
     }
+}
+
+/// Which color of a theme `map` has for each name.
+fn names(map: Node) -> HashMap<String, String> {
+    let its = map.attributes();
+    its.map(|its| (its.name().to_owned(), its.value().to_owned())).collect()
 }
 
 /// What `node`, in a color, does to it.

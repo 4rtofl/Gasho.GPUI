@@ -6,7 +6,7 @@
 //! is laid out in its place (`powerpoint.rs`): the title first, then the other texts in the order they are drawn, and
 //! what is at the foot of the slide. The notes, and what else the slides take from their master, are left out.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use docboss_cfb::CompoundFile;
 use zip::result::ZipResult;
@@ -38,6 +38,7 @@ const MORE_PROPERTIES: u16 = 0xF122;
 const CHILD_ANCHOR: u16 = 0xF00F;
 /// The property of a group that tells whether it is a table.
 const TABLE: u16 = 0x039F;
+const BETWEEN_CELLS: &str = " | ";
 /// What puts the number of the slide in place of a 「*」 of the text, and what puts the date, the header or the footer.
 const NUMBER: u16 = 0x0FD8;
 const OTHER_FIELDS: [u16; 5] = [0x0FF7, 0x0FF8, 0x0FF9, 0x0FFA, 0x1015];
@@ -332,32 +333,38 @@ fn table(group: &[u8], outline: &[Text], depth: usize) -> Option<Text> {
         let mut texts = Vec::new();
         add_boxes(&mut texts, shape.payload, outline, depth);
         texts.retain(|text| !text.said.trim().is_empty());
-        cells.extend(texts.into_iter().map(|text| ((top, left), text)));
+        cells.extend(texts.into_iter().map(|text| (top, left, text)));
     }
-    cells.sort_by_key(|(place, _)| *place);
+    cells.sort_by_key(|(top, left, _)| (*top, *left));
+    let columns: BTreeSet<i32> = cells.iter().map(|(_, left, _)| *left).collect();
 
     let mut table = Text::new(false, String::new());
     let mut long = 0;
-    let mut row = None;
-    for ((top, _), cell) in cells {
-        if let Some(row) = row.replace(top) {
-            table.said.push(if row == top { '\t' } else { '\r' });
-            long += 1;
-        }
-        let fields = cell.fields.into_iter();
-        table
-            .fields
-            .extend(fields.map(|(at, is_number)| (long + at, is_number)));
-        let said = cell.said.trim_end().replace(['\r', '\u{B}'], " ");
+    let mut add = |said: &str| {
+        table.said += said;
         long += said.encode_utf16().count();
-        table.said += &said;
+        long
+    };
+    let mut fields = Vec::new();
+    for row in cells.chunk_by(|one, other| one.0 == other.0) {
+        let mut column = 0;
+        for (_, left, cell) in row {
+            // A cell with no text has its place too: what is after it would seem to be of a column before its own.
+            let its = columns.range(..*left).count();
+            let before = add(&BETWEEN_CELLS.repeat(its - column));
+            column = its;
+            fields.extend(cell.fields.iter().map(|(at, is_number)| (before + at, *is_number)));
+            add(&cell.said.trim_end().replace(['\r', '\u{B}'], " "));
+        }
+        add("\r");
     }
-    row.map(|_| table)
+    table.fields = fields;
+    table.said.pop().map(|_| table)
 }
 
 impl Deck {
-    /// A docx of a page for each slide, as large as the slide.
-    pub(super) fn docx(&self) -> ZipResult<Vec<u8>> {
+    /// A docx of a page for each slide, as large as the slide, with its text in `tenths` of that at the most.
+    pub(super) fn docx(&self, tenths: i64) -> ZipResult<Vec<u8>> {
         let [width, height] = [self.width, self.height].map(|side| (side * UNIT / 2) as i32);
         let page = Page {
             width,
@@ -366,7 +373,7 @@ impl Deck {
         };
         let mut body = String::new();
         for (at, slide) in self.slides.iter().enumerate() {
-            add_page(&mut body, slide, &page, at > 0);
+            add_page(&mut body, slide, &page, at > 0, tenths);
         }
         doc::docx(&body, &page)
     }
@@ -378,13 +385,13 @@ const SMALLEST: i32 = 2;
 /// How many spaces a tab is.
 const TAB: usize = 4;
 
-/// Adds the page of a slide of `texts` to `body`, after another page or not. Its text is as large as leaves it on that
-/// page.
-fn add_page(body: &mut String, texts: &[Text], page: &Page, after: bool) {
+/// Adds the page of a slide of `texts` to `body`, after another page or not. Its text is as large as leaves it in
+/// `tenths` of that page.
+fn add_page(body: &mut String, texts: &[Text], page: &Page, after: bool, tenths: i64) {
     let paragraphs: Vec<(bool, bool, &str)> = texts
         .iter()
         .map(|text| (text.title, text.said.trim_end()))
-        .filter(|(_, said)| !said.is_empty())
+        .filter(|(_, said)| !escaped(said).trim().is_empty())
         .flat_map(|(title, said)| {
             said.split('\r')
                 .enumerate()
@@ -401,7 +408,7 @@ fn add_page(body: &mut String, texts: &[Text], page: &Page, after: bool) {
                 let lines: i64 = said.split('\u{B}').map(|line| lines(line, size, across)).sum();
                 lines * i64::from(line_height(size)) + if *first { i64::from(space(size)) } else { 0 }
             };
-            paragraphs.iter().map(high).sum::<i64>() <= i64::from(down)
+            paragraphs.iter().map(high).sum::<i64>() <= i64::from(down) * tenths / 10
         })
         .unwrap_or(SMALLEST);
 

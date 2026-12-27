@@ -30,7 +30,7 @@ use self::pictures::Pictures;
 use super::super::fonts::GEN_INTERFACE_JP_FILES;
 use super::office::LAST_RESORT;
 use super::pdf::LOCKED;
-use super::{office, ppt, word};
+use super::{office, pdf, ppt, word};
 
 pub(super) const BROKEN: &str =
     "ファイルを開けませんでした。PowerPoint のファイルとして読めません。壊れている可能性があります。";
@@ -152,7 +152,23 @@ pub(super) fn pdf_of_ppt(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     if deck.slides.is_empty() {
         return Err(EMPTY.into());
     }
-    word::pdf_of_docx(deck.docx().map_err(|_| BROKEN)?).map_err(|_| BROKEN.into())
+    pdf_of_deck(&deck)
+}
+
+/// A PDF with a page for each slide of `deck`.
+pub(super) fn pdf_of_deck(deck: &ppt::Deck) -> Result<Vec<u8>, String> {
+    let mut made = Vec::new();
+    // How much of a page a text takes is not known before it is on it. One that goes on to another would give the slides
+    // after it the wrong numbers.
+    for tenths in [10, 7, 4] {
+        let docx = deck.docx(tenths).map_err(|_| BROKEN)?;
+        made = word::pdf_of_docx(docx).map_err(|_| BROKEN)?;
+        let pages = pdf::open(made.clone()).map_or(0, |pdf| pdf.pages().len());
+        if pages <= deck.slides.len() {
+            break;
+        }
+    }
+    Ok(made)
 }
 
 /// The fonts to draw a pptx of `parts` in, each with a name it is asked for by: those of `machine` that it names, those

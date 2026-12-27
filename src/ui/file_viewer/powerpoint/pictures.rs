@@ -85,9 +85,7 @@ impl Pictures {
     pub(super) fn taken_from(package: &mut OpcPackage) -> Self {
         let mut pictures = Self::default();
         let slides = parts_of(package, &SLIDES);
-        // As large as leaves no more than some 2000 on a slide: rpptx has room for 4096.
-        let size = slide_size(package).unwrap_or([960., 540.]);
-        let least = (size[0] * size[1] / 2000.).sqrt().max(LEAST_TILE);
+        let least = least_tile(slide_size(package).unwrap_or([960., 540.]));
         // Those that are not as in their files, by the part and what is made of it.
         let mut changed = HashMap::new();
         for part in &slides {
@@ -147,17 +145,23 @@ impl Pictures {
             let colors = colors.get_or_insert_with(|| Colors::of(package, part));
             changes.colors = blip.children().filter_map(|its| Change::of(its, colors)).collect();
         }
-        let laid = child(fill, "tile");
-        if let Some(tile) = laid {
+        if let Some(tile) = child(fill, "tile") {
+            // In a shape larger than the slide, there would be more of them than on one.
+            let of_shape = fill.parent().and_then(|its| at(its, &["xfrm", "ext"]));
+            let size = of_shape.and_then(|its| Some([number(its, "cx")?, number(its, "cy")?]));
+            let least = size.map_or(least, |size| least.max(least_tile(size.map(|side| side / 12_700.))));
             let (made, scale) = tiled(&file, fill, tile, least).unzip();
             changes.tile = made.flatten();
             edits.push((tile.range(), laid_out(prefix(xml, tile), tile, changes.tile, scale)));
             // It is the size of a pixel that goes by this, and what is cut off is in `changes`.
             edits.extend(fill.attribute_node("dpi").map(|its| (its.range(), String::new())));
-            let cut = child(fill, "srcRect").filter(|_| changes.tile.is_some());
+            let cut = child(fill, "srcRect").filter(|its| changes.tile.is_some() || is_all(*its));
             edits.extend(cut.map(|its| (its.range(), String::new())));
-        } else if changes.colors.is_empty() {
-            return None;
+        } else {
+            edits.extend(stretched(prefix(xml, blip), fill));
+            if changes.colors.is_empty() {
+                return None;
+            }
         }
 
         let its = match changed.get(&(picture.clone(), changes.clone())) {
@@ -424,6 +428,61 @@ fn slide_size(package: &OpcPackage) -> Option<[f64; 2]> {
     let deck = Document::parse(&deck).ok()?;
     let size = at(deck.root_element(), &["sldSz"])?;
     Some([number(size, "cx")?, number(size, "cy")?].map(|side| side / 12_700.))
+}
+
+/// The least that a side of a picture is where many are laid over a place of `size`: as large as leaves no more than some
+/// 2000 there. rpptx has room for 4096.
+fn least_tile(size: [f64; 2]) -> f64 {
+    (size[0] * size[1] / 2000.).sqrt().max(LEAST_TILE)
+}
+
+/// How far in `rect` tells to begin at the left, the top, the right and the bottom, in parts of the whole.
+fn edges(rect: Option<Node>) -> [f64; 4] {
+    ["l", "t", "r", "b"].map(|side| rect.and_then(|its| number(its, side)).unwrap_or(0.) / 100_000.)
+}
+
+/// Whether nothing is left of a picture after what `cut` cuts off it. rpptx draws no slide at all of a deck with one.
+fn is_all(cut: Node) -> bool {
+    let [left, top, right, bottom] = edges(Some(cut)).map(|its| its.max(0.));
+    left + right >= 1. || top + bottom >= 1.
+}
+
+/// Tells where the picture of `fill` is, if it is larger than its place or smaller, by the part of it that is seen: rpptx
+/// takes what is less than nothing for nothing, and so draws one of another shape as wide and as high as its place.
+fn stretched(prefix: &str, fill: Node) -> Edits {
+    let [cut, stretch] = ["srcRect", "stretch"].map(|name| child(fill, name));
+    let told = [cut, stretch.and_then(|its| child(its, "fillRect"))].map(edges);
+    let [across, down] = [0, 1].map(|at| seen(told.map(|its| [its[at], its[at + 2]])));
+    let its = [0, 1].map(|at| [across[at][0], down[at][0], across[at][1], down[at][1]]);
+    let Some(place) = stretch.or(cut).filter(|_| its != told) else {
+        return Edits::new();
+    };
+    let [cut_off, inside] = its.map(|its| {
+        let [left, top, right, bottom] = its.map(|its| (its * 100_000.).round());
+        format!(r#"l="{left}" t="{top}" r="{right}" b="{bottom}""#)
+    });
+    let made = format!("<{prefix}srcRect {cut_off}/><{prefix}stretch><{prefix}fillRect {inside}/></{prefix}stretch>");
+    let mut edits = vec![(place.range(), made)];
+    if stretch.is_some() {
+        edits.extend(cut.map(|its| (its.range(), String::new())));
+    }
+    edits
+}
+
+/// How much of a picture is cut off along a side, before and after, and how much of its place it leaves there: neither
+/// less than nothing, but with the same of it seen where it was.
+fn seen([cut, place]: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
+    let left = |[before, after]: [f64; 2]| 1. - before - after;
+    // How much of the picture there is in as much of the place.
+    let each = left(cut) / left(place);
+    let more = [0, 1].map(|at| (-place[at]).max(-cut[at] / each).max(0.));
+    let its = [
+        [0, 1].map(|at| cut[at] + more[at] * each),
+        [0, 1].map(|at| place[at] + more[at]),
+    ];
+    // Nothing of it would be seen: all of it is, then.
+    let is_seen = its.iter().all(|its| left(*its) > 0.0001);
+    if is_seen { its } else { [[0.; 2]; 2] }
 }
 
 /// How the picture in `file` is laid side by side in `fill` as `tile` tells: as many together, if one is less than

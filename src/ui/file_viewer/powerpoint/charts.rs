@@ -14,6 +14,7 @@ use oxml_chart::NumberFormat;
 use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
 
+use super::colors::Colors;
 use super::xml::{R, at, brought, called, child, children, copied, escaped, in_place_of, is, is_on, number, text, val};
 
 const NOT_DRAWN: &str = "このグラフは表示できません。";
@@ -65,6 +66,9 @@ pub(super) fn shapes(package: &mut OpcPackage, part: &str, frame: Node, last: &m
         let whole = [0., 0., size[0], size[1]];
         canvas.shape(whole, 0., RECT, &format!("<a:noFill/>{FAINT}"), "");
         canvas.say(NOT_DRAWN, whole, &Look::default(), Placed::default());
+    }
+    if let Some(colors) = Colors::of_chart(package, part, &chart, document.root_element()) {
+        canvas.shapes = colors.told_in(&canvas.shapes);
     }
     in_place_of(frame, &canvas.shapes)
 }
@@ -500,6 +504,14 @@ impl Look {
     /// About how high `text` is in it.
     fn high(&self, text: &str) -> f64 {
         text.split('\n').count() as f64 * self.size * 1.3
+    }
+
+    /// About how high it is in a place as `wide`, and no higher than `most`.
+    fn high_in(&self, text: &str, wide: f64, most: f64) -> f64 {
+        // A row ends before what does not fit in it.
+        let row = |line: &str| (self.long(line) / (wide * 0.95)).ceil().max(1.);
+        let rows: f64 = text.split('\n').map(row).sum();
+        (rows * self.size * 1.3).min(most).max(self.high(text))
     }
 }
 
@@ -1057,11 +1069,8 @@ impl Canvas<'_> {
             let look = title.map_or(larger.clone(), |its| self.look(&larger, its));
             let mut over = inside;
             let is_over = is_on(title.and_then(|its| val(its, "overlay")));
-            let place = cut(
-                if is_over { &mut over } else { &mut inside },
-                TOP,
-                look.high(&said) + 4.,
-            );
+            let deep = look.high_in(&said, inside[RIGHT] - inside[LEFT], height * 0.4) + 4.;
+            let place = cut(if is_over { &mut over } else { &mut inside }, TOP, deep);
             self.say(&said, place, &look, Placed::default());
         }
 
@@ -1150,7 +1159,7 @@ impl Canvas<'_> {
         } else {
             fits.min(down / (keys.len() as f64 * look.size * 1.5))
         };
-        look.size *= fits.clamp(0.4, 1.);
+        look.size = (look.size * fits.clamp(0.4, 1.)).max(1.);
 
         let wide = |key: &Key| look.long(&key.name) + look.size * 3.;
         let mut rows: Vec<(f64, Vec<&Key>)> = Vec::new();
@@ -1565,10 +1574,13 @@ impl Canvas<'_> {
                     _ if !is_upright || body.and_then(|its| number(its, "rot")) == Some(0.) => "horz",
                     _ => "vert270",
                 };
+                let [across, down] = [inside[RIGHT] - inside[LEFT], inside[BOTTOM] - inside[TOP]];
                 let deep = if is_upright && way == "horz" {
-                    look.long(&said) * 1.1
+                    (look.long(&said) * 1.1).min(across * 0.3)
+                } else if is_upright {
+                    look.high_in(&said, down, across * 0.3)
                 } else {
-                    look.high(&said)
+                    look.high_in(&said, across, down * 0.3)
                 };
                 titles.push((is_upright, cut(&mut inside, axis.side, deep + 4.), said, look, way));
             }
