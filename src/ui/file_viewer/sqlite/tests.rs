@@ -371,6 +371,30 @@ fn a_column_in_an_order_sqlite_has_is_compared_in_it_whatever_the_database_keeps
     }
 }
 
+// As by `sqrt`, which the SQLite of other programs has, or of a text that is no JSON.
+#[test]
+fn a_column_that_cannot_be_made_of_the_others_leaves_them_to_be_read() {
+    let bytes = database(
+        "CREATE TABLE t (data, up AS (upper(data)), low AS (lower(data)));
+        INSERT INTO t VALUES ('null'), ('No JSON');
+        ALTER TABLE t ADD COLUMN name AS (json_extract(data, '$.name'));",
+    );
+    let bytes = put_as(bytes, b"upper", b"uppex");
+    assert_eq!(tables(&bytes)[0].rows, Some(2));
+    for (sort, data, low) in [
+        (None, ["null", "No JSON"], ["null", "no json"]),
+        (Sort::pressed(None, 2), ["No JSON", "null"], ["no json", "null"]),
+    ] {
+        let table = rows(&bytes, 0, sort, 0);
+        assert_eq!(texts(&table, 0), data);
+        assert_eq!(texts(&table, 2), low);
+        for column in [1, 3] {
+            assert_eq!(texts(&table, column), [UNMADE; 2]);
+            assert!(table.cell(0, column).said);
+        }
+    }
+}
+
 // SQLite counts the rows by an index that is smaller than the table.
 #[test]
 fn a_broken_index_leaves_the_rows_to_be_read() {
