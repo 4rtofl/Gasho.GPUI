@@ -199,6 +199,19 @@ fn a_large_picture_has_the_colors_it_tells_and_not_those_of_its_size() {
     );
 }
 
+// As ffmpeg makes a webm of PNGs, unless it is told otherwise.
+#[test]
+fn a_webm_whose_pictures_are_kept_as_green_blue_and_red_has_their_colors() {
+    let (mut reading, _) = read(include_bytes!("../../../../tests/fixtures/video/rgb.webm")).unwrap();
+    let picture = reading.picture(Some(0.), 0., WITHIN).unwrap().expect("a picture");
+    let pixel = &picture.image.as_bytes(0).unwrap()[..4];
+    let orange = [64_u8, 128, 192, 255];
+    assert!(
+        pixel.iter().zip(orange).all(|(one, other)| one.abs_diff(other) < 5),
+        "{pixel:?}"
+    );
+}
+
 #[test]
 fn a_video_taken_on_its_side_is_shown_upright() {
     let Some((mut reading, _)) = played("turned.mp4", read(TURNED)) else {
@@ -989,6 +1002,65 @@ fn a_video_that_shows_nothing_more_is_given_up_long_before_its_end() {
     }
 }
 
+/// Pictures cut out of a video: some shown before the first are coded after it, and need others that were cut off. What
+/// decodes them shows nothing more once it is given one of those, as VideoToolbox.
+#[derive(Default)]
+struct Cut {
+    taken: usize,
+    lost: bool,
+}
+
+impl Samples for Cut {
+    fn go_to(&mut self, _: usize, _: f64) -> Result<(), String> {
+        self.taken = 0;
+        Ok(())
+    }
+
+    fn next(&mut self) -> Option<Sample> {
+        let shown = [3., 1., 2., 6., 4., 5.];
+        let at = *shown.get(self.taken)?;
+        self.taken += 1;
+        Some(Sample {
+            data: Vec::new(),
+            at,
+            settled: shown[self.taken..].iter().copied().fold(f64::INFINITY, f64::min),
+            key: self.taken == 1,
+            way: 0,
+        })
+    }
+}
+
+impl Decoder for Cut {
+    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+        self.lost |= sample.at < 3.;
+        if !self.lost {
+            decoded.push(Decoded {
+                at: sample.at,
+                ..small()
+            });
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn reset(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_video_cut_where_a_picture_needs_those_before_it_shows_all_the_others() {
+    let mut pictures = Pictures::new(Box::<Cut>::default(), Box::<Cut>::default(), vec![Part::whole(0.)]);
+    let mut shown = vec![pictures.at(0.).unwrap().expect("a picture").at];
+    while let Some(picture) = pictures.next(0.).unwrap() {
+        shown.push(picture.at);
+    }
+    assert_eq!(shown, [3., 4., 5., 6.]);
+}
+
 /// A window as macOS has it: it is the whole screen from when it starts to go there until it is back, takes a second each
 /// way, and takes no notice of what it is asked meanwhile.
 struct Slow {
@@ -1668,11 +1740,74 @@ mod window {
         cx.simulate_keystrokes("right");
         redraw(&root, cx);
         assert!(wide(cx) < 160, "{} wide", wide(cx));
+        let coarse = root.update(cx, |root, _| root.viewed_video().unwrap().shown.clone().unwrap());
         cx.simulate_resize(size(px(1400.), px(900.)));
         redraw(&root, cx);
         assert_eq!(wide(cx), 160);
         assert_eq!(shown(&root, cx), "blue", "where it was");
         assert!(stopped());
+
+        // It is drawn again as it comes, though it is of the same moment.
+        let changed = root.update(cx, |root, cx| {
+            let now = cx.background_executor().now();
+            let pane = root.viewed_video().unwrap();
+            let finer = pane.shown.replace(coarse);
+            pane.go_on(now);
+            pane.shown = finer;
+            pane.go_on(now)
+        });
+        assert!(changed);
+    }
+
+    // gpui does not clip it to the round corners of its box.
+    #[test]
+    fn a_picture_that_comes_to_the_corners_of_its_box_has_round_ones() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        click(&root, cx, "player-play");
+        let (mut near, mut far) = (0, 0);
+        for wide in (400_u16..=640).step_by(8) {
+            cx.simulate_resize(size(px(f32::from(wide)), px(600.)));
+            redraw(&root, cx);
+            let within = cx.debug_bounds("file-viewer-video").expect("it is drawn").size;
+            let [width, height] = [within.width, within.height].map(f32::from);
+            // How far from the sides of the box those of the picture are, which is 160 by 120.
+            let beside = (width - height * 4. / 3.).max(height - width * 3. / 4.) / 2.;
+            let round = root.update(cx, |root, _| {
+                let pane = root.viewed_video().expect("a video is open");
+                pane.drawn.as_ref().expect("it was drawn").corners
+            });
+            if beside < 12. {
+                assert!(round, "{beside} beside it");
+                near += usize::from(beside > 7.);
+            } else if beside > 14. {
+                assert!(!round, "{beside} beside it");
+                far += 1;
+            }
+        }
+        assert!(near > 0 && far > 0, "{near} near, {far} far");
+    }
+
+    // The settings open over it from the command palette, while it is still read.
+    #[test]
+    fn a_video_that_opens_under_the_settings_does_not_start() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        DEVICE.set(Some(device));
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.webm".into(), "a.webm".into(), None, cx);
+            root.go(Route::Settings, cx);
+        });
+        redraw(&root, cx);
+        assert!(PLAYED.with_borrow(Option::is_none), "nothing plays");
+        root.update(cx, |root, cx| root.close_settings(cx));
+        redraw(&root, cx);
+        assert!(drawn(cx, "player-time 0:00 / 0:03"));
+        assert_eq!(shown(&root, cx), "red");
+        click(&root, cx, "player-play");
+        assert!(hear(&root, cx, 1.) > 0.05);
     }
 
     #[test]
