@@ -1042,19 +1042,71 @@ fn the_values_of_a_chart_are_told_in_the_unit_of_their_axis() {
 // Of the quarters of two years, say: 「Q1」 alone tells nothing of which.
 #[test]
 fn what_the_names_along_a_chart_are_of_is_told_by_the_first_of_them() {
-    let years = r#"</c:lvl><c:lvl><c:pt idx="0"><c:v>2025年</c:v></c:pt><c:pt idx="2"><c:v>2026年</c:v></c:pt></c:lvl></c:multiLvlStrCache>"#;
-    let series = series(0, [1, 2, 3])
-        .replace("strRef>", "multiLvlStrRef>")
-        .replace(
-            r#"<c:strCache><c:ptCount val="3"/>"#,
-            r#"<c:multiLvlStrCache><c:ptCount val="3"/><c:lvl>"#,
-        )
-        .replace("</c:strCache>", years);
+    // The second year is from `later` on.
+    let series = |later: usize| {
+        let years = format!(
+            r#"</c:lvl><c:lvl><c:pt idx="0"><c:v>2025年</c:v></c:pt><c:pt idx="{later}"><c:v>2026年</c:v></c:pt></c:lvl></c:multiLvlStrCache>"#
+        );
+        series(0, [1, 2, 3])
+            .replace("strRef>", "multiLvlStrRef>")
+            .replace(
+                r#"<c:strCache><c:ptCount val="3"/>"#,
+                r#"<c:multiLvlStrCache><c:ptCount val="3"/><c:lvl>"#,
+            )
+            .replace("</c:strCache>", &years)
+    };
+    let bars = |later: usize, skipped: &str| {
+        let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+        let axes = axes(1, 2).replace("</c:catAx>", &format!("{skipped}</c:catAx>"));
+        format!("<c:barChart>{}{on}</c:barChart>{axes}", series(later))
+    };
+    // A pie has them one by one.
+    let told = r#"<c:dLbls><c:showCatName val="1"/></c:dLbls><c:cat>"#;
+    let pie = format!("<c:pieChart>{}</c:pieChart>", series(2).replace("<c:cat>", told));
+    for (plots, names) in [
+        (bars(2, ""), ["2025年 東京", "大阪", "2026年 名古屋"].as_slice()),
+        // The one that the second year begins with is left out.
+        (
+            bars(1, r#"<c:tickLblSkip val="2"/>"#),
+            ["2025年 東京", "2026年 名古屋"].as_slice(),
+        ),
+        (pie, ["2025年 東京", "2025年 大阪", "2026年 名古屋"].as_slice()),
+    ] {
+        let drawn = rewritten(&with_chart(&plots));
+        for name in names {
+            assert!(drawn.contains(&format!("<a:t>{name}</a:t>")), "{name}: {drawn}");
+        }
+    }
+}
+
+// As python-pptx has them: it is only where the shares are told too that 「%」 is of those.
+#[test]
+fn the_value_of_a_slice_is_told_in_the_format_of_its_label() {
+    let told = r#"<c:dLbls><c:numFmt formatCode="0&quot;%&quot;" sourceLinked="0"/><c:showVal val="1"/><c:showPercent val="0"/></c:dLbls><c:cat>"#;
+    let series = series(0, [45, 35, 20]).replace("<c:cat>", told);
+    let drawn = rewritten(&with_chart(&format!("<c:pieChart>{series}</c:pieChart>")));
+    for said in ["45%", "35%", "20%"] {
+        assert!(drawn.contains(&format!("<a:t>{said}</a:t>")), "{drawn}");
+    }
+}
+
+// As python-pptx has an axis that is hidden, and bars that are each of a color.
+#[test]
+fn what_a_chart_has_without_saying_whether_it_does_is_on() {
     let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
-    let bars = format!("<c:barChart>{series}{on}</c:barChart>{}", axes(1, 2));
-    let drawn = rewritten(&with_chart(&bars));
-    for name in ["2025年 東京", "大阪", "2026年 名古屋"] {
-        assert!(drawn.contains(&format!("<a:t>{name}</a:t>")), "{drawn}");
+    let axes = axes(1, 2).replace(r#"<c:delete val="0"/>"#, "<c:delete/>");
+    let bars = format!(
+        "<c:barChart><c:varyColors/>{}{on}</c:barChart>{axes}",
+        series(0, [1, 1, 1])
+    );
+    let deck = with_chart(&bars);
+    assert!(!rewritten(&deck).contains("<a:t>東京</a:t>"));
+    let is = colors(deck, 1, [160, 480, 800].map(|x| (x, 400)));
+    for (is, its) in is
+        .into_iter()
+        .zip([[0x4F, 0x81, 0xBD], [0xC0, 0x50, 0x4D], [0x9B, 0xBB, 0x59]])
+    {
+        assert!(is_near(is, its), "{is:?} {its:?}");
     }
 }
 
