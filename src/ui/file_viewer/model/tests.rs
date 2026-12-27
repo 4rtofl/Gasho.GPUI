@@ -1023,6 +1023,31 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
             "{black}: {red} {green} {blue}, {hides}"
         );
     }
+    // White all over, it would tell no form, and not be seen on the box of the light theme: it is lit as any other. White
+    // beside another color is as it is told.
+    for (beside, in_a_picture, seen) in [
+        ([1, 1, 1, 1], false, 180..=190),
+        ([1, 1, 1, 1], true, 180..=190),
+        ([0, 0, 1, 1], false, 255..=255),
+    ] {
+        // Of a picture that cannot be read, white is left.
+        let glb = sheets_of(&png()[..40], |_, document| {
+            for (at, color) in [[1, 1, 1, 1], beside].into_iter().enumerate() {
+                document["materials"][at] = json!({
+                    "pbrMetallicRoughness": {"baseColorFactor": color},
+                    "extensions": {"KHR_materials_unlit": {}}
+                });
+            }
+            if in_a_picture {
+                document["materials"][0]["pbrMetallicRoughness"] = json!({"baseColorTexture": {"index": 0}});
+            }
+        });
+        let [red, green, blue, _] = Drawn::new(&model("glb", &glb), View::FRONT).at(100, 50);
+        assert!(
+            seen.contains(&red) && red == green && green == blue,
+            "beside {beside:?}, {in_a_picture}: {red} {green} {blue}"
+        );
+    }
     // Glass, whatever its color says of how much it hides, which counts for nothing without `alphaMode`. Where a picture
     // tells which of it is glass, none is taken for it.
     for (through, reds) in [

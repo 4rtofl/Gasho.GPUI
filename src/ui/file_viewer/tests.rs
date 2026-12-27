@@ -2075,8 +2075,12 @@ mod window {
             let at = within.center() + point(px(90.), px(30.));
             cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
             if zoomed {
+                let there = PinchEvent {
+                    position: at,
+                    ..twice_as_large.clone()
+                };
                 cx.update(|window, cx| {
-                    window.dispatch_event(PlatformInput::Pinch(twice_as_large.clone()), cx);
+                    window.dispatch_event(PlatformInput::Pinch(there), cx);
                 });
                 root.update(cx, |root, cx| root.viewed_model_took_too_long(cx));
             }
@@ -2166,13 +2170,40 @@ mod window {
         assert!(drawn(cx, "file-viewer-model-drawn"), "the keys press it too");
     }
 
-    // As one just made in the panel, whose editor opens at once: it is empty, and no model yet.
+    // As the points of a scan, or what Git LFS keeps in the place of a file: the Viewer would lie over the text only to
+    // say why nothing of it is seen.
+    #[test]
+    fn a_text_with_no_surface_in_it_stays_in_the_panel() {
+        const POINTS: &str = "# a scan\nv 0 0 0\nv 1 0 0\nv 0 1 0\nl 1 2\n";
+        const KEPT: &str = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a\nsize 12345\n";
+        for (name, text) in [("scan.obj", POINTS), ("block.stl", KEPT), ("block.glb", KEPT)] {
+            let hub = hub(vec![(name, text)].leak());
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || reads("obj", POINTS));
+            let file = json!({"path": name, "size": text.len(), "mtime": 1, "text": text, "writable": true});
+            root.update(cx, |root, cx| {
+                root.open_file(name.into(), cx);
+                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                cx.notify();
+            });
+            redraw(&root, cx);
+            assert!(!drawn(cx, "file-viewer"), "{name}");
+            assert!(drawn(cx, "panel-file-text"), "{name}");
+            click(&root, cx, "panel-file-viewer");
+            assert!(
+                drawn(cx, "file-viewer-said 3D の形（面）が入っていないので、表示できません。"),
+                "{name}: pressed, it says why"
+            );
+        }
+    }
+
+    // What was being written in it before is there again as the panel comes back to it.
     #[test]
     fn a_model_in_text_does_not_open_over_its_editor() {
         let hub = hub(&[("block.obj", BLOCK)]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads("obj", BLOCK));
-        let file = json!({"path": "block.obj", "size": 0, "mtime": 1, "text": "", "writable": true});
+        let file = json!({"path": "block.obj", "size": BLOCK.len(), "mtime": 1, "text": BLOCK, "writable": true});
         root.update(cx, |root, cx| {
             root.open_file("block.obj".into(), cx);
             root.write_file_for_test("block.obj", "v 0 0 0", cx);

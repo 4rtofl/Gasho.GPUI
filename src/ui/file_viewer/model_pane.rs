@@ -638,6 +638,24 @@ mod tests {
         }
     }
 
+    // Or the model would jump as it is dragged on.
+    #[test]
+    fn what_is_held_of_a_model_is_where_it_is_seen_once_it_is_zoomed() {
+        let Contents::Model(model) = read_obj(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".to_vec()) else {
+            panic!("it is a model");
+        };
+        let mut pane = ModelPane::new(*model);
+        let size = [1000., 400.];
+        let held = pane.view.held([60., 20.], size, None);
+        pane.drag = Some((Point::default(), held));
+        // Elsewhere than in the middle, where nothing would move.
+        let zoomed = pane.view.zoomed(2., [-30., 40.], size, pane.model.half());
+        pane.look_as(zoomed);
+        let (_, now) = pane.drag.expect("it is still held");
+        assert_ne!(now, held);
+        assert_eq!(now, held.seen_as(&zoomed));
+    }
+
     // Also on a screen where the fine picture has so many pixels that it takes one sample of each, as a rough one does.
     #[test]
     fn a_fine_picture_is_given_up_as_the_model_is_turned_and_a_rough_one_is_not() {

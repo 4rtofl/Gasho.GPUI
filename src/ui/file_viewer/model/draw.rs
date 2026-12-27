@@ -165,7 +165,7 @@ impl View {
 }
 
 /// A place in a model that stays where it is seen as the model is turned.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::ui::file_viewer) struct Held {
     place: [f32; 3],
     /// How far from what is in the middle of the box it is seen: to the right, up and near.
