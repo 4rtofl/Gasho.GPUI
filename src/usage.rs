@@ -376,6 +376,19 @@ pub fn span_name(minutes: f64) -> String {
     }
 }
 
+/// What the limit of a window of `minutes` is called, of `name` (a model, or a group of them) where it is of that alone:
+/// 「週の上限」, 「週の上限（Fable）」.
+pub fn window_limit_name(minutes: f64, name: Option<&str>) -> String {
+    let week = minutes.round() as u64 == WEEK;
+    let span = || ("span", span_name(minutes).into());
+    match name {
+        None if week => i18n::text("usage-week-limit").into(),
+        None => i18n::text_with("usage-span-limit", [span()]),
+        Some(name) if week => i18n::text_with("usage-week-limit-of", [("name", name.into())]),
+        Some(name) => i18n::text_with("usage-span-limit-of", [span(), ("name", name.into())]),
+    }
+}
+
 /// The limits of the plan Codex uses (`SessionInfo::codex_limits`), named by the length of their windows: the plans
 /// differ in them (the free plan has a single one of 30 days, the paid ones of 5 hours and a week).
 pub fn codex_limit_rows(limits: Option<&CodexLimits>) -> Vec<LimitRow> {
@@ -603,7 +616,7 @@ pub fn reset_label_in(resets_at: f64, now: f64, offset: i64) -> String {
     )
 }
 
-/// The footer's short word on a reset (gasho-web's `shortReset`): how long until it for the 5-hour limit ("2:00 後"),
+/// The footer's short word on a reset (gasho-web's `shortReset`): how long until it for the 5-hour limit ("2h00m 後"),
 /// the day of it for the others ("11/29 まで"; the time, "17:00 まで", when it is today).
 pub fn short_reset(kind: LimitKind, resets_at: f64, now: f64) -> String {
     short_reset_in(
@@ -618,7 +631,7 @@ pub fn short_reset(kind: LimitKind, resets_at: f64, now: f64) -> String {
 pub fn short_reset_in(kind: LimitKind, resets_at: f64, now: f64, offset: i64) -> String {
     if kind == LimitKind::FiveHour {
         let minutes = ((resets_at - now) / MINUTE_MS).round().max(0.) as i64;
-        let time = format!("{}:{:02}", minutes / 60, minutes % 60);
+        let time = format!("{}h{:02}m", minutes / 60, minutes % 60);
         return i18n::text_with("usage-reset-in", [("time", time.into())]);
     }
     let (day, minute) = local_minute(to_minute(resets_at), offset);

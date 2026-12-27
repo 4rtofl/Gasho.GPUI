@@ -34,7 +34,6 @@ turns-placeholder-after-work-number = 送ると作業のあとに { $turn } 件�
 
 turns-latest = 最新（{ $turn } 件目）に戻る
 turns-latest-working = { $turn } 件目を作業中 · 見る
-turns-latest-waiting = { $turn } 件目で確認を待っています · 見る
 # It ended by asking something.
 turns-latest-ask = { $turn } 件目で確認 · 見る
 turns-latest-done = { $turn } 件目が完了 · 見る
@@ -92,8 +91,6 @@ turns-sent-starting = 作業を始めています…
 turns-working-tool = 作業中 · ツール { $call } 回目
 turns-answer-comes = 終わると、ここに回答が出ます。
 # How long follows, such as 1:05.
-turns-waiting = 確認を待っています
-turns-waiting-tip = 入力欄で答えてください
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -110,6 +107,8 @@ turns-answer-revise = 計画の直しを頼んだ: { $what }
 # Before a skill's name and arguments, on the line of a step.
 turns-skill = スキル
 turns-skill-started = { $skill } を始めました
+# In place of the tool Claude Code asks for a plan to be approved with, where the calls of tools are listed.
+turns-plan-presented = 計画を出した
 # Before the names of those used in the turn.
 turns-skills-used = 使ったスキル
 turns-skill-by-person = あなたが打った
@@ -167,6 +166,8 @@ turns-waiting-steps-at = 作業工程 { $step } / { $steps }
 turns-step-tools = ツール { $count } 件
 turns-step-errors = エラー { $count } 件
 turns-step-running = 実行中
+# Under way, while the session waits for an answer.
+turns-step-asking = 確認待ち
 turns-step-success = 成功
 turns-step-error = エラー
 turns-step-stopped = 止まりました

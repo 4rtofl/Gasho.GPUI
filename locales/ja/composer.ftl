@@ -61,6 +61,15 @@ composer-unsent = 接続が切れ、最後の指示が届いたか分かりま�
 # After it, the button that does so.
 composer-unsent-put-back = 入力欄に戻す
 composer-unsent-put-back-of = 入力欄に戻す（残り { $count } 件）
+# After /model, /effort, /ultracode or /fast, where there is none to switch.
+composer-session-no-model = このセッションではモデルを切り替えられません。
+composer-session-no-effort = このセッションでは Effort を切り替えられません。
+composer-session-no-ultracode = このセッションでは Ultracode を使えません。
+composer-session-no-fast = このセッションでは Fast を使えません。
+composer-model-no-model = いまのモデルではモデルを切り替えられません。
+composer-model-no-effort = いまのモデルでは Effort を切り替えられません。
+composer-model-no-ultracode = いまのモデルでは Ultracode を使えません。
+composer-model-no-fast = いまのモデルでは Fast を使えません。
 
 ## Attachments (src/attachment.rs)
 
@@ -101,8 +110,15 @@ composer-waiting-to-join = 前の指示の作業に加わります
 composer-schedule = メッセージを予約
 # { $date }: a month and a day (time-month-day). This is the { $time } of the texts below.
 composer-schedule-at = { $date } { $hour }時{ $minute }分
-composer-schedule-sends = { $time }に送信
-composer-schedule-sends-note = { $time }に送信。画面を閉じていても送られます。
+# A message kept: { $left } is how long until it goes, one of the texts after it.
+composer-schedule-sending = { $time }に送信（{ $left }）
+composer-schedule-soon = まもなく
+composer-schedule-in-minutes = { $count }分後
+composer-schedule-in-hours = { $count }時間後
+composer-schedule-in-hours-minutes = { $hours }時間{ $minutes }分後
+composer-schedule-in-days = { $count }日後
+composer-schedule-in-days-hours = { $days }日{ $hours }時間後
+composer-schedule-sends-note = { $sending }。画面を閉じていても送られます。
 composer-schedule-failed = { $time }の予約は失敗しました
 composer-schedule-change = 変更
 composer-schedule-cancel = 取り消し
@@ -128,7 +144,6 @@ composer-heading-of-turn = { $turn } 件目 · { $heading }
 composer-next-if-stopped = 答えずに止めると、送った指示の 1 件目が次の指示になります
 composer-next-if-denied = 拒否すると、送った指示の 1 件目が次の指示になります
 # Shows the message box in the card’s place.
-composer-write-instead = 指示を書く
 
 ## A permission request
 

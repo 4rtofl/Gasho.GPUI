@@ -27,6 +27,8 @@ usage-five-hour-limit-of = 5-hour limit ({ $name })
 usage-plan-limit = Usage limit
 # { $span }: one of usage-week and usage-span-….
 usage-span-limit = { $span } limit
+# { $name }: the model it is of alone.
+usage-span-limit-of = { $span } limit ({ $name })
 
 ## When a limit starts again
 

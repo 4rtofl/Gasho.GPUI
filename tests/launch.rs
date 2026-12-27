@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use gasho_gpui::launch::{
-    Launch, LaunchFlow, LaunchOutcome, account_choices, agent_choices, form_account, launch_account, launch_agent,
-    launch_menu, launch_title, offers_agent_choice,
+    Launch, LaunchFlow, LaunchOutcome, Orchestration, account_choices, agent_choices, form_account, launch_account,
+    launch_agent, launch_menu, launch_title, offers_agent_choice,
 };
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, ClientToHub, CommandResult, HubToClient, MachineInfo, Machines, QWEN,
@@ -18,6 +18,7 @@ fn web() -> Launch {
         cwd: "/a/web".into(),
         name: Some("web".into()),
         agent: None,
+        orchestration: None,
     }
 }
 
@@ -55,6 +56,7 @@ fn the_first_launch_carries_no_trust_and_the_agreed_one_trust_true() {
             effort: None,
             profile: None,
             tables: false,
+            orchestration: false,
         }
     );
     let ClientToHub::SessionLaunch { trust, .. } = web().message("r2", true, &Machines::default()) else {
@@ -546,5 +548,58 @@ fn a_launch_asks_for_tables_in_gasho_canary_only_where_gasho_daemon_takes_them()
             .unwrap()
             .get("tables")
             .is_none()
+    );
+}
+
+/// [`web`] of `agent` as an orchestrator on `model`.
+fn orchestrator(agent: &str, model: Option<&str>) -> Launch {
+    Launch {
+        agent: Some(agent.into()),
+        orchestration: Some(Orchestration {
+            model: model.map(Into::into),
+        }),
+        ..web()
+    }
+}
+
+// orchestration (4rtofl/Gasho.Epic#1735): `orchestration` and the model go with a launch that asks for them alone; one
+// that does not is as before, also on a working server whose gasho-daemon takes both.
+#[test]
+fn a_launch_says_orchestration_and_its_model_only_when_it_asks_for_them() {
+    let mut machines = Machines::default();
+    machines.list = vec![
+        serde_json::from_value(json!({
+            "id": "m1", "name": "box", "connected": true,
+            "canLaunchOrchestration": true, "canLaunchAgentModel": true
+        }))
+        .unwrap(),
+    ]
+    .into();
+    let sent = |launch: Launch| serde_json::to_value(launch.message("r1", false, &machines)).unwrap();
+    let before = json!({"type":"session.launch","requestId":"r1","machine":"m1","cwd":"/a/web","name":"web"});
+    assert_eq!(sent(web()), before);
+
+    let mut on = before;
+    on["orchestration"] = json!(true);
+    assert_eq!(sent(orchestrator(CLAUDE, None)), on);
+    on["model"] = json!("opus");
+    assert_eq!(sent(orchestrator(CLAUDE, Some("opus"))), on);
+    for (agent, model) in [(CODEX, "gpt-6"), (ANTIGRAVITY, "gemini-4-pro")] {
+        on["agent"] = json!(agent);
+        on["model"] = json!(model);
+        assert_eq!(sent(orchestrator(agent, Some(model))), on);
+    }
+}
+
+#[test]
+fn a_launch_sent_again_once_trusted_keeps_orchestration_and_its_model() {
+    let mut flow = LaunchFlow::default();
+    flow.sent(orchestrator(CLAUDE, Some("opus")), "r1".into(), false);
+    assert_eq!(flow.result("r1", &needs_trust()), Some(LaunchOutcome::NeedsTrust));
+    let again = flow.to_trust().expect("asked whether to trust the folder");
+    let sent = serde_json::to_value(again.message("r2", true, &Machines::default())).unwrap();
+    assert_eq!(
+        (&sent["trust"], &sent["orchestration"], &sent["model"]),
+        (&json!(true), &json!(true), &json!("opus"))
     );
 }

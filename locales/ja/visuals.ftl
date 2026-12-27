@@ -96,6 +96,7 @@ visuals-candles-all = 全期間
 visuals-candles-zoom = ホイールで拡大
 visuals-candles-pan = ドラッグで移動
 visuals-candles-reset = ダブルクリックで戻す
+visuals-candles-reset-zoom = 拡大を戻す
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

@@ -145,7 +145,7 @@ pub(super) fn render_worktree(
                                 )
                                 .child(div().truncate().tw_text_xs().child(worktree_place(entry))),
                         )
-                        .child(i18n::text("app-worktree-empty"))
+                        .children(super::trial::no_session(live, machine, tabs, cx))
                         .map(|b| match registered {
                             Some(_) => b.child(entry.repo.as_deref().map_or_else(
                                 || i18n::text("app-worktree-of-registered").into(),

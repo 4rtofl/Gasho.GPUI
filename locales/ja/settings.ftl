@@ -11,6 +11,8 @@ settings-title = 設定
 settings-none-found = 当てはまる設定はありません。
 # Over the agents, each with the model and Effort its new sessions start with.
 settings-agents-heading = 新しいセッションの既定
+# The heading over 「既定」 and 「オーケストレーション」.
+settings-agents = エージェント
 
 ## 一般
 
@@ -35,8 +37,9 @@ settings-display-words = 会話の文字の大きさ 見本 標準に戻す
 
 settings-theme = テーマ
 settings-theme-description = 画面全体の配色です。選ぶまでは、有効にしているテーマのプラグインの配色になります。この端末だけの設定です。
-# Gasho's own theme. The others go by their names, the same in every language.
+# Gasho's own themes. The others go by their names, the same in every language.
 settings-theme-gasho = Gasho（標準）
+settings-theme-light = ライト
 settings-theme-not-saved = テーマを保存できませんでした。{ $error }
 # On the card of a theme plugin, on the plugins screen.
 settings-theme-plugin-note = テーマは設定の「表示」で選べます。
@@ -104,11 +107,21 @@ settings-no-effort = Effort なし
 settings-claude-words = 既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku
 settings-agent-words = 既定のエージェント モデル Effort
 settings-qwen-words = 既定のエージェント モデル Effort 思考なし
+# Of 「既定」, which has all of the agents' in one category.
+settings-defaults-words = 既定のエージェント モデル Effort 価格
 
 settings-default-agent = 既定のエージェントにする
 # 「＋」 is the button that starts a session.
 settings-default-agent-claude = 「＋」で Claude Code を起動します。ほかのエージェントを既定にすると、オフになります。どの端末でも同じです。
 settings-default-agent-other = 「＋」で { $agent } を起動します。{ $agent } を使えない working server では、Claude Code を起動します。オフにすると、Claude Code に戻ります。どの端末でも同じです。
+# Of the settings in a window of their own, where the agents' defaults are in one category.
+settings-defaults-agent = 既定のエージェント
+settings-defaults-agent-description = 「＋」で起動するエージェントです。選んだエージェントを使えない working server では、Claude Code を起動します。どの端末でも同じです。
+settings-defaults-claude-description = 新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。モデルにその Effort が無いときは、そのモデルにある近い Effort で起動します。起動したあとは、入力欄でそのセッションだけ切り替えられます。開き直し・フォークには使いません。どの端末でも同じです。
+settings-defaults-pick-model = モデルを選ぶ
+settings-defaults-models = { $agent } のモデル
+settings-defaults-price = 入力 ${ $input }・出力 ${ $output }
+settings-defaults-model-missing = { $model } は、{ $why }。
 
 settings-claude-model-description = 新しく起動する Claude Code のセッション（画面、プラグイン、gasho-daemon session launch）のモデルです。起動したあとは、入力欄でそのセッションだけ切り替えられます。開き直し・フォークには使いません。どの端末でも同じです。
 settings-claude-effort-description = 新しく起動する Claude Code のセッションの Effort です。モデルにその Effort が無いときは、そのモデルにある近い Effort で起動します。開き直し・フォークには使いません。どの端末でも同じです。
@@ -201,6 +214,8 @@ settings-move-down = 下へ
 settings-plugins = プラグイン
 # What 「設定を探す」 finds 「プラグイン」 by, besides the plugins' names and their settings', never shown.
 settings-plugins-words = プラグインの設定
+# Of 「オーケストレーション」.
+settings-orchestration-words = 司令塔 役割を受け持つモデル 候補 Effort 役割を足す 利用枠が少ないとき 上限 モデルの特徴 初期設定に戻す
 
 ## バージョン
 

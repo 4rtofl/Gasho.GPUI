@@ -5,7 +5,7 @@
 //! gasho-web's Activity Heatmap (`components/ui/activity-heatmap.tsx`): egpui's, a calendar with a cell for each day,
 //! colored by the quarter of the days with use it is in, which the pointer or the arrow keys point at.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{Shade, is_light, overlay, rgb};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -19,12 +19,17 @@ use gpui::{AnyElement, App, Hsla, Window, div, prelude::*};
 use web_time::Instant;
 
 use super::ScrollFocus;
-use super::theme::{NEUTRAL_100, NEUTRAL_500, alpha};
+use super::theme::{BACKGROUND, NEUTRAL_100, NEUTRAL_500};
 use super::touch;
 
 /// The colors of a cell with use, by the quarter of the days with use it is in.
-const LEVELS: [u32; 4] = [0x1c398e, 0x1447e6, 0x2b7fff, 0x8ec5ff];
-/// How much white a cell without use has over its ground, which a theme colors (`fill-white/[0.06]`).
+const LEVELS: [Shade; 4] = [
+    Shade::new(0x1c398e, 0xbedbff),
+    Shade::new(0x1447e6, 0x51a2ff),
+    Shade::new(0x2b7fff, 0x155dfc),
+    Shade::new(0x8ec5ff, 0x193cb8),
+];
+/// How much white a cell without use has over its ground, which a theme colors (`fill-white/[0.06]`): in Light, black.
 const EMPTY: f32 = 0.06;
 const WEEKS: usize = 53;
 
@@ -102,6 +107,7 @@ pub(super) fn calendar(
         .cursor_motion(Tween::new(if animate { 0.12 } else { 0. }, Easing::EASE_OUT))
         .animated(animate)
         .tooltip_in_window(false)
+        .scroll_weeks(true)
         .colors(colors)
 }
 
@@ -150,12 +156,14 @@ fn summary(total: &str, weeks: usize, unit: &str) -> String {
 
 fn colors(c: &mut ActivityHeatmapColors) {
     let [low, middle, high, top] = LEVELS.map(|color| Hsla::from(rgb(color)));
-    c.levels = [gpui::white().opacity(EMPTY), low, middle, high, top];
+    let empty = if is_light() { gpui::black() } else { gpui::white() };
+    c.levels = [empty.opacity(EMPTY), low, middle, high, top];
     c.summary = NEUTRAL_100().into();
     c.muted = NEUTRAL_500().into();
-    c.cursor = Hsla::from(rgb(0xffffff));
-    c.focus_ring = alpha(0xffffff, 0x4d).into();
+    c.cursor = overlay(0xff).into();
+    c.focus_ring = overlay(0x4d).into();
     c.focus_outline = gpui::transparent_black();
+    c.edge = BACKGROUND().into();
 }
 
 #[cfg(test)]

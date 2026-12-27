@@ -20,7 +20,7 @@ use super::super::anim::{GroupHoverExt, HoverColors, HoverColorsExt};
 use super::super::focus_ring::{FocusRingExt, focus_visible};
 use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, act, pressable};
-use super::super::theme::{AMBER, FOREGROUND, RADIUS_LG, SIDEBAR_BG, SURFACE_RAISED, TwText, alpha, rgb};
+use super::super::theme::{AMBER, FOREGROUND, RADIUS_LG, SIDEBAR_BG, SURFACE_RAISED, TwText, alpha, is_light, rgb};
 use super::super::{Command, Live, Root, Route, Screen, SidebarState, accounts, plugins, tooltip};
 use super::{ROW_HEIGHT, items, more, route_page, row_text};
 
@@ -260,6 +260,13 @@ fn draw(tile: &Tile, state: &SidebarState, hidden: &[items::Item], named: bool, 
         (0x0b, 0x1a, row_text())
     };
     let (ground, edge) = (alpha(FOREGROUND(), ground), alpha(FOREGROUND(), edge));
+    // Under the pointer, a ground one step nearer the text's color than the sidebar's: in Light `--surface-raised` is
+    // white, which is lighter than the ground at rest.
+    let hover = if is_light() {
+        alpha(FOREGROUND(), 0x14)
+    } else {
+        SURFACE_RAISED()
+    };
     let control = div()
         .id(selector.clone())
         .debug_selector({
@@ -291,7 +298,7 @@ fn draw(tile: &Tile, state: &SidebarState, hidden: &[items::Item], named: bool, 
         }))
         .hover_colors(
             HoverColors::default()
-                .bg(ground, if still { ground } else { SURFACE_RAISED() })
+                .bg(ground, if still { ground } else { hover })
                 .border(edge, edge),
         )
         .hover_group(selector);
@@ -695,7 +702,15 @@ mod tests {
             root.update(cx, |root, cx| root.go(from, cx));
             settle(&root, cx);
             press(&root, cx, &format!("nav-{page}"));
-            assert_eq!(root.read_with(cx, |root, _| route(root)), opens, "{page}");
+            // The settings open over the screen shown.
+            let shown = root.read_with(cx, |root, _| {
+                if root.settings_modal_open() {
+                    Route::Settings
+                } else {
+                    route(root)
+                }
+            });
+            assert_eq!(shown, opens, "{page}");
         }
     }
 

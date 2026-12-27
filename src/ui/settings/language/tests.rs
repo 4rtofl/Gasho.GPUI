@@ -15,7 +15,7 @@ use serde_json::json;
 use super::super::super::theme::builtin::BuiltinTheme;
 use super::super::super::{Screen, language_at_start};
 use super::super::nav::categories;
-use super::super::screen_tests::{at, config_path, focused_stop, machine, redraw, screen, show};
+use super::super::screen_tests::{at, config_path, focused_stop, machine, redraw, screen, scroll_to, show};
 use super::super::{Category, Section};
 use super::*;
 
@@ -49,6 +49,7 @@ fn display(app: &mut TestAppContext) -> (Entity<Root>, PathBuf, &mut VisualTestC
 }
 
 fn press(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
+    scroll_to(root, cx, selector);
     let control = at(cx, selector);
     cx.simulate_click(control.center(), Modifiers::none());
     redraw(root, cx);
@@ -192,6 +193,10 @@ fn the_languages_are_looked_at_and_picked_by_the_keys(app: &mut TestAppContext) 
     assert_eq!(in_use(), &JAPANESE);
     key(cx, "tab");
     assert_eq!(focused_stop(&root, cx).as_deref(), Some("language-use"));
+    assert!(
+        at(cx, "language-use").bottom() <= at(cx, "settings-modal").bottom(),
+        "brought into view"
+    );
     key(cx, "enter");
     assert_eq!(in_use(), &ENGLISH);
 

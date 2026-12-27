@@ -25,5 +25,10 @@ mod plugin_views;
 
 pub(super) use plugin_views::*;
 
+/// What the page of a worktree without a session says to do, as its tabs are, by its id.
+const NO_SESSION: &str = "app-worktree-empty";
+
+#[cfg(all(test, target_os = "linux"))]
+mod slash_command_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
