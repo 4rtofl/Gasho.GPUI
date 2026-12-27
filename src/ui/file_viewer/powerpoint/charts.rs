@@ -25,6 +25,19 @@ const MOST_POINTS: usize = 20_000;
 /// The most points with a text by each of them.
 const MOST_LABELS: usize = 400;
 
+/// What the values along an axis may be told in, how many of them that is, and what it is called.
+const UNITS: [(&str, f64, &str); 9] = [
+    ("hundreds", 1e2, "百"),
+    ("thousands", 1e3, "千"),
+    ("tenThousands", 1e4, "万"),
+    ("hundredThousands", 1e5, "十万"),
+    ("millions", 1e6, "百万"),
+    ("tenMillions", 1e7, "千万"),
+    ("hundredMillions", 1e8, "億"),
+    ("billions", 1e9, "十億"),
+    ("trillions", 1e12, "兆"),
+];
+
 const RECT: &str = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
 const NOTHING: &str = "<a:noFill/><a:ln><a:noFill/></a:ln>";
 /// The line of an axis, and those across from it, where the chart does not tell.
@@ -98,6 +111,8 @@ struct Series<'a, 'i: 'a> {
     values: Vec<Option<f64>>,
     /// How its numbers are written.
     format: &'a str,
+    /// The same for those that are written in a way of their own, by the point.
+    formats: HashMap<usize, &'a str>,
 }
 
 impl<'a, 'i: 'a> Plot<'a, 'i> {
@@ -114,6 +129,7 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
         };
         let series = children(node, "ser").enumerate().map(|(at, node)| {
             let values = child(node, if kind == Kind::Scatter { "yVal" } else { "val" });
+            let formats = values.map(formats_in).unwrap_or_default();
             let (values, format) = values.and_then(kept).unwrap_or_default();
             let name = child(node, "tx").map(told).filter(|name| !name.is_empty());
             Series {
@@ -122,6 +138,7 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
                 color: val(node, "idx").and_then(|its| its.parse().ok()).unwrap_or(at),
                 values: values.iter().map(|its| its.and_then(as_number)).collect(),
                 format: format.unwrap_or("General"),
+                formats,
             }
         });
         Some(Self {
@@ -133,8 +150,11 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
 
     /// The names of what is along it, those that are numbers as `format` has them if there is one.
     fn names(&self, format: Option<&str>) -> Vec<String> {
-        let kept = self.series.iter().find_map(|its| kept(child(its.node, "cat")?));
-        let (names, own) = kept.unwrap_or_default();
+        let its = self.series.iter().find_map(|its| {
+            let names = child(its.node, "cat")?;
+            Some((kept(names)?, formats_in(names)))
+        });
+        let ((names, own), formats) = its.unwrap_or_default();
         let count = self
             .series
             .iter()
@@ -145,8 +165,8 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
         let later = if is_later { 1462. } else { 0. };
         let name = |at: usize| match (names.get(at).copied().flatten(), own) {
             (Some(name), Some(own)) => as_number(name).map_or(name.to_owned(), |its| {
-                let format = format.unwrap_or(own);
-                date(its + later, format).unwrap_or_else(|| written(its, format))
+                let format = format.or(formats.get(&at).copied()).unwrap_or(own);
+                date(its, later, format).unwrap_or_else(|| written(its, format))
             }),
             (Some(name), None) => name.to_owned(),
             (None, _) if names.is_empty() => (at + 1).to_string(),
@@ -176,6 +196,11 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
         } else {
             [one, other]
         }
+    }
+
+    /// How many of its values there are to one of what `axis`, one of its own, tells.
+    fn unit_on(&self, axis: Option<Node>) -> f64 {
+        unit_of(axis.filter(|_| !self.is_of_shares())).map_or(1., |its| its.0)
     }
 
     /// Where the points of `series` are along it, if by a number.
@@ -273,6 +298,14 @@ fn kept<'a, 'i: 'a>(node: Node<'a, 'i>) -> Option<(Vec<Option<&'a str>>, Option<
     Some((points, is_of_numbers.then_some(format)))
 }
 
+/// How those of the numbers in `node` are written that are not as the others are, by the place of each among them.
+fn formats_in<'a, 'i: 'a>(node: Node<'a, 'i>) -> HashMap<usize, &'a str> {
+    let points = node.descendants().filter(|its| is(*its, "pt"));
+    points
+        .filter_map(|its| Some((number(its, "idx")? as usize, its.attribute("formatCode")?)))
+        .collect()
+}
+
 fn as_number(text: &str) -> Option<f64> {
     text.trim().parse().ok().filter(|its: &f64| its.abs() < 1e100)
 }
@@ -305,22 +338,18 @@ fn told_with(node: Node, field: &dyn Fn(&str) -> Option<String>) -> String {
 
 /// `value` as the cells of a table of `format` show it.
 fn written(value: f64, format: &str) -> String {
-    if format != "General" {
-        if let Some(date) = date(value, format) {
+    if !matches!(format, "" | "General") {
+        if let Some(date) = date(value, 0., format) {
             return date;
         }
-        // What is there for a number as it is, by what of the format is for one like it.
-        let parts: Vec<&str> = format.split(';').collect();
-        let (part, its) = match parts[..] {
-            [_, below, ..] if value < 0. => (below, -value),
-            [_, _, zero, ..] if value == 0. => (zero, value),
-            _ => (parts[0], value),
-        };
-        if let Some((before, after)) = part.split_once("General") {
-            return said(before) + &written(its, "General") + &said(after);
+        let (part, value) = part_for(value, format);
+        let general = part.split_once("General");
+        if let Some((before, after)) = general.and_then(|(before, after)| said(before).zip(said(after))) {
+            return before + &written(value, "General") + &after;
         }
-        let its = NumberFormat::new(with_commas_first(format), false).and_then(|its| its.format_value(value));
-        if let Ok(its) = its {
+        let its = NumberFormat::new(with_commas_first(&part), false).and_then(|its| its.format_value(value));
+        // There may be no number in it at all: 「;;;」 is for what nobody is to see.
+        if let Some(its) = its.ok().or_else(|| said(&part)) {
             return its;
         }
     }
@@ -330,8 +359,68 @@ fn written(value: f64, format: &str) -> String {
     ((value * unit).round() / unit + 0.).to_string()
 }
 
-/// What the part `format` of one says for itself.
-fn said(format: &str) -> String {
+/// The part of `format` that is for a number as `value` is, without its color and what tells which it is for: oxml-chart
+/// knows few of those. And the number to write by it: without its sign, if none but those below zero are written so.
+fn part_for(value: f64, format: &str) -> (String, f64) {
+    let mut parts: Vec<(String, Option<(String, f64)>)> = vec![Default::default()];
+    let mut signs = format.chars();
+    while let Some(sign) = signs.next() {
+        let last = parts.len() - 1;
+        let (part, limit) = &mut parts[last];
+        match sign {
+            ';' => parts.push(Default::default()),
+            '"' => {
+                part.push(sign);
+                part.extend(signs.by_ref().take_while(|its| *its != '"'));
+                part.push(sign);
+            }
+            '\\' | '_' | '*' => {
+                part.push(sign);
+                part.extend(signs.next());
+            }
+            '[' => {
+                let its: String = signs.by_ref().take_while(|its| *its != ']').collect();
+                if let Some(money) = its.strip_prefix('$') {
+                    // With the language that it is of after it.
+                    let money = money.split('-').next().unwrap_or_default();
+                    part.extend(money.chars().flat_map(|its| ['\\', its]));
+                } else if its.starts_with(['<', '>', '=']) {
+                    let than = its.trim_start_matches(['<', '>', '=']);
+                    let how = its[..its.len() - than.len()].to_owned();
+                    *limit = as_number(than).map(|than| (how, than));
+                }
+            }
+            _ => part.push(sign),
+        }
+    }
+    // The fourth is for a text.
+    parts.truncate(3);
+    let count = parts.len();
+    let is_for = |at: usize| match (&parts[at].1, at) {
+        (Some((how, than)), _) => match how.as_str() {
+            "<" => value < *than,
+            "<=" => value <= *than,
+            ">" => value > *than,
+            ">=" => value >= *than,
+            "<>" => value != *than,
+            _ => value == *than,
+        },
+        (None, 0) if count == 2 => value >= 0.,
+        (None, 0) if count == 3 => value > 0.,
+        (None, 1) if count == 3 => value < 0.,
+        _ => true,
+    };
+    let at = (0..count).find(|at| is_for(*at)).unwrap_or(count - 1);
+    let is_of_those_below = match &parts[at].1 {
+        Some((how, than)) => matches!(how.as_str(), "<" | "<=") && *than <= 0.,
+        None => at == 1 && (count == 3 || parts[0].1.is_none()),
+    };
+    let value = if is_of_those_below { -value } else { value };
+    (parts.swap_remove(at).0, value)
+}
+
+/// What the part `format` of one says, if there is nothing in it but what is for itself.
+fn said(format: &str) -> Option<String> {
     let mut made = String::new();
     let mut signs = format.chars();
     while let Some(sign) = signs.next() {
@@ -341,12 +430,11 @@ fn said(format: &str) -> String {
             '_' | '*' => {
                 let _ = signs.next();
             }
-            // A color, or a language.
-            '[' => signs.by_ref().take_while(|its| *its != ']').for_each(drop),
+            _ if sign.is_ascii_alphanumeric() || "#?@".contains(sign) => return None,
             _ => made.push(sign),
         }
     }
-    made
+    Some(made)
 }
 
 /// `format` with the commas that each make a number a thousand times smaller before its point, where oxml-chart looks for
@@ -385,8 +473,9 @@ fn with_commas_first(format: &str) -> String {
     made
 }
 
-/// The date and the time that `value` is, by the days after the last one but one of 1899, if `format` is of one.
-fn date(value: f64, format: &str) -> Option<String> {
+/// The date and the time that `value` is, if `format` is of one: by the days after the one that is `later` than the last
+/// but one of 1899.
+fn date(value: f64, later: f64, format: &str) -> Option<String> {
     // Each sign of it, and whether that is for itself.
     let mut signs: Vec<(char, bool)> = Vec::new();
     // Whether it is of a time that may be longer than a day.
@@ -404,6 +493,12 @@ fn date(value: f64, format: &str) -> Option<String> {
             '_' | '*' => {
                 let _ = rest.next();
             }
+            // The parts of a second: a letter for each place of them.
+            '.' if signs.last() == Some(&('s', false)) && rest.clone().next() == Some('0') => {
+                let places = rest.clone().take_while(|its| *its == '0').count();
+                signs.push(('.', true));
+                signs.extend(rest.by_ref().take(places).map(|_| ('f', false)));
+            }
             '[' => {
                 let its: String = rest.by_ref().take_while(|its| *its != ']').collect();
                 let its = its.to_ascii_lowercase();
@@ -418,13 +513,18 @@ fn date(value: f64, format: &str) -> Option<String> {
             )),
         }
     }
+    // How long something takes is from nothing on, whatever the days are after.
+    let value = if is_whole { value } else { value + later };
     let has = |any: &str| signs.iter().any(|(sign, is_itself)| !is_itself && any.contains(*sign));
     if has("0#?") || !has("ymdhs") || !(0. ..2_958_466.).contains(&value) {
         return None;
     }
 
-    // To the second: a time is not kept as exactly as it is told.
-    let seconds = (value * 86_400.).round() as i64;
+    // To the last place that is told: a time is not kept as exactly as that.
+    let places = signs.iter().filter(|its| **its == ('f', false)).count().min(3);
+    let parts = 10_i64.pow(places as u32);
+    let all = (value * 86_400. * parts as f64).round() as i64;
+    let seconds = all / parts;
     let (days, of_day) = (seconds / 86_400, seconds % 86_400);
     // By years from March on, of which the leap day is the last, 400 of them at a time.
     let from_march = days + 693_899;
@@ -473,6 +573,7 @@ fn date(value: f64, format: &str) -> Option<String> {
                 };
                 write!(made, "{its:0long$}", long = long.min(2))
             }
+            ('f', _) => write!(made, "{:0places$}", all % parts),
             ('p', _) => write!(made, "{}", if of_day < 43_200 { "AM" } else { "PM" }),
             // The years of an emperor are told as the others are.
             ('y', _) if long < 3 => write!(made, "{:02}", year % 100),
@@ -751,6 +852,19 @@ fn format_of<'a, 'i: 'a>(axis: Option<Node<'a, 'i>>) -> Option<&'a str> {
     let its = child(axis?, "numFmt")?;
     its.attribute("formatCode")
         .filter(|_| !is_on(its.attribute("sourceLinked")))
+}
+
+/// How many of the values along `axis` there are to one of what it tells, and what that is called, if it tells them in a
+/// unit.
+fn unit_of(axis: Option<Node>) -> Option<(f64, String)> {
+    let units = child(axis?, "dispUnits")?;
+    if let Some(unit) = child(units, "builtInUnit") {
+        let unit = unit.attribute("val").unwrap_or("thousands");
+        let its = UNITS.iter().find(|its| its.0 == unit)?;
+        return Some((its.1, its.2.to_owned()));
+    }
+    let unit = val(units, "custUnit").and_then(as_number).filter(|unit| *unit > 0.)?;
+    Some((unit, format!("×{}", written(unit, "General"))))
 }
 
 /// Where on `scale`, across from it, the axis `node` is.
@@ -1278,7 +1392,9 @@ impl Canvas<'_> {
             let value = series.values.get(at).copied().flatten()?;
             // That of the shares, if both are told.
             let format = format.filter(|its| share.is_none() || !its.contains('%'));
-            Some(written(value, format.unwrap_or(series.format)))
+            let format = format.or(series.formats.get(&at).copied());
+            let up = plot.node.parent().and_then(|area| plot.axes(area)[1]);
+            Some(written(value / plot.unit_on(up), format.unwrap_or(series.format)))
         };
         let share = || Some(written(share?, format.filter(|its| its.contains('%')).unwrap_or("0%")));
         if let Some(said) = own.and_then(|its| child(its, "tx")) {
@@ -1465,9 +1581,10 @@ impl Canvas<'_> {
         let format = format_of(up)
             .or(plot.series.first().map(|its| its.format))
             .unwrap_or("General");
+        let unit = plot.unit_on(up);
         for step in steps.into_iter().filter(|_| has_values) {
             self.label(&Label {
-                said: written(step, format),
+                said: written(step / unit, format),
                 spot: on(0, step),
                 way: [-1., 0.],
                 look: of_values.clone(),
@@ -1495,7 +1612,8 @@ impl Canvas<'_> {
             let room = if is_up != is_lying {
                 (inside[BOTTOM] - inside[TOP]) * 0.8 / look.size / 2.2
             } else {
-                let long = ends.map(|end| look.long(&written(end, &how(axis, plot, is_up))));
+                let unit = plot.unit_on(axis);
+                let long = ends.map(|end| look.long(&written(end / unit, &how(axis, plot, is_up))));
                 (inside[RIGHT] - inside[LEFT]) * 0.8 / (long[0].max(long[1]) + look.size * 2.)
             };
             Scale::of(axis, ends, room.max(2.), is_up && plot.is_of_shares())
@@ -1555,13 +1673,13 @@ impl Canvas<'_> {
                     let across = crossing(node, up);
                     [[0., across], [1., across]]
                 };
-                let format = how(Some(node), plot, is_up);
+                let (format, unit) = (how(Some(node), plot, is_up), plot.unit_on(Some(node)));
                 let scale = if is_up { Some(up) } else { along.scale.as_ref() };
                 let mut told: Vec<(f64, String)> = match scale {
                     Some(its) => its
                         .steps()
                         .into_iter()
-                        .map(|step| (its.at(step), written(step, &format)))
+                        .map(|step| (its.at(step), written(step / unit, &format)))
                         .collect(),
                     None => along.spots.iter().copied().zip(names.iter().cloned()).collect(),
                 };
@@ -1589,11 +1707,15 @@ impl Canvas<'_> {
         let mut told = Vec::new();
         for axis in &shown {
             let is_upright = matches!(axis.side, LEFT | RIGHT);
-            let title = child(axis.node, "title");
-            let said = title.and_then(|its| child(its, "tx")).map(self::told);
-            if let Some((title, said)) = title.zip(said).filter(|its| !its.1.trim().is_empty()) {
+            let title = child(axis.node, "title").and_then(|its| Some((its, self::told(child(its, "tx")?))));
+            let unit = at(axis.node, &["dispUnits", "dispUnitsLbl"]).zip(unit_of(Some(axis.node)));
+            let unit = unit.map(|(its, (_, name))| (its, child(its, "tx").map_or(name, self::told)));
+            for (title, said) in [title, unit].into_iter().flatten() {
+                if said.trim().is_empty() {
+                    continue;
+                }
                 let look = self.look(&axis.look, title);
-                let body = at(title, &["tx", "rich", "bodyPr"]);
+                let body = at(title, &["tx", "rich", "bodyPr"]).or_else(|| at(title, &["txPr", "bodyPr"]));
                 let way = match body.and_then(|its| its.attribute("vert")) {
                     Some("eaVert" | "wordArtVertRtl") => "eaVert",
                     _ if !is_upright || body.and_then(|its| number(its, "rot")) == Some(0.) => "horz",

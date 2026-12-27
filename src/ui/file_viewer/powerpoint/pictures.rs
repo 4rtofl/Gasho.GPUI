@@ -37,6 +37,8 @@ const MOST_SCALE: f64 = i32::MAX as f64;
 
 /// The least that a side of one laid side by side is, in points.
 const LEAST_TILE: f64 = 45.;
+/// The most pixels that some of those made into one are across or down.
+const MOST_TILED: u32 = 4096;
 
 /// The pictures of a pptx, by the file of one pixel that is in the place of each.
 #[derive(Default)]
@@ -407,7 +409,8 @@ impl Tile {
             (from, long.clamp(1, size[at] - from))
         });
         let one = picture.crop_imm(x, y, width, height);
-        let [width, height] = [(width, 0), (height, 1)].map(|(side, at)| side.min(self.most[at]));
+        let [width, height] =
+            [(width, 0), (height, 1)].map(|(side, at)| side.min(self.most[at]).min(MOST_TILED / self.count[at]));
         let one = one.resize_exact(width, height, FilterType::Triangle).into_rgba8();
         let [across, down] = self.count;
         let on = |at: u32, side: u32, flips: bool| {
@@ -510,7 +513,7 @@ fn tiled(file: &[u8], fill: Node, tile: Node, least: f64) -> Option<(Option<Tile
     let flip = tile.attribute("flip").unwrap_or_default();
     let flips = ["x", "y"].map(|way| flip.contains(way));
     let count = [0, 1].map(|at| {
-        let count = (least / size[at]).ceil().max(1.) as u32;
+        let count = (least / size[at]).ceil().clamp(1., 1e9) as u32;
         match (count, flips[at]) {
             (_, true) => count.next_multiple_of(2),
             // With one of them in the middle, where they are laid from there.
@@ -521,6 +524,8 @@ fn tiled(file: &[u8], fill: Node, tile: Node, least: f64) -> Option<(Option<Tile
     let cut = ["l", "t", "r", "b"].map(|side| cut.and_then(|its| number(its, side)).unwrap_or(0.).max(0.) as i32);
     let most = size.map(|side| (side * 4.).ceil() as u32);
     let scale = [0, 1].map(|at| size[at] * f64::from(count[at]) / 0.75);
+    // In a place so large, fewer of them that are each larger look the same.
+    let count = count.map(|its| its.min(MOST_TILED / 2 - its % 2));
     Some((
         Some(Tile {
             cut,
