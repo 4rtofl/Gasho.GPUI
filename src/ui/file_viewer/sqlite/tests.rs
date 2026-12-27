@@ -130,6 +130,24 @@ fn the_tables_are_told_with_their_rows_and_columns_and_the_rows_of_each_are_read
     assert_eq!((texts(&orders, 0), texts(&orders, 1)), (vec!["a", "b"], vec!["A", "B"]));
 }
 
+// SQLite tells the tables a search keeps for itself by their names alone.
+#[test]
+fn a_table_of_the_app_s_by_the_name_of_one_a_search_keeps_is_shown() {
+    let bytes = database(
+        "CREATE TABLE docs_content (id INTEGER PRIMARY KEY, title, body, author);
+        INSERT INTO docs_content VALUES (1, 'a', 'b', 'c');
+        CREATE VIRTUAL TABLE docs USING fts5(title, body, content = 'docs_content', content_rowid = 'id');
+        CREATE VIRTUAL TABLE own USING fts5(title);
+        CREATE TABLE pages_stat (day, views);
+        CREATE VIRTUAL TABLE pages USING fts3(body);
+        CREATE VIRTUAL TABLE posts USING fts4(body);",
+    );
+    let told = tables(&bytes);
+    let names: Vec<_> = told.iter().map(|table| table.name.as_str()).collect();
+    assert_eq!(names, ["docs", "docs_content", "own", "pages", "pages_stat", "posts"]);
+    assert_eq!(texts(&rows(&bytes, 1, None, 0), 3), ["c"]);
+}
+
 // Condition 2.
 #[test]
 fn of_a_million_rows_those_asked_for_alone_are_answered() {
