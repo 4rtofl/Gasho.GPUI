@@ -2,19 +2,22 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Whether a commit's macOS check passed, for a release (.github/workflows/macos-gate.yml): pull requests are not checked
-// on macOS, main is (macos.yml), but not every commit of it: one that waited behind another gives way to a newer push
-// (4rtofl/Gasho.GPUI#814).
+// Whether a commit's macOS check passed, for a release (release.yml and stable.yml of .github/workflows): pull requests
+// are not checked on macOS, main is (macos.yml), but not every commit of it: one that waited behind another gives way to
+// a newer push (4rtofl/Gasho.GPUI#814).
 //
-//   node scripts/macos-ci.ts result <commit or tag>   writes the commit (sha) and its result to $GITHUB_OUTPUT:
-//        success   its macOS check passed                      failure   it failed
-//        waiting   it waits for a runner, or runs              none      it has none: cancelled, or never started
-//   node scripts/macos-ci.ts gate                     whether the release may go on, from that $RESULT of the commit $SHA
-//        and, for none, from the check this run ($GITHUB_RUN_ID, the release) made itself: from its job, not from
-//        needs.<job>.result, since a check no runner took has not failed. It writes ready=true, or ready=false while
-//        main's check still waits or runs, and fails otherwise. The release's own check is kept on the commit, as the
-//        commit status RELEASE_STATUS, so that the releases after it (one every 15 minutes) do not take a macOS runner
-//        for the same check again; one that did not run to its end is not kept, and the next release checks again.
+//   node scripts/macos-ci.ts result <commit or tag>   in the plan job, decides from what is known of the commit. It writes
+//        the commit (sha) and its result to $GITHUB_OUTPUT:
+//        success   its macOS check passed: the release goes on
+//        waiting   it waits for a runner, or runs: nothing is released now
+//        none      it has none (cancelled, or never started): the release makes the check itself (macos-gate.yml)
+//        failure   it failed: this fails too, and so does the release
+//   node scripts/macos-ci.ts gate                     whether the release of the commit $SHA, which has no result, may go on
+//        after the check this run ($GITHUB_RUN_ID, the release) made itself: from its job, not from needs.<job>.result,
+//        since a check no runner took has not failed. It writes ready=true when it passed, and fails otherwise. The check
+//        is kept on the commit, as the commit status RELEASE_STATUS, so that the releases after it (one every 15 minutes)
+//        do not take a macOS runner for the same check again; one that did not run to its end is not kept, and the next
+//        release checks again.
 //
 // Both read GITHUB_REPOSITORY (owner/name) and GITHUB_TOKEN: checks: read, contents: read and statuses: read for result,
 // actions: read and statuses: write for gate.
@@ -122,23 +125,16 @@ async function result(ref: string): Promise<void> {
     checks.push(...page.check_runs);
   }
   const { statuses } = await api<{ statuses: CommitStatus[] }>("GET", `/commits/${sha}/status?per_page=100`);
-  output({ sha, result: verdict(checks, statuses) });
+  const found = verdict(checks, statuses);
+  output({ sha, result: found });
+  const short = sha.slice(0, 7);
+  if (found === "failure") throw new Error(`${short} の macOS の確かめが落ちているので、公開しません（CONTRIBUTING.md「macOS の確かめ」）`);
+  if (found === "waiting") console.log(`::notice::${short} の macOS の確かめがまだ終わっていないので、公開しません。次の起動で見直します`);
 }
 
 async function gate(): Promise<void> {
   const sha = need("SHA");
   const short = sha.slice(0, 7);
-  const { RESULT } = process.env;
-  if (RESULT === "success") {
-    console.log(`the macOS check of ${short} passed`);
-    return output({ ready: "true" });
-  }
-  if (RESULT === "waiting") {
-    console.log(`::notice::${short} の macOS の確かめがまだ終わっていないので、公開しません。次の起動で見直します`);
-    return output({ ready: "false" });
-  }
-  if (RESULT === "failure") throw new Error(`${short} の macOS の確かめが落ちているので、公開しません（CONTRIBUTING.md「macOS の確かめ」）`);
-  if (RESULT !== "none") throw new Error(`not a result: ${RESULT}`);
   const run = need("GITHUB_RUN_ID");
   const { jobs } = await api<{ jobs: Job[] }>("GET", `/actions/runs/${run}/jobs?per_page=100`);
   const own = ownCheck(jobs);

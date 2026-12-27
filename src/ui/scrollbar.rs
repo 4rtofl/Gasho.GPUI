@@ -72,6 +72,7 @@ fn scrollbars(scroller: Stateful<Div>) -> Scrollbars {
         handle: None,
         beside: false,
         moved: None,
+        left_out: Default::default(),
         element: None,
         layout: Layout::default(),
     }
@@ -97,6 +98,7 @@ pub(super) fn list_scrollbars(id: impl Into<ElementId>, frame: Div, scroll: impl
         handle: None,
         beside: false,
         moved: None,
+        left_out: Default::default(),
         element: None,
         layout: Layout::default(),
     }
@@ -168,6 +170,8 @@ pub(super) struct Scrollbars {
     beside: bool,
     /// [`Scrollbars::moved_by`].
     moved: Option<Rc<Cell<f32>>>,
+    /// What the track down its right leaves out at its top and at its bottom ([`Scrollbars::inside_corners`]).
+    left_out: (Pixels, Pixels),
     element: Option<AnyElement>,
     layout: Layout,
 }
@@ -191,6 +195,16 @@ impl Scrollbars {
     #[cfg(all(feature = "canary", not(target_family = "wasm")))]
     pub(super) fn moved_by(mut self, moved: &Rc<Cell<f32>>) -> Self {
         self.moved = Some(moved.clone());
+        self
+    }
+
+    /// Keeps the bar down the scroller's right inside the round corners of the panel whose right it lies along, which
+    /// gpui does not clip it to: `top` and `bottom` are the radii of the corners at the bar's ends, outside the panel's
+    /// border of `border`, and 0 where an end lies in none. The track ends where the thumb's own round end touches the
+    /// corner from inside; what is past it is no part of the track.
+    pub(super) fn inside_corners(mut self, top: f32, bottom: f32, border: f32) -> Self {
+        let left_out = |radius: f32| px((radius - border - THICKNESS / 2.).max(0.));
+        self.left_out = (left_out(top), left_out(bottom));
         self
     }
 }
@@ -545,7 +559,7 @@ impl Element for Scrollbars {
             if !laid {
                 continue;
             }
-            let track = match axis {
+            let mut track = match axis {
                 Axis::Vertical => Bounds::new(
                     point(inner.right() - px(THICKNESS), inner.top()),
                     size(px(THICKNESS), inner.size.height - corner(across)),
@@ -555,17 +569,23 @@ impl Element for Scrollbars {
                     size(inner.size.width - corner(across), px(THICKNESS)),
                 ),
             };
+            let visible = f32::from(track.size.along(axis));
+            if axis == Axis::Vertical {
+                let (top, bottom) = self.left_out;
+                track.origin.y += top;
+                track.size.height -= top + bottom;
+            }
             let length = f32::from(track.size.along(axis));
             let max = f32::from(max.along(axis));
             let content = max + f32::from(bounds.size.along(axis));
-            let Some(thumb) = Thumb::of(length, length, content, max, source.scrolled(axis)) else {
+            let Some(thumb) = Thumb::of(length, visible, content, max, source.scrolled(axis)) else {
                 continue;
             };
             bars.push(Bar {
                 axis,
                 track,
                 thumb,
-                visible: length,
+                visible,
                 content,
                 max,
                 hitbox: window.insert_hitbox(track, HitboxBehavior::Normal),
@@ -802,6 +822,21 @@ pub(super) fn thumbs_on(id: &str) -> Option<Vec<Bounds<Pixels>>> {
 #[cfg(all(test, target_os = "linux"))]
 pub(super) fn painted_thumbs() -> Vec<Bounds<Pixels>> {
     PAINTED.with_borrow(|painted| painted.iter().map(|(bounds, _)| *bounds).collect())
+}
+
+/// How far out of `panel`, round by `radius` with a border of 1px, the thumb `thumb` is drawn, whose ends are round: 0
+/// where it touches the border from inside, and less further in.
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn out_of_panel(thumb: Bounds<Pixels>, panel: Bounds<Pixels>, radius: f32) -> f32 {
+    let (inner, radius, end) = (panel.inset(px(1.)), radius - 1., THICKNESS / 2.);
+    let out = |y: Pixels| {
+        // How far past the middles of the corners the middle of the thumb's end is, on each axis.
+        let from = point(thumb.center().x, y) - inner.center();
+        let past = |from: Pixels, size: Pixels| f32::from(from).abs() - f32::from(size) / 2. + radius;
+        let (x, y) = (past(from.x, inner.size.width), past(from.y, inner.size.height));
+        x.max(0.).hypot(y.max(0.)) + x.max(y).min(0.) - radius + end
+    };
+    out(thumb.top() + px(end)).max(out(thumb.bottom() - px(end)))
 }
 
 #[cfg(all(test, target_os = "linux"))]

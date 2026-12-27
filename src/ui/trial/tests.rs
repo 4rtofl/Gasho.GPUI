@@ -18,9 +18,11 @@ use super::super::dialogs::Dialog;
 use super::super::parts::window_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::session_tabs::{Unread, session_status_dot};
+#[cfg(not(feature = "canary"))]
+use super::super::settings::Category;
 use super::super::tests::root_for_test;
 #[cfg(not(feature = "canary"))]
-use super::super::theme::{BACKGROUND, Ping, StatusDot, rgb};
+use super::super::theme::{AMBER_400, BACKGROUND, Ping, SKY_300, StatusDot, overlay, rgb, well};
 use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, ws};
 
 /// A window on the session s1 of m1, whose gasho-daemon pins tabs, switches accounts, keeps messages to send later and
@@ -159,6 +161,36 @@ fn gasho_draws_with_the_theme_plugin_enabled() {
     }))
     .expect("the settings");
     assert_eq!(super::theme_at_start(Some(&saved)), saved.theme);
+}
+
+/// Gasho: Light picked in Gasho Canary's settings does nothing (theme-setting), and a theme plugin of light colors
+/// leaves the colors that are not a theme's as they are, though it says it is a light one.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_has_no_light_theme() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
+        "server": "http://127.0.0.1:7742", "theme": {}, "pickedTheme": "light"
+    }))
+    .expect("the settings");
+    assert!(super::theme_at_start(Some(&saved)).is_empty());
+
+    let plugins = json!({"type": "plugins", "plugins": [{
+        "id": "light", "enabled": true, "hash": "h",
+        "manifest": {
+            "id": "light", "name": "Light", "version": "1.0.0", "api": "1.6",
+            "theme": {"background": "#ffffff", "color-scheme": "light"},
+        },
+    }]});
+    let event = ws::Event::Message(serde_json::from_value(plugins).expect("the plugins"));
+    root.update(cx, |root, cx| root.ws_event(event, cx));
+    assert_eq!(BACKGROUND(), rgb(0xffffff));
+    assert_eq!(rgb(AMBER_400), rgb(0xffb900));
+    assert_eq!(rgb(SKY_300), rgb(0x74d4ff));
+    assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a));
+    assert_eq!(well(0x33), gpui::rgba(0x00000033));
+    assert!(cx.update(|_, cx| cx.global::<egpui::Theme>().is_dark()));
 }
 
 /// The route and whether the launch form is open, after `key` is pressed in the message box.
@@ -383,6 +415,42 @@ fn gasho_shows_the_sidebar_s_items_as_rows_whatever_its_settings_say() {
     cx.run_until_parked();
     assert!(drawn(cx, "settings-card-7"), "the headings' card");
     assert!(!drawn(cx, "settings-card-item-look"));
+}
+
+/// Gasho: the settings are a page of their own, in place of the screen they are opened from, their categories in the
+/// sidebar, an agent's each, and each setting in a card (settings-modal).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_the_settings_as_a_page_with_a_category_for_each_agent() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let server = json!({"version": "1.0.0", "defaultAgent": "claude", "agentDefaults": {}, "headings": []});
+        live.machines.server = Some(serde_json::from_value(server).expect("a server"));
+        root.go(Route::Settings, cx);
+        root.settings.nav.show(Category::Claude);
+    });
+    cx.run_until_parked();
+    let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            (live.route.clone(), root.modal_open())
+        })
+    };
+    assert_eq!(shown(&root, cx), (Route::Settings, false));
+    assert!(!drawn(cx, "settings-modal"));
+    assert!(!drawn(cx, "tab-label-s1"), "in the session's place");
+    assert!(drawn(cx, "settings-card-2"), "the card of Claude Code's model");
+    assert!(drawn(cx, "claude-model-cards"));
+    assert!(drawn(cx, "settings-card-3"), "the card of its effort");
+    root.update(cx, |root, cx| root.leave_settings(cx));
+    cx.run_until_parked();
+    assert_eq!(shown(&root, cx), (on_s1(), false));
 }
 
 /// [`window`] with the repository /r/app registered on m1, whose worktrees are in one list.

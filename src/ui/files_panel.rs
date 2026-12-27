@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, Tint, overlay};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{
     cell::{Cell, OnceCell, RefCell},
@@ -53,9 +53,9 @@ use super::{
     scrollbar::{ScrollbarsExt, vertical_bar_room},
     tab_stops::{LINK_KEYS, Stops, act},
     theme::{
-        AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, PRIMARY, PRIMARY_FG,
-        RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, SURFACE_RAISED, alpha, border, border_hover, edge,
-        soft,
+        AMBER, AMBER_200, AMBER_400, BACKGROUND, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, PRIMARY,
+        PRIMARY_FG, RADIUS_LG, RADIUS_SM, RADIUS_XL, RED_400, SKY_400, SURFACE, alpha, border, border_hover, edge,
+        faint, soft,
     },
     tooltip, trial,
 };
@@ -1229,6 +1229,7 @@ pub(super) fn heading(root: &Root, layer: &Slots, cx: &Context<Root>) -> Option<
         title,
         subtitle,
         actions,
+        own: None,
     })
 }
 
@@ -1470,7 +1471,7 @@ fn breadcrumbs(
                             if current {
                                 b
                             } else {
-                                b.bg(SURFACE_RAISED()).text_color(FOREGROUND())
+                                b.bg(HIGHLIGHT()).text_color(FOREGROUND())
                             }
                         })
                         .when(!current, |b| {
@@ -1693,7 +1694,7 @@ fn folder_row(
                 })
                 .when_some(metadata, |b, metadata| {
                     b.child(
-                        message(metadata, MUTED_FG())
+                        message(metadata, MUTED_ON_GRAY())
                             .debug_selector({
                                 let id = format!("file-facts/{next_path}");
                                 move || id
@@ -1707,7 +1708,7 @@ fn folder_row(
         .when(entry.outside, |b| {
             b.tooltip(tooltip::text("セッションのフォルダーの外を指すリンクは開けません。"))
         })
-        .hover_now(move |b| if open { b.bg(SURFACE_RAISED()) } else { b })
+        .hover_now(move |b| if open { b.bg(HIGHLIGHT()) } else { b })
         .when(open, |b| {
             let by_key = next_path.clone();
             b.cursor_pointer()
@@ -1894,7 +1895,7 @@ fn view_options_of(
     let (lit, muted, ground) = if on_viewer {
         (rgba(0xfffffffa), rgba(0xffffffa1), rgba(0xffffff1a))
     } else {
-        (FOREGROUND(), MUTED_FG(), SURFACE_RAISED())
+        (FOREGROUND(), MUTED_FG(), HIGHLIGHT())
     };
     div()
         .ml_auto()
@@ -2038,7 +2039,7 @@ fn checkerboard() -> impl IntoElement {
                 for column in (row % 2..columns).step_by(2) {
                     let origin = bounds.origin + gpui::point(px(column as f32 * CELL), px(row as f32 * CELL));
                     let cell = Bounds::new(origin, gpui::size(px(CELL), px(CELL))).intersect(&bounds);
-                    window.paint_quad(gpui::fill(cell, rgba(0xffffff0d)));
+                    window.paint_quad(gpui::fill(cell, overlay(0x0d)));
                 }
             }
         },
@@ -2050,9 +2051,16 @@ fn checkerboard() -> impl IntoElement {
 }
 
 /// Why the file at `path` is not shown, over the button of what else opens it, if anything does.
-fn not_shown(why: impl Into<SharedString>, detail: &Detail, path: &str, cx: &Context<Root>) -> AnyElement {
+fn not_shown(
+    why: impl Into<SharedString>,
+    files: &Files,
+    detail: &Detail,
+    path: &str,
+    cx: &Context<Root>,
+) -> AnyElement {
     let why = notice(why, MUTED_FG());
-    match trial::panel_file_button(detail, path, cx) {
+    let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
+    match trial::panel_file_button(detail, path, &stop, cx) {
         Some(button) => div()
             .flex()
             .flex_col()
@@ -2091,6 +2099,7 @@ fn file_view(
                 "大きすぎるので表示しません（{}）。表示できるのは、テキストは 1MB、画像は 5MB までです。",
                 format_bytes(file.size)
             ),
+            files,
             detail,
             path,
             cx,
@@ -2113,6 +2122,7 @@ fn file_view(
     let (Some(text), Some(shown)) = (file.text.as_deref(), files.shown.as_ref()) else {
         return not_shown(
             "テキストのファイルではない（バイナリか、UTF-8 以外の文字コードの）ので、表示しません。",
+            files,
             detail,
             path,
             cx,
@@ -2347,7 +2357,7 @@ pub(super) fn line_number(i: usize, width: f32) -> gpui::Div {
         .h(px(LINE_HEIGHT))
         .px_3()
         .text_right()
-        .text_color(alpha(MUTED_FG(), 0x80))
+        .text_color(faint(MUTED_FG(), 0x80))
         .child((i + 1).to_string())
 }
 
@@ -2756,7 +2766,7 @@ fn image_preview(
                 .border_1()
                 .border_color(border())
                 .bg(alpha(BACKGROUND(), 0xcc))
-                .hover_now(move |b| if enabled { b.bg(SURFACE_RAISED()) } else { b })
+                .hover_now(move |b| if enabled { b.bg(HIGHLIGHT()) } else { b })
                 .when(enabled, |b| {
                     b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
                         this.step_panel_image(by, cx);
