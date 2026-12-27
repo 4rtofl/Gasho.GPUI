@@ -2170,6 +2170,32 @@ mod window {
         assert!(drawn(cx, "file-viewer-text"));
     }
 
+    // A row of its list is under the pointer by the second of the clicks.
+    #[test]
+    fn a_double_click_begun_before_an_archive_is_read_presses_nothing_of_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        let row = (cx.debug_bounds("file-viewer-entry notes.txt")).expect("the row is drawn");
+        let show = |cx: &mut VisualTestContext, stage: Stage| {
+            let before = root.update(cx, |root, _| {
+                let viewer = root.detail_mut().unwrap().file_viewing.open.as_mut().unwrap();
+                std::mem::replace(&mut viewer.stage, stage)
+            });
+            redraw(&root, cx);
+            before
+        };
+        let list = show(cx, Stage::Reading);
+        assert!(!drawn(cx, "file-viewer-archive"));
+        press(&root, cx, row.center(), 1);
+        show(cx, list);
+        press(&root, cx, row.center(), 2);
+        assert!(drawn(cx, "file-viewer-archive"));
+        // One that begins on the list opens the file.
+        press(&root, cx, row.center(), 1);
+        assert!(drawn(cx, "file-viewer-text"));
+    }
+
     // The text opened is under the pointer by then: a link there would open the browser.
     #[test]
     fn a_double_click_on_a_file_in_an_archive_presses_nothing_of_what_opens() {
