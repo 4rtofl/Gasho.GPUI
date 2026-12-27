@@ -1425,17 +1425,23 @@ async fn decode(
         None => Taken::of(room, pixels),
     };
     let Some(mut taken) = taken else {
-        let is_svg = format == ImageFormat::Svg;
-        return Ok(Read::Pixels(if is_svg { svg_pixels(&bytes, &svg) } else { pixels }));
+        return Ok(Read::Pixels(match format {
+            ImageFormat::Svg => svg_pixels(&bytes, &svg)?,
+            _ => pixels,
+        }));
     };
     let (image, size) = match format {
         ImageFormat::Svg => decode_svg(&bytes, &svg)?,
         _ => decode_pixels(format, bytes, svg)?,
     };
-    let drawn = image.size(0);
-    let pixels = u64::from(drawn.width.0.unsigned_abs()) * u64::from(drawn.height.0.unsigned_abs());
-    taken.keep(pixels * image.frame_count() as u64);
+    taken.keep(pixels_of(&image));
     Ok(Read::Image(Drawn { image, taken }, size))
+}
+
+fn pixels_of(image: &RenderImage) -> u64 {
+    let size = image.size(0);
+    let frame = u64::from(size.width.0.unsigned_abs()) * u64::from(size.height.0.unsigned_abs());
+    frame * image.frame_count() as u64
 }
 
 fn decode_pixels(format: ImageFormat, bytes: Vec<u8>, svg: SvgRenderer) -> Decoded {
@@ -1455,13 +1461,16 @@ fn decode_pixels(format: ImageFormat, bytes: Vec<u8>, svg: SvgRenderer) -> Decod
 }
 
 /// How many pixels an SVG has at most, by how large it is drawn small, where a part of a pixel is left out.
-fn svg_pixels(bytes: &[u8], renderer: &SvgRenderer) -> u64 {
-    let small = (renderer.parse_svg(bytes)).and_then(|svg| renderer.render_parsed(&svg, SMALL));
+fn svg_pixels(bytes: &[u8], renderer: &SvgRenderer) -> Result<u64, &'static str> {
+    let svg = renderer.parse_svg(bytes).map_err(|_| NOT_READ)?;
+    let Ok(small) = renderer.render_parsed(&svg, SMALL) else {
+        // Too thin for that, it takes little as large as it is.
+        let whole = renderer.render_parsed(&svg, 1_f32).map_err(|_| NOT_READ)?;
+        return Ok(pixels_of(&whole));
+    };
     let side = |small: i32| ((small + 1) as f32 / SMALL).min(MAX_SVG_SIDE) as u64;
-    small.map_or(MAX_SVG_PIXELS, |small| {
-        let size = small.size(0);
-        side(size.width.0) * side(size.height.0)
-    })
+    let size = small.size(0);
+    Ok(side(size.width.0) * side(size.height.0))
 }
 
 fn decode_svg(bytes: &[u8], renderer: &SvgRenderer) -> Decoded {
