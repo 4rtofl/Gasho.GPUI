@@ -630,6 +630,31 @@ fn a_code_block_changed_in_its_middle_keeps_the_colors_of_its_other_lines() {
     }
 }
 
+// On the web, one out of view is not read: here one as the changed one is, one it starts as, and one that starts as it.
+#[test]
+fn a_code_block_changed_as_one_not_read_keeps_the_colors_of_its_other_lines() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let before = "a = 1\n# under";
+    let changed = "b = 2\nc = 3\n# under";
+    for out_of_view in [changed, "b = 2\nc = 3", "b = 2\nc = 3\n# under\nd = 4"] {
+        let blocks = Rc::new(BlockColors {
+            wait: true,
+            ..BlockColors::default()
+        });
+        for _ in 0..2 {
+            blocks.sweep(0);
+            root.update(cx, |_, cx| blocks.draw("toml", &out_of_view.into(), cx));
+            draw_block(&blocks, &root, cx, "toml", before);
+            cx.run_until_parked();
+        }
+        blocks.sweep(0);
+        root.update(cx, |_, cx| blocks.draw("toml", &out_of_view.into(), cx));
+        let colors = root.update(cx, |_, cx| blocks.draw("toml", &changed.into(), cx));
+        assert_eq!(colors(2), [(0..7, Kind::Comment.color())], "{out_of_view:?}");
+    }
+}
+
 // In another session, which has a longer one out of view: on the web, it is not read.
 #[test]
 fn a_code_block_shown_again_after_one_that_starts_as_it_does_has_its_colors_at_once() {
