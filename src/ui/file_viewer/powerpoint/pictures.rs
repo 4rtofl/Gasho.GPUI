@@ -569,7 +569,7 @@ fn of((width, height): (u32, u32)) -> u64 {
     u64::from(width) * u64::from(height)
 }
 
-fn written(picture: &DynamicImage, format: ImageFormat) -> Option<Vec<u8>> {
+pub(super) fn written(picture: &DynamicImage, format: ImageFormat) -> Option<Vec<u8>> {
     let mut file = Cursor::new(Vec::new());
     picture.write_to(&mut file, format).ok()?;
     Some(file.into_inner())

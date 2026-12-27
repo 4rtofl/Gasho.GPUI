@@ -869,15 +869,24 @@ impl Canvas<'_> {
     }
 
     fn path(&mut self, within: Edges, steps: &str, paint: &str) {
-        // One with nothing but its end would be drawn as all of the place.
-        if !steps.contains("<a:moveTo>") {
-            return;
-        }
+        self.paths(within, &[steps], paint);
+    }
+
+    /// Draws what goes each way of `parts`, one over the other.
+    fn paths(&mut self, within: Edges, parts: &[impl AsRef<str>], paint: &str) {
         let [left, top, right, bottom] = within;
         let [width, height] = [right - left, bottom - top];
         let [across, down] = [width, height].map(emu);
+        let mut paths = String::new();
+        // One with nothing but its end would be drawn as all of the place.
+        for steps in parts.iter().map(AsRef::as_ref).filter(|its| its.contains("<a:moveTo>")) {
+            let _ = write!(paths, r#"<a:path w="{across}" h="{down}">{steps}</a:path>"#);
+        }
+        if paths.is_empty() {
+            return;
+        }
         let geometry = format!(
-            r#"<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="{across}" h="{down}">{steps}</a:path></a:pathLst></a:custGeom>"#
+            r#"<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>{paths}</a:pathLst></a:custGeom>"#
         );
         self.shape([left, top, width, height], 0., &geometry, paint, "");
     }
@@ -1060,21 +1069,21 @@ impl Canvas<'_> {
             return;
         }
         let within = [left - half, top - half, right + half, bottom + half];
-        let mut steps = String::new();
-        for [x, y] in spots {
+        let parts = spots.map(|[x, y]| {
             let by = |across: f64, down: f64| [x + across * half, y + down * half];
             let closed = |corners: &[[f64; 2]]| through(corners.iter().copied(), within) + "<a:close/>";
             let crossed = |one: [[f64; 2]; 2], other: [[f64; 2]; 2]| through(one, within) + &through(other, within);
-            steps += &match mark.shape {
+            match mark.shape {
                 "square" => closed(&[by(-1., -1.), by(1., -1.), by(1., 1.), by(-1., 1.)]),
                 "diamond" => closed(&[by(0., -1.), by(1., 0.), by(0., 1.), by(-1., 0.)]),
                 "triangle" => closed(&[by(0., -1.), by(1., 1.), by(-1., 1.)]),
                 "x" | "star" => crossed([by(-1., -1.), by(1., 1.)], [by(-1., 1.), by(1., -1.)]),
                 "plus" => crossed([by(-1., 0.), by(1., 0.)], [by(0., -1.), by(0., 1.)]),
                 _ => through([by(0., -1.)], within) + &arc(half, 0., 1.) + "<a:close/>",
-            };
-        }
-        self.path(within, &steps, &mark.paint);
+            }
+        });
+        // Each is whole, whatever is under it.
+        self.paths(within, &parts.collect::<Vec<_>>(), &mark.paint);
     }
 
     /// Draws the chart that `space` is, or as much as there is before what is not drawn here.

@@ -15,6 +15,7 @@ mod colors;
 mod diagrams;
 mod drawings;
 mod numbers;
+mod paints;
 mod pictures;
 mod rewrites;
 mod shapes;
@@ -33,6 +34,7 @@ use oxml_layout::{LayoutResult, PositionedElement};
 use rpptx::{OpcPackage, Presentation};
 use rpptx_layout::ResolvedSlide;
 
+use self::paints::Paints;
 use self::pictures::Pictures;
 use self::texts::Texts;
 use super::super::fonts::GEN_INTERFACE_JP_FILES;
@@ -161,16 +163,20 @@ fn drawn(
 
 /// Does what rpptx does not for the shapes of `slides` once they are in `layout`.
 fn put_right(slides: &[ResolvedSlide], layout: &mut LayoutResult, texts: &Texts) {
+    let mut paints = Paints::default();
     for (page, slide) in layout.pages.iter_mut().zip(slides) {
-        let elements = &mut Arc::make_mut(page).elements;
+        let page = Arc::make_mut(page);
         // Each shape is one of them, after what is behind the slide.
-        let behind = elements.len().saturating_sub(slide.shapes.len());
-        for (element, shape) in elements.iter_mut().skip(behind).zip(&slide.shapes) {
+        let behind = page.elements.len().saturating_sub(slide.shapes.len());
+        for (element, shape) in page.elements.iter_mut().skip(behind).zip(&slide.shapes) {
             if let PositionedElement::Group(group) = element {
                 shapes::put_right(shape, &mut group.children);
                 texts.put_right(shape, group);
+                // The others tell what is of the shape by its paths.
+                paints.put_right(shape, group);
             }
         }
+        paints.put_right_behind(page);
     }
 }
 

@@ -6,8 +6,8 @@
 //! same, or nearly so: most gradients, the picture that a theme has behind its slides, a shape in the fill of that or of
 //! its group, or in the looks of its place, one with a line along a part of it, a diagram, a chart, a bullet in a font of
 //! symbols, a link in its color, a hyphen that ends no line, the height of a line that a break leaves empty, how small a
-//! raised text is, a color told in another way than most are (`powerpoint.rs`). What it does not do with the lines of a
-//! text is done after it (`texts.rs`).
+//! raised text is, a color told in another way than most are (`powerpoint.rs`). So is what it opens no file with. What it
+//! does not do with the lines of a text is done after it (`texts.rs`).
 
 use std::cell::LazyCell;
 use std::collections::BTreeMap;
@@ -36,6 +36,7 @@ const STYLES: [&str; 3] = [".main+xml", ".theme+xml", ".tableStyles+xml"];
 pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
     let mut texts = Texts::default();
     from_strict(package);
+    percentages(package);
     for part in all(package) {
         let its = text(package, &part).filter(|xml| OTHERS.iter().any(|name| xml.contains(name)));
         if its.is_some() {
@@ -155,6 +156,26 @@ fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, style
             {
                 edits.push((node.range(), String::new()));
             }
+            // rpptx opens no file with what it does not know of how a slide comes and of what moves on it, which PowerPoint
+            // and Google do write. None of it is drawn, and one of two kinds is of that alone.
+            "timing" | "transition" | "AlternateContent" if node.parent() == Some(document.root_element()) => {
+                edits.push((node.range(), String::new()));
+            }
+            // Nor one with any of these, each of which PowerPoint opens: a style of a table that leaves it to the table how
+            // its text is, as Keynote writes, a master without a style for each kind of text, and a formula with more than
+            // it takes.
+            "tcTxStyle" => {
+                let its = ["b", "i"].into_iter().filter_map(|its| node.attribute_node(its));
+                let its = its.filter(|its| its.value() == "def");
+                edits.extend(its.map(|its| (its.range(), String::new())));
+            }
+            "txStyles" => {
+                let missing = ["titleStyle", "bodyStyle", "otherStyle"].into_iter();
+                let missing = missing.filter(|its| child(node, its).is_none());
+                let made: String = missing.map(|its| format!("<{}{its}/>", prefix(xml, node))).collect();
+                edits.extend(written_in(xml, node, &made, |_| true).filter(|_| !made.is_empty()));
+            }
+            "gd" => edits.extend(formula(node)),
             "effectDag" => edits.push((node.range(), format!("<{}effectLst/>", prefix(xml, node)))),
             "bgRef" if node.first_element_child().is_none() => {
                 let white =
@@ -189,14 +210,22 @@ fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, style
     edits
 }
 
+/// The formula of `guide` with as many after it as it takes, if there are more.
+fn formula(guide: Node) -> Option<(Range<usize>, String)> {
+    let its = guide.attribute_node("fmla")?;
+    let parts: Vec<&str> = its.value().split_ascii_whitespace().collect();
+    let many = match *parts.first()? {
+        "abs" | "sqrt" | "val" => 1,
+        "at2" | "cos" | "max" | "min" | "sin" | "tan" => 2,
+        _ => 3,
+    };
+    (parts.len() > many + 1).then(|| (its.range_value(), parts[..=many].join(" ")))
+}
+
 /// Writes a file that PowerPoint saved as 「Strict Open XML」 as it writes any other: the two differ in what they call their
-/// parts and what is in them, and in how a percentage is told. rpptx knows none of the names.
+/// parts and what is in them. rpptx knows none of the names.
 fn from_strict(package: &mut OpcPackage) {
     const STRICT: &str = "http://purl.oclc.org/ooxml/";
-    /// What of a chart is told by a percentage is one in any other file too, without its sign.
-    const CHART: &str = "http://purl.oclc.org/ooxml/drawingml/chart";
-    /// Of the attributes, those with a text that may end with 「%」.
-    const TEXTS: [&str; 5] = ["name", "descr", "title", "char", "formatCode"];
     let as_any_other = |text: &str| {
         let mut parts = text.split(STRICT);
         let mut made = parts.next().unwrap_or_default().to_owned();
@@ -215,6 +244,23 @@ fn from_strict(package: &mut OpcPackage) {
         its.rel_type = as_any_other(&its.rel_type);
     }
     for part in all(package) {
+        if let Some(xml) = text(package, &part) {
+            package.set_part(&part, as_any_other(&xml).into_bytes());
+        }
+    }
+}
+
+/// Tells each percentage in `package` as most files do, in thousandths of one: a 「Strict Open XML」 file has a sign with it,
+/// and so has one of Google's where a gradient goes out from.
+fn percentages(package: &mut OpcPackage) {
+    /// What of a chart is told by a percentage is one in any other file too, without its sign.
+    const CHART: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+    /// Of the attributes, those with a text that may end with 「%」.
+    const TEXTS: [&str; 5] = ["name", "descr", "title", "char", "formatCode"];
+    for part in all(package) {
+        if text(package, &part).is_none_or(|xml| !xml.contains(r#"%""#) && !xml.contains("%'")) {
+            continue;
+        }
         edit(package, &part, |_, _, document| {
             let nodes = document.descendants();
             let attributes = nodes.flat_map(|node| node.attributes().map(move |its| (node, its)));
@@ -228,9 +274,6 @@ fn from_strict(package: &mut OpcPackage) {
                 })
                 .collect()
         });
-        if let Some(xml) = text(package, &part) {
-            package.set_part(&part, as_any_other(&xml).into_bytes());
-        }
     }
 }
 

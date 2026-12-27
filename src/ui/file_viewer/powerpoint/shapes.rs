@@ -4,15 +4,15 @@
 
 //! The shapes that rpptx does not draw as a slide has them (`rewrites.rs`): those whose looks are told where their layout has
 //! a place for them, those with parts that have a fill or a line alone, those with nothing to draw, pictures with a fill
-//! behind them, the ends of thin lines, and dashes with round ends.
+//! behind them, the ends of lines, dashes with round ends, and what goes around itself.
 
 use std::fmt::Write;
 
 use oxml_drawing::geometry::{CT_PresetGeometry2D, EvaluatedPathCommand};
-use oxml_layout::{LineCap, Path, PathCommand, PathElement, Point, PositionedElement, Stroke};
+use oxml_layout::{FillRule, LineCap, Path, PathCommand, Point, PositionedElement, Stroke};
 use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
-use rpptx_layout::{ResolvedGeometry, ResolvedShape};
+use rpptx_layout::{ResolvedGeometry, ResolvedLineEnd, ResolvedLineEndKind, ResolvedLineEndSize, ResolvedShape};
 
 use super::rewrites::of_place;
 use super::xml::{
@@ -409,14 +409,16 @@ pub(super) fn of_text(shape: Node, [width, height]: [f64; 2]) -> [f64; 2] {
         .unwrap_or([width, height])
 }
 
-/// Has the ends of the line of `shape`, which is drawn as `elements`, as PowerPoint does. rpptx has them on one that goes
-/// around too, and by how wide the line is however thin that is.
+/// Has the line of `shape`, which is drawn as `elements`, and what it goes around as PowerPoint does. rpptx has ends on one
+/// that goes around too, and by how wide the line is however thin that is.
 pub(super) fn put_right(shape: &ResolvedShape, elements: &mut Vec<PositionedElement>) {
     /// The width that those of a thinner line are for.
     const LEAST: f64 = 2.;
     for its in elements.iter_mut() {
-        if let PositionedElement::Path(PathElement { stroke: Some(line), .. }) = its {
-            shorten(line);
+        if let PositionedElement::Path(its) = its {
+            // What is around a part of it twice is around none of it.
+            its.path.fill_rule = FillRule::EvenOdd;
+            its.stroke.iter_mut().for_each(shorten);
         }
     }
 
@@ -436,6 +438,7 @@ pub(super) fn put_right(shape: &ResolvedShape, elements: &mut Vec<PositionedElem
         _ => (1, true),
     };
     let mut at = 0;
+    let mut ends = [shape.head_end, shape.tail_end].into_iter().flatten();
     elements.retain_mut(|its| {
         let PositionedElement::Path(its) = its else {
             return true;
@@ -448,8 +451,115 @@ pub(super) fn put_right(shape: &ResolvedShape, elements: &mut Vec<PositionedElem
         if line.width > 0. && line.width < LEAST {
             enlarge(&mut its.path, LEAST / line.width);
         }
+        if ends.next().is_some_and(|its| is_round(&its)) {
+            center(&mut its.path);
+        }
         !goes_around
     });
+    if goes_around {
+        return;
+    }
+
+    let lines = elements.iter_mut().filter_map(|its| match its {
+        PositionedElement::Path(its) => Some(&mut its.path),
+        _ => None,
+    });
+    let mut lines: Vec<&mut Path> = lines.take(paths).collect();
+    if let Some((end, path)) = shape.head_end.as_ref().zip(lines.first_mut()) {
+        pull(path, within(end, line), false);
+    }
+    if let Some((end, path)) = shape.tail_end.as_ref().zip(lines.last_mut()) {
+        pull(path, within(end, line), true);
+    }
+}
+
+/// Whether the middle of `end` is where its line ends.
+fn is_round(end: &ResolvedLineEnd) -> bool {
+    matches!(end.kind, ResolvedLineEndKind::Diamond | ResolvedLineEndKind::Oval)
+}
+
+/// How far from the tip of `end` it is as wide as `line`, which would be seen on both sides of it from there on.
+fn within(end: &ResolvedLineEnd, line: &Stroke) -> f64 {
+    let times = |size: ResolvedLineEndSize| match size {
+        ResolvedLineEndSize::Small => 2.,
+        ResolvedLineEndSize::Medium => 3.,
+        ResolvedLineEndSize::Large => 5.,
+    };
+    let far = line.width * times(end.length) / times(end.width);
+    let far = match end.kind {
+        ResolvedLineEndKind::Diamond | ResolvedLineEndKind::Oval => return 0.,
+        // No farther than to where its arms part.
+        ResolvedLineEndKind::Arrow => far.min(line.width),
+        ResolvedLineEndKind::Triangle | ResolvedLineEndKind::Stealth => far,
+    };
+    let of_line = if line.cap == LineCap::Butt { 0. } else { line.width / 2. };
+    far + of_line
+}
+
+/// Has the line `path` go that much less far, `by`, at its end if it `is_end`, or at its start.
+fn pull(path: &mut Path, by: f64, is_end: bool) {
+    let toward = |tip: Point, its: Point| {
+        let [x, y] = [its.x - tip.x, its.y - tip.y];
+        let long = x.hypot(y);
+        let share = if long > 0. { (by / long).min(1.) } else { 0. };
+        [x * share, y * share]
+    };
+    match path.commands.as_mut_slice() {
+        [PathCommand::MoveTo(tip), PathCommand::LineTo(next), ..] if !is_end => {
+            let by = toward(*tip, *next);
+            move_by(tip, by);
+        }
+        [PathCommand::MoveTo(tip), PathCommand::CurveTo { c1, .. }, ..] if !is_end => {
+            let by = toward(*tip, *c1);
+            for its in [tip, c1] {
+                move_by(its, by);
+            }
+        }
+        [
+            ..,
+            PathCommand::MoveTo(before) | PathCommand::LineTo(before) | PathCommand::CurveTo { to: before, .. },
+            PathCommand::LineTo(tip),
+        ] if is_end => {
+            let by = toward(*tip, *before);
+            move_by(tip, by);
+        }
+        [.., PathCommand::CurveTo { c2, to, .. }] if is_end => {
+            let by = toward(*to, *c2);
+            for its in [c2, to] {
+                move_by(its, by);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Has the middle of `path`, a round end of a line or one with four corners, where its tip is.
+fn center(path: &mut Path) {
+    if let [
+        PathCommand::MoveTo(tip),
+        _,
+        PathCommand::LineTo(back) | PathCommand::CurveTo { to: back, .. },
+        ..,
+    ] = path.commands.as_slice()
+    {
+        let by = [(tip.x - back.x) / 2., (tip.y - back.y) / 2.];
+        for command in &mut path.commands {
+            each_point(command, |its| move_by(its, by));
+        }
+    }
+}
+
+fn move_by(point: &mut Point, [x, y]: [f64; 2]) {
+    point.x += x;
+    point.y += y;
+}
+
+fn each_point(command: &mut PathCommand, change: impl Fn(&mut Point)) {
+    match command {
+        PathCommand::MoveTo(to) | PathCommand::LineTo(to) => change(to),
+        PathCommand::CurveTo { c1, c2, to } => [c1, c2, to].into_iter().for_each(change),
+        PathCommand::Close => {}
+    }
 }
 
 /// Makes the dashes of `line` as much shorter as its round or square ends make each of them longer: PowerPoint has those in
@@ -495,10 +605,6 @@ fn enlarge(path: &mut Path, times: f64) {
         return;
     }
     for command in &mut path.commands {
-        match command {
-            PathCommand::MoveTo(to) | PathCommand::LineTo(to) => enlarge(to),
-            PathCommand::CurveTo { c1, c2, to } => [c1, c2, to].into_iter().for_each(enlarge),
-            PathCommand::Close => {}
-        }
+        each_point(command, enlarge);
     }
 }
