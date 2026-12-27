@@ -639,26 +639,28 @@ fn a_long_name_wraps_in_the_legend_within_its_figure() {
 }
 
 /// Checks that `part` of the figure `block` draws is one line of text with a short name, and that a long one wraps
-/// in it: the figure grows by the lines, and they stay within it.
+/// in it: its lines stay within the figure, which grows by them.
 fn a_long_name_wraps_in(selector: &'static str, part: &'static str, block: impl Fn(&str) -> Value) {
     let drawn_with = |name: &str| {
         let mut app = TestAppContext::single();
         let (root, cx) = figure(&mut app, 720., &block(name));
         (drawn(&root, cx, selector), is_drawn(&root, cx, part))
     };
-    let (one_line, short) = drawn_with("A");
-    let (figure, long) =
-        drawn_with(&"東京都と神奈川県と千葉県と埼玉県の、店と通信販売を合わせた、税を除いた売上の合計".repeat(3));
+    let name = "東京都と神奈川県と千葉県と埼玉県の、店と通信販売を合わせた、税を除いた売上の合計";
+    // Both are wider than the figure: a first one moves what is beside it to the next line, wrapped or not.
+    let (figure, long) = drawn_with(&name.repeat(3));
+    let (taller, _) = drawn_with(&name.repeat(9));
     assert!(
-        figure.size.height >= one_line.size.height + px(18.),
-        "{figure:?}, and {one_line:?} with a short name"
+        taller.size.height >= figure.size.height + px(36.),
+        "{taller:?}, and {figure:?} with a third of the name"
     );
-    let (short, long) = (short.expect("drawn"), long.expect("drawn"));
-    assert_eq!(short.size.height, px(18.));
+    let long = long.expect("drawn");
     assert!(
         long.left() >= figure.left() - px(0.5) && long.right() <= figure.right() + px(0.5),
         "{long:?} in {figure:?}"
     );
+    let (_, short) = drawn_with("A");
+    assert_eq!(short.expect("drawn").size.height, px(18.));
 }
 
 #[test]
