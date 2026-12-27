@@ -3404,36 +3404,57 @@ mod window {
         assert!(by > px(0.) && by < px(480.), "{by:?}");
     }
 
-    // The message box is over the end of what is seen of the conversation.
+    // The message box is over the end of what is seen of the conversation, and over that, the note that the working server
+    // is offline.
     #[test]
     fn a_diagram_whose_text_goes_on_above_and_under_what_is_seen_is_in_view() {
         fn long() -> String {
             format!("{TALL}{}", "  %% 注\n".repeat(200))
         }
         READER.set(Some(|| reads(mermaid::read, &long())));
-        let mut app = TestAppContext::single();
-        let text = around(&fenced(&long()));
-        let reply = json!([{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]}]);
-        let (root, cx) = session(&mut app, true, reply, json!([]));
-        redraw(&root, cx);
-        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
-        // Its text again, until it is read.
-        draw_once(&root, cx, |root| {
-            root.detail_mut().unwrap().file_viewing.fences.forget();
-        });
-        draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), px(-2000.))));
-        let view = scroll.bounds();
-        let code = cx.debug_bounds("code-scroll").expect("its text is drawn");
-        assert!(
-            code.top() < view.top() && code.bottom() > view.bottom(),
-            "{code:?} in {view:?}"
-        );
-        redraw(&root, cx);
-        let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
-        let tools = cx.debug_bounds("diagram-source-0").expect("the tools are drawn");
-        let composer = cx.debug_bounds("composer-column").expect("the message box is drawn");
-        assert!(picture.top() > view.top(), "{picture:?} in {view:?}");
-        assert!(tools.bottom() < composer.top(), "{tools:?} over {composer:?}");
+        for is_offline in [false, true] {
+            let mut app = TestAppContext::single();
+            let text = around(&fenced(&long()));
+            let reply = json!([{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]}]);
+            let (root, cx) = session(&mut app, true, reply, json!([]));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.machines.list = serde_json::from_value(json!([{
+                    "id": "m1", "name": "box", "connected": !is_offline,
+                    "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle", "managed": true}]
+                }]))
+                .expect("a machine");
+            });
+            redraw(&root, cx);
+            assert_eq!(drawn(cx, "offline-note"), is_offline);
+            let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+            // Its text again, until it is read.
+            draw_once(&root, cx, |root| {
+                root.detail_mut().unwrap().file_viewing.fences.forget();
+            });
+            draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), px(-2000.))));
+            let (view, over) = (scroll.bounds(), cx.debug_bounds("composer-column").unwrap().top());
+            let code = cx.debug_bounds("code-scroll").expect("its text is drawn");
+            assert!(
+                code.top() < view.top() && code.bottom() > view.bottom(),
+                "{code:?} in {view:?}"
+            );
+            if is_offline {
+                // Its end is behind the note.
+                let to = scroll.offset().y + over + px(20.) - code.bottom();
+                draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), to)));
+            }
+            redraw(&root, cx);
+            let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+            let tools = cx.debug_bounds("diagram-source-0").expect("the tools are drawn");
+            assert!(picture.top() > view.top(), "{picture:?} in {view:?}");
+            assert!(
+                tools.bottom() < over,
+                "{tools:?} behind what is over it from {over:?} on, offline: {is_offline}"
+            );
+        }
     }
 
     // It goes on above and under what is seen.
