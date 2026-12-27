@@ -405,6 +405,42 @@ fn a_text_that_goes_from_side_to_side_takes_all_of_its_width() {
 }
 
 #[test]
+fn a_text_that_goes_to_the_left_starts_from_the_right() {
+    let drawn = |properties: &str, text: &str| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            put(package, slide, r#"wrap="none""#, r#"wrap="square""#);
+            let run = format!(
+                r#"<a:pPr rtl="1" {properties}</a:pPr><a:r><a:rPr sz="4000"><a:latin typeface="Calibri"/></a:rPr><a:t>{text}</a:t></a:r>"#
+            );
+            put(package, slide, r#"<a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r>"#, &run);
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let has_ink = |pixels: &[[u8; 4]], down: &Range<usize>, across: Range<usize>| {
+        let mut rows = pixels.chunks(960).skip(down.start).take(down.len());
+        rows.any(|row| row[across.clone()].iter().any(|pixel| pixel[1] < 128))
+    };
+    // The text is from 100 to 400 across, and each B is 22 wide.
+    let [first, second] = [100..148, 148..196];
+
+    // Its bullet is at the side, and each of its lines is 40 from there.
+    let bullet = r#"marL="508000" indent="-508000" algn="r"><a:buChar char="B"/>"#;
+    let list = drawn(bullet, "BBBBBBBB BBBBBBBB");
+    assert!(has_ink(&list, &first, 384..400) && !has_ink(&list, &first, 360..378));
+    for line in [&first, &second] {
+        assert!(has_ink(&list, line, 340..360), "{line:?}");
+    }
+    assert!(!has_ink(&list, &second, 360..400));
+
+    // What is after the tab takes the width that is left, and the last line is as long as it is.
+    let justified = drawn(r#"algn="just">"#, "B B\tB B BBBBBBBB");
+    assert!(has_ink(&justified, &first, 100..122) && !has_ink(&justified, &first, 124..304));
+    assert!(has_ink(&justified, &first, 306..328));
+    assert!(has_ink(&justified, &second, 380..400) && !has_ink(&justified, &second, 100..220));
+}
+
+#[test]
 fn what_is_after_a_tab_is_in_a_column() {
     // With `body` for how the text is in its place, 300 wide from 100 on or as wide as `width` tells, and with a stop at
     // each `inches`.
