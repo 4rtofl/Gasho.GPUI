@@ -13,7 +13,9 @@ use gpui::{AnyElement, Context, Div, FontWeight, Role, div, prelude::*, px, rela
 use super::super::anim::{HoverColors, HoverColorsExt};
 use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
-use super::super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, NEUTRAL_600, RADIUS_XL, SECONDARY, TwText, alpha, border};
+use super::super::theme::{
+    BACKGROUND, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_600, RADIUS_XL, SECONDARY, TwText, alpha, border,
+};
 use super::super::{Root, SidebarState};
 use super::{Settings, error, headed, notes};
 
@@ -99,7 +101,7 @@ fn choice(tiles: bool, picked: bool, settings: &Settings, cx: &Context<Root>) ->
                         .gap_x_1()
                         .child(div().font_weight(FontWeight::MEDIUM).child(name))
                         .when(!tiles, |b| {
-                            b.child(div().tw_text_xs().text_color(MUTED_FG()).child("（標準）"))
+                            b.child(div().tw_text_xs().text_color(MUTED_ON_GRAY()).child("（標準）"))
                         }),
                 ),
         )

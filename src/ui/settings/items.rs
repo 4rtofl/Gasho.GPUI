@@ -385,11 +385,9 @@ pub(super) fn body(live: &Live, settings: &Settings, cx: &Context<Root>) -> Div 
             .bg(BACKGROUND())
             .when(i != 0, |b| b.border_t_1().border_color(border()))
             .when(lifted, |b| {
-                b.bg(SURFACE()).rounded(px(RADIUS_LG)).shadow(with_ring(
-                    TwShadow::Lg.layers(),
-                    1.,
-                    alpha(0xffffff, 0x1a),
-                ))
+                b.bg(SURFACE())
+                    .rounded(px(RADIUS_LG))
+                    .shadow(with_ring(TwShadow::Lg.layers(), 1., overlay(0x1a)))
             })
             // Pressed anywhere but on its buttons, which take the press, it is dragged.
             .when(online, |b| {

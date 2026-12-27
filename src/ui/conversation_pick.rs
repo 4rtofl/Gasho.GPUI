@@ -32,7 +32,7 @@ use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, EntityId, GlobalElementId,
     Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Styled, StyledText, TextAlign, TextLayout,
-    WeakEntity, Window, canvas, fill, point, px, rgba, size,
+    WeakEntity, Window, canvas, fill, point, px, size,
 };
 use icu_segmenter::WordSegmenter;
 use icu_segmenter::options::WordBreakInvariantOptions;
@@ -41,6 +41,7 @@ use super::Root;
 use super::fonts::{MonoText, mono_text};
 use super::pick_text::{LINE_BREAK, PICKED};
 use super::rich_text::{CODE_ROOM, Inlines, RichText, index_at, lines_of};
+use super::theme::overlay;
 use super::trial;
 
 /// How a box a piece of text is in sets it apart from the text around it, as Chromium's `TextIterator` does.
@@ -820,7 +821,7 @@ impl TextPicks {
             let grounds = piece.grounds(from, to, on);
             window.with_content_mask(Some(ContentMask { bounds: piece.clip }), |window| {
                 for ground in &grounds {
-                    window.paint_quad(fill(*ground, rgba(PICKED)));
+                    window.paint_quad(fill(*ground, overlay(PICKED)));
                 }
             });
             #[cfg(all(test, target_os = "linux"))]
