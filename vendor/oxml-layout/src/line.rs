@@ -1320,7 +1320,11 @@ pub fn break_multilingual_into_lines(
         } else if let Some(height) = text_height {
             line.height = height;
         }
-        spread_rich_text(line, params.jc)?;
+        let is_rtl = base_direction == TextDirection::RightToLeft;
+        if is_rtl {
+            mirror_line(line, params.available_width);
+        }
+        spread_rich_text(line, params.jc, is_rtl)?;
     }
     Ok(lines)
 }
@@ -1347,28 +1351,64 @@ fn rich_text(item: &InlineItem) -> Option<&MultilingualTextSegment> {
     }
 }
 
+/// Puts the indent of `line`, of a text that goes to the left in a place as
+/// wide as `width`, at its right, and its bullet at the outer end of that:
+/// who draws a line has the indent at the left, and a bullet beside its text.
+fn mirror_line(line: &mut LayoutLine, width: f64) {
+    line.indent_left = width - line.indent_left - line.available_width;
+    let is_marker = |item: &LineItem| matches!(item, LineItem::Marker(_));
+    let Some(index) = line.items.iter().position(is_marker) else {
+        return;
+    };
+    // It is before the text even where that begins with a word that goes to
+    // the right, which has it among its own letters.
+    if let LineItem::Marker(mut marker) = line.items.remove(index) {
+        let its_own: f64 = marker.advances.iter().sum();
+        let gap = marker.width - its_own;
+        marker.width = its_own;
+        line.items.push(LineItem::Tab {
+            width: gap,
+            leader: None,
+            align: TabAlign::Left,
+            gap,
+        });
+        line.items.push(LineItem::Marker(marker));
+    }
+}
+
 /// Widens the gaps in the rich text of a justified or a distributed line until
 /// it takes all of the available width. A caller does so with plain text as it
 /// draws that, but draws rich text with the advances it has.
-fn spread_rich_text(line: &mut LayoutLine, alignment: Option<Align>) -> Result<()> {
-    // A line that ends at a break is as long as it was written, as the last is.
+fn spread_rich_text(line: &mut LayoutLine, alignment: Option<Align>, is_rtl: bool) -> Result<()> {
     let every_gap = match alignment {
         Some(Align::Distribute) => true,
-        Some(Align::Justify) if !line.is_last && line.forced_break_after.is_none() => false,
+        Some(Align::Justify) => false,
         _ => return Ok(()),
     };
-    // The spaces that hang past the end of the line are not in its width, and
-    // what is before a tab stays where it is.
-    let (hang_start, hang_end) = line.hanging_space_counts();
-    let end = line.items.len() - hang_end;
-    let width: f64 = line.items[hang_start..end]
-        .iter()
-        .map(LineItem::width)
-        .sum();
-    let start = line.items[..end]
-        .iter()
-        .rposition(|item| matches!(item, LineItem::Tab { .. }))
-        .map_or(hang_start, |tab| tab + 1);
+    // The spaces that hang past the end of the line are not in its width.
+    let (mut start, hang_end) = line.hanging_space_counts();
+    let mut end = line.items.len() - hang_end;
+    let items = &line.items[start..end];
+    let width: f64 = items.iter().map(LineItem::width).sum();
+    let remaining = line.available_width - width;
+    if remaining <= 0.0 {
+        return Ok(());
+    }
+    // What is before a tab stays where it is, which is at the right of it in a
+    // text that goes to the left.
+    let is_tab = |item: &LineItem| matches!(item, LineItem::Tab { .. });
+    if is_rtl {
+        end = items.iter().position(is_tab).map_or(end, |tab| start + tab);
+    } else {
+        start = items
+            .iter()
+            .rposition(is_tab)
+            .map_or(start, |tab| start + tab + 1);
+    }
+    // A line that ends at a break is as long as it was written, as the last is.
+    if !every_gap && (line.is_last || line.forced_break_after.is_some()) {
+        end = start;
+    }
 
     // Each by the glyph before it, for each of the items.
     let mut gaps = vec![Vec::new(); line.items.len()];
@@ -1394,8 +1434,11 @@ fn spread_rich_text(line: &mut LayoutLine, alignment: Option<Align>) -> Result<(
         }
     }
     let count: usize = gaps.iter().map(Vec::len).sum();
-    let remaining = line.available_width - width;
-    if count == 0 || remaining <= 0.0 {
+    if count == 0 {
+        // Who draws it has it at the left, wherever its text starts from.
+        if is_rtl {
+            line.indent_left += remaining;
+        }
         return Ok(());
     }
     let extra = remaining / count as f64;
