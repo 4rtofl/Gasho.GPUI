@@ -2962,6 +2962,44 @@ mod window {
         assert!(entry(cx).is_none_or(|top| top < before), "{before:?}");
     }
 
+    // Light's raised surface is as white as what is under it, and its border is not the color of a quotation's line.
+    #[test]
+    fn in_light_the_entry_of_the_chapter_shown_is_set_off_and_a_quotation_drawn_in_parts_has_one_line() {
+        let hub = hub(&[("book.epub", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened_book(&mut app, &hub, || {
+            let quotation = format!("<blockquote>{}</blockquote>", "<p>引用</p>".repeat(60));
+            book_of([&quotation, "<p>b</p>", "<p>c</p>"], &[])
+        });
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        redraw(&root, cx);
+        let entry = cx.debug_bounds("file-viewer-book-entry 章 1").expect("it is in view");
+        let boxes = painted_boxes(cx);
+        let row = (boxes.iter())
+            .find(|b| b.ground & 0xff != 0 && b.bounds.size.height < px(40.) && b.bounds.contains(&entry.center()));
+        let ground = row.expect("the row has a ground").ground;
+        assert!(ground >> 24 < 0xf8, "#{ground:08x} on #fafafa");
+
+        wheel(&root, cx, 900.);
+        let left = cx
+            .debug_bounds("file-viewer-book-part 0 1")
+            .expect("it is in view")
+            .left();
+        let lines: Vec<_> = cx.update(|window, _| {
+            let scale = window.scale_factor();
+            (window.painted_quads().into_iter())
+                .filter_map(|quad| {
+                    let seen = quad.bounds.intersect(&quad.content_mask.bounds);
+                    let seen = seen.map(|at| px(at.0 / scale));
+                    let is_line = seen.size.width == px(2.) && (seen.left() - left).abs() <= px(1.);
+                    is_line.then(|| quad.background.as_solid())
+                })
+                .collect()
+        });
+        assert!(lines.len() > 2, "beside both parts and between them: {lines:?}");
+        assert!(lines.iter().all(|line| *line == lines[0]), "{lines:?}");
+    }
+
     // As a browser has them: the heading may be as long as the rows under it, and a cell have lines of its own.
     #[test]
     fn the_columns_of_a_table_are_as_wide_as_their_lines_have_room() {
