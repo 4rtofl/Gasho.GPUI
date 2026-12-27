@@ -84,7 +84,8 @@ struct Drawn {
 
 pub(super) struct ModelPane {
     model: Arc<Model>,
-    pub(super) view: View,
+    /// Changed by [`Self::look_as`], or by a drag.
+    view: View,
     /// The box, as last laid out, and how many of the screen's pixels one of the window's takes.
     stage: Option<(Bounds<Pixels>, f32)>,
     /// Where the pointer was as the model is dragged, and what it holds.
@@ -129,6 +130,14 @@ impl ModelPane {
             pinched: 1.,
             drawn: None,
             drawing: None,
+        }
+    }
+
+    /// Looks at it as `view` does. What is held of it as it is dragged is seen elsewhere from then on.
+    pub(super) fn look_as(&mut self, view: View) {
+        self.view = view;
+        if let Some((_, held)) = &mut self.drag {
+            *held = held.seen_as(&view);
         }
     }
 
@@ -185,6 +194,11 @@ impl ModelPane {
     /// would otherwise not be seen to move.
     fn outdated(&self) -> bool {
         (self.drawing.as_ref()).is_some_and(|drawing| drawing.fine && self.wanted() != Some(drawing.look))
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn view(&self) -> View {
+        self.view
     }
 
     /// How the picture that is there looks at it.
@@ -394,7 +408,7 @@ impl ModelPane {
                             .tooltip(tooltip::text_on_viewer(tip))
                             .child(name);
                         let press = act(cx, move |this, _, cx| {
-                            this.change_viewed_model(cx, |pane| pane.view = view);
+                            this.change_viewed_model(cx, |pane| pane.look_as(view));
                         });
                         (detail.viewer_stops.stop(id, cx))
                             .button(button, shows.then_some(press))
@@ -475,13 +489,7 @@ impl Root {
         let view = pane.view.zoomed(factor, at, size, pane.model.half());
         // The wheel may have turned to the side alone.
         if view != pane.view {
-            self.change_viewed_model(cx, |pane| {
-                pane.view = view;
-                // What is held as it is zoomed is seen elsewhere from then on.
-                if let Some((_, held)) = &mut pane.drag {
-                    *held = held.seen_as(&view);
-                }
-            });
+            self.change_viewed_model(cx, |pane| pane.look_as(view));
         }
     }
 
@@ -547,7 +555,10 @@ impl Root {
             None if pane.wanted() != Some(look) => {}
             None => match &mut pane.drawn {
                 // It is looked at as before, and turned from there.
-                Some(there) if there.look.view != look.view => pane.view = there.look.view,
+                Some(there) if there.look.view != look.view => {
+                    let view = there.look.view;
+                    pane.look_as(view);
+                }
                 Some(there) => there.undrawn = Some(look),
                 None => {
                     if let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) {
