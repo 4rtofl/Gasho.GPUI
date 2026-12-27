@@ -30,13 +30,24 @@ const TABLES: &[u8] = include_bytes!("../../../../tests/fixtures/video/tables.mp
 /// Of one whose sound starts at its third second, what is after 1.5 seconds: what is before is in it all the same, and
 /// its list of edits leaves it out.
 const CUT: &[u8] = include_bytes!("../../../../tests/fixtures/video/cut.mp4");
-const VIDEOS: [(&str, &[u8]); 6] = [
+/// Its first second is in the tables at its start too, the pictures and the sound of each fragment are by turns, and it
+/// has a list of edits: as what records a screen writes it.
+const RUNS: &[u8] = include_bytes!("../../../../tests/fixtures/video/runs.mp4");
+/// A red picture, with no sound, which does not tell how long it is.
+const ONE: &[u8] = include_bytes!("../../../../tests/fixtures/video/one.webm");
+const VIDEOS: [(&str, &[u8]); 8] = [
     ("colors.mp4", MP4),
     (
         "colors.mov",
         include_bytes!("../../../../tests/fixtures/video/colors.mov"),
     ),
     ("fragments.mp4", FRAGMENTS),
+    ("runs.mp4", RUNS),
+    // Each picture and each packet of its sound is a fragment, and only the next tells how long some of them are.
+    (
+        "every.mp4",
+        include_bytes!("../../../../tests/fixtures/video/every.mp4"),
+    ),
     ("opus.webm", OPUS),
     // Its green and its blue are of one cluster, and only the first picture of it needs no other.
     (
@@ -181,6 +192,15 @@ fn a_webm_that_does_not_tell_how_long_it_is_is_as_long_as_it_goes() {
     assert_eq!(color(&picture), "blue");
 }
 
+#[test]
+fn a_webm_of_one_picture_that_does_not_tell_how_long_it_is_shows_it() {
+    let (mut reading, facts) = read(ONE).unwrap();
+    assert_eq!((facts.length, facts.rate, &facts.mute), (0., None, &None));
+    let picture = reading.picture(Some(0.), 0., WITHIN).unwrap().expect("a picture");
+    assert_eq!(color(&picture), "red");
+    assert!(reading.picture(None, 0., WITHIN).unwrap().is_none());
+}
+
 // What was cut off was shown and heard, and the rest came later than the other track's.
 #[test]
 fn a_video_cut_without_being_coded_again_starts_and_ends_where_it_was_cut() {
@@ -233,14 +253,21 @@ fn a_mov_is_played_whatever_it_tells_for_people() {
 // As one that was not written whole: a box that tells that it has nothing was read again and again, for 30 seconds.
 #[test]
 fn a_mov_whose_tables_stop_short_is_refused_at_once() {
-    let mut boxes: Vec<Vec<u8>> = boxes(CUT).into_iter().map(<[u8]>::to_vec).collect();
-    let moov = boxes.last_mut().unwrap();
-    moov.extend_from_slice(&[0; 16]);
-    let size = moov.len() as u32;
-    moov[..4].copy_from_slice(&size.to_be_bytes());
-    let started = Instant::now();
-    assert_eq!(read(&boxes.concat()).err().as_deref(), Some(BROKEN));
-    assert!(started.elapsed() < Duration::from_secs(10));
+    let boxes: Vec<Vec<u8>> = boxes(CUT).into_iter().map(<[u8]>::to_vec).collect();
+    let (moov, before) = boxes.split_last().unwrap();
+    let mut longer = moov.clone();
+    longer.extend_from_slice(&[0; 16]);
+    let size = longer.len() as u32;
+    longer[..4].copy_from_slice(&size.to_be_bytes());
+    let mut empty = moov.clone();
+    assert_eq!(&empty[12..16], b"mvhd");
+    empty[8..12].fill(0);
+    for moov in [longer, empty] {
+        let started = Instant::now();
+        let video = [before.concat(), moov].concat();
+        assert_eq!(read(&video).err().as_deref(), Some(BROKEN));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
 }
 
 // As one that was not downloaded whole: its second fragment is told of, and not there.
@@ -302,6 +329,35 @@ fn the_fragments_of_a_video_go_on_from_what_its_tables_have() {
         shown = reading.picture(None, 0., WITHIN).unwrap();
     }
     assert!(near(next, 3.2), "it ends at {next}");
+}
+
+// As macOS leaves a recording that was stopped halfway: its edits are as long as its tables, and its fragments do not tell
+// when they start.
+#[test]
+fn a_recording_that_was_not_ended_is_played_to_its_last_fragment() {
+    let mut video = RUNS.to_vec();
+    for at in 0..video.len() - 4 {
+        match &video[at..at + 4] {
+            b"tfdt" => video[at..at + 4].copy_from_slice(b"free"),
+            // Its first edit comes after what is told of the list and how many it has.
+            b"elst" => video[at + 12..at + 16].copy_from_slice(&1000_u32.to_be_bytes()),
+            _ => {}
+        }
+    }
+    let (mut reading, facts) = read(&video).unwrap();
+    assert!((2.99..3.1).contains(&facts.length), "{} s", facts.length);
+    let mut shown = reading.picture(Some(0.), 0., WITHIN).unwrap();
+    let mut next = 0.;
+    while let Some(picture) = shown {
+        assert!(near(picture.at, next), "{} for {next}", picture.at);
+        next += 0.1;
+        shown = reading.picture(None, 0., WITHIN).unwrap();
+    }
+    assert!(near(next, 3.), "it ends at {next}");
+    let sound = reading.sound(2).unwrap();
+    let heard = sound.iter().rposition(|side| side.unsigned_abs() > 1500).unwrap() / 2;
+    // From 2.73 seconds on.
+    assert!(heard > 10_000, "to the frame {heard}");
 }
 
 // As a camera that has been on for an hour gives one: nothing was shown for that hour.
