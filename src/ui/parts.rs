@@ -547,7 +547,7 @@ impl Shell {
                     window_controls::HEIGHT
                 };
                 // An image or a file is open over the window on black, in every theme.
-                let over_dark = !root.modal_open() && root.detail_ref().is_some_and(|detail| detail.viewing());
+                let over_dark = root.viewer_shown();
                 // With no sidebar, the window is dragged by its top, left of the buttons.
                 b.when(!connected, |b| {
                     b.child(window_controls::drags(

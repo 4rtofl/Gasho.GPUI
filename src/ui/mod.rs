@@ -9176,6 +9176,11 @@ impl Root {
         }
     }
 
+    /// Whether an image or a file is open over the whole window, and drawn: a dialog or the settings show in its place.
+    fn viewer_shown(&self) -> bool {
+        !self.modal_open() && self.detail_ref().is_some_and(|detail| detail.viewing())
+    }
+
     fn close_viewer(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
             detail.stop_viewing();
