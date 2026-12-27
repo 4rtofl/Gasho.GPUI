@@ -224,28 +224,28 @@ fn a_formula_not_calculated_yet_is_read_as_it_is_written() {
 // #N/A, stocks and the like, and the pictures placed in cells, which XlsxWriter writes so too.
 #[test]
 fn a_cell_whose_value_is_kept_apart_is_read_as_excel_shows_it() {
-    let cells: String = (["A1", "B1", "C1", "D1"].iter().zip(1..))
+    let cells: String = (["A1", "B1", "C1", "D1", "E1"].iter().zip(1..))
         .map(|(name, value)| format!(r#"<c r="{name}" t="e" vm="{value}"><v>#VALUE!</v></c>"#))
         .collect();
-    let rows = format!(r#"<row r="1">{cells}<c r="E1" t="e"><v>#VALUE!</v></c></row>"#);
-    let blocks: String = [0, 1, 3, 4]
+    let rows = format!(r#"<row r="1">{cells}<c r="F1" t="e"><v>#VALUE!</v></c></row>"#);
+    let blocks: String = [0, 1, 3, 4, 5]
         .map(|value| format!(r#"<bk><extLst><ext uri="a"><xlrd:rvb i="{value}"/></ext></extLst></bk>"#))
         .concat();
-    let places: String = [0, 1, 2, 3]
+    let places: String = [0, 1, 2, 3, 4]
         .map(|place| format!(r#"<bk><rc t="2" v="{place}"/></bk>"#))
         .concat();
     let metadata = format!(
         r#"<metadata><metadataTypes count="2"><metadataType name="XLDAPR"/><metadataType name="XLRICHVALUE"/>
            </metadataTypes><futureMetadata name="XLRICHVALUE">{blocks}</futureMetadata>
            <cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata>
-           <valueMetadata count="4">{places}</valueMetadata></metadata>"#
+           <valueMetadata count="5">{places}</valueMetadata></metadata>"#
     );
     let structures = r#"<rvStructures count="5"><s t="_error"><k n="colOffset" t="i"/><k n="errorType" t="i"/></s>
         <s t="_localImage"><k n="_rvRel:LocalImageIdentifier" t="i"/><k n="CalcOrigin" t="i"/></s>
         <s t="_linkedentitycore"><k n="%EntityId" t="s"/><k n="_DisplayString" t="s"/></s>
         <s t="_linkedentity"><k n="%cvi" t="r"/></s><s t="_error"><k n="errorType" t="i"/></s></rvStructures>"#;
-    let values = r#"<rvData count="5"><rv s="0"><v>1</v><v>8</v></rv><rv s="1"><v>0</v><v>5</v></rv>
-        <rv s="2"><v>a1</v><v>AT&amp;T INC.</v></rv><rv s="3"><v>2</v></rv><rv s="4"><v>13</v></rv></rvData>"#;
+    let values = r#"<rvData count="6"><rv s="0"><v>1</v><v>8</v></rv><rv s="1"><v>0</v><v>5</v></rv>
+        <rv s="2"><v>a1</v><v>AT&amp;T INC.</v></rv><rv s="3"><v>2</v></rv><rv s="4"><v>13</v></rv><rv s="4"><v>17</v></rv></rvData>"#;
     let mut file = zip::ZipWriter::new_append(Cursor::new(xlsx(&[], &[0], &rows))).unwrap();
     for (name, part) in [
         ("xl/metadata.xml", metadata.as_str()),
@@ -256,7 +256,10 @@ fn a_cell_whose_value_is_kept_apart_is_read_as_excel_shows_it() {
         file.write_all(part.as_bytes()).unwrap();
     }
     let (_, table) = sheet(&file.finish().unwrap().into_inner(), 0);
-    assert_eq!(row(&table, 0), ["#SPILL!", "", "AT&T INC.", "#CALC!", "#VALUE!"]);
+    assert_eq!(
+        row(&table, 0),
+        ["#SPILL!", "", "AT&T INC.", "#CALC!", "#BUSY!", "#VALUE!"]
+    );
 }
 
 // Excel writes the result of `=IF(B1="","",B1)` as a text without letters, and shows an empty cell.

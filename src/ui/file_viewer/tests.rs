@@ -1799,16 +1799,22 @@ mod window {
         assert_eq!(copied(cx).as_deref(), Some("題"));
     }
 
-    // The tab of the sheet shown takes the focus from a press itself: ← and → then went to other sheets.
+    // The tab of the sheet shown takes the focus from a press itself, of any button: ← and → then went to other sheets.
     #[test]
     fn the_keys_go_from_cell_to_cell_after_the_tab_of_the_sheet_shown_is_pressed() {
         let hub = hub(&[("book.xlsx", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = opened(&mut app, &hub, two_sheets);
-        click(&root, cx, "file-viewer-cell A2 日付");
-        click_tab(&root, cx, true);
-        press_and_let_go(&root, cx, "right");
-        assert!(drawn(cx, "file-viewer-picked B2 ¥1,980"));
+        for button in [MouseButton::Left, MouseButton::Right] {
+            click(&root, cx, "file-viewer-cell A2 日付");
+            let tabs = cx.debug_bounds("file-viewer-sheets").expect("the tabs are drawn");
+            let first = point(tabs.left() + px(15.), tabs.center().y);
+            cx.simulate_mouse_down(first, button, Modifiers::none());
+            cx.simulate_mouse_up(first, button, Modifiers::none());
+            redraw(&root, cx);
+            press_and_let_go(&root, cx, "right");
+            assert!(drawn(cx, "file-viewer-picked B2 ¥1,980"), "{button:?}");
+        }
     }
 
     // Condition 7 of #709: Ctrl+C copies the cell picked with the focus on any part of the Viewer.
