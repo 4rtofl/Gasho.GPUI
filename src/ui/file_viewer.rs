@@ -38,7 +38,7 @@ use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
-use super::focus_ring::{Acts, acted, button_pressed, kept_down, note_press};
+use super::focus_ring::{Acts, acted, button_pressed, kept_down, watch_pointer};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
@@ -488,12 +488,7 @@ impl Root {
 
     /// The mouse is pressed in the window, before anything drawn takes it.
     fn button_around_viewer(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Without the Viewer, the rings are left to what is pressed, which may keep them.
-        if self.detail_ref().is_some_and(is_open) {
-            note_press(event, cx);
-        } else {
-            button_pressed(event, cx);
-        }
+        button_pressed(event, cx);
         self.press_around_viewer(event.click_count > 1, cx);
         // As in a page, the focus leaves the button it was on, no longer ringed: Space, to go on in the text, would press
         // it. What is pressed takes the focus where it has one of its own.
@@ -748,7 +743,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
     Some(
         enter::backdrop(
             "file-viewer-backdrop",
-            div()
+            watch_pointer(div())
                 .id("file-viewer")
                 .debug_selector(|| "file-viewer".into())
                 .absolute()

@@ -95,7 +95,7 @@ pub(super) fn key_pressed_last(cx: &App) -> bool {
     cx.try_global::<Down>().is_some_and(|down| down.last)
 }
 
-/// A button of the pointer is pressed, wherever in the window that is. It leaves the rings as they are.
+/// A button of the pointer is pressed, wherever in the window that is. The rings are left to [`watch_pointer`].
 pub(super) fn button_pressed(event: &MouseDownEvent, cx: &mut App) {
     let down = cx.default_global::<Down>();
     down.key = None;
@@ -104,13 +104,6 @@ pub(super) fn button_pressed(event: &MouseDownEvent, cx: &mut App) {
     if event.click_count < 2 {
         acted(cx);
     }
-}
-
-/// A button of the pointer is pressed where no control is ringed after it, until a key is pressed.
-pub(super) fn note_press(event: &MouseDownEvent, cx: &mut App) {
-    cx.set_global(LastInput::Pointer);
-    egpui::focus::note_mouse_down(cx);
-    button_pressed(event, cx);
 }
 
 /// `root`, keeping what is pressed in the window before anything in it handles it: the element the window draws
@@ -160,7 +153,11 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
 /// `layer`, keeping what the pointer presses in it, as [`watch_input`] does: a layer that occludes what is under it keeps
 /// the presses in it from the element the window draws first.
 pub(super) fn watch_pointer<E: InteractiveElement>(layer: E) -> E {
-    layer.capture_any_mouse_down(|event, _, cx| note_press(event, cx))
+    layer.capture_any_mouse_down(|event, _, cx| {
+        cx.set_global(LastInput::Pointer);
+        egpui::focus::note_mouse_down(cx);
+        button_pressed(event, cx);
+    })
 }
 
 /// Tells egpui that a key has moved the focus where Gasho moved it (Tab), so that its components draw their outline
