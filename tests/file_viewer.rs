@@ -135,6 +135,36 @@ fn the_ground_of_some_messages_or_actors_leaves_what_is_over_it_readable() {
     }
 }
 
+// So are those of a flowchart, but over a light ground, whichever part it is of.
+#[test]
+fn the_letters_over_a_light_part_of_a_flowchart_are_dark() {
+    const LIGHT: &str = "#fafafa";
+    const DARK: &str = "#0f172a";
+    for (styles, dark) in [
+        ("style A fill:#fff", true),
+        ("style A fill:#ffffffcc", true),
+        ("style A fill:#e1f5fe,fill-opacity:0.8", true),
+        ("style A fill:#ffffff33", false),
+        ("style A fill:#000000cc", false),
+        ("style G fill:#e1f5fe\n  style A fill:none", true),
+    ] {
+        for label in ["受付", "**受付**と確認"] {
+            let answer = mermaid(&format!(
+                "flowchart TD\n  subgraph G [\" \"]\n    A[\"`{label}`\"]\n  end\n  {styles}\n"
+            ));
+            let svg = answer["mermaid"]["svg"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{styles}: {answer}"));
+            assert_eq!(svg.contains(DARK), dark, "{styles}: {label}: {svg}");
+            assert_eq!(svg.contains(LIGHT), !dark, "{styles}: {label}: {svg}");
+        }
+    }
+    // Those in a color of its own stay in it.
+    let answer = mermaid("flowchart TD\n  A[受付]\n  style A fill:#ffffffcc,color:#c00000\n");
+    let svg = answer["mermaid"]["svg"].as_str().unwrap_or_else(|| panic!("{answer}"));
+    assert!(svg.contains("#c00000") && !svg.contains(DARK), "{svg}");
+}
+
 // Condition 3.
 #[test]
 fn answers_why_a_text_is_no_picture() {
