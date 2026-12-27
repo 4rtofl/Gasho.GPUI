@@ -45,6 +45,8 @@ use super::{
 pub(super) mod orchestration;
 #[cfg(all(test, target_os = "linux"))]
 mod orchestration_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
 /// The name of the folder field, by its id.
 const FOLDER_LABEL: &str = "common-folder";
