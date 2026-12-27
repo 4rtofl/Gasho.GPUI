@@ -20,6 +20,7 @@ use gpui::{
 
 use super::super::Root;
 use super::super::dock_panel::panel_button;
+use super::super::focus_ring::watch_pointer;
 use super::super::icons::icon;
 use super::super::tab_stops::Stop;
 use super::super::theme::{MUTED_FG, RADIUS_XL, TwText, border, rgb};
@@ -474,7 +475,8 @@ impl DiagramPane {
 
 impl Render for DiagramPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        // The panel over the conversation keeps the mouse from the window's own.
+        watch_pointer(div())
             .flex_auto()
             .min_h_0()
             .min_w_0()

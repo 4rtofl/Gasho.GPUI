@@ -27,7 +27,7 @@ use super::super::conversation_pick::{Copied, Kind, Mark, Path};
 use super::super::detail::{AnchorElement, Glide, VisualTurn};
 use super::super::dock_panel::panel_button;
 use super::super::files_panel::view_toggle;
-use super::super::focus_ring::Ringed;
+use super::super::focus_ring::{Ringed, watch_pointer};
 use super::super::fonts::mono_text;
 use super::super::icons::icon;
 use super::super::markdown_view::{Md, Session, expand_tabs, line, quiet};
@@ -794,7 +794,8 @@ fn tools(
         can_save,
     );
     let (opened, saved, of) = (drawing.clone(), drawing.clone(), fence.clone());
-    div()
+    // The panel over the conversation keeps the mouse from the window's own.
+    watch_pointer(div())
         .flex()
         .flex_wrap()
         .items_center()
