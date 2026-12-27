@@ -381,6 +381,7 @@ impl Files {
 
     fn release_image(&mut self, cx: &mut Context<Root>) {
         self.image_task = None;
+        self.playback = Default::default();
         if let Some(PreviewImage::Ready(image)) = self.image.take() {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
