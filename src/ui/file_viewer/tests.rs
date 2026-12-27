@@ -2995,6 +2995,177 @@ mod window {
             close(&root, cx);
         }
 
+        // As they go on through the text of a file.
+        #[test]
+        fn the_keys_that_scroll_go_on_to_the_next_slide_where_no_more_of_this_one_is_left() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("slide-keys", 5, 0));
+            let press = |cx: &mut VisualTestContext, key: &str| {
+                cx.simulate_keystrokes(key);
+                redraw(&root, cx);
+            };
+            sent(&root, cx, "/repo/a.pptx");
+            click(&root, cx, "sent-file-chip");
+            for (key, place) in [
+                ("pagedown", "file-viewer-place 2 / 5"),
+                ("down", "file-viewer-place 3 / 5"),
+                ("space", "file-viewer-place 4 / 5"),
+                ("home", "file-viewer-place 1 / 5"),
+                ("end", "file-viewer-place 5 / 5"),
+                ("pagedown", "file-viewer-place 5 / 5"),
+                ("pageup", "file-viewer-place 4 / 5"),
+                ("up", "file-viewer-place 3 / 5"),
+                ("shift-space", "file-viewer-place 2 / 5"),
+            ] {
+                press(cx, key);
+                assert!(drawn(cx, place), "{key}: {place}");
+            }
+
+            // Of one higher than the box, all is seen first.
+            for _ in 0..3 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            let above = |cx: &mut VisualTestContext, slide: &'static str| {
+                let slide = cx.debug_bounds(slide).expect("the slide is drawn");
+                f32::from(slide.top() - cx.debug_bounds("file-viewer-pages").unwrap().top())
+            };
+            let middle = above(cx, "file-viewer-page 2");
+            press(cx, "down");
+            assert!((above(cx, "file-viewer-page 2") - (middle - 40.)).abs() < 1.);
+            let mut last = above(cx, "file-viewer-page 2");
+            for _ in 0..9 {
+                press(cx, "pagedown");
+                if drawn(cx, "file-viewer-place 3 / 5") {
+                    break;
+                }
+                let now = above(cx, "file-viewer-page 2");
+                assert!(now < last - 1., "{now} after {last}");
+                last = now;
+            }
+            // The next one is shown from its top, by an arrow too, however far down this one was.
+            assert!((above(cx, "file-viewer-page 3") - 12.).abs() < 1.);
+            press(cx, "pagedown");
+            press(cx, "right");
+            assert!((above(cx, "file-viewer-page 4") - 12.).abs() < 1.);
+            press(cx, "home");
+            press(cx, "down");
+            assert!(above(cx, "file-viewer-page 1") < 0.);
+            press(cx, "home");
+            assert!((above(cx, "file-viewer-page 1") - 12.).abs() < 1.);
+            close(&root, cx);
+            asked("slide-keys");
+        }
+
+        // The pointer stays on 「次のスライド」 as it is pressed again and again.
+        #[test]
+        fn the_buttons_to_the_slides_stay_where_they_are_as_the_number_of_the_slide_gets_longer() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("many-slides", 120, 0));
+            sent(&root, cx, "/repo/a.pptx");
+            click(&root, cx, "sent-file-chip");
+            let buttons = |cx: &mut VisualTestContext| {
+                ["file-viewer-previous", "file-viewer-next"].map(|button| cx.debug_bounds(button).expect("a button"))
+            };
+            assert!(drawn(cx, "file-viewer-place 1 / 120"));
+            let first = buttons(cx);
+            for _ in 0..9 {
+                cx.simulate_keystrokes("right");
+            }
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 10 / 120"));
+            assert_eq!(buttons(cx), first);
+            cx.simulate_keystrokes("end");
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 120 / 120"));
+            assert_eq!(buttons(cx), first);
+            close(&root, cx);
+            asked("many-slides");
+        }
+
+        #[test]
+        fn a_slide_stays_whole_as_the_window_is_resized() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("resized-slide", 2, 0));
+            sent(&root, cx, "/repo/a.pptx");
+            click(&root, cx, "sent-file-chip");
+            for (width, height) in [(1400., 900.), (720., 480.), (900., 1200.)] {
+                cx.simulate_resize(size(px(width), px(height)));
+                redraw(&root, cx);
+                let slide = cx.debug_bounds("file-viewer-page 1").unwrap();
+                let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+                let [across, down] = [
+                    pages.size.width - slide.size.width,
+                    pages.size.height - slide.size.height,
+                ];
+                assert!(
+                    across.min(down) >= px(23.) && across.min(down) <= px(25.),
+                    "{slide:?} in {pages:?}"
+                );
+                assert!(
+                    (slide.center().x - pages.center().x).abs() < px(1.),
+                    "{slide:?} in {pages:?}"
+                );
+                assert!(
+                    (slide.center().y - pages.center().y).abs() < px(1.),
+                    "{slide:?} in {pages:?}"
+                );
+            }
+            close(&root, cx);
+            asked("resized-slide");
+        }
+
+        #[test]
+        fn a_pptx_opened_by_a_key_is_gone_through_by_its_buttons() {
+            let hub = hub(&[("a.pptx", "PPTX")]);
+            READER.set(Some(|| drawer("slide-buttons", 3, 0)));
+            let text = format!("見て\n@{ATTACHED}a.pptx");
+            let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = session(&mut app, true, entries, json!([]));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.connected.server = hub.url.clone();
+            });
+            tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer-place 1 / 3"));
+            for button in [
+                "slide-previous",
+                "slide-next",
+                "zoom-out",
+                "zoom-in",
+                "zoom-whole",
+                "open-elsewhere",
+                "save",
+                "close",
+                "slide-previous",
+                "slide-next",
+            ] {
+                tab(&root, cx, false);
+                assert_eq!(at(&root, cx), format!("viewer:{button}"));
+            }
+            for (key, place) in [
+                ("enter", "file-viewer-place 2 / 3"),
+                ("space", "file-viewer-place 3 / 3"),
+                ("enter", "file-viewer-place 3 / 3"),
+            ] {
+                press_and_let_go(&root, cx, key);
+                assert!(drawn(cx, place), "{place}");
+                assert_eq!(at(&root, cx), "viewer:slide-next", "it keeps the keys");
+            }
+            tab(&root, cx, true);
+            press_and_let_go(&root, cx, "enter");
+            assert!(drawn(cx, "file-viewer-place 2 / 3"));
+            close(&root, cx);
+            asked("slide-buttons");
+        }
+
         // Condition 2 of 4rtofl/Gasho.GPUI#747.
         #[test]
         fn only_a_ppt_is_said_not_to_look_as_it_does_in_powerpoint() {
