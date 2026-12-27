@@ -57,6 +57,8 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
 pub(super) fn watch_pointer<E: InteractiveElement>(layer: E) -> E {
     layer.capture_any_mouse_down(|_, _, cx| {
         cx.set_global(LastInput::Pointer);
+        #[cfg(feature = "canary")]
+        cx.set_global(TabbedTo::default());
         egpui::focus::note_mouse_down(cx);
     })
 }
@@ -86,33 +88,15 @@ pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> b
     focus.is_focused(window) && by_keyboard(cx)
 }
 
-/// What Tab brought the focus to last: none once the pointer is used, or a key with the focus elsewhere.
-/// [`focus_visible`] is also of what has the focus on its own, as the first button of a viewer the keys opened.
+/// What Tab brought the focus to last: none once the pointer is used where [`watch_pointer`] keeps it, which takes the
+/// ring too, or a key with the focus elsewhere. [`focus_visible`] is also of what has the focus on its own, as the first
+/// button of a viewer the keys opened.
 #[cfg(feature = "canary")]
 #[derive(Default)]
 struct TabbedTo(Option<gpui::WeakFocusHandle>);
 
 #[cfg(feature = "canary")]
 impl Global for TabbedTo {}
-
-/// Forgets what Tab brought the focus to as the pointer is pressed anywhere in the window: [`watch_input`] does not hear
-/// of a press on what keeps the mouse from all under it, as an image open over the window does, and [`watch_pointer`]
-/// is only on parts of that.
-#[cfg(feature = "canary")]
-pub(super) fn forget_tab_as_pressed() -> impl IntoElement {
-    gpui::canvas(
-        |_, _, _| {},
-        |_, (), window, _| {
-            window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, cx| {
-                if phase.capture() {
-                    cx.set_global(TabbedTo::default());
-                }
-            });
-        },
-    )
-    .absolute()
-    .size_0()
-}
 
 /// Whether Tab brought the focus to what has it.
 #[cfg(feature = "canary")]

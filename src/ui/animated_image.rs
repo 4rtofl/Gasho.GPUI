@@ -470,7 +470,7 @@ impl Root {
             return;
         }
         // Held down, Space does not play and stop it in turn.
-        let held = self.key_held_on(event);
+        let held = self.key_held_on(event, cx);
         if press != Press::Toggle || !held {
             playback.press(press, cx);
             cx.notify();
