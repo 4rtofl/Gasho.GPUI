@@ -567,6 +567,7 @@ impl Root {
     /// The mouse is pressed in the window, before anything drawn takes it.
     fn button_around_viewer(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.press_around_viewer(event.click_count > 1, cx);
+        self.button_around_viewed_video(cx);
         // As in a page, the focus leaves the button it was on, no longer ringed: Space, to go on in the text, would press
         // it. What is pressed takes the focus where it has one of its own.
         let on_a_button = (self.detail_ref()).is_some_and(|d| is_open(d) && d.viewer_stops.focused(window));

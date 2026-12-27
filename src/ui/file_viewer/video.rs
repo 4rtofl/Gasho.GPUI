@@ -68,6 +68,10 @@ const BEHIND: f64 = 0.5;
 const SLOW: Duration = Duration::from_millis(500);
 /// How long its controls are shown over the whole screen once the mouse is still.
 const STILL: Duration = Duration::from_secs(3);
+/// How long after the button of the full screen is pressed the mouse may press again and mean the same press: twice, as
+/// people do. The button is somewhere else by then, and so is what is under the mouse in the window, which some OSes tell
+/// a double click by.
+const TWICE: Duration = Duration::from_millis(500);
 /// How often it is looked at whether the window is as large as it is asked to be, and how many looks after it was asked
 /// it is not waited for any more.
 const LOOK: Duration = Duration::from_millis(50);
@@ -109,6 +113,8 @@ pub(super) struct VideoPane {
     /// The size its pictures are shown at, in the screen's pixels.
     within: Rc<Cell<(u32, u32)>>,
     full: Option<FullScreen>,
+    /// When its button was last pressed.
+    turned: Option<Instant>,
     /// When the mouse, or a key, last asked something of it.
     touched: Instant,
     drawn: Option<Look>,
@@ -366,6 +372,7 @@ impl VideoPane {
             mute: None,
             within: Rc::new(Cell::new(WITHIN)),
             full: None,
+            turned: None,
             touched: cx.background_executor().now(),
             drawn: None,
             held: Rc::default(),
@@ -766,7 +773,8 @@ impl Root {
         let Some(pane) = self.viewed_video() else {
             return;
         };
-        pane.touched = cx.background_executor().now();
+        let now = cx.background_executor().now();
+        pane.touched = now;
         let (playing, at, length) = {
             let playback = lock(&pane.playback);
             (playback.playing, playback.at(), playback.length())
@@ -785,10 +793,23 @@ impl Root {
             Press::Skip(by) => pane.seek(at + by),
             Press::Volume(volume) => lock(&pane.playback).volume = volume,
             Press::Speed(speed) => lock(&pane.playback).speed = speed,
-            Press::FullScreen => pane.turn_full_screen(window, cx),
+            Press::FullScreen => {
+                pane.turned = Some(now);
+                pane.turn_full_screen(window, cx);
+            }
         }
         self.go_on_with_viewed_video(cx);
         self.redraw_overlays(cx);
+    }
+
+    /// The mouse is pressed in the window, before anything takes it: the second press of a double click on the button of
+    /// the full screen does nothing to what came where the button was ([`TWICE`]).
+    pub(super) fn button_around_viewed_video(&mut self, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let turned = self.viewed_video().and_then(|pane| pane.turned);
+        if turned.is_some_and(|turned| now.duration_since(turned) < TWICE) {
+            cx.stop_propagation();
+        }
     }
 
     /// A key goes down in the window, or is still kept down (`again`), before anything takes it: the controls of a video
