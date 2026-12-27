@@ -365,7 +365,7 @@ fn said(body: &str) -> Vec<String> {
 #[test]
 fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
     let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/plain.doc")).unwrap();
-    let body = super::doc::body(&document, false);
+    let body = super::doc::body(&document, None);
     assert_eq!(
         said(&body),
         [
@@ -394,7 +394,7 @@ fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
 #[test]
 fn a_doc_has_its_numbers_its_ruby_its_symbols_and_its_pages_as_word_shows_them() {
     let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/japanese.doc")).unwrap();
-    let body = super::doc::body(&document, false);
+    let body = super::doc::body(&document, None);
     assert_eq!(
         said(&body),
         [
@@ -481,7 +481,7 @@ mod doc {
             section.blocks = blocks;
             document.sections.push(section);
         }
-        body(&document, false)
+        body(&document, None)
     }
 
     /// The level `level` of a list, with `text` before each of its paragraphs: the number, in the format `format`, where
@@ -528,7 +528,7 @@ mod doc {
             blocks,
             ..Section::default()
         });
-        body(&document, false)
+        body(&document, None)
     }
 
     /// `said` in a run of these properties.
@@ -804,15 +804,18 @@ mod doc {
             let body = body_of(vec![vec![paragraph(vec![text_of(properties, text)])]]);
             assert_eq!(said(&body), [drawn], "{text} of {font}");
         }
-        // Word 95 opens in other languages alone. docboss-doc has read each byte of it as one of a text in its language,
-        // as 9F, which is • in Wingdings, or B4, × in Symbol, in Russian.
-        for (font, text, drawn) in [
-            ("Symbol", "3\u{A0}´\u{A0}5", "3\u{A0}×\u{A0}5"),
-            ("Symbol", "ґ", "×"),
-            ("Wingdings", "Ÿ", "•"),
+        // Word 95 opens in other languages alone. docboss-doc has read each byte of it as one of a text in its language:
+        // FE, which is ☑ in Wingdings, as ş in Turkish.
+        for (font, code_page, text, drawn) in [
+            ("Symbol", 1252, "3\u{A0}´\u{A0}5", "3\u{A0}×\u{A0}5"),
+            ("Symbol", 1251, "ґ", "×"),
+            ("Wingdings", 1252, "Ÿ", "•"),
+            ("Wingdings", 1251, "€", "⑧"),
+            ("Wingdings", 1254, "ş", "☑"),
+            ("Wingdings", 1257, "Ų", "➢"),
             // One that the language has none for: which it was is lost.
-            ("Wingdings", "\u{FFFD}", "\u{FFFD}"),
-            ("Arial", "Ÿґ§", "Ÿґ§"),
+            ("Wingdings", 1253, "\u{FFFD}", "\u{FFFD}"),
+            ("Arial", 1251, "Ÿґ§", "Ÿґ§"),
         ] {
             let mut document = Document::default();
             let mut properties = RunProperties::default();
@@ -821,10 +824,10 @@ mod doc {
                 blocks: vec![paragraph(vec![text_of(properties, text)])],
                 ..Section::default()
             });
-            assert_eq!(said(&body(&document, true)), [drawn], "{text} of {font}");
+            assert_eq!(said(&body(&document, Some(code_page))), [drawn], "{text} of {font}");
         }
         // An envelope, which no other font has: Word has it from 97 on where the letter is not.
-        for before_97 in [true, false] {
+        for code_page in [Some(1252), None] {
             let mut document = Document::default();
             let mut properties = RunProperties::default();
             properties.fonts.ascii = Some("Wingdings".into());
@@ -832,7 +835,7 @@ mod doc {
                 blocks: vec![paragraph(vec![text_of(properties, "l* l")])],
                 ..Section::default()
             });
-            let body = body(&document, before_97);
+            let body = body(&document, code_page);
             assert!(body.contains(r#"<w:sym w:font="Wingdings" w:char="F02A"/>"#), "{body}");
             assert_eq!(said(&body), ["● ●"]);
         }
@@ -865,6 +868,30 @@ mod doc {
     }
 
     // As docboss-doc has one of Word 2.
+    // docboss-doc does not tell of the one it has taken.
+    #[test]
+    fn the_code_page_of_a_doc_before_word_97_is_the_one_its_text_was_read_in() {
+        for (language, letters) in (1_u16..0x40).flat_map(|language| [(language, 100), (language, 0)]) {
+            let language = 0x0400 | language;
+            let text: Vec<u8> = [vec![b'a'; letters], (0xC0..=0xFF).collect()].concat();
+            // As Word 2 has it: the version of the format, the language, and where the text starts and ends.
+            let mut file = vec![0; 32];
+            file[..4].copy_from_slice(b"\xDB\xA5\x2D\0");
+            file[6..8].copy_from_slice(&language.to_le_bytes());
+            file[24] = 32;
+            file[28] = 32 + text.len() as u8;
+            file.extend(&text);
+            let document = docboss_doc::read(&file).unwrap();
+            if let Some(code_page) = word::code_page(language, &document) {
+                let (read, _) = docboss_cfb::codepage::decode(code_page, &text);
+                assert_eq!(said(&body(&document, None)), [read], "{language:X}");
+            } else {
+                // Chinese, Japanese and Korean.
+                assert!([0x0404, 0x0411, 0x0412].contains(&language), "{language:X}");
+            }
+        }
+    }
+
     #[test]
     fn a_tab_within_a_text_is_kept() {
         let body = body_of(vec![vec![paragraph(vec![text("品名\t金額")])]]);
@@ -875,7 +902,7 @@ mod doc {
     fn a_doc_of_pictures_alone_is_said_to_have_no_text() {
         let mut document = Document::default();
         document.sections.push(Section::default());
-        assert!(word::body_of(&document, false).is_ok(), "nothing is in it, as in Word");
+        assert!(word::body_of(&document, None).is_ok(), "nothing is in it, as in Word");
         document.media.push(Media {
             name: "media/image1.png".into(),
             content_type: "image/png".into(),
@@ -883,9 +910,9 @@ mod doc {
         });
         let why =
             "ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。";
-        assert_eq!(word::body_of(&document, false), Err(why));
+        assert_eq!(word::body_of(&document, None), Err(why));
         document.sections[0].blocks = vec![paragraph(vec![text("図 1")])];
-        assert!(word::body_of(&document, false).is_ok());
+        assert!(word::body_of(&document, None).is_ok());
     }
 
     #[test]
