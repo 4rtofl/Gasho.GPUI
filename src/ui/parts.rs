@@ -324,6 +324,12 @@ impl Parts {
         self.dock.update(cx, |_, cx| cx.notify());
     }
 
+    /// The ids of what moves under Just Chat's page.
+    #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
+    pub(super) fn under_the_chat(&self, cx: &App) -> Vec<String> {
+        self.beneath_root.read(cx).laid_out_ids()
+    }
+
     /// Where the panel beside the conversation goes, laid out as `room` lays it out: [`Shell`] draws it there.
     pub(super) fn docked(&self, layout: super::dock_panel::Dock, room: f32) -> AnyElement {
         self.dock_room.set(room);

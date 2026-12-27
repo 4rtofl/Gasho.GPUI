@@ -29,6 +29,8 @@ mod key_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod lost_tests;
 mod view;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
 pub(super) use view::render;
 
