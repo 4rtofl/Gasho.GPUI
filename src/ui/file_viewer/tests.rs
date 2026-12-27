@@ -3383,9 +3383,9 @@ mod window {
         assert_ne!(at(&root, cx), last);
     }
 
-    // Only Tab brings the code into view. The panel over the conversation keeps the mouse from the window's own, whose
-    // rings still go by the key before it: the code went away from under the pointer that was picking some of it. And
-    // what closes by a key gives the keys back to the code: it went to its top.
+    // Only Tab brings the code into view and rings it. The panel over the conversation keeps the mouse from the window's
+    // own, whose rings still go by the key before it: the code went away from under the pointer that was picking some of
+    // it. And what closes by a key gives the keys back to the code: it went to its top.
     #[test]
     fn code_read_in_the_middle_stays_there_as_it_is_pressed_and_as_the_palette_over_it_closes() {
         let hub = hub(&[]);
@@ -3406,6 +3406,11 @@ mod window {
         let code = at(&root, cx);
         assert!(code.ends_with("-code"), "{code}");
         assert_eq!(cell(cx, 1, "code"), Some(before), "pressed");
+        let ringed = cx.update(|window, cx| {
+            let focus = window.focused(cx).expect("the code has the focus");
+            focus_visible(&focus, window, cx)
+        });
+        assert!(!ringed);
 
         cx.simulate_keystrokes("ctrl-k");
         settle(&root, cx);
