@@ -798,6 +798,37 @@ mod canary {
         assert_eq!([next(), next()], [Some(1), Some(2)], "the model's two");
     }
 
+    // 4rtofl/Gasho.Epic#1260: as opened from the command palette, over a file that is there again once they close.
+    #[test]
+    fn a_form_is_typed_in_over_a_file_open_in_the_viewer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        root.update(cx, |root, cx| {
+            root.close_settings(cx);
+            // Too large to be read, which no gasho-hub is asked for.
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx);
+        });
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        root.update(cx, |root, cx| {
+            root.go(Route::Settings, cx);
+            root.settings.nav.show(Category::Orchestration);
+        });
+        settle(&root, cx);
+        press(&root, cx, "orchestration-new-role");
+        press(&root, cx, "orchestration-new-role-name");
+        cx.simulate_input("翻訳");
+        settle(&root, cx);
+        let written = root.read_with(cx, |root, cx| {
+            let name = root.settings.orchestration.fields().next().expect("the role's name");
+            name.read(cx).text().to_owned()
+        });
+        assert_eq!(written, "翻訳");
+        root.update(cx, |root, cx| root.close_settings(cx));
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+    }
+
     // The settings are lower than all the category holds.
     #[test]
     fn tab_brings_what_it_comes_to_into_view() {
