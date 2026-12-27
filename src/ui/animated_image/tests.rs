@@ -836,6 +836,19 @@ fn an_image_of_the_panel_written_meanwhile_keeps_the_keys_from_its_button() {
     assert!(says(cx, "2 / 4"));
 }
 
+// Gone on from, it keeps no keys from the plugins' buttons: what takes its place may be no image that can be shown.
+#[test]
+fn an_image_the_panel_went_on_from_takes_no_keys() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app, true, Vec::new());
+    read_in_panel(&root, cx, &gif(&[10, 20, 30]));
+    let moves = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.files.playback.moves());
+    assert!(moves(cx));
+    root.update(cx, |root, cx| root.open_file("pics/b.png".into(), cx));
+    redraw(&root, cx);
+    assert!(!moves(cx));
+}
+
 // Each frame draws the panel again: the squares behind the image are one quad, not one each. gpui leaves out the first
 // square of such a quad: it is one square to the left of the box, which cuts it, for the box's first to be painted.
 #[test]
