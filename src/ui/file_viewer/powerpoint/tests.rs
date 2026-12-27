@@ -743,7 +743,9 @@ fn what_is_after_a_tab_is_in_a_column() {
         let deck = deck_after(|package| {
             let slide = "/ppt/slides/slide2.xml";
             let stops = format!(r#"defTabSz="{:.0}""#, inches * 914_400.);
-            put(package, "/ppt/presentation.xml", r#"defTabSz="457200""#, &stops);
+            for part in ["/ppt/presentation.xml", "/ppt/slideMasters/slideMaster1.xml"] {
+                put(package, part, r#"defTabSz="457200""#, &stops);
+            }
             put(package, slide, r#"cx="3810000""#, &format!(r#"cx="{width}""#));
             put(package, slide, r#"wrap="none""#, &format!(r#"wrap="{body}""#));
             let calibri = format!(r#"<a:rPr {run}><a:latin typeface="Calibri"/></a:rPr>"#);
@@ -1349,6 +1351,11 @@ fn a_raised_text_is_smaller() {
         put(package, slide, r#"<a:rPr sz="20000"/>"#, r#"<a:rPr baseline="30000"/>"#);
     });
     assert!(is_as(&pixels(pdf_on_machine(&[], of_shape), 1), &raised));
+
+    // And of one that has it from its paragraph.
+    let of_paragraph =
+        r#"<a:p><a:pPr><a:defRPr sz="18000"/></a:pPr><a:r><a:rPr baseline="30000"/><a:t>日</a:t></a:r></a:p>"#;
+    assert!(is_as(&drawn_with(of_paragraph), &raised));
 }
 
 #[test]
@@ -1365,6 +1372,20 @@ fn a_bullet_has_no_line_of_the_text_after_it() {
     for attributes in [r#" u="sng""#, r#" strike="sngStrike""#] {
         assert!(is_as(&bullet(attributes), &plain), "{attributes}");
     }
+
+    // It is in the color of that text, also where that is in a gradient.
+    let has_red = |fill: &str| {
+        let pixels = drawn_with(&format!(
+            r#"<a:p><a:pPr marL="2540000" indent="-2540000"><a:buChar char="•"/></a:pPr><a:r><a:rPr sz="8000" u="sng">{fill}</a:rPr><a:t>日</a:t></a:r></a:p>"#
+        ));
+        let mut bullet = pixels.chunks(960).flat_map(|row| &row[..295]);
+        bullet.any(|[blue, green, red, _]| is_near([*red, *green, *blue], [255, 0, 0]))
+    };
+    let red = r#"<a:srgbClr val="FF0000"/>"#;
+    assert!(has_red(&format!("<a:solidFill>{red}</a:solidFill>")));
+    assert!(has_red(&format!(
+        r#"<a:gradFill><a:gsLst><a:gs pos="0">{red}</a:gs><a:gs pos="100000">{red}</a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>"#
+    )));
 }
 
 #[test]
@@ -1382,13 +1403,28 @@ fn a_text_or_a_cell_in_a_gradient_is_in_the_middle_of_it() {
     let plain = drawn(r#"<a:solidFill><a:srgbClr val="8080FF"/></a:solidFill>"#);
     assert!(is_as(&drawn(&gradient("FFFFFF", "0000FF")), &plain));
 
-    let cell = deck_after(|package| {
-        let was = r#"<a:tcPr><a:solidFill><a:srgbClr val="00C000"/></a:solidFill></a:tcPr>"#;
-        let its = format!("<a:tcPr>{}</a:tcPr>", gradient("FF0000", "0000FF"));
-        put(package, "/ppt/slides/slide1.xml", was, &its);
-    });
-    let [its] = colors(cell, 0, [(170, 310)]);
+    let cell = |fill: &str| {
+        let deck = deck_after(|package| {
+            let was = r#"<a:tcPr><a:solidFill><a:srgbClr val="00C000"/></a:solidFill></a:tcPr>"#;
+            put(
+                package,
+                "/ppt/slides/slide1.xml",
+                was,
+                &format!("<a:tcPr>{fill}</a:tcPr>"),
+            );
+        });
+        let [its] = colors(deck, 0, [(170, 310)]);
+        its
+    };
+    let its = cell(&gradient("FF0000", "0000FF"));
     assert!(is_near(its, [128, 0, 128]), "{its:?}");
+
+    // One that ends in nothing is half there in the middle.
+    let from = r#"<a:srgbClr val="FF0000"/></a:gs>"#;
+    let to = r#"<a:srgbClr val="FF0000"><a:alpha val="0"/></a:srgbClr></a:gs>"#;
+    let its = cell(&gradient("FF0000", "FF0000").replacen(from, to, 1));
+    let half = cell(r#"<a:solidFill><a:srgbClr val="FF0000"><a:alpha val="50000"/></a:srgbClr></a:solidFill>"#);
+    assert!(is_near(its, half) && !is_near(its, [255, 0, 0]), "{its:?} {half:?}");
 }
 
 // PptxGenJS writes every table so.
@@ -1484,6 +1520,16 @@ fn a_color_is_drawn_in_whichever_way_it_is_told() {
         });
         assert!(is_near(is, [0, 0, 255]), "{is:?}");
     }
+}
+
+// ECMA-376 lets a slide leave the color of that out.
+#[test]
+fn what_is_behind_a_slide_may_be_told_without_a_color() {
+    let deck = deck_after(|package| {
+        let its = r#"<p:cSld><p:bg><p:bgRef idx="1001"/></p:bg>"#;
+        put(package, "/ppt/slides/slide2.xml", "<p:cSld>", its);
+    });
+    assert_eq!(colors(deck, 1, [(10, 10)]), [[255; 3]]);
 }
 
 #[test]
@@ -1954,6 +2000,144 @@ fn a_long_title_of_a_chart_has_the_place_of_all_its_rows() {
     };
     let one = high("売上の推移");
     assert!(high(&"売上の推移".repeat(20)) > one * 1.5);
+}
+
+#[test]
+fn a_text_of_a_chart_is_in_its_box_and_in_the_lines_that_a_break_makes() {
+    let looks = |color: &str| format!(r#"<c:spPr><a:solidFill><a:srgbClr val="{color}"/></a:solidFill></c:spPr>"#);
+    let label = format!(r#"<c:dLbls>{}<c:showVal val="1"/></c:dLbls><c:cat>"#, looks("FF00FF"));
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let series = series(0, [1, 2, 3]).replace("<c:cat>", &label);
+    let bars = format!("<c:barChart>{series}{on}</c:barChart>{}", axes(1, 2));
+    let deck = changed(&with_chart(&bars), |package| {
+        let chart = "/ppt/charts/chart1.xml";
+        let title = format!(
+            "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>2026年度</a:t></a:r><a:br/><a:r><a:t>売上</a:t></a:r></a:p></c:rich></c:tx>{}</c:title>",
+            looks("00FF00")
+        );
+        put(package, chart, r#"<c:autoTitleDeleted val="1"/>"#, &title);
+        let legend = format!(
+            r#"<c:legend><c:legendPos val="r"/>{}</c:legend><c:plotVisOnly"#,
+            looks("0000FF")
+        );
+        put(package, chart, "<c:plotVisOnly", &legend);
+    });
+    let drawn = rewritten(&deck);
+    for said in ["2026年度", "売上"] {
+        assert!(drawn.contains(&format!("<a:t>{said}</a:t>")), "{drawn}");
+    }
+    for (color, count) in [("FF00FF", 3), ("00FF00", 1), ("0000FF", 1)] {
+        assert_eq!(drawn.matches(color).count(), count, "{color}");
+    }
+    // That of the title is around it, and not as wide as the chart.
+    let [beside, away] = colors(deck, 1, [(451, 24), (430, 24)]);
+    assert!(
+        is_near(beside, [0, 255, 0]) && is_near(away, [255; 3]),
+        "{beside:?} {away:?}"
+    );
+}
+
+#[test]
+fn a_point_of_a_line_may_look_as_no_other_does() {
+    let looks = |color: &str| format!(r#"<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>"#);
+    let point = format!(
+        r#"<c:order val="0"/><c:dPt><c:idx val="2"/><c:marker><c:symbol val="square"/><c:size val="20"/><c:spPr>{}</c:spPr></c:marker><c:spPr><a:ln w="127000">{}</a:ln></c:spPr></c:dPt>"#,
+        looks("FF00FF"),
+        looks("00FF00")
+    );
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let series = series(0, [3, 5, 4]).replace(r#"<c:order val="0"/>"#, &point);
+    let lines = format!("<c:lineChart>{series}{on}</c:lineChart>{}", axes(1, 2));
+    let pixels = pixels(pdf_on_machine(&[], with_chart(&lines)), 1);
+    let count = |its: [u8; 3], across: Range<usize>| {
+        let of_it = pixels
+            .iter()
+            .enumerate()
+            .filter(|(at, [blue, green, red, _])| across.contains(&(at % 960)) && is_near([*red, *green, *blue], its));
+        of_it.count()
+    };
+    // The second of the three is in the middle, and what comes to the last one is from there.
+    assert!((300..450).contains(&count([255, 0, 255], 480..960)));
+    assert_eq!(count([255, 0, 255], 0..480), 0);
+    assert!(count([0, 255, 0], 480..960) > 1_000);
+    assert_eq!(count([0, 255, 0], 0..450), 0);
+    assert!(count([0x4F, 0x81, 0xBD], 0..480) > 100);
+}
+
+#[test]
+fn what_is_put_on_a_chart_is_where_it_is_on_that() {
+    let looks =
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF00FF"/></a:solidFill>"#;
+    let shape = |way: &str, place: &str, said: &str| {
+        format!(
+            r#"<cdr:sp macro="" textlink=""><cdr:nvSpPr><cdr:cNvPr id="2" name=""/><cdr:cNvSpPr/></cdr:nvSpPr><cdr:spPr><a:xfrm{way}>{place}</a:xfrm>{looks}</cdr:spPr><cdr:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr sz="1100"/><a:t>{said}</a:t></a:r></a:p></cdr:txBody></cdr:sp>"#
+        )
+    };
+    let nowhere = r#"<a:off x="0" y="0"/><a:ext cx="0" cy="0"/>"#;
+    let group = format!(
+        r#"<cdr:grpSp><cdr:nvGrpSpPr><cdr:cNvPr id="3" name=""/><cdr:cNvGrpSpPr/></cdr:nvGrpSpPr><cdr:grpSpPr><a:xfrm>{nowhere}<a:chOff x="0" y="0"/><a:chExt cx="2000" cy="1000"/></a:xfrm></cdr:grpSpPr>{}</cdr:grpSp>"#,
+        shape("", r#"<a:off x="0" y="0"/><a:ext cx="1000" cy="1000"/>"#, "")
+    );
+    let spot = |name: &str, [x, y]: [f64; 2]| format!("<cdr:{name}><cdr:x>{x}</cdr:x><cdr:y>{y}</cdr:y></cdr:{name}>");
+    let between = |from: [f64; 2], to: [f64; 2], its: &str| {
+        let place = spot("from", from) + &spot("to", to);
+        format!("<cdr:relSizeAnchor>{place}{its}</cdr:relSizeAnchor>")
+    };
+    let anchors = [
+        between([0.25, 0.25], [0.5, 0.5], &shape("", nowhere, "目標")),
+        // One that lies on its side is as wide as it is high there.
+        between([0.6, 0.2], [0.7, 0.6], &shape(r#" rot="5400000""#, nowhere, "")),
+        between([0.75, 0.5], [1., 1.], &group),
+        format!(
+            r#"<cdr:absSizeAnchor>{}<cdr:ext cx="1270000" cy="635000"/>{}</cdr:absSizeAnchor>"#,
+            spot("from", [0.1, 0.8]),
+            shape("", nowhere, "")
+        ),
+    ];
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let bars = format!("<c:barChart>{}{on}</c:barChart>{}", series(0, [1, 2, 3]), axes(1, 2));
+    let deck = changed(&with_chart(&bars), |package| {
+        let (chart, drawing) = ("/ppt/charts/chart1.xml", "/ppt/drawings/drawing1.xml");
+        let xml = format!(
+            r#"<c:userShapes xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:cdr="http://schemas.openxmlformats.org/drawingml/2006/chartDrawing">{}</c:userShapes>"#,
+            anchors.concat()
+        );
+        package.set_part(drawing, xml.into_bytes());
+        let kind = "application/vnd.openxmlformats-officedocument.drawingml.chartshapes+xml";
+        package.content_types.add_override(drawing, kind);
+        let id = related(package, chart, "chartUserShapes", drawing);
+        let its = format!(
+            r#"<c:userShapes xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="{id}"/></c:chartSpace>"#
+        );
+        put(package, chart, "</c:chartSpace>", &its);
+    });
+    assert!(rewritten(&deck).contains("目標"));
+    // The first and the last of what is in each of them, and what is beside those.
+    let inside = [
+        (244, 139),
+        (476, 266),
+        (580, 112),
+        (668, 320),
+        (724, 274),
+        (836, 536),
+        (100, 436),
+        (192, 478),
+    ];
+    let outside = [
+        (236, 139),
+        (484, 266),
+        (572, 112),
+        (676, 320),
+        (716, 274),
+        (844, 536),
+        (92, 436),
+        (200, 478),
+    ];
+    let is_it = |its: [u8; 3]| is_near(its, [255, 0, 255]);
+    let is = colors(deck.clone(), 1, inside).map(is_it);
+    assert_eq!(is, [true; 8]);
+    let is = colors(deck, 1, outside).map(is_it);
+    assert_eq!(is, [false; 8]);
 }
 
 // rpptx opens no file with a smaller one.
