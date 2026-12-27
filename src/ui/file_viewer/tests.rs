@@ -3358,6 +3358,30 @@ mod window {
         assert!(drawn(cx, "file-viewer-database-table t1 0 行"));
     }
 
+    // `--surface-raised` is white in Light, and so nearly is the list.
+    #[test]
+    fn in_light_the_table_picked_is_set_off_from_the_others() {
+        let hub = hub(&[("app.db", "SQLite")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, two_tables);
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        sent(&root, cx, "/repo/app.db");
+        click(&root, cx, "sent-file-chip");
+        let picked = cx.debug_bounds("file-viewer-database-table fruit 4 行").unwrap();
+        let near = |one: Pixels, other: Pixels| (one - other).abs() < px(1.);
+        let boxes = painted_boxes(cx);
+        let ground = boxes.iter().find(|b| {
+            near(b.bounds.top(), picked.top())
+                && near(b.bounds.left(), picked.left())
+                && near(b.bounds.size.width, picked.size.width)
+                && near(b.bounds.size.height, picked.size.height)
+                && b.ground & 0xff != 0
+        });
+        let ground = ground.unwrap_or_else(|| panic!("{picked:?} is in {boxes:?}")).ground;
+        // The list is #fafafa.
+        assert!(ground >> 24 < 0xf6, "{ground:08x}");
+    }
+
     /// A process that reads a table of one row and two columns: in the first, which order the rows are asked for in, as
     /// `sqlite.rs` takes its number (`Ask`).
     fn orders() -> Command {
