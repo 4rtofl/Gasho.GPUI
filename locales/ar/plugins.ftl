@@ -77,6 +77,8 @@ plugins-may-github-write = الكتابة في GitHub
 plugins-may-files-read = قراءة ملفات المستودعات
 plugins-may-session-read = قراءة محادثات الجلسات
 plugins-may-session-ask = طرح أسئلة على نسخة من الجلسة
+# { $name }: plugins-may-process. { $commands }: the commands it may run, with common-dot between them.
+plugins-may-process-only = { "\u200F" }{ $name } ({ $commands })
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = الأذونات: { $permissions }
 
@@ -84,6 +86,9 @@ plugins-permissions = الأذونات: { $permissions }
 
 plugins-not-running = لا يعمل على أحد خوادم العمل.
 plugins-old-daemon = إصدار gasho-daemon قديم على أحد خوادم العمل.
+# Before one, or all of them, are updated. { $servers }: working servers. { $plugins }: the plugins’ names.
+plugins-old-daemons = إصدار gasho-daemon قديم على { $servers }، ولذلك لن يعمل هذا الإصدار هناك. حدّث gasho-daemon أولًا.
+plugins-old-daemons-of-all = إصدار gasho-daemon قديم على { $servers }، ولذلك لن تعمل هناك الإصدارات الجديدة من هذه المكوّنات الإضافية: { $plugins }. حدّث gasho-daemon أولًا.
 plugins-not-in-catalog = ليس في فهرس GashoPlugins.
 plugins-absorbed = أصبح هذا جزءًا من Gasho. أزل المكوّن الإضافي.
 plugins-two-themes = هناك سمتان مفعّلتان أو أكثر، والمستخدمة منها هي { $theme }. عطّل السمات التي لا تستخدمها.
@@ -93,6 +98,7 @@ plugins-needs-api = لا يمكن لـ Gasho هذا استخدامه (يتطلب
 plugins-disabled = معطّل.
 plugins-in-development = قيد التطوير (مرتبط بمجلد)
 plugins-web-part = ما يضيفه إلى الشاشات لا يعمل في تطبيق Gasho لسطح المكتب (استخدم Gasho في المتصفح لذلك).
+plugins-component-views = ما يضيفه إلى الشاشات لا يعمل في Gasho هذا (يعمل في Gasho Canary).
 
 ## Its detail
 
@@ -173,7 +179,6 @@ plugins-part-stopped = توقف المكوّن الإضافي.
 # The app itself failed at running it.
 plugins-part-panicked = أُوقف المكوّن الإضافي بسبب مشكلة في Gasho أثناء تشغيله.
 plugins-part-failed = حدث خطأ. للتفاصيل، راجع سجل Gasho.
-plugins-component-not-started = تعذّر بدء الـ component: { $error }
 plugins-component-wrong-shape = بنية الـ component غير صحيحة: { $error }
 plugins-component-too-large = الـ component كبير جدًا ({ $size } بايت).
 plugins-component-unread = تعذّرت قراءة الـ component: { $error }
@@ -189,6 +194,9 @@ plugins-view-missing = لم يعد هذا العرض موجودًا. أعد فت
 plugins-view-unknown-part = لا يمكن لهذا الإصدار من Gasho عرض هذا الجزء
 plugins-view-bad-tree = بنية شجرة العرض غير صحيحة.
 plugins-view-no-part = جزء المكوّن الإضافي الذي يعرض هذه الشاشة لا يعمل الآن.
+plugins-view-starting = جارٍ البدء…
+plugins-view-old-daemon = إصدار gasho-daemon على خادم العمل هذا قديم ولا يمكنه تشغيل هذا المكوّن الإضافي. حدّث gasho-daemon.
+plugins-view-part-failed = تعذّر تشغيل المكوّن الإضافي.
 plugins-view-server-missing = تعذّر العثور على خادم العمل الخاص بهذه الشاشة.
 plugins-view-server-offline = لا يوجد اتصال بـ { $server }، ولذلك لا يمكن عرض هذه الشاشة.
 # { $why }: one of the two after it, plugins-state-off and the others like it, or what failed.
@@ -197,5 +205,67 @@ plugins-view-why-old = الإصدار الذي يعمل هناك لا يمكنه
 plugins-view-why-not-there = غير مثبّت هناك
 plugins-view-too-many = عدد شاشات المكوّنات الإضافية المفتوحة كبير جدًا. أغلق الشاشات الأخرى.
 plugins-view-timed-out = استغرق الأمر وقتًا أطول من اللازم، ولذلك أُوقف.
-# In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
-plugins-view-session = الجلسة { $id }
+# What was done in a view, and is not told to its part. { $why }: one of the texts here, as a sentence.
+plugins-view-offline = خادم العمل غير متصل. يمكنك المتابعة من حيث توقفت عند عودة الاتصال.
+plugins-view-still-loading = يجري تحميل الشاشة. انتظر قليلًا ثم حاول مرة أخرى.
+plugins-view-not-sent-why = تعذّر الإرسال. { $why }
+plugins-view-hub-lost-unsent = تعذّر الإرسال بسبب انقطاع الاتصال بخادم Gasho.
+plugins-view-server-lost = انقطع الاتصال بخادم العمل، ولذلك لا تُعرف النتيجة.
+plugins-view-server-lost-unsent = تعذّر الإرسال بسبب انقطاع الاتصال بخادم العمل.
+plugins-view-part-lost = توقف المكوّن الإضافي، ولذلك لا تُعرف النتيجة.
+plugins-view-part-lost-unsent = تعذّر الإرسال بسبب توقف المكوّن الإضافي.
+plugins-view-no-terminal = طرفية هذه الجلسة غير مفتوحة.
+# Under a field of numbers.
+plugins-number-between = أدخل رقمًا من { $min } إلى { $max }.
+plugins-number-at-least = أدخل رقمًا لا يقل عن { $min }.
+plugins-number-at-most = أدخل رقمًا لا يزيد على { $max }.
+# The parts of a view.
+plugins-view-board-keys = انقله بمفاتيح الأسهم، ثم ضعه بمفتاح Enter. ويعيده Esc إلى مكانه.
+plugins-view-menu = القائمة
+plugins-view-details = التفاصيل
+plugins-view-pick = اختيار
+plugins-view-choose = اختر خيارًا
+plugins-view-option = { "\u200F" }{ $option } ({ $hint })
+plugins-view-remove = إزالة { $name }
+plugins-view-lines-before = { $count ->
+    [one] عرض سطر سابق واحد
+    [two] عرض سطرين سابقين
+    [few] عرض { $count } أسطر سابقة
+    [many] عرض { $count } سطرًا سابقًا
+   *[other] عرض { $count } سطر سابق
+}
+plugins-view-lines-after = { $count ->
+    [one] عرض سطر آخر
+    [two] عرض سطرين آخرين
+    [few] عرض { $count } أسطر أخرى
+    [many] عرض { $count } سطرًا آخر
+   *[other] عرض { $count } سطر آخر
+}
+plugins-view-bad-image = لا يمكن قراءة تنسيقها
+# The list to pick from, under a button of a view.
+plugins-view-filter = تصفية
+plugins-view-create = إنشاء «{ $name }»
+plugins-view-picker-loading = جارٍ التحميل…
+plugins-view-picker-none = لا توجد نتائج مطابقة.
+plugins-view-picker-more = هناك نتائج أخرى. أكمل كتابة الاسم.
+plugins-view-picker-apply = تطبيق
+# The sessions, worktrees and conversations in a view.
+plugins-view-unknown-server = خادم عمل غير معروف: { $server }.
+plugins-view-no-session = لم يُعثر على هذه الجلسة ({ $id }). إما أنها انتهت، أو أن gasho-daemon على خادم العمل الخاص بها غير متصل.
+plugins-view-no-worktree = لم يُعثر على هذا الـ worktree ({ $path }).
+plugins-view-one-talk = يمكن للشاشة عرض محادثة واحدة فقط.
+plugins-view-not-managed = لا تُعرض هذه الجلسة لأنها لم تبدأ من Gasho.
+plugins-view-may-not-send = ليس لدى { $plugin } إذن بإرسال رسائل إلى الجلسات (permissions في gasho-plugin.json).
+plugins-view-talk-unread = تعذّرت قراءة المحادثة: { $why }
+plugins-view-talk-waits = بانتظارك. أجب في شاشة الجلسة.
+plugins-view-talk-works = قيد العمل…
+# In place of what was to be opened: the plugin has none such.
+plugins-no-page = هذه الصفحة غير موجودة.
+plugins-no-panel = هذه اللوحة غير موجودة.
+plugins-no-settings = لا توجد شاشة إعدادات.
+plugins-no-tile = هذه البطاقة غير موجودة.
+plugins-no-view = هذه الشاشة غير موجودة.
+plugins-not-on-server = هذا المكوّن الإضافي غير مثبّت على خادم Gasho.
+# At the top or the bottom of the screen. { $why }: what the plugin or the Gasho server says.
+plugins-says = { "\u200F" }{ $plugin }: { $why }
+plugins-list-not-moved = تعذّر نقل «{ $session }» ({ $why }).

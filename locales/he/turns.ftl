@@ -34,7 +34,6 @@ turns-placeholder-after-work-number = השליחה תתחיל את סבב { $tur
 
 turns-latest = חזרה לסבב האחרון ({ $turn })
 turns-latest-working = סבב { $turn } בעבודה · הצגה
-turns-latest-waiting = סבב { $turn } ממתין לך · הצגה
 # It ended by asking something.
 turns-latest-ask = בסבב { $turn } יש שאלה אליך · הצגה
 turns-latest-done = סבב { $turn } הסתיים · הצגה
@@ -112,8 +111,6 @@ turns-sent-starting = מתחיל לעבוד…
 turns-working-tool = בעבודה · קריאה מס׳ { $call } לכלי
 turns-answer-comes = התשובה תופיע כאן כשהעבודה תסתיים.
 # How long follows, such as 1:05.
-turns-waiting = ממתין לך
-turns-waiting-tip = יש לענות בתיבת ההודעה
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -130,6 +127,8 @@ turns-answer-revise = התבקשו שינויים בתוכנית: { $what }
 # Before a skill's name and arguments, on the line of a step.
 turns-skill = מיומנות
 turns-skill-started = המיומנות { $skill } הופעלה
+# In place of the tool Claude Code asks for a plan to be approved with, where the calls of tools are listed.
+turns-plan-presented = הוצגה תוכנית
 # Before the names of those used in the turn.
 turns-skills-used = מיומנויות שהופעלו
 turns-skill-by-person = הוקלדה על ידך
@@ -203,6 +202,8 @@ turns-step-errors = { $count ->
    *[other] { $count } שגיאות
 }
 turns-step-running = פועל
+# Under way, while the session waits for an answer.
+turns-step-asking = ממתין לך
 turns-step-success = הצליח
 turns-step-error = שגיאה
 turns-step-stopped = נעצר

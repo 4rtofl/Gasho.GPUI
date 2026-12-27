@@ -39,6 +39,8 @@ usage-five-hour-limit-of = מגבלה של 5 שעות ({ $name })
 usage-plan-limit = מגבלת שימוש
 # { $span }: one of usage-week and usage-span-….
 usage-span-limit = מגבלה של { $span }
+# { $name }: the model it is of alone.
+usage-span-limit-of = מגבלה של { $span } ({ $name })
 
 ## When a limit starts again
 

@@ -45,6 +45,8 @@ usage-five-hour-limit-of = حد 5 ساعات ({ $name })
 usage-plan-limit = حد الاستخدام
 # { $span }: one of usage-week and usage-span-….
 usage-span-limit = حد { $span }
+# { $name }: the model it is of alone.
+usage-span-limit-of = حد { $span } ({ $name })
 
 ## When a limit starts again
 

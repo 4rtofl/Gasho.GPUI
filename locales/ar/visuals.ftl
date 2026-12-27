@@ -96,6 +96,7 @@ visuals-candles-all = الكل
 visuals-candles-zoom = مرّر للتكبير
 visuals-candles-pan = اسحب للتنقل
 visuals-candles-reset = انقر مرتين لإعادة الضبط
+visuals-candles-reset-zoom = إعادة ضبط التكبير
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

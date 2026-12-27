@@ -57,6 +57,10 @@ sidebar-worktrees-of = Worktrees · { $repos }
 # The buttons at the title's right, under the pointer.
 sidebar-clone = استنساخ مستودع
 sidebar-order-reset = استعادة الترتيب حسب آخر استخدام
+# The list of the sessions a plugin makes in the sidebar, where it cannot be shown. { $why }: why, such as the first of them.
+sidebar-list-not-started = لم يبدأ بعد
+sidebar-list-not-shown = تُعرض الـ worktrees لأنه لا يمكن عرض قائمة { $plugin } (السبب في شاشة المكوّن الإضافي).
+sidebar-list-trouble = قائمة الجلسات في الشريط الجانبي: { $why }
 # At a worktree's right, in little room: it is being deleted, or a session in it waits for the person.
 sidebar-worktree-deleting = جارٍ الحذف
 sidebar-worktree-waiting = بانتظارك

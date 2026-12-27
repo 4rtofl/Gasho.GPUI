@@ -2,8 +2,7 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-use crate::ui::theme::Tint;
-use crate::ui::theme::rgb;
+use crate::ui::theme::{EMERALD_TEXT, HIGHLIGHT, Shade, Tint, rgb};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -32,10 +31,14 @@ use super::lazy_rows::lazy_rows;
 use super::scrollbar::ScrollbarsExt;
 use super::theme::{
     AMBER, AMBER_300, BACKGROUND, EMERALD, EMERALD_300, EMERALD_400, EMERALD_950, FOREGROUND, MONO, MUTED_FG,
-    RADIUS_SM, RADIUS_XL, RED_400, SKY, SKY_300, SURFACE_RAISED, TwText, alpha, border,
+    MUTED_ON_GRAY, RADIUS_SM, RADIUS_XL, RED_400, SKY, SKY_300, TwText, alpha, border,
 };
 use super::tooltip;
 
+/// The lanes' colors in Light, in the order of [`LANE_COLORS`]: each hue deep enough to be seen on white.
+const LIGHT_LANES: [u32; LANE_COLORS.len()] = [
+    0x2563eb, 0x059669, 0xdb2777, 0xd97706, 0x7c3aed, 0x0891b2, 0xea580c, 0x65a30d,
+];
 const LANE_WIDTH: f32 = 14.;
 const LANE_PAD: f32 = 4.;
 const ROW_HEIGHT: f32 = 32.;
@@ -189,6 +192,7 @@ pub(super) fn heading(
         title: i18n::text("graph-title").into(),
         subtitle: Some(root.into()),
         actions: github.into_iter().chain([reload]).collect(),
+        own: None,
     }
 }
 
@@ -492,7 +496,7 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                 .items_center()
                 .gap_3()
                 .tw_text_xs()
-                .text_color(MUTED_FG())
+                .text_color(muted(head))
                 .when(!branch.remote, |row| row.child(upstream_state(branch, index)))
                 .when_some(url, |row, url| {
                     row.child(
@@ -507,9 +511,9 @@ fn branch_row(graph: &GitGraph, branch: &GitBranch, index: usize, head: bool) ->
                             .rounded(px(RADIUS_SM))
                             .tooltip(tooltip::text(i18n::text("graph-open-on-github")))
                             .hover_group(link.clone())
-                            .hover_now(|button| button.bg(SURFACE_RAISED()))
+                            .hover_now(|button| button.bg(HIGHLIGHT()))
                             .child(
-                                icon("external-link", 14., MUTED_FG())
+                                icon("external-link", 14., muted(head))
                                     .group_hover_now(link, |icon| icon.text_color(FOREGROUND())),
                             )
                             .on_click(move |_, _, cx| cx.open_url(&url)),
@@ -623,11 +627,16 @@ fn commits(graph: &GitGraph, columns: Columns, cx: &Context<Root>) -> Div {
 
 /// The ground of the head's rows: `bg-emerald-500/[0.07]` over the panel's, as the one color it comes to. The middle of
 /// a merge's dot and the end of a line that fades out are drawn in it, over what they are to hide.
-fn head_background() -> Rgba {
+pub(super) fn head_background() -> Rgba {
     BACKGROUND().blend(Rgba {
         a: 0.07,
         ..rgb(EMERALD)
     })
+}
+
+/// The gray of the words on a row: of the head's, if it is.
+fn muted(head: bool) -> Rgba {
+    if head { MUTED_ON_GRAY() } else { MUTED_FG() }
 }
 
 fn commit_rows(shown: &Shown, rows: Range<usize>, columns: Columns) -> Vec<AnyElement> {
@@ -675,7 +684,7 @@ fn commit_row(
             .flex_none()
             .whitespace_nowrap()
             .tw_text_xs()
-            .text_color(MUTED_FG())
+            .text_color(muted(head))
             .child(commit.author.clone())
     };
     // Read from the other side than the screens are, it would start out of view in a row too short for it.
@@ -731,7 +740,7 @@ fn commit_row(
                                 .children(refs(commit, index, head, graph.head.as_deref(), upstreams))
                                 .child(said)
                                 .when(!columns.author, |line| line.child(author().pl_2()))
-                                .when(!columns.id, |line| line.child(short_hash(graph, commit, index))),
+                                .when(!columns.id, |line| line.child(short_hash(graph, commit, index, head))),
                         ),
                 )
                 // Its right edge fades out, to show there is more of it (`mask-image`).
@@ -765,7 +774,7 @@ fn commit_row(
                 .whitespace_nowrap()
                 .text_right()
                 .tw_text_xs()
-                .text_color(MUTED_FG())
+                .text_color(muted(head))
                 .tooltip(tooltip::text(local_time::date_time(
                     commit.at,
                     local_time::offset_seconds((commit.at / 1000.) as i64),
@@ -779,7 +788,7 @@ fn commit_row(
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .child(short_hash(graph, commit, index)),
+                    .child(short_hash(graph, commit, index, head)),
             )
         })
 }
@@ -791,7 +800,7 @@ fn time_width() -> f32 {
     if long { 90. } else { 64. }
 }
 
-fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Stateful<Div>> {
+fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize, head: bool) -> Hovered<Stateful<Div>> {
     let url = github_url(graph).map(|url| format!("{url}/commit/{}", encode_uri_component(&commit.hash)));
     let short: String = commit.hash.chars().take(7).collect();
     let opens = url.is_some();
@@ -800,7 +809,7 @@ fn short_hash(graph: &GitGraph, commit: &GitCommit, index: usize) -> Hovered<Sta
         .flex_none()
         .whitespace_nowrap()
         .tw_text_xs()
-        .text_color(MUTED_FG())
+        .text_color(muted(head))
         .font_family(MONO)
         .child(short)
         .when(opens, |hash| {
@@ -913,7 +922,7 @@ fn refs(
 fn badge((commit, at): (usize, usize), label: String, tone: &str, on_remote: bool, title: String) -> Stateful<Div> {
     // The ground, the text and the ring of each tone (gasho-web's `TONE`).
     let (ground, text, ring) = match tone {
-        "head" => (rgb(EMERALD), EMERALD_950, rgb(EMERALD_400)),
+        "head" => (rgb(EMERALD_TEXT), EMERALD_950, rgb(EMERALD_400)),
         "local" => (alpha(EMERALD, 0x1a), EMERALD_300, alpha(EMERALD, 0x4d)),
         "remote" => (alpha(SKY, 0x1a), SKY_300, alpha(SKY, 0x40)),
         _ => (alpha(AMBER, 0x1a), AMBER_300, alpha(AMBER, 0x40)),
@@ -956,7 +965,7 @@ fn lanes(row: GraphRow, lane_count: usize, head: bool) -> impl IntoElement {
                 draw_edge(window, at(edge.from, MID), at(edge.to, ROW_HEIGHT), edge.color);
             }
             let center = at(row.lane, MID);
-            let color = LANE_COLORS[row.color];
+            let color = lane_color(row.color);
             let background = if head { head_background() } else { BACKGROUND() };
             if head {
                 // A ring of radius 7.5, its line 1.5 wide, at 60% (`r={7.5} strokeWidth={1.5} opacity={0.6}`).
@@ -985,6 +994,10 @@ fn lanes(row: GraphRow, lane_count: usize, head: bool) -> impl IntoElement {
     .flex_none()
 }
 
+fn lane_color(lane: usize) -> Shade {
+    Shade::new(LANE_COLORS[lane], LIGHT_LANES[lane])
+}
+
 fn draw_edge(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, color: usize) {
     let mut path = PathBuilder::stroke(px(2.));
     path.move_to(from);
@@ -994,7 +1007,7 @@ fn draw_edge(window: &mut Window, from: Point<Pixels>, to: Point<Pixels>, color:
         path.cubic_bezier_to(to, point(from.x, to.y), point(to.x, from.y));
     }
     if let Ok(path) = path.build() {
-        window.paint_path(path, rgb(LANE_COLORS[color]));
+        window.paint_path(path, rgb(lane_color(color)));
     }
 }
 

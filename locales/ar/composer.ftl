@@ -67,6 +67,15 @@ composer-unsent = انقطع الاتصال، وربما لم يصل توجيه�
 # After it, the button that does so.
 composer-unsent-put-back = إعادة إلى مربع الرسالة
 composer-unsent-put-back-of = إعادة إلى مربع الرسالة (المتبقي: { $count })
+# After /model, /effort, /ultracode or /fast, where there is none to switch.
+composer-session-no-model = لا يمكن تبديل النموذج في هذه الجلسة.
+composer-session-no-effort = لا يمكن تغيير Effort في هذه الجلسة.
+composer-session-no-ultracode = لا يمكن استخدام Ultracode في هذه الجلسة.
+composer-session-no-fast = لا يمكن استخدام Fast في هذه الجلسة.
+composer-model-no-model = لا يمكن التبديل من النموذج الحالي إلى نموذج آخر.
+composer-model-no-effort = لا يمكن تغيير Effort مع النموذج الحالي.
+composer-model-no-ultracode = لا يمكن استخدام Ultracode مع النموذج الحالي.
+composer-model-no-fast = لا يمكن استخدام Fast مع النموذج الحالي.
 
 ## Attachments (src/attachment.rs)
 
@@ -125,8 +134,27 @@ composer-waiting-to-join = سينضم إلى عمل التوجيه الذي قب
 composer-schedule = جدولة رسالة
 # { $date }: a month and a day (time-month-day). This is the { $time } of the texts below.
 composer-schedule-at = { $date }، الساعة { "\u2066" }{ $hour }:{ $minute }{ "\u2069" }
-composer-schedule-sends = تُرسل في { $time }
-composer-schedule-sends-note = تُرسل في { $time }، حتى إذا كان Gasho مغلقًا.
+# A message kept: { $left } is how long until it goes, one of the texts after it.
+composer-schedule-sending = تُرسل في { $time } ({ $left })
+composer-schedule-soon = خلال لحظات
+composer-schedule-in-minutes = بعد { $count } د
+composer-schedule-in-hours = بعد { $count } س
+composer-schedule-in-hours-minutes = بعد { $hours } س { $minutes } د
+composer-schedule-in-days = { $count ->
+    [one] بعد يوم واحد
+    [two] بعد يومين
+    [few] بعد { $count } أيام
+    [many] بعد { $count } يومًا
+   *[other] بعد { $count } يوم
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] بعد يوم واحد و{ $hours } س
+    [two] بعد يومين و{ $hours } س
+    [few] بعد { $days } أيام و{ $hours } س
+    [many] بعد { $days } يومًا و{ $hours } س
+   *[other] بعد { $days } يوم و{ $hours } س
+}
+composer-schedule-sends-note = { $sending }، حتى إذا كان Gasho مغلقًا.
 composer-schedule-failed = تعذّر إرسال الرسالة المجدولة في { $time }
 composer-schedule-change = تغيير
 composer-schedule-cancel = إلغاء
@@ -152,7 +180,6 @@ composer-heading-of-turn = الجولة { $turn } · { $heading }
 composer-next-if-stopped = إن أوقفت دون إجابة، فسيكون أول توجيه أرسلته هو التالي
 composer-next-if-denied = إن رفضت، فسيكون أول توجيه أرسلته هو التالي
 # Shows the message box in the card’s place.
-composer-write-instead = كتابة توجيه
 
 ## A permission request
 

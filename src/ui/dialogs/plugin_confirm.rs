@@ -13,6 +13,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::plugin::{self, CatalogPlugin, UPDATE_ALL_NOTES, UpdateTarget};
 use gpui::{Context, FontWeight, div, prelude::*, px};
 
+use super::super::Live;
 use super::super::theme::*;
 use super::{Control, DialogFocus, Root, pressable_button, primary, secondary};
 
@@ -84,7 +85,7 @@ fn commands(names: &[String]) -> gpui::Div {
                 .px(px(6.))
                 .py_0p5()
                 .rounded(px(4.))
-                .bg(SURFACE_RAISED())
+                .bg(HIGHLIGHT())
                 .font_family(MONO)
                 .tw_text_xs()
                 .child(name.clone())
@@ -92,7 +93,18 @@ fn commands(names: &[String]) -> gpui::Div {
         }))
 }
 
-pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>) -> impl IntoElement + use<> {
+/// That a gasho-daemon is too old for what is added or updated.
+fn warning(note: String) -> gpui::Div {
+    div().text_color(rgb(AMBER_400)).child(note)
+}
+
+pub(super) fn render(
+    live: &Live,
+    d: &PluginConfirm,
+    focus: &DialogFocus,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
+    let machines = &live.machines;
     let (heading, body, cancel, confirm): (String, gpui::Div, Cow<'static, str>, Cow<'static, str>) = match &d.ask {
         PluginAsk::UpdateAll(targets) => (
             i18n::text_with("plugins-update-all-ask", [("count", i18n::plain(targets.len()))]),
@@ -120,10 +132,20 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
                                 )),
                         )
                         .children(
-                            plugin::permissions_text(&t.permissions).map(|p| div().mt_0p5().tw_text_xs().child(p)),
+                            plugin::permissions_text(&t.permissions, &t.commands)
+                                .map(|p| div().mt_0p5().tw_text_xs().child(p)),
                         )
                         .into_any_element()
                 })))
+                .children(
+                    plugin::old_daemons_note_of_all(
+                        targets,
+                        &machines.plugins,
+                        machines.catalog.as_ref(),
+                        &machines.list,
+                    )
+                    .map(warning),
+                )
                 .child(
                     div()
                         .flex()
@@ -163,6 +185,7 @@ pub(super) fn render(d: &PluginConfirm, focus: &DialogFocus, cx: &Context<Root>)
                                 .child(commands(p.runs()))
                         }),
                 )
+                .children(plugin::old_daemons_note(p, &machines.list).map(warning))
                 .child(i18n::text("plugins-install-note"))
                 .when(p.daemon, |b| b.child(i18n::text("plugins-install-servers"))),
             i18n::text("common-stop-doing"),

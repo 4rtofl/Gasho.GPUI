@@ -73,6 +73,8 @@ plugins-may-github-write = כתיבה ל-GitHub
 plugins-may-files-read = קריאת קבצים במאגרים
 plugins-may-session-read = קריאת שיחות של סשנים
 plugins-may-session-ask = שליחת שאלות לעותק של סשן
+# { $name }: plugins-may-process. { $commands }: the commands it may run, with common-dot between them.
+plugins-may-process-only = { "\u200F" }{ $name } ({ $commands })
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = הרשאות: { $permissions }
 
@@ -80,6 +82,9 @@ plugins-permissions = הרשאות: { $permissions }
 
 plugins-not-running = יש שרת עבודה שבו הוא לא פועל.
 plugins-old-daemon = יש שרת עבודה עם גרסה ישנה של gasho-daemon.
+# Before one, or all of them, are updated. { $servers }: working servers. { $plugins }: the plugins’ names.
+plugins-old-daemons = הגרסה של gasho-daemon ב-{ $servers } ישנה מדי, ולכן הגרסה הזאת לא תפעל שם. יש לעדכן קודם את gasho-daemon.
+plugins-old-daemons-of-all = הגרסה של gasho-daemon ב-{ $servers } ישנה מדי, ולכן הגרסאות החדשות של התוספים האלה לא יפעלו שם: { $plugins }. יש לעדכן קודם את gasho-daemon.
 plugins-not-in-catalog = הוא לא מופיע בקטלוג של GashoPlugins.
 plugins-absorbed = הוא כבר חלק מ-Gasho. יש להסיר את התוסף.
 plugins-two-themes = שתי ערכות נושא או יותר מופעלות, וזו שבשימוש היא { $theme }. יש להשבית את אלה שלא בשימוש.
@@ -89,6 +94,7 @@ plugins-needs-api = לא ניתן להשתמש בו בגרסה הזאת של Gas
 plugins-disabled = הוא מושבת.
 plugins-in-development = בפיתוח (מקושר מתיקייה)
 plugins-web-part = מה שהוא מוסיף למסכים לא פועל באפליקציית שולחן העבודה של Gasho (אפשר להשתמש בזה ב-Gasho בדפדפן).
+plugins-component-views = מה שהוא מוסיף למסכים לא פועל ב-Gasho הזה (הוא פועל ב-Gasho Canary).
 
 ## Its detail
 
@@ -169,7 +175,6 @@ plugins-part-stopped = התוסף נעצר.
 # The app itself failed at running it.
 plugins-part-panicked = התוסף נעצר בגלל בעיה ב-Gasho בזמן ההרצה שלו.
 plugins-part-failed = משהו השתבש. הפרטים מופיעים ביומן של Gasho.
-plugins-component-not-started = הפעלת הרכיב נכשלה: { $error }
 plugins-component-wrong-shape = המבנה של הרכיב שגוי: { $error }
 plugins-component-too-large = הרכיב גדול מדי ({ $size } בתים).
 plugins-component-unread = קריאת הרכיב נכשלה: { $error }
@@ -185,6 +190,9 @@ plugins-view-missing = התצוגה הזאת כבר לא קיימת. יש לפת
 plugins-view-unknown-part = הגרסה הזאת של Gasho לא יכולה להציג את החלק הזה
 plugins-view-bad-tree = המבנה של עץ התצוגה שגוי.
 plugins-view-no-part = החלק של התוסף שמציג את המסך הזה לא פועל עכשיו.
+plugins-view-starting = מתחיל…
+plugins-view-old-daemon = הגרסה של gasho-daemon בשרת העבודה הזה ישנה מדי ולא יכולה להפעיל את התוסף הזה. יש לעדכן את gasho-daemon.
+plugins-view-part-failed = הפעלת התוסף נכשלה.
 plugins-view-server-missing = שרת העבודה של המסך הזה לא נמצא.
 plugins-view-server-offline = אין חיבור ל-{ $server }, ולכן לא ניתן להציג את המסך הזה.
 # { $why }: one of the two after it, plugins-state-off and the others like it, or what failed.
@@ -193,5 +201,63 @@ plugins-view-why-old = הגרסה שפועלת שם לא יכולה להציג �
 plugins-view-why-not-there = לא מותקן שם
 plugins-view-too-many = יותר מדי מסכים של תוספים פתוחים. יש לסגור את האחרים.
 plugins-view-timed-out = הפעולה נמשכה זמן רב מדי, ולכן נעצרה.
-# In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
-plugins-view-session = סשן { $id }
+# What was done in a view, and is not told to its part. { $why }: one of the texts here, as a sentence.
+plugins-view-offline = שרת העבודה לא מחובר. אפשר יהיה להמשיך מאותו מקום אחרי שהוא יתחבר.
+plugins-view-still-loading = המסך נטען. יש להמתין רגע ולנסות שוב.
+plugins-view-not-sent-why = השליחה נכשלה. { $why }
+plugins-view-hub-lost-unsent = השליחה נכשלה, כי החיבור לשרת Gasho נותק.
+plugins-view-server-lost = החיבור לשרת העבודה נותק, ולכן התוצאה לא ידועה.
+plugins-view-server-lost-unsent = השליחה נכשלה, כי החיבור לשרת העבודה נותק.
+plugins-view-part-lost = התוסף נעצר, ולכן התוצאה לא ידועה.
+plugins-view-part-lost-unsent = השליחה נכשלה, כי התוסף נעצר.
+plugins-view-no-terminal = המסוף של הסשן הזה לא פתוח.
+# Under a field of numbers.
+plugins-number-between = יש להזין מספר מ-{ $min } עד { $max }.
+plugins-number-at-least = יש להזין מספר שהוא { $min } או יותר.
+plugins-number-at-most = יש להזין מספר שהוא { $max } או פחות.
+# The parts of a view.
+plugins-view-board-keys = אפשר להזיז במקשי החיצים ולהניח ב-Enter. לחיצה על Esc מחזירה למקום.
+plugins-view-menu = תפריט
+plugins-view-details = פרטים
+plugins-view-pick = בחירה
+plugins-view-choose = יש לבחור אפשרות
+plugins-view-option = { "\u200F" }{ $option } ({ $hint })
+plugins-view-remove = הסרת { $name }
+plugins-view-lines-before = { $count ->
+    [one] הצגת שורה קודמת אחת
+    [two] הצגת 2 שורות קודמות
+   *[other] הצגת { $count } שורות קודמות
+}
+plugins-view-lines-after = { $count ->
+    [one] הצגת עוד שורה אחת
+    [two] הצגת עוד 2 שורות
+   *[other] הצגת עוד { $count } שורות
+}
+plugins-view-bad-image = לא ניתן לקרוא את הפורמט שלה
+# The list to pick from, under a button of a view.
+plugins-view-filter = סינון
+plugins-view-create = יצירת "{ $name }"
+plugins-view-picker-loading = טוען…
+plugins-view-picker-none = לא נמצאו תוצאות.
+plugins-view-picker-more = יש תוצאות נוספות. יש להמשיך להקליד את השם.
+plugins-view-picker-apply = החלה
+# The sessions, worktrees and conversations in a view.
+plugins-view-unknown-server = שרת עבודה לא מוכר: { $server }.
+plugins-view-no-session = הסשן הזה ({ $id }) לא נמצא. הוא הסתיים, או ש-gasho-daemon בשרת העבודה שלו לא מחובר.
+plugins-view-no-worktree = ה-worktree הזה ({ $path }) לא נמצא.
+plugins-view-one-talk = מסך יכול להציג רק שיחה אחת.
+plugins-view-not-managed = הסשן הזה לא מוצג, כי הוא לא הותחל מ-Gasho.
+plugins-view-may-not-send = ל-{ $plugin } אין הרשאה לשלוח הודעות לסשנים (permissions ב-gasho-plugin.json).
+plugins-view-talk-unread = קריאת השיחה נכשלה: { $why }
+plugins-view-talk-waits = ממתין לך. יש לענות במסך של הסשן.
+plugins-view-talk-works = בעבודה…
+# In place of what was to be opened: the plugin has none such.
+plugins-no-page = הדף הזה לא קיים.
+plugins-no-panel = החלונית הזאת לא קיימת.
+plugins-no-settings = אין מסך הגדרות.
+plugins-no-tile = האריח הזה לא קיים.
+plugins-no-view = המסך הזה לא קיים.
+plugins-not-on-server = התוסף הזה לא מותקן בשרת Gasho.
+# At the top or the bottom of the screen. { $why }: what the plugin or the Gasho server says.
+plugins-says = { "\u200F" }{ $plugin }: { $why }
+plugins-list-not-moved = העברת "{ $session }" נכשלה ({ $why }).

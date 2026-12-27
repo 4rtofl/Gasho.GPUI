@@ -12,6 +12,7 @@ use std::rc::Rc;
 use gasho_gpui::i18n::{self, dates};
 use gasho_gpui::schedule::{self, Clock};
 use gasho_gpui::state::{ClientToHub, CommandResult};
+use gasho_gpui::usage::now_ms;
 use gpui::{App, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
@@ -122,7 +123,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                 .when(!enabled, |b| b.opacity(0.3))
                 .when(enabled, |b| b.cursor_pointer())
                 .child(icon(name, 16., MUTED_FG()))
-                .hover_now(move |s| if enabled { s.bg(SURFACE_RAISED()) } else { s }),
+                .hover_now(move |s| if enabled { s.bg(HIGHLIGHT()) } else { s }),
             focus.get(&Control::ScheduleMonth(by > 0)),
             enabled && !busy,
             cx,
@@ -176,7 +177,7 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                     .when(day < today, |b| b.opacity(0.3))
                     .when(enabled && !on, |b| b.cursor_pointer())
                     .child(date.to_string())
-                    .hover_now(move |s| if enabled && !on { s.bg(SURFACE_RAISED()) } else { s }),
+                    .hover_now(move |s| if enabled && !on { s.bg(HIGHLIGHT()) } else { s }),
                 focus.get(&Control::ScheduleDay(day)),
                 enabled,
                 cx,
@@ -222,6 +223,11 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
                 .child(Select::new("schedule-time", time_focus, options, selected, pick)),
         );
     let past = d.at < earliest;
+    let said = if past {
+        i18n::text("composer-schedule-pick-later").into()
+    } else {
+        says(d.at, now_ms() as i64, d.clock)
+    };
     let ready = d.ready();
     let confirm = i18n::text(if busy {
         "common-changing"
@@ -249,12 +255,11 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
             div()
                 .mt_3()
                 .tw_text_sm()
-                .debug_selector(|| "schedule-says".into())
-                .child(if past {
-                    i18n::text("composer-schedule-pick-later").into()
-                } else {
-                    says(d.at, d.clock)
-                }),
+                .debug_selector({
+                    let said = said.clone();
+                    move || format!("schedule-says-{said}")
+                })
+                .child(said),
         )
         .children(error_text(d.error.clone()).map(|e| div().mt_2().child(e)))
         .child(
@@ -281,9 +286,9 @@ pub(super) fn render(d: &SchedulePick, focus: &DialogFocus, cx: &Context<Root>) 
 }
 
 /// When the message goes, which it does with the screen closed too.
-fn says(at: i64, clock: Clock) -> String {
-    let time = schedule::send_at_label(at, clock);
-    i18n::text_with("composer-schedule-sends-note", [("time", time.into())])
+fn says(at: i64, now: i64, clock: Clock) -> String {
+    let sending = schedule::sending_label(at, now, clock);
+    i18n::text_with("composer-schedule-sends-note", [("sending", sending.into())])
 }
 
 impl Root {
@@ -370,9 +375,11 @@ mod tests {
     // 4rtofl/Gasho.Epic#1754: on the line of when it goes, in place of a description under the title.
     #[test]
     fn it_says_when_the_message_goes_and_that_the_screen_may_be_closed() {
-        let said = says(NOW, JST);
-        assert!(said.starts_with("12月17日"), "{said}");
-        assert!(said.ends_with("に送信。画面を閉じていても送られます。"), "{said}");
+        let said = says(NOW, NOW - 11_408_000, JST);
+        assert_eq!(
+            said,
+            "12月17日 9時07分に送信（3時間10分後）。画面を閉じていても送られます。"
+        );
     }
 
     #[test]

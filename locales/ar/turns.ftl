@@ -34,7 +34,6 @@ turns-placeholder-after-work-number = الإرسال يبدأ الجولة { $tu
 
 turns-latest = العودة إلى الأحدث (الجولة { $turn })
 turns-latest-working = الجولة { $turn } قيد العمل · عرض
-turns-latest-waiting = الجولة { $turn } بانتظارك · عرض
 # It ended by asking something.
 turns-latest-ask = في الجولة { $turn } سؤال لك · عرض
 turns-latest-done = اكتملت الجولة { $turn } · عرض
@@ -116,8 +115,6 @@ turns-sent-starting = جارٍ بدء العمل…
 turns-working-tool = قيد العمل · استدعاء الأداة رقم { $call }
 turns-answer-comes = ستظهر الإجابة هنا عند انتهاء العمل.
 # How long follows, such as 1:05.
-turns-waiting = بانتظارك
-turns-waiting-tip = أجب في مربع الرسالة
 
 ## The person's answers to the agent's requests, each after its time (src/turns.rs)
 
@@ -134,6 +131,8 @@ turns-answer-revise = طلب تعديل الخطة: { $what }
 # Before a skill's name and arguments, on the line of a step.
 turns-skill = مهارة
 turns-skill-started = بدأت المهارة { $skill }
+# In place of the tool Claude Code asks for a plan to be approved with, where the calls of tools are listed.
+turns-plan-presented = عُرضت خطة
 # Before the names of those used in the turn.
 turns-skills-used = المهارات المستخدمة
 turns-skill-by-person = كتبتها بنفسك
@@ -215,6 +214,8 @@ turns-step-errors = { $count ->
    *[other] { $count } خطأ
 }
 turns-step-running = قيد التشغيل
+# Under way, while the session waits for an answer.
+turns-step-asking = بانتظارك
 turns-step-success = نجح
 turns-step-error = خطأ
 turns-step-stopped = توقف

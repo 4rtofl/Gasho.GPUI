@@ -50,7 +50,7 @@ conversation-copied = تم النسخ
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = خادم العمل غير متصل، ولذلك لا يمكن تحميل المحادثة. ستُحمَّل عند عودة الاتصال.
+conversation-offline = خادم العمل «{ $server }» غير متصل. يُحمَّل الباقي عند عودة الاتصال.
 conversation-not-loaded = تعذّر تحميل المحادثة: { $error }
 conversation-empty = لا توجد رسائل بعد
 conversation-loading-older = جارٍ تحميل الرسائل الأقدم…

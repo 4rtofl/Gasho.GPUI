@@ -45,6 +45,10 @@ sidebar-worktrees-of = worktree · { $repos }
 # The buttons at the title's right, under the pointer.
 sidebar-clone = リポジトリを clone
 sidebar-order-reset = 最後に使った順に戻す
+# The list of the sessions a plugin makes in the sidebar, where it cannot be shown. { $why }: why, such as the first of them.
+sidebar-list-not-started = まだ起動していません
+sidebar-list-not-shown = { $plugin } の一覧を出せないので、worktree を並べています（理由はプラグインの画面に）。
+sidebar-list-trouble = サイドバーのセッションの一覧：{ $why }
 # At a worktree's right, in little room: it is being deleted, or a session in it waits for the person.
 sidebar-worktree-deleting = 削除中
 sidebar-worktree-waiting = 確認

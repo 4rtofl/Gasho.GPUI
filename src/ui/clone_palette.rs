@@ -14,7 +14,7 @@
 //! ([`palette::highlight`]), Enter running it; EasyUI's Skeleton while the repositories are read. The repositories are
 //! those each working server's `gh` can clone (`repo.cloneable`), kept a minute ([`gasho_gpui::cloneable`]).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, rgb};
 use crate::ui::theme::{NEUTRAL_600, NEUTRAL_700};
 use crate::ui::touch::ScrollsDown as _;
 use std::borrow::Cow;
@@ -32,7 +32,7 @@ use gasho_gpui::i18n;
 use gasho_gpui::motion::{Tween, ease};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, not_connected};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, ScrollHandle,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Pixels, Rgba, ScrollHandle,
     SharedString, Size, Task, Window, deferred, div, point, prelude::*, px, rgba,
 };
 
@@ -45,14 +45,21 @@ use super::palette;
 use super::skeleton::{Round, skeleton};
 use super::tab_stops::{self, KeyedExt, Stops, act};
 use super::theme::{
-    AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, RADIUS_2XL, RADIUS_LG, RED_300, RED_400,
-    SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, alpha, border,
+    AMBER, AMBER_300, AMBER_400, EMERALD_400, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG,
+    RED_300, RED_400, SUBTLE_FG, SURFACE, SURFACE_HOVER, Shade, TwShadow, TwText, alpha, border, is_light,
 };
 use super::tooltip;
 use super::{CLONE_QUERY, LaunchPlacement, Live, Root, Screen, trial};
 
 /// The one colour besides black and greys: the mark of the row picked, what goes on, and the steps done (`ACCENT`).
-pub(super) const ACCENT: u32 = EMERALD_400;
+pub(super) const ACCENT: Shade = EMERALD_400;
+
+/// The words of a step not come to yet, and of a working server that cannot clone now (`text-neutral-600`). Light's
+/// neutral-600 has too little contrast for words: they are neutral-500 there.
+pub(super) fn dimmed() -> Rgba {
+    if is_light() { SUBTLE_FG() } else { NEUTRAL_600() }
+}
+
 /// The steps under the list, by the ids of their names.
 pub(super) const STEPS: [&str; 4] = [
     "clone-step-repo",
@@ -1479,7 +1486,7 @@ pub(super) fn render(
                             b.font_weight(gpui::FontWeight::SEMIBOLD).text_color(FOREGROUND())
                         })
                         .when(!now, |b| {
-                            b.text_color(rgb(if done { MUTED_FG() } else { NEUTRAL_600() }))
+                            b.text_color(rgb(if done { MUTED_ON_GRAY() } else { dimmed() }))
                         })
                         .when(done, |b| b.child(icon("check-bold", 12., rgb(ACCENT))))
                         .child(i18n::text(label)),
@@ -1570,7 +1577,7 @@ fn chip(
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(border())
-        .bg(SURFACE_RAISED())
+        .bg(HIGHLIGHT())
         .font_family(MONO)
         .tw_text_xs()
         .when(has_back, |b| b.pl(px(10.)).pr_1())
@@ -1623,7 +1630,7 @@ fn row_icon(icon_name: &'static str, accent: bool, on: bool, key: &str) -> impl 
     let (color, ground) = match (accent, on) {
         (true, false) => (rgb(ACCENT), alpha(rgb(ACCENT), 0x1a)),
         (true, true) => (rgb(ACCENT), alpha(rgb(ACCENT), 0x33)),
-        (false, false) => (MUTED_FG(), SURFACE_RAISED()),
+        (false, false) => (MUTED_FG(), HIGHLIGHT()),
         (false, true) => (MUTED_FG(), SURFACE_HOVER()),
     };
     let ground: gpui::Hsla = ground.into();
@@ -1670,13 +1677,13 @@ fn render_row(
             let key = key.clone();
             let dim = *dim;
             let mut heading = SpotlightSearchHeading::new(label.clone())
-                .colors(move |c| c.text = rgb(if dim { NEUTRAL_600() } else { MUTED_FG() }).into())
+                .colors(move |c| c.text = rgb(if dim { dimmed() } else { MUTED_FG() }).into())
                 .metrics(|m| {
                     m.padding_x = px(12.);
                     m.weight = FontWeight::NORMAL;
                 });
             if *server {
-                heading = heading.leading(icon("server", 13., rgb(if dim { NEUTRAL_600() } else { MUTED_FG() })));
+                heading = heading.leading(icon("server", 13., rgb(if dim { dimmed() } else { MUTED_FG() })));
             }
             if let Some(right) = right {
                 heading = heading.trailing(div().text_color(MUTED_FG()).child(right.clone()));
@@ -1703,7 +1710,7 @@ fn render_row(
             // A long path loses the folders it is in first: the folder's own name stays.
             let title = text_13(div().flex().min_w_0().text_color(FOREGROUND()), *mono)
                 .when_some(pre.clone(), |b, pre| {
-                    b.child(div().min_w_0().truncate().text_color(MUTED_FG()).child(pre))
+                    b.child(div().min_w_0().truncate().text_color(MUTED_ON_GRAY()).child(pre))
                 })
                 .child(
                     div()
@@ -1720,7 +1727,7 @@ fn render_row(
                 .colors(|c| {
                     c.title = FOREGROUND().into();
                     c.title_selected = FOREGROUND().into();
-                    c.description = MUTED_FG().into();
+                    c.description = MUTED_ON_GRAY().into();
                 })
                 .metrics(|m| {
                     m.padding_x = px(12.);
@@ -1743,7 +1750,7 @@ fn render_row(
                 );
             }
             if let Some(right) = right {
-                line = line.trailing(div().tw_text_xs().text_color(MUTED_FG()).child(right.clone()));
+                line = line.trailing(div().tw_text_xs().text_color(MUTED_ON_GRAY()).child(right.clone()));
             }
             if let Some(action) = action.clone() {
                 let root = cx.entity().downgrade();
@@ -1837,7 +1844,7 @@ fn render_row(
                         .items_center()
                         .justify_center()
                         .rounded(px(RADIUS_LG))
-                        .bg(SURFACE_RAISED())
+                        .bg(HIGHLIGHT())
                         .child(mark),
                 )
                 .child(text_13(div().flex_1().min_w_0().truncate(), *mono).child(label.clone()))
@@ -1876,7 +1883,7 @@ fn render_row(
             let (edge, ground, text) = match tone {
                 Tone::Red => (alpha(rgb(RED_400), 0x4d), alpha(rgb(RED_400), 0x1a), rgb(RED_300)),
                 Tone::Amber => (alpha(rgb(AMBER), 0x4d), alpha(rgb(AMBER), 0x1a), rgb(AMBER_300)),
-                Tone::Plain => (border(), SURFACE_RAISED(), FOREGROUND()),
+                Tone::Plain => (border(), HIGHLIGHT(), FOREGROUND()),
             };
             let plain = *tone == Tone::Plain;
             let key = key.clone();
@@ -1900,7 +1907,7 @@ fn render_row(
                     div()
                         .tw_text_xs()
                         .when(*mono, |b| b.font_family(MONO))
-                        .when(!*mono || plain, |b| b.text_color(MUTED_FG()))
+                        .when(!*mono || plain, |b| b.text_color(MUTED_ON_GRAY()))
                         .child(line.clone())
                 }))
                 .into_any_element()

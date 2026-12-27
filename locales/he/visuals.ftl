@@ -96,6 +96,7 @@ visuals-candles-all = הכול
 visuals-candles-zoom = גלילה להגדלה
 visuals-candles-pan = גרירה להזזה
 visuals-candles-reset = לחיצה כפולה לאיפוס
+visuals-candles-reset-zoom = איפוס ההגדלה
 
 ## Under the table of a chart (src/reply_visual/table.rs)
 

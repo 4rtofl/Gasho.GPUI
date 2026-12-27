@@ -57,7 +57,6 @@ tabs-home = الرئيسية
 tabs-session-account = حساب هذه الجلسة (ليس الافتراضي)
 # { $model }: the model asked for through an API key.
 tabs-session-api = اتصال API لهذه الجلسة ({ $model })
-tabs-waiting = بانتظارك
 tabs-files = الملفات
 tabs-files-tip = فتح الملفات في مجلد هذه الجلسة
 # { $ago }: how long ago, such as 3 hours ago.

@@ -65,6 +65,8 @@ plugins-may-github-write = GitHub に書き込む
 plugins-may-files-read = リポジトリのファイルを読む
 plugins-may-session-read = セッションの会話を読む
 plugins-may-session-ask = セッションの写しに質問する
+# { $name }: plugins-may-process. { $commands }: the commands it may run, with common-dot between them.
+plugins-may-process-only = { $name }（{ $commands }）
 # { $permissions }: the texts above, with common-comma between them.
 plugins-permissions = 権限：{ $permissions }
 
@@ -72,6 +74,9 @@ plugins-permissions = 権限：{ $permissions }
 
 plugins-not-running = working server で動かせていません。
 plugins-old-daemon = gasho-daemon が古い working server があります。
+# Before one, or all of them, are updated. { $servers }: working servers. { $plugins }: the plugins’ names.
+plugins-old-daemons = { $servers } の gasho-daemon は古いので、このバージョンは、そこでは動きません。先に gasho-daemon を更新してください。
+plugins-old-daemons-of-all = { $servers } の gasho-daemon は古いので、次のプラグインの新しいバージョンは、そこでは動きません：{ $plugins }。先に gasho-daemon を更新してください。
 plugins-not-in-catalog = GashoPlugins の一覧にありません。
 plugins-absorbed = Gasho の本体に取り込みました。外してください。
 plugins-two-themes = テーマが2つ以上有効です。当てているのは { $theme } です。使わないテーマを無効にしてください。
@@ -81,6 +86,7 @@ plugins-needs-api = この Gasho では使えません（プラグインの API 
 plugins-disabled = 無効にしています。
 plugins-in-development = 開発中（リンクで入れたもの）
 plugins-web-part = 画面に足す部分は、Gasho のデスクトップ版では動きません（ブラウザーの Gasho で使えます）。
+plugins-component-views = 画面に足す部分は、この Gasho では動きません（Gasho Canary で使えます）。
 
 ## Its detail
 
@@ -161,7 +167,6 @@ plugins-part-stopped = プラグインが止まりました。
 # The app itself failed at running it.
 plugins-part-panicked = プラグインを動かす所で問題が起きたので止めました。
 plugins-part-failed = 処理に失敗しました。詳しくは、Gasho のログを見てください。
-plugins-component-not-started = component を始められませんでした：{ $error }
 plugins-component-wrong-shape = component の形が違います：{ $error }
 plugins-component-too-large = component が大きすぎます（{ $size } バイト）。
 plugins-component-unread = component を読めませんでした：{ $error }
@@ -177,6 +182,9 @@ plugins-view-missing = この view はありません。開き直してくださ
 plugins-view-unknown-part = この部品は、この版の Gasho では出せません
 plugins-view-bad-tree = 画面の木の形が正しくありません。
 plugins-view-no-part = この画面を出せる部分が、いま動いていません。
+plugins-view-starting = 起動しています…
+plugins-view-old-daemon = この working server の gasho-daemon は古いので、このプラグインを動かせません。gasho-daemon を更新してください。
+plugins-view-part-failed = プラグインを動かせませんでした。
 plugins-view-server-missing = この画面の working server が見つかりません。
 plugins-view-server-offline = { $server } につながっていないので、この画面を出せません。
 # { $why }: one of the two after it, plugins-state-off and the others like it, or what failed.
@@ -185,5 +193,55 @@ plugins-view-why-old = 画面を出せない版が動いています
 plugins-view-why-not-there = 入っていません
 plugins-view-too-many = 開いているプラグインの画面が多すぎます。ほかの画面を閉じてください。
 plugins-view-timed-out = 時間がかかりすぎたので止めました。
-# In a view, where a session's terminal, its conversation or its row is to be. { $id }: the session's.
-plugins-view-session = セッション { $id }
+# What was done in a view, and is not told to its part. { $why }: one of the texts here, as a sentence.
+plugins-view-offline = working server がオフラインです。つながると、続きから使えます。
+plugins-view-still-loading = 画面を読み込んでいます。少し待って、もう一度押してください。
+plugins-view-not-sent-why = 送れませんでした。{ $why }
+plugins-view-hub-lost-unsent = Gasho サーバーとの接続が切れたので、送れませんでした。
+plugins-view-server-lost = working server との接続が切れたので、結果が分かりません。
+plugins-view-server-lost-unsent = working server との接続が切れたので、送れませんでした。
+plugins-view-part-lost = プラグインが止まったので、結果が分かりません。
+plugins-view-part-lost-unsent = プラグインが止まったので、送れませんでした。
+plugins-view-no-terminal = このセッションのターミナルは開いていません。
+# Under a field of numbers.
+plugins-number-between = { $min } から { $max } までの数にしてください。
+plugins-number-at-least = { $min } 以上の数にしてください。
+plugins-number-at-most = { $max } 以下の数にしてください。
+# The parts of a view.
+plugins-view-board-keys = 矢印キーで動かし、Enter で置きます。Esc で戻します。
+plugins-view-menu = メニュー
+plugins-view-details = くわしく
+plugins-view-pick = 選ぶ
+plugins-view-choose = 選んでください
+plugins-view-option = { $option }（{ $hint }）
+plugins-view-remove = { $name } を外す
+plugins-view-lines-before = 前の { $count } 行を表示
+plugins-view-lines-after = 残り { $count } 行を表示
+plugins-view-bad-image = 読めない形です
+# The list to pick from, under a button of a view.
+plugins-view-filter = 絞り込む
+plugins-view-create = 「{ $name }」を作る
+plugins-view-picker-loading = 読んでいます…
+plugins-view-picker-none = 見つかりません。
+plugins-view-picker-more = ほかにもあります。名前の続きを入力してください。
+plugins-view-picker-apply = 反映する
+# The sessions, worktrees and conversations in a view.
+plugins-view-unknown-server = working server { $server } のことが分かりません。
+plugins-view-no-session = このセッション（{ $id }）は見つかりません。終了したか、working server の gasho-daemon が接続していません。
+plugins-view-no-worktree = このワークツリー（{ $path }）は見つかりません。
+plugins-view-one-talk = 1 つの画面に出せる会話は 1 つだけです。
+plugins-view-not-managed = このセッションは Gasho から起動したものではないので、表示しません。
+plugins-view-may-not-send = { $plugin } には、セッションに発言を送る権限がありません（gasho-plugin.json の permissions）。
+plugins-view-talk-unread = 会話を読めませんでした: { $why }
+plugins-view-talk-waits = 確認を待っています。セッションの画面で答えてください。
+plugins-view-talk-works = 作業中…
+# In place of what was to be opened: the plugin has none such.
+plugins-no-page = このページはありません。
+plugins-no-panel = このパネルはありません。
+plugins-no-settings = 設定の画面はありません。
+plugins-no-tile = このタイルはありません。
+plugins-no-view = この画面はありません。
+plugins-not-on-server = このプラグインは、Gasho サーバーに入っていません。
+# At the top or the bottom of the screen. { $why }: what the plugin or the Gasho server says.
+plugins-says = { $plugin }：{ $why }
+plugins-list-not-moved = 「{ $session }」を移せませんでした（{ $why }）。

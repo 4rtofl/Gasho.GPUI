@@ -42,7 +42,7 @@ conversation-copied = הועתק
 
 ## Reading the conversation (src/ui/session_pages.rs too)
 
-conversation-offline = שרת העבודה לא מחובר, ולכן לא ניתן לטעון את השיחה. היא תיטען אחרי שהוא יתחבר.
+conversation-offline = שרת העבודה "{ $server }" לא מחובר. ההמשך ייטען אחרי שהוא יתחבר.
 conversation-not-loaded = טעינת השיחה נכשלה: { $error }
 conversation-empty = אין עדיין הודעות
 conversation-loading-older = טוען הודעות קודמות…

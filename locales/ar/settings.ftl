@@ -11,6 +11,8 @@ settings-title = الإعدادات
 settings-none-found = لا توجد إعدادات مطابقة.
 # Over the agents, each with the model and Effort its new sessions start with.
 settings-agents-heading = الإعدادات الافتراضية للجلسات الجديدة
+# The heading over 「既定」 and 「オーケストレーション」.
+settings-agents = الوكلاء
 
 ## 一般
 
@@ -35,8 +37,9 @@ settings-display-words = نص المحادثة حجم النص الخط عيّن
 
 settings-theme = السمة
 settings-theme-description = ألوان الشاشة بأكملها. إلى أن تختار سمة، تُستخدم ألوان المكوّن الإضافي للسمات المفعّل لديك. هذا الإعداد لهذا الجهاز فقط.
-# Gasho's own theme. The others go by their names, the same in every language.
+# Gasho's own themes. The others go by their names, the same in every language.
 settings-theme-gasho = { "\u200F" }Gasho (الافتراضية)
+settings-theme-light = فاتحة
 settings-theme-not-saved = تعذّر حفظ السمة. { $error }
 # On the card of a theme plugin, on the plugins screen.
 settings-theme-plugin-note = يمكنك اختيار السمة في الإعدادات، ضمن «العرض».
@@ -110,11 +113,21 @@ settings-no-effort = بلا Effort
 settings-claude-words = الوكيل الافتراضي النموذج الافتراضي Effort الافتراضي Opus Fable Sonnet Haiku
 settings-agent-words = الوكيل الافتراضي النموذج Effort
 settings-qwen-words = الوكيل الافتراضي النموذج Effort بلا تفكير
+# Of 「既定」, which has all of the agents' in one category.
+settings-defaults-words = الوكيل الافتراضي النموذج Effort الأسعار
 
 settings-default-agent = تعيينه وكيلًا افتراضيًا
 # 「＋」 is the button that starts a session.
 settings-default-agent-claude = يبدأ الزر «+» جلسة Claude Code. ويتعطّل هذا الخيار عند تعيين وكيل آخر افتراضيًا. هذا الإعداد موحّد على كل الأجهزة.
 settings-default-agent-other = يبدأ الزر «+» جلسة { $agent }، أو جلسة Claude Code على خادم عمل لا يمكنه استخدام { $agent }. عطّل هذا الخيار للعودة إلى Claude Code. هذا الإعداد موحّد على كل الأجهزة.
+# Of the settings in a window of their own, where the agents' defaults are in one category.
+settings-defaults-agent = الوكيل الافتراضي
+settings-defaults-agent-description = الوكيل الذي يبدأه الزر «+». إذا لم يكن الوكيل الذي تختاره متاحًا على خادم عمل، تبدأ هناك جلسة Claude Code. هذا الإعداد موحّد على كل الأجهزة.
+settings-defaults-claude-description = النموذج ومستوى Effort لجلسات Claude Code الجديدة، سواء بدأت من الشاشة أو من مكوّن إضافي أو عبر gasho-daemon session launch. إذا لم يكن المستوى متوفرًا في النموذج، تبدأ الجلسة بأقرب مستوى متوفر فيه. بعد بدء الجلسة، يمكنك تبديلهما من مربع الرسالة. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها. وهو موحّد على كل الأجهزة.
+settings-defaults-pick-model = اختيار نموذج
+settings-defaults-models = نماذج { $agent }
+settings-defaults-price = الإدخال { "\u2066" }${ $input }{ "\u2069" } · الإخراج { "\u2066" }${ $output }{ "\u2069" }
+settings-defaults-model-missing = { "\u200F" }{ $model }: { $why }.
 
 settings-claude-model-description = نموذج جلسات Claude Code الجديدة، سواء بدأت من الشاشة أو من مكوّن إضافي أو عبر gasho-daemon session launch. بعد بدء الجلسة، يمكنك تبديل نموذجها من مربع الرسالة. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها. وهو موحّد على كل الأجهزة.
 settings-claude-effort-description = مستوى Effort لجلسات Claude Code الجديدة. إذا لم يكن المستوى متوفرًا في النموذج، تبدأ الجلسة بأقرب مستوى متوفر فيه. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها. وهو موحّد على كل الأجهزة.
@@ -231,6 +244,8 @@ settings-move-down = نقل إلى الأسفل
 settings-plugins = المكوّنات الإضافية
 # What 「設定を探す」 finds 「プラグイン」 by, besides the plugins' names and their settings', never shown.
 settings-plugins-words = إعدادات المكوّنات الإضافية
+# Of 「オーケストレーション」.
+settings-orchestration-words = المنسّق الأدوار النماذج المرشّحون Effort إضافة دور استخدام قليل الحدود نقاط قوة النماذج استعادة الإعدادات الافتراضية
 
 ## バージョン
 

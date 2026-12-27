@@ -65,6 +65,15 @@ composer-unsent = החיבור נותק, וייתכן שההנחיה האחרו�
 # After it, the button that does so.
 composer-unsent-put-back = החזרה לתיבת ההודעה
 composer-unsent-put-back-of = החזרה לתיבת ההודעה (עוד { $count })
+# After /model, /effort, /ultracode or /fast, where there is none to switch.
+composer-session-no-model = לא ניתן להחליף מודל בסשן הזה.
+composer-session-no-effort = לא ניתן לשנות את ה-Effort בסשן הזה.
+composer-session-no-ultracode = לא ניתן להשתמש ב-Ultracode בסשן הזה.
+composer-session-no-fast = לא ניתן להשתמש ב-Fast בסשן הזה.
+composer-model-no-model = לא ניתן לעבור מהמודל הנוכחי למודל אחר.
+composer-model-no-effort = לא ניתן לשנות את ה-Effort במודל הנוכחי.
+composer-model-no-ultracode = לא ניתן להשתמש ב-Ultracode במודל הנוכחי.
+composer-model-no-fast = לא ניתן להשתמש ב-Fast במודל הנוכחי.
 
 ## Attachments (src/attachment.rs)
 
@@ -113,8 +122,23 @@ composer-waiting-to-join = תצטרף לעבודה על ההנחיה הקודמ�
 composer-schedule = תזמון הודעה
 # { $date }: a month and a day (time-month-day). This is the { $time } of the texts below.
 composer-schedule-at = { $date } בשעה { "\u2066" }{ $hour }:{ $minute }{ "\u2069" }
-composer-schedule-sends = תישלח ב-{ $time }
-composer-schedule-sends-note = תישלח ב-{ $time }, גם אם Gasho יהיה סגור.
+# A message kept: { $left } is how long until it goes, one of the texts after it.
+composer-schedule-sending = תישלח ב-{ $time } ({ $left })
+composer-schedule-soon = בעוד רגע
+composer-schedule-in-minutes = בעוד { $count } דק׳
+composer-schedule-in-hours = בעוד { $count } שע׳
+composer-schedule-in-hours-minutes = בעוד { $hours } שע׳ { $minutes } דק׳
+composer-schedule-in-days = { $count ->
+    [one] בעוד יום
+    [two] בעוד יומיים
+   *[other] בעוד { $count } ימים
+}
+composer-schedule-in-days-hours = { $days ->
+    [one] בעוד יום ו-{ $hours } שע׳
+    [two] בעוד יומיים ו-{ $hours } שע׳
+   *[other] בעוד { $days } ימים ו-{ $hours } שע׳
+}
+composer-schedule-sends-note = { $sending }, גם אם Gasho יהיה סגור.
 composer-schedule-failed = שליחת ההודעה שתוזמנה ל-{ $time } נכשלה
 composer-schedule-change = שינוי
 composer-schedule-cancel = ביטול
@@ -140,7 +164,6 @@ composer-heading-of-turn = סבב { $turn } · { $heading }
 composer-next-if-stopped = אם עוצרים בלי לענות, ההנחיה הראשונה ששלחת תהיה הבאה בתור
 composer-next-if-denied = אם דוחים, ההנחיה הראשונה ששלחת תהיה הבאה בתור
 # Shows the message box in the card’s place.
-composer-write-instead = כתיבת הנחיה
 
 ## A permission request
 

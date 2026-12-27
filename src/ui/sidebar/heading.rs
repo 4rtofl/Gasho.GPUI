@@ -9,13 +9,12 @@
 //! that takes it off its working server. Folded to icons, a folded category is one icon that opens the sidebar with it
 //! unfolded, and an unfolded one is a line above its rows.
 
-use std::borrow::Cow;
-
-use crate::ui::theme::rgb;
+use crate::ui::theme::{Shade, rgb};
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, SharedString, div,
     prelude::*, px,
 };
+use std::borrow::Cow;
 
 use gasho_gpui::i18n;
 use gasho_gpui::launch::{Launch, LaunchFlow, launch_account, launch_agent, launch_menu, launch_title};
@@ -28,13 +27,13 @@ use super::super::anim::{self, GroupHoverExt, HoverColors, HoverColorsExt, Turn}
 use super::super::dialogs::{Dialog, Menu, RepoUnregister};
 use super::super::icons::icon;
 use super::super::tab_stops::{KeyedExt, act};
-use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, TwText, alpha};
-use super::super::{LaunchPlacement, Live, Root, Screen, SidebarState, tooltip, touch};
+use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, SUBTLE_ON_GRAY, TwText, alpha};
+use super::super::{LaunchPlacement, Live, Root, Screen, SidebarState, tooltip, touch, trial};
 use super::sorting::SortList;
 use super::{Look, item_row, slot};
 
 /// gasho-web's `text-neutral-300` of a heading's count.
-const COUNT_TEXT: u32 = 0xd4d4d4;
+const COUNT_TEXT: Shade = Shade::new(0xd4d4d4, 0x404040);
 
 /// A session a category's 「＋」 started, until its answer comes (gasho-web's `launchingIn`).
 pub struct Launching {
@@ -170,7 +169,7 @@ pub(super) fn render(
                             .min_w_0()
                             .flex_shrink(2.)
                             .truncate()
-                            .text_color(SUBTLE_FG())
+                            .text_color(SUBTLE_ON_GRAY())
                             .child(description),
                     )
                 })
@@ -285,7 +284,7 @@ fn launch_button(
     };
     let (key, menu_key, by_key) = (target.key.clone(), target.key.clone(), target.key.clone());
     let stop = state.stops.stop_in(id.clone(), &state.list_scroll, cx);
-    let has_menu = !launch_menu(machine).is_empty();
+    let has_menu = !launch_menu(machine).is_empty() || trial::launch_menu_action(machine, &target.key).is_some();
     Some(
         div()
             .debug_selector({
@@ -412,6 +411,7 @@ impl Root {
             name: None,
             agent: Some(agent.to_owned()),
             account: launch_account(machine, agent, account.as_deref()),
+            orchestration: None,
         };
         let key = target.key.clone();
         match live.send(&launch.message(&request_id, false, &live.machines)) {

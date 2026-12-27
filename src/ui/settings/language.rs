@@ -25,13 +25,13 @@ use super::super::scrollbar::ScrollbarsExt;
 use super::super::search_bar::{BarShape, shaped_search_bar};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
-    BACKGROUND, EMERALD_300, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, SURFACE,
-    TwText, alpha, border, input_border, rgb,
+    BACKGROUND, EMERALD_300, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL,
+    SURFACE, TwText, alpha, border, input_border, rgb,
 };
 use super::super::touch::ScrollsDown as _;
-use super::super::{Root, Route, Screen};
+use super::super::{Root, Screen, trial};
 use super::nav::{Category, categories, matches_query};
-use super::{Page, body_width, card, error, notes};
+use super::{Page, card, error, modal, notes};
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
@@ -132,7 +132,7 @@ pub(in crate::ui) fn words() -> String {
 
 /// The card, under 「テーマ」 in 「表示」.
 pub(in crate::ui) fn language_card(page: &Page, cx: &Context<Root>) -> Div {
-    let beside = body_width(page) >= BESIDE;
+    let beside = modal::section_width(page) >= BESIDE;
     let body = if beside {
         div().flex().gap_4().h(px(HEIGHT))
     } else {
@@ -158,7 +158,8 @@ pub(in crate::ui) fn language_card(page: &Page, cx: &Context<Root>) -> Div {
 fn languages(page: &Page, beside: bool, cx: &Context<Root>) -> Div {
     let picker = page.language;
     let rows = picker.rows(cx);
-    let focus = page.settings.stops.get("language-list", cx);
+    let stop = (page.settings.stops).stop_in("language-list", &page.settings.scroll, cx);
+    let focus = stop.focus.clone();
     let height = ROW * (rows.len() as f32).clamp(1., ROWS_OVER);
     let none_found = rows.is_empty();
     let search = shaped_search_bar(
@@ -172,8 +173,7 @@ fn languages(page: &Page, beside: bool, cx: &Context<Root>) -> Div {
             cx.notify();
         }),
     );
-    let list = div()
-        .id("language-list")
+    let list = (stop.drawn(div().id("language-list")))
         .debug_selector(|| "language-list".into())
         .role(Role::RadioGroup)
         .aria_label(SharedString::from(i18n::text("language")))
@@ -260,7 +260,7 @@ fn language_row(
                         .text_size(px(11.))
                         .line_height(px(16.))
                         .truncate()
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(SharedString::from(picker.language_of(row).name_in(i18n::in_use()))),
                 ),
         )
@@ -281,6 +281,7 @@ fn looked_at(page: &Page, beside: bool, cx: &Context<Root>) -> Div {
     let picker = page.language;
     let language = picker.language_of(picker.looked);
     let set = picker.looked == picker.picked;
+    let stop = (page.settings.stops).stop_in("language-use", &page.settings.scroll, cx);
     let button = div()
         .id("language-use")
         .debug_selector(|| "language-use".into())
@@ -296,7 +297,7 @@ fn looked_at(page: &Page, beside: bool, cx: &Context<Root>) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .map(|b| {
             if set {
-                b.bg(alpha(FOREGROUND(), 0x14)).text_color(MUTED_FG())
+                b.bg(alpha(FOREGROUND(), 0x14)).text_color(MUTED_ON_GRAY())
             } else {
                 b.bg(PRIMARY()).text_color(PRIMARY_FG()).cursor_pointer()
             }
@@ -340,8 +341,8 @@ fn looked_at(page: &Page, beside: bool, cx: &Context<Root>) -> Div {
         )
         .child(picture(language).when_else(beside, |b| b.flex_1().min_h_0(), |b| b.flex_none().h(px(PICTURE_UNDER))))
         .child(pressable(
-            button,
-            &page.settings.stops.get("language-use", cx),
+            stop.drawn(button),
+            &stop.focus,
             BUTTON_KEYS,
             (!set).then(|| act(cx, |this, window, cx| this.use_looked_language(window, cx))),
         ))
@@ -460,11 +461,11 @@ pub(in crate::ui) fn field(root: &Root) -> Option<&Entity<TextInput>> {
     let Screen::Connected(live) = &root.screen else {
         return None;
     };
-    if !matches!(live.route, Route::Settings) {
+    if !trial::settings_shown(root) {
         return None;
     }
     let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
-    let shown = root.settings.nav.shown(&rows, root.sidebar.narrow)?;
+    let shown = root.settings.nav.shown(&rows, trial::settings_narrow(&root.sidebar))?;
     (shown.id == Category::Display).then_some(&root.language.search)
 }
 

@@ -11,6 +11,8 @@ settings-title = הגדרות
 settings-none-found = לא נמצאו הגדרות תואמות.
 # Over the agents, each with the model and Effort its new sessions start with.
 settings-agents-heading = ברירות מחדל לסשנים חדשים
+# The heading over 「既定」 and 「オーケストレーション」.
+settings-agents = סוכנים
 
 ## 一般
 
@@ -35,8 +37,9 @@ settings-display-words = גודל הטקסט בשיחה גופן דוגמה אי
 
 settings-theme = ערכת נושא
 settings-theme-description = הצבעים של המסך כולו. עד שבוחרים ערכת נושא, הצבעים הם של תוסף ערכת הנושא המופעל. ההגדרה הזאת חלה רק במכשיר הזה.
-# Gasho's own theme. The others go by their names, the same in every language.
+# Gasho's own themes. The others go by their names, the same in every language.
 settings-theme-gasho = { "\u200F" }Gasho (ברירת המחדל)
+settings-theme-light = בהירה
 settings-theme-not-saved = שמירת ערכת הנושא נכשלה. { $error }
 # On the card of a theme plugin, on the plugins screen.
 settings-theme-plugin-note = אפשר לבחור ערכת נושא בהגדרות, תחת "תצוגה".
@@ -108,11 +111,21 @@ settings-no-effort = ללא Effort
 settings-claude-words = סוכן ברירת המחדל מודל ברירת המחדל Effort Opus Fable Sonnet Haiku
 settings-agent-words = סוכן ברירת המחדל מודל Effort
 settings-qwen-words = סוכן ברירת המחדל מודל Effort ללא חשיבה
+# Of 「既定」, which has all of the agents' in one category.
+settings-defaults-words = סוכן ברירת המחדל מודל Effort מחירים
 
 settings-default-agent = הגדרה כסוכן ברירת המחדל
 # 「＋」 is the button that starts a session.
 settings-default-agent-claude = הלחצן "+" מתחיל סשן של Claude Code. ההגדרה הזאת נכבית כשסוכן אחר מוגדר כברירת המחדל. ההגדרה זהה בכל המכשירים.
 settings-default-agent-other = הלחצן "+" מתחיל סשן של { $agent }, או של Claude Code בשרת עבודה שלא יכול להשתמש ב-{ $agent }. כיבוי ההגדרה מחזיר את Claude Code כברירת המחדל. ההגדרה זהה בכל המכשירים.
+# Of the settings in a window of their own, where the agents' defaults are in one category.
+settings-defaults-agent = סוכן ברירת המחדל
+settings-defaults-agent-description = הסוכן שהלחצן "+" מתחיל. בשרת עבודה שלא יכול להשתמש בסוכן שנבחר, מתחיל Claude Code. ההגדרה זהה בכל המכשירים.
+settings-defaults-claude-description = המודל וה-Effort לסשנים חדשים של Claude Code, שהותחלו מהמסך, מתוסף או באמצעות gasho-daemon session launch. אם ה-Effort לא קיים במודל, הסשן מתחיל עם הקרוב ביותר שיש במודל. אחרי שסשן מתחיל, אפשר להחליף את שניהם בתיבת ההודעה. לא חל על פתיחה מחדש או על פיצול של סשן. ההגדרה זהה בכל המכשירים.
+settings-defaults-pick-model = בחירת מודל
+settings-defaults-models = מודלים של { $agent }
+settings-defaults-price = קלט { "\u2066" }${ $input }{ "\u2069" } · פלט { "\u2066" }${ $output }{ "\u2069" }
+settings-defaults-model-missing = { "\u200F" }{ $model }: { $why }.
 
 settings-claude-model-description = המודל לסשנים חדשים של Claude Code, שהותחלו מהמסך, מתוסף או באמצעות gasho-daemon session launch. אחרי שסשן מתחיל, אפשר להחליף את המודל שלו בתיבת ההודעה. לא חל על פתיחה מחדש או על פיצול של סשן. ההגדרה זהה בכל המכשירים.
 settings-claude-effort-description = ה-Effort לסשנים חדשים של Claude Code. אם הוא לא קיים במודל, הסשן מתחיל עם הקרוב ביותר שיש במודל. לא חל על פתיחה מחדש או על פיצול של סשן. ההגדרה זהה בכל המכשירים.
@@ -221,6 +234,8 @@ settings-move-down = העברה למטה
 settings-plugins = תוספים
 # What 「設定を探す」 finds 「プラグイン」 by, besides the plugins' names and their settings', never shown.
 settings-plugins-words = הגדרות של תוספים
+# Of 「オーケストレーション」.
+settings-orchestration-words = מתזמר תפקידים מודלים מועמדים Effort הוספת תפקיד מעט שימוש מגבלות החוזקות של המודלים איפוס לברירת המחדל
 
 ## バージョン
 
