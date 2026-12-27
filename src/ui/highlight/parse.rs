@@ -222,6 +222,16 @@ pub fn language_of(named: &str) -> &str {
     &named[..end.unwrap_or(named.len())]
 }
 
+/// How many bytes `a` and `b` have in common from their start, and how many from their end after those.
+pub fn alike(a: &str, b: &str) -> (usize, usize) {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let above = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let under = (a[above..].iter().rev().zip(b[above..].iter().rev()))
+        .take_while(|(a, b)| a == b)
+        .count();
+    (above, under)
+}
+
 impl Language {
     /// The syntax `text`, a code in it, is read by.
     fn syntax(&self, text: &str) -> Option<&'static SyntaxReference> {
@@ -416,6 +426,10 @@ impl Colors {
                 ..line
             }));
             self.pieces.extend(pieces);
+        }
+        if text[..same].trim_start().is_empty() {
+            // What it starts with may tell how it is read.
+            self.marks.clear();
         }
         self.read = self.marks.last().map_or(0, |mark| mark.at);
         self.stopped = false;

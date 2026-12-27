@@ -264,7 +264,7 @@ impl BlockColors {
             Some(same) if same.colors.borrow().is_read() => same,
             // Another of the same code may not be read as far as this one was while it was written: out of view on the
             // web, it is not read at all.
-            same => written_on(&mut blocks, lang, text, same.as_deref(), self.frame.get())
+            same => colors_before(&mut blocks, lang, text, same.as_deref(), self.frame.get())
                 .or(same)
                 .unwrap_or_else(|| Coloring::new(Colors::new(Language::Named(lang.to_owned()), text.clone()))),
         };
@@ -308,7 +308,10 @@ impl BlockColors {
 /// line break before it goes with, and what came of the fence before the rest of it. A blank one has none, and does not
 /// tell how a PHP block is to be read yet. Of several, those that go the furthest; with the `same` block there already,
 /// only those that go further than its own.
-fn written_on(
+///
+/// Or, where they go further, those of one all read that most of `text` is of: a part of it changed, as in a file read
+/// again.
+fn colors_before(
     blocks: &mut HashMap<(usize, u64), Block>,
     lang: &str,
     text: &SharedString,
@@ -316,26 +319,45 @@ fn written_on(
     frame: u64,
 ) -> Option<Rc<Coloring>> {
     let own = same.map(|same| same.colors.borrow().colored_to(text.len()));
-    let (_, before) = blocks
-        .iter()
-        .filter_map(|(key, block)| {
-            let colors = block.coloring.colors.borrow();
-            let written = colors.text().trim_end().trim_end_matches(['`', '~']).trim_end();
+    let mut written_on: Option<(usize, (usize, u64))> = None;
+    let mut changed: Option<(usize, usize, (usize, u64))> = None;
+    for (key, block) in blocks.iter() {
+        let colors = block.coloring.colors.borrow();
+        if !matches!(colors.language(), Language::Named(name) if name == lang) {
+            continue;
+        }
+        let written = colors.text().trim_end().trim_end_matches(['`', '~']).trim_end();
+        if !written.is_empty() && text.starts_with(written) {
             let to = colors.colored_to(written.len());
-            let is_before = own.is_none_or(|own| to > own)
-                && !written.is_empty()
-                && text.starts_with(written)
-                && matches!(colors.language(), Language::Named(name) if name == lang);
-            is_before.then_some((to, *key))
-        })
-        .max()?;
-    let block = blocks.get_mut(&before)?;
-    if same.is_none() && block.drawn < frame && !block.coloring.colors.borrow().is_read() {
-        // Not another's: taken as it reads. Begun anew each time more is written, a reading would never end.
-        return blocks.remove(&before).map(|block| block.coloring);
+            if own.is_none_or(|own| to > own) {
+                written_on = written_on.max(Some((to, *key)));
+            }
+        } else if own.is_none() && colors.is_read() {
+            let (above, under) = parse::alike(colors.text(), text);
+            if (above + under) * 2 > text.len() {
+                changed = changed.max(Some((above + under, colors.colored_to(above), *key)));
+            }
+        }
     }
-    block.went_on = true;
-    let colors = block.coloring.colors.borrow().clone();
+    let changed = changed.filter(|(_, to, _)| written_on.is_none_or(|(written_to, _)| *to > written_to));
+    if let Some((_, key)) = written_on
+        && let Some(block) = blocks.get_mut(&key)
+    {
+        block.went_on = true;
+        if changed.is_none() {
+            let copy = Coloring::new(block.coloring.colors.borrow().clone());
+            // One not drawn yet in this frame is taken as it reads: begun anew each time more is written, a reading
+            // would never end. The copy is for where it is drawn still, as in the side panel.
+            let is_taken = own.is_none() && block.drawn < frame && !copy.colors.borrow().is_read();
+            return Some(if is_taken {
+                std::mem::replace(&mut block.coloring, copy)
+            } else {
+                copy
+            });
+        }
+    }
+    let (_, _, key) = changed?;
+    let colors = blocks.get(&key)?.coloring.colors.borrow().clone();
     Some(Coloring::new(colors))
 }
 
