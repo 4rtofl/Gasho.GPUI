@@ -148,6 +148,11 @@ fn know_orders(db: &Connection) -> rusqlite::Result<()> {
     unsafe extern "C" fn asked(_: *mut c_void, db: *mut ffi::sqlite3, _: c_int, name: *const c_char) {
         // SAFETY: SQLite gives the connection that asks, and a name with its end, both there until this returns.
         let (db, name) = unsafe { (Connection::from_handle(db), CStr::from_ptr(name)) };
+        // Its own, which it has for UTF-8 alone: left without an answer, it takes these for the other encodings too.
+        let is = |own: &str| name.to_bytes().eq_ignore_ascii_case(own.as_bytes());
+        if is("NOCASE") || is("RTRIM") {
+            return;
+        }
         // Where it fails, SQLite does not know the order, and says so of what is read in it.
         let _ = db.and_then(|db| db.create_collation(name, |one, other| one.cmp(other)));
     }
