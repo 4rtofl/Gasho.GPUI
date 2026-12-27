@@ -211,6 +211,57 @@ mod tests {
         assert!(drawn(deck(), &fonts).unwrap().starts_with(b"%PDF"));
     }
 
+    /// `font` with an axis for its weight, on which what is drawn in it is at `its`, from `least` to `most`.
+    fn of_weights(font: &[u8], [least, its, most]: [u32; 3]) -> Vec<u8> {
+        // The table comes after the others, which are 16 further on for one more in the list of them.
+        let at = (font.len() + 16).next_multiple_of(4);
+        let mut axis = [1u16, 0, 16, 2, 1, 20, 0, 8].map(u16::to_be_bytes).concat();
+        axis.extend(b"wght");
+        axis.extend([least, its, most].map(|weight| (weight << 16).to_be_bytes()).concat());
+        axis.extend([0, 0, 1, 0]);
+        let tables = &font[12..12 + 16 * usize::from(font[5])];
+        let mut list: Vec<Vec<u8>> = (tables.chunks(16))
+            .map(|table| {
+                let place = u32::from_be_bytes([table[8], table[9], table[10], table[11]]) + 16;
+                [&table[..8], &place.to_be_bytes(), &table[12..]].concat()
+            })
+            .collect();
+        let place = [at, axis.len()].map(|number| (number as u32).to_be_bytes()).concat();
+        list.push([&b"fvar"[..], &[0; 4], &place].concat());
+        // By their names, as they are looked for.
+        list.sort();
+        let mut of_weights = [&font[..12], &list.concat(), &font[12 + tables.len()..]].concat();
+        of_weights[5] += 1;
+        of_weights.resize(at, 0);
+        of_weights.extend(axis);
+        of_weights
+    }
+
+    // The Noto Sans JP of Windows 11 and of Google Fonts is the thinnest where no weight is asked for.
+    #[test]
+    fn text_that_is_not_bold_is_drawn_in_the_regular_of_a_font_of_many_weights() {
+        let [font, _] = office::last_resort();
+        let names = |weights: [u32; 3]| -> BTreeSet<String> {
+            let font = of_weights(&font, weights);
+            let deck = Presentation::from_bytes(include_bytes!("../../../tests/fixtures/slides/deck.pptx")).unwrap();
+            // 「」 is what the theme of this file asks for its Japanese.
+            let pdf = deck.to_pdf_deterministic_with_fonts(&[("", font.as_slice())]).unwrap();
+            let in_name = |character: char| character.is_ascii_alphanumeric() || character == '-';
+            (String::from_utf8_lossy(&pdf).split("/BaseFont /").skip(1))
+                .map(|name| name.chars().take_while(|character| in_name(*character)).collect())
+                .collect()
+        };
+        // The name of a font in the PDF ends with its weight, where that is not the font's own.
+        let (own, regular) = ("ArialUnicodeMS", "ArialUnicodeMS-wght400");
+        let thin = names([100, 100, 900]);
+        assert!(thin.contains(regular) && !thin.contains(own), "{thin:?}");
+        // The last is on a scale of its own, as the Skia of macOS, whose regular is 1.
+        for weights in [[100, 400, 900], [1, 2, 3]] {
+            let names = names(weights);
+            assert!(names.contains(own), "{weights:?}: {names:?}");
+        }
+    }
+
     #[test]
     fn a_font_is_taken_without_the_others_in_its_file() {
         let mut file = [&b"ttcf"[..], &[0, 1, 0, 0], &[0, 0, 0, 2], &[0; 8]].concat();
