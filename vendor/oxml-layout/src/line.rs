@@ -888,7 +888,9 @@ impl LineState {
     /// number goes. Past the last explicit stop the tab takes the next
     /// multiple of the default interval.
     fn next_tab(&self, params: &LineBreakParams) -> ResolvedTab {
-        let x = self.start + self.width;
+        // A text at a stop can be a little before it, for its place is a sum.
+        // That stop would be the next one again, however many tabs there are.
+        let x = self.start + self.width + 0.01;
         let line_end = self.start + self.available;
         let margin = params.available_width;
         let hanging = (params.ind_hanging > 0.0).then_some(TabStop {

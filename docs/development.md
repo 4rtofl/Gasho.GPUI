@@ -119,6 +119,6 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
   - `src/font.rs` の `face_style_adjustment`：可変の書体の太字でない文字を、書体の既定の太さでなく標準の太さ（400）で描きます（Noto Sans JP の既定は、いちばん細い 100）
   - 文の書体に無い字を描く書体の選び方（`src/font.rs` の `resolve_font_for_text`・`font_for_multilingual_span`・`font_covering`・`uncovered`・`BROAD_COVERAGE_FAMILIES`）：元のままだと、「①AWS」の「①」のように書体に無い字が 1 つあるだけで、隣の英字まで別の書体になります。写しでは、無い字だけを別の書体で描きます。その書体は、その資料の東アジアの書体、アプリの書体（Gen Interface JP）、ほかの書体の順に探し、無い字を全部持つものがあれば、それで揃えます。文の書体が端末に無く、代わりの書体に「ế」のような英字と並ぶ文字が無いときと、幅の合う代わりの書体が決まっていないときは、文の全体を 1 つの書体で描きます。異体字セレクター（人の名前の「葛󠄀」のように、字の形を選ぶ符号）や幅の無い空白のような、何も描かない字は、書体に無くても数えません
   - 両端揃えと均等割り付け（`src/line.rs` の `spread_rich_text`）：rpptx は、日本語やアラビア文字のある段落と、文の向きを指定した段落を左に寄せて描くので、行の字の間を広げます
-  - タブ（`src/font.rs` の `shape_multilingual_with_levels` と、`src/line.rs` の `break_multilingual_into_lines`）：元のままだと □ が出ます。写しでは、後ろの文字を、既定の間隔（`defTabSz`。無ければ 1 インチ）ごとの位置に置き、下線や蛍光ペンもそこまで引きます。間隔は、`src/ui/file_viewer/powerpoint/rewrites.rs` が、タブの後ろに、描かれない数字（U+E0030〜U+E0039）で書いて渡します
+  - タブ（`src/font.rs` の `shape_multilingual_with_levels` と、`src/line.rs` の `break_multilingual_into_lines`）：元のままだと □ が出ます。写しでは、後ろの文字を、既定の間隔（`defTabSz`。無ければ 1 インチ）ごとの位置に置き、下線や蛍光ペンもそこまで引きます。間隔は、`src/ui/file_viewer/powerpoint/rewrites.rs` が、タブの後ろに、描かれない数字（U+E0030〜U+E0039）で書いて渡します。`next_tab` では、計算の誤差で、続けて打ったタブが同じ位置から進まなくなるのを防ぎます
   - タブだけの行の高さと、その下線の位置（`src/line.rs` の `break_multilingual_into_lines`）：文字のある行と同じにします
 - rpptx を上げるときは、同じ版の `oxml-layout` で写しを作り直します。どれも要らない `oxml-layout` が出たら、写しと `[patch.crates-io]` を消します
