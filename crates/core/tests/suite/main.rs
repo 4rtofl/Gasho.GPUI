@@ -23,6 +23,7 @@ mod file_router;
 mod folders;
 mod github_refs;
 mod graph_layout;
+mod home_ui_state;
 mod http;
 mod hub;
 mod i18n;
