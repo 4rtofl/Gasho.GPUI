@@ -8,7 +8,7 @@
 
 #![cfg(feature = "canary")]
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Cursor, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 
 use serde_json::{Value, json};
@@ -354,7 +354,8 @@ fn japanese_whose_font_is_not_in_the_pdf_is_drawn() {
 fn what_is_in_a_docx_is_drawn_on_pages_in_its_order() {
     let (mut drawer, opened) = Drawer::open_as("docx", include_bytes!("fixtures/word/report.docx"));
     let letter = json!({"width": 612., "height": 792.});
-    assert_eq!(opened, json!({"Ok": [letter, letter]}));
+    assert_eq!(opened, json!({"Made": [letter, letter]}));
+    let made = drawer.answer();
     let first = drawer.pixels(0, 2., [0, 0, 1224, 1584]);
     // Each is in a color of its own, given by its blue, green and red: the rows from the first it is on to the last.
     let rows = |what: &str, color: [u8; 3]| {
@@ -378,6 +379,37 @@ fn what_is_in_a_docx_is_drawn_on_pages_in_its_order() {
     let second = drawer.draw(1, 1., [0, 0, 612, 792]);
     assert!(second.concat().iter().any(|dark| *dark > 128), "the second page");
     drawer.close();
+    // Another process is given what the first made of it.
+    let (mut drawer, opened) = Drawer::open_as("docx", &made);
+    assert_eq!(opened, json!({"Ok": [letter, letter]}));
+    assert!(drawer.draw(1, 1., [0, 0, 612, 792]) == second, "the same page");
+    drawer.close();
+}
+
+// As Word on the web can save one.
+#[test]
+fn a_docx_with_numbers_in_the_names_of_its_parts_is_the_same() {
+    let file = include_bytes!("fixtures/word/report.docx");
+    let mut parts = zip::ZipArchive::new(Cursor::new(&file[..])).unwrap();
+    let mut numbered = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for at in 0..parts.len() {
+        let part = parts.by_index_raw(at).unwrap();
+        let mut name = part.name().unwrap().into_owned();
+        for own in ["document.xml", "styles.xml", "numbering.xml", "settings.xml"] {
+            name = name.replace(own, &own.replace('.', "2."));
+        }
+        numbered.raw_copy_file_rename(part, name).unwrap();
+    }
+    let numbered = numbered.finish().unwrap().into_inner();
+    let [page, same] = [&file[..], &numbered].map(|file| {
+        let (mut drawer, opened) = Drawer::open_as("docx", file);
+        assert_eq!(opened["Made"].as_array().map(Vec::len), Some(2), "{opened}");
+        drawer.answer();
+        let page = drawer.pixels(0, 1., [0, 0, 612, 792]);
+        drawer.close();
+        page
+    });
+    assert!(page == same);
 }
 
 // Conditions 2 and 6. On a machine that has no Japanese font, as Linux in CI, a docx is drawn in the app's own.
@@ -388,7 +420,8 @@ fn japanese_and_a_table_are_drawn_of_a_docx_and_of_a_doc() {
         ("doc", &include_bytes!("fixtures/word/plain.doc")[..]),
     ] {
         let (mut drawer, opened) = Drawer::open_as(format, file);
-        assert_eq!(opened["Ok"].as_array().map(Vec::len), Some(1), "{format}: {opened}");
+        assert_eq!(opened["Made"].as_array().map(Vec::len), Some(1), "{format}: {opened}");
+        drawer.answer();
         let page = drawer.draw(0, 2., [0, 0, 1190, 1584]);
         drawer.close();
         // 日, 本 and 中, each on a line of its own, then the table.
@@ -427,7 +460,9 @@ fn japanese_and_a_table_are_drawn_of_a_docx_and_of_a_doc() {
 // Conditions 3 and 4.
 #[test]
 fn a_word_file_that_does_not_open_is_told_why() {
-    let broken = "ファイルを開けませんでした。Word のファイルとして読めません。壊れている可能性があります。";
+    let broken = "ファイルを開けませんでした。Word のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。";
+    let no_text =
+        "ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。";
     let locked = "パスワードが付いているので、開けません。";
     let docx = include_bytes!("fixtures/word/plain.docx");
     let doc = include_bytes!("fixtures/word/plain.doc");
@@ -443,7 +478,7 @@ fn a_word_file_that_does_not_open_is_told_why() {
         ("doc", b"", broken),
         ("doc", &doc[..1024], broken),
         // It ends before its text does, and after what tells that it is of Word.
-        ("doc", &doc[..15_000], broken),
+        ("doc", &doc[..15_000], no_text),
     ];
     for (format, file, why) in files {
         let (drawer, opened) = Drawer::open_as(format, file);

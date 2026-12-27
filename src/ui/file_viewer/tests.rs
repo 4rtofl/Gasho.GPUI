@@ -340,21 +340,24 @@ fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     assert_eq!(kind("a.7z"), "7Z ファイル");
 }
 
-// Condition 2 of 4rtofl/Gasho.GPUI#726: how it is drawn is tried in `tests/file_viewer.rs`.
-#[test]
-fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
-    let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/plain.doc")).unwrap();
-    let body = super::doc::body(&document);
-    let said: Vec<String> = body
-        .split("</w:p>")
+/// The text of each paragraph of `body` that has any (`doc::body`).
+fn said(body: &str) -> Vec<String> {
+    body.split("</w:p>")
         .map(|paragraph| {
             let parts = paragraph.split('<').filter_map(|part| part.split_once('>'));
             parts.map(|(_, text)| text).collect()
         })
         .filter(|text: &String| !text.is_empty())
-        .collect();
+        .collect()
+}
+
+// Condition 2 of 4rtofl/Gasho.GPUI#726: how it is drawn is tried in `tests/file_viewer.rs`.
+#[test]
+fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
+    let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/plain.doc")).unwrap();
+    let body = super::doc::body(&document);
     assert_eq!(
-        said,
+        said(&body),
         [
             "日",
             "本",
@@ -376,6 +379,264 @@ fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
         1,
         "品目 is over two columns"
     );
+}
+
+#[test]
+fn a_doc_has_its_numbers_its_ruby_its_symbols_and_its_pages_as_word_shows_them() {
+    let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/japanese.doc")).unwrap();
+    let body = super::doc::body(&document);
+    assert_eq!(
+        said(&body),
+        [
+            "①一つめ",
+            "②二つめ",
+            "(ア)一つめ",
+            "(イ)二つめ",
+            "イ.一つめ",
+            "ロ.二つめ",
+            "第九条一つめ",
+            "第十条二つめ",
+            "九、一つめ",
+            "一〇、二つめ",
+            "１．一つめ",
+            "２．二つめ",
+            // 가 and 나, which the app's font does not have.
+            "1.一つめ",
+            "2.二つめ",
+            "イ-1その下",
+            "漢字(かんじ)を読む",
+            "済み",
+            "105H2消した",
+            "次のページ",
+            "章",
+            "次の節",
+        ]
+    );
+    let said = |text: &str| format!("</w:rPr>{}{text}</w:t>", super::doc::TEXT);
+    for part in [
+        r#"<w:sym w:font="Wingdings" w:char="F0FC"/>"#,
+        &format!(r#"<w:vertAlign w:val="superscript"/>{}"#, said("5")),
+        &format!(r#"<w:vertAlign w:val="subscript"/>{}"#, said("2")),
+    ] {
+        assert_eq!(body.matches(part).count(), 1, "{part}");
+    }
+    let struck = body.split("<w:strike/>").nth(1).expect("消した is struck through");
+    assert!(struck[..struck.find("</w:r>").unwrap()].ends_with(&said("消した")));
+    for page in ["次のページ", "章", "次の節"] {
+        let before = &body[..body.find(page).unwrap()];
+        let paragraph = &before[before.rfind("<w:p>").unwrap()..];
+        assert!(
+            paragraph.contains("<w:pageBreakBefore/>"),
+            "{page} is at the top of one"
+        );
+    }
+    assert_eq!(body.matches("<w:pageBreakBefore/>").count(), 3);
+}
+
+/// What Word writes in a doc and LibreOffice, which wrote those of `tests/fixtures/word`, does not.
+mod doc {
+    use docboss_model::{
+        Block, Break, Document, Drawing, Field, GroupMember, Inline, Paragraph, Revision, RevisionKind, Run,
+        RunContent, RunProperties, Section, SectionBreak, Table, TableCell, TableRow,
+    };
+
+    use super::super::doc::body;
+    use super::said;
+
+    fn run(content: RunContent) -> Inline {
+        Inline::Run(Run {
+            content: vec![content],
+            ..Run::default()
+        })
+    }
+
+    fn text(text: &str) -> Inline {
+        run(RunContent::Text(text.into()))
+    }
+
+    fn paragraph(inlines: Vec<Inline>) -> Block {
+        Block::Paragraph(Paragraph {
+            inlines,
+            ..Paragraph::default()
+        })
+    }
+
+    /// The body of a doc of these sections, each on a page of its own.
+    fn body_of(sections: Vec<Vec<Block>>) -> String {
+        let mut document = Document::default();
+        for blocks in sections {
+            let mut section = Section::default();
+            section.properties.start = SectionBreak::NextPage;
+            section.blocks = blocks;
+            document.sections.push(section);
+        }
+        body(&document)
+    }
+
+    /// A table of these rows of cells, each as wide as told and with its text, on columns as wide as `grid`.
+    fn table(grid: &[i32], rows: &[&[(i32, &str)]]) -> Block {
+        let cell = |&(width, said): &(i32, &str)| {
+            let mut cell = TableCell::default();
+            cell.properties.width = Some(width);
+            cell.blocks = vec![paragraph(vec![text(said)])];
+            cell
+        };
+        let row = |cells: &&[(i32, &str)]| TableRow {
+            cells: cells.iter().map(cell).collect(),
+            ..TableRow::default()
+        };
+        Block::Table(Table {
+            grid: grid.to_vec(),
+            rows: rows.iter().map(row).collect(),
+            ..Table::default()
+        })
+    }
+
+    #[test]
+    fn the_text_of_the_shapes_in_a_group_is_kept() {
+        let shape = |said: &str| Drawing {
+            text_box: vec![paragraph(vec![text(said)])],
+            ..Drawing::default()
+        };
+        let group = |drawings: Vec<Drawing>| Drawing {
+            members: drawings
+                .into_iter()
+                .map(|drawing| GroupMember { x: 0, y: 0, drawing })
+                .collect(),
+            ..Drawing::default()
+        };
+        let drawn = group(vec![shape("申請"), group(vec![shape("承認")]), shape("発注")]);
+        let body = body_of(vec![vec![paragraph(vec![
+            text("流れ"),
+            run(RunContent::Drawing(drawn.into())),
+        ])]]);
+        assert_eq!(said(&body), ["流れ", "申請", "承認", "発注"]);
+    }
+
+    #[test]
+    fn what_a_field_without_a_result_draws_is_kept() {
+        for (instruction, drawn) in [
+            (
+                r#" EQ \* jc2 \* "Font:ＭＳ 明朝" \* hps10 \o\ad(\s\up 9(とう),東)"#,
+                "東(とう)",
+            ),
+            (r"eq \o\ac(○,印)", "印"),
+            (r"EQ \f(1,2)", "1/2"),
+            (r"EQ \o\ac(□,\f(a\,b,c))", "a,b/c"),
+            // None that is drawn.
+            (" PAGE ", ""),
+            ("EQUAL(1)", ""),
+            ("", ""),
+            // Of a broken file.
+            (r"EQ \o\ad(\s\up 9(とう", "とう"),
+            (r"EQ \", ""),
+        ] {
+            let field = Inline::Field(Field {
+                instruction: instruction.into(),
+                result: Vec::new(),
+            });
+            let body = body_of(vec![vec![paragraph(vec![field, text("。")])]]);
+            assert_eq!(said(&body), [format!("{drawn}。")], "{instruction}");
+        }
+        let nested = format!("EQ {}", r"\s(".repeat(100_000));
+        let field = Inline::Field(Field {
+            instruction: nested,
+            result: Vec::new(),
+        });
+        body_of(vec![vec![paragraph(vec![field])]]);
+    }
+
+    #[test]
+    fn a_row_that_starts_more_to_the_right_is_under_its_own_columns() {
+        let body = body_of(vec![vec![table(
+            &[1000, 2000, 1500],
+            &[
+                &[(1000, "品目"), (2000, "金額"), (1500, "備考")],
+                &[(2000, "合計"), (1500, "税込")],
+                &[(1000, "以上")],
+            ],
+        )]]);
+        let before: Vec<&str> = body
+            .split(r#"<w:gridBefore w:val=""#)
+            .skip(1)
+            .map(|row| &row[..1])
+            .collect();
+        assert_eq!(before, ["0", "1", "0"]);
+        assert!(body.contains(r#"<w:tcW w:w="2000" w:type="dxa"/><w:gridSpan w:val="1"/></w:tcPr>"#));
+        let sum = &body[..body.find("合計").unwrap()];
+        let wide = sum.rfind("<w:tcW").unwrap();
+        assert!(sum[wide..].starts_with(r#"<w:tcW w:w="2000""#), "{}", &sum[wide..]);
+    }
+
+    #[test]
+    fn a_paragraph_that_was_deleted_or_is_hidden_has_no_line_left() {
+        let deleted = Inline::Revision(Revision {
+            kind: RevisionKind::Deletion,
+            author: None,
+            date: None,
+            inlines: vec![text("消した")],
+        });
+        let hidden = RunProperties {
+            vanish: Some(true),
+            ..RunProperties::default()
+        };
+        let hidden = Block::Paragraph(Paragraph {
+            inlines: vec![Inline::Run(Run {
+                properties: hidden.clone(),
+                content: vec![RunContent::Text("隠した".into())],
+            })],
+            mark: hidden,
+            ..Paragraph::default()
+        });
+        let body = body_of(vec![vec![
+            paragraph(vec![text("前")]),
+            paragraph(vec![deleted.clone()]),
+            hidden.clone(),
+            paragraph(Vec::new()),
+            paragraph(vec![deleted.clone(), text("後")]),
+        ]]);
+        assert_eq!(body.matches("<w:p>").count(), 3, "with the empty one: {body}");
+        assert_eq!(said(&body), ["前", "後"]);
+        // A cell has one paragraph at least.
+        let mut only = table(&[1000], &[&[(1000, "")]]);
+        if let Block::Table(table) = &mut only {
+            table.rows[0].cells[0].blocks = vec![hidden];
+        }
+        assert!(body_of(vec![vec![only]]).contains("</w:tcPr><w:p/></w:tc>"));
+    }
+
+    #[test]
+    fn a_page_of_a_doc_ends_where_it_does_in_word() {
+        let page = || run(RunContent::Break(Break::Page));
+        let line = || run(RunContent::Break(Break::Line));
+        let body = body_of(vec![
+            vec![paragraph(vec![text("表紙"), line(), page(), text("目次")])],
+            vec![table(&[1000], &[&[(1000, "表")]]), paragraph(vec![text("本文")])],
+        ]);
+        assert_eq!(body.matches(r#"<w:br w:type="page"/>"#).count(), 1);
+        assert_eq!(body.matches("<w:br/>").count(), 1);
+        assert!(body.contains("<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p><w:tbl>"));
+        assert_eq!(
+            body.matches("<w:pageBreakBefore/>").count(),
+            1,
+            "本文 is under the table"
+        );
+    }
+}
+
+// The machine's own font of that name has characters the app's has not, as ☑: docxide-pdf looks in no other after it.
+#[test]
+fn the_app_s_font_takes_the_name_of_the_last_one_looked_for_only_where_there_is_none() {
+    let folder = std::env::temp_dir().join(format!("gasho-last-resort-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let folders = [folder.join("none"), folder.clone()];
+    assert_eq!(super::office::last_resort(&folders).len(), 2, "regular and bold");
+    for file in ["Arial Unicode.ttf", "ARIALUNI.TTF"] {
+        std::fs::write(folder.join(file), "").unwrap();
+        assert!(super::office::last_resort(&folders).is_empty(), "{file}");
+        std::fs::remove_file(folder.join(file)).unwrap();
+    }
+    std::fs::remove_dir(&folder).unwrap();
 }
 
 /// What reads a file apart from the app: conditions 5, 6 and 7. The app itself, started to read one, is tried in
@@ -593,6 +854,31 @@ mod pages {
         assert_eq!(draw(&mut pages, 0, WITHIN, false), Ok(b"abcd".to_vec()));
         assert_eq!(draw(&mut pages, 1, WITHIN, false), Ok(b"abcd".to_vec()));
         assert!(std::fs::remove_file(&crashed).is_ok(), "it crashed the first one");
+    }
+
+    // Making a PDF of a file again can take longer than a page gone past is waited for.
+    #[test]
+    fn a_process_started_after_the_first_is_given_what_that_made_of_the_file() {
+        // Given anything but `made`, it answers that, and crashes at the second page.
+        let script = r#"read -r size
+            [ "$(head -c "$size")" = made ] && as=Ok || as=Made
+            opened='{"'$as'":[{"width":1,"height":1}]}'
+            printf '%s\n%s' ${#opened} "$opened"
+            [ $as = Made ] && printf '4\nmade'
+            while read -r page rest; do
+                [ $as = Made ] && [ "$page" = 1 ] && kill -SEGV $$
+                printf '4\nabcd'
+            done"#;
+        let command = move || {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+        let (mut pages, sizes) = open(command, b"docx".to_vec(), WITHIN, Arc::default()).unwrap();
+        assert_eq!(sizes.len(), 1);
+        for page in [0, 1, 0] {
+            assert_eq!(draw(&mut pages, page, WITHIN, false), Ok(b"abcd".to_vec()));
+        }
     }
 
     // The pages gone to do not wait for one that takes long.
