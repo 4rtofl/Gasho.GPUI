@@ -637,6 +637,23 @@ fn space_plays_an_image_opened_by_the_pointer_and_presses_no_button() {
     assert!(says(cx, "1 / 3"), "stopped, and not gone on by the button");
 }
 
+// The image pressed leaves the ring of the button Tab came to, and Space is that button's, as Enter is.
+#[test]
+fn space_presses_the_button_that_has_the_ring_once_the_image_was_pressed() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, true, vec![gif]);
+    cx.update(|window, _| window.activate_window());
+    open_viewer(&root, cx, &[path]);
+    tab_to(&root, cx, "viewer:close");
+    press(cx, "viewer-picture");
+    assert!(ringed(&root, cx));
+    press_and_let_go(&root, cx, "space");
+    redraw(&root, cx);
+    assert_eq!(viewed(&root, cx), None);
+}
+
 // Opened by the keys, it is so too: the focus comes to its first button on its own, and Space is that one's once Tab has
 // come to it.
 #[test]
