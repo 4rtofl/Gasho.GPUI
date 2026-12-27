@@ -62,10 +62,14 @@ futures = { version = "0.3", optional = true }
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
 # The pages of a PDF, drawn by Gasho Canary's Viewer (src/ui/file_viewer/pdf.rs).
 hayro = { version = "0.10.0", optional = true }
-# The pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs): the version gpui 0.3.0 already
-# brings in Cargo.lock.
-image = { version = "0.25", default-features = false, optional = true }
+# The pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs), and those in a PowerPoint file
+# (src/ui/file_viewer/pictures.rs): the version and the features gpui 0.3.0 already brings in Cargo.lock.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"], optional = true }
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
+# What rpptx lays a PowerPoint file out with, and makes the PDF of that with, at the versions it brings: its pictures are
+# put in between the two (src/ui/file_viewer/pictures.rs).
+oxml-layout = { version = "0.16.0", default-features = false, optional = true }
+oxml-pdf = { version = "0.16.0", optional = true }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
 # already brings in Cargo.lock.
 polling = "3.12"
@@ -79,6 +83,8 @@ tar = { version = "0.4", default-features = false }
 # and timers need tokio's. The version and the features gasho-wasm-host already brings in Cargo.lock. Gasho Canary's
 # alone.
 tokio = { version = "1", default-features = false, features = ["net", "rt", "sync", "time"], optional = true }
+# What a font of this machine has, for the PowerPoint files: the version already in Cargo.lock.
+ttf-parser = { version = "0.25", optional = true }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 ureq = "3"
 webpki-roots = "1"
@@ -155,7 +161,10 @@ canary = [
     "dep:docboss-model",
     "dep:docxide-pdf",
     "dep:fontdb",
+    "dep:oxml-layout",
+    "dep:oxml-pdf",
     "dep:rpptx",
+    "dep:ttf-parser",
 ]
 
 [dependencies.gasho-gpui-just-chat]

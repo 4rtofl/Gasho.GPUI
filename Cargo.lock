@@ -2321,6 +2321,8 @@ dependencies = [
  "markdown",
  "notify-rust",
  "objc",
+ "oxml-layout",
+ "oxml-pdf",
  "polling",
  "rpptx",
  "rustls",

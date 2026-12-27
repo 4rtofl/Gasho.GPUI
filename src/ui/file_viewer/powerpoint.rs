@@ -3,19 +3,22 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A PowerPoint file made into a PDF of a page for each slide, which the Viewer shows ([`Reads::Pages`]). rpptx lays a
-//! pptx out much as PowerPoint does. Nothing does that for a ppt, the format of PowerPoint 97 to 2003: the text of each
-//! of its slides alone is laid out (`ppt.rs`), by what lays a Word file out.
+//! pptx out much as PowerPoint does, but for its pictures (`pictures.rs`). Nothing does that for a ppt, the format of
+//! PowerPoint 97 to 2003: the text of each of its slides alone is laid out (`ppt.rs`), by what lays a Word file out.
 //!
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Cursor;
 use std::sync::Arc;
 
 use rpptx::{OpcPackage, Presentation};
 
+use super::super::fonts::GEN_INTERFACE_JP_FILES;
 use super::office::LAST_RESORT;
 use super::pdf::LOCKED;
+use super::pictures::Pictures;
 use super::{office, ppt, word};
 
 pub(super) const BROKEN: &str =
@@ -41,6 +44,24 @@ static SCRIPTS: [(&str, &str, &[&str]); 4] = [
 const NONE: &[&str] = &[];
 const TRADITIONAL: &[&str] = &["Microsoft JhengHei", "Heiti TC", "Noto Sans CJK TC"];
 
+/// The emoji in outlines, of Noto Emoji (docs/development.md): a machine may have them as pictures alone.
+static EMOJI: (&str, &[u8]) = (
+    "Noto Emoji",
+    include_bytes!("../../../assets/fonts/NotoEmoji-Regular.ttf"),
+);
+
+/// The parts a pptx has for the comments of today's PowerPoint: the kind of each, and what the list in it is called.
+const COMMENTS: [(&str, &str); 2] = [
+    (
+        "http://schemas.microsoft.com/office/2018/10/relationships/comments",
+        "cmLst",
+    ),
+    (
+        "http://schemas.microsoft.com/office/2018/10/relationships/authors",
+        "authorLst",
+    ),
+];
+
 /// The PDF of a pptx, or why it cannot be opened. The hidden slides are in it too.
 pub(super) fn pdf_of_pptx(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     pdf_in(bytes, office::Fonts::of_machine)
@@ -51,30 +72,63 @@ fn pdf_in(bytes: Vec<u8>, machine: impl FnOnce() -> office::Fonts) -> Result<Vec
     if office::is_locked(&bytes) {
         return Err(LOCKED.into());
     }
-    let deck = Presentation::from_bytes(&bytes).map_err(|_| BROKEN)?;
+    let mut package = OpcPackage::from_reader(Cursor::new(&bytes)).map_err(|_| BROKEN)?;
+    empty_comments(&mut package);
+    let pictures = Pictures::taken_from(&mut package);
+    let mut file = Cursor::new(Vec::new());
+    let written = package.write_to_buffer(&mut file).is_ok();
+    let changed = written.then(|| Presentation::from_bytes(file.get_ref()));
+    let deck = match changed {
+        Some(Ok(deck)) => deck,
+        // Not every file that can be read can be written: as it is.
+        _ => Presentation::from_bytes(&bytes).map_err(|_| BROKEN)?,
+    };
     if deck.slides().next().is_none() {
         return Err(EMPTY.into());
     }
-    let package = OpcPackage::from_reader(Cursor::new(&bytes)).map_err(|_| BROKEN)?;
-    drawn(deck, &fonts(&package.parts, &machine())).map_err(|_| BROKEN.into())
+    drawn(deck, &pictures, &fonts(&package.parts, &machine())).map_err(|_| BROKEN.into())
 }
 
-/// The PDF of `deck` in `fonts`, the last two of which are the app's own, and rpptx's stand-ins for Office's: not in all
-/// those of the machine, which it would keep whole.
-fn drawn(mut deck: Presentation, fonts: &[(String, Vec<u8>)]) -> rpptx::Result<Vec<u8>> {
+/// Leaves nothing in the comments of `package`, which are not drawn. rpptx opens no file with one whose time is told
+/// without how far it is from UTC, as PowerPoint tells it.
+fn empty_comments(package: &mut OpcPackage) {
+    let mut parts = Vec::new();
+    for (from, relationships) in &package.part_rels {
+        for its in &relationships.items {
+            if let Some((_, list)) = COMMENTS.iter().find(|(kind, _)| its.rel_type == *kind) {
+                parts.push((OpcPackage::resolve_rel_target(from, &its.target), list));
+            }
+        }
+    }
+    for (part, list) in parts {
+        if package.contains_part(&part) {
+            let empty =
+                format!(r#"<p188:{list} xmlns:p188="http://schemas.microsoft.com/office/powerpoint/2018/8/main"/>"#);
+            package.set_part(&part, empty.into_bytes());
+        }
+    }
+}
+
+/// The PDF of `deck` with `pictures` in `fonts`, the last two of which are the app's own, and rpptx's stand-ins for
+/// Office's: not in all those of the machine, which it would keep whole.
+fn drawn(mut deck: Presentation, pictures: &Pictures, fonts: &[(String, Vec<u8>)]) -> rpptx::Result<Vec<u8>> {
     let fonts: Vec<(&str, &[u8])> = fonts
         .iter()
         .map(|(name, font)| (name.as_str(), font.as_slice()))
         .collect();
-    deck.to_pdf_deterministic_with_fonts(&fonts)
+    let drawn = |deck: &Presentation, fonts: &[(&str, &[u8])]| -> rpptx::Result<Vec<u8>> {
+        let (_, mut layout) = deck.render_deterministic_with_fonts(fonts)?;
+        pictures.put_back(&mut layout);
+        Ok(oxml_pdf::render_to_pdf_checked(&layout)?)
+    };
+    drawn(&deck, &fonts)
         .or_else(|_| {
             // One font kept in the file that cannot be read is enough for that to fail: without those.
             deck.set_embed_true_type_fonts(None)?;
-            deck.to_pdf_deterministic_with_fonts(&fonts)
+            drawn(&deck, &fonts)
         })
-        // So is one of the machine's that cannot be put in a PDF, as the Noto Sans CJK of Fedora, whose outlines are in
-        // CFF2: in the app's own alone.
-        .or_else(|_| deck.to_pdf_deterministic_with_fonts(&fonts[fonts.len() - 2..]))
+        // So is one of the machine's: in the app's own alone.
+        .or_else(|_| drawn(&deck, &fonts[fonts.len() - 2..]))
 }
 
 /// The PDF of the text of each slide of a ppt, or why it cannot be opened.
@@ -86,13 +140,42 @@ pub(super) fn pdf_of_ppt(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     word::pdf_of_docx(deck.docx().map_err(|_| BROKEN)?).map_err(|_| BROKEN.into())
 }
 
-/// The fonts to draw a pptx of `parts` in, each with a name it is asked for by: those of `machine` that it names, and the
-/// app's own for the Japanese whose font the machine does not have.
+/// The fonts to draw a pptx of `parts` in, each with a name it is asked for by: those of `machine` that it names, those
+/// that have what the app's own does not, and the app's own, for the Japanese whose font the machine does not have.
 fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>, machine: &office::Fonts) -> Vec<(String, Vec<u8>)> {
-    let named = Named::by(parts);
+    let mut named = Named::by(parts);
+
+    // What the app's own font does not have is drawn in the one of this machine's for East Asia that has the most of it,
+    // and what that does not have either in the one that has the most of that.
+    let of_app = office::drawn_by(GEN_INTERFACE_JP_FILES[0], 0, &named.characters);
+    let mut left = &named.characters - &of_app;
+    let mut of_text = None;
+    let east_asian = SCRIPTS
+        .iter()
+        .rev()
+        .flat_map(|(_, script, fonts)| fonts.iter().map(move |font| (*script, *font)));
+    while let Some((script, font, its)) = east_asian
+        .clone()
+        .map(|(script, font)| (script, font, machine.drawn_by(font, &left)))
+        .min_by_key(|(.., its)| Reverse(its.len()))
+        .filter(|(.., its)| !its.is_empty())
+    {
+        if its.iter().any(|character| character.is_alphabetic()) {
+            of_text = of_text.or(Some(script));
+        }
+        named.fonts.insert(font.into());
+        left = &left - &its;
+    }
+    let has_emoji = !office::drawn_by(EMOJI.1, 0, &left).is_empty();
+
+    // Each file, with which of the fonts in it goes by the name if not all go by one of their own.
     let mut files = BTreeMap::new();
     for font in &named.fonts {
-        for (file, _) in machine.files(font) {
+        let its = machine.files(font);
+        let of_weight = its.is_empty().then(|| machine.files_of_weight(font));
+        let its = its.into_iter().map(|(file, _)| (file, None));
+        let of_weight = of_weight.into_iter().flatten();
+        for file in its.chain(of_weight.map(|(file, index)| (file, Some(index)))) {
             files.entry(file).or_insert(font);
         }
     }
@@ -100,15 +183,23 @@ fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>, machine: &office::Fonts) -> Vec<
     // A theme most often names no font for the text of East Asia but one for each of its scripts, by the language of the
     // text. rpptx does not look at that, and asks for the font 「」.
     let written = |language: &str| named.languages.iter().any(|its| its.starts_with(language));
+    let is_kana = |character: &char| ('\u{3040}'..='\u{30FF}').contains(character);
     let script = SCRIPTS
         .iter()
-        .find(|(language, ..)| !written("ja") && written(language));
+        .find(|(language, ..)| !written("ja") && written(language))
+        // Not every text tells its language.
+        .or_else(|| {
+            let is_japanese = written("ja") || named.characters.iter().any(is_kana);
+            SCRIPTS
+                .iter()
+                .find(|(_, script, _)| !is_japanese && of_text == Some(*script))
+        });
     let (script, others) = script.map_or(("Jpan", NONE), |(_, script, others)| (*script, *others));
     let of_theme = named.of_scripts.get(script).map(String::as_str);
     let east_asian = of_theme
         .into_iter()
         .chain(others.iter().copied())
-        .map(|font| machine.files(font))
+        .flat_map(|font| [machine.files(font), machine.files_of_weight(font)])
         .find(|files| !files.is_empty());
     let east_asian: Vec<Vec<u8>> = match east_asian {
         // Without the others in its file, as Meiryo UI in Meiryo's: 「」 would be the name of each of them.
@@ -121,13 +212,21 @@ fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>, machine: &office::Fonts) -> Vec<
 
     files
         .into_iter()
-        .filter_map(|(file, font)| Some((font.clone(), std::fs::read(file).ok()?)))
+        .filter_map(|((file, index), font)| {
+            let its = std::fs::read(file).ok()?;
+            let its = match index {
+                Some(index) => office::alone(its, index),
+                None => its,
+            };
+            Some((font.clone(), its))
+        })
         .chain(east_asian.into_iter().map(|font| (String::new(), font)))
+        .chain(has_emoji.then(|| (EMOJI.0.to_owned(), EMOJI.1.to_vec())))
         .chain(office::last_resort().map(|font| (LAST_RESORT.to_owned(), font)))
         .collect()
 }
 
-/// What the parts of a pptx name.
+/// What the parts of a pptx name, and say.
 #[derive(Default)]
 struct Named {
     fonts: BTreeSet<String>,
@@ -135,6 +234,8 @@ struct Named {
     of_scripts: BTreeMap<String, String>,
     /// The languages of the text on its slides.
     languages: BTreeSet<String>,
+    /// What that text, and that of what the slides have of other files, is written with.
+    characters: BTreeSet<char>,
 }
 
 impl Named {
@@ -145,6 +246,9 @@ impl Named {
         for (part, xml) in parts {
             // Of the two fonts a theme has for a script, the last one is kept, that of the body.
             let mut of_scripts = BTreeMap::new();
+            let is_drawn = ["/slides/", "/charts/", "/diagrams/"]
+                .iter()
+                .any(|its| part.contains(its));
             for tag in String::from_utf8_lossy(xml).split('<') {
                 if let Some(font) = attribute(tag, " typeface=\"") {
                     if let Some(script) = attribute(tag, " script=\"") {
@@ -157,6 +261,14 @@ impl Named {
                     && let Some(language) = attribute(tag, " lang=\"")
                 {
                     named.languages.insert(language.into());
+                }
+                // A run of a text, or what a chart has of its table.
+                if is_drawn
+                    && (tag.starts_with("a:t>") || tag.starts_with("c:v>"))
+                    && let Some((_, said)) = tag.split_once('>')
+                {
+                    let is_seen = |character: &char| !character.is_whitespace() && !character.is_control();
+                    named.characters.extend(said.chars().filter(is_seen));
                 }
             }
             for (script, font) in of_scripts {
@@ -435,7 +547,11 @@ mod tests {
         );
         let own = office::last_resort().map(|font| (LAST_RESORT.to_owned(), font));
         let fonts: Vec<_> = [(String::new(), spoiled)].into_iter().chain(own).collect();
-        assert!(drawn(deck(), &fonts).unwrap().starts_with(b"%PDF"));
+        assert!(
+            drawn(deck(), &Pictures::default(), &fonts)
+                .unwrap()
+                .starts_with(b"%PDF")
+        );
     }
 
     /// `font` with an axis for its weight, on which what is drawn in it is at `its`, from `least` to `most`.

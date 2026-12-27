@@ -12,7 +12,8 @@ use std::env;
 use std::path::PathBuf;
 
 use docboss_cfb::CompoundFile;
-use fontdb::{Database, Family, Query, Source, Style, Weight};
+use fontdb::{Database, FaceInfo, Family, Query, Source, Style, Weight};
+use ttf_parser::{Face, RawFace, Tag, name_id};
 
 use super::super::fonts::GEN_INTERFACE_JP_FILES;
 
@@ -68,26 +69,86 @@ impl Fonts {
     }
 
     /// The files of the font `name`, each with which of the fonts in it that is: its regular, its bold and their
-    /// italics. None if the machine does not have it.
+    /// italics. None if the machine does not have it, or not as rpptx can put it in a PDF.
     pub(super) fn files(&self, name: &str) -> BTreeSet<(PathBuf, u32)> {
         [Weight::NORMAL, Weight::BOLD]
             .into_iter()
             .flat_map(|weight| [(weight, Style::Normal), (weight, Style::Italic)])
-            .filter_map(|(weight, style)| {
-                let face = self.0.query(&Query {
-                    families: &[Family::Name(name)],
-                    weight,
-                    style,
-                    ..Query::default()
-                })?;
-                let face = self.0.face(face)?;
-                match &face.source {
-                    Source::File(file) => Some((file.clone(), face.index)),
-                    _ => None,
-                }
-            })
+            .filter_map(|(weight, style)| self.face(name, weight, style))
+            .filter_map(file_of)
             .collect()
     }
+
+    /// The same, of the font that Office calls `name` and that is one of the weights of another for everything else:
+    /// 「游ゴシック Light」 of 「游ゴシック」, say.
+    pub(super) fn files_of_weight(&self, name: &str) -> BTreeSet<(PathBuf, u32)> {
+        let is_called_so = |font: &[u8], index: u32| {
+            Face::parse(font, index).is_ok_and(|face| {
+                (face.names().into_iter())
+                    .any(|its| its.name_id == name_id::FAMILY && its.to_string().is_some_and(|its| its == name))
+            })
+        };
+        self.0
+            .faces()
+            .filter(|face| {
+                face.families
+                    .iter()
+                    .any(|(family, _)| name.starts_with(family.as_str()))
+            })
+            .filter(|face| self.0.with_face_data(face.id, is_called_so) == Some(true))
+            .filter(|face| self.fits_in_pdf(face))
+            .filter_map(file_of)
+            .collect()
+    }
+
+    /// Those of `characters` that the font `name` has: none if there are no [`Self::files`] of it.
+    pub(super) fn drawn_by(&self, name: &str, characters: &BTreeSet<char>) -> BTreeSet<char> {
+        self.face(name, Weight::NORMAL, Style::Normal)
+            .and_then(|face| {
+                self.0
+                    .with_face_data(face.id, |font, index| drawn_by(font, index, characters))
+            })
+            .unwrap_or_default()
+    }
+
+    fn face(&self, name: &str, weight: Weight, style: Style) -> Option<&FaceInfo> {
+        let face = self.0.query(&Query {
+            families: &[Family::Name(name)],
+            weight,
+            style,
+            ..Query::default()
+        })?;
+        self.0.face(face).filter(|face| self.fits_in_pdf(face))
+    }
+
+    /// Whether rpptx can put `face` in a PDF: not with its outlines in CFF2, as the Noto Sans CJK of Fedora, nor with
+    /// pictures in place of outlines, as the emoji of macOS and those of Linux.
+    fn fits_in_pdf(&self, face: &FaceInfo) -> bool {
+        self.0.with_face_data(face.id, |font, index| {
+            RawFace::parse(font, index).is_ok_and(|font| {
+                [b"CFF2", b"CBDT", b"sbix"]
+                    .iter()
+                    .all(|table| font.table(Tag::from_bytes(table)).is_none())
+            })
+        }) == Some(true)
+    }
+}
+
+fn file_of(face: &FaceInfo) -> Option<(PathBuf, u32)> {
+    match &face.source {
+        Source::File(file) => Some((file.clone(), face.index)),
+        _ => None,
+    }
+}
+
+/// Those of `characters` that `font`, the one at `index` of its file, has.
+pub(super) fn drawn_by(font: &[u8], index: u32, characters: &BTreeSet<char>) -> BTreeSet<char> {
+    let Ok(font) = Face::parse(font, index) else {
+        return BTreeSet::new();
+    };
+    (characters.iter().copied())
+        .filter(|character| font.glyph_index(*character).is_some())
+        .collect()
 }
 
 /// The font at `index` of those in `file`, without the others: a file of more than one begins with 「ttcf」, and has how
