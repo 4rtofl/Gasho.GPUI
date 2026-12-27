@@ -94,6 +94,10 @@ impl SheetsPane {
         keys: Keys,
         cx: &mut App,
     ) -> Self {
+        let keys = Keys {
+            over_tabs: true,
+            ..keys
+        };
         let mut sheets = vec![Sheet::of(first, None, keys.clone(), cx)];
         sheets.resize_with(names.len().max(1), || Sheet::Unread);
         Self {

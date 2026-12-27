@@ -474,6 +474,7 @@ impl Root {
                 .map(|detail| detail.viewer_stops.clone())
                 .unwrap_or_default(),
             within: None,
+            over_tabs: false,
         };
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;

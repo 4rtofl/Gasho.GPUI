@@ -86,6 +86,7 @@ impl PanelView {
                     let keys = Keys {
                         stops: stops.clone(),
                         within: Some(scroll.clone()),
+                        over_tabs: false,
                     };
                     self.view = Some(View::table(table, keys, cx));
                 }
