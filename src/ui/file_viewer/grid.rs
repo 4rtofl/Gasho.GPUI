@@ -902,7 +902,7 @@ impl Grid {
                     .max_w(px(MAX_KIND))
                     .truncate()
                     .tw_text_xs()
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child(kind)
             }))
             .children(arrow)
