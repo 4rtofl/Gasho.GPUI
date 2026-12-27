@@ -32,7 +32,7 @@ use gpui::{
 use super::super::conversation_pick::TextPicks;
 use super::super::detail::markdown_body_among;
 use super::super::files_panel::{LINE_HEIGHT, Lines, TEXT_SIZE, follow_pick, sideways};
-use super::super::focus_ring::focus_visible;
+use super::super::focus_ring::key_pressed_last;
 use super::super::fonts::is_cjk;
 use super::super::lazy_rows::lazy_rows;
 use super::super::pick_text::Pick;
@@ -831,11 +831,10 @@ impl Render for NotebookPane {
         }
         // Brought into view here, where the parts are measured, and not by what moved the keys to it.
         let had_keys = std::mem::replace(&mut self.had_keys, focused.clone());
-        if let Some(id) = focused.clone().filter(|_| focused != had_keys) {
+        // One the mouse pressed stays under it, ringed or not.
+        if let Some(id) = focused.clone().filter(|_| focused != had_keys && key_pressed_last(cx)) {
             let stop = stops.stop(id, cx);
-            if focus_visible(&stop.focus, window, cx) {
-                reveal(stop.bounds(), iter::once(&self.scroll).chain(&self.place.within));
-            }
+            reveal(stop.bounds(), iter::once(&self.scroll).chain(&self.place.within));
         }
         let at_end = self.make_room();
         self.read_pictures(cx);
