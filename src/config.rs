@@ -110,6 +110,16 @@ pub struct Config {
     /// as it is, and the OS's followed meanwhile. Kept through a logout, as the sidebar is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// What the plugins keep on this device by the screen action `keep`, by plugin and name (gasho-web's
+    /// `gasho.pluginKept:<plugin>`), in Gasho Canary; Gasho keeps it as it is. Kept through a logout, as gasho-web's
+    /// localStorage is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_kept: BTreeMap<String, BTreeMap<String, String>>,
+    /// What this device keeps of the plugins' views (the trial feature wasm-plugins, Gasho Canary's alone): the drafts
+    /// of their fields. Kept through a logout, as gasho-web's localStorage is.
+    #[cfg(feature = "canary")]
+    #[serde(default, skip_serializing_if = "crate::plugin_drafts::OnDevice::is_empty")]
+    pub plugin_views: crate::plugin_drafts::OnDevice,
 }
 
 /// How the panels beside a session were left showing what they show; absent, as a computer's gasho-web shows it first.

@@ -312,13 +312,13 @@ async function see(page: Page, seen: boolean): Promise<void> {
   await page.waitForTimeout(300);
 }
 
-/** The switch of 「この端末に通知する」, at the end of the first card of 「通知」. */
-const NOTIFY_SWITCH: [number, number] = [width - 51, 195];
+/** The switch of 「この端末に通知する」, at the end of the first section of 「通知」. */
+const NOTIFY_SWITCH: [number, number] = [width - 34, 74];
 
 /** What is tapped to open the settings from the home: the sidebar and 「設定」. */
 const TO_SETTINGS = [[28, 24], [62, 234]];
 /** 「通知」 in the settings' list. */
-const NOTIFY = [width / 2, 280];
+const NOTIFY = [width / 2, 160];
 
 async function tapEach(page: Page, places: number[][]): Promise<void> {
   for (const [x, y] of places) {

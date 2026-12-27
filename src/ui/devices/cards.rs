@@ -34,9 +34,9 @@ use super::super::{
     scrollbar::ScrollbarsExt,
     tab_stops::focusable,
     theme::{
-        AMBER_400, AMBER_950, DESTRUCTIVE, EMERALD_300, EMERALD_400, EMERALD_950, FOREGROUND, MONO, MUTED_FG,
-        NEUTRAL_600, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RED_400, SURFACE, SURFACE_RAISED, TwText, alpha, border,
-        border_hover, button, command_line, rgb, spinning,
+        AMBER_400, AMBER_950, DESTRUCTIVE, EMERALD_300, EMERALD_400, EMERALD_950, FOREGROUND, HIGHLIGHT, MONO,
+        MUTED_FG, NEUTRAL_600, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RED_400, SURFACE, TwText, alpha, border, border_hover,
+        button, command_line, rgb, spinning,
     },
     tooltip,
 };
@@ -465,7 +465,7 @@ pub(in crate::ui) fn card() -> Div {
 
 /// The look of the sentence's mark (`SUMMARY_MARK`): its icon, its ground and its color, and whether it turns.
 fn summary_look(mark: SummaryMark) -> (&'static str, Rgba, Hsla, bool) {
-    let raised = SURFACE_RAISED();
+    let raised = HIGHLIGHT();
     let emerald = rgb(EMERALD_950);
     match mark {
         SummaryMark::Latest => ("check", raised, MUTED_FG().into(), false),
@@ -545,7 +545,7 @@ fn summary_panel(
                 )
                 .children(summary.bar.map(|bar| {
                     let bar = (bar * 100.).round() as f32 / 100.;
-                    div().mt_1().h_1().rounded_full().bg(SURFACE_RAISED()).child(
+                    div().mt_1().h_1().rounded_full().bg(HIGHLIGHT()).child(
                         div()
                             .debug_selector(|| "devices-summary-bar".into())
                             .h_1()
@@ -662,12 +662,8 @@ fn icon_button(id: impl Into<ElementId>, glyph: AnyElement, enabled: bool) -> an
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer())
         .hover_colors(HoverColors::default().bg(
-            alpha(SURFACE_RAISED(), 0),
-            if enabled {
-                SURFACE_RAISED()
-            } else {
-                alpha(SURFACE_RAISED(), 0)
-            },
+            alpha(HIGHLIGHT(), 0),
+            if enabled { HIGHLIGHT() } else { alpha(HIGHLIGHT(), 0) },
         ))
 }
 
@@ -806,7 +802,7 @@ fn app_card(app: AppUpdate, beside: bool, wide: bool, over: &Slots) -> AnyElemen
                     .debug_selector(|| "app-progress".into())
                     .h_1()
                     .rounded_full()
-                    .bg(SURFACE_RAISED())
+                    .bg(HIGHLIGHT())
                     .child(
                         div()
                             .debug_selector(|| "app-progress-done".into())

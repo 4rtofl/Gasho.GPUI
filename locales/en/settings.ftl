@@ -14,8 +14,9 @@ settings-display-words = conversation text size font sample reset to default
 
 settings-theme = Theme
 settings-theme-description = The colors of the whole screen. Until you pick a theme, the colors are those of the theme plugin you have enabled. This setting is for this device only.
-# Gasho's own theme. The others go by their names, the same in every language.
+# Gasho's own themes. The others go by their names, the same in every language.
 settings-theme-gasho = Gasho (default)
+settings-theme-light = Light
 settings-theme-not-saved = Couldn’t save the theme. { $error }
 # What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
 settings-theme-words = theme color scheme colors
