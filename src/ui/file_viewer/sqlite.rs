@@ -164,11 +164,21 @@ fn know_orders(db: &Connection) -> rusqlite::Result<()> {
 }
 
 /// The names of the tables, in their order: neither those SQLite and its searches keep for themselves, nor the views,
-/// which would run the SQL they are made of.
+/// which would run the SQL they are made of. One of the app's own may have the name of what a search keeps, as the table
+/// `docs_content` that the search `docs` is over: it is told by its second column.
 fn names(db: &Connection) -> rusqlite::Result<Vec<String>> {
     let mut statement = db.prepare(&format!(
-        "SELECT name FROM pragma_table_list
-        WHERE schema = 'main' AND type IN ('table', 'virtual') AND substr(name, 1, 7) <> 'sqlite_'
+        "SELECT name FROM pragma_table_list AS listed
+        WHERE schema = 'main' AND substr(name, 1, 7) <> 'sqlite_' AND (
+            type IN ('table', 'virtual') OR type = 'shadow' AND NOT EXISTS (
+                SELECT 1 FROM pragma_table_xinfo(listed.name) WHERE cid = 1 AND name GLOB CASE
+                    WHEN listed.name LIKE '%content' THEN 'c[0-9]*'
+                    WHEN listed.name LIKE '%docsize' THEN 's*z*'
+                    WHEN listed.name LIKE '%stat' THEN 'value'
+                    ELSE '*'
+                END
+            )
+        )
         ORDER BY name COLLATE {LETTERS} LIMIT {MAX_TABLES}"
     ))?;
     let names = statement.query_map([], |row| name_at(row, 0))?;
