@@ -40,6 +40,12 @@ impl Root {
         let removals = (live.removing.iter())
             .filter(|r| !r.asked)
             .map(|r| r.request_id.as_str());
+        #[cfg(feature = "canary")]
+        let removals = removals.chain(
+            live.handoffs_left
+                .iter()
+                .filter_map(super::composer::handoff::Left::waiting),
+        );
         let waiting: Vec<String> = removals.chain(launches).chain(moves).map(str::to_owned).collect();
         for request_id in waiting {
             let answer = HubToClient::CommandResult {
@@ -113,7 +119,7 @@ impl Root {
                 }
                 return;
             }
-            Some(LaunchOutcome::NeedsTrust) if !self.modal_open() => {
+            Some(LaunchOutcome::NeedsTrust) if !self.dialog_open() => {
                 return self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx);
             }
             // Asked over what is being written in the dialog open, it would take its place.

@@ -7,16 +7,16 @@
 //! sidebar's look, and shows under the pointer once it has rested there (gpui's `tooltip`, after its 500ms), on any
 //! part that has an id: `.tooltip(tooltip::text("…"))`.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{Shade, rgb};
 use gpui::{
     AnyView, App, Context, Div, FontWeight, Global, IntoElement, Render, SharedString, Window, div, prelude::*, px,
 };
 
 use super::theme::*;
 
-/// gasho-web's `bg-white text-neutral-900` of its dark look.
-const FACE: u32 = 0xffffff;
-const TEXT: u32 = 0x171717;
+/// gasho-web's `bg-white text-neutral-900` of its dark look, and the other way round in its light one.
+const FACE: Shade = Shade::new(0xffffff, 0x171717);
+const TEXT: Shade = Shade::new(0x171717, 0xffffff);
 
 /// The tooltip's face with `label` on it (`rounded-md px-2 py-1 text-xs font-medium shadow-lg whitespace-nowrap`).
 pub(in crate::ui) fn face(label: SharedString) -> Div {
@@ -76,7 +76,8 @@ pub(in crate::ui) fn cover(covered: bool, cx: &mut App) {
     }
 }
 
-fn is_covered(cx: &App) -> bool {
+/// Whether the Viewer lies over the window, as [`cover`] told.
+pub(in crate::ui) fn is_covered(cx: &App) -> bool {
     cx.try_global::<Covered>().is_some_and(|covered| covered.0)
 }
 

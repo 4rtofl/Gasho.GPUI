@@ -38,8 +38,8 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, KeyDownEvent, Pixels, Rgba, SharedString, Size, Task, Window, div,
-    prelude::*, px, rgba,
+    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels, Rgba,
+    SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, is_text_name, kind};
@@ -50,11 +50,12 @@ use self::views::View;
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
+use super::focus_ring::{Acts, acted, kept_down, note_press};
 use super::scrollbar::ScrollbarsExt;
-use super::tab_stops::{Stops, act};
+use super::tab_stops::{Stop, Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
-use super::{Detail, INPUT, PAGE_QUERY, Root, Screen, SidePanel, enter, icons::icon, tooltip, window_controls};
+use super::{Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, trial, window_controls};
 
 pub(super) use self::views::PanelView;
 
@@ -77,13 +78,43 @@ pub(crate) fn clear_unused_files() {
     std::thread::spawn(local::clear_unused);
 }
 
+/// Hears what the pointer does wherever in the window of `root`, before anything drawn takes it: the panel over the
+/// conversation and the Viewer keep the mouse from the element of the window that hears it
+/// ([`super::focus_ring::watch_input`]).
+pub(super) fn watch_buttons(root: &Entity<Root>) -> AnyElement {
+    let root = root.downgrade();
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase.capture() {
+                    note_press(event, cx);
+                    root.update(cx, |root, cx| root.button_around_viewer(event, window, cx))
+                        .ok();
+                }
+            });
+            // Files of another app are dropped with no button pressed here.
+            window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
+                if phase.capture() && cx.has_active_drag() {
+                    acted(cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
+}
+
 /// What the open session has of the Viewer.
 #[derive(Default)]
 pub(super) struct FileViewing {
     open: Option<FileViewer>,
     panel: Option<PanelFile>,
-    /// What the fields of the conversation had as the file panel was asked for its file ([`Root::written`]).
-    written: Vec<String>,
+    /// How much the person had done ([`Acts`]) as the file panel was asked for its file.
+    asked_after: usize,
+    /// The Viewer that was open, if one was, as the last press of a key or the mouse began: its `stop`.
+    at_press: Option<Arc<AtomicBool>>,
 }
 
 /// The file opened last in the file panel.
@@ -116,10 +147,15 @@ struct FileViewer {
     stop: Arc<AtomicBool>,
     /// It is being saved for another app to open.
     opening: bool,
-    /// 「保存」 or 「別のアプリで開く」 was pressed: what came of it is shown.
-    pressed: bool,
+    /// What came of 「別のアプリで開く」 and of 「保存」, the last time each was pressed for this file. The conversation says
+    /// it as well, but one thing at a time, of any file and of whatever else it has to say.
+    opened: Option<Outcome>,
+    saved: Option<Outcome>,
     _reading: Task<()>,
 }
+
+/// What the press of a button came to, or why it failed, in words.
+type Outcome = Result<SharedString, SharedString>;
 
 enum Stage {
     Reading,
@@ -216,8 +252,9 @@ struct Remote {
 
 impl Remote {
     fn size(&self) -> Result<u64, hub::Error> {
+        // It waits for longer than gasho-hub does for the working server (15 seconds), which then says so.
         block_on(hub::media_size(
-            &hub::agent(),
+            &hub::download_agent(),
             &self.server,
             &self.device,
             &self.machine,
@@ -251,6 +288,11 @@ impl Remote {
             to,
         ))
     }
+}
+
+/// How much the person has done in the window ([`Acts`]).
+fn acts(cx: &App) -> usize {
+    cx.try_global::<Acts>().map_or(0, |acts| acts.0)
 }
 
 /// Whether a file is open in the Viewer.
@@ -334,11 +376,17 @@ impl Root {
             stage,
             stop,
             opening: false,
-            pressed: false,
+            opened: None,
+            saved: None,
             _reading: reading,
         });
-        // It is drawn over the Viewer.
+        // They are drawn over the Viewer: the sidebar of a narrow window, the usage details, the bubble, and the card of
+        // a number, open or about to be.
+        self.close_drawer(cx);
+        self.close_popover(cx);
         self.close_bubble(cx);
+        rich_text::close_card(cx);
+        tooltip::cover(true, cx);
         cx.notify();
     }
 
@@ -490,7 +538,7 @@ impl Root {
         let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) else {
             return;
         };
-        viewer.pressed = true;
+        viewer.saved = None;
         let (path, name) = (viewer.path.clone(), local::local_name(&viewer.name));
         self.save_file_as(path, name, cx);
     }
@@ -514,7 +562,7 @@ impl Root {
         }
         if let Some(viewer) = self.file_viewer_of(&stop) {
             viewer.opening = true;
-            viewer.pressed = true;
+            viewer.opened = None;
         }
         cx.notify();
         let kept = cx
@@ -532,21 +580,21 @@ impl Root {
                 if let Some(detail) =
                     (this.detail_mut()).filter(|detail| detail.transcript.is_for(&machine, &session_id))
                 {
-                    told_of(detail, &path);
-                    match kept {
+                    let outcome: Outcome = match kept {
                         // Nothing tells whether an app opened it: there may be none for it.
-                        Ok(file) => {
-                            detail.notice = Some(
-                                format!(
-                                    "別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: {}",
-                                    file.display()
-                                )
-                                .into(),
-                            );
-                        }
-                        Err(error) => {
-                            detail.error = Some(format!("別のアプリで開けませんでした: {error}").into());
-                        }
+                        Ok(file) => Ok(format!(
+                            "別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: {}",
+                            file.display()
+                        )
+                        .into()),
+                        Err(error) => Err(format!("別のアプリで開けませんでした: {error}").into()),
+                    };
+                    match &outcome {
+                        Ok(said) => detail.notice = Some(said.clone()),
+                        Err(said) => detail.error = Some(said.clone()),
+                    }
+                    if let Some(viewer) = viewer_on(detail, &path) {
+                        viewer.opened = Some(outcome);
                     }
                 }
                 cx.notify();
@@ -556,22 +604,63 @@ impl Root {
         .detach();
     }
 
-    /// The file at `path` of the session's folder is opened in the file panel, which is about to read it.
-    pub(super) fn panel_file_asked(&mut self, path: &str, cx: &App) {
-        self.set_panel_file(Some((path, PanelFileAt::Asked)));
-        let written = self.written(cx);
-        if let Some(detail) = self.detail_mut() {
-            detail.file_viewing.written = written;
+    /// The mouse is pressed in the window, before anything drawn takes it.
+    fn button_around_viewer(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.press_around_viewer(event.click_count > 1, cx);
+        // As in a page, the focus leaves the button it was on, no longer ringed: Space, to go on in the text, would press
+        // it. What is pressed takes the focus where it has one of its own.
+        let on_a_button = (self.detail_ref()).is_some_and(|d| is_open(d) && d.viewer_stops.focused(window));
+        if on_a_button && self.field_in_focus(window, cx).is_none() {
+            window.focus(&self.focus, cx);
         }
     }
 
-    /// What the fields of the conversation have: the message box, the box that narrows the turns, and the cards'.
-    fn written(&self, cx: &App) -> Vec<String> {
-        [&self.inputs[INPUT], &self.inputs[PAGE_QUERY]]
-            .into_iter()
-            .chain(self.form_fields())
-            .map(|field| field.read(cx).text().to_owned())
-            .collect()
+    /// A key is pressed in the window, before anything takes it.
+    pub(super) fn key_around_viewer(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let again = kept_down(cx);
+        self.press_around_viewer(again, cx);
+        // Nor does it press a button again and again, which is not told on X11 that it is only kept down.
+        if again
+            && self.detail_ref().is_some_and(is_open)
+            && self.presses_in_viewer(&event.keystroke.key, window)
+            && self.field_in_focus(window, cx).is_none()
+        {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Something is pressed, or is still what was (`again`): the second click of a double click, or a key kept down. What
+    /// opened the Viewer, or closed it, does nothing more to what that brought: Enter would go on to close it, and Esc
+    /// to stop the session.
+    fn press_around_viewer(&mut self, again: bool, cx: &mut Context<Self>) {
+        let Some(viewing) = self.detail_mut().map(|detail| &mut detail.file_viewing) else {
+            return;
+        };
+        let open = viewing.open.as_ref().map(|viewer| &viewer.stop);
+        if !again {
+            viewing.at_press = open.cloned();
+        } else if viewing.at_press.as_ref().map(Arc::as_ptr) != open.map(Arc::as_ptr) {
+            cx.stop_propagation();
+        }
+    }
+
+    /// The file at `path` of the session's folder is opened in the file panel, which is about to read it.
+    pub(super) fn panel_file_asked(&mut self, path: &str, cx: &App) {
+        self.set_panel_file(Some((path, PanelFileAt::Asked)));
+        if let Some(detail) = self.detail_mut() {
+            detail.file_viewing.asked_after = acts(cx);
+        }
+    }
+
+    /// The panel is about to read its file again by itself, its working server being back. Pressed while that was away,
+    /// maybe minutes ago, the file does not open over what the person has gone on to.
+    pub(super) fn panel_file_read_again(&mut self) {
+        if self.files.loading {
+            return;
+        }
+        if let Some(detail) = self.detail_mut() {
+            (detail.file_viewing.panel).take_if(|panel| panel.at == PanelFileAt::Asked);
+        }
     }
 
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
@@ -603,13 +692,17 @@ impl Root {
         };
         self.set_panel_file(Some((path, checking)));
         let path = path.to_owned();
+        let (machine, session_id) = (remote.machine.clone(), remote.session_id.clone());
         let size = cx
             .background_executor()
             .spawn(async move { (remote.size(), remote.path) });
         cx.spawn(async move |this, cx| {
             let (size, full) = size.await;
             this.update(cx, |this, cx| {
-                let known = this.detail_ref().and_then(|detail| detail.file_viewing.panel.as_ref());
+                // The next session may have a file at the same place in its folder.
+                let known = (this.detail_ref())
+                    .filter(|detail| detail.transcript.is_for(&machine, &session_id))
+                    .and_then(|detail| detail.file_viewing.panel.as_ref());
                 let Some(&PanelFile {
                     at: PanelFileAt::Checking { opens },
                     ..
@@ -625,14 +718,19 @@ impl Root {
                     Err(_) => return this.set_panel_file(Some((&path, PanelFileAt::Readable))),
                 };
                 this.set_panel_file(Some((&path, PanelFileAt::Readable)));
-                // Not over what was opened meanwhile, nor while the person writes on: the Viewer takes the keys.
-                let written = this.written(cx);
+                // Not once the person went on to anything else, which the Viewer would take the keys from and lie over,
+                // nor over files of another app, dragged to where they are to be dropped. It closes the bubble too, with
+                // what is written in it.
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
-                    && !this.keys_owned()
+                    // The usage details only show, and close as it opens.
+                    && this.popover.is_none_or(|popover| popover == Popover::Usage)
+                    && !(this.modal_open() || trial::plugin_dialog_open(this) || this.keys_beside_popover())
+                    && !cx.has_active_drag()
+                    && !this.written_in_bubble(cx)
                     && this
                         .detail_ref()
-                        .is_some_and(|detail| !detail.viewing() && detail.file_viewing.written == written)
+                        .is_some_and(|detail| !detail.viewing() && detail.file_viewing.asked_after == acts(cx))
                 {
                     this.open_file_viewer(full, remote_file_name(&path).to_owned(), Some(size), cx);
                 }
@@ -661,27 +759,26 @@ impl Root {
     }
 }
 
-/// The way from the file panel, which cannot show the file at `path`, back to the Viewer, which was closed over it.
-pub(super) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
+/// The way from the file panel, which cannot show the file at `path`, back to the Viewer, which was closed over it: a
+/// button the keys come to by `stop`.
+pub(super) fn panel_file_button(detail: &Detail, path: &str, stop: &Stop, cx: &Context<Root>) -> Option<AnyElement> {
     detail
         .file_viewing
         .panel
         .as_ref()
         .filter(|panel| panel.path == path && panel.at == PanelFileAt::Readable)?;
     let path = path.to_owned();
-    Some(
-        panel_button("panel-file-viewer", true)
-            .debug_selector(|| "panel-file-viewer".into())
-            .child(icon("maximize", 14., MUTED_FG()))
-            .child("ビューアーで開く")
-            .on_click(cx.listener(move |this, _, _, cx| {
-                // The Viewer says why, when the file cannot be read any more.
-                if let Some(full) = this.in_session_folder(&path) {
-                    this.open_file_viewer(full, remote_file_name(&path).to_owned(), None, cx);
-                }
-            }))
-            .into_any_element(),
-    )
+    let button = panel_button("panel-file-viewer", true)
+        .debug_selector(|| "panel-file-viewer".into())
+        .child(icon("maximize", 14., MUTED_FG()))
+        .child("ビューアーで開く");
+    let press = act(cx, move |this, _, cx| {
+        // The Viewer says why, when the file cannot be read any more.
+        if let Some(full) = this.in_session_folder(&path) {
+            this.open_file_viewer(full, remote_file_name(&path).to_owned(), None, cx);
+        }
+    });
+    Some(stop.button(button, Some(press)).button_outline().into_any_element())
 }
 
 /// What is dimmer than the white of the text on the dark the Viewer lays over the window, which is dark in every theme:
@@ -757,7 +854,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .gap_2()
                 .child(render_stage(root, detail, viewer, window, cx))
                 .child(render_info(root, detail, viewer, online, cx))
-                .children(render_outcome(detail, viewer))
+                .children(outcomes(viewer))
                 .scrollbars(),
         );
     Some(
@@ -917,29 +1014,39 @@ fn render_info(
         )
 }
 
-/// What the conversation is about to say is what came of the file at `path`: the Viewer says it under that file alone.
+/// The Viewer, while the file at `path` is open in it.
+fn viewer_on<'a>(detail: &'a mut Detail, path: &str) -> Option<&'a mut FileViewer> {
+    detail.file_viewing.open.as_mut().filter(|viewer| viewer.path == path)
+}
+
+/// The conversation was just told what came of saving the file at `path`: the Viewer says it as well, under that file.
 pub(super) fn told_of(detail: &mut Detail, path: &str) {
-    if let Some(viewer) = &mut detail.file_viewing.open {
-        viewer.pressed = viewer.path == path;
+    let failed = detail.error.clone().map(Err);
+    let outcome = failed.or_else(|| detail.notice.clone().map(Ok));
+    if let Some(viewer) = viewer_on(detail, path) {
+        viewer.saved = outcome;
     }
 }
 
-/// What came of 「保存」 or 「別のアプリで開く」, which the conversation says under the Viewer.
-fn render_outcome(detail: &Detail, viewer: &FileViewer) -> Option<impl IntoElement + use<>> {
-    let (said, color) = match (&detail.error, &detail.notice) {
-        _ if !viewer.pressed => return None,
-        // `text-red-400`.
-        (Some(error), _) => (error.clone(), rgba(0xff6467ff)),
-        (None, Some(notice)) => (notice.clone(), rgba(0xffffffd9)),
-        (None, None) => return None,
-    };
-    let selector = format!("file-viewer-outcome {said}");
-    Some(
+/// What came of 「別のアプリで開く」 and 「保存」, each in a line of its own.
+fn outcomes(viewer: &FileViewer) -> Vec<Div> {
+    let line = |outcome: &Outcome| {
+        let (said, color) = match outcome {
+            Ok(said) => (said.clone(), rgba(0xffffffd9)),
+            // `text-red-400`.
+            Err(why) => (why.clone(), rgba(0xff6467ff)),
+        };
+        let selector = format!("file-viewer-outcome {said}");
         div()
             .debug_selector(move || selector)
             .flex_none()
             .tw_text_xs()
             .text_color(color)
-            .child(said),
-    )
+            .child(said)
+    };
+    [&viewer.opened, &viewer.saved]
+        .into_iter()
+        .flatten()
+        .map(line)
+        .collect()
 }
