@@ -234,10 +234,10 @@ fn enter_opens_the_filter_s_menu_and_esc_gives_its_button_the_keys_back(app: &mu
 fn enter_and_space_press_no_button_of_the_sidebar_without_the_focus(app: &mut TestAppContext) {
     let (root, cx) = window(app, Grouping::Repo);
     let left = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, cx| {
+        root.read_with(cx, |root, _| {
             (
                 root.sidebar.folded_groups.is_empty() && root.sidebar.folded.is_empty(),
-                root.sidebar.menu_open() || root.accounts_page(cx).open || root.modal_open() || root.popover.is_some(),
+                root.sidebar.menu_open() || root.accounts.open || root.modal_open() || root.popover.is_some(),
             )
         })
     };

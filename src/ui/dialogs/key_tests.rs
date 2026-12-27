@@ -14,6 +14,7 @@ use super::super::input::InputEvent;
 use super::super::parts::window_for_test;
 use super::super::test_hub::ws_hub;
 use super::super::tests::{connect_for_test, hub_event, root_for_test};
+use super::super::{ACCOUNT_CODE, API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL};
 use super::*;
 
 /// What the app is sent of what the dialogs send.
@@ -92,7 +93,7 @@ fn press(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &'static str) {
 
 /// The button `id` of the plugins screen, given the focus.
 fn on_button(root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str) -> FocusHandle {
-    let button = root.read_with(cx, |root, cx| root.plugins_page(cx).grid.stops.get(id, cx));
+    let button = root.read_with(cx, |root, cx| root.plugins.grid.stops.get(id, cx));
     cx.update(|window, cx| window.focus(&button, cx));
     draw(root, cx);
     button
@@ -116,12 +117,7 @@ fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Stop> {
     cx.update(|window, cx| {
         let root = root.read(cx);
         let field = (0..root.inputs.len()).find(|&i| root.focus(i, cx).is_focused(window));
-        let add = &root.accounts.read(cx).add;
-        let of_account = AddField::ALL
-            .into_iter()
-            .find(|&field| add[field].focus_handle(cx).is_focused(window));
-        let field = field.map(Stop::Field).or_else(|| of_account.map(Stop::AccountAdd));
-        field.or_else(|| {
+        field.map(Stop::Field).or_else(|| {
             let mut controls = root.dialog_focus.controls.iter();
             controls
                 .find(|(_, focus)| focus.handle.is_focused(window))
@@ -130,20 +126,11 @@ fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Stop> {
     })
 }
 
-/// `text` in the field `field` of the dialog that adds an account.
-fn type_in(root: &Entity<Root>, cx: &mut VisualTestContext, field: AddField, text: &str) {
-    let input = root.read_with(cx, |root, cx| root.accounts.read(cx).add[field].clone());
-    input.update(cx, |input, cx| input.set_text(text, cx));
-}
-
 /// Tab (Shift+Tab, `back`): in a field, its own, which the tests' window does not hear from it.
 fn tab(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) -> Option<Stop> {
     match at(root, cx) {
         Some(Stop::Field(field)) => act(root, cx, |root, window, cx| {
             root.input_event(field, &InputEvent::Tab { back }, window, cx)
-        }),
-        Some(Stop::AccountAdd(field)) => act(root, cx, |root, window, cx| {
-            root.account_add_event(field, &InputEvent::Tab { back }, window, cx)
         }),
         _ => press(root, cx, if back { "shift-tab" } else { "tab" }),
     }
@@ -250,7 +237,7 @@ fn tab_comes_to_the_controls_of_a_login_with_a_code_and_enter_presses_them(app: 
     });
     tab_to(&root, cx, Control::Close);
     let mut stops = controls([Control::Close, Control::AccountPage, Control::AccountCopy]);
-    stops.push(Stop::AccountAdd(AddField::Code));
+    stops.push(Stop::Field(ACCOUNT_CODE));
     stops.push(Stop::Control(Control::Cancel));
     assert_eq!(round(&root, cx), stops, "with no code yet, 「送る」 is passed over");
 
@@ -262,7 +249,7 @@ fn tab_comes_to_the_controls_of_a_login_with_a_code_and_enter_presses_them(app: 
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
     assert_eq!(copied.as_deref(), Some("https://example.com/auth"));
 
-    type_in(&root, cx, AddField::Code, "abc");
+    root.update(cx, |root, cx| root.set_value(ACCOUNT_CODE, "abc", cx));
     tab_to(&root, cx, Control::AccountSend);
     press(&root, cx, "enter");
     let wire = next();
@@ -315,7 +302,7 @@ fn a_login_is_started_once_and_again_by_enter_on_its_button(app: &mut TestAppCon
     let started = next();
     assert_eq!(started["type"], "account.login.start");
     press(&root, cx, "enter space");
-    let still = dialog(&root, cx, |d| matches!(d, Dialog::AccountAdd(..)));
+    let still = dialog(&root, cx, |d| matches!(d, Dialog::AccountAdd(_)));
     assert_eq!(still, Some(true), "the button behind the dialog is not pressed");
 
     act(&root, cx, |root, _, cx| {
@@ -339,19 +326,12 @@ fn a_login_is_started_once_and_again_by_enter_on_its_button(app: &mut TestAppCon
 fn tab_comes_to_the_controls_of_the_api_connection_s_form_and_enter_presses_them(app: &mut TestAppContext) {
     let (root, cx, next) = window(app, json!({}));
     let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        dialog(root, cx, |d| matches!(d, Dialog::AccountAdd(d, _) if d.key_shown)) == Some(true)
+        dialog(root, cx, |d| matches!(d, Dialog::AccountAdd(d) if d.key_shown)) == Some(true)
     };
     act(&root, cx, |root, window, cx| {
         root.open_account_add("m1", Provider::Api, window, cx)
     });
-    let fields = [
-        AddField::Name,
-        AddField::Url,
-        AddField::Model,
-        AddField::Tokens,
-        AddField::Key,
-    ]
-    .map(Stop::AccountAdd);
+    let fields = [API_NAME, API_URL, API_MODEL, API_TOKENS, API_KEY].map(Stop::Field);
     let mut stops = fields.to_vec();
     stops.extend(controls([Control::AccountKeyShown, Control::Cancel, Control::Close]));
     assert_eq!(
@@ -367,14 +347,16 @@ fn tab_comes_to_the_controls_of_the_api_connection_s_form_and_enter_presses_them
     press(&root, cx, "space");
     assert!(!shown(&root, cx), "「キーを隠す」");
 
-    for (field, text) in [
-        (AddField::Name, "社内"),
-        (AddField::Url, "https://api.example.com"),
-        (AddField::Model, "qwen3"),
-        (AddField::Key, "k-1"),
-    ] {
-        type_in(&root, cx, field, text);
-    }
+    root.update(cx, |root, cx| {
+        for (field, text) in [
+            (API_NAME, "社内"),
+            (API_URL, "https://api.example.com"),
+            (API_MODEL, "qwen3"),
+            (API_KEY, "k-1"),
+        ] {
+            root.set_value(field, text, cx);
+        }
+    });
     tab_to(&root, cx, Control::Confirm);
     press(&root, cx, "enter");
     let wire = next();
@@ -742,8 +724,8 @@ fn nothing_is_pressed_once_the_button_a_dialog_was_opened_from_has_gone(app: &mu
 #[gpui::test]
 fn nothing_is_pressed_once_the_card_a_plugin_s_detail_was_opened_from_has_gone(app: &mut TestAppContext) {
     let (root, cx, _next) = window(app, json!({}));
-    act(&root, cx, |root, _, cx| {
-        root.change_plugins(cx, |page| page.grid.tab = gasho_gpui::plugin::PluginTab::Updates);
+    act(&root, cx, |root, _, _| {
+        root.plugins.grid.tab = gasho_gpui::plugin::PluginTab::Updates;
     });
     on_button(&root, cx, "card-a");
     press(&root, cx, "enter");

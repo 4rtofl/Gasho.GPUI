@@ -39,7 +39,7 @@ fn window_of_plugins(app: &mut TestAppContext, touch: bool) -> (Entity<Root>, &m
     let plugins = json!((0..8).map(plugin).collect::<Vec<_>>());
     root.update(cx, |root, cx| {
         root.go(Route::Plugins, cx);
-        root.change_plugins(cx, |page| page.grid.tab = PluginTab::Installed);
+        root.plugins.grid.tab = PluginTab::Installed;
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };

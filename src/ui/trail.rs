@@ -117,7 +117,7 @@ impl Root {
     /// Back or forward by a key or a button of the mouse, as a browser's, unless what is open over the screen, or the
     /// viewer of the files sent, holds the keys.
     pub(super) fn travel_shortcut(&mut self, way: Way, cx: &mut Context<Self>) {
-        if !self.keys_owned(cx) && !self.detail_ref().is_some_and(|d| d.viewing()) {
+        if !self.keys_owned() && !self.detail_ref().is_some_and(|d| d.viewing()) {
             self.travel(way, cx);
         }
     }

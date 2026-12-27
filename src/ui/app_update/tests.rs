@@ -15,12 +15,12 @@ use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
 use super::super::accounts::unified::Provider;
-use super::super::dialogs::{AccountAdd, AddField, account_add::Added};
+use super::super::dialogs::{AccountAdd, account_add::Added};
 use super::super::parts::{run_until, window_for_test};
 use super::super::sidebar::items;
 use super::super::tab_stops::session_tests::{redraw, tab_to};
 use super::super::tests::root_for_test;
-use super::super::{Answer, Live, Pressed, Route};
+use super::super::{API_KEY, API_MODEL, API_NAME, API_TOKENS, API_URL, Answer, Live, Pressed, Route};
 use super::*;
 
 const NEW: &str = "999.0.0";
@@ -741,15 +741,14 @@ fn a_field_of_a_plugin_s_view_nobody_wrote_in_is_not_seen_when_its_value_changes
 fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app, Updates::default());
-    let write = |cx: &mut VisualTestContext, field: AddField, text: &str| {
-        let input = root.read_with(cx, |root, cx| root.accounts.read(cx).add[field].clone());
-        input.update(cx, |input, cx| input.set_text(text, cx));
+    let write = |cx: &mut VisualTestContext, field: usize, text: &str| {
+        root.update(cx, |root, cx| root.set_value(field, text, cx));
         redraw(&root, cx);
     };
     let form = |cx: &mut VisualTestContext, change: fn(&mut AccountAdd)| {
         root.update(cx, |root, _| {
             match root.live_mut().and_then(|live| live.dialog.as_mut()) {
-                Some(Dialog::AccountAdd(d, _)) => change(d),
+                Some(Dialog::AccountAdd(d)) => change(d),
                 _ => panic!("the form is open"),
             }
         });
@@ -766,16 +765,16 @@ fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
     };
 
     // Left in a field while no form is open, it is nothing being written.
-    write(cx, AddField::Name, "社内");
+    write(cx, API_NAME, "社内");
     assert!(!written(&root, cx), "no form is open");
     open_form(cx);
     assert!(!written(&root, cx), "it opens empty");
     for (field, text) in [
-        (AddField::Name, "社内"),
-        (AddField::Url, "https://api.example.com"),
-        (AddField::Model, "qwen3"),
-        (AddField::Tokens, "200000"),
-        (AddField::Key, "k-1"),
+        (API_NAME, "社内"),
+        (API_URL, "https://api.example.com"),
+        (API_MODEL, "qwen3"),
+        (API_TOKENS, "200000"),
+        (API_KEY, "k-1"),
     ] {
         write(cx, field, text);
         assert!(written(&root, cx), "{text}");
@@ -784,7 +783,7 @@ fn what_is_written_in_the_form_of_an_api_connection_is_seen_while_it_is_open() {
     }
 
     // Added: what the fields still hold is the working server's.
-    write(cx, AddField::Name, "社内");
+    write(cx, API_NAME, "社内");
     assert!(written(&root, cx));
     form(cx, |d| {
         d.added = Some(Added {

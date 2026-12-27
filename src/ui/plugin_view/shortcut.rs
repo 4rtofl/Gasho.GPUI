@@ -138,7 +138,7 @@ impl PluginView {
         let (Some(holding), Some(tree)) = (self.holding.take(), self.tree.clone()) else {
             return;
         };
-        let covered = (self.root.upgrade()).is_some_and(|root| root.read(cx).is_over_plugin_view(self.detail(), cx));
+        let covered = (self.root.upgrade()).is_some_and(|root| root.read(cx).is_over_plugin_view(self.detail()));
         if let Some(id) = tree.node_of(&holding.of).filter(|_| !covered) {
             self.act(&tree, Act::Press(id, None), cx);
         }
@@ -269,7 +269,7 @@ impl Root {
             })
         };
         let in_dialog =
-            || (views.with_dialog()).is_some_and(|(view, _)| !self.is_over_plugin_view(view.read(cx).detail(), cx));
+            || (views.with_dialog()).is_some_and(|(view, _)| !self.is_over_plugin_view(view.read(cx).detail()));
         match key {
             "Enter" | " " | "Escape" if in_dialog() => true,
             "Enter" => in_picker(),
@@ -296,7 +296,7 @@ impl Root {
         };
         let views = &live.plugin_views;
         if self.types_in_field(window, cx)
-            || self.is_over_plugin_view(detail_shown(live), cx)
+            || self.is_over_plugin_view(detail_shown(live))
             || (self.detail_ref().is_some_and(|detail| detail.viewing()) && !views.dialogs.is_open())
             || self.terminal_focused(window)
             || (views.all()).any(|view| view.read(cx).kept.open.borrow().is_some())
@@ -307,7 +307,7 @@ impl Root {
         let presses = matches!(key, "Enter" | " ");
         let around = window.focused(cx).is_none_or(|focused| {
             focused == self.focus
-                || self.plugins_page(cx).grid.detail_focus.as_ref() == Some(&focused)
+                || self.plugins.grid.detail_focus.as_ref() == Some(&focused)
                 || views.bubble.around() == Some(&focused)
                 || (views.all().map(|view| view.read(cx))).any(|view| view.is_around(&focused, window))
         });

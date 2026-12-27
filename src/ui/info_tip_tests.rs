@@ -5,7 +5,9 @@
 //! What the screens explain (4rtofl/Gasho.Epic#1754): what helps only where one hesitates is in the bubble of the 「i」
 //! beside a title, what one must know before a press stays shown, and what only says a title again is gone.
 
-use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, prelude::*, px, size,
+};
 use serde_json::{Value, json};
 
 use gasho_gpui::launch::Launch;
@@ -21,7 +23,7 @@ use super::parts::window_for_test;
 use super::settings::Category;
 use super::tab_stops::reveal;
 use super::tests::root_for_test;
-use super::{LaunchFlow, LaunchPlacement, Root, Route, Screen};
+use super::{API_URL, LaunchFlow, LaunchPlacement, Root, Route, Screen};
 
 const HOUR: f64 = 3_600_000.;
 
@@ -390,12 +392,10 @@ fn an_api_connection_s_url_is_told_in_its_field_and_where_its_key_is_kept_under_
     let (root, cx) = window(&mut app);
     leave_the_settings(&root, cx);
     act(&root, cx, |root, window, cx| {
+        root.inputs[API_URL] = cx.new(super::dialogs::account_add::api_url_field);
         root.open_account_add("m1", Provider::Api, window, cx);
     });
-    let placeholder = root.read_with(cx, |root, cx| {
-        let add = &root.accounts.read(cx).add;
-        add[super::dialogs::AddField::Url].read(cx).placeholder().to_owned()
-    });
+    let placeholder = root.read_with(cx, |root, cx| root.inputs[API_URL].read(cx).placeholder().to_owned());
     assert_eq!(placeholder, "Anthropic 互換の API の URL");
     at(cx, "account-add-key-says");
     assert_eq!(find(cx, "info-tip-mark"), None);

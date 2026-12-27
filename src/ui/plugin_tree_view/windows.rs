@@ -285,7 +285,7 @@ impl Drawing {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down_out(move |event: &MouseDownEvent, _, cx| {
                 // A question that a press in it asks is over it.
-                let over = (root.as_ref()).is_some_and(|root| root.read(cx).is_over_plugin_view(detail.as_deref(), cx));
+                let over = (root.as_ref()).is_some_and(|root| root.read(cx).is_over_plugin_view(detail.as_deref()));
                 if !over && !opener.bounds().contains(&event.position) && !kept.is_in_inner(&key, event.position) {
                     act(close(), cx);
                 }

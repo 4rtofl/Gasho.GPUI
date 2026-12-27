@@ -415,7 +415,7 @@ impl Root {
         };
         let keyed = placed_view(live, Kind::Panel).is_some_and(|view| view.read(cx).focused(window, cx));
         // What is open over the screen closes first.
-        if self.keys_owned(cx) || !(keyed || self.panel_alone()) {
+        if self.keys_owned() || !(keyed || self.panel_alone()) {
             return false;
         }
         self.close_panel(cx);
@@ -427,7 +427,7 @@ impl Root {
         let (Screen::Connected(live), SidePanel::Plugin(_)) = (&self.screen, &self.panel) else {
             return false;
         };
-        let Some(view) = placed_view(live, Kind::Panel).filter(|_| self.panel_alone() && !self.keys_owned(cx)) else {
+        let Some(view) = placed_view(live, Kind::Panel).filter(|_| self.panel_alone() && !self.keys_owned()) else {
             return false;
         };
         round_until(back, window, cx, |window, cx| {

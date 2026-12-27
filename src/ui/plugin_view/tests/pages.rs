@@ -414,7 +414,7 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
             view.read_with(cx, |view, cx| view.fields()[0].read(cx).text().to_owned()),
             "書きかけ"
         );
-        let focus = root.read_with(cx, |root, cx| root.plugins_page(cx).grid.detail_focus.clone().unwrap());
+        let focus = root.read_with(cx, |root, _| root.plugins.grid.detail_focus.clone().unwrap());
         assert!(
             cx.update(|window, cx| focus.contains_focused(window, cx)),
             "the keys go on in it"

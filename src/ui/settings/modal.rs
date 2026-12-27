@@ -114,11 +114,11 @@ impl Root {
         }
     }
 
-    fn settings_inputs<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
+    fn settings_inputs(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         [SETTINGS_QUERY, HEADING_NEW, HEADING_TITLE]
             .into_iter()
             .map(|i| &self.inputs[i])
-            .chain(self.plugins_page(cx).setting_inputs(&self.settings))
+            .chain(self.plugins.setting_inputs(&self.settings))
             .chain(self.settings.orchestration.fields())
             .chain(language::field(self))
     }
@@ -126,7 +126,7 @@ impl Root {
     /// Whether a control or a field of the settings has the focus.
     fn settings_focused(&self, window: &Window, cx: &App) -> bool {
         self.settings.focused(window)
-            || (self.settings_inputs(cx)).any(|input| input.read(cx).focus_handle(cx).is_focused(window))
+            || (self.settings_inputs()).any(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
     /// Before each drawing: the window's own keys are theirs as they open, and what had the focus has it again once
@@ -175,7 +175,7 @@ impl Root {
             return true;
         }
         // The IME's own, if it did not take it.
-        if self.settings_inputs(cx).any(|input| input.read(cx).is_composing()) {
+        if self.settings_inputs().any(|input| input.read(cx).is_composing()) {
             return true;
         }
         let renaming = self.settings.renaming.is_some();
@@ -219,7 +219,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, cx: &Context<Root>) -> Opt
     if !root.settings_modal_open() {
         return None;
     }
-    let page = root.settings_page(live, cx);
+    let page = root.settings_page(live);
     let rows = nav::categories(live, page.size, page.notify, page.ctrl_enter_send);
     let shown = page.settings.nav.shown(&rows, page.narrow);
     let column = || div().flex().flex_col().min_h_0();

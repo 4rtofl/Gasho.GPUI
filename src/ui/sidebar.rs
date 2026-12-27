@@ -884,17 +884,17 @@ fn accounts_button(
 pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Root>) -> Sidebar {
     let state = &root.sidebar;
     let entity = cx.entity();
-    let page = root.settings_page(live, cx);
+    let page = root.settings_page(live);
     let in_settings = settings::replaces_list(&page);
     let lists = root.lists(live);
     let collapsed = state.collapsed && !state.narrow;
     let mut sections = Vec::new();
     let active = if in_settings {
         sections.push(section(&entity, true, |root, live, look, cx| {
-            settings::sidebar_top(&root.settings_page(live, cx), look, cx)
+            settings::sidebar_top(&root.settings_page(live), look, cx)
         }));
         sections.push(section(&entity, false, |root, live, look, cx| {
-            settings::sidebar_list(&root.settings_page(live, cx), look, cx)
+            settings::sidebar_list(&root.settings_page(live), look, cx)
         }));
         settings::open_row(&page).unwrap_or_default()
     } else {
@@ -2561,8 +2561,8 @@ pub(super) mod tests {
         redraw(cx);
         assert!(cx.debug_bounds("sidebar-accounts").is_some());
         root.update(cx, |root, cx| root.toggle_accounts(cx));
-        root.read_with(cx, |root, cx| {
-            assert!(!root.accounts_page(cx).open);
+        root.read_with(cx, |root, _| {
+            assert!(!root.accounts.open);
             assert_eq!(route(root), Route::Accounts);
         });
     }

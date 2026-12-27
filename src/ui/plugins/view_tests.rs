@@ -28,12 +28,12 @@ use super::{INSTALL_WAIT, Plugins};
 
 /// What the screen keeps.
 fn page<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(&Plugins) -> T) -> T {
-    root.read_with(cx, |root, cx| read(root.plugins_page(cx)))
+    root.read_with(cx, |root, _| read(&root.plugins))
 }
 
 /// How many times the screen was drawn.
-fn screen_drawn(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
-    drawn::times(root.read_with(cx, |root, _| root.plugins.entity_id()))
+fn screen_drawn(root: &Entity<Root>, _: &mut VisualTestContext) -> usize {
+    drawn::times(root.entity_id())
 }
 
 /// A window on the プラグイン screen, on its tab 「探す」: the plugins a, installed and with an update, and p0 to p23,
@@ -229,8 +229,8 @@ fn picking_a_tab_or_a_genre_draws_only_the_screen(app: &mut TestAppContext) {
     assert!(page(&root, cx, |page| page.grid.tab == PluginTab::Updates));
 }
 
-fn stops<'a>(root: &'a Root, cx: &'a gpui::App) -> &'a super::Stops {
-    &root.plugins_page(cx).grid.stops
+fn stops<'a>(root: &'a Root, _: &'a gpui::App) -> &'a super::Stops {
+    &root.plugins.grid.stops
 }
 
 // 完了の条件 2: what no answer came for, what was done for a while, and 「元に戻す」's count.
