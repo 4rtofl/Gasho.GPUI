@@ -80,6 +80,8 @@ mod ref_card;
 mod registered_again;
 mod reply_card;
 mod reply_visuals;
+#[cfg(feature = "canary")]
+mod rerouted;
 mod resize_edge;
 mod rich_text;
 #[cfg(feature = "canary")]
@@ -148,7 +150,7 @@ use gasho_gpui::github_refs::Reading;
 use gasho_gpui::hub::{self, Error, ProtocolMismatch};
 use gasho_gpui::image_view::is_attached_image;
 use gasho_gpui::launch::{Launch, LaunchFlow, LaunchOutcome, form_account, launch_account, launch_agent};
-use gasho_gpui::model::{self, OwnSwitch};
+use gasho_gpui::model;
 use gasho_gpui::notify;
 use gasho_gpui::outside::{self, OutsideDismissed};
 use gasho_gpui::palette::{PaletteIndex, PaletteItem, step};
@@ -638,6 +640,9 @@ struct Live {
     home_kept: Option<Launcher>,
     /// The launch forms left while they waited for an answer, which is told all the same ([`unanswered`]).
     launch_left: Vec<Launcher>,
+    /// So are the cards of who goes on for an orchestrator, of the sessions left while they waited.
+    #[cfg(feature = "canary")]
+    handoffs_left: Vec<composer::handoff::Left>,
     /// The `session.remove`s not answered yet, kept after their sessions are closed, for a failure that comes after
     /// the list no longer has the session (and to drop its draft on success).
     removing: Vec<dialogs::Removal>,
@@ -702,6 +707,10 @@ struct Launcher {
     agent: Option<&'static str>,
     /// The account picked for the agent; its default until one is.
     account: Option<String>,
+    /// Whether it starts as an orchestrator, and the model picked for it (the trial feature orchestration, Gasho
+    /// Canary's).
+    #[cfg(feature = "canary")]
+    orchestration: gasho_gpui::trial::orchestration::Picks,
     /// The folder picked from the list on the working server it was picked on; `None` for one typed in (gasho-web's
     /// `picked`).
     folder: (String, Option<String>),
@@ -729,6 +738,8 @@ impl Launcher {
             machine: machine.into(),
             agent: None,
             account: None,
+            #[cfg(feature = "canary")]
+            orchestration: Default::default(),
             folder: (machine.into(), None),
             flow: LaunchFlow::Idle,
             started: None,
@@ -1367,6 +1378,8 @@ struct Detail {
     /// The transcript scrolling smoothly to its end, while it does.
     glide: Rc<Cell<Option<detail::Glide>>>,
     working_rows: u8,
+    /// Whether the working server was connected as `working_rows` was last told.
+    working_online: bool,
     sent_prompts_scroll: ScrollHandle,
     /// The item of the open list of the messages sent that the keys or the pointer highlight, from its top.
     sent_highlight: Option<usize>,
@@ -1374,8 +1387,14 @@ struct Detail {
     sent_center: Rc<Cell<bool>>,
     /// The transcript glides to a message picked from the list of those sent.
     jumping: bool,
-    /// How tall the message box over the end of the conversation is: the conversation makes room for it under its end.
+    /// How tall the message box over the end of the conversation is, without what says that the working server is offline
+    /// (`offline_room`): the conversation makes room for it under its end.
     composer_height: Pixels,
+    /// Whether the working server was connected as `composer_height` was last told.
+    composer_online: bool,
+    /// How much room what says that the working server is offline takes over the message box, as it was last laid out: 0
+    /// while it is connected ([`detail::offline_over_box`]).
+    offline_room: Rc<Cell<Pixels>>,
     /// The tool calls and results opened or closed by a click, by [`detail::fold_key`]: the others stay as they are
     /// first drawn (an error open, the rest closed).
     toggled: Versioned<HashSet<String>>,
@@ -1463,6 +1482,9 @@ struct Detail {
     /// Waits for the next minute, while the screen says how long until a message goes.
     #[cfg(feature = "canary")]
     send_tick: Option<Task<()>>,
+    /// What is picked and sent of who goes on for an orchestrator near its usage limit.
+    #[cfg(feature = "canary")]
+    handoff: composer::handoff::Card,
     transcript_cache: detail::TranscriptCache,
     /// What the reply cards of the conversation keep of their own.
     reply_cards: reply_card::Cards,
@@ -1542,11 +1564,14 @@ impl Detail {
             scrolled: 0,
             glide: Rc::default(),
             working_rows: 0,
+            working_online: true,
             sent_prompts_scroll: ScrollHandle::new(),
             sent_highlight: None,
             sent_center: Rc::default(),
             jumping: false,
             composer_height: px(0.),
+            composer_online: true,
+            offline_room: Rc::default(),
             toggled: Versioned::default(),
             media: Versioned::default(),
             asked_files: HashMap::new(),
@@ -1595,6 +1620,8 @@ impl Detail {
             playbacks: animated_image::Playbacks::default(),
             #[cfg(feature = "canary")]
             send_tick: None,
+            #[cfg(feature = "canary")]
+            handoff: composer::handoff::Card::default(),
             transcript_cache: detail::TranscriptCache::default(),
             reply_cards: reply_card::Cards::default(),
             text_picks: conversation_pick::TextPicks::default(),
@@ -1688,6 +1715,9 @@ impl Detail {
             || self.history.resuming.is_some();
         #[cfg(feature = "canary")]
         let waited = !std::mem::take(&mut self.scheduling).is_empty() || waited;
+        // Its card says it itself.
+        #[cfg(feature = "canary")]
+        self.handoff.connection_lost();
         self.loading = None;
         self.answers.retain(|_, a| !matches!(a, Answer::Sending { .. }));
         self.interrupting = None;
@@ -1951,6 +1981,8 @@ impl Live {
     fn hide_detail(&mut self) -> bool {
         match self.detail.take() {
             Some(detail) => {
+                #[cfg(feature = "canary")]
+                self.handoffs_left.extend(detail.handoff.left(&detail.transcript));
                 self.hidden.hide(detail.transcript, Instant::now());
                 true
             }
@@ -3226,6 +3258,8 @@ impl Root {
             launcher: None,
             home_kept: None,
             launch_left: Vec::new(),
+            #[cfg(feature = "canary")]
+            handoffs_left: Vec::new(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
@@ -3459,6 +3493,7 @@ impl Root {
                     HubToClient::PluginViewTree { .. }
                         | HubToClient::PluginViewResult { .. }
                         | HubToClient::PluginViewInvalidate { .. }
+                        | HubToClient::PluginViewScreen { .. }
                         | HubToClient::PluginViewRefresh { .. }
                 ) {
                     trial::plugin_view_message(self, &message, cx);
@@ -3721,6 +3756,7 @@ impl Root {
                     #[cfg(feature = "canary")]
                     {
                         self.scheduled_result(&request_id, &result, cx);
+                        self.handoff_result(&request_id, &result, cx);
                         self.add_repo_result(&request_id, &result, cx);
                     }
                     self.handle_input_result(&request_id, &result, cx);
@@ -3796,6 +3832,10 @@ impl Root {
                 if let Some(dialog) = &live.dialog {
                     return dialog.visible_fields();
                 }
+                // The home's form may be written in the screen behind them.
+                if trial::settings_modal_open(self) && !self.dialog_open() {
+                    return self.settings_fields(live);
+                }
                 if let Some(launcher) = &live.launcher {
                     return launcher::visible_fields(live, launcher, &self.inputs, cx);
                 }
@@ -3867,7 +3907,7 @@ impl Root {
         if let Some(stop) = self.tab_sort.stops.focused_stop(window)
             && let Some(tabs) = stop
                 .within
-                .as_ref()
+                .first()
                 .filter(|_| matches!(live.route, Route::Session { .. }))
         {
             tab_stops::reveal_across(stop.bounds(), tabs);
@@ -3956,6 +3996,7 @@ impl Root {
                 if self.tab_dialog(*back, window, cx)
                     || self.tab_held(*back, window, cx)
                     || trial::tab_plugin_views(self, *back, window, cx)
+                    || trial::tab_settings_modal(self, *back, window, cx)
                     || (self.sidebar.drawer && trial::tab_item_tiles(self, *back, window, cx))
                 {
                     return;
@@ -4085,16 +4126,13 @@ impl Root {
     }
 
     fn open_session(&mut self, machine: &str, session_id: &str, cx: &mut Context<Self>) {
+        let route = Route::Session {
+            machine: machine.to_owned(),
+            session_id: session_id.to_owned(),
+        };
+        trial::go_over(self, &route, cx);
         let from = self.place();
-        self.show_session(
-            machine,
-            session_id,
-            Route::Session {
-                machine: machine.to_owned(),
-                session_id: session_id.to_owned(),
-            },
-            cx,
-        );
+        self.show_session(machine, session_id, route, cx);
         self.passed(from);
     }
 
@@ -4111,7 +4149,7 @@ impl Root {
             self.devices.leave();
             self.plugins_leave(cx);
             self.keep_draft(cx);
-            carried = trial::panel_carried_to(self, machine).filter(|_| ordinary);
+            carried = trial::panel_carried_to(self, machine, session_id).filter(|_| ordinary);
             self.close_panel(cx);
             // gasho-web's `closeSmallSessionHeader`.
             self.header.small = false;
@@ -4149,6 +4187,8 @@ impl Root {
         if let Some(kept) = live.hidden.show(machine, session_id, Instant::now()) {
             opened.transcript = kept;
         }
+        #[cfg(feature = "canary")]
+        live.take_back_handoff(&mut opened);
         live.detail = Some(opened);
         live.sync_watch();
         if hid {
@@ -4204,8 +4244,7 @@ impl Root {
     /// Opens a closed tool call or result, or closes an open one.
     fn toggle_fold(&mut self, key: &str, cx: &mut Context<Self>) {
         // On the settings, the folds are the sample conversation's.
-        let sample = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
-        if let Some(detail) = if sample {
+        if let Some(detail) = if trial::settings_shown(self) {
             self.settings.sample_mut()
         } else {
             self.detail_mut()
@@ -4558,24 +4597,11 @@ impl Root {
             self.schedule_input(&text, cx);
             return;
         }
-        // Only what differs from what the session uses now is switched; a session of an API connection keeps its model.
+        // Only what differs from what the session uses now is switched.
         let picks = &detail.picks;
+        let pickers::Switches { model, effort, own } = pickers::switches(machine, session, picks);
         let catalog = pickers::catalog_of(machine, session);
-        let names = catalog.map_or_else(|| machine.models.clone(), model::catalog_options);
-        let model = picks.model.clone().filter(|id| {
-            pickers::api_connection(machine, session).is_none() && model::switches(&names, session.model.as_deref(), id)
-        });
-        // Not an effort level that the model the next reply runs on does not take, by Claude Code's list.
         let next = pickers::next_claude_model(machine, session, picks, catalog);
-        let takes = |e: &String| {
-            catalog
-                .and_then(|c| model::catalog_efforts(c, &next))
-                .is_none_or(|levels| levels.contains(e))
-        };
-        let effort = picks
-            .effort
-            .clone()
-            .filter(|e| model::supports(&machine.features, "effort") && Some(e) != session.effort.as_ref() && takes(e));
         let ultracode = picks
             .ultracode
             .filter(|u| model::supports(&machine.features, "ultracode") && *u != session.ultracode);
@@ -4585,21 +4611,6 @@ impl Root {
                 && gasho_gpui::trial::PROMPT_TOOLS
                 && pickers::fast_offered(machine, session, &next, catalog)
         });
-        // An agent that lists its own models switches among them instead.
-        let own = machine
-            .agents
-            .get(session.agent())
-            .map(|agent| &agent.models)
-            .filter(|models| !models.is_empty())
-            .map_or_else(OwnSwitch::default, |models| {
-                let next = model::next_model(
-                    models,
-                    session,
-                    picks.agent_model.as_deref(),
-                    picks.agent_effort.as_deref(),
-                );
-                OwnSwitch::of(&next, session)
-            });
         let attachments = (!detail.attachments.is_empty()).then(|| detail.attachments.clone());
         let file_names = detail.attachments.names();
         let sent_picks = detail.picks.clone();
@@ -5083,13 +5094,17 @@ impl Root {
         let working = self.shown_working();
         if let Screen::Connected(live) = &mut self.screen
             && matches!(live.route, Route::Session { .. })
-            && let Some(detail) = &mut live.detail
         {
-            let rows = working.as_ref().map_or(0, |work| 1 + u8::from(work.tool.is_some()));
-            if rows != detail.working_rows && detail.near_end() {
-                detail.scroll_to_bottom();
+            let online = detail::offline(live).is_none();
+            if let Some(detail) = &mut live.detail {
+                let rows = working.as_ref().map_or(0, |work| 1 + u8::from(work.tool.is_some()));
+                // As the working server goes or comes back, the conversation stays where it is read.
+                let turned = std::mem::replace(&mut detail.working_online, online) != online;
+                if rows != detail.working_rows && !turned && detail.near_end() {
+                    detail.scroll_to_bottom();
+                }
+                detail.working_rows = rows;
             }
-            detail.working_rows = rows;
         }
         self.tick_each_second(timed(working.as_ref()), cx);
         working
@@ -5878,6 +5893,8 @@ impl Render for Root {
         if let Some(opener) = self.closed_opener() {
             self.focus_back(&opener, window, cx);
         }
+        // After what gives the focus back as it closes, which the settings were opened from.
+        trial::sync_settings_modal(self, window, cx);
         let room = touch::room(window);
         let window_width = f32::from(room.width);
         let height = f32::from(room.height);
@@ -5913,7 +5930,10 @@ impl Render for Root {
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
         }
-        self.focus_keyed_card(window, cx);
+        // Asked behind the settings, it takes the keys once they close.
+        if !trial::settings_modal_open(self) {
+            self.focus_keyed_card(window, cx);
+        }
         self.clone_palette_focus(window, cx);
         let on_tile = trial::item_tile_focused(self, window, cx);
         let card_takes_keys = self.card_takes_keys(cx);
@@ -5930,7 +5950,9 @@ impl Render for Root {
             && !self.terminal_focused(window)
             && !self.dialog_control_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
-            && !self.home_tiles.focused(window)
+            // Not once the home is left: its controls, no longer drawn, keep the focus and get no key.
+            && !(matches!(&self.screen, Screen::Connected(live) if home::home_shown(live))
+                && self.home_tiles.focused(window))
             && !self.notifications.focused(window, cx)
             && !self.settings.focused(window)
             && !self.screen_control_focused(window, cx)
@@ -5960,7 +5982,7 @@ impl Render for Root {
         {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
-            let settings = matches!(&self.screen, Screen::Connected(live) if matches!(live.route, Route::Settings));
+            let settings = trial::settings_shown(self);
             match visible.first() {
                 // The registration code is the first field of the pairing screen.
                 _ if matches!(self.screen, Screen::Pair) && self.code.is_some() => {
@@ -6006,6 +6028,7 @@ impl Render for Root {
         self.tab_sorting_frame(window, cx);
         self.home_sorting_frame(window, cx);
         self.sidebar_items_sorting_frame(window, cx);
+        trial::candidates_sorting_frame(self, window, cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let not_shown = self.session_not_shown(cx);
@@ -6299,6 +6322,8 @@ impl Root {
             self.release_tab(cx);
             self.release_home_tile(cx);
             self.release_sidebar_item(cx);
+            trial::plugin_keys_let_go(self, cx);
+            trial::release_candidate(self, cx);
         }
         self.mark_open_session_read(cx);
     }
@@ -6856,7 +6881,7 @@ impl Root {
             picked_theme: self.picked_theme,
             settings: &self.settings,
             inputs: &self.inputs,
-            narrow: self.sidebar.narrow,
+            narrow: trial::settings_narrow(&self.sidebar),
             width: self.room(),
             plugins: &self.plugins,
             sidebar: &self.sidebar,
@@ -6864,6 +6889,9 @@ impl Root {
     }
 
     fn go(&mut self, route: Route, cx: &mut Context<Self>) {
+        if trial::go_over(self, &route, cx) {
+            return;
+        }
         let from = self.place();
         self.show_route(route, cx);
         self.passed(from);
@@ -6959,6 +6987,10 @@ impl Root {
     /// The pages back at their tops as another shows, as gasho-web's `main`, which they all scroll in: before a page
     /// scrolls to a part of itself as it is drawn (the devices' updates, a plugin's settings).
     fn top_of_page(&mut self, cx: &mut Context<Self>) {
+        // A page that came to be behind the settings is, once they close.
+        if trial::settings_modal_open(self) {
+            return;
+        }
         let Screen::Connected(live) = &self.screen else {
             return;
         };
@@ -7264,11 +7296,11 @@ impl Root {
     /// What the top bar of a narrow window shows, as gasho-web's: the heading of the panel that takes the page's place;
     /// the session on the page, if Gasho started it; or the logo.
     fn top_bar(&self, live: &Live, cx: &Context<Self>) -> sidebar::TopBar {
-        if let Some(heading) = self.panel_alone().then(|| self.panel_bar(cx)).flatten() {
-            return sidebar::TopBar::Panel(heading);
+        if let Some(bar) = self.panel_alone().then(|| self.panel_bar(cx)).flatten() {
+            return bar;
         }
-        if let Some(heading) = trial::plugin_panel_bar(self, cx) {
-            return sidebar::TopBar::Panel(heading);
+        if let Some(bar) = trial::plugin_panel_bar(self, cx) {
+            return bar;
         }
         match live.open_session() {
             Some((machine, session)) if matches!(live.route, Route::Session { .. }) && session.managed => {
@@ -7333,8 +7365,9 @@ impl Root {
     }
 
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        let unobscured = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing());
-        let settings = matches!(&self.screen, Screen::Connected(live) if live.route == Route::Settings);
+        let under_none =
+            self.palette.is_none() && !self.dialog_open() && self.detail_ref().is_none_or(|d| !d.viewing());
+        let unobscured = under_none && !trial::settings_modal_open(self);
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
@@ -7348,8 +7381,14 @@ impl Root {
                     .flatten(),
             )
             .chain(
-                (unobscured && settings)
+                (under_none && trial::settings_shown(self))
                     .then(|| self.plugins.setting_inputs(&self.settings))
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(
+                (under_none && trial::settings_shown(self))
+                    .then(|| trial::orchestration_fields(&self.settings))
                     .into_iter()
                     .flatten(),
             )
@@ -7379,8 +7418,17 @@ impl Root {
     /// filter, the accounts or the drawer), and are not the screen's shortcuts: gasho-web's `useShortcuts` leaves the
     /// keys pressed in a dialog or a menu to it.
     fn keys_owned(&self) -> bool {
+        self.own_keys() || trial::plugin_dialog_open(self)
+    }
+
+    /// [`Self::keys_owned`], by what is not a plugin's: over the dialog of one of its views too.
+    fn own_keys(&self) -> bool {
+        self.modal_open() || self.keys_over_dialogs()
+    }
+
+    /// [`Self::own_keys`], by what is open over a dialog too.
+    fn keys_over_dialogs(&self) -> bool {
         self.palette.is_some()
-            || self.modal_open()
             || self.menu.is_some()
             || self.popover.is_some()
             || self.sidebar.menu_open()
@@ -7434,6 +7482,9 @@ impl Root {
         let sorting = sort_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
+        if trial::plugin_dialog_key(self, event, window, cx) {
+            return;
+        }
         if let Some(way) = trail::Way::of_key(keystroke) {
             self.travel_shortcut(way, cx);
             return;
@@ -7444,7 +7495,8 @@ impl Root {
                 if self.cancel_sorted(cx)
                     || self.cancel_tab_drag(cx)
                     || self.cancel_home_tile_drag(cx)
-                    || self.cancel_sidebar_item_drag(cx) => {}
+                    || self.cancel_sidebar_item_drag(cx)
+                    || trial::cancel_candidate_drag(self, cx) => {}
             // The card of a number open in a reply closes first, as a popover does.
             "escape" if rich_text::close_card(cx) => {}
             "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
@@ -7462,6 +7514,12 @@ impl Root {
                     && !m.function
                     && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "tab" if self.tab_dialog(m.shift, window, cx) => {}
+            "tab"
+                if !m.control
+                    && !m.alt
+                    && !m.platform
+                    && !m.function
+                    && trial::tab_settings_modal(self, m.shift, window, cx) => {}
             "escape" if self.palette.is_some() => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
             // The bubble of a 「i」, over a dialog too, closes before the dialog.
@@ -7474,7 +7532,12 @@ impl Root {
                 if self.sidebar.more_open && !m.modified() && self.more_key(&keystroke.key, window, cx) => {}
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
-            "escape" if self.modal_open() => self.close_modal(cx),
+            "up" | "down" | "home" | "end" | "enter" | "space"
+                if !m.modified() && trial::model_picker_key(self, &keystroke.key, window, cx) => {}
+            // What is open in the settings of a plugin's detail closes before that.
+            "escape" if self.dialog_open() && trial::escape_plugin_settings(self, cx) => {}
+            "escape" if self.dialog_open() => self.close_modal(cx),
+            "escape" if trial::escape_settings_modal(self, window, cx) => {}
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
@@ -7507,18 +7570,7 @@ impl Root {
                     && self.effort_slider_key(keystroke.key.as_str(), m.shift, cx) => {}
             #[cfg(feature = "just-chat")]
             "escape" if self.chat_cancel_rename(cx) => {}
-            "escape" if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) => {
-                self.revert_heading_title(cx)
-            }
-            // gasho-web's search box: Esc clears what was typed, then leaves the box, the window's keys coming here.
-            "escape" if self.focus(SETTINGS_QUERY, cx).is_focused(window) => {
-                if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
-                    window.focus(&self.focus, cx);
-                } else {
-                    self.set_value(SETTINGS_QUERY, "", cx);
-                    cx.notify();
-                }
-            }
+            "escape" if self.escape_settings_field(window, cx) => {}
             "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {
                 self.write_heading_tabbed(window, cx)
             }
@@ -8123,6 +8175,7 @@ impl Root {
         }
         let agent = launcher.effective_agent(machine, live);
         let account = form_account(machine, agent, launcher.account.as_deref());
+        let orchestration = trial::launch_orchestration(live, launcher, machine);
         let agent = Some(agent.to_owned());
         let Some((machine, cwd)) = self.launch_folder(cx) else {
             return;
@@ -8140,6 +8193,7 @@ impl Root {
                     name,
                     agent,
                     account,
+                    orchestration,
                 };
                 let message = made.message(request_id, false, machines);
                 launch = Some(made);
@@ -8863,6 +8917,7 @@ impl Root {
             name: None,
             agent,
             account,
+            orchestration: None,
         };
         match live.send(&launch.message(&request_id, false, &live.machines)) {
             Ok(()) => {
@@ -9142,13 +9197,15 @@ impl Root {
         cx.notify();
     }
 
-    /// The message box over the end of the conversation is now `height` tall: the conversation stays at its end if it
-    /// was there.
-    fn composer_resized(&mut self, height: Pixels, cx: &mut Context<Self>) {
-        if let Some(detail) = self.detail_mut()
-            && detail.composer_height != height
-        {
-            if detail.near_end() {
+    /// The message box over the end of the conversation is now `height` tall, its working server `online` or not: the
+    /// conversation stays at its end if it was there, but where it is read as the working server goes or comes back.
+    fn composer_resized(&mut self, height: Pixels, online: bool, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let turned = std::mem::replace(&mut detail.composer_online, online) != online;
+        if detail.composer_height != height {
+            if !turned && detail.near_end() {
                 detail.scroll_to_bottom();
             }
             detail.composer_height = height;
@@ -9808,6 +9865,9 @@ mod tests {
                             reactions_last: None,
                             session_header_hidden: false,
                             ctrl_enter_send: false,
+                            plugin_kept: Default::default(),
+                            #[cfg(feature = "canary")]
+                            plugin_views: Default::default(),
                         },
                     )
                     .unwrap();
@@ -10066,6 +10126,8 @@ mod tests {
             launcher: None,
             home_kept: None,
             launch_left: Vec::new(),
+            #[cfg(feature = "canary")]
+            handoffs_left: Vec::new(),
             removing: Vec::new(),
             remove_in_turn: dialogs::RemoveInTurn::default(),
             tab_launch: None,
@@ -11938,6 +12000,7 @@ mod tests {
                 name: None,
                 agent: None,
                 account: None,
+                orchestration: None,
             },
             warnings: vec![],
         };
@@ -12065,6 +12128,7 @@ mod tests {
                         name: None,
                         agent: None,
                         account: None,
+                        orchestration: None,
                     },
                     "launch".into(),
                     false,
@@ -12146,6 +12210,7 @@ mod tests {
                             name: None,
                             agent: None,
                             account: None,
+                            orchestration: None,
                         },
                         "launch".into(),
                         false,
