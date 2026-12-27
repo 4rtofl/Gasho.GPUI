@@ -360,12 +360,12 @@ fn is_html(source: &str, pictures: &[Output]) -> bool {
     ];
     // What is left of the address of each of `pictures` ([`without_pictures`]).
     const UNDER: [&str; 3] = ["attachment:", ";base64,\"", ";base64,'"];
-    let blank = |html| are_blank(&parse(source, html));
-    if !source.contains('<') || !blank(Html::Skip) || blank(Html::Text) {
+    if !source.contains('<') || !are_blank(&parse(source, Html::Skip)) {
         return false;
     }
-    let source = without_unseen(&source.to_ascii_lowercase());
-    let mut parts = source.split('<');
+    let html = html_in(&parse(source, Html::Text));
+    let html = without_unseen(&html.to_ascii_lowercase());
+    let mut parts = html.split('<');
     let before = parts.next().unwrap_or_default();
     !is_space(before)
         || parts.any(|part| {
@@ -389,7 +389,7 @@ fn html_said(what: &str, pictures: &[Output]) -> Output {
 /// Whether `text`, of an HTML in lower case, has spaces alone, written as they are or as `&nbsp;` and `&#160;` are.
 fn is_space(text: &str) -> bool {
     const NAMES: [&str; 5] = ["nbsp", "ensp", "emsp", "thinsp", "hairsp"];
-    let mut rest = text.trim_start();
+    let mut rest = text.trim_start_matches(is_unseen);
     while let Some((name, after)) = rest.strip_prefix('&').and_then(|rest| rest.split_once(';')) {
         let number = name
             .strip_prefix('#')
@@ -397,16 +397,48 @@ fn is_space(text: &str) -> bool {
                 Some(hex) => u32::from_str_radix(hex, 16).ok(),
                 None => number.parse().ok(),
             });
-        if !NAMES.contains(&name) && !number.and_then(char::from_u32).is_some_and(char::is_whitespace) {
+        if !NAMES.contains(&name) && !number.and_then(char::from_u32).is_some_and(is_unseen) {
             return false;
         }
-        rest = after.trim_start();
+        rest = after.trim_start_matches(is_unseen);
     }
     rest.is_empty()
 }
 
-/// Whether nothing is written in `blocks`: what is left of a Markdown whose HTML is left out may be its line breaks, or
-/// a table of empty cells.
+/// Whether nothing is seen of `c`: a space, or what only says how the text around it is laid out.
+fn is_unseen(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{feff}')
+}
+
+/// The HTML in `blocks`, which were read with it as it is typed and in which nothing else is written.
+fn html_in(blocks: &[Block]) -> String {
+    fn in_line(spans: &[Inline]) -> String {
+        let html = spans.iter().map(|span| match span {
+            Inline::Text(text) => text.clone(),
+            Inline::Strong(spans)
+            | Inline::Emphasis(spans)
+            | Inline::Strike(spans)
+            | Inline::Link { label: spans, .. } => in_line(spans),
+            Inline::Break | Inline::Code(_) | Inline::Image { .. } => " ".to_owned(),
+        });
+        html.collect()
+    }
+    let html = blocks.iter().map(|block| match block {
+        Block::Html(html) => html.clone(),
+        Block::Heading { spans, .. } | Block::Paragraph(spans) => in_line(spans),
+        Block::List(list) => list.items.iter().map(|item| html_in(&item.blocks)).collect(),
+        Block::Quote(blocks) => html_in(blocks),
+        Block::Table(table) => (iter::once(&table.head).chain(&table.rows))
+            .flatten()
+            .map(|cell| in_line(cell))
+            .collect(),
+        Block::CodeBlock { .. } | Block::Rule => String::new(),
+    });
+    html.collect()
+}
+
+/// Whether nothing is written in `blocks`: what is left of a Markdown whose HTML is left out may be its line breaks, a
+/// line under it, or a table of empty cells.
 fn are_blank(blocks: &[Block]) -> bool {
     blocks.iter().all(|block| match block {
         Block::Heading { spans, .. } | Block::Paragraph(spans) => spans.iter().all(is_blank),
@@ -416,13 +448,14 @@ fn are_blank(blocks: &[Block]) -> bool {
             .flatten()
             .flatten()
             .all(is_blank),
-        Block::CodeBlock { .. } | Block::Rule | Block::Html(_) => false,
+        Block::Rule => true,
+        Block::CodeBlock { .. } | Block::Html(_) => false,
     })
 }
 
 fn is_blank(span: &Inline) -> bool {
     match span {
-        Inline::Text(text) => text.trim().is_empty(),
+        Inline::Text(text) => text.chars().all(is_unseen),
         Inline::Break => true,
         Inline::Strong(spans) | Inline::Emphasis(spans) | Inline::Strike(spans) | Inline::Link { label: spans, .. } => {
             spans.iter().all(is_blank)

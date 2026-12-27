@@ -253,16 +253,19 @@ impl Laid {
         PADDING + together(&self.heights[..i])
     }
 
-    /// Makes room for the pictures that came in. How far down the view is then, that was `down`, or at the end of them all
-    /// where it was at that `end`: what is seen under each picture stays where it is, and so does the end.
-    fn make_room(&mut self, down: f32, end: Option<f32>) -> f32 {
+    /// Makes room for the pictures that came in. How far down the view is then, that was `down`, of `end` at most: what is
+    /// seen under each picture stays where it is, and so does the end of them all.
+    fn make_room(&mut self, down: f32, end: f32) -> f32 {
+        let at_end = is_at_end(down, end);
+        // The wheel scrolls it past its ends too, until it is laid out.
+        let down = if at_end { end } else { down.clamp(0., end.max(0.)) };
         let came_in = std::mem::take(&mut self.came_in);
-        let over = (came_in.iter()).filter(|&&(i, _)| end.is_some() || self.top(i) < down);
+        let over = (came_in.iter()).filter(|&&(i, _)| at_end || self.top(i) < down);
         let grown: f32 = over.map(|&(_, grown)| grown).sum();
         for (i, grown) in came_in {
             self.heights[i] += grown;
         }
-        (end.unwrap_or(down) + grown).max(0.)
+        (down + grown).max(0.)
     }
 
     /// The part `i` was laid out so `height`, with the `whole` of them or with those near the view: by how much it is
@@ -676,15 +679,15 @@ impl NotebookPane {
     /// Makes room for the pictures that came in since this was drawn, all at once: where it is scrolled to, and the end of
     /// that, are those of what was drawn. Whether it is at the end.
     fn make_room(&self) -> bool {
-        let (offset, end) = (self.scroll.offset(), -self.scroll.max_offset().y);
-        let at_end = offset.y < px(0.) && offset.y <= end + px(AT_END);
+        let offset = self.scroll.offset();
+        let (down, end) = (-f32::from(offset.y), f32::from(self.scroll.max_offset().y));
         let mut laid = self.laid.borrow_mut();
         if !laid.came_in.is_empty() {
-            let down = laid.make_room(-f32::from(offset.y), at_end.then_some(-f32::from(end)));
-            self.scroll.set_offset(point(offset.x, px(-down)));
-            self.moved.set(self.moved.get() + down + f32::from(offset.y));
+            let now = laid.make_room(down, end);
+            self.scroll.set_offset(point(offset.x, px(-now)));
+            self.moved.set(self.moved.get() + now - down);
         }
-        at_end
+        is_at_end(down, end)
     }
 
     fn render_part(&self, i: usize, detail: &Detail, cx: &Context<Root>) -> AnyElement {
@@ -1106,6 +1109,11 @@ impl Element for Column {
             part.paint(window, cx);
         }
     }
+}
+
+/// Whether a view `down` in what it scrolls through, of `end` at most, is at the end of that.
+fn is_at_end(down: f32, end: f32) -> bool {
+    down > 0. && end > 0. && down >= end - AT_END
 }
 
 /// Draws `pane` in the next frame too.
@@ -2029,16 +2037,18 @@ mod tests {
         // 700px high, the view ends 100px over the end.
         let end = 1364. - 700.;
         let mut under = laid();
-        assert_eq!(under.make_room(end - 100., None), end + 200.);
+        assert_eq!(under.make_room(end - 100., end), end + 200.);
         assert_eq!(under.heights, [420., 1000., 400., 100.]);
         assert!(under.came_in.is_empty());
-        assert_eq!(laid().make_room(end - 1., Some(end)), end + 580.);
-        assert_eq!(laid().make_room(0., None), 0., "it starts with the first");
+        assert_eq!(laid().make_room(end - 1., end), end + 580.);
+        assert_eq!(laid().make_room(end + 30., end), end + 580., "the wheel went past it");
+        assert_eq!(laid().make_room(0., end), 0., "it starts with the first");
+        assert_eq!(laid().make_room(30., 0.), 0., "all of it was seen");
         let lower = Laid {
             came_in: vec![(1, -990.)],
             ..laid()
         }
-        .make_room(200., None);
+        .make_room(200., end);
         assert_eq!(lower, 0.);
     }
 
