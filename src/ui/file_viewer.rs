@@ -318,11 +318,7 @@ pub(super) fn takes_full_screen(detail: &Detail) -> bool {
 
 /// The videos of the conversation that could not be read, gasho-hub or the working server being away, are read again.
 pub(super) fn forget_failed_covers(detail: &mut Detail) {
-    // But files while it was away, and as high as their pictures again, they leave the latest entries in view when they
-    // were.
-    if detail.file_viewing.covers.forget_failed() && detail.near_end() {
-        detail.scroll_to_bottom();
-    }
+    detail.file_viewing.covers.forget_failed();
 }
 
 /// Those read already of the videos `block` sends.

@@ -916,11 +916,11 @@ impl Glide {
         }
     }
 
-    /// The same, as what is above parts of the transcript takes more room or less: `moved` tells where one scrolled to is
-    /// then.
+    /// The same, as what is above parts of the transcript takes more room or less: it is now `by` from where it was, and
+    /// what was at an offset is at that `moved` tells.
     #[cfg(all(feature = "canary", not(target_family = "wasm")))]
-    pub(super) fn moved(self, moved: impl Fn(Pixels) -> Pixels) -> Self {
-        let (to, put) = (moved(self.to), moved(self.put));
+    pub(super) fn moved(self, by: Pixels, moved: impl Fn(Pixels) -> Pixels) -> Self {
+        let (to, put) = (moved(self.to), self.put + by);
         // From where it would have come here by now.
         let left = self.to - self.put;
         let from = if left == px(0.) {
@@ -4682,7 +4682,7 @@ mod motion_tests {
         assert!(px(-400.) < y && y < px(-200.), "{y:?}");
         glide.set(glide.get().map(|glide| {
             // 50px less, 400px down.
-            glide.moved(|y| if y < px(-400.) { y + px(50.) } else { y })
+            glide.moved(px(0.), |y| if y < px(-400.) { y + px(50.) } else { y })
         }));
         assert!(glide_on(&glide, &scroll, start + 160 * MS));
         assert!(

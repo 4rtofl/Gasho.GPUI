@@ -71,13 +71,10 @@ impl Drop for Covers {
 }
 
 impl Covers {
-    /// Those that could not be read because gasho-hub or the working server was away are read again, once asked for:
-    /// whether some, these or others, are as high as their pictures again.
-    pub(in crate::ui) fn forget_failed(&mut self) -> bool {
-        let high = self.covers.values().any(|cover| !matches!(cover, Cover::Refused));
+    /// Those that could not be read because gasho-hub or the working server was away are read again, once asked for.
+    pub(in crate::ui) fn forget_failed(&mut self) {
         self.covers.retain(|_, cover| !matches!(cover, Cover::Failed));
         self.again = self.reading.is_some();
-        high
     }
 
     /// Goes before the box `scroll` scrolls the conversation in: what is read there stays where it is as a video over it
