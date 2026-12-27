@@ -3224,7 +3224,7 @@ mod window {
         let hub = hub(&[]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
-        const KEY: &str = "dock-file-11";
+        const KEY: &str = "dock-file-a.md-0";
         let text = |code: &str| around(&fenced(code));
         for is_seen in [false, true] {
             READER.set(Some(|| reads(mermaid::read, TALL)));
@@ -3278,6 +3278,47 @@ mod window {
                 assert_eq!(before.size, after.size, "{again}");
             }
         }
+    }
+
+    #[test]
+    fn a_diagram_written_again_in_the_panel_is_there_until_the_one_in_its_place_is_painted() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
+        read_in_panel(&root, cx, "a.md", &fenced(TALL));
+        READER.set(Some(|| reads(mermaid::read, FLOW)));
+        read_again(&root, cx, &[&fenced(FLOW)]);
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-painted"));
+        // What it says is known by now.
+        read_again(&root, cx, &[&fenced(TALL)]);
+        assert!(drawn(cx, "diagram-painted-before"));
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-painted") && !drawn(cx, "diagram-painted-before"));
+        // The same one is another block after something more.
+        read_again(&root, cx, &[&format!("前書きです。\n\n{}", fenced(TALL))]);
+        assert!(drawn(cx, "diagram-painted"));
+    }
+
+    #[test]
+    fn a_diagram_shown_as_its_text_in_the_panel_stays_so_as_the_file_is_written_again() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, FLOW));
+        read_in_panel(&root, cx, "a.md", &fenced(FLOW));
+        click(&root, cx, "diagram-source-1");
+        let is_text = |cx: &mut VisualTestContext| drawn(cx, "diagram-source-0") && !drawn(cx, "diagram-picture");
+        assert!(is_text(cx));
+        let more = format!("前書きです。\n\n{}", fenced(FLOW));
+        for text in [&more, &fenced("flowchart LR\n  A --> E\n")] {
+            read_again(&root, cx, &[text]);
+            assert!(is_text(cx), "{text}");
+            redraw(&root, cx);
+            assert!(is_text(cx), "{text}");
+        }
+        // One of the same text in another file is another.
+        read_in_panel(&root, cx, "b.md", &fenced("flowchart LR\n  A --> E\n"));
+        assert!(drawn(cx, "diagram-picture"));
     }
 
     // The end of the diagram was under what is seen, and that of the text is not.
@@ -4148,10 +4189,10 @@ mod window {
             root.read_fence(FLOW.into(), cx);
             root.read_fence("flowchart LR\n  C --> D\n".into(), cx);
             let fences = &root.detail_ref().unwrap().file_viewing.fences;
-            assert!(
-                fences.is_reading(FLOW) && fences.is_reading("flowchart LR\n  C --> D\n"),
-                "one does not wait for the other"
-            );
+            assert!(fences.is_reading(FLOW));
+            // Where there are no more than two threads for all that is done apart from the window, the other waits.
+            let threads = std::thread::available_parallelism().map_or(1, usize::from);
+            assert_eq!(fences.is_reading("flowchart LR\n  C --> D\n"), threads > 2);
             assert!(fences.is_empty());
             // What the person does meanwhile is done at once.
             root.open_file("a.txt".into(), cx);
