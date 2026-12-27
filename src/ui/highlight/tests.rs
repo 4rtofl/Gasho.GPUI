@@ -602,8 +602,14 @@ fn a_code_block_written_as_one_not_read_yet_keeps_its_colors() {
 fn a_code_block_changed_in_its_middle_keeps_the_colors_of_its_other_lines() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
-    let (before, now) = ("# above\na = 1\n# under", "# above\na = 2\n# under");
-    for drawn in [&[before][..], &["# above", before]] {
+    let before = "# above\na = 1\n# under";
+    let changed = "# above\na = 2\n# under";
+    let longer = "# above\na = 1\nb = 2\nc = 3\nd = 4\ne = 5\n# under";
+    for (drawn, now) in [
+        (&[before][..], changed),
+        (&["# above", before], changed),
+        (&[before], longer),
+    ] {
         let blocks = Rc::new(BlockColors::default());
         for text in drawn {
             draw_block(&blocks, &root, cx, "toml", text);
@@ -612,8 +618,32 @@ fn a_code_block_changed_in_its_middle_keeps_the_colors_of_its_other_lines() {
         blocks.sweep(0);
         let colors = root.update(cx, |_, cx| blocks.draw("toml", &now.into(), cx));
         let comment = [(0..7, Kind::Comment.color())];
-        assert_eq!([colors(0), colors(2)], [comment.clone(), comment], "{drawn:?}");
+        let last = now.lines().count() - 1;
+        assert_eq!(
+            [colors(0), colors(last)],
+            [comment.clone(), comment],
+            "{drawn:?}, {now:?}"
+        );
     }
+}
+
+// In another session, which has a longer one out of view: on the web, it is not read.
+#[test]
+fn a_code_block_shown_again_after_one_that_starts_as_it_does_has_its_colors_at_once() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors {
+        wait: true,
+        ..BlockColors::default()
+    });
+    draw_block(&blocks, &root, cx, "toml", "# a note");
+    cx.run_until_parked();
+    for _ in 0..3 {
+        blocks.sweep(0);
+        root.update(cx, |_, cx| blocks.draw("toml", &"# a note\na = 1".into(), cx));
+    }
+    let note = [(0..8, Kind::Comment.color())];
+    assert_eq!(draw_block(&blocks, &root, cx, "toml", "# a note"), note);
 }
 
 // The word the shorter one ends with has a color, and goes on in the longer one as a word that has none.
