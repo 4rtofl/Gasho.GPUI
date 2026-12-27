@@ -88,9 +88,20 @@ pub(super) fn in_shapes(
             let color: String = (its.children().filter(Node::is_element))
                 .map(|its| copied(its, &|id| id.to_owned()))
                 .collect();
-            let index = its.attribute("idx").unwrap_or("0");
+            // The first of those behind a slide is 1001, and 1000 is none of them.
+            let index = its.attribute("idx").filter(|its| *its != "1000").unwrap_or("0");
             let made = format!(r#"<a:fillRef {NAMESPACES} idx="{index}">{color}</a:fillRef>"#);
-            edits.extend(at(shape, &["style", "fillRef"]).map(|style| (style.range(), made)));
+            if let Some(its) = at(shape, &["style", "fillRef"]) {
+                edits.push((its.range(), made));
+            } else {
+                let [before, after] = [
+                    r#"<a:lnRef idx="0"/>"#,
+                    r#"<a:effectRef idx="0"/><a:fontRef idx="none"/>"#,
+                ];
+                let end = properties.range().end;
+                let style = format!("<p:style {NAMESPACES}>{before}{made}{after}</p:style>");
+                edits.push((end..end, style));
+            }
             continue;
         }
         let made = background.and_then(|(from, its)| {
