@@ -1129,7 +1129,7 @@ impl Root {
 
     /// Whether the keys belong to what is Gasho's own and open over a view: one in the detail of the plugin `detail`
     /// ([`PluginView::detail`]) is not under that.
-    pub(super) fn is_over_plugin_view(&self, detail: Option<&str>) -> bool {
+    pub(super) fn is_over_plugin_view(&self, detail: Option<&str>, cx: &App) -> bool {
         let within =
             detail.is_some() && matches!(&self.screen, Screen::Connected(live) if detail_shown(live) == detail);
         if within {
@@ -1150,7 +1150,7 @@ impl Root {
         let Some((view, showing)) = self.plugin_views().and_then(Views::with_dialog) else {
             return false;
         };
-        if self.is_over_plugin_view(view.read(cx).detail()) {
+        if self.is_over_plugin_view(view.read(cx).detail(), cx) {
             return false;
         }
         let m = key.keystroke.modifiers;
@@ -1190,7 +1190,7 @@ impl Root {
             views.all().find_map(|view| {
                 let view = view.read(cx);
                 let around = view.window_in_focus(window, cx)?;
-                (!self.is_over_plugin_view(view.detail())).then_some(around)
+                (!self.is_over_plugin_view(view.detail(), cx)).then_some(around)
             })
         });
         let Some(around) = around else { return false };
@@ -1207,7 +1207,7 @@ impl Root {
         let mut within: Vec<_> = views.all().cloned().collect();
         within.retain(|view| {
             let detail = view.read(cx).detail();
-            detail.is_some() && !self.is_over_plugin_view(detail)
+            detail.is_some() && !self.is_over_plugin_view(detail, cx)
         });
         (within.iter()).any(|view| view.update(cx, |view, cx| view.close_inner(cx)))
     }
