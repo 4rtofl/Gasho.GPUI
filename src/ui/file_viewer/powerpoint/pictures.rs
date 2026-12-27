@@ -703,6 +703,20 @@ mod tests {
         assert_eq!(image::guess_format(&its).unwrap(), ImageFormat::Jpeg);
     }
 
+    // As many of it as cover that would be a picture of hundreds of millions of pixels.
+    #[test]
+    fn a_small_picture_over_a_place_that_is_miles_wide_is_not_made_into_one_as_large() {
+        let picture = DynamicImage::from(RgbImage::new(4, 4));
+        let file = written(&picture, ImageFormat::Png).unwrap();
+        let document = Document::parse(r#"<blipFill><tile flip="x"/></blipFill>"#).unwrap();
+        let fill = document.root_element();
+        let (tile, scale) = tiled(&file, fill, child(fill, "tile").unwrap(), 16_000.).unwrap();
+        // It is over as much of that place.
+        assert!(scale.iter().all(|pixels| pixels * 0.75 >= 16_000.), "{scale:?}");
+        let picture = tile.unwrap().of(&picture);
+        assert!(picture.width() <= 4096 && picture.height() <= 4096);
+    }
+
     // It would take all the memory there is as its slide is drawn.
     #[test]
     fn a_picture_too_large_to_be_read_is_not_put_in_the_pdf() {

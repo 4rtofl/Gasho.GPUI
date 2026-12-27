@@ -987,6 +987,53 @@ fn the_days_of_a_chart_are_counted_from_where_its_table_counts_them() {
         put(package, "/ppt/charts/chart1.xml", "<c:chart>", its);
     });
     assert!(rewritten(&from_1904).contains("2026/12/1"));
+    // How long something takes is counted from nothing.
+    let long = changed(&from_1904, |package| {
+        put(package, "/ppt/charts/chart1.xml", "yyyy/m/d", "[h]:mm");
+        put(package, "/ppt/charts/chart1.xml", "44895", "1.5");
+    });
+    assert!(rewritten(&long).contains("<a:t>36:00</a:t>"));
+}
+
+#[test]
+fn a_number_of_a_chart_is_written_as_the_cell_that_it_is_of_shows_it() {
+    let series = series(0, [1, 25, 3])
+        .replace("strRef>", "numRef>")
+        .replace("strCache>", "numCache>")
+        .replace("<c:cat>", r#"<c:dLbls><c:showVal val="1"/></c:dLbls><c:cat>"#)
+        .replace(
+            r#"<c:pt idx="0"><c:v>東京"#,
+            r#"<c:pt idx="0" formatCode="yyyy/m/d"><c:v>46357"#,
+        )
+        .replace(
+            r#"<c:pt idx="1"><c:v>25"#,
+            r#"<c:pt idx="1" formatCode="0&quot;件&quot;"><c:v>25"#,
+        );
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let bars = format!("<c:barChart>{series}{on}</c:barChart>{}", axes(1, 2));
+    let drawn = rewritten(&with_chart(&bars));
+    assert!(
+        drawn.contains("<a:t>2026/12/1</a:t>") && drawn.contains("<a:t>25件</a:t>"),
+        "{drawn}"
+    );
+}
+
+// With 「百万円」 by them, those that are not would be read as a million times what they are.
+#[test]
+fn the_values_of_a_chart_are_told_in_the_unit_of_their_axis() {
+    let labels = r#"<c:dLbls><c:showVal val="1"/></c:dLbls><c:cat>"#;
+    let series = series(0, [2_000_000, 7_300_000, 4_000_000]).replace("<c:cat>", labels);
+    let unit = r#"<c:dispUnits><c:builtInUnit val="millions"/><c:dispUnitsLbl/></c:dispUnits></c:valAx>"#;
+    let axes = axes(1, 2).replace("</c:valAx>", unit);
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let drawn = rewritten(&with_chart(&format!("<c:barChart>{series}{on}</c:barChart>{axes}")));
+    let said: Vec<&str> = drawn
+        .split("<a:t>")
+        .skip(1)
+        .map(|its| its.split_once('<').unwrap().0)
+        .collect();
+    assert!(said.contains(&"7.3") && said.contains(&"百万"), "{said:?}");
+    assert!(said.iter().all(|its| !its.ends_with("000")), "{said:?}");
 }
 
 // A theme has 「游ゴシック Light」, say, where a text has 「Yu Gothic Light」.

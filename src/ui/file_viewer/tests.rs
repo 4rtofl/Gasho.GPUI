@@ -570,7 +570,7 @@ fn a_slide_of_a_ppt_with_much_on_it_is_one_page_with_its_tables_in_rows() {
     .concat();
     let mut shapes = vec![container(0xF004, &[record(0x23, 0xF122, &is_table)])];
     // Its cells are in no order.
-    shapes.extend((0..40).rev().map(|cell: u32| {
+    shapes.extend((0..50).rev().map(|cell: u32| {
         let (row, column) = (cell / 5, cell % 5);
         let place = atom(0xF00F, &[column * 100, row * 100, column * 100 + 100, row * 100 + 100]);
         let said = match cell {
@@ -607,7 +607,7 @@ fn a_slide_of_a_ppt_with_much_on_it_is_one_page_with_its_tables_in_rows() {
 
     let mut deck = super::ppt::deck(&file, &user).unwrap();
     let rows: Vec<&str> = deck.slides[0].iter().flat_map(|text| text.said.split('\r')).collect();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 10);
     assert_eq!(
         rows[..3],
         [
