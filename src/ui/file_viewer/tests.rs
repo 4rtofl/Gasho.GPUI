@@ -2622,6 +2622,31 @@ mod window {
         }
     }
 
+    // Claude writes the file while the person picks from it.
+    #[test]
+    fn what_is_picked_of_a_notebook_stays_so_as_another_cell_is_written() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let written = |result: &str| {
+            cells_of(&[
+                markdown("足したセル"),
+                markdown("alpha beta"),
+                code(Some(1), "gamma + 1", printed(result)),
+            ])
+        };
+        for i in 0..3 {
+            read_in_panel(&root, cx, "a.ipynb", &words());
+            let (at, word) = first_words(cx)[i];
+            press(&root, cx, at, 2);
+            read_in_panel(&root, cx, "a.ipynb", &written("delta epsilon\nzeta\n"));
+            assert_eq!(copied(cx).as_deref(), Some(word));
+        }
+        // The word picked last is of the result.
+        read_in_panel(&root, cx, "a.ipynb", &written("delta\n"));
+        assert_eq!(copied(cx).as_deref(), Some(""));
+    }
+
     // A code wider than its box gives its scrollbar room only once it was drawn: it is higher than it was known to be.
     #[test]
     fn a_long_notebook_goes_all_the_way_to_its_end_and_a_page_back() {
@@ -2848,8 +2873,12 @@ mod window {
         let lines = [-36., 36.].map(|down| point(before.left() + px(200.), before.top() + px(down)));
         let words = |cx: &mut VisualTestContext| {
             lines.map(|at| {
-                press(&root, cx, at, 2);
-                copied(cx).expect("a word")
+                // One of the two is not on a space.
+                let word = [0., 10.].into_iter().find_map(|right| {
+                    press(&root, cx, at + point(px(right), px(0.)), 2);
+                    copied(cx).filter(|word| word.starts_with('w'))
+                });
+                word.expect("a word")
             })
         };
         let first = words(cx);
@@ -2863,7 +2892,7 @@ mod window {
         }
         let across = words(cx);
         for (word, first) in across.iter().zip(&first) {
-            assert!(word.starts_with('w') && word > first, "{across:?} after {first}");
+            assert!(word > first, "{across:?} after {first}");
         }
 
         cells[2] = code(Some(3), &wide, printed(&"1\n".repeat(20)));
@@ -2985,6 +3014,24 @@ mod window {
         wheel(&root, cx, "panel-file-view", 1000.);
         let shown = cx.debug_bounds("notebook-output 52.1 picture").expect("it is drawn");
         assert!((f32::from(shown.size.height) - 900.).abs() < 1., "{shown:?}");
+    }
+
+    #[test]
+    fn a_picture_at_the_end_of_a_notebook_scrolled_to_is_seen_whole_once_it_is_decoded() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let picture = json!({"image/bmp": base64_encode(&bmp(20, 300))});
+        let picture = json!({"output_type": "display_data", "metadata": {}, "data": picture});
+        let mut cells = vec![code(None, "x", printed("1\n2\n3\n")); 60];
+        cells.push(code(None, "", picture));
+        read_in_panel(&root, cx, "a.ipynb", &cells_of(&cells));
+        wheel(&root, cx, "panel-file-view", -1_000_000.);
+        settle(&root, cx);
+        let view = cx.debug_bounds("panel-file-view").expect("the notebook is drawn");
+        let shown = cx.debug_bounds("notebook-output 61.1 picture").expect("it is drawn");
+        assert!((f32::from(shown.size.height) - 300.).abs() < 1., "{shown:?}");
+        assert!(shown.bottom() <= view.bottom(), "{shown:?} in {view:?}");
     }
 
     // Condition 3.

@@ -345,9 +345,17 @@ fn control_characters_are_never_a_text() {
         ("a\u{7}\u{7f}b", "ab"),
         ("cut\u{1b}[3", "cut"),
         ("cut\u{1b}", "cut"),
+        // One that is cut short by the next.
+        ("a\u{1b}[\u{1b}[31mb", "ab"),
+        ("a\u{1b}]0;title\u{1b}[31mb", "ab"),
+        ("a\u{1b}\u{1b}[31mb", "ab"),
         // A bar that goes on writes its line again.
         ("  0%|\r 50%|\r100%|\ndone\r\n", "100%|\ndone\n"),
         ("a\tb\n\tc", "a       b\n        c"),
+        // A character of CJK is as wide as 5/3 of the others.
+        ("名前\t値\nabcd\t1", "名前     値\nabcd    1"),
+        ("名前\r\tb", "        b"),
+        ("名前\u{8}\tb", "名      b"),
         // As in a terminal, what is written over stays where nothing is, but for what is erased.
         ("downloading\rdone\n", "doneloading\n"),
         ("downloading\r\u{1b}[Kdone\n", "done\n"),

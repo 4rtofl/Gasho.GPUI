@@ -1514,27 +1514,46 @@ mod tests {
 
     #[test]
     fn the_parts_of_a_file_read_again_are_those_there_were() {
-        let said = |texts: &str| -> Vec<Part> {
-            let part = |text: char| Part {
+        // Each cell by its source and its results, a letter each.
+        let said = |cells: &[&str]| -> Vec<Part> {
+            let part = |(cell, text): (usize, char)| Part {
                 id: 0,
-                cell: 1,
+                cell,
                 output: None,
                 first: None,
                 last: false,
                 changed: false,
                 shown: Shown::Said(text.to_string().into()),
             };
-            texts.chars().map(part).collect()
+            (1..)
+                .zip(cells)
+                .flat_map(|(n, cell)| cell.chars().map(move |text| (n, text)))
+                .map(part)
+                .collect()
         };
-        let paired = |before: &str, now: &str| paired(&said(before), &said(now));
-        assert_eq!(paired("abc", "axbc"), [Some(0), None, Some(1), Some(2)]);
-        assert_eq!(paired("abcd", "ad"), [Some(0), Some(3)]);
-        assert_eq!(paired("abc", "axc"), [Some(0), Some(1), Some(2)], "changed");
+        let paired = |before: &[&str], now: &[&str]| -> Vec<Option<usize>> { paired(&said(before), &said(now)) };
+        let added = paired(&["a", "b", "c"], &["a", "x", "b", "c"]);
+        assert_eq!(added, [Some(0), None, Some(1), Some(2)]);
+        assert_eq!(paired(&["a", "b", "c", "d"], &["a", "d"]), [Some(0), Some(3)]);
+        let edited = paired(&["a", "b", "c"], &["a", "x", "c"]);
+        assert_eq!(edited, [Some(0), Some(1), Some(2)]);
+        let run = paired(&["a1", "b1", "c1"], &["a1", "b23", "c1"]);
+        assert_eq!(run, [Some(0), Some(1), Some(2), Some(3), None, Some(4), Some(5)]);
+        // Of cells all alike, one more is at the end.
+        let one_more = paired(&["a1", "a1"], &["a1", "a1", "a1"]);
+        assert_eq!(one_more, [Some(0), Some(1), Some(2), Some(3), None, None]);
+        // A cell added at the start as the last is run again: neither one like a later cell, nor a result like others,
+        // takes them for what they are not.
+        let empty = paired(&["a", "b", "c", "-", "d", "e1"], &["-", "a", "b", "c", "-", "d", "e2"]);
         assert_eq!(
-            paired("abcde", "ybxcze"),
-            [Some(0), Some(1), None, Some(2), Some(3), Some(4)]
+            empty[1..],
+            [Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6)]
         );
-        assert_eq!(paired("", "a"), [None]);
+        assert_eq!(empty[0], None);
+        let alike = paired(&["a1", "b1", "c1"], &["x1", "a1", "b1", "c2"]);
+        assert_eq!(alike[..2], [None, None]);
+        assert_eq!(alike[2..], [Some(0), Some(1), Some(2), Some(3), Some(4), Some(5)]);
+        assert_eq!(paired(&[], &["a"]), [None]);
     }
 
     // Condition 3.
