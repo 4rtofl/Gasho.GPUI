@@ -19,8 +19,8 @@ use super::SOUND_PART;
 /// How long before a part gone to it is decoded from, in seconds: a packet needs some of what is in the one before.
 pub(super) const LEAD: f64 = 0.1;
 /// How far, in seconds, a packet may be told from the end of the one before and go on from it: what it is kept in
-/// rounds the times, and what wrote it may tell one as late as the next, of 1024 frames in most sounds.
-const GOES_ON: f64 = 0.03;
+/// rounds the times.
+const GOES_ON: f64 = 0.02;
 const OPUS_RATE: u32 = 48_000;
 
 /// Why the sound `what` is not played.

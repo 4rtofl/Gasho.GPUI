@@ -44,7 +44,7 @@ pub(super) struct Sample {
 }
 
 /// A part of a track, as the video has it: what is edited without being coded again has several, and leaves out what is
-/// between them.
+/// between them. Those of a video that has several tracks one after another are in its order.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Part {
     /// When it starts and ends in the video, in seconds.
@@ -52,6 +52,8 @@ pub(super) struct Part {
     pub(super) end: f64,
     /// How much later it is shown or heard in the video than its own times tell: earlier when negative.
     pub(super) late: f64,
+    /// Which of the tracks it is of, from 0.
+    pub(super) track: usize,
 }
 
 impl Part {
@@ -61,14 +63,16 @@ impl Part {
             start: 0.,
             end: f64::INFINITY,
             late,
+            track: 0,
         }
     }
 }
 
 /// The coded pictures of a video, in the order they are decoded.
 pub(super) trait Samples {
-    /// Goes to the last one shown at `at` or before that needs no other to be decoded, or else to the first.
-    fn go_to(&mut self, at: f64) -> Result<(), String>;
+    /// Goes to the last one of the track `track` shown at `at` or before that needs no other to be decoded, or else to
+    /// its first.
+    fn go_to(&mut self, track: usize, at: f64) -> Result<(), String>;
     /// None at the end, and where the file is cut.
     fn next(&mut self) -> Option<Sample>;
 }
@@ -86,13 +90,20 @@ pub(super) trait Decoder {
     }
 }
 
+/// How the pictures of a track are to be shown.
+#[derive(Clone, Copy)]
+pub(super) struct Look {
+    pub(super) turn: Turn,
+    /// How many times wider than high their pixels are, before they are turned.
+    pub(super) pixel: f64,
+}
+
 /// A video as it was opened.
 pub(super) struct Movie {
     /// In seconds.
     pub(super) length: f64,
-    pub(super) turn: Turn,
-    /// How many times wider than high its pixels are, before they are turned.
-    pub(super) pixel: f64,
+    /// Of each of its tracks.
+    pub(super) looks: Vec<Look>,
     /// Its sound, or why it is not played; none of a video that has none.
     pub(super) voice: Option<Result<Voice, String>>,
     pub(super) pictures: Pictures,
@@ -151,19 +162,32 @@ impl Pictures {
 
     /// The picture shown at `at`: the first one, before it.
     pub(super) fn at(&mut self, at: f64) -> Result<Option<Decoded>, String> {
-        let part = (self.parts.iter()).rposition(|part| part.start <= at + SAME);
-        match self.go_to(part.unwrap_or(0), at)? {
+        match self.go_to(self.part_at(at + SAME), at)? {
             None => self.following(),
             shown => Ok(shown),
         }
     }
 
+    fn part_at(&self, at: f64) -> usize {
+        self.parts.iter().rposition(|part| part.start <= at).unwrap_or(0)
+    }
+
+    /// The track the picture given for `at` is of.
+    pub(super) fn track_at(&self, at: f64) -> usize {
+        self.parts[self.part_at(at)].track
+    }
+
     /// The picture of the part `part` shown at `at`: its first one, before it.
     fn go_to(&mut self, part: usize, at: f64) -> Result<Option<Decoded>, String> {
-        let Part { start, end, late } = self.parts[part];
+        let Part {
+            start,
+            end,
+            late,
+            track,
+        } = self.parts[part];
         let at = at.max(start);
         self.part = part;
-        self.samples.go_to(at.min(end - 2. * SAME) - late)?;
+        self.samples.go_to(track, at.min(end - 2. * SAME) - late)?;
         self.decoder.reset()?;
         self.ready.clear();
         self.after.clear();
@@ -218,7 +242,7 @@ impl Pictures {
 
     /// The next one of the part, as it is in the video: those before its start are all shown at it.
     fn decoded(&mut self) -> Result<Option<Decoded>, String> {
-        let Part { start, end, late } = self.parts[self.part];
+        let Part { start, end, late, .. } = self.parts[self.part];
         loop {
             if (self.ready.first()).is_some_and(|first| self.ended || first.at + SAME < self.settled) {
                 let first = self.ready.remove(0);

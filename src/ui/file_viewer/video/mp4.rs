@@ -7,13 +7,13 @@
 
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
-use re_mp4::{FourCC, Mp4, ReadBox, StsdBox, StsdBoxContent, TfhdBox, Track};
+use re_mp4::{FourCC, Mp4, ReadBox, StsdBox, StsdBoxContent, TfhdBox, Track, TrackId};
 use symphonia::core::codecs::audio::AudioCodecParameters;
 use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
 
 use super::file::File;
 use super::h264;
-use super::movie::{self, BROKEN, Decoder, Movie, NO_PICTURE, Part, Pictures, not_played};
+use super::movie::{self, BROKEN, Decoder, Look, Movie, NO_PICTURE, Part, Pictures, not_played};
 use super::picture::{Decoded, Turn, pixel};
 use super::voice::{self, Codec, LEAD, Packet, Packets, Voice};
 use super::vp9::Vp9;
@@ -27,6 +27,8 @@ const AAC: &str = "この種類の AAC の音";
 /// How many times `re_mp4` may go back in the file: over a box that tells that it takes no room, it does for ever, and it
 /// does a few times for each track of a file that is whole.
 const BACK: u32 = 1000;
+/// How long two tracks may be shown or heard together, in seconds, and be one after another: their times are rounded.
+const TOGETHER: f64 = 0.1;
 
 pub(super) fn open(file: &File) -> Result<Movie, String> {
     let mp4 = Mp4::read(Tables::of(file.clone()), file.size()).map_err(|_| BROKEN)?;
@@ -44,11 +46,11 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
         }
     }
     let (track, mut decoder) = shown.ok_or(why)?;
-    let matrix = &track.trak(&mp4).tkhd.matrix;
-    let turn = Turn::of([matrix.a, matrix.b, matrix.c, matrix.d]);
-    let mut pictures = Coded::of(track, &mp4, file);
-    let sound = tracks(&mp4, *b"soun").next();
-    let mut packets = sound.map(|sound| Coded::of(sound, &mp4, file));
+    // A picture alone is a cover.
+    let others = tracks(&mp4, *b"vide").filter(|other| other.samples.len() > 1);
+    let mut pictures = Coded::of(track, others, &mp4, file);
+    let mut sounds = tracks(&mp4, *b"soun");
+    let mut packets = sounds.next().map(|sound| Coded::of(sound, sounds, &mp4, file));
     // The fragments of a camera may tell their times from when it was turned on.
     let start = (packets.iter()).fold(pictures.starts(), |start, packets| start.min(packets.starts()));
     for part in (pictures.parts.iter_mut()).chain(packets.iter_mut().flat_map(|packets| &mut packets.parts)) {
@@ -57,26 +59,38 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
             start: (part.start - start).max(0.),
             end: part.end - start,
             late: part.late - start,
+            ..*part
         };
     }
     let length = (packets.iter()).fold(pictures.ends(), |length, packets| length.max(packets.ends()));
-    let voice = (sound.zip(packets)).map(|(sound, packets)| voice(sound, &mp4, packets, length));
-    if pictures.in_several_ways() {
-        let ways = ways(track, &mp4, file);
+    let voice = packets.map(|packets| voice(packets, length));
+    let ways: Vec<_> = pictures.ways().cloned().collect();
+    if ways.len() > 1 {
         // Said now, and not once it comes to those that cannot be decoded.
         for way in &ways {
             self::decoder(way)?;
         }
         decoder = Box::new(Several { ways, way: 0, decoder });
     }
+    let looks = (pictures.tracks.iter())
+        .map(|listed| look(&mp4.tracks()[&listed.id], &mp4))
+        .collect();
     let parts = pictures.parts.clone();
     Ok(Movie {
         length,
-        turn,
-        pixel: pixel_of(track, &mp4),
+        looks,
         voice,
         pictures: Pictures::new(Box::new(pictures), decoder, parts),
     })
+}
+
+/// How the pictures of `track` are to be shown.
+fn look(track: &Track, mp4: &Mp4) -> Look {
+    let matrix = &track.trak(mp4).tkhd.matrix;
+    Look {
+        turn: Turn::of([matrix.a, matrix.b, matrix.c, matrix.d]),
+        pixel: pixel_of(track, mp4),
+    }
 }
 
 /// How many times wider than high the pixels of `track` are: it tells how large it is shown, before it is turned.
@@ -116,7 +130,7 @@ fn decoder(way: &StsdBoxContent) -> Result<Box<dyn Decoder>, String> {
     Err(not_played(&codec))
 }
 
-/// What decodes the pictures of a track that is coded in several ways, one after another: for each, another.
+/// What decodes pictures that are coded in several ways, one after another: for each, another.
 struct Several {
     ways: Vec<StsdBoxContent>,
     /// The one the last picture was coded in, and what decodes those.
@@ -126,12 +140,11 @@ struct Several {
 
 impl Decoder for Several {
     fn decode(&mut self, sample: &movie::Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
-        let way = sample.way.min(self.ways.len() - 1);
-        if way != self.way {
-            let next = decoder(&self.ways[way])?;
+        if sample.way != self.way {
+            let next = decoder(&self.ways[sample.way])?;
             // Those it still has come before, if it can tell them.
             let _ = self.decoder.finish(decoded);
-            (self.way, self.decoder) = (way, next);
+            (self.way, self.decoder) = (sample.way, next);
         }
         self.decoder.decode(sample, decoded)
     }
@@ -149,16 +162,11 @@ impl Decoder for Several {
     }
 }
 
-/// The sound of `track`, whose packets are `packets`, of a video of `length` seconds.
-fn voice(track: &Track, mp4: &Mp4, packets: Coded, length: f64) -> Result<Voice, String> {
-    let codec = codec(&track.trak(mp4).mdia.minf.stbl.stsd.contents)?;
-    let ways = if packets.in_several_ways() {
-        ways(track, mp4, &packets.file)
-    } else {
-        Vec::new()
-    };
-    let others = ways.iter().skip(1).map(|way| self::codec(way).ok());
-    Ok(Voice::new(codec, others, Box::new(packets), length))
+/// The sound of a video of `length` seconds, whose packets are `packets`.
+fn voice(packets: Coded, length: f64) -> Result<Voice, String> {
+    let mut codecs = packets.ways().map(codec).collect::<Vec<_>>().into_iter();
+    let first = codecs.next().unwrap_or_else(|| Err(voice::not_played(AAC)))?;
+    Ok(Voice::new(first, codecs.map(Result::ok), Box::new(packets), length))
 }
 
 /// What decodes a sound coded in `way`.
@@ -336,21 +344,26 @@ fn head(file: &mut File, at: u64) -> Option<([u8; 4], u64, u64)> {
 }
 
 /// What a track has coded, in the order it is decoded.
-struct Coded {
-    file: File,
-    /// The id of each is which of the ways its track tells it is coded in, from 0.
+struct Listed {
+    /// The track's.
+    id: TrackId,
+    /// The ways it is coded in, and how many the tracks before it are.
+    ways: Vec<StsdBoxContent>,
+    before: usize,
+    /// The id of each is which of its ways it is coded in, from 0.
     samples: Vec<re_mp4::Sample>,
     /// For each, when the first of those after it is shown, in the track's ticks.
     settled: Vec<i64>,
     next: usize,
-    /// Where it is in the video, in its order, and which of these its packets are read of.
-    parts: Vec<Part>,
-    part: usize,
+    /// When the first of them starts and the last ends, by its own times, in seconds.
+    first: f64,
+    last: f64,
 }
 
-impl Coded {
-    fn of(track: &Track, mp4: &Mp4, file: &File) -> Self {
-        let Placed { moved, parts } = placed(track, mp4);
+impl Listed {
+    /// What `track` has, and where that is in the video.
+    fn of(track: &Track, mp4: &Mp4, file: &File) -> (Self, Vec<Part>) {
+        let Placed { moved, mut parts } = placed(track, mp4);
         let mut samples = track.samples.clone();
         samples.truncate(samples.len() - in_fragments(track, mp4));
         for (sample, way) in samples.iter_mut().zip(ways_in_tables(track, mp4)) {
@@ -365,57 +378,36 @@ impl Coded {
         for i in (1..settled.len()).rev() {
             settled[i - 1] = settled[i].min(samples[i].composition_timestamp);
         }
-        let mut coded = Self {
-            file: file.clone(),
-            samples,
-            settled,
-            next: 0,
-            parts,
-            part: 0,
-        };
-        let starts = coded.starts().max(0.) + 2. * movie::SAME;
-        if let [part] = &mut coded.parts[..]
-            && starts >= part.end
-        {
-            part.end = f64::INFINITY;
-        }
-        coded
-    }
-
-    /// When the first of it is shown or heard in the video, or would be.
-    fn starts(&self) -> f64 {
-        let [part] = &self.parts[..] else {
-            return self.parts[0].start;
-        };
-        let first = (self.samples.iter())
+        let first = (samples.iter())
             .map(|sample| seconds(sample.composition_timestamp, sample))
             .fold(f64::INFINITY, f64::min);
-        first + part.late
-    }
-
-    /// When the last of it ends in the video.
-    fn ends(&self) -> f64 {
-        let last = (self.samples.iter())
+        let last = (samples.iter())
             .map(|sample| {
                 let end = sample.composition_timestamp.saturating_add_unsigned(sample.duration);
                 seconds(end, sample)
             })
             .fold(0., f64::max);
-        (self.parts.iter())
-            .map(|part| (last + part.late).clamp(part.start, part.end))
-            .fold(0., f64::max)
-    }
-
-    fn in_several_ways(&self) -> bool {
-        self.samples.iter().any(|sample| sample.id > 0)
-    }
-
-    /// The next, and its place among them.
-    fn read(&mut self) -> Option<(usize, Vec<u8>)> {
-        let sample = self.samples.get(self.next)?;
-        let data = self.file.part(sample.offset, sample.size)?;
-        self.next += 1;
-        Some((self.next - 1, data))
+        if let [part] = &mut parts[..]
+            && (first + part.late).max(0.) + 2. * movie::SAME >= part.end
+        {
+            part.end = f64::INFINITY;
+        }
+        let ways = if samples.iter().any(|sample| sample.id > 0) {
+            ways(track, mp4, file)
+        } else {
+            vec![track.trak(mp4).mdia.minf.stbl.stsd.contents.clone()]
+        };
+        let listed = Self {
+            id: track.track_id,
+            ways,
+            before: 0,
+            samples,
+            settled,
+            next: 0,
+            first,
+            last,
+        };
+        (listed, parts)
     }
 
     /// The place of the last that is at `at` of its own times or before and that `may` be the first decoded.
@@ -423,6 +415,102 @@ impl Coded {
         (self.samples.iter())
             .rposition(|sample| may(sample) && seconds(sample.composition_timestamp, sample) <= at + movie::SAME)
             .unwrap_or(0)
+    }
+
+    /// Which of the ways of all the tracks `sample` is coded in.
+    fn way(&self, sample: &re_mp4::Sample) -> usize {
+        self.before + (sample.id as usize).min(self.ways.len() - 1)
+    }
+}
+
+/// The pictures of a video, or its sound.
+struct Coded {
+    file: File,
+    /// One, and those that are shown or heard before it or after: what is joined without being coded again from videos
+    /// that are coded otherwise has a track for each.
+    tracks: Vec<Listed>,
+    /// Where they are in the video, in its order, and which of these its packets are read of.
+    parts: Vec<Part>,
+    part: usize,
+    /// The track its pictures are read of.
+    track: usize,
+}
+
+impl Coded {
+    /// What `track` has, and those of `others` that are not shown or heard with it, as one in another language is.
+    fn of<'a>(track: &'a Track, others: impl Iterator<Item = &'a Track>, mp4: &Mp4, file: &File) -> Self {
+        let alone = |track| {
+            let (listed, parts) = Listed::of(track, mp4, file);
+            Self {
+                file: file.clone(),
+                tracks: vec![listed],
+                parts,
+                part: 0,
+                track: 0,
+            }
+        };
+        let mut coded = alone(track);
+        for other in others.filter(|other| other.track_id != track.track_id) {
+            let other = alone(other);
+            if !coded.is_with(&other) {
+                coded.join(other);
+            }
+        }
+        coded
+    }
+
+    /// When the first of what `part` has starts in the video, and the last ends.
+    fn span(&self, part: &Part) -> [f64; 2] {
+        let listed = &self.tracks[part.track];
+        [listed.first, listed.last].map(|at| (at + part.late).clamp(part.start, part.end))
+    }
+
+    /// Whether any of `other` is shown or heard while any of these is.
+    fn is_with(&self, other: &Self) -> bool {
+        self.parts.iter().any(|part| {
+            let [start, end] = self.span(part);
+            (other.parts.iter()).map(|part| other.span(part)).any(|[starts, ends]| {
+                let shorter = (end - start).min(ends - starts);
+                end.min(ends) - start.max(starts) > TOGETHER.min(shorter / 2.)
+            })
+        })
+    }
+
+    fn join(&mut self, mut other: Self) {
+        for coded in [&mut *self, &mut other] {
+            for i in 0..coded.parts.len() {
+                coded.parts[i].start = coded.span(&coded.parts[i])[0];
+            }
+        }
+        let (tracks, ways) = (self.tracks.len(), self.ways().count());
+        self.tracks.extend(other.tracks.into_iter().map(|listed| Listed {
+            before: listed.before + ways,
+            ..listed
+        }));
+        self.parts.extend(other.parts.into_iter().map(|part| Part {
+            track: part.track + tracks,
+            ..part
+        }));
+        self.parts.sort_by(|one, other| one.start.total_cmp(&other.start));
+        for i in 1..self.parts.len() {
+            self.parts[i - 1].end = self.parts[i - 1].end.min(self.parts[i].start);
+        }
+        self.parts.retain(|part| part.end > part.start);
+    }
+
+    /// The ways its tracks tell they are coded in.
+    fn ways(&self) -> impl Iterator<Item = &StsdBoxContent> {
+        self.tracks.iter().flat_map(|listed| &listed.ways)
+    }
+
+    /// When the first of it is shown or heard in the video.
+    fn starts(&self) -> f64 {
+        (self.parts.iter()).fold(f64::INFINITY, |start, part| start.min(self.span(part)[0]))
+    }
+
+    /// When the last of it ends in the video.
+    fn ends(&self) -> f64 {
+        (self.parts.iter()).fold(0., |end, part| end.max(self.span(part)[1]))
     }
 }
 
@@ -464,6 +552,7 @@ fn placed(track: &Track, mp4: &Mp4) -> Placed {
                 start,
                 end: at,
                 late: start + (moved as f64 - edit.media_time as f64) * tick,
+                track: 0,
             });
         }
     }
@@ -520,6 +609,8 @@ fn fragments(track: &Track, mp4: &Mp4, tables: &[re_mp4::Sample]) -> Vec<re_mp4:
     };
     // How much later they are than they are told to be: one that starts again after another goes on from it.
     let mut later = 0;
+    // How long the last is.
+    let mut lasted = lasts.unsigned_abs();
     for moof in &mp4.moofs {
         // Where the last run ends in the file.
         let mut from = moof.start;
@@ -537,12 +628,21 @@ fn fragments(track: &Track, mp4: &Mp4, tables: &[re_mp4::Sample]) -> Vec<re_mp4:
             };
             from = base;
             let of_it = head.track_id == track.track_id;
+            let mut ends = None;
             if let Some(told) = traf.tfdt.as_ref().filter(|_| of_it) {
                 let told = told.base_media_decode_time.cast_signed();
                 if told.saturating_add(later).saturating_add_unsigned(track.timescale) < at {
                     later = at.saturating_sub(told);
                 }
-                at = told.saturating_add(later);
+                let told = told.saturating_add(later);
+                // ffmpeg writes a fragment of one sample before it knows how long that is: it tells that it lasts no time,
+                // and when the next starts in place of when it does.
+                let first = traf.truns.first().and_then(|run| run.sample_durations.first().copied());
+                if first.or(duration) == Some(0) && lasted > 0 && told > at {
+                    ends = Some(told);
+                } else {
+                    at = told;
+                }
             }
             for run in &traf.truns {
                 if let Some(offset) = run.data_offset {
@@ -551,7 +651,8 @@ fn fragments(track: &Track, mp4: &Mp4, tables: &[re_mp4::Sample]) -> Vec<re_mp4:
                 for i in 0..run.sample_count as usize {
                     let size = u64::from(run.sample_sizes.get(i).copied().or(size).unwrap_or(0));
                     if of_it {
-                        let duration = u64::from(run.sample_durations.get(i).copied().or(duration).unwrap_or(0));
+                        let told = u64::from(run.sample_durations.get(i).copied().or(duration).unwrap_or(0));
+                        let duration = ends.take().map_or(told, |end| end.abs_diff(at));
                         let first = run.first_sample_flags.filter(|_| i == 0);
                         let flags = run.sample_flags.get(i).copied().or(first).or(flags).unwrap_or(0);
                         // It may be shown before it is decoded.
@@ -567,6 +668,7 @@ fn fragments(track: &Track, mp4: &Mp4, tables: &[re_mp4::Sample]) -> Vec<re_mp4:
                             duration,
                         });
                         at = at.saturating_add_unsigned(duration);
+                        lasted = duration;
                     }
                     from = from.saturating_add(size);
                 }
@@ -581,53 +683,65 @@ fn seconds(ticks: i64, sample: &re_mp4::Sample) -> f64 {
 }
 
 impl movie::Samples for Coded {
-    fn go_to(&mut self, at: f64) -> Result<(), String> {
+    fn go_to(&mut self, track: usize, at: f64) -> Result<(), String> {
         // A file cut short tells of more than it has.
         let size = self.file.size();
         let there = |sample: &re_mp4::Sample| (sample.offset.checked_add(sample.size)).is_some_and(|end| end <= size);
-        self.next = self.last_until(at, |sample| sample.is_sync && there(sample));
+        self.track = track;
+        let listed = &mut self.tracks[track];
+        listed.next = listed.last_until(at, |sample| sample.is_sync && there(sample));
         Ok(())
     }
 
     fn next(&mut self) -> Option<movie::Sample> {
-        let (i, data) = self.read()?;
-        let sample = &self.samples[i];
-        Some(movie::Sample {
-            data,
+        let listed = &mut self.tracks[self.track];
+        let sample = listed.samples.get(listed.next)?;
+        let next = movie::Sample {
+            data: self.file.part(sample.offset, sample.size)?,
             at: seconds(sample.composition_timestamp, sample),
-            settled: match self.settled[i] {
+            settled: match listed.settled[listed.next] {
                 i64::MAX => f64::INFINITY,
                 ticks => seconds(ticks, sample),
             },
             key: sample.is_sync,
-            way: sample.id as usize,
-        })
+            way: listed.way(sample),
+        };
+        listed.next += 1;
+        Some(next)
     }
 }
 
 impl Packets for Coded {
     fn go_to(&mut self, at: f64) {
         self.part = (self.parts.iter()).rposition(|part| part.start <= at).unwrap_or(0);
-        self.next = self.last_until(at - self.parts[self.part].late, |_| true);
+        let Part { late, track, .. } = self.parts[self.part];
+        self.tracks[track].next = self.tracks[track].last_until(at - late, |_| true);
     }
 
     fn next(&mut self) -> Option<Packet> {
         loop {
-            let Part { start, end, late } = self.parts[self.part];
-            let next = self.samples.get(self.next);
-            let at = next.map(|sample| seconds(sample.composition_timestamp, sample) + late);
-            if let Some(at) = at.filter(|at| *at < end) {
-                let (i, data) = self.read()?;
-                return Some(Packet {
-                    data,
+            let Part {
+                start,
+                end,
+                late,
+                track,
+            } = self.parts[self.part];
+            let listed = &mut self.tracks[track];
+            let next = listed.samples.get(listed.next);
+            let next = next.map(|sample| (sample, seconds(sample.composition_timestamp, sample) + late));
+            if let Some((sample, at)) = next.filter(|(_, at)| *at < end) {
+                let packet = Packet {
+                    data: self.file.part(sample.offset, sample.size)?,
                     at,
                     heard: start..end,
-                    way: self.samples[i].id as usize,
-                });
+                    way: listed.way(sample),
+                };
+                listed.next += 1;
+                return Some(packet);
             }
-            let part = *self.parts.get(self.part + 1)?;
+            let Part { start, late, track, .. } = *self.parts.get(self.part + 1)?;
             self.part += 1;
-            self.next = self.last_until(part.start - LEAD - part.late, |_| true);
+            self.tracks[track].next = self.tracks[track].last_until(start - LEAD - late, |_| true);
         }
     }
 }

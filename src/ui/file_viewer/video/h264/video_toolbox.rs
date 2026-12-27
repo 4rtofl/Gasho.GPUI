@@ -78,7 +78,6 @@ unsafe extern "C" {
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
     fn CFRelease(object: *const c_void);
-    fn CFEqual(one: *const c_void, other: *const c_void) -> u8;
     fn CFNumberCreate(allocator: *const c_void, kind: isize, value: *const c_void) -> *const c_void;
     fn CFDictionaryCreate(
         allocator: *const c_void,
@@ -129,11 +128,8 @@ unsafe extern "C" {
 unsafe extern "C" {
     static kCVPixelBufferPixelFormatTypeKey: *const c_void;
     static kCVImageBufferYCbCrMatrixKey: *const c_void;
-    static kCVImageBufferYCbCrMatrix_ITU_R_601_4: *const c_void;
-    static kCVImageBufferYCbCrMatrix_ITU_R_709_2: *const c_void;
-    static kCVImageBufferYCbCrMatrix_ITU_R_2020: *const c_void;
-    static kCVImageBufferYCbCrMatrix_SMPTE_240M_1995: *const c_void;
     fn CVBufferGetAttachment(buffer: *mut c_void, key: *const c_void, mode: *mut u32) -> *const c_void;
+    fn CVYCbCrMatrixGetIntegerCodePointForString(matrix: *const c_void) -> c_int;
     fn CVPixelBufferLockBaseAddress(buffer: *mut c_void, flags: u64) -> i32;
     fn CVPixelBufferUnlockBaseAddress(buffer: *mut c_void, flags: u64) -> i32;
     fn CVPixelBufferGetWidth(buffer: *mut c_void) -> usize;
@@ -366,15 +362,13 @@ unsafe fn copied(picture: *mut c_void, at: f64) -> Option<Decoded> {
         };
         let planes = plane(0, height).zip(plane(1, height.div_ceil(2)));
         let matrix = CVBufferGetAttachment(picture, kCVImageBufferYCbCrMatrixKey, null_mut());
-        let is = |name: *const c_void| !matrix.is_null() && CFEqual(matrix, name) != 0;
-        let hd = if is(kCVImageBufferYCbCrMatrix_ITU_R_601_4) {
-            Some(false)
-        } else {
-            // The others are nearer to those of BT.709.
-            let near = is(kCVImageBufferYCbCrMatrix_ITU_R_709_2)
-                || is(kCVImageBufferYCbCrMatrix_ITU_R_2020)
-                || is(kCVImageBufferYCbCrMatrix_SMPTE_240M_1995);
-            near.then_some(true)
+        // The number H.264 tells it by, or 2 where it is not told.
+        let hd = match CVYCbCrMatrixGetIntegerCodePointForString(matrix) {
+            // That of the FCC, and those of BT.601 for 625 lines and for 525.
+            4..=6 => Some(false),
+            // Those of SMPTE 240M and BT.2020 are nearer to that of BT.709.
+            1 | 7 | 9 | 10 => Some(true),
+            _ => None,
         };
         CVPixelBufferUnlockBaseAddress(picture, READ_ONLY);
         let ((lumas, stride), (chromas, chroma_stride)) = planes?;

@@ -24,7 +24,7 @@ use symphonia::core::units::TimeBase;
 use symphonia::default::formats::MkvReader;
 
 use super::file::File;
-use super::movie::{self, BROKEN, Movie, NO_PICTURE, Part, Pictures, SAME, not_played};
+use super::movie::{self, BROKEN, Look, Movie, NO_PICTURE, Part, Pictures, SAME, not_played};
 use super::picture::{Turn, pixel};
 use super::voice::{self, Codec, Packets, Voice};
 use super::vp9::{Vp9, is_key};
@@ -111,8 +111,10 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     });
     Ok(Movie {
         length,
-        turn: Turn::None,
-        pixel,
+        looks: vec![Look {
+            turn: Turn::None,
+            pixel,
+        }],
         voice,
         pictures: Pictures::new(Box::new(pictures), Box::new(Vp9::new()), vec![Part::whole(late)]),
     })
@@ -402,7 +404,7 @@ impl Coded {
 }
 
 impl movie::Samples for Coded {
-    fn go_to(&mut self, at: f64) -> Result<(), String> {
+    fn go_to(&mut self, _track: usize, at: f64) -> Result<(), String> {
         let (tick, start) = {
             let webm = self.webm.borrow();
             (webm.tick, webm.known[0].from)

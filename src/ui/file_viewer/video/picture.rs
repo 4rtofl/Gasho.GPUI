@@ -102,6 +102,11 @@ pub(super) fn fitted(decoded: &Decoded, turn: Turn, pixel: f64, within: (u32, u3
     let mut planes = Vec::with_capacity(wide * height + 2 * halved(wide) * halved(height));
     for (i, plane) in decoded.planes.iter().enumerate() {
         let bytes = &decoded.buffers[plane.buffer];
+        let fewer = if i == 0 { (0, 0) } else { decoded.fewer };
+        let has = (
+            decoded.width.div_ceil(1 << fewer.0),
+            decoded.height.div_ceil(1 << fewer.1),
+        );
         let (size, wide, block) = if i == 0 {
             ((width, height), wide, (times, times))
         } else {
@@ -112,7 +117,7 @@ pub(super) fn fitted(decoded: &Decoded, turn: Turn, pixel: f64, within: (u32, u3
                 (block(decoded.fewer.0), block(decoded.fewer.1)),
             )
         };
-        let mut small = averaged(bytes, *plane, size, block);
+        let mut small = averaged(bytes, *plane, has, size, block);
         if wide != size.0 {
             small = widened(&small, size.0, wide);
         }
@@ -152,8 +157,15 @@ fn widened(plane: &[u8], from: usize, to: usize) -> Vec<u8> {
         .collect()
 }
 
-/// The plane `plane` of `bytes` in `width` by `height`, each the average of a block of `across` by `down`.
-fn averaged(bytes: &[u8], plane: Plane, (width, height): (usize, usize), (across, down): (usize, usize)) -> Vec<u8> {
+/// The plane `plane` of `bytes`, which has `columns` by `lines`, in `width` by `height`: each is the average of a block of
+/// `across` by `down`.
+fn averaged(
+    bytes: &[u8],
+    plane: Plane,
+    (columns, lines): (usize, usize),
+    (width, height): (usize, usize),
+    (across, down): (usize, usize),
+) -> Vec<u8> {
     let mut averages = vec![0; width * height];
     for (y, row) in averages.chunks_exact_mut(width).enumerate() {
         let from = plane.from + y * down * plane.stride;
@@ -165,10 +177,10 @@ fn averaged(bytes: &[u8], plane: Plane, (width, height): (usize, usize), (across
         }
         for (x, average) in row.iter_mut().enumerate() {
             let (mut sum, mut count) = (0, 0);
-            for line in 0..down {
-                for column in 0..across {
-                    let at = from + line * plane.stride + (x * across + column) * plane.step;
-                    // A picture of an odd size has no chroma after its last.
+            // A picture of an odd size has no chroma after its last.
+            for line in 0..down.min(lines.saturating_sub(y * down)) {
+                for column in x * across..(x * across + across).min(columns) {
+                    let at = from + line * plane.stride + column * plane.step;
                     if let Some(&sample) = bytes.get(at) {
                         sum += u32::from(sample);
                         count += 1;

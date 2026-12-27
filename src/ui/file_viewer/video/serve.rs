@@ -65,7 +65,8 @@ fn answer(movie: &mut Movie, ask: Ask) -> Result<(Answer, Vec<u8>), String> {
             };
             Ok(match picture {
                 Some(picture) => {
-                    let (shown, planes) = fitted(&picture, movie.turn, movie.pixel, within);
+                    let look = movie.looks[movie.pictures.track_at(picture.at)];
+                    let (shown, planes) = fitted(&picture, look.turn, look.pixel, within);
                     (Answer::Picture(shown), planes)
                 }
                 None => (Answer::Ended, Vec::new()),

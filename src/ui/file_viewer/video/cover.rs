@@ -39,8 +39,9 @@ pub(in crate::ui) struct Covers {
     waiting: Vec<String>,
     /// The one being read.
     reading: Option<(String, Task<()>)>,
-    /// Set as the session closes, to stop what reads them; it also tells these from another session's.
-    stop: Arc<AtomicBool>,
+    /// Set as the session closes, and as the one being read is sent again, to stop what reads it; it also tells what
+    /// was read for these from what was for another session's.
+    pub(super) stop: Arc<AtomicBool>,
 }
 
 enum Cover {
@@ -78,6 +79,9 @@ impl Covers {
         self.covers.remove(path);
         self.waiting.retain(|waiting| waiting != path);
         if (self.reading.as_ref()).is_some_and(|(reading, _)| reading == path) {
+            // Without its task, the thread that reads it would go on to its first picture.
+            self.stop.store(true, Ordering::Relaxed);
+            self.stop = Arc::default();
             self.reading = None;
         }
     }
@@ -259,6 +263,8 @@ pub(in crate::ui) fn card(
                     .absolute()
                     .inset_0()
                     .size_full()
+                    // Within the border: gpui clips what is in it to a rectangle, not to its round corners.
+                    .rounded(px(RADIUS_LG - 1.))
                     .object_fit(ObjectFit::Contain),
             )
             .child(sign)
