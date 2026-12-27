@@ -1999,6 +1999,19 @@ mod tests {
         }
     }
 
+    // One with a picture 390.75px high is 390 or 391 by where what is drawn starts: the notebook went a pixel up and down,
+    // drawn again and again.
+    #[test]
+    fn a_part_a_pixel_higher_by_the_rounding_alone_is_as_high_as_it_was() {
+        let mut laid = Laid::new(1);
+        assert_eq!(laid.measured(0, 391., true), 391.);
+        assert_eq!(laid.measured(0, 390., false), 0.);
+        assert_eq!(laid.heights, [391.]);
+        assert_eq!(laid.measured(0, 420., false), 29.);
+        assert_eq!(laid.measured(0, 419., true), -1.);
+        assert_eq!(laid.heights, [419.]);
+    }
+
     // All of a long notebook laid out at each step would hold up the drag of the window's edge.
     #[test]
     fn all_the_parts_are_laid_out_again_only_once_the_width_no_longer_changes() {

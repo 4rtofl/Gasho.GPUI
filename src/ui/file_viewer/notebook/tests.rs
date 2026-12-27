@@ -222,6 +222,7 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
         "<div>\n売上\n</div>",
         "<img src=\"a.png\">\n",
         "<style>b {}</style>\n<div>売上</div>",
+        "<!-- 1 -->次へ >",
         // Marks of an empty list in Markdown, and texts in HTML.
         "<div>-</div>",
         "<table>\n<tr><td>1.</td></tr>\n</table>",
@@ -251,6 +252,40 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
     ] {
         assert_eq!(markdown(source, json!({})), (source.to_owned(), Vec::new()));
     }
+}
+
+// A picture pasted in JupyterLab, and made smaller or titled by hand.
+#[test]
+fn the_pictures_of_html_alone_are_drawn_and_the_rest_of_it_is_said_not_to_be() {
+    let figure = png(100, 100);
+    let drawn = || picture("image/png", &figure, Some((100., 100.)));
+    let cell = |html: &str| markdown(html, json!({"a.png": {"image/png": figure}}));
+    let alone = "<div align=\"center\"><img src=\"attachment:a.png\" width=\"50\"></div>";
+    assert_eq!(cell(alone), (alone.to_owned(), vec![drawn()]));
+    let why = "このセルは HTML なので、ここでは画像だけを表示します。";
+    for html in [
+        "<div><img src=\"attachment:a.png\"><br>図 1</div>",
+        "<img src=\"attachment:a.png\"> <img src=\"https://a.example/b.png\">",
+    ] {
+        let shown = vec![said(why), text(Tone::Plain, html), drawn()];
+        assert_eq!(cell(html), (String::new(), shown));
+    }
+    let html = |data: &str| format!("<div><img src=\"data:image/png;base64,{data}\"><br>図 1</div>");
+    assert_eq!(
+        result(json!({"text/markdown": html(&figure)})),
+        [
+            said("この結果は HTML なので、ここでは画像だけを表示します。"),
+            text(Tone::Plain, &html("")),
+            drawn(),
+        ]
+    );
+    assert_eq!(
+        markdown("a", json!({"a.tiff": {"image/tiff": "SUkq"}})),
+        (
+            "a".to_owned(),
+            vec![said("この添付（image/tiff）は、ここでは表示できません。")]
+        )
+    );
 }
 
 #[test]
