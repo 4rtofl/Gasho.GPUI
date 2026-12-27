@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
 use gpui::{
-    AnyElement, Bounds, Context, DispatchPhase, HitboxBehavior, ObjectFit, PinchEvent, Pixels, Point, RenderImage,
-    ScrollEvent, ScrollHandle, Task, TouchPhase, canvas, div, fill, img, point, prelude::*, px, rgb, size,
+    AnyElement, Bounds, Context, DispatchPhase, HitboxBehavior, Keystroke, ObjectFit, PinchEvent, Pixels, Point,
+    RenderImage, ScrollEvent, ScrollHandle, Task, TouchPhase, Window, canvas, div, fill, img, point, prelude::*, px,
+    rgb, size,
 };
 use image::{Frame, RgbaImage};
 
@@ -27,6 +28,7 @@ use super::super::tooltip;
 use super::page_layout::{Layout, MAX_ZOOM, MIN_ZOOM, Rect, Sheets, Spot, next_zoom};
 use super::pages::{PageSize, Pages, Part};
 use super::reader::{Failure, WITHIN};
+use super::text::{ARROW, PAGE};
 use super::{Stage, dim};
 
 /// How far around the box the pages are drawn, and how far what was drawn is kept, in boxes.
@@ -182,11 +184,40 @@ impl PagePane {
         self.look(View { zoom, ..self.view }, self.still(&self.view));
     }
 
-    /// Shows the slide `by` after the one shown, or before it, from its top.
-    fn step(&mut self, by: isize) {
-        if self.sheets.step(by) {
+    /// Shows the slide `by` after the one shown, or before it, from its top: whether that is another.
+    fn step(&mut self, by: isize) -> bool {
+        let steps = self.sheets.step(by);
+        if steps {
             self.scroll.set_offset(point(self.scroll.offset().x, px(0.)));
         }
+        steps
+    }
+
+    /// Goes on through the slides as `key` does through a page in a browser, or to the one beside it: whether it is a key
+    /// that does. What is left of a slide higher than the box is seen before the next.
+    fn scroll_by(&mut self, key: &str) -> bool {
+        let Some(layout) = self.layout().filter(|_| self.sheets.are_slides()) else {
+            return false;
+        };
+        let (at, page) = (self.scrolled(), layout.height * PAGE);
+        let (by, y) = match key {
+            "left" => (-1, at.y),
+            "right" => (1, at.y),
+            "home" => (isize::MIN, 0.),
+            "end" => (isize::MAX, f32::MAX),
+            "up" => (-1, at.y - ARROW),
+            "down" => (1, at.y + ARROW),
+            "pageup" => (-1, at.y - page),
+            "pagedown" => (1, at.y + page),
+            _ => return false,
+        };
+        let to = layout.held(Spot { y, ..at });
+        // Less than that is what the zoom is rounded by.
+        let is_seen = (to.y - at.y).abs() < 1.;
+        if !((is_seen || matches!(key, "left" | "right" | "home" | "end")) && self.step(by)) {
+            self.scroll.set_offset(point(px(-to.x), px(-to.y)));
+        }
+        true
     }
 
     /// Whether `event` zooms the pages, with the key for that `held` or not. A swipe on a trackpad goes on for a while
@@ -494,7 +525,11 @@ impl PagePane {
                 .tooltip(tooltip::text_on_viewer(tip))
                 .child(icon(glyph, 14., dim()));
             // At the last slide it does nothing more and keeps the keys, as those of the zoom.
-            let press = act(cx, move |this, _, cx| this.step_viewed_slides(by, cx));
+            let press = act(cx, move |this, _, cx| {
+                this.change_viewed_pages(cx, |pane| {
+                    pane.step(by);
+                });
+            });
             stops.stop(name, cx).button(button, Some(press)).button_outline()
         };
         let zoom = self.layout().map_or(1., |layout| layout.zoom);
@@ -536,7 +571,23 @@ impl PagePane {
             .items_center()
             .gap(px(6.))
             .children(slides.then(|| beside("file-viewer-previous", false, current > 0, "前のスライド")))
-            .child(div().debug_selector(move || page).child(place))
+            .child(if slides {
+                // As wide for the first slide as for the last: the buttons stay where they are pressed.
+                div()
+                    .relative()
+                    .child(div().invisible().child(format!("{count} / {count}")))
+                    .child(
+                        div()
+                            .debug_selector(move || page)
+                            .absolute()
+                            .inset_0()
+                            .text_center()
+                            .whitespace_nowrap()
+                            .child(place),
+                    )
+            } else {
+                div().debug_selector(move || page).child(place)
+            })
             .children(slides.then(|| beside("file-viewer-next", true, current + 1 < count, "次のスライド")))
             .child(step("file-viewer-zoom-out", false, zoom > MIN_ZOOM, "縮小").ml_auto())
             .child(
@@ -584,9 +635,28 @@ impl Root {
         }
     }
 
-    /// Shows the slide `by` after the one shown in the Viewer, or before it.
-    pub(in crate::ui) fn step_viewed_slides(&mut self, by: isize, cx: &mut Context<Self>) {
-        self.change_viewed_pages(cx, |pane| pane.step(by));
+    /// The keys that go through the slides, whatever of the Viewer has the focus: whether `keystroke` was one of them.
+    /// Space presses the button it is on.
+    pub(in crate::ui) fn viewed_pages_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let on_button = (self.detail_ref()).is_some_and(|detail| detail.viewer_stops.focused(window));
+        let Some(pane) = self.viewed_pages() else {
+            return false;
+        };
+        let modifiers = keystroke.modifiers;
+        let taken = match keystroke.key.as_str() {
+            "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => false,
+            "space" => pane.scroll_by(if modifiers.shift { "pageup" } else { "pagedown" }),
+            key => !modifiers.modified() && pane.scroll_by(key),
+        };
+        if taken {
+            cx.notify();
+        }
+        taken
     }
 
     /// Zooms the pages by `factor` about `at`, in the window.
