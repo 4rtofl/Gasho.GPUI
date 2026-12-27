@@ -30,9 +30,9 @@ use super::super::files_panel::view_toggle;
 use super::super::focus_ring::Ringed;
 use super::super::fonts::mono_text;
 use super::super::icons::icon;
-use super::super::markdown_view::{Md, expand_tabs};
+use super::super::markdown_view::{Md, Session, expand_tabs, line, quiet};
 use super::super::tab_stops::act;
-use super::super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE_RAISED, TwText, border, rgb};
+use super::super::theme::{FOREGROUND, HIGHLIGHT, RADIUS_XL, TwText, rgb};
 use super::super::tooltip;
 use super::super::{Detail, Root, SidePanel};
 use super::diagram::{self, Drawing, Reading, Saved, read_apart};
@@ -267,6 +267,7 @@ impl RenderOnce for Picture {
 
 /// The block of code `code` in `lang` as the diagram it says; none where it is drawn as any other.
 pub(in crate::ui) fn render(
+    session: Session,
     key: &str,
     lang: &str,
     code: &str,
@@ -275,12 +276,17 @@ pub(in crate::ui) fn render(
     path: &Path,
 ) -> Option<AnyElement> {
     // While the agent writes, one whose fence is not closed is not all there.
-    let being_written = open == Some(true) && md.visual_turn == VisualTurn::Streaming;
+    let being_written = open == Some(true)
+        && md
+            .reply
+            .as_ref()
+            .is_some_and(|reply| reply.visual_turn == VisualTurn::Streaming);
     if !is_mermaid(lang) || being_written || code.trim().is_empty() {
         return None;
     }
     let text = || md.code_block(key, lang, code, path).into_any_element();
-    let fences = &md.detail.file_viewing.fences;
+    let (detail, cx) = session;
+    let fences = &detail.file_viewing.fences;
     let fence = Fence {
         key: key.to_owned().into(),
         code: code.to_owned().into(),
@@ -289,12 +295,12 @@ pub(in crate::ui) fn render(
     let (shown, block) = match fences.read.get(code) {
         None => {
             let asked = div().relative().min_w_0().child(text());
-            (Shown::Asked, asked.child(ask(fence.code.clone(), md.cx)))
+            (Shown::Asked, asked.child(ask(fence.code.clone(), cx)))
         }
         Some(Err(why)) => (Shown::Failed, column().child(only_text(why)).child(text())),
         Some(Ok(drawing)) => {
             let source = fences.sources.contains(&fence);
-            let (body, tools) = drawn(&fence, source, drawing, text, md, path);
+            let (body, tools) = drawn(session, &fence, source, drawing, text, md, path);
             let shown = if source { Shown::Text } else { Shown::Diagram };
             (shown, column().child(body).child(tools))
         }
@@ -315,6 +321,7 @@ pub(in crate::ui) fn render(
 
 /// The block `fence` that says `drawing`, as that or as its text (`source`), and what is under it.
 fn drawn(
+    (detail, cx): Session,
     fence: &Fence,
     source: bool,
     drawing: &Arc<Drawing>,
@@ -322,7 +329,7 @@ fn drawn(
     md: &Md,
     path: &Path,
 ) -> (AnyElement, Div) {
-    let fences = &md.detail.file_viewing.fences;
+    let can_save = !detail.file_viewing.fences.saving;
     let body = if source {
         text()
     } else {
@@ -334,7 +341,7 @@ fn drawn(
             .justify_center()
             .rounded(px(RADIUS_XL))
             .border_1()
-            .border_color(border())
+            .border_color(line())
             .bg(rgb(GROUND))
             .child(Picture {
                 key: fence.key.clone(),
@@ -343,7 +350,7 @@ fn drawn(
             .child(unseen(&fence.key, &fence.code, md, path))
             .into_any_element()
     };
-    (body, tools(fence, source, drawing, !fences.saving, md))
+    (body, tools(fence, source, drawing, can_save, md, cx))
 }
 
 /// What the conversation of `detail` says came of saving a diagram, until that is closed or gives way to something else.
@@ -480,18 +487,18 @@ fn ask(code: SharedString, cx: &Context<Root>) -> impl IntoElement + use<> {
 
 /// Under the diagram: how it is shown, and what can be done with it. One waiting for where another is saved
 /// (`can_save`) does nothing more and keeps the keys.
-fn tools(fence: &Fence, source: bool, drawing: &Arc<Drawing>, can_save: bool, md: &Md) -> Div {
+fn tools(fence: &Fence, source: bool, drawing: &Arc<Drawing>, can_save: bool, md: &Md, cx: &Context<Root>) -> Div {
     let key = &fence.key;
-    let inks = [FOREGROUND(), MUTED_FG(), SURFACE_RAISED()];
+    let colors = [FOREGROUND(), quiet(), HIGHLIGHT(), line()];
     let toggle = view_toggle(
         &format!("{key}-diagram"),
         "diagram-source",
         source,
-        inks,
+        colors,
         |half, source| {
             let fence = fence.clone();
             let id = format!("diagram-source-{source}-{key}");
-            pressed(half, id, md, move |root, cx| root.show_fence(&fence, source, cx))
+            pressed(half, id, md, cx, move |root, cx| root.show_fence(&fence, source, cx))
                 // Their box cuts what is drawn out of it.
                 .inset()
                 .into_any_element()
@@ -501,8 +508,9 @@ fn tools(fence: &Fence, source: bool, drawing: &Arc<Drawing>, can_save: bool, md
     let button = |name: &'static str, tip: &'static str, mark: &'static str, label: &'static str, enabled: bool| {
         panel_button(SharedString::from(format!("{name}-{key}")), enabled)
             .debug_selector(move || name.into())
+            .border_color(line())
             .tooltip(tooltip::said(tip.into(), on_viewer))
-            .child(icon(mark, 14., MUTED_FG()))
+            .child(icon(mark, 14., quiet()))
             .child(label)
     };
     let large = button("diagram-large", "ウィンドウ全体で見る", "maximize", "大きく見る", true);
@@ -521,16 +529,16 @@ fn tools(fence: &Fence, source: bool, drawing: &Arc<Drawing>, can_save: bool, md
         .justify_end()
         .gap(px(6.))
         .tw_text_xs()
-        .text_color(MUTED_FG())
+        .text_color(quiet())
         .child(toggle)
         .child(
-            pressed(large, format!("diagram-large-{key}"), md, move |root, cx| {
+            pressed(large, format!("diagram-large-{key}"), md, cx, move |root, cx| {
                 root.open_diagram(opened.clone(), NAME.into(), cx);
             })
             .button_outline(),
         )
         .child(
-            pressed(save, format!("diagram-save-{key}"), md, move |root, cx| {
+            pressed(save, format!("diagram-save-{key}"), md, cx, move |root, cx| {
                 root.save_fence(&of, saved.clone(), cx);
             })
             .button_outline(),
@@ -542,10 +550,11 @@ fn pressed(
     button: Hovered<Stateful<Div>>,
     id: String,
     md: &Md,
+    cx: &Context<Root>,
     f: impl Fn(&mut Root, &mut Context<Root>) + 'static,
 ) -> Ringed<Hovered<Stateful<Div>>> {
     md.stop(id)
-        .button(button, Some(act(md.cx, move |root, _, cx| f(root, cx))))
+        .button(button, Some(act(cx, move |root, _, cx| f(root, cx))))
 }
 
 impl Root {
@@ -627,6 +636,9 @@ impl Root {
     pub(super) fn saving_diagram(&mut self, in_panel: bool, cx: &mut Context<Self>) {
         self.files.view.saved = None;
         if let Some(detail) = self.detail_mut() {
+            if let Some(viewer) = &mut detail.file_viewing.open {
+                viewer.saved = None;
+            }
             let before = detail.file_viewing.fences.said.take();
             let before = before.map(|said| said.unwrap_or_else(|why| why));
             for said in [&mut detail.error, &mut detail.notice] {
@@ -655,7 +667,7 @@ impl Root {
             self.files.view.saved = Some((path, saved));
         } else {
             if let Some(viewer) = viewer {
-                viewer.pressed = true;
+                viewer.saved = Some(saved.clone());
             }
             detail.file_viewing.fences.said = Some(saved.clone());
             (detail.notice, detail.error) = match saved {

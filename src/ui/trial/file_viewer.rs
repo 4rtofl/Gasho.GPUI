@@ -4,11 +4,14 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, App, Context, Entity, FocusHandle, Keystroke, Pixels, ScrollHandle, Size, Window};
+use gpui::{
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle, Size, Window,
+};
 
 use super::super::conversation_pick::Path;
 use super::super::input::TextInput;
-use super::super::markdown_view::Md;
+use super::super::markdown_view::{Md, Session};
+use super::super::tab_stops::Stop;
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
 
@@ -55,7 +58,7 @@ pub(in crate::ui) fn picked_of_viewed_file(root: &Root) -> Option<String> {
     viewer::picked_text(root)
 }
 
-/// The conversation is about to say what came of saving the file at `path`.
+/// The conversation was just told what came of saving the file at `path`.
 pub(in crate::ui) fn told_of_file(detail: &mut Detail, path: &str) {
     viewer::told_of(detail, path);
 }
@@ -88,9 +91,26 @@ pub(in crate::ui) fn file_viewer(
     viewer::render(root, online, window, cx)
 }
 
+/// Hears what the pointer does wherever in the window, for the Viewer not to open by itself once the person went on to
+/// something else, for the one the mouse opens to have none of its own pressed by the keys, and for a double click that
+/// opens or closes it to press nothing more.
+pub(in crate::ui) fn watch_buttons(root: &Entity<Root>) -> Option<AnyElement> {
+    Some(viewer::watch_buttons(root))
+}
+
+/// The key that opened the Viewer or closed it, kept down, does nothing more.
+pub(in crate::ui) fn watch_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
+    shell.capture_key_down(window.listener_for(root, Root::key_around_viewer))
+}
+
 /// The file panel opens the file at `path` of the session's folder…
 pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str, cx: &App) {
     root.panel_file_asked(path, cx);
+}
+
+/// …or is about to read it again by itself, as the working server is back…
+pub(in crate::ui) fn panel_file_read_again(root: &mut Root) {
+    root.panel_file_read_again();
 }
 
 /// …and has read it: the Viewer opens one the panel has nothing of to show (`shown`)…
@@ -99,12 +119,18 @@ pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, c
 }
 
 /// …and opens it again, once closed, from under what the panel says of it.
-pub(in crate::ui) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
-    viewer::panel_file_button(detail, path, cx)
+pub(in crate::ui) fn panel_file_button(
+    detail: &Detail,
+    path: &str,
+    stop: &Stop,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    viewer::panel_file_button(detail, path, stop, cx)
 }
 
 /// The block of code `code` of a Markdown, in `lang`, as the diagram it says (file-viewer, 4rtofl/Gasho.Epic#1278).
 pub(in crate::ui) fn diagram(
+    session: Session,
     key: &str,
     lang: &str,
     code: &str,
@@ -112,7 +138,7 @@ pub(in crate::ui) fn diagram(
     md: &Md,
     path: &Path,
 ) -> Option<AnyElement> {
-    viewer::render_fence(key, lang, code, open, md, path)
+    viewer::render_fence(session, key, lang, code, open, md, path)
 }
 
 /// What came of saving a diagram, for a session that ended to say: the message box, which says it otherwise, is not there.

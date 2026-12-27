@@ -10,7 +10,7 @@
 //! and the list stay. The skills used in a turn show as tags of their names on its page, as gasho-web's
 //! `components/skill-tags.tsx` shows them (4rtofl/Gasho.Epic#322, #405).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, Shade, alpha, overlay, rgb, shadow};
 use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::automation::{Automation, AutomationRun, event_text, month_day_time};
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
@@ -50,7 +50,8 @@ use super::reply_card::{self, CardsOf};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, act};
 use super::theme::*;
-use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen, trial};
+use super::trial::{self, ConversationEnds};
+use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
 
 /// The most entries read at once to reach a page far back, as gasho-web reads them.
 const MAX_PAGE: u64 = 500;
@@ -931,12 +932,17 @@ impl Root {
             .is_some_and(|d| d.toggled.contains(&format!("revise-{permission_id}")))
     }
 
-    /// A card over the pages' message box takes the keys as it shows, unless something is being written there: a
-    /// question's first option has the focus, for ↑↓ to move among the options and Enter to answer; for the others, the
-    /// window has them in place of the box.
+    /// A card over the pages' message box takes the keys as it shows, unless something is being written there, or the
+    /// person types in a plugin's view: a question's first option has the focus, for ↑↓ to move among the options and
+    /// Enter to answer; for the others, the window has them in place of the box. Not behind the dialog of a plugin's
+    /// view: once that closes.
     pub(super) fn focus_keyed_card(&mut self, window: &mut Window, cx: &mut gpui::App) {
+        if super::trial::plugin_dialog_open(self) {
+            return;
+        }
         let empty = self.nothing_written(cx) && self.detail_ref().is_none_or(|detail| detail.attachments.is_empty());
         let in_box = self.focus(INPUT, cx).is_focused(window);
+        let in_view = super::trial::plugin_views_typed_in(self, window, cx);
         let own = self.focus.clone();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -972,7 +978,7 @@ impl Root {
             .and_then(|q| q.options.first().and_then(|o| o.first()))
             .map(|o| o.handle.clone());
         detail.paging.keyed = Some(id);
-        if !empty {
+        if !empty || in_view {
             return;
         }
         if let Some(first) = first {
@@ -1038,8 +1044,8 @@ fn asked(detail: &Detail) -> bool {
 /// Why the pages have no page to show (gasho-web's `SessionPages`).
 #[derive(Debug, PartialEq)]
 enum NoPage {
-    /// Not asked for while the working server is offline, which the note under the page says
-    /// ([`detail::offline_note`]): it is read once that connects.
+    /// Not asked for while the working server is offline, which the note over the message box says
+    /// ([`detail::offline_over_box`]): it is read once that connects.
     Offline,
     Loading,
     /// Why the latest page, with its turns, could not be read.
@@ -1111,6 +1117,7 @@ pub(super) fn render(
     cards: Option<&CardsOf>,
     wide: bool,
     layer: Option<&Slots>,
+    ends: &ConversationEnds,
     scale: f32,
     clock: &Clock,
     cx: &Context<Root>,
@@ -1151,6 +1158,7 @@ pub(super) fn render(
             scale,
             clock,
             under: detail::under_composer(live),
+            ends,
         };
         let page = match (pages.sent.filter(|_| latest), pages.post(cur).zip(pages.reaction)) {
             (Some(sent), _) => sent_page_view(cur + 1, sent, layer, scale, clock),
@@ -1178,6 +1186,7 @@ pub(super) fn render(
             anim::motion_reduced(cx),
         )
     };
+    let end = (latest.then(|| trial::conversation_end(ends, |end| end.mt_4(), cx))).flatten();
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     // The pages go on under the message box's top corners ([`detail::under_composer`]), and under the pill while it
     // shows: their end has the room of both below it, to stop where it stops above the box.
@@ -1211,15 +1220,18 @@ pub(super) fn render(
                         .pt_6()
                         .pb(px(PAGE_END + under))
                         .child(body)
-                        .children(
-                            detail::offline(live)
-                                .map(|name| detail::offline_note(name).when(!turns.is_empty(), |note| note.mt_6())),
-                        ),
+                        .children(end),
                 ))
                 .scrollbars()
                 .handle(&paging.scroll)
                 .beside_content(),
         )
+        // After the page, which is laid out by then.
+        .children(super::trial::follow_page_ends(
+            ends,
+            turns.last().filter(|_| latest).map(|turn| turn.uuid.clone()),
+            &paging.scroll,
+        ))
         // Over the message box, which has the ticks at its top: over the end of the page.
         .when_some(pill, |b, pill| {
             let latest = div()
@@ -1233,7 +1245,7 @@ pub(super) fn render(
                 .rounded_full()
                 .border_1()
                 .border_color(border())
-                .bg(SURFACE_RAISED())
+                .bg(HIGHLIGHT())
                 // `shadow-lg`, as gasho-web's: it is over the page.
                 .shadow(TwShadow::Lg.layers())
                 .text_size(px(13.))
@@ -1396,6 +1408,18 @@ fn timestamp(ts: Option<&str>, clock: &Clock) -> Option<String> {
     ts.and_then(parse_iso).map(|at| clock.time_of_day(at))
 }
 
+/// The color of a turn's state ([`TurnState::color`]), and in Light a deeper one of its hue, which has 4.5:1 on its own
+/// wash over a row picked too.
+pub(super) fn turn_color(state: TurnState) -> Shade {
+    let light = match state {
+        TurnState::Done => 0x116329,
+        TurnState::Ask | TurnState::Wait | TurnState::Post => 0x0550ae,
+        TurnState::Work | TurnState::Progress | TurnState::Posting => 0x7d4e00,
+        TurnState::None => 0x57606a,
+    };
+    Shade::washing(state.color(), light)
+}
+
 fn state_badge(state: TurnState) -> impl IntoElement {
     div()
         .flex_none()
@@ -1404,8 +1428,8 @@ fn state_badge(state: TurnState) -> impl IntoElement {
         .rounded_full()
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(state.color()))
-        .bg(rgba((state.color() << 8) | 0x1f))
+        .text_color(rgb(turn_color(state)))
+        .bg(alpha(turn_color(state), 0x1f))
         .child(state.label())
 }
 
@@ -1439,6 +1463,8 @@ struct Shown<'a> {
     clock: &'a Clock,
     /// How far the pages' box goes on under the message box ([`detail::under_composer`]).
     under: f32,
+    /// What the plugins put at the end of the latest reply's card and of the conversation.
+    ends: &'a ConversationEnds,
 }
 
 /// What the session a post is at work in does now (gasho-web's `RunWorking`): the card of its latest page, as the latest
@@ -1486,6 +1512,7 @@ fn post_at_work(
         detail,
         files: shown.files,
         pages: None,
+        ends: None,
     };
     Some(reply_card::render(&card, Vec::new(), &drawn, cx))
 }
@@ -1734,6 +1761,10 @@ fn page_view(
             .children(added)
             .children(answered)
             .child(div().flex().flex_col().gap_4().children(items(&|_| true)));
+        // With no card of its own to be in, after them.
+        if turn_after(turns, i).is_none() {
+            page = page.children(trial::reply_card_end(shown.ends, |end| end.mt_4(), cx));
+        }
     } else {
         page = page
             .child(
@@ -2045,6 +2076,7 @@ fn page_card(
             scroll: &detail.paging.scroll,
             under: shown.under,
         }),
+        ends: Some(shown.ends),
     };
     let awaiting = cards.live.awaiting.is_some() && latest;
     let skills = (!uses.is_empty() && !live && !awaiting)
@@ -2160,6 +2192,10 @@ fn sent_error<'a>(entries: &'a [TranscriptEntry], id: Option<&str>) -> Option<&'
     })
 }
 
+/// The words of a skill's purple box, and its edge while it is lit.
+const SKILL_INK: Shade = Shade::new(0xcdbbff, 0x7008e7);
+const SKILL_LIT: Shade = Shade::new(0x6d5aa8, 0xa684ff);
+
 /// A skill's name in a small purple box; `book` puts a book before it.
 fn skill_tag(name: &str, book: bool, scale: f32) -> Div {
     div()
@@ -2172,14 +2208,14 @@ fn skill_tag(name: &str, book: bool, scale: f32) -> Div {
         .py(px(1.))
         .rounded(px(6.))
         .border_1()
-        .border_color(rgb(0x3d3160))
-        .bg(rgb(0x1e1830))
+        .border_color(rgb(Shade::new(0x3d3160, 0xddd6ff)))
+        .bg(rgb(Shade::new(0x1e1830, 0xf5f3ff)))
         .font_family(MONO)
         .text_size(chat_px(12., scale))
         // `leading-5`, a size of the spacing's, which the text's size does not change.
         .line_height(px(20.))
-        .text_color(rgb(0xcdbbff))
-        .when(book, |b| b.child(icon("book-open", 12., rgb(0xcdbbff))))
+        .text_color(rgb(SKILL_INK))
+        .when(book, |b| b.child(icon("book-open", 12., rgb(SKILL_INK))))
         .child(div().min_w_0().truncate().child(mono_text(name.to_owned())))
 }
 
@@ -2271,7 +2307,7 @@ fn used_skills(
                 .children(uses.iter().enumerate().map(|(k, u)| {
                     let tag = skill_tag(&u.skill.name, false, scale).id(("used-skill-tag", k));
                     let tag = if open == Some(k) {
-                        tag.border_color(rgb(0x6d5aa8)).bg(rgb(0x2d2448))
+                        tag.border_color(rgb(SKILL_LIT)).bg(rgb(Shade::new(0x2d2448, 0xede9fe)))
                     } else {
                         tag
                     };
@@ -2284,7 +2320,7 @@ fn used_skills(
                         .items_center()
                         .rounded(px(6.))
                         .cursor_pointer()
-                        .child(tag.hover_now(|b| b.border_color(rgb(0x6d5aa8))));
+                        .child(tag.hover_now(|b| b.border_color(rgb(SKILL_LIT))));
                     let stop = detail.stops.stop(format!("used-skill-{place}-{k}"), cx);
                     stop.button(
                         button,
@@ -2300,10 +2336,10 @@ fn used_skills(
                 .py(px(10.))
                 .rounded(px(10.))
                 .border_1()
-                .border_color(rgb(0x2f2f36))
-                .bg(rgb(0x141417))
+                .border_color(rgb(Shade::new(0x2f2f36, 0xe5e5e5)))
+                .bg(rgb(Shade::new(0x141417, 0xffffff)))
                 // `shadow-[0_8px_24px_rgba(0,0,0,0.45)]`.
-                .shadow(vec![css_shadow(0., 8., 24., 0., rgba(0x00000073))])
+                .shadow(vec![css_shadow(0., 8., 24., 0., shadow(rgba(0x00000073)))])
                 .child(
                     div()
                         .flex()
@@ -2315,7 +2351,7 @@ fn used_skills(
                                 .font_family(MONO)
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(0xcdbbff))
+                                .text_color(rgb(SKILL_INK))
                                 .child(mono_text(u.skill.name.clone())),
                         )
                         .child(
@@ -2504,7 +2540,7 @@ fn tick_mark(
             .w(px(w))
             .h(px(h))
             .rounded(px(TICK_RADIUS))
-            .bg(rgb(state.color()))
+            .bg(rgb(turn_color(state)))
     };
     if current {
         return ringed(mark(), w, h, TICK_RADIUS).into_any_element();
@@ -2541,7 +2577,7 @@ fn ringed(mark: Div, w: f32, h: f32, radius: f32) -> Div {
     around(RING)
         .debug_selector(|| "tick-ring".into())
         .m(px(-RING))
-        .bg(rgb(0xededed))
+        .bg(rgb(Shade::new(0xededed, 0x171717)))
         .child(around(RING - 1.).bg(SURFACE()).child(mark))
 }
 
@@ -2699,14 +2735,14 @@ fn controls(
                         .py_3()
                         .rounded(px(RADIUS_XL))
                         .border_1()
-                        .border_color(rgba(0xffffff1a))
+                        .border_color(overlay(0x1a))
                         .bg(NEUTRAL_900())
                         .shadow(TwShadow::Xl.layers())
                         .child(
                             div()
                                 .mb_1()
                                 .tw_text_xs()
-                                .text_color(rgb(state.color()))
+                                .text_color(rgb(turn_color(state)))
                                 .child(preview_line(turn, i, state, clock)),
                         )
                         .child(
@@ -2722,7 +2758,7 @@ fn controls(
                             div()
                                 .tw_text_xs()
                                 .line_height(gpui::relative(1.5))
-                                .text_color(MUTED_FG())
+                                .text_color(MUTED_ON_GRAY())
                                 .line_clamp(2)
                                 .text_ellipsis()
                                 .child(preview_prompt(turn)),
@@ -2751,7 +2787,7 @@ fn controls(
                     .h_full()
                     .flex_1()
                     .min_w(px(1.))
-                    .bg(rgb(state.color()))
+                    .bg(rgb(turn_color(*state)))
                     .opacity(if from + k == cur { 1. } else { 0.35 })
             }))
             .into_any_element()
@@ -2882,7 +2918,7 @@ fn controls(
                 .gap(px(2.))
                 .px(px(6.))
                 .border_b_1()
-                .border_color(rgba(0xffffff0f))
+                .border_color(overlay(0x0f))
                 .child(arrow("page-prev", "chevron-left", cur.checked_sub(1), detail, cx))
                 .child(row)
                 .child(
@@ -2903,7 +2939,7 @@ fn controls(
                     detail,
                     cx,
                 ))
-                .child(div().flex_none().mx_1().w(px(1.)).h(px(20.)).bg(rgba(0xffffff1a)))
+                .child(div().flex_none().mx_1().w(px(1.)).h(px(20.)).bg(overlay(0x1a)))
                 .child(
                     toggle_stop
                         .button(
@@ -2992,7 +3028,7 @@ pub(super) fn turn_sheet(
                             .max_h(most)
                             .rounded_t(px(RADIUS_2XL))
                             .border_t_1()
-                            .border_color(rgba(0xffffff1a))
+                            .border_color(overlay(0x1a))
                             .bg(SURFACE())
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -3013,7 +3049,7 @@ pub(super) fn turn_sheet(
                                     .h_1()
                                     .w(px(40.))
                                     .rounded_full()
-                                    .bg(rgba(0xffffff33)),
+                                    .bg(overlay(0x33)),
                             )
                             .child(list),
                     ),
@@ -3055,7 +3091,7 @@ fn turn_list(
         .max_h(px(360.))
         .min_h_0()
         .border_b_1()
-        .border_color(rgba(0xffffff0f))
+        .border_color(overlay(0x0f))
         .child(
             div()
                 .flex()
@@ -3110,8 +3146,8 @@ fn turn_list(
                                     .py(px(6.))
                                     .rounded(px(RADIUS_LG))
                                     .cursor_pointer()
-                                    .when(i == cur, |b| b.bg(rgba(0xffffff0f)))
-                                    .hover_now(move |b| if i != cur { b.bg(rgba(0xffffff0a)) } else { b })
+                                    .when(i == cur, |b| b.bg(overlay(0x0f)))
+                                    .hover_now(move |b| if i != cur { b.bg(overlay(0x0a)) } else { b })
                                     .child(
                                         div()
                                             .flex_none()
@@ -3120,7 +3156,7 @@ fn turn_list(
                                             .justify_end()
                                             .font_family(MONO)
                                             .tw_text_xs()
-                                            .text_color(MUTED_FG())
+                                            .text_color(MUTED_ON_GRAY())
                                             .child((i + 1).to_string()),
                                     )
                                     .child(div().flex_none().w(px(12.)).flex().justify_center().child(tick_mark(
@@ -3151,7 +3187,7 @@ fn turn_list(
                                                 div()
                                                     .truncate()
                                                     .tw_text_xs()
-                                                    .text_color(MUTED_FG())
+                                                    .text_color(MUTED_ON_GRAY())
                                                     .child(turn.prompt.clone()),
                                             ),
                                     )
@@ -3162,15 +3198,14 @@ fn turn_list(
                                                 .px_2()
                                                 .rounded_full()
                                                 .tw_text_xs()
-                                                .text_color(rgb(state.color()))
-                                                .bg(rgba((state.color() << 8) | 0x1f))
+                                                .text_color(rgb(turn_color(state)))
+                                                .bg(alpha(turn_color(state), 0x1f))
                                                 .child(state.label()),
                                         )
                                     })
-                                    .children(
-                                        timestamp(turn.ts.as_deref(), clock)
-                                            .map(|at| div().flex_none().tw_text_xs().text_color(MUTED_FG()).child(at)),
-                                    ),
+                                    .children(timestamp(turn.ts.as_deref(), clock).map(|at| {
+                                        div().flex_none().tw_text_xs().text_color(MUTED_ON_GRAY()).child(at)
+                                    })),
                                 Some(pick),
                             )
                             .button_outline(),
@@ -3270,7 +3305,7 @@ mod tests {
     fn the_pages_say_why_they_have_no_page_yet() {
         let mut detail = Detail::new("m1", "s1", false);
         assert_eq!(no_page(&detail, false), NoPage::Offline);
-        assert_eq!(NoPage::Offline.text(), "", "the note at the end of the page says it");
+        assert_eq!(NoPage::Offline.text(), "", "the note over the message box says it");
         assert_eq!(no_page(&detail, true), NoPage::Loading);
         detail.loading = Some(super::super::Loading::Last);
         assert_eq!(no_page(&detail, false), NoPage::Loading, "asked for, offline or not");
