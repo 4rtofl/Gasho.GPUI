@@ -38,6 +38,8 @@ use super::theme::{
 use super::{Link, Live, Root, Route, Screen, sidebar, tooltip, window_controls};
 
 pub(super) mod unified;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
 /// The agents whose accounts the list shows without unified-accounts (whose usage is read), in its order.
 const AGENTS: [&str; 2] = [CLAUDE, CODEX];
@@ -1287,6 +1289,7 @@ fn render_agent(
                             .gap(px(6.))
                             .child(focusable(
                                 small_button("dismiss", i18n::text("common-stop-doing"), None, true)
+                                    .debug_selector(|| "account-dismiss".into())
                                     .on_click(cx.listener(move |this, _, _, cx| this.dismiss_account(&id, agent, cx))),
                                 &stop("dismiss"),
                             ))
@@ -2009,7 +2012,7 @@ mod window_tests {
     use super::super::tests::{connect_for_test, root_for_test};
     use super::*;
 
-    fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
+    pub(super) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         for _ in 0..2 {
             root.update(cx, |_, cx| cx.notify());
             cx.run_until_parked();
@@ -2017,7 +2020,7 @@ mod window_tests {
     }
 
     /// The accounts' screen in a window `width` wide, with two accounts of Claude Code on m1: home, the default, and c2.
-    fn accounts_window(app: &mut TestAppContext, width: f32) -> (Entity<Root>, &mut VisualTestContext) {
+    pub(super) fn accounts_window(app: &mut TestAppContext, width: f32) -> (Entity<Root>, &mut VisualTestContext) {
         let (root, cx) = window_for_test(app, |cx| {
             let mut root = root_for_test("m1", "s1", cx);
             root.go(super::super::Route::Accounts, cx);
