@@ -130,6 +130,21 @@ fn the_tables_are_told_with_their_rows_and_columns_and_the_rows_of_each_are_read
     assert_eq!((texts(&orders, 0), texts(&orders, 1)), (vec!["a", "b"], vec!["A", "B"]));
 }
 
+// Thunderbird has such a search. What it keeps is a table as any other.
+#[test]
+fn what_a_search_that_cannot_be_read_keeps_is_shown() {
+    let bytes = database(
+        "CREATE VIRTUAL TABLE mail USING fts3(body, tokenize=porter); INSERT INTO mail VALUES ('hello');
+        CREATE VIRTUAL TABLE notes USING fts3(body);",
+    );
+    let bytes = put_as(bytes, b"porter", b"mozpor");
+    let told = tables(&bytes);
+    let names: Vec<_> = told.iter().map(|table| (table.name.as_str(), table.rows)).collect();
+    assert_eq!(names[..2], [("mail", None), ("mail_content", Some(1))]);
+    assert_eq!(names.last(), Some(&("notes", Some(0))));
+    assert_eq!(texts(&rows(&bytes, 1, None, 0), 1), ["hello"]);
+}
+
 // SQLite tells the tables a search keeps for itself by their names alone.
 #[test]
 fn a_table_of_the_app_s_by_the_name_of_one_a_search_keeps_is_shown() {
