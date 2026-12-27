@@ -630,8 +630,13 @@ impl Root {
         };
         if detail.viewing() {
             if detail.viewer_opener.is_some() {
-                // Shown again as what was opened from it closed.
+                // Shown again as what was opened from it closed: by the mouse, as a file it opens (`focus_into_viewer`).
                 if let Some(focus) = trial::back_in_file(detail) {
+                    let focus = if focus_ring::by_keyboard(cx) {
+                        focus
+                    } else {
+                        self.focus.clone()
+                    };
                     window.defer(cx, move |window, cx| {
                         focus_ring::focus_by_last_input(&focus, window, cx)
                     });

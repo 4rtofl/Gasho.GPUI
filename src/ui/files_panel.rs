@@ -1949,8 +1949,8 @@ fn view_options_of(
 }
 
 /// 「表示」 and 「テキスト」 (gasho-web's `ViewToggle`), the second lit while the text is shown (`source`), in the colors of
-/// the one lit, of the other, of the ground of the one lit and of the lines around them. `press` has each show its own. `of`: what they are the
-/// halves for, in their ids.
+/// the one lit, of the other, of the ground of the one lit and of the lines around them. `press` has each show its own.
+/// `of`: what they are the halves for, in their ids.
 pub(super) fn view_toggle(
     of: &str,
     selector: &'static str,
