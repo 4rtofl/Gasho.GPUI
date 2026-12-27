@@ -10,7 +10,7 @@
 //! are, those Tab goes on to and those the pick goes through.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::poll_fn;
 use std::iter;
 use std::ops::Range;
@@ -153,11 +153,13 @@ struct ShownPicture {
     picture: Arc<Picture>,
     /// How large it is drawn, once it is known.
     size: Option<(f32, f32)>,
+    /// How many pixels it is decoded into, once that is known.
+    pixels: Option<u64>,
     state: State,
 }
 
 enum State {
-    /// Far from what is seen.
+    /// Far from what is seen, or with no memory left for it by those nearer.
     Away,
     Reading {
         _task: Task<()>,
@@ -168,7 +170,7 @@ enum State {
 
 struct Drawn {
     image: Arc<RenderImage>,
-    _taken: Taken,
+    taken: Taken,
 }
 
 /// How many pixels the pictures decoded have, and what waits for some of them to be let go of.
@@ -505,8 +507,9 @@ impl NotebookPane {
         frame.contains(&at) && at.x >= frame.right() - px(THICKNESS)
     }
 
-    /// The parts in what is seen and in `by` heights of the box above and under it, once their heights are known.
-    fn around(&self, by: f32) -> Option<Range<usize>> {
+    /// Where what is seen starts, below the top of the first part, and how high it is, once the heights of the parts are
+    /// known.
+    fn seen(&self) -> Option<(f32, f32)> {
         let laid = self.laid.borrow();
         if !laid.known {
             return None;
@@ -515,6 +518,13 @@ impl NotebookPane {
         let end = laid.heights.iter().sum::<f32>();
         // Scrolled past the end, it is put back only as it is laid out.
         let top = (-f32::from(self.scroll.offset().y) - PADDING).clamp(0., (end - seen).max(0.));
+        Some((top, seen))
+    }
+
+    /// The parts in what is seen and in `by` heights of the box above and under it, once their heights are known.
+    fn around(&self, by: f32) -> Option<Range<usize>> {
+        let (top, seen) = self.seen()?;
+        let laid = self.laid.borrow();
         Some(parts_between(&laid.heights, top - by * seen, top + seen + by * seen))
     }
 
@@ -551,35 +561,48 @@ impl NotebookPane {
         self.held().iter().all(is_drawn)
     }
 
-    /// Decodes the pictures near what is seen, away from the window, and lets go of the others.
+    /// Decodes the pictures near what is seen, as many as there is memory for, away from the window, and lets go of the
+    /// others.
     fn read_pictures(&mut self, cx: &mut Context<Self>) {
-        let Some(near) = self.around(KEPT) else {
+        let (Some(near), Some((top, seen))) = (self.around(KEPT), self.seen()) else {
             return;
         };
+        let near = nearest(&self.laid.borrow().heights, near, top + seen / 2.);
+        let kept = kept_together(near.into_iter().filter_map(|i| match &self.parts[i].shown {
+            Shown::Picture(shown) if !matches!(shown.state, State::Failed(_)) => {
+                Some((i, shown.pixels.unwrap_or_default()))
+            }
+            _ => None,
+        }));
         for (i, part) in self.parts.iter_mut().enumerate() {
             let id = part.id;
             let Some(shown) = part.picture() else {
                 continue;
             };
-            let kept = matches!(shown.state, State::Reading { .. } | State::Drawn(_));
-            if kept && !near.contains(&i) {
+            let is_kept = kept.contains(&i);
+            if !is_kept && matches!(shown.state, State::Reading { .. } | State::Drawn(_)) {
                 let state = std::mem::replace(&mut shown.state, State::Away);
                 cx.defer(|cx| state.release(cx));
-            } else if near.contains(&i) && matches!(shown.state, State::Away) {
-                let decoded = decode(shown.picture.clone(), cx.svg_renderer(), self.room.clone());
-                let decoded = cx.background_executor().spawn(decoded);
+            } else if is_kept && matches!(shown.state, State::Away) {
+                let read = decode(
+                    shown.picture.clone(),
+                    cx.svg_renderer(),
+                    self.room.clone(),
+                    shown.pixels,
+                );
+                let read = cx.background_executor().spawn(read);
                 shown.state = State::Reading {
                     _task: cx.spawn(async move |this, cx| {
-                        let decoded = decoded.await;
-                        this.update(cx, |this, cx| this.picture_read(id, decoded, cx)).ok();
+                        let read = read.await;
+                        this.update(cx, |this, cx| this.picture_read(id, read, cx)).ok();
                     }),
                 };
             }
         }
     }
 
-    /// The picture of the part `id` is `decoded`.
-    fn picture_read(&mut self, id: usize, decoded: Decoded, cx: &mut Context<Self>) {
+    /// The picture of the part `id` is `read`.
+    fn picture_read(&mut self, id: usize, read: Result<Read, &'static str>, cx: &mut Context<Self>) {
         let Some(&i) = self.places.get(&id) else {
             return;
         };
@@ -589,12 +612,18 @@ impl NotebookPane {
         let mut laid = self.laid.borrow_mut();
         let room = laid.last.map(|width| f32::from(width) - NUMBERS - BESIDE);
         let before = room.map(|room| shown.height(room));
-        if let Ok((_, own)) = &decoded
-            && shown.size.is_none()
-        {
-            shown.size = Some(shown.picture.sized(*own).unwrap_or(*own));
-        }
-        shown.state = decoded.map_or_else(State::Failed, |(drawn, _)| State::Drawn(drawn));
+        shown.state = match read {
+            Ok(Read::Image(drawn, own)) => {
+                shown.size = shown.size.or_else(|| shown.picture.sized(own)).or(Some(own));
+                shown.pixels = Some(drawn.taken.pixels);
+                State::Drawn(drawn)
+            }
+            Ok(Read::Pixels(pixels)) => {
+                shown.pixels = Some(pixels);
+                State::Away
+            }
+            Err(why) => State::Failed(why),
+        };
         if let Some((room, before)) = room.zip(before) {
             let grown = shown.height(room) - before;
             laid.heights[i] += grown;
@@ -1051,6 +1080,32 @@ fn parts_between(heights: &[f32], top: f32, bottom: f32) -> Range<usize> {
     first..(last + 1).clamp(first, heights.len())
 }
 
+/// The parts `near` the view, the nearest to its `middle` first, of parts `heights` high, one under another.
+fn nearest(heights: &[f32], near: Range<usize>, middle: f32) -> Vec<usize> {
+    let mut top = heights[..near.start].iter().sum::<f32>();
+    let far = near.map(|i| {
+        let from = top;
+        top += heights[i];
+        (i, (from - middle).max(middle - top).max(0.))
+    });
+    let mut parts: Vec<_> = far.collect();
+    parts.sort_by(|(_, a), (_, b)| a.total_cmp(b));
+    parts.into_iter().map(|(i, _)| i).collect()
+}
+
+/// Those of `pictures`, each a part and its pixels, that are kept decoded together: the first of them first.
+fn kept_together(pictures: impl Iterator<Item = (usize, u64)>) -> HashSet<usize> {
+    let mut left = MAX_PIXELS;
+    let mut kept = HashSet::new();
+    for (i, pixels) in pictures {
+        if pixels <= left {
+            left -= pixels;
+            kept.insert(i);
+        }
+    }
+    kept
+}
+
 /// Those of `ranges` that are within `0..end`, in order and apart.
 fn joined(mut ranges: Vec<Range<usize>>, end: usize) -> Vec<Range<usize>> {
     ranges.retain(|range| !range.is_empty() && range.end <= end);
@@ -1228,6 +1283,7 @@ impl Shown {
             Output::Markdown(text) => Self::Blocks(parse(&text, Html::Skip)),
             Output::Picture(picture) => Self::Picture(Box::new(ShownPicture {
                 size: picture.size,
+                pixels: None,
                 picture: Arc::new(picture),
                 state: State::Away,
             })),
@@ -1271,17 +1327,33 @@ impl State {
     }
 }
 
+impl Room {
+    /// Takes `pixels` of it, if as many are left. Whether they were.
+    fn takes(&mut self, pixels: u64) -> bool {
+        let fits = self.taken + pixels <= MAX_PIXELS;
+        if fits {
+            self.taken += pixels;
+        }
+        fits
+    }
+}
+
 impl Taken {
-    /// Takes as many `pixels` of `room`, [`MAX_PIXELS`] at most, once they are left.
-    async fn of(room: Arc<Mutex<Room>>, pixels: u64) -> Self {
+    /// Takes `pixels` of `room`, if as many are left.
+    fn of(room: Arc<Mutex<Room>>, pixels: u64) -> Option<Self> {
+        let taken = locked(&room).takes(pixels);
+        taken.then(|| Self { room, pixels })
+    }
+
+    /// Takes `pixels` of `room`, [`MAX_PIXELS`] at most, once as many are left.
+    async fn once_left(room: Arc<Mutex<Room>>, pixels: u64) -> Self {
         poll_fn(|cx| {
             let mut inside = locked(&room);
-            if inside.taken + pixels > MAX_PIXELS {
-                inside.waiting.push(cx.waker().clone());
-                return Poll::Pending;
+            if inside.takes(pixels) {
+                return Poll::Ready(());
             }
-            inside.taken += pixels;
-            Poll::Ready(())
+            inside.waiting.push(cx.waker().clone());
+            Poll::Pending
         })
         .await;
         Self { room, pixels }
@@ -1311,10 +1383,24 @@ fn locked(room: &Mutex<Room>) -> MutexGuard<'_, Room> {
 }
 
 /// An image and how large it is, or why there is none.
-type Decoded<T = Drawn> = Result<(T, (f32, f32)), &'static str>;
+type Decoded = Result<(Arc<RenderImage>, (f32, f32)), &'static str>;
 
-/// The image of `picture`, once as much is left of `room` as it takes.
-async fn decode(picture: Arc<Picture>, svg: SvgRenderer, room: Arc<Mutex<Room>>) -> Decoded {
+/// What came of reading a picture.
+enum Read {
+    /// Its image, and how large it is.
+    Image(Drawn, (f32, f32)),
+    /// How many pixels it has, which is more than there was memory left for.
+    Pixels(u64),
+}
+
+/// Reads `picture`, if as much is left of `room` as it takes. One `known` to have so many pixels, and chosen by them,
+/// waits for what was let go of and is still being decoded.
+async fn decode(
+    picture: Arc<Picture>,
+    svg: SvgRenderer,
+    room: Arc<Mutex<Room>>,
+    known: Option<u64>,
+) -> Result<Read, &'static str> {
     // An SVG is its text, but in base64 where it is attached to a cell.
     let bytes = if picture.is_svg() && picture.data.contains('<') {
         picture.data.clone().into_bytes()
@@ -1334,7 +1420,14 @@ async fn decode(picture: Arc<Picture>, svg: SvgRenderer, room: Arc<Mutex<Room>>)
     if pixels > MAX_PIXELS {
         return Err(TOO_LARGE);
     }
-    let mut taken = Taken::of(room, pixels).await;
+    let taken = match known {
+        Some(pixels) => Some(Taken::once_left(room, pixels).await),
+        None => Taken::of(room, pixels),
+    };
+    let Some(mut taken) = taken else {
+        let is_svg = format == ImageFormat::Svg;
+        return Ok(Read::Pixels(if is_svg { svg_pixels(&bytes, &svg) } else { pixels }));
+    };
     let (image, size) = match format {
         ImageFormat::Svg => decode_svg(&bytes, &svg)?,
         _ => decode_pixels(format, bytes, svg)?,
@@ -1342,10 +1435,10 @@ async fn decode(picture: Arc<Picture>, svg: SvgRenderer, room: Arc<Mutex<Room>>)
     let drawn = image.size(0);
     let pixels = u64::from(drawn.width.0.unsigned_abs()) * u64::from(drawn.height.0.unsigned_abs());
     taken.keep(pixels * image.frame_count() as u64);
-    Ok((Drawn { image, _taken: taken }, size))
+    Ok(Read::Image(Drawn { image, taken }, size))
 }
 
-fn decode_pixels(format: ImageFormat, bytes: Vec<u8>, svg: SvgRenderer) -> Decoded<Arc<RenderImage>> {
+fn decode_pixels(format: ImageFormat, bytes: Vec<u8>, svg: SvgRenderer) -> Decoded {
     let image = match format {
         // The first frame is the one drawn.
         ImageFormat::Gif => Arc::new(RenderImage::new(vec![first_gif_frame(&bytes).ok_or(NOT_READ)?])),
@@ -1361,7 +1454,17 @@ fn decode_pixels(format: ImageFormat, bytes: Vec<u8>, svg: SvgRenderer) -> Decod
     Ok((image, (size.width.0 as f32, size.height.0 as f32)))
 }
 
-fn decode_svg(bytes: &[u8], renderer: &SvgRenderer) -> Decoded<Arc<RenderImage>> {
+/// How many pixels an SVG has at most, by how large it is drawn small, where a part of a pixel is left out.
+fn svg_pixels(bytes: &[u8], renderer: &SvgRenderer) -> u64 {
+    let small = (renderer.parse_svg(bytes)).and_then(|svg| renderer.render_parsed(&svg, SMALL));
+    let side = |small: i32| ((small + 1) as f32 / SMALL).min(MAX_SVG_SIDE) as u64;
+    small.map_or(MAX_SVG_PIXELS, |small| {
+        let size = small.size(0);
+        side(size.width.0) * side(size.height.0)
+    })
+}
+
+fn decode_svg(bytes: &[u8], renderer: &SvgRenderer) -> Decoded {
     let svg = renderer.parse_svg(bytes).map_err(|_| NOT_READ)?;
     let sides = |image: &RenderImage| {
         let size = image.size(0);
