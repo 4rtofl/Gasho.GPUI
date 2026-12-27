@@ -469,10 +469,10 @@ fn what_is_after_a_tab_is_in_a_column() {
         pixels(pdf_on_machine(&[], deck), 1)
     };
     let [half, inch] = [r#" defTabSz="457200""#, r#" defTabSz="914400""#];
-    let its = in_place("", &half, &inch);
-    assert!(its != in_place("", &half, ""));
-    assert!(its == in_place(&inch, &half, ""));
-    assert!(its == in_place("", &inch, ""));
+    let its = in_place("", half, inch);
+    assert!(its != in_place("", half, ""));
+    assert!(its == in_place(inch, half, ""));
+    assert!(its == in_place("", inch, ""));
 }
 
 // PowerPoint makes a text smaller as it is typed, and then tells how much smaller. python-pptx and PptxGenJS leave that to it.
