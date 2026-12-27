@@ -2151,6 +2151,42 @@ mod window {
         assert!(drawn(cx, "file-viewer"));
     }
 
+    // X11 tells of it over and over as let go of and pressed again, which gpui reads apart at times.
+    #[test]
+    fn the_key_that_opened_or_closed_a_file_does_no_more_while_it_is_told_of_as_let_go_of_for_a_moment() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        pressed_in_panel(&root, cx, "a.zip");
+        close(&root, cx);
+        let button = tab_until(&root, cx, |at| at == "files:panel-file-viewer");
+        let again_after = |ms: u64, key: &'static str, cx: &mut VisualTestContext| {
+            cx.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse(key).unwrap(),
+            });
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            cx.simulate_keystrokes(key);
+            settle(&root, cx);
+        };
+        cx.simulate_keystrokes("enter");
+        settle(&root, cx);
+        for _ in 0..3 {
+            again_after(10, "enter", cx);
+            assert!(drawn(cx, "file-viewer"));
+        }
+        cx.simulate_keystrokes("escape");
+        settle(&root, cx);
+        for _ in 0..3 {
+            again_after(10, "escape", cx);
+            assert!(!drawn(cx, "file-viewer"));
+            assert_eq!(at(&root, cx), button);
+        }
+        // Let go of, and pressed by the person.
+        again_after(30, "escape", cx);
+        assert!(root.read_with(cx, |root, _| root.panel == SidePanel::None));
+    }
+
     // They only show, and Tab goes on under them, but nothing closed them as a key opened a file: they lay over it, and
     // what was picked of it was not copied.
     #[test]
