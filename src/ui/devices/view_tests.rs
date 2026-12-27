@@ -9,12 +9,13 @@ use std::time::Duration;
 
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    Entity, EntityInputHandler, Focusable, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
+    App, Entity, EntityInputHandler, Focusable, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext,
     VisualTestContext, point, px, size,
 };
+use serde_json::json;
 
 use super::super::parts::drawn;
-use super::super::{DEVICE_NAME, Root, Screen, input::TextInput};
+use super::super::{Root, Screen, input::TextInput};
 use super::dialog_tests::{bounds, device, redraw, screen};
 
 /// How many times the window's state and the conversation were drawn.
@@ -55,8 +56,8 @@ fn dialog_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     )
 }
 
-fn name_field(root: &Root) -> Entity<TextInput> {
-    root.inputs[DEVICE_NAME].clone()
+fn name_field(root: &Root, cx: &App) -> Entity<TextInput> {
+    root.devices.read(cx).name.clone()
 }
 
 /// The dialog that renames the browser beta, opened from its card's menu.
@@ -81,6 +82,53 @@ fn the_pointer_over_the_devices_draws_only_their_screen(app: &mut TestAppContext
         let drawn = drawn_by(&root, cx, |cx| move_to(cx, at));
         assert_eq!(drawn, (0, 0), "over {part}");
     }
+}
+
+// 完了の条件 2: the check for versions turns, and a frame of it draws its layer alone.
+#[gpui::test]
+fn a_frame_of_what_turns_on_the_devices_draws_neither_their_screen_nor_the_rest(app: &mut TestAppContext) {
+    let (root, cx) = screen(app);
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.latest = Some(gasho_gpui::state::LatestVersions {
+            checking: true,
+            ..Default::default()
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let (layer, view) = root.read_with(cx, |root, _| (root.parts.over_screen.clone(), root.devices.entity_id()));
+    assert!(layer.read_with(cx, |layer, _| layer.drew()) > 0, "something turns");
+    let (screen_drawn, layer_drawn) = (drawn::times(view), drawn::times(layer.entity_id()));
+    let rest = drawn_by(&root, cx, |cx| cx.update(|_, cx| cx.notify(layer.entity_id())));
+    assert_eq!(rest, (0, 0));
+    assert_eq!(drawn::times(layer.entity_id()), layer_drawn + 1);
+    assert_eq!(drawn::times(view), screen_drawn);
+}
+
+// Drawn from gpui's cache, the screen misses nothing of what it is drawn from: its own hover, and the window's state.
+#[gpui::test]
+fn the_devices_are_drawn_again_with_what_they_are_drawn_from(app: &mut TestAppContext) {
+    let (root, cx) = screen(app);
+    let view = root.read_with(cx, |root, _| root.devices.entity_id());
+    let at = bounds(cx, "devices-card-menu-beta").center();
+    let before = drawn::times(view);
+    move_to(cx, at);
+    cx.run_until_parked();
+    assert_eq!(drawn::times(view), before + 1, "the pointer over a button");
+    assert!(cx.debug_bounds("devices-machine-new").is_none());
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let new = json!([{"id": "new", "name": "new", "connected": true}]);
+        live.machines.list = serde_json::from_value(new).expect("a working server");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    bounds(cx, "devices-machine-new");
 }
 
 // 完了の条件 2.
@@ -194,9 +242,11 @@ fn a_device_s_new_name_is_typed_in_none_of_the_window_s_fields(app: &mut TestApp
         fields.any(|field| matches!(field.read(cx).text(), "ci" | "beta"))
     });
     assert!(!typed, "the name is not in Root's fields");
-    // The name is the one 「変更する」 sends.
-    let save = bounds(cx, "device-rename-save").center();
-    cx.simulate_click(save, Modifiers::none());
+    // It is the one 「変更する」 sends.
+    root.update(cx, |root, cx| {
+        assert_eq!(name_field(root, cx).read(cx).text(), "ci");
+        root.save_device_name(cx);
+    });
     // Asked, or already answered that nothing is there to ask.
     let sent = root.update(cx, |root, _| {
         root.device_dialog().is_some_and(|d| d.busy || d.error.is_some())
@@ -209,7 +259,7 @@ fn a_device_s_new_name_is_typed_in_none_of_the_window_s_fields(app: &mut TestApp
 fn the_keys_of_a_name_being_converted_do_not_reach_the_dialog(app: &mut TestAppContext) {
     let (root, cx) = screen(app);
     open_rename(&root, cx);
-    let field = root.read_with(cx, |root, _| name_field(root));
+    let field = root.read_with(cx, name_field);
     let focused = cx.update(|window, cx| field.focus_handle(cx).is_focused(window));
     assert!(focused, "the name has the focus as the dialog opens");
     cx.update(|window, cx| {
@@ -231,7 +281,7 @@ fn the_keys_of_a_name_being_converted_do_not_reach_the_dialog(app: &mut TestAppC
 #[gpui::test]
 fn the_devices_outlive_a_lost_connection_and_not_a_sign_out(app: &mut TestAppContext) {
     let (root, cx) = screen(app);
-    let listed = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.devices.rows.is_some());
+    let listed = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.devices.read(cx).page.rows.is_some());
     root.update(cx, |root, cx| {
         root.ws_event(gasho_gpui::ws::Event::Reconnecting { error: "lost".into() }, cx);
     });
@@ -239,7 +289,7 @@ fn the_devices_outlive_a_lost_connection_and_not_a_sign_out(app: &mut TestAppCon
     assert!(cx.debug_bounds("devices-browser-beta").is_none(), "not shown meanwhile");
     assert!(listed(cx), "kept");
     root.update(cx, |root, cx| {
-        root.devices_reset();
+        root.devices_reset(cx);
         cx.notify();
     });
     assert!(!listed(cx), "forgotten");

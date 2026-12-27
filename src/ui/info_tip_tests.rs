@@ -368,7 +368,8 @@ fn the_dialog_renaming_a_session_says_where_else_the_name_changes_in_its_bubble(
 fn what_only_said_a_title_again_is_gone() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
-    open(&root, cx, Dialog::DeviceRename(device()));
+    let name = root.read_with(cx, |root, cx| root.devices.read(cx).name.clone());
+    open(&root, cx, Dialog::DeviceRename(device(), name));
     let (title, field) = (at(cx, "device-rename-title"), at(cx, "device-rename-field"));
     assert_eq!(field.top() - title.bottom(), px(16.), "the device's name");
 

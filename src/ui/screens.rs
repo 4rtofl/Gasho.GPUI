@@ -1041,7 +1041,7 @@ mod tests {
                 unreachable!("connected")
             };
             match &live.dialog {
-                Some(Dialog::DeviceRename(d)) => Some(("rename", d.id.clone(), d.kind.clone(), d.name.clone())),
+                Some(Dialog::DeviceRename(d, _)) => Some(("rename", d.id.clone(), d.kind.clone(), d.name.clone())),
                 Some(Dialog::DeviceRevoke(d)) => Some(("revoke", d.id.clone(), d.kind.clone(), d.name.clone())),
                 _ => None,
             }

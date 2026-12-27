@@ -2922,8 +2922,9 @@ mod home_window_tests {
         redraw(&root, cx);
         let down = gpui::point(px(0.), px(-120.));
         let at = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| {
-                (root.home_scroll.offset().y, root.devices.scroll.offset().y)
+            root.read_with(cx, |root, cx| {
+                let devices = root.devices.read(cx).page.scroll.offset().y;
+                (root.home_scroll.offset().y, devices)
             })
         };
         root.update(cx, |root, _| root.home_scroll.set_offset(down));
@@ -2932,7 +2933,7 @@ mod home_window_tests {
 
         root.update(cx, |root, cx| root.go(Route::Devices, cx));
         redraw(&root, cx);
-        root.update(cx, |root, _| root.devices.scroll.set_offset(down));
+        root.update(cx, |root, cx| root.devices.read(cx).page.scroll.set_offset(down));
         redraw(&root, cx);
         assert_eq!(at(&root, cx).1, px(-120.), "kept while the devices show");
 

@@ -19,6 +19,9 @@
 //! it before what [`Root`] draws over it (the button to the latest); what lies over the conversation and takes the
 //! mouse (the panel beside it, the viewers, the accounts) is drawn after the conversation, over it; the sidebar's drawer is
 //! egpui's, drawn deferred.
+//!
+//! A screen can be a view of its own that keeps its state ([`super::devices::DevicesView`]): [`Root`] lays out its place
+//! ([`Parts::screen`]), and [`Shell`] draws it there after [`Root`] ([`Root::screen_view`]).
 
 use std::cell::Cell;
 use std::ops::Deref;
@@ -181,6 +184,11 @@ pub(super) struct Parts {
     /// ([`palette::PRIORITY`]): its layer is deferred as it is, and drawn after it.
     over_palette: Entity<Layer>,
     pub(super) palette_motion: Slots,
+    /// Where the screen shown goes, of those that are views of their own ([`Root::screen_view`]): one shows at a time.
+    screen_spot: Spot,
+    /// The parts of that screen that go on moving, drawn over it: their frames draw it, and not the screen.
+    pub(super) over_screen: Entity<Layer>,
+    pub(super) screen_motion: Slots,
     /// The panel beside the conversation while the window is wide (the files, the Git graph, the terminal): over the
     /// conversation, when the window leaves too little room for both.
     dock: Entity<Part>,
@@ -213,6 +221,7 @@ impl Parts {
         let popover_motion = Slots::default();
         let modal_motion = Slots::default();
         let palette_motion = Slots::default();
+        let screen_motion = Slots::default();
         let dock_motion = Slots::default();
         let overlays_motion = Slots::default();
         Self {
@@ -236,6 +245,9 @@ impl Parts {
             modal_motion,
             over_palette: cx.new(|_| Layer::new(palette_motion.clone())),
             palette_motion,
+            screen_spot: Spot::default(),
+            over_screen: cx.new(|_| Layer::new(screen_motion.clone())),
+            screen_motion,
             dock: part(draw_dock, cx),
             dock_spot: Spot::default(),
             dock_room: Cell::new(0.),
@@ -260,6 +272,7 @@ impl Parts {
     /// again, which lays out again those it still has.
     pub(super) fn root_drawn(&self) {
         self.conversation_spot.forget();
+        self.screen_spot.forget();
         self.dock_spot.forget();
         self.root_motion.clear();
         self.beneath_motion.clear();
@@ -271,6 +284,16 @@ impl Parts {
     /// Where the conversation goes, laid out as it is in the message box's column: [`Shell`] draws it there.
     pub(super) fn transcript(&self) -> AnyElement {
         self.conversation_spot.hold().flex_1().min_h_0().into_any_element()
+    }
+
+    /// Where a screen that is a view of its own goes, in the room beside the sidebar: [`Shell`] draws it there.
+    pub(super) fn screen(&self) -> AnyElement {
+        self.screen_spot
+            .hold()
+            .size_full()
+            .flex_1()
+            .min_w_0()
+            .into_any_element()
     }
 
     /// The panel beside the conversation drawn again, as a change it does not hear of shows in it.
@@ -332,6 +355,26 @@ impl Parts {
                 Some((AnyView::from(working).into_any_element(), at, mask))
             }))
             .child(self.beneath_root.clone())
+    }
+
+    /// The screen shown, `view`, where [`Root`] laid it out, and what moves in it. In no group of its own, Tab comes to
+    /// it from the sidebar and the bands over it, as when it was drawn in [`Root`].
+    fn screen_over_root(&self, view: AnyView) -> impl IntoElement + use<> {
+        let spot = self.screen_spot.clone();
+        let over_screen = (self.screen_spot.clone(), self.over_screen.clone());
+        div()
+            .absolute()
+            .inset_0()
+            .child(drawn_at(move || {
+                let place = spot.get()?;
+                let view = view.cached(StyleRefinement::default().size_full());
+                Some((view.into_any_element(), place.bounds, place.mask))
+            }))
+            .child(drawn_at(move || {
+                let (spot, layer) = over_screen;
+                let place = spot.get()?;
+                Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
+            }))
     }
 
     /// The panel beside the conversation, where [`Root`] laid it out, and what moves in it. Its layer is drawn with
@@ -546,6 +589,7 @@ impl Shell {
                 under: parts.under_root().into_any_element(),
             })
             .child(parts.over_root.clone())
+            .children(root.screen_view().map(|view| parts.screen_over_root(view)))
             .children(super::trial::header_layer(root))
             .child(parts.dock_over_root())
             .children(super::trial::plugin_layer(root))
@@ -801,6 +845,17 @@ impl Root {
         // Drawn from much of the window's state, these are drawn again each time [`Root`] is told to be.
         for part in [&self.parts.dock, &self.parts.overlays] {
             part.update(cx, |_, cx| cx.notify());
+        }
+        if let Some(view) = self.screen_view() {
+            App::notify(cx, view.entity_id());
+        }
+    }
+
+    /// The screen shown, of those that are views of their own.
+    fn screen_view(&self) -> Option<AnyView> {
+        match &self.screen {
+            Screen::Connected(live) if live.route == Route::Devices => Some(self.devices.clone().into()),
+            _ => None,
         }
     }
 }
