@@ -296,7 +296,11 @@ impl NotebookPane {
             for part in this.parts.drain(..) {
                 part.release(cx);
             }
-            this.place.stops.forget(|id| part_of(&this.key, id).is_some());
+            // The one that has the keys is told by them to have had them, once it is no longer drawn ([`Root::focus_lost`]).
+            let stops = &this.place.stops;
+            let focused = (cx.windows().into_iter())
+                .find_map(|window| window.update(cx, |_, window, _| stops.focused_id(window)).ok()?);
+            stops.forget(|id| part_of(&this.key, id).is_some() && focused.as_deref() != Some(id));
         })
         .detach();
         let place_name = match place.within {

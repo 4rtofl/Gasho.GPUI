@@ -8,10 +8,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::iter;
 use std::ops::RangeInclusive;
 
 use gasho_gpui::file_text::decode_base64;
-use gasho_gpui::markdown::{Html, parse};
+use gasho_gpui::markdown::{Block, Html, Inline, parse};
 use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -351,13 +352,40 @@ fn data_url(text: &str) -> Option<(&str, &str, &str)> {
 
 /// Whether the Markdown `source` is HTML alone, of which nothing is drawn, where a browser shows a text or a picture.
 fn is_html(source: &str) -> bool {
-    if !source.trim_start().starts_with('<') || !parse(source, Html::Skip).is_empty() {
+    let blank = |html| are_blank(&parse(source, html));
+    if !source.contains('<') || !blank(Html::Skip) || blank(Html::Text) {
         return false;
     }
-    let source = without_unseen(&source.to_ascii_lowercase());
+    let source = without_unseen(&source.to_ascii_lowercase()).replace("&nbsp;", " ");
     let no_text = |part: &str| part.split_once('>').map_or(part, |(_, text)| text).trim().is_empty();
     let shown = ["<img", "<svg", "<iframe", "<video", "<audio"];
     !source.split('<').all(no_text) || shown.iter().any(|tag| source.contains(tag))
+}
+
+/// Whether nothing is written in `blocks`: what is left of a Markdown whose HTML is left out may be its line breaks, or
+/// a table of empty cells.
+fn are_blank(blocks: &[Block]) -> bool {
+    blocks.iter().all(|block| match block {
+        Block::Heading { spans, .. } | Block::Paragraph(spans) => spans.iter().all(is_blank),
+        Block::List(list) => list.items.iter().all(|item| are_blank(&item.blocks)),
+        Block::Quote(blocks) => are_blank(blocks),
+        Block::Table(table) => (iter::once(&table.head).chain(&table.rows))
+            .flatten()
+            .flatten()
+            .all(is_blank),
+        Block::CodeBlock { .. } | Block::Rule | Block::Html(_) => false,
+    })
+}
+
+fn is_blank(span: &Inline) -> bool {
+    match span {
+        Inline::Text(text) => text.trim().is_empty(),
+        Inline::Break => true,
+        Inline::Strong(spans) | Inline::Emphasis(spans) | Inline::Strike(spans) | Inline::Link { label: spans, .. } => {
+            spans.iter().all(is_blank)
+        }
+        Inline::Code(_) | Inline::Image { .. } => false,
+    }
 }
 
 /// `html`, in lower case, without the parts of it of whose text a browser shows nothing.
