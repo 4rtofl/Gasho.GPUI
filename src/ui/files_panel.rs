@@ -2168,7 +2168,7 @@ fn file_view(
                 notice("空のファイルです。", MUTED_FG()).into_any_element()
             } else {
                 let blocks = shown.markdown(text);
-                trial::panel_drawn(detail, path, &shown.text, blocks);
+                trial::panel_drawn(detail, path, text, blocks);
                 markdown_body("dock-file", blocks, detail, 1., &files.picks, cx)
             })
             .on_mouse_down(MouseButton::Left, cx.listener(Root::press_file_text))

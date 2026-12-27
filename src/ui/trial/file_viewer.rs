@@ -6,8 +6,7 @@
 
 use gasho_gpui::markdown::Block;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString,
-    Size, Window,
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle, Size, Window,
 };
 
 use super::super::conversation_pick::Path;
@@ -150,7 +149,7 @@ pub(in crate::ui) fn diagram_saved(detail: &Detail) -> Option<AnyElement> {
 
 /// Before the panel makes `blocks`, which `text` of the file at `path` says: a diagram written again stays as it was until
 /// it is read.
-pub(in crate::ui) fn panel_drawn(detail: &Detail, path: &str, text: &SharedString, blocks: &[Block]) {
+pub(in crate::ui) fn panel_drawn(detail: &Detail, path: &str, text: &str, blocks: &[Block]) {
     viewer::panel_drawn(detail, path, text, blocks);
 }
 

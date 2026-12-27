@@ -68,8 +68,8 @@ pub(super) struct Fences {
     laid: RefCell<HashMap<Fence, Laid>>,
     /// Those drawn in a box that scrolls by itself since [`hold_box`] was.
     boxed: RefCell<HashMap<Fence, Laid>>,
-    /// The text each block, by its key, was drawn last as what was read of.
-    drawn_as: RefCell<HashMap<SharedString, SharedString>>,
+    /// The keys of the blocks that were drawn as what was read of a text.
+    known: RefCell<HashSet<SharedString>>,
     panel: RefCell<PanelText>,
     /// Where the blocks were as each of the texts [`held`], by its name, was drawn last: one may not be for a while, as
     /// something is over it, and go on from there.
@@ -80,9 +80,12 @@ pub(super) struct Fences {
 #[derive(Default)]
 struct PanelText {
     path: String,
-    text: SharedString,
-    /// What its blocks were drawn as ([`Fences::drawn_as`]) before it was read again, or saved: each stays so until its
-    /// text by then is read, rather than be that text, as high as it may be, between the two.
+    /// As it was read: the line breaks of a block's text are those of the file.
+    text: String,
+    /// The text of each of its diagrams, in their order, and the one it was drawn as what was read of.
+    drawn: Vec<(SharedString, Option<SharedString>)>,
+    /// The text that one not read yet is drawn as what was read of, by its own: the one there before it, rather than its
+    /// text, as high as it may be, between the two.
     before: HashMap<SharedString, SharedString>,
 }
 
@@ -97,12 +100,12 @@ enum Shown {
     Diagram,
 }
 
-/// A block as it is drawn, and as what text says, with what it is laid out as once it is.
-type Laid = (Shown, SharedString, Rc<Cell<Option<LayoutId>>>);
+/// A block as it is drawn, and as what was read of which text, with what it is laid out as once it is.
+type Laid = (Shown, Option<SharedString>, Rc<Cell<Option<LayoutId>>>);
 
 /// Where a block is under where [`held`] is drawn, as if what scrolls it were not scrolled.
 struct Place {
-    shown: (Shown, SharedString),
+    shown: (Shown, Option<SharedString>),
     top: Pixels,
     bottom: Pixels,
 }
@@ -348,8 +351,9 @@ pub(in crate::ui) fn render(
         code: code.to_owned().into(),
     };
     let column = || div().min_w_0().flex().flex_col().gap_2();
-    let panel = fences.panel.borrow();
-    let read = (fences.read.get_key_value(code)).or_else(|| fences.read.get_key_value(panel.before.get(&fence.key)?));
+    let in_panel = key.starts_with(IN_PANEL);
+    let before = (in_panel.then(|| fences.panel.borrow().before.get(code).cloned())).flatten();
+    let read = (fences.read.get_key_value(code)).or_else(|| fences.read.get_key_value(before.as_ref()?));
     let (shown, block) = match read {
         None => (Shown::Asked, div().min_w_0().child(text())),
         Some((_, Err(why))) => (Shown::Failed, column().child(only_text(why)).child(text())),
@@ -365,10 +369,14 @@ pub(in crate::ui) fn render(
             (shown, column().child(body).child(tools))
         }
     };
-    if let Some((code, _)) = read {
-        fences.drawn_as.borrow_mut().insert(fence.key.clone(), code.clone());
+    let drawn_as = read.map(|(code, _)| code.clone());
+    if drawn_as.is_some() {
+        fences.known.borrow_mut().insert(fence.key.clone());
     }
-    let drawn_as = read.map_or(&fence.code, |(code, _)| code).clone();
+    if in_panel {
+        let mut panel = fences.panel.borrow_mut();
+        panel.drawn.push((fence.code.clone(), drawn_as.clone()));
+    }
     let block = if fences.read.contains_key(code) {
         block
     } else {
@@ -391,31 +399,51 @@ pub(in crate::ui) fn render(
 }
 
 /// The panel is about to draw `blocks`, which `text` of the file at `path` says.
-pub(in crate::ui) fn panel_drawn(detail: &Detail, path: &str, text: &SharedString, blocks: &[Block]) {
-    let fences = &detail.file_viewing.fences;
-    let mut panel = fences.panel.borrow_mut();
+pub(in crate::ui) fn panel_drawn(detail: &Detail, path: &str, text: &str, blocks: &[Block]) {
+    let mut panel = detail.file_viewing.fences.panel.borrow_mut();
+    let drawn = std::mem::take(&mut panel.drawn);
     let is_same_file = panel.path == path;
-    if is_same_file && panel.text == *text {
+    if is_same_file && panel.text == text {
         return;
     }
-    let mut drawn_as = fences.drawn_as.borrow_mut();
-    let before = drawn_as.extract_if(|key, _| key.starts_with(IN_PANEL));
     *panel = PanelText {
         path: path.to_owned(),
-        text: text.clone(),
-        // One still in it went elsewhere, and what is where it was is another.
-        before: before.filter(|(_, code)| is_same_file && !has(blocks, code)).collect(),
+        text: text.to_owned(),
+        drawn: Vec::new(),
+        before: if is_same_file {
+            before(drawn, blocks)
+        } else {
+            HashMap::new()
+        },
     };
 }
 
-/// Whether the text of a block of code in `blocks` is `code`.
-fn has(blocks: &[Block], code: &str) -> bool {
-    blocks.iter().any(|block| match block {
-        Block::CodeBlock { code: text, .. } => text == code,
-        Block::Quote(blocks) => has(blocks, code),
-        Block::List(list) => list.items.iter().any(|item| has(&item.blocks, code)),
-        _ => false,
-    })
+/// [`PanelText::before`] of `blocks`, whose diagrams were `drawn` before they were written again: those there no more
+/// gave way to those that were not there, in their order.
+fn before(drawn: Vec<(SharedString, Option<SharedString>)>, blocks: &[Block]) -> HashMap<SharedString, SharedString> {
+    let mut now = Vec::new();
+    texts(blocks, &mut now);
+    let still: HashSet<&str> = now.iter().copied().collect();
+    let (kept, gone): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|(code, _)| still.contains(&**code));
+    let known: HashSet<&str> = kept.iter().map(|(code, _)| &**code).collect();
+    let new = now.iter().filter(|code| !known.contains(**code));
+    let new = new.map(|code| SharedString::from((*code).to_owned()));
+    let given_way = new.zip(gone.into_iter().map(|(_, drawn_as)| drawn_as));
+    (given_way.chain(kept.iter().cloned()))
+        .filter_map(|(code, drawn_as)| Some((code, drawn_as?)))
+        .collect()
+}
+
+/// The texts of the diagrams in `blocks`, those [`render`] draws, in their order.
+fn texts<'a>(blocks: &'a [Block], into: &mut Vec<&'a str>) {
+    for block in blocks {
+        match block {
+            Block::CodeBlock { lang, code, .. } if is_mermaid(lang) && !code.trim().is_empty() => into.push(code),
+            Block::Quote(blocks) => texts(blocks, into),
+            Block::List(list) => list.items.iter().for_each(|item| texts(&item.blocks, into)),
+            _ => {}
+        }
+    }
 }
 
 /// The block `fence` that says `drawing`, as that or as its text (`source`), and what is under it.
@@ -465,20 +493,22 @@ pub(in crate::ui) fn saved(detail: &Detail) -> Option<AnyElement> {
     is_said.then(|| outcome(saved).into_any_element())
 }
 
-/// Whether the keys are still in the text of a block of `detail` that its diagram took the place of.
+/// Whether the keys were in a part of a block of `detail`, of its text or of its diagram, now that what had them is gone:
+/// one takes the place of the other.
 pub(in crate::ui) fn had_keys(detail: &Detail, window: &Window) -> bool {
     let Some(id) = detail.stops.focused_id(window) else {
         return false;
     };
-    // As `Md::code_block` names them.
-    let Some(key) = id.strip_prefix("copy-").or_else(|| id.strip_suffix("-code")) else {
-        return false;
-    };
-    let fences = &detail.file_viewing.fences;
-    let drawn_as = fences.drawn_as.borrow();
-    drawn_as
-        .get(key)
-        .is_some_and(|code| matches!(fences.read.get(code), Some(Ok(_))))
+    // As `Md::code_block` and [`tools`] name them.
+    let parts = [
+        "copy-",
+        "diagram-source-true-",
+        "diagram-source-false-",
+        "diagram-large-",
+        "diagram-save-",
+    ];
+    let key = (parts.iter().find_map(|part| id.strip_prefix(part))).or_else(|| id.strip_suffix("-code"));
+    key.is_some_and(|key| detail.file_viewing.fences.known.borrow().contains(key))
 }
 
 /// Keeps what is read of a text where it is as a block above it, or one it is in, is shown another way: drawn before
@@ -510,6 +540,12 @@ fn held(
 ) -> AnyElement {
     let (scroll, glided) = (scroll.clone(), scroll.clone());
     let gliding = glide.as_ref().map(|(glide, _)| glide.clone());
+    // The message box is over the end of the whole conversation.
+    let under = if glide.is_some() {
+        detail.composer_height
+    } else {
+        px(0.)
+    };
     let placed = detail.file_viewing.fences.placed.clone();
     canvas(
         move |bounds, window, cx| {
@@ -531,7 +567,8 @@ fn held(
             let is_going_on = last.is_some_and(|(origin, last)| {
                 let glide = glide.as_ref().map(|(glide, jumping)| (&**glide, *jumping));
                 // Where it was drawn last, as they were.
-                let view = (scroll.bounds().top() - *origin, scroll.bounds().bottom() - *origin);
+                let view = scroll.bounds();
+                let view = (view.top() - *origin, view.bottom() - under - *origin);
                 keep_in_place(last, &places, &scroll, view, at_end, glide, time)
             });
             placed.insert(name, (origin, places));
@@ -584,12 +621,11 @@ fn keep_in_place(
     };
     if let Some((last, now)) = above(view_top - offset.y) {
         let end = last.bottom + offset.y;
-        // Of one that went on under what is seen, its end is seen instead, unless its text is there all the same.
-        let is_text = |place: &Place| place.shown.0 != Shown::Diagram;
-        let end = if is_text(last) && is_text(now) {
-            end
+        // Nothing under one that goes on under what is seen is seen: what is above it does not come to be either.
+        let end = if end > view_bottom {
+            end.min(view_top + (now.bottom - now.top))
         } else {
-            end.min(view_bottom)
+            end
         };
         offset.y = end - now.bottom;
         scroll.set_offset(offset);
