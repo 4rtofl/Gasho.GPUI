@@ -29,7 +29,7 @@ use super::super::focus_ring::{FocusRingExt, focus_visible};
 use super::super::icons::icon;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stop, Stops, reveal};
-use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, SURFACE, SURFACE_RAISED, TwText, alpha, border};
+use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, PRIMARY, SURFACE, TwText, alpha, border};
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
 use super::sort::{Sort, order};
@@ -838,8 +838,8 @@ fn heading(picked: bool) -> Div {
         .border_r_1()
         .border_b_1()
         .border_color(border())
-        .bg(SURFACE_RAISED())
-        .text_color(if picked { FOREGROUND() } else { MUTED_FG() })
+        .bg(HIGHLIGHT())
+        .text_color(if picked { FOREGROUND() } else { MUTED_ON_GRAY() })
 }
 
 /// `element`, made to be drawn `at` its place in the window.
