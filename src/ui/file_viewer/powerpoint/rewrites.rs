@@ -49,6 +49,9 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
         edit(package, part, |_, xml, document| {
             let mut edits = Edits::new();
             for node in document.descendants().filter(Node::is_element) {
+                // rpptx has it as the one that spreads the last line of a paragraph too.
+                let thai = node.attribute_node("algn").filter(|its| its.value() == "thaiDist");
+                edits.extend(thai.map(|its| (its.range_value(), "just".to_owned())));
                 match node.tag_name().name() {
                     "gradFill" => gradient(xml, node, &mut edits),
                     "blipFill" if node.parent().is_some_and(|its| is(its, "fillStyleLst")) => {

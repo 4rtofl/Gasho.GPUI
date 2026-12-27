@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::error::{LayoutError, Result};
-use crate::line::TextSegment;
+use crate::line::{TextSegment, is_ideographic};
 use crate::output::{Diagnostic, FontId, SourceSpan};
 
 /// Font data provided by the user or extracted from an OOXML file.
@@ -1283,8 +1283,8 @@ fn face_style_adjustment(
     } else {
         // The default of a variable font may be its thinnest, not its regular.
         // An axis without 400 is on a scale of its own.
-        if let Some(weight) = axis(b"wght")
-            .filter(|axis| axis.min_value <= 400.0 && axis.max_value >= 400.0)
+        if let Some(weight) =
+            axis(b"wght").filter(|axis| axis.min_value <= 400.0 && axis.max_value >= 400.0)
         {
             select(*b"wght", weight, 400.0);
         }
@@ -2494,8 +2494,11 @@ impl FontManager {
     /// `font_for_multilingual_span` finds another one for the characters that
     /// are missing. A marker is not shaped there, but one in a script that the
     /// font lacks has only punctuation in it, and is in the other font whole.
-    /// So is a run with missing letters whose font is only in the place of the
-    /// requested family: its letters are then all of one design.
+    /// So is a run whose font is only in the place of the requested family and
+    /// lacks letters: all of them are then of one design. But that font is as
+    /// wide as the family where one is known to be, so then only a letter that
+    /// can be in a word with those it has, as in Vietnamese, takes the run out
+    /// of it, and not one of Japanese beside them.
     pub fn resolve_font_for_text(
         &mut self,
         family: Option<&str>,
@@ -2521,7 +2524,13 @@ impl FontManager {
         let is_requested = family.is_some_and(|name| {
             self.fonts[idx].own_face || self.caller_aliases.contains_key(&name.to_lowercase())
         });
-        let lacks_letters = missing.iter().any(|ch| ch.is_alphabetic());
+        let is_as_wide = family.is_some_and(|name| !map_font_name(name).is_empty());
+        let lacks_letters = missing.iter().any(|&ch| {
+            let is_beside_latin =
+                matches!(script_for_char(ch), TextScript::Latin | TextScript::Common)
+                    && !is_ideographic(ch);
+            ch.is_alphabetic() && (is_beside_latin || !is_as_wide)
+        });
         let covers_all = self.index_of(covering).is_some_and(|other| {
             let left = self.uncovered(other, text);
             !left.iter().any(|ch| ch.is_alphanumeric())
@@ -3767,8 +3776,12 @@ impl FontManager {
                 script
             };
             let level = levels[grapheme_start];
+            // A tab is alone, for the line to put what follows it at a stop.
+            let is_at_tab = segment.text[grapheme_start..].starts_with('\t')
+                || segment.text[..grapheme_start].ends_with('\t');
             if grapheme_start > start
-                && ((!legacy_shaping && script != current_script) || level != current_level)
+                && ((!legacy_shaping && (script != current_script || is_at_tab))
+                    || level != current_level)
             {
                 logical_ranges.push((start, grapheme_start, current_script, current_level));
                 start = grapheme_start;

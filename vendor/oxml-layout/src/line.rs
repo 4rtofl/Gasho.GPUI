@@ -4,7 +4,8 @@
 
 use crate::error::{LayoutError, Result};
 use crate::font::{
-    FontManager, MultilingualTextSegment, TextDirection, explicit_direction_levels, is_unseen,
+    FontManager, MultilingualTextSegment, TextDirection, TextScript, explicit_direction_levels,
+    is_unseen,
 };
 use crate::output::{
     Color, FieldKind, FieldSource, FontId, GroupElement, MediaId, SourceSpan, StructureId,
@@ -1230,13 +1231,55 @@ pub fn break_multilingual_into_lines(
     fm: &FontManager,
     base_direction: TextDirection,
 ) -> Result<Vec<LayoutLine>> {
-    let mut lines = break_into_lines(items, params, fm)?;
+    let is_tab = |item: &InlineItem| {
+        matches!(item, InlineItem::MultilingualText(span)
+            if span.text() == "\t" && !span.uses_legacy_shaping())
+    };
+    let mut lines = if items.iter().any(is_tab) {
+        let with_tabs = items
+            .iter()
+            .map(|item| {
+                if is_tab(item) {
+                    InlineItem::Tab
+                } else {
+                    item.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        let params = LineBreakParams {
+            default_tab_interval_pt: SLIDE_TAB_INTERVAL_PT,
+            ..params.clone()
+        };
+        break_into_lines(&with_tabs, &params, fm)?
+    } else {
+        break_into_lines(items, params, fm)?
+    };
     reorder_multilingual_lines(&mut lines, base_direction, None)?;
+
+    // A line without a text is as high as the text before it, or as the first.
+    let mut text_height = items.iter().find_map(|item| {
+        let (_, ascent, descent, natural, font_size) = item_metrics(item);
+        let line_gap = effective_line_gap(ascent, descent, natural);
+        matches!(item, InlineItem::Text(_) | InlineItem::MultilingualText(_))
+            .then(|| compute_line_height(ascent, descent, line_gap, font_size, params))
+    });
     for line in &mut lines {
+        let has_text = line
+            .items
+            .iter()
+            .any(|item| matches!(item, LineItem::Text(_) | LineItem::MultilingualText(_)));
+        if has_text {
+            text_height = Some(line.height);
+        } else if let Some(height) = text_height {
+            line.height = height;
+        }
         spread_rich_text(line, params.jc)?;
     }
     Ok(lines)
 }
+
+/// Where a slide has its tab stops if it does not tell: at each inch.
+const SLIDE_TAB_INTERVAL_PT: f64 = 72.0;
 
 /// Widens the gaps in the rich text of a justified or a distributed line until
 /// it takes all of the available width. A caller does so with plain text as it
@@ -1268,6 +1311,9 @@ fn spread_rich_text(line: &mut LayoutLine, alignment: Option<Align>) -> Result<(
             continue;
         };
         let characters = span.text().chars().collect::<Vec<_>>();
+        // The letters of these hold on to each other.
+        let is_joined = matches!(span.script(), TextScript::Arabic | TextScript::Devanagari);
+        let every_gap = every_gap && !is_joined;
         for cluster in span.clusters() {
             let character = characters.get(cluster.char_start as usize);
             let is_last = index + 1 == end && cluster.glyph_end as usize == span.glyph_ids().len();
@@ -1306,7 +1352,7 @@ fn spread_rich_text(line: &mut LayoutLine, alignment: Option<Align>) -> Result<(
 
 /// Whether `character` is of a script written without spaces between its words,
 /// Chinese or Japanese, whose characters come apart in a justified line.
-fn is_ideographic(character: char) -> bool {
+pub(crate) fn is_ideographic(character: char) -> bool {
     matches!(
         character,
         '\u{2e80}'..='\u{312f}'

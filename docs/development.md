@@ -87,6 +87,7 @@ rpptx が出さないもの（グラフ・SmartArt・テーマの背景画像・
 - 株価・等高線・バブルのグラフ：「このグラフは表示できません。」と出ます
 - 読めない形式の画像（WMF や SVG など）：枠と × を出します
 - 中心から広がるグラデーションのうち、中心が図形の真ん中に無いもの：その方向へ真っすぐ変わる塗りにします
+- タブ：資料が決めたタブの位置は使わず、1 インチごとの位置に置きます
 
 ### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
 
@@ -113,5 +114,11 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
 `vendor/oxml-layout` は、rpptx が使う crate `oxml-layout` 0.16.0 の写しです。`Cargo.toml` の `[patch.crates-io]` で、crates.io のものの代わりに使います。
 
 - `oxml-layout` 0.16.0 は、`icu_segmenter` を `=2.3.0` と指定しています。Gasho が直接使う `icu_normalizer` 2.4 は ICU の crate の 2.4 を求めるので、そのまま足すと、両方に合う版が無く、依存が決まりません（`cargo` がエラーで止まります）
-- 変えたのは、写しの `Cargo.toml` の `icu_segmenter` の版（`=2.3.0` を `2.3` に）と、`src/font.rs` の 3 つ、`src/line.rs` の 1 つだけです。`src/font.rs` の 1 つは、`fontdb::Source` の `match` で、`fontdb` に `memmap` を付けると、crate の `system-fonts` を付けない限りコンパイルできません。次の 1 つは `face_style_adjustment` で、可変の書体の太字でない文字を、書体の既定の太さでなく標準の太さ（400）で描きます（Noto Sans JP の既定は、いちばん細い 100）。最後の 1 つは、文の書体に無い字を描く書体の選び方です（`resolve_font_for_text`・`font_for_multilingual_span`・`uncovered`・`BROAD_COVERAGE_FAMILIES`）。元のままだと、「①AWS」の「①」のように書体に無い字が 1 つあるだけで、隣の英字まで別の書体になります。写しでは、無い字だけを別の書体で描きます。その書体は、その資料の東アジアの書体、アプリの書体（Gen Interface JP）、ほかの書体の順に探し、無い字を全部持つものがあれば、それで揃えます。文の書体そのものが端末に無く、代わりの書体に無い文字（「ế」など）があるときは、文の全体を 1 つの書体で描きます。異体字セレクター（人の名前の「葛󠄀」のように、字の形を選ぶ符号）や幅の無い空白のような、何も描かない字は、書体に無くても数えません。`src/line.rs` は、両端揃えと均等割り付けの行で、字の間を広げます（`spread_rich_text`）。rpptx は、日本語やアラビア文字のある段落と、文の向きを指定した段落では広げず、左に寄せて描きます。`fonts/*.ttf` は、その crate の試験だけが読むので入れていません（プログラムに入るのは `fonts/*.ttf.zlib`）
+- 変えたのは、写しの `Cargo.toml` の `icu_segmenter` の版（`=2.3.0` を `2.3` に）と、次の所だけです。`fonts/*.ttf` は、その crate の試験だけが読むので入れていません（プログラムに入るのは `fonts/*.ttf.zlib`）
+  - `src/font.rs` の `fontdb::Source` の `match`：`fontdb` に `memmap` を付けると、crate の `system-fonts` を付けない限りコンパイルできません
+  - `src/font.rs` の `face_style_adjustment`：可変の書体の太字でない文字を、書体の既定の太さでなく標準の太さ（400）で描きます（Noto Sans JP の既定は、いちばん細い 100）
+  - 文の書体に無い字を描く書体の選び方（`src/font.rs` の `resolve_font_for_text`・`font_for_multilingual_span`・`font_covering`・`uncovered`・`BROAD_COVERAGE_FAMILIES`）：元のままだと、「①AWS」の「①」のように書体に無い字が 1 つあるだけで、隣の英字まで別の書体になります。写しでは、無い字だけを別の書体で描きます。その書体は、その資料の東アジアの書体、アプリの書体（Gen Interface JP）、ほかの書体の順に探し、無い字を全部持つものがあれば、それで揃えます。文の書体が端末に無く、代わりの書体に「ế」のような英字と並ぶ文字が無いときと、幅の合う代わりの書体が決まっていないときは、文の全体を 1 つの書体で描きます。異体字セレクター（人の名前の「葛󠄀」のように、字の形を選ぶ符号）や幅の無い空白のような、何も描かない字は、書体に無くても数えません
+  - 両端揃えと均等割り付け（`src/line.rs` の `spread_rich_text`）：rpptx は、日本語やアラビア文字のある段落と、文の向きを指定した段落を左に寄せて描くので、行の字の間を広げます
+  - タブ（`src/font.rs` の `shape_multilingual_with_levels` と、`src/line.rs` の `break_multilingual_into_lines`）：元のままだと □ が出ます。写しでは、後ろの文字を 1 インチごとの位置に置きます
+  - 文字の無い行の高さ（`src/line.rs` の `break_multilingual_into_lines`）：元のままだと、改行だけの行の高さが文字の大きさによらず決まります。写しでは、前の行と同じにします
 - rpptx を上げるときは、同じ版の `oxml-layout` で写しを作り直します。どれも要らない `oxml-layout` が出たら、写しと `[patch.crates-io]` を消します
