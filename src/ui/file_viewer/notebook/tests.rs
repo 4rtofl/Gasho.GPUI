@@ -364,6 +364,9 @@ fn control_characters_are_never_a_text() {
         ("a\u{1b}[\u{1b}[31mb", "ab"),
         ("a\u{1b}]0;title\u{1b}[31mb", "ab"),
         ("a\u{1b}\u{1b}[31mb", "ab"),
+        ("a\u{1b}(\u{1b}[31mb", "ab"),
+        // The sets of characters, and the size of a line.
+        ("a\u{1b}%Gb\u{1b}*Bc\u{1b}#8d\u{1b} Fe", "abcde"),
         // A bar that goes on writes its line again.
         ("  0%|\r 50%|\r100%|\ndone\r\n", "100%|\ndone\n"),
         ("a\tb\n\tc", "a       b\n        c"),
