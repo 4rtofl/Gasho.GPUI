@@ -97,16 +97,21 @@ pub(super) fn last_resort(folders: &[PathBuf], embedded: &[String]) -> Vec<Vec<u
         fonts.extend(own_font(LAST_RESORT));
     }
     if lacks(BOXES_FILES) {
-        fonts.push(with_characters(BOXES, ['☐', '☑', '☒'].map(|its| (u32::from(its), its))));
+        fonts.push(with_characters(
+            BOXES,
+            false,
+            ['☐', '☑', '☒'].map(|its| (u32::from(its), its)),
+        ));
     }
-    // Apple's Symbol would be taken before the one in the file.
+    // The one in the file is taken for what is as bold and as slanted alone, and it is mostly a regular one: the app's is
+    // then for the others. Apple's Symbol would be taken before it.
     let apples = folders
         .iter()
         .any(|folder| Path::new(APPLES_SYMBOL).starts_with(folder));
     let within =
         |family: &str| embedded.iter().any(|its| its.eq_ignore_ascii_case(family)) && !(apples && family == "Symbol");
-    let lacking = SYMBOLS.iter().filter(|(family, files)| lacks(files) && !within(family));
-    fonts.extend(lacking.map(|(family, _)| symbols(family)));
+    let lacking = SYMBOLS.iter().filter(|(_, files)| lacks(files));
+    fonts.extend(lacking.map(|(family, _)| symbols(family, within(family))));
     fonts
 }
 
@@ -126,19 +131,21 @@ fn files_in(folders: &[PathBuf]) -> HashSet<String> {
     files
 }
 
-/// The app's own font as `family`, one of [`SYMBOLS`]: with what looks as each of its symbols, or a square, and no
-/// letters.
-fn symbols(family: &str) -> Vec<u8> {
+/// The app's own font as `family`, one of [`SYMBOLS`], for all of its text or as the `bold` one: with what looks as each
+/// of its symbols, or a square, and no letters.
+fn symbols(family: &str, bold: bool) -> Vec<u8> {
     // A text can have them at the places of letters too, but for the space that ends no line.
     let places = (0x20..=0xFF).filter(|place| *place != 0xA0).chain(0xF020..=0xF0FF);
     with_characters(
         family,
+        bold,
         places.map(|place| (place, in_unicode(family, place).unwrap_or('□'))),
     )
 }
 
-/// The app's own font as `family`, with `characters` alone, in their order: where each is, and which it looks as.
-fn with_characters(family: &str, characters: impl IntoIterator<Item = (u32, char)>) -> Vec<u8> {
+/// The app's own font as the regular or the bold one of `family`, with `characters` alone, in their order: where each
+/// is, and which it looks as.
+fn with_characters(family: &str, bold: bool, characters: impl IntoIterator<Item = (u32, char)>) -> Vec<u8> {
     let own = GEN_INTERFACE_JP_FILES[0];
     let font = Font::parse(own, 0).expect("the app's font is read");
     let glyph = |known: char| {
@@ -167,7 +174,7 @@ fn with_characters(family: &str, characters: impl IntoIterator<Item = (u32, char
     let table = [12 << 16, 16 + 12 * count, 0, count];
     let numbers = table.into_iter().chain(groups).flat_map(u32::to_be_bytes);
     let characters: Vec<u8> = head.into_iter().flat_map(u16::to_be_bytes).chain(numbers).collect();
-    with_table(renamed(own, family, false), b"cmap", &characters)
+    with_table(renamed(own, family, bold), b"cmap", &characters)
 }
 
 /// Whether `font` is one of [`SYMBOLS`].

@@ -78,7 +78,8 @@ pub(super) fn body_of(document: &Document, before_97: bool) -> Result<String, &'
         return Err(BROKEN);
     }
     let body = doc::body(document, before_97);
-    if !body.contains(doc::TEXT) && !(document.diagnostics.is_empty() && document.media.is_empty()) {
+    let empty = document.diagnostics.is_empty() && document.media.is_empty();
+    if !empty && !body.contains(doc::TEXT) {
         return Err(NO_TEXT);
     }
     Ok(body)
