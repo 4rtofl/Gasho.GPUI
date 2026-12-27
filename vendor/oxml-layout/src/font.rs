@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::error::{LayoutError, Result};
-use crate::line::{TextSegment, is_ideographic};
+use crate::line::TextSegment;
 use crate::output::{Diagnostic, FontId, SourceSpan};
 
 /// Font data provided by the user or extracted from an OOXML file.
@@ -2526,9 +2526,9 @@ impl FontManager {
         });
         let is_as_wide = family.is_some_and(|name| !map_font_name(name).is_empty());
         let lacks_letters = missing.iter().any(|&ch| {
-            let is_beside_latin =
-                matches!(script_for_char(ch), TextScript::Latin | TextScript::Common)
-                    && !is_ideographic(ch);
+            // Those from U+2000 on are symbols, as Ⅱ is, or East Asian.
+            let is_beside_latin = ch < '\u{2000}'
+                && matches!(script_for_char(ch), TextScript::Latin | TextScript::Common);
             ch.is_alphabetic() && (is_beside_latin || !is_as_wide)
         });
         let covers_all = self.index_of(covering).is_some_and(|other| {

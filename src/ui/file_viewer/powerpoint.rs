@@ -89,6 +89,7 @@ fn pdf_in(bytes: Vec<u8>, machine: impl FnOnce() -> office::Fonts) -> Result<Vec
     relationships.retain(|its| its.rel_type.ends_with("/officeDocument"));
     empty_comments(&mut package);
     rewrites::rewrite(&mut package);
+    oxml_layout::set_slide_tab_interval_pt(rewrites::tab_interval(&package));
     let pictures = Pictures::taken_from(&mut package);
     let mut file = Cursor::new(Vec::new());
     let written = package.write_to_buffer(&mut file).is_ok();

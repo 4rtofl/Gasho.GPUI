@@ -4,7 +4,7 @@
 
 //! What rpptx leaves out of a slide without a word, written in the pptx as something that it draws and that looks the
 //! same, or nearly so: most gradients, the picture that a theme has behind its slides, a diagram, a chart, a bullet in a
-//! font of symbols, a hyphen that ends no line (`powerpoint.rs`).
+//! font of symbols, a hyphen that ends no line, the height of a line that a break leaves empty (`powerpoint.rs`).
 
 use std::f64::consts::TAU;
 use std::fmt::Write;
@@ -63,7 +63,11 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
                     "buChar" => bullet(node, &mut edits),
                     // One that is a picture.
                     "buBlip" => edits.push((node.range(), format!(r#"<{}buChar char="•"/>"#, prefix(xml, node)))),
-                    "txBody" => numbers(xml, node, &mut edits),
+                    "txBody" => {
+                        numbers(xml, node, &mut edits);
+                        edits.extend(size_with_tabs(xml, node));
+                    }
+                    "p" => empty_lines(xml, node, &mut edits),
                     "r" | "fld" => run(node, &mut edits),
                     _ => {}
                 }
@@ -232,6 +236,83 @@ fn run(run: Node, edits: &mut Edits) {
 fn hyphens(said: Node) -> Option<(Range<usize>, String)> {
     let its = said.text().filter(|its| its.contains('\u{2011}'))?;
     Some((said.range(), escaped(&its.replace('\u{2011}', "-\u{2060}"))))
+}
+
+/// How far from each other the tab stops of the deck in `package` are, in points: at each inch unless it tells.
+pub(super) fn tab_interval(package: &OpcPackage) -> f64 {
+    let parts = parts_of(package, &[".main+xml"]);
+    let its = parts.iter().find_map(|part| {
+        let xml = text(package, part)?;
+        let document = Document::parse(&xml).ok()?;
+        document.descendants().find_map(|node| number(node, "defTabSz"))
+    });
+    its.filter(|its| *its > 0.).map_or(72., |its| its / 12_700.)
+}
+
+/// Writes that the text in `body` stays of its size, if it has a tab and ends no line but at a break. rpptx makes one that
+/// does not tell its size smaller until it is as wide as its place, but not its tabs.
+fn size_with_tabs(xml: &str, body: Node) -> Option<(Range<usize>, String)> {
+    let properties = child(body, "bodyPr").filter(|its| its.attribute("wrap") == Some("none"))?;
+    let size = child(properties, "normAutofit").filter(|its| !its.has_attribute("fontScale"))?;
+    let mut texts = body.descendants().filter(|node| is(*node, "t"));
+    let has_tab = texts.any(|its| its.text().is_some_and(|its| its.contains('\t')));
+    has_tab.then(|| (size.range(), format!("<{}noAutofit/>", prefix(xml, size))))
+}
+
+/// Writes a space on each line of `paragraph` that a break leaves empty, in the size of that break. rpptx has such a line at
+/// a height of its own, whatever the size of the text is.
+fn empty_lines(xml: &str, paragraph: Node, edits: &mut Edits) {
+    let parts: Vec<Node> = paragraph.children().filter(Node::is_element).collect();
+    if !parts.iter().any(|its| is(*its, "br")) {
+        return;
+    }
+    let is_drawn = |its: &Node| match its.tag_name().name() {
+        "pPr" | "br" | "endParaRPr" => false,
+        "r" => child(*its, "t")
+            .and_then(|its| its.text())
+            .is_some_and(|its| !its.is_empty()),
+        _ => true,
+    };
+    let prefix = prefix(xml, paragraph);
+
+    // One without any text has no bullet, and is not to have that of the spaces.
+    if !parts.iter().any(is_drawn) {
+        let properties = child(paragraph, "pPr");
+        let attributes = properties.iter().flat_map(|its| its.attributes());
+        let attributes: Vec<&str> = attributes.map(|its| &xml[its.range()]).collect();
+        let spacing = properties.iter().flat_map(|its| its.children());
+        let spacing = spacing.filter(|its| ["lnSpc", "spcBef", "spcAft"].contains(&its.tag_name().name()));
+        let spacing: String = spacing.map(|its| &xml[its.range()]).collect();
+        let at = parts[0].range().start;
+        edits.push((
+            properties.map_or(at..at, |its| its.range()),
+            format!(
+                "<{prefix}pPr {}>{spacing}<{prefix}buNone/></{prefix}pPr>",
+                attributes.join(" ")
+            ),
+        ));
+    }
+
+    let space = |properties: Option<Node>| {
+        let size = properties.and_then(|its| its.attribute_node("sz"));
+        let size = size.map_or("", |its| &xml[its.range()]);
+        format!("<{prefix}r><{prefix}rPr {size}/><{prefix}t> </{prefix}t></{prefix}r>")
+    };
+    let mut is_empty = true;
+    for its in &parts {
+        if is(*its, "br") {
+            let at = its.range().start;
+            edits.extend(is_empty.then(|| (at..at, space(child(*its, "rPr")))));
+            is_empty = true;
+        } else if is_drawn(its) {
+            is_empty = false;
+        }
+    }
+    if is_empty {
+        let end = child(paragraph, "endParaRPr");
+        let at = end.map_or_else(|| parts[parts.len() - 1].range().end, |its| its.range().start);
+        edits.push((at..at, space(end)));
+    }
 }
 
 /// Tells that a text goes from left to right where nothing else tells which way it goes, as PowerPoint takes it to. rpptx

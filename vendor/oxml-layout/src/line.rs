@@ -2,6 +2,8 @@
 //!
 //! Uses a greedy algorithm with unicode-linebreak for break opportunities.
 
+use std::cell::Cell;
+
 use crate::error::{LayoutError, Result};
 use crate::font::{
     FontManager, MultilingualTextSegment, TextDirection, TextScript, explicit_direction_levels,
@@ -1231,29 +1233,43 @@ pub fn break_multilingual_into_lines(
     fm: &FontManager,
     base_direction: TextDirection,
 ) -> Result<Vec<LayoutLine>> {
-    let is_tab = |item: &InlineItem| {
-        matches!(item, InlineItem::MultilingualText(span)
-            if span.text() == "\t" && !span.uses_legacy_shaping())
-    };
-    let mut lines = if items.iter().any(is_tab) {
+    let mut tabs = items.iter().filter_map(tab).peekable();
+    let mut lines = if tabs.peek().is_some() {
         let with_tabs = items
             .iter()
-            .map(|item| {
-                if is_tab(item) {
-                    InlineItem::Tab
-                } else {
-                    item.clone()
-                }
+            .map(|item| match tab(item) {
+                Some(_) => InlineItem::Tab,
+                None => item.clone(),
             })
             .collect::<Vec<_>>();
+        // A first stop past the end of the line would leave no text beside it.
+        let mut interval = SLIDE_TAB_INTERVAL_PT.get();
+        if interval >= params.available_width {
+            interval = params.available_width / 2.0;
+        }
         let params = LineBreakParams {
-            default_tab_interval_pt: SLIDE_TAB_INTERVAL_PT,
+            default_tab_interval_pt: interval,
             ..params.clone()
         };
         break_into_lines(&with_tabs, &params, fm)?
     } else {
         break_into_lines(items, params, fm)?
     };
+    // What a tab is underlined or marked with goes on to its stop.
+    for item in lines.iter_mut().flat_map(|line| &mut line.items) {
+        if let LineItem::Tab { width, leader, .. } = item
+            && let Some(tab) = tabs.next()
+        {
+            let space = fm.shape_text(tab.font_id, " ", tab.font_size)?;
+            *leader = (space.glyph_ids.len() == 1).then(|| TextSegment {
+                text: " ".to_owned(),
+                glyph_ids: space.glyph_ids,
+                advances: vec![*width],
+                width: *width,
+                ..tab.clone()
+            });
+        }
+    }
     reorder_multilingual_lines(&mut lines, base_direction, None)?;
 
     // A line without a text is as high as the text before it, or as the first.
@@ -1278,8 +1294,28 @@ pub fn break_multilingual_into_lines(
     Ok(lines)
 }
 
-/// Where a slide has its tab stops if it does not tell: at each inch.
-const SLIDE_TAB_INTERVAL_PT: f64 = 72.0;
+thread_local! {
+    static SLIDE_TAB_INTERVAL_PT: Cell<f64> = const { Cell::new(72.0) };
+}
+
+/// Sets how far from each other the tab stops are in what this thread lays out
+/// with [`break_multilingual_into_lines`] from now on, which its caller does
+/// not tell.
+pub fn set_slide_tab_interval_pt(interval: f64) {
+    SLIDE_TAB_INTERVAL_PT.set(interval);
+}
+
+/// The text of `item` if it is a tab, which is shaped alone.
+fn tab(item: &InlineItem) -> Option<&TextSegment> {
+    match item {
+        InlineItem::MultilingualText(span)
+            if span.text() == "\t" && !span.uses_legacy_shaping() =>
+        {
+            Some(span.base())
+        }
+        _ => None,
+    }
+}
 
 /// Widens the gaps in the rich text of a justified or a distributed line until
 /// it takes all of the available width. A caller does so with plain text as it
@@ -1352,7 +1388,7 @@ fn spread_rich_text(line: &mut LayoutLine, alignment: Option<Align>) -> Result<(
 
 /// Whether `character` is of a script written without spaces between its words,
 /// Chinese or Japanese, whose characters come apart in a justified line.
-pub(crate) fn is_ideographic(character: char) -> bool {
+fn is_ideographic(character: char) -> bool {
     matches!(
         character,
         '\u{2e80}'..='\u{312f}'
