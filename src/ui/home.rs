@@ -2227,6 +2227,9 @@ fn render_memory(live: &Live) -> AnyElement {
         .into_any_element()
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
+
 #[cfg(test)]
 mod notification_body_tests {
     use super::collapse_spaces;
