@@ -505,7 +505,7 @@ mod window {
     };
     use serde_json::json;
 
-    use super::super::super::focus_ring::focus_visible;
+    use super::super::super::focus_ring::{self, focus_visible};
     use super::super::super::parts::{painted_boxes, window_for_test};
     use super::super::super::scrollbar::thumbs_on;
     use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
@@ -1217,6 +1217,30 @@ mod window {
         assert!(!drawn(cx, "file-viewer"), "Esc closes the Viewer");
     }
 
+    // Space, to go on in the text, presses the button that has the focus back: it is seen to have it, as is a control of
+    // the session with nothing open over it.
+    #[test]
+    fn the_palette_closed_by_the_mouse_over_the_viewer_gives_a_button_the_keys_back_with_its_ring() {
+        let mut app = TestAppContext::single();
+        let (_hub, root, cx) = text_open(&mut app, "notes.txt", "一行");
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        tab(&root, cx, false);
+        cx.simulate_keystrokes("ctrl-k");
+        settle(&root, cx);
+        let palette = cx.debug_bounds("palette").expect("the palette is open");
+        let beside = point(palette.left() - px(20.), palette.center().y);
+        cx.simulate_click(beside, Modifiers::none());
+        settle(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+        assert_eq!(at(&root, cx), "viewer:close");
+        let ringed = cx.update(|window, cx| {
+            let focus = window.focused(cx).expect("the button has the focus");
+            focus_visible(&focus, window, cx)
+        });
+        assert!(ringed);
+    }
+
     // Condition 3.
     #[test]
     fn a_program_is_only_saved() {
@@ -1737,17 +1761,28 @@ mod window {
         let heading = cx.debug_bounds("file-viewer-column A").unwrap();
 
         let table = cx.debug_bounds("file-viewer-table").unwrap();
-        cx.simulate_event(ScrollEvent {
-            position: table.center(),
-            delta: ScrollDelta::Pixels(point(px(0.), px(-24. * 50_000.))),
-            ..ScrollEvent::default()
-        });
+        let scroll = |cx: &mut VisualTestContext, by: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: table.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..ScrollEvent::default()
+            });
+        };
+        scroll(cx, -24. * 50_000.);
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer-cell A50001 r50001"));
         assert!(drawn(cx, "file-viewer-row 50001"));
         assert!(!drawn(cx, "file-viewer-cell A1 r1"));
         assert!(!drawn(cx, "file-viewer-cell A50100 r50100"));
         assert_eq!(cx.debug_bounds("file-viewer-column A").unwrap(), heading);
+
+        // So far down, f32 has no smaller step than 0.125: a slow scroll moves the table all the same.
+        let down = |cx: &mut VisualTestContext| -cx.debug_bounds("file-viewer-cell A50001 r50001").unwrap().top();
+        let before = down(cx);
+        for _ in 0..40 {
+            scroll(cx, -0.05);
+        }
+        assert_eq!(down(cx) - before, px(2.), "it is drawn there by itself");
 
         // The keys go on from the cell picked, and the table scrolls to the one they come to.
         cx.simulate_keystrokes("pagedown pagedown down");
@@ -1762,6 +1797,19 @@ mod window {
                 "{shown} {row}"
             );
         }
+
+        // With the palette over it, it stays where it is.
+        scroll(cx, -24. * 50_000.);
+        root.update(cx, |root, _| root.palette = Some(0));
+        redraw(&root, cx);
+        let place =
+            |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.viewed_table().unwrap().read(cx).place().1);
+        let before = place(cx);
+        assert!(before.y < px(-24. * 50_000.), "{before:?}");
+        for _ in 0..40 {
+            scroll(cx, -0.05);
+        }
+        assert_eq!(place(cx), before);
     }
 
     // Condition 7 of #709.
@@ -1782,17 +1830,32 @@ mod window {
         assert_eq!(copied(cx).as_deref(), Some("題"));
     }
 
+    // The tab of the sheet shown takes the focus from a press itself, of any button: ← and → then went to other sheets.
+    #[test]
+    fn the_keys_go_from_cell_to_cell_after_the_tab_of_the_sheet_shown_is_pressed() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        for button in [MouseButton::Left, MouseButton::Right] {
+            click(&root, cx, "file-viewer-cell A2 日付");
+            let tabs = cx.debug_bounds("file-viewer-sheets").expect("the tabs are drawn");
+            let first = point(tabs.left() + px(15.), tabs.center().y);
+            cx.simulate_mouse_down(first, button, Modifiers::none());
+            cx.simulate_mouse_up(first, button, Modifiers::none());
+            redraw(&root, cx);
+            press_and_let_go(&root, cx, "right");
+            assert!(drawn(cx, "file-viewer-picked B2 ¥1,980"), "{button:?}");
+        }
+    }
+
     // Condition 7 of #709: Ctrl+C copies the cell picked with the focus on any part of the Viewer.
     #[test]
     fn the_keys_alone_go_from_cell_to_cell_and_from_sheet_to_sheet() {
         let hub = hub(&[("book.xlsx", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = opened(&mut app, &hub, two_sheets);
-        assert_eq!(
-            at(&root, cx),
-            "the window's",
-            "where it is as the mouse opens the Viewer"
-        );
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "the window's", "as the mouse opened it");
         assert_eq!(copied(cx).as_deref(), Some("題"));
         for control in [
             "viewer:close",
@@ -1809,6 +1872,12 @@ mod window {
         }
         press_and_let_go(&root, cx, "down");
         assert!(drawn(cx, "file-viewer-picked A2 日付"));
+        let corners = focus_ring::drawn::last_corners().expect("the table is ringed");
+        assert_eq!(
+            [corners.top_left, corners.bottom_left],
+            [px(theme::RADIUS_XL - 1.), px(0.)],
+            "within the round corners of the box, which gpui does not cut it to"
+        );
         press_and_let_go(&root, cx, "right");
         assert_eq!(copied(cx).as_deref(), Some("¥1,980"));
 
@@ -1841,6 +1910,70 @@ mod window {
     }
 
     #[test]
+    fn the_tab_of_the_sheet_shown_stays_in_view_as_the_window_is_made_narrower() {
+        fn forty_one_sheets() -> Command {
+            sh(r#"cat > /dev/null
+                names=$(printf '"2026年の%s月",' $(seq 40))
+                printf '{"sheet":{"names":[%s"計"],"table":{"rows":["\177題"],"widths":[194],' "$names"
+                printf '"merged":[],"cut":false}}}'"#)
+        }
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, forty_one_sheets);
+        tab_until(&root, cx, |at| at == "viewer:sheets");
+        press_and_let_go(&root, cx, "end");
+        settle(&root, cx);
+        for width in [1400., 800.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            redraw(&root, cx);
+            let [stage, tabs] = ["file-viewer-stage", "file-viewer-sheets"].map(|name| cx.debug_bounds(name).unwrap());
+            assert!(tabs.left() < stage.left(), "there is no room for them all: {width}");
+            assert!(tabs.right() <= stage.right(), "the last is in view: {width}");
+        }
+    }
+
+    // 「保存」 gives up the focus as the working server goes offline: the window has the keys then.
+    #[test]
+    fn the_keys_go_from_cell_to_cell_once_the_button_they_were_on_is_disabled() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        cx.update(|window, _| window.activate_window());
+        click(&root, cx, "file-viewer-cell A2 日付");
+        tab_until(&root, cx, |at| at == "viewer:save");
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![machine(false)].into();
+            cx.notify();
+        });
+        settle(&root, cx);
+        assert!(!at(&root, cx).starts_with("viewer:"), "{}", at(&root, cx));
+        press_and_let_go(&root, cx, "right");
+        assert!(drawn(cx, "file-viewer-picked B2 ¥1,980"));
+        assert_eq!(at(&root, cx), "viewer:table");
+    }
+
+    // Excel has at most 32,767 characters in a cell. Another program may write more.
+    #[test]
+    fn the_start_of_a_text_longer_than_excel_has_is_shown_and_all_of_it_copied() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                awk 'BEGIN {
+                    printf "{\"sheet\":{\"names\":[\"a\"],\"table\":{\"rows\":[\"\177"
+                    for (i = 1; i <= 40000; i++) printf "a"
+                    printf "\"],\"widths\":[4000],\"merged\":[],\"cut\":false}}}"
+                }'"#)
+        });
+        let shown = format!("file-viewer-picked A1 {}…", "a".repeat(32_767));
+        assert!(drawn(cx, shown.leak()));
+        assert_eq!(copied(cx).map(|text| text.len()), Some(40_000));
+    }
+
+    #[test]
     fn the_keys_scroll_the_text_of_a_cell_with_more_lines_than_there_is_room_for() {
         let hub = hub(&[("book.xlsx", "PK")]);
         let mut app = TestAppContext::single();
@@ -1851,6 +1984,14 @@ mod window {
         });
         let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("file-viewer-picked-text").unwrap().top());
         let first = top(cx);
+        let text = cx.debug_bounds("file-viewer-picked-text").unwrap();
+        cx.simulate_event(ScrollEvent {
+            position: text.origin + point(px(5.), px(5.)),
+            delta: ScrollDelta::Pixels(point(px(-30.), px(0.))),
+            ..ScrollEvent::default()
+        });
+        redraw(&root, cx);
+        assert_eq!(top(cx), first, "a move across does not scroll it down");
         tab_until(&root, cx, |at| at == "viewer:picked");
         // Six lines of 20px, two of them in view.
         for (key, scrolled) in [
@@ -1896,8 +2037,8 @@ mod window {
             first_mouse: false,
         });
         cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
-        let picked = root.read_with(cx, |root, cx| root.picked_text(cx));
-        assert_eq!(picked.as_deref(), Some("前の段落。"));
+        let before = root.read_with(cx, |root, cx| root.picked_text(cx));
+        assert_eq!(before.as_deref(), Some("前の段落。"));
 
         root.update(cx, |root, cx| {
             root.open_file_viewer("/repo/book.xlsx".into(), "book.xlsx".into(), None, cx)
@@ -1930,9 +2071,10 @@ mod window {
         let (root, cx) = opened(&mut app, &hub, two_sheets);
         READER.set(Some(|| sh("kill -SEGV $$")));
         click_tab(&root, cx, false);
+        // The file is open: it is this sheet alone that is not.
         assert!(drawn(
             cx,
-            "file-viewer-sheet-said ファイルを開けませんでした。中身を読み取る処理が、途中で止まりました。"
+            "file-viewer-sheet-said このシートは読めませんでした。「別のアプリで開く」で開いてください。"
         ));
         click_tab(&root, cx, true);
         assert!(drawn(cx, "file-viewer-cell A1 題"));
@@ -1942,6 +2084,66 @@ mod window {
         READER.set(Some(two_sheets));
         click_tab(&root, cx, false);
         assert!(drawn(cx, "file-viewer-cell A1 second"));
+    }
+
+    // The sheets read are let go of once they are large together.
+    #[test]
+    fn a_sheet_let_go_of_is_read_again_and_is_as_it_was_left() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        click(&root, cx, "file-viewer-cell B2 ¥1,980");
+        click_tab(&root, cx, false);
+        root.update(cx, |root, cx| root.viewed_sheets().unwrap().let_go(0, cx));
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A1 second"), "not the one shown");
+        READER.set(Some(|| sh("kill -SEGV $$")));
+        click_tab(&root, cx, true);
+        assert!(!drawn(cx, "file-viewer-table"), "it is read again");
+        READER.set(Some(two_sheets));
+        click_tab(&root, cx, true);
+        assert!(drawn(cx, "file-viewer-picked B2 ¥1,980"));
+    }
+
+    #[test]
+    fn another_tab_pressed_stops_what_reads_the_sheet() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        root.update(cx, |root, cx| {
+            root.show_viewed_sheet(1, cx);
+            let stop = root.viewed_sheets().unwrap().reading().expect("it is read");
+            assert!(!stop.load(Ordering::Relaxed));
+            root.show_viewed_sheet(0, cx);
+            assert!(stop.load(Ordering::Relaxed));
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A1 題"));
+        click_tab(&root, cx, false);
+        assert!(drawn(cx, "file-viewer-cell A1 second"), "it can be read again");
+    }
+
+    #[test]
+    fn the_tab_the_keys_come_to_is_in_view_where_there_are_many() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, || {
+            sh(r#"cat > /dev/null
+                printf '{"sheet":{"names":["a"'
+                for sheet in $(seq 2 40); do printf ',"%s 枚めのシート"' "$sheet"; done
+                printf '],"table":{"rows":["\177%s"],"widths":[300],"merged":[],"cut":false}}}' "$PART""#)
+        });
+        cx.update(|window, _| window.activate_window());
+        let tabs = |cx: &mut VisualTestContext| cx.debug_bounds("file-viewer-sheets").expect("the tabs are drawn");
+        assert!(tabs(cx).right() > px(1400.), "past the window");
+        tab_until(&root, cx, |at| at == "viewer:sheets");
+        press_and_let_go(&root, cx, "end");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer-cell A1 39"));
+        assert!(tabs(cx).right() <= px(1400.), "{:?}", tabs(cx));
+        press_and_let_go(&root, cx, "home");
+        settle(&root, cx);
+        assert!(tabs(cx).left() >= px(0.), "{:?}", tabs(cx));
     }
 
     // The conditions of 4rtofl/Gasho.GPUI#731, whose values are tried in `csv/tests.rs` and `sort/tests.rs`.

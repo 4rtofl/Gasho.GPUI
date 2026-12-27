@@ -18,9 +18,9 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Div, Element,
-    ElementId, Entity, FontWeight, GlobalElementId, InspectorElementId, Keystroke, LayoutId, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, ScrollHandle, SharedString, Style, Task, WeakEntity,
-    Window, div, fill, point, prelude::*, px, relative, size,
+    ElementId, Entity, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, Keystroke, LayoutId,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Style, Task,
+    WeakEntity, Window, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::super::anim::HoverColorsExt;
@@ -29,7 +29,9 @@ use super::super::focus_ring::{FocusRingExt, focus_visible};
 use super::super::icons::icon;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stop, Stops, reveal};
-use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, PRIMARY, SURFACE, TwText, alpha, border};
+use super::super::theme::{
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, PRIMARY, RADIUS_XL, SURFACE, TwText, alpha, border,
+};
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
 use super::sort::{Sort, order};
@@ -47,6 +49,8 @@ const NARROWEST_LETTER: f32 = 0.25;
 /// The arrow beside the name of the column the rows are in the order of, and what is between them.
 const ARROW: f32 = 14.;
 const ARROW_GAP: f32 = 4.;
+/// A table of more rows is let go of on a thread of its own: a million of them would hold the window.
+const MANY_ROWS: usize = 10_000;
 
 /// The id of the table among the stops of where it is shown…
 const TABLE: &str = "table";
@@ -452,6 +456,7 @@ impl TablePane {
                     .min_w_0()
                     .h(px(TEXT_LINES * LINE_HEIGHT))
                     .scroll_down()
+                    .restrict_scroll_to_axis()
                     .track_scroll(&self.text_scroll)
                     .on_scroll(kept_scroll(&self.text_scroll))
                     .child(div().debug_selector(|| "file-viewer-picked-text".into()).child(text))
@@ -533,8 +538,20 @@ impl Render for TablePane {
             .when(self.places.rows > 0, |b| b.child(self.render_picked(cx)))
             .child(cells)
             .children(cut)
+            // Its ring is within the round corners of the box the table is in, which gpui does not cut it to.
+            .rounded_t(px(RADIUS_XL - 1.))
             .focus_ring(Some(&self.keys.table(cx).focus))
             .inset()
+    }
+}
+
+impl Drop for TablePane {
+    fn drop(&mut self) {
+        if self.table.row_count().max(self.latest.row_count()) > MANY_ROWS {
+            // No element that draws them is left between two frames.
+            let tables = (std::mem::take(&mut self.table), std::mem::take(&mut self.latest));
+            std::thread::spawn(move || drop(tables));
+        }
     }
 }
 
@@ -730,6 +747,8 @@ struct InView {
     numbers: Vec<AnyElement>,
     numbers_mask: ContentMask<Pixels>,
     corner: AnyElement,
+    /// All of it, where nothing lies over it.
+    area: Hitbox,
 }
 
 impl Grid {
@@ -769,10 +788,10 @@ impl Grid {
     }
 
     /// What a scroll of `delta` moves the table less than it says, for the next one to make up for: before the scroller
-    /// moves it.
-    fn keep_left(scroll: &ScrollHandle, left: &Cell<f64>, delta: Point<Pixels>) {
+    /// moves it. Whether this one made up for some.
+    fn keep_left(scroll: &ScrollHandle, left: &Cell<f64>, delta: Point<Pixels>) -> bool {
         if delta.y.abs() <= delta.x.abs() {
-            return;
+            return false;
         }
         let mut offset = scroll.offset();
         let (mut at, before) = (f32::from(offset.y), f32::from(offset.y));
@@ -784,6 +803,7 @@ impl Grid {
         let made_up = f64::from(at) - f64::from(before);
         let moved = f64::from(at + f32::from(delta.y)) - f64::from(at);
         left.set(left.get() - made_up + f64::from(delta.y) - moved);
+        at != before
     }
 
     /// The name the heading gives the column `column`, drawn `at` its place over the texts of it: pressed, it puts the
@@ -1070,6 +1090,7 @@ impl Element for Grid {
             numbers,
             numbers_mask,
             corner: place(heading(false), corner, window, cx),
+            area: window.insert_hitbox(view, HitboxBehavior::Normal),
         }
     }
 
@@ -1083,7 +1104,8 @@ impl Element for Grid {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let color: Rgba = border();
+        // Not seen through: where two of them cross, the line would be brighter.
+        let color = SURFACE().blend(border());
         window.with_content_mask(Some(in_view.cells_mask), |window| {
             for line in &in_view.lines {
                 window.paint_quad(fill(*line, color));
@@ -1104,10 +1126,14 @@ impl Element for Grid {
         }
         in_view.corner.paint(window, cx);
         let (scroll, drawn, line_height) = (self.scroll.clone(), self.drawn.clone(), window.line_height());
-        window.on_mouse_event(move |event: &ScrollEvent, phase, _, _| {
-            // Told before the scroller, which it is in.
-            if phase == DispatchPhase::Bubble && scroll.bounds().contains(&event.position) {
-                Self::keep_left(&scroll, &drawn.left, event.delta.pixel_delta(line_height));
+        let (view, area) = (window.current_view(), in_view.area.clone());
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+            // Told before the scroller, which it is in, and which has the table drawn again for what it moves alone.
+            if phase == DispatchPhase::Bubble
+                && area.should_handle_scroll(window)
+                && Self::keep_left(&scroll, &drawn.left, event.delta.pixel_delta(line_height))
+            {
+                cx.notify(view);
             }
         });
     }
