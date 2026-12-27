@@ -1389,7 +1389,7 @@ fn render_transcript(
     } else {
         rows
     };
-    let hold = super::trial::hold_text(detail, None);
+    let hold = super::trial::hold_text(detail, "conversation", None);
     div()
         .relative()
         .flex_1()

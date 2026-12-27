@@ -70,8 +70,19 @@ pub(super) struct Fences {
     boxed: RefCell<HashMap<Fence, Laid>>,
     /// The text each block, by its key, was drawn last as what was read of.
     drawn_as: RefCell<HashMap<SharedString, SharedString>>,
-    /// That of the blocks of the panel's file before it was read again: each stays as it was until its text by then is
-    /// read, rather than to be that text, as high as it may be, between the two.
+    panel: RefCell<PanelText>,
+    /// Where the blocks were as each of the texts [`held`], by its name, was drawn last: one may not be for a while, as
+    /// something is over it, and go on from there.
+    placed: Rc<RefCell<HashMap<SharedString, Placed>>>,
+}
+
+/// The Markdown the panel drew last.
+#[derive(Default)]
+struct PanelText {
+    path: String,
+    text: SharedString,
+    /// What its blocks were drawn as ([`Fences::drawn_as`]) before it was read again, or saved: each stays so until its
+    /// text by then is read, rather than be that text, as high as it may be, between the two.
     before: HashMap<SharedString, SharedString>,
 }
 
@@ -86,15 +97,18 @@ enum Shown {
     Diagram,
 }
 
-/// A block as it is drawn, with what it is laid out as once it is.
-type Laid = (Shown, Rc<Cell<Option<LayoutId>>>);
+/// A block as it is drawn, and as what text says, with what it is laid out as once it is.
+type Laid = (Shown, SharedString, Rc<Cell<Option<LayoutId>>>);
 
 /// Where a block is under where [`held`] is drawn, as if what scrolls it were not scrolled.
 struct Place {
-    shown: Shown,
+    shown: (Shown, SharedString),
     top: Pixels,
     bottom: Pixels,
 }
+
+/// The top of what is [`held`] in the window, and where the blocks in it are under that.
+type Placed = (Pixels, HashMap<Fence, Place>);
 
 /// What the conversation glides by, and whether that is to a message at its top, or else (`false`) to its end.
 type Gliding<'a> = (&'a Cell<Option<Glide>>, bool);
@@ -118,7 +132,10 @@ impl Fences {
 
     /// As if nothing was read yet.
     pub(super) fn forget(&mut self) {
-        *self = Self::default();
+        *self = Self {
+            placed: self.placed.clone(),
+            ..Self::default()
+        };
     }
 
     /// As if the diagram `code` says was not, which it was.
@@ -132,10 +149,16 @@ impl Fences {
             key: key.to_owned().into(),
             code: code.to_owned().into(),
         };
+        self.show(&fence, source);
+    }
+}
+
+impl Fences {
+    /// `fence` is shown as its text (`source`), or as the diagram: also the one before it that is still drawn there.
+    fn show(&mut self, fence: &Fence, source: bool) {
+        self.sources.retain(|other| other.key != fence.key);
         if source {
-            self.sources.insert(fence);
-        } else {
-            self.sources.remove(&fence);
+            self.sources.insert(fence.clone());
         }
     }
 }
@@ -325,8 +348,8 @@ pub(in crate::ui) fn render(
         code: code.to_owned().into(),
     };
     let column = || div().min_w_0().flex().flex_col().gap_2();
-    let is_read = fences.read.contains_key(code);
-    let read = (fences.read.get_key_value(code)).or_else(|| fences.read.get_key_value(fences.before.get(&fence.key)?));
+    let panel = fences.panel.borrow();
+    let read = (fences.read.get_key_value(code)).or_else(|| fences.read.get_key_value(panel.before.get(&fence.key)?));
     let (shown, block) = match read {
         None => (Shown::Asked, div().min_w_0().child(text())),
         Some((_, Err(why))) => (Shown::Failed, column().child(only_text(why)).child(text())),
@@ -345,10 +368,11 @@ pub(in crate::ui) fn render(
     if let Some((code, _)) = read {
         fences.drawn_as.borrow_mut().insert(fence.key.clone(), code.clone());
     }
-    let (shown, block) = if is_read {
-        (shown, block)
+    let drawn_as = read.map_or(&fence.code, |(code, _)| code).clone();
+    let block = if fences.read.contains_key(code) {
+        block
     } else {
-        (Shown::Asked, block.relative().child(ask(fence.code.clone(), cx)))
+        block.relative().child(ask(fence.code.clone(), cx))
     };
     // What is in a box that scrolls by itself moves nothing out of it.
     let laid = if md.picks.is_in_box() {
@@ -357,13 +381,31 @@ pub(in crate::ui) fn render(
         &fences.laid
     };
     let layout = Rc::new(Cell::new(None));
-    laid.borrow_mut().insert(fence, (shown, layout.clone()));
+    laid.borrow_mut().insert(fence, (shown, drawn_as, layout.clone()));
     let block = AnchorElement {
         child: block.into_any_element(),
         layout,
         restore: None,
     };
     Some(block.into_any_element())
+}
+
+/// The panel is about to draw `blocks`, which `text` of the file at `path` says.
+pub(in crate::ui) fn panel_drawn(detail: &Detail, path: &str, text: &SharedString, blocks: &[Block]) {
+    let fences = &detail.file_viewing.fences;
+    let mut panel = fences.panel.borrow_mut();
+    let is_same_file = panel.path == path;
+    if is_same_file && panel.text == *text {
+        return;
+    }
+    let mut drawn_as = fences.drawn_as.borrow_mut();
+    let before = drawn_as.extract_if(|key, _| key.starts_with(IN_PANEL));
+    *panel = PanelText {
+        path: path.to_owned(),
+        text: text.clone(),
+        // One still in it went elsewhere, and what is where it was is another.
+        before: before.filter(|(_, code)| is_same_file && !has(blocks, code)).collect(),
+    };
 }
 
 /// Whether the text of a block of code in `blocks` is `code`.
@@ -442,23 +484,25 @@ pub(in crate::ui) fn had_keys(detail: &Detail, window: &Window) -> bool {
 /// Keeps what is read of a text where it is as a block above it, or one it is in, is shown another way: drawn before
 /// what `within` scrolls, which the blocks of `detail` drawn last are in, for it to be placed there in the same frame.
 /// Without that, it is the whole conversation, which is also left at its end as one is read, and gets where it glides to.
-pub(in crate::ui) fn hold(detail: &Detail, within: Option<&ScrollHandle>) -> AnyElement {
+/// `name` is that of the text among those of `detail`.
+pub(in crate::ui) fn hold(detail: &Detail, name: &'static str, within: Option<&ScrollHandle>) -> AnyElement {
     let laid = detail.file_viewing.fences.laid.take();
     let whole = within.is_none();
     let at_end = whole && detail.near_end();
     let glide = whole.then(|| (detail.glide.clone(), detail.jumping));
     let scroll = within.unwrap_or(&detail.scroll);
-    held("diagrams".into(), laid, scroll, at_end, glide)
+    held(detail, name.into(), laid, scroll, at_end, glide)
 }
 
 /// As [`hold`], what is read in a box that scrolls by itself, `key`: drawn right before that, once what is in it is made.
 pub(in crate::ui) fn hold_box(detail: &Detail, key: &str, within: &ScrollHandle) -> AnyElement {
     let laid = detail.file_viewing.fences.boxed.take();
-    held(format!("{key}-diagrams").into(), laid, within, false, None)
+    held(detail, key.to_owned().into(), laid, within, false, None)
 }
 
 fn held(
-    id: SharedString,
+    detail: &Detail,
+    name: SharedString,
     laid: HashMap<Fence, Laid>,
     scroll: &ScrollHandle,
     at_end: bool,
@@ -466,6 +510,7 @@ fn held(
 ) -> AnyElement {
     let (scroll, glided) = (scroll.clone(), scroll.clone());
     let gliding = glide.as_ref().map(|(glide, _)| glide.clone());
+    let placed = detail.file_viewing.fences.placed.clone();
     canvas(
         move |bounds, window, cx| {
             let time = cx.background_executor().now();
@@ -473,23 +518,24 @@ fn held(
             let origin = bounds.top();
             let places: HashMap<Fence, Place> = laid
                 .into_iter()
-                .filter_map(|(fence, (shown, layout))| {
+                .filter_map(|(fence, (shown, drawn_as, layout))| {
                     let bounds = window.layout_bounds(layout.get()?);
                     let (top, bottom) = (bounds.top() - origin, bounds.bottom() - origin);
+                    let shown = (shown, drawn_as);
                     Some((fence, Place { shown, top, bottom }))
                 })
                 .collect();
-            window.with_global_id(id.into(), |id, window| {
-                window.with_element_state(id, |last: Option<(Pixels, HashMap<Fence, Place>)>, _| {
-                    let glide = glide.as_ref().map(|(glide, jumping)| (&**glide, *jumping));
-                    let is_going_on = last.is_some_and(|(origin, last)| {
-                        // Where it was drawn last, as they were.
-                        let view = (scroll.bounds().top() - origin, scroll.bounds().bottom() - origin);
-                        keep_in_place(&last, &places, &scroll, view, at_end, glide, time)
-                    });
-                    (is_going_on, (origin, places))
-                })
-            })
+            let mut placed = placed.borrow_mut();
+            // What scrolls it may be another, not drawn yet.
+            let last = placed.get(&name).filter(|_| !scroll.bounds().is_empty());
+            let is_going_on = last.is_some_and(|(origin, last)| {
+                let glide = glide.as_ref().map(|(glide, jumping)| (&**glide, *jumping));
+                // Where it was drawn last, as they were.
+                let view = (scroll.bounds().top() - *origin, scroll.bounds().bottom() - *origin);
+                keep_in_place(last, &places, &scroll, view, at_end, glide, time)
+            });
+            placed.insert(name, (origin, places));
+            is_going_on
         },
         move |_, is_going_on, _, cx| {
             // The text placed since may end before where it was put: it is at its end then, which is no reason to stop, as
@@ -526,7 +572,7 @@ fn keep_in_place(
         .filter_map(|(fence, last)| Some((last, now.get(fence)?)))
         .filter(|(last, now)| last.shown != now.shown)
         .collect();
-    if at_end && changed.iter().any(|(last, _)| last.shown == Shown::Asked) {
+    if at_end && changed.iter().any(|(last, _)| last.shown.0 == Shown::Asked) {
         scroll.scroll_to_bottom();
         return false;
     }
@@ -538,8 +584,9 @@ fn keep_in_place(
     };
     if let Some((last, now)) = above(view_top - offset.y) {
         let end = last.bottom + offset.y;
-        // Of one that went on under what is seen, its end is seen instead, unless its text is still there, under why.
-        let end = if now.shown == Shown::Failed {
+        // Of one that went on under what is seen, its end is seen instead, unless its text is there all the same.
+        let is_text = |place: &Place| place.shown.0 != Shown::Diagram;
+        let end = if is_text(last) && is_text(now) {
             end
         } else {
             end.min(view_bottom)
@@ -707,45 +754,11 @@ impl Root {
         self.fences_changed(cx);
     }
 
-    /// The panel shows another file: what its blocks were is of no use to the next one's.
-    pub(in crate::ui) fn panel_fences_left(&mut self) {
-        if let Some(detail) = self.detail_mut() {
-            let fences = &mut detail.file_viewing.fences;
-            fences.drawn_as.get_mut().retain(|key, _| !key.starts_with(IN_PANEL));
-            fences.before.clear();
-        }
-    }
-
-    /// The panel has read its file again.
-    pub(in crate::ui) fn panel_fences_read(&mut self) {
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        let drawn_as = detail.file_viewing.fences.drawn_as.get_mut();
-        let mut before: HashMap<_, _> = drawn_as.extract_if(|key, _| key.starts_with(IN_PANEL)).collect();
-        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
-        if !before.is_empty()
-            && let (Some(shown), Some(text)) = (&self.files.shown, text)
-        {
-            // One still in it went elsewhere, and what is where it was is another.
-            let blocks = shown.markdown(text);
-            before.retain(|_, code| !has(blocks, code));
-        }
-        if let Some(detail) = self.detail_mut() {
-            detail.file_viewing.fences.before = before;
-        }
-    }
-
     fn show_fence(&mut self, fence: &Fence, source: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        let sources = &mut detail.file_viewing.fences.sources;
-        if source {
-            sources.insert(fence.clone());
-        } else {
-            sources.remove(fence);
-        }
+        detail.file_viewing.fences.show(fence, source);
         self.fences_changed(cx);
     }
 

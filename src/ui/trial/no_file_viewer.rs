@@ -4,6 +4,7 @@
 
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
+use gasho_gpui::markdown::Block;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString,
     Size, Window,
@@ -80,8 +81,6 @@ pub(in crate::ui) fn panel_file_read_again(_: &mut Root) {}
 
 pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
 
-pub(in crate::ui) fn panel_file_left(_: &mut Root) {}
-
 pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Stop, _: &Context<Root>) -> Option<AnyElement> {
     None
 }
@@ -103,7 +102,9 @@ pub(in crate::ui) fn diagram_saved(_: &Detail) -> Option<AnyElement> {
     None
 }
 
-pub(in crate::ui) fn hold_text(_: &Detail, _within: Option<&ScrollHandle>) -> Option<AnyElement> {
+pub(in crate::ui) fn panel_drawn(_: &Detail, _path: &str, _text: &SharedString, _blocks: &[Block]) {}
+
+pub(in crate::ui) fn hold_text(_: &Detail, _name: &'static str, _within: Option<&ScrollHandle>) -> Option<AnyElement> {
     None
 }
 

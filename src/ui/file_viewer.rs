@@ -63,8 +63,8 @@ use super::touch::ScrollsDown as _;
 use super::{Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, trial, window_controls};
 
 pub(super) use self::diagram_fence::{
-    had_keys as fence_had_keys, hold as hold_fences, hold_box as hold_boxed_fences, render as render_fence,
-    saved as diagram_saved,
+    had_keys as fence_had_keys, hold as hold_fences, hold_box as hold_boxed_fences, panel_drawn,
+    render as render_fence, saved as diagram_saved,
 };
 pub(super) use self::views::PanelView;
 
@@ -1007,10 +1007,12 @@ fn render_stage(
             _ => None,
         };
         let text = pane.render(&viewer.name, &root.files, detail, cx).into_any_element();
+        // The text of a diagram opened from another comes over that one, which stays as it is.
+        let name = if viewer.path.is_some() { "viewer" } else { "diagram" };
         return stage
             .bg(SURFACE())
             .children(why.map(|why| why.px_3().py_2().border_b_1().border_color(border())))
-            .child(hold_fences(detail, Some(&pane.scroll)))
+            .child(hold_fences(detail, name, Some(&pane.scroll)))
             .child(text);
     }
     let said = match &viewer.stage {

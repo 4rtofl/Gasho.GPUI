@@ -226,7 +226,7 @@ pub(super) struct Files {
     dirs: HashMap<FileKey, (DirListing, f64)>,
     reads: HashMap<FileKey, (FileContent, f64)>,
     /// The text of `file`.
-    pub(super) shown: Option<Shown>,
+    shown: Option<Shown>,
     /// What that text is drawn as, beside its Markdown and its picture.
     pub(super) view: trial::PanelView,
     pub(super) error: Option<String>,
@@ -486,7 +486,6 @@ impl Root {
         self.files.create = None;
         self.files.pick = Pick::default();
         self.files.picks = TextPicks::default();
-        trial::panel_file_left(self);
         if let Some(draft) = self.files.draft() {
             let wrap = self.files.wrap;
             let scroll = self.files.scroll.clone();
@@ -1263,7 +1262,7 @@ pub(super) fn render(
         _ => return div().into_any_element(),
     };
     let heading = (!alone).then(|| heading(root, layer, cx)).flatten();
-    let hold = trial::hold_text(detail, Some(&root.files.scroll));
+    let hold = trial::hold_text(detail, "panel", Some(&root.files.scroll));
     div()
         .size_full()
         .min_w_0()
@@ -2168,7 +2167,9 @@ fn file_view(
             .child(if shown.text.trim().is_empty() {
                 notice("空のファイルです。", MUTED_FG()).into_any_element()
             } else {
-                markdown_body("dock-file", shown.markdown(text), detail, 1., &files.picks, cx)
+                let blocks = shown.markdown(text);
+                trial::panel_drawn(detail, path, &shown.text, blocks);
+                markdown_body("dock-file", blocks, detail, 1., &files.picks, cx)
             })
             .on_mouse_down(MouseButton::Left, cx.listener(Root::press_file_text))
             .on_mouse_down_out(cx.listener(Root::press_out_of_file_text))

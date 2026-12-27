@@ -4,8 +4,10 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
+use gasho_gpui::markdown::Block;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle, Size, Window,
+    AnyElement, App, Context, Entity, FocusHandle, InteractiveElement, Keystroke, Pixels, ScrollHandle, SharedString,
+    Size, Window,
 };
 
 use super::super::conversation_pick::Path;
@@ -116,12 +118,6 @@ pub(in crate::ui) fn panel_file_read_again(root: &mut Root) {
 /// …and has read it: the Viewer opens one the panel has nothing of to show (`shown`)…
 pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, cx: &mut Context<Root>) {
     root.panel_file_read(path, shown, cx);
-    root.panel_fences_read();
-}
-
-/// …or shows another file, or none, instead of it…
-pub(in crate::ui) fn panel_file_left(root: &mut Root) {
-    root.panel_fences_left();
 }
 
 /// …and opens it again, once closed, from under what the panel says of it.
@@ -152,10 +148,20 @@ pub(in crate::ui) fn diagram_saved(detail: &Detail) -> Option<AnyElement> {
     viewer::diagram_saved(detail)
 }
 
+/// Before the panel makes `blocks`, which `text` of the file at `path` says: a diagram written again stays as it was until
+/// it is read.
+pub(in crate::ui) fn panel_drawn(detail: &Detail, path: &str, text: &SharedString, blocks: &[Block]) {
+    viewer::panel_drawn(detail, path, text, blocks);
+}
+
 /// Before what `within` scrolls, once the texts in it are made, or without that, before the whole conversation: what is
-/// read of them stays where it is as a diagram takes the place of its text.
-pub(in crate::ui) fn hold_text(detail: &Detail, within: Option<&ScrollHandle>) -> Option<AnyElement> {
-    Some(viewer::hold_fences(detail, within))
+/// read of them, `name` among the texts of `detail`, stays where it is as a diagram takes the place of its text.
+pub(in crate::ui) fn hold_text(
+    detail: &Detail,
+    name: &'static str,
+    within: Option<&ScrollHandle>,
+) -> Option<AnyElement> {
+    Some(viewer::hold_fences(detail, name, within))
 }
 
 /// The same, before a box in a text or a card, `key`, which `within` scrolls by itself.
