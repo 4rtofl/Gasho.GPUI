@@ -6,6 +6,7 @@
 //! (`two-face`). It is read a few lines at a time from its start ([`Colors::next_step`]), for the screens to run each step
 //! away from them and draw what is read so far.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -244,6 +245,11 @@ pub fn alike(a: &str, b: &str) -> (usize, usize) {
     (above, under)
 }
 
+/// The line of `text` that starts at `at`, without its `\n`.
+fn line_at(text: &str, at: usize) -> &str {
+    text[at..].split('\n').next().unwrap_or_default()
+}
+
 impl Language {
     /// The syntax `text`, a code in it, is read by.
     fn syntax(&self, text: &str) -> Option<&'static SyntaxReference> {
@@ -413,47 +419,31 @@ impl Colors {
     }
 
     /// The text is now `text`: what it starts with as before keeps its colors, and the reading goes on from there, for
-    /// a code that is still being written, or a file read again. The lines it ends with as before keep theirs until they
-    /// are read again.
+    /// a code that is still being written, or a file read again. The other lines that are as before keep theirs until
+    /// they are read again.
     pub fn set_text(&mut self, text: SharedString) {
         if self.text.len() == text.len() && (self.text.as_ptr() == text.as_ptr() || self.text == text) {
             // The next time, the same bytes tell it is.
             self.text = text;
             return;
         }
-        let same = (self.text.bytes().zip(text.bytes()))
-            .take_while(|(before, now)| before == now)
-            .count();
+        let (same, under) = alike(&self.text, &text);
         let same = text.floor_char_boundary(same);
-        let under = self.lines_under(same, &text);
+        let top = text[..same].rfind('\n').map_or(0, |at| at + 1);
+        let above = self.lines.partition_point(|line| (line.start as usize) < top);
+        let (lines, pieces) = self.lines_kept(above, same, under, &text);
         while self.marks.last().is_some_and(|mark| mark.at > same) {
             self.marks.pop();
         }
-        self.lines
-            .truncate(self.lines.partition_point(|line| line.start as usize <= same));
+        self.lines.truncate(above);
         self.pieces
-            .truncate(self.pieces.partition_point(|piece| (piece.start as usize) < same));
-        if let Some(last) = self.pieces.last_mut() {
-            last.end = last.end.min(same as u32);
-        }
-        if let Some((start, lines, pieces)) = under {
-            self.lines
-                .truncate(self.lines.partition_point(|line| (line.start as usize) < start));
-            // The lines changed, in no color yet.
-            let changed = self.lines.last().map_or(0, |line| line.start as usize);
-            let first = self.pieces.len() as u32;
-            let breaks = text[changed..start].match_indices('\n');
-            let starts = breaks.map(|(at, _)| changed + at + 1).filter(|at| *at < start);
-            self.lines.extend(starts.map(|at| Line {
-                start: at as u32,
-                first,
-            }));
-            self.lines.extend(lines.into_iter().map(|line| Line {
-                first: line.first + first,
-                ..line
-            }));
-            self.pieces.extend(pieces);
-        }
+            .truncate(self.pieces.partition_point(|piece| (piece.start as usize) < top));
+        let first = self.pieces.len() as u32;
+        self.lines.extend(lines.into_iter().map(|line| Line {
+            first: line.first + first,
+            ..line
+        }));
+        self.pieces.extend(pieces);
         if text[..same].trim_start().is_empty() {
             // What it starts with may tell how it is read.
             self.marks.clear();
@@ -463,34 +453,64 @@ impl Colors {
         self.text = text;
     }
 
-    /// The lines read that `text` ends with as the text before it does, after the first `same` bytes of both: where they
-    /// start in `text`, with their pieces. None where there are none.
-    fn lines_under(&self, same: usize, text: &str) -> Option<(usize, Vec<Line>, Vec<Piece>)> {
-        let (before, now) = (self.text.as_bytes(), text.as_bytes());
-        let under = (before[same..].iter().rev().zip(now[same..].iter().rev()))
-            .take_while(|(before, now)| before == now)
-            .count();
-        let whole = |text: &[u8]| text.len() == under || text[text.len() - under - 1] == b'\n';
+    /// The lines of `text` from the line `above` on, the first that may not be as before, with the pieces they had: the
+    /// two texts start with the same `same` bytes, and end with the same `under`. A line between those is told by what is
+    /// in it. None where the text before was not read that far.
+    fn lines_kept(&self, above: usize, same: usize, under: usize, text: &str) -> (Vec<Line>, Vec<Piece>) {
+        let (mut lines, mut pieces) = (Vec::new(), Vec::new());
+        let Some(first) = self.lines.get(above) else {
+            return (lines, pieces);
+        };
         // From the first line that is whole.
-        let cut = if whole(before) && whole(now) {
+        let whole = |text: &str| text.len() == under || text.as_bytes()[text.len() - under - 1] == b'\n';
+        let cut = if whole(&self.text) && whole(text) {
             0
         } else {
-            now[now.len() - under..].iter().position(|byte| *byte == b'\n')? + 1
+            let end = &text.as_bytes()[text.len() - under..];
+            end.iter().position(|byte| *byte == b'\n').map_or(under, |at| at + 1)
         };
-        let (from, to) = (before.len() - under + cut, now.len() - under + cut);
-        let lines = &self.lines[self.lines.partition_point(|line| (line.start as usize) < from)..];
-        let first = lines.first()?.first;
-        let moved = |at: u32| (at as usize - from + to) as u32;
-        let pieces = self.pieces[first as usize..].iter().map(|piece| Piece {
-            start: moved(piece.start),
-            end: moved(piece.end),
-            ..*piece
-        });
-        let lines = lines.iter().map(|line| Line {
-            start: moved(line.start),
-            first: line.first - first,
-        });
-        Some((to, lines.collect(), pieces.collect()))
+        let (from, to) = (self.text.len() - under + cut, text.len() - under + cut);
+        let last = self.lines.partition_point(|line| (line.start as usize) < from);
+
+        // The line at `start` has the colors of another, that was at `was`, in its first `most` bytes.
+        let mut keep = |start: usize, (was, of_line): (usize, &[Piece]), most: usize| {
+            lines.push(Line {
+                start: start as u32,
+                first: pieces.len() as u32,
+            });
+            let in_line = of_line
+                .iter()
+                .map(|piece| (piece.start as usize - was, piece.end as usize - was, piece.kind));
+            pieces.extend(
+                in_line
+                    .take_while(|(from, ..)| *from < most)
+                    .map(|(from, to, kind)| Piece {
+                        start: (start + from) as u32,
+                        end: (start + to.min(most)) as u32,
+                        kind,
+                    }),
+            );
+        };
+        let between: HashMap<&str, (usize, &[Piece])> = (above..last)
+            .map(|line| self.of_line(line))
+            .map(|of| (line_at(&self.text, of.0), of))
+            .collect();
+        let mut start = first.start as usize;
+        while start < to {
+            let line = line_at(text, start);
+            let (of, most) = match between.get(line) {
+                Some(of) => (*of, line.len()),
+                // The first may start as it did.
+                None => (self.of_line(above), same.saturating_sub(start)),
+            };
+            keep(start, of, most);
+            start += line.len() + 1;
+        }
+        for line in last..self.lines.len() {
+            let of = self.of_line(line);
+            keep(of.0 - from + to, of, usize::MAX);
+        }
+        (lines, pieces)
     }
 
     /// Whether all of it that can be is read.
@@ -576,17 +596,22 @@ impl Colors {
 
     /// The pieces of the line `line` (from 0) with a color, by their bytes in it.
     pub fn line(&self, line: usize) -> impl Iterator<Item = (Range<usize>, Kind)> {
-        let of = self.lines.get(line).map(|of| {
-            let end = self
-                .lines
-                .get(line + 1)
-                .map_or(self.pieces.len(), |next| next.first as usize);
-            (of.start, &self.pieces[of.first as usize..end])
-        });
-        let (start, pieces) = of.unwrap_or_default();
+        let (start, pieces) = self.of_line(line);
         pieces
             .iter()
-            .map(move |piece| ((piece.start - start) as usize..(piece.end - start) as usize, piece.kind))
+            .map(move |piece| (piece.start as usize - start..piece.end as usize - start, piece.kind))
+    }
+
+    /// Where the line `line` starts, and its pieces.
+    fn of_line(&self, line: usize) -> (usize, &[Piece]) {
+        let Some(of) = self.lines.get(line) else {
+            return (0, &[]);
+        };
+        let end = self
+            .lines
+            .get(line + 1)
+            .map_or(self.pieces.len(), |next| next.first as usize);
+        (of.start as usize, &self.pieces[of.first as usize..end])
     }
 }
 
