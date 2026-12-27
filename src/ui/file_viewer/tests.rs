@@ -1046,13 +1046,24 @@ fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
             std::fs::remove_file(folder.join(file)).unwrap();
         }
     }
-    // Those that the file has in it, which docxide-pdf takes after them.
+    // Those that the file has in it, which docxide-pdf takes after them, and for a bold symbol only if it is bold: one of
+    // the app's that is, it takes for no other.
+    let bold = |embedded: &[String]| -> Vec<String> {
+        let fonts = super::office::last_resort(&folders, embedded);
+        let bold = fonts
+            .iter()
+            .filter(|font| ttf_parser::Face::parse(font, 0).unwrap().is_bold());
+        bold.map(|font| family_of(font)).collect()
+    };
     let embedded = ["Wingdings".to_owned(), "webdings".to_owned()];
-    assert_eq!(families(&embedded), without(&["Wingdings", "Webdings"]));
+    assert_eq!(families(&embedded), all);
+    assert_eq!(bold(&embedded), ["Arial Unicode MS", "Wingdings", "Webdings"]);
+    assert_eq!(bold(&[]), ["Arial Unicode MS"]);
     std::fs::remove_dir_all(&folder).unwrap();
     // Apple's own Symbol has none where Word looks for them, and docxide-pdf takes it before the one in the file.
     let fonts = super::office::last_resort(&["/System/Library/Fonts".into()], &["Symbol".to_owned()]);
-    assert!(fonts.iter().any(|font| family_of(font) == "Symbol"));
+    let symbol = fonts.iter().find(|font| family_of(font) == "Symbol").unwrap();
+    assert!(!ttf_parser::Face::parse(symbol, 0).unwrap().is_bold());
 }
 
 #[test]
