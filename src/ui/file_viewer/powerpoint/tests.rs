@@ -6,7 +6,7 @@ use std::io::Read;
 use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgb, RgbImage};
+use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgb, RgbImage, RgbaImage};
 
 use super::super::pages::Part;
 use super::super::pdf;
@@ -575,6 +575,26 @@ fn a_text_goes_as_powerpoint_has_it_whichever_way_its_shape_does() {
     assert!(is_as(&drawn("rect", "", &turned), &upside_down));
     for body in [turned, level] {
         assert!(is_as(&drawn("rect", r#" rot="10800000""#, &body), &plain), "{body}");
+    }
+
+    // One that is not has none of the two, and is in what is seen of its shape where that lies on its side.
+    let level_in = |place: &str, size: &str, way: &str| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            put(package, slide, r#"x="1270000" y="1270000""#, place);
+            put(package, slide, r#"cx="3810000" cy="3810000""#, size);
+            put(package, slide, "<a:xfrm>", &format!("<a:xfrm{way}>"));
+            let body = r#"wrap="square" upright="1" rot="5400000""#;
+            put(package, slide, r#"wrap="none""#, body);
+            put(package, slide, r#"sz="20000""#, r#"sz="4000""#);
+            put(package, slide, "日", "FF FF FF");
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let standing = level_in(r#"x="2540000" y="0""#, r#"cx="1270000" cy="3810000""#, "");
+    for way in [r#" rot="5400000""#, r#" rot="16200000""#] {
+        let place = [r#"x="1270000" y="1270000""#, r#"cx="3810000" cy="1270000""#];
+        assert!(is_as(&level_in(place[0], place[1], way), &standing), "{way}");
     }
 
     // The lines of one are in the middle of its shape, each as it is from the others: this one is as long as all of them.
@@ -1200,6 +1220,22 @@ fn a_text_has_the_looks_that_its_layout_has_in_its_place() {
     );
 }
 
+// A master has a place for the date before that for the number.
+#[test]
+fn the_number_of_a_slide_does_not_have_the_looks_of_its_date() {
+    let deck = deck_after(|package| {
+        let slide = "/ppt/slides/slide2.xml";
+        let place = r#"<p:cNvSpPr/><p:nvPr><p:ph type="sldNum" sz="quarter" idx="12"/></p:nvPr>"#;
+        put(package, slide, r#"<p:cNvSpPr txBox="1"/><p:nvPr/>"#, place);
+        put(package, slide, "<a:noFill/>", "");
+        let of_date = r#"cx="2133600" cy="365125"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert="horz" lIns="91440" tIns="45720" rIns="91440" bIns="45720" rtlCol="0" anchor="ctr"/><a:lstStyle><a:lvl1pPr algn="l">"#;
+        let red = r#"</a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></p:spPr>"#;
+        let red = of_date.replace("</a:prstGeom></p:spPr>", red);
+        put(package, "/ppt/slideMasters/slideMaster1.xml", of_date, &red);
+    });
+    assert_eq!(colors(deck, 1, [(105, 395)]), [[255; 3]]);
+}
+
 #[test]
 fn a_shape_has_its_fill_and_its_line_in_the_parts_that_have_them() {
     // Of one from 100 to 400 across and down.
@@ -1245,6 +1281,221 @@ fn a_shape_has_its_fill_and_its_line_in_the_parts_that_have_them() {
     );
     let spots = [(250, 101), (175, 250), (200, 300)];
     near(drawn(&own, "00FF00", "FF0000", spots), [green, red, green]);
+
+    // Its text is where the first of its parts tells, in whatever the others are measured in.
+    let with_text = |size: u32, line: &str| {
+        let corner = r#"<a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="0" y="1"/></a:lnTo>"#;
+        let its = format!(
+            r#"<a:custGeom><a:avLst/><a:rect l="1" t="1" r="4" b="4"/><a:pathLst><a:path w="4" h="4" stroke="0">{square}</a:path><a:path w="{size}" h="{size}" fill="none">{corner}</a:path></a:pathLst></a:custGeom><a:noFill/>{line}"#
+        );
+        let was = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>"#;
+        let deck = deck_after(|package| put(package, "/ppt/slides/slide2.xml", was, &its));
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let line = r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln>"#;
+    let its = with_text(4, line);
+    assert!(has_ink(&its, &(0..540), 0..960) && is_as(&with_text(400, line), &its));
+}
+
+/// The second slide with `geometry` in place of the square of its text, from 100 to 400 across and down, and no text.
+fn with_geometry(geometry: &str) -> Vec<u8> {
+    deck_after(|package| {
+        let slide = "/ppt/slides/slide2.xml";
+        let was = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>"#;
+        put(package, slide, was, geometry);
+        put(package, slide, "日", "");
+    })
+}
+
+#[test]
+fn a_line_ends_as_powerpoint_has_it() {
+    let [white, red] = [[255; 3], [255, 0, 0]];
+    let line = |width: u32, size: &str| {
+        format!(
+            r#"<a:ln w="{width}"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:tailEnd type="triangle" w="{size}" len="{size}"/></a:ln>"#
+        )
+    };
+
+    // One of half a point, from 100 to 400 across at 100 down: its arrow is as large as that of one of two.
+    let across = r#"<a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom>"#;
+    let across = with_geometry(&format!("{across}{}", line(6_350, "med")));
+    let across = changed(&across, |package| {
+        put(package, "/ppt/slides/slide2.xml", r#"cy="3810000""#, r#"cy="0""#);
+    });
+    let [middle, above, below, before] = colors(across, 1, [(250, 100), (395, 98), (395, 101), (388, 98)]);
+    assert!(middle != white && before == white, "{middle:?} {before:?}");
+    assert!(is_near(above, red) && is_near(below, red), "{above:?} {below:?}");
+
+    // The box of a callout, which goes around, has none. What goes from it does, at 40 across and 437.5 down.
+    let callout = r#"<a:prstGeom prst="borderCallout1"><a:avLst><a:gd name="adj4" fmla="val -20000"/></a:avLst></a:prstGeom><a:noFill/>"#;
+    let callout = with_geometry(&format!("{callout}{}", line(25_400, "lg")));
+    let [corner, end] = colors(callout, 1, [(96, 108), (43, 429)]);
+    assert!(corner == white && is_near(end, red), "{corner:?} {end:?}");
+}
+
+#[test]
+fn a_raised_text_is_smaller() {
+    let width = |its: &[[u8; 4]]| (0..960).filter(|x| has_ink(its, &(0..540), *x..x + 1)).count();
+    let drawn = |attributes: &str| drawn_with(&format!(r#"<a:p><a:r><a:rPr{attributes}/><a:t>日</a:t></a:r></a:p>"#));
+    let plain = width(&drawn(r#" sz="18000""#));
+    let raised = drawn(r#" sz="18000" baseline="30000""#);
+    assert!((plain * 2 / 3).abs_diff(width(&raised)) <= 2);
+
+    // The same of one that has its size from its shape.
+    let of_shape = deck_after(|package| {
+        let slide = "/ppt/slides/slide2.xml";
+        let style = r#"<a:lstStyle><a:lvl1pPr><a:defRPr sz="18000"/></a:lvl1pPr></a:lstStyle>"#;
+        put(package, slide, "<a:lstStyle/>", style);
+        put(package, slide, r#"<a:rPr sz="20000"/>"#, r#"<a:rPr baseline="30000"/>"#);
+    });
+    assert!(is_as(&pixels(pdf_on_machine(&[], of_shape), 1), &raised));
+}
+
+#[test]
+fn a_bullet_has_no_line_of_the_text_after_it() {
+    // What is before the text, which is from 300 on.
+    let bullet = |attributes: &str| -> Vec<[u8; 4]> {
+        let pixels = drawn_with(&format!(
+            r#"<a:p><a:pPr marL="2540000" indent="-2540000"><a:buChar char="•"/></a:pPr><a:r><a:rPr sz="8000"{attributes}/><a:t>日</a:t></a:r></a:p>"#
+        ));
+        pixels.chunks(960).flat_map(|row| row[..295].to_vec()).collect()
+    };
+    let plain = bullet("");
+    assert!(plain.iter().any(|pixel| pixel[1] < 128));
+    for attributes in [r#" u="sng""#, r#" strike="sngStrike""#] {
+        assert!(is_as(&bullet(attributes), &plain), "{attributes}");
+    }
+}
+
+#[test]
+fn a_text_or_a_cell_in_a_gradient_is_in_the_middle_of_it() {
+    let gradient = |from: &str, to: &str| {
+        format!(
+            r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="{from}"/></a:gs><a:gs pos="100000"><a:srgbClr val="{to}"/></a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>"#
+        )
+    };
+    let drawn = |fill: &str| {
+        drawn_with(&format!(
+            r#"<a:p><a:r><a:rPr sz="20000">{fill}</a:rPr><a:t>日</a:t></a:r></a:p>"#
+        ))
+    };
+    let plain = drawn(r#"<a:solidFill><a:srgbClr val="8080FF"/></a:solidFill>"#);
+    assert!(is_as(&drawn(&gradient("FFFFFF", "0000FF")), &plain));
+
+    let cell = deck_after(|package| {
+        let was = r#"<a:tcPr><a:solidFill><a:srgbClr val="00C000"/></a:solidFill></a:tcPr>"#;
+        let its = format!("<a:tcPr>{}</a:tcPr>", gradient("FF0000", "0000FF"));
+        put(package, "/ppt/slides/slide1.xml", was, &its);
+    });
+    let [its] = colors(cell, 0, [(170, 310)]);
+    assert!(is_near(its, [128, 0, 128]), "{its:?}");
+}
+
+// PptxGenJS writes every table so.
+#[test]
+fn a_table_that_tells_no_style_has_none() {
+    let own = r#"<a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr>"#;
+    // At the ends of its two rows.
+    let drawn = |properties: &str| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide1.xml";
+            put(package, slide, own, properties);
+            let fill = r#"<a:solidFill><a:srgbClr val="00C000"/></a:solidFill>"#;
+            put(package, slide, fill, "");
+        });
+        colors(deck, 0, [(290, 310), (290, 410)])
+    };
+    assert!(is_near(drawn(own)[0], [79, 129, 189]));
+    for properties in ["", r#"<a:tblPr firstRow="1"/>"#, "<a:tblPr><a:noFill/></a:tblPr>"] {
+        assert_eq!(drawn(properties), [[255; 3]; 2], "{properties}");
+    }
+}
+
+// python-pptx leaves a place for a picture so when nothing is put in it.
+#[test]
+fn a_place_with_nothing_in_it_is_not_drawn() {
+    let deck = deck_after(|package| {
+        let place = |properties: &str| {
+            format!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name=""/><p:cNvSpPr/><p:nvPr><p:ph type="pic" idx="13"/></p:nvPr></p:nvSpPr><p:spPr>{properties}</p:spPr></p:sp></p:spTree>"#
+            )
+        };
+        put(package, "/ppt/slides/slide2.xml", "</p:spTree>", &place(""));
+        let at = r#"<a:xfrm><a:off x="6350000" y="1270000"/><a:ext cx="3810000" cy="3810000"/></a:xfrm>"#;
+        put(package, "/ppt/slideLayouts/slideLayout7.xml", "</p:spTree>", &place(at));
+    });
+    let pixels = pixels(pdf_on_machine(&[], deck), 1);
+    let mut right = pixels.chunks(960).flat_map(|row| &row[450..]);
+    assert!(right.all(|pixel| *pixel == [255; 4]));
+}
+
+#[test]
+fn a_picture_with_nothing_in_a_part_of_it_shows_its_own_fill_there() {
+    let clear = DynamicImage::from(RgbaImage::new(40, 20));
+    let deck = deck_after(|package| {
+        package.set_part("/ppt/media/image1.png", written(&clear, ImageFormat::Png));
+        let rest = "</p:spPr></p:pic>";
+        let was = format!(r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{rest}"#);
+        let its =
+            r#"<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+        put(package, "/ppt/slides/slide1.xml", &was, &format!("{its}{rest}"));
+    });
+    assert_eq!(colors(deck, 0, [(180, 120), (62, 62)]), [[255, 0, 0], [255; 3]]);
+}
+
+#[test]
+fn a_color_is_drawn_in_whichever_way_it_is_told() {
+    let square = |change: &dyn Fn(&mut OpcPackage)| colors(deck_after(change), 0, [(540, 120)])[0];
+    for (color, its) in [
+        (r#"<a:prstClr val="red"/>"#, [255, 0, 0]),
+        (r#"<a:prstClr val="dkGreen"/>"#, [0, 100, 0]),
+        (
+            r#"<a:prstClr val="lime"><a:lumMod val="50000"/></a:prstClr>"#,
+            [0, 128, 0],
+        ),
+        (r#"<a:hslClr hue="7200000" sat="100000" lum="50000"/>"#, [0, 255, 0]),
+        (r#"<a:scrgbClr r="100000" g="0" b="100000"/>"#, [255, 0, 255]),
+        (r#"<a:sysClr val="windowText"/>"#, [0; 3]),
+    ] {
+        let is = square(&|package| put(package, "/ppt/slides/slide1.xml", r#"<a:srgbClr val="0000FF"/>"#, color));
+        assert!(is_near(is, its), "{color}: {is:?}");
+    }
+
+    // An effect in a color that its shape does not tell, or that is not drawn, keeps none of that from being so.
+    let glow = r#"<a:effectLst><a:glow rad="63500"><a:schemeClr val="phClr"/></a:glow><a:outerShdw"#;
+    let of_shape = r#"<a:effectRef idx="2"><a:schemeClr val="accent1"/></a:effectRef>"#;
+    for (from, to) in [("<a:effectLst><a:outerShdw", glow), (r#"<a:srgbClr val="000000">"#, "")] {
+        let is = square(&|package| {
+            let slide = "/ppt/slides/slide1.xml";
+            put(package, slide, "<a:effectLst/>", "");
+            let theme = "/ppt/theme/theme1.xml";
+            if to.is_empty() {
+                put(package, slide, of_shape, r#"<a:effectRef idx="2"/>"#);
+                put(package, theme, from, r#"<a:schemeClr val="phClr">"#);
+                put(
+                    package,
+                    theme,
+                    "</a:srgbClr></a:outerShdw>",
+                    "</a:schemeClr></a:outerShdw>",
+                );
+            } else {
+                put(package, theme, from, to);
+            }
+        });
+        assert!(is_near(is, [0, 0, 255]), "{is:?}");
+    }
+}
+
+#[test]
+fn a_slide_has_the_colors_that_its_layout_has_for_its_names() {
+    let deck = deck_after(|package| {
+        let own = r#"<a:overrideClrMapping bg1="dk1" tx1="lt1" bg2="dk2" tx2="lt2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>"#;
+        let layout = "/ppt/slideLayouts/slideLayout7.xml";
+        put(package, layout, "<a:masterClrMapping/>", own);
+    });
+    let pixels = pixels(pdf_on_machine(&[], deck), 1);
+    assert_eq!(pixels[0], [0, 0, 0, 255]);
+    assert!(pixels.contains(&[255; 4]));
 }
 
 // PowerPoint writes all of these with a gradient that is chosen from its list.
