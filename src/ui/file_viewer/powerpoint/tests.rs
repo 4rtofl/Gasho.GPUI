@@ -800,6 +800,97 @@ fn a_shape_that_is_filled_with_a_picture_of_its_theme_has_its_color() {
     assert!(is_near(color, [0x4F, 0x81, 0xBD]), "{color:?}");
 }
 
+// As the designs that PowerPoint offers have a shape over the whole of a slide.
+#[test]
+fn a_shape_that_shows_what_is_behind_its_slide_is_filled_with_that() {
+    // Red as far as 120 across.
+    let picture = RgbImage::from_fn(160, 90, |x, _| Rgb(if x < 20 { [255, 0, 0] } else { [0, 0, 255] }));
+    // From 60 to 180 across, over a picture; and with what has the background: the slide, or its master.
+    let drawn = |on_slide: Option<&str>| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide1.xml";
+            package.set_part(
+                "/ppt/media/image9.png",
+                written(&picture.clone().into(), ImageFormat::Png),
+            );
+            package.content_types.add_override("/ppt/media/image9.png", "image/png");
+            let shape = r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Rectangle 2"/>"#;
+            put(
+                package,
+                slide,
+                shape,
+                &shape.replace("<p:sp>", r#"<p:sp useBgFill="1">"#),
+            );
+            put(
+                package,
+                slide,
+                r#"<a:off x="6096000" y="762000"/>"#,
+                r#"<a:off x="762000" y="762000"/>"#,
+            );
+            put(
+                package,
+                slide,
+                r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>"#,
+                "",
+            );
+            if let Some(its) = on_slide {
+                let id = related(package, slide, "image", "/ppt/media/image9.png");
+                let its = its.replace("{id}", &id);
+                let behind = format!("<p:cSld><p:bg><p:bgPr>{its}<a:effectLst/></p:bgPr></p:bg>");
+                put(package, slide, "<p:cSld>", &behind);
+            } else {
+                let master = "/ppt/slideMasters/slideMaster1.xml";
+                let color = |name: &str| format!(r#"<p:bgRef idx="1001"><a:schemeClr val="{name}"/>"#);
+                put(package, master, &color("bg1"), &color("accent2"));
+            }
+        });
+        colors(deck, 0, [(100, 120), (150, 120)])
+    };
+    let green = r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#;
+    let picture = r#"<a:blipFill><a:blip r:embed="{id}"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#;
+    for (on_slide, expected) in [
+        (None, [[0xC0, 0x50, 0x4D]; 2]),
+        (Some(green), [[0, 255, 0]; 2]),
+        (Some(picture), [[255, 0, 0], [0, 0, 255]]),
+    ] {
+        let is = drawn(on_slide);
+        let are_near = is.into_iter().zip(expected).all(|(is, its)| is_near(is, its));
+        assert!(are_near, "{on_slide:?}: {is:?}");
+    }
+}
+
+#[test]
+fn a_shape_that_has_the_fill_of_its_group_is_filled_with_that() {
+    let drawn = |of_group: &str| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide1.xml";
+            let shape = r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Rectangle 2"/>"#;
+            let group = |fill: &str| {
+                format!(
+                    r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="8" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/><a:chOff x="0" y="0"/><a:chExt cx="12192000" cy="6858000"/></a:xfrm>{fill}</p:grpSpPr>"#
+                )
+            };
+            // One in another, which has none of its own.
+            let groups = [group(of_group), group("<a:grpFill/>")].concat();
+            put(package, slide, shape, &format!("{groups}{shape}"));
+            put(
+                package,
+                slide,
+                "</p:sp><p:graphicFrame>",
+                "</p:sp></p:grpSp></p:grpSp><p:graphicFrame>",
+            );
+            let blue = r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>"#;
+            put(package, slide, blue, "<a:grpFill/>");
+        });
+        let [color] = colors(deck, 0, [(540, 120)]);
+        color
+    };
+    let green = drawn(r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#);
+    assert!(is_near(green, [0, 255, 0]), "{green:?}");
+    let none = drawn("");
+    assert!(is_near(none, [255; 3]), "{none:?}");
+}
+
 // PowerPoint writes all of these with a gradient that is chosen from its list.
 #[test]
 fn a_gradient_is_drawn_whichever_way_it_goes() {
