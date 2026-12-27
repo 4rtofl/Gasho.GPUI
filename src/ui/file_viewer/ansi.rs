@@ -189,7 +189,8 @@ impl Writer {
     fn control(&mut self, kind: char, asked: &str) {
         let count = asked.parse::<usize>().unwrap_or(1).max(1);
         match (kind, asked) {
-            ('m', _) => self.style.change(asked),
+            // With one of these before its numbers it is of the terminal's keys.
+            ('m', _) if !asked.starts_with(['<', '=', '>', '?']) => self.style.change(asked),
             ('D', _) => self.go(self.at.saturating_sub(count)),
             ('G', _) => self.go((count - 1).min(self.line.len())),
             ('K', "" | "0") => self.line.truncate(self.at),

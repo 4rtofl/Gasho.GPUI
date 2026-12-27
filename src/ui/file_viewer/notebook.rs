@@ -354,10 +354,28 @@ fn is_html(source: &str) -> bool {
     if !source.trim_start().starts_with('<') || !parse(source, Html::Skip).is_empty() {
         return false;
     }
-    let text = |part: &str| part.split_once('>').map_or(part, |(_, text)| text).trim().is_empty();
-    let lower = source.to_ascii_lowercase();
+    let source = without_unseen(&source.to_ascii_lowercase());
+    let no_text = |part: &str| part.split_once('>').map_or(part, |(_, text)| text).trim().is_empty();
     let shown = ["<img", "<svg", "<iframe", "<video", "<audio"];
-    !source.split('<').all(text) || shown.iter().any(|tag| lower.contains(tag))
+    !source.split('<').all(no_text) || shown.iter().any(|tag| source.contains(tag))
+}
+
+/// `html`, in lower case, without the parts of it of whose text a browser shows nothing.
+fn without_unseen(html: &str) -> String {
+    const UNSEEN: [(&str, &str); 3] = [("<!--", "-->"), ("<style", "</style>"), ("<script", "</script>")];
+    let mut seen = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        seen.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if let Some((_, end)) = UNSEEN.iter().find(|(start, _)| rest.starts_with(start)) {
+            rest = rest.split_once(end).map_or("", |(_, after)| after);
+        } else {
+            seen.push('<');
+            rest = &rest[1..];
+        }
+    }
+    seen + rest
 }
 
 /// The results of a cell, as many of them as are drawn.
@@ -575,14 +593,13 @@ struct RawKernel {
 
 impl RawMetadata {
     fn language(self) -> Option<String> {
-        let said = self.language_info.and_then(|language| language.name);
-        said.or_else(|| {
+        let said = |language: Option<String>| language.filter(|language| !language.is_empty());
+        said(self.language_info.and_then(|language| language.name)).or_else(|| {
             let kernel = self.kernelspec?;
             // Google Colab's may say no more than its name, `python3`.
             let python = kernel.name.is_some_and(|name| name.starts_with("python"));
-            kernel.language.or_else(|| python.then(|| "python".into()))
+            said(kernel.language).or_else(|| python.then(|| "python".into()))
         })
-        .filter(|language| !language.is_empty())
     }
 }
 

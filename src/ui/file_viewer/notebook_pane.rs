@@ -11,10 +11,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::future::poll_fn;
 use std::iter;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Poll, Waker};
 
 use gasho_gpui::attachment::{first_gif_frame, image_dimensions, webp_frames};
 use gasho_gpui::file_text::decode_base64;
@@ -71,10 +73,13 @@ const SAID: f32 = 20.;
 const MAX_COMPARED: usize = 1_000_000;
 /// The longest side of a picture that every graphics card draws.
 const MAX_SIDE: u32 = 16_384;
-/// The most pixels a picture is decoded into, a WebP that moves into those of all its frames at once.
+/// The most pixels a picture is decoded into, a WebP that moves into those of all its frames at once; and all of those
+/// kept decoded together.
 const MAX_PIXELS: u64 = (MAX_SIDE as u64).pow(2);
-/// The longest side gpui draws an SVG with, and the scale at which one much larger is drawn whole.
+/// The longest side gpui draws an SVG with, the pixels that may take, and the scale at which one much larger is drawn
+/// whole.
 const MAX_SVG_SIDE: f32 = 8192.;
+const MAX_SVG_PIXELS: u64 = (MAX_SVG_SIDE as u64).pow(2);
 const SMALL: f32 = 1. / 16.;
 const TOO_LARGE: &str = "画像が大きすぎるので、表示できません。";
 const NOT_READ: &str = "画像を表示できませんでした。";
@@ -115,6 +120,8 @@ pub(super) struct NotebookPane {
     /// How far it scrolled itself down since it was drawn, to leave what is seen where it is.
     moved: Rc<Cell<f32>>,
     laid: Rc<RefCell<Laid>>,
+    /// What its pictures are decoded into.
+    room: Arc<Mutex<Room>>,
 }
 
 /// The source of a cell, or one of its results.
@@ -155,8 +162,26 @@ enum State {
     Reading {
         _task: Task<()>,
     },
-    Drawn(Arc<RenderImage>),
+    Drawn(Drawn),
     Failed(&'static str),
+}
+
+struct Drawn {
+    image: Arc<RenderImage>,
+    _taken: Taken,
+}
+
+/// How many pixels the pictures decoded have, and what waits for some of them to be let go of.
+#[derive(Default)]
+struct Room {
+    taken: u64,
+    waiting: Vec<Waker>,
+}
+
+/// The pixels of a picture, for as long as it is kept.
+struct Taken {
+    room: Arc<Mutex<Room>>,
+    pixels: u64,
 }
 
 /// A text by its lines, never wrapped.
@@ -301,6 +326,7 @@ impl NotebookPane {
             scroll: ScrollHandle::new(),
             moved: Rc::default(),
             laid: Rc::new(RefCell::new(Laid::new(parts.len()))),
+            room: Arc::default(),
             parts,
         }
     }
@@ -387,7 +413,11 @@ impl NotebookPane {
     /// code.
     pub(super) fn pick_all(&mut self, cx: &mut Context<Self>) {
         match self.picking.and_then(|i| self.lines_mut(i)) {
-            Some(ShownLines { pick, lines, .. }) => pick.all(lines),
+            Some(ShownLines { pick, lines, .. }) => {
+                // The pointer that was dragging would move its end.
+                pick.release();
+                pick.all(lines);
+            }
             None => self.picking_all = true,
         }
         cx.notify();
@@ -536,8 +566,8 @@ impl NotebookPane {
                 let state = std::mem::replace(&mut shown.state, State::Away);
                 cx.defer(|cx| state.release(cx));
             } else if near.contains(&i) && matches!(shown.state, State::Away) {
-                let (picture, svg) = (shown.picture.clone(), cx.svg_renderer());
-                let decoded = cx.background_executor().spawn(async move { decode(&picture, svg) });
+                let decoded = decode(shown.picture.clone(), cx.svg_renderer(), self.room.clone());
+                let decoded = cx.background_executor().spawn(decoded);
                 shown.state = State::Reading {
                     _task: cx.spawn(async move |this, cx| {
                         let decoded = decoded.await;
@@ -564,7 +594,7 @@ impl NotebookPane {
         {
             shown.size = Some(shown.picture.sized(*own).unwrap_or(*own));
         }
-        shown.state = decoded.map_or_else(State::Failed, |(image, _)| State::Drawn(image));
+        shown.state = decoded.map_or_else(State::Failed, |(drawn, _)| State::Drawn(drawn));
         if let Some((room, before)) = room.zip(before) {
             let grown = shown.height(room) - before;
             laid.heights[i] += grown;
@@ -618,7 +648,7 @@ impl NotebookPane {
                 State::Failed(why) => said((*why).into()),
                 state => {
                     let image = match state {
-                        State::Drawn(image) => Some(img(image.clone()).size_full()),
+                        State::Drawn(drawn) => Some(img(drawn.image.clone()).size_full()),
                         _ => None,
                     };
                     let known = if image.is_some() { "picture" } else { "picture to come" };
@@ -1235,17 +1265,56 @@ impl ShownPicture {
 
 impl State {
     fn release(self, cx: &mut App) {
-        if let Self::Drawn(image) = self {
-            cx.drop_image(image, None);
+        if let Self::Drawn(drawn) = self {
+            cx.drop_image(drawn.image, None);
         }
     }
 }
 
-/// An image and how large it is, or why there is none.
-type Decoded = Result<(Arc<RenderImage>, (f32, f32)), &'static str>;
+impl Taken {
+    /// Takes as many `pixels` of `room`, [`MAX_PIXELS`] at most, once they are left.
+    async fn of(room: Arc<Mutex<Room>>, pixels: u64) -> Self {
+        poll_fn(|cx| {
+            let mut inside = locked(&room);
+            if inside.taken + pixels > MAX_PIXELS {
+                inside.waiting.push(cx.waker().clone());
+                return Poll::Pending;
+            }
+            inside.taken += pixels;
+            Poll::Ready(())
+        })
+        .await;
+        Self { room, pixels }
+    }
 
-/// The image of `picture`.
-fn decode(picture: &Picture, svg: SvgRenderer) -> Decoded {
+    /// Lets go of all but `pixels`.
+    fn keep(&mut self, pixels: u64) {
+        let gone = self.pixels.saturating_sub(pixels);
+        self.pixels -= gone;
+        let waiting = {
+            let mut room = locked(&self.room);
+            room.taken -= gone;
+            std::mem::take(&mut room.waiting)
+        };
+        waiting.into_iter().for_each(Waker::wake);
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        self.keep(0);
+    }
+}
+
+fn locked(room: &Mutex<Room>) -> MutexGuard<'_, Room> {
+    room.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// An image and how large it is, or why there is none.
+type Decoded<T = Drawn> = Result<(T, (f32, f32)), &'static str>;
+
+/// The image of `picture`, once as much is left of `room` as it takes.
+async fn decode(picture: Arc<Picture>, svg: SvgRenderer, room: Arc<Mutex<Room>>) -> Decoded {
     // An SVG is its text, but in base64 where it is attached to a cell.
     let bytes = if picture.is_svg() && picture.data.contains('<') {
         picture.data.clone().into_bytes()
@@ -1256,15 +1325,28 @@ fn decode(picture: &Picture, svg: SvgRenderer) -> Decoded {
         .or_else(|| ImageFormat::from_mime_type(&picture.mime))
         .ok_or(NOT_READ)?;
     // Before it is decoded, which would take the memory for as large a picture as its first bytes say it is.
-    let too_large = image_dimensions(Some(format.mime_type()), &bytes).is_some_and(|(width, height)| {
-        let pixels = u64::from(width) * u64::from(height);
-        width.max(height) > MAX_SIDE || pixels * webp_frames(&bytes) > MAX_PIXELS
-    });
-    if too_large {
+    let pixels = match image_dimensions(Some(format.mime_type()), &bytes) {
+        Some((width, height)) if width.max(height) > MAX_SIDE => return Err(TOO_LARGE),
+        Some((width, height)) => u64::from(width) * u64::from(height) * webp_frames(&bytes),
+        // An SVG's is known once it is drawn.
+        None => MAX_SVG_PIXELS,
+    };
+    if pixels > MAX_PIXELS {
         return Err(TOO_LARGE);
     }
+    let mut taken = Taken::of(room, pixels).await;
+    let (image, size) = match format {
+        ImageFormat::Svg => decode_svg(&bytes, &svg)?,
+        _ => decode_pixels(format, bytes, svg)?,
+    };
+    let drawn = image.size(0);
+    let pixels = u64::from(drawn.width.0.unsigned_abs()) * u64::from(drawn.height.0.unsigned_abs());
+    taken.keep(pixels * image.frame_count() as u64);
+    Ok((Drawn { image, _taken: taken }, size))
+}
+
+fn decode_pixels(format: ImageFormat, bytes: Vec<u8>, svg: SvgRenderer) -> Decoded<Arc<RenderImage>> {
     let image = match format {
-        ImageFormat::Svg => return decode_svg(&bytes, &svg),
         // The first frame is the one drawn.
         ImageFormat::Gif => Arc::new(RenderImage::new(vec![first_gif_frame(&bytes).ok_or(NOT_READ)?])),
         _ => (Image::from_bytes(format, bytes).to_image_data(svg)).map_err(|_| NOT_READ)?,
@@ -1279,7 +1361,7 @@ fn decode(picture: &Picture, svg: SvgRenderer) -> Decoded {
     Ok((image, (size.width.0 as f32, size.height.0 as f32)))
 }
 
-fn decode_svg(bytes: &[u8], renderer: &SvgRenderer) -> Decoded {
+fn decode_svg(bytes: &[u8], renderer: &SvgRenderer) -> Decoded<Arc<RenderImage>> {
     let svg = renderer.parse_svg(bytes).map_err(|_| NOT_READ)?;
     let sides = |image: &RenderImage| {
         let size = image.size(0);
