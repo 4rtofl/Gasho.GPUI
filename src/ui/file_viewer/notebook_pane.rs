@@ -686,8 +686,9 @@ impl NotebookPane {
             .map(|b| match lines.tone {
                 Tone::Plain => b,
                 Tone::Warning => b.bg(soft(AMBER)),
-                Tone::Error => b.bg(soft(RED_500)).text_color(rgb(RED_300)),
+                Tone::Error => b.bg(soft(RED_500)),
             })
+            .text_color(text_color(lines.tone))
             .font_family(MONO)
             .text_size(px(TEXT_SIZE))
             .line_height(px(LINE_HEIGHT))
@@ -1405,9 +1406,12 @@ impl Longest {
 }
 
 fn highlight(style: Style, tone: Tone) -> HighlightStyle {
-    let text = |color| Hsla::from(readable(drawn_color(color), under(style, tone)));
+    // On a ground of its own, the color of the text around it may be read no longer.
+    let color = (style.text.map(drawn_color)).or_else(|| style.ground.map(|_| text_color(tone)));
+    let under = under(style, tone);
     HighlightStyle {
-        color: style.text.map(text),
+        // One of a theme may let what is under it through.
+        color: color.map(|color| Hsla::from(readable(under.blend(color), under))),
         background_color: style.ground.map(|color| Hsla::from(drawn_ground(color))),
         font_weight: style.bold.then_some(FontWeight::SEMIBOLD),
         font_style: style.italic.then_some(FontStyle::Italic),
@@ -1416,6 +1420,14 @@ fn highlight(style: Style, tone: Tone) -> HighlightStyle {
             ..Default::default()
         }),
         ..Default::default()
+    }
+}
+
+/// The color of a text of a result of `tone` with none of its own.
+fn text_color(tone: Tone) -> Rgba {
+    match tone {
+        Tone::Plain | Tone::Warning => FOREGROUND(),
+        Tone::Error => rgb(RED_300),
     }
 }
 
