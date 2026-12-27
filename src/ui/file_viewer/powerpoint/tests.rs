@@ -585,6 +585,30 @@ fn a_text_in_a_group_is_as_large_as_it_says() {
         assert!(is_as(&in_group, &its), "{fill}");
     }
 
+    // One that lies on its side is as wide and as high as it is seen, in one that is made less high alone.
+    let turned = |package: &mut OpcPackage, place: &str| {
+        let slide = "/ppt/slides/slide2.xml";
+        put(package, slide, "<a:xfrm>", r#"<a:xfrm rot="5400000">"#);
+        let own = r#"<a:off x="1270000" y="1270000"/><a:ext cx="3810000" cy="3810000"/>"#;
+        put(package, slide, own, place);
+    };
+    let black = r#"<a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#;
+    for fill in [black, "<a:noFill/>"] {
+        let of_group = r#"<a:off x="1270000" y="1270000"/><a:ext cx="3810000" cy="1270000"/>"#;
+        let in_group = drawn(
+            &|package| {
+                turned(package, of_group);
+                in_a_group(package, "", [12_192_000, 3_429_000]);
+            },
+            fill,
+        );
+        let its = r#"<a:off x="2222500" y="317500"/><a:ext cx="1905000" cy="1270000"/>"#;
+        assert!(
+            is_as(&in_group, &drawn(&|package| turned(package, its), fill)),
+            "{fill}"
+        );
+    }
+
     // A chart is laid out as large as it is there.
     let of_chart = |change: &dyn Fn(&str) -> String| {
         let bars = format!(
