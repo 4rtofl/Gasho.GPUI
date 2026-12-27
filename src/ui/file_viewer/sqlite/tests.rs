@@ -269,7 +269,8 @@ fn texts_are_in_the_order_of_their_letters_whatever_the_database_keeps_them_in()
     }
 }
 
-// Anki has such tables, and their order is known to Anki alone: a table without row ids is kept in the order of one.
+// Anki has such tables, and their order is known to Anki alone. Each is in a database of its own: once SQLite is told of
+// the order for one, it knows it for the others.
 #[test]
 fn a_table_in_an_order_of_the_app_s_own_is_read() {
     for encoding in ["UTF-8", "UTF-16le", "UTF-16be"] {
@@ -280,20 +281,32 @@ fn a_table_in_an_order_of_the_app_s_own_is_read() {
                 _ => text.into(),
             }
         };
-        let bytes = database(&format!(
-            "PRAGMA encoding = '{encoding}';
-            CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, changed INTEGER, config BLOB);
-            CREATE INDEX by_name ON notes (name); INSERT INTO notes (name) VALUES ('b'), ('a');
-            CREATE TABLE tags (tag TEXT PRIMARY KEY COLLATE NOCASE, usn) WITHOUT ROWID;
-            INSERT INTO tags VALUES ('b', 1), ('C', 2), ('a', 3);"
-        ));
-        let bytes = put_as(bytes, &kept("NOCASE"), &kept("UNICAS"));
-        let told = tables(&bytes);
-        assert_eq!([told[0].rows, told[1].rows], [Some(2), Some(3)], "{encoding}");
+        let of = |sql: &str| {
+            let bytes = database(&format!("PRAGMA encoding = '{encoding}'; {sql}"));
+            put_as(bytes, &kept("NOCASE"), &kept("UNICAS"))
+        };
         let by = |column| Sort::pressed(None, column);
-        assert_eq!(texts(&rows(&bytes, 0, by(1), 0), 1), ["a", "b"]);
-        assert_eq!(texts(&rows(&bytes, 1, None, 0), 0), ["a", "b", "C"]);
-        assert_eq!(texts(&rows(&bytes, 1, by(0), 0), 0), ["C", "a", "b"]);
+
+        let notes = of(
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, changed INTEGER);
+            CREATE INDEX by_name ON notes (name); INSERT INTO notes (name) VALUES ('b'), ('a');",
+        );
+        assert_eq!(tables(&notes)[0].rows, Some(2), "{encoding}");
+        assert_eq!(texts(&rows(&notes, 0, None, 0), 1), ["b", "a"]);
+        assert_eq!(texts(&rows(&notes, 0, by(0), 0), 1), ["b", "a"]);
+        assert_eq!(texts(&rows(&notes, 0, by(1), 0), 1), ["a", "b"]);
+
+        let tags = of(
+            "CREATE TABLE tags (tag TEXT PRIMARY KEY COLLATE NOCASE, usn) WITHOUT ROWID;
+            INSERT INTO tags VALUES ('b', 1), ('C', 2), ('a', 3);",
+        );
+        assert_eq!(tables(&tags)[0].rows, Some(3), "{encoding}");
+        assert_eq!(texts(&rows(&tags, 0, None, 0), 0), ["a", "b", "C"]);
+        assert_eq!(texts(&rows(&tags, 0, by(0), 0), 0), ["C", "a", "b"]);
+
+        let made = of("CREATE TABLE made (v TEXT COLLATE NOCASE, is_x AS (v = 'X'));
+            INSERT INTO made VALUES ('y'), ('X');");
+        assert_eq!(texts(&rows(&made, 0, None, 0), 1), ["0", "1"], "{encoding}");
     }
 }
 
