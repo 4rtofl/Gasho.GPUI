@@ -877,8 +877,9 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
                 file
             }
         });
-    // The palette opens over the Viewer, and what is in it says its tooltips.
-    super::tooltip::cover(file_viewer_drawn && root.palette.is_none(), cx);
+    // The palette and the dialog of a plugin's view come over the Viewer, and what is in them says its tooltips.
+    let under_none = root.palette.is_none() && !super::trial::plugin_dialog_open(root);
+    super::tooltip::cover(file_viewer_drawn && under_none, cx);
     div()
         .relative()
         .size_full()

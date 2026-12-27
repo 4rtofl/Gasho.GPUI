@@ -23,6 +23,7 @@ use super::super::parts::drawn_at;
 use super::super::plugin_tree_view::WINDOW_PRIORITY;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::tooltip;
 use super::super::touch::{self, ScrollsDown as _};
 use super::super::{Root, Screen, enter};
 use super::opening::enter as give_keys;
@@ -173,6 +174,8 @@ impl Layer {
             covered,
             entered: !covered,
         });
+        // Over the Viewer too, which is not drawn again for it.
+        tooltip::cover(false, cx);
         tell(all, Some((instance, key)), cx);
         if !covered {
             hand_keys(view, window, cx);

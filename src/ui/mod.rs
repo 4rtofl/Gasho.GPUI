@@ -7348,9 +7348,11 @@ impl Root {
     }
 
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        let under_none =
-            self.palette.is_none() && !self.dialog_open() && self.detail_ref().is_none_or(|d| !d.viewing());
-        let unobscured = under_none && !trial::settings_modal_open(self);
+        let settings_over = trial::settings_modal_open(self);
+        // An image or a file open on the screen lies under them.
+        let viewing = !settings_over && self.detail_ref().is_some_and(|d| d.viewing());
+        let under_none = self.palette.is_none() && !self.dialog_open() && !viewing;
+        let unobscured = under_none && !settings_over;
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
