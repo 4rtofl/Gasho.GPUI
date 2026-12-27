@@ -169,7 +169,7 @@ fn names(db: &Connection) -> rusqlite::Result<Vec<String>> {
     let mut statement = db.prepare(&format!(
         "SELECT name FROM pragma_table_list
         WHERE schema = 'main' AND type IN ('table', 'virtual') AND substr(name, 1, 7) <> 'sqlite_'
-        ORDER BY name LIMIT {MAX_TABLES}"
+        ORDER BY name COLLATE {LETTERS} LIMIT {MAX_TABLES}"
     ))?;
     let names = statement.query_map([], |row| name_at(row, 0))?;
     names.collect()
