@@ -476,6 +476,11 @@ impl Colors {
         self.marks.last().map_or(0, |mark| mark.lines)
     }
 
+    /// How many of its bytes are read.
+    pub fn read_to(&self) -> usize {
+        self.read
+    }
+
     /// Where the last color in its first `bytes` ends, read or kept from before the text changed.
     pub fn colored_to(&self, bytes: usize) -> usize {
         let pieces = self.pieces.partition_point(|piece| (piece.start as usize) < bytes);

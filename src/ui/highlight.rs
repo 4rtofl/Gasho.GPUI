@@ -318,7 +318,11 @@ fn colors_before(
     same: Option<&Coloring>,
     frame: u64,
 ) -> Option<Rc<Coloring>> {
-    let own = same.map(|same| same.colors.borrow().colored_to(text.len()));
+    // One read further than another goes has no more to be given: its color there may be of a word cut short.
+    let own = same.map(|same| {
+        let colors = same.colors.borrow();
+        colors.colored_to(text.len()).max(colors.read_to())
+    });
     let mut written_on: Option<(usize, (usize, u64))> = None;
     let mut changed: Option<(usize, usize, (usize, u64))> = None;
     for (key, block) in blocks.iter() {
