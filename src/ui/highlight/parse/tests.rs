@@ -283,6 +283,7 @@ fn what_a_syntax_names_in_its_own_way_has_its_color_too() {
     let ts = "class Dog extends Animal {}\nrun(new Map(), Math.PI, `a ${name} b`);\n";
     let python = "class Dog(Animal):\n    def run(self): print(1)\n";
     let css = "a:hover { color: red; width: 1.5px; }\n";
+    let names = "a { margin-inline: 1px; display: inline-grid; -webkit-line-clamp: 2; }\n";
     let html = "<p title=\"a\">&amp;</p>\n";
     let doc = "/** @param {string} name a */\n";
     for (extension, code, piece, is) in [
@@ -319,6 +320,10 @@ fn what_a_syntax_names_in_its_own_way_has_its_color_too() {
         ("css", css, "color", Some(Kind::Tag)),
         ("css", css, "red", Some(Kind::Constant)),
         ("css", css, "1.5", Some(Kind::Constant)),
+        // The names it knows only parts of.
+        ("css", names, "margin-inline", Some(Kind::Tag)),
+        ("css", names, "inline-grid", Some(Kind::Constant)),
+        ("css", names, "-webkit-line-clamp", Some(Kind::Tag)),
         ("html", html, "title", Some(Kind::Tag)),
         // The signs and the names in a constant and in a comment are of it.
         ("html", html, "&amp;", Some(Kind::Constant)),
