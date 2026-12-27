@@ -11,7 +11,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::Instant;
 
 use gasho_gpui::image_view::{Point, Size, fit_scale};
@@ -48,12 +48,8 @@ const ROOM: Size = Size {
 };
 /// The pixels painted for each of its own there: those of a screen of twice the density.
 const PIXELS: f32 = 2.;
-/// How many are read at once, for one that takes long not to hold up those after it. Each holds one of the threads for
-/// what is done apart from the window until it is read, and those are as few as the processors on Linux: one is left.
-static AT_ONCE: LazyLock<usize> = LazyLock::new(|| {
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    (threads - 1).clamp(1, 3)
-});
+/// How many are read at once, for one that takes long not to hold up those after it.
+const AT_ONCE: usize = 3;
 /// What the parts of the Markdown in the file panel are known by.
 const IN_PANEL: &str = "dock-file";
 
@@ -854,7 +850,7 @@ impl Root {
         };
         let fences = &mut detail.file_viewing.fences;
         let is_reading = fences.reading.iter().any(|(text, _)| *text == code);
-        if is_reading || fences.reading.len() >= *AT_ONCE || fences.read.contains_key(&code) {
+        if is_reading || fences.reading.len() >= AT_ONCE || fences.read.contains_key(&code) {
             return;
         }
         let of = code.clone();
