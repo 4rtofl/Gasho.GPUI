@@ -1494,6 +1494,28 @@ mod window {
         redraw(root, cx);
     }
 
+    /// The conversation is of one turn, shown by itself: the video at `path`, which Claude sent, and an answer of so many
+    /// `paragraphs` under it.
+    fn a_turn(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, paragraphs: usize) {
+        root.update(cx, |root, _| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let answer = vec!["答え。"; paragraphs].join("\n\n");
+            let entries = json!([
+                {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "録って"}]},
+                {"uuid": "e1", "role": "assistant", "blocks": [{
+                    "type": "tool_use", "id": "t1", "name": "SendUserFile",
+                    "sent": {"files": [{"path": path, "kind": "video"}]}
+                }]},
+                {"uuid": "e2", "role": "assistant", "blocks": [{"type": "text", "text": answer}]}
+            ]);
+            transcript.entries = serde_json::from_value(entries).expect("entries");
+            let turn = json!({"index": 0, "uuid": "e0", "prompt": "録って", "endTs": "2026-12-13T03:10:00Z"});
+            transcript.turns = serde_json::from_value(json!([turn])).expect("turns");
+            transcript.revision += 1;
+        });
+        redraw(root, cx);
+    }
+
     /// Scrolls the conversation, shown whole, to `down` under its start.
     fn scrolled(root: &Entity<Root>, cx: &mut VisualTestContext, down: f32) {
         root.update(cx, |root, _| {
@@ -1822,23 +1844,7 @@ mod window {
         let hub = hub("a.mp4", vec![1; 100], 100);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
-        root.update(cx, |root, _| {
-            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
-            let answer = ["答え。"; 80].join("\n\n");
-            let entries = json!([
-                {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "録って"}]},
-                {"uuid": "e1", "role": "assistant", "blocks": [{
-                    "type": "tool_use", "id": "t1", "name": "SendUserFile",
-                    "sent": {"files": [{"path": "/repo/a.mp4", "kind": "video"}]}
-                }]},
-                {"uuid": "e2", "role": "assistant", "blocks": [{"type": "text", "text": answer}]}
-            ]);
-            transcript.entries = serde_json::from_value(entries).expect("entries");
-            let turn = json!({"index": 0, "uuid": "e0", "prompt": "録って", "endTs": "2026-12-13T03:10:00Z"});
-            transcript.turns = serde_json::from_value(json!([turn])).expect("turns");
-            transcript.revision += 1;
-        });
-        redraw(&root, cx);
+        a_turn(&root, cx, "/repo/a.mp4", 80);
         root.update(cx, |root, _| {
             let scroll = &root.detail_mut().unwrap().paging.scroll;
             scroll.set_offset(point(px(0.), px(-500.)));
@@ -1926,9 +1932,43 @@ mod window {
         assert!(end < 2., "{end}");
     }
 
-    // A video is but a file while the working server is away.
+    /// The working server is away, or `connected` again: its videos are but files meanwhile.
+    fn connects(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool) {
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list[0].connected = connected;
+            if connected {
+                root.read_failed_media_again(cx);
+            }
+        });
+        redraw(root, cx);
+        assert_eq!(drawn(cx, "sent-video 0:03"), connected);
+    }
+
     #[test]
-    fn a_conversation_at_its_end_stays_there_as_the_working_server_comes_back() {
+    fn a_conversation_stays_where_it_is_read_as_the_working_server_goes_and_comes_back() {
+        // The video is at the end, or above all that is seen.
+        for (place, up) in [(80, 0.), (80, 100.), (0, 100.)] {
+            let hub = webm();
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, no_text);
+            among_messages(&root, cx, "/repo/a.webm", place);
+            root.update(cx, |root, cx| root.fetch_media(cx));
+            redraw(&root, cx);
+            let all = root.update(cx, |root, _| root.detail_mut().unwrap().scroll.max_offset().y);
+            scrolled(&root, cx, f32::from(all) - up);
+            for connected in [false, true] {
+                connects(&root, cx, connected);
+            }
+            let end = to_end(&root, cx);
+            assert!((end - up).abs() < 2., "after {place}, {up} from the end: then {end}");
+        }
+    }
+
+    #[test]
+    fn a_conversation_scrolled_while_the_working_server_is_away_stays_there_as_it_comes_back() {
         let hub = webm();
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
@@ -1938,21 +1978,37 @@ mod window {
             root.fetch_media(cx);
         });
         redraw(&root, cx);
-        for connected in [false, true] {
-            root.update(cx, |root, cx| {
-                let Screen::Connected(live) = &mut root.screen else {
-                    unreachable!("the tests' window is connected")
-                };
-                live.machines.list[0].connected = connected;
-                if connected {
-                    root.read_failed_media_again(cx);
-                }
-            });
+        connects(&root, cx, false);
+        scrolled(&root, cx, 500.);
+        connects(&root, cx, true);
+        let offset = root.update(cx, |root, _| root.detail_mut().unwrap().scroll.offset().y);
+        assert_eq!(offset, px(-500.));
+    }
+
+    // The conversation shown a turn at a time.
+    #[test]
+    fn a_turn_read_to_its_end_stays_there_as_the_working_server_goes_and_comes_back() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        a_turn(&root, cx, "/repo/a.webm", 5);
+        root.update(cx, |root, cx| root.fetch_media(cx));
+        let scroll = root.update(cx, |root, _| root.detail_mut().unwrap().paging.scroll.clone());
+        // As high as has it scroll a little: the top of the video is seen at the end too.
+        let scrolls = (480_u16..=900).rev().step_by(20).any(|height| {
+            cx.simulate_resize(size(px(1400.), px(f32::from(height))));
             redraw(&root, cx);
-            assert_eq!(drawn(cx, "sent-video 0:03"), connected);
-            let end = to_end(&root, cx);
-            assert!(end < 2., "{connected}: {end}");
+            scroll.max_offset().y > px(20.)
+        });
+        assert!(scrolls);
+        let end = -scroll.max_offset().y;
+        scroll.set_offset(point(px(0.), end));
+        redraw(&root, cx);
+        for connected in [false, true] {
+            connects(&root, cx, connected);
         }
+        let offset = scroll.offset().y;
+        assert!((offset - end).abs() < px(2.), "{end:?}, then {offset:?}");
     }
 
     // One before the other is a file until it is read again.
