@@ -2283,6 +2283,29 @@ mod window {
         (root, cx)
     }
 
+    // In a window too narrow for both, the panel is over the conversation, and keeps the mouse from the window's own.
+    #[test]
+    fn a_cell_of_the_panel_over_the_conversation_pressed_after_a_key_has_the_table_not_ringed() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = beside_the_box(&mut app, &hub);
+        cx.simulate_resize(size(px(900.), px(700.)));
+        read_in_panel(&root, cx, "a.csv", FRUIT);
+        let ringed = |cx: &mut VisualTestContext| {
+            assert_eq!(at(&root, cx), "files:table");
+            cx.update(|window, cx| {
+                let focus = window.focused(cx).expect("the table has the focus");
+                focus_visible(&focus, window, cx)
+            })
+        };
+        click(&root, cx, "file-viewer-cell B2 10");
+        press_and_let_go(&root, cx, "down");
+        assert!(drawn(cx, "file-viewer-picked 3 行め · 個数 9"));
+        assert!(ringed(cx), "moved in by a key");
+        click(&root, cx, "file-viewer-cell B2 10");
+        assert!(!ringed(cx), "pressed by the mouse");
+    }
+
     // Condition 4, by the keys. Tab comes to one of the headings, that of the cell picked.
     #[test]
     fn a_heading_is_come_to_and_pressed_by_the_keys_alone() {
