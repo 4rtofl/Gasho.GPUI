@@ -284,7 +284,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if live.modal_busy() {
+        if live.modal_busy(cx) {
             return;
         }
         let device = shown_senju(live).and_then(senju::first_grantable).map(|d| d.id.clone());

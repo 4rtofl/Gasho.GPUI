@@ -62,7 +62,7 @@ use super::theme::{
 };
 use super::theme::{CYAN, CYAN_200, NEUTRAL_200, NEUTRAL_500, NEUTRAL_600, NEUTRAL_800};
 use super::tooltip;
-use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, launcher, window_controls};
+use super::{LaunchPlacement, Live, Root, Route, Screen, ScrollFocus, window_controls};
 
 mod view;
 #[cfg(all(test, target_os = "linux"))]
@@ -459,8 +459,6 @@ fn render_home(
     let sent = totals.sent(&live.machines, now);
     let tokens = totals.tokens(machines.version(), rows.clone(), now);
     let unread = unread_notifications(live);
-    let launch = live.launcher_at(LaunchPlacement::Home);
-    let inputs = view.launch_inputs();
     let buttons = &kept.buttons;
     buttons.borrow_mut().redraw();
 
@@ -525,7 +523,7 @@ fn render_home(
                         cx,
                     ))
                 })
-                .when(launch.is_none(), |b| {
+                .when(!live.launcher_at(LaunchPlacement::Home), |b| {
                     let focus = buttons.borrow_mut().button(HEADER, "launch".into(), cx);
                     b.child(focusable_button(
                         div()
@@ -879,24 +877,8 @@ fn render_home(
                 .flex_col()
                 .gap_4()
                 .child(header)
-                .children(launch.map(|launch| {
-                    launcher::render_home(
-                        live,
-                        launch,
-                        inputs,
-                        Some(&root.dialog_focus),
-                        &root.parts.screen_motion,
-                        root.sidebar.window_width,
-                        cx,
-                    )
-                    .into_any_element()
-                }))
-                // Kept under a dialog, with its own fields: drawn as it was, reached by nothing.
-                .children(live.home_kept.as_ref().filter(|_| launch.is_none()).map(|kept| {
-                    let width = root.sidebar.window_width;
-                    launcher::render_home(live, kept, inputs, None, &root.parts.screen_motion, width, cx)
-                        .into_any_element()
-                }))
+                // Under a dialog too, as it was.
+                .children(live.launch_open.home.then(|| root.launch.home.clone()))
                 .child(grid),
         )
         .scrollbars()

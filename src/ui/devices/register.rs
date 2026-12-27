@@ -104,7 +104,8 @@ impl Root {
 
     /// A section's 「＋」: the registration opens on `tab`, and a code is issued.
     pub(in crate::ui) fn open_device_register(&mut self, tab: RegisterTab, window: &Window, cx: &mut Context<Self>) {
-        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy() && matches!(live.link, Link::Online)) {
+        if !matches!(&self.screen, Screen::Connected(live) if !live.modal_busy(cx) && matches!(live.link, Link::Online))
+        {
             return;
         }
         // Closed, it gives the focus back to the 「＋」 it was opened from (`lib/focus-back.ts`).

@@ -12,9 +12,10 @@ use gpui::{
 };
 use serde_json::json;
 
-use super::super::LaunchPlacement;
+use super::super::input::TextInput;
 use super::super::parts::{drawn, window_for_test};
 use super::super::tests::root_for_test;
+use super::super::{LAUNCH_FIELDS, Route};
 use super::*;
 
 /// The launch form in its dialog over the session s1, on m1, whose folders are /a and /b, with a folder to type in and
@@ -183,6 +184,45 @@ fn scrolling_the_dialog_draws_only_its_form_and_it_stays_scrolled(app: &mut Test
         header.top() - px(30.),
         "the window's state drawn again"
     );
+}
+
+// 完了の条件 2: what the form waits for turns, and a frame of it draws its layer alone.
+#[gpui::test]
+fn a_frame_of_what_turns_in_the_dialog_draws_neither_its_form_nor_the_rest(app: &mut TestAppContext) {
+    let (root, cx) = dialog(app);
+    root.update(cx, |root, cx| {
+        root.change_launcher(cx, |launcher| launcher.working = Some((Tool::Clone, "clone".into())));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let (layer, form) = root.read_with(cx, |root, _| {
+        (root.parts.over_launch.clone(), root.launch.dialog.entity_id())
+    });
+    assert!(layer.read_with(cx, |layer, _| layer.drew()) > 0, "something turns");
+    let (form_drawn, layer_drawn) = (drawn::times(form), drawn::times(layer.entity_id()));
+    let rest = drawn_by(&root, cx, |cx| cx.update(|_, cx| cx.notify(layer.entity_id())));
+    assert_eq!(rest, (0, 0));
+    assert_eq!(drawn::times(layer.entity_id()), layer_drawn + 1);
+    assert_eq!(drawn::times(form), form_drawn);
+}
+
+// The home's form, and the dialog's over it, are two: what is typed in one is not in the other.
+#[gpui::test]
+fn the_dialog_s_form_and_the_home_s_under_it_keep_their_own(app: &mut TestAppContext) {
+    let (root, cx) = dialog(app);
+    root.update(cx, |root, cx| {
+        root.close_modal(cx);
+        root.go(Route::Home, cx);
+        root.new_session(LaunchPlacement::Home, cx);
+        root.set_value(LAUNCH_NAME, "ホームから", cx);
+        root.new_session(LaunchPlacement::Modal, cx);
+    });
+    redraw(&root, cx);
+    assert_eq!(value(&root, cx, LAUNCH_NAME), "");
+    at(cx, "home-header");
+    root.update(cx, |root, cx| root.close_modal(cx));
+    redraw(&root, cx);
+    assert_eq!(value(&root, cx, LAUNCH_NAME), "ホームから");
 }
 
 // 完了の条件 2.

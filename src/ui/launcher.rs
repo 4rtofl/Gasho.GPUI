@@ -9,7 +9,6 @@
 
 use crate::ui::theme::{AMBER, AMBER_100, AMBER_200, HIGHLIGHT, alpha, rgb, soft, well};
 use std::borrow::Cow;
-use std::ops::Index;
 use std::rc::Rc;
 
 use gasho_gpui::folders::{
@@ -17,7 +16,7 @@ use gasho_gpui::folders::{
 };
 use gasho_gpui::i18n::{self, FluentValue};
 use gasho_gpui::launch::{LaunchFlow, account_choices, agent_choices, launch_account, offers_agent_choice};
-use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, Machines, agent_name};
+use gasho_gpui::state::{AgentAccount, CLAUDE, CODEX, ClientToHub, CommandResult, MachineInfo, agent_name};
 use gasho_gpui::usage::{account_usage_line, now_ms};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Font, FontWeight, SharedString, Stateful, StyledText, TextRun,
@@ -33,20 +32,19 @@ use super::dialogs::{
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::info_tip::info_tip_at;
-use super::input::TextInput;
 use super::select::{OnPick, SelectOption, select};
 use super::theme::*;
-use super::{
-    CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_FIELDS, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus,
-    Tool, trial,
-};
+use super::{CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Live, Root, Screen, ScrollFocus, trial};
 
 #[cfg(feature = "canary")]
 pub(super) mod orchestration;
 #[cfg(all(test, target_os = "linux"))]
 mod orchestration_tests;
+mod view;
 #[cfg(all(test, target_os = "linux"))]
 mod view_tests;
+
+pub(super) use view::{LaunchFormView, LaunchForms, LaunchOpen, LaunchPlacement, Launcher, Tool};
 
 /// The name of the folder field, by its id.
 const FOLDER_LABEL: &str = "common-folder";
@@ -91,23 +89,9 @@ pub(super) fn picked_folder(launcher: &Launcher, machine: &MachineInfo) -> Optio
     }
 }
 
-/// The fields of a launch form, by their places in [`Root::inputs`]: the home's form has its own, and the dialog the
-/// window's.
-#[derive(Clone, Copy)]
-pub(super) struct LaunchInputs<'a>(pub(super) [&'a Entity<TextInput>; LAUNCH_FIELDS.len()]);
-
-impl Index<usize> for LaunchInputs<'_> {
-    type Output = Entity<TextInput>;
-
-    fn index(&self, field: usize) -> &Entity<TextInput> {
-        let at = LAUNCH_FIELDS.iter().position(|&index| index == field);
-        self.0[at.expect("a field of a launch form")]
-    }
-}
-
 /// The folder the session starts in: the one picked, or the one typed in (gasho-web's `cwd`).
-pub(super) fn launch_cwd(launcher: &Launcher, machine: &MachineInfo, inputs: LaunchInputs, cx: &App) -> String {
-    picked_folder(launcher, machine).unwrap_or_else(|| inputs[FOLDER].read(cx).text().trim().to_owned())
+pub(super) fn launch_cwd(view: &LaunchFormView, machine: &MachineInfo, cx: &App) -> String {
+    picked_folder(&view.form, machine).unwrap_or_else(|| view.fields[FOLDER].read(cx).text().trim().to_owned())
 }
 
 /// The tool open under the folder, while it can be used: a folder is picked and the working server can make one.
@@ -125,12 +109,8 @@ fn trust_asked<'a>(launcher: &'a Launcher, machine: &MachineInfo) -> Option<(&'a
     }
 }
 
-pub(super) fn visible_fields(
-    live: &Live,
-    launcher: &Launcher,
-    inputs: LaunchInputs,
-    cx: &gpui::App,
-) -> &'static [usize] {
+pub(super) fn visible_fields(live: &Live, view: &LaunchFormView, cx: &App) -> &'static [usize] {
+    let launcher = &view.form;
     let Some(machine) = selected_machine(live, launcher) else {
         return &[];
     };
@@ -138,7 +118,7 @@ pub(super) fn visible_fields(
         return &[];
     }
     let typed = picked_folder(launcher, machine).is_none();
-    let cwd = launch_cwd(launcher, machine, inputs, cx);
+    let cwd = launch_cwd(view, machine, cx);
     match (typed, open_tool(launcher, machine, &cwd)) {
         (false, None) => &[LAUNCH_NAME],
         (true, None) => &[LAUNCH_NAME, FOLDER],
@@ -151,7 +131,8 @@ pub(super) fn visible_fields(
 
 /// What Tab goes through in the form, in the order gasho-web's shows them, each with whether it can be used now (a
 /// disabled control is passed over).
-pub(super) fn stops(live: &Live, launcher: &Launcher, inputs: LaunchInputs, cx: &App) -> Vec<(Stop, bool)> {
+pub(super) fn stops(live: &Live, view: &LaunchFormView, cx: &App) -> Vec<(Stop, bool)> {
+    let (launcher, inputs) = (&view.form, &view.fields);
     let control = |c: Control, usable: bool| (Stop::Control(c), usable);
     let busy = launcher.busy();
     let mut stops = vec![control(Control::Close, !busy)];
@@ -180,7 +161,7 @@ pub(super) fn stops(live: &Live, launcher: &Launcher, inputs: LaunchInputs, cx: 
     if picked.is_none() {
         stops.push((Stop::Field(FOLDER), !busy));
     }
-    let cwd = launch_cwd(launcher, machine, inputs, cx);
+    let cwd = launch_cwd(view, machine, cx);
     if can_make(machine) {
         stops.push(control(Control::ToolFolder, !cwd.is_empty() && !busy));
         stops.push(control(Control::ToolClone, !cwd.is_empty() && !busy));
@@ -224,47 +205,28 @@ pub(super) fn name_placeholder(machine: &MachineInfo, agent: &str) -> Cow<'stati
     })
 }
 
-/// The form as a dialog: what moves in it is laid out over `layer`, the dialogs' layer.
-pub fn render(
-    live: &Live,
-    launcher: &Launcher,
-    inputs: LaunchInputs,
-    focus: &DialogFocus,
-    layer: &Slots,
-    window_width: f32,
-    cx: &Context<Root>,
-) -> AnyElement {
-    let drawn = Drawn::new(Some(focus), launcher, window_width, cx);
-    modal(
-        "launcher",
-        576.,
-        content(live, launcher, inputs, true, layer, drawn),
-        None,
-        cx,
-    )
-}
-
-/// The form on the home: what moves in it is laid out over `layer`, the screen's layer. `focus` is none while it is kept
-/// under a dialog, where nothing of it is reached.
-pub(super) fn render_home(
-    live: &Live,
-    launcher: &Launcher,
-    inputs: LaunchInputs,
-    focus: Option<&DialogFocus>,
-    layer: &Slots,
-    window_width: f32,
-    cx: &Context<Root>,
-) -> impl IntoElement {
-    let drawn = Drawn::new(focus, launcher, window_width, cx);
-    div()
-        .id("home-launch-panel")
-        .p_4()
-        .rounded(px(RADIUS_2XL))
-        .border_1()
-        .border_color(border())
-        .bg(alpha(SURFACE(), 0x80))
-        .tw_text_sm()
-        .child(content(live, launcher, inputs, false, layer, drawn))
+/// The form `view`: as a dialog, or on the home. Under a dialog, the home's is drawn as it was, reached by nothing.
+fn render(root: &Root, live: &Live, view: &LaunchFormView, cx: &Context<Root>) -> AnyElement {
+    let placement = view.form.placement;
+    let focus = live.launcher_at(placement).then_some(&root.dialog_focus);
+    let drawn = Drawn::new(focus, &view.form, root.sidebar.window_width, cx);
+    match placement {
+        LaunchPlacement::Modal => {
+            root.parts.launch_motion.clear();
+            let form = content(live, view, &root.parts.launch_motion, drawn);
+            modal("launcher", 576., form, None, cx)
+        }
+        LaunchPlacement::Home => div()
+            .id("home-launch-panel")
+            .p_4()
+            .rounded(px(RADIUS_2XL))
+            .border_1()
+            .border_color(border())
+            .bg(alpha(SURFACE(), 0x80))
+            .tw_text_sm()
+            .child(content(live, view, &root.parts.screen_motion, drawn))
+            .into_any_element(),
+    }
 }
 
 /// What the form is drawn with.
@@ -310,18 +272,13 @@ impl Drawn<'_> {
     }
 }
 
-fn content(
-    live: &Live,
-    launcher: &Launcher,
-    inputs: LaunchInputs,
-    dialog: bool,
-    layer: &Slots,
-    drawn: Drawn,
-) -> gpui::Div {
+/// What moves in it is laid out over `layer`.
+fn content(live: &Live, view: &LaunchFormView, layer: &Slots, drawn: Drawn) -> Div {
+    let launcher = &view.form;
     let candidates = candidates(live);
     // gasho-web's home form `text-sm font-medium`; the dialog's `text-base font-semibold tracking-tight`.
     let title = div().child(i18n::text("clone-launch-title")).map(|b| {
-        if dialog {
+        if launcher.placement == LaunchPlacement::Modal {
             b.tw_text_base().font_weight(FontWeight::SEMIBOLD)
         } else {
             b.tw_text_sm().font_weight(FontWeight::MEDIUM)
@@ -344,16 +301,7 @@ fn content(
             .into_any_element(),
         Some(machine) => match &launcher.started {
             Some((_, _, warning)) => render_started(warning.clone(), &drawn),
-            None => render_form(
-                &live.machines,
-                machine,
-                &candidates,
-                launcher,
-                inputs,
-                live,
-                layer,
-                &drawn,
-            ),
+            None => render_form(live, machine, &candidates, view, layer, &drawn),
         },
     };
     div().flex().flex_col().gap_4().child(header).child(body)
@@ -417,23 +365,21 @@ fn render_started(warning: SharedString, drawn: &Drawn) -> AnyElement {
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_form(
-    machines: &Machines,
+    live: &Live,
     machine: &MachineInfo,
     candidates: &[&MachineInfo],
-    launcher: &Launcher,
-    inputs: LaunchInputs,
-    live: &Live,
+    view: &LaunchFormView,
     layer: &Slots,
     drawn: &Drawn,
 ) -> AnyElement {
+    let (launcher, inputs) = (&view.form, &view.fields);
     let cx = drawn.cx;
     let busy = drawn.busy;
     let agent = launcher.effective_agent(machine, live);
     let can_make = can_make(machine);
     let picked = picked_folder(launcher, machine);
-    let cwd = launch_cwd(launcher, machine, inputs, cx);
+    let cwd = launch_cwd(view, machine, cx);
     let choices = folder_choices(&machine.folders, &launcher.made_on(&machine.id), can_make);
     let composing = [FOLDER, LAUNCH_NAME, FOLDER_NAME, CLONE_REPO, CLONE_AS]
         .iter()
@@ -511,7 +457,13 @@ fn render_form(
         let usage = |account: &AgentAccount| {
             machine
                 .can_read_account_usage
-                .then(|| account_usage_line(machines.usage_of(&machine.id, agent, Some(&account.id)), agent, now))
+                .then(|| {
+                    account_usage_line(
+                        live.machines.usage_of(&machine.id, agent, Some(&account.id)),
+                        agent,
+                        now,
+                    )
+                })
                 .flatten()
         };
         let selected = accounts
@@ -959,62 +911,66 @@ fn account_label(account: &AgentAccount, usage: Option<String>) -> String {
 /// The launcher's tools: a folder made, or a repository cloned, inside the folder picked.
 impl Root {
     fn pick_launch_agent(&mut self, agent: &'static str, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &mut self.screen else {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let Some(launcher) = live.launcher.as_ref().filter(|l| !l.busy()) else {
-            return;
-        };
-        if !selected_machine(live, launcher).is_some_and(|machine| machine.usable(agent)) {
+        let usable = live.launcher(cx).is_some_and(|launcher| {
+            !launcher.busy() && selected_machine(live, launcher).is_some_and(|machine| machine.usable(agent))
+        });
+        if !usable {
             return;
         }
-        if let Some(launcher) = &mut live.launcher {
+        live.change_launcher(cx, |launcher| {
             launcher.agent = Some(agent);
             // Accounts are the agent's own: another agent starts with its default.
             launcher.account = None;
             launcher.flow.cancel();
             launcher.error = None;
-            cx.notify();
-        }
+        });
+        cx.notify();
     }
 
     fn pick_launch_account(&mut self, account: &str, cx: &mut Context<Self>) {
-        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy()) else {
+        if !self.launcher_free(cx) {
             return;
-        };
-        launcher.account = Some(account.to_owned());
-        launcher.error = None;
+        }
+        self.change_launcher(cx, |launcher| {
+            launcher.account = Some(account.to_owned());
+            launcher.error = None;
+        });
         cx.notify();
     }
 
     /// Picks a folder of the list, or `None` to type one in: Claude Code's question for another folder goes, and
     /// 「起動する」 is back (gasho-web's `onChange`).
     pub(super) fn pick_launch_folder(&mut self, folder: Option<String>, cx: &mut Context<Self>) {
-        let Screen::Connected(live) = &mut self.screen else {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
-        let Some(launcher) = live.launcher.as_ref().filter(|l| !l.busy()) else {
+        let Some(launcher) = live.launcher(cx).filter(|l| !l.busy()) else {
             return;
         };
         let Some(machine) = selected_machine(live, launcher).map(|m| m.id.clone()) else {
             return;
         };
-        if let Some(launcher) = &mut live.launcher {
+        live.change_launcher(cx, |launcher| {
             launcher.folder = (machine, folder);
             launcher.flow.cancel();
             launcher.error = None;
-        }
+        });
         cx.notify();
     }
 
     fn toggle_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(launcher) = self.launcher_mut().filter(|l| !l.busy()) else {
+        if !self.launcher_free(cx) {
             return;
-        };
-        launcher.tool = (launcher.tool != Some(tool)).then_some(tool);
-        launcher.tool_error = None;
-        let open = launcher.tool;
-        match open {
+        }
+        let open = self.change_launcher(cx, |launcher| {
+            launcher.tool = (launcher.tool != Some(tool)).then_some(tool);
+            launcher.tool_error = None;
+            launcher.tool
+        });
+        match open.flatten() {
             Some(Tool::Folder) => window.focus(&self.focus(FOLDER_NAME, cx), cx),
             Some(Tool::Clone) => window.focus(&self.focus(CLONE_REPO, cx), cx),
             None => {}
@@ -1024,9 +980,7 @@ impl Root {
 
     /// Picks a folder a clone made, closing the tool: left open, it would clone into the repository just picked.
     fn pick_made(&mut self, path: &str, cx: &mut Context<Self>) {
-        if let Some(launcher) = self.launcher_mut() {
-            launcher.tool = None;
-        }
+        self.change_launcher(cx, |launcher| launcher.tool = None);
         self.pick_launch_folder(Some(path.to_owned()), cx);
     }
 
@@ -1035,12 +989,9 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        let launcher = live.launcher.as_ref()?;
-        let machine = selected_machine(live, launcher)?;
-        Some((
-            machine.id.clone(),
-            launch_cwd(launcher, machine, self.launch_inputs(cx), cx),
-        ))
+        let view = live.launch_form()?.read(cx);
+        let machine = selected_machine(live, &view.form)?;
+        Some((machine.id.clone(), launch_cwd(view, machine, cx)))
     }
 
     /// Sends a tool's command for the folder picked: the `requestId`, once sent.
@@ -1054,36 +1005,32 @@ impl Root {
             return;
         };
         let request_id = self.request_id();
-        let Screen::Connected(live) = &mut self.screen else {
+        let Screen::Connected(live) = &self.screen else {
             return;
         };
         let sent = live.send(&build(request_id.clone(), machine, parent));
-        let Some(launcher) = &mut live.launcher else {
-            return;
-        };
-        launcher.made_notice = None;
-        match sent {
-            Ok(()) => {
-                launcher.working = Some((tool, request_id));
-                launcher.tool_error = None;
+        live.change_launcher(cx, |launcher| {
+            launcher.made_notice = None;
+            match sent {
+                Ok(()) => {
+                    launcher.working = Some((tool, request_id));
+                    launcher.tool_error = None;
+                }
+                Err(e) => launcher.tool_error = Some(e.to_string().into()),
             }
-            Err(e) => launcher.tool_error = Some(e.to_string().into()),
-        }
+        });
         cx.notify();
     }
 
     /// Whether the tool can be sent now: nothing waits, the IME is not converting, and a folder is picked.
-    fn tool_ready(&mut self, fields: &[usize], cx: &mut Context<Self>) -> bool {
-        if self.composing(fields, cx) || self.launcher_cwd(cx).is_none_or(|(_, cwd)| cwd.is_empty()) {
-            return false;
-        }
-        self.launcher_mut().is_some_and(|l| !l.busy())
+    fn tool_ready(&self, fields: &[usize], cx: &App) -> bool {
+        !self.composing(fields, cx)
+            && self.launcher_cwd(cx).is_some_and(|(_, cwd)| !cwd.is_empty())
+            && self.launcher_free(cx)
     }
 
     fn tool_problem(&mut self, problem: &str, cx: &mut Context<Self>) {
-        if let Some(launcher) = self.launcher_mut() {
-            launcher.tool_error = Some(problem.to_owned().into());
-        }
+        self.change_launcher(cx, |launcher| launcher.tool_error = Some(problem.to_owned().into()));
         cx.notify();
     }
 
@@ -1136,48 +1083,64 @@ impl Root {
         );
     }
 
-    /// What the answer to a tool changes: a folder made is picked at once; a clone is offered to pick.
+    /// The answer to a tool of the form that is used now.
     pub(super) fn tool_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        let machine = self.launcher_cwd(cx).map(|(machine, _)| machine);
-        let Some(launcher) = self.launcher_mut() else {
-            return;
+        if let Screen::Connected(live) = &self.screen
+            && let Some(form) = live.launch_form()
+        {
+            tool_answered(live, form, request_id, result, cx);
+        }
+    }
+}
+
+/// What the answer to a tool of `form` changes in it: a folder made is picked at once; a clone is offered to pick.
+pub(super) fn tool_answered(
+    live: &Live,
+    form: &Entity<LaunchFormView>,
+    request_id: &str,
+    result: &CommandResult,
+    cx: &mut Context<Root>,
+) {
+    let machine = selected_machine(live, &form.read(cx).form).map(|machine| machine.id.clone());
+    let answered = form.update(cx, |view, cx| {
+        let LaunchFormView { form, fields, .. } = view;
+        let Some((tool, _)) = form.working.take_if(|(_, id)| id == request_id) else {
+            return false;
         };
-        let Some((tool, _)) = launcher.working.take_if(|(_, r)| r == request_id) else {
-            return;
-        };
-        let path = result.path.clone().filter(|_| result.ok);
-        let Some(path) = path else {
+        cx.notify();
+        let Some(path) = result.path.clone().filter(|_| result.ok) else {
             let otherwise = i18n::text(match tool {
                 Tool::Folder => "clone-launch-not-made",
                 Tool::Clone => "clone-failed-unknown",
             });
-            let said = result.error.as_deref().unwrap_or(&otherwise);
-            launcher.tool_error = Some(said.to_owned().into());
-            cx.notify();
-            return;
+            form.tool_error = Some(result.error.as_deref().unwrap_or(&otherwise).to_owned().into());
+            return true;
         };
-        let machine = machine.unwrap_or_else(|| launcher.machine.clone());
-        launcher.made.push((machine.clone(), path.clone()));
-        match tool {
+        let machine = machine.unwrap_or_else(|| form.machine.clone());
+        form.made.push((machine.clone(), path.clone()));
+        let done: &[usize] = match tool {
             Tool::Folder => {
                 // The new folder is where the next clone goes and where the session starts.
-                launcher.tool = None;
-                launcher.flow.cancel();
-                launcher.folder = (machine, Some(path.clone()));
-                launcher.made_notice = Some((i18n::text("clone-launch-made").into(), path, false));
-                self.set_value(FOLDER_NAME, "", cx);
+                form.tool = None;
+                form.flow.cancel();
+                form.folder = (machine, Some(path.clone()));
+                form.made_notice = Some((i18n::text("clone-launch-made").into(), path, false));
+                &[FOLDER_NAME]
             }
             Tool::Clone => {
                 // The folder picked stays, so that more repositories can be cloned next to this one.
-                let repo = self.value(CLONE_REPO, cx);
-                if let Some(launcher) = self.launcher_mut() {
-                    let cloned = i18n::text_with("clone-launch-cloned", [("repo", repo.into())]);
-                    launcher.made_notice = Some((cloned.into(), path, true));
-                }
-                self.set_value(CLONE_REPO, "", cx);
-                self.set_value(CLONE_AS, "", cx);
+                let repo = fields[CLONE_REPO].read(cx).text().trim();
+                let cloned = i18n::text_with("clone-launch-cloned", [("repo", repo.into())]);
+                form.made_notice = Some((cloned.into(), path, true));
+                &[CLONE_REPO, CLONE_AS]
             }
+        };
+        for &index in done {
+            fields[index].update(cx, |field, cx| field.set_text("", cx));
         }
+        true
+    });
+    if answered {
         cx.notify();
     }
 }
@@ -1338,16 +1301,17 @@ mod window_tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("clone-here").is_some(), "the tool is open");
         root.update(cx, |root, cx| {
-            let launcher = root.launcher_mut().unwrap();
-            launcher.account = Some("work".into());
-            launcher.flow = LaunchFlow::NeedsTrust {
-                launch: Launch::at("m1", "/b"),
-                warnings: vec![],
-            };
-            launcher.error = Some("起動できない理由".into());
-            launcher.tool_error = Some("clone できない理由".into());
-            launcher.made = vec![("m1".into(), "/b/made".into())];
-            launcher.made_notice = Some(("clone しました".into(), "/b/made".into(), true));
+            root.change_launcher(cx, |launcher| {
+                launcher.account = Some("work".into());
+                launcher.flow = LaunchFlow::NeedsTrust {
+                    launch: Launch::at("m1", "/b"),
+                    warnings: vec![],
+                };
+                launcher.error = Some("起動できない理由".into());
+                launcher.tool_error = Some("clone できない理由".into());
+                launcher.made = vec![("m1".into(), "/b/made".into())];
+                launcher.made_notice = Some(("clone しました".into(), "/b/made".into(), true));
+            });
             root.launcher_machine("m2", cx);
         });
         cx.run_until_parked();
@@ -1363,7 +1327,7 @@ mod window_tests {
                 Some(("m2".into(), "/c".into())),
                 "its first folder"
             );
-            let launcher = root.launcher_mut().unwrap();
+            let launcher = root.launcher(cx).unwrap();
             assert_eq!((launcher.agent, launcher.account.as_ref()), (None, None));
             assert_eq!(launcher.flow, LaunchFlow::Idle);
             assert_eq!((&launcher.error, &launcher.tool_error), (&None, &None));
@@ -1383,7 +1347,7 @@ mod window_tests {
             let mut app = TestAppContext::single();
             let (root, cx) = form_of_two(&mut app);
             root.update(cx, |root, cx| {
-                let mut refused = |root: &mut Root, id: &str| {
+                let refused = |root: &mut Root, id: &str, cx: &mut Context<Root>| {
                     root.ws_event(
                         hub_event(json!({
                             "type": "command.result", "requestId": id, "machine": "m1",
@@ -1392,18 +1356,17 @@ mod window_tests {
                         cx,
                     )
                 };
-                let launcher = root.launcher_mut().unwrap();
-                launcher.flow.sent(Launch::at("m1", "/a"), "launch".into(), false);
-                refused(root, "launch");
-                let said = root.launcher_mut().unwrap().error.take();
+                root.change_launcher(cx, |l| l.flow.sent(Launch::at("m1", "/a"), "launch".into(), false));
+                refused(root, "launch", cx);
+                let said = root.change_launcher(cx, |l| l.error.take()).flatten();
                 assert_eq!(said.as_deref(), Some(error.unwrap_or("起動できませんでした。")));
                 for (tool, otherwise) in [
                     (Tool::Folder, "フォルダーを作れませんでした。"),
                     (Tool::Clone, "clone できませんでした。"),
                 ] {
-                    root.launcher_mut().unwrap().working = Some((tool, "tool".into()));
-                    refused(root, "tool");
-                    let said = root.launcher_mut().unwrap().tool_error.take();
+                    root.change_launcher(cx, |l| l.working = Some((tool, "tool".into())));
+                    refused(root, "tool", cx);
+                    let said = root.change_launcher(cx, |l| l.tool_error.take()).flatten();
                     assert_eq!(said.as_deref(), Some(error.unwrap_or(otherwise)), "{tool:?}");
                 }
             });
@@ -1425,14 +1388,15 @@ mod window_tests {
                 .expect_err("no gasho-hub in a test")
                 .to_string();
             root.launch(cx);
-            let launcher = root.launcher_mut().unwrap();
-            assert_eq!(launcher.error.take().as_deref(), Some(why.as_str()));
-            launcher.flow = LaunchFlow::NeedsTrust {
-                launch,
-                warnings: vec![],
-            };
+            root.change_launcher(cx, |launcher| {
+                assert_eq!(launcher.error.take().as_deref(), Some(why.as_str()));
+                launcher.flow = LaunchFlow::NeedsTrust {
+                    launch,
+                    warnings: vec![],
+                };
+            });
             root.trust_launch(cx);
-            assert_eq!(root.launcher_mut().unwrap().error.as_deref(), Some(why.as_str()));
+            assert_eq!(root.launcher(cx).unwrap().error.as_deref(), Some(why.as_str()));
         });
     }
 }

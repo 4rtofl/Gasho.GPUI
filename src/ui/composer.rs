@@ -4068,7 +4068,7 @@ mod chat_box_tests {
     fn a_wake_the_connection_was_lost_in_is_said_in_the_note_over_the_box() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 set_session(
                     root,
                     &json!({"hibernation": "hibernated", "resumeError": "起動できません"}),
@@ -4077,7 +4077,7 @@ mod chat_box_tests {
                     unreachable!("the tests' window is connected")
                 };
                 live.detail.as_mut().expect("the session is open").waking = Some("r1".into());
-                live.connection_lost();
+                live.connection_lost(cx);
                 let (machine, session) = live.open_session().expect("the session is open");
                 let detail = live.detail.as_ref().expect("the session is open");
                 assert_eq!(detail.waking, None, "no answer comes");

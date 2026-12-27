@@ -112,7 +112,7 @@ fn the_form_has_the_switch_off_only_where_gasho_daemon_takes_orchestration() {
     let mut app = TestAppContext::single();
     let (root, cx) = form(&mut app, &url);
     let on = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.update(cx, |root, _| root.launcher_mut().unwrap().orchestration.on)
+        root.read_with(cx, |root, cx| root.launcher(cx).unwrap().orchestration.on)
     };
     assert!(cx.debug_bounds(SWITCH).is_some());
     assert!(!on(&root, cx));
@@ -251,7 +251,7 @@ fn trusting_the_folder_keeps_orchestration_and_the_model_and_changing_them_takes
 
     refused(&root, cx, &id);
     let asked = |root: &Entity<Root>, cx: &mut VisualTestContext| {
-        root.update(cx, |root, _| root.launcher_mut().unwrap().flow.to_trust().is_some())
+        root.read_with(cx, |root, cx| root.launcher(cx).unwrap().flow.to_trust().is_some())
     };
     let (_, id) = launched(&root, cx, &next);
     answered(&root, cx, &id, asks.clone());
@@ -420,12 +420,12 @@ fn orchestration_in_the_menu_of_a_plus_opens_the_form_there_with_it_on_and_start
         root.update(cx, |root, cx| connect_for_test(root, &url, cx));
         right_press(&root, cx, plus);
         press(&root, cx, IN_MENU);
-        root.read_with(cx, |root, _| {
+        root.read_with(cx, |root, cx| {
             assert!(root.menu.is_none());
             let Screen::Connected(live) = &root.screen else {
                 unreachable!("the tests' window is connected")
             };
-            let launcher = live.launcher.as_ref().expect("the form is open");
+            let launcher = live.launcher(cx).expect("the form is open");
             assert!(launcher.orchestration.on && launcher.placement == LaunchPlacement::Modal);
             assert!(!launcher.busy() && !live.tab_launching() && live.heading_launch.is_none());
         });

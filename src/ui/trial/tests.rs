@@ -242,7 +242,7 @@ fn after_key(root: &Entity<Root>, cx: &mut VisualTestContext, key: &str) -> (Rou
         let Screen::Connected(live) = &root.screen else {
             unreachable!("the tests' window is connected")
         };
-        (live.route.clone(), live.launcher_at(LaunchPlacement::Modal).is_some())
+        (live.route.clone(), live.launcher_at(LaunchPlacement::Modal))
     })
 }
 

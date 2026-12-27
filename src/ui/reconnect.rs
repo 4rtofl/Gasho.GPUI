@@ -417,7 +417,7 @@ mod tests {
     #[gpui::test]
     fn every_wait_the_connection_was_lost_in_says_so_in_the_same_words(app: &mut TestAppContext) {
         let root = app.new(|cx| root_for_test("m1", "s1", cx));
-        root.update(app, |root, _| {
+        root.update(app, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!("the tests' window is connected")
             };
@@ -430,14 +430,15 @@ mod tests {
             };
             let mut launcher = Launcher::new("m1", LaunchPlacement::Modal);
             launcher.working = Some((Tool::Folder, "r4".into()));
-            live.launcher = Some(launcher);
-            live.connection_lost();
+            live.open_launcher(launcher, "", cx);
+            live.connection_lost(cx);
+            let folder = live.launcher(cx).expect("it stays open").error.clone();
             let detail = live.detail.as_mut().expect("the session is open");
             for (name, error) in [
                 ("interrupt", &detail.error),
                 ("history", &detail.history.error),
                 ("resume", &live.worktree_history.error),
-                ("folder", &live.launcher.as_ref().expect("it stays open").error),
+                ("folder", &folder),
             ] {
                 assert_eq!(error.as_deref(), Some(&*result_lost()), "{name}");
             }

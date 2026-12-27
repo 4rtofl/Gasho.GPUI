@@ -2,18 +2,13 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The home as a view of its own, as the 端末 screen is ([`super::super::devices::DevicesView`]): it keeps its tiles,
-//! what its notifications have and the fields of its form, and is drawn from gpui's cache where [`Root`] lays it out.
-//! The form itself is `Live::launcher`, one with the dialog's, and so [`Root`]'s.
+//! The home as a view of its own, as the 端末 screen is ([`super::super::devices::DevicesView`]): it keeps its tiles
+//! and what its notifications have, and is drawn from gpui's cache where [`Root`] lays it out. Its launch form is a view
+//! of its own in it ([`super::super::launcher::LaunchFormView`]).
 
-use gpui::{AnyElement, App, Context, Empty, Entity, Render, ScrollHandle, WeakEntity, Window, prelude::*};
+use gpui::{AnyElement, App, Context, Empty, Render, ScrollHandle, WeakEntity, Window, prelude::*};
 
-use super::super::input::TextInput;
-use super::super::launcher::LaunchInputs;
-use super::super::parts::Parts;
-use super::super::{
-    LAUNCH_FIELDS, LaunchPlacement, Root, Screen, launch_field, sync_launch_placeholders, window_controls,
-};
+use super::super::{Root, Screen, parts::Parts, window_controls};
 use super::{Notifications, TileOrder};
 
 pub(in crate::ui) struct HomeView {
@@ -21,8 +16,6 @@ pub(in crate::ui) struct HomeView {
     pub(in crate::ui) tiles: TileOrder,
     pub(in crate::ui) notifications: Notifications,
     pub(in crate::ui) scroll: ScrollHandle,
-    /// The fields of the home's form, in the order of [`LAUNCH_FIELDS`].
-    pub(in crate::ui) launch: [Entity<TextInput>; LAUNCH_FIELDS.len()],
 }
 
 impl HomeView {
@@ -32,12 +25,7 @@ impl HomeView {
             tiles,
             notifications: Notifications::new(cx),
             scroll: ScrollHandle::new(),
-            launch: LAUNCH_FIELDS.map(|index| cx.new(|cx| launch_field(index, cx))),
         }
-    }
-
-    pub(super) fn launch_inputs(&self) -> LaunchInputs<'_> {
-        LaunchInputs(self.launch.each_ref())
     }
 
     /// Before the home is drawn: the tile dragged follows the pointer again.
@@ -72,10 +60,6 @@ fn draw(root: &Root, view: &HomeView, window: &mut Window, cx: &mut Context<Root
         return Empty.into_any_element();
     };
     root.parts.screen_drawn();
-    // Here too, as what is typed in the form draws the home alone.
-    if let Some(form) = live.launcher_at(LaunchPlacement::Home).or(live.home_kept.as_ref()) {
-        sync_launch_placeholders(live, Some(form), view.launch_inputs(), cx);
-    }
     Parts::dragged_by_its_top(super::render_home(live, root, view, window, cx))
 }
 
@@ -91,12 +75,5 @@ impl Root {
             cx.notify();
             change(home)
         })
-    }
-
-    /// Until a field of the home's form is touched, on a device used by touch, the keyboard is not up for it.
-    pub(in crate::ui) fn home_untouched(&self, cx: &mut App) {
-        for field in self.home.read(cx).launch.clone() {
-            field.update(cx, |input, _| input.set_touched(false));
-        }
     }
 }

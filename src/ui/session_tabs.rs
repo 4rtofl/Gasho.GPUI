@@ -2665,7 +2665,7 @@ mod history {
             root.launch_in_worktree_as(None, None, cx);
             assert_eq!(live(root).tab_launch_error.as_deref(), why);
             root.launch_in(&worktree::key("m1", "/app"), None, None, cx);
-            let launcher = live(root).launcher.as_ref().expect("the launch form");
+            let launcher = root.launcher(cx).expect("the launch form");
             assert_eq!(launcher.error.as_deref(), why);
         });
     }

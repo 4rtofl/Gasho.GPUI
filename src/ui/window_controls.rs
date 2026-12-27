@@ -1320,7 +1320,7 @@ mod window_tests {
         assert!(!told::at(cx, at));
         cx.simulate_click(at, Modifiers::none());
         root.update(cx, |root, _| {
-            assert!(live(root).launcher_at(LaunchPlacement::Home).is_some(), "pressed");
+            assert!(live(root).launcher_at(LaunchPlacement::Home), "pressed");
         });
     }
 

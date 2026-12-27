@@ -170,7 +170,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if live.modal_busy() {
+        if live.modal_busy(cx) {
             return;
         }
         let Some((m, session)) = live.machines.session(machine, session_id) else {

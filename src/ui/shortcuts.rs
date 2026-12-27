@@ -225,7 +225,7 @@ mod tests {
         }
 
         fn launching(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-            root.update(cx, |root, _| live(root).launcher_at(LaunchPlacement::Modal).is_some())
+            root.update(cx, |root, _| live(root).launcher_at(LaunchPlacement::Modal))
         }
 
         #[test]
@@ -261,7 +261,7 @@ mod tests {
             assert_eq!(route(&root, cx), on("s1"));
 
             root.update(cx, |root, cx| {
-                live(root).launcher = None;
+                root.close_launcher(cx);
                 cx.notify();
             });
             in_message_box(&root, cx, "ctrl-,");

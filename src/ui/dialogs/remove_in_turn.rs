@@ -16,7 +16,7 @@ use gasho_gpui::state::{CommandResult, WorktreeChanges, not_connected};
 use gasho_gpui::worktree::is_inside;
 use gpui::Context;
 
-use super::{Dialog, LaunchPlacement, Root, Route, Screen, changes_error, lost, not_removed, shows_removed_worktree};
+use super::{Dialog, Root, Route, Screen, changes_error, lost, not_removed, shows_removed_worktree};
 
 /// How long a removal is waited for: a little longer than the Gasho server waits, the sessions ending, then git deleting
 /// the folder (gasho-web's `REMOVE_WAIT_MS`).
@@ -352,7 +352,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        if live.dialog.is_some() || live.launcher_at(LaunchPlacement::Modal).is_some() {
+        if live.dialog.is_some() || live.launch_open.dialog {
             return;
         }
         let Some(again) = live.remove_in_turn.next_ask() else {
@@ -689,7 +689,7 @@ pub(super) mod tests {
 
                     let live = root.live_mut().unwrap();
                     assert!(live.remove_in_turn.removing(&first));
-                    assert!(!live.modal_busy());
+                    assert!(!live.modal_busy(cx));
                     assert_eq!(
                         menu_actions(live, &Menu::Worktree(first.clone())),
                         [Some(MenuAction::RenameWorktree(first.clone())), None],
