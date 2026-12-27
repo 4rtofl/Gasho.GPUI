@@ -209,6 +209,15 @@ pub(super) fn written_in(
     Some((at..at, made.to_owned()))
 }
 
+/// Writes `value` as the attribute `name` of `node`, a part of `xml`.
+pub(super) fn set(xml: &str, node: Node, name: &str, value: &str) -> (Range<usize>, String) {
+    if let Some(its) = node.attribute_node(name) {
+        return (its.range_value(), value.to_owned());
+    }
+    let at = node.range().start + 1 + prefix(xml, node).len() + node.tag_name().name().len();
+    (at..at, format!(r#" {name}="{value}""#))
+}
+
 /// What is before the name of `node` in the `xml` it is in: 「a:」, most often.
 pub(super) fn prefix<'x>(xml: &'x str, node: Node) -> &'x str {
     let name = &xml[node.range().start + 1..];

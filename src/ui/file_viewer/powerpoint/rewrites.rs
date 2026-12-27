@@ -5,7 +5,7 @@
 //! What rpptx leaves out of a slide without a word, written in the pptx as something that it draws and that looks the
 //! same, or nearly so: most gradients, the picture that a theme has behind its slides, a shape in the fill of that or of
 //! its group, a diagram, a chart, a bullet in a font of symbols, a hyphen that ends no line, the height of a line that a
-//! break leaves empty (`powerpoint.rs`).
+//! break leaves empty (`powerpoint.rs`). What it does not do with the lines of a text is done after it (`texts.rs`).
 
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -17,17 +17,19 @@ use rpptx::OpcPackage;
 
 use super::super::office::LAST_RESORT;
 use super::symbols::{Symbols, is_symbol, of_webdings};
+use super::texts::Texts;
 use super::xml::{
-    Edits, SLIDES, at, child, children, edit, edited, escaped, fill_in, from_theme, is, number, parts_of, prefix, text,
-    written_in,
+    Edits, SLIDES, at, child, children, edit, edited, escaped, fill_in, from_theme, is, number, parts_of, prefix, set,
+    text, written_in,
 };
 use super::{backgrounds, charts, diagrams};
 
 /// The parts besides the slides that tell how things on them look.
 const STYLES: [&str; 3] = [".main+xml", ".theme+xml", ".tableStyles+xml"];
 
-/// Writes all of it in `package`.
-pub(super) fn rewrite(package: &mut OpcPackage) {
+/// Writes all of it in `package`, and gives the texts in it that are to be put right once they are laid out.
+pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
+    let mut texts = Texts::default();
     from_strict(package);
     let slides = parts_of(package, &SLIDES);
     for part in &slides {
@@ -69,6 +71,7 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
                 let texts = texts.filter_map(|its| its.first_child().filter(Node::is_text));
                 texts.filter_map(|its| characters(its, &styles)).collect()
             });
+            edit(package, part, |_, xml, document| texts.marked(xml, document, &styles));
         }
     }
     for part in &decks {
@@ -76,6 +79,7 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
             Edits::from_iter(direction(xml, document))
         });
     }
+    texts
 }
 
 /// What to write in `document`, a part with texts that may have their style from `styles`, for it to look the same.
@@ -313,18 +317,23 @@ fn told<T>(paragraph: Node, styles: &[Document], its: impl Fn(Node) -> Option<T>
                 return of(child(root, "defaultTextStyle"));
             }
             let place = place?;
-            // Those of a master are not called as those of its layouts are.
-            let is_called_so = |other: Node| {
-                let names = other.attribute("idx").zip(place.attribute("idx"));
-                is(root, "sldMaster") || names.is_none_or(|(one, its)| one == its)
-            };
-            let mut places = document.descendants().filter(|other| is(*other, "ph"));
-            let other = places.find(|other| style_of(*other) == style_of(place) && is_called_so(*other));
-            let other = other.and_then(|other| other.ancestors().find(|other| is(*other, "sp")));
-            of(other.and_then(|other| at(other, &["txBody", "lstStyle"])))
+            of(of_place(place, document).and_then(|other| at(other, &["txBody", "lstStyle"])))
                 .or_else(|| of(at(root, &["txStyles", style_of(place)])))
         })
     })
+}
+
+/// The shape that `document`, a layout or a master, has for what is in `place`.
+pub(super) fn of_place<'a, 'i>(place: Node, document: &'a Document<'i>) -> Option<Node<'a, 'i>> {
+    // Those of a master are not called as those of its layouts are.
+    let is_master = is(document.root_element(), "sldMaster");
+    let is_called_so = |other: Node| {
+        let names = other.attribute("idx").zip(place.attribute("idx"));
+        is_master || names.is_none_or(|(one, its)| one == its)
+    };
+    let mut places = document.descendants().filter(|other| is(*other, "ph"));
+    let other = places.find(|other| style_of(*other) == style_of(place) && is_called_so(*other))?;
+    other.ancestors().find(|other| is(*other, "sp"))
 }
 
 /// What a master calls the style of a text in `place`, one of those that a layout has for them.
@@ -419,15 +428,13 @@ fn direction(xml: &str, document: &Document) -> Option<(Range<usize>, String)> {
     let Some(first) = style.first_child() else {
         return Some((style.range(), whole));
     };
-    let (at, its) = match child(style, "defPPr") {
-        Some(its) if its.has_attribute("rtl") => return None,
-        Some(its) => (
-            its.range().start + 1 + prefix_of(its).len() + "defPPr".len(),
-            r#" rtl="0""#,
-        ),
-        None => (first.range().start, DEFAULT),
-    };
-    Some((at..at, its.to_owned()))
+    match child(style, "defPPr") {
+        Some(its) => (!its.has_attribute("rtl")).then(|| set(xml, its, "rtl", "0")),
+        None => {
+            let at = first.range().start;
+            Some((at..at, DEFAULT.to_owned()))
+        }
+    }
 }
 
 /// Writes the numbers of the paragraphs in `body`, their own or those that `styles` give, as bullets: 「①」, say. rpptx has

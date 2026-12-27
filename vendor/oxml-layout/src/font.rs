@@ -211,6 +211,38 @@ pub enum TextScript {
     Common,
 }
 
+/// How the language of a run ends whose text goes down with its characters of
+/// East Asia upright. It is laid out as one that goes to the right, to be
+/// turned after that.
+pub const UPRIGHT: &str = "-x-upright";
+
+/// Whether `character` stays upright in such a text, as Unicode Standard Annex
+/// #50 has it: not the brackets and the lines, which go down with the text.
+pub fn stays_upright(character: char) -> bool {
+    matches!(
+        character,
+        '§' | '©' | '®' | '±' | '¼'..='¾' | '×' | '÷'
+            | '†' | '‡' | '‰' | '‱' | '※' | '‼' | '⁇'..='⁉'
+            | '\u{2100}'..='\u{218F}'
+            | '\u{2460}'..='\u{24FF}'
+            | '\u{25A0}'..='\u{2767}'
+            | '\u{2776}'..='\u{2793}'
+            | '\u{2E80}'..='\u{3007}'
+            | '〒' | '〓'
+            | '\u{3020}'..='\u{302F}'
+            | '\u{3031}'..='\u{309F}'
+            | '\u{30A1}'..='\u{30FB}'
+            | '\u{30FD}'..='\u{A4CF}'
+            | '\u{A960}'..='\u{A97F}'
+            | '\u{AC00}'..='\u{D7FF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '！'..='＇' | '＊'..='，' | '．'..='９' | '？'..='Ｚ' | '＼' | '＾' | '｀'..='ｚ'
+            | '￠'..='￢' | '￤'..='￦'
+            | '\u{1F000}'..='\u{1FAFF}'
+            | '\u{20000}'..='\u{3FFFF}'
+    )
+}
+
 /// One glyph interval mapped to an exclusive logical Unicode-scalar interval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GlyphCluster {
@@ -4008,6 +4040,21 @@ impl FontManager {
                     }
                 }
                 positioned.clusters = merged;
+            }
+            // Each has the same place, in the middle of which it is.
+            if language.is_some_and(|language| language.ends_with(UPRIGHT)) {
+                for cluster in &positioned.clusters {
+                    let character = text.chars().nth(cluster.char_start as usize);
+                    if !character.is_some_and(stays_upright) {
+                        continue;
+                    }
+                    let glyphs = cluster.glyph_start as usize..cluster.glyph_end as usize;
+                    let width = positioned.x_advances[glyphs.clone()].iter().sum::<f64>();
+                    for offset in &mut positioned.x_offsets[glyphs.clone()] {
+                        *offset += (size_pt - width) / 2.0;
+                    }
+                    positioned.x_advances[glyphs.end - 1] += size_pt - width;
+                }
             }
             let char_start = segment.text[..start].chars().count() as u32;
             let char_end = segment.text[..end].chars().count() as u32;

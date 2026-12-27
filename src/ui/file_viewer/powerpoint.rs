@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A PowerPoint file made into a PDF of a page for each slide, which the Viewer shows ([`Reads::Pages`]). rpptx lays a
-//! pptx out much as PowerPoint does, but for its pictures (`pictures.rs`) and for what it leaves out (`rewrites.rs`).
-//! Nothing does that for a ppt, the format of PowerPoint 97 to 2003: the text of each of its slides alone is laid out
-//! (`ppt.rs`), by what lays a Word file out.
+//! pptx out much as PowerPoint does, but for its pictures (`pictures.rs`) and for what it leaves out (`rewrites.rs` and
+//! `texts.rs`). Nothing does that for a ppt, the format of PowerPoint 97 to 2003: the text of each of its slides alone is
+//! laid out (`ppt.rs`), by what lays a Word file out.
 //!
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
@@ -19,6 +19,7 @@ mod rewrites;
 mod symbols;
 #[cfg(test)]
 mod tests;
+mod texts;
 mod xml;
 
 use std::cmp::Reverse;
@@ -29,6 +30,7 @@ use std::sync::Arc;
 use rpptx::{OpcPackage, Presentation};
 
 use self::pictures::Pictures;
+use self::texts::Texts;
 use super::super::fonts::GEN_INTERFACE_JP_FILES;
 use super::office::LAST_RESORT;
 use super::pdf::LOCKED;
@@ -89,7 +91,7 @@ fn pdf_in(bytes: Vec<u8>, machine: impl FnOnce() -> office::Fonts) -> Result<Vec
     let relationships = &mut package.package_rels.items;
     relationships.retain(|its| its.rel_type.ends_with("/officeDocument"));
     empty_comments(&mut package);
-    rewrites::rewrite(&mut package);
+    let texts = rewrites::rewrite(&mut package);
     let pictures = Pictures::taken_from(&mut package);
     let mut file = Cursor::new(Vec::new());
     let written = package.write_to_buffer(&mut file).is_ok();
@@ -102,7 +104,7 @@ fn pdf_in(bytes: Vec<u8>, machine: impl FnOnce() -> office::Fonts) -> Result<Vec
     if deck.slides().next().is_none() {
         return Err(EMPTY.into());
     }
-    drawn(deck, &pictures, &fonts(&package.parts, &machine())).map_err(|_| BROKEN.into())
+    drawn(deck, &pictures, &texts, &fonts(&package.parts, &machine())).map_err(|_| BROKEN.into())
 }
 
 /// Leaves nothing in the comments of `package`, which are not drawn. rpptx opens no file with one whose time is told
@@ -125,9 +127,14 @@ fn empty_comments(package: &mut OpcPackage) {
     }
 }
 
-/// The PDF of `deck` with `pictures` in `fonts`, the last two of which are the app's own, and rpptx's stand-ins for
-/// Office's: not in all those of the machine, which it would keep whole.
-fn drawn(mut deck: Presentation, pictures: &Pictures, fonts: &[(String, Vec<u8>)]) -> rpptx::Result<Vec<u8>> {
+/// The PDF of `deck` with `pictures` and `texts` in `fonts`, the last two of which are the app's own, and rpptx's stand-ins
+/// for Office's: not in all those of the machine, which it would keep whole.
+fn drawn(
+    mut deck: Presentation,
+    pictures: &Pictures,
+    texts: &Texts,
+    fonts: &[(String, Vec<u8>)],
+) -> rpptx::Result<Vec<u8>> {
     let fonts: Vec<(&str, &[u8])> = fonts
         .iter()
         .map(|(name, font)| (name.as_str(), font.as_slice()))
@@ -135,6 +142,7 @@ fn drawn(mut deck: Presentation, pictures: &Pictures, fonts: &[(String, Vec<u8>)
     let drawn = |deck: &Presentation, fonts: &[(&str, &[u8])]| -> rpptx::Result<Vec<u8>> {
         let (_, mut layout) = deck.render_deterministic_with_fonts(fonts)?;
         pictures.put_back(&mut layout);
+        texts.put_right(&mut layout);
         Ok(oxml_pdf::render_to_pdf_checked(&layout)?)
     };
     drawn(&deck, &fonts)
