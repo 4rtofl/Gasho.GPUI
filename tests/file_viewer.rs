@@ -503,16 +503,17 @@ fn japanese_and_a_table_are_drawn_of_a_docx_and_of_a_doc() {
     }
 }
 
-// Linux has none of Word's fonts of symbols, and Windows not all of them without Office: a letter would be drawn for each.
+// Linux has none of Word's fonts of symbols, and Windows not all of them without Office: a letter would be drawn for
+// each. macOS has a Symbol of its own, in which docxide-pdf finds few of Word's.
 #[test]
 fn a_symbol_and_a_bullet_of_a_docx_are_drawn_on_every_machine() {
-    let drawn = |bullet: &str, paragraph: &str| {
+    let drawn = |[font, bullet]: [&str; 2], paragraph: &str| {
         let namespace = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#;
         let body = format!("<w:document {namespace}><w:body><w:p>{paragraph}</w:p></w:body></w:document>");
         let list = format!(
             r#"<w:numbering {namespace}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/>
-            <w:numFmt w:val="bullet"/><w:lvlText w:val="&#x{bullet};"/><w:rPr><w:rFonts w:ascii="Wingdings"
-            w:hAnsi="Wingdings"/><w:sz w:val="80"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId
+            <w:numFmt w:val="bullet"/><w:lvlText w:val="&#x{bullet};"/><w:rPr><w:rFonts w:ascii="{font}"
+            w:hAnsi="{font}"/><w:sz w:val="80"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId
             w:val="0"/></w:num></w:numbering>"#
         );
         let mut file = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -529,7 +530,7 @@ fn a_symbol_and_a_bullet_of_a_docx_are_drawn_on_every_machine() {
     };
     let run = |fonts: &str, said: &str| {
         drawn(
-            "F06C",
+            ["Symbol", "F0B7"],
             &format!(r#"<w:r><w:rPr>{fonts}<w:sz w:val="80"/></w:rPr>{said}</w:r>"#),
         )
     };
@@ -538,29 +539,36 @@ fn a_symbol_and_a_bullet_of_a_docx_are_drawn_on_every_machine() {
         let none = r#"<w:rFonts w:ascii="No Such Font" w:hAnsi="No Such Font"/>"#;
         run(none, &format!("<w:t>{letter}</w:t>"))
     };
-    // A bell, for which the app's font draws a square.
-    let square = symbol("Wingdings", "F025");
-    // ●, ☑ and ✓.
-    for (font, place, its_letter) in [
-        ("Wingdings", "F06C", "l"),
-        ("Wingdings 2", "F052", "R"),
-        ("Wingdings", "F0FC", "ü"),
+    // ●, ☑, ✓, α and →. The app's font has a square for what is at the place after each: a bell, a pair of scissors and a
+    // part of a tall bracket.
+    for (font, place, square, its_letter) in [
+        ("Wingdings", "F06C", "F025", "l"),
+        ("Wingdings 2", "F052", "F025", "R"),
+        ("Wingdings", "F0FC", "F025", "ü"),
+        ("Symbol", "F061", "F0E9", "a"),
+        ("Symbol", "F0AE", "F0E9", "®"),
     ] {
         let drawn = symbol(font, place);
         assert!(dark(&drawn) > 200, "{} dark pixels for {place} of {font}", dark(&drawn));
         assert!(drawn != letter(its_letter), "{its_letter} for {place} of {font}");
-        assert!(drawn != square, "a square for {place} of {font}");
+        assert!(drawn != symbol(font, square), "a square for {place} of {font}");
     }
-    let listed = |bullet: &str| {
+    let listed = |bullet: [&str; 2]| {
         drawn(
             bullet,
             r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>.</w:t></w:r>"#,
         )
     };
-    let bullet = listed("F06C");
-    // An l has less than 500, 40 points large.
-    assert!(dark(&bullet) > 1200, "{} dark pixels for ●", dark(&bullet));
-    assert!(bullet != listed("F025"), "a square for ●");
+    // ● and •. An l has less than 500, 40 points large.
+    for (font, place, square, least) in [("Wingdings", "F06C", "F025", 1200), ("Symbol", "F0B7", "F0E9", 200)] {
+        let bullet = listed([font, place]);
+        assert!(
+            dark(&bullet) > least,
+            "{} dark pixels for {place} of {font}",
+            dark(&bullet)
+        );
+        assert!(bullet != listed([font, square]), "a square for {place} of {font}");
+    }
 }
 
 // Conditions 3 and 4.

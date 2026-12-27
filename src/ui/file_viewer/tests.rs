@@ -800,15 +800,25 @@ mod doc {
             let body = body_of(vec![vec![paragraph(vec![text_of(properties, text)])]]);
             assert_eq!(said(&body), [drawn], "{text} of {font}");
         }
-        // Word 95 opens in other languages alone.
-        let mut document = Document::default();
-        let mut properties = RunProperties::default();
-        properties.fonts.ascii = Some("Symbol".into());
-        document.sections.push(Section {
-            blocks: vec![paragraph(vec![text_of(properties, "3\u{A0}´\u{A0}5")])],
-            ..Section::default()
-        });
-        assert_eq!(said(&body(&document, true)), ["3\u{A0}×\u{A0}5"]);
+        // Word 95 opens in other languages alone. docboss-doc has read each byte of it as one of a text in its language,
+        // as 9F, which is • in Wingdings, or B4, × in Symbol, in Russian.
+        for (font, text, drawn) in [
+            ("Symbol", "3\u{A0}´\u{A0}5", "3\u{A0}×\u{A0}5"),
+            ("Symbol", "ґ", "×"),
+            ("Wingdings", "Ÿ", "•"),
+            // One that the language has none for: which it was is lost.
+            ("Wingdings", "\u{FFFD}", "\u{FFFD}"),
+            ("Arial", "Ÿґ§", "Ÿґ§"),
+        ] {
+            let mut document = Document::default();
+            let mut properties = RunProperties::default();
+            properties.fonts.ascii = Some(font.into());
+            document.sections.push(Section {
+                blocks: vec![paragraph(vec![text_of(properties, text)])],
+                ..Section::default()
+            });
+            assert_eq!(said(&body(&document, true)), [drawn], "{text} of {font}");
+        }
         // No number, but what is written in its place.
         let body = listed(
             vec![level(0, NumberFormat::None, "注）")],
@@ -1015,6 +1025,9 @@ fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
         }
     }
     std::fs::remove_dir_all(&folder).unwrap();
+    // Apple's own Symbol has none where Word looks for them.
+    let fonts = super::office::last_resort(&["/System/Library/Fonts".into()]);
+    assert!(fonts.iter().any(|font| family_of(font) == "Symbol"));
 }
 
 // docxide-pdf would take the letter at the same place of another font.
@@ -1023,27 +1036,30 @@ fn the_app_s_font_has_its_symbols_where_a_font_of_symbols_has_them() {
     let own = ttf_parser::Face::parse(GEN_INTERFACE_JP_FILES[0], 0).unwrap();
     let fonts = super::office::last_resort(&[]);
     for (family, place, drawn) in [
-        ("Symbol", '\u{F061}', Some('α')),
-        ("Symbol", 'a', Some('α')),
-        ("Symbol", '\u{F0B7}', Some('•')),
-        ("Wingdings", '\u{F06C}', Some('●')),
-        ("Wingdings", '§', Some('▪')),
-        ("Wingdings", '\u{F0D8}', Some('►')),
+        ("Symbol", '\u{F061}', 'α'),
+        ("Symbol", 'a', 'α'),
+        ("Symbol", '\u{F0B7}', '•'),
+        ("Wingdings", '\u{F06C}', '●'),
+        ("Wingdings", '§', '▪'),
+        ("Wingdings", '\u{F0D8}', '►'),
         // The app's font has no ☑, and □ would be one that is not checked.
-        ("Wingdings", '\u{F0FE}', Some('✓')),
-        ("Wingdings 2", '\u{F052}', Some('✓')),
-        ("Wingdings 2", '\u{F0A3}', Some('□')),
-        ("Wingdings 3", '\u{F07D}', Some('▶')),
-        ("Webdings", '\u{F061}', Some('✓')),
-        // A bell and a spider. It draws a square for one that no font has.
-        ("Wingdings", '\u{F025}', None),
-        ("Wingdings", '%', None),
-        ("Webdings", '\u{F021}', None),
+        ("Wingdings", '\u{F0FE}', '✓'),
+        ("Wingdings 2", '\u{F052}', '✓'),
+        ("Wingdings 2", '\u{F0A3}', '□'),
+        ("Wingdings 3", '\u{F07D}', '▶'),
+        ("Webdings", '\u{F061}', '✓'),
+        // What Word writes for `:)`.
+        ("Wingdings", '\u{F04A}', '㋡'),
+        // A bell, a spider and ⇑, which it has not. What it draws of itself for one is as ☒.
+        ("Wingdings", '\u{F025}', '□'),
+        ("Wingdings", '%', '□'),
+        ("Webdings", '\u{F021}', '□'),
+        ("Symbol", '\u{F0DD}', '□'),
     ] {
         let font = fonts.iter().find(|font| family_of(font) == family).unwrap();
         let glyph = ttf_parser::Face::parse(font, 0).unwrap().glyph_index(place);
-        let its = drawn.map(|drawn| own.glyph_index(drawn).unwrap());
-        assert_eq!(glyph, its, "{place:?} of {family}");
+        assert!(glyph.is_some());
+        assert_eq!(glyph, own.glyph_index(drawn), "{place:?} of {family}");
     }
 }
 
