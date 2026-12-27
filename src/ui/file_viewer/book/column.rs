@@ -327,8 +327,16 @@ impl Heights {
             } else {
                 let told = self.of[part];
                 let height = measured(self, part);
-                // What is under it is where it was.
-                (part, if top < 0. { top + told - height } else { top })
+                let top = if top >= 0. {
+                    top
+                } else if part < self.shown.end {
+                    // What is under it is where it was.
+                    top + told - height
+                } else {
+                    // Come to from above it: no further into it than asked, nor past its end.
+                    top.max(top * height / told)
+                };
+                (part, top)
             }
         };
         let mut end = first + 1;
