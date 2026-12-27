@@ -40,8 +40,8 @@ use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels, Rgba,
-    SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
+    AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, Keystroke, MouseDownEvent, MouseUpEvent, Pixels,
+    Rgba, SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
 use self::database::DatabasePane;
@@ -542,12 +542,16 @@ impl Root {
         viewer.stage.table(self.files.source)
     }
 
-    /// The keys that pick another cell of the table, wherever in the Viewer the focus is ([`TablePane::key_down`]).
-    fn viewed_table_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// The keys that pick another cell of the table, whatever has the focus while the Viewer is open: whether `keystroke`
+    /// was one of them ([`TablePane::key_down`]).
+    pub(super) fn viewed_table_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let table = self.viewed_table().cloned();
-        if table.is_some_and(|table| table.update(cx, |table, cx| table.key_down(event, window, cx))) {
-            cx.stop_propagation();
-        }
+        table.is_some_and(|table| table.update(cx, |table, cx| table.key_down(keystroke, window, cx)))
     }
 
     fn save_viewed_file(&mut self, cx: &mut Context<Self>) {
@@ -885,7 +889,6 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
                 .flex()
                 .flex_col()
                 .text_color(rgba(0xffffffff))
-                .on_key_down(cx.listener(Root::viewed_table_key))
                 .child(enter::fade_in("file-viewer-enter", shown)),
             rgba(0x000000e6),
         )

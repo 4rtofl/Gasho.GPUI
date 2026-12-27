@@ -1788,9 +1788,14 @@ mod window {
         let hub = hub(&[("book.xlsx", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = opened(&mut app, &hub, two_sheets);
-        assert_eq!(at(&root, cx), "viewer:close", "where it is as the Viewer opens");
+        assert_eq!(
+            at(&root, cx),
+            "the window's",
+            "where it is as the mouse opens the Viewer"
+        );
         assert_eq!(copied(cx).as_deref(), Some("題"));
         for control in [
+            "viewer:close",
             "viewer:table",
             "viewer:picked",
             "viewer:sheets",
@@ -1846,9 +1851,7 @@ mod window {
         });
         let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("file-viewer-picked-text").unwrap().top());
         let first = top(cx);
-        tab(&root, cx, false);
-        tab(&root, cx, false);
-        assert_eq!(at(&root, cx), "viewer:picked");
+        tab_until(&root, cx, |at| at == "viewer:picked");
         // Six lines of 20px, two of them in view.
         for (key, scrolled) in [
             ("down", 20.),
@@ -1893,7 +1896,8 @@ mod window {
             first_mouse: false,
         });
         cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
-        assert_eq!(copied(cx).as_deref(), Some("前の段落。"));
+        let picked = root.read_with(cx, |root, cx| root.picked_text(cx));
+        assert_eq!(picked.as_deref(), Some("前の段落。"));
 
         root.update(cx, |root, cx| {
             root.open_file_viewer("/repo/book.xlsx".into(), "book.xlsx".into(), None, cx)
@@ -2085,7 +2089,7 @@ mod window {
         let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
         sent(&root, cx, "/repo/a.csv");
         click(&root, cx, "sent-file-chip");
-        for control in ["viewer:table", "viewer:picked", "viewer:heading"] {
+        for control in ["viewer:close", "viewer:table", "viewer:picked", "viewer:heading"] {
             tab(&root, cx, false);
             assert_eq!(at(&root, cx), control);
         }
@@ -2104,6 +2108,50 @@ mod window {
         tab(&root, cx, false);
         tab(&root, cx, false);
         assert_eq!(at(&root, cx), "viewer:show-drawn");
+    }
+
+    // The window has the keys then, and no part of the Viewer.
+    #[test]
+    fn the_arrows_go_from_cell_to_cell_as_soon_as_the_mouse_opened_the_file() {
+        let hub = hub(&[("a.csv", FRUIT)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        sent(&root, cx, "/repo/a.csv");
+        for (key, picked) in [
+            ("right", "file-viewer-picked 2 行め · 個数 10"),
+            ("down", "file-viewer-picked 3 行め · 品名 みかん"),
+        ] {
+            click(&root, cx, "sent-file-chip");
+            assert_eq!(at(&root, cx), "the window's");
+            press_and_let_go(&root, cx, key);
+            assert!(drawn(cx, picked), "{key}");
+            assert_eq!(at(&root, cx), "viewer:table", "{key}");
+            close(&root, cx);
+        }
+    }
+
+    // Its bar keeps the press from it, and the Viewer took the focus off it before.
+    #[test]
+    fn the_keys_scroll_the_text_of_the_cell_whose_scrollbar_was_pressed() {
+        const LINES: &str = "品名,個数\n\"1\n2\n3\n4\n5\n6\",10\nみかん,9\n";
+        let hub = hub(&[("a.csv", LINES)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, LINES));
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("file-viewer-picked-text").unwrap().top());
+        let first = top(cx);
+        for focused in ["viewer:picked", "viewer:table"] {
+            tab_until(&root, cx, |at| at == focused);
+            let thumb = thumbs_on("file-viewer-picked-text").expect("more lines than there is room for")[0];
+            cx.simulate_click(thumb.center(), Modifiers::none());
+            redraw(&root, cx);
+            assert_eq!(at(&root, cx), "viewer:picked", "from {focused}");
+            press_and_let_go(&root, cx, "end");
+            assert_eq!((first - top(cx)).round(), 80., "from {focused}");
+            press_and_let_go(&root, cx, "home");
+            assert_eq!(top(cx), first, "from {focused}");
+        }
     }
 
     // The column may have been scrolled away since its cell was picked.

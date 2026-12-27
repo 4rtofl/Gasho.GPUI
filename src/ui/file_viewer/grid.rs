@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Div, Element,
-    ElementId, Entity, FontWeight, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId, MouseButton,
+    ElementId, Entity, FontWeight, GlobalElementId, InspectorElementId, Keystroke, LayoutId, MouseButton,
     MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, ScrollHandle, SharedString, Style, Task, WeakEntity,
     Window, div, fill, point, prelude::*, px, relative, size,
 };
@@ -33,9 +33,7 @@ use super::super::focus_ring::{FocusRingExt, focus_visible};
 use super::super::icons::icon;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stop, Stops, reveal};
-use super::super::theme::{
-    FOREGROUND, MUTED_FG, MUTED_ON_GRAY, PRIMARY, SURFACE, SURFACE_RAISED, TwText, alpha, border,
-};
+use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, PRIMARY, SURFACE, TwText, alpha, border};
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
 use super::sort::{Sort, order};
@@ -412,9 +410,9 @@ impl TablePane {
 
     /// The arrows, Page Up and Page Down, Home and End pick another cell, whatever part around the table has the focus,
     /// which the table then takes, unless they go along the names of the columns. On the text of the cell picked, they
-    /// scroll it where it has more lines than there is room for. Whether `event` was one of them.
-    pub(super) fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let (key, modifiers) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
+    /// scroll it where it has more lines than there is room for. Whether `keystroke` was one of them.
+    pub(super) fn key_down(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (key, modifiers) = (keystroke.key.as_str(), keystroke.modifiers);
         if modifiers.modified() {
             return false;
         }
@@ -436,10 +434,10 @@ impl TablePane {
     }
 
     /// Ctrl+C (⌘C) with the focus in the table copies the text of the cell picked, and an empty one leaves what was
-    /// copied before. Whether `event` was that.
-    fn copy(&self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let modifiers = event.keystroke.modifiers;
-        if event.keystroke.key != "c" || !modifiers.secondary(cx) || modifiers.alt || modifiers.shift {
+    /// copied before. Whether `keystroke` was that.
+    fn copy(&self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let modifiers = keystroke.modifiers;
+        if keystroke.key != "c" || !modifiers.secondary(cx) || modifiers.alt || modifiers.shift {
             return false;
         }
         let text = self.picked_text();
@@ -485,6 +483,11 @@ impl TablePane {
                 div()
                     .id("file-viewer-picked-text")
                     .track_focus(&stop.focus.clone().tab_stop(!text.is_empty()))
+                    // A press takes the focus off all in the Viewer first, and one on the scrollbar is not told of here.
+                    .when(self.keys.within.is_none(), |b| {
+                        let focus = stop.focus.clone();
+                        b.capture_any_mouse_down(move |_, window, cx| window.focus(&focus, cx))
+                    })
                     .flex_1()
                     .min_w_0()
                     .h(px(TEXT_LINES * LINE_HEIGHT))
@@ -593,7 +596,8 @@ pub(super) fn with_keys(pane: &Entity<TablePane>, stop: &Stop) -> impl IntoEleme
         .flex()
         .flex_col()
         .on_key_down(move |event, window, cx| {
-            if keyed.update(cx, |pane, cx| pane.key_down(event, window, cx) || pane.copy(event, cx)) {
+            let key = &event.keystroke;
+            if keyed.update(cx, |pane, cx| pane.key_down(key, window, cx) || pane.copy(key, cx)) {
                 cx.stop_propagation();
             }
         })
@@ -919,8 +923,8 @@ fn heading(picked: bool) -> Div {
         .border_r_1()
         .border_b_1()
         .border_color(border())
-        .bg(SURFACE_RAISED())
-        .text_color(if picked { FOREGROUND() } else { MUTED_FG() })
+        .bg(HIGHLIGHT())
+        .text_color(if picked { FOREGROUND() } else { MUTED_ON_GRAY() })
 }
 
 /// `element`, made to be drawn `at` its place in the window.
