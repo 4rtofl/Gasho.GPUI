@@ -1699,7 +1699,7 @@ mod tests {
                 ("the window's layer", parts.over_root.entity_id()),
                 ("the message box's layer", parts.over_composer.entity_id()),
                 ("the layer under the message box", parts.beneath_composer.entity_id()),
-                ("the popovers' layer", parts.over_popovers.entity_id()),
+                ("the layer of the tabs' popover", parts.over_tabs_popover.entity_id()),
                 ("the dialogs' layer", parts.over_modals.entity_id()),
                 ("the palette's layer", parts.over_palette.entity_id()),
                 ("the layer over the window", parts.over_overlays.entity_id()),
@@ -1779,14 +1779,14 @@ mod tests {
         );
     }
 
-    /// The ids of the parts the window's state laid out to move over its layer, and over the layer of its popovers.
+    /// The ids of the parts the window's state and the tabs laid out to move over them, and those of the tabs' popover.
     fn moving(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Vec<String>, Vec<String>) {
         root.read_with(cx, |root, cx| {
             let ids = |layer: &Entity<Layer>| layer.read(cx).laid_out_ids();
             let parts = &root.parts;
             (
                 [ids(&parts.over_root), ids(&parts.over_tabs)].concat(),
-                [ids(&parts.over_popovers), ids(&parts.over_tabs_popover)].concat(),
+                ids(&parts.over_tabs_popover),
             )
         })
     }
