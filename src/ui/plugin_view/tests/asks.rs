@@ -300,8 +300,8 @@ fn what_a_view_closed_since_asks_leaves_the_person_where_they_are() {
     }
 }
 
-/// 4rtofl/Gasho.Epic#1260: what a view asks for beside the session under a file closes the file that what it answers was
-/// done over, as the button of a notice is pressed; one opened since stays.
+/// 4rtofl/Gasho.Epic#1260: what a view asks for beside the session under a file closes the file that what it answers
+/// was done over, as the button of a notice is pressed; one opened since stays.
 #[test]
 fn what_a_view_asks_for_closes_the_file_it_was_asked_over_and_not_one_opened_since() {
     let session = json!({"type": "open-session", "machine": "m1", "sessionId": "s1"});

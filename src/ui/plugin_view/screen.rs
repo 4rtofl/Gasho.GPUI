@@ -86,9 +86,8 @@ impl Root {
         }
     }
 
-    /// The session `of`, which a view leads to: from under an image or a file open over it too.
+    /// The session `of`, which a view leads to.
     pub(super) fn open_asked_session(&mut self, of: &SessionRef, cx: &mut Context<Self>) {
-        self.close_viewer(cx);
         self.open_session(&of.machine, &of.session_id, cx);
         self.leave_plugin_detail(cx);
     }

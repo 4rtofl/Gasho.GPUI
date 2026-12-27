@@ -29,6 +29,8 @@ struct Here {
     detail: Option<String>,
     /// Whether the settings are open over it.
     settings: bool,
+    /// Whether an image or a file is open over it, which makes it no other place.
+    viewing: bool,
 }
 
 impl Here {
@@ -46,6 +48,7 @@ impl Here {
             panel: SidePanel::None,
             detail: self.detail.clone(),
             settings: self.settings,
+            viewing: self.viewing,
         }
     }
 }
@@ -70,9 +73,18 @@ pub(super) struct Origins {
     of: HashMap<String, Origin>,
     /// Those closed, the oldest first.
     closed: VecDeque<String>,
+    /// What opens now closes the image or the file open over the screen ([`Root::leaving_viewer`]).
+    leaves_viewer: bool,
 }
 
 impl Origins {
+    /// Where the person was as they did the event `n` in the view `instance` (the last one, with none).
+    fn since(&self, instance: &str, n: Option<u64>) -> Option<&Here> {
+        let origin = self.of.get(instance)?;
+        let of = n.and_then(|n| origin.waiting.iter().find(|(of, _)| *of == n));
+        of.map(|(_, here)| here).or(origin.last.as_ref())
+    }
+
     /// The view `instance`, which was `key` and drawn by `source`, closed.
     pub(super) fn closed(&mut self, instance: &str, key: ViewKey, source: Option<Source>) {
         self.of.entry(instance.to_owned()).or_default().closed = Some((key, source));
@@ -111,9 +123,12 @@ fn session_now(live: &Live, machine: &str, session_id: &str) -> String {
         .map_or_else(|| session_id.to_owned(), |(_, (_, to))| to)
 }
 
-/// `here`, of its session by the id it has by now.
+/// The place `here` is, of its session by the id it has by now.
 fn by_now(live: &Live, here: &Here) -> Here {
-    let mut here = here.clone();
+    let mut here = Here {
+        viewing: false,
+        ..here.clone()
+    };
     if let Route::Session { machine, session_id } = &mut here.route {
         *session_id = session_now(live, machine, session_id);
     }
@@ -140,12 +155,14 @@ fn key_now(live: &Live, key: &ViewKey) -> ViewKey {
 impl Root {
     fn here(&mut self) -> Option<Here> {
         let (panel, settings) = (self.panel.clone(), self.settings_modal_open());
+        let viewing = self.detail_ref().is_some_and(|detail| detail.viewing());
         let live = self.live_mut()?;
         Some(Here {
             route: live.route.clone(),
             panel,
             detail: live.dialog.as_ref().and_then(detail_in).map(str::to_owned),
             settings,
+            viewing,
         })
     }
 
@@ -230,7 +247,13 @@ impl Root {
                         continue;
                     }
                     let before = self.here();
-                    self.do_on_screen(&from, std::slice::from_ref(asked), cx);
+                    // Not one opened since, which the person is at by now.
+                    let over = (self.live_mut())
+                        .and_then(|live| live.plugin_views.origins.since(instance, n))
+                        .is_some_and(|here| here.viewing);
+                    self.leaving_viewer(over, cx, |root, cx| {
+                        root.do_on_screen(&from, std::slice::from_ref(asked), cx);
+                    });
                     if let Some(before) = before {
                         self.went_with(instance, &before);
                     }
@@ -243,13 +266,35 @@ impl Root {
         kept
     }
 
-    /// A view asked for what opened: the detail of a plugin that it asked in, over the screen, goes. Not where nothing
-    /// opened, as for a view that the plugin does not have.
+    /// Does `step`, for what the person did in a view: with `over`, over the image or the file open over the screen,
+    /// which closes once something opens, as that may be under it.
+    pub(super) fn leaving_viewer(
+        &mut self,
+        over: bool,
+        cx: &mut Context<Self>,
+        step: impl FnOnce(&mut Self, &mut Context<Self>),
+    ) {
+        if let Some(live) = self.live_mut() {
+            live.plugin_views.origins.leaves_viewer = over;
+        }
+        step(self, cx);
+        if let Some(live) = self.live_mut() {
+            live.plugin_views.origins.leaves_viewer = false;
+        }
+    }
+
+    /// A view asked for what opened: the detail of a plugin that it asked in, over the screen, goes, as does the image
+    /// or the file it asked over ([`Self::leaving_viewer`]). Not where nothing opened, as for a view that the plugin
+    /// does not have.
     pub(super) fn leave_plugin_detail(&mut self, cx: &mut Context<Self>) {
-        let live = self.live_mut();
-        let detail = live.and_then(|live| live.dialog.take_if(|dialog| detail_in(dialog).is_some()));
+        let Some(live) = self.live_mut() else { return };
+        let leaves_viewer = live.plugin_views.origins.leaves_viewer;
+        let detail = live.dialog.take_if(|dialog| detail_in(dialog).is_some());
         if detail.is_some() {
             cx.notify();
+        }
+        if leaves_viewer {
+            self.close_viewer(cx);
         }
     }
 
@@ -259,11 +304,7 @@ impl Root {
         let Some(now) = self.here() else { return true };
         let Some(live) = self.live_mut() else { return true };
         let views = &live.plugin_views;
-        let since = views.origins.of.get(instance).and_then(|origin| {
-            let of = n.and_then(|n| origin.waiting.iter().find(|(of, _)| *of == n));
-            of.map(|(_, here)| here).or(origin.last.as_ref())
-        });
-        let Some(since) = since else {
+        let Some(since) = views.origins.since(instance, n) else {
             return now.settings || views.get(instance).is_none();
         };
         let (then, now) = (by_now(live, since), by_now(live, &now));
@@ -284,7 +325,10 @@ impl Root {
         let done = origin.waiting.iter_mut().chain(&mut origin.done);
         for here in done.map(|(_, here)| here).chain(&mut origin.last) {
             if by_now(live, here) == before {
-                *here = now.clone();
+                *here = Here {
+                    viewing: here.viewing,
+                    ..now.clone()
+                };
             }
         }
         live.plugin_views.origins.of.insert(instance.to_owned(), origin);
