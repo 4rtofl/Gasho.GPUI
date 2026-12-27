@@ -71,12 +71,6 @@ impl Coloring {
             reading: Cell::default(),
         })
     }
-
-    /// Whether some of its lines have their colors, or none will.
-    fn is_begun(&self) -> bool {
-        let colors = self.colors.borrow();
-        colors.has_lines() || colors.is_read()
-    }
 }
 
 /// How many codes are read at a time, for each in view not to wait for the others.
@@ -266,12 +260,12 @@ impl BlockColors {
         let mut blocks = self.blocks.borrow_mut();
         let lang = parse::language_of(lang);
         let key = (text.len(), self.hasher.hash_one((lang, text.as_ref())));
-        let coloring = match blocks.remove(&key) {
-            Some(block) if block.coloring.is_begun() => block.coloring,
-            // Another of the same code may not be read yet, as out of view on the web: this one had colors as it was
-            // written.
-            same => written_on(&mut blocks, lang, text, same.is_some())
-                .or(same.map(|block| block.coloring))
+        let coloring = match blocks.remove(&key).map(|block| block.coloring) {
+            Some(same) if same.colors.borrow().is_read() => same,
+            // Another of the same code may not be read as far as this one was while it was written: out of view on the
+            // web, it is not read at all.
+            same => written_on(&mut blocks, lang, text, same.as_deref(), self.frame.get())
+                .or(same)
                 .unwrap_or_else(|| Coloring::new(Colors::new(Language::Named(lang.to_owned()), text.clone()))),
         };
         self.reading.draw(&coloring, text, self.wait, Root::code_read, cx);
@@ -312,31 +306,32 @@ impl BlockColors {
 
 /// The colors of the block `text` was until more of it was written, or until the fence that closes it was, which the
 /// line break before it goes with, and what came of the fence before the rest of it. A blank one has none, and does not
-/// tell how a PHP block is to be read yet. One that `has_lines` in their colors goes before one with none, or is the only
-/// one taken.
+/// tell how a PHP block is to be read yet. Of several, those that go the furthest; with the `same` block there already,
+/// only those that go further than its own.
 fn written_on(
     blocks: &mut HashMap<(usize, u64), Block>,
     lang: &str,
     text: &SharedString,
-    has_lines: bool,
+    same: Option<&Coloring>,
+    frame: u64,
 ) -> Option<Rc<Coloring>> {
-    let before = blocks
+    let own = same.map(|same| same.colors.borrow().colored_to(text.len()));
+    let (_, before) = blocks
         .iter()
-        .filter(|(_, block)| {
+        .filter_map(|(key, block)| {
             let colors = block.coloring.colors.borrow();
-            if has_lines && !colors.has_lines() {
-                return false;
-            }
             let written = colors.text().trim_end().trim_end_matches(['`', '~']).trim_end();
-            !written.is_empty()
+            let to = colors.colored_to(written.len());
+            let is_before = own.is_none_or(|own| to > own)
+                && !written.is_empty()
                 && text.starts_with(written)
-                && matches!(colors.language(), Language::Named(name) if name == lang)
+                && matches!(colors.language(), Language::Named(name) if name == lang);
+            is_before.then_some((to, *key))
         })
-        .max_by_key(|((len, _), block)| (block.coloring.colors.borrow().has_lines(), *len))
-        .map(|(key, _)| *key)?;
+        .max()?;
     let block = blocks.get_mut(&before)?;
-    if !has_lines && !block.coloring.colors.borrow().is_read() {
-        // Taken as it reads: begun anew each time more is written, a reading would never end.
+    if same.is_none() && block.drawn < frame && !block.coloring.colors.borrow().is_read() {
+        // Not another's: taken as it reads. Begun anew each time more is written, a reading would never end.
         return blocks.remove(&before).map(|block| block.coloring);
     }
     block.went_on = true;

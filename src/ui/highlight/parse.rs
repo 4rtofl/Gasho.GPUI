@@ -462,9 +462,12 @@ impl Colors {
         self.marks.last().map_or(0, |mark| mark.lines)
     }
 
-    /// Whether some of its lines have their colors.
-    pub fn has_lines(&self) -> bool {
-        !self.lines.is_empty()
+    /// Where the last color in its first `bytes` ends, read or kept from before the text changed.
+    pub fn colored_to(&self, bytes: usize) -> usize {
+        let pieces = self.pieces.partition_point(|piece| (piece.start as usize) < bytes);
+        self.pieces[..pieces]
+            .last()
+            .map_or(0, |piece| bytes.min(piece.end as usize))
     }
 
     /// What to read next; none once all of it is.
