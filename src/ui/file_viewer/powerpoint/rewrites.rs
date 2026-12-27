@@ -4,8 +4,9 @@
 
 //! What rpptx leaves out of a slide without a word, written in the pptx as something that it draws and that looks the
 //! same, or nearly so: most gradients, the picture that a theme has behind its slides, a shape in the fill of that or of
-//! its group, a diagram, a chart, a bullet in a font of symbols, a hyphen that ends no line, the height of a line that a
-//! break leaves empty (`powerpoint.rs`). What it does not do with the lines of a text is done after it (`texts.rs`).
+//! its group, or in the looks of its place, one with a line along a part of it, a diagram, a chart, a bullet in a font of
+//! symbols, a link in its color, a hyphen that ends no line, the height of a line that a break leaves empty
+//! (`powerpoint.rs`). What it does not do with the lines of a text is done after it (`texts.rs`).
 
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
@@ -19,10 +20,10 @@ use super::super::office::LAST_RESORT;
 use super::symbols::{Symbols, is_symbol, of_webdings};
 use super::texts::Texts;
 use super::xml::{
-    Edits, SLIDES, at, child, children, edit, edited, escaped, fill_in, from_theme, is, number, parts_of, prefix, set,
-    text, written_in,
+    Edits, SLIDES, at, child, children, edit, edited, escaped, fill_in, from_theme, has_text, is, number, parts_of,
+    prefix, set, text, written_in,
 };
-use super::{backgrounds, charts, diagrams};
+use super::{backgrounds, charts, diagrams, shapes};
 
 /// The parts besides the slides that tell how things on them look.
 const STYLES: [&str; 3] = [".main+xml", ".theme+xml", ".tableStyles+xml"];
@@ -65,12 +66,16 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
             edit(package, part, |package, xml, document| {
                 backgrounds::in_shapes(package, part, xml, document, &after, &styles)
             });
+            edit(package, part, |package, xml, document| {
+                shapes::in_places(package, part, xml, document, &after, &styles)
+            });
             edit(package, part, |_, xml, document| looks(xml, document, &styles));
             edit(package, part, |_, _, document| {
                 let texts = document.descendants().filter(|node| is(*node, "t"));
                 let texts = texts.filter_map(|its| its.first_child().filter(Node::is_text));
                 texts.filter_map(|its| characters(its, &styles)).collect()
             });
+            edit(package, part, |_, _, document| shapes::in_parts(document));
             edit(package, part, |_, xml, document| texts.marked(xml, document, &styles));
         }
     }
@@ -113,6 +118,7 @@ fn looks(xml: &str, document: &Document, styles: &[Document]) -> Edits {
             }
             "txBody" => numbers(xml, node, styles, &mut edits),
             "p" => empty_lines(xml, node, &mut edits),
+            "hlinkClick" => link(xml, node, &mut edits),
             "r" | "fld" => run(node, &mut edits),
             _ => {}
         }
@@ -276,6 +282,28 @@ fn run(run: Node, edits: &mut Edits) {
         let its = child(properties, font).and_then(|its| its.attribute_node("typeface"));
         let its = its.filter(|its| Symbols::of(its.value()).is_some());
         edits.extend(its.map(|its| (its.range_value(), LAST_RESORT.to_owned())));
+    }
+}
+
+/// Writes the run that has `link` as PowerPoint draws it: in the color that the theme has for one, and with a line under it.
+fn link(xml: &str, link: Node, edits: &mut Edits) {
+    // A shape may have one too.
+    let Some(properties) = link.parent().filter(|its| is(*its, "rPr")) else {
+        return;
+    };
+    if !properties.has_attribute("u") {
+        edits.push(set(xml, properties, "u", "sng"));
+    }
+    let mut colors = link.descendants().filter(|its| is(*its, "hlinkClr"));
+    if colors.any(|its| its.attribute("val") == Some("tx")) {
+        return;
+    }
+    let prefix = prefix(xml, link);
+    let color = format!(r#"<{prefix}solidFill><{prefix}schemeClr val="hlink"/></{prefix}solidFill>"#);
+    if let Some(its) = fill_in(properties) {
+        edits.push((its.range(), color));
+    } else {
+        edits.extend(written_in(xml, properties, &color, |name| name != "ln"));
     }
 }
 
@@ -456,8 +484,7 @@ fn numbers(xml: &str, body: Node, styles: &[Document], edits: &mut Edits) {
     let mut last = <[Option<(String, u32, u32)>; 9]>::default();
     for paragraph in children(body, "p") {
         let numbered_as = told(paragraph, styles, |its| its.children().find_map(kind)).flatten();
-        let has_text = |its: Node| is(its, "t") && its.text().is_some_and(|its| !its.is_empty());
-        if numbered_as.is_some() && !paragraph.descendants().any(has_text) {
+        if numbered_as.is_some() && !has_text(paragraph) {
             continue;
         }
         let level = child(paragraph, "pPr").and_then(|its| number(its, "lvl")).unwrap_or(0.);

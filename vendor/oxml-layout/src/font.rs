@@ -216,8 +216,26 @@ pub enum TextScript {
 /// turned after that.
 pub const UPRIGHT: &str = "-x-upright";
 
-/// Whether `character` stays upright in such a text, as Unicode Standard Annex
-/// #50 has it: not the brackets and the lines, which go down with the text.
+/// The same of one with its letters and digits upright too.
+pub const STACKED: &str = "-x-stacked";
+
+/// Whether `character` is upright in a run of `language`, which ends as one of
+/// those if any is.
+pub fn is_upright(language: &str, character: char) -> bool {
+    let is_narrow = matches!(
+        character,
+        '\0'..='\u{1FFF}' | '\u{FF61}'..='\u{FF6F}' | '\u{FF71}'..='\u{FFDC}'
+    );
+    if language.ends_with(STACKED) {
+        is_narrow || stays_upright(character)
+    } else {
+        language.ends_with(UPRIGHT) && stays_upright(character)
+    }
+}
+
+/// Whether `character` stays upright in a text of East Asia that goes down, as
+/// Unicode Standard Annex #50 has it: not the brackets and the lines, which go
+/// down with the text.
 pub fn stays_upright(character: char) -> bool {
     matches!(
         character,
@@ -4042,10 +4060,12 @@ impl FontManager {
                 positioned.clusters = merged;
             }
             // Each has the same place, in the middle of which it is.
-            if language.is_some_and(|language| language.ends_with(UPRIGHT)) {
+            if let Some(language) =
+                language.filter(|its| its.ends_with(UPRIGHT) || its.ends_with(STACKED))
+            {
                 for cluster in &positioned.clusters {
                     let character = text.chars().nth(cluster.char_start as usize);
-                    if !character.is_some_and(stays_upright) {
+                    if !character.is_some_and(|its| is_upright(language, its)) {
                         continue;
                     }
                     let glyphs = cluster.glyph_start as usize..cluster.glyph_end as usize;

@@ -2,27 +2,44 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! What rpptx does not do with a text once it has made the lines of it: going on in the next one of its columns, and
-//! having the characters of East Asia upright where it goes down. Such a text is marked before rpptx has it, at the end of
-//! its language, which rpptx hands on with what it lays out.
+//! What rpptx does not do with a text once it has made the lines of it: going on in the next one of its columns, having
+//! the characters of East Asia upright where it goes down, and going another way than its shape does. What only the file
+//! tells of a text is marked in that before rpptx has it, at the end of its language, which rpptx hands on with what it lays
+//! out.
 
 use std::iter;
 use std::mem::take;
 use std::sync::Arc;
 
-use oxml_layout::font::{UPRIGHT, stays_upright};
-use oxml_layout::{GlyphCluster, GroupElement, LayoutResult, Point, PositionedElement, TextDirection, Transform};
+use oxml_layout::font::{STACKED, UPRIGHT, is_upright, stays_upright};
+use oxml_layout::{GlyphCluster, GroupElement, LayoutResult, Point, PositionedElement, Rect, TextDirection, Transform};
 use roxmltree::{Document, Node};
+use rpptx_layout::{
+    ParagraphAlignment, ResolvedContent, ResolvedGeometry, ResolvedShape, ResolvedSlide, ResolvedTextBody,
+};
 
 use super::rewrites::of_place;
-use super::xml::{Edits, at, child, escaped, is, number, prefix, set, written_in};
+use super::shapes::paints;
+use super::xml::{Edits, at, child, escaped, is, is_on, number, prefix, set, written_in};
 
-/// How the language of a text in columns ends, before which of [`Texts`] they are.
-const COLUMNS: &str = "-x-columns-";
+/// How the language of a text that is one of [`Texts`] ends, before which of them it is.
+const TEXT: &str = "-x-text-";
 
-/// The columns of each text that has more than one.
+/// Those that are not as rpptx has them.
 #[derive(Default)]
-pub(super) struct Texts(Vec<Columns>);
+pub(super) struct Texts(Vec<Text>);
+
+/// What a text has that rpptx does not look for.
+#[derive(Default)]
+struct Text {
+    columns: Option<Columns>,
+    /// How far it is turned in its shape, in degrees.
+    turned: f64,
+    /// It is not turned with its shape.
+    is_level: bool,
+    /// All of its lines are in the middle of its shape together.
+    is_in_middle: bool,
+}
 
 /// How many columns a text has, how far each is from the one before it, and where they start and end, from the top of
 /// their shape: in points.
@@ -56,19 +73,35 @@ impl Texts {
 
             // rpptx does not look for that of a cell, which is not with its text.
             let of_cell = child(shape, "tcPr").and_then(|its| its.attribute("vert"));
-            edits.extend(of_cell.map(|way| set(xml, properties, "vert", way)));
-            let mark = match of_cell.or_else(|| told("vert")).unwrap_or("horz") {
-                "eaVert" => UPRIGHT.to_owned(),
-                "horz" => {
-                    let Some((columns, right)) = Columns::of(&shapes, told) else {
-                        continue;
-                    };
-                    edits.push(set(xml, properties, "rIns", &format!("{right:.0}")));
-                    self.0.push(columns);
-                    format!("{COLUMNS}{}", self.0.len() - 1)
-                }
-                _ => continue,
+            let way = of_cell.or_else(|| told("vert")).unwrap_or("horz");
+            let (way_drawn, upright) = match way {
+                "eaVert" => (of_cell, UPRIGHT),
+                // One with its letters upright too. rpptx turns it to the left.
+                "wordArtVertRtl" | "wordArtVert" => (Some("eaVert"), STACKED),
+                _ => (of_cell, ""),
             };
+            edits.extend(way_drawn.map(|way| set(xml, properties, "vert", way)));
+            let columns = Columns::of(&shapes, told).filter(|_| way == "horz");
+            let columns = columns.map(|(columns, side, inset)| {
+                edits.push(set(xml, properties, side, &format!("{inset:.0}")));
+                columns
+            });
+            let turned = told("rot").and_then(|its| its.trim().parse::<f64>().ok());
+            let text = Text {
+                turned: turned.filter(|its| its.is_finite()).unwrap_or(0.) / 60_000.,
+                is_level: is_on(told("upright")),
+                is_in_middle: is_on(told("anchorCtr")) && way == "horz" && columns.is_none(),
+                columns,
+            };
+            let mark = if text.is_as_any_other() {
+                upright.to_owned()
+            } else {
+                self.0.push(text);
+                format!("{TEXT}{}{upright}", self.0.len() - 1)
+            };
+            if mark.is_empty() {
+                continue;
+            }
             for run in body.descendants().filter(|its| is(*its, "r") || is(*its, "fld")) {
                 if let Some(its) = child(run, "rPr") {
                     let language = its.attribute("lang").filter(|its| !its.is_empty());
@@ -83,20 +116,98 @@ impl Texts {
         edits
     }
 
-    /// Does for those in `layout` what rpptx does not.
-    pub(super) fn put_right(&self, layout: &mut LayoutResult) {
-        for page in &mut layout.pages {
-            self.put_right_among(&mut Arc::make_mut(page).elements);
+    /// Does for those in `layout`, that of `slides`, what rpptx does not.
+    pub(super) fn put_right(&self, slides: &[ResolvedSlide], layout: &mut LayoutResult) {
+        for (page, slide) in layout.pages.iter_mut().zip(slides) {
+            let elements = &mut Arc::make_mut(page).elements;
+            // Each shape is one of them, after what is behind the slide.
+            let behind = elements.len().saturating_sub(slide.shapes.len());
+            for (element, shape) in elements.iter_mut().skip(behind).zip(&slide.shapes) {
+                let PositionedElement::Group(group) = element else {
+                    continue;
+                };
+                let ResolvedContent::Text(text) = &shape.content else {
+                    self.put_right_among(&mut group.children);
+                    continue;
+                };
+                // The text is after what its shape is drawn with.
+                let is_of_shape = |its: &PositionedElement| matches!(its, PositionedElement::Path(_));
+                let of_shape = group.children.iter().rposition(is_of_shape).map_or(0, |at| at + 1);
+                let said = group.children.split_off(of_shape);
+                let is_mirrored = group.transform.a * group.transform.d < group.transform.b * group.transform.c;
+                group.children.extend(self.put_right_in(shape, text, is_mirrored, said));
+            }
         }
     }
 
-    fn put_right_among(&self, elements: &mut Vec<PositionedElement>) {
+    /// `said`, all that there is of `text`, as it is in `shape`, which may be mirrored.
+    fn put_right_in(
+        &self,
+        shape: &ResolvedShape,
+        text: &ResolvedTextBody,
+        is_mirrored: bool,
+        mut said: Vec<PositionedElement>,
+    ) -> Vec<PositionedElement> {
+        let its = self.put_right_among(&mut said);
+        let place = match &shape.geometry {
+            ResolvedGeometry::Custom {
+                text_rect: Some(its), ..
+            } => *its,
+            _ => Rect {
+                x: 0.,
+                y: 0.,
+                width: shape.bounds.width,
+                height: shape.bounds.height,
+            },
+        };
+        let [x, y] = [place.x + place.width / 2., place.y + place.height / 2.];
+        let mut way = Transform::IDENTITY;
+        if let Some(its) = its {
+            // One whose lines are in the middle each is there already.
+            let mut paragraphs = text.paragraphs.iter();
+            if its.is_in_middle && paragraphs.all(|its| its.alignment != ParagraphAlignment::Center) {
+                let ends = said.iter().filter_map(across);
+                let ends = ends.reduce(|one, other| [one[0].min(other[0]), one[1].max(other[1])]);
+                let [left, right] = ends.unwrap_or([x, x]);
+                let middle = x + (text.insets.left - text.insets.right) / 2.;
+                for element in &mut said {
+                    move_by(element, [middle - (left + right) / 2., 0.]);
+                }
+            }
+            let with_shape = if its.is_level { shape.rotation_deg } else { 0. };
+            way = Transform::rotate_about(its.turned - with_shape, x, y);
+        }
+        // PowerPoint mirrors no text: that of a shape on its other side stays as it is, and that of one that is upside down
+        // is turned so. To mirror it from side to side again does both.
+        if is_mirrored {
+            way = way.then(Transform {
+                a: -1.,
+                e: 2. * x,
+                ..Transform::IDENTITY
+            });
+        }
+        if way.is_identity() {
+            return said;
+        }
+        vec![PositionedElement::Group(GroupElement {
+            transform: way,
+            clip: None,
+            opacity: 1.,
+            effects: Vec::new(),
+            children: said,
+        })]
+    }
+
+    /// Does it for the lines of the texts in `elements`, and gives the last of [`Texts`] that is one of them.
+    fn put_right_among(&self, elements: &mut Vec<PositionedElement>) -> Option<&Text> {
+        let mut last = None;
         for element in elements.iter_mut() {
-            match element {
+            let its = match element {
                 PositionedElement::Group(group) => self.put_right_among(&mut group.children),
                 PositionedElement::MarkedContent { children, .. } => self.put_right_among(children),
-                _ => {}
-            }
+                _ => None,
+            };
+            last = its.or(last);
         }
         // All of a text is in one group, and nothing of another.
         let mark = elements.iter().find_map(|element| {
@@ -104,25 +215,34 @@ impl Texts {
                 return None;
             };
             let language = run.language.as_deref()?;
-            Some(&language[language.rfind("-x-")?..])
+            Some(&language[language.find("-x-")?..])
         });
         let Some(mark) = mark else {
-            return;
+            return last;
         };
-        if mark == UPRIGHT {
+        let its = mark.strip_prefix(TEXT).and_then(|its| {
+            let (at, _) = its.split_once('-').unwrap_or((its, ""));
+            self.0.get(at.parse::<usize>().ok()?)
+        });
+        if mark.ends_with(UPRIGHT) || mark.ends_with(STACKED) {
             *elements = take(elements).into_iter().flat_map(upright).collect();
-        } else if let Some(at) = mark.strip_prefix(COLUMNS).and_then(|its| its.parse::<usize>().ok())
-            && let Some(columns) = self.0.get(at)
-        {
+        } else if let Some(columns) = its.and_then(|its| its.columns.as_ref()) {
             columns.fill(elements);
         }
+        its.or(last)
+    }
+}
+
+impl Text {
+    fn is_as_any_other(&self) -> bool {
+        self.columns.is_none() && self.turned == 0. && !self.is_level && !self.is_in_middle
     }
 }
 
 impl Columns {
-    /// Those of the text of the first of `shapes`, the others of which are the places it is in, and how far from the
-    /// right of it the first of them ends. `told` gives what its properties do.
-    fn of<'a>(shapes: &[Node], told: impl Fn(&str) -> Option<&'a str>) -> Option<(Self, f64)> {
+    /// Those of the text of the first of `shapes`, the others of which are the places it is in, and what the first of them
+    /// has for the others: the inset of which side, and how much. `told` gives what its properties do.
+    fn of<'a>(shapes: &[Node], told: impl Fn(&str) -> Option<&'a str>) -> Option<(Self, &'static str, f64)> {
         const POINT: f64 = 12_700.;
         let of_body = |name: &str, or: f64| {
             let its = told(name).and_then(|its| its.trim().parse().ok());
@@ -150,7 +270,12 @@ impl Columns {
         };
         let mut places = shapes.iter().filter_map(|its| at(*its, &["spPr", "xfrm"]));
         let [mut width, mut height] = places.find_map(|its| size(its, "ext"))?;
-        for group in shapes[0].ancestors().filter(|its| is(*its, "grpSp")) {
+        // rpptx lays the text of one that nothing else is drawn of out as large as it is in its group, and then has all of
+        // it as large as the group makes it.
+        let has_shadow = at(shapes[0], &["spPr", "effectLst", "outerShdw"]).is_some();
+        let is_alone = !has_shadow && !paints(shapes[0]).contains(&true);
+        let groups = shapes[0].ancestors().filter(|its| is(*its, "grpSp") && !is_alone);
+        for group in groups {
             let place = at(group, &["grpSpPr", "xfrm"]);
             let sizes = place.and_then(|its| size(its, "ext").zip(size(its, "chExt")));
             if let Some(([across, down], [of_width, of_height])) = sizes
@@ -165,13 +290,17 @@ impl Columns {
         let [top, bottom] = ["tIns", "bIns"].map(|name| of_body(name, 45_720.));
         let between = of_body("spcCol", 0.).max(0.);
         let each = (width - left - right - between * (count - 1.)) / count;
+        // From the right, for a language that is read from there.
+        let is_from_right = is_on(told("rtlCol"));
+        let step = if is_from_right { -each - between } else { each + between };
         let columns = Self {
             count: count as usize,
-            step: (each + between) / POINT,
+            step: step / POINT,
             top: top / POINT,
             bottom: (height - bottom) / POINT,
         };
-        (each >= POINT).then_some((columns, width - left - each))
+        let (side, inset) = if is_from_right { ("lIns", right) } else { ("rIns", left) };
+        (each >= POINT).then_some((columns, side, width - inset - each))
     }
 
     /// Moves the lines that the first one has no room for to the others. `elements` is all that is in the shape.
@@ -208,7 +337,8 @@ impl Columns {
                 column += 1;
                 up = down - self.top - lead * size;
             }
-            moves.push((down - 0.9 * size, [column as f64 * self.step, -up]));
+            // As little as the lines may be apart, the one before it is above that.
+            moves.push((down - 0.7 * size, [column as f64 * self.step, -up]));
         }
         if column == 0 {
             return;
@@ -227,6 +357,16 @@ impl Columns {
             move_by(element, moves[line].1);
         }
     }
+}
+
+/// From where to where `element` goes, if it is one with text.
+fn across(element: &PositionedElement) -> Option<[f64; 2]> {
+    let (from, advances) = match element {
+        PositionedElement::Text(run) => (run.origin.x, &run.advances),
+        PositionedElement::MultilingualText(run) => (run.origin.x, &run.x_advances),
+        _ => return None,
+    };
+    Some([from, from + advances.iter().sum::<f64>()])
 }
 
 fn move_by(element: &mut PositionedElement, [x, y]: [f64; 2]) {
@@ -267,7 +407,8 @@ fn upright(element: PositionedElement) -> Vec<PositionedElement> {
     };
     let characters: Vec<char> = run.logical_text.chars().collect();
     let first = |its: &GlyphCluster| characters[its.char_start as usize];
-    let is_turned = |its: &GlyphCluster| !stays_upright(first(its));
+    let language = run.language.as_deref().unwrap_or_default();
+    let is_turned = |its: &GlyphCluster| !is_upright(language, first(its));
     let mut x = run.origin.x;
     (run.clusters.chunk_by(|one, other| is_turned(one) && is_turned(other)))
         .map(|clusters| {

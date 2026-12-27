@@ -104,6 +104,12 @@ pub(super) fn is_set(node: Node, name: &str) -> bool {
     child(node, name).is_some_and(|its| !matches!(its.attribute("val"), Some("0" | "false")))
 }
 
+/// Whether something is written in `node`.
+pub(super) fn has_text(node: Node) -> bool {
+    let mut texts = node.descendants().filter(|its| is(*its, "t"));
+    texts.any(|its| its.text().is_some_and(|its| !its.is_empty()))
+}
+
 pub(super) fn escaped(text: &str) -> String {
     let mut made = String::with_capacity(text.len());
     for character in text.chars() {
@@ -153,6 +159,11 @@ fn copy(node: Node, id: &dyn Fn(&str) -> String, made: &mut String) {
         copy(child, id, made);
     }
     let _ = write!(made, "</{prefix}:{name}>");
+}
+
+/// `made`, one element that is [`copied`], with what its prefixes are told in it.
+pub(super) fn alone(made: &str) -> String {
+    made.replacen('>', &format!(" {NAMESPACES}>"), 1)
 }
 
 /// What the element around something [`copied`] has.

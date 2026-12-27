@@ -13,7 +13,8 @@ use rpptx::OpcPackage;
 use super::colors::Colors;
 use super::pictures::edges;
 use super::xml::{
-    Edits, IMAGE, NAMESPACES, R, at, called, child, copied, fill_in, from_theme, is, is_on, number, text, written_in,
+    Edits, IMAGE, NAMESPACES, R, alone, at, called, child, copied, fill_in, from_theme, is, is_on, number, text,
+    written_in,
 };
 
 /// The picture that the theme has behind the slide `part`, as one of its own: rpptx does not look for those of a theme.
@@ -112,9 +113,8 @@ pub(super) fn in_shapes(
             Some(copied(fill, &|id| id.to_owned()))
         });
         let made = made.unwrap_or_else(|| r#"<a:solidFill><a:schemeClr val="bg1"/></a:solidFill>"#.to_owned());
-        let made = made.replacen('>', &format!(" {NAMESPACES}>"), 1);
         let comes_after = |name: &str| !["xfrm", "custGeom", "prstGeom"].contains(&name);
-        edits.extend(written_in(xml, properties, &made, comes_after));
+        edits.extend(written_in(xml, properties, &alone(&made), comes_after));
     }
     edits
 }

@@ -71,8 +71,9 @@ notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # put in between the two (src/ui/file_viewer/powerpoint/pictures.rs).
 oxml-layout = { version = "0.16.0", default-features = false, optional = true }
 oxml-pdf = { version = "0.16.0", optional = true }
-# What a color of a slide is after the changes to it, and how large a picture is, for what is written anew in a PowerPoint
-# file before rpptx has it (src/ui/file_viewer/powerpoint/rewrites.rs): at the versions it brings.
+# What a color of a slide is after the changes to it, how the shapes with a name are drawn, and how large a picture is, for
+# what is written anew in a PowerPoint file before rpptx has it (src/ui/file_viewer/powerpoint/rewrites.rs): at the
+# versions it brings.
 oxml-drawing = { version = "0.16.0", optional = true }
 oxml-media = { version = "0.16.0", optional = true }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
@@ -81,6 +82,9 @@ polling = "3.12"
 # A PowerPoint file (pptx) made into a PDF, for Gasho Canary's Viewer (src/ui/file_viewer/powerpoint.rs). It brings
 # `oxml-layout`, taken from vendor/ (see [patch.crates-io.oxml-layout] below).
 rpptx = { version = "0.16.0", default-features = false, features = ["render"], optional = true }
+# What rpptx tells of the shapes that it has laid out, for what is done with the texts in them after that
+# (src/ui/file_viewer/powerpoint/texts.rs): at the version it brings.
+rpptx-layout = { version = "0.16.0", optional = true }
 # The XML in a PowerPoint file, for the same: the version already in Cargo.lock.
 roxmltree = { version = "0.21", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
@@ -175,6 +179,7 @@ canary = [
     "dep:oxml-pdf",
     "dep:roxmltree",
     "dep:rpptx",
+    "dep:rpptx-layout",
     "dep:ttf-parser",
 ]
 

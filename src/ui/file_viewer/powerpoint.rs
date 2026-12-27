@@ -16,6 +16,7 @@ mod diagrams;
 mod numbers;
 mod pictures;
 mod rewrites;
+mod shapes;
 mod symbols;
 #[cfg(test)]
 mod tests;
@@ -140,9 +141,9 @@ fn drawn(
         .map(|(name, font)| (name.as_str(), font.as_slice()))
         .collect();
     let drawn = |deck: &Presentation, fonts: &[(&str, &[u8])]| -> rpptx::Result<Vec<u8>> {
-        let (_, mut layout) = deck.render_deterministic_with_fonts(fonts)?;
+        let (input, mut layout) = deck.render_deterministic_with_fonts(fonts)?;
         pictures.put_back(&mut layout);
-        texts.put_right(&mut layout);
+        texts.put_right(&input.slides, &mut layout);
         Ok(oxml_pdf::render_to_pdf_checked(&layout)?)
     };
     drawn(&deck, &fonts)
