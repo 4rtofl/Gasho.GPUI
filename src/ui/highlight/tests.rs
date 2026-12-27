@@ -522,12 +522,12 @@ fn a_php_block_that_starts_with_spaces_is_read_by_what_comes_after_them() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
     let blocks = Rc::new(BlockColors::default());
-    for text in ["  ", "  <p>"] {
+    for text in ["    ", "    <p>"] {
         draw_block(&blocks, &root, cx, "php", text);
         cx.run_until_parked();
     }
-    let tag = [(3..4, Kind::Tag.color())];
-    assert_eq!(draw_block(&blocks, &root, cx, "php", "  <p>"), tag);
+    let tag = [(5..6, Kind::Tag.color())];
+    assert_eq!(draw_block(&blocks, &root, cx, "php", "    <p>"), tag);
 }
 
 // The line break before the fence that closes a block goes as the fence comes.
@@ -594,6 +594,42 @@ fn a_code_block_written_as_one_not_read_yet_keeps_its_colors() {
         }
         // As far as it was written before.
         assert_eq!(colors, [(0..4, Kind::Comment.color())], "{written:?}, {drawn_still}");
+    }
+}
+
+// In a Markdown file read again, with and without another block that starts the same.
+#[test]
+fn a_code_block_changed_in_its_middle_keeps_the_colors_of_its_other_lines() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let (before, now) = ("# above\na = 1\n# under", "# above\na = 2\n# under");
+    for drawn in [&[before][..], &["# above", before]] {
+        let blocks = Rc::new(BlockColors::default());
+        for text in drawn {
+            draw_block(&blocks, &root, cx, "toml", text);
+        }
+        cx.run_until_parked();
+        blocks.sweep(0);
+        let colors = root.update(cx, |_, cx| blocks.draw("toml", &now.into(), cx));
+        let comment = [(0..7, Kind::Comment.color())];
+        assert_eq!([colors(0), colors(2)], [comment.clone(), comment], "{drawn:?}");
+    }
+}
+
+// The side panel, drawn after the conversation, shows it still.
+#[test]
+fn a_code_block_that_goes_on_in_another_place_keeps_its_colors() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors::default());
+    let long = toml(64 * 1024);
+    while draw_block(&blocks, &root, cx, "toml", &long).is_empty() {
+        assert!(cx.executor().tick(), "its first lines are read before the rest");
+    }
+    blocks.sweep(0);
+    for text in [&format!("{long}# more"), &long] {
+        let colors = draw_block(&blocks, &root, cx, "toml", text);
+        assert!(!colors.is_empty(), "{} bytes", text.len());
     }
 }
 
