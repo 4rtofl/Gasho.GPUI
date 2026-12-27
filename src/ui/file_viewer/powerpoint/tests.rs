@@ -1026,14 +1026,36 @@ fn the_values_of_a_chart_are_told_in_the_unit_of_their_axis() {
     let unit = r#"<c:dispUnits><c:builtInUnit val="millions"/><c:dispUnitsLbl/></c:dispUnits></c:valAx>"#;
     let axes = axes(1, 2).replace("</c:valAx>", unit);
     let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
-    let drawn = rewritten(&with_chart(&format!("<c:barChart>{series}{on}</c:barChart>{axes}")));
-    let said: Vec<&str> = drawn
-        .split("<a:t>")
-        .skip(1)
-        .map(|its| its.split_once('<').unwrap().0)
-        .collect();
-    assert!(said.contains(&"7.3") && said.contains(&"百万"), "{said:?}");
-    assert!(said.iter().all(|its| !its.ends_with("000")), "{said:?}");
+    let said = |kind: &str| -> Vec<String> {
+        let drawn = rewritten(&with_chart(&format!("<c:{kind}>{series}{on}</c:{kind}>{axes}")));
+        let said = drawn.split("<a:t>").skip(1);
+        said.map(|its| its.split_once('<').unwrap().0.to_owned()).collect()
+    };
+    assert!(said("barChart").contains(&"7.3".to_owned()));
+    for kind in ["barChart", "radarChart"] {
+        let said = said(kind);
+        assert!(said.contains(&"百万".to_owned()), "{said:?}");
+        assert!(said.iter().all(|its| !its.ends_with("000")), "{said:?}");
+    }
+}
+
+// Of the quarters of two years, say: 「Q1」 alone tells nothing of which.
+#[test]
+fn what_the_names_along_a_chart_are_of_is_told_by_the_first_of_them() {
+    let years = r#"</c:lvl><c:lvl><c:pt idx="0"><c:v>2025年</c:v></c:pt><c:pt idx="2"><c:v>2026年</c:v></c:pt></c:lvl></c:multiLvlStrCache>"#;
+    let series = series(0, [1, 2, 3])
+        .replace("strRef>", "multiLvlStrRef>")
+        .replace(
+            r#"<c:strCache><c:ptCount val="3"/>"#,
+            r#"<c:multiLvlStrCache><c:ptCount val="3"/><c:lvl>"#,
+        )
+        .replace("</c:strCache>", years);
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let bars = format!("<c:barChart>{series}{on}</c:barChart>{}", axes(1, 2));
+    let drawn = rewritten(&with_chart(&bars));
+    for name in ["2025年 東京", "大阪", "2026年 名古屋"] {
+        assert!(drawn.contains(&format!("<a:t>{name}</a:t>")), "{drawn}");
+    }
 }
 
 // A theme has 「游ゴシック Light」, say, where a text has 「Yu Gothic Light」.
