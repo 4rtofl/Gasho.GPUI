@@ -194,6 +194,7 @@ impl DatabasePane {
                 .child(WAL)
         });
         let (tables, table) = (self.keys.stops.get(TABLES, cx), self.keys.table(cx).focus);
+        let pressed = tables.clone();
         div()
             .flex_1()
             .min_h_0()
@@ -202,6 +203,8 @@ impl DatabasePane {
             .child(
                 div()
                     .track_focus(&tables.clone().tab_stop(!self.tables.is_empty()))
+                    // A press takes the focus off all in the Viewer first, and one on the scrollbar is not told of here.
+                    .capture_any_mouse_down(move |_, window, cx| window.focus(&pressed, cx))
                     .on_key_down(cx.listener(Root::viewed_tables_key))
                     .flex_none()
                     .w(px(240.))
