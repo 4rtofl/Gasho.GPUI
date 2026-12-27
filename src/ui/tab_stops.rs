@@ -616,7 +616,10 @@ impl Root {
         if detail.viewing() {
             if detail.viewer_opener.is_some() {
                 if !covered && let Some(control) = trial::file_viewer_focus(detail) {
-                    window.focus(&detail.viewer_stops.get(control, cx), cx);
+                    let control = detail.viewer_stops.get(control, cx);
+                    // As in `focus_into_viewer`: Space, to go on in the mail, would open again what the mouse closed.
+                    let unringed = trial::viewing_mail(detail) && !super::focus_ring::by_keyboard(cx);
+                    window.focus(if unringed { &self.focus } else { &control }, cx);
                 }
                 return;
             }

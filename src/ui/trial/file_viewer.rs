@@ -23,6 +23,11 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
     viewer::is_open(detail)
 }
 
+/// Whether a mail is what is seen in the Viewer, which Space goes on in.
+pub(in crate::ui) fn viewing_mail(detail: &Detail) -> bool {
+    viewer::is_mail(detail)
+}
+
 /// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
 pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool {
     viewer::text_focused(detail, window)

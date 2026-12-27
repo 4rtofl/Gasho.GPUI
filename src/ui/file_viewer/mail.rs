@@ -255,23 +255,45 @@ fn html_text(html: &str) -> String {
     }
 }
 
-/// Where the first tag of `html`, in small letters, is that is none of a head, after the one that begins it.
+/// Where `html`, in small letters, goes on past its head, whose end is left out: at the first words or the first tag that
+/// are none of a head's.
 fn past_head(html: &str) -> Option<usize> {
     let past_name = |char: char| !char.is_ascii_alphanumeric();
     let (mut at, _) =
         (html.match_indices("<head")).find(|(at, head)| html[at + head.len()..].starts_with(past_name))?;
     loop {
-        at += 1 + html[at + 1..].find('<')?;
-        let tag = &html[at + 1..];
-        if tag.starts_with("!--") {
-            at += tag.find("-->")?;
-            continue;
-        }
-        let name = tag.trim_start_matches('/');
+        let tag = &html[at..];
+        let name = tag[1..].trim_start_matches('/');
         let name = &name[..name.find(past_name).unwrap_or(name.len())];
-        let of_head = ["base", "link", "meta", "noscript", "script", "style", "title", ""];
-        if !of_head.contains(&name) {
+        at += match name {
+            "" if tag.starts_with("<!--") => tag.find("-->")? + "-->".len(),
+            // Up to its end, whatever is in it.
+            "script" | "style" | "title" if !tag.starts_with("</") => {
+                let end = tag.find(&format!("</{name}"))?;
+                end + tag_length(&tag[end..])?
+            }
+            "" | "base" | "head" | "link" | "meta" | "noscript" | "script" | "style" | "title" => tag_length(tag)?,
+            _ => return Some(at),
+        };
+        at = html.len() - html[at..].trim_start().len();
+        if !html[at..].starts_with('<') {
+            return (at < html.len()).then_some(at);
+        }
+    }
+}
+
+/// How long the tag that `html` begins with is, whose values may have a `>` in their quotes.
+fn tag_length(html: &str) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        at += html[at..].find(['=', '>'])? + 1;
+        if html[..at].ends_with('>') {
             return Some(at);
+        }
+        let value = html[at..].trim_start();
+        if let Some(quote) = value.chars().next().filter(|char| matches!(char, '"' | '\'')) {
+            at = html.len() - value.len() + 1;
+            at += html[at..].find(quote)? + 1;
         }
     }
 }

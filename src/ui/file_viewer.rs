@@ -293,6 +293,12 @@ pub(super) fn is_open(detail: &Detail) -> bool {
     detail.file_viewing.open.is_some()
 }
 
+/// Whether a mail is what is seen in the Viewer, and no image of it.
+pub(super) fn is_mail(detail: &Detail) -> bool {
+    let viewing = &detail.file_viewing;
+    viewing.image.is_none() && (viewing.open.as_ref()).is_some_and(|viewer| matches!(viewer.stage, Stage::Mail(_)))
+}
+
 /// Whether the text of the file open in the Viewer has the keys.
 pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
     let text = match detail.file_viewing.open.as_ref().map(|viewer| &viewer.stage) {
