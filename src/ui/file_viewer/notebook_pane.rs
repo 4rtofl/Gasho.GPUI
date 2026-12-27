@@ -66,8 +66,8 @@ const LEAST_CONTRAST: f32 = 4.5;
 /// The box of a picture whose size is not known yet, and the height of what is said of one that is not drawn.
 const UNKNOWN_SIZE: f32 = 120.;
 const SAID: f32 = 20.;
-/// How far on a part is looked for in the file as it was before.
-const AHEAD: usize = 50;
+/// The most cells of a file as it was and as it is, one count by the other, that are looked through for the same ones.
+const MAX_COMPARED: usize = 1_000_000;
 /// The longest side of a picture that every graphics card draws.
 const MAX_SIDE: u32 = 16_384;
 /// The most pixels a picture is decoded into, a WebP that moves into those of all its frames at once.
@@ -305,12 +305,28 @@ impl NotebookPane {
     }
 
     /// Draws `notebook`, of the same file read again: what is seen stays where it is, and the parts that are still there
-    /// are as far across as they were, with their pictures.
+    /// are as far across as they were, with their pictures and with what is picked of them.
     pub(super) fn read_again(&mut self, notebook: Notebook, cx: &mut Context<Self>) {
-        self.let_go();
         self.left_out = notebook.left_out;
+        let picked = match self.picking {
+            Some(i) => Some(i..i + 1),
+            None if self.picked_all.is_some() => None,
+            None => self.held().pop(),
+        };
         let mut before = std::mem::replace(&mut self.parts, parts(notebook));
         let same = paired(&before, &self.parts);
+        // It stays picked where all that it goes through is as it was.
+        let picked = picked.and_then(|picked| {
+            let first = same.iter().position(|&same| same == Some(picked.start))?;
+            let mut parts = picked.zip(first..);
+            let as_they_were = parts
+                .all(|(was, now)| same.get(now) == Some(&Some(was)) && before[was].shown.is(&self.parts[now].shown));
+            as_they_were.then_some(first)
+        });
+        if picked.is_none() {
+            self.let_go();
+        }
+        self.picking = self.picking.and(picked);
         for (now, same) in self.parts.iter_mut().zip(&same) {
             if let Some(same) = *same {
                 now.go_on_from(&mut before[same]);
@@ -549,9 +565,10 @@ impl NotebookPane {
         if let Some((room, before)) = room.zip(before) {
             let grown = shown.height(room) - before;
             laid.heights[i] += grown;
-            // What is seen under it stays where it is.
+            // What is seen under it stays where it is, and so does the end of them all.
             let offset = self.scroll.offset();
-            if laid.top(i) < -f32::from(offset.y) {
+            let at_end = offset.y < px(0.) && offset.y <= -self.scroll.max_offset().y;
+            if at_end || laid.top(i) < -f32::from(offset.y) {
                 self.scroll.set_offset(point(offset.x, offset.y - px(grown)));
                 self.moved.set(self.moved.get() + grown);
             }
@@ -1027,34 +1044,85 @@ fn parts(notebook: Notebook) -> Vec<Part> {
     parts.enumerate().map(|(id, part)| Part { id, ..part }).collect()
 }
 
-/// Which of the parts `before` each of `now` is, in their order: one that shows the same, and between two of those as many
-/// of the others as there were.
+/// Which of the parts `before` each of `now` is: of the cells, in their order, as many as there are with the same source,
+/// and between two of those as many of the others as there were; and in a cell by their places.
 fn paired(before: &[Part], now: &[Part]) -> Vec<Option<usize>> {
+    let (old, new) = (cells(before), cells(now));
+    let same = |was: usize, part: usize| before[was].shown.is(&now[part].shown);
+    let unchanged = |(was, cell): &(&Range<usize>, &Range<usize>)| {
+        was.len() == cell.len() && (*was).clone().zip((*cell).clone()).all(|(was, part)| same(was, part))
+    };
     // What was added or changed is most often in one place.
-    let after = (before.iter().rev().zip(now.iter().rev()))
-        .take_while(|(before, now)| before.shown.is(&now.shown))
-        .count();
-    let (left, right) = (before.len() - after, now.len() - after);
-    let mut same = Vec::new();
-    let mut at = 0;
-    for (i, now) in now[..right].iter().enumerate() {
-        if let Some(j) = (at..left).take(AHEAD).find(|&j| before[j].shown.is(&now.shown)) {
-            same.push((i, j));
-            at = j + 1;
+    let start = old.iter().zip(&new).take_while(unchanged).count();
+    let ends = old[start..].iter().rev().zip(new[start..].iter().rev());
+    let end = ends.take_while(unchanged).count();
+    let (left, right) = (old.len() - end, new.len() - end);
+    let between = most_pairs(left - start, right - start, |was, cell| {
+        same(old[start + was].start, new[start + cell].start)
+    });
+    let alike = (0..start)
+        .map(|i| (i, i))
+        .chain(between.into_iter().map(|(was, cell)| (start + was, start + cell)))
+        .chain((left..old.len()).zip(right..))
+        .chain(iter::once((old.len(), new.len())));
+    let mut pairs = vec![None; now.len()];
+    let mut next = (0, 0);
+    for pair in alike {
+        let cells = (next.0..pair.0).zip(next.1..pair.1).chain(iter::once(pair));
+        for (was, cell) in cells {
+            let (Some(was), Some(cell)) = (old.get(was), new.get(cell)) else {
+                continue;
+            };
+            for (was, part) in was.clone().zip(cell.clone()) {
+                pairs[part] = Some(was);
+            }
+        }
+        next = (pair.0 + 1, pair.1 + 1);
+    }
+    pairs
+}
+
+/// Where the parts of each cell are.
+fn cells(parts: &[Part]) -> Vec<Range<usize>> {
+    let mut end = 0;
+    let cells = parts.chunk_by(|a, b| a.cell == b.cell).map(|cell| {
+        let start = end;
+        end += cell.len();
+        start..end
+    });
+    cells.collect()
+}
+
+/// As many pairs as there are of a row and a column that are the `same`, each after the one before in both; none where
+/// there are too many to look through.
+fn most_pairs(rows: usize, columns: usize, same: impl Fn(usize, usize) -> bool) -> Vec<(usize, usize)> {
+    if rows * columns > MAX_COMPARED {
+        return Vec::new();
+    }
+    let at = |row: usize, column: usize| row * (columns + 1) + column;
+    // How many there are from each row and column on.
+    let mut counts = vec![0_u32; (rows + 1) * (columns + 1)];
+    for row in (0..rows).rev() {
+        for column in (0..columns).rev() {
+            counts[at(row, column)] = if same(row, column) {
+                counts[at(row + 1, column + 1)] + 1
+            } else {
+                counts[at(row + 1, column)].max(counts[at(row, column + 1)])
+            };
         }
     }
-    same.extend((right..now.len()).zip(left..));
-    same.push((now.len(), before.len()));
-    let mut pairs = vec![None; now.len()];
-    let (mut from, mut at) = (0, 0);
-    for (i, j) in same {
-        for (pair, j) in pairs[from..i].iter_mut().zip(at..j) {
-            *pair = Some(j);
+    let mut pairs = Vec::new();
+    let (mut row, mut column) = (0, 0);
+    while row < rows && column < columns {
+        if same(row, column) {
+            pairs.push((row, column));
+            row += 1;
+            column += 1;
+        } else if counts[at(row + 1, column)] >= counts[at(row, column + 1)] {
+            row += 1;
+        } else {
+            column += 1;
         }
-        if let Some(pair) = pairs.get_mut(i) {
-            *pair = Some(j);
-        }
-        (from, at) = (i + 1, j + 1);
     }
     pairs
 }

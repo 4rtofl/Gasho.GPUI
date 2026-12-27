@@ -11,6 +11,8 @@ use std::str::{Chars, Split};
 
 use serde::{Deserialize, Serialize};
 
+use super::super::fonts::is_cjk;
+
 /// The most characters of a line that are kept: a longer one, as of data on one line, takes long to lay out.
 const MAX_COLUMNS: usize = 5_000;
 const TAB: usize = 8;
@@ -64,13 +66,9 @@ pub(super) fn read(raw: &str) -> Written {
                 writer.end_line();
                 writer.written.text.push('\n');
             }
-            '\r' => writer.at = 0,
-            '\u{8}' => writer.at = writer.at.saturating_sub(1),
-            '\t' => {
-                for _ in 0..TAB - writer.at % TAB {
-                    writer.write(' ');
-                }
-            }
+            '\r' => writer.go(0),
+            '\u{8}' => writer.go(writer.at.saturating_sub(1)),
+            '\t' => writer.tab(),
             c if c.is_control() => {}
             c => writer.write(c),
         }
@@ -86,6 +84,8 @@ struct Writer {
     /// The line being written, and where on it the next character goes: over what is there, once it went back.
     line: Vec<(char, Style)>,
     at: usize,
+    /// How many characters of CJK there are before that.
+    wide: usize,
 }
 
 impl Writer {
@@ -97,6 +97,28 @@ impl Writer {
             self.line.push((c, self.style));
         }
         self.at += 1;
+        self.wide += usize::from(is_cjk(c));
+    }
+
+    /// Goes to `at` on the line.
+    fn go(&mut self, at: usize) {
+        let end = self.line.len();
+        let over = &self.line[at.min(self.at).min(end)..at.max(self.at).min(end)];
+        let wide = over.iter().filter(|(c, _)| is_cjk(*c)).count();
+        self.wide = if at < self.at {
+            self.wide.saturating_sub(wide)
+        } else {
+            self.wide + wide
+        };
+        self.at = at;
+    }
+
+    /// Writes as many spaces as come nearest to the next stop, a character of CJK being drawn about 5/3 as wide as another.
+    fn tab(&mut self) {
+        let left = 3 * TAB - (3 * self.at + 2 * self.wide) % (3 * TAB);
+        for _ in 0..((left + 1) / 3).max(1) {
+            self.write(' ');
+        }
     }
 
     /// Adds the line to the text, without a line break.
@@ -122,39 +144,43 @@ impl Writer {
             }
         }
         self.at = 0;
+        self.wide = 0;
     }
 
     /// Reads what follows an ESC, up to the end of its line at most.
     fn escape(&mut self, raw: &mut Peekable<Chars>) {
         let mut next = || raw.next_if(|&c| c != '\n');
-        match next() {
-            Some('[') => {
-                let mut asked = String::new();
-                while let Some(c) = next() {
-                    match c {
-                        ' '..='?' => asked.push(c),
-                        _ => return self.control(c, &asked),
-                    }
-                }
-            }
-            // A title, a link or a picture, up to a BEL or an ESC \.
-            Some(']' | 'P' | 'X' | '^' | '_') => {
-                while let Some(c) = next() {
-                    match c {
-                        '\u{7}' => return,
-                        '\u{1b}' => {
-                            next();
-                            return;
+        // An ESC in one ends that, and is of the next.
+        while let Some(kind) = next() {
+            match kind {
+                '\u{1b}' => {}
+                '[' => {
+                    let mut asked = String::new();
+                    while let Some(c) = next() {
+                        match c {
+                            ' '..='?' => asked.push(c),
+                            '\u{1b}' => break,
+                            _ => return self.control(c, &asked),
                         }
-                        _ => {}
                     }
                 }
+                // A title, a link or a picture, up to a BEL or an ESC \.
+                ']' | 'P' | 'X' | '^' | '_' => {
+                    while let Some(c) = next() {
+                        match c {
+                            '\u{7}' => return,
+                            '\u{1b}' => break,
+                            _ => {}
+                        }
+                    }
+                }
+                // The set of characters.
+                '(' | ')' => {
+                    next();
+                    return;
+                }
+                _ => return,
             }
-            // The set of characters.
-            Some('(' | ')') => {
-                next();
-            }
-            _ => {}
         }
     }
 
@@ -164,12 +190,13 @@ impl Writer {
         let count = asked.parse::<usize>().unwrap_or(1).max(1);
         match (kind, asked) {
             ('m', _) => self.style.change(asked),
-            ('D', _) => self.at = self.at.saturating_sub(count),
-            ('G', _) => self.at = (count - 1).min(self.line.len()),
+            ('D', _) => self.go(self.at.saturating_sub(count)),
+            ('G', _) => self.go((count - 1).min(self.line.len())),
             ('K', "" | "0") => self.line.truncate(self.at),
             ('K', "2") => {
                 self.line.clear();
                 self.at = 0;
+                self.wide = 0;
             }
             _ => {}
         }

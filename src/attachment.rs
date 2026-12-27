@@ -506,7 +506,7 @@ pub fn first_gif_frame(bytes: &[u8]) -> Option<image::Frame> {
     limits.max_alloc = Some(3 * 4 * pixels);
     decoder.set_limits(limits).ok()?;
     let mut frame = decoder.into_frames().next()?.ok()?;
-    for pixel in frame.buffer_mut().chunks_exact_mut(4) {
+    for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(frame)
