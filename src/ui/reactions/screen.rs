@@ -20,7 +20,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{AnyElement, Context, Div, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::{self, GroupHoverExt, HoverColorsExt};
-use super::super::automations::{self, RunRow};
+use super::super::automations::{self, Automations, RunRow};
 use super::super::clock::Clock;
 use super::super::detail;
 use super::super::icons::icon;
@@ -43,8 +43,8 @@ const LIST_WIDTH: f32 = 288.;
 /// The records show as cards below this width of theirs, as the 「自動処理」 screen's (`cardBreakpoint`).
 const CARDS_BELOW: f32 = 640.;
 
-/// The screen, in a window `window_width` wide whose room for it is `width`.
-pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, width: f32, cx: &Context<Root>) -> AnyElement {
+/// The screen, in a window `window_width` wide.
+pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Context<Root>) -> AnyElement {
     let narrow = sidebar::is_narrow(window_width);
     let wide = window_width >= reply_card::WIDE;
     let list = listed(live);
@@ -54,13 +54,14 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, width: 
         note(i18n::text("common-loading")).into_any_element()
     } else {
         match (pane, picked) {
-            (Pane::Runs, _) => runs_pane(root, live, narrow, width, cx),
+            // [`super::super::automations::AutomationsView`] draws them there ([`runs_pane`]).
+            (Pane::Runs, _) => root.parts.screen(),
             (_, Some(r)) => chat_pane(root, live, &r, narrow, wide, cx),
             (Pane::Chat { machine, id }, None) if root.reactions.chats.contains_key(&key(machine, id)) => {
                 preparing().into_any_element()
             }
             (Pane::Chat { .. }, None) => note(i18n::text("reactions-not-found")).into_any_element(),
-            (Pane::Latest, None) => none_yet(live, &root.automations.stops, cx),
+            (Pane::Latest, None) => none_yet(live, &root.automations.read(cx).page.stops, cx),
         }
     };
     // Narrow, the right is shown in the list's place while something is picked.
@@ -98,7 +99,7 @@ fn reaction_list(
 ) -> Div {
     let runs_open = root.reactions.pane == Pane::Runs;
     let picked = picked.map(Listed::key);
-    let stops = &root.automations.stops;
+    let stops = &root.automations.read(cx).page.stops;
     let scroll = &root.reactions.list_scroll;
     let row = |r: &Listed<'_>| {
         let key = r.key();
@@ -449,8 +450,15 @@ fn back(stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
         .button_outline()
 }
 
-/// The records of the runs of every Reaction, a row opening its post.
-fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Root>) -> AnyElement {
+/// The records of the runs of every Reaction, a row opening its post: in the table `page` keeps, beside the list where
+/// the screen, `width` wide, is not `narrow`.
+pub(in crate::ui) fn runs_pane(
+    live: &Live,
+    page: &Automations,
+    narrow: bool,
+    width: f32,
+    cx: &Context<Root>,
+) -> AnyElement {
     let machines: Vec<&str> = (live.machines.list.iter())
         .filter(|m| m.can_reactions)
         .map(|m| m.id.as_str())
@@ -480,7 +488,7 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
     };
     let table = automations::records(
         live,
-        &root.automations,
+        page,
         rows,
         &errors,
         room - 2. * padding < CARDS_BELOW,
@@ -488,7 +496,7 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
         Some(open),
         cx,
     );
-    window_controls::vacant()
+    window_controls::page()
         .flex()
         .flex_col()
         .size_full()
@@ -507,7 +515,7 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
                 .into_any_element(),
             None,
             narrow,
-            &root.automations.stops,
+            &page.stops,
             cx,
         ))
         .child(
@@ -556,7 +564,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         .children(mark_of(CLAUDE, 14.))
         .child(i18n::in_a_row([r.machine.name.as_str(), "Claude"]));
     let (machine, id) = (r.machine.id.clone(), a.id.clone());
-    let stops = &root.automations.stops;
+    let stops = &root.automations.read(cx).page.stops;
     let actions = stops.stop(REACTION_ACTIONS, cx);
     let buttons = if reactions.confirm_remove.as_deref() == Some(key.as_str()) {
         let (m, i) = (machine.clone(), id.clone());

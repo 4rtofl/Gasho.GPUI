@@ -21,13 +21,14 @@ const AT: f64 = 1_796_447_040_000.;
 
 /// What the screen keeps.
 fn page<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(&Automations) -> T) -> T {
-    root.read_with(cx, |root, _| read(&root.automations))
+    root.read_with(cx, |root, cx| read(&root.automations.read(cx).page))
 }
 
 fn change<T>(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut Automations) -> T) -> T {
     root.update(cx, |root, cx| {
         cx.notify();
-        change(&mut root.automations)
+        root.automations
+            .update(cx, |automations, _| change(&mut automations.page))
     })
 }
 
@@ -261,8 +262,8 @@ fn what_the_automations_do_by_themselves_draws_only_their_screen(app: &mut TestA
     bounds(cx, "records-error-応答がありませんでした。");
 }
 
-fn page_stops<'a>(root: &'a Root, _: &'a gpui::App) -> &'a super::Stops {
-    &root.automations.stops
+fn page_stops<'a>(root: &'a Root, cx: &'a gpui::App) -> &'a super::Stops {
+    &root.automations.read(cx).page.stops
 }
 
 // Drawn from gpui's cache, the screen misses nothing of what it is drawn from in the window's state.

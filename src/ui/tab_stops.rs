@@ -500,8 +500,9 @@ impl Root {
                 Route::Accounts => self.accounts.has_focus(window, cx),
                 // A Reaction's conversation is beside their list.
                 Route::Automations => {
-                    self.automations.stops.focused(window)
-                        || self.automations.sort_focus.is_focused(window)
+                    let page = &self.automations.read(cx).page;
+                    page.stops.focused(window)
+                        || page.sort_focus.is_focused(window)
                         || conversation()
                 }
                 Route::Plugins => {
@@ -559,7 +560,7 @@ impl Root {
             let removes = chat.focused_id(window)?.starts_with("chat-remove");
             return removes.then(|| chat.get(CHAT_ACTIONS, cx));
         }
-        let stops = self.reactions_open().then_some(&self.automations.stops)?;
+        let stops = self.reactions_open().then(|| &self.automations.read(cx).page.stops)?;
         let id = stops.focused_id(window)?;
         let of_the_name =
             matches!(&*id, "reaction-switch" | "reaction-run" | "reaction-edit") || id.starts_with("reaction-remove");
@@ -673,7 +674,7 @@ impl Root {
         let screens = [
             ("accounts", &self.accounts.stops),
             ("devices", &self.devices.read(cx).page.stops),
-            ("automations", &self.automations.stops),
+            ("automations", &self.automations.read(cx).page.stops),
             ("plugins", &self.plugins.grid.stops),
             ("settings", &self.settings.stops),
             ("sidebar", &self.sidebar.stops),
@@ -772,7 +773,7 @@ impl Root {
         if let Some(i) = (0..self.inputs.len()).find(|&i| self.focus(i, cx) == focused) {
             return format!("input {i}");
         }
-        if (self.automations.inputs())
+        if (self.automations.read(cx).page.inputs())
             .chain(self.plugins.inputs())
             .any(|field| field.read(cx).focus_handle(cx) == focused)
         {
@@ -907,7 +908,8 @@ mod conversation_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use gpui::{
-        Entity, FocusHandle, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
+        App, Entity, FocusHandle, KeyUpEvent, Keystroke, Modifiers, MouseButton, TestAppContext, VisualTestContext, px,
+        size,
     };
     use serde_json::json;
 
@@ -966,13 +968,17 @@ mod tests {
     }
 
     /// Where Tab goes among `stops` (None: elsewhere, as a field), until one of them comes again.
-    fn round(root: &Entity<Root>, cx: &mut VisualTestContext, stops: impl Fn(&Root) -> &Stops) -> Vec<Option<String>> {
+    fn round(
+        root: &Entity<Root>,
+        cx: &mut VisualTestContext,
+        stops: impl for<'a> Fn(&'a Root, &'a App) -> &'a Stops,
+    ) -> Vec<Option<String>> {
         let mut gone = Vec::new();
         let mut described = vec![cx.update(|window, cx| root.read(cx).focus_described(window, cx))];
         for _ in 0..80 {
             cx.simulate_keystrokes("tab");
             redraw(root, cx);
-            let at = cx.update(|window, cx| stops(root.read(cx)).focused_id(window).map(|id| id.to_string()));
+            let at = cx.update(|window, cx| stops(root.read(cx), cx).focused_id(window).map(|id| id.to_string()));
             if at.is_some() && gone.contains(&at) {
                 return gone;
             }
@@ -1019,7 +1025,7 @@ mod tests {
             cx.update(|window, cx| root.read(cx).accounts.has_focus(window, cx)),
             "on the list's first control"
         );
-        let gone = round(&root, cx, |root| &root.accounts.stops);
+        let gone = round(&root, cx, |root, _| &root.accounts.stops);
         assert!(gone.iter().all(Option::is_some), "{gone:?}");
         for control in ["m1/codex/home/logout", "m1/codex/work/default", "m1/codex/work/logout"] {
             assert!(has(&gone, control), "{control} in {gone:?}");
@@ -1115,7 +1121,7 @@ mod tests {
     #[gpui::test]
     fn tab_goes_through_the_automations_controls(app: &mut TestAppContext) {
         let (root, cx) = window(app, Some(Route::Automations));
-        let gone = round(&root, cx, |root| &root.automations.stops);
+        let gone = round(&root, cx, |root, cx| &root.automations.read(cx).page.stops);
         assert!(has(&gone, "switch-m1-a1"), "{gone:?}");
     }
 
@@ -1124,7 +1130,7 @@ mod tests {
     #[gpui::test]
     fn tab_goes_through_the_plugins_and_round_the_detail_alone(app: &mut TestAppContext) {
         let (root, cx) = window(app, Some(Route::Plugins));
-        let gone = round(&root, cx, |root| &root.plugins.grid.stops);
+        let gone = round(&root, cx, |root, _| &root.plugins.grid.stops);
         for control in ["update-all", "reload", "card-a", "card-button-a"] {
             assert!(has(&gone, control), "{control} in {gone:?}");
         }

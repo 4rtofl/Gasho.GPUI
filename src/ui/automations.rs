@@ -28,8 +28,8 @@ use gasho_gpui::motion::DurationSpring;
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo};
 use gasho_gpui::usage::now_ms;
 use gpui::{
-    AnyElement, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString, Window, div,
-    hsla, point, prelude::*, px,
+    AnyElement, App, BoxShadow, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, ScrollHandle, SharedString,
+    Window, div, hsla, point, prelude::*, px,
 };
 
 use super::anim::{self, HoverColorsExt};
@@ -48,8 +48,11 @@ use super::theme::{
 use super::tooltip;
 use super::{Link, Live, Root, Route, Screen, window_controls};
 
+mod view;
 #[cfg(all(test, target_os = "linux"))]
 mod view_tests;
+
+pub(super) use view::AutomationsView;
 
 /// The runs read from each working server.
 const RUNS: u32 = 100;
@@ -98,6 +101,7 @@ pub(super) struct RunRow {
     pub(super) run: AutomationRun,
 }
 
+/// What the 「自動処理」 screen keeps and shows ([`AutomationsView`]).
 pub(super) struct Automations {
     search: Entity<TextInput>,
     pub(super) sort_focus: FocusHandle,
@@ -106,7 +110,7 @@ pub(super) struct Automations {
     /// Why a switch did not change, by working server and automation.
     errors: HashMap<(String, String), String>,
     /// The runs read, the latest answers of every working server asked: none until they all answered.
-    runs: Option<Vec<RunRow>>,
+    pub(super) runs: Option<Vec<RunRow>>,
     runs_error: Option<String>,
     /// What the runs were last asked for (gasho-web's `changed`): they are asked again as it changes.
     asked: Option<String>,
@@ -125,7 +129,7 @@ pub(super) struct Automations {
 }
 
 impl Automations {
-    pub(super) fn new(cx: &mut Context<Root>) -> Self {
+    fn new(cx: &mut Context<AutomationsView>) -> Self {
         let search = cx.new(|cx| {
             TextInput::new(false, "", Placeholder::Text("reactions-filter-automations"), cx)
                 .search()
@@ -134,7 +138,7 @@ impl Automations {
         });
         cx.observe(&search, |this, _, cx| {
             // A new search shows the first page again (`setLimit(pageSize)`).
-            this.automations.limit = PAGE;
+            this.page.limit = PAGE;
             cx.notify();
         })
         .detach();
@@ -157,7 +161,7 @@ impl Automations {
 
     /// Opened from another screen: read again from the start, as gasho-web's view mounts anew. The search names what
     /// the screen calls the automations (`reactions`: Reactions).
-    pub(super) fn enter(&mut self, reactions: bool, cx: &mut Context<Root>) {
+    pub(super) fn enter(&mut self, reactions: bool, cx: &mut App) {
         let placeholder = Placeholder::Text(if reactions {
             "reactions-filter"
         } else {
@@ -317,17 +321,20 @@ impl Root {
             return;
         }
         let (key, machines) = runs_key(live);
-        if self.automations.asked.as_ref() == Some(&key) {
+        if self.automations.read(cx).page.asked.as_ref() == Some(&key) {
             return;
         }
-        self.automations.asked = Some(key);
-        self.automations.waiting.clear();
-        self.automations.answers.clear();
-        if machines.is_empty() {
-            self.automations.finish_runs();
+        let none = machines.is_empty();
+        self.automations.update(cx, |automations, cx| {
+            let page = &mut automations.page;
+            page.asked = Some(key);
+            page.waiting.clear();
+            page.answers.clear();
+            if none {
+                page.finish_runs();
+            }
             cx.notify();
-            return;
-        }
+        });
         for machine in machines {
             let request_id = self.request_id();
             let Screen::Connected(live) = &self.screen else {
@@ -339,45 +346,47 @@ impl Root {
                 id: None,
                 limit: RUNS,
             });
-            self.automations.waiting.insert(request_id.clone(), machine.clone());
-            if let Err(error) = sent {
-                self.automations.result(
-                    &machine,
-                    &request_id,
-                    &CommandResult {
+            self.automations.update(cx, |automations, _| {
+                let page = &mut automations.page;
+                page.waiting.insert(request_id.clone(), machine.clone());
+                if let Err(error) = &sent {
+                    let not_sent = CommandResult {
                         error: Some(error.to_string()),
                         ..Default::default()
-                    },
-                );
-                continue;
+                    };
+                    page.result(&machine, &request_id, &not_sent);
+                }
+            });
+            if sent.is_ok() {
+                self.automation_timeout(machine, request_id, cx);
             }
-            self.automation_timeout(machine, request_id, cx);
         }
-        cx.notify();
     }
 
     /// No answer in [`WAIT`]: as one that failed.
     fn automation_timeout(&self, machine: String, request_id: String, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(WAIT).await;
-            this.update(cx, |this, cx| {
-                let no_reply = CommandResult {
-                    error: Some(i18n::text("common-no-reply").into()),
-                    ..Default::default()
-                };
-                if this.automations.result(&machine, &request_id, &no_reply) {
-                    cx.notify();
-                }
+        self.automations.update(cx, |_, cx| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(WAIT).await;
+                this.update(cx, |this, cx| {
+                    let no_reply = CommandResult {
+                        error: Some(i18n::text("common-no-reply").into()),
+                        ..Default::default()
+                    };
+                    if this.page.result(&machine, &request_id, &no_reply) {
+                        cx.notify();
+                    }
+                })
+                .ok();
             })
-            .ok();
-        })
-        .detach();
+            .detach();
+        });
     }
 
     /// Pauses or resumes an automation (`automation.set`).
     pub(super) fn set_automation(&mut self, machine: &str, id: &str, enabled: bool, cx: &mut Context<Self>) {
-        let busy = (self.automations.switching.values()).any(|(m, a)| m == machine && a == id);
-        if busy {
+        let mut switching = self.automations.read(cx).page.switching.values();
+        if switching.any(|(m, a)| m == machine && a == id) {
             return;
         }
         let request_id = self.request_id();
@@ -385,24 +394,42 @@ impl Root {
             return;
         };
         let key = (machine.to_owned(), id.to_owned());
-        self.automations.errors.remove(&key);
         let sent = live.send(&ClientToHub::AutomationSet {
             request_id: request_id.clone(),
             machine: machine.to_owned(),
             id: id.to_owned(),
             enabled,
         });
-        match sent {
-            Ok(()) => {
-                self.automations.switching.insert(request_id.clone(), key);
-                self.automation_timeout(machine.to_owned(), request_id, cx);
-            }
-            Err(error) => {
-                self.automations.errors.insert(key, error.to_string());
-            }
+        if sent.is_ok() {
+            self.automation_timeout(machine.to_owned(), request_id.clone(), cx);
         }
-        cx.notify();
+        self.automations.update(cx, |automations, cx| {
+            let page = &mut automations.page;
+            match sent {
+                Ok(()) => {
+                    page.errors.remove(&key);
+                    page.switching.insert(request_id, key);
+                }
+                Err(error) => {
+                    page.errors.insert(key, error.to_string());
+                }
+            }
+            cx.notify();
+        });
     }
+}
+
+/// `change` of what the screen keeps, as what an event on it does: the screen alone is drawn again.
+fn on_page<E>(
+    cx: &Context<Root>,
+    change: impl Fn(&mut Automations, &E) + 'static,
+) -> impl Fn(&E, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, event, _, cx| {
+        this.automations.update(cx, |automations, cx| {
+            change(&mut automations.page, event);
+            cx.notify();
+        });
+    })
 }
 
 /// The screen, `width` wide, in a window `narrow` or not.
@@ -891,10 +918,7 @@ fn table(
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(NEUTRAL_200())
                     .child(i18n::text_with("reactions-runs-more", [("count", i18n::plain(next))]))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.automations.limit += PAGE;
-                        cx.notify();
-                    })),
+                    .on_click(on_page(cx, |page, _: &ClickEvent| page.limit += PAGE)),
                 &page.stops.get("more", cx),
             ))
     });
@@ -970,10 +994,7 @@ fn table_header(page: &Automations, scrolled: bool, reactions: bool, cx: &Contex
                 state,
                 if state.is_some() { NEUTRAL_100() } else { SUBTLE_FG() },
             ))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.automations.change_sort(column);
-                cx.notify();
-            }));
+            .on_click(on_page(cx, move |page, _: &ClickEvent| page.change_sort(column)));
         focusable(header, &page.stops.get(format!("sort-{column:?}"), cx))
     };
     let plain = |id: &str| div().truncate().text_color(SUBTLE_FG()).child(i18n::text(id));
@@ -1051,14 +1072,13 @@ fn card_header(page: &Automations, reactions: bool, cx: &Context<Root>) -> Div {
         Some((Column::At, _)) => 1,
         Some((Column::Name, _)) => 2,
     };
-    let listener = cx.listener(|this, &i: &usize, _, cx| {
-        let way = this.automations.sort.is_none_or(|(_, d)| d);
-        this.automations.sort = match i {
+    let listener = on_page(cx, |page, &i: &usize| {
+        let way = page.sort.is_none_or(|(_, d)| d);
+        page.sort = match i {
             1 => Some((Column::At, way)),
             2 => Some((Column::Name, way)),
             _ => None,
         };
-        cx.notify();
     });
     let pick = Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as OnPick;
     let sorted = page.sort.is_some();
@@ -1087,11 +1107,8 @@ fn card_header(page: &Automations, reactions: bool, cx: &Context<Root>) -> Div {
                 .bg(overlay(0x0d))
                 .when(!sorted, |b| b.opacity(0.4))
                 .when(sorted, |b| {
-                    b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
-                        if let Some((c, d)) = this.automations.sort {
-                            this.automations.sort = Some((c, !d));
-                        }
-                        cx.notify();
+                    b.cursor_pointer().on_click(on_page(cx, |page, _: &ClickEvent| {
+                        page.sort = page.sort.map(|(c, d)| (c, !d));
                     }))
                 })
                 .child(sort_icon(page.sort.map(|(_, d)| d), Shade::new(0xd4d4d4, 0x404040))),
@@ -1360,7 +1377,10 @@ mod tests {
     fn with_page(check: impl FnOnce(&mut Automations) + 'static) {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| crate::ui::tests::root_for_test("m1", "s1", cx));
-            root.update(cx, |root, _| check(&mut root.automations));
+            root.update(cx, |root, cx| {
+                root.automations
+                    .update(cx, |automations, _| check(&mut automations.page))
+            });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
     }
@@ -1468,7 +1488,8 @@ mod window_tests {
                 .expect("a machine");
                 live.machines.received = true;
                 root.go(Route::Automations, cx);
-                root.automations.runs = Some(Vec::new());
+                root.automations
+                    .update(cx, |automations, _| automations.page.runs = Some(Vec::new()));
                 root
             });
             cx.simulate_resize(size(px(width), px(900.)));
@@ -1511,14 +1532,16 @@ mod window_tests {
             .expect("a machine");
             live.machines.received = true;
             root.go(Route::Automations, cx);
-            root.automations.runs = Some(vec![RunRow {
+            let runs = vec![RunRow {
                 machine: "m1".into(),
                 run: serde_json::from_value(json!({
                     "id": "p1", "automationId": "a1", "name": "ci-fix", "at": AT,
                     "event": {"kind": "manual", "at": AT}
                 }))
                 .expect("a run"),
-            }]);
+            }];
+            root.automations
+                .update(cx, |automations, _| automations.page.runs = Some(runs));
             root
         });
         let time = local_time::date_time(AT, local_time::offset_seconds((AT / 1000.) as i64));
