@@ -19,12 +19,18 @@ use super::*;
 
 /// What a confirmed dialog waits for, until the test answers it.
 #[derive(Clone, Default)]
-struct Answer(Rc<RefCell<(Option<Result<(), SharedString>>, Option<Waker>)>>);
+struct Answer(Rc<RefCell<Waiting>>);
+
+#[derive(Default)]
+struct Waiting {
+    result: Option<Result<(), SharedString>>,
+    waker: Option<Waker>,
+}
 
 impl Answer {
     async fn answered(self) -> Result<(), SharedString> {
         poll_fn(|cx| {
-            let (result, waker) = &mut *self.0.borrow_mut();
+            let Waiting { result, waker } = &mut *self.0.borrow_mut();
             result.take().map_or_else(
                 || {
                     *waker = Some(cx.waker().clone());
@@ -37,9 +43,9 @@ impl Answer {
     }
 
     fn answer(self, result: Result<(), SharedString>) {
-        let (answered, waker) = &mut *self.0.borrow_mut();
-        *answered = Some(result);
-        waker.take().expect("the dialog waits for it").wake();
+        let mut waiting = self.0.borrow_mut();
+        waiting.result = Some(result);
+        waiting.waker.take().expect("the dialog waits for it").wake();
     }
 }
 
