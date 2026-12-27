@@ -239,9 +239,10 @@ impl Cell {
         let (kind, source, outputs) = match raw.cell_type.as_str() {
             "markdown" => {
                 let (source, pictures) = without_pictures(&source, raw.attachments.unwrap_or_default());
-                if pictures.is_empty() && is_html(&source) {
-                    let mut said = vec![Output::Said("このセルは HTML なので、ここでは表示できません。".into())];
+                if is_html(&source, &pictures) {
+                    let mut said = vec![html_said("このセル", &pictures)];
                     write(Tone::Plain, &source, &mut said);
+                    said.extend(pictures);
                     (CellKind::Markdown, String::new(), said)
                 } else {
                     (CellKind::Markdown, source, pictures)
@@ -308,7 +309,7 @@ fn without_pictures(source: &str, attachments: BTreeMap<String, Data>) -> (Strin
         // Each is looked for in all of the source: of a great many, the others come after it.
         let at = (i < MAX_OUTPUTS).then(find).flatten();
         let mut shown = Vec::new();
-        show(data, None, false, &mut shown);
+        show("この添付", data, None, false, &mut shown);
         pictures.extend(shown.into_iter().map(|picture| (at.unwrap_or(source.len()), picture)));
     }
     let mut rest = source;
@@ -350,16 +351,36 @@ fn data_url(text: &str) -> Option<(&str, &str, &str)> {
     (data.len() >= 40).then_some((mime, data, after))
 }
 
-/// Whether the Markdown `source` is HTML alone, of which nothing is drawn, where a browser shows a text or a picture.
-fn is_html(source: &str) -> bool {
+/// Whether the Markdown `source` is HTML alone, of which nothing is drawn, where a browser shows a text, or a picture
+/// other than `pictures`, which are drawn under it.
+fn is_html(source: &str, pictures: &[Output]) -> bool {
+    const SHOWN: [&str; 5] = ["img", "svg", "iframe", "video", "audio"];
+    // What is left of the address of each of `pictures` ([`without_pictures`]).
+    const UNDER: [&str; 3] = ["attachment:", ";base64,\"", ";base64,'"];
     let blank = |html| are_blank(&parse(source, html));
     if !source.contains('<') || !blank(Html::Skip) || blank(Html::Text) {
         return false;
     }
     let source = without_unseen(&source.to_ascii_lowercase());
-    let no_text = |part: &str| is_space(part.split_once('>').map_or(part, |(_, text)| text));
-    let shown = ["<img", "<svg", "<iframe", "<video", "<audio"];
-    !source.split('<').all(no_text) || shown.iter().any(|tag| source.contains(tag))
+    let mut parts = source.split('<');
+    let before = parts.next().unwrap_or_default();
+    !is_space(before)
+        || parts.any(|part| {
+            let (tag, text) = part.split_once('>').unwrap_or(("", part));
+            let is_under = !pictures.is_empty() && UNDER.iter().any(|at| tag.contains(at));
+            let is_shown = SHOWN.iter().any(|name| tag.starts_with(name));
+            !is_space(text) || (is_shown && !is_under)
+        })
+}
+
+/// Why `what`, HTML alone, is not drawn but for its `pictures`.
+fn html_said(what: &str, pictures: &[Output]) -> Output {
+    let drawn = if pictures.iter().any(|picture| matches!(picture, Output::Picture(_))) {
+        "画像だけを表示します"
+    } else {
+        "表示できません"
+    };
+    Output::Said(format!("{what}は HTML なので、ここでは{drawn}。"))
 }
 
 /// Whether `text`, of an HTML in lower case, has spaces alone, written as they are or as `&nbsp;` and `&#160;` are.
@@ -489,7 +510,7 @@ fn results(raw: Vec<RawOutput>, language: &str) -> Vec<Output> {
                 write(Tone::Error, &output.error(), outputs);
             } else {
                 let data = output.data.unwrap_or_default();
-                show(data, output.metadata.as_ref(), text_first, outputs);
+                show("この結果", data, output.metadata.as_ref(), text_first, outputs);
             }
         });
     }
@@ -514,8 +535,8 @@ fn write(tone: Tone, text: &str, outputs: &mut Vec<Output>) {
 }
 
 /// Adds the one of the forms of a result, `data` by their MIME types, that shows the most of it here: its text before its
-/// Markdown when `text_first`.
-fn show(mut data: Data, metadata: Option<&Value>, text_first: bool, outputs: &mut Vec<Output>) {
+/// Markdown when `text_first`. `what` it is, is said of one that is not drawn.
+fn show(what: &str, mut data: Data, metadata: Option<&Value>, text_first: bool, outputs: &mut Vec<Output>) {
     let mut take = |mime: &str| {
         let text = data.remove(mime)?.0?;
         (!text.trim().is_empty()).then_some(text)
@@ -526,31 +547,31 @@ fn show(mut data: Data, metadata: Option<&Value>, text_first: bool, outputs: &mu
     }
     let text = take("text/plain");
     let told = text.as_ref().is_some_and(|text| !is_name(text));
-    let mut html = None;
+    let (mut html, mut under) = (None, Vec::new());
     if !(text_first && told)
         && let Some(markdown) = take("text/markdown")
     {
         let (markdown, pictures) = without_pictures(&markdown, BTreeMap::new());
-        if !pictures.is_empty() || !is_html(&markdown) {
+        if !is_html(&markdown, &pictures) {
             outputs.push(Output::Markdown(markdown));
             outputs.extend(pictures);
             return;
         }
-        html = Some(markdown);
+        (html, under) = (Some(markdown), pictures);
     }
     if !told {
         let why = if html.is_some() || data.contains_key("text/html") {
-            Some("この結果は HTML なので、ここでは表示できません。".to_owned())
+            Some(html_said(what, &under))
         } else {
-            data.keys()
-                .next()
-                .map(|mime| format!("この結果（{mime}）は、ここでは表示できません。"))
+            let mime = data.keys().next();
+            mime.map(|mime| Output::Said(format!("{what}（{mime}）は、ここでは表示できません。")))
         };
-        outputs.extend(why.map(Output::Said));
+        outputs.extend(why);
     }
     if let Some(text) = html.filter(|_| !told).or(text) {
         write(Tone::Plain, &text, outputs);
     }
+    outputs.extend(under);
 }
 
 /// Whether the text of a result is what Python calls one that has no text, `<IPython.core.display.HTML object>` or

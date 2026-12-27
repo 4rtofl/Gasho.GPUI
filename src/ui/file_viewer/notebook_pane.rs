@@ -246,6 +246,18 @@ impl Laid {
         PADDING + together(&self.heights[..i])
     }
 
+    /// The part `i` was laid out so `height`, with the `whole` of them or with those near the view: by how much it is
+    /// higher than it was. The top and the end of each are put on the pixels of the screen, and a pixel more or less is
+    /// only that what is drawn over it starts elsewhere.
+    fn measured(&mut self, i: usize, height: f32, whole: bool) -> f32 {
+        let grown = height - self.heights[i];
+        if !whole && grown.abs() <= 1. {
+            return 0.;
+        }
+        self.heights[i] = height;
+        grown
+    }
+
     /// What is at `y`, below the top of the first.
     fn at(&self, y: f32) -> Option<Top> {
         let mut down = f64::from(y) - f64::from(PADDING);
@@ -1006,7 +1018,7 @@ impl Element for Column {
             for ((part, _), &mut id) in self.parts.iter().zip(ids) {
                 if let Some(i) = *part {
                     let height = f32::from(window.layout_bounds(id).size.height);
-                    grown += height - std::mem::replace(&mut laid.heights[i], height);
+                    grown += laid.measured(i, height, self.whole);
                 }
             }
             let end = -self.scroll.max_offset().y;
