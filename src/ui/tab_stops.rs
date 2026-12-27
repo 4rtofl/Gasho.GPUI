@@ -682,7 +682,7 @@ impl Root {
             ("settings", &self.settings_page(cx).stops),
             ("sidebar", &self.sidebar.stops),
             ("tabs", &self.tab_sort.stops),
-            ("files", &self.files.stops),
+            ("files", &self.dock.read(cx).files.stops),
         ];
         for (name, stops) in screens {
             if let Some(id) = stops.focused_id(window) {
@@ -791,7 +791,7 @@ impl Root {
         if focused == self.focus {
             return "the window's".into();
         }
-        if focused == self.panel_focus {
+        if focused == self.dock.read(cx).focus {
             return "the panel's".into();
         }
         format!(

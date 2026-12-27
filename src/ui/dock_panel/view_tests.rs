@@ -85,7 +85,7 @@ fn list(root: &Entity<Root>, cx: &mut VisualTestContext) {
 fn edit(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<TextInput> {
     root.update(cx, |root, cx| root.edit_panel_file(cx));
     cx.run_until_parked();
-    let editor = root.read_with(cx, |root, _| root.panel_file_input().expect("the editor").clone());
+    let editor = root.read_with(cx, |root, cx| root.panel_file_input(cx).expect("the editor").clone());
     cx.update(|window, cx| window.focus(&editor.focus_handle(cx), cx));
     // gpui draws the whole window again as the keyboard is used after the mouse.
     cx.simulate_keystrokes("f1");
@@ -110,7 +110,7 @@ fn at(cx: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
 }
 
 fn dock(root: &Entity<Root>, cx: &mut VisualTestContext) -> EntityId {
-    root.read_with(cx, |root, _| root.parts.dock.entity_id())
+    root.read_with(cx, |root, _| root.dock.entity_id())
 }
 
 /// The panel is drawn again, and neither the window's state nor the conversation.
@@ -229,7 +229,7 @@ fn typing_a_new_file_s_name_draws_only_the_panel(app: &mut TestAppContext) {
         let drawn = drawn_by(&root, cx, |cx| cx.simulate_input("memo"));
         assert_eq!(drawn, PANEL_ONLY, "{width} wide");
         let name = root.read_with(cx, |root, cx| {
-            root.panel_file_input().expect("the name").read(cx).text().to_owned()
+            root.panel_file_input(cx).expect("the name").read(cx).text().to_owned()
         });
         assert_eq!(name, "memo");
     }
@@ -318,7 +318,7 @@ fn how_the_panel_shows_what_it_shows_draws_only_it(app: &mut TestAppContext) {
 fn terminal(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update_in(cx, |root, window, cx| {
         root.open_terminal(TERMINAL_TEST, window, cx);
-        let panel = root.terminal.clone().expect("the terminal");
+        let panel = root.dock.read(cx).terminal.clone().expect("the terminal");
         panel.update(cx, |panel, _| {
             let request = format!("{REQUEST_PREFIX}r1");
             panel.terminal.open(request, "t".into(), "m1".into(), "s1".into());
@@ -474,13 +474,13 @@ fn the_panel_outlives_a_lost_connection_and_not_the_registration(app: &mut TestA
     });
     settle(&root, cx);
     at(cx, "panel-content");
-    let shown = root.read_with(cx, |root, _| root.panel_file_input().cloned());
+    let shown = root.read_with(cx, |root, cx| root.panel_file_input(cx).cloned());
     assert_eq!(shown.as_ref(), Some(&editor));
 
     root.update(cx, |root, cx| root.ws_event(gasho_gpui::ws::Event::Unauthorized, cx));
     cx.run_until_parked();
-    assert!(root.read_with(cx, |root, _| root.panel == SidePanel::None
-        && root.panel_file_input().is_none()));
+    assert!(root.read_with(cx, |root, cx| root.panel == SidePanel::None
+        && root.panel_file_input(cx).is_none()));
 }
 
 #[gpui::test]

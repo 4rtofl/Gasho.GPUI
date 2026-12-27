@@ -1070,7 +1070,7 @@ mod window_tests {
     fn open_beside(root: &Entity<Root>, cx: &mut VisualTestContext, panel: SidePanel) {
         root.update(cx, |root, cx| {
             root.panel = panel;
-            root.parts.redraw_dock(cx);
+            root.dock.update(cx, |_, cx| cx.notify());
         });
         redraw(root, cx);
     }

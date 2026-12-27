@@ -222,8 +222,8 @@ pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
 
 /// The encoding the file open in the files' panel is asked for in (text-encoding, 4rtofl/Gasho.Epic#1273, as are those
 /// that follow)…
-pub(in crate::ui) fn file_encoding(root: &Root) -> Option<String> {
-    encoding::asked(root)
+pub(in crate::ui) fn file_encoding(root: &Root, cx: &App) -> Option<String> {
+    encoding::asked(root, cx)
 }
 
 /// …whether the open session's working server takes one…
@@ -237,8 +237,8 @@ pub(in crate::ui) fn reply_file_encoding(live: &Live) -> Option<String> {
 }
 
 /// …whether the file is read again, as its working server comes back, only once it says it takes one…
-pub(in crate::ui) fn file_encodings_awaited(root: &Root) -> bool {
-    encoding::awaited(root)
+pub(in crate::ui) fn file_encodings_awaited(root: &Root, cx: &App) -> bool {
+    encoding::awaited(root, cx)
 }
 
 /// …which it now says…

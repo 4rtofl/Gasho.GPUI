@@ -2563,11 +2563,8 @@ pub struct Root {
     /// A menu has taken the keys ([`Root::sync_menu_focus`]).
     menu_keys: bool,
     panel: SidePanel,
-    terminal: Option<Entity<terminal::Panel>>,
-    terminal_focus: FocusHandle,
-    /// What the panel beside the conversation holds, which takes the keys as it is clicked, as a page's element does:
-    /// Esc pressed in it closes it ([`Self::in_docked_panel`]).
-    panel_focus: FocusHandle,
+    /// What the panel shows.
+    dock: Entity<dock_panel::DockView>,
     /// The width the panel beside the conversation was given; none, 40% of the window.
     panel_width: Option<f32>,
     /// Whether the list of the work running in the background shows above the message box: hidden with its button, it
@@ -2587,8 +2584,6 @@ pub struct Root {
     /// The page drawn last ([`Self::top_of_page`]).
     drawn_page: Option<ShownPage>,
     tab_sort: session_tabs::TabSort,
-    graph: graph_panel::GraphPanel,
-    files: files_panel::Files,
     devices: Entity<devices::DevicesView>,
     plugins: Entity<plugins::PluginsView>,
     /// How many sessions wait for a confirmation, on the app icon.
@@ -2716,6 +2711,10 @@ impl Root {
         let home = {
             let root = cx.weak_entity();
             cx.new(|cx| home::HomeView::new(root, home_tiles, cx))
+        };
+        let dock = {
+            let root = cx.weak_entity();
+            cx.new(|cx| dock_panel::DockView::new(root, &panel_flags, cx))
         };
         let launch = LaunchForms::new(cx);
         for form in [&launch.home, &launch.dialog] {
@@ -2870,9 +2869,7 @@ impl Root {
             menu_opener: None,
             menu_keys: false,
             panel: SidePanel::None,
-            terminal: None,
-            terminal_focus: cx.focus_handle(),
-            panel_focus: cx.focus_handle(),
+            dock,
             panel_width,
             background_open,
             panel_edge: resize_edge::Edge::default(),
@@ -2884,8 +2881,6 @@ impl Root {
             just_chat,
             drawn_page: None,
             tab_sort,
-            graph: graph_panel::GraphPanel::new(!panel_flags.branches_folded),
-            files: files_panel::Files::new(&panel_flags),
             devices,
             plugins,
             app_badge: AppBadge::default(),
@@ -3157,10 +3152,10 @@ impl Root {
             Ok(()) => {
                 this.palette = None;
                 this.notice = None;
-                this.forget_written();
+                this.forget_written(cx);
                 this.outside_notices.clear();
                 this.close_panel(cx);
-                this.panel_file_logout(cx);
+                this.dock.update(cx, dock_panel::DockView::reset);
                 this.devices_reset(cx);
                 this.plugins_reset(cx);
                 this.accounts.update(cx, accounts::AccountsView::reset);
@@ -3185,7 +3180,7 @@ impl Root {
     }
 
     fn connected(&mut self, connected: Connected, cx: &mut Context<Self>) {
-        self.written_belongs_to(&connected.server);
+        self.written_belongs_to(&connected.server, cx);
         self.set_value(URL, &connected.server, cx);
         self.devices_reset(cx);
         self.plugins_reset(cx);
@@ -3665,7 +3660,7 @@ impl Root {
                 }
                 if panel_was_connected && !panel_connected {
                     // The panel says the working server is offline, as gasho-web's, without an error of its own.
-                    self.stop_panel_loads();
+                    self.stop_panel_loads(cx);
                 }
                 if let Some(error) = remove_failed {
                     self.notice = Some(error);
@@ -3752,8 +3747,8 @@ impl Root {
                 if reload_devices {
                     self.devices_reload(cx);
                 }
-                if panel_connected && (snapshot || !panel_was_connected) && !trial::file_encodings_awaited(self) {
-                    trial::panel_file_read_again(self);
+                if panel_connected && (snapshot || !panel_was_connected) && !trial::file_encodings_awaited(self, cx) {
+                    trial::panel_file_read_again(self, cx);
                     self.reload_panel(cx);
                 } else if encodings_told {
                     trial::file_encodings_told(self, cx);
@@ -3768,7 +3763,7 @@ impl Root {
                 self.keep_written(cx);
                 self.outside_notices.clear();
                 self.close_panel(cx);
-                self.panel_file_logout(cx);
+                self.dock.update(cx, dock_panel::DockView::reset);
                 self.devices_reset(cx);
                 self.plugins_reset(cx);
                 self.accounts.update(cx, accounts::AccountsView::reset);
@@ -3870,7 +3865,7 @@ impl Root {
         {
             tab_stops::reveal_across(stop.bounds(), tabs);
         }
-        if let Some(stop) = self.files.stops.focused_stop(window) {
+        if let Some(stop) = self.dock.read(cx).files.stops.focused_stop(window) {
             tab_stops::reveal(stop.bounds(), &stop.within);
         }
         let page = self.chat_stops(cx).unwrap_or(&self.automations.read(cx).page.stops);
@@ -4133,7 +4128,7 @@ impl Root {
         live.route = route;
         let hid = live.hide_detail();
         let mut opened = Detail::new(machine, session_id, awaiting);
-        trial::share_code_colors(&self.files.colors, &mut opened);
+        trial::share_code_colors(&self.dock.read(cx).files.colors, &mut opened);
         opened.background_open = self.background_open;
         opened.cwd = live.machines.session(machine, session_id).map(|(_, s)| s.cwd.clone());
         opened.reading = (live.machines.session(machine, session_id))
@@ -5520,7 +5515,7 @@ impl Root {
         {
             self.parts.picked.update(cx, |_, cx| cx.notify());
         }
-        if self.terminal_focused(window) || trial::file_text_focused(self, window) {
+        if self.terminal_focused(window, cx) || trial::file_text_focused(self, window, cx) {
             window.focus(&self.focus, cx);
         }
     }
@@ -5555,13 +5550,13 @@ impl Root {
             || modifiers.alt
             || modifiers.shift
             || self.keys_owned(cx)
-            || self.terminal_focused(window)
+            || self.terminal_focused(window, cx)
         {
             return;
         }
         let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
             trial::picked_of_viewed_file(self, cx)
-        } else if trial::file_text_focused(self, window) {
+        } else if trial::file_text_focused(self, window, cx) {
             // The table in the file panel copies the cell picked in it.
             None
         } else {
@@ -5965,10 +5960,10 @@ impl Render for Root {
             && !self
                 .additional_fields(cx)
                 .any(|f| f.read(cx).focus_handle(cx).is_focused(window))
-            && !self.panel_image_focused(window)
-            && !self.new_file_button_focused(window)
+            && !self.panel_image_focused(window, cx)
+            && !self.new_file_button_focused(window, cx)
             && !self.revise_focused(window)
-            && !self.terminal_focused(window)
+            && !self.terminal_focused(window, cx)
             && !self.dialog_control_focused(window, cx)
             && !self.clone_palette_focused(window, cx)
             // Not once the home is left: its controls, no longer drawn, keep the focus and get no key.
@@ -5984,7 +5979,7 @@ impl Render for Root {
             && !reply_visuals::table_searched(window)
             && !self.in_docked_panel(window, cx)
             && !trial::file_encoding_focused(self, window, cx)
-            && !trial::file_text_focused(self, window)
+            && !trial::file_text_focused(self, window, cx)
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
             && !(self.popover.is_some_and(Popover::takes_keys) && self.focus.is_focused(window))
@@ -6088,7 +6083,7 @@ impl Render for Root {
         let lists = self.lists(live);
         let main_width = self.room();
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
-        let alone = self.alone_panel(main_width, cx);
+        let alone = self.panel_alone().then(|| self.parts.panel_alone(main_width));
         let mut dock = self
             .dock_layout(main_width)
             .map(|layout| self.parts.docked(layout, main_width));
@@ -7454,7 +7449,7 @@ impl Root {
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
             .chain(trial::plugin_settings_fields(self).filter(move |_| self.palette.is_none()))
             .chain(self.accounts_page(cx).inputs().filter(move |_| unobscured))
-            .chain(unobscured.then(|| self.panel_file_input()).flatten())
+            .chain(unobscured.then(|| self.panel_file_input(cx)).flatten())
             .chain(
                 (unobscured && self.plugins_open())
                     .then(|| self.plugins_page(cx).inputs())
@@ -7549,7 +7544,7 @@ impl Root {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.terminal_focused(window) && !event.keystroke.modifiers.platform {
+        if self.terminal_focused(window, cx) && !event.keystroke.modifiers.platform {
             return;
         }
         if self.composing_in_focus(window, cx) {
@@ -7637,8 +7632,8 @@ impl Root {
                 if !m.modified()
                     && self.palette.is_none()
                     && !self.modal_open()
-                    && self.panel_image_focused(window)
-                    && self.panel_image_has_others() =>
+                    && self.panel_image_focused(window, cx)
+                    && self.panel_image_has_others(cx) =>
             {
                 self.step_panel_image(reading::step(&keystroke.key), cx);
             }
@@ -10222,9 +10217,10 @@ mod tests {
             menu_opener: None,
             menu_keys: false,
             panel: SidePanel::None,
-            terminal: None,
-            terminal_focus: cx.focus_handle(),
-            panel_focus: cx.focus_handle(),
+            dock: {
+                let root = cx.weak_entity();
+                cx.new(|cx| dock_panel::DockView::new(root, &config::PanelFlags::default(), cx))
+            },
             panel_width: None,
             background_open: true,
             panel_edge: resize_edge::Edge::default(),
@@ -10243,8 +10239,6 @@ mod tests {
             },
             drawn_page: None,
             tab_sort: session_tabs::TabSort::new(BTreeMap::new()),
-            graph: graph_panel::GraphPanel::default(),
-            files: files_panel::Files::default(),
             devices: {
                 let root = cx.weak_entity();
                 cx.new(|cx| devices::DevicesView::new(root, cx))
@@ -12323,14 +12317,14 @@ mod tests {
                     root.open_panel(panel(), cx);
                     assert!(root.panel == panel());
                     assert!(!root.panel_alone());
-                    assert!(root.alone_panel(400., cx).is_none());
+                    assert!(root.alone_panel(root.dock.read(cx), 400., cx).is_none());
                     assert!(root.dock_layout(1200.).is_some());
                     assert_eq!(root.visible_fields(cx), &[INPUT]);
 
                     // Narrowed while open: in the conversation's place, which is hidden.
                     root.sidebar.narrow = true;
                     assert!(root.panel_alone());
-                    assert!(root.alone_panel(400., cx).is_some());
+                    assert!(root.alone_panel(root.dock.read(cx), 400., cx).is_some());
                     assert!(root.dock_layout(1200.).is_none());
                     assert!(root.visible_fields(cx).is_empty());
 
@@ -12338,7 +12332,7 @@ mod tests {
                     root.close_panel(cx);
                     assert!(root.panel == SidePanel::None);
                     assert!(!root.panel_alone());
-                    assert!(root.alone_panel(400., cx).is_none());
+                    assert!(root.alone_panel(root.dock.read(cx), 400., cx).is_none());
                     assert_eq!(route_of(root), session);
                     assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
                     assert_eq!(root.visible_fields(cx), &[INPUT]);
@@ -12346,9 +12340,9 @@ mod tests {
                     // Opened while narrow: in the conversation's place at once; widened, beside it.
                     root.open_panel(panel(), cx);
                     assert!(root.panel_alone());
-                    assert!(root.alone_panel(400., cx).is_some());
+                    assert!(root.alone_panel(root.dock.read(cx), 400., cx).is_some());
                     root.sidebar.narrow = false;
-                    assert!(root.alone_panel(400., cx).is_none());
+                    assert!(root.alone_panel(root.dock.read(cx), 400., cx).is_none());
                     assert!(root.dock_layout(1200.).is_some());
                     root.close_panel(cx);
                 }

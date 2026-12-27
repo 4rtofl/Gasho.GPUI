@@ -87,8 +87,8 @@ impl Root {
         let history = self.open_history().filter(|history| history.stops.focused(window));
         let around = match history {
             Some(history) => Some(history.stops.get(History::LIST, cx)),
-            None => (self.files.stops.focused(window))
-                .then(|| self.panel_focus.clone())
+            None => (self.dock.read(cx).files.stops.focused(window))
+                .then(|| self.dock.read(cx).focus.clone())
                 .or_else(|| self.around_actions(window, cx))
                 // 「入れる」 of a plugin's detail, which its other buttons take the place of once it is added.
                 .or_else(|| {
@@ -118,7 +118,7 @@ impl Root {
             || self.toolbar_focus.has(window)
             || self.sidebar.stops.focused(window)
             || self.tab_sort.stops.focused(window)
-            || self.files.stops.focused(window)
+            || self.dock.read(cx).files.stops.focused(window)
             || self.chat_stops(cx).is_some_and(|chat| chat.focused(window))
             || (self.reactions_open() && self.automations.read(cx).page.stops.focused(window))
             || (trial::settings_modal_open(self) && self.settings_page(cx).focused(window))

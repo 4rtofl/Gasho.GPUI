@@ -66,7 +66,7 @@ impl Root {
                 self.keep_draft(cx);
                 (cursor, picks)
             });
-            self.move_session_state(&from, &to);
+            self.move_session_state(&from, &to, cx);
             if let Some((cursor, picks)) = kept {
                 self.replacing(cx, |this, cx| {
                     this.open_session(&to.0, &to.1, cx);
@@ -89,14 +89,15 @@ impl Root {
 
     /// What is kept by session under `from`, put under `to`: what was there is of a session that ended (whose
     /// conversation the new one opened again), and gives way (gasho-web's `moveDraft` and `movePending`).
-    fn move_session_state(&mut self, from: &Key, to: &Key) {
+    fn move_session_state(&mut self, from: &Key, to: &Key, cx: &mut Context<Self>) {
         if let Some(draft) = self.drafts.remove(from) {
             self.drafts.insert(to.clone(), draft);
         }
         if let Some(picks) = self.kept_picks.remove(from) {
             self.kept_picks.insert(to.clone(), picks);
         }
-        self.files.move_drafts(&from.0, &from.1, &to.1);
+        self.dock
+            .update(cx, |dock, _| dock.files.move_drafts(&from.0, &from.1, &to.1));
         if let Some(history) = self.prompt_histories.remove(from) {
             self.prompt_histories.insert(to.clone(), history);
         }

@@ -32,7 +32,7 @@ fn window<'a>(app: &'a mut TestAppContext, path: &str, text: &str) -> (Entity<Ro
     .expect("a file");
     root.update(cx, |root, cx| {
         root.open_file(path.into(), cx);
-        root.panel_file_received(file, cx);
+        root.dock.update(cx, |dock, cx| dock.panel_file_received(file, cx));
     });
     for _ in 0..2 {
         cx.executor().advance_clock(std::time::Duration::from_secs(1));
@@ -42,10 +42,7 @@ fn window<'a>(app: &'a mut TestAppContext, path: &str, text: &str) -> (Entity<Ro
 }
 
 fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
-    root.update(cx, |root, cx| {
-        root.parts.redraw_dock(cx);
-        cx.notify();
-    });
+    root.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
 }
 
@@ -60,7 +57,7 @@ fn copy(cx: &mut VisualTestContext) -> String {
 /// Where the byte `at` of the line `line` is drawn, halfway down it.
 #[track_caller]
 fn place(root: &Entity<Root>, cx: &mut VisualTestContext, line: usize, at: usize) -> gpui::Point<Pixels> {
-    root.read_with(cx, |root, _| root.files.pick.place_in(line, at))
+    root.read_with(cx, |root, cx| root.dock.read(cx).files.pick.place_in(line, at))
         .unwrap_or_else(|| panic!("line {line} is drawn"))
 }
 
@@ -85,7 +82,7 @@ fn a_file_s_markdown_is_picked_and_copied_and_its_links_open() {
     let mut app = TestAppContext::single();
     let text = "# 見出し\n\n本文の段落。\n\n[続きの頁](https://a.example/next)";
     let (root, cx) = window(&mut app, "docs/notes.md", text);
-    let picks = root.read_with(cx, |root, _| root.files.picks.clone());
+    let picks = root.read_with(cx, |root, cx| root.dock.read(cx).files.picks.clone());
     let place = |text: &str, at: usize| {
         (picks.place_in(text, at)).unwrap_or_else(|| panic!("no piece {text:?} in {:?}", picks.pieces()))
     };
@@ -104,7 +101,10 @@ fn a_file_s_markdown_is_picked_and_copied_and_its_links_open() {
     assert!(picks.text().is_some());
     root.update(cx, |root, cx| root.set_file_source(true, cx));
     cx.run_until_parked();
-    assert_eq!(root.read_with(cx, |root, _| root.files.picked_text()), None);
+    assert_eq!(
+        root.read_with(cx, |root, cx| root.dock.read(cx).files.picked_text()),
+        None
+    );
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn a_drag_past_the_foot_of_a_file_s_text_scrolls_it_and_picks_on() {
     let mut app = TestAppContext::single();
     let text: Vec<String> = (1..=300).map(|i| format!("{i} 行目")).collect();
     let (root, cx) = window(&mut app, "log.txt", &text.join("\n"));
-    let scroll = root.read_with(cx, |root, _| root.files.scroll.clone());
+    let scroll = root.read_with(cx, |root, cx| root.dock.read(cx).files.scroll.clone());
     let from = place(&root, cx, 2, 0);
     let foot = point(from.x, scroll.bounds().bottom() + px(30.));
 
@@ -165,7 +165,11 @@ fn a_drag_past_the_foot_of_a_file_s_text_scrolls_it_and_picks_on() {
     cx.simulate_mouse_up(edge, MouseButton::Left, Modifiers::none());
     assert_eq!(scroll.offset().y, px(0.));
 
-    let last = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.files.pick.ends.expect("a pick").1.piece);
+    let last = |cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, cx| {
+            root.dock.read(cx).files.pick.ends.expect("a pick").1.piece
+        })
+    };
     press(cx, from, 1);
     cx.simulate_mouse_move(foot, Some(MouseButton::Left), Modifiers::none());
     redraw(&root, cx);

@@ -145,7 +145,7 @@ fn a_view_s_terminal_shows_its_shell_and_takes_what_is_typed(app: &mut TestAppCo
 
     let host = cx.debug_bounds("terminal-host").expect("it is drawn");
     click(&root, host, cx);
-    assert!(root.update_in(cx, |root, window, _| root.terminal_focused(window)));
+    assert!(root.update_in(cx, |root, window, cx| root.terminal_focused(window, cx)));
     cx.simulate_input("l");
     let typed = next(&sent, "terminal.input");
     assert_eq!((&typed["terminal"], &typed["data"]), (&json!("t1"), &json!("l")));

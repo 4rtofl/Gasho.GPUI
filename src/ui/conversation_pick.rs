@@ -1122,7 +1122,7 @@ impl Root {
             return;
         }
         self.let_go_of_text(cx);
-        if self.terminal_focused(window) {
+        if self.terminal_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
     }
@@ -1146,7 +1146,7 @@ impl Root {
             };
             (detail.card_picks).press(event.position, event.modifiers.shift, clicks);
         }
-        if self.terminal_focused(window) || super::trial::file_text_focused(self, window) {
+        if self.terminal_focused(window, cx) || super::trial::file_text_focused(self, window, cx) {
             window.focus(&self.focus, cx);
         }
         cx.notify();
@@ -1172,7 +1172,7 @@ impl Root {
         // A plugin's view is over them, and keeps what was picked of the conversation as it is pressed.
         (trial::plugin_picked_text(self, cx))
             .or_else(|| self.details().find_map(picked))
-            .or_else(|| self.files.picked_text())
+            .or_else(|| self.dock.read(cx).files.picked_text())
     }
 }
 
