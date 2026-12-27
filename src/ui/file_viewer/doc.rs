@@ -20,7 +20,7 @@ use zip::result::ZipResult;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use super::office::{OWN, in_unicode};
+use super::office::{OWN, in_unicode, is_of_symbols};
 
 /// What each text of [`body`] comes after.
 pub(super) const TEXT: &str = r#"<w:t xml:space="preserve">"#;
@@ -313,6 +313,9 @@ impl<'a> Body<'a> {
             };
             if let Some(known) = its.and_then(|font| in_unicode(font, place)) {
                 said.push(known);
+            } else if its.is_some_and(is_of_symbols) && (0x21..=0xFF).contains(&place) {
+                self.text(&mem::take(&mut said));
+                self.symbol(font, 0xF000 + place);
             } else if ('\u{F020}'..='\u{F0FF}').contains(&character) {
                 self.text(&mem::take(&mut said));
                 self.symbol(font, character.into());

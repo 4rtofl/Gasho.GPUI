@@ -66,12 +66,13 @@ Gasho Canary の Viewer は、フォントを埋め込んでいない PDF の日
 - 切り抜きの枠（`CropBox`）の面積が 0 か、用紙（`MediaBox`）の外にあるページ：A4 の白紙になります
 - 半透明の切り抜き（ソフトマスク）が 1 ページに 100 個を超える図：切り抜きごとに、描く大きさと同じだけのメモリーを使うので、上限の 1 GiB を超えると、ページごと「表示できません」になります。縮小すると出ることがあります
 
-Word のファイルは PDF に変えてから描きます（`src/ui/file_viewer/word.rs`）。docx の文字は、ファイルが指す書体か、それに近い書体を、その端末に入っているものから選びます。日本語の書体が端末に無ければ、Gen Interface JP を使います。Word の記号の書体（Symbol・Wingdings・Wingdings 2・Wingdings 3・Webdings）が端末に無ければ、箇条書きの記号・チェック・矢印・ギリシャ文字など、よく使うものだけを Gen Interface JP の字で出し、ほかは □ にします（`src/ui/file_viewer/office.rs`）。macOS に付いている Symbol は、Word と違う番号に字を持つので、無いものとして扱います。doc の文字は、どの OS でも Gen Interface JP です。そこに無い字（ハングル・☑ など）だけ、端末の書体で描きます。docx を PDF に変える docxide-pdf は jpeg-encoder を使い、その一部は Independent JPEG Group のソフトウェアを元にしています（this software is based in part on the work of the Independent JPEG Group）。使用許諾の文面は `assets/licenses/jpeg-encoder-IJG.txt` にあり、リリースのアーカイブにも入ります。
+Word のファイルは PDF に変えてから描きます（`src/ui/file_viewer/word.rs`）。docx の文字は、ファイルが指す書体か、それに近い書体を、その端末に入っているものから選びます。日本語の書体が端末に無ければ、Gen Interface JP を使います。Word の記号の書体（Symbol・Wingdings・Wingdings 2・Wingdings 3・Webdings）が端末に無ければ、箇条書きの記号・チェック・矢印・ギリシャ文字など、よく使うものだけを Gen Interface JP の字で出し、ほかは □ にします（`src/ui/file_viewer/office.rs`）。macOS に付いている Symbol は、Word と違う番号に字を持つので、無いものとして扱います。端末に無い記号の書体が docx に埋め込まれていれば、それを使います（macOS の Symbol を除く）。doc の文字は、どの OS でも Gen Interface JP です。そこに無い字（ハングル・☑ など）だけ、端末の書体で描きます。☐・☑・☒ を持つ書体が端末に無ければ、□・✓・✗ で出します。docx を PDF に変える docxide-pdf は jpeg-encoder を使い、その一部は Independent JPEG Group のソフトウェアを元にしています（this software is based in part on the work of the Independent JPEG Group）。使用許諾の文面は `assets/licenses/jpeg-encoder-IJG.txt` にあり、リリースのアーカイブにも入ります。
 
 Word のファイルのうち、次のものは、読むのに使うライブラリの作りのために、出ないか、違って出ます。
 
 - docx の段落番号のうち、漢数字（第一条）・イロハ・甲乙丙・半角のアイウなど：1, 2, 3 で出ます。①・全角の数字・全角のアイウは、そのまま出ます
 - docx の囲い文字：囲いだけが出て、中の文字は出ません。印を付けた □ は ☑ で出ます
+- docx のフィールド（目次・相互参照・差し込みなど）の結果の中の、「記号と特殊文字」で入れた記号と、脚注の番号：出ません
 - doc のフォームで、付けたチェックと、ドロップダウンで選んだ項目：出ません。未記入に見えます
 - doc の変更履歴で消した、ルビと囲い文字：消していない文字と同じに出ます
 - doc の、番号を自動で振るフィールド（`AUTONUM`・`LISTNUM` など）：番号が出ません

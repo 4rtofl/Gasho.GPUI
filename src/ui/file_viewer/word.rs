@@ -9,7 +9,7 @@
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
 use std::collections::HashSet;
-use std::io::Cursor;
+use std::io::{Cursor, Read as _};
 
 use docboss_cfb::CompoundFile;
 use docboss_doc::Error;
@@ -87,7 +87,8 @@ pub(super) fn body_of(document: &Document, before_97: bool) -> Result<String, &'
 /// The PDF of `docx`, laid out in the fonts of this machine, and in `own` before them.
 fn converted(docx: &[u8], own: Option<[Vec<u8>; 2]>) -> Result<Vec<u8>, String> {
     let folders = office::font_folders();
-    let fonts = own.into_iter().flatten().chain(office::last_resort(&folders));
+    let last_resort = office::last_resort(&folders, &embedded(docx));
+    let fonts = own.into_iter().flatten().chain(last_resort);
     let options = fonts
         .fold(ConvertOptions::new(), ConvertOptions::font)
         .font_dirs(folders)
@@ -99,6 +100,23 @@ fn converted(docx: &[u8], own: Option<[Vec<u8>; 2]>) -> Result<Vec<u8>, String> 
         Ok(made) => Ok(made.pdf),
         Err(_) => Err(BROKEN.into()),
     }
+}
+
+/// The families of the fonts that are in `docx` itself, as a person can have Word save it.
+pub(super) fn embedded(docx: &[u8]) -> Vec<String> {
+    let table = || {
+        let mut file = ZipArchive::new(Cursor::new(docx)).ok()?;
+        let mut table = String::new();
+        file.by_name("word/fontTable.xml")
+            .ok()?
+            .read_to_string(&mut table)
+            .ok()?;
+        Some(table)
+    };
+    let table = table().unwrap_or_default();
+    let fonts = table.split("<w:font ").filter(|font| font.contains("<w:embed"));
+    let names = fonts.filter_map(|font| font.split_once(r#"w:name=""#)?.1.split_once('"'));
+    names.map(|(name, _)| name.to_owned()).collect()
 }
 
 /// `docx` with its parts under the names Word gives them, which docxide-pdf looks for: Word on the web can save them with

@@ -69,21 +69,43 @@ const SYMBOLS: [(&str, &[&str]); 5] = [
     ("Webdings", &["webdings.ttf"]),
 ];
 
+/// One of the families that docxide-pdf looks for a ☐ in, where the font of the text has none.
+const BOXES: &str = "Noto Sans Symbols 2";
+/// The files of all of those families, in small letters: every machine has one or another, but a Linux with few fonts.
+const BOXES_FILES: &[&str] = &[
+    "seguisym.ttf",
+    "arial unicode.ttf",
+    "arialuni.ttf",
+    "notosanssymbols2-regular.ttf",
+    "notosanssymbols2-regular.otf",
+    "dejavusans.ttf",
+];
+
 /// The font of that name that macOS brings has its symbols at their places in Unicode alone, and docxide-pdf looks for
 /// them where Word's has them: it finds few, and some are other ones.
 const APPLES_SYMBOL: &str = "/System/Library/Fonts/Symbol.ttf";
 
 /// The app's own font under the names of those that docxide-pdf looks for and the machine does not have in `folders`.
-/// It is taken before the machine's own, which have more characters, as ☑ and those of Thai. As [`LAST_RESORT`] it draws
-/// Japanese where there is no other font for it; as one of [`SYMBOLS`], what docxide-pdf would draw a letter for.
-pub(super) fn last_resort(folders: &[PathBuf]) -> Vec<Vec<u8>> {
+/// It is taken before the machine's own, which have more characters, as ☑ and those of Thai, and before `embedded`,
+/// those in the file itself. As [`LAST_RESORT`] it draws Japanese where there is no other font for it; as [`BOXES`], a ☐,
+/// in whose place there would be what looks as ☒; as one of [`SYMBOLS`], what docxide-pdf would draw a letter for.
+pub(super) fn last_resort(folders: &[PathBuf], embedded: &[String]) -> Vec<Vec<u8>> {
     let files = files_in(folders);
     let lacks = |names: &[&str]| !names.iter().any(|name| files.contains(*name));
     let mut fonts = Vec::new();
     if lacks(LAST_RESORT_FILES) {
         fonts.extend(own_font(LAST_RESORT));
     }
-    let lacking = SYMBOLS.iter().filter(|(_, files)| lacks(files));
+    if lacks(BOXES_FILES) {
+        fonts.push(with_characters(BOXES, ['☐', '☑', '☒'].map(|its| (u32::from(its), its))));
+    }
+    // Apple's Symbol would be taken before the one in the file.
+    let apples = folders
+        .iter()
+        .any(|folder| Path::new(APPLES_SYMBOL).starts_with(folder));
+    let within =
+        |family: &str| embedded.iter().any(|its| its.eq_ignore_ascii_case(family)) && !(apples && family == "Symbol");
+    let lacking = SYMBOLS.iter().filter(|(family, files)| lacks(files) && !within(family));
     fonts.extend(lacking.map(|(family, _)| symbols(family)));
     fonts
 }
@@ -107,12 +129,22 @@ fn files_in(folders: &[PathBuf]) -> HashSet<String> {
 /// The app's own font as `family`, one of [`SYMBOLS`]: with what looks as each of its symbols, or a square, and no
 /// letters.
 fn symbols(family: &str) -> Vec<u8> {
+    // A text can have them at the places of letters too, but for the space that ends no line.
+    let places = (0x20..=0xFF).filter(|place| *place != 0xA0).chain(0xF020..=0xF0FF);
+    with_characters(
+        family,
+        places.map(|place| (place, in_unicode(family, place).unwrap_or('□'))),
+    )
+}
+
+/// The app's own font as `family`, with `characters` alone, in their order: where each is, and which it looks as.
+fn with_characters(family: &str, characters: impl IntoIterator<Item = (u32, char)>) -> Vec<u8> {
     let own = GEN_INTERFACE_JP_FILES[0];
     let font = Font::parse(own, 0).expect("the app's font is read");
-    let glyph = |place: u32| {
-        let known = in_unicode(family, place).unwrap_or('□');
+    let glyph = |known: char| {
         // For those the font has not. A □ would be a ☑ that is not checked.
         let nearest = match known {
+            '☐' => '□',
             '☑' => '✓',
             '☒' => '✗',
             '☺' => '㋡',
@@ -125,9 +157,8 @@ fn symbols(family: &str) -> Vec<u8> {
         // What it draws of itself for one it has not is as ☒.
         [known, nearest, '□'].into_iter().find_map(|its| font.glyph_index(its))
     };
-    // A text can have them at the places of letters too, but for the space that ends no line.
-    let places = (0x20..=0xFF).filter(|place| *place != 0xA0).chain(0xF020..=0xF0FF);
-    let groups = places.filter_map(|place| Some([place, place, glyph(place)?.into()]));
+    let characters = characters.into_iter();
+    let groups = characters.filter_map(|(place, known)| Some([place, place, glyph(known)?.into()]));
     let groups: Vec<u32> = groups.flatten().collect();
     // The table of characters: version 0, of 1 table, for Windows (3) in all of Unicode (10), at 12. That one is of the
     // format 12, as long as it is, for no language, of so many groups: from a character, to one, and what draws the first.
@@ -137,6 +168,11 @@ fn symbols(family: &str) -> Vec<u8> {
     let numbers = table.into_iter().chain(groups).flat_map(u32::to_be_bytes);
     let characters: Vec<u8> = head.into_iter().flat_map(u16::to_be_bytes).chain(numbers).collect();
     with_table(renamed(own, family, false), b"cmap", &characters)
+}
+
+/// Whether `font` is one of [`SYMBOLS`].
+pub(super) fn is_of_symbols(font: &str) -> bool {
+    SYMBOLS.iter().any(|(family, _)| family.eq_ignore_ascii_case(font))
 }
 
 /// The character of any font which looks as what `font`, one of [`SYMBOLS`], has at `character`, if there is one. Of
@@ -161,9 +197,12 @@ pub(super) fn in_unicode(font: &str, character: u32) -> Option<char> {
         ("Wingdings", 0x6C) => '●',
         ("Wingdings", 0x6E) => '■',
         ("Wingdings", 0x6F..=0x72 | 0xA8) => '□',
-        ("Wingdings", 0x74 | 0x75 | 0x77) => '◆',
+        ("Wingdings", 0x73..=0x75 | 0x77) => '◆',
         ("Wingdings", 0x76) => '❖',
+        ("Wingdings", 0x78 | 0xFD) => '☒',
+        ("Wingdings", 0x80) => '⓪',
         ("Wingdings", 0x81..=0x8A) => nth('①', 0x81)?,
+        ("Wingdings", 0x8B) => '⓿',
         ("Wingdings", 0x8C..=0x95) => nth('❶', 0x8C)?,
         ("Wingdings", 0x9F) => '•',
         ("Wingdings", 0xA1..=0xA3) => '○',
@@ -184,16 +223,19 @@ pub(super) fn in_unicode(font: &str, character: u32) -> Option<char> {
         ("Wingdings", 0xF0) => '⇨',
         ("Wingdings", 0xF1) => '⇧',
         ("Wingdings", 0xF2) => '⇩',
+        ("Wingdings", 0xF3) => '↔',
+        ("Wingdings", 0xF4) => '↕',
         ("Wingdings", 0xFB) => '✗',
         ("Wingdings", 0xFC) => '✓',
-        ("Wingdings", 0xFD) => '☒',
         ("Wingdings", 0xFE) => '☑',
         ("Wingdings 2", 0x4F) => '✗',
         ("Wingdings 2", 0x50) => '✓',
         ("Wingdings 2", 0x51 | 0x53 | 0x54) => '☒',
         ("Wingdings 2", 0x52) => '☑',
         ("Wingdings 2", 0x55 | 0x56) => '⊗',
+        ("Wingdings 2", 0x69) => '⓪',
         ("Wingdings 2", 0x6A..=0x73) => nth('①', 0x6A)?,
+        ("Wingdings 2", 0x74) => '⓿',
         ("Wingdings 2", 0x75..=0x7E) => nth('❶', 0x75)?,
         ("Wingdings 2", 0x95 | 0x96) => '•',
         ("Wingdings 2", 0x97 | 0x98) => '●',
@@ -202,8 +244,10 @@ pub(super) fn in_unicode(font: &str, character: u32) -> Option<char> {
         ("Wingdings 2", 0x9F) => '▪',
         ("Wingdings 2", 0xA1 | 0xA2) => '■',
         ("Wingdings 2", 0xA3..=0xA6) => '□',
+        ("Wingdings 2", 0xA7..=0xAA) => '▣',
         ("Wingdings 2", 0xAB..=0xAE) => '◆',
         ("Wingdings 2", 0xAF) => '◇',
+        ("Wingdings 2", 0xCD..=0xD3) => '✗',
         ("Wingdings 2", 0xE9 | 0xEA) => '★',
         ("Wingdings 3", 0x21 | 0x66) => '←',
         ("Wingdings 3", 0x22 | 0x67) => '→',
@@ -213,6 +257,8 @@ pub(super) fn in_unicode(font: &str, character: u32) -> Option<char> {
         ("Wingdings 3", 0x26 | 0x6B) => '↗',
         ("Wingdings 3", 0x27 | 0x6C) => '↙',
         ("Wingdings 3", 0x28 | 0x6D) => '↘',
+        ("Wingdings 3", 0x31) => '↔',
+        ("Wingdings 3", 0x32) => '↕',
         ("Wingdings 3", 0x70 | 0x7E | 0x81) => '▲',
         ("Wingdings 3", 0x71 | 0x80 | 0x82) => '▼',
         ("Wingdings 3", 0x72) => '△',
