@@ -240,6 +240,8 @@ struct Block {
     coloring: Rc<Coloring>,
     /// The frame it was last drawn in.
     drawn: u64,
+    /// The last frame it was drawn in with some of it left to read, or the first.
+    read_in: u64,
     /// More of it was written: another has its colors.
     went_on: bool,
 }
@@ -263,21 +265,19 @@ impl BlockColors {
         let mut blocks = self.blocks.borrow_mut();
         let lang = parse::language_of(lang);
         let key = (text.len(), self.hasher.hash_one((lang, text.as_ref())));
-        let same = blocks.remove(&key);
-        let before = match &same {
-            Some(same) if same.coloring.colors.borrow().is_read() => None,
+        let frame = self.frame.get();
+        let (coloring, read_in) = match blocks.remove(&key) {
+            Some(same) if same.coloring.colors.borrow().is_read() => (same.coloring, same.read_in),
             // Another of the same code may not be read as far as this one was while it was written: out of view on the
             // web, it is not read at all.
-            _ => colors_before(&mut blocks, lang, text, same.as_ref(), self.frame.get()),
+            same => (colors_before(&mut blocks, lang, text, same, frame), frame),
         };
-        let coloring = before
-            .or(same.map(|same| same.coloring))
-            .unwrap_or_else(|| Coloring::new(Colors::new(Language::Named(lang.to_owned()), text.clone())));
         self.reading.draw(&coloring, text, self.wait, Root::code_read, cx);
         let colors = self.reading.lines_from(&coloring, 0);
         let block = Block {
             coloring,
-            drawn: self.frame.get(),
+            drawn: frame,
+            read_in,
             went_on: false,
         };
         blocks.insert(key, block);
@@ -309,31 +309,31 @@ impl BlockColors {
     }
 }
 
-/// The colors of the block `text` was until more of it was written, or until the fence that closes it was, which the
-/// line break before it goes with, and what came of the fence before the rest of it. A blank one has none, and does not
-/// tell how a PHP block is to be read yet. Of several, those that go the furthest; with the `same` block there already,
-/// only those that go further than its own.
+/// The colors of `text`, a block not drawn before, or not read yet when the `same` was: those of the block it was until
+/// more of it was written, or until the fence that closes it was, which the line break before it goes with, and what came
+/// of the fence before the rest of it. A blank one has none, and does not tell how a PHP block is to be read yet. Of
+/// several, and of those that start with `text`, the ones that go the furthest; with the `same` one, only those that go
+/// further than its own.
 ///
-/// Or, where they go further, those of another that is alike for the most part: a part of it changed, as in a file read
-/// again. It is read, or starts with `text`, whose colors it took over as more of it was written. Of several, those of
-/// the one drawn last, and its other lines are in the colors they have in the rest.
+/// Its other lines are in the colors they have in the blocks read that are alike for the most part, of which it may be
+/// one with a part changed, as in a file read again: in the one drawn last that has each.
 fn colors_before(
     blocks: &mut HashMap<(usize, u64), Block>,
     lang: &str,
     text: &SharedString,
-    same: Option<&Block>,
+    same: Option<Block>,
     frame: u64,
-) -> Option<Rc<Coloring>> {
+) -> Rc<Coloring> {
     // One read further than another goes has no more to be given: its color there may be of a word cut short.
-    let own = same.map(|same| {
+    let own = same.as_ref().map(|same| {
         let colors = same.coloring.colors.borrow();
         colors.colored_to(text.len()).max(colors.read_to())
     });
-    let mut written_on: Option<(usize, (usize, u64))> = None;
+    let mut furthest: Option<(usize, bool, (usize, u64))> = None;
     let mut others = Vec::new();
     for (key, block) in blocks.iter() {
-        // The others were looked at when the same block was drawn last.
-        if same.is_some_and(|same| block.drawn < same.drawn) {
+        // The others were looked at when the same one was drawn last.
+        if same.as_ref().is_some_and(|same| block.drawn < same.drawn) {
             continue;
         }
         let colors = block.coloring.colors.borrow();
@@ -341,21 +341,23 @@ fn colors_before(
             continue;
         }
         let written = colors.text().trim_end().trim_end_matches(['`', '~']).trim_end();
-        if !written.is_empty() && text.starts_with(written) {
-            let to = colors.colored_to(written.len());
+        let went_on = !written.is_empty() && text.starts_with(written);
+        if went_on || colors.text().starts_with(&text[..]) {
+            let to = colors.colored_to(written.len().min(text.len()));
             if own.is_none_or(|own| to > own) {
-                written_on = written_on.max(Some((to, *key)));
+                furthest = furthest.max(Some((to, went_on, *key)));
             }
-        } else if own.is_none() && (colors.is_read() || colors.text().starts_with(&text[..])) {
-            others.push((block.drawn, *key, block));
+        }
+        if colors.is_read() && same.as_ref().is_none_or(|same| block.read_in >= same.drawn) {
+            others.push((block.drawn, *key, block.coloring.clone()));
         }
     }
     others.sort_unstable_by_key(|(drawn, key, _)| Reverse((*drawn, *key)));
     let lines = LazyCell::new(|| text.split('\n').collect::<HashSet<_>>());
     let mut by_line = 0;
     let mut alike = Vec::new();
-    for (drawn, key, block) in others {
-        let colors = block.coloring.colors.borrow();
+    for (drawn, key, coloring) in others {
+        let colors = coloring.colors.borrow();
         let (above, under) = parse::alike(colors.text(), text);
         let mut in_common = above + under;
         if by_line < COMPARED_BY_LINE {
@@ -366,38 +368,40 @@ fn colors_before(
         if in_common * 2 > text.len().min(colors.text().len()) {
             // One drawn in this frame already is no nearer than those of the last.
             let drawn = drawn.min(frame.saturating_sub(1));
-            alike.push((drawn, in_common, colors.colored_to(above), key));
+            drop(colors);
+            alike.push((drawn, in_common, key, coloring));
         }
     }
-    alike.sort_unstable_by(|a, b| b.cmp(a));
-    let changed = alike
-        .first()
-        .filter(|(_, _, to, _)| written_on.is_none_or(|(written_to, _)| *to > written_to));
-    let changed = changed.and_then(|(.., key)| Some(blocks.get(key)?.coloring.colors.borrow().clone()));
-    let mut before = changed.map(Coloring::new);
-    if let Some((_, key)) = written_on
-        && let Some(block) = blocks.get_mut(&key)
-    {
-        block.went_on = true;
-        if before.is_none() {
-            let copy = Coloring::new(block.coloring.colors.borrow().clone());
-            // One not drawn yet in this frame is taken as it reads: begun anew each time more is written, a reading
-            // would never end. The copy is for where it is drawn still, as in the side panel.
-            let is_taken = own.is_none() && block.drawn < frame && !copy.colors.borrow().is_read();
-            before = Some(if is_taken {
-                std::mem::replace(&mut block.coloring, copy)
-            } else {
-                copy
-            });
-        }
+    alike.sort_unstable_by_key(|(drawn, in_common, key, _)| Reverse((*drawn, *in_common, *key)));
+    // Those after have hardly a line that is in none of these.
+    alike.truncate(4);
+
+    let copy = |coloring: &Rc<Coloring>| Coloring::new(coloring.colors.borrow().clone());
+    let before = furthest.and_then(|(_, went_on, key)| {
+        let block = blocks.get_mut(&key)?;
+        block.went_on |= went_on;
+        let copy = copy(&block.coloring);
+        // One not drawn yet in this frame is taken as it reads: begun anew each time more is written, a reading would
+        // never end. The copy is for where it is drawn still, as in the side panel.
+        let is_taken = went_on && own.is_none() && block.drawn < frame && !copy.colors.borrow().is_read();
+        Some(if is_taken {
+            std::mem::replace(&mut block.coloring, copy)
+        } else {
+            copy
+        })
+    });
+    let coloring = before
+        .or(same.map(|same| same.coloring))
+        .or_else(|| alike.first().map(|(.., nearest)| copy(nearest)))
+        .unwrap_or_else(|| Coloring::new(Colors::new(Language::Named(lang.to_owned()), text.clone())));
+    let alike: Vec<_> = alike.iter().map(|(.., alike)| alike.colors.borrow()).collect();
+    let mut colors = coloring.colors.borrow_mut();
+    colors.set_text(text.clone());
+    if !alike.is_empty() {
+        colors.fill(&alike);
     }
-    let before = before?;
-    let others: Vec<_> = (alike.iter())
-        .filter_map(|(.., key)| Some(blocks.get(key)?.coloring.colors.borrow()))
-        .collect();
-    let others: Vec<&Colors> = others.iter().map(|other| &**other).collect();
-    before.colors.borrow_mut().set_text_among(text.clone(), &others);
-    Some(before)
+    drop(colors);
+    coloring
 }
 
 impl Root {

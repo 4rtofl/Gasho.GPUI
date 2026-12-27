@@ -7,7 +7,7 @@
 //! away from them and draw what is read so far.
 
 use std::collections::HashMap;
-use std::ops::Range;
+use std::ops::{Deref, Range};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -449,12 +449,6 @@ impl Colors {
     /// a code that is still being written, or a file read again. The other lines that are as before keep theirs until
     /// they are read again.
     pub fn set_text(&mut self, text: SharedString) {
-        self.set_text_among(text, &[]);
-    }
-
-    /// The same, the lines that are not among those before in the colors they have in `others`: in the first that has
-    /// each.
-    pub fn set_text_among(&mut self, text: SharedString, others: &[&Self]) {
         if self.text.len() == text.len() && (self.text.as_ptr() == text.as_ptr() || self.text == text) {
             // The next time, the same bytes tell it is.
             self.text = text;
@@ -464,19 +458,11 @@ impl Colors {
         let same = text.floor_char_boundary(same);
         let top = text[..same].rfind('\n').map_or(0, |at| at + 1);
         let above = self.lines.partition_point(|line| (line.start as usize) < top);
-        let (lines, pieces) = self.lines_kept(above, top, (same, under), &text, others);
+        let (lines, pieces) = self.lines_kept(above, (same, under), &text);
         while self.marks.last().is_some_and(|mark| mark.at > same) {
             self.marks.pop();
         }
-        self.lines.truncate(above);
-        self.pieces
-            .truncate(self.pieces.partition_point(|piece| (piece.start as usize) < top));
-        let first = self.pieces.len() as u32;
-        self.lines.extend(lines.into_iter().map(|line| Line {
-            first: line.first + first,
-            ..line
-        }));
-        self.pieces.extend(pieces);
+        self.replace_from(above, lines, pieces);
         if text[..same].trim_start().is_empty() {
             // What it starts with may tell how it is read.
             self.marks.clear();
@@ -486,26 +472,14 @@ impl Colors {
         self.text = text;
     }
 
-    /// The lines of `text` from the line `above` on, the first that may not be as before, which starts at `top`, with the
-    /// pieces they had: the two texts have `in_common` that many bytes from their start, and from their end. A line
-    /// between those is told by what is in it, and one that was not there by those of `others`. None where the text
-    /// before was not read that far.
-    fn lines_kept(
-        &self,
-        above: usize,
-        top: usize,
-        in_common: (usize, usize),
-        text: &str,
-        others: &[&Self],
-    ) -> (Vec<Line>, Vec<Piece>) {
+    /// The lines of `text` from the line `above` on, the first that may not be as before, with the pieces they had: the
+    /// two texts have `in_common` that many bytes from their start, and from their end. A line between those is told by
+    /// what is in it. None where the text before was not read that far.
+    fn lines_kept(&self, above: usize, in_common: (usize, usize), text: &str) -> (Vec<Line>, Vec<Piece>) {
         let (mut lines, mut pieces) = (Vec::new(), Vec::new());
-        let end_of = |line: usize| {
-            let start = self.of_line(line).0;
-            start + line_at(&self.text, start).len() + 1
-        };
-        if above.checked_sub(1).map_or(0, end_of) != top {
+        let Some(first) = self.lines.get(above) else {
             return (lines, pieces);
-        }
+        };
         let (same, under) = in_common;
         // From the first line that is whole.
         let whole = |text: &str| text.len() == under || text.as_bytes()[text.len() - under - 1] == b'\n';
@@ -518,21 +492,15 @@ impl Colors {
         let (from, to) = (self.text.len() - under + cut, text.len() - under + cut);
         let last = self.lines.partition_point(|line| (line.start as usize) < from);
 
-        let between = self.by_text(above..last.max(above));
-        let others: Vec<_> = (others.iter())
-            .map(|other| (other, other.by_text(0..other.lines.len())))
-            .collect();
-        let in_others =
-            |line: &str| (others.iter()).find_map(|(other, lines)| Some(other.of_line((*lines.get(line)?)?)));
-        let mut start = top;
+        let between = self.by_text(above..last);
+        let mut start = first.start as usize;
         while start < to {
             let line = line_at(text, start);
-            let of = match between.get(line) {
-                Some(was) => was.map(|was| self.of_line(was)),
-                None => in_others(line),
+            let (of, most) = match between.get(line) {
+                Some(Some(was)) => (self.of_line(*was), line.len()),
+                // The first may start as it did.
+                _ => (self.of_line(above), same.saturating_sub(start)),
             };
-            // The first may start as it did.
-            let (of, most) = of.map_or((self.of_line(above), same.saturating_sub(start)), |of| (of, line.len()));
             add_line(&mut lines, &mut pieces, start, of, most);
             start += line.len() + 1;
         }
@@ -541,6 +509,44 @@ impl Colors {
             add_line(&mut lines, &mut pieces, of.0 - from + to, of, usize::MAX);
         }
         (lines, pieces)
+    }
+
+    /// Its lines not read yet are in the colors they have in the first of `others` that has each, where these go further,
+    /// until they are read.
+    pub fn fill(&mut self, others: &[impl Deref<Target = Self>]) {
+        let others: Vec<_> = (others.iter())
+            .map(|other| (other, other.by_text(0..other.lines.len())))
+            .collect();
+        let colored_to = |(start, pieces): (usize, &[Piece])| pieces.last().map_or(0, |last| last.end as usize - start);
+        let above = self.lines.partition_point(|line| (line.start as usize) < self.read);
+        let (mut lines, mut pieces) = (Vec::new(), Vec::new());
+        let mut start = self.read;
+        while start < self.text.len() {
+            let line = line_at(&self.text, start);
+            let own = self.of_line(above + lines.len());
+            let of = others
+                .iter()
+                .find_map(|(other, lines)| Some(other.of_line((*lines.get(line)?)?)));
+            let of = of.filter(|of| colored_to(*of) > colored_to(own)).unwrap_or(own);
+            add_line(&mut lines, &mut pieces, start, of, usize::MAX);
+            start += line.len() + 1;
+        }
+        self.replace_from(above, lines, pieces);
+    }
+
+    /// The lines from the line `above` on are now `lines`, with their `pieces`.
+    fn replace_from(&mut self, above: usize, lines: Vec<Line>, pieces: Vec<Piece>) {
+        let first = self
+            .lines
+            .get(above)
+            .map_or(self.pieces.len(), |line| line.first as usize);
+        self.lines.truncate(above);
+        self.pieces.truncate(first);
+        self.lines.extend(lines.into_iter().map(|line| Line {
+            first: line.first + first as u32,
+            ..line
+        }));
+        self.pieces.extend(pieces);
     }
 
     /// Those of `lines` by their text: none for one that several have, not all in the same colors, as a `}` in a string
