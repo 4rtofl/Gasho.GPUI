@@ -589,6 +589,21 @@ fn a_text_goes_as_powerpoint_has_it_whichever_way_its_shape_does() {
 }
 
 #[test]
+fn a_text_without_a_fill_is_not_black() {
+    let ink = |line: &str| -> Vec<[u8; 4]> {
+        let pixels = drawn_with(&format!(
+            r#"<a:p><a:r><a:rPr sz="20000">{line}<a:noFill/></a:rPr><a:t>日</a:t></a:r></a:p>"#
+        ));
+        let is_ink = |pixel: &[u8; 4]| pixel[..3] != [255; 3];
+        pixels.into_iter().filter(is_ink).collect()
+    };
+    assert!(ink("").is_empty());
+    // One that has a line around its characters alone: in the color of that.
+    let red = ink(r#"<a:ln w="9525"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"#);
+    assert!(!red.is_empty() && red.iter().all(|pixel| pixel[2] > 250));
+}
+
+#[test]
 fn a_link_is_in_the_color_of_the_theme_with_a_line_under_it() {
     let drawn = |attributes: &str, properties: &dyn Fn(&str) -> String| {
         let deck = deck_after(|package| {
