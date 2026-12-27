@@ -33,7 +33,9 @@ use super::super::focus_ring::{FocusRingExt, focus_visible};
 use super::super::icons::icon;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stop, Stops, reveal};
-use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, SURFACE, SURFACE_RAISED, TwText, alpha, border};
+use super::super::theme::{
+    FOREGROUND, MUTED_FG, MUTED_ON_GRAY, PRIMARY, SURFACE, SURFACE_RAISED, TwText, alpha, border,
+};
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
 use super::sort::{Sort, order};
@@ -1091,7 +1093,8 @@ impl Element for Grid {
                         .flex()
                         .items_center()
                         .px(px(PADDING))
-                        .when(cell.said, |b| b.text_color(MUTED_FG()))
+                        // On the ground of the cell picked too.
+                        .when(cell.said, |b| b.text_color(MUTED_ON_GRAY()))
                         // Over the lines between the columns it goes on over, but not over those around it.
                         .when(last > column, |b| b.bg(SURFACE()))
                         .child(cell_text(cell.text, at.size.width).when(cell.number, |b| b.text_right()));

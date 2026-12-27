@@ -20,7 +20,7 @@ use super::super::files_panel::TEXT_SIZE;
 use super::super::focus_ring::FocusRingExt as _;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
-use super::super::theme::{FOREGROUND, MUTED_FG, SURFACE_RAISED, TwText, border};
+use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, TwText, border};
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
 use super::formats::Format;
@@ -266,7 +266,7 @@ fn table_row(table: &DatabaseTable, i: usize, picked: bool, root: &WeakEntity<Ro
         .px_3()
         .cursor_pointer()
         .text_color(if picked { FOREGROUND() } else { MUTED_FG() })
-        .when(picked, |b| b.bg(SURFACE_RAISED()))
+        .when(picked, |b| b.bg(HIGHLIGHT()))
         .hover_now(|b| b.text_color(FOREGROUND()))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .children(count.map(|count| {
@@ -274,7 +274,7 @@ fn table_row(table: &DatabaseTable, i: usize, picked: bool, root: &WeakEntity<Ro
                 .flex_none()
                 .tw_text_xs()
                 .tabular_nums()
-                .text_color(MUTED_FG())
+                .text_color(if picked { MUTED_ON_GRAY() } else { MUTED_FG() })
                 .child(count)
         }))
         .on_click(move |_, _, cx| {
