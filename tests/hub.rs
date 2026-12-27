@@ -811,6 +811,8 @@ fn the_size_of_a_file_is_told_without_reading_it() {
     let server = Server::start(|request| match request.path.as_str() {
         "/media/m1/s1?path=%2Fwork%2Fa.zip" => image(200, "application/zip", "").header("content-length", "62914560"),
         "/media/m1/s1?path=%2Fwork%2Fgone.zip" => image(404, "text/plain", ""),
+        "/media/m1/s1?path=%2Fwork%2Foffline.zip" => image(503, "text/plain", ""),
+        "/media/m1/s1?path=%2Fwork%2Flate.zip" => image(504, "text/plain", ""),
         _ => image(403, "text/plain", ""),
     });
     let size = |path: &str| block_on(hub::media_size(&hub::agent(), &server.url, &device(), "m1", "s1", path));
@@ -818,13 +820,24 @@ fn the_size_of_a_file_is_told_without_reading_it() {
     let request = &server.requests()[0];
     assert_eq!(request.route(), "HEAD /media/m1/s1?path=%2Fwork%2Fa.zip");
     assert_eq!(request.header("cookie"), Some("gasho_device=dev1.tok1"));
-    match size("/work/gone.zip") {
-        Err(Error::Other(message)) => assert!(message.contains("ファイルがありません"), "{message}"),
-        other => panic!("{other:?}"),
+    for (path, why) in [
+        ("/work/gone.zip", "ファイルがありません"),
+        ("/work/offline.zip", "working server がオフライン"),
+        ("/work/late.zip", "working server から応答がありません"),
+    ] {
+        match size(path) {
+            Err(Error::Other(message)) => assert!(message.contains(why), "{message}"),
+            other => panic!("{other:?}"),
+        }
     }
     // Told from what may pass: an older gasho-daemon answers so of every file of the session's folder.
     match size("/etc/a.zip") {
-        Err(Error::Refused(message)) => assert!(message.contains("403"), "{message}"),
+        Err(Error::Refused(message)) => {
+            assert!(
+                message.contains("working server") && message.contains("403"),
+                "{message}"
+            )
+        }
         other => panic!("{other:?}"),
     }
 
@@ -903,18 +916,27 @@ fn media_that_stops_coming_is_given_up() {
     let waits = hub::download_agent().config().timeout_per_read();
     assert_eq!(waits, Some(Duration::from_secs(30)));
 
-    for (stays_open, why) in [(true, "通信が途中で止まりました"), (false, "通信が途中で切れました")]
-    {
+    let cut_off = "通信が途中で切れたか、読んでいる間にファイルが変わりました";
+    // gasho-hub sends no head either, when the file changed before its first part was read.
+    for (begins, stays_open, why) in [
+        (true, true, "通信が途中で止まりました"),
+        (true, false, cut_off),
+        (false, false, cut_off),
+    ] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        // Each connection has the start of a file and nothing more.
+        // Each connection has the start of a file and nothing more, or nothing at all.
         let sent = thread::spawn(move || {
             [(); 2].map(|()| {
                 let (mut stream, _) = listener.accept().unwrap();
                 let _ = stream.read(&mut [0u8; 1024]);
-                stream
-                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 1000\r\n\r\nPK")
-                    .unwrap();
+                if begins {
+                    stream
+                        .write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 1000\r\n\r\nPK",
+                        )
+                        .unwrap();
+                }
                 stays_open.then_some(stream)
             })
         });

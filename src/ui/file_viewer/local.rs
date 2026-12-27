@@ -108,6 +108,7 @@ const PROGRAMS: &[&str] = &[
     "desktop",
     "flatpak",
     "flatpakref",
+    "flatpakrepo",
     "rpm",
     "run",
     "snap",

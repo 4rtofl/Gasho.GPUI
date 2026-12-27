@@ -4,8 +4,9 @@
 
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
-use gpui::{AnyElement, App, Context, Keystroke, Pixels, SharedString, Size, Window};
+use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, SharedString, Size, Window};
 
+use super::super::tab_stops::Stop;
 use super::super::{Detail, Root};
 use super::OpenFile;
 
@@ -52,11 +53,21 @@ pub(in crate::ui) fn file_viewer(
     None
 }
 
+pub(in crate::ui) fn watch_buttons(_: &Entity<Root>) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn watch_keys<E: InteractiveElement>(shell: E, _: &Entity<Root>, _: &Window) -> E {
+    shell
+}
+
 /// …and the file panel says why it does not show one, and no more.
 pub(in crate::ui) fn panel_file_asked(_: &mut Root, _path: &str, _: &App) {}
 
+pub(in crate::ui) fn panel_file_read_again(_: &mut Root) {}
+
 pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
 
-pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Stop, _: &Context<Root>) -> Option<AnyElement> {
     None
 }

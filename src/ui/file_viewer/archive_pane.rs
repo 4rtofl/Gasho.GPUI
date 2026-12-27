@@ -15,12 +15,12 @@ use gpui::{AnyElement, Context, Keystroke, ScrollHandle, SharedString, Window, d
 
 use super::super::anim::HoverColorsExt;
 use super::super::dock_panel::panel_button;
-use super::super::focus_ring::FocusRingExt as _;
+use super::super::focus_ring::{FocusRingExt as _, by_keyboard};
 use super::super::icons::icon;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, act};
-use super::super::theme::{MUTED_FG, SKY_400, SURFACE_RAISED, TwText, border, rgb};
+use super::super::theme::{HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, SKY_400, TwText, border, rgb};
 use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root, tooltip};
 use super::archive::{Listing, Row};
@@ -243,7 +243,7 @@ impl ArchivePane {
             .border_b_1()
             .border_color(border())
             .cursor_pointer()
-            .hover_now(|b| b.bg(SURFACE_RAISED()))
+            .hover_now(|b| b.bg(HIGHLIGHT()))
             // Before its button, as Tab goes through them.
             .child(stop.holder(
                 BUTTON_KEYS,
@@ -269,7 +269,7 @@ impl ArchivePane {
                     .gap_3()
                     .tw_text_xs()
                     .tabular_nums()
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .children(row.file.map(|file| format_bytes(file.size)))
                     .children(row.modified.clone().filter(|_| wide).map(|modified| {
                         // The sizes before it end in one column.
@@ -373,10 +373,11 @@ impl Root {
                 pane.opened = Some(at);
             }
             self.open_inner_file(file, path, name, size, cx);
-            // The row goes with the list: the keys come to the first button, as when the Viewer opens.
-            if let Some(detail) = self.detail_ref() {
-                window.focus(&detail.viewer_stops.get("close", cx), cx);
-            }
+            // The row goes with the list: the keys come to the first button, or to the window when the mouse pressed it,
+            // as when the Viewer opens ([`Root::focus_into_viewer`]).
+            let close =
+                (self.detail_ref().filter(|_| by_keyboard(cx))).map(|detail| detail.viewer_stops.get("close", cx));
+            window.focus(&close.unwrap_or_else(|| self.focus.clone()), cx);
         } else if let Some(pane) = self.viewed_archive() {
             pane.fold(at);
             self.focus_archived(format!("{ROW}{at}"), window, cx);
@@ -399,7 +400,6 @@ impl Root {
         let Some((file, path, name, _)) = self.archived_file(at) else {
             return;
         };
-        self.viewed_file_pressed();
         self.save_inner_file(&file, path, &name, cx);
     }
 }
