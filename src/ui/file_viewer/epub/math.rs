@@ -9,7 +9,7 @@ use super::xml::Element;
 /// A formula as it is shown.
 pub(super) enum Formula {
     Line(String),
-    /// In TeX, or as the book says it, where its parts stand under each other, as a matrix's.
+    /// In TeX, where its parts stand under each other, as a matrix's; or as the book says it, where it has no parts.
     Source(String),
 }
 
@@ -23,7 +23,9 @@ pub(super) fn read(math: &Element) -> Formula {
         let is_tex =
             |note: &&&Element| (note.attribute("encoding")).is_some_and(|name| name.to_lowercase().contains("tex"));
         let tex = math.all("annotation").iter().find(is_tex).map(|note| note.text());
-        tex.or_else(|| math.attribute("alttext").map(|text| text.trim().to_owned()))
+        // This may be in TeX too, or in words for who hears it, or say that there are none.
+        let said = (math.attribute("alttext")).filter(|text| text.contains('\\') || line.trim().is_empty());
+        tex.or_else(|| said.map(|text| text.trim().to_owned()))
             .filter(|source| !source.is_empty())
     };
     match (!on_a_line || line.trim().is_empty()).then(source).flatten() {
@@ -229,14 +231,24 @@ fn is_small(c: char) -> bool {
         | '\u{1d2c}'..='\u{1d7f}' | '\u{1d9b}'..='\u{1dbf}' | '\u{2c7c}')
 }
 
+/// The mark that is put over a letter for `over`, which some write as that mark itself.
 fn accent(over: &str) -> Option<char> {
+    let mut letters = over.chars();
+    if let (Some(mark @ ('\u{300}'..='\u{36f}' | '\u{20d0}'..='\u{20ff}')), None) = (letters.next(), letters.next()) {
+        return Some(mark);
+    }
     Some(match over {
         "¯" | "‾" | "ˉ" | "―" | "_" => '\u{304}',
         "^" | "ˆ" => '\u{302}',
         "~" | "˜" | "∼" => '\u{303}',
         "˙" | "." => '\u{307}',
         "¨" => '\u{308}',
-        "→" | "⃗" => '\u{20d7}',
+        "`" | "ˋ" => '\u{300}',
+        "´" | "ˊ" => '\u{301}',
+        "˘" => '\u{306}',
+        "˚" => '\u{30a}',
+        "ˇ" => '\u{30c}',
+        "→" => '\u{20d7}',
         _ => return None,
     })
 }

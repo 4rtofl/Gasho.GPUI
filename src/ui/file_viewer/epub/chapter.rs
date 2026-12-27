@@ -315,6 +315,8 @@ impl Writer<'_> {
 
     fn element(&mut self, element: &Element, style: &Style) {
         if is_hidden(element) {
+            // The contents may lead to it, as to a heading that is there for them alone.
+            self.anchors(element);
             return;
         }
         let name = element.name.as_str();
