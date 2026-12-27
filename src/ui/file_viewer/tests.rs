@@ -3313,10 +3313,11 @@ mod window {
         assert_ne!(at(&root, cx), last);
     }
 
-    // The panel over the conversation keeps the mouse from the window's own, whose rings still go by the key before it:
-    // the code went away from under the pointer that was picking some of it.
+    // Only Tab brings the code into view. The panel over the conversation keeps the mouse from the window's own, whose
+    // rings still go by the key before it: the code went away from under the pointer that was picking some of it. And
+    // what closes by a key gives the keys back to the code: it went to its top.
     #[test]
-    fn code_pressed_after_a_key_in_the_panel_over_the_conversation_stays_under_the_pointer() {
+    fn code_read_in_the_middle_stays_there_as_it_is_pressed_and_as_the_palette_over_it_closes() {
         let hub = hub(&[]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
@@ -3332,8 +3333,17 @@ mod window {
         assert!(before.top() < view.top() - px(500.), "{before:?} in {view:?}");
         click(&root, cx, "panel-file-view");
         settle(&root, cx);
-        assert!(at(&root, cx).ends_with("-code"), "{}", at(&root, cx));
-        assert_eq!(cell(cx, 1, "code"), Some(before));
+        let code = at(&root, cx);
+        assert!(code.ends_with("-code"), "{code}");
+        assert_eq!(cell(cx, 1, "code"), Some(before), "pressed");
+
+        cx.simulate_keystrokes("ctrl-k");
+        settle(&root, cx);
+        assert_ne!(at(&root, cx), code, "the palette has the keys");
+        cx.simulate_keystrokes("escape");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), code);
+        assert_eq!(cell(cx, 1, "code"), Some(before), "the palette closed");
     }
 
     // ← and → go through the pages of the conversation by the panel.
