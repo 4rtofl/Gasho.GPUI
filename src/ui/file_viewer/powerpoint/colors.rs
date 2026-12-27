@@ -103,14 +103,16 @@ impl Colors {
         Some(RgbColor::new(red, green, blue))
     }
 
-    /// The color in the middle of the gradient `fill`.
-    pub(super) fn middle(&self, fill: Node) -> Option<RgbColor> {
+    /// The color in the middle of the gradient `fill`, and how much of it there is, in thousandths of a hundredth.
+    pub(super) fn middle(&self, fill: Node) -> Option<(RgbColor, f64)> {
         let stops = children(child(fill, "gsLst")?, "gs");
         let stops = stops.map(|its| {
-            let color = self.color(its.first_element_child()?, None)?;
-            Some((number(its, "pos")?, color.components()))
+            let color = its.first_element_child()?;
+            let there = child(color, "alpha").and_then(|its| number(its, "val"));
+            let [red, green, blue] = self.color(color, None)?.components().map(f64::from);
+            Some((number(its, "pos")?, [red, green, blue, there.unwrap_or(100_000.)]))
         });
-        let stops: Vec<(f64, [u8; 3])> = stops.collect::<Option<_>>()?;
+        let stops: Vec<(f64, [f64; 4])> = stops.collect::<Option<_>>()?;
         let before = stops.iter().filter(|(at, _)| *at <= 50_000.);
         let before = before.max_by(|(one, _), (other, _)| one.total_cmp(other));
         let after = stops.iter().filter(|(at, _)| *at >= 50_000.);
@@ -118,11 +120,9 @@ impl Colors {
         let (from, one) = *before.or(after)?;
         let (to, other) = *after.or(before)?;
         let share = if to > from { (50_000. - from) / (to - from) } else { 0. };
-        let of = |at: usize| {
-            let [one, other] = [one[at], other[at]].map(f64::from);
-            (one + (other - one) * share).round() as u8
-        };
-        Some(RgbColor::new(of(0), of(1), of(2)))
+        let of = |at: usize| one[at] + (other[at] - one[at]) * share;
+        let [red, green, blue] = [0, 1, 2].map(|at| of(at).round() as u8);
+        Some((RgbColor::new(red, green, blue), of(3).clamp(0., 100_000.)))
     }
 
     /// The color a slide calls `name`: 「tx1」, say.

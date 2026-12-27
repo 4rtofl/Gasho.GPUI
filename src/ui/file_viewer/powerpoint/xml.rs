@@ -17,6 +17,8 @@ const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
 /// How the shapes of a diagram are written, which is as those of a slide are.
 const DSP: &str = "http://schemas.microsoft.com/office/drawing/2008/diagram";
+/// The same, of those that are on a chart.
+const CDR: &str = "http://schemas.openxmlformats.org/drawingml/2006/chartDrawing";
 pub(super) const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 /// The kind of relationship that a part has with a picture on it.
 pub(super) const IMAGE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
@@ -138,7 +140,7 @@ fn copy(node: Node, id: &dyn Fn(&str) -> String, made: &mut String) {
     }
     let prefix = match node.tag_name().namespace() {
         Some(A) => "a",
-        Some(P | DSP) => "p",
+        Some(P | DSP | CDR) => "p",
         _ => return,
     };
     let name = node.tag_name().name();

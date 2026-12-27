@@ -165,6 +165,11 @@ fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, style
                 edits.push((node.range(), String::new()));
             }
             "effectDag" => edits.push((node.range(), format!("<{}effectLst/>", prefix(xml, node)))),
+            "bgRef" if node.first_element_child().is_none() => {
+                let white =
+                    r#"<a:schemeClr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" val="bg1"/>"#;
+                edits.extend(written_in(xml, node, white, |_| false));
+            }
             // Nor of one whose style tells no color for what its theme has in that.
             "lnRef" | "fillRef" | "effectRef" if node.first_element_child().is_none() => {
                 let black = format!(r#"<{}prstClr val="black"/>"#, prefix(xml, node));
@@ -182,7 +187,7 @@ fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, style
             "txBody" => numbers(xml, node, styles, &mut edits),
             "p" => {
                 empty_lines(xml, node, &mut edits);
-                edits.extend(before_line(xml, node, styles));
+                edits.extend(before_line(xml, node, styles, &|fill| colors.middle(fill)));
             }
             "rPr" => raised(xml, node, styles, &mut edits),
             "hlinkClick" => link(xml, node, &mut edits),
@@ -238,9 +243,11 @@ fn from_strict(package: &mut OpcPackage) {
     }
 }
 
-/// The fill of `color` alone.
-fn solid(prefix: &str, color: RgbColor) -> String {
-    format!(r#"<{prefix}solidFill><{prefix}srgbClr val="{color}"/></{prefix}solidFill>"#)
+/// The fill of `color` alone, with how much of that is there.
+fn solid(prefix: &str, (color, there): (RgbColor, f64)) -> String {
+    format!(
+        r#"<{prefix}solidFill><{prefix}srgbClr val="{color}"><{prefix}alpha val="{there:.0}"/></{prefix}srgbClr></{prefix}solidFill>"#
+    )
 }
 
 /// Tells that `table` has no style if it does not tell which: rpptx takes the one that new tables are to have.
@@ -266,8 +273,7 @@ fn raised(xml: &str, properties: Node, styles: &[Document], edits: &mut Edits) {
     let Some(paragraph) = properties.ancestors().find(|its| is(*its, "p")) else {
         return;
     };
-    // What a paragraph tells of its own is not of its texts.
-    let of_style = |its: Node| number(child(its, "defRPr").filter(|_| !is(its, "pPr"))?, "sz");
+    let of_style = |its: Node| number(child(its, "defRPr")?, "sz");
     let size = number(properties, "sz").or_else(|| told(paragraph, styles, of_style));
     let size = (size.unwrap_or(1_800.) * SMALLER).max(100.);
     edits.push(set(xml, properties, "sz", &format!("{size:.0}")));
@@ -275,8 +281,13 @@ fn raised(xml: &str, properties: Node, styles: &[Document], edits: &mut Edits) {
 }
 
 /// Writes a text with nothing in it before the first one of `paragraph`, for its bullet to look as: rpptx has that with the
-/// line under or across the first one.
-fn before_line(xml: &str, paragraph: Node, styles: &[Document]) -> Option<(Range<usize>, String)> {
+/// line under or across the first one. `middle` gives the color for a gradient.
+fn before_line(
+    xml: &str,
+    paragraph: Node,
+    styles: &[Document],
+    middle: &dyn Fn(Node) -> Option<(RgbColor, f64)>,
+) -> Option<(Range<usize>, String)> {
     let mut parts = paragraph.children();
     let first = parts.find(|its| is(*its, "r") || is(*its, "fld"))?;
     let properties = child(first, "rPr")?;
@@ -295,9 +306,11 @@ fn before_line(xml: &str, paragraph: Node, styles: &[Document]) -> Option<(Range
     let prefix = prefix(xml, paragraph);
     let names = ["lang", "sz", "b", "i", "cap", "solidFill", "latin", "ea", "cs", "sym"];
     let [attributes, children] = kept(xml, Some(properties), &names);
+    let fill = child(properties, "gradFill").and_then(middle);
+    let fill = fill.map(|its| solid(prefix, its)).unwrap_or_default();
     let none = r#"u="none" strike="noStrike" baseline="0""#;
     let its = format!(
-        "<{prefix}r><{prefix}rPr{attributes} {none}>{children}</{prefix}rPr><{prefix}t></{prefix}t></{prefix}r>"
+        "<{prefix}r><{prefix}rPr{attributes} {none}>{fill}{children}</{prefix}rPr><{prefix}t></{prefix}t></{prefix}r>"
     );
     let at = first.range().start;
     Some((at..at, its))

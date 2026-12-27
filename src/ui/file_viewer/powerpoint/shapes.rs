@@ -425,7 +425,11 @@ pub(super) fn put_right(shape: &ResolvedShape, elements: &mut Vec<PositionedElem
     };
     let (paths, goes_around) = match &shape.geometry {
         ResolvedGeometry::Custom { paths, .. } => {
-            let is_closed = |its: &Path| matches!(its.commands.last(), Some(PathCommand::Close));
+            // One with a start alone draws nothing.
+            let is_closed = |its: &Path| {
+                let last = its.commands.last();
+                matches!(last, None | Some(PathCommand::Close | PathCommand::MoveTo(_)))
+            };
             (paths.len(), paths.iter().all(is_closed))
         }
         _ => (1, true),
