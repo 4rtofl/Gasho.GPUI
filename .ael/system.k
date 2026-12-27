@@ -259,6 +259,7 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("crates/core/src/reply_turns.rs")
         impl.glob("crates/core/src/schedule.rs")
         impl.glob("crates/core/src/senju.rs")
+        impl.glob("crates/core/src/session_ui_state.rs")
         impl.glob("crates/core/src/sidebar_items.rs")
         impl.glob("crates/core/src/sidebar_ui_state.rs")
         impl.glob("crates/core/src/slash.rs")

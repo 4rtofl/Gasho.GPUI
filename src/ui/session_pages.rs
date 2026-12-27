@@ -17,9 +17,10 @@ use gasho_gpui::i18n;
 use gasho_gpui::motion::{Spring, SpringRun, Tween};
 use gasho_gpui::reply_turns;
 use gasho_gpui::senju;
+use gasho_gpui::session_ui_state::{page_placeholder, queued_next};
 use gasho_gpui::state::{
-    CODEX, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SessionInfo, SessionProfile,
-    SessionStatus, SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, TurnTitle,
+    CODEX, MachineHookEvent, MachineInfo, PermissionDecision, PermissionRequestInfo, SessionProfile, SessionStatus,
+    SkillInfo, TitleState, TranscriptBlock, TranscriptEntry, TranscriptRole, TranscriptTurn, TurnTitle,
 };
 use gasho_gpui::transcript_group::is_shell_input;
 use gasho_gpui::turns::{self, PageParts, SkillBy, SkillUse, TurnState};
@@ -437,30 +438,6 @@ pub(super) struct ComposerPages<'a> {
     pub prefix: Option<usize>,
     /// The number the next instruction of its own gets.
     pub next_number: usize,
-}
-
-/// What the message box says on the pages, among `total` pages, of which the latest turn's is the `live_turn`th (a
-/// post may come after it): on the latest page or another, while the latest turn works (or waits) or not. `after_work`:
-/// for an agent that keeps what is sent while it works until the work is done, and sends it then as the next turn
-/// (Codex), the instructions that wait so already ([`queued_next`]).
-fn page_placeholder(total: usize, live_turn: usize, latest: bool, working: bool, after_work: Option<usize>) -> String {
-    let to_turn = |id: &str, turn: usize| i18n::text_with(id, [("turn", i18n::plain(turn))]);
-    match (working, latest, after_work) {
-        (true, true, Some(_)) => i18n::text("turns-placeholder-after-work").into(),
-        (true, false, Some(queued)) => to_turn("turns-placeholder-after-work-number", total + queued + 1),
-        (true, true, None) => i18n::text("turns-placeholder-interrupt").into(),
-        (true, false, None) => to_turn("turns-placeholder-interrupt-number", live_turn),
-        (false, true, _) => i18n::text("turns-placeholder-next").into(),
-        (false, false, _) => to_turn("turns-placeholder-next-number", total + 1),
-    }
-}
-
-/// What waits to be sent as an instruction of its own once the work is done (gasho-web's `queuedNext`).
-fn queued_next(session: &SessionInfo) -> usize {
-    session
-        .queued_inputs
-        .as_ref()
-        .map_or(0, |queued| queued.iter().filter(|w| w.next).count())
 }
 
 impl Live {

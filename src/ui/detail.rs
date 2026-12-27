@@ -16,6 +16,8 @@ use gasho_gpui::media_controller::{Media, Outcome};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
 use gasho_gpui::reply_turns::{self, Segment};
 use gasho_gpui::reply_visual;
+use gasho_gpui::session_ui_state::{InPlace, TopRow, TranscriptInput, TranscriptTop};
+pub(super) use gasho_gpui::session_ui_state::{UnsentView, offline_said};
 use gasho_gpui::state::{
     MachineInfo, SentFile, SentFileKind, SentFiles, SessionInfo, SessionStatus, SkillInfo, Transcript, TranscriptBlock,
     TranscriptEntry, TranscriptRole,
@@ -59,8 +61,8 @@ use super::theme::*;
 use super::tooltip;
 use super::trial::{OpenFile, opens_file};
 use super::{
-    Detail, Live, Loading, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer, composer, footer,
-    reply_card, session_pages, session_tabs, trial,
+    Detail, Live, OutsideBanner, Pending, Popover, Root, SidePanel, Viewer, composer, footer, reply_card,
+    session_pages, session_tabs, trial,
 };
 
 pub(super) mod view;
@@ -467,14 +469,6 @@ impl Rows {
         let sent = sent_prompts(&items, &rows, entries).into();
         Self { items, rows, sent }
     }
-}
-
-/// What the message box says of the inputs that may not have been sent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnsentView {
-    pub count: usize,
-    /// The first has a text, or files the box takes now: 入力欄に戻す is enabled.
-    pub can_put_back: bool,
 }
 
 /// What the "/" list shows (gasho-web's `matches` and `commandsNote`): the skills the name typed could be, each with
@@ -1024,50 +1018,22 @@ fn glide_frames(glide: Rc<Cell<Option<Glide>>>, scroll: ScrollHandle) -> impl In
     .absolute()
 }
 
-/// What the conversation says in place of its entries, when it has none to show (gasho-web's `Transcript`).
-#[derive(Debug, PartialEq)]
-enum InPlace {
-    /// Why the latest page could not be read, with a button to ask for it again.
-    Failed(String),
-    Note(Cow<'static, str>),
-    /// Not asked for while the working server is offline, which the note over the message box says
-    /// ([`offline_over_box`]): it is read once that connects.
-    Offline,
-}
-
-fn in_place_of_entries(detail: &Detail, online: bool, pending: bool) -> Option<InPlace> {
-    let transcript = &detail.transcript;
-    let none = transcript.entries.is_empty();
-    if let Some(error) = detail.transcript_error.as_ref().filter(|_| none) {
-        return Some(InPlace::Failed(not_loaded(error)));
+/// What the top of the conversation is worked out from. `pending`: an input sent is shown, not in it yet.
+fn transcript_input(detail: &Detail, online: bool, pending: bool) -> TranscriptInput<'_> {
+    TranscriptInput {
+        transcript: &detail.transcript,
+        loading: detail.loading,
+        older_error: detail.older_error.as_deref(),
+        error: detail.transcript_error.as_deref(),
+        online,
+        pending,
     }
-    if !transcript.loaded && detail.loading.is_none() && !online {
-        return Some(InPlace::Offline);
-    }
-    Some(InPlace::Note(i18n::text(
-        if !transcript.loaded || (detail.loading.is_some() && none) {
-            "common-loading"
-        } else if none && !pending {
-            "conversation-empty"
-        } else {
-            return None;
-        },
-    )))
-}
-
-fn not_loaded(error: &str) -> String {
-    i18n::text_with("conversation-not-loaded", [("error", error.into())])
 }
 
 /// The name of the open session's working server while that is offline.
 pub(super) fn offline(live: &Live) -> Option<&str> {
     let (machine, _) = live.open_session().filter(|(machine, _)| !machine.connected)?;
     Some(&machine.name)
-}
-
-/// What the conversation says of its working server, `name`, being offline.
-pub(super) fn offline_said(name: &str) -> String {
-    i18n::text_with("conversation-offline", [("server", name.into())])
 }
 
 /// The room between [`offline_note`] and what is under it: the message box, or what is over that.
@@ -1124,16 +1090,6 @@ fn offline_note(name: &str) -> gpui::Div {
         .child(div().min_w_0().child(offline_said(name)))
 }
 
-/// Why the conversation could not be read, while entries are on screen: an older page, or the conversation read again.
-fn failed_message(detail: &Detail) -> Option<String> {
-    detail
-        .older_error
-        .as_ref()
-        .or(detail.transcript_error.as_ref())
-        .filter(|_| !detail.transcript.entries.is_empty())
-        .map(|error| not_loaded(error))
-}
-
 pub(super) fn prepend_anchor(
     scroll: &ScrollHandle,
     previous: &[RowId],
@@ -1188,62 +1144,60 @@ fn render_transcript(
             .text_color(MUTED_FG())
             .child(text)
     };
-    let failed = failed_message(detail);
     // Always the first child, so that the items keep their index for scrolling when it changes.
-    let top = if transcript.start > 0 || failed.is_some() {
-        // Always the same height, so that what is on screen does not move when it changes.
-        let row = div()
-            .flex()
-            .flex_none()
-            .h_6()
-            .justify_center()
-            .items_center()
-            .gap_2()
-            .tw_text_xs_by(scale)
-            .text_color(MUTED_FG());
-        if let Some(error) = failed {
-            row.child(div().min_w_0().truncate().text_color(DESTRUCTIVE()).child(error))
-                .when(transcript.start > 0, |row| {
-                    row.child(pill_button(
-                        ("retry-older", i18n::text("common-retry")),
-                        scale,
-                        detail,
-                        cx,
-                        |this, _, cx| this.retry_older(cx),
-                    ))
-                })
-        } else if detail.loading == Some(Loading::Older) {
-            row.child(place(
-                // `animate-spin` without `motion-reduce:animate-none`: it turns all the same.
-                anim::spinner("older-loading", "loader-circle", 14., MUTED_FG()),
-                view.layer,
-            ))
-            .child(i18n::text("conversation-loading-older"))
-        } else {
-            row
-        }
-    } else {
-        match in_place_of_entries(detail, files.online, !pending.is_empty()) {
-            // The latest page is asked for once, as the session opens or its working server connects.
-            Some(InPlace::Failed(said)) => div()
+    let top = match TranscriptTop::new(&transcript_input(detail, files.online, !pending.is_empty())) {
+        TranscriptTop::Row(row) => {
+            // Always the same height, so that what is on screen does not move when it changes.
+            let line = div()
                 .flex()
-                .flex_wrap()
+                .flex_none()
+                .h_6()
                 .justify_center()
                 .items_center()
                 .gap_2()
-                .tw_text_sm_by(scale)
-                .text_color(DESTRUCTIVE())
-                .child(said)
-                .child(pill_button(
-                    ("reload", i18n::text("common-retry")),
-                    scale,
-                    detail,
-                    cx,
-                    |this, _, cx| this.reload(cx),
-                )),
-            Some(InPlace::Note(said)) => note(said),
-            Some(InPlace::Offline) | None => div(),
+                .tw_text_xs_by(scale)
+                .text_color(MUTED_FG());
+            match row {
+                TopRow::Failed { said, again } => line
+                    .child(div().min_w_0().truncate().text_color(DESTRUCTIVE()).child(said))
+                    .when(again, |row| {
+                        row.child(pill_button(
+                            ("retry-older", i18n::text("common-retry")),
+                            scale,
+                            detail,
+                            cx,
+                            |this, _, cx| this.retry_older(cx),
+                        ))
+                    }),
+                TopRow::Reading => line
+                    .child(place(
+                        // `animate-spin` without `motion-reduce:animate-none`: it turns all the same.
+                        anim::spinner("older-loading", "loader-circle", 14., MUTED_FG()),
+                        view.layer,
+                    ))
+                    .child(i18n::text("conversation-loading-older")),
+                TopRow::Blank => line,
+            }
         }
+        // The latest page is asked for once, as the session opens or its working server connects.
+        TranscriptTop::InPlace(InPlace::Failed(said)) => div()
+            .flex()
+            .flex_wrap()
+            .justify_center()
+            .items_center()
+            .gap_2()
+            .tw_text_sm_by(scale)
+            .text_color(DESTRUCTIVE())
+            .child(said)
+            .child(pill_button(
+                ("reload", i18n::text("common-retry")),
+                scale,
+                detail,
+                cx,
+                |this, _, cx| this.reload(cx),
+            )),
+        TranscriptTop::InPlace(InPlace::Note(said)) => note(said),
+        TranscriptTop::InPlace(InPlace::Offline) | TranscriptTop::Nothing => div(),
     };
     let entries = &transcript.entries;
     let layout = Layout {
@@ -2679,13 +2633,7 @@ fn attachment_chip(
 
 /// How far an input sent has got, under it (gasho-web's `PendingView`).
 fn pending_state(pending: &Pending, shell: bool) -> Cow<'static, str> {
-    i18n::text(match (pending.state, shell) {
-        (PendingState::Queued, true) => "conversation-pending-command",
-        (PendingState::Sent, true) => "conversation-pending-running",
-        (PendingState::Queued, false) => "conversation-pending-message",
-        (_, false) if pending.while_working => "conversation-pending-step",
-        _ => "common-sending",
-    })
+    pending.state.said(pending.while_working, shell)
 }
 
 /// An input sent and not in the transcript yet, in the place and look of what the person sent.
@@ -4449,9 +4397,18 @@ mod sent_tests {
 
 #[cfg(test)]
 mod history_tests {
+    use gasho_gpui::session_ui_state::{self, Loading, PendingState};
     use gasho_gpui::state::result_lost;
 
     use super::*;
+
+    fn in_place_of_entries(detail: &Detail, online: bool, pending: bool) -> Option<InPlace> {
+        session_ui_state::in_place_of_entries(&transcript_input(detail, online, pending))
+    }
+
+    fn failed_message(detail: &Detail) -> Option<String> {
+        session_ui_state::failed_message(&transcript_input(detail, true, false))
+    }
 
     #[test]
     fn older_pages_are_prefetched_within_two_viewport_heights() {
@@ -4770,6 +4727,7 @@ mod motion_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 pub(super) mod layer_tests {
+    use gasho_gpui::session_ui_state::Loading;
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
     use super::super::file_reads::Reader;

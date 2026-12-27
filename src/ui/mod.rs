@@ -210,6 +210,7 @@ use gasho_gpui::plugin::{PluginAt, PluginInfo};
 use gasho_gpui::question::QuestionDraft;
 #[cfg(feature = "canary")]
 use gasho_gpui::question_bubbles::QuestionBubbles;
+use gasho_gpui::session_ui_state::{Loading, MAX_INPUT, PendingInput, PendingState, WakeError, over_limit};
 use gasho_gpui::sidebar_ui_state::{HeldList, Placed, SidebarInput, SidebarUiState};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
@@ -254,15 +255,6 @@ const PAGE: u64 = 50;
 /// How near the end of the transcript it must be scrolled to follow what comes, as on gasho-web.
 const FOLLOW: f32 = 120.;
 
-/// The most characters an input may have.
-pub const MAX_INPUT: usize = 20_000;
-
-/// How long an input is, as its counter shows it: in UTF-16 units, as gasho-web's `text.length` counts it (an emoji
-/// such as 😀 is 2).
-pub fn input_len(text: &str) -> usize {
-    text.encode_utf16().count()
-}
-
 /// How long a card whose answer was taken keeps its buttons disabled (gasho-web's `useAnswer`): its request leaves the
 /// session's list meanwhile, and the card with it.
 const ANSWERED_FOR: Duration = Duration::from_secs(15);
@@ -290,11 +282,6 @@ enum Answer {
     Sent { request_id: String },
     /// Not taken, for the reason the card says.
     Failed(SharedString),
-}
-
-/// Whether the message box holds more than can be sent: counted as its counter shows it.
-pub fn over_limit(text: &str) -> bool {
-    input_len(text) > MAX_INPUT
 }
 
 /// How old the plan usage gasho-hub knows may be: for the footer, and while its details are open.
@@ -1059,6 +1046,17 @@ pub struct OutsideBanner {
 }
 
 impl Pending {
+    /// What it is to the screen, which says how far it has got.
+    fn input(&self) -> PendingInput<'_> {
+        PendingInput {
+            text: &self.text,
+            files: &self.files,
+            state: self.state,
+            while_working: self.while_working,
+            page: self.page,
+        }
+    }
+
     /// Typed into the session, or kept by gasho-hub until the session is idle (`queued`) (`settlePending`). A shell
     /// command, and any other message typed while the session works, stays shown while it works.
     fn settle(&mut self, queued: bool, shell: bool, session_busy: bool, now: Instant) {
@@ -1074,14 +1072,6 @@ impl Pending {
         }
         self.at = now_ms();
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PendingState {
-    Sending,
-    /// gasho-hub took it, to send once the session is idle.
-    Queued,
-    Sent,
 }
 
 /// The images of a SendUserFile call shown over the whole window.
@@ -1234,7 +1224,7 @@ struct Detail {
     /// The `requestId` of the `session.wake` not answered yet.
     waking: Option<String>,
     /// Why the last `session.wake` failed, said in the note of the hibernated session.
-    wake_error: Option<composer::WakeError>,
+    wake_error: Option<WakeError>,
     /// The code block copied last, by its key, while its button says so.
     copied: Option<String>,
     /// Ends what [`Detail::copied`] says, once its time is up.
@@ -1292,12 +1282,6 @@ impl From<media::Came> for MediaEntry {
             Outcome::Failed => Self::Failed,
         }
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Loading {
-    Last,
-    Older,
 }
 
 impl Detail {
@@ -1674,7 +1658,7 @@ impl Live {
         // gasho-web's HibernationNotice: a wake left without its answer is said in the session's note, not under the box.
         let wake_lost = match (&self.detail, self.open_session()) {
             (Some(detail), Some((_, session))) if detail.waking.is_some() => {
-                Some(composer::WakeError::new(result_lost().into(), session))
+                Some(WakeError::new(result_lost().into(), session))
             }
             _ => None,
         };
@@ -2143,7 +2127,7 @@ impl Live {
                         .machines
                         .session(&detail.transcript.machine, &detail.transcript.session_id);
                     if let (false, Some(error), Some((_, session))) = (result.ok, &result.error, session) {
-                        detail.wake_error = Some(composer::WakeError::new(error.clone(), session));
+                        detail.wake_error = Some(WakeError::new(error.clone(), session));
                     }
                 } else if detail.cancelling.take_if(|(r, _)| *r == request_id).is_some() {
                     detail.said(&result, i18n::text("app-cancel-failed"));
@@ -8037,9 +8021,7 @@ impl Root {
             machine: detail.transcript.machine.clone(),
             session_id: detail.transcript.session_id.clone(),
         };
-        let sent = live
-            .send(&message)
-            .map_err(|e| composer::WakeError::new(e.to_string(), session));
+        let sent = live.send(&message).map_err(|e| WakeError::new(e.to_string(), session));
         let Some(detail) = &mut live.detail else {
             return;
         };
