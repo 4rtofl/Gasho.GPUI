@@ -33,8 +33,7 @@ use super::office::LAST_RESORT;
 use super::pdf::LOCKED;
 use super::{office, ppt, word};
 
-pub(super) const BROKEN: &str =
-    "ファイルを開けませんでした。PowerPoint のファイルとして読めません。壊れている可能性があります。";
+pub(super) const BROKEN: &str = "ファイルを開けませんでした。PowerPoint のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。";
 const EMPTY: &str = "スライドが 1 枚もありません。";
 
 /// The scripts of East Asia other than the Japanese one: how the languages written in it begin, what a theme calls it,
@@ -149,6 +148,10 @@ fn drawn(mut deck: Presentation, pictures: &Pictures, fonts: &[(String, Vec<u8>)
 
 /// The PDF of the text of each slide of a ppt, or why it cannot be opened.
 pub(super) fn pdf_of_ppt(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    // A pptx, by another name.
+    if office::is_locked(&bytes) {
+        return Err(LOCKED.into());
+    }
     let deck = ppt::read(&bytes)?;
     if deck.slides.is_empty() {
         return Err(EMPTY.into());
@@ -163,7 +166,7 @@ pub(super) fn pdf_of_deck(deck: &ppt::Deck) -> Result<Vec<u8>, String> {
     let mut tenths = vec![10; deck.slides.len()];
     loop {
         let docx = deck.docx(&tenths).map_err(|_| BROKEN)?;
-        let made = word::laid_out(&docx).map_err(|_| BROKEN)?;
+        let made = word::laid_out(&docx, Some(office::own_font(office::OWN))).map_err(|_| BROKEN)?;
         let too_long = made.bookmarks.iter().filter(|slide| slide.end_page > slide.page);
         let too_long = too_long.filter_map(|slide| slide.name.parse().ok());
         let too_long: Vec<usize> = too_long.filter(|at: &usize| tenths[*at] > 1).collect();
@@ -244,7 +247,7 @@ fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>, machine: &office::Fonts) -> Vec<
             .into_iter()
             .filter_map(|(file, index)| Some(office::alone(std::fs::read(file).ok()?, index)))
             .collect(),
-        None => office::last_resort().into(),
+        None => office::own_font(LAST_RESORT).into(),
     };
 
     files
@@ -259,7 +262,7 @@ fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>, machine: &office::Fonts) -> Vec<
         })
         .chain(east_asian.into_iter().map(|font| (String::new(), font)))
         .chain(has_emoji.then(|| (EMOJI.0.to_owned(), EMOJI.1.to_vec())))
-        .chain(office::last_resort().map(|font| (LAST_RESORT.to_owned(), font)))
+        .chain(office::own_font(LAST_RESORT).map(|font| (LAST_RESORT.to_owned(), font)))
         .collect()
 }
 

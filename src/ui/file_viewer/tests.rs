@@ -8,6 +8,7 @@
 
 use std::path::Path;
 
+use super::super::fonts::GEN_INTERFACE_JP_FILES;
 use super::formats::{Contents, Format, Reads, kind};
 use super::local::{downloads_of, is_program, keep, keep_in, local_name, place_among, sweep};
 use super::{MAX_BYTES, TOO_LARGE, format_for, too_large};
@@ -317,6 +318,15 @@ fn a_file_larger_than_its_format_reads_is_told_the_format_s_own_limit() {
     }
 }
 
+// The panel shows it, as it does a text of any other name.
+#[test]
+fn a_text_that_tells_of_pdfs_is_a_pdf_by_its_name_alone() {
+    for (name, is_one) in [("a.pdf", true), ("a.doc", false), ("a.docx", false), ("a.txt", false)] {
+        let format = Format::of(name).unwrap();
+        assert_eq!(format.is_in("PDF は %PDF-1.7 で始まる"), is_one, "{name}");
+    }
+}
+
 #[test]
 fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     let Reads::Whole(read) = Format::by_id("text").unwrap().reads else {
@@ -340,21 +350,24 @@ fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     assert_eq!(kind("a.7z"), "7Z ファイル");
 }
 
-// Condition 2 of 4rtofl/Gasho.GPUI#726: how it is drawn is tried in `tests/file_viewer.rs`.
-#[test]
-fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
-    let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/plain.doc")).unwrap();
-    let body = super::doc::body(&document);
-    let said: Vec<String> = body
-        .split("</w:p>")
+/// The text of each paragraph of `body` that has any (`doc::body`).
+fn said(body: &str) -> Vec<String> {
+    body.split("</w:p>")
         .map(|paragraph| {
             let parts = paragraph.split('<').filter_map(|part| part.split_once('>'));
             parts.map(|(_, text)| text).collect()
         })
         .filter(|text: &String| !text.is_empty())
-        .collect();
+        .collect()
+}
+
+// Condition 2 of 4rtofl/Gasho.GPUI#726: how it is drawn is tried in `tests/file_viewer.rs`.
+#[test]
+fn the_text_and_the_tables_of_a_doc_are_kept_without_what_word_hides() {
+    let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/plain.doc")).unwrap();
+    let body = super::doc::body(&document, None);
     assert_eq!(
-        said,
+        said(&body),
         [
             "日",
             "本",
@@ -662,6 +675,974 @@ fn a_ppt_saved_for_powerpoint_95_too_is_read() {
     assert_eq!(texts(&super::ppt::read(&file).unwrap()), texts(&expected));
 }
 
+#[test]
+fn a_doc_has_its_numbers_its_ruby_its_symbols_and_its_pages_as_word_shows_them() {
+    let document = docboss_doc::read(include_bytes!("../../../tests/fixtures/word/japanese.doc")).unwrap();
+    let body = super::doc::body(&document, None);
+    assert_eq!(
+        said(&body),
+        [
+            "①一つめ",
+            "②二つめ",
+            "(ア)一つめ",
+            "(イ)二つめ",
+            "イ.一つめ",
+            "ロ.二つめ",
+            "第九条一つめ",
+            "第十条二つめ",
+            "九、一つめ",
+            "一〇、二つめ",
+            "１．一つめ",
+            "２．二つめ",
+            // 가 and 나, which the app's font does not have.
+            "1.一つめ",
+            "2.二つめ",
+            "イ-1その下",
+            "漢字(かんじ)を読む",
+            "済み✓",
+            "105H2消した",
+            "次のページ",
+            "章",
+            "次の節",
+        ]
+    );
+    let said = |text: &str| format!("</w:rPr>{}{text}</w:t>", super::doc::TEXT);
+    for part in [
+        &format!(r#"<w:vertAlign w:val="superscript"/>{}"#, said("5")),
+        &format!(r#"<w:vertAlign w:val="subscript"/>{}"#, said("2")),
+    ] {
+        assert_eq!(body.matches(part).count(), 1, "{part}");
+    }
+    let struck = body.split("<w:strike/>").nth(1).expect("消した is struck through");
+    assert!(struck[..struck.find("</w:r>").unwrap()].ends_with(&said("消した")));
+    for page in ["次のページ", "章", "次の節"] {
+        let before = &body[..body.find(page).unwrap()];
+        let paragraph = &before[before.rfind("<w:p>").unwrap()..];
+        assert!(
+            paragraph.contains("<w:pageBreakBefore/>"),
+            "{page} is at the top of one"
+        );
+    }
+    assert_eq!(body.matches("<w:pageBreakBefore/>").count(), 3);
+}
+
+/// What Word writes in a doc and LibreOffice, which wrote those of `tests/fixtures/word`, does not.
+mod doc {
+    use docboss_model::{
+        AbstractNumbering, Block, Break, Document, Drawing, Field, GroupMember, Hyperlink, Inline, Level, Media,
+        NumberFormat, NumberingInstance, NumberingRef, Paragraph, Revision, RevisionKind, Run, RunContent,
+        RunProperties, Section, SectionBreak, Table, TableCell, TableRow, VerticalAlign, VerticalMerge,
+    };
+
+    use super::super::doc::body;
+    use super::super::word;
+    use super::said;
+
+    fn run(content: RunContent) -> Inline {
+        Inline::Run(Run {
+            content: vec![content],
+            ..Run::default()
+        })
+    }
+
+    fn text(text: &str) -> Inline {
+        run(RunContent::Text(text.into()))
+    }
+
+    fn paragraph(inlines: Vec<Inline>) -> Block {
+        Block::Paragraph(Paragraph {
+            inlines,
+            ..Paragraph::default()
+        })
+    }
+
+    /// The body of a doc of these sections, each on a page of its own.
+    fn body_of(sections: Vec<Vec<Block>>) -> String {
+        let mut document = Document::default();
+        for blocks in sections {
+            let mut section = Section::default();
+            section.properties.start = SectionBreak::NextPage;
+            section.blocks = blocks;
+            document.sections.push(section);
+        }
+        body(&document, None)
+    }
+
+    /// The level `level` of a list, with `text` before each of its paragraphs: the number, in the format `format`, where
+    /// it has `%1` for the first level.
+    fn level(level: u8, format: NumberFormat, text: &str) -> Level {
+        Level {
+            level,
+            format,
+            text: text.into(),
+            ..Level::default()
+        }
+    }
+
+    /// The paragraph `said`, at the level `level` of the list as `num_id` has it.
+    fn item(num_id: i64, level: u8, said: &str) -> Paragraph {
+        let mut item = Paragraph {
+            inlines: vec![text(said)],
+            ..Paragraph::default()
+        };
+        item.properties.numbering = Some(NumberingRef { num_id, level });
+        item
+    }
+
+    /// The list, as the paragraphs refer to it by `num_id`.
+    fn instance(num_id: i64) -> NumberingInstance {
+        NumberingInstance {
+            num_id,
+            abstract_id: 7,
+            ..NumberingInstance::default()
+        }
+    }
+
+    /// The body of a doc of `items`, with a list of these levels.
+    fn listed(levels: Vec<Level>, instances: Vec<NumberingInstance>, items: Vec<Paragraph>) -> String {
+        with_list(levels, instances, items.into_iter().map(Block::Paragraph).collect())
+    }
+
+    /// The body of a doc of `blocks`, with a list of these levels.
+    fn with_list(levels: Vec<Level>, instances: Vec<NumberingInstance>, blocks: Vec<Block>) -> String {
+        let mut document = Document::default();
+        document.numbering.abstracts = vec![AbstractNumbering { id: 7, levels }];
+        document.numbering.instances = instances;
+        document.sections.push(Section {
+            blocks,
+            ..Section::default()
+        });
+        body(&document, None)
+    }
+
+    /// `said` in a run of these properties.
+    fn text_of(properties: RunProperties, said: &str) -> Inline {
+        Inline::Run(Run {
+            properties,
+            content: vec![RunContent::Text(said.into())],
+        })
+    }
+
+    /// A table of these rows of cells, each as wide as told and with its text, on columns as wide as `grid`.
+    fn table(grid: &[i32], rows: &[&[(i32, &str)]]) -> Block {
+        let cell = |&(width, said): &(i32, &str)| {
+            let mut cell = TableCell::default();
+            cell.properties.width = Some(width);
+            cell.blocks = vec![paragraph(vec![text(said)])];
+            cell
+        };
+        let row = |cells: &&[(i32, &str)]| TableRow {
+            cells: cells.iter().map(cell).collect(),
+            ..TableRow::default()
+        };
+        Block::Table(Table {
+            grid: grid.to_vec(),
+            rows: rows.iter().map(row).collect(),
+            ..Table::default()
+        })
+    }
+
+    #[test]
+    fn the_text_of_the_shapes_in_a_group_is_kept() {
+        let shape = |said: &str| Drawing {
+            text_box: vec![paragraph(vec![text(said)])],
+            ..Drawing::default()
+        };
+        let group = |drawings: Vec<Drawing>| Drawing {
+            members: drawings
+                .into_iter()
+                .map(|drawing| GroupMember { x: 0, y: 0, drawing })
+                .collect(),
+            ..Drawing::default()
+        };
+        let drawn = group(vec![shape("申請"), group(vec![shape("承認")]), shape("発注")]);
+        let body = body_of(vec![vec![paragraph(vec![
+            text("流れ"),
+            run(RunContent::Drawing(drawn.into())),
+        ])]]);
+        assert_eq!(said(&body), ["流れ", "申請", "承認", "発注"]);
+    }
+
+    #[test]
+    fn what_a_field_without_a_result_draws_is_kept() {
+        for (instruction, drawn) in [
+            (
+                r#" EQ \* jc2 \* "Font:ＭＳ 明朝" \* hps10 \o\ad(\s\up 9(とう),東)"#,
+                "東(とう)",
+            ),
+            (r"eq \o\ac(○,印)", "印"),
+            (r"EQ \f(1,2)", "1/2"),
+            (r"EQ \o\ac(□,\f(a\,b,c))", "a,b/c"),
+            // Two rows of characters in one line.
+            (r"EQ \o(\s\up 8(株式),\s\do 3(会社))", "株式会社"),
+            (" MACROBUTTON NoMacro [ここをクリック] ", "[ここをクリック]"),
+            ("GOTOBUTTON 図1 図 1 を見る", "図 1 を見る"),
+            (r#" SYMBOL 183 \f "Symbol" \s 10 \h "#, "•"),
+            (r"SYMBOL 0xFC \f Wingdings", "✓"),
+            // None that is drawn.
+            (" PAGE ", ""),
+            ("EQUAL(1)", ""),
+            (" MACROBUTTON NoMacro", ""),
+            ("SYMBOL", ""),
+            ("", ""),
+            // Of a broken file.
+            (r"EQ \o\ad(\s\up 9(とう", "とう"),
+            (r"EQ \", ""),
+        ] {
+            let field = Inline::Field(Field {
+                instruction: instruction.into(),
+                result: Vec::new(),
+            });
+            let body = body_of(vec![vec![paragraph(vec![field, text("。")])]]);
+            assert_eq!(said(&body), [format!("{drawn}。")], "{instruction}");
+        }
+        let nested = format!("EQ {}", r"\s(".repeat(100_000));
+        let field = Inline::Field(Field {
+            instruction: nested,
+            result: Vec::new(),
+        });
+        body_of(vec![vec![paragraph(vec![field])]]);
+    }
+
+    #[test]
+    fn a_list_starts_again_where_the_doc_starts_it() {
+        let again = NumberingInstance {
+            start_overrides: vec![(0, 1)],
+            ..instance(2)
+        };
+        let mut own = level(0, NumberFormat::Decimal, "(%1)");
+        own.start = 5;
+        // With a level of its own, the start is in that.
+        let changed = NumberingInstance {
+            start_overrides: vec![(0, 1)],
+            level_overrides: vec![own],
+            ..instance(3)
+        };
+        let body = listed(
+            vec![level(0, NumberFormat::Decimal, "%1.")],
+            vec![instance(1), again, changed],
+            vec![
+                item(1, 0, "起票"),
+                item(1, 0, "実装"),
+                item(2, 0, "確認"),
+                item(2, 0, "公開"),
+                item(1, 0, "続き"),
+                item(3, 0, "付録"),
+                item(3, 0, "索引"),
+            ],
+        );
+        assert_eq!(
+            said(&body),
+            ["1.起票", "2.実装", "1.確認", "2.公開", "3.続き", "(5)付録", "(6)索引"]
+        );
+    }
+
+    // Word shows the first of the cells alone.
+    #[test]
+    fn a_number_in_a_cell_joined_to_the_one_over_it_is_not_counted() {
+        let row = |merge: Option<VerticalMerge>| {
+            let mut cell = TableCell::default();
+            cell.properties.vertical_merge = merge;
+            cell.blocks = vec![Block::Paragraph(item(1, 0, "。"))];
+            TableRow {
+                cells: vec![cell],
+                ..TableRow::default()
+            }
+        };
+        let (first, under) = (Some(VerticalMerge::Restart), Some(VerticalMerge::Continue));
+        let table = Block::Table(Table {
+            grid: vec![1000],
+            rows: [None, first, under, None].map(row).into(),
+            ..Table::default()
+        });
+        let levels = vec![level(0, NumberFormat::Decimal, "%1")];
+        let body = with_list(levels, vec![instance(1)], vec![table]);
+        assert_eq!(said(&body), ["1。", "2。", "3。"]);
+        assert_eq!(body.matches("<w:vMerge/></w:tcPr><w:p/></w:tc>").count(), 1);
+    }
+
+    #[test]
+    fn a_number_goes_on_under_the_next_heading_where_the_doc_has_it_go_on() {
+        let mut article = level(1, NumberFormat::Decimal, "第%2条");
+        article.restart_after = Some(0);
+        // Not after an article, but after a chapter.
+        let mut note = level(3, NumberFormat::Decimal, "注%4");
+        note.restart_after = Some(1);
+        let levels = vec![
+            level(0, NumberFormat::Decimal, "第%1章"),
+            article,
+            level(2, NumberFormat::Decimal, "%3"),
+            note,
+        ];
+        let items = [0, 1, 2, 2, 3, 1, 2, 3, 0, 1, 2, 3].map(|level| item(1, level, "。"));
+        assert_eq!(
+            said(&listed(levels, vec![instance(1)], items.into())),
+            [
+                "第1章。",
+                "第1条。",
+                "1。",
+                "2。",
+                "注1。",
+                "第2条。",
+                "1。",
+                "注2。",
+                "第2章。",
+                "第3条。",
+                "1。",
+                "注1。"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_number_looks_as_the_text_after_it() {
+        let mut small = level(1, NumberFormat::Decimal, "%2)");
+        small.run.size = Some(18);
+        let items = [0, 1].map(|level| {
+            let mut heading = item(1, level, "概要");
+            heading.mark.bold = Some(true);
+            heading.mark.size = Some(32);
+            heading
+        });
+        let body = listed(
+            vec![level(0, NumberFormat::Decimal, "%1."), small],
+            vec![instance(1)],
+            items.into(),
+        );
+        for number in [
+            r#"<w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">1.</w:t>"#,
+            r#"<w:rPr><w:b/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">1)</w:t>"#,
+        ] {
+            assert!(body.contains(number), "{number} in {body}");
+        }
+    }
+
+    // Not every machine has the fonts of symbols.
+    #[test]
+    fn a_symbol_and_a_bullet_are_characters_that_other_fonts_have() {
+        for (font, character, drawn) in [
+            ("Wingdings", 0xF0FC, "✓"),
+            ("Wingdings", 0xF0E0, "→"),
+            ("Wingdings", 0xF083, "③"),
+            ("Wingdings", 0xF080, "⓪"),
+            ("Wingdings", 0xF078, "☒"),
+            ("Wingdings", 0xF0F3, "↔"),
+            ("Wingdings 2", 0xF0D1, "✗"),
+            ("Symbol", 0xF061, "α"),
+            ("Symbol", 0xF0A3, "≤"),
+            ("Wingdings 2", 0xF052, "☑"),
+            ("Webdings", 0xF061, "✓"),
+        ] {
+            let symbol = RunContent::Symbol {
+                font: Some(font.into()),
+                char: character,
+            };
+            let body = body_of(vec![vec![paragraph(vec![run(symbol)])]]);
+            assert_eq!(said(&body), [drawn], "{character:X} of {font}");
+        }
+        // The upper part of a tall bracket, and a font whose symbols no other has.
+        for (font, character) in [("Symbol", "F0E9"), ("Webdings", "F021")] {
+            let symbol = RunContent::Symbol {
+                font: Some(font.into()),
+                char: u32::from_str_radix(character, 16).unwrap(),
+            };
+            let body = body_of(vec![vec![paragraph(vec![run(symbol)])]]);
+            assert!(body.contains(&format!(r#"<w:sym w:font="{font}" w:char="{character}"/>"#)));
+        }
+        // As docboss-doc tells them: some it has made characters, whatever the font.
+        for (font, bullet, drawn) in [
+            ("Wingdings", "\u{F06C}", "●"),
+            ("Wingdings", "\u{F06E}", "■"),
+            ("Wingdings", "\u{F075}", "◆"),
+            ("Wingdings", "◦", "□"),
+            ("Wingdings", "▪", "□"),
+            ("Wingdings", "•", "▪"),
+            ("Wingdings", "➢", "➢"),
+            ("Wingdings", "✓", "✓"),
+            ("Symbol", "•", "•"),
+            ("Symbol", "▪", "♦"),
+            ("Wingdings 2", "▪", "▣"),
+            ("Wingdings 3", "❖", "◁"),
+            ("Arial", "▪", "▪"),
+            ("Webdings", "\u{F061}", "✓"),
+            ("ＭＳ 明朝", "\u{F021}", "•"),
+            ("Wingdings", "\u{E021}", "•"),
+            ("ＭＳ 明朝", "・", "・"),
+            // As Word 95 has them.
+            ("Wingdings", "§", "▪"),
+            ("Wingdings", "l", "●"),
+            ("Symbol", "·", "•"),
+            ("ＭＳ 明朝", "§", "§"),
+            // Its last two digits are those of ✗ in Wingdings.
+            ("Wingdings", "・", "・"),
+        ] {
+            let mut level = level(0, NumberFormat::Bullet, bullet);
+            level.run.fonts.ascii = Some(font.into());
+            let body = listed(vec![level], vec![instance(1)], vec![item(1, 0, "")]);
+            assert_eq!(said(&body), [drawn], "{bullet:?} of {font}");
+        }
+        // One that no other font has is that of the font itself, as in a text.
+        for (font, bullet, place) in [
+            ("Webdings", "\u{F021}", "F021"),
+            ("Wingdings", "*", "F02A"),
+            ("Webdings", "➢", "F0D8"),
+        ] {
+            let mut level = level(0, NumberFormat::Bullet, bullet);
+            level.run.fonts.ascii = Some(font.into());
+            let body = listed(vec![level], vec![instance(1)], vec![item(1, 0, "")]);
+            let drawn = format!(r#"<w:sym w:font="{font}" w:char="{place}"/>"#);
+            assert!(body.contains(&drawn), "{bullet:?} of {font}: {body}");
+        }
+        // Before Word 97 they were at the places of letters. Some of those are typed in Japanese, in the font for that.
+        for (font, text, drawn) in [
+            ("Symbol", "m", "μ"),
+            ("Symbol", "a×b\u{A0}c", "α×β\u{A0}χ"),
+            ("Symbol", "§¨´¶", "§¨´¶"),
+            ("Wingdings", "§¨", "§¨"),
+            ("Wingdings", "\u{FC}", "✓"),
+            ("ＭＳ 明朝", "m", "m"),
+        ] {
+            let mut properties = RunProperties::default();
+            properties.fonts.ascii = Some(font.into());
+            let body = body_of(vec![vec![paragraph(vec![text_of(properties, text)])]]);
+            assert_eq!(said(&body), [drawn], "{text} of {font}");
+        }
+        // Word 95 opens in other languages alone. docboss-doc has read each byte of it as one of a text in its language:
+        // FE, which is ☑ in Wingdings, as ş in Turkish.
+        for (font, code_page, text, drawn) in [
+            ("Symbol", 1252, "3\u{A0}´\u{A0}5", "3\u{A0}×\u{A0}5"),
+            ("Symbol", 1251, "ґ", "×"),
+            ("Wingdings", 1252, "Ÿ", "•"),
+            ("Wingdings", 1251, "€", "⑧"),
+            ("Wingdings", 1254, "ş", "☑"),
+            ("Wingdings", 1257, "Ų", "➢"),
+            // One that the language has none for: which it was is lost.
+            ("Wingdings", 1253, "\u{FFFD}", "\u{FFFD}"),
+            ("Arial", 1251, "Ÿґ§", "Ÿґ§"),
+        ] {
+            let mut document = Document::default();
+            let mut properties = RunProperties::default();
+            properties.fonts.ascii = Some(font.into());
+            document.sections.push(Section {
+                blocks: vec![paragraph(vec![text_of(properties, text)])],
+                ..Section::default()
+            });
+            assert_eq!(said(&body(&document, Some(code_page))), [drawn], "{text} of {font}");
+        }
+        // An envelope, which no other font has: Word has it from 97 on where the letter is not.
+        for code_page in [Some(1252), None] {
+            let mut document = Document::default();
+            let mut properties = RunProperties::default();
+            properties.fonts.ascii = Some("Wingdings".into());
+            document.sections.push(Section {
+                blocks: vec![paragraph(vec![text_of(properties, "l* l")])],
+                ..Section::default()
+            });
+            let body = body(&document, code_page);
+            assert!(body.contains(r#"<w:sym w:font="Wingdings" w:char="F02A"/>"#), "{body}");
+            assert_eq!(said(&body), ["● ●"]);
+        }
+        // No number, but what is written in its place.
+        let body = listed(
+            vec![level(0, NumberFormat::None, "注）")],
+            vec![instance(1)],
+            vec![item(1, 0, "火気厳禁")],
+        );
+        assert_eq!(said(&body), ["注）火気厳禁"]);
+    }
+
+    #[test]
+    fn a_word_with_its_ruby_does_not_look_as_a_note_before_it() {
+        let note = RunProperties {
+            bold: Some(true),
+            size: Some(32),
+            strike: Some(true),
+            vertical_align: Some(VerticalAlign::Superscript),
+            ..RunProperties::default()
+        };
+        let ruby = Inline::Field(Field {
+            instruction: r"EQ \o\ad(\s\up 9(とう),東)".into(),
+            result: Vec::new(),
+        });
+        let body = body_of(vec![vec![paragraph(vec![text_of(note, "注1"), ruby])]]);
+        assert_eq!(said(&body), ["注1東(とう)"]);
+        let word = r#"<w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">東(とう)</w:t></w:r>"#;
+        assert!(body.contains(word), "{body}");
+    }
+
+    // docboss-doc does not tell of the one it has taken.
+    #[test]
+    fn the_code_page_of_a_doc_before_word_97_is_the_one_its_text_was_read_in() {
+        let every = (1_u16..0x40).map(|language| 0x0400 | language).chain([0x0804]);
+        for (language, letters) in every.flat_map(|language| [(language, 100), (language, 0)]) {
+            let text: Vec<u8> = match language {
+                // Chinese, Japanese and Korean, with another character for the same two bytes in each.
+                0x0404 | 0x0804 | 0x0411 | 0x0412 => vec![0xB0, 0xA1],
+                _ => [vec![b'a'; letters], (0xC0..=0xFF).collect()].concat(),
+            };
+            // As Word 2 has it: the version of the format, the language, and where the text starts and ends.
+            let mut file = vec![0; 32];
+            file[..4].copy_from_slice(b"\xDB\xA5\x2D\0");
+            file[6..8].copy_from_slice(&language.to_le_bytes());
+            file[24] = 32;
+            file[28] = 32 + text.len() as u8;
+            file.extend(&text);
+            let document = docboss_doc::read(&file).unwrap();
+            let (read, _) = docboss_cfb::codepage::decode(word::code_page(language, &document), &text);
+            assert_eq!(said(&body(&document, None)), [read], "{language:X}");
+        }
+    }
+
+    // docboss-doc has each byte of it for a character, whatever the language.
+    #[test]
+    fn what_is_around_a_number_and_a_bullet_before_word_97_are_in_the_language_of_the_doc() {
+        let labelled = |code_page: u32, format: NumberFormat, font: Option<&str>, text: &str| {
+            let mut level = level(0, format, text);
+            level.run.fonts.ascii = font.map(Into::into);
+            let mut document = Document::default();
+            document.numbering.abstracts = vec![AbstractNumbering {
+                id: 7,
+                levels: vec![level],
+            }];
+            document.numbering.instances = vec![instance(1)];
+            document.sections.push(Section {
+                blocks: vec![Block::Paragraph(item(1, 0, ""))],
+                ..Section::default()
+            });
+            body(&document, Some(code_page))
+        };
+        for (code_page, text, drawn) in [
+            (1251, "Ãëàâà %1", "Глава 1"),
+            (1251, "\u{B9} %1.", "№ 1."),
+            (1252, "\u{96} %1", "– 1"),
+            // Two bytes for each.
+            (932, "\u{91}\u{E6}%1\u{8F}\u{CD}", "第1章"),
+        ] {
+            let body = labelled(code_page, NumberFormat::Decimal, None, text);
+            assert_eq!(said(&body), [drawn]);
+        }
+        for (code_page, font, bullet, drawn) in [
+            (1252, "Arial", "\u{95}", "•"),
+            (1252, "Wingdings", "\u{9F}", "•"),
+            (1257, "Wingdings", "\u{D8}", "➢"),
+            (1251, "Symbol", "\u{B7}", "•"),
+            (932, "Wingdings", "\u{A7}", "▪"),
+            // As docboss-doc has one that the doc has no character of.
+            (1252, "Wingdings", "•", "•"),
+            (1252, "Symbol", "•", "•"),
+            // Of two bytes, docboss-doc has the first alone.
+            (932, "ＭＳ 明朝", "\u{81}", "•"),
+        ] {
+            let body = labelled(code_page, NumberFormat::Bullet, Some(font), bullet);
+            assert_eq!(said(&body), [drawn], "{bullet:?} of {font}");
+        }
+        // One that no other font has, at the place of a letter that is at another in the languages of the Baltic.
+        let body = labelled(1257, NumberFormat::Bullet, Some("Wingdings"), "\u{C6}");
+        assert!(body.contains(r#"<w:sym w:font="Wingdings" w:char="F0C6"/>"#), "{body}");
+    }
+
+    // Word has the weight and the size of Thai where it has those of what goes from right to left.
+    #[test]
+    fn a_text_of_thai_is_as_large_as_in_word() {
+        let thai = RunProperties {
+            complex_script: Some(true),
+            bold: Some(true),
+            size: Some(24),
+            size_complex: Some(32),
+            ..RunProperties::default()
+        };
+        let body = body_of(vec![vec![paragraph(vec![text_of(thai, "ภาษาไทย")])]]);
+        let drawn = r#"<w:rPr><w:cs/><w:szCs w:val="32"/></w:rPr><w:t xml:space="preserve">ภาษาไทย</w:t>"#;
+        assert!(body.contains(drawn), "{body}");
+    }
+
+    #[test]
+    fn what_word_draws_nothing_for_is_not_in_the_text_of_a_doc() {
+        let hidden = "\u{202A}C:\\報告\u{202C}と葛\u{E0100}城\u{2060}";
+        assert_eq!(
+            said(&body_of(vec![vec![paragraph(vec![text(hidden)])]])),
+            ["C:\\報告と葛城"]
+        );
+    }
+
+    // docxide-pdf puts the words of a line, and the columns of a table, in the order this tells it.
+    #[test]
+    fn what_goes_from_right_to_left_is_said_to() {
+        // Word has the weight and the size of such a text apart from those of any other.
+        let hebrew = RunProperties {
+            right_to_left: Some(true),
+            bold_complex: Some(true),
+            size: Some(20),
+            size_complex: Some(28),
+            ..RunProperties::default()
+        };
+        let latin = RunProperties {
+            right_to_left: None,
+            ..hebrew.clone()
+        };
+        let mut title = Paragraph {
+            inlines: vec![text_of(hebrew, "דוח"), text_of(latin, "Gasho")],
+            ..Paragraph::default()
+        };
+        title.properties.bidi = Some(true);
+        let rows: [&[(i32, &str)]; 2] = [&[(1000, "א"), (2000, "ב"), (3000, "ג")], &[(1000, "ד"), (2000, "ה")]];
+        let Block::Table(mut table) = table(&[1000, 2000, 3000], &rows) else {
+            unreachable!()
+        };
+        table.properties.bidi_visual = true;
+        let body = body_of(vec![vec![Block::Paragraph(title), Block::Table(table)]]);
+        for part in [
+            "<w:p><w:pPr><w:bidi/></w:pPr>",
+            r#"<w:rPr><w:rtl/><w:bCs/><w:szCs w:val="28"/></w:rPr><w:t xml:space="preserve">דוח</w:t>"#,
+            r#"<w:rPr><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">Gasho</w:t>"#,
+            "<w:tbl><w:tblPr><w:bidiVisual/>",
+        ] {
+            assert!(body.contains(part), "{part} in {body}");
+        }
+        // It turns the cells around alone: how many columns are left of them is told as they are seen.
+        let before = body.split(r#"<w:gridBefore w:val=""#).skip(1);
+        assert_eq!(before.map(|row| &row[..1]).collect::<Vec<_>>(), ["0", "1"]);
+    }
+
+    // As docboss-doc has one of Word 2.
+    #[test]
+    fn a_tab_within_a_text_is_kept() {
+        let body = body_of(vec![vec![paragraph(vec![text("品名\t金額")])]]);
+        assert_eq!(said(&body), ["品名\t金額"]);
+    }
+
+    #[test]
+    fn a_doc_of_pictures_alone_is_said_to_have_no_text() {
+        let mut document = Document::default();
+        document.sections.push(Section::default());
+        assert!(word::body_of(&document, None).is_ok(), "nothing is in it, as in Word");
+        document.media.push(Media {
+            name: "media/image1.png".into(),
+            content_type: "image/png".into(),
+            data: Vec::new().into(),
+        });
+        let why =
+            "ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。";
+        assert_eq!(word::body_of(&document, None), Err(why));
+        document.sections[0].blocks = vec![paragraph(vec![text("図 1")])];
+        assert!(word::body_of(&document, None).is_ok());
+    }
+
+    #[test]
+    fn a_row_that_starts_more_to_the_right_is_under_its_own_columns() {
+        let body = body_of(vec![vec![table(
+            &[1000, 2000, 1500],
+            &[
+                &[(1000, "品目"), (2000, "金額"), (1500, "備考")],
+                &[(2000, "合計"), (1500, "税込")],
+                &[(1000, "以上")],
+            ],
+        )]]);
+        let before: Vec<&str> = body
+            .split(r#"<w:gridBefore w:val=""#)
+            .skip(1)
+            .map(|row| &row[..1])
+            .collect();
+        assert_eq!(before, ["0", "1", "0"]);
+        assert!(body.contains(r#"<w:tcW w:w="2000" w:type="dxa"/><w:gridSpan w:val="1"/></w:tcPr>"#));
+        let sum = &body[..body.find("合計").unwrap()];
+        let wide = sum.rfind("<w:tcW").unwrap();
+        assert!(sum[wide..].starts_with(r#"<w:tcW w:w="2000""#), "{}", &sum[wide..]);
+    }
+
+    #[test]
+    fn a_paragraph_that_was_deleted_or_is_hidden_has_no_line_left() {
+        let deleted = Inline::Revision(Revision {
+            kind: RevisionKind::Deletion,
+            author: None,
+            date: None,
+            inlines: vec![text("消した")],
+        });
+        let hidden = RunProperties {
+            vanish: Some(true),
+            ..RunProperties::default()
+        };
+        let hidden = Block::Paragraph(Paragraph {
+            inlines: vec![Inline::Run(Run {
+                properties: hidden.clone(),
+                content: vec![RunContent::Text("隠した".into())],
+            })],
+            mark: hidden,
+            ..Paragraph::default()
+        });
+        let body = body_of(vec![vec![
+            paragraph(vec![text("前")]),
+            paragraph(vec![deleted.clone()]),
+            hidden.clone(),
+            paragraph(Vec::new()),
+            paragraph(vec![deleted.clone(), text("後")]),
+        ]]);
+        assert_eq!(body.matches("<w:p>").count(), 3, "with the empty one: {body}");
+        assert_eq!(said(&body), ["前", "後"]);
+        // As a line of a table of contents that was made again.
+        let link = Inline::Hyperlink(Hyperlink {
+            inlines: vec![deleted.clone()],
+            ..Hyperlink::default()
+        });
+        let page = Inline::Field(Field {
+            instruction: "PAGEREF _Toc1".into(),
+            result: vec![deleted.clone()],
+        });
+        let mut line = item(1, 0, "");
+        line.inlines = vec![link, page];
+        let levels = vec![level(0, NumberFormat::Decimal, "%1.")];
+        let body = listed(levels, vec![instance(1)], vec![line, item(1, 0, "残した")]);
+        assert_eq!(said(&body), ["1.残した"]);
+        assert_eq!(body.matches("<w:p>").count(), 1, "{body}");
+        // A cell has one paragraph at least.
+        let mut only = table(&[1000], &[&[(1000, "")]]);
+        if let Block::Table(table) = &mut only {
+            table.rows[0].cells[0].blocks = vec![hidden];
+        }
+        assert!(body_of(vec![vec![only]]).contains("</w:tcPr><w:p/></w:tc>"));
+    }
+
+    #[test]
+    fn a_page_of_a_doc_ends_where_it_does_in_word() {
+        let page = || run(RunContent::Break(Break::Page));
+        let line = || run(RunContent::Break(Break::Line));
+        let body = body_of(vec![
+            vec![paragraph(vec![text("表紙"), line(), page(), text("目次")])],
+            vec![table(&[1000], &[&[(1000, "表")]]), paragraph(vec![text("本文")])],
+        ]);
+        assert_eq!(body.matches(r#"<w:br w:type="page"/>"#).count(), 1);
+        assert_eq!(body.matches("<w:br/>").count(), 1);
+        assert!(body.contains("<w:p><w:pPr><w:pageBreakBefore/></w:pPr></w:p><w:tbl>"));
+        assert_eq!(
+            body.matches("<w:pageBreakBefore/>").count(),
+            1,
+            "本文 is under the table"
+        );
+        // docxide-pdf ends no page within a cell, and would have the two on one line.
+        let mut only = table(&[1000], &[&[(1000, "")]]);
+        if let Block::Table(table) = &mut only {
+            table.rows[0].cells[0].blocks = vec![paragraph(vec![text("前"), page(), text("後")])];
+        }
+        let body = body_of(vec![vec![only, paragraph(vec![text("表紙"), page()])]]);
+        let (cell, after) = body.split_once("</w:tbl>").unwrap();
+        assert!(
+            cell.contains("<w:br/>") && !cell.contains(r#"<w:br w:type="page"/>"#),
+            "{cell}"
+        );
+        assert!(after.contains(r#"<w:br w:type="page"/>"#), "{after}");
+    }
+}
+
+fn family_of(font: &[u8]) -> String {
+    let face = ttf_parser::Face::parse(font, 0).unwrap();
+    let mut names = face.names().into_iter();
+    let family = names.find(|name| name.name_id == ttf_parser::name_id::FAMILY);
+    family.unwrap().to_string().unwrap()
+}
+
+// The machine's own fonts of those names have characters the app's has not, as ☑: docxide-pdf takes the app's before
+// them.
+#[test]
+fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
+    let folder = std::env::temp_dir().join(format!("gasho-last-resort-{}", std::process::id()));
+    let within = folder.join("truetype");
+    std::fs::create_dir_all(&within).unwrap();
+    let folders = [folder.join("none"), folder.clone()];
+    let families = |embedded: &[String]| -> Vec<String> {
+        let fonts = super::office::last_resort(&folders, embedded);
+        fonts.iter().map(|font| family_of(font)).collect()
+    };
+    let all = [
+        // Regular and bold.
+        "Arial Unicode MS",
+        "Arial Unicode MS",
+        // For ☐, ➢ and the like.
+        "Noto Sans Symbols 2",
+        "Symbol",
+        "Wingdings",
+        "Wingdings 2",
+        "Wingdings 3",
+        "Webdings",
+    ];
+    assert_eq!(families(&[]), all);
+    let without = |taken: &[&str]| -> Vec<&str> { all.into_iter().filter(|family| !taken.contains(family)).collect() };
+    for (file, taken) in [
+        ("Arial Unicode.ttf", &["Arial Unicode MS"][..]),
+        ("ARIALUNI.TTF", &["Arial Unicode MS"]),
+        ("Symbol.ttf", &["Symbol"]),
+        ("Wingdings.ttf", &["Wingdings"]),
+        ("wingding.ttf", &["Wingdings"]),
+        ("Wingdings 2.ttf", &["Wingdings 2"]),
+        ("WINGDNG2.TTF", &["Wingdings 2"]),
+        ("WINGDNG3.TTF", &["Wingdings 3"]),
+        ("webdings.ttf", &["Webdings"]),
+    ] {
+        for folder in [&folder, &within] {
+            std::fs::write(folder.join(file), "").unwrap();
+            assert_eq!(families(&[]), without(taken), "{file}");
+            std::fs::remove_file(folder.join(file)).unwrap();
+        }
+    }
+    // Its symbols go under the name of one that the machine has not. Those that look as ones it has not itself are for a
+    // machine without the two fonts that have them all.
+    for (file, family, stands_in) in [
+        ("Liberation.ttf", "Noto Sans Symbols 2", true),
+        ("Arial Unicode.ttf", "Noto Sans Symbols 2", false),
+        ("DejaVuSans.ttf", "Noto Sans Symbols 2", false),
+        ("NotoSansSymbols2-Regular.ttf", "Segoe UI Emoji", true),
+    ] {
+        std::fs::write(within.join(file), "").unwrap();
+        let fonts = super::office::last_resort(&folders, &[]);
+        let font = fonts.iter().find(|font| family_of(font) == family).unwrap();
+        let font = ttf_parser::Face::parse(font, 0).unwrap();
+        for symbol in "ℑ℘ℜ⇑⇓∗∼≒⋅☐☑☒☹☺➢".chars() {
+            assert_eq!(font.glyph_index(symbol).is_some(), stands_in, "{symbol} beside {file}");
+        }
+        // Few fonts of the machine have these.
+        for symbol in "⚠⬆₿⓫".chars() {
+            assert!(font.glyph_index(symbol).is_some(), "{symbol} beside {file}");
+        }
+        // Japanese is for the fonts of it.
+        assert_eq!(font.glyph_index('葛'), None);
+        std::fs::remove_file(within.join(file)).unwrap();
+    }
+    // Those that the file has in it, which docxide-pdf takes after them, and for a bold symbol only if it is bold: one of
+    // the app's that is, it takes for no other.
+    let bold = |embedded: &[String]| -> Vec<String> {
+        let fonts = super::office::last_resort(&folders, embedded);
+        let bold = fonts
+            .iter()
+            .filter(|font| ttf_parser::Face::parse(font, 0).unwrap().is_bold());
+        bold.map(|font| family_of(font)).collect()
+    };
+    let noto = families(&["Noto Sans Symbols 2".to_owned()]);
+    assert!(noto.iter().all(|family| family != "Noto Sans Symbols 2"), "{noto:?}");
+    let embedded = ["Wingdings".to_owned(), "webdings".to_owned()];
+    assert_eq!(families(&embedded), all);
+    assert_eq!(bold(&embedded), ["Arial Unicode MS", "Wingdings", "Webdings"]);
+    assert_eq!(bold(&[]), ["Arial Unicode MS"]);
+    std::fs::remove_dir_all(&folder).unwrap();
+    // Apple's own Symbol has none where Word looks for them, and docxide-pdf takes it before the one in the file.
+    let fonts = super::office::last_resort(&["/System/Library/Fonts".into()], &["Symbol".to_owned()]);
+    let symbol = fonts.iter().find(|font| family_of(font) == "Symbol").unwrap();
+    assert!(!ttf_parser::Face::parse(symbol, 0).unwrap().is_bold());
+}
+
+#[test]
+fn the_fonts_in_a_docx_are_told_by_their_names() {
+    use std::io::{Cursor, Write as _};
+
+    let docx = |fonts: &str| {
+        let mut file = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        file.start_file("word/fontTable.xml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        write!(
+            file,
+            r#"<?xml version="1.0"?><w:fonts xmlns:w="a" xmlns:r="b">{fonts}</w:fonts>"#
+        )
+        .unwrap();
+        file.finish().unwrap().into_inner()
+    };
+    let fonts = docx(
+        r#"<w:font w:name="Arial"><w:family w:val="swiss"/></w:font><w:font w:name="Wingdings"><w:charset w:val="02"/>
+        <w:embedRegular r:id="rId1" w:fontKey="{0}"/></w:font><w:font w:name="Symbol"/>"#,
+    );
+    assert_eq!(super::word::embedded(&fonts), ["Wingdings"]);
+    assert!(super::word::embedded(&docx("")).is_empty());
+    assert!(super::word::embedded(b"no zip").is_empty());
+}
+
+// Arial draws a line for some, as for the one before a path that Windows has copied, and few fonts have the others.
+#[test]
+fn what_word_draws_nothing_for_is_taken_out_of_a_docx() {
+    use std::io::{Cursor, Read as _, Write as _};
+
+    let docx = |parts: &[(&str, &str)]| {
+        let mut file = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, part) in parts {
+            file.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            file.write_all(part.as_bytes()).unwrap();
+        }
+        file.finish().unwrap().into_inner()
+    };
+    let text = "<w:t>\u{202A}C:\\報告\u{202C}と葛\u{E0100}城\u{2060}、⚠\u{FE0F}\u{2066}注意\u{2069}</w:t>";
+    let image = "\u{202A}\u{FE0F}";
+    let of_word_on_the_web = docx(&[("word/document2.xml", text), ("word/media/image1.png", image)]);
+    let readied = super::word::readied(&of_word_on_the_web).unwrap().unwrap();
+    let mut readied = zip::ZipArchive::new(Cursor::new(readied)).unwrap();
+    for (name, holds) in [
+        ("word/document.xml", "<w:t>C:\\報告と葛城、⚠注意</w:t>"),
+        ("word/media/image1.png", image),
+    ] {
+        let mut part = String::new();
+        readied.by_name(name).unwrap().read_to_string(&mut part).unwrap();
+        assert_eq!(part, holds, "{name}");
+    }
+    // Most have none: they are read as they are.
+    let plain = docx(&[
+        ("word/document.xml", "<w:t>葛城</w:t>"),
+        ("word/media/image1.png", image),
+    ]);
+    assert!(super::word::readied(&plain).unwrap().is_none());
+}
+
+// docxide-pdf would take the letter at the same place of another font.
+#[test]
+fn the_app_s_font_has_its_symbols_where_a_font_of_symbols_has_them() {
+    let own = ttf_parser::Face::parse(GEN_INTERFACE_JP_FILES[0], 0).unwrap();
+    let fonts = super::office::last_resort(&[], &[]);
+    for (family, place, drawn) in [
+        ("Symbol", '\u{F061}', 'α'),
+        ("Symbol", 'a', 'α'),
+        ("Symbol", '\u{F0B7}', '•'),
+        ("Wingdings", '\u{F06C}', '●'),
+        ("Wingdings", '§', '▪'),
+        ("Wingdings", '\u{F0D8}', '►'),
+        // The app's font has no ☑, and □ would be one that is not checked.
+        ("Wingdings", '\u{F0FE}', '✓'),
+        ("Wingdings 2", '\u{F052}', '✓'),
+        // The boxes that go with an empty one, F06F and F0A3.
+        ("Wingdings", '\u{F078}', '✗'),
+        ("Wingdings 2", '\u{F0A8}', '▣'),
+        ("Wingdings 2", '\u{F0A3}', '□'),
+        // As they are typed, for a machine that has no font with them.
+        ("Noto Sans Symbols 2", '☐', '□'),
+        ("Noto Sans Symbols 2", '☑', '✓'),
+        ("Noto Sans Symbols 2", '☒', '✗'),
+        ("Noto Sans Symbols 2", '➢', '►'),
+        ("Noto Sans Symbols 2", '⋅', '·'),
+        ("Noto Sans Symbols 2", '≒', '≈'),
+        ("Noto Sans Symbols 2", '⇑', '□'),
+        ("Wingdings 3", '\u{F07D}', '▶'),
+        ("Webdings", '\u{F061}', '✓'),
+        // What Word writes for `:)`.
+        ("Wingdings", '\u{F04A}', '㋡'),
+        // A bell, a spider and ⇑, which it has not. What it draws of itself for one is as ☒.
+        ("Wingdings", '\u{F025}', '□'),
+        ("Wingdings", '%', '□'),
+        ("Webdings", '\u{F021}', '□'),
+        ("Symbol", '\u{F0DD}', '□'),
+    ] {
+        let font = fonts.iter().find(|font| family_of(font) == family).unwrap();
+        let glyph = ttf_parser::Face::parse(font, 0).unwrap().glyph_index(place);
+        assert!(glyph.is_some());
+        assert_eq!(glyph, own.glyph_index(drawn), "{place:?} of {family}");
+    }
+    // Each that a doc has written in place of one of its own is drawn, whatever fonts the machine has.
+    let others = fonts
+        .iter()
+        .find(|font| family_of(font) == "Noto Sans Symbols 2")
+        .unwrap();
+    let others = ttf_parser::Face::parse(others, 0).unwrap();
+    for family in ["Symbol", "Wingdings", "Wingdings 2", "Wingdings 3", "Webdings"] {
+        for known in (0xF020..=0xF0FF).filter_map(|place| super::office::in_unicode(family, place)) {
+            let glyph = own.glyph_index(known).or_else(|| others.glyph_index(known));
+            assert!(glyph.is_some(), "{known} of {family}");
+        }
+    }
+}
+
 /// What reads a file apart from the app: conditions 5, 6 and 7. The app itself, started to read one, is tried in
 /// `tests/file_viewer.rs`.
 mod reading {
@@ -885,6 +1866,31 @@ mod pages {
         assert_eq!(draw(&mut pages, 0, WITHIN, false), Ok(b"abcd".to_vec()));
         assert_eq!(draw(&mut pages, 1, WITHIN, false), Ok(b"abcd".to_vec()));
         assert!(std::fs::remove_file(&crashed).is_ok(), "it crashed the first one");
+    }
+
+    // Making a PDF of a file again can take longer than a page gone past is waited for.
+    #[test]
+    fn a_process_started_after_the_first_is_given_what_that_made_of_the_file() {
+        // Given anything but `made`, it answers that, and crashes at the second page.
+        let script = r#"read -r size
+            [ "$(head -c "$size")" = made ] && as=Ok || as=Made
+            opened='{"'$as'":[{"width":1,"height":1}]}'
+            printf '%s\n%s' ${#opened} "$opened"
+            [ $as = Made ] && printf '4\nmade'
+            while read -r page rest; do
+                [ $as = Made ] && [ "$page" = 1 ] && kill -SEGV $$
+                printf '4\nabcd'
+            done"#;
+        let command = move || {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            command
+        };
+        let (mut pages, sizes) = open(command, b"docx".to_vec(), WITHIN, Arc::default()).unwrap();
+        assert_eq!(sizes.len(), 1);
+        for page in [0, 1, 0] {
+            assert_eq!(draw(&mut pages, page, WITHIN, false), Ok(b"abcd".to_vec()));
+        }
     }
 
     // One that has drawn nothing yet crashes for the page itself, which can take long before it does.

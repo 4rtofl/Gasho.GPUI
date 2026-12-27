@@ -43,6 +43,7 @@ web-time = "1.1"
 # A Word 97-2003 file (doc), read by Gasho Canary's Viewer for its text and its tables (src/ui/file_viewer/word.rs).
 docboss-cfb = { version = "0.3.0", optional = true }
 docboss-doc = { version = "0.3.0", optional = true }
+docboss-font = { version = "0.3.0", optional = true }
 docboss-model = { version = "0.3.0", optional = true }
 # A Word file (docx) made into a PDF, for the same Viewer.
 docxide-pdf = { version = "0.23.3", default-features = false, optional = true }
@@ -164,6 +165,7 @@ canary = [
     "dep:image",
     "dep:docboss-cfb",
     "dep:docboss-doc",
+    "dep:docboss-font",
     "dep:docboss-model",
     "dep:docxide-pdf",
     "dep:fontdb",

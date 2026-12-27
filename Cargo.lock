@@ -2298,6 +2298,7 @@ dependencies = [
  "async-channel",
  "docboss-cfb",
  "docboss-doc",
+ "docboss-font",
  "docboss-model",
  "docxide-pdf",
  "egpui",

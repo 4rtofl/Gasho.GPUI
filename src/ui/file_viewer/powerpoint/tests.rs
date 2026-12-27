@@ -279,7 +279,7 @@ fn a_text_is_drawn_in_a_font_that_has_it_whatever_language_it_is_said_to_be_in()
 // 「游ゴシック Light」 is a font of its own for Office, and one of 「游ゴシック」 for what knows of more weights than two.
 #[test]
 fn a_font_is_found_by_the_name_office_has_for_it() {
-    let [font, _] = office::last_resort();
+    let [font, _] = office::own_font(LAST_RESORT);
     let names = [(1, "Test Light"), (6, "Test-Light"), (16, "Test"), (17, "Light")];
     let light = office::with_names(&font, &names);
     let deck = deck_after(|package| {
@@ -318,7 +318,7 @@ fn the_font_of_a_script_is_that_of_the_body_of_the_slides_and_not_of_the_notes()
 #[test]
 fn a_font_that_cannot_be_put_in_a_pdf_does_not_keep_a_pptx_from_being_shown() {
     // A font without its outlines, whose table is still in the order of the others under this name.
-    let [mut spoiled, _] = office::last_resort();
+    let [mut spoiled, _] = office::own_font(LAST_RESORT);
     let outlines = spoiled.windows(4).position(|tag| tag == b"glyf").unwrap();
     spoiled[outlines..outlines + 4].copy_from_slice(b"glyx");
     let deck = || Presentation::from_bytes(include_bytes!("../../../../tests/fixtures/slides/deck.pptx")).unwrap();
@@ -328,7 +328,7 @@ fn a_font_that_cannot_be_put_in_a_pdf_does_not_keep_a_pptx_from_being_shown() {
             .to_pdf_deterministic_with_fonts(&[("", spoiled.as_slice())])
             .is_err()
     );
-    let own = office::last_resort().map(|font| (LAST_RESORT.to_owned(), font));
+    let own = office::own_font(LAST_RESORT).map(|font| (LAST_RESORT.to_owned(), font));
     let fonts: Vec<_> = [(String::new(), spoiled)].into_iter().chain(own).collect();
     assert!(
         drawn(deck(), &Pictures::default(), &fonts)
@@ -366,7 +366,7 @@ fn of_weights(font: &[u8], [least, its, most]: [u32; 3]) -> Vec<u8> {
 // The Noto Sans JP of Windows 11 and of Google Fonts is the thinnest where no weight is asked for.
 #[test]
 fn text_that_is_not_bold_is_drawn_in_the_regular_of_a_font_of_many_weights() {
-    let [font, _] = office::last_resort();
+    let [font, _] = office::own_font(LAST_RESORT);
     let names = |weights: [u32; 3]| -> BTreeSet<String> {
         let font = of_weights(&font, weights);
         let deck = Presentation::from_bytes(include_bytes!("../../../../tests/fixtures/slides/deck.pptx")).unwrap();
@@ -386,7 +386,7 @@ fn text_that_is_not_bold_is_drawn_in_the_regular_of_a_font_of_many_weights() {
 #[test]
 fn a_font_is_taken_without_the_others_in_its_file() {
     let mut file = [&b"ttcf"[..], &[0, 1, 0, 0], &[0, 0, 0, 2], &[0; 8]].concat();
-    for (index, mut font) in office::last_resort().into_iter().enumerate() {
+    for (index, mut font) in office::own_font(LAST_RESORT).into_iter().enumerate() {
         let from = file.len() as u32;
         file[12 + 4 * index..][..4].copy_from_slice(&from.to_be_bytes());
         // Where each of its tables is, is told from the start of the file.
@@ -1113,7 +1113,7 @@ fn what_a_chart_has_without_saying_whether_it_does_is_on() {
 // A theme has 「游ゴシック Light」, say, where a text has 「Yu Gothic Light」.
 #[test]
 fn a_font_goes_by_each_of_the_names_that_a_deck_has_for_it() {
-    let [font, _] = office::last_resort();
+    let [font, _] = office::own_font(LAST_RESORT);
     let names = [
         (1, "Test Light"),
         (1, "Test Thin"),
