@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgb, RgbImage};
 
 use super::super::pages::Part;
-use super::super::pdf;
 use super::*;
 
 /// `deck.pptx` after `change`.
@@ -509,6 +508,67 @@ fn a_small_picture_is_laid_side_by_side_over_a_whole_slide() {
     );
 }
 
+// One behind a slide of another shape is, most often, larger than the slide; and one that is whole in a place of another
+// shape has nothing beside it.
+#[test]
+fn a_picture_that_is_not_of_the_shape_of_its_place_is_as_wide_as_it_is_high() {
+    // Red but for its middle, on each side.
+    let picture = RgbImage::from_fn(80, 80, |x, y| {
+        let is_in = (15..65).contains(&x) && (15..65).contains(&y);
+        Rgb(if is_in { [0, 0, 255] } else { [255, 0, 0] })
+    });
+    let with = |its: &str| {
+        deck_after(|package| {
+            package.set_part(
+                "/ppt/media/image1.png",
+                written(&picture.clone().into(), ImageFormat::Png),
+            );
+            let from = "<a:stretch><a:fillRect/></a:stretch>";
+            put(package, "/ppt/slides/slide1.xml", from, its);
+        })
+    };
+    let [blue, red] = [[0, 0, 255], [255, 0, 0]];
+    for (its, expected) in [
+        // As wide as its place, which is half as high: it goes on above and below that.
+        (
+            r#"<a:stretch><a:fillRect t="-50000" b="-50000"/></a:stretch>"#,
+            [red, blue, blue, blue],
+        ),
+        // As high as its place, in the middle of it.
+        (
+            r#"<a:srcRect l="-50000" r="-50000"/><a:stretch><a:fillRect/></a:stretch>"#,
+            [[255; 3], red, red, blue],
+        ),
+        // Nothing would be left of it.
+        (
+            r#"<a:srcRect l="60000" r="40000"/><a:stretch><a:fillRect/></a:stretch>"#,
+            [red, red, blue, blue],
+        ),
+    ] {
+        // At its left, at its top, between its left and its middle, and there.
+        let is = colors(with(its), 0, [(66, 120), (180, 64), (128, 120), (180, 120)]);
+        let are_near = is.into_iter().zip(expected).all(|(is, its)| is_near(is, its));
+        assert!(are_near, "{its}: {is:?}");
+    }
+}
+
+#[test]
+fn a_picture_laid_side_by_side_over_more_than_a_slide_is_drawn() {
+    // 48 points across.
+    let pink = RgbImage::from_pixel(64, 64, Rgb([255, 0, 255]));
+    let deck = deck_after(|package| {
+        package.set_part("/ppt/media/image1.png", written(&pink.into(), ImageFormat::Png));
+        let slide = "/ppt/slides/slide3.xml";
+        let id = related(package, slide, "image", "/ppt/media/image1.png");
+        let shape = format!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="57150000" cy="31750000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:blipFill><a:blip r:embed="{id}"/><a:tile tx="0" ty="0" sx="100000" sy="100000" flip="none" algn="tl"/></a:blipFill></p:spPr></p:sp></p:spTree>"#
+        );
+        put(package, slide, "</p:spTree>", &shape);
+    });
+    let [color] = colors(deck, 2, [(100, 100)]);
+    assert!(is_near(color, [255, 0, 255]), "{color:?}");
+}
+
 #[test]
 fn a_picture_is_in_the_colors_that_powerpoint_gives_it() {
     let color = |changes: &str| {
@@ -803,6 +863,69 @@ fn a_chart_tells_its_names_and_the_values_that_its_labels_look_up() {
         axes(1, 2)
     )));
     assert!(drawn.contains("<a:t>売上大阪25増</a:t>"), "{drawn}");
+}
+
+#[test]
+fn a_long_title_of_a_chart_has_the_place_of_all_its_rows() {
+    let high = |title: &str| -> f64 {
+        let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+        let bars = format!("<c:barChart>{}{on}</c:barChart>{}", series(0, [1, 2, 3]), axes(1, 2));
+        let deck = changed(&with_chart(&bars), |package| {
+            let its = format!(
+                "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>{title}</a:t></a:r></a:p></c:rich></c:tx></c:title>"
+            );
+            let from = r#"<c:autoTitleDeleted val="1"/>"#;
+            put(package, "/ppt/charts/chart1.xml", from, &its);
+        });
+        let drawn = rewritten(&deck);
+        let shape = drawn.split("<p:sp>").find(|shape| shape.contains(title)).unwrap();
+        let from = shape.split_once(r#"cy=""#).unwrap().1;
+        from.split_once('"').unwrap().0.parse().unwrap()
+    };
+    let one = high("売上の推移");
+    assert!(high(&"売上の推移".repeat(20)) > one * 1.5);
+}
+
+// rpptx opens no file with a smaller one.
+#[test]
+fn no_text_of_a_chart_is_smaller_than_a_text_can_be() {
+    let pie = format!("<c:pieChart>{}</c:pieChart>", series(0, [2, 1, 1])).replace("東京", &"東京".repeat(500));
+    let deck = changed(&with_chart(&pie), |package| {
+        let legend = r#"<c:legend><c:legendPos val="r"/><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="200"/></a:pPr></a:p></c:txPr></c:legend><c:plotVisOnly"#;
+        put(package, "/ppt/charts/chart1.xml", "<c:plotVisOnly", legend);
+    });
+    let drawn = rewritten(&deck);
+    let sizes = drawn.split(r#" sz=""#).skip(1);
+    let sizes: Vec<u32> = sizes
+        .map(|its| its.split_once('"').unwrap().0.parse().unwrap())
+        .collect();
+    assert!(sizes.iter().all(|size| *size >= 100), "{sizes:?}");
+    assert!(drawn.contains("東京東京"));
+}
+
+// As one that was made elsewhere, and is to look as it did there.
+#[test]
+fn a_chart_with_a_theme_of_its_own_is_in_the_colors_of_that() {
+    let pie = format!(
+        r#"<c:pieChart><c:varyColors val="1"/>{}<c:firstSliceAng val="0"/></c:pieChart>"#,
+        series(0, [2, 1, 1])
+    );
+    let deck = changed(&with_chart(&pie), |package| {
+        let (chart, theme) = ("/ppt/charts/chart1.xml", "/ppt/theme/themeOverride1.xml");
+        let xml = r#"<a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:clrScheme name="Office"><a:dk1><a:srgbClr val="112233"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:accent1><a:srgbClr val="FF00FF"/></a:accent1></a:clrScheme></a:themeOverride>"#;
+        package.set_part(theme, xml.into());
+        let kind = "application/vnd.openxmlformats-officedocument.themeOverride+xml";
+        package.content_types.add_override(theme, kind);
+        related(package, chart, "themeOverride", theme);
+        let its = r#"<c:clrMapOvr bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><c:chart>"#;
+        put(package, chart, "<c:chart>", its);
+    });
+    // The second one is of a color that this theme does not have.
+    let is = colors(deck, 1, [(600, 270), (400, 350)]);
+    assert!(
+        is_near(is[0], [255, 0, 255]) && is_near(is[1], [0xC0, 0x50, 0x4D]),
+        "{is:?}"
+    );
 }
 
 #[test]
