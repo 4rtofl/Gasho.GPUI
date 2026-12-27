@@ -774,7 +774,7 @@ fn a_font_that_cannot_be_put_in_a_pdf_does_not_keep_a_pptx_from_being_shown() {
     let own = office::own_font(LAST_RESORT).map(|font| (LAST_RESORT.to_owned(), font));
     let fonts: Vec<_> = [(String::new(), spoiled)].into_iter().chain(own).collect();
     assert!(
-        drawn(deck(), &Pictures::default(), &fonts)
+        drawn(deck(), &Pictures::default(), &Texts::default(), &fonts)
             .unwrap()
             .starts_with(b"%PDF")
     );
