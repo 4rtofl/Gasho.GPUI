@@ -491,6 +491,7 @@ mod window {
     use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::{hub_event, root_for_test};
+    use super::super::super::theme::{self, builtin::BuiltinTheme};
     use super::super::super::tooltip;
     use super::super::super::window_controls;
     use super::super::super::{CLONE_QUERY, INPUT, PALETTE, Popover, Root, Screen, SidePanel};
@@ -953,6 +954,33 @@ mod window {
         redraw(&root, cx);
         assert!(!drawn(cx, "repo-add-panel"));
         assert_eq!(at(&root, cx), chip);
+    }
+
+    // The question a notification tells of stayed under the file, as did the session picked in the palette.
+    #[test]
+    fn going_to_the_session_a_file_is_open_over_closes_the_file() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        sent(&root, cx, "/repo/a.zip");
+
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer"));
+        root.update_in(cx, |root, window, cx| {
+            root.toggle_palette(window, cx);
+            let row = root.palette_rows(cx, |entries, rows| {
+                (rows.iter()).position(|row| entries[*row].item.group == "セッション")
+            });
+            root.run_palette_row(row.expect("the session is listed"), window, cx);
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "from the palette");
+
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer"));
+        root.update(cx, |root, cx| root.open_notification("n1", "m1", "s1", cx));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "from a notification");
     }
 
     // As the other commands of the palette do: under the sidebar, the file would have the keys, and Esc close it first.
@@ -1689,6 +1717,36 @@ mod window {
             let close = cx.debug_bounds("file-viewer-close").expect("the Viewer's");
             assert!(close.right() <= own.left(), "{width}: {close:?} beside {own:?}");
         }
+        window_controls::show_for_test(false);
+    }
+
+    // Light's text is nearly black, as what the Viewer lays over the window is in every theme.
+    #[test]
+    fn in_light_the_window_s_own_buttons_are_seen_under_the_pointer_over_a_file() {
+        window_controls::show_for_test(true);
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        sent(&root, cx, "/repo/a.zip");
+        // The red of the button's ground, which is the color of its icon, laid thinly.
+        let red = |cx: &mut VisualTestContext| {
+            let button = cx.debug_bounds("window-minimize").expect("the window's own");
+            cx.simulate_mouse_move(button.center(), None, Modifiers::none());
+            redraw(&root, cx);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            redraw(&root, cx);
+            let boxes = painted_boxes(cx);
+            let ground = boxes.iter().find(|b| b.bounds == button && b.ground & 0xff != 0);
+            ground
+                .unwrap_or_else(|| panic!("{button:?} is lit up in {boxes:?}"))
+                .ground
+                >> 24
+        };
+        assert!(red(cx) < 0x40, "over the page, which is white");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer"));
+        assert!(red(cx) > 0xc0, "over the Viewer");
         window_controls::show_for_test(false);
     }
 
