@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The text of each slide of a ppt, the format of PowerPoint 97 to 2003 ([MS-PPT]), and the docx of a page for each that
-//! is laid out in its place (`powerpoint.rs`): the title first, then the other texts in the order they are drawn. The
-//! notes, and what the slides take from their master, are left out.
+//! is laid out in its place (`powerpoint.rs`): the title first, then the other texts in the order they are drawn, and
+//! what is at the foot of the slide. The notes, and what else the slides take from their master, are left out.
 
 use std::collections::{HashMap, HashSet};
 
@@ -19,17 +19,22 @@ use super::powerpoint::BROKEN;
 const DOCUMENT: u16 = 0x03E8;
 const DOCUMENT_ATOM: u16 = 0x03E9;
 const SLIDE: u16 = 0x03EE;
+const SLIDE_ATOM: u16 = 0x03EF;
 const SLIDE_PERSIST_ATOM: u16 = 0x03F3;
 const SLIDE_LIST_WITH_TEXT: u16 = 0x0FF0;
 const OUTLINE_TEXT_REF_ATOM: u16 = 0x0F9E;
 const TEXT_HEADER_ATOM: u16 = 0x0F9F;
 const TEXT_CHARS_ATOM: u16 = 0x0FA0;
 const TEXT_BYTES_ATOM: u16 = 0x0FA8;
+const STRING: u16 = 0x0FBA;
+const HEADERS_FOOTERS: u16 = 0x0FD9;
+const HEADERS_FOOTERS_ATOM: u16 = 0x0FDA;
 const USER_EDIT_ATOM: u16 = 0x0FF5;
 const PERSIST_DIRECTORY_ATOM: u16 = 0x1772;
 const CLIENT_TEXTBOX: u16 = 0xF00D;
-/// What puts the number of the slide, the date, the header or the footer in place of a 「*」 of the text.
-const FIELDS: [u16; 6] = [0x0FD8, 0x0FF7, 0x0FF8, 0x0FF9, 0x0FFA, 0x1015];
+/// What puts the number of the slide in place of a 「*」 of the text, and what puts the date, the header or the footer.
+const NUMBER: u16 = 0x0FD8;
+const OTHER_FIELDS: [u16; 5] = [0x0FF7, 0x0FF8, 0x0FF9, 0x0FFA, 0x1015];
 
 /// The `headerToken` of a file with a password.
 const ENCRYPTED: u32 = 0xF3D1_C4DF;
@@ -53,12 +58,46 @@ pub(super) struct Deck {
 pub(super) struct Text {
     pub(super) title: bool,
     pub(super) said: String,
+    /// Where each 「*」 of it that stands for something else is, in units of UTF-16, and whether for the slide's number.
+    fields: Vec<(usize, bool)>,
+}
+
+impl Text {
+    fn new(title: bool, said: String) -> Self {
+        Self {
+            title,
+            said,
+            fields: Vec::new(),
+        }
+    }
+
+    /// Puts `number`, that of the slide, where it goes, and nothing in place of the date: false if it says nothing else.
+    fn fill(&mut self, number: usize) -> bool {
+        if self.fields.is_empty() {
+            return true;
+        }
+        if self.said.trim() == "*" {
+            return false;
+        }
+        let mut units: Vec<u16> = self.said.encode_utf16().collect();
+        self.fields.sort_unstable();
+        for (at, is_number) in self.fields.drain(..).rev() {
+            if units.get(at) == Some(&u16::from(b'*')) {
+                let its = if is_number { number.to_string() } else { String::new() };
+                units.splice(at..=at, its.encode_utf16());
+            }
+        }
+        self.said = String::from_utf16_lossy(&units);
+        !self.said.trim().is_empty()
+    }
 }
 
 /// The slides of the ppt `bytes`, or why it cannot be opened.
 pub(super) fn read(bytes: &[u8]) -> Result<Deck, &'static str> {
     let file = CompoundFile::parse(bytes).map_err(|_| BROKEN)?;
-    let stream = |name: &str| file.open_stream(name).map_err(|_| BROKEN);
+    // PowerPoint 97 can save a file for PowerPoint 95 too, whose streams are then the ones not in this folder.
+    let folder = file.find("PP97_DUALSTORAGE").map_or("", |_| "PP97_DUALSTORAGE/");
+    let stream = |name: &str| file.open_stream(&format!("{folder}{name}")).map_err(|_| BROKEN);
     deck(&stream("PowerPoint Document")?, &stream("Current User")?)
 }
 
@@ -105,6 +144,9 @@ pub(super) fn deck(stream: &[u8], user: &[u8]) -> Result<Deck, &'static str> {
         height: 15 * INCH / 2,
         slides: Vec::new(),
     };
+    // The number of the first slide, and whether those of titles have nothing at their foot.
+    let (mut first, mut bare_titles) = (1, false);
+    let mut foot = Vec::new();
     // The id of each slide, and the texts kept apart from it.
     let mut listed: Vec<(u32, Vec<Text>)> = Vec::new();
     for record in records(document.payload) {
@@ -113,7 +155,11 @@ pub(super) fn deck(stream: &[u8], user: &[u8]) -> Result<Deck, &'static str> {
                 let side = |at: usize| word(record.payload, at).map(|side| side.clamp(INCH, 56 * INCH));
                 deck.width = side(0).unwrap_or(deck.width);
                 deck.height = side(4).unwrap_or(deck.height);
+                first = word(record.payload, 32).map_or(first, |word| word as u16 as usize);
+                bare_titles = record.payload.get(37).is_some_and(|bare| *bare != 0);
             }
+            // That of the slides: the other is of the notes.
+            HEADERS_FOOTERS if record.instance == 3 => foot = at_foot(&record),
             // The other two are of the masters and of the notes.
             SLIDE_LIST_WITH_TEXT if record.instance == 0 => {
                 for record in records(record.payload) {
@@ -127,14 +173,39 @@ pub(super) fn deck(stream: &[u8], user: &[u8]) -> Result<Deck, &'static str> {
             _ => {}
         }
     }
-    for (id, outline) in listed {
+    for (at, (id, outline)) in listed.into_iter().enumerate() {
         let slide = placed(id, SLIDE).ok_or(BROKEN)?;
         let mut texts = Vec::new();
         add_boxes(&mut texts, slide.payload, &outline, 0);
+        texts.retain_mut(|text| text.fill(first + at));
         texts.sort_by_key(|text| !text.title);
+        // How it is laid out, 0 for one of titles, and whether it has what is on its master, as its foot is.
+        let atom = records(slide.payload).find(|record| record.kind == SLIDE_ATOM);
+        let its = |at: usize| atom.as_ref().and_then(|atom| word(atom.payload, at));
+        if its(20).is_some_and(|flags| flags & 1 != 0) && !(bare_titles && its(0) == Some(0)) {
+            let own = records(slide.payload).find(|record| record.kind == HEADERS_FOOTERS);
+            texts.extend(own.map_or_else(|| foot.clone(), |own| at_foot(&own)));
+        }
         deck.slides.push(texts);
     }
     Ok(deck)
+}
+
+/// What `record`, of the kind [`HEADERS_FOOTERS`], has at the foot of a slide: the date, if it was written out and not
+/// left for PowerPoint to tell, and the footer.
+fn at_foot(record: &Record) -> Vec<Text> {
+    let atom = records(record.payload).find(|record| record.kind == HEADERS_FOOTERS_ATOM);
+    let flags = atom.and_then(|atom| word(atom.payload, 0)).unwrap_or(0) >> 16;
+    // Each has an instance of its own, and what tells that it is there: a date (1) that was written out (4), or a footer.
+    [(0, 1 | 4), (2, 32)]
+        .into_iter()
+        .filter(|(_, shown)| flags & shown == *shown)
+        .filter_map(|(instance, _)| {
+            records(record.payload).find(|record| record.kind == STRING && record.instance == instance)
+        })
+        .map(|string| Text::new(false, utf16(string.payload)))
+        .filter(|text| !text.said.trim().is_empty())
+        .collect()
 }
 
 /// What a file is made of, one after another and one in another.
@@ -171,6 +242,11 @@ fn records(mut bytes: &[u8]) -> impl Iterator<Item = Record<'_>> {
     })
 }
 
+fn utf16(bytes: &[u8]) -> String {
+    let units = bytes.as_chunks::<2>().0.iter().map(|unit| u16::from_le_bytes(*unit));
+    String::from_utf16_lossy(&units.collect::<Vec<_>>())
+}
+
 /// The 4 bytes at `at`, as a number.
 fn word(bytes: &[u8], at: usize) -> Option<u32> {
     bytes
@@ -182,28 +258,21 @@ fn word(bytes: &[u8], at: usize) -> Option<u32> {
 /// Adds the text `record` starts to `texts`, or what it says to the last of them.
 fn add_text(texts: &mut Vec<Text>, record: &Record) {
     if record.kind == TEXT_HEADER_ATOM {
-        texts.push(Text {
-            // The title of a slide, or that of a slide of titles.
-            title: matches!(word(record.payload, 0), Some(0 | 6)),
-            said: String::new(),
-        });
+        // The title of a slide, or that of a slide of titles.
+        let title = matches!(word(record.payload, 0), Some(0 | 6));
+        texts.push(Text::new(title, String::new()));
         return;
     }
     let Some(text) = texts.last_mut() else {
         return;
     };
     match record.kind {
-        TEXT_CHARS_ATOM => {
-            let units: Vec<u16> = record
-                .payload
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|unit| u16::from_le_bytes(*unit))
-                .collect();
-            text.said += &String::from_utf16_lossy(&units);
-        }
+        TEXT_CHARS_ATOM => text.said += &utf16(record.payload),
         TEXT_BYTES_ATOM => text.said.extend(record.payload.iter().map(|byte| char::from(*byte))),
+        kind if kind == NUMBER || OTHER_FIELDS.contains(&kind) => {
+            let at = word(record.payload, 0).map(|at| (at as usize, kind == NUMBER));
+            text.fields.extend(at);
+        }
         _ => {}
     }
 }
@@ -216,16 +285,14 @@ fn add_boxes(texts: &mut Vec<Text>, container: &[u8], outline: &[Text], depth: u
     }
     for record in records(container) {
         if record.kind == CLIENT_TEXTBOX {
-            let (mut its, mut has_field) = (Vec::new(), false);
+            let mut its = Vec::new();
             for record in records(record.payload) {
                 if record.kind == OUTLINE_TEXT_REF_ATOM {
                     let kept = word(record.payload, 0).and_then(|at| outline.get(at as usize));
                     its.extend(kept.cloned());
                 }
-                has_field |= FIELDS.contains(&record.kind);
                 add_text(&mut its, &record);
             }
-            its.retain(|text| !(has_field && text.said.trim() == "*"));
             texts.append(&mut its);
         } else if record.container {
             add_boxes(texts, record.payload, outline, depth + 1);
