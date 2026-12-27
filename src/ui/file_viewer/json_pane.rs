@@ -383,8 +383,8 @@ impl JsonPane {
             .or((!self.rows.is_empty()).then_some(0))
     }
 
-    /// The part the mouse pressed takes the keys from what had them, as 「閉じる」 of the Viewer has from the start. The
-    /// search keeps them, for more to be typed.
+    /// The part the mouse pressed takes the keys from what had them, as the window has once the mouse is pressed in the
+    /// Viewer. The search keeps them, for more to be typed.
     fn take_keys(&self, part: &'static str, window: &mut Window, cx: &mut App) {
         if (self.place.stops.focused_id(window)).is_none_or(|id| id.as_str() != SEARCH) {
             window.focus(&self.place.stops.get(part, cx), cx);
@@ -745,9 +745,10 @@ impl Render for JsonPane {
             window.focus(&self.place.stops.get(ROW, cx), cx);
             has_keys = Some(ROW);
         }
-        // Tab brings the keys to the row wherever the tree was scrolled to.
+        // Tab brings the keys to the row wherever the tree was scrolled to. The mouse leaves the row it presses there.
         let had_keys = std::mem::replace(&mut self.had_keys, has_keys);
-        if let Some(row) = row.filter(|_| has_keys.is_some() && has_keys != had_keys) {
+        let by_key = has_keys.is_some_and(|part| focus_visible(&self.place.stops.get(part, cx), window, cx));
+        if let Some(row) = row.filter(|_| by_key && has_keys != had_keys) {
             self.reveal(row);
         }
         if let Some(row) = self.showing.take() {

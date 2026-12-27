@@ -37,8 +37,17 @@ pub(super) fn draws_markdown(name: &str, files: &Files) -> bool {
     is_markdown(name) && !files.source
 }
 
-/// Scrolls what `scroll` does as `key` does a page in a browser: whether it is a key that does.
-pub(super) fn scroll_by(scroll: &ScrollHandle, key: &str) -> bool {
+/// Scrolls what `scroll` does as `keystroke` does a page in a browser: whether it is one that does. Space is none while
+/// it presses the button that has the focus (`on_button`).
+pub(super) fn scroll_by(scroll: &ScrollHandle, keystroke: &Keystroke, on_button: bool) -> bool {
+    let modifiers = keystroke.modifiers;
+    let key = match keystroke.key.as_str() {
+        "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => return false,
+        "space" if modifiers.shift => "pageup",
+        "space" => "pagedown",
+        _ if modifiers.modified() => return false,
+        key => key,
+    };
     let (at, end) = (scroll.offset(), scroll.max_offset().y);
     let page = scroll.bounds().size.height * PAGE;
     let y = match key {
@@ -328,9 +337,7 @@ impl Root {
                 pane.pick_all(markdown, wrap);
                 true
             }
-            "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => false,
-            "space" => scroll_by(&pane.scroll, if modifiers.shift { "pageup" } else { "pagedown" }),
-            key => !modifiers.modified() && scroll_by(&pane.scroll, key),
+            _ => scroll_by(&pane.scroll, keystroke, on_button),
         };
         if taken {
             cx.notify();

@@ -481,12 +481,12 @@ impl Root {
 
     /// The keys that scroll the text of a file scroll what it is drawn as too, while no part of that takes them: whether
     /// `keystroke` was one of them.
-    pub(super) fn viewed_view_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let taken = !keystroke.modifiers.modified()
-            && self
-                .detail_ref()
-                .and_then(|detail| detail.file_viewing.open.as_ref()?.stage.view(self.files.source))
-                .is_some_and(|view| scroll_by(view.scroll(), &keystroke.key));
+    pub(super) fn viewed_view_key(&mut self, keystroke: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
+        let on_button = self.presses_in_viewer("space", window);
+        let taken = self
+            .detail_ref()
+            .and_then(|detail| detail.file_viewing.open.as_ref()?.stage.view(self.files.source))
+            .is_some_and(|view| scroll_by(view.scroll(), keystroke, on_button));
         if taken {
             cx.notify();
         }
