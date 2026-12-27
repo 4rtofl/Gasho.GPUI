@@ -26,7 +26,7 @@ use web_time::Instant;
 
 use super::anim::{HoverColorsExt, Motion, Slots, motion_reduced};
 use super::detail::{self, picture_bounds};
-use super::focus_ring::{self, FocusRingExt};
+use super::focus_ring::{self, FocusRingExt, watch_pointer};
 use super::icons::icon;
 use super::tab_stops::{BUTTON_KEYS, KeyedExt, Stop, act};
 use super::theme::{RADIUS_LG, TwText, alpha, rgb};
@@ -353,7 +353,8 @@ pub(super) fn controls(
             cx.notify();
         }));
         let by_key = act.clone();
-        div()
+        // An image open over the window keeps what is pressed there from the window.
+        watch_pointer(div())
             .id(SharedString::from(format!("{id}-{name}")))
             .debug_selector(move || id.into())
             .tooltip(tooltip::text(title))
