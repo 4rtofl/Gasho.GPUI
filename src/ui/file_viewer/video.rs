@@ -41,7 +41,7 @@ use self::movie::SAME;
 use self::reading::{By, Picture, Reading, Why};
 use self::source::Source;
 use super::super::Root;
-use super::super::focus_ring::kept_down;
+use super::super::focus_ring::{kept_down, watch_pointer};
 use super::super::tab_stops::Stops;
 use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, RADIUS_XL, RED_400, SURFACE, TwText, alpha, rgb};
 use super::formats::Format;
@@ -640,8 +640,8 @@ impl VideoPane {
                 .relative()
                 .size_full()
                 .map(|b| {
-                    let pictures = pictures.occlude().on_mouse_move(touched());
-                    let under = under
+                    let pictures = watch_pointer(pictures).occlude().on_mouse_move(touched());
+                    let under = watch_pointer(under)
                         .absolute()
                         .left_0()
                         .right_0()
