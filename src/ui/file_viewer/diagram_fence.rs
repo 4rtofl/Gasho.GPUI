@@ -310,14 +310,6 @@ impl Painted {
 /// it, as the bubble of what the person says is, asks it how wide that is.
 struct Room(Size);
 
-impl IntoElement for Room {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Room {
     type RequestLayoutState = ();
     type PrepaintState = ();
