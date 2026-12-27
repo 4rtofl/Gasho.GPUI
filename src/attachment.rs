@@ -731,7 +731,7 @@ pub fn is_stop_shown(busy: bool, managed: bool, text: &str, attachments_len: usi
 /// Validates whether a message with `text` and `attachments` can be sent now.
 pub fn validate_send(text: &str, attachments: &AttachmentQueue, over_limit: bool) -> Result<(), &'static str> {
     if over_limit {
-        return Err("入力が長すぎます");
+        return Err("入力が長すぎます。20,000 文字までにしてください。");
     }
     let shell = is_shell_input(text);
     if shell {

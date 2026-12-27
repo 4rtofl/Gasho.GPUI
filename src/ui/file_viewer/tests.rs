@@ -7,7 +7,7 @@
 //! `pages`.
 
 use super::formats::{Contents, Format, Reads, kind};
-use super::local::{is_program, keep, local_name};
+use super::local::{is_program, keep, keep_in, local_name, sweep};
 use super::{MAX_BYTES, TOO_LARGE, format_for};
 
 // Condition 3, whose list is the same on every OS.
@@ -91,6 +91,68 @@ fn a_file_kept_for_another_app_has_its_name_and_only_this_person_reads_it() {
     for file in [file, again] {
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
+}
+
+#[test]
+fn a_file_kept_for_another_app_goes_after_a_week_unused_and_nothing_else_goes_with_it() {
+    use std::fs;
+    use std::io::Write as _;
+    use std::time::{Duration, SystemTime};
+
+    let day = Duration::from_secs(24 * 60 * 60);
+    let now = SystemTime::now();
+    let temp = std::env::temp_dir().join(format!("gasho-gpui-kept-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&temp);
+    fs::create_dir(&temp).unwrap();
+
+    assert!(keep_in(&temp, "a.zip", |_| Err::<u64, _>("gone")).is_err());
+    assert_eq!(
+        fs::read_dir(&temp).unwrap().count(),
+        0,
+        "one not saved leaves no folder"
+    );
+
+    let unused = keep_in(&temp, "資料.zip", |to| fs::write(to, b"PK").map(|()| 2)).unwrap();
+    let read_later = keep_in(&temp, "a.pdf", |to| {
+        let mut file = fs::File::create(to)?;
+        file.write_all(b"%PDF")?;
+        file.set_times(fs::FileTimes::new().set_accessed(now + 5 * day))?;
+        Ok::<u64, std::io::Error>(4)
+    })
+    .unwrap();
+    // Folders of others, some by a name close to those of the files kept, and what is no folder by such a name.
+    let folders = [
+        "gasho-gpui-1",
+        "gasho-opened-notes",
+        "gasho-opened-1-x-1",
+        "gasho-opened-1-1-1-1",
+    ];
+    for name in folders {
+        fs::create_dir(temp.join(name)).unwrap();
+        fs::write(temp.join(name).join("a.txt"), b"x").unwrap();
+    }
+    fs::write(temp.join("gasho-opened-1-1-1"), b"x").unwrap();
+    let link = temp.join("gasho-opened-2-2-2");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(temp.join("gasho-gpui-1"), &link).unwrap();
+
+    for (days, unused_stays, read_later_stays) in [(6u32, true, true), (8, false, true), (13, false, false)] {
+        sweep(&temp, now + days * day);
+        for (file, stays) in [(&unused, unused_stays), (&read_later, read_later_stays)] {
+            assert_eq!(file.exists(), stays, "{file:?} after {days} days");
+            assert_eq!(
+                file.parent().unwrap().exists(),
+                stays,
+                "the folder of {file:?} after {days} days"
+            );
+        }
+        for name in folders {
+            assert!(temp.join(name).join("a.txt").exists(), "{name} after {days} days");
+        }
+        assert!(temp.join("gasho-opened-1-1-1").exists(), "after {days} days");
+        assert_eq!(link.is_symlink(), cfg!(unix), "after {days} days");
+    }
+    let _ = fs::remove_dir_all(&temp);
 }
 
 // Condition 4.
@@ -324,6 +386,18 @@ mod pages {
         assert_eq!(draw(&mut pages, 2, WITHIN, false), Ok(b"abcd".to_vec()));
     }
 
+    // What the process kept of the pages it drew before can be what filled its memory.
+    #[test]
+    fn a_page_that_crashes_a_process_that_drew_others_is_drawn_by_one_of_its_own() {
+        let crashed = std::env::temp_dir().join(format!("gasho-pages-{}-crashed", std::process::id()));
+        let _ = std::fs::remove_file(&crashed);
+        let once = format!("[ ! -e '{0}' ] && : > '{0}' && kill -SEGV $$", crashed.display());
+        let mut pages = opened(once.leak());
+        assert_eq!(draw(&mut pages, 0, WITHIN, false), Ok(b"abcd".to_vec()));
+        assert_eq!(draw(&mut pages, 1, WITHIN, false), Ok(b"abcd".to_vec()));
+        assert!(std::fs::remove_file(&crashed).is_ok(), "it crashed the first one");
+    }
+
     // The pages gone to do not wait for one that takes long.
     #[test]
     fn a_page_out_of_view_is_given_up_before_that() {
@@ -350,7 +424,8 @@ mod window {
     use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
     use serde_json::json;
 
-    use super::super::super::parts::window_for_test;
+    use super::super::super::parts::{painted_boxes, window_for_test};
+    use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::root_for_test;
     use super::super::super::tooltip;
@@ -559,6 +634,75 @@ mod window {
         assert!(!cx.did_prompt_for_new_path());
         click(&root, cx, "file-viewer-save");
         assert!(cx.did_prompt_for_new_path());
+    }
+
+    // As an image's (`tab_stops/conversation_tests.rs`): the Viewer takes the keys as it opens, Tab goes round its buttons
+    // alone, and as it closes the file it was opened from has the keys again.
+    #[test]
+    fn a_file_opened_by_a_key_is_opened_elsewhere_saved_and_closed_by_the_keys_alone() {
+        let hub = hub(&[("a.zip", "PK\u{3}\u{4}")]);
+        READER.set(Some(no_text));
+        let text = format!("見て\n@{ATTACHED}a.zip");
+        let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = session(&mut app, true, entries, json!([]));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = hub.url.clone();
+        });
+        let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(at(&root, cx), "viewer:close", "the first of its buttons");
+        for button in ["viewer:open-elsewhere", "viewer:save", "viewer:close"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), button);
+        }
+
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "space");
+        settle(&root, cx);
+        let file = cx.opened_path().expect("the OS is asked to open it");
+        assert_eq!(file.file_name().unwrap(), "a.zip");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+        assert_eq!(at(&root, cx), "viewer:open-elsewhere", "it keeps the keys");
+
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+        assert_eq!(at(&root, cx), "viewer:save", "it keeps the keys");
+
+        tab(&root, cx, false);
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        assert_eq!(at(&root, cx), chip);
+    }
+
+    // The conversation is seen, dimmed, through the ground of the window, which had it run into these words.
+    #[test]
+    fn what_is_said_in_place_of_the_contents_is_on_a_ground_of_its_own() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer-said この形式の中身は表示できません。"));
+        // Once it has faded in.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn").size;
+        let boxes = painted_boxes(cx);
+        let opaque = boxes.iter().any(|b| {
+            (b.bounds.size.width - stage.width).abs() < px(1.)
+                && (b.bounds.size.height - stage.height).abs() < px(1.)
+                && b.ground & 0xff == 0xff
+        });
+        assert!(opaque, "{stage:?} in {boxes:?}");
     }
 
     // Condition 3.
@@ -853,7 +997,7 @@ mod window {
     mod pages {
         use std::path::PathBuf;
 
-        use gpui::{ScrollDelta, ScrollEvent, point};
+        use gpui::{Bounds, PinchEvent, Pixels, ScrollDelta, ScrollEvent, point};
 
         use super::*;
 
@@ -901,13 +1045,17 @@ mod window {
         }
 
         fn scroll(root: &Entity<Root>, cx: &mut VisualTestContext, up: f32, modifiers: Modifiers) {
+            scroll_by(root, cx, ScrollDelta::Pixels(point(px(0.), px(up))), modifiers);
+        }
+
+        fn scroll_by(root: &Entity<Root>, cx: &mut VisualTestContext, delta: ScrollDelta, modifiers: Modifiers) {
             let at = cx
                 .debug_bounds("file-viewer-pages")
                 .expect("the pages are drawn")
                 .center();
             cx.simulate_event(ScrollEvent {
                 position: at,
-                delta: ScrollDelta::Pixels(point(px(0.), px(up))),
+                delta,
                 modifiers,
                 ..ScrollEvent::default()
             });
@@ -966,11 +1114,157 @@ mod window {
             assert!(pages.size.width - page.size.width < px(40.), "as wide as the box");
             only(f32::from(page.size.width) / 800., asked("zoomed"));
 
-            scroll(&root, cx, 50., Modifiers::control());
+            // A wheel turned across, with Ctrl, zooms by nothing: they stay as wide as the box, also as it changes.
+            scroll_by(&root, cx, ScrollDelta::Lines(point(3., 0.)), Modifiers::control());
+            for width in [1100., 1400.] {
+                cx.simulate_resize(size(px(width), px(900.)));
+                redraw(&root, cx);
+                let page = cx.debug_bounds("file-viewer-page 1").unwrap();
+                let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+                let beside = pages.size.width - page.size.width;
+                assert!(px(0.) < beside && beside < px(40.), "{width}: {beside:?}");
+            }
+            asked("zoomed");
+
+            // A notch of a mouse's wheel.
+            scroll_by(&root, cx, ScrollDelta::Lines(point(0., 3.)), Modifiers::control());
             let zoomed = cx.debug_bounds("file-viewer-page 1").unwrap();
-            assert!(zoomed.size.width > page.size.width, "Ctrl and the wheel");
+            let grown = zoomed.size.width / page.size.width;
+            assert!((1.1..1.2).contains(&grown), "Ctrl and the wheel: {grown}");
             only(f32::from(zoomed.size.width) / 800., asked("zoomed"));
+            // Over the scrollbar too.
+            cx.simulate_event(ScrollEvent {
+                position: point(pages.right() - px(3.), pages.center().y),
+                delta: ScrollDelta::Lines(point(0., 3.)),
+                modifiers: Modifiers::control(),
+                ..ScrollEvent::default()
+            });
+            redraw(&root, cx);
+            let again = cx.debug_bounds("file-viewer-page 1").unwrap();
+            assert!(again.size.width / zoomed.size.width > 1.1, "{again:?}");
             close(&root, cx);
+            asked("zoomed");
+        }
+
+        #[test]
+        fn a_pdf_opened_by_a_key_is_zoomed_by_the_keys_alone() {
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            READER.set(Some(|| drawer("keys", 1, 0)));
+            let text = format!("見て\n@{ATTACHED}a.PDF");
+            let entries = json!([{"uuid": "u", "role": "user", "blocks": [{"type": "text", "text": text}]}]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = session(&mut app, true, entries, json!([]));
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.connected.server = hub.url.clone();
+            });
+            tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer-zoom 100%"));
+            assert_eq!(at(&root, cx), "viewer:close");
+            for button in ["zoom-out", "zoom-in", "zoom-width", "open-elsewhere", "save", "close"] {
+                tab(&root, cx, false);
+                assert_eq!(at(&root, cx), format!("viewer:{button}"));
+            }
+
+            tab(&root, cx, false);
+            press_and_let_go(&root, cx, "enter");
+            assert!(drawn(cx, "file-viewer-zoom 90%"));
+            for _ in 0..8 {
+                press_and_let_go(&root, cx, "enter");
+            }
+            assert!(drawn(cx, "file-viewer-zoom 25%"), "the last step");
+            assert_eq!(at(&root, cx), "viewer:zoom-out", "it keeps the keys");
+
+            tab(&root, cx, false);
+            press_and_let_go(&root, cx, "space");
+            assert!(drawn(cx, "file-viewer-zoom 33%"));
+
+            tab(&root, cx, false);
+            press_and_let_go(&root, cx, "enter");
+            settle(&root, cx);
+            let (page, pages) = (
+                cx.debug_bounds("file-viewer-page 1").unwrap(),
+                cx.debug_bounds("file-viewer-pages").unwrap(),
+            );
+            assert!(pages.size.width - page.size.width < px(40.), "as wide as the box");
+            assert_eq!(at(&root, cx), "viewer:zoom-width");
+
+            // Nor does a pinch need the pointer moved after a key.
+            cx.simulate_event(PinchEvent {
+                position: pages.center(),
+                delta: -0.5,
+                ..PinchEvent::default()
+            });
+            redraw(&root, cx);
+            let pinched = cx.debug_bounds("file-viewer-page 1").unwrap();
+            assert!(
+                (pinched.size.width * 2. - page.size.width).abs() < px(1.),
+                "{pinched:?}"
+            );
+            // One over what is over the Viewer is not the Viewer's.
+            cx.update(|window, cx| root.update(cx, |root, cx| root.toggle_palette(window, cx)));
+            settle(&root, cx);
+            assert!(drawn(cx, "palette-frame"));
+            cx.simulate_event(PinchEvent {
+                position: pages.center(),
+                delta: 0.5,
+                ..PinchEvent::default()
+            });
+            settle(&root, cx);
+            assert_eq!(cx.debug_bounds("file-viewer-page 1"), Some(pinched));
+            root.update(cx, |root, cx| root.close_palette(cx));
+            settle(&root, cx);
+            close(&root, cx);
+            asked("keys");
+        }
+
+        #[test]
+        fn a_page_wider_than_the_box_is_moved_aslant_and_leaves_the_bars_their_room() {
+            let hub = hub(&[("a.PDF", "%PDF")]);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, || drawer("wide", 1, 0));
+            open(&root, cx);
+            let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+            let near = |a: Pixels, b: Pixels| (a - b).abs() < px(1.);
+            let painted = |cx: &mut VisualTestContext, at: Bounds<Pixels>| {
+                painted_boxes(cx).iter().any(|painted| {
+                    let painted = painted.bounds;
+                    near(painted.left(), at.left())
+                        && near(painted.top(), at.top())
+                        && near(painted.right(), at.right())
+                        && near(painted.bottom(), at.bottom())
+                })
+            };
+            // What the scrollbars are on, at the edges of the box.
+            let bar = px(6.);
+            let right = Bounds::new(point(pages.right() - bar, pages.top()), size(bar, pages.size.height));
+            let under = Bounds::new(point(pages.left(), pages.bottom() - bar), size(pages.size.width, bar));
+            assert!(!painted(cx, right) && !painted(cx, under));
+            for _ in 0..5 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            assert!(drawn(cx, "file-viewer-zoom 200%"));
+            let before = cx.debug_bounds("file-viewer-page 1").unwrap();
+            assert!(before.size.width > pages.size.width);
+            // The paper does not come out of the round corners of what they are in.
+            let stage = cx.debug_bounds("file-viewer-stage").unwrap();
+            let (left, bottom) = (pages.left() - stage.left(), stage.bottom() - pages.bottom());
+            assert!(left > px(4.5) && bottom > px(4.5), "{stage:?} {pages:?}");
+            let aslant = ScrollDelta::Pixels(point(px(-60.), px(-100.)));
+            scroll_by(&root, cx, aslant, Modifiers::none());
+            let moved = cx.debug_bounds("file-viewer-page 1").unwrap().origin - before.origin;
+            assert!(
+                (moved.x + px(60.)).abs() < px(1.) && (moved.y + px(100.)).abs() < px(1.),
+                "{moved:?}"
+            );
+            // Wherever the pages are scrolled to.
+            assert!(painted(cx, right) && painted(cx, under));
+            close(&root, cx);
+            asked("wide");
         }
 
         // Condition 3.

@@ -2,11 +2,12 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The numbers of GitHub's issues and pull requests in a reply, and what their cards say (4rtofl/Gasho.Epic#1156).
+//! The numbers of GitHub's issues and pull requests in a reply, of which repository each is (4rtofl/Gasho.Epic#1775),
+//! and what their cards say (4rtofl/Gasho.Epic#1156).
 
 use gasho_gpui::github_refs::{
-    Block, Card, Home, ItemCard, Kept, Look, MAX_REFS, Reading, RefCache, blocks, card, cards_for, day, find, of_url,
-    url_of,
+    Block, Card, Home, ItemCard, Kept, Look, MAX_REFS, Paragraph, Reading, RefCache, blocks, card, cards_for, day,
+    find, of_url, url_of,
 };
 use gasho_gpui::state::{ClientToHub, CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefsError, Machines};
 use serde_json::{Value, json};
@@ -29,9 +30,18 @@ fn home() -> Home {
     }
 }
 
-/// What `text` finds, each as it is written and what it names.
+/// What `text` finds where no repository but the session's is known, each as it is written and what it names.
 fn found(text: &str, home: Option<&Home>) -> Vec<(String, String)> {
-    find(text, home)
+    let reading = Reading {
+        home: home.cloned(),
+        repos: vec![],
+    };
+    found_as(text, &reading)
+}
+
+/// What `text` finds as `reading` reads it, each as it is written and what it names.
+fn found_as(text: &str, reading: &Reading) -> Vec<(String, String)> {
+    find(text, reading)
         .into_iter()
         .map(|f| {
             (
@@ -40,6 +50,23 @@ fn found(text: &str, home: Option<&Home>) -> Vec<(String, String)> {
             )
         })
         .collect()
+}
+
+/// A session of 4rtofl/Gasho.Epic, on a working server that knows `repos` (`owner/name`) too.
+fn knowing(repos: &[&str]) -> Reading {
+    Reading {
+        home: Some(home()),
+        repos: repos
+            .iter()
+            .map(|repo| {
+                let (owner, name) = repo.split_once('/').expect("owner/name");
+                Home {
+                    owner: owner.into(),
+                    name: name.into(),
+                }
+            })
+            .collect(),
+    }
 }
 
 fn pair(written: &str, named: &str) -> (String, String) {
@@ -74,7 +101,7 @@ fn the_numbers_are_found_in_the_ways_they_are_written() {
         [
             pair("#1128", "4rtofl/Gasho.Epic#1128"),
             pair("Gasho.GPUI#595", "4rtofl/Gasho.GPUI#595"),
-            pair("#596", "4rtofl/Gasho.Epic#596"),
+            pair("#596", "4rtofl/Gasho.GPUI#596"),
         ]
     );
     assert_eq!(
@@ -180,15 +207,268 @@ fn the_numbers_are_read_only_in_gasho_canary_with_a_gasho_daemon_that_reads_gith
     let read = |reading: Reading| cfg!(feature = "canary").then_some(reading);
     assert_eq!(
         cards_for(&machines(session(repo.clone()), true), "m1", "s1"),
-        read(Reading { home: Some(home()) })
+        read(Reading {
+            home: Some(home()),
+            repos: vec![]
+        })
     );
     // Without a repository, only those that name theirs.
     assert_eq!(
         cards_for(&machines(session(Value::Null), true), "m1", "s1"),
-        read(Reading { home: None })
+        read(Reading::default())
     );
     assert_eq!(cards_for(&machines(session(repo.clone()), false), "m1", "s1"), None);
     assert_eq!(cards_for(&machines(session(repo), true), "m1", "s2"), None);
+}
+
+// 4rtofl/Gasho.Epic#1775 の「再現の手順」: in a session of 4rtofl/Gasho.Epic, on a working server where 4rtofl/Gasho.Hub
+// is registered, a reply says 「Hub の PR #73 を見ました」.
+#[test]
+fn a_number_after_a_registered_repository_s_name_is_that_repository_s() {
+    let github =
+        |name: &str| json!({"owner": "4rtofl", "name": name, "url": format!("https://github.com/4rtofl/{name}")});
+    let mut machines = Machines::default();
+    machines.apply(
+        serde_json::from_value(json!({
+            "type": "snapshot",
+            "machines": [{
+                "id": "m1", "name": "desk", "connected": true, "lastSeen": 1700000000000.0_f64,
+                "canReadGitHubRefs": true,
+                "repos": [
+                    {"path": "/work/Gasho.Epic", "github": github("Gasho.Epic")},
+                    {"path": "/work/Gasho.Hub", "github": github("Gasho.Hub")},
+                    {"path": "/work/notes"},
+                ],
+                "sessions": [{
+                    "sessionId": "s1", "cwd": "/work/Gasho.Epic", "status": "idle",
+                    "lastActivityAt": 1700000000000.0_f64,
+                    "github": github("Gasho.Epic"),
+                    "repos": [
+                        {"path": "/work/Gasho.Hub", "branch": "main", "github": github("Gasho.Hub")},
+                        {"path": "/work/Gasho.Web", "branch": "main", "github": github("Gasho.Web")},
+                    ],
+                }],
+            }],
+        }))
+        .unwrap(),
+    );
+    let (machine, session) = machines.session("m1", "s1").expect("the session is listed");
+    let reading = Reading::of(machine, session);
+    assert_eq!(
+        found_as("Hub の PR #73 を見ました", &reading),
+        [pair("#73", "4rtofl/Gasho.Hub#73")]
+    );
+    // One the session touches, though it is not registered.
+    assert_eq!(
+        found_as("Web の PR #377", &reading),
+        [pair("#377", "4rtofl/Gasho.Web#377")]
+    );
+    // The same repository, registered and touched, is one.
+    assert_eq!(
+        reading,
+        knowing(&["4rtofl/Gasho.Hub", "4rtofl/Gasho.Web"]),
+        "each repository once, without the session's own"
+    );
+    if cfg!(feature = "canary") {
+        assert_eq!(cards_for(&machines, "m1", "s1"), Some(reading));
+    }
+}
+
+// 4rtofl/Gasho.GPUI#905 の完了の条件 2.
+#[test]
+fn a_repository_s_name_is_read_in_the_ways_it_is_written_before_a_number() {
+    let reading = knowing(&["4rtofl/Gasho.Hub", "4rtofl/Gasho.Web"]);
+    for (text, written) in [
+        ("Gasho.Hub の #73", "#73"),
+        ("Hub #73", "#73"),
+        ("Hub#73", "Hub#73"),
+        ("Gasho.Hub#73", "Gasho.Hub#73"),
+        ("hub の #73", "#73"),
+        ("Hub の PR #73", "#73"),
+        ("Hub の PR（#73）", "#73"),
+        ("Hub（PR #73）", "#73"),
+        ("Hub の Pull request #73", "#73"),
+        ("Hub の Issue #73", "#73"),
+        ("Hub の sub PR #73", "#73"),
+        ("Hub の sub-issue #73", "#73"),
+        ("Hub の Draft の PR #73", "#73"),
+        ("Web ではなく、Hub の #73", "#73"),
+        ("4rtofl/Gasho.Hub の PR #73", "#73"),
+    ] {
+        assert_eq!(
+            found_as(text, &reading),
+            [pair(written, "4rtofl/Gasho.Hub#73")],
+            "{text}"
+        );
+    }
+    // Not over a sentence's end, a line's or another word.
+    for text in [
+        "Hub。#73",
+        "Hub. #73",
+        "Hub、#73",
+        "Hub\n#73",
+        "Hub を見て、#73",
+        "GitHub の #73",
+        "Hub#1 の #73",
+    ] {
+        assert_eq!(
+            found_as(text, &reading).last(),
+            Some(&pair("#73", "4rtofl/Gasho.Epic#73")),
+            "{text}"
+        );
+    }
+}
+
+// 4rtofl/Gasho.GPUI#905 の完了の条件 2: `**Hub** の #73`, whose name and number are pieces of their own.
+#[test]
+fn a_name_in_another_piece_of_the_paragraph_is_read() {
+    let reading = knowing(&["4rtofl/Gasho.Hub"]);
+    let named = |paragraph: &mut Paragraph, text: &str| -> Vec<(String, String)> {
+        (paragraph.text(text).into_iter())
+            .map(|f| (text[f.range].to_owned(), format!("{}#{}", f.key.repo, f.key.number)))
+            .collect()
+    };
+    let mut paragraph = Paragraph::new(&reading);
+    assert!(named(&mut paragraph, "Hub").is_empty());
+    assert_eq!(named(&mut paragraph, " の #73"), [pair("#73", "Gasho.Hub#73")]);
+    assert!(named(&mut paragraph, "・").is_empty());
+    assert_eq!(named(&mut paragraph, "#74"), [pair("#74", "Gasho.Hub#74")]);
+    // The name in inline code, which has no numbers of its own.
+    let mut paragraph = Paragraph::new(&reading);
+    paragraph.skip("Hub");
+    assert_eq!(named(&mut paragraph, " の #73"), [pair("#73", "Gasho.Hub#73")]);
+    // After a link to a number, the numbers after it are of its repository too.
+    let mut paragraph = Paragraph::new(&reading);
+    paragraph.skip("#73");
+    paragraph.linked(&key("rust-lang", "rust", 73));
+    assert_eq!(named(&mut paragraph, "、#74"), [pair("#74", "rust#74")]);
+    // A plain word right before the piece leaves it as it was.
+    let mut paragraph = Paragraph::new(&reading);
+    paragraph.skip("Bug");
+    assert_eq!(named(&mut paragraph, "#73"), [pair("#73", "Gasho.Epic#73")]);
+}
+
+// 4rtofl/Gasho.GPUI#905 の完了の条件 3.
+#[test]
+fn an_owner_and_a_repository_are_read_though_not_known() {
+    let reading = knowing(&["4rtofl/Gasho.Hub"]);
+    for text in ["rust-lang/rust の #1", "rust-lang/rust の PR #1", "rust-lang/rust #1"] {
+        assert_eq!(found_as(text, &reading), [pair("#1", "rust-lang/rust#1")], "{text}");
+        assert_eq!(
+            found_as(text, &Reading::default()),
+            [pair("#1", "rust-lang/rust#1")],
+            "{text}, in a session without a repository"
+        );
+    }
+    // A branch's name and a file's path only look like one.
+    for text in [
+        "feat/integrated-browser（#1）",
+        "fix/905-ref-repo-names（PR #1）",
+        "origin/main（#1）",
+        "docs/screens.md（#1）",
+        "scripts/coverage.ts の #1",
+        "crates/core（#1）",
+        "a/b/c の #1",
+        "/work/Gasho.Hub の #1",
+        "CI/CD の #1",
+        "Issue/PR #1",
+    ] {
+        assert_eq!(found_as(text, &reading), [pair("#1", "4rtofl/Gasho.Epic#1")], "{text}");
+    }
+}
+
+// 4rtofl/Gasho.GPUI#905 の完了の条件 4.
+#[test]
+fn a_number_after_a_name_of_two_repositories_is_no_link() {
+    let reading = knowing(&[
+        "4rtofl/Gasho.Hub",
+        "example/Other.Hub",
+        "example/Gasho.Web",
+        "4rtofl/Gasho.Web",
+    ]);
+    for text in [
+        "Hub の PR #73",
+        "Hub #73",
+        "Hub#73",
+        "Hub の #73・#74",
+        "Hub#73、#74",
+        "Gasho.Web の #377",
+        // A repository's name by its form, but of none known.
+        "Gasho.Mobile の #5",
+    ] {
+        assert!(found_as(text, &reading).is_empty(), "{text}");
+    }
+    // Its whole name, or its owner's too, tells which.
+    assert_eq!(
+        found_as("Gasho.Hub の #73 と example/Gasho.Web の #377", &reading),
+        [
+            pair("#73", "4rtofl/Gasho.Hub#73"),
+            pair("#377", "example/Gasho.Web#377")
+        ]
+    );
+}
+
+// 4rtofl/Gasho.GPUI#905 の完了の条件 5.
+#[test]
+fn the_numbers_of_a_row_are_of_its_first_one_s_repository() {
+    let reading = knowing(&["4rtofl/Gasho.Hub", "4rtofl/Gasho.GPUI"]);
+    assert_eq!(
+        found_as("Hub の #73・#74", &reading),
+        [pair("#73", "4rtofl/Gasho.Hub#73"), pair("#74", "4rtofl/Gasho.Hub#74")]
+    );
+    assert_eq!(
+        found_as("Gasho.GPUI#595、#596", &reading),
+        [
+            pair("Gasho.GPUI#595", "4rtofl/Gasho.GPUI#595"),
+            pair("#596", "4rtofl/Gasho.GPUI#596")
+        ]
+    );
+    assert_eq!(
+        found_as("Hub の PR #73, #74、 #75〜#77", &reading),
+        [73, 74, 75, 77].map(|n| pair(&format!("#{n}"), &format!("4rtofl/Gasho.Hub#{n}")))
+    );
+    // Another name starts a row of its own, and a word between two numbers ends the row.
+    assert_eq!(
+        found_as("Hub の #73、GPUI の #595・#596 と #1122", &reading),
+        [
+            pair("#73", "4rtofl/Gasho.Hub#73"),
+            pair("#595", "4rtofl/Gasho.GPUI#595"),
+            pair("#596", "4rtofl/Gasho.GPUI#596"),
+            pair("#1122", "4rtofl/Gasho.Epic#1122"),
+        ]
+    );
+}
+
+// 4rtofl/Gasho.GPUI#905 の完了の条件 6.
+#[test]
+fn a_number_without_a_repository_s_name_stays_the_session_s() {
+    let reading = knowing(&["4rtofl/Gasho.Hub", "4rtofl/Gasho.GPUI"]);
+    for text in [
+        "#1122",
+        "PR #1122",
+        "Bug #1122",
+        "PR（#1122）",
+        "Closes #1122",
+        "Epic の PR #1122",
+        "main の #1122",
+        "Node.js の #1122",
+        "もの #1122",
+        "- #1122",
+        "1. #1122",
+    ] {
+        assert_eq!(
+            found_as(text, &reading),
+            [pair("#1122", "4rtofl/Gasho.Epic#1122")],
+            "{text}"
+        );
+    }
+    assert_eq!(
+        found_as("#1122、#1123", &reading),
+        [
+            pair("#1122", "4rtofl/Gasho.Epic#1122"),
+            pair("#1123", "4rtofl/Gasho.Epic#1123")
+        ]
+    );
 }
 
 #[test]
@@ -449,7 +729,7 @@ fn a_card_is_its_skeleton_until_answered_and_says_when_none_is_found_or_github_c
         failed(GitHubRefsError::GhAuth),
         Card::Failed {
             title: "GitHub から取れませんでした".into(),
-            why: Some("この機械の gh がログインしていません。端末で gh auth login を流すと出ます。".into()),
+            why: Some("この機械の gh がログインしていません。ターミナルで gh auth login を流すと出ます。".into()),
         }
     );
     assert_eq!(

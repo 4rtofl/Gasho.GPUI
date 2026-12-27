@@ -3,14 +3,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // How check-launch.ts starts a program at a gasho-hub of its own and sees it connect, on stand-ins for gasho-gpui
-// (Node.js scripts that ask what gasho-gpui asks): node --test scripts/*.test.ts. Its window is looked for on macOS only
-// (CI's darwin-arm64 starts the signed gasho-gpui itself).
+// (Node.js scripts that ask what gasho-gpui asks): node --test scripts/*.test.ts. Its window is not looked
+// for here (CI's darwin-arm64 and launch start gasho-gpui itself, on macOS and on Linux).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { CONNECTS, launch, startFakeHub, wsAccept } from "./check-launch.ts";
+import { CONNECTS, launch, startFakeHub, windowIds, wsAccept } from "./check-launch.ts";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gpui-launch-"));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -90,4 +90,18 @@ test("a program that ends right after it connected is refused", async () => {
   const result = await launch(file, { ...quick, settleMs: 2000 });
   assert.equal(result.problems.length, 1);
   assert.match(result.problems[0], /^it ended \(code 0\) after it connected/);
+});
+
+test("gasho-gpui's windows are found in X11's tree by their WM_CLASS, Gasho's and Gasho Canary's", () => {
+  const tree = `
+xwininfo: Window id: 0x50d (the root window) (has no name)
+
+  Root window id: 0x50d (the root window) (has no name)
+  Parent window id: 0x0 (none)
+     3 children:
+     0x200001 "Gasho Canary": ("gasho-gpui-canary" "gasho-gpui-canary")  1280x800+162+100  +162+100
+     0x400002 "Gasho": ("gasho-gpui" "gasho-gpui")  1280x800+0+0  +0+0
+     0x600003 "gasho-gpui": ("xterm" "XTerm")  10x10+0+0  +0+0
+`;
+  assert.deepEqual(windowIds(tree), ["0x200001", "0x400002"]);
 });

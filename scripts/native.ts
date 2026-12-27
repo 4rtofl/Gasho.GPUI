@@ -11,12 +11,18 @@
 // hoc), with a warning when the secrets are missing. How it was signed goes to the step's output `signing` (developer-id,
 // trial or ad-hoc), for the release's step that checks it.
 //
+// darwin's is put into an app too, Gasho.app or Gasho Canary.app (app.ts), which is signed with it and zipped into
+// native/<platform>/app.zip: the zip carries the app's modes and signature to the release job, which runs on Linux.
+//
 // It is built for release (cargo build --release), unless GASHO_NATIVE_PROFILE=dev: CI's darwin-arm64 builds it so,
-// with the dependencies cargo test built, to sign it as the release does in a few minutes. Only the profile differs: it
-// is signed and checked the same way. release.yml never sets it.
+// with the dependencies cargo test built, to sign it as the release does in a few minutes, and so does its test
+// (linux-x64), for the job launch to start. Only the profile differs: it is signed and checked the same way.
+// release-build.yml never sets it.
 //
 // It is Gasho, unless GASHO_NATIVE_FEATURES=canary builds Gasho Canary (the cargo feature canary, docs/canary.md):
-// release.yml sets it until 4rtofl/Gasho.Epic#1017 releases the two apps apart.
+// release.yml's release is Gasho Canary's, and stable.yml's Gasho's.
+//
+// It looks for its own updates when it is built for release (GASHO_GPUI_UPDATES, updatesOf below; docs/self-update.md).
 //
 //   node scripts/native.ts               for this machine
 //   node scripts/native.ts <platform>    for one of RELEASE_TARGETS (the release builds each on a runner of its own:
@@ -24,7 +30,9 @@
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { APP_ZIP, macApp, makeApp, zipApp } from "./app.ts";
 import { signRelease } from "./sign.ts";
 
 export const ROOT = path.resolve(import.meta.dirname, "..");
@@ -38,8 +46,8 @@ export const RELEASE_TARGETS: Record<string, string> = {
   "linux-x64": "x86_64-unknown-linux-gnu",
   "windows-x64": "x86_64-pc-windows-msvc",
 };
-/** What the program is built from. */
-const SOURCES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs", "src", "plugins", "assets"];
+/** What the program is built from. release.ts releases a change of these. */
+export const SOURCES = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs", "src", "plugins", "assets"];
 
 export function binaryName(platform: string): string {
   return platform.startsWith("windows-") ? "gasho-gpui.exe" : "gasho-gpui";
@@ -60,7 +68,7 @@ export function sourceHash(root = ROOT): string {
   return h.digest("hex");
 }
 
-/** Whether the build of platform is signed (sign.ts): macOS's alone. */
+/** Whether the build of platform is put into an app too (app.ts) and signed (sign.ts): macOS's alone. */
 export function signs(platform: string): boolean {
   return platform.startsWith("darwin-");
 }
@@ -86,6 +94,15 @@ export function featuresOf(env: NodeJS.ProcessEnv = process.env): string[] {
   throw new Error(`GASHO_NATIVE_FEATURES is ${features}: it is canary or not set`);
 }
 
+/**
+ * GASHO_GPUI_UPDATES as cargo builds the app with it: where the app looks for its own updates (src/self_update/feed.rs,
+ * docs/self-update.md). A build for release looks at the releases (release), unless it is set to a URL to try the
+ * updates; a dev build does not look, its version being older than every release.
+ */
+export function updatesOf(profile: Profile, env: NodeJS.ProcessEnv = process.env): string {
+  return env.GASHO_GPUI_UPDATES || (profile === "release" ? "release" : "");
+}
+
 /** cargo's arguments to build gasho-gpui for target (none: this machine) in profile, with features. */
 export function cargoBuildArgs(target: string | undefined, profile: Profile, features: string[] = []): string[] {
   return [
@@ -102,11 +119,24 @@ export function builtPath(targetDir: string, target: string | undefined, profile
   return path.join(targetDir, ...(target ? [target] : []), profile === "release" ? "release" : "debug", name);
 }
 
+/** The version of gasho-gpui in Cargo.toml, as cargo reads it. */
+function cargoVersion(): string {
+  const metadata = execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], { encoding: "utf8", cwd: ROOT, stdio: ["ignore", "pipe", "inherit"], maxBuffer: 64 << 20 });
+  const { packages } = JSON.parse(metadata) as { packages: { name: string; version: string }[] };
+  const version = packages.find((p) => p.name === "gasho-gpui")?.version;
+  if (!version) throw new Error("cargo metadata has no package gasho-gpui");
+  return version;
+}
+
 function build(platform: string, target: string | undefined): void {
   const profile = profileOf();
   const features = featuresOf();
   if (target) execFileSync("rustup", ["target", "add", target], { stdio: "inherit", cwd: ROOT });
-  execFileSync("cargo", cargoBuildArgs(target, profile, features), { stdio: "inherit", cwd: ROOT });
+  execFileSync("cargo", cargoBuildArgs(target, profile, features), {
+    stdio: "inherit",
+    cwd: ROOT,
+    env: { ...process.env, GASHO_GPUI_UPDATES: updatesOf(profile) },
+  });
   const targetDir = process.env.CARGO_TARGET_DIR ? path.resolve(ROOT, process.env.CARGO_TARGET_DIR) : path.join(ROOT, "target");
   const name = binaryName(platform);
   const dir = path.join(ROOT, NATIVE, platform);
@@ -114,7 +144,18 @@ function build(platform: string, target: string | undefined): void {
   fs.copyFileSync(builtPath(targetDir, target, profile, name), path.join(dir, name));
   fs.chmodSync(path.join(dir, name), 0o755);
   if (signs(platform)) {
-    const signing = signRelease(dir);
+    // Not one of an earlier build.
+    fs.rmSync(path.join(dir, APP_ZIP), { force: true });
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gasho-gpui-app-"));
+    let signing: string;
+    try {
+      const app = macApp(features);
+      const file = makeApp({ app, program: path.join(dir, name), dir: tmp, version: cargoVersion(), root: ROOT });
+      signing = signRelease(dir, process.env, { file, identifier: app.identifier });
+      zipApp(file, path.join(dir, APP_ZIP));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `signing=${signing}\n`);
   }
   fs.writeFileSync(path.join(dir, SOURCE_FILE), `${sourceHash()}\n`);
