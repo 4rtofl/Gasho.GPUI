@@ -2617,7 +2617,9 @@ mod window {
         assert!(press(cx, "end") > page);
         assert_eq!(press(cx, "home"), px(0.));
 
-        // Space presses the button it is on, and scrolls once the font was pressed.
+        // Space is typed in the field, and scrolls once the font was pressed.
+        click(&root, cx, "font-field");
+        assert_eq!(at(&root, cx), "viewer:field");
         click(&root, cx, "font-name ガショー見本 Bold（Gasho Sample Bold）");
         assert!(press(cx, "space") > px(100.));
         assert_eq!(press(cx, "shift-space"), px(0.));
