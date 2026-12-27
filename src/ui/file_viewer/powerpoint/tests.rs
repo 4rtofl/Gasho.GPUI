@@ -1,0 +1,742 @@
+// SPDX-FileCopyrightText: 2026 4rtofl
+//
+// SPDX-License-Identifier: MPL-2.0
+
+use std::io::Read;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgb, RgbImage};
+
+use super::super::pages::Part;
+use super::super::pdf;
+use super::*;
+
+/// `deck.pptx` after `change`.
+fn deck_after(change: impl FnOnce(&mut OpcPackage)) -> Vec<u8> {
+    let deck = include_bytes!("../../../../tests/fixtures/slides/deck.pptx");
+    let mut package = OpcPackage::from_reader(Cursor::new(&deck[..])).unwrap();
+    change(&mut package);
+    let mut file = Cursor::new(Vec::new());
+    package.write_to_buffer(&mut file).unwrap();
+    file.into_inner()
+}
+
+/// Writes `to` in place of `from` in `part` of `package`.
+fn put(package: &mut OpcPackage, part: &str, from: &str, to: &str) {
+    let xml = String::from_utf8(package.get_part(part).unwrap().to_vec()).unwrap();
+    assert!(xml.contains(from), "{part}: {from}");
+    package.set_part(part, xml.replace(from, to).into_bytes());
+}
+
+/// What `made` gives on a machine that has `fonts` alone.
+fn on_machine<T>(fonts: &[Vec<u8>], made: impl FnOnce(office::Fonts) -> T) -> T {
+    static MACHINES: AtomicUsize = AtomicUsize::new(0);
+    let machine = MACHINES.fetch_add(1, Ordering::Relaxed);
+    let folder = std::env::temp_dir().join(format!("gasho-gpui-fonts-{}-{machine}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    for (at, font) in fonts.iter().enumerate() {
+        std::fs::write(folder.join(format!("{at}.ttf")), font).unwrap();
+    }
+    let made = made(office::Fonts::of(vec![folder.clone()]));
+    let _ = std::fs::remove_dir_all(folder);
+    made
+}
+
+/// The PDF of the pptx `bytes` on such a machine.
+fn pdf_on_machine(fonts: &[Vec<u8>], bytes: Vec<u8>) -> Vec<u8> {
+    on_machine(fonts, |machine| pdf_in(bytes, || machine)).unwrap()
+}
+
+/// The names of the fonts in `pdf`, each with its weight at its end where that is not the font's own.
+fn fonts_of(pdf: &[u8]) -> BTreeSet<String> {
+    let in_name = |character: char| character.is_ascii_alphanumeric() || character == '-';
+    (String::from_utf8_lossy(pdf).split("/BaseFont /").skip(1))
+        .map(|name| name.chars().take_while(|character| in_name(*character)).collect())
+        .collect()
+}
+
+/// The pixels of the slide `page` of `pdf`, which is of 960 by 540 points, one for each: blue, green, red and opaque.
+fn pixels(pdf: Vec<u8>, page: usize) -> Vec<[u8; 4]> {
+    let pdf = pdf::open(pdf).unwrap();
+    let part = Part {
+        page,
+        scale: 1.,
+        x: 0,
+        y: 0,
+        width: 960,
+        height: 540,
+    };
+    pdf::Drawing::new(&pdf).draw(&part).as_chunks::<4>().0.to_vec()
+}
+
+fn written(picture: &DynamicImage, format: ImageFormat) -> Vec<u8> {
+    let mut file = Cursor::new(Vec::new());
+    picture.write_to(&mut file, format).unwrap();
+    file.into_inner()
+}
+
+/// The red, the green and the blue at each of `spots` on the slide `page` of `deck`.
+fn colors<const N: usize>(deck: Vec<u8>, page: usize, spots: [(usize, usize); N]) -> [[u8; 3]; N] {
+    let pixels = pixels(pdf_on_machine(&[], deck), page);
+    spots.map(|(x, y)| {
+        let [blue, green, red, _] = pixels[y * 960 + x];
+        [red, green, blue]
+    })
+}
+
+fn is_near(is: [u8; 3], its: [u8; 3]) -> bool {
+    is.iter().zip(its).all(|(is, its)| is.abs_diff(its) <= 3)
+}
+
+/// What `part` of `package` calls `target`, a part of `kind`.
+fn related(package: &mut OpcPackage, part: &str, kind: &str, target: &str) -> String {
+    let kind = format!("http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}");
+    package.get_or_create_part_rels(part).add(&kind, target)
+}
+
+/// What a slide has for a chart or a diagram, `its`, as large as the slide.
+fn frame(kind: &str, its: &str) -> String {
+    format!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="9" name=""/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/{kind}">{its}</a:graphicData></a:graphic></p:graphicFrame></p:spTree>"#
+    )
+}
+
+/// The deck with a chart of `plots` over the whole of its second slide.
+fn with_chart(plots: &str) -> Vec<u8> {
+    deck_after(|package| {
+        let (slide, chart) = ("/ppt/slides/slide2.xml", "/ppt/charts/chart1.xml");
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>{plots}</c:plotArea><c:plotVisOnly val="1"/></c:chart></c:chartSpace>"#
+        );
+        package.set_part(chart, xml.into_bytes());
+        let kind = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+        package.content_types.add_override(chart, kind);
+        let id = related(package, slide, "chart", chart);
+        let its = format!(r#"<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="{id}"/>"#);
+        put(package, slide, "</p:spTree>", &frame("chart", &its));
+    })
+}
+
+/// A series of a chart, `number` of them before it, with `values` for each of three names.
+fn series(number: usize, values: [i32; 3]) -> String {
+    let points = |its: [String; 3]| -> String {
+        let its = its.into_iter().enumerate();
+        its.map(|(at, its)| format!(r#"<c:pt idx="{at}"><c:v>{its}</c:v></c:pt>"#))
+            .collect()
+    };
+    let names = points(["東京", "大阪", "名古屋"].map(String::from));
+    let values = points(values.map(|its| its.to_string()));
+    format!(
+        r#"<c:ser><c:idx val="{number}"/><c:order val="{number}"/><c:cat><c:strRef><c:f>A</c:f><c:strCache><c:ptCount val="3"/>{names}</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:f>B</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="3"/>{values}</c:numCache></c:numRef></c:val></c:ser>"#
+    )
+}
+
+/// The two axes of a chart, the names along its bottom and the values along its left, called `one` and `other`.
+fn axes(one: u32, other: u32) -> String {
+    format!(
+        r#"<c:catAx><c:axId val="{one}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="{other}"/><c:crosses val="autoZero"/></c:catAx><c:valAx><c:axId val="{other}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:tickLblPos val="nextTo"/><c:crossAx val="{one}"/><c:crosses val="autoZero"/></c:valAx>"#
+    )
+}
+
+// PowerPoint tells when a comment was written without how far from UTC that is.
+#[test]
+fn a_pptx_with_comments_is_opened() {
+    const OF_COMMENTS: &str = "http://schemas.microsoft.com/office/powerpoint/2018/8/main";
+    let deck = deck_after(|package| {
+        for (from, kind, target, content_type, xml) in [
+            (
+                "/ppt/slides/slide1.xml",
+                "comments",
+                "../comments/modernComment_100_0.xml",
+                "application/vnd.ms-powerpoint.comments+xml",
+                format!(
+                    r#"<p188:cmLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p188="{OF_COMMENTS}"><p188:cm id="{{6B2D0FF4-9A5E-4A4C-8D53-0A3C2E0B7F11}}" authorId="{{0F8C7F35-5C7E-4E0B-9B56-5E6B0A5D2C11}}" created="2026-12-01T09:30:00.123"><pc:sldMkLst xmlns:pc="http://schemas.microsoft.com/office/powerpoint/2013/main/command"><pc:docMk/><pc:sldMk cId="0" sldId="256"/></pc:sldMkLst><p188:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="ja-JP"/><a:t>確認</a:t></a:r></a:p></p188:txBody></p188:cm></p188:cmLst>"#
+                ),
+            ),
+            (
+                "/ppt/presentation.xml",
+                "authors",
+                "authors.xml",
+                "application/vnd.ms-powerpoint.authors+xml",
+                format!(
+                    r#"<p188:authorLst xmlns:p188="{OF_COMMENTS}"><p188:author id="{{0F8C7F35-5C7E-4E0B-9B56-5E6B0A5D2C11}}" name="A" initials="A" userId="A" providerId="None"/></p188:authorLst>"#
+                ),
+            ),
+        ] {
+            let part = OpcPackage::resolve_rel_target(from, target);
+            package.set_part(&part, xml.into_bytes());
+            package.content_types.add_override(&part, content_type);
+            let kind = format!("http://schemas.microsoft.com/office/2018/10/relationships/{kind}");
+            let id = package.get_or_create_part_rels(from).add(&kind, target);
+            if from.contains("/slides/") {
+                let its = format!(
+                    r#"<p:extLst><p:ext uri="{{6950BFC3-D8DA-4A85-94F7-54DA5524770B}}"><p188:commentRel xmlns:p188="{OF_COMMENTS}" r:id="{id}"/></p:ext></p:extLst></p:sld>"#
+                );
+                put(package, from, "</p:sld>", &its);
+            }
+        }
+    });
+    let pdf = on_machine(&[], |machine| pdf_in(deck, || machine));
+    assert!(pdf.is_ok_and(|pdf| pdf.starts_with(b"%PDF")));
+}
+
+/// What is in the middle of the picture on the first slide with `file` in its place: blue, green and red.
+fn drawn_of_picture(file: Vec<u8>) -> [u8; 3] {
+    let deck = deck_after(|package| package.set_part("/ppt/media/image1.png", file));
+    let [blue, green, red, _] = pixels(pdf_on_machine(&[], deck), 0)[120 * 960 + 180];
+    [blue, green, red]
+}
+
+#[test]
+fn a_picture_is_drawn_whatever_it_is_kept_as() {
+    let pink = DynamicImage::from(RgbImage::from_pixel(40, 20, Rgb([255, 0, 255])));
+    let deep = DynamicImage::from(pink.to_rgb16());
+    let grey = DynamicImage::from(GrayImage::from_pixel(40, 20, Luma([128])));
+    for (picture, format, its) in [
+        (&pink, ImageFormat::Png, [255, 0, 255]),
+        (&pink, ImageFormat::Gif, [255, 0, 255]),
+        (&pink, ImageFormat::Bmp, [255, 0, 255]),
+        (&pink, ImageFormat::WebP, [255, 0, 255]),
+        (&pink, ImageFormat::Tiff, [255, 0, 255]),
+        (&deep, ImageFormat::Png, [255, 0, 255]),
+        (&grey, ImageFormat::Jpeg, [128, 128, 128]),
+    ] {
+        let drawn = drawn_of_picture(written(picture, format));
+        assert!(
+            drawn.iter().zip(its).all(|(is, its): (&u8, u8)| is.abs_diff(its) <= 3),
+            "{format:?}: {drawn:?}"
+        );
+    }
+}
+
+// As a WMF, whose first 4 bytes these are.
+#[test]
+fn a_picture_that_nothing_here_reads_does_not_go_without_a_mark() {
+    let wmf = [&[0xD7, 0xCD, 0xC6, 0x9A][..], &[0; 60]].concat();
+    assert_ne!(drawn_of_picture(wmf), [255; 3]);
+}
+
+#[test]
+fn a_picture_laid_side_by_side_is_of_its_own_size() {
+    // 72 points across, red on its left and blue on its right.
+    let halves = RgbImage::from_fn(96, 96, |x, _| Rgb(if x < 48 { [255, 0, 0] } else { [0, 0, 255] }));
+    let deck = deck_after(|package| {
+        // The first slide has it too, whole.
+        package.set_part("/ppt/media/image1.png", written(&halves.into(), ImageFormat::Png));
+        let slide = "/ppt/slides/slide3.xml";
+        let id = package.get_or_create_part_rels(slide).add(
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+            "../media/image1.png",
+        );
+        let behind = format!(
+            r#"<p:cSld><p:bg><p:bgPr><a:blipFill><a:blip r:embed="{id}"/><a:srcRect/><a:tile tx="0" ty="0" sx="100000" sy="100000" flip="none" algn="tl"/></a:blipFill><a:effectLst/></p:bgPr></p:bg>"#
+        );
+        put(package, slide, "<p:cSld>", &behind);
+    });
+    let pixels = pixels(pdf_on_machine(&[], deck), 2);
+    let along = [18, 54, 90, 126].map(|x| pixels[10 * 960 + x][0] > 128);
+    assert_eq!(along, [false, true, false, true], "blue or not");
+}
+
+// No font of a machine need have these as outlines: macOS has theirs as pictures alone.
+#[test]
+fn an_emoji_is_drawn_in_outlines_on_any_machine() {
+    let drawn = |emoji: &str| {
+        let deck = deck_after(|package| put(package, "/ppt/slides/slide2.xml", "日", emoji));
+        let pdf = pdf_on_machine(&[], deck);
+        assert!(fonts_of(&pdf).contains("NotoEmoji"), "{emoji}: {:?}", fonts_of(&pdf));
+        pixels(pdf, 1)
+    };
+    assert!(drawn("🚀") != drawn("📊"), "the same box in place of each");
+}
+
+// python-pptx leaves a text without its language, and an Office in Japanese has Japanese for that of any text.
+#[test]
+fn a_text_is_drawn_in_a_font_that_has_it_whatever_language_it_is_said_to_be_in() {
+    let mut korean = Vec::new();
+    let packed = include_bytes!("../../../../vendor/oxml-layout/fonts/NotoSansKR-F266a-subset.ttf.zlib");
+    flate2::read::ZlibDecoder::new(&packed[..])
+        .read_to_end(&mut korean)
+        .unwrap();
+    let korean = [office::renamed(&korean, "Malgun Gothic", false)];
+    let has_korean = |language: &str, text: &str| {
+        let slide = format!("<a:r><a:rPr{language}/><a:t>{text}</a:t></a:r>");
+        let parts = HashMap::from([("/ppt/slides/slide1.xml".to_owned(), Arc::new(slide.into_bytes()))]);
+        on_machine(&korean, |machine| {
+            fonts(&parts, &machine).iter().any(|(name, _)| name == "Malgun Gothic")
+        })
+    };
+    for language in ["", r#" lang="ja-JP""#] {
+        assert!(has_korean(language, "안녕하세요"), "{language}");
+        assert!(!has_korean(language, "こんにちは、世界 Hello"), "{language}");
+    }
+}
+
+// 「游ゴシック Light」 is a font of its own for Office, and one of 「游ゴシック」 for what knows of more weights than two.
+#[test]
+fn a_font_is_found_by_the_name_office_has_for_it() {
+    let [font, _] = office::last_resort();
+    let names = [(1, "Test Light"), (6, "Test-Light"), (16, "Test"), (17, "Light")];
+    let light = office::with_names(&font, &names);
+    let deck = deck_after(|package| {
+        put(
+            package,
+            "/ppt/slides/slide2.xml",
+            r#"<a:rPr sz="20000"/>"#,
+            r#"<a:rPr sz="20000"><a:ea typeface="Test Light"/></a:rPr>"#,
+        );
+    });
+    let fonts = fonts_of(&pdf_on_machine(&[light], deck));
+    assert!(fonts.contains("Test"), "{fonts:?}");
+}
+
+// As python-pptx leaves a deck of today's Office it adds notes to: these have a theme of their own.
+#[test]
+fn the_font_of_a_script_is_that_of_the_body_of_the_slides_and_not_of_the_notes() {
+    let theme = |title: &str, body: &str| {
+        let fonts =
+            [title, body].map(|font| format!(r#"<a:ea typeface=""/><a:font script="Jpan" typeface="{font}"/>"#));
+        Arc::new(fonts.concat().into_bytes())
+    };
+    let parts = HashMap::from([
+        (
+            "/ppt/theme/theme1.xml".to_owned(),
+            theme("游ゴシック Light", "游ゴシック"),
+        ),
+        (
+            "/ppt/theme/theme2.xml".to_owned(),
+            theme("ＭＳ Ｐゴシック", "ＭＳ Ｐゴシック"),
+        ),
+    ]);
+    assert_eq!(Named::by(&parts).of_scripts["Jpan"], "游ゴシック");
+}
+
+#[test]
+fn a_font_that_cannot_be_put_in_a_pdf_does_not_keep_a_pptx_from_being_shown() {
+    // A font without its outlines, whose table is still in the order of the others under this name.
+    let [mut spoiled, _] = office::last_resort();
+    let outlines = spoiled.windows(4).position(|tag| tag == b"glyf").unwrap();
+    spoiled[outlines..outlines + 4].copy_from_slice(b"glyx");
+    let deck = || Presentation::from_bytes(include_bytes!("../../../../tests/fixtures/slides/deck.pptx")).unwrap();
+    // 「」 is what the theme of this file asks for its Japanese.
+    assert!(
+        deck()
+            .to_pdf_deterministic_with_fonts(&[("", spoiled.as_slice())])
+            .is_err()
+    );
+    let own = office::last_resort().map(|font| (LAST_RESORT.to_owned(), font));
+    let fonts: Vec<_> = [(String::new(), spoiled)].into_iter().chain(own).collect();
+    assert!(
+        drawn(deck(), &Pictures::default(), &fonts)
+            .unwrap()
+            .starts_with(b"%PDF")
+    );
+}
+
+/// `font` with an axis for its weight, on which what is drawn in it is at `its`, from `least` to `most`.
+fn of_weights(font: &[u8], [least, its, most]: [u32; 3]) -> Vec<u8> {
+    // The table comes after the others, which are 16 further on for one more in the list of them.
+    let at = (font.len() + 16).next_multiple_of(4);
+    let mut axis = [1u16, 0, 16, 2, 1, 20, 0, 8].map(u16::to_be_bytes).concat();
+    axis.extend(b"wght");
+    axis.extend([least, its, most].map(|weight| (weight << 16).to_be_bytes()).concat());
+    axis.extend([0, 0, 1, 0]);
+    let tables = &font[12..12 + 16 * usize::from(font[5])];
+    let mut list: Vec<Vec<u8>> = (tables.chunks(16))
+        .map(|table| {
+            let place = u32::from_be_bytes([table[8], table[9], table[10], table[11]]) + 16;
+            [&table[..8], &place.to_be_bytes(), &table[12..]].concat()
+        })
+        .collect();
+    let place = [at, axis.len()].map(|number| (number as u32).to_be_bytes()).concat();
+    list.push([&b"fvar"[..], &[0; 4], &place].concat());
+    // By their names, as they are looked for.
+    list.sort();
+    let mut of_weights = [&font[..12], &list.concat(), &font[12 + tables.len()..]].concat();
+    of_weights[5] += 1;
+    of_weights.resize(at, 0);
+    of_weights.extend(axis);
+    of_weights
+}
+
+// The Noto Sans JP of Windows 11 and of Google Fonts is the thinnest where no weight is asked for.
+#[test]
+fn text_that_is_not_bold_is_drawn_in_the_regular_of_a_font_of_many_weights() {
+    let [font, _] = office::last_resort();
+    let names = |weights: [u32; 3]| -> BTreeSet<String> {
+        let font = of_weights(&font, weights);
+        let deck = Presentation::from_bytes(include_bytes!("../../../../tests/fixtures/slides/deck.pptx")).unwrap();
+        // 「」 is what the theme of this file asks for its Japanese.
+        fonts_of(&deck.to_pdf_deterministic_with_fonts(&[("", font.as_slice())]).unwrap())
+    };
+    let (own, regular) = ("ArialUnicodeMS", "ArialUnicodeMS-wght400");
+    let thin = names([100, 100, 900]);
+    assert!(thin.contains(regular) && !thin.contains(own), "{thin:?}");
+    // The last is on a scale of its own, as the Skia of macOS, whose regular is 1.
+    for weights in [[100, 400, 900], [1, 2, 3]] {
+        let names = names(weights);
+        assert!(names.contains(own), "{weights:?}: {names:?}");
+    }
+}
+
+#[test]
+fn a_font_is_taken_without_the_others_in_its_file() {
+    let mut file = [&b"ttcf"[..], &[0, 1, 0, 0], &[0, 0, 0, 2], &[0; 8]].concat();
+    for (index, mut font) in office::last_resort().into_iter().enumerate() {
+        let from = file.len() as u32;
+        file[12 + 4 * index..][..4].copy_from_slice(&from.to_be_bytes());
+        // Where each of its tables is, is told from the start of the file.
+        for table in 0..usize::from(font[5]) {
+            let place = &mut font[20 + 16 * table..][..4];
+            let at = from + u32::from_be_bytes([place[0], place[1], place[2], place[3]]);
+            place.copy_from_slice(&at.to_be_bytes());
+        }
+        file.extend(font);
+    }
+    let weights = |file: Vec<u8>| {
+        let mut fonts = fontdb::Database::new();
+        fonts.load_font_data(file);
+        fonts.faces().map(|face| face.weight).collect::<Vec<_>>()
+    };
+    let both = weights(file.clone());
+    assert_eq!(both.len(), 2);
+    assert_ne!(both[0], both[1]);
+    for index in [0, 1] {
+        assert_eq!(weights(office::alone(file.clone(), index as u32)), [both[index]]);
+    }
+}
+
+// As some of the themes that PowerPoint comes with, under white text.
+#[test]
+fn the_picture_that_a_theme_has_behind_its_slides_is_drawn_in_the_colors_of_the_slide() {
+    let deck = deck_after(|package| {
+        let white = RgbImage::from_pixel(8, 8, Rgb([255; 3]));
+        package.set_part("/ppt/media/image1.png", written(&white.into(), ImageFormat::Png));
+        let theme = "/ppt/theme/theme1.xml";
+        let id = related(package, theme, "image", "/ppt/media/image1.png");
+        let picture = format!(
+            r#"<a:bgFillStyleLst><a:blipFill dpi="0" rotWithShape="1"><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{id}"><a:duotone><a:schemeClr val="phClr"><a:shade val="20000"/></a:schemeClr><a:schemeClr val="phClr"/></a:duotone></a:blip><a:srcRect/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#
+        );
+        let first = r#"<a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>"#;
+        put(package, theme, first, &picture);
+        let master = "/ppt/slideMasters/slideMaster1.xml";
+        let style = |color: &str| format!(r#"<p:bgRef idx="1001"><a:schemeClr val="{color}"/>"#);
+        put(package, master, &style("bg1"), &style("accent2"));
+    });
+    let [color] = colors(deck, 1, [(900, 500)]);
+    assert!(is_near(color, [0xC0, 0x50, 0x4D]), "{color:?}");
+}
+
+#[test]
+fn a_shape_that_is_filled_with_a_picture_of_its_theme_has_its_color() {
+    let deck = deck_after(|package| {
+        let theme = "/ppt/theme/theme1.xml";
+        let id = related(package, theme, "image", "/ppt/media/image1.png");
+        let picture = format!(
+            r#"<a:fillStyleLst><a:blipFill><a:blip xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="{id}"/><a:tile tx="0" ty="0" sx="50000" sy="50000" flip="none" algn="tl"/></a:blipFill>"#
+        );
+        let first = r#"<a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>"#;
+        put(package, theme, first, &picture);
+        let slide = "/ppt/slides/slide1.xml";
+        put(
+            package,
+            slide,
+            r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>"#,
+            "",
+        );
+        put(package, slide, r#"<a:fillRef idx="3">"#, r#"<a:fillRef idx="1">"#);
+    });
+    let [color] = colors(deck, 0, [(540, 120)]);
+    assert!(is_near(color, [0x4F, 0x81, 0xBD]), "{color:?}");
+}
+
+// PowerPoint writes all of these with a gradient that is chosen from its list.
+#[test]
+fn a_gradient_is_drawn_whichever_way_it_goes() {
+    for (attributes, way, [red, blue]) in [
+        (
+            r#" flip="none" rotWithShape="0""#,
+            r#"<a:lin ang="0" scaled="1"/><a:tileRect/>"#,
+            [(485, 120), (595, 120)],
+        ),
+        (
+            r#" flip="none" rotWithShape="1""#,
+            r#"<a:path path="circle"><a:fillToRect l="100000" t="100000"/></a:path><a:tileRect r="-100000" b="-100000"/>"#,
+            [(595, 175), (485, 65)],
+        ),
+        (
+            "",
+            r#"<a:path path="rect"><a:fillToRect l="50000" t="50000" r="50000" b="50000"/></a:path>"#,
+            [(540, 120), (483, 63)],
+        ),
+    ] {
+        let deck = deck_after(|package| {
+            let stop = |at: u32, color: &str| format!(r#"<a:gs pos="{at}"><a:srgbClr val="{color}"/></a:gs>"#);
+            let [from, to] = [stop(0, "FF0000"), stop(100_000, "0000FF")];
+            let gradient = format!("<a:gradFill{attributes}><a:gsLst>{from}{to}</a:gsLst>{way}</a:gradFill>");
+            let blue = r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>"#;
+            put(package, "/ppt/slides/slide1.xml", blue, &gradient);
+        });
+        let is = colors(deck, 0, [red, blue]);
+        assert!(is[0][0] > 170 && is[0][2] < 85, "{way}: {is:?}");
+        assert!(is[1][0] < 85 && is[1][2] > 170, "{way}: {is:?}");
+    }
+}
+
+// As a pattern behind a slide: rpptx draws no slide at all of a deck with more of them than it has room for.
+#[test]
+fn a_small_picture_is_laid_side_by_side_over_a_whole_slide() {
+    // 9 points across, red on its left and blue on its right.
+    let halves = RgbImage::from_fn(12, 12, |x, _| Rgb(if x < 6 { [255, 0, 0] } else { [0, 0, 255] }));
+    let deck = deck_after(|package| {
+        package.set_part("/ppt/media/image1.png", written(&halves.into(), ImageFormat::Png));
+        let slide = "/ppt/slides/slide3.xml";
+        let id = related(package, slide, "image", "/ppt/media/image1.png");
+        let behind = format!(
+            r#"<p:cSld><p:bg><p:bgPr><a:blipFill><a:blip r:embed="{id}"/><a:srcRect/><a:tile tx="0" ty="0" sx="100000" sy="100000" flip="none" algn="tl"/></a:blipFill><a:effectLst/></p:bgPr></p:bg>"#
+        );
+        put(package, slide, "<p:cSld>", &behind);
+    });
+    let is = colors(deck, 2, [(2, 10), (6, 10), (911, 530), (915, 530)]);
+    assert_eq!(
+        is.map(|[red, _, blue]| blue > red),
+        [false, true, false, true],
+        "{is:?}"
+    );
+}
+
+#[test]
+fn a_picture_is_in_the_colors_that_powerpoint_gives_it() {
+    let color = |changes: &str| {
+        let pink = RgbImage::from_pixel(40, 20, Rgb([255, 0, 255]));
+        let deck = deck_after(|package| {
+            package.set_part("/ppt/media/image1.png", written(&pink.into(), ImageFormat::Png));
+            let blip = format!(r#"<a:blip r:embed="rId2">{changes}</a:blip>"#);
+            put(package, "/ppt/slides/slide1.xml", r#"<a:blip r:embed="rId2"/>"#, &blip);
+        });
+        let [color] = colors(deck, 0, [(180, 120)]);
+        color
+    };
+    let pink = r#"<a:srgbClr val="FF00FF"/>"#;
+    let clear = r#"<a:srgbClr val="FF00FF"><a:alpha val="0"/></a:srgbClr>"#;
+    for (changes, its) in [
+        ("<a:grayscl/>", [105; 3]),
+        (r#"<a:biLevel thresh="25000"/>"#, [255; 3]),
+        (r#"<a:lum bright="70000" contrast="-70000"/>"#, [255, 217, 255]),
+        // What the slide has behind it is seen through it.
+        (
+            format!("<a:clrChange><a:clrFrom>{pink}</a:clrFrom><a:clrTo>{clear}</a:clrTo></a:clrChange>").as_str(),
+            [255; 3],
+        ),
+    ] {
+        let color = color(changes);
+        assert!(is_near(color, its), "{changes}: {color:?}");
+    }
+}
+
+/// The pixels of the second slide with `paragraph` as the text in it.
+fn drawn_with(paragraph: &str) -> Vec<[u8; 4]> {
+    let deck = deck_after(|package| {
+        let text = r#"<a:p><a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r></a:p>"#;
+        put(package, "/ppt/slides/slide2.xml", text, paragraph);
+    });
+    pixels(pdf_on_machine(&[], deck), 1)
+}
+
+// The fonts of symbols are on Windows alone, and rpptx draws a letter of one as that letter.
+#[test]
+fn a_symbol_and_a_number_before_a_text_are_what_powerpoint_draws() {
+    let with_bullet = |bullet: &str| {
+        drawn_with(&format!(
+            r#"<a:p><a:pPr marL="2540000" indent="-2540000">{bullet}</a:pPr><a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r></a:p>"#
+        ))
+    };
+    let own = |bullet: char| {
+        with_bullet(&format!(
+            r#"<a:buFont typeface="{LAST_RESORT}"/><a:buChar char="{bullet}"/>"#
+        ))
+    };
+    assert!(own('✓') != own('②'));
+    for name in ["Wingdings", "wingdings"] {
+        let tick = with_bullet(&format!(r#"<a:buFont typeface="{name}"/><a:buChar char="ü"/>"#));
+        assert!(tick == own('✓'), "{name}");
+    }
+    let number = r#"<a:buAutoNum type="circleNumDbPlain" startAt="2"/>"#;
+    assert!(with_bullet(&format!(r#"<a:buFont typeface="{LAST_RESORT}"/>{number}"#)) == own('②'));
+}
+
+// As PowerPoint leaves an arrow that is typed as 「-->」.
+#[test]
+fn a_symbol_in_a_text_is_what_powerpoint_draws() {
+    let run = |font: &str, text: char| {
+        drawn_with(&format!(
+            r#"<a:p><a:r><a:rPr sz="20000"><a:sym typeface="{font}"/></a:rPr><a:t>{text}</a:t></a:r></a:p>"#
+        ))
+    };
+    assert!(run("Wingdings", '\u{F0E0}') == run(LAST_RESORT, '→'));
+}
+
+// PowerPoint can save a deck so. It is as any other, but for the names of everything in it.
+#[test]
+fn a_deck_saved_as_strict_open_xml_is_opened() {
+    let strict = |text: &str| {
+        let mut text = text.to_owned();
+        for kind in ["presentationml", "drawingml", "officeDocument"] {
+            let its = format!("http://schemas.openxmlformats.org/{kind}/2006/");
+            text = text.replace(&its, &format!("http://purl.oclc.org/ooxml/{kind}/"));
+        }
+        text
+    };
+    let deck = deck_after(|package| {
+        let relationships = package.part_rels.values_mut().chain([&mut package.package_rels]);
+        for its in relationships.flat_map(|its| &mut its.items) {
+            its.rel_type = strict(&its.rel_type);
+        }
+        let parts: Vec<String> = package
+            .parts
+            .keys()
+            .filter(|part| part.ends_with(".xml"))
+            .cloned()
+            .collect();
+        for part in parts {
+            let xml = String::from_utf8(package.get_part(&part).unwrap().to_vec()).unwrap();
+            package.set_part(&part, strict(&xml).into_bytes());
+        }
+    });
+    let as_any_other = deck_after(|_| {});
+    let [is, its] = [deck, as_any_other].map(|deck| pixels(pdf_on_machine(&[], deck), 0));
+    assert!(is == its);
+}
+
+// PowerPoint keeps with a diagram the shapes that it drew it with.
+#[test]
+fn a_diagram_is_drawn_with_its_text() {
+    let deck = deck_after(|package| {
+        const DSP: &str = "http://schemas.microsoft.com/office/drawing/2008/diagram";
+        const DGM: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
+        const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+        let slide = "/ppt/slides/slide2.xml";
+        let drawn = format!(
+            r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}"><dsp:spTree><dsp:nvGrpSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr><dsp:grpSpPr/><dsp:sp modelId="{{1}}"><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr><a:xfrm><a:off x="6096000" y="0"/><a:ext cx="6096000" cy="6858000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="00C000"/></a:solidFill></dsp:spPr><dsp:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="20000"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><a:t>■</a:t></a:r></a:p></dsp:txBody><dsp:txXfrm><a:off x="6096000" y="0"/><a:ext cx="6096000" cy="6858000"/></dsp:txXfrm></dsp:sp></dsp:spTree></dsp:drawing>"#
+        );
+        package.set_part("/ppt/diagrams/drawing1.xml", drawn.into_bytes());
+        let kind = "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing";
+        let drawn = package
+            .get_or_create_part_rels(slide)
+            .add(kind, "../diagrams/drawing1.xml");
+        let data = format!(
+            r#"<dgm:dataModel xmlns:dgm="{DGM}" xmlns:a="{A}"><dgm:ptLst/><dgm:cxnLst/><dgm:bg/><dgm:whole/><dgm:extLst><a:ext uri="{DSP}"><dsp:dataModelExt xmlns:dsp="{DSP}" relId="{drawn}" minVer="{DGM}"/></a:ext></dgm:extLst></dgm:dataModel>"#
+        );
+        package.set_part("/ppt/diagrams/data1.xml", data.into_bytes());
+        for (part, kind) in [
+            ("drawing1", "ms-office.drawingml.diagramDrawing"),
+            ("data1", "openxmlformats-officedocument.drawingml.diagramData"),
+        ] {
+            let kind = format!("application/vnd.{kind}+xml");
+            package
+                .content_types
+                .add_override(&format!("/ppt/diagrams/{part}.xml"), &kind);
+        }
+        let data = related(package, slide, "diagramData", "/ppt/diagrams/data1.xml");
+        let its = format!(r#"<dgm:relIds xmlns:dgm="{DGM}" r:dm="{data}" r:lo="" r:qs="" r:cs=""/>"#);
+        put(package, slide, "</p:spTree>", &frame("diagram", &its));
+    });
+    let is = colors(deck, 1, [(500, 20), (720, 270)]);
+    assert!(is_near(is[0], [0, 0xC0, 0]) && is_near(is[1], [255, 0, 0]), "{is:?}");
+}
+
+#[test]
+fn each_slice_of_a_pie_is_of_its_own_color() {
+    let pie = format!(
+        r#"<c:pieChart><c:varyColors val="1"/>{}<c:firstSliceAng val="0"/></c:pieChart>"#,
+        series(0, [2, 1, 1])
+    );
+    // From the top on, clockwise: a half, and two quarters.
+    let is = colors(with_chart(&pie), 1, [(600, 270), (400, 350), (400, 190)]);
+    for (is, its) in is
+        .into_iter()
+        .zip([[0x4F, 0x81, 0xBD], [0xC0, 0x50, 0x4D], [0x9B, 0xBB, 0x59]])
+    {
+        assert!(is_near(is, its), "{is:?} {its:?}");
+    }
+}
+
+#[test]
+fn a_chart_of_any_kind_that_is_drawn_has_its_series_in_their_colors() {
+    let plot = |name: &str, how: &str, axes: &str| {
+        let series = series(0, [3, 5, 4]) + &series(1, [4, 2, 6]);
+        format!("<c:{name}>{how}{series}{axes}</c:{name}>")
+    };
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let on_others = r#"<c:axId val="3"/><c:axId val="4"/>"#;
+    let axes = axes(1, 2);
+    let labels = r#"<c:dLbls><c:showVal val="1"/><c:showPercent val="1"/></c:dLbls>"#;
+    let bars = plot(
+        "barChart",
+        r#"<c:barDir val="col"/><c:grouping val="clustered"/>"#,
+        &(labels.to_owned() + on),
+    );
+    let lying = plot(
+        "barChart",
+        r#"<c:barDir val="bar"/><c:grouping val="percentStacked"/>"#,
+        on,
+    );
+    let lines = plot(
+        "lineChart",
+        r#"<c:grouping val="standard"/>"#,
+        &format!(r#"{labels}<c:marker val="1"/>{on}"#),
+    );
+    let areas = plot("areaChart", r#"<c:grouping val="stacked"/>"#, on);
+    let radar = plot("radarChart", r#"<c:radarStyle val="filled"/>"#, on);
+    let ring = plot(
+        "doughnutChart",
+        r#"<c:varyColors val="1"/>"#,
+        &format!(r#"{labels}<c:holeSize val="50"/>"#),
+    );
+    let solid = plot("bar3DChart", r#"<c:barDir val="col"/><c:grouping val="standard"/>"#, on);
+    let points = plot("scatterChart", r#"<c:scatterStyle val="smoothMarker"/>"#, on);
+    let points = points.replace("c:val>", "c:yVal>").replace("c:cat>", "c:xVal>");
+    let of_numbers = axes.replace("catAx", "valAx");
+    let others = self::axes(3, 4);
+    for (kind, plots) in [
+        ("bars", format!("{bars}{axes}")),
+        ("lying bars", format!("{lying}{axes}")),
+        ("lines", format!("{lines}{axes}")),
+        ("areas", format!("{areas}{axes}")),
+        ("radar", format!("{radar}{axes}")),
+        ("ring", ring),
+        ("bars in 3D", format!("{solid}{axes}")),
+        ("points", format!("{points}{of_numbers}")),
+        (
+            "two kinds",
+            format!("{bars}{}{axes}{others}", lines.replace(on, on_others)),
+        ),
+    ] {
+        let pixels = pixels(pdf_on_machine(&[], with_chart(&plots)), 1);
+        for its in [[0x4F, 0x81, 0xBD], [0xC0, 0x50, 0x4D]] {
+            let is_it = |[blue, green, red, _]: &&[u8; 4]| is_near([*red, *green, *blue], its);
+            let count = pixels.iter().filter(is_it).count();
+            assert!(count > 100, "{kind}: {count} of {its:?}");
+        }
+    }
+}
+
+// A theme has 「游ゴシック Light」, say, where a text has 「Yu Gothic Light」.
+#[test]
+fn a_font_goes_by_each_of_the_names_that_a_deck_has_for_it() {
+    let [font, _] = office::last_resort();
+    let names = [
+        (1, "Test Light"),
+        (1, "Test Thin"),
+        (6, "Test-Light"),
+        (16, "Test"),
+        (17, "Light"),
+    ];
+    let light = [office::with_names(&font, &names)];
+    let slide = r#"<a:latin typeface="Test Light"/><a:latin typeface="Test Thin"/>"#;
+    let parts = HashMap::from([("/ppt/slides/slide1.xml".to_owned(), Arc::new(slide.as_bytes().to_vec()))]);
+    let fonts = on_machine(&light, |machine| fonts(&parts, &machine));
+    for name in ["Test Light", "Test Thin"] {
+        assert!(fonts.iter().any(|(its, _)| its == name), "{name}");
+    }
+}
