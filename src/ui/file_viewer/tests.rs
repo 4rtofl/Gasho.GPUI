@@ -2274,9 +2274,81 @@ mod window {
         assert!(end < page, "{end} from {page}");
         assert_eq!(press("down"), end, "no further than its end");
         assert_eq!(press("home"), top);
+        // Opened by the mouse, which pressed no button in it.
+        assert_eq!(press("space"), page + 40., "a page from its top");
+        assert_eq!(press("shift-space"), top);
     }
 
-    // The Viewer gives the keys to its 「閉じる」 as it opens: Enter closed it after the mouse had pressed a row.
+    // As in a page: the second of a double click would press another row.
+    #[test]
+    fn a_row_partly_in_view_stays_where_it_is_as_the_mouse_presses_it() {
+        let hub = hub(&[("a.json", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(json::read, &numbers()));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
+        let cut_off = |cx: &mut VisualTestContext| {
+            (0..90)
+                .map(|i| -> &'static str { format!("json-row list[{i}] = 7").leak() })
+                .find(|&row| {
+                    cx.debug_bounds(row)
+                        .is_some_and(|row| row.bottom() > stage.bottom() && row.center().y < stage.bottom() - px(2.))
+                })
+        };
+        let mut row = cut_off(cx);
+        for _ in 0..24 {
+            if row.is_some() {
+                break;
+            }
+            cx.simulate_event(ScrollEvent {
+                position: stage.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-1.))),
+                ..Default::default()
+            });
+            redraw(&root, cx);
+            row = cut_off(cx);
+        }
+        let row = row.expect("the foot of the box cuts one off");
+        let place = cx.debug_bounds(row);
+        for _ in 0..2 {
+            click(&root, cx, row);
+            assert_eq!(at(&root, cx), "viewer:json-row");
+            assert_eq!(cx.debug_bounds(row), place);
+        }
+        press_and_let_go(&root, cx, "down");
+        press_and_let_go(&root, cx, "up");
+        let row = cx.debug_bounds(row).expect("the keys bring it into view");
+        assert!(row.bottom() <= stage.bottom(), "{row:?} in {stage:?}");
+    }
+
+    // What is raised is as white in Light as the box the rows are in.
+    #[test]
+    fn in_light_the_row_under_the_pointer_is_told_from_the_others() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        // Once it has faded in: nothing of it is painted before.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let row = "json-row items[1] = {2}";
+        point_at(&root, cx, row);
+        let row = cx.debug_bounds(row).expect("the row is drawn");
+        let boxes = painted_boxes(cx);
+        let ground = boxes.iter().find(|b| {
+            (b.bounds.top() - row.top()).abs() < px(1.)
+                && (b.bounds.size.height - row.size.height).abs() < px(1.)
+                && (b.bounds.size.width - row.size.width).abs() < px(1.)
+                && b.ground & 0xff != 0
+        });
+        let highlight = (theme::to_hex(theme::HIGHLIGHT()) << 8) | 0xff;
+        assert_eq!(ground.map(|b| b.ground), Some(highlight), "{row:?} in {boxes:?}");
+    }
+
+    // A press in the Viewer leaves the keys to the window: what is pressed takes them itself.
     #[test]
     fn what_the_mouse_presses_in_a_tree_has_the_keys_next() {
         let hub = hub(&[("a.json", JSON)]);
