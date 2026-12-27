@@ -40,7 +40,7 @@ use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
 use super::focus_ring::{Acts, acted, kept_down, note_press};
 use super::scrollbar::ScrollbarsExt;
-use super::tab_stops::{Stops, act};
+use super::tab_stops::{Stop, Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
 use super::{Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, trial, window_controls};
@@ -640,27 +640,26 @@ impl Root {
     }
 }
 
-/// The way from the file panel, which cannot show the file at `path`, back to the Viewer, which was closed over it.
-pub(super) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
+/// The way from the file panel, which cannot show the file at `path`, back to the Viewer, which was closed over it: a
+/// button the keys come to by `stop`.
+pub(super) fn panel_file_button(detail: &Detail, path: &str, stop: &Stop, cx: &Context<Root>) -> Option<AnyElement> {
     detail
         .file_viewing
         .panel
         .as_ref()
         .filter(|panel| panel.path == path && panel.at == PanelFileAt::Readable)?;
     let path = path.to_owned();
-    Some(
-        panel_button("panel-file-viewer", true)
-            .debug_selector(|| "panel-file-viewer".into())
-            .child(icon("maximize", 14., MUTED_FG()))
-            .child("ビューアーで開く")
-            .on_click(cx.listener(move |this, _, _, cx| {
-                // The Viewer says why, when the file cannot be read any more.
-                if let Some(full) = this.in_session_folder(&path) {
-                    this.open_file_viewer(full, remote_file_name(&path).to_owned(), None, cx);
-                }
-            }))
-            .into_any_element(),
-    )
+    let button = panel_button("panel-file-viewer", true)
+        .debug_selector(|| "panel-file-viewer".into())
+        .child(icon("maximize", 14., MUTED_FG()))
+        .child("ビューアーで開く");
+    let press = act(cx, move |this, _, cx| {
+        // The Viewer says why, when the file cannot be read any more.
+        if let Some(full) = this.in_session_folder(&path) {
+            this.open_file_viewer(full, remote_file_name(&path).to_owned(), None, cx);
+        }
+    });
+    Some(stop.button(button, Some(press)).button_outline().into_any_element())
 }
 
 /// What is dimmer than the white of the text on the dark the Viewer lays over the window, which is dark in every theme:

@@ -6,6 +6,7 @@
 
 use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, Size, Window};
 
+use super::super::tab_stops::Stop;
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
 
@@ -88,6 +89,11 @@ pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, c
 }
 
 /// …and opens it again, once closed, from under what the panel says of it.
-pub(in crate::ui) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
-    viewer::panel_file_button(detail, path, cx)
+pub(in crate::ui) fn panel_file_button(
+    detail: &Detail,
+    path: &str,
+    stop: &Stop,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    viewer::panel_file_button(detail, path, stop, cx)
 }

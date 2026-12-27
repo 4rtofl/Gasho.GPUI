@@ -6,6 +6,7 @@
 
 use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, Size, Window};
 
+use super::super::tab_stops::Stop;
 use super::super::{Detail, Root};
 use super::OpenFile;
 
@@ -59,6 +60,6 @@ pub(in crate::ui) fn panel_file_read_again(_: &mut Root) {}
 
 pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
 
-pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Stop, _: &Context<Root>) -> Option<AnyElement> {
     None
 }

@@ -2030,9 +2030,16 @@ fn checkerboard() -> impl IntoElement {
 }
 
 /// Why the file at `path` is not shown, over the button of what else opens it, if anything does.
-fn not_shown(why: impl Into<SharedString>, detail: &Detail, path: &str, cx: &Context<Root>) -> AnyElement {
+fn not_shown(
+    why: impl Into<SharedString>,
+    files: &Files,
+    detail: &Detail,
+    path: &str,
+    cx: &Context<Root>,
+) -> AnyElement {
     let why = notice(why, MUTED_FG());
-    match trial::panel_file_button(detail, path, cx) {
+    let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
+    match trial::panel_file_button(detail, path, &stop, cx) {
         Some(button) => div()
             .flex()
             .flex_col()
@@ -2071,6 +2078,7 @@ fn file_view(
                 "大きすぎるので表示しません（{}）。表示できるのは、テキストは 1MB、画像は 5MB までです。",
                 format_bytes(file.size)
             ),
+            files,
             detail,
             path,
             cx,
@@ -2093,6 +2101,7 @@ fn file_view(
     let (Some(text), Some(shown)) = (file.text.as_deref(), files.shown.as_ref()) else {
         return not_shown(
             "テキストのファイルではない（バイナリか、UTF-8 以外の文字コードの）ので、表示しません。",
+            files,
             detail,
             path,
             cx,
