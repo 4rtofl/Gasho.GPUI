@@ -852,6 +852,7 @@ fn render_note(viewer: &FileViewer) -> Option<impl IntoElement + use<>> {
     Some(
         div()
             .debug_selector(move || format!("file-viewer-note {note}"))
+            .flex_none()
             .flex()
             .gap(px(6.))
             .tw_text_xs()
