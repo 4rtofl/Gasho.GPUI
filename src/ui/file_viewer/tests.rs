@@ -4165,6 +4165,43 @@ mod window {
         }
     }
 
+    // That panel keeps the mouse from the window's own, whose rings stay as a key left them.
+    #[test]
+    fn a_button_of_a_diagram_pressed_in_the_panel_over_the_conversation_after_a_key_has_no_ring() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        READER.set(Some(|| reads(mermaid::read, FLOW)));
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = hub.url.clone();
+        });
+        cx.simulate_resize(size(px(900.), px(900.)));
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        for (name, text, button, takes) in [
+            ("a.mmd", FLOW.to_owned(), "diagram-fit", "files:diagram-fit"),
+            ("a.md", fenced(FLOW), "diagram-source-1", "session:diagram-source-"),
+        ] {
+            read_in_panel(&root, cx, name, &text);
+            cx.update(|window, cx| window.focus(&message, cx));
+            redraw(&root, cx);
+            cx.simulate_input("a");
+            redraw(&root, cx);
+            assert_eq!(at(&root, cx), format!("input {INPUT}"));
+
+            click(&root, cx, button);
+            let focused = at(&root, cx);
+            assert!(focused.starts_with(takes), "{name}: {focused}");
+            let ringed = cx.update(|window, cx| {
+                let focus = window.focused(cx).expect("the button has the focus");
+                focus_visible(&focus, window, cx)
+            });
+            assert!(!ringed, "{name}: {focused}");
+        }
+    }
+
     #[test]
     fn a_diagram_in_the_panel_stays_as_large_as_its_file_is_written() {
         let hub = hub(&[]);
