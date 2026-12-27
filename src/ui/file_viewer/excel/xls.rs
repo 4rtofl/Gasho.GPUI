@@ -35,6 +35,9 @@ const LABEL: u16 = 0x0204;
 const BOOLEAN: u16 = 0x0205;
 const RICH_STRING: u16 = 0x00D6;
 
+/// What the formula of a cell starts with where another record has it, as that of a formula entered over many cells.
+const ELSEWHERE: u8 = 0x01;
+
 /// The version a file of Excel 97 and later says in its first record. An older one has its texts otherwise.
 const EXCEL_97: u16 = 0x0600;
 
@@ -84,6 +87,7 @@ pub(super) fn not_calculated(stream: &[u8], sheet: usize) -> HashSet<(u32, u32)>
     let version = of_the_book(stream, RECALC_ID).and_then(|data| data.get(4..8));
     let mut asks_of_all = version.is_some_and(|version| version == [0; 4]);
     let (mut formulas, mut zeros, mut calculated) = (HashSet::new(), Vec::new(), false);
+    let mut over_many = Vec::new();
     for (record, data) in of_the_sheet(stream, sheet) {
         asks_of_all |= record == UNCALCED;
         let (FORMULA, Some(row), Some(column), Some(result), Some(options)) = (
@@ -112,10 +116,16 @@ pub(super) fn not_calculated(stream: &[u8], sheet: usize) -> HashSet<(u32, u32)>
                 // A text without letters is as old as the zeros, where all are to be calculated again.
                 calculated |= !(asks_of_all && without_letters);
             }
+        } else if options == 0 && data.get(22) == Some(&ELSEWHERE) {
+            over_many.push((cell, result == [0; 8]));
         }
     }
     // Apache POI and PhpSpreadsheet ask it also of the formulas they calculated, if they did: 0 is then a result.
     if !calculated {
+        // Apache POI does not ask it of the formulas entered over many cells: they are as the others of the sheet.
+        if !zeros.is_empty() && over_many.iter().all(|(_, zero)| *zero) {
+            formulas.extend(over_many.into_iter().map(|(cell, _)| cell));
+        }
         formulas.extend(zeros);
     }
     formulas

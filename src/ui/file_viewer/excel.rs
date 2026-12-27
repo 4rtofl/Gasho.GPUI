@@ -7,6 +7,7 @@
 //! colors, is not shown.
 
 mod number_format;
+mod rich_value;
 #[cfg(test)]
 mod tests;
 mod xls;
@@ -21,7 +22,7 @@ use calamine::{
 
 use self::number_format::{NumberFormat, built_in, serial};
 use super::formats::{Contents, text};
-use super::table::{Merged, Table, TableBuilder};
+use super::table::{Merged, Table, TableBuilder, column_name};
 
 const LOCKED: &str = "パスワードなどで保護されているので、開けません。";
 const BROKEN: &str = "ファイルを開けませんでした。壊れているか、Excel のファイルではありません。";
@@ -127,7 +128,7 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     };
     let mut book = Xlsx::new(Cursor::new(bytes)).map_err(why)?;
     let sheets = shown(book.sheets_metadata());
-    let (_, name) = sheets.get(sheet).ok_or(BROKEN)?;
+    let (place, name) = sheets.get(sheet).ok_or(BROKEN)?;
     let from_1904 = book.has_1904_epoch();
     let mut table = TableBuilder::new(merged(book.merge_cells_by_sheet_name(name).map_err(why)?));
     let mut cells = match book.worksheet_cells_reader(name) {
@@ -148,13 +149,19 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     let unformatted = NumberFormat::new("General");
     // There are cells without a value, and cells with a 0: formulas without a result, some of them.
     let (mut empty, mut zero) = (false, false);
+    let mut kept_apart = None;
     while let Some((cell, style)) = cells.next_cell_with_style_id().map_err(why)? {
         let format = formats.get(style).unwrap_or(&unformatted);
         let (row, column) = cell.get_position();
         // Not one whose result is a text without letters, as `=IF(A1="","",A1)` often has.
         empty |= cell.get_value().is_empty();
         zero |= is_zero(cell.get_value());
-        let (text, number) = shown_value(cell.get_value(), format, from_1904);
+        let (mut text, number) = shown_value(cell.get_value(), format, from_1904);
+        if matches!(cell.get_value(), DataRef::Error(CellErrorType::Value)) {
+            let kept_apart = kept_apart.get_or_insert_with(|| rich_value::read(bytes, *place));
+            let name = format!("{}{}", column_name(column as usize), row + 1);
+            text = kept_apart.remove(&name).unwrap_or(text);
+        }
         if !table.put(row as usize, column as usize, &text, number) {
             break;
         }
@@ -268,12 +275,17 @@ fn gannen_formats(bytes: &[u8]) -> HashSet<u32> {
 
 /// The part `name` of an xlsx, in XML, for what calamine does not tell of it: as much as what is looked for is within.
 fn part(bytes: &[u8], name: &str) -> String {
+    part_up_to(bytes, name, 1 << 20)
+}
+
+/// As [`part`], of its first `most` bytes.
+fn part_up_to(bytes: &[u8], name: &str, most: u64) -> String {
     let mut read = Vec::new();
     if let Ok(mut file) = zip::ZipArchive::new(Cursor::new(bytes))
         && let Ok(part) = file.by_name(name)
     {
         // What was read before an error is as good.
-        part.take(1 << 20).read_to_end(&mut read).ok();
+        part.take(most).read_to_end(&mut read).ok();
     }
     String::from_utf8_lossy(&read).into_owned()
 }
