@@ -1375,17 +1375,37 @@ fn what_a_path_goes_around_twice_is_a_hole() {
             r#"<a:moveTo><a:pt x="{near}" y="{near}"/></a:moveTo><a:lnTo><a:pt x="{far}" y="{near}"/></a:lnTo><a:lnTo><a:pt x="{far}" y="{far}"/></a:lnTo><a:lnTo><a:pt x="{near}" y="{far}"/></a:lnTo><a:close/>"#
         )
     };
-    let its = format!(
-        r#"<a:custGeom><a:avLst/><a:pathLst><a:path w="4" h="4">{}{}</a:path></a:pathLst></a:custGeom><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+    let form = format!(
+        r#"<a:custGeom><a:avLst/><a:pathLst><a:path w="4" h="4">{}{}</a:path></a:pathLst></a:custGeom>"#,
         square(0, 4),
         square(1, 3)
     );
+    let its = form.clone() + r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
     let [side, hole] = colors(with_geometry(&its), 1, [(120, 250), (250, 250)]);
     assert!(is_near(side, [255, 0, 0]) && hole == [255; 3], "{side:?} {hole:?}");
     // Its shadow, twenty points to the right, has one too.
     let shadow = r#"<a:effectLst><a:outerShdw blurRad="0" dist="254000" dir="0"><a:srgbClr val="00FF00"/></a:outerShdw></a:effectLst>"#;
     let [edge, hole] = colors(with_geometry(&(its + shadow)), 1, [(185, 250), (250, 250)]);
     assert!(is_near(edge, [0, 255, 0]) && hole == [255; 3], "{edge:?} {hole:?}");
+
+    // So has a picture that it is filled with, whether or not that can be seen through.
+    let red = written(&RgbImage::from_pixel(8, 8, Rgb([255, 0, 0])).into(), ImageFormat::Png);
+    for thin in ["", r#"<a:alphaModFix amt="50000"/>"#] {
+        let fill = format!(
+            r#"<a:blipFill><a:blip r:embed="of-picture">{thin}</a:blip><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#
+        );
+        let deck = changed(&with_geometry(&(form.clone() + &fill)), |package| {
+            let slide = "/ppt/slides/slide2.xml";
+            package.set_part("/ppt/media/image1.png", red.clone());
+            let id = related(package, slide, "image", "/ppt/media/image1.png");
+            put(package, slide, "of-picture", &id);
+        });
+        let [side, hole] = colors(deck, 1, [(120, 250), (250, 250)]);
+        assert!(
+            side[0] > 250 && side[1] < 140 && hole == [255; 3],
+            "{thin}: {side:?} {hole:?}"
+        );
+    }
 
     // Nor are two marks of a chart one path, or two bars: they may be over one another.
     let marked = r#"<c:order val="0"/><c:marker><c:symbol val="circle"/></c:marker>"#;
@@ -2547,30 +2567,48 @@ fn the_days_of_a_chart_are_counted_from_where_its_table_counts_them() {
 
 #[test]
 fn what_is_along_an_axis_of_days_is_by_its_day() {
-    let of_days = |kind: &str, days: [&str; 3]| {
+    let of_days = |days: [&str; 3]| {
         let series = series(0, [1, 3, 2])
             .replace("strRef>", "numRef>")
             .replace("strCache>", "numCache>")
             .replacen("<c:ptCount", "<c:formatCode>yyyy/m/d</c:formatCode><c:ptCount", 1);
         let names = ["東京", "大阪", "名古屋"].into_iter().zip(days);
-        let series = names.fold(series, |series, (name, day)| series.replace(name, day));
+        names.fold(series, |series, (name, day)| series.replace(name, day))
+    };
+    let drawn = |plots: &[(&str, &str)]| {
         let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+        let plots = plots
+            .iter()
+            .map(|(kind, series)| format!("<c:{kind}>{series}{on}</c:{kind}>"));
         let axes = axes(1, 2).replace("catAx>", "dateAx>");
-        rewritten(&with_chart(&format!("<c:{kind}>{series}{on}</c:{kind}>{axes}")))
+        rewritten(&with_chart(&(plots.collect::<String>() + &axes)))
+    };
+    let across = |drawn: &str| -> Vec<f64> {
+        let is_line = |its: &&str| its.matches("<a:lnTo>").count() == 2 && its.matches("<a:moveTo>").count() == 1;
+        let line = forms(drawn).find(is_line).unwrap();
+        let across = line.split(r#"<a:pt x=""#).skip(1);
+        across
+            .map(|its| its.split('"').next().unwrap().parse().unwrap())
+            .collect()
     };
     // A line goes from one day to the next, whatever order the table has them in.
-    let line = of_days("lineChart", ["46003", "46001", "46002"]);
-    let is_line = |its: &&str| its.matches("<a:lnTo>").count() == 2 && its.matches("<a:moveTo>").count() == 1;
-    let line = forms(&line).find(is_line).unwrap();
-    let across = line.split(r#"<a:pt x=""#).skip(1);
-    let across: Vec<f64> = across
-        .map(|its| its.split('"').next().unwrap().parse().unwrap())
-        .collect();
-    assert!(across.len() == 3 && across.is_sorted(), "{across:?}");
+    let line = drawn(&[("lineChart", &of_days(["46003", "46001", "46002"]))]);
+    let its = across(&line);
+    assert!(its.len() == 3 && its.is_sorted(), "{its:?}");
+    // One that does not tell its days is by those of the bars on the same axis.
+    let days = of_days(["46001", "46002", "46005"]);
+    let (before, after) = (days.find("<c:cat>").unwrap(), days.find("<c:val>").unwrap());
+    let without = [&days[..before], &days[after..]].concat();
+    let its = across(&drawn(&[("barChart", &days), ("lineChart", &without)]));
+    assert!(((its[1] - its[0]) * 4. - (its[2] - its[0])).abs() < 100., "{its:?}");
     // A bar is as wide as a day has room for, and not as the second between two of them has.
-    let bars = of_days("barChart", ["46001.5", "46001.50001", "46002"]);
+    let bars = drawn(&[("barChart", &of_days(["46001.5", "46001.50001", "46002"]))]);
     let is_bars = |its: &str| its.matches("<a:path ").count() == 3;
     assert!(forms(&bars).any(is_bars), "{bars}");
+    // Of two days next to one another, one is told, and so is one far from both.
+    let told = drawn(&[("barChart", &of_days(["46001", "46002", "46300"]))]);
+    let is_told = ["2025/12/10", "2025/12/11", "2026/10/5"].map(|day| told.contains(&format!("<a:t>{day}</a:t>")));
+    assert_eq!(is_told, [true, false, true]);
 }
 
 #[test]
