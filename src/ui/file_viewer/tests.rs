@@ -740,6 +740,10 @@ mod doc {
             ("Wingdings", 0xF0FC, "✓"),
             ("Wingdings", 0xF0E0, "→"),
             ("Wingdings", 0xF083, "③"),
+            ("Wingdings", 0xF080, "⓪"),
+            ("Wingdings", 0xF078, "☒"),
+            ("Wingdings", 0xF0F3, "↔"),
+            ("Wingdings 2", 0xF0D1, "✗"),
             ("Symbol", 0xF061, "α"),
             ("Symbol", 0xF0A3, "≤"),
             ("Wingdings 2", 0xF052, "☑"),
@@ -818,6 +822,19 @@ mod doc {
                 ..Section::default()
             });
             assert_eq!(said(&body(&document, true)), [drawn], "{text} of {font}");
+        }
+        // An envelope, which no other font has: Word has it from 97 on where the letter is not.
+        for before_97 in [true, false] {
+            let mut document = Document::default();
+            let mut properties = RunProperties::default();
+            properties.fonts.ascii = Some("Wingdings".into());
+            document.sections.push(Section {
+                blocks: vec![paragraph(vec![text_of(properties, "l* l")])],
+                ..Section::default()
+            });
+            let body = body(&document, before_97);
+            assert!(body.contains(r#"<w:sym w:font="Wingdings" w:char="F02A"/>"#), "{body}");
+            assert_eq!(said(&body), ["● ●"]);
         }
         // No number, but what is written in its place.
         let body = listed(
@@ -991,50 +1008,82 @@ fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
     let within = folder.join("truetype");
     std::fs::create_dir_all(&within).unwrap();
     let folders = [folder.join("none"), folder.clone()];
-    let families = || -> Vec<String> {
-        let fonts = super::office::last_resort(&folders);
+    let families = |embedded: &[String]| -> Vec<String> {
+        let fonts = super::office::last_resort(&folders, embedded);
         fonts.iter().map(|font| family_of(font)).collect()
     };
     let all = [
         // Regular and bold.
         "Arial Unicode MS",
         "Arial Unicode MS",
+        // For ☐, ☑ and ☒.
+        "Noto Sans Symbols 2",
         "Symbol",
         "Wingdings",
         "Wingdings 2",
         "Wingdings 3",
         "Webdings",
     ];
-    assert_eq!(families(), all);
-    for (file, family) in [
-        ("Arial Unicode.ttf", "Arial Unicode MS"),
-        ("ARIALUNI.TTF", "Arial Unicode MS"),
-        ("Symbol.ttf", "Symbol"),
-        ("Wingdings.ttf", "Wingdings"),
-        ("wingding.ttf", "Wingdings"),
-        ("Wingdings 2.ttf", "Wingdings 2"),
-        ("WINGDNG2.TTF", "Wingdings 2"),
-        ("WINGDNG3.TTF", "Wingdings 3"),
-        ("webdings.ttf", "Webdings"),
+    assert_eq!(families(&[]), all);
+    let without = |taken: &[&str]| -> Vec<&str> { all.into_iter().filter(|family| !taken.contains(family)).collect() };
+    for (file, taken) in [
+        ("Arial Unicode.ttf", &["Arial Unicode MS", "Noto Sans Symbols 2"][..]),
+        ("ARIALUNI.TTF", &["Arial Unicode MS", "Noto Sans Symbols 2"]),
+        ("seguisym.ttf", &["Noto Sans Symbols 2"]),
+        ("NotoSansSymbols2-Regular.ttf", &["Noto Sans Symbols 2"]),
+        ("DejaVuSans.ttf", &["Noto Sans Symbols 2"]),
+        ("Symbol.ttf", &["Symbol"]),
+        ("Wingdings.ttf", &["Wingdings"]),
+        ("wingding.ttf", &["Wingdings"]),
+        ("Wingdings 2.ttf", &["Wingdings 2"]),
+        ("WINGDNG2.TTF", &["Wingdings 2"]),
+        ("WINGDNG3.TTF", &["Wingdings 3"]),
+        ("webdings.ttf", &["Webdings"]),
     ] {
         for folder in [&folder, &within] {
             std::fs::write(folder.join(file), "").unwrap();
-            let others: Vec<&str> = all.into_iter().filter(|other| *other != family).collect();
-            assert_eq!(families(), others, "{file}");
+            assert_eq!(families(&[]), without(taken), "{file}");
             std::fs::remove_file(folder.join(file)).unwrap();
         }
     }
+    // Those that the file has in it, which docxide-pdf takes after them.
+    let embedded = ["Wingdings".to_owned(), "webdings".to_owned()];
+    assert_eq!(families(&embedded), without(&["Wingdings", "Webdings"]));
     std::fs::remove_dir_all(&folder).unwrap();
-    // Apple's own Symbol has none where Word looks for them.
-    let fonts = super::office::last_resort(&["/System/Library/Fonts".into()]);
+    // Apple's own Symbol has none where Word looks for them, and docxide-pdf takes it before the one in the file.
+    let fonts = super::office::last_resort(&["/System/Library/Fonts".into()], &["Symbol".to_owned()]);
     assert!(fonts.iter().any(|font| family_of(font) == "Symbol"));
+}
+
+#[test]
+fn the_fonts_in_a_docx_are_told_by_their_names() {
+    use std::io::{Cursor, Write as _};
+
+    let docx = |fonts: &str| {
+        let mut file = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        file.start_file("word/fontTable.xml", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        write!(
+            file,
+            r#"<?xml version="1.0"?><w:fonts xmlns:w="a" xmlns:r="b">{fonts}</w:fonts>"#
+        )
+        .unwrap();
+        file.finish().unwrap().into_inner()
+    };
+    let fonts = docx(
+        r#"<w:font w:name="Arial"><w:family w:val="swiss"/></w:font><w:font w:name="Wingdings"><w:charset w:val="02"/>
+        <w:embedRegular r:id="rId1" w:fontKey="{0}"/></w:font><w:font w:name="Symbol"/>"#,
+    );
+    assert_eq!(super::word::embedded(&fonts), ["Wingdings"]);
+    assert!(super::word::embedded(&docx("")).is_empty());
+    assert!(super::word::embedded(b"no zip").is_empty());
 }
 
 // docxide-pdf would take the letter at the same place of another font.
 #[test]
 fn the_app_s_font_has_its_symbols_where_a_font_of_symbols_has_them() {
     let own = ttf_parser::Face::parse(GEN_INTERFACE_JP_FILES[0], 0).unwrap();
-    let fonts = super::office::last_resort(&[]);
+    let fonts = super::office::last_resort(&[], &[]);
     for (family, place, drawn) in [
         ("Symbol", '\u{F061}', 'α'),
         ("Symbol", 'a', 'α'),
@@ -1045,7 +1094,14 @@ fn the_app_s_font_has_its_symbols_where_a_font_of_symbols_has_them() {
         // The app's font has no ☑, and □ would be one that is not checked.
         ("Wingdings", '\u{F0FE}', '✓'),
         ("Wingdings 2", '\u{F052}', '✓'),
+        // The boxes that go with an empty one, F06F and F0A3.
+        ("Wingdings", '\u{F078}', '✗'),
+        ("Wingdings 2", '\u{F0A8}', '▣'),
         ("Wingdings 2", '\u{F0A3}', '□'),
+        // As they are typed, for a machine that has no font with them.
+        ("Noto Sans Symbols 2", '☐', '□'),
+        ("Noto Sans Symbols 2", '☑', '✓'),
+        ("Noto Sans Symbols 2", '☒', '✗'),
         ("Wingdings 3", '\u{F07D}', '▶'),
         ("Webdings", '\u{F061}', '✓'),
         // What Word writes for `:)`.
