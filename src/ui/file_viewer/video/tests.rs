@@ -2936,6 +2936,21 @@ mod window {
         assert!(end < 2., "{end}");
     }
 
+    // It is over all of the screen, and not over what is behind the video, which is no larger than before.
+    #[test]
+    fn the_command_palette_opens_in_the_middle_of_the_whole_screen_over_a_video() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        click(&root, cx, "player-full-screen");
+        resized(&root, cx, 1800., 1300.);
+        assert!(drawn(cx, "file-viewer-full"));
+        cx.simulate_keystrokes("ctrl-k");
+        redraw(&root, cx);
+        let palette = cx.debug_bounds("palette-frame").expect("it is open").center().x;
+        assert!((palette - px(900.)).abs() < px(2.), "{palette:?}");
+    }
+
     // The first press takes the button from under the second, which the OS may not say is one.
     #[test]
     fn a_double_click_on_the_button_of_the_full_screen_does_not_pause_the_video() {
