@@ -182,6 +182,31 @@ fn heard(sound: &[i16], from: usize, count: usize) -> (usize, u16) {
     (waves, left.iter().map(|side| side.unsigned_abs()).max().unwrap())
 }
 
+// As AVFoundation writes one whose first part, which has tracks of its own, was taken out: they take no time, and tell no
+// edit.
+#[test]
+fn a_track_all_of_which_was_taken_out_is_not_played() {
+    let mut video = TRACKS.to_vec();
+    let places = |name: &[u8]| -> Vec<usize> {
+        (TRACKS.windows(4).enumerate())
+            .filter(|(_, four)| *four == name)
+            .map(|(at, _)| at)
+            .collect()
+    };
+    let (headers, edits) = (places(b"tkhd"), places(b"edts"));
+    for (header, edit) in headers.iter().zip(&edits).take(2) {
+        video[header + 24..header + 28].fill(0);
+        video[*edit..edit + 4].copy_from_slice(b"free");
+    }
+    let (mut reading, facts) = read(&video).unwrap();
+    let picture = reading.picture(Some(0.), 0., WITHIN).unwrap().expect("a picture");
+    let size = picture.image.size(0);
+    assert_eq!((color(&picture), size.width.0, size.height.0), ("blue", 120, 240));
+    let rate = facts.rate.expect("it has a sound") as usize;
+    let (waves, _) = heard(&reading.sound(0).unwrap(), rate / 2 + rate / 20, rate * 2 / 5);
+    assert!((174..=178).contains(&waves), "{waves} waves");
+}
+
 // It tells that its colors are those of BT.601 under the name BT.470BG has: a picture as large as this one was taken for
 // one of BT.709, and its green was darker.
 #[test]
@@ -1002,37 +1027,48 @@ fn a_video_that_shows_nothing_more_is_given_up_long_before_its_end() {
     }
 }
 
-/// Pictures cut out of a video: some shown before the first are coded after it, and need others that were cut off. What
-/// decodes them shows nothing more once it is given one of those, as VideoToolbox.
-#[derive(Default)]
-struct Cut {
+/// Pictures some of which are coded after one that needs no other and shown before it: those need others coded before that
+/// one. What decodes them shows nothing more once it is given one that needs what it was not given or could not decode, as
+/// VideoToolbox.
+#[derive(Clone)]
+struct Open {
+    /// When each is shown, as they are coded, and those that need no other.
+    shown: &'static [f64],
+    keys: &'static [f64],
+    /// The one that cannot be decoded.
+    broken: f64,
     taken: usize,
+    /// The last that needs no other, and whether all before it were decoded.
+    key: f64,
+    whole: bool,
     lost: bool,
 }
 
-impl Samples for Cut {
+impl Samples for Open {
     fn go_to(&mut self, _: usize, _: f64) -> Result<(), String> {
         self.taken = 0;
         Ok(())
     }
 
     fn next(&mut self) -> Option<Sample> {
-        let shown = [3., 1., 2., 6., 4., 5.];
-        let at = *shown.get(self.taken)?;
+        let at = *self.shown.get(self.taken)?;
         self.taken += 1;
         Some(Sample {
             data: Vec::new(),
             at,
-            settled: shown[self.taken..].iter().copied().fold(f64::INFINITY, f64::min),
-            key: self.taken == 1,
+            settled: self.shown[self.taken..].iter().copied().fold(f64::INFINITY, f64::min),
+            key: self.keys.contains(&at),
             way: 0,
         })
     }
 }
 
-impl Decoder for Cut {
+impl Decoder for Open {
     fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
-        self.lost |= sample.at < 3.;
+        if sample.key {
+            (self.key, self.whole, self.lost) = (sample.at, !self.lost, false);
+        }
+        self.lost |= sample.at == self.broken || (sample.at < self.key && !self.whole);
         if !self.lost {
             decoded.push(Decoded {
                 at: sample.at,
@@ -1052,13 +1088,34 @@ impl Decoder for Cut {
 }
 
 #[test]
-fn a_video_cut_where_a_picture_needs_those_before_it_shows_all_the_others() {
-    let mut pictures = Pictures::new(Box::<Cut>::default(), Box::<Cut>::default(), vec![Part::whole(0.)]);
-    let mut shown = vec![pictures.at(0.).unwrap().expect("a picture").at];
-    while let Some(picture) = pictures.next(0.).unwrap() {
-        shown.push(picture.at);
+fn a_picture_that_needs_those_that_are_not_there_keeps_no_other_from_being_shown() {
+    let cut = Open {
+        shown: &[3., 1., 2., 6., 4., 5.],
+        keys: &[3.],
+        broken: f64::NAN,
+        taken: 0,
+        key: 0.,
+        whole: false,
+        // What is before its first was cut off.
+        lost: true,
+    };
+    let broken = Open {
+        shown: &[0., 1., 2., 5., 3., 4., 6., 9., 7., 8., 10.],
+        keys: &[0., 5., 9.],
+        broken: 2.,
+        ..cut.clone()
+    };
+    for (coded, told) in [
+        (cut, &[3., 4., 5., 6.][..]),
+        (broken, &[0., 1., 5., 6., 7., 8., 9., 10.]),
+    ] {
+        let mut pictures = Pictures::new(Box::new(coded.clone()), Box::new(coded), vec![Part::whole(0.)]);
+        let mut shown = vec![pictures.at(0.).unwrap().expect("a picture").at];
+        while let Some(picture) = pictures.next(0.).unwrap() {
+            shown.push(picture.at);
+        }
+        assert_eq!(shown, told);
     }
-    assert_eq!(shown, [3., 4., 5., 6.]);
 }
 
 /// A window as macOS has it: it is the whole screen from when it starts to go there until it is back, takes a second each
@@ -1211,7 +1268,7 @@ mod window {
 
     use gasho_gpui::state::TranscriptEntry;
     use gpui::{
-        Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+        Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Task, TestAppContext,
         VisualTestContext, point, px, size,
     };
     use serde_json::json;
@@ -1219,7 +1276,7 @@ mod window {
     use super::super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::super::test_hub::{Reply, Request, Server};
     use super::super::super::super::tests::hub_event;
-    use super::super::super::super::{Root, Route, window_controls};
+    use super::super::super::super::{Loading, Root, Route, window_controls};
     use super::super::super::output::DEVICE;
     use super::super::super::playback::{Shared, lock};
     use super::super::super::reader::Failure;
@@ -1227,7 +1284,7 @@ mod window {
         PLAYED, click, close, device, drawn, hear, no_text, redraw, said, sent, stopped, window,
     };
     use super::super::reading::APART;
-    use super::super::{LOOK, STILL, TWICE, h264};
+    use super::super::{LOOK, SLOW, STILL, TWICE, h264};
     use super::*;
 
     /// A gasho-hub whose `/media/` has `video` at any path that ends as `name`, `size` bytes in all, and gives as much
@@ -1624,6 +1681,56 @@ mod window {
         assert!(drawn(cx, "sent-video 0:03"));
     }
 
+    // It takes less room as the file it stays than while it is read: here one of an older page, which comes above.
+    #[test]
+    fn a_video_that_is_not_played_does_not_move_what_is_read_under_it() {
+        let hub = hub("a.mp4", vec![1; 100], 100);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, _| {
+            let detail = root.detail_mut().expect("the session is open");
+            detail.loading = Some(Loading::Older);
+            let transcript = &mut detail.transcript;
+            transcript.entries = (1..80)
+                .map(|i| {
+                    let text = json!({"type": "text", "text": format!("{i}")});
+                    json!({"uuid": format!("t{i}"), "role": "user", "blocks": [text]})
+                })
+                .map(|entry| serde_json::from_value(entry).expect("an entry"))
+                .collect();
+            (transcript.start, transcript.total, transcript.loaded) = (1, 80, true);
+            transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        root.update(cx, |root, _| {
+            let scroll = &root.detail_mut().unwrap().scroll;
+            scroll.set_offset(point(px(0.), px(-1000.)));
+        });
+        redraw(&root, cx);
+        // How far the end of the conversation is from that of what is seen.
+        let to_end = |cx: &mut VisualTestContext| {
+            root.update(cx, |root, _| {
+                let scroll = &root.detail_mut().unwrap().scroll;
+                f32::from(scroll.max_offset().y + scroll.offset().y)
+            })
+        };
+        let before = to_end(cx);
+        assert!(before > 400., "{before}");
+        let page = hub_event(json!({
+            "type": "transcript.page", "machine": "m1", "sessionId": "s1", "start": 0, "total": 80,
+            "entries": [{"uuid": "v", "role": "assistant", "blocks": [{
+                "type": "tool_use", "name": "SendUserFile",
+                "sent": {"files": [{"path": "/repo/a.mp4", "kind": "video"}]}
+            }]}]
+        }));
+        root.update(cx, |root, cx| root.ws_event(page, cx));
+        cx.run_until_parked();
+        redraw(&root, cx);
+        assert!(drawn(cx, "sent-file-chip"));
+        let after = to_end(cx);
+        assert!((after - before).abs() < 2., "{before}, then {after}");
+    }
+
     #[test]
     fn the_last_video_of_a_conversation_is_read_first() {
         let hub = hub("webm", OPUS.to_vec(), OPUS.len() as u64);
@@ -1700,6 +1807,58 @@ mod window {
         assert!(drawn(cx, "player-time 0:01 / 0:03"));
         assert!(hear(&root, cx, 1.) > 0.05);
         assert_eq!(shown(&root, cx), "blue");
+    }
+
+    // Paused, it was gone to without its picture, under why it failed.
+    #[test]
+    fn a_video_that_could_not_be_read_on_is_read_again_where_it_is_gone_to() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        for (key, picture) in [(None, "blue"), (Some("left"), "red")] {
+            root.update(cx, |root, cx| {
+                let pane = root.viewed_video().unwrap();
+                let (stop, gone) = (pane.stop.clone(), pane.gone);
+                pane.reading = None;
+                root.viewed_video_worked(&stop, gone, Err("つながりません。".into()), cx);
+            });
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-video-said つながりません。"));
+            match key {
+                Some(key) => cx.simulate_keystrokes(key),
+                None => press_line(&root, cx, 0.9),
+            }
+            redraw(&root, cx);
+            assert!(!drawn(cx, "file-viewer-video-said つながりません。"), "{key:?}");
+            assert_eq!(shown(&root, cx), picture);
+            assert!(stopped(), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn a_paused_video_says_that_it_reads_the_picture_it_was_gone_to() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        click(&root, cx, "player-play");
+        assert!(stopped());
+        // What reads it is at work on something else.
+        root.update(cx, |root, _| {
+            root.viewed_video().unwrap().working = Some(Task::ready(()));
+        });
+        press_line(&root, cx, 0.9);
+        assert!(!drawn(cx, "file-viewer-video-waits"));
+        cx.executor().advance_clock(SLOW);
+        cx.run_until_parked();
+        assert!(drawn(cx, "file-viewer-video-waits"));
+        root.update(cx, |root, cx| {
+            root.viewed_video().unwrap().working = None;
+            root.go_on_with_viewed_video(cx);
+        });
+        cx.run_until_parked();
+        assert!(!drawn(cx, "file-viewer-video-waits"));
+        assert_eq!(shown(&root, cx), "blue");
+        assert!(stopped());
     }
 
     // Its process is ended while it plays: it was opened.
@@ -1884,7 +2043,9 @@ mod window {
         click(&root, cx, "player-play");
         assert!(stopped());
         cx.update(|window, _| window.toggle_fullscreen());
-        settle(&root, cx);
+        // Without [`settle`], which has all drawn again.
+        cx.executor().advance_clock(LOOK * 3);
+        cx.run_until_parked();
         assert!(!drawn(cx, "file-viewer-full") && drawn(cx, "file-viewer-close"));
 
         // It takes the whole screen again, also before the window is put back, and keeps it.
