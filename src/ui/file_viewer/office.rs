@@ -69,7 +69,7 @@ const SYMBOLS: [(&str, &[&str]); 5] = [
     ("Webdings", &["webdings.ttf"]),
 ];
 
-/// One of the families that docxide-pdf looks for a ☐ in, where the font of the text has none.
+/// One of the families that docxide-pdf looks for a ☐ in, and for any other symbol, where the font of the text has none.
 const BOXES: &str = "Noto Sans Symbols 2";
 /// The files of all of those families, in small letters: every machine has one or another, but a Linux with few fonts.
 const BOXES_FILES: &[&str] = &[
@@ -81,14 +81,18 @@ const BOXES_FILES: &[&str] = &[
     "dejavusans.ttf",
 ];
 
+/// What the app's own font has not, in their order, of those that [`in_unicode`] tells, and ≒, which is typed in Japanese.
+const LACKED: &str = "ℑ℘ℜ⇑⇓∗∼≒⋅☐☑☒☹☺➢";
+
 /// The font of that name that macOS brings has its symbols at their places in Unicode alone, and docxide-pdf looks for
 /// them where Word's has them: it finds few, and some are other ones.
 const APPLES_SYMBOL: &str = "/System/Library/Fonts/Symbol.ttf";
 
 /// The app's own font under the names of those that docxide-pdf looks for and the machine does not have in `folders`.
 /// It is taken before the machine's own, which have more characters, as ☑ and those of Thai, and before `embedded`,
-/// those in the file itself. As [`LAST_RESORT`] it draws Japanese where there is no other font for it; as [`BOXES`], a ☐,
-/// in whose place there would be what looks as ☒; as one of [`SYMBOLS`], what docxide-pdf would draw a letter for.
+/// those in the file itself. As [`LAST_RESORT`] it draws Japanese where there is no other font for it; as [`BOXES`],
+/// [`LACKED`], in whose place there would be what looks as ☒; as one of [`SYMBOLS`], what docxide-pdf would draw a letter
+/// for.
 pub(super) fn last_resort(folders: &[PathBuf], embedded: &[String]) -> Vec<Vec<u8>> {
     let files = files_in(folders);
     let lacks = |names: &[&str]| !names.iter().any(|name| files.contains(*name));
@@ -100,7 +104,7 @@ pub(super) fn last_resort(folders: &[PathBuf], embedded: &[String]) -> Vec<Vec<u
         fonts.push(with_characters(
             BOXES,
             false,
-            ['☐', '☑', '☒'].map(|its| (u32::from(its), its)),
+            LACKED.chars().map(|its| (u32::from(its), its)),
         ));
     }
     // The one in the file is taken for what is as bold and as slanted alone, and it is mostly a regular one: the app's is
@@ -159,6 +163,7 @@ fn with_characters(family: &str, bold: bool, characters: impl IntoIterator<Item 
             '∗' => '*',
             '⋅' => '·',
             '∼' => '~',
+            '≒' => '≈',
             _ => known,
         };
         // What it draws of itself for one it has not is as ☒.

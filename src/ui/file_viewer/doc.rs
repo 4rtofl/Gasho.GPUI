@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
 use std::mem;
 
-use docboss_cfb::codepage::{decode, encode_char};
+use docboss_cfb::codepage::{decode, encode_char, is_single_byte};
 use docboss_model::{
     Block, Break, Document, Drawing, Inline, Level, NumberFormat, NumberingRef, Paragraph, RevisionKind, Run,
     RunContent, RunProperties, SectionBreak, Table, TableRow, VerticalAlign, VerticalMerge, linear_text, number_label,
@@ -55,8 +55,7 @@ pub(super) fn docx(body: &str) -> ZipResult<Vec<u8>> {
     Ok(file.finish()?.into_inner())
 }
 
-/// What the body of the docx of `document` has, whose text is in `code_page` if it is of a Word before 97 (in another
-/// language than Japanese).
+/// What the body of the docx of `document` has, whose text is in `code_page` if it is of a Word before 97.
 pub(super) fn body(document: &Document, code_page: Option<u32>) -> String {
     let mut body = Body {
         document,
@@ -93,7 +92,7 @@ struct Body<'a> {
     breaks_page: bool,
     /// Whether it is in a cell of a table, where docxide-pdf ends none.
     in_cell: bool,
-    /// What the text of the doc is in, if it is of a Word before 97, which has no Japanese.
+    /// What the text of the doc is in, if it is of a Word before 97.
     code_page: Option<u32>,
     /// The `<w:rPr>` of a field that has no result, which is told of its code alone.
     look: String,
@@ -150,7 +149,8 @@ impl<'a> Body<'a> {
                 r#"<w:ind w:left="{left}" w:hanging="{LEVEL}"/></w:pPr><w:r>{}"#,
                 look(&its)
             );
-            self.text_in(&label, its.fonts.ascii.as_deref());
+            // docboss-doc has a • of its own for a bullet that the doc has no character of, whatever the font.
+            self.text_in(&label, its.fonts.ascii.as_deref().filter(|_| label != "•"));
             self.xml += "<w:tab/></w:r>";
         } else {
             self.xml += "</w:pPr>";
@@ -199,7 +199,8 @@ impl<'a> Body<'a> {
             None => level.text.clone(),
         };
         if level.format == NumberFormat::Bullet {
-            return Some((level, text));
+            // Of one of two bytes docboss-doc has the first alone.
+            return Some((level, text.replace(char::REPLACEMENT_CHARACTER, "•")));
         }
         let mut label = String::new();
         let mut characters = text.chars().peekable();
@@ -310,10 +311,11 @@ impl<'a> Body<'a> {
     /// `text`, which is in the font `font`: one of symbols, as Wingdings, has them at characters of its own, and before
     /// Word 97 at the places of letters.
     fn text_in(&mut self, text: &str, font: Option<&str>) {
+        let has_japanese = !self.code_page.is_some_and(is_single_byte);
         let mut said = String::new();
         for character in text.chars() {
             // A space in any font, and what is typed in Japanese, which is in another font of the same text.
-            let typed = character == '\u{A0}' || self.code_page.is_none() && "§¨°±´¶×÷".contains(character);
+            let typed = character == '\u{A0}' || has_japanese && "§¨°±´¶×÷".contains(character);
             let its = font.filter(|_| !typed);
             let place = self
                 .code_page
@@ -461,9 +463,10 @@ fn columns(table: &Table, width: i32) -> Vec<i32> {
 /// The `<w:rPr>` of what is kept of the look of a text of `properties`.
 fn look(properties: &RunProperties) -> String {
     let mut look = String::from("<w:rPr>");
-    // A text from right to left has a weight and a size of its own (`Cs`).
-    let (bold, size, its) = if properties.right_to_left == Some(true) {
-        look += "<w:rtl/>";
+    // Word has a weight and a size apart (`Cs`) for a text from right to left, and for one of Thai and the like.
+    let from_right = properties.right_to_left == Some(true);
+    let (bold, size, its) = if from_right || properties.complex_script == Some(true) {
+        look += if from_right { "<w:rtl/>" } else { "<w:cs/>" };
         let size = properties.size_complex.or(properties.size);
         (properties.bold_complex == Some(true), size, "Cs")
     } else {
@@ -499,17 +502,16 @@ fn byte(code_page: u32, character: char) -> u32 {
 /// `text` of a level of a list in the font `font`, in a doc of a Word before 97, for [`Body::text_in`] to write:
 /// docboss-doc has each byte of it for a character, and has read none as in `code_page`.
 fn read(text: &str, font: Option<&str>, code_page: u32) -> String {
-    let of_symbols = font.is_some_and(is_of_symbols);
-    let mut read = String::new();
-    for character in text.chars() {
-        match u8::try_from(character) {
-            // Where Word has it from 97 on.
-            Ok(byte @ (0x21..=0x9F | 0xA1..)) if of_symbols => read.extend(char::from_u32(0xF000 + u32::from(byte))),
-            Ok(byte) => read += &decode(code_page, &[byte]).0,
-            Err(_) => read.push(character),
-        }
+    // Where Word has it from 97 on.
+    let symbol = |character: char| match character {
+        '\u{21}'..='\u{9F}' | '\u{A1}'..='\u{FF}' => char::from_u32(0xF000 + u32::from(character)),
+        _ => Some(character),
+    };
+    if font.is_some_and(is_of_symbols) {
+        return text.chars().filter_map(symbol).collect();
     }
-    read
+    let bytes: Result<Vec<u8>, _> = text.chars().map(u8::try_from).collect();
+    bytes.map_or(text.into(), |bytes| decode(code_page, &bytes).0)
 }
 
 /// Whether any of `inlines` was deleted while its changes were tracked.

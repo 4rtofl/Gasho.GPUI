@@ -65,18 +65,21 @@ pub(super) fn pdf_of_doc(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         _ => BROKEN,
     })?;
     let language = number(6).filter(|_| before_97);
-    let code_page = language.and_then(|language| code_page(language, &document));
+    let code_page = language.map(|language| code_page(language, &document));
     let docx = doc::docx(&body_of(&document, code_page)?).map_err(|_| BROKEN)?;
     converted(&docx, Some(office::own_font(office::OWN)))
 }
 
 /// What docboss-doc has read the text of `document` in, which is of a Word before 97 and in `language` (an LCID): it takes
-/// the same, and says so only where it guesses. `None` for Chinese, Japanese and Korean, which have two bytes for a
-/// character.
-pub(super) fn code_page(language: u16, document: &Document) -> Option<u32> {
+/// the same, and says so only where it guesses.
+pub(super) fn code_page(language: u16, document: &Document) -> u32 {
     let guessed = |said: &str| said.contains("guessed from its bytes");
-    Some(match language & 0x03FF {
-        0x04 | 0x11 | 0x12 => return None,
+    match language & 0x03FF {
+        0x11 => 932,
+        // Of China, and of Taiwan and Hong Kong.
+        0x04 if language == 0x0804 => 936,
+        0x04 => 950,
+        0x12 => 949,
         0x05 | 0x0E | 0x15 | 0x18 | 0x1A | 0x1B | 0x1C | 0x24 => 1250,
         0x02 | 0x19 | 0x22 | 0x23 | 0x2F => 1251,
         0x08 => 1253,
@@ -89,7 +92,7 @@ pub(super) fn code_page(language: u16, document: &Document) -> Option<u32> {
         // A text that is told to be in another language, and looks to be in Russian.
         _ if document.diagnostics.iter().any(|said| guessed(&said.message)) => 1251,
         _ => 1252,
-    })
+    }
 }
 
 /// The body of the docx of what is in `document`, whose text is in `code_page` if it is of a Word before 97, or why it is
