@@ -619,14 +619,16 @@ impl Root {
 /// The button that ends the shell, while one is open.
 fn end_button(open: bool, cx: &Context<Root>) -> Option<impl IntoElement + use<>> {
     open.then(|| {
-        quiet_button("terminal-end", i18n::text("files-terminal-end"), true).on_click(cx.listener(|root, _, _, cx| {
-            if let Some(terminal) = (root.terminal.as_ref()).and_then(|panel| panel.read(cx).terminal.id()) {
-                root.send_terminal(&ClientToHub::TerminalEnd {
-                    terminal: terminal.into(),
-                })
-                .ok();
-            }
-        }))
+        quiet_button("terminal-end", i18n::text("files-terminal-end"), true)
+            .debug_selector(|| "terminal-end".into())
+            .on_click(cx.listener(|root, _, _, cx| {
+                if let Some(terminal) = (root.terminal.as_ref()).and_then(|panel| panel.read(cx).terminal.id()) {
+                    root.send_terminal(&ClientToHub::TerminalEnd {
+                        terminal: terminal.into(),
+                    })
+                    .ok();
+                }
+            }))
     })
 }
 

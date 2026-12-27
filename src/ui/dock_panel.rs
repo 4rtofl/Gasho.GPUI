@@ -789,6 +789,9 @@ fn session_not_found(received: bool, machine: Option<&str>) -> String {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;

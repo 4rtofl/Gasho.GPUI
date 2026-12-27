@@ -204,7 +204,7 @@ pub(super) struct Parts {
     plugin_detail: Entity<Part>,
     /// The panel beside the conversation while the window is wide (the files, the Git graph, the terminal): over the
     /// conversation, when the window leaves too little room for both.
-    dock: Entity<Part>,
+    pub(super) dock: Entity<Part>,
     dock_spot: Spot,
     /// The room [`Root`] last laid the panel out in.
     dock_room: Cell<f32>,

@@ -862,7 +862,7 @@ impl Root {
         }
     }
 
-    fn start_panel_creation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_panel_creation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| TextInput::new(false, "", "memo.md", cx));
         let submitted = cx.subscribe(&input, |this, _, event, cx| match event {
             InputEvent::Submit => this.create_panel_file(cx),
@@ -1153,7 +1153,7 @@ impl Root {
         cx.notify();
     }
 
-    fn toggle_file_wrap(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_file_wrap(&mut self, cx: &mut Context<Self>) {
         self.files.wrap = !self.files.wrap;
         // The lines are pieces of other sizes now: what was picked of them is let go.
         self.files.pick.ends = None;
@@ -1390,6 +1390,7 @@ fn file_actions(files: &Files, online: bool, layer: &Slots, cx: &Context<Root>) 
             // hover:opacity-90")`, whose border still takes `border-hover` under the pointer; one that cannot be
             // pressed stays at half (`disabled:opacity-50`, which Tailwind puts after `hover:`).
             panel_button("save-panel-file", can_save)
+                .debug_selector(|| "save-panel-file".into())
                 .border_color(gpui::transparent_black())
                 .bg(PRIMARY())
                 .font_weight(FontWeight::MEDIUM)

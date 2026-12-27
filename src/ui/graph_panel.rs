@@ -137,7 +137,7 @@ impl GraphPanel {
 }
 
 impl Root {
-    fn toggle_graph_branches(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_graph_branches(&mut self, cx: &mut Context<Self>) {
         self.graph.branches_open = !self.graph.branches_open;
         let folded = !self.graph.branches_open;
         if let Err(e) = self.save_config(|saved| saved.panel_flags.branches_folded = folded) {
