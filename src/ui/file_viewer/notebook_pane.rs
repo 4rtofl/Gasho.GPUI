@@ -32,6 +32,7 @@ use gpui::{
 use super::super::conversation_pick::TextPicks;
 use super::super::detail::markdown_body_among;
 use super::super::files_panel::{LINE_HEIGHT, Lines, TEXT_SIZE, follow_pick, sideways};
+use super::super::focus_ring::watch_pointer;
 use super::super::fonts::is_cjk;
 use super::super::lazy_rows::lazy_rows;
 use super::super::pick_text::Pick;
@@ -905,7 +906,8 @@ impl Render for NotebookPane {
         );
         // As gpui takes a wheel's lines.
         let line_height = window.line_height();
-        div()
+        // The panel over the conversation keeps the mouse from the window's own.
+        watch_pointer(div())
             .debug_selector(|| "notebook".into())
             .flex_initial()
             .min_h_0()
