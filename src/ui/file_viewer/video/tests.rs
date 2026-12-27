@@ -538,6 +538,27 @@ fn a_video_whose_end_is_missing_shows_its_last_picture_there() {
     assert!(reading.sound(0).is_ok());
 }
 
+// The same, of one that is put together of others, none of the last of which is there. It was said to be broken.
+#[test]
+fn a_video_whose_last_part_is_missing_shows_the_picture_before_it_there() {
+    let mut video = TRACKS.to_vec();
+    let of_kind = |kind: &[u8; 4]| -> Vec<usize> {
+        let kinds = TRACKS.windows(4).enumerate();
+        kinds.filter(|(_, four)| four == kind).map(|(at, _)| at).collect()
+    };
+    // The green is taken out.
+    let edits = of_kind(b"elst")[0] + 8;
+    assert_eq!(video[edits..edits + 4], [0, 0, 0, 3]);
+    video[edits + 3] = 2;
+    // The blue is past the end of the file.
+    let blue = of_kind(b"stco")[2] + 12;
+    video[blue..blue + 4].copy_from_slice(&(TRACKS.len() as u32).to_be_bytes());
+    let (mut reading, _) = read(&video).unwrap();
+    let picture = reading.picture(Some(1.55), 0., WITHIN).unwrap().expect("a picture");
+    assert!(near(picture.at, 0.9) && color(&picture) == "red", "{}", picture.at);
+    assert!(reading.picture(None, 0., WITHIN).unwrap().is_none());
+}
+
 // It was all read before it played: what tells of each fragment is before it.
 #[test]
 fn a_video_in_fragments_is_played_long_before_it_is_all_read() {
@@ -1380,8 +1401,8 @@ mod window {
 
     use gasho_gpui::state::TranscriptEntry;
     use gpui::{
-        Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, ScrollHandle,
-        Task, TestAppContext, VisualTestContext, point, px, size,
+        Context, Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
+        ScrollHandle, Task, TestAppContext, VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
@@ -1960,17 +1981,34 @@ mod window {
         assert!(end < 2., "{end}");
     }
 
-    /// The working server is away, or `connected` again: its videos are but files meanwhile.
-    fn connects(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool) {
-        root.update(cx, |root, cx| {
-            let Screen::Connected(live) = &mut root.screen else {
-                unreachable!("the tests' window is connected")
-            };
-            live.machines.list[0].connected = connected;
-            if connected {
-                root.read_failed_media_again(cx);
+    /// A gasho-hub whose `/media/` has a video at any path that ends as one, but not at `a.webm` while that is `away`.
+    fn webms_but_a(away: Arc<AtomicBool>) -> Server {
+        Server::start(move |request| {
+            if request.path.ends_with("a.webm") && away.load(Ordering::Relaxed) {
+                return Reply {
+                    status: 502,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                };
             }
-        });
+            answered(request, ".webm", OPUS, OPUS.len() as u64)
+        })
+    }
+
+    /// The working server is away, or `connected` again: its videos are but files meanwhile.
+    fn connect(root: &mut Root, cx: &mut Context<Root>, connected: bool) {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list[0].connected = connected;
+        if connected {
+            root.read_failed_media_again(cx);
+        }
+    }
+
+    /// The same, drawn.
+    fn connects(root: &Entity<Root>, cx: &mut VisualTestContext, connected: bool) {
+        root.update(cx, |root, cx| connect(root, cx, connected));
         redraw(root, cx);
         assert_eq!(drawn(cx, "sent-video 0:03"), connected);
     }
@@ -2053,6 +2091,78 @@ mod window {
         assert!(end < 2., "{end}");
     }
 
+    // All of it is seen until then, the video a file or not.
+    #[test]
+    fn a_conversation_is_at_its_end_after_an_older_page_came_while_the_working_server_was_away() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(1400.), px(1000.)));
+        among_messages(&root, cx, "/repo/a.webm", 0);
+        let scroll = root.update(cx, |root, cx| {
+            root.fetch_media(cx);
+            let detail = root.detail_mut().expect("the session is open");
+            detail.loading = Some(Loading::Older);
+            let transcript = &mut detail.transcript;
+            transcript.entries.truncate(2);
+            (transcript.start, transcript.total, transcript.loaded) = (40, 42, true);
+            transcript.revision += 1;
+            detail.scroll.clone()
+        });
+        redraw(&root, cx);
+        assert_eq!(scroll.max_offset().y, px(0.));
+        connects(&root, cx, false);
+        let older = (0..40).map(|i| {
+            let text = json!({"type": "text", "text": format!("{i}")});
+            json!({"uuid": format!("o{i}"), "role": "user", "blocks": [text]})
+        });
+        let page = hub_event(json!({
+            "type": "transcript.page", "machine": "m1", "sessionId": "s1", "start": 0, "total": 42,
+            "entries": older.collect::<Vec<_>>()
+        }));
+        root.update(cx, |root, cx| root.ws_event(page, cx));
+        redraw(&root, cx);
+        assert!(scroll.max_offset().y > px(400.));
+        let before = to_end(&root, cx);
+        connects(&root, cx, true);
+        let after = to_end(&root, cx);
+        assert!(before < 2. && after < 2., "{before}, then {after}");
+    }
+
+    // The one over it was not read before the working server went, and is as that comes back.
+    #[test]
+    fn a_conversation_stays_where_it_is_read_as_one_more_video_over_it_is_read() {
+        let away = Arc::new(AtomicBool::new(true));
+        let hub = webms_but_a(away.clone());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        among_messages(&root, cx, "/repo/a.webm", 0);
+        let scroll = root.update(cx, |root, cx| {
+            let detail = root.detail_mut().expect("the session is open");
+            let sent = json!({"files": [{"path": "/repo/b.webm", "kind": "video"}]});
+            let call = json!({"type": "tool_use", "id": "t2", "name": "SendUserFile", "sent": sent});
+            let entry = json!({"uuid": "w", "role": "assistant", "blocks": [call]});
+            let entry = serde_json::from_value(entry).expect("an entry");
+            detail.transcript.entries.insert(1, entry);
+            detail.transcript.revision += 1;
+            let scroll = detail.scroll.clone();
+            root.fetch_media(cx);
+            scroll
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "sent-file-chip") && drawn(cx, "sent-video 0:03"));
+        // The top of the one read is out of sight.
+        scrolled(&root, cx, 200.);
+        let message = || scroll.bounds_for_item(20).expect("a message").top() + scroll.offset().y;
+        let before = message();
+        connects(&root, cx, false);
+        away.store(false, Ordering::Relaxed);
+        connects(&root, cx, true);
+        assert!(!drawn(cx, "sent-file-chip"));
+        let after = message();
+        assert!((after - before).abs() < px(2.), "{before:?}, then {after:?}");
+    }
+
     #[test]
     fn a_conversation_scrolled_while_the_working_server_is_away_stays_there_as_it_comes_back() {
         let hub = webm();
@@ -2081,11 +2191,19 @@ mod window {
         root.update(cx, |root, cx| root.fetch_media(cx));
         let scroll = root.update(cx, |root, _| root.detail_mut().unwrap().paging.scroll.clone());
         let end = scrolls_a_little(&root, cx, &scroll);
-        for connected in [false, true] {
-            connects(&root, cx, connected);
+        for comes in [false, true] {
+            connects(&root, cx, false);
+            root.update(cx, |root, cx| {
+                // What comes has the conversation shown whole go to its end, though it is not shown.
+                if comes {
+                    root.detail_mut().unwrap().scroll_to_bottom();
+                }
+                connect(root, cx, true);
+            });
+            redraw(&root, cx);
+            let offset = scroll.offset().y;
+            assert!((offset - end).abs() < px(2.), "{comes}: {end:?}, then {offset:?}");
         }
-        let offset = scroll.offset().y;
-        assert!((offset - end).abs() < px(2.), "{end:?}, then {offset:?}");
     }
 
     #[test]
@@ -2127,17 +2245,7 @@ mod window {
     fn the_keys_stay_on_a_video_as_another_sent_with_it_is_read() {
         for (place, name) in [("-file-0", "a.webm"), ("-file-1", "b.webm")] {
             let away = Arc::new(AtomicBool::new(true));
-            let now = away.clone();
-            let hub = Server::start(move |request| {
-                if request.path.ends_with("a.webm") && now.load(Ordering::Relaxed) {
-                    return Reply {
-                        status: 502,
-                        headers: Vec::new(),
-                        body: Vec::new(),
-                    };
-                }
-                answered(request, ".webm", OPUS, OPUS.len() as u64)
-            });
+            let hub = webms_but_a(away.clone());
             let mut app = TestAppContext::single();
             DEVICE.set(Some(device));
             let (root, cx) = window(&mut app, &hub, no_text);
@@ -2694,6 +2802,7 @@ mod window {
         let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
         cx.update(|window, _| window.activate_window());
         click(&root, cx, "player-full-screen");
+        cx.executor().advance_clock(TWICE);
         let ringed = |cx: &mut VisualTestContext| {
             cx.update(|window, cx| {
                 let focus = window.focused(cx).expect("something has the focus");
