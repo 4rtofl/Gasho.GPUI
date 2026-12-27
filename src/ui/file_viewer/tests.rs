@@ -2351,11 +2351,42 @@ mod window {
         let place = cx.debug_bounds(row);
         click(&root, cx, row);
         assert_eq!(at(&root, cx), "files:json-row");
+        let ringed = cx.update(|window, cx| {
+            let focus = window.focused(cx).expect("the row has the focus");
+            focus_visible(&focus, window, cx)
+        });
+        assert!(!ringed);
         assert_eq!(cx.debug_bounds(row), place, "it stays under the pointer");
         let copy: &str = row.replace("json-row", "json-copy-value").replace(" = 7", "").leak();
         assert!(copies_seen(cx, copy), "under the pointer, the row has what copies it");
         point_at(&root, cx, "file-source-1");
         assert!(!copies_seen(cx, copy), "which goes with the pointer");
+    }
+
+    // Space, to go on in the tree, copies the value then.
+    #[test]
+    fn what_copies_a_row_is_seen_as_the_palette_closed_by_the_mouse_gives_it_the_keys_back() {
+        let hub = hub(&[("a.json", JSON)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(json::read, JSON));
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.json");
+        click(&root, cx, "sent-file-chip");
+        settle(&root, cx);
+        tab_to(&root, cx, "viewer:json-copy-value");
+        cx.simulate_keystrokes("ctrl-k");
+        settle(&root, cx);
+        let palette = cx.debug_bounds("palette").expect("the palette is open");
+        let beside = point(palette.left() - px(20.), palette.center().y);
+        cx.simulate_click(beside, Modifiers::none());
+        settle(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+        assert_eq!(at(&root, cx), "viewer:json-copy-value");
+        point_at(&root, cx, "file-viewer-close");
+        // Once the Viewer has faded in.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        assert!(copies_seen(cx, "json-copy-value items"));
     }
 
     // What is raised is as white in Light as the box the rows are in.
