@@ -354,7 +354,7 @@ fn data_url(text: &str) -> Option<(&str, &str, &str)> {
 /// Whether the Markdown `source` is HTML alone, of which nothing is drawn, where a browser shows a text, or a picture
 /// other than `pictures`, which are drawn under it.
 fn is_html(source: &str, pictures: &[Output]) -> bool {
-    const SHOWN: [&str; 5] = ["img", "svg", "iframe", "video", "audio"];
+    const SHOWN: [&str; 7] = ["img", "svg", "iframe", "video", "audio", "object", "embed"];
     // What is left of the address of each of `pictures` ([`without_pictures`]).
     const UNDER: [&str; 3] = ["attachment:", ";base64,\"", ";base64,'"];
     let blank = |html| are_blank(&parse(source, html));

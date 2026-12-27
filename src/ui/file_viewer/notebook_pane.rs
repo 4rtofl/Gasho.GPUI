@@ -53,6 +53,9 @@ use super::notebook::{self, CellKind, Notebook, Output, Picture, Tone};
 const DRAWN: f32 = 1.;
 const KEPT: f32 = 3.;
 const PADDING: f32 = 12.;
+/// How near to their end the parts are at it: it is a pixel of the screen or two further by the rounding alone
+/// ([`Laid::measured`]).
+const AT_END: f32 = 2.;
 /// Under each part, and under the last of a cell.
 const BETWEEN: f32 = 8.;
 const GAP: f32 = 16.;
@@ -649,9 +652,14 @@ impl NotebookPane {
             laid.heights[i] += grown;
             // What is seen under it stays where it is, and so does the end of them all.
             let offset = self.scroll.offset();
-            let at_end = offset.y < px(0.) && offset.y <= -self.scroll.max_offset().y;
-            if at_end || laid.top(i) < -f32::from(offset.y) {
-                self.scroll.set_offset(point(offset.x, offset.y - px(grown)));
+            let by = if offset.y < px(0.) && is_at_end(offset.y, &self.scroll) {
+                // Past the end, wherever that is with the others that come in by the next frame: the box brings it back.
+                Some(grown.max(0.) + AT_END)
+            } else {
+                (laid.top(i) < -f32::from(offset.y)).then_some(grown)
+            };
+            if let Some(by) = by {
+                self.scroll.set_offset(point(offset.x, offset.y - px(by)));
                 self.moved.set(self.moved.get() + grown);
             }
         }
@@ -853,7 +861,7 @@ impl Render for NotebookPane {
             whole: self.drew_all,
             all: picking_all.then(|| self.picks.clone()),
             at_top,
-            at_end: known && at_top.is_some() && offset <= -self.scroll.max_offset().y,
+            at_end: known && at_top.is_some() && is_at_end(offset, &self.scroll),
             offset,
             seen: self.scroll.bounds().size.height,
             laid: self.laid.clone(),
@@ -1023,7 +1031,12 @@ impl Element for Column {
             }
             let end = -self.scroll.max_offset().y;
             let moved = if self.at_end && before.y <= self.offset.max(end) {
-                grown
+                // To the end itself, for what is rounded away not to add up.
+                if grown.abs() >= 1. {
+                    f32::from(before.y - end)
+                } else {
+                    0.
+                }
             } else {
                 // It was where they were scrolled to.
                 (self.at_top).map_or(0., |top| laid.place(top, width) + f32::from(self.offset))
@@ -1071,6 +1084,10 @@ impl Element for Column {
             part.paint(window, cx);
         }
     }
+}
+
+fn is_at_end(offset: Pixels, scroll: &ScrollHandle) -> bool {
+    offset <= px(AT_END) - scroll.max_offset().y
 }
 
 /// Draws `pane` in the next frame too.
