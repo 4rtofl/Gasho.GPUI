@@ -16,9 +16,9 @@ use gpui::{
     MouseUpEvent, Point, Window, canvas, deferred, div, prelude::*, px, rgba, transparent_black,
 };
 
-use self::model_picker::Picker;
+pub(super) use self::model_picker::Picker;
 use super::nav::{self, Row};
-use super::{Category, PRIORITY, Page, language, scrolled_page, sections};
+use super::{Category, PRIORITY, Page, SettingsField, language, scrolled_page, sections};
 use crate::ui::anim::HoverColorsExt;
 use crate::ui::dialogs::BACKDROP;
 use crate::ui::icons::icon;
@@ -29,10 +29,7 @@ use crate::ui::theme::{
     FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, SURFACE, SURFACE_HOVER, SURFACE_RAISED, TwShadow, TwText, border,
 };
 use crate::ui::touch::ScrollsDown as _;
-use crate::ui::{
-    HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, Screen, enter, focus_ring, info_tip, touch,
-    window_controls,
-};
+use crate::ui::{Root, Route, Screen, enter, focus_ring, info_tip, touch, window_controls};
 
 pub(in crate::ui) mod defaults;
 mod model_picker;
@@ -50,27 +47,20 @@ const BAR: f32 = crate::ui::sidebar::TOP_BAR;
 /// The stop of the close button.
 const CLOSE: &str = "settings-modal-close";
 
+/// The dialog the settings are in, which [`Root`] keeps as it does the others.
 #[derive(Default)]
 pub(in crate::ui) struct Modal {
-    /// None while they are closed.
-    open: Option<Open>,
+    open: bool,
+    /// The category drawn last while they are open, which the scroll is of.
+    drawn: Option<Category>,
     /// What had the focus as they opened, from the first time they are drawn until they are closed and it has the focus
     /// again.
     opener: Option<FocusHandle>,
 }
 
-/// The settings while they are open.
-#[derive(Default)]
-struct Open {
-    /// The category drawn last, which the scroll is of.
-    drawn: Option<Category>,
-    /// The list of the models open in 「既定」.
-    picker: Option<Picker>,
-}
-
 impl Root {
     pub(in crate::ui) fn settings_modal_open(&self) -> bool {
-        self.settings.modal.open.is_some() && matches!(self.screen, Screen::Connected(_))
+        self.settings_modal.open && matches!(self.screen, Screen::Connected(_))
     }
 
     /// Before the screen `route` is gone to: the settings open over the one shown, which stays (true), and give way to
@@ -83,11 +73,12 @@ impl Root {
             }
             return false;
         }
-        self.settings.nav.open(None);
+        self.change_settings(cx, |settings| settings.nav.open(None));
         if !self.settings_modal_open() {
-            self.settings.modal.open = Some(Open::default());
+            self.settings_modal.open = true;
+            self.settings_modal.drawn = None;
             self.top_of_settings(cx);
-            self.set_value(SETTINGS_QUERY, "", cx);
+            self.set_settings_field(SettingsField::Query, "", cx);
             self.popover = None;
             self.sidebar.close_menus();
             info_tip::close(cx);
@@ -98,7 +89,8 @@ impl Root {
     }
 
     pub(in crate::ui) fn close_settings(&mut self, cx: &mut Context<Self>) {
-        if self.settings.modal.open.take().is_some() {
+        if std::mem::take(&mut self.settings_modal.open) {
+            self.change_settings(cx, |settings| settings.picker = None);
             cx.notify();
         }
     }
@@ -106,37 +98,39 @@ impl Root {
     /// What a category holds back at its top, and the keyboard of a device used by touch away until a field is touched,
     /// as [`Root::top_of_page`] does for the screens.
     fn top_of_settings(&self, cx: &mut Context<Self>) {
-        self.settings.scroll.set_offset(Point::default());
+        self.settings_page(cx).scroll.set_offset(Point::default());
         if touch::on() {
             for input in &self.inputs {
                 input.update(cx, |input, _| input.set_touched(false));
             }
+            self.settings_untouched(cx);
         }
     }
 
-    fn settings_inputs<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
-        [SETTINGS_QUERY, HEADING_NEW, HEADING_TITLE]
+    fn settings_inputs<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> + use<'a> {
+        let settings = self.settings.read(cx);
+        SettingsField::ALL
             .into_iter()
-            .map(|i| &self.inputs[i])
-            .chain(self.plugins_page(cx).setting_inputs(&self.settings))
-            .chain(self.settings.orchestration.fields())
-            .chain(language::field(self))
+            .map(|field| &settings.fields[field])
+            .chain(self.plugins_page(cx).setting_inputs(&settings.page))
+            .chain(settings.page.orchestration.fields())
+            .chain(language::field(self, cx))
     }
 
     /// Whether a control or a field of the settings has the focus.
     fn settings_focused(&self, window: &Window, cx: &App) -> bool {
-        self.settings.focused(window)
+        self.settings_page(cx).focused(window)
             || (self.settings_inputs(cx)).any(|input| input.read(cx).focus_handle(cx).is_focused(window))
     }
 
     /// Before each drawing: the window's own keys are theirs as they open, and what had the focus has it again once
     /// they closed, but where what they closed for took it.
     pub(in crate::ui) fn sync_settings_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let category = self.settings.category();
+        let category = self.settings_page(cx).category();
         let left = self.focus.is_focused(window) || self.settings_focused(window, cx);
         let covered = self.dialog_open() || self.palette.is_some();
-        let modal = &mut self.settings.modal;
-        let Some(open) = &mut modal.open else {
+        let modal = &mut self.settings_modal;
+        if !modal.open {
             if let Some(opener) = modal.opener.take().filter(|_| left) {
                 // Where the opener is gone too, the screen finds its own field from here.
                 window.focus(&self.focus, cx);
@@ -152,14 +146,14 @@ impl Root {
                 }
             }
             return;
-        };
-        let another = std::mem::replace(&mut open.drawn, category) != category;
+        }
+        let another = std::mem::replace(&mut modal.drawn, category) != category;
         if modal.opener.is_none() {
             modal.opener = Some(window.focused(cx).unwrap_or_else(|| self.focus.clone()));
             window.focus(&self.focus, cx);
         }
         if another || covered {
-            open.picker = None;
+            self.change_settings(cx, |settings| settings.picker = None);
         }
         if another {
             self.top_of_settings(cx);
@@ -178,7 +172,7 @@ impl Root {
         if self.settings_inputs(cx).any(|input| input.read(cx).is_composing()) {
             return true;
         }
-        let renaming = self.settings.renaming.is_some();
+        let renaming = self.settings_page(cx).renaming.is_some();
         if self.escape_settings_field(window, cx) {
             if renaming {
                 // The heading has its name back: the next Esc closes them.
@@ -203,7 +197,7 @@ impl Root {
         }
         self.close_model_picker(window, cx);
         round_until(back, window, cx, |window, cx| self.settings_focused(window, cx));
-        let stops = &self.settings.stops;
+        let stops = &self.settings_page(cx).stops;
         let field = || stops.holding(&window.focused(cx)?, window);
         if let Some(stop) = stops.focused_stop(window).or_else(field) {
             reveal(stop.bounds(), &stop.within);
@@ -215,12 +209,11 @@ impl Root {
 }
 
 /// The settings over the window, while they are open.
-pub(in crate::ui) fn render(root: &Root, live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn render(root: &Root, page: &Page, cx: &Context<Root>) -> Option<AnyElement> {
     if !root.settings_modal_open() {
         return None;
     }
-    let page = root.settings_page(live, cx);
-    let rows = nav::categories(live, page.size, page.notify, page.ctrl_enter_send);
+    let rows = nav::categories(page.live, page.size, page.notify, page.ctrl_enter_send);
     let shown = page.settings.nav.shown(&rows, page.narrow);
     let column = || div().flex().flex_col().min_h_0();
     let held = if page.narrow {
@@ -230,14 +223,14 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, cx: &Context<Root>) -> Opt
                 let focus = page.settings.stops.get("settings-to-list", cx);
                 let back =
                     nav::back("settings-to-list", i18n::text("settings-title").into(), &focus, list).into_any_element();
-                (back, holds(&page, row.id, cx))
+                (back, holds(page, row.id, cx))
             }
             None => (
                 title().into_any_element(),
-                categories(&page, &rows, None, cx).into_any_element(),
+                categories(page, &rows, None, cx).into_any_element(),
             ),
         };
-        column().flex_1().child(bar(Some(front), &page, cx)).child(held)
+        column().flex_1().child(bar(Some(front), page, cx)).child(held)
     } else {
         div()
             .flex()
@@ -250,14 +243,14 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, cx: &Context<Root>) -> Opt
                     .border_r_1()
                     .border_color(border())
                     .child(div().flex_none().h(px(BAR)).flex().items_center().px_4().child(title()))
-                    .child(categories(&page, &rows, shown.map(|row| row.id), cx)),
+                    .child(categories(page, &rows, shown.map(|row| row.id), cx)),
             )
             .child(
                 column()
                     .flex_1()
                     .min_w_0()
-                    .child(bar(None, &page, cx))
-                    .children(shown.map(|row| holds(&page, row.id, cx))),
+                    .child(bar(None, page, cx))
+                    .children(shown.map(|row| holds(page, row.id, cx))),
             )
     };
     Some(over(held, page.narrow, cx))
@@ -419,7 +412,7 @@ fn bar(front: Option<AnyElement>, page: &Page, cx: &Context<Root>) -> Div {
 
 /// 「設定を探す」 and the categories it finds, `at` the one shown beside them: an icon and a name each.
 fn categories(page: &Page, rows: &[Row], at: Option<Category>, cx: &Context<Root>) -> Div {
-    let query = nav::query(page.inputs, cx);
+    let query = nav::query(page.fields, cx);
     let found = nav::search(rows, &query);
     div()
         .debug_selector(|| "settings-modal-categories".into())
@@ -428,7 +421,7 @@ fn categories(page: &Page, rows: &[Row], at: Option<Category>, cx: &Context<Root
         .flex()
         .flex_col()
         .gap_2()
-        .child(div().flex_none().px_3().child(nav::search_field(page.inputs, cx)))
+        .child(div().flex_none().px_3().child(nav::search_field(page.fields, cx)))
         .child(
             div()
                 .id("settings-modal-list")

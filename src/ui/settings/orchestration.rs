@@ -35,7 +35,7 @@ use super::super::theme::*;
 use super::super::{Live, Root, Screen, tooltip, touch};
 use super::items::step_button;
 use super::{
-    Category, PRIORITY, Page, SETTINGS_TIMEOUT, Settings, agent_effort, card, headed, heading_button, modal, notes,
+    Category, PRIORITY, Page, Settings, SettingsView, agent_effort, card, headed, heading_button, modal, notes,
 };
 
 mod limits;
@@ -155,6 +155,21 @@ impl Orchestration {
         }
     }
 
+    /// Before the settings are drawn: the candidate dragged follows the pointer again, and the one the keys are on shows
+    /// what changes it.
+    pub(super) fn sorting_frame(&mut self, focused: Option<SharedString>, window: &mut Window, cx: &App) {
+        self.focused = focused;
+        if self.sort.frame(cx.background_executor().now()) {
+            window.request_animation_frame();
+        }
+        self.sort.drawing();
+    }
+
+    /// The settings are not drawn: a candidate dragged is let go where it was.
+    pub(super) fn not_drawn(&mut self) {
+        self.sort.cancel();
+    }
+
     /// The fields shown.
     pub(in crate::ui) fn fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
         let new_role = self.new_role.iter().map(|new| &new.name);
@@ -207,59 +222,55 @@ impl Root {
         let Ok((told, defaults)) = set_and_built_in(live) else {
             return;
         };
-        let state = &mut self.settings.orchestration;
-        let mut next = state.shown(told).clone();
-        change(&mut next, defaults);
-        let message = ClientToHub::OrchestrationSet {
-            request_id: request_id.clone(),
-            settings: next.clone(),
-        };
-        state.draft = Some(next);
-        state.place = place;
-        state.error = None;
-        state.pending = None;
-        match live.send(&message) {
-            Ok(()) => {
-                let id = request_id.clone();
-                let timer = cx.background_executor().timer(SETTINGS_TIMEOUT);
-                let timeout = cx.spawn(async move |this, cx| {
-                    timer.await;
-                    this.update(cx, |this, cx| {
-                        let none = i18n::text("common-no-reply");
-                        if this.settings.orchestration.answered(&id, Some(&none)) {
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                });
-                state.pending = Some((request_id, timeout));
+        self.settings.update(cx, |view, cx| {
+            let state = &mut view.page.orchestration;
+            let mut next = state.shown(told).clone();
+            change(&mut next, defaults);
+            let message = ClientToHub::OrchestrationSet {
+                request_id: request_id.clone(),
+                settings: next.clone(),
+            };
+            state.draft = Some(next);
+            state.place = place;
+            state.error = None;
+            state.pending = None;
+            match live.send(&message) {
+                Ok(()) => {
+                    let timeout = SettingsView::wait(request_id.clone(), cx);
+                    state.pending = Some((request_id, timeout));
+                }
+                Err(e) => state.error = Some(not_kept(&e.to_string())),
             }
-            Err(e) => state.error = Some(not_kept(&e.to_string())),
-        }
-        cx.notify();
+            cx.notify();
+        });
+    }
+
+    /// `change` of what the category keeps, which only the settings show.
+    fn update_orchestration<T>(&self, cx: &mut App, change: impl FnOnce(&mut Orchestration) -> T) -> T {
+        self.update_settings(cx, |settings| change(&mut settings.orchestration))
     }
 
     /// Sends what was not kept again.
     fn retry_orchestration(&mut self, cx: &mut Context<Self>) {
-        let place = self.settings.orchestration.place.clone();
+        let place = self.settings_page(cx).orchestration.place.clone();
         self.change_orchestration(place, cx, |_, _| {});
     }
 
     /// Goes back to what gasho-hub keeps.
     fn discard_orchestration(&mut self, cx: &mut Context<Self>) {
-        let state = &mut self.settings.orchestration;
-        (state.draft, state.pending, state.error) = (None, None, None);
-        cx.notify();
+        self.update_orchestration(cx, |state| {
+            (state.draft, state.pending, state.error) = (None, None, None);
+        });
     }
 
     fn ask_orchestration_reset(&mut self, asking: bool, cx: &mut Context<Self>) {
-        self.settings.orchestration.asking = asking;
-        cx.notify();
+        self.update_orchestration(cx, |state| state.asking = asking);
     }
 
     fn reset_orchestration(&mut self, cx: &mut Context<Self>) {
-        let state = &mut self.settings.orchestration;
-        (state.asking, state.editing) = (false, None);
+        self.update_orchestration(cx, |state| (state.asking, state.editing) = (false, None));
+        // A field that was open may have had the keys.
+        cx.notify();
         self.change_orchestration(Place::Roles, cx, |set, _| *set = kept::Settings::default());
     }
 
@@ -268,9 +279,9 @@ impl Root {
     }
 
     fn toggle_role(&mut self, name: &str, cx: &mut Context<Self>) {
-        let state = &mut self.settings.orchestration;
-        state.open = (state.open.as_deref() != Some(name)).then(|| name.to_owned());
-        cx.notify();
+        self.update_orchestration(cx, |state| {
+            state.open = (state.open.as_deref() != Some(name)).then(|| name.to_owned());
+        });
     }
 
     fn set_role_effort(&mut self, role: &str, effort: &str, cx: &mut Context<Self>) {
@@ -301,7 +312,7 @@ impl Root {
 
     /// Opens the form of a role of one's own, or closes it.
     fn show_new_role(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.settings.orchestration.new_role = on.then(|| {
+        let new_role = on.then(|| {
             let name = cx.new(|cx| {
                 TextInput::new(false, "", Placeholder::Text("orchestration-role-new-name"), cx)
                     .field()
@@ -311,12 +322,11 @@ impl Root {
             window.focus(&name.focus_handle(cx), cx);
             let heard = cx.subscribe(&name, |this, _, event, cx| match event {
                 InputEvent::Submit => this.add_role(cx),
-                InputEvent::Edited => {
-                    if let Some(new) = &mut this.settings.orchestration.new_role {
+                InputEvent::Edited => this.update_orchestration(cx, |state| {
+                    if let Some(new) = &mut state.new_role {
                         new.error = None;
-                        cx.notify();
                     }
-                }
+                }),
                 _ => {}
             });
             NewRole {
@@ -326,6 +336,7 @@ impl Root {
                 _heard: heard,
             }
         });
+        self.change_settings(cx, |settings| settings.orchestration.new_role = new_role);
         cx.notify();
     }
 
@@ -337,12 +348,12 @@ impl Root {
         let Ok((told, defaults)) = set_and_built_in(live) else {
             return;
         };
-        let state = &mut self.settings.orchestration;
+        let state = &self.settings_page(cx).orchestration;
         let set = state.shown(told);
         let (there, full) = (set.roles_over(defaults), set.roles.len() >= MAX_ROLES);
-        let Some(new) = &mut state.new_role else { return };
+        let Some(new) = &state.new_role else { return };
         let name = new.name.read(cx).text().trim().to_owned();
-        new.error = if name.is_empty() {
+        let error = if name.is_empty() {
             Some(i18n::text("orchestration-role-no-name").into())
         } else if there.iter().any(|role| role.name == name) {
             Some(i18n::text_with("orchestration-role-there", [("name", name.as_str().into())]).into())
@@ -353,12 +364,20 @@ impl Root {
         } else {
             None
         };
-        cx.notify();
-        let Some(first) = new.first.clone().filter(|_| new.error.is_none()) else {
-            return;
+        let first = new.first.clone().filter(|_| error.is_none());
+        let Some(first) = first else {
+            return self.update_orchestration(cx, |state| {
+                if let Some(new) = &mut state.new_role {
+                    new.error = error;
+                }
+            });
         };
-        state.new_role = None;
-        state.open = Some(name.clone());
+        self.update_orchestration(cx, |state| {
+            state.new_role = None;
+            state.open = Some(name.clone());
+        });
+        // The field of its name had the keys.
+        cx.notify();
         self.change_orchestration(Place::Role(name.clone()), cx, |set, _| set.add_role(&name, first));
     }
 
@@ -370,7 +389,7 @@ impl Root {
         let Ok((told, defaults)) = set_and_built_in(live) else {
             return;
         };
-        let profile = self.settings.orchestration.shown(told).profile(defaults, of);
+        let profile = self.settings_page(cx).orchestration.shown(told).profile(defaults, of);
         let (tags, note) = profile.map_or_else(Default::default, |p| (i18n::listed(&p.tags), p.note.clone()));
         let mut field = |wraps: bool, text: &str, placeholder: &'static str, max: Option<usize>| {
             let field = cx.new(|cx| {
@@ -384,12 +403,11 @@ impl Root {
             });
             let heard = cx.subscribe(&field, |this, _, event, cx| match event {
                 InputEvent::Submit => this.save_model(cx),
-                InputEvent::Edited => {
-                    if let Some(editing) = &mut this.settings.orchestration.editing {
+                InputEvent::Edited => this.update_orchestration(cx, |state| {
+                    if let Some(editing) = &mut state.editing {
                         editing.error = None;
-                        cx.notify();
                     }
-                }
+                }),
                 _ => {}
             });
             (field, heard)
@@ -397,115 +415,115 @@ impl Root {
         let (tags, tags_heard) = field(false, &tags, "orchestration-tags-example", None);
         let (note, note_heard) = field(true, &note, "orchestration-note-example", Some(MAX_NOTE));
         window.focus(&tags.focus_handle(cx), cx);
-        self.settings.orchestration.editing = Some(Editing {
+        let editing = Editing {
             of: of.clone(),
             tags,
             note,
             error: None,
             _heard: [tags_heard, note_heard],
-        });
+        };
+        self.change_settings(cx, |settings| settings.orchestration.editing = Some(editing));
         cx.notify();
     }
 
     fn close_model(&mut self, cx: &mut Context<Self>) {
-        self.settings.orchestration.editing = None;
+        self.change_settings(cx, |settings| settings.orchestration.editing = None);
+        // The field that had the keys goes with it.
         cx.notify();
     }
 
     fn save_model(&mut self, cx: &mut Context<Self>) {
-        let state = &mut self.settings.orchestration;
-        let Some(editing) = &mut state.editing else { return };
+        let Some(editing) = &self.settings_page(cx).orchestration.editing else {
+            return;
+        };
         let of = editing.of.clone();
         let tags = kept::split_tags(editing.tags.read(cx).text());
         // Its field wraps it, and gasho-hub keeps one line.
         let note = editing.note.read(cx).text().split_whitespace().collect::<Vec<_>>();
         let note = note.join(" ");
-        editing.error = if tags.len() > MAX_TAGS {
+        let error = if tags.len() > MAX_TAGS {
             Some(i18n::text_with("orchestration-tags-too-many", [("max", plain(MAX_TAGS))]).into())
         } else if tags.iter().any(|tag| tag.encode_utf16().count() > MAX_TAG) {
             Some(i18n::text_with("orchestration-tag-too-long", [("max", plain(MAX_TAG))]).into())
         } else {
             None
         };
-        if editing.error.is_some() {
-            cx.notify();
-            return;
+        if error.is_some() {
+            return self.update_orchestration(cx, |state| {
+                if let Some(editing) = &mut state.editing {
+                    editing.error = error;
+                }
+            });
         }
-        state.editing = None;
+        self.close_model(cx);
         self.change_orchestration(Place::Models, cx, |set, defaults| {
             set.set_profile(defaults, &of, tags, note)
         });
     }
 
     fn forget_model(&mut self, of: &ModelRef, cx: &mut Context<Self>) {
-        self.settings.orchestration.editing = None;
+        self.close_model(cx);
         self.change_orchestration(Place::Models, cx, |set, _| set.forget_profile(of));
     }
 
     /// Esc, while the category is shown: closes the question, or a form that is open (the one with the keys before the
     /// other), and what opened it has the keys again. Whether there was one.
     pub(super) fn escape_orchestration(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.settings.category() != Some(Category::Orchestration) {
+        if self.settings_page(cx).category() != Some(Category::Orchestration) {
             return false;
         }
-        let state = &mut self.settings.orchestration;
-        let naming = (state.new_role.as_ref()).is_some_and(|new| new.name.read(cx).focus_handle(cx).is_focused(window));
-        let opener = if std::mem::take(&mut state.asking) {
-            "orchestration-reset".to_owned()
-        } else if let Some(editing) = state.editing.take_if(|_| !naming) {
-            format!("orchestration-edit-{}", editing.of.key())
-        } else if state.new_role.take().is_some() {
-            "orchestration-new-role".to_owned()
-        } else {
-            return false;
-        };
-        window.focus(&self.settings.stops.get(opener, cx), cx);
+        let new_role = self.settings_page(cx).orchestration.new_role.as_ref();
+        let naming = new_role.is_some_and(|new| new.name.read(cx).focus_handle(cx).is_focused(window));
+        let opener = self.change_settings(cx, |settings| {
+            let state = &mut settings.orchestration;
+            if std::mem::take(&mut state.asking) {
+                Some("orchestration-reset".to_owned())
+            } else if let Some(editing) = state.editing.take_if(|_| !naming) {
+                Some(format!("orchestration-edit-{}", editing.of.key()))
+            } else {
+                (state.new_role.take()).map(|_| "orchestration-new-role".to_owned())
+            }
+        });
+        let Some(opener) = opener else { return false };
+        let opener = self.settings_page(cx).stops.get(opener, cx);
+        window.focus(&opener, cx);
         cx.notify();
         true
     }
 
     fn show_all_models(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.settings.orchestration.all_models = on;
-        cx.notify();
+        self.update_orchestration(cx, |state| state.all_models = on);
     }
 
     /// The pointer moved to `at`, the button held: the candidate dragged follows it.
     pub(in crate::ui) fn drag_candidate(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.settings.orchestration.sort.pointer(at) {
-            cx.notify();
+        if self.change_settings(cx, |settings| settings.orchestration.sort.pointer(at)) {
+            self.update_orchestration(cx, |_| ());
         }
     }
 
     /// The button was let go: the candidate goes where it was dragged to.
     pub(in crate::ui) fn release_candidate(&mut self, cx: &mut Context<Self>) {
-        let state = &mut self.settings.orchestration;
-        let dropped = state.sort.release();
-        state.sort.clicked();
+        let (dropped, open) = self.change_settings(cx, |settings| {
+            let state = &mut settings.orchestration;
+            let dropped = state.sort.release();
+            state.sort.clicked();
+            (dropped, state.open.clone())
+        });
         let Some(dropped) = dropped else { return };
-        if let Some(role) = state.open.clone().filter(|_| dropped.order != dropped.before) {
+        if let Some(role) = open.filter(|_| dropped.order != dropped.before) {
             self.order_candidates(&role, &dropped.order, cx);
         }
-        cx.notify();
+        self.update_orchestration(cx, |_| ());
     }
 
     /// Esc while a candidate is dragged: the order goes back. Whether one was.
     pub(in crate::ui) fn cancel_candidate_drag(&mut self, cx: &mut Context<Self>) -> bool {
-        let cancelled = self.settings.orchestration.sort.cancel();
+        let cancelled = self.change_settings(cx, |settings| settings.orchestration.sort.cancel());
         if cancelled {
-            cx.notify();
+            self.update_orchestration(cx, |_| ());
         }
         cancelled
-    }
-
-    /// Before the screen is drawn: the candidate dragged follows the pointer again, and the one the keys are on shows
-    /// what changes it.
-    pub(in crate::ui) fn candidates_sorting_frame(&mut self, window: &mut Window, cx: &App) {
-        self.settings.orchestration.focused = self.settings.stops.focused_id(window);
-        let sort = &mut self.settings.orchestration.sort;
-        if sort.frame(cx.background_executor().now()) {
-            window.request_animation_frame();
-        }
-        sort.drawing();
     }
 }
 
@@ -1491,9 +1509,10 @@ fn candidate_row(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                 if !window.default_prevented() {
-                    let sort = &mut this.settings.orchestration.sort;
-                    sort.press((), &pressed, order.clone(), 0, event.position);
-                    cx.notify();
+                    this.update_orchestration(cx, |state| {
+                        let sort = &mut state.sort;
+                        sort.press((), &pressed, order.clone(), 0, event.position);
+                    });
                 }
             }),
         )
@@ -1590,10 +1609,12 @@ fn new_role(drawn: &Drawn) -> Div {
                             options,
                             selected.map_or(0, |at| at + 1),
                             move |root, i, cx| {
-                                if let Some(new) = &mut root.settings.orchestration.new_role {
-                                    new.first = i.checked_sub(1).and_then(|i| models.get(i)).cloned();
-                                    cx.notify();
-                                }
+                                let first = i.checked_sub(1).and_then(|i| models.get(i)).cloned();
+                                root.update_orchestration(cx, |state| {
+                                    if let Some(new) = &mut state.new_role {
+                                        new.first = first;
+                                    }
+                                });
                             },
                         )),
                 )

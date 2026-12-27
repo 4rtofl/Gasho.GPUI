@@ -127,13 +127,15 @@ fn press(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
 #[track_caller]
 fn press_in_settings(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
     let mark = at(cx, &format!("info-tip-{id}"));
-    root.update(cx, |root, _| reveal(mark, [&root.settings.scroll]));
+    root.update(cx, |root, cx| reveal(mark, [&root.settings_page(cx).scroll]));
     draw(root, cx);
     press(root, cx, id);
 }
 
 fn show(root: &Entity<Root>, cx: &mut VisualTestContext, category: Category) {
-    root.update(cx, |root, _| root.settings.nav.show(category));
+    root.update(cx, |root, cx| {
+        root.change_settings(cx, |settings| settings.nav.show(category))
+    });
     draw(root, cx);
 }
 
@@ -196,7 +198,7 @@ fn enter_and_space_open_and_close_the_bubble() {
     let (root, cx) = window(&mut app);
     show(&root, cx, Category::Notify);
     act(&root, cx, |root, window, cx| {
-        let mark = root.settings.stops.get("info-tip-settings-8", cx);
+        let mark = root.settings_page(cx).stops.get("info-tip-settings-8", cx);
         window.focus(&mark, cx);
     });
     for key in ["enter", "space"] {

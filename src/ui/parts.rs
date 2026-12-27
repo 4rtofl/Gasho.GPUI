@@ -621,6 +621,11 @@ impl Shell {
             .child(parts.dock_over_root())
             .children(super::trial::plugin_layer(root))
             .child(AnyView::from(parts.overlays.clone()).cached(StyleRefinement::default().absolute().inset_0()))
+            // The settings, where they are a dialog.
+            .when(super::trial::settings_modal_open(root), |b| {
+                let settings = AnyView::from(root.settings.clone());
+                b.child(settings.cached(StyleRefinement::default().absolute().inset_0()))
+            })
             .child(parts.over_overlays.clone())
             // Deferred after [`Root`]'s popovers, of the same priority: gpui draws them in the order they were deferred.
             .child(deferred(parts.over_popovers.clone()).with_priority(1))
@@ -876,6 +881,9 @@ impl Root {
         if let Some(view) = self.screen_view() {
             App::notify(cx, view.entity_id());
         }
+        if super::trial::settings_modal_open(self) {
+            App::notify(cx, self.settings.entity_id());
+        }
     }
 
     /// The screen shown, of those that are views of their own.
@@ -886,6 +894,7 @@ impl Root {
                 Route::Automations => Some(self.automations.clone().into()),
                 Route::Plugins => Some(self.plugins.clone().into()),
                 Route::Accounts => Some(self.accounts.clone().into()),
+                Route::Settings => Some(self.settings.clone().into()),
                 _ => None,
             },
             _ => None,
@@ -1034,7 +1043,6 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         .when(accounts.open, |b| {
             b.child(accounts::render(root, live, accounts, window, cx))
         })
-        .children(super::trial::settings_modal(root, live, cx))
         .into_any_element()
 }
 

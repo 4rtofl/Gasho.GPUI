@@ -21,8 +21,8 @@ use super::screen_tests::{at, machine, redraw, screen, show};
 use super::*;
 
 /// What the settings keep.
-fn page<'a>(root: &'a Root, _: &'a App) -> &'a Settings {
-    &root.settings
+fn page<'a>(root: &Root, cx: &'a App) -> &'a Settings {
+    root.settings_page(cx)
 }
 
 /// The settings at 「サイドバー」, with the headings h1 (進行中) and h2 (レビュー待ち).

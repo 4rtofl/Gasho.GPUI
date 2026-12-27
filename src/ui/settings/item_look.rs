@@ -225,7 +225,7 @@ mod tests {
     fn show(root: &Entity<Root>, cx: &mut VisualTestContext, route: Route) {
         root.update(cx, |root, cx| {
             root.go(route, cx);
-            root.settings.show_sidebar();
+            root.change_settings(cx, |settings| settings.show_sidebar());
         });
         settle(root, cx);
     }
