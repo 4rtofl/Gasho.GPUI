@@ -496,11 +496,11 @@ impl Root {
     /// The keys that scroll the text of a file scroll what it is drawn as too, while no part of that takes them: whether
     /// `keystroke` was one of them.
     pub(super) fn viewed_view_key(&mut self, keystroke: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
-        let taken = self.detail_ref().is_some_and(|detail| {
-            let view = (detail.file_viewing.open.as_ref()).and_then(|viewer| viewer.stage.view(self.files.source));
-            let focused = detail.viewer_stops.focused_id(window);
-            view.is_some_and(|view| view.key(keystroke, focused.as_deref(), cx))
-        });
+        let on_button = self.presses_in_viewer("space", window);
+        let taken = self
+            .detail_ref()
+            .and_then(|detail| detail.file_viewing.open.as_ref()?.stage.view(self.files.source))
+            .is_some_and(|view| view.key(keystroke, on_button, cx));
         if taken {
             cx.notify();
         }

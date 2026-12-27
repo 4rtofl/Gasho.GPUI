@@ -109,9 +109,14 @@ impl Format {
 /// How much of the start of a file is looked through for a NUL, as gasho-daemon does.
 const SNIFFED: usize = 8000;
 
+/// Whether `bytes` have a NUL at their start, as those of no text do.
+pub(super) fn has_nul_at_start(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(SNIFFED)].contains(&0)
+}
+
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL at its start.
 fn text(bytes: Vec<u8>) -> Contents {
-    if bytes[..bytes.len().min(SNIFFED)].contains(&0) {
+    if has_nul_at_start(&bytes) {
         return Contents::Unknown;
     }
     String::from_utf8(bytes).map_or(Contents::Unknown, Contents::Text)

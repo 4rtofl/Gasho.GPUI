@@ -90,21 +90,19 @@ impl View {
         self.notebook.as_ref()?.0.read(cx).picked()
     }
 
-    /// The keys that scroll a page in a browser scroll it, and, where its text is picked out, Ctrl+A (⌘A) picks all of
-    /// that: whether `keystroke` was one of them. `focused`: the control that has the keys. Space presses the button it
-    /// is on, and no link or code.
-    pub(super) fn key(&self, keystroke: &Keystroke, focused: Option<&str>, cx: &mut App) -> bool {
+    /// The keys that scroll a page in a browser scroll it, but Space while it presses the button that has the focus
+    /// (`on_button`), and, where its text is picked out, Ctrl+A (⌘A) picks all of that: whether `keystroke` was one of
+    /// them.
+    pub(super) fn key(&self, keystroke: &Keystroke, on_button: bool, cx: &mut App) -> bool {
         let modifiers = keystroke.modifiers;
-        match (keystroke.key.as_str(), &self.notebook) {
-            ("a", Some((notebook, _))) if modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift => {
+        match &self.notebook {
+            Some((notebook, _))
+                if keystroke.key == "a" && modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift =>
+            {
                 notebook.update(cx, NotebookPane::pick_all);
                 true
             }
-            ("space", Some((notebook, _))) if !(modifiers.control || modifiers.alt || modifiers.platform) => {
-                focused.is_none_or(|id| notebook.read(cx).is_text(id))
-                    && scroll_by(&self.scroll, if modifiers.shift { "pageup" } else { "pagedown" })
-            }
-            (key, _) => !modifiers.modified() && scroll_by(&self.scroll, key),
+            _ => scroll_by(&self.scroll, keystroke, on_button),
         }
     }
 }

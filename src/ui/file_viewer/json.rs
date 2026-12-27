@@ -13,7 +13,7 @@ use gasho_gpui::file_text::normalize_newlines;
 use gasho_gpui::palette::fold;
 use serde::{Deserialize, Serialize};
 
-use super::formats::{Contents, MAX_TEXT};
+use super::formats::{Contents, MAX_TEXT, has_nul_at_start};
 
 #[cfg(test)]
 mod tests;
@@ -93,7 +93,10 @@ pub(super) fn read_lines(bytes: Vec<u8>) -> Contents {
 }
 
 fn contents(bytes: Vec<u8>, lines: bool) -> Contents {
-    let Some(text) = decoded(bytes, lines).filter(|text| !text.contains('\0')) else {
+    if has_nul_at_start(&bytes) {
+        return Contents::Unknown;
+    }
+    let Some(text) = decoded(bytes, lines) else {
         return Contents::Unknown;
     };
     // The lines are those of the text shown, which a CR alone ends too.

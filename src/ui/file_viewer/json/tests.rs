@@ -367,6 +367,15 @@ fn what_has_nothing_in_it_is_a_text_and_what_is_no_text_is_not_read() {
         assert_eq!(read(b"[\"\0\"]".to_vec()), Contents::Unknown);
         assert_eq!(read(b"[\"\x82\xb1\"]".to_vec()), Contents::Unknown, "Shift_JIS");
     }
+    // Past where a text is looked through for one, a NUL is what is no JSON, as it is in a log a computer that lost its
+    // power leaves.
+    let cut_off = format!("\"{}\"\n\0\0", "a".repeat(8000));
+    let Contents::OnlyText { why, .. } = read(cut_off.clone().into()) else {
+        panic!("it is a text");
+    };
+    assert!(why.contains("（2 行目）"), "{why}");
+    let log = tree(read_lines, &cut_off);
+    assert_eq!([log.kind(0), log.kind(1)], [Kind::Text, Kind::Broken]);
     let with_bom = tree(read, "\u{feff}{\"a\":1}");
     assert_eq!(rows(&with_bom, &with_bom.open_at_first()), ["a = 1"]);
 }

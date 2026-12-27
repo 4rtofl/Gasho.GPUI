@@ -374,11 +374,6 @@ impl NotebookPane {
         &self.focus
     }
 
-    /// Whether the control `id` is a link or code of it, and not a button.
-    pub(super) fn is_text(&self, id: &str) -> bool {
-        id.starts_with(&self.key)
-    }
-
     /// What is picked of it, to be copied.
     pub(super) fn picked(&self) -> Option<String> {
         let lines = self.picking.and_then(|i| self.lines(i));

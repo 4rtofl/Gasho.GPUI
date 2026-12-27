@@ -193,7 +193,7 @@ impl Stops {
         let mut stops = self.0.borrow_mut();
         let stop = stops.entry(id.into()).or_insert_with(|| Stop::new(cx));
         stop.focus = focus;
-        stop.within = within.cloned().into_iter().collect();
+        stop.within = within.into_iter().cloned().collect();
         stop.clone()
     }
 
