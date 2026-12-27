@@ -164,25 +164,41 @@ fn know_orders(db: &Connection) -> rusqlite::Result<()> {
 }
 
 /// The names of the tables, in their order: neither those SQLite and its searches keep for themselves, nor the views,
-/// which would run the SQL they are made of. One of the app's own may have the name of what a search keeps, as the table
-/// `docs_content` that the search `docs` is over: it is told by its second column.
+/// which would run the SQL they are made of.
 fn names(db: &Connection) -> rusqlite::Result<Vec<String>> {
-    let mut statement = db.prepare(&format!(
-        "SELECT name FROM pragma_table_list AS listed
-        WHERE schema = 'main' AND substr(name, 1, 7) <> 'sqlite_' AND (
-            type IN ('table', 'virtual') OR type = 'shadow' AND NOT EXISTS (
-                SELECT 1 FROM pragma_table_xinfo(listed.name) WHERE cid = 1 AND name GLOB CASE
-                    WHEN listed.name LIKE '%content' THEN 'c[0-9]*'
-                    WHEN listed.name LIKE '%docsize' THEN 's*z*'
-                    WHEN listed.name LIKE '%stat' THEN 'value'
-                    ELSE '*'
-                END
-            )
-        )
-        ORDER BY name COLLATE {LETTERS} LIMIT {MAX_TABLES}"
-    ))?;
-    let names = statement.query_map([], |row| name_at(row, 0))?;
-    names.collect()
+    // Not of the function `pragma_table_list`: a table of the database may have its name.
+    let mut statement = db.prepare("PRAGMA main.table_list")?;
+    let mut listed = statement.query([])?;
+    let mut names = Vec::new();
+    while let Some(row) = listed.next()? {
+        let (name, kind) = (name_at(row, 1)?, name_at(row, 2)?);
+        let shown = match kind.as_str() {
+            "table" | "virtual" => !name.starts_with("sqlite_"),
+            "shadow" => !is_kept_by_a_search(db, &name),
+            _ => false,
+        };
+        if shown {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names.truncate(MAX_TABLES);
+    Ok(names)
+}
+
+/// Whether a search keeps the table `name` for itself. SQLite tells it by its name alone, which one of the app's own may
+/// have, as the table `docs_content` that the search `docs` is over: its second column is another.
+fn is_kept_by_a_search(db: &Connection, name: &str) -> bool {
+    let columns = columns(db, name).unwrap_or_default();
+    let second = columns.get(1).map_or("", |(column, _)| column.name.as_str());
+    match name.to_ascii_lowercase().rsplit('_').next() {
+        Some("content") => {
+            (second.strip_prefix('c')).is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        }
+        Some("docsize") => ["sz", "size"].contains(&second),
+        Some("stat") => second == "value",
+        _ => true,
+    }
 }
 
 /// The name at `column` of `row`, as far as it is UTF-8: SQLite keeps any other as it was given.
@@ -190,26 +206,34 @@ fn name_at(row: &Row<'_>, column: usize) -> rusqlite::Result<String> {
     Ok(String::from_utf8_lossy(row.get_ref(column)?.as_bytes()?).into_owned())
 }
 
-/// The columns `SELECT *` answers of a table, in their order.
-fn columns(db: &Connection, table: &str) -> rusqlite::Result<Vec<Column>> {
-    let mut statement = db.prepare("SELECT name, type FROM pragma_table_xinfo(?1) WHERE hidden <> 1 ORDER BY cid")?;
-    let columns = statement.query_map([table], |row| {
-        Ok(Column {
-            name: name_at(row, 0)?,
-            kind: name_at(row, 1)?,
-        })
-    })?;
-    columns.collect()
+/// The columns `SELECT *` answers of a table, in their order, and whether each is made of the others as it is read.
+fn columns(db: &Connection, table: &str) -> rusqlite::Result<Vec<(Column, bool)>> {
+    let mut statement = db.prepare(&format!("PRAGMA main.table_xinfo({})", quoted(table)))?;
+    let mut told = statement.query([])?;
+    let mut columns = Vec::new();
+    while let Some(row) = told.next()? {
+        let column = Column {
+            name: name_at(row, 1)?,
+            kind: name_at(row, 2)?,
+        };
+        // As SQLite tells it: 1 is one that a virtual table hides, and 2 one that is made.
+        let hidden: i64 = row.get(6)?;
+        if hidden != 1 {
+            columns.push((column, hidden == 2));
+        }
+    }
+    Ok(columns)
 }
 
 fn tables(db: &Connection) -> rusqlite::Result<Vec<DatabaseTable>> {
     let tables = names(db)?.into_iter().map(|name| {
         // One that is broken leaves the others as they are.
         let (rows, broken) = count(db, &name);
+        let columns = columns(db, &name).unwrap_or_default();
         DatabaseTable {
             rows,
             broken,
-            columns: columns(db, &name).unwrap_or_default(),
+            columns: columns.into_iter().map(|(column, _)| column).collect(),
             name,
         }
     });
