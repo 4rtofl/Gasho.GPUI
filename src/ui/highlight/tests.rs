@@ -616,6 +616,30 @@ fn a_code_block_changed_in_its_middle_keeps_the_colors_of_its_other_lines() {
     }
 }
 
+// The word the shorter one ends with has a color, and goes on in the longer one as a word that has none.
+#[test]
+fn a_code_block_that_starts_as_a_shorter_one_is_read_to_its_end() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let blocks = Rc::new(BlockColors::default());
+    // Its first step has no color.
+    let long = format!("fort{}", "\n".repeat(8 * 1024));
+    let is_read = || {
+        let blocks = blocks.blocks.borrow();
+        blocks.values().all(|block| block.coloring.colors.borrow().is_read())
+    };
+    for _ in 0..1000 {
+        for text in ["for", &long] {
+            draw_block(&blocks, &root, cx, "python", text);
+        }
+        if is_read() {
+            break;
+        }
+        cx.executor().tick();
+    }
+    assert!(is_read());
+}
+
 // The side panel, drawn after the conversation, shows it still.
 #[test]
 fn a_code_block_that_goes_on_in_another_place_keeps_its_colors() {
