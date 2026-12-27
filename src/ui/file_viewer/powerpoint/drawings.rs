@@ -62,6 +62,14 @@ fn shape(node: Node, place: Option<[f64; 4]>, id: &dyn Fn(&str) -> String, last:
         "cxnSp" => ("nvCxnSpPr", "spPr"),
         "pic" => ("nvPicPr", "spPr"),
         "grpSp" => ("nvGrpSpPr", "grpSpPr"),
+        // One of which there is another kind for what does not know it.
+        "AlternateContent" => {
+            let kinds = ["Fallback", "Choice"].into_iter();
+            let mut its = kinds
+                .filter_map(|name| child(node, name))
+                .flat_map(|its| its.children());
+            return its.find_map(|its| shape(its, place, id, last));
+        }
         _ => return None,
     };
     if is_on(at(node, &[names, "cNvPr"]).and_then(|its| its.attribute("hidden"))) {

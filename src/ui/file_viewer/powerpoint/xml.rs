@@ -79,10 +79,22 @@ pub(super) fn at<'a, 'i: 'a>(node: Node<'a, 'i>, names: &[&str]) -> Option<Node<
     names.iter().try_fold(node, |node, name| child(node, name))
 }
 
+/// The first child of `node` that is called one of `names`.
+pub(super) fn one_of<'a, 'i: 'a>(node: Node<'a, 'i>, names: &[&str]) -> Option<Node<'a, 'i>> {
+    node.children().find(|its| names.contains(&its.tag_name().name()))
+}
+
 /// The fill that `node` has of its own.
 pub(super) fn fill_in<'a, 'i: 'a>(node: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
-    const FILLS: [&str; 5] = ["noFill", "solidFill", "gradFill", "blipFill", "pattFill"];
-    node.children().find(|its| FILLS.contains(&its.tag_name().name()))
+    one_of(node, &["noFill", "solidFill", "gradFill", "blipFill", "pattFill"])
+}
+
+/// The last id that something on the slide `document` has. Some have the last that there can be: those of what is put there
+/// are from the middle on.
+pub(super) fn last_id(document: &Document) -> u32 {
+    let ids = document.descendants().filter(|node| is(*node, "cNvPr"));
+    let last = ids.filter_map(|node| number(node, "id")).fold(0., f64::max);
+    last.min(f64::from(u32::MAX / 2)) as u32
 }
 
 /// The number that the attribute `name` of `node` is.

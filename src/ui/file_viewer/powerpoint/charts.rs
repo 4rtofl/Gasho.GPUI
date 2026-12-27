@@ -18,7 +18,7 @@ use super::colors::Colors;
 use super::drawings;
 use super::numbers::written;
 use super::xml::{
-    R, at, brought, called, child, children, copied, escaped, in_place_of, is, is_on, is_set, number, text, val,
+    R, at, brought, called, child, children, copied, escaped, in_place_of, is, is_on, is_set, number, one_of, text, val,
 };
 
 const NOT_DRAWN: &str = "このグラフは表示できません。";
@@ -44,8 +44,9 @@ const UNITS: [(&str, f64, &str); 9] = [
 
 const RECT: &str = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
 const NOTHING: &str = "<a:noFill/><a:ln><a:noFill/></a:ln>";
-/// The line of an axis, and those across from it, where the chart does not tell.
-const FAINT: &str = r#"<a:ln w="9525"><a:solidFill><a:schemeClr val="tx1"><a:lumMod val="50000"/><a:lumOff val="50000"/></a:schemeClr></a:solidFill></a:ln>"#;
+/// The color of the line of an axis, and of those across from it, where the chart does not tell.
+const FAINT: &str =
+    r#"<a:solidFill><a:schemeClr val="tx1"><a:lumMod val="50000"/><a:lumOff val="50000"/></a:schemeClr></a:solidFill>"#;
 
 /// How far the box that a text is in goes out of that.
 const AROUND: f64 = 3.;
@@ -84,7 +85,13 @@ pub(super) fn shapes(package: &mut OpcPackage, part: &str, frame: Node, last: &m
     if canvas.draw(document.root_element(), size).is_none() {
         canvas.shapes.clear();
         let whole = [0., 0., size[0], size[1]];
-        canvas.shape(whole, 0., RECT, &format!("<a:noFill/>{FAINT}"), "");
+        canvas.shape(
+            whole,
+            0.,
+            RECT,
+            &format!(r#"<a:noFill/><a:ln w="9525">{FAINT}</a:ln>"#),
+            "",
+        );
         canvas.say(NOT_DRAWN, whole, &Look::default(), Placed::default());
     } else if let Some(its) = child(document.root_element(), "userShapes")
         && let Some(drawing) = its.attribute((R, "id")).and_then(|id| called(package, &chart, id))
@@ -368,14 +375,11 @@ fn formats_in<'a, 'i: 'a>(node: Node<'a, 'i>) -> HashMap<usize, &'a str> {
         .collect()
 }
 
-/// What `its` gives of the points of `series` that are told on their own, by the place of each.
-fn own_points<'a, 'i: 'a>(
-    series: &Series<'a, 'i>,
-    its: impl Fn(Node<'a, 'i>) -> Option<Node<'a, 'i>>,
-) -> BTreeMap<usize, Node<'a, 'i>> {
-    let points = children(series.node, "dPt");
+/// The points of `series` that are told on their own and have what `names` lead to, by the place of each.
+fn own_points<'a, 'i: 'a>(series: &Series<'a, 'i>, names: &[&str]) -> BTreeMap<usize, Node<'a, 'i>> {
+    let points = children(series.node, "dPt").filter(|its| at(*its, names).is_some());
     points
-        .filter_map(|point| Some((as_number(val(point, "idx")?)? as usize, its(point)?)))
+        .filter_map(|its| Some((as_number(val(its, "idx")?)? as usize, its)))
         .collect()
 }
 
@@ -887,18 +891,20 @@ impl Canvas<'_> {
         } = placed;
         if let Some(behind) = &look.behind {
             let [left, top, width, height] = place;
-            let long = (look.long(said) * 1.1).min(width);
-            let high = look.high_in(said, width, height);
+            let is_across = way == "horz";
+            let [most, room] = if is_across { [width, height] } else { [height, width] };
+            let its = [(look.long(said) * 1.1).min(most), look.high_in(said, most, room)];
+            let [across, deep] = if is_across { its } else { [its[1], its[0]] };
             let from = match along {
                 "l" => left,
-                "r" => left + width - long,
-                _ => left + (width - long) / 2.,
+                "r" => left + width - across,
+                _ => left + (width - across) / 2.,
             };
             let place = [
                 from - AROUND,
-                top + (height - high) / 2. - AROUND,
-                long + AROUND * 2.,
-                high + AROUND * 2.,
+                top + (height - deep) / 2. - AROUND,
+                across + AROUND * 2.,
+                deep + AROUND * 2.,
             ];
             self.shape(place, turned, RECT, behind, "");
         }
@@ -967,20 +973,38 @@ impl Canvas<'_> {
         self.painted(looks, &color_of(color))
     }
 
-    /// The line through the points of `series`.
-    fn lined(&self, series: &Series) -> String {
-        let line = at(series.node, &["spPr", "ln"]);
-        if let Some(line) = line.filter(|its| fill_of(*its).is_some()) {
-            return self.copied(line);
-        }
-        let width = line.and_then(|its| number(its, "w")).unwrap_or(28_575.);
-        format!(r#"<a:ln w="{width}">{}</a:ln>"#, color_of(series.color))
+    /// The line that the first of `nodes` has. What it does not tell of that is as the other has it, or else as wide as `width`
+    /// and with `fill`: python-pptx writes the color of a line alone, or its dashes.
+    fn line(&self, nodes: [Option<Node>; 2], width: f64, fill: &str) -> String {
+        let lines = nodes.map(|its| at(its?, &["spPr", "ln"]));
+        let told = || lines.into_iter().flatten();
+        let width = told().find_map(|its| number(its, "w")).unwrap_or(width);
+        let cap = told().find_map(|its| its.attribute("cap"));
+        let cap = cap.map(|its| format!(r#" cap="{}""#, escaped(its))).unwrap_or_default();
+        let fill = told()
+            .find_map(fill_of)
+            .map_or_else(|| fill.to_owned(), |its| self.copied(its));
+        let [dashes, corners] = [&["prstDash", "custDash"][..], &["round", "bevel", "miter"]]
+            .map(|names| told().find_map(|its| one_of(its, names)));
+        // The other goes on from it, and does not end there.
+        let ends = ["headEnd", "tailEnd"].map(|name| child(lines[0]?, name));
+        let rest = [dashes, corners].into_iter().chain(ends).flatten();
+        let rest: String = rest.map(|its| self.copied(its)).collect();
+        format!(
+            r#"<a:ln w="{:.0}"{cap}>{fill}{rest}</a:ln>"#,
+            width.clamp(0., 20_116_800.)
+        )
+    }
+
+    /// The line through the points of `series`, or what comes to the one that is `own`.
+    fn lined<'a, 'i: 'a>(&self, series: &Series<'a, 'i>, own: Option<Node<'a, 'i>>) -> String {
+        let of_all = Some(series.node);
+        self.line([own.or(of_all), own.and(of_all)], 28_575., &color_of(series.color))
     }
 
     /// The line that `node` has: an axis, or the lines across from one.
     fn line_of(&self, node: Node) -> String {
-        let line = at(node, &["spPr", "ln"]).filter(|its| fill_of(*its).is_some());
-        line.map_or_else(|| FAINT.to_owned(), |its| self.copied(its))
+        self.line([Some(node), None], 9_525., FAINT)
     }
 
     /// What is at each point of `series`, or at the one that `own` is of, if anything is.
@@ -1015,14 +1039,14 @@ impl Canvas<'_> {
 
     /// Puts what is at the points of `series` at `spots`, where those are. One may have another than the others have.
     fn marks(&mut self, plot: &Plot, series: &Series, spots: &[Option<[f64; 2]>]) {
-        let own = own_points(series, |its| child(its, "marker"));
+        let own = own_points(series, &["marker"]);
         if let Some(mark) = self.mark(plot, series, None) {
             let others = spots.iter().enumerate().filter(|(at, _)| !own.contains_key(at));
             self.put(&mark, others.filter_map(|(_, spot)| *spot));
         }
-        for (at, marker) in own {
+        for (at, point) in own {
             let spot = spots.get(at).copied().flatten();
-            if let Some((mark, spot)) = self.mark(plot, series, marker.parent()).zip(spot) {
+            if let Some((mark, spot)) = self.mark(plot, series, Some(point)).zip(spot) {
                 self.put(&mark, once(spot));
             }
         }
@@ -1138,7 +1162,7 @@ impl Canvas<'_> {
                 }
                 Key {
                     name: series.name.clone(),
-                    line: Some(self.lined(series)),
+                    line: Some(self.lined(series, None)),
                     mark: self.mark(plot, series, None),
                 }
             }));
@@ -1455,7 +1479,7 @@ impl Canvas<'_> {
             let paint = if is_filled {
                 self.filled(plot, series, None)
             } else {
-                self.lined(series)
+                self.lined(series, None)
             };
             self.path(within, &steps, &paint);
             self.marks(plot, series, &spots);
@@ -1619,7 +1643,8 @@ impl Canvas<'_> {
                 if said.trim().is_empty() {
                     continue;
                 }
-                let look = self.look(&axis.look, title);
+                let mut look = self.look(&axis.look, title);
+                look.behind = self.behind(title);
                 let body = at(title, &["tx", "rich", "bodyPr"]).or_else(|| at(title, &["txPr", "bodyPr"]));
                 let way = match body.and_then(|its| its.attribute("vert")) {
                     Some("eaVert" | "wordArtVertRtl") => "eaVert",
@@ -1904,11 +1929,11 @@ impl Canvas<'_> {
             let spots: Vec<Option<[f64; 2]>> = (0..spans.len()).map(spot).collect();
             let within = on.field.inside;
             let is_smooth = is_set(series.node, "smooth");
+            let line = self.lined(series, None);
             // What is to come may have another line than what was.
-            let own = own_points(series, |its| {
-                at(its, &["spPr", "ln"]).filter(|its| fill_of(*its).is_some())
-            });
-            let own: BTreeMap<usize, String> = own.into_iter().map(|(at, its)| (at, self.copied(its))).collect();
+            let own = own_points(series, &["spPr", "ln"]).into_iter();
+            let own = own.map(|(at, its)| (at, self.lined(series, Some(its))));
+            let own: BTreeMap<usize, String> = own.filter(|(_, its)| *its != line).collect();
             let mut parts: Vec<(Option<&String>, String)> = Vec::new();
             let whole = spots.iter().enumerate();
             let whole = whole.filter(|(_, its)| its.is_some() || blanks != "span");
@@ -1927,7 +1952,6 @@ impl Canvas<'_> {
             if val(plot.node, "scatterStyle") != Some("marker") {
                 let of_all = parts.iter().filter(|its| its.0.is_none());
                 let steps: String = of_all.map(|its| its.1.as_str()).collect();
-                let line = self.lined(series);
                 self.path(within, &steps, &line);
                 for (line, steps) in &parts {
                     if let Some(line) = line {

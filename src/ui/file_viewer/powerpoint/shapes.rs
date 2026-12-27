@@ -16,7 +16,8 @@ use rpptx_layout::{ResolvedGeometry, ResolvedShape};
 
 use super::rewrites::of_place;
 use super::xml::{
-    Edits, NAMESPACES, alone, at, brought, child, children, copied, fill_in, has_text, is, is_on, number, written_in,
+    Edits, NAMESPACES, alone, at, brought, child, children, copied, fill_in, has_text, is, is_on, last_id, number,
+    one_of, written_in,
 };
 
 /// What a shape may have of its looks, in their order: its form, its fill, its line and its shadow.
@@ -90,11 +91,6 @@ pub(super) fn in_places(
         }
     }
     edits
-}
-
-/// The first child of `node` that is called one of `names`.
-fn one_of<'a, 'i: 'a>(node: Node<'a, 'i>, names: &[&str]) -> Option<Node<'a, 'i>> {
-    node.children().find(|its| names.contains(&its.tag_name().name()))
 }
 
 /// Whether `shape` has a fill, and whether it has a line.
@@ -171,8 +167,7 @@ static PARTS: [(&[Part], &str); 16] = [
 /// in all of its parts. One with nothing to draw is left out, which rpptx has a black line around, and a picture has a shape
 /// behind it with the fill of its own.
 pub(super) fn in_parts(document: &Document) -> Edits {
-    let ids = document.descendants().filter(|node| is(*node, "cNvPr"));
-    let mut last = ids.filter_map(|node| number(node, "id")).fold(0., f64::max) as u32;
+    let mut last = last_id(document);
     let is_slide = is(document.root_element(), "sld");
     let mut edits = Edits::new();
     for shape in document.descendants().filter(Node::is_element) {

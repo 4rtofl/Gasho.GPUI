@@ -25,7 +25,7 @@ use super::symbols::{Symbols, is_symbol, of_webdings};
 use super::texts::Texts;
 use super::xml::{
     Edits, SLIDES, alone, at, child, children, copied, edit, edited, escaped, fill_in, from_theme, has_text, is,
-    number, parts_of, prefix, set, text, written_in,
+    last_id, number, parts_of, prefix, set, text, written_in,
 };
 use super::{backgrounds, charts, diagrams, shapes};
 
@@ -45,8 +45,7 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
     let slides = parts_of(package, &SLIDES);
     for part in &slides {
         edit(package, part, |package, _, document| {
-            let ids = document.descendants().filter(|node| is(*node, "cNvPr"));
-            let mut last = ids.filter_map(|node| number(node, "id")).fold(0., f64::max) as u32;
+            let mut last = last_id(document);
             let mut edits = backgrounds::behind(package, part, document);
             for frame in document.descendants().filter(|node| is(*node, "graphicFrame")) {
                 let shapes = diagrams::shapes(package, part, frame, &mut last)
@@ -109,6 +108,7 @@ fn all(package: &OpcPackage) -> Vec<String> {
 /// same.
 fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, styles: &[Document]) -> Edits {
     let colors = LazyCell::new(|| Colors::of(package, part));
+    let middle = |fill: Node| colors.middle(fill);
     let mut edits = Edits::new();
     for node in document.descendants().filter(Node::is_element) {
         // rpptx has it as the one that spreads the last line of a paragraph too.
@@ -118,7 +118,7 @@ fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, style
             "gradFill" => {
                 // rpptx has a text in the first color of it, and a cell in the last.
                 let is_of_one = |its: &Node| ["rPr", "defRPr", "tcPr"].contains(&its.tag_name().name());
-                let color = node.parent().filter(is_of_one).and_then(|_| colors.middle(node));
+                let color = node.parent().filter(is_of_one).and_then(|_| middle(node));
                 match color {
                     Some(color) => edits.push((node.range(), solid(prefix(xml, node), color))),
                     None => gradient(xml, node, &mut edits),
@@ -129,17 +129,8 @@ fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, style
             }
             // rpptx has a text without a fill in black.
             "noFill" if node.parent().is_some_and(|its| is(its, "rPr") || is(its, "defRPr")) => {
-                let around = node.parent().and_then(|its| fill_in(child(its, "ln")?));
-                let prefix = prefix(xml, node);
-                let around = around.and_then(|its| match its.tag_name().name() {
-                    "solidFill" => Some(xml[its.range()].to_owned()),
-                    "gradFill" => Some(solid(prefix, colors.middle(its)?)),
-                    _ => None,
-                });
-                let unseen = format!(
-                    r#"<{prefix}solidFill><{prefix}srgbClr val="FFFFFF"><{prefix}alpha val="0"/></{prefix}srgbClr></{prefix}solidFill>"#
-                );
-                edits.push((node.range(), around.unwrap_or(unseen)));
+                let its = node.parent().map(|its| without_fill(xml, its, &middle));
+                edits.extend(its.map(|its| (node.range(), its)));
             }
             "blipFill" if node.parent().is_some_and(|its| is(its, "fillStyleLst")) => {
                 let prefix = prefix(xml, node);
@@ -187,7 +178,7 @@ fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, style
             "txBody" => numbers(xml, node, styles, &mut edits),
             "p" => {
                 empty_lines(xml, node, &mut edits);
-                edits.extend(before_line(xml, node, styles, &|fill| colors.middle(fill)));
+                edits.extend(before_line(xml, node, styles, &middle));
             }
             "rPr" => raised(xml, node, styles, &mut edits),
             "hlinkClick" => link(xml, node, &mut edits),
@@ -250,6 +241,19 @@ fn solid(prefix: &str, (color, there): (RgbColor, f64)) -> String {
     )
 }
 
+/// The fill that a text with `properties`, which tell that it has none, is drawn with: that of the line around it, or one that
+/// is not seen. `middle` gives the color for a gradient.
+fn without_fill(xml: &str, properties: Node, middle: &dyn Fn(Node) -> Option<(RgbColor, f64)>) -> String {
+    let prefix = prefix(xml, properties);
+    let around = child(properties, "ln").and_then(fill_in);
+    let around = around.and_then(|its| match its.tag_name().name() {
+        "solidFill" => Some(xml[its.range()].to_owned()),
+        "gradFill" => Some(solid(prefix, middle(its)?)),
+        _ => None,
+    });
+    around.unwrap_or_else(|| solid(prefix, (RgbColor::new(255, 255, 255), 0.)))
+}
+
 /// Tells that `table` has no style if it does not tell which: rpptx takes the one that new tables are to have.
 fn without_style(xml: &str, table: Node) -> Option<(Range<usize>, String)> {
     let prefix = prefix(xml, table);
@@ -306,8 +310,12 @@ fn before_line(
     let prefix = prefix(xml, paragraph);
     let names = ["lang", "sz", "b", "i", "cap", "solidFill", "latin", "ea", "cs", "sym"];
     let [attributes, children] = kept(xml, Some(properties), &names);
-    let fill = child(properties, "gradFill").and_then(middle);
-    let fill = fill.map(|its| solid(prefix, its)).unwrap_or_default();
+    let fill = fill_in(properties).and_then(|its| match its.tag_name().name() {
+        "gradFill" => Some(solid(prefix, middle(its)?)),
+        "noFill" => Some(without_fill(xml, properties, middle)),
+        _ => None,
+    });
+    let fill = fill.unwrap_or_default();
     let none = r#"u="none" strike="noStrike" baseline="0""#;
     let its = format!(
         "<{prefix}r><{prefix}rPr{attributes} {none}>{fill}{children}</{prefix}rPr><{prefix}t></{prefix}t></{prefix}r>"
