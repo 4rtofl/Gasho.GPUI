@@ -83,12 +83,12 @@ enum Shown {
     Diagram,
 }
 
-/// A block as it is drawn, with what it is laid out as once it is.
-type Laid = (Shown, Rc<Cell<Option<LayoutId>>>);
+/// A block as it is drawn, with its text and what it is laid out as once it is.
+type Laid = (Shown, SharedString, Rc<Cell<Option<LayoutId>>>);
 
 /// Where a block is under where [`held`] is drawn, as if what scrolls it were not scrolled.
 struct Place {
-    shown: Shown,
+    shown: (Shown, SharedString),
     top: Pixels,
     bottom: Pixels,
 }
@@ -322,7 +322,17 @@ pub(in crate::ui) fn render(
         &fences.laid
     };
     let layout = Rc::new(Cell::new(None));
-    laid.borrow_mut().insert(fence, (shown, layout.clone()));
+    let code = fence.code.clone();
+    // One of a file read again is in the same place, whatever its text is by then.
+    let place = if fence.key.starts_with(IN_PANEL) {
+        Fence {
+            code: SharedString::default(),
+            ..fence
+        }
+    } else {
+        fence
+    };
+    laid.borrow_mut().insert(place, (shown, code, layout.clone()));
     let block = AnchorElement {
         child: block.into_any_element(),
         layout,
@@ -419,9 +429,10 @@ fn held(
             let origin = bounds.top();
             let places: HashMap<Fence, Place> = laid
                 .into_iter()
-                .filter_map(|(fence, (shown, layout))| {
+                .filter_map(|(fence, (shown, code, layout))| {
                     let bounds = window.layout_bounds(layout.get()?);
                     let (top, bottom) = (bounds.top() - origin, bounds.bottom() - origin);
+                    let shown = (shown, code);
                     Some((fence, Place { shown, top, bottom }))
                 })
                 .collect();
@@ -472,7 +483,7 @@ fn keep_in_place(
         .filter_map(|(fence, last)| Some((last, now.get(fence)?)))
         .filter(|(last, now)| last.shown != now.shown)
         .collect();
-    if at_end && changed.iter().any(|(last, _)| last.shown == Shown::Asked) {
+    if at_end && changed.iter().any(|(last, _)| last.shown.0 == Shown::Asked) {
         scroll.scroll_to_bottom();
         return false;
     }
