@@ -576,20 +576,23 @@ impl Band {
         seen_through: &[(f32, &Paint, [u32; 3])],
         given_up: &impl Fn() -> bool,
     ) -> bool {
-        let mut start = 0;
-        for part in &model.parts {
-            let triangles = &model.triangles[start..start + part.count];
-            start += part.count;
-            // Of a paint something may be seen through, what hides all is drawn here all the same.
-            if part.paint.hides.partly() && part.paint.color[3] < SOLID {
-                continue;
-            }
-            for some in triangles.chunks(LOOK) {
-                if given_up() {
-                    return false;
+        // Of a paint something may be seen through, what hides all is drawn here all the same: after the others, for it to
+        // lie on one of them that is as near.
+        for partly in [false, true] {
+            let mut start = 0;
+            for part in &model.parts {
+                let triangles = &model.triangles[start..start + part.count];
+                start += part.count;
+                if part.paint.hides.partly() != partly || partly && part.paint.color[3] < SOLID {
+                    continue;
                 }
-                for triangle in some {
-                    self.triangle(model, camera, samples, &part.paint, *triangle, false);
+                for some in triangles.chunks(LOOK) {
+                    if given_up() {
+                        return false;
+                    }
+                    for triangle in some {
+                        self.triangle(model, camera, samples, &part.paint, *triangle, false);
+                    }
                 }
             }
         }
@@ -736,6 +739,8 @@ impl Band {
                     }
                 }
                 match paint.hides {
+                    // What hides all is there already, and what is nearer may be over it.
+                    Hides::Partly | Hides::Evenly if seen_through && behind == 0. && color[3] >= SOLID => continue,
                     Hides::Partly | Hides::Evenly if seen_through => {
                         if color[3] > 0. {
                             self.through[at] = self.through[at].max(near + behind);

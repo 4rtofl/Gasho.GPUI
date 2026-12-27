@@ -583,12 +583,13 @@ impl<'a> Glb<'a> {
         })
     }
 
-    /// The nodes of its scene, and where each is.
+    /// The nodes of its scene as the file has them one after another, each before its children, and where each is.
     fn nodes(&self) -> Read<Vec<Placed>> {
         let roots = self.document.scenes.get(self.document.scene);
         let whole = from_fn(|at| if at.is_multiple_of(5) { 1. } else { 0. });
         let roots = roots.into_iter().flat_map(|scene| &scene.nodes);
-        let mut left: Vec<(usize, Matrix, bool)> = roots.map(|&root| (root, whole, true)).collect();
+        // The next is the last of these.
+        let mut left: Vec<(usize, Matrix, bool)> = roots.rev().map(|&root| (root, whole, true)).collect();
         let mut met = vec![false; self.document.nodes.len()];
         let mut nodes = Vec::new();
         while let Some((at, parent, shown)) = left.pop() {
@@ -604,7 +605,7 @@ impl<'a> Glb<'a> {
                 .as_ref()
                 .and_then(|visibility| visibility.visible);
             let shown = shown && visible.unwrap_or(true);
-            left.extend(node.children.iter().map(|&child| (child, place, shown)));
+            left.extend(node.children.iter().rev().map(|&child| (child, place, shown)));
             nodes.push(Placed { node: at, place, shown });
         }
         Ok(nodes)
