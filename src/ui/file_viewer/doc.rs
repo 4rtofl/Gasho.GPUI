@@ -55,8 +55,9 @@ pub(super) fn docx(body: &str) -> ZipResult<Vec<u8>> {
     Ok(file.finish()?.into_inner())
 }
 
-/// What the body of the docx of `document` has, which is of a Word before 97 (in another language than Japanese) or not.
-pub(super) fn body(document: &Document, before_97: bool) -> String {
+/// What the body of the docx of `document` has, whose text is in `code_page` if it is of a Word before 97 (in another
+/// language than Japanese).
+pub(super) fn body(document: &Document, code_page: Option<u32>) -> String {
     let mut body = Body {
         document,
         counts: HashMap::new(),
@@ -64,7 +65,7 @@ pub(super) fn body(document: &Document, before_97: bool) -> String {
         starts_page: false,
         breaks_page: false,
         in_cell: false,
-        before_97,
+        code_page,
         look: String::new(),
         xml: String::new(),
     };
@@ -92,8 +93,8 @@ struct Body<'a> {
     breaks_page: bool,
     /// Whether it is in a cell of a table, where docxide-pdf ends none.
     in_cell: bool,
-    /// Whether the doc is of a Word before 97, which has no Japanese.
-    before_97: bool,
+    /// What the text of the doc is in, if it is of a Word before 97, which has no Japanese.
+    code_page: Option<u32>,
     /// The `<w:rPr>` of a field that has no result, which is told of its code alone.
     look: String,
     xml: String,
@@ -304,13 +305,11 @@ impl<'a> Body<'a> {
         let mut said = String::new();
         for character in text.chars() {
             // A space in any font, and what is typed in Japanese, which is in another font of the same text.
-            let typed = character == '\u{A0}' || !self.before_97 && "§¨°±´¶×÷".contains(character);
+            let typed = character == '\u{A0}' || self.code_page.is_none() && "§¨°±´¶×÷".contains(character);
             let its = font.filter(|_| !typed);
-            let place = if self.before_97 {
-                byte(character)
-            } else {
-                character.into()
-            };
+            let place = self
+                .code_page
+                .map_or(character.into(), |code_page| byte(code_page, character));
             if let Some(known) = its.and_then(|font| in_unicode(font, place)) {
                 said.push(known);
             } else if its.is_some_and(is_of_symbols) && (0x21..=0xFF).contains(&place) {
@@ -460,14 +459,12 @@ fn look(properties: &RunProperties) -> String {
     look + "</w:rPr>"
 }
 
-/// What `character` is in a doc of a Word before 97, where each is a byte: docboss-doc has read them all as of the
-/// language of the doc, those of a font of symbols too. The languages are those of Western and of Central Europe, those
-/// in Cyrillic, and Greek.
-fn byte(character: char) -> u32 {
-    let mut languages = [1252, 1250, 1251, 1253].into_iter();
-    let byte = languages.find_map(|code_page| encode_char(code_page, character));
-    // Those tables have it at each byte that is no character.
-    byte.filter(|_| character != char::REPLACEMENT_CHARACTER)
+/// What `character` is in a doc of a Word before 97, where each is a byte: docboss-doc has read them all as in
+/// `code_page`, that of the language of the doc, those of a font of symbols too.
+fn byte(code_page: u32, character: char) -> u32 {
+    encode_char(code_page, character)
+        // Its table has this at each byte that is no character.
+        .filter(|_| character != char::REPLACEMENT_CHARACTER)
         .map_or(character.into(), u32::from)
 }
 

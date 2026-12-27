@@ -64,12 +64,37 @@ pub(super) fn pdf_of_doc(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         Error::Encrypted | Error::WrongPassword | Error::UnsupportedEncryption(_) => LOCKED,
         _ => BROKEN,
     })?;
-    let docx = doc::docx(&body_of(&document, before_97)?).map_err(|_| BROKEN)?;
+    let language = number(6).filter(|_| before_97);
+    let code_page = language.and_then(|language| code_page(language, &document));
+    let docx = doc::docx(&body_of(&document, code_page)?).map_err(|_| BROKEN)?;
     converted(&docx, Some(office::own_font(office::OWN)))
 }
 
-/// The body of the docx of what is in `document`, of a Word before 97 or not, or why it is not shown.
-pub(super) fn body_of(document: &Document, before_97: bool) -> Result<String, &'static str> {
+/// What docboss-doc has read the text of `document` in, which is of a Word before 97 and in `language` (an LCID): it takes
+/// the same, and says so only where it guesses. `None` for Chinese, Japanese and Korean, which have two bytes for a
+/// character.
+pub(super) fn code_page(language: u16, document: &Document) -> Option<u32> {
+    let guessed = |said: &str| said.contains("guessed from its bytes");
+    Some(match language & 0x03FF {
+        0x04 | 0x11 | 0x12 => return None,
+        0x05 | 0x0E | 0x15 | 0x18 | 0x1A | 0x1B | 0x1C | 0x24 => 1250,
+        0x02 | 0x19 | 0x22 | 0x23 | 0x2F => 1251,
+        0x08 => 1253,
+        0x1F => 1254,
+        0x0D => 1255,
+        0x01 | 0x20 | 0x29 => 1256,
+        0x25..=0x27 => 1257,
+        0x2A => 1258,
+        0x1E => 874,
+        // A text that is told to be in another language, and looks to be in Russian.
+        _ if document.diagnostics.iter().any(|said| guessed(&said.message)) => 1251,
+        _ => 1252,
+    })
+}
+
+/// The body of the docx of what is in `document`, whose text is in `code_page` if it is of a Word before 97, or why it is
+/// not shown.
+pub(super) fn body_of(document: &Document, code_page: Option<u32>) -> Result<String, &'static str> {
     // Of a broken file docboss-doc reads what it can. Without what tells how the text is written, it takes each byte from
     // where the text starts (fcMin) for a character: right for English alone. So it does in a doc of Word 95 that is cut,
     // which it reads from the header it finds (the FIB) on.
@@ -77,7 +102,7 @@ pub(super) fn body_of(document: &Document, before_97: bool) -> Result<String, &'
     if document.diagnostics.iter().any(|said| guessed(&said.message)) {
         return Err(BROKEN);
     }
-    let body = doc::body(document, before_97);
+    let body = doc::body(document, code_page);
     let empty = document.diagnostics.is_empty() && document.media.is_empty();
     if !empty && !body.contains(doc::TEXT) {
         return Err(NO_TEXT);
