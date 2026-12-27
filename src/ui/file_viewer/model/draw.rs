@@ -783,14 +783,15 @@ impl Picture {
         }
         let halves = self
             .halves
-            .get_or_init(|| successors(self.whole.half(), Pixels::half).collect());
+            .get_or_init(|| successors(self.whole.half(false), |half| half.half(false)).collect());
         halves.get(halved - 1).or(halves.last()).unwrap_or(&self.whole)
     }
 }
 
 impl Pixels {
-    /// It half as large; none once it is one pixel.
-    pub(super) fn half(&self) -> Option<Self> {
+    /// It half as large; none once it is one pixel. What is `cut` out of it is told by it from then on: a line of one pixel
+    /// stays, and hides as much.
+    pub(super) fn half(&self, cut: bool) -> Option<Self> {
         if self.colors.len() <= 1 {
             return None;
         }
@@ -803,10 +804,14 @@ impl Pixels {
                 let (x, y) = (at % width * 2, at / width * 2);
                 let four = [pixel(x, y), pixel(x + 1, y), pixel(x, y + 1), pixel(x + 1, y + 1)];
                 // What nothing is seen of has no color, whatever is told there: most often black.
-                let seen: u32 = four.iter().map(|pixel| pixel[3]).sum();
+                let mut hides = four.map(|pixel| pixel[3]);
+                let seen: u32 = hides.iter().sum();
+                hides.sort_unstable();
                 from_fn(|channel| {
                     let mean = if channel < 3 && seen > 0 {
                         four.iter().map(|pixel| pixel[channel] * pixel[3]).sum::<u32>() / seen
+                    } else if channel == 3 && cut {
+                        hides[2]
                     } else {
                         four.iter().map(|pixel| pixel[channel]).sum::<u32>() / 4
                     };

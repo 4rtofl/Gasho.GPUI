@@ -465,6 +465,10 @@ fn get<T>(all: &[T], at: usize) -> Read<&T> {
     all.get(at).ok_or_else(|| BROKEN.into())
 }
 
+/// An image of the file, by its number, and how the paint it is on hides what is behind it: that tells what is made of how
+/// much each of its pixels says it hides.
+type Used = (usize, Hides);
+
 struct Glb<'a> {
     document: Document,
     /// What its accessors and its pictures are in.
@@ -697,7 +701,7 @@ impl<'a> Glb<'a> {
         place: &Matrix,
         bones: Option<&[Matrix]>,
         shape: &mut Shape,
-        images: &mut Vec<usize>,
+        images: &mut Vec<Used>,
     ) -> Read<()> {
         let mode = primitive.mode.unwrap_or(4);
         // The others are points and lines.
@@ -844,7 +848,7 @@ impl<'a> Glb<'a> {
         material: Option<&Material>,
         color: [f32; 4],
         texture: Option<&TextureUse>,
-        images: &mut Vec<usize>,
+        images: &mut Vec<Used>,
     ) -> Read<Paint> {
         let [red, green, blue, hides] = color.map(f64::from);
         let extensions = material.map(|material| &material.extensions);
@@ -896,8 +900,14 @@ impl<'a> Glb<'a> {
                 .map(|webp| webp.source)
                 .or(texture.source);
             let image = image.unwrap_or(usize::MAX);
-            let at = images.iter().position(|&other| other == image).unwrap_or_else(|| {
-                images.push(image);
+            // What is as clear everywhere takes no more of it than what is not clear.
+            let hides = match paint.hides {
+                Hides::Evenly => Hides::All,
+                hides => hides,
+            };
+            let used = (image, hides);
+            let at = images.iter().position(|&other| other == used).unwrap_or_else(|| {
+                images.push(used);
                 images.len() - 1
             });
             paint.picture = Some(at);
@@ -906,38 +916,27 @@ impl<'a> Glb<'a> {
     }
 
     /// Reads the `images` the paints of `model` name, as large as there is room for.
-    fn paste(&self, images: &[usize], model: &mut Model) {
+    fn paste(&self, images: &[Used], model: &mut Model) {
         let room = MOST.saturating_sub(model.bytes() + PART * images.len()) / 4;
-        for &image in images {
+        for &(image, hides) in images {
             let picture = self.picture(image);
             model.pictures_missing |= picture.is_none();
             // In the place of one that is missing, white, which leaves the color of the paint.
-            let whole = picture.unwrap_or(Pixels {
+            let mut whole = picture.unwrap_or(Pixels {
                 width: 1,
                 height: 1,
                 colors: vec![WHITE],
             });
+            if hides == Hides::All {
+                for pixel in &mut whole.colors {
+                    pixel[3] = 255;
+                }
+            }
             model.pictures.push(Picture {
                 whole,
                 halves: Default::default(),
             });
-            // The largest first, until all have room.
-            while model
-                .pictures
-                .iter()
-                .map(|picture| picture.whole.colors.len())
-                .sum::<usize>()
-                > room
-            {
-                let largest = model
-                    .pictures
-                    .iter_mut()
-                    .max_by_key(|picture| picture.whole.colors.len());
-                let Some((picture, half)) = largest.and_then(|p| p.whole.half().map(|half| (p, half))) else {
-                    break;
-                };
-                picture.whole = half;
-            }
+            fit(&mut model.pictures, images, room);
         }
     }
 
@@ -949,6 +948,24 @@ impl<'a> Glb<'a> {
             None => image::load_from_memory(&image.uri.as_ref().and_then(within)?),
         };
         thinned(&picture.ok()?, MOST_PIXELS)
+    }
+}
+
+/// Makes the `pictures`, of the images as they are `used`, smaller until they have no more than so many pixels: the largest
+/// first.
+pub(super) fn fit(pictures: &mut [Picture], used: &[Used], most: usize) {
+    while pictures.iter().map(|picture| picture.whole.colors.len()).sum::<usize>() > most {
+        let largest = pictures
+            .iter_mut()
+            .zip(used)
+            .max_by_key(|(picture, _)| picture.whole.colors.len());
+        let Some((picture, half)) = largest.and_then(|(picture, (_, hides))| {
+            let half = picture.whole.half(matches!(hides, Hides::From(_)))?;
+            Some((picture, half))
+        }) else {
+            break;
+        };
+        picture.whole = half;
     }
 }
 
