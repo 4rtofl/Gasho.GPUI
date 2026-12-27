@@ -40,7 +40,9 @@ use gpui::{
 };
 // What only the tests below use of the screen's words.
 #[cfg(test)]
-use gasho_gpui::{dashboard::token_day_of, home_ui_state::collapse_spaces, usage::relative_time};
+use gasho_gpui::home_ui_state::collapse_spaces;
+#[cfg(all(test, target_os = "linux"))]
+use gasho_gpui::{dashboard::token_day_of, usage::relative_time};
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots, TransitionExt, Transitioned, mix_oklab};
 use super::badge;
