@@ -45,8 +45,9 @@ const JOINED: &[u8] = include_bytes!("../../../../tests/fixtures/video/joined.mp
 const JOINED_H264: &[u8] = include_bytes!("../../../../tests/fixtures/video/joined-h264.mp4");
 /// A red picture, with no sound, which does not tell how long it is.
 const ONE: &[u8] = include_bytes!("../../../../tests/fixtures/video/one.webm");
-/// The same, but that it is ten times higher than wide.
-const NARROW: &[u8] = include_bytes!("../../../../tests/fixtures/video/narrow.webm");
+/// One that another is put in the middle of, which has tracks of its own as it is coded otherwise: a second of red, one of
+/// blue, 240 by 120 and to be shown turned, then one of green. Each has its tone in its second half.
+const TRACKS: &[u8] = include_bytes!("../../../../tests/fixtures/video/apart.mp4");
 const VIDEOS: [(&str, &[u8]); 8] = [
     ("colors.mp4", MP4),
     (
@@ -181,6 +182,23 @@ fn heard(sound: &[i16], from: usize, count: usize) -> (usize, u16) {
     (waves, left.iter().map(|side| side.unsigned_abs()).max().unwrap())
 }
 
+// It tells that its colors are those of BT.601 under the name BT.470BG has: a picture as large as this one was taken for
+// one of BT.709, and its green was darker.
+#[test]
+fn a_large_picture_has_the_colors_it_tells_and_not_those_of_its_size() {
+    let video = include_bytes!("../../../../tests/fixtures/video/bt470bg.mp4");
+    let Some((mut reading, _)) = played("bt470bg.mp4", read(video)) else {
+        return;
+    };
+    let picture = reading.picture(Some(0.), 0., WITHIN).unwrap().expect("a picture");
+    let pixel = &picture.image.as_bytes(0).unwrap()[..4];
+    let green = [0_u8, 255, 0, 255];
+    assert!(
+        pixel.iter().zip(green).all(|(one, other)| one.abs_diff(other) < 10),
+        "{pixel:?}"
+    );
+}
+
 #[test]
 fn a_video_taken_on_its_side_is_shown_upright() {
     let Some((mut reading, _)) = played("turned.mp4", read(TURNED)) else {
@@ -280,40 +298,104 @@ fn a_video_put_together_without_being_coded_again_shows_and_plays_each_of_its_pa
     }
 }
 
+// The picture before the one put in the middle stayed instead of it, with no sound.
+#[test]
+fn a_video_put_together_from_several_tracks_shows_and_plays_each_in_its_turn() {
+    let (mut reading, facts) = read(TRACKS).unwrap();
+    assert!(near(facts.length, 3.), "{} s", facts.length);
+    let of = |at: f64| [("red", 160, 120), ("blue", 120, 240), ("green", 160, 120)][(at + 0.05) as usize];
+    let look = |picture: &Picture| {
+        let size = picture.image.size(0);
+        (color(picture), size.width.0, size.height.0)
+    };
+    let mut next = 0.;
+    let mut shown = reading.picture(Some(0.), 0., WITHIN).unwrap();
+    while let Some(picture) = shown {
+        assert!(near(picture.at, next), "{} for {next}", picture.at);
+        assert_eq!(look(&picture), of(next), "at {next}");
+        next += 0.1;
+        shown = reading.picture(None, 0., WITHIN).unwrap();
+    }
+    assert!(near(next, 3.), "it ends at {next}");
+    for (at, shown) in [(1.55, 1.5), (0.55, 0.5), (2.05, 2.), (1., 1.), (9., 2.9)] {
+        let picture = reading.picture(Some(at), 0., WITHIN).unwrap().expect("a picture");
+        assert!(near(picture.at, shown), "at {at}: {}", picture.at);
+        assert_eq!(look(&picture), of(shown), "at {at}");
+    }
+    let sound = [0, 1, 2].map(|part| reading.sound(part).unwrap()).concat();
+    assert_eq!(sound.len(), 2 * 3 * 48_000);
+    for half in 0..6 {
+        let (waves, loudest) = heard(&sound, 24_000 * half + 2400, 19_200);
+        if half % 2 == 1 {
+            assert!((174..=178).contains(&waves), "{half}: {waves} waves");
+            assert!((2500..6500).contains(&loudest), "{half}: {loudest}");
+        } else {
+            assert!(loudest < 500, "{half}: {loudest}");
+        }
+    }
+
+    // As one of two languages, and of two angles: all of it is while the first is.
+    let mut video = TRACKS.to_vec();
+    for at in 0..video.len() - 20 {
+        // Its type, 4 bytes, how many edits there are, then the first: how long it is, and that it has nothing.
+        if &video[at..at + 4] == b"elst" && video[at + 16..at + 20] == [0xff; 4] {
+            video[at + 12..at + 16].fill(0);
+        }
+    }
+    let (mut reading, _) = read(&video).unwrap();
+    let picture = reading.picture(Some(0.5), 0., WITHIN).unwrap().expect("a picture");
+    assert_eq!(look(&picture), of(0.5));
+    let picture = reading.picture(Some(1.5), 0., WITHIN).unwrap().expect("a picture");
+    assert!(near(picture.at, 0.9), "{}", picture.at);
+}
+
 // It stopped at the last picture of the first, and the sound went on.
 #[test]
 fn a_video_put_together_with_one_that_is_not_played_says_so_before_it_plays() {
-    let mut video = JOINED.to_vec();
-    let other = video.windows(4).rposition(|four| four == b"vp09").unwrap();
-    video[other..other + 4].copy_from_slice(b"apch");
-    assert_eq!(
-        read(&video).err().as_deref(),
-        Some("この動画は再生できません。ProRes の映像には対応していません。")
-    );
+    for (name, video) in [("joined.mp4", JOINED), ("apart.mp4", TRACKS)] {
+        let mut video = video.to_vec();
+        let other = video.windows(4).rposition(|four| four == b"vp09").unwrap();
+        video[other..other + 4].copy_from_slice(b"apch");
+        assert_eq!(
+            read(&video).err().as_deref(),
+            Some("この動画は再生できません。ProRes の映像には対応していません。"),
+            "{name}"
+        );
+    }
 }
 
-// As ffmpeg tells of a packet that is a fragment, while it does not know how long it is: when the next one starts. There
-// was a silence before each, and the next was over it.
+// ffmpeg tells of one that it does not know the length of yet when the next one starts. There was a silence before each of
+// the sound, and the next was over it; the picture before stayed, and one was not shown.
 #[test]
-fn a_sound_whose_packets_are_told_to_start_later_than_the_last_ends_is_heard_whole() {
+fn a_video_whose_fragments_are_told_by_when_they_end_is_shown_and_heard_whole() {
     let mut video = EVERY.to_vec();
-    let mut packets = 0;
-    for at in 0..video.len() - 12 {
-        // Its type, 4 bytes, then the number of its track.
-        if &video[at..at + 4] != b"tfhd" || video[at + 11] != 2 {
-            continue;
-        }
-        packets += 1;
-        if packets % 4 == 0 {
+    let mut late = [0, 0];
+    for at in 0..video.len() - 16 {
+        // Its type, 4 bytes, the number of its track, then how long its one sample is.
+        if &video[at..at + 4] == b"tfhd" && video[at + 12..at + 16] == [0; 4] {
+            late[usize::from(video[at + 11]) - 1] += 1;
             let start = at + video[at..].windows(4).position(|four| four == b"tfdt").unwrap() + 8;
             let told = u64::from_be_bytes(video[start..start + 8].try_into().unwrap());
             video[start..start + 8].copy_from_slice(&(told + 1024).to_be_bytes());
         }
     }
-    assert!(packets > 100);
+    assert!(late[0] > 0 && late[1] > 10, "{late:?}");
     let (mut reading, _) = read(&video).unwrap();
-    let (waves, loudest) = heard(&reading.sound(0).unwrap(), 8000, 48_000);
-    assert!((435..=445).contains(&waves) && loudest < 6500, "{waves} Hz, {loudest}");
+    let mut next = 0.;
+    let mut shown = reading.picture(Some(0.), 0., WITHIN).unwrap();
+    while let Some(picture) = shown {
+        assert!(near(picture.at, next), "{} for {next}", picture.at);
+        next += 0.1;
+        shown = reading.picture(None, 0., WITHIN).unwrap();
+    }
+    assert!(near(next, 3.), "it ends at {next}");
+    for part in 0..2 {
+        let (waves, loudest) = heard(&reading.sound(part).unwrap(), 8000, 48_000);
+        assert!(
+            (435..=445).contains(&waves) && loudest < 6500,
+            "{part}: {waves} Hz, {loudest}"
+        );
+    }
 }
 
 /// The boxes of the mp4 `video`, each whole.
@@ -750,6 +832,22 @@ fn a_picture_is_turned_and_made_no_larger_than_it_is_shown() {
     }
 }
 
+// As one of 1366 by 768 shown half as large. The last color of each line was mixed with the first of the next.
+#[test]
+fn the_colors_at_the_side_of_a_smaller_picture_of_an_odd_width_are_its_own() {
+    let mut picture = small();
+    (picture.width, picture.height) = (6, 4);
+    picture.buffers = vec![vec![1; 24], vec![10, 10, 200, 10, 10, 200], vec![0, 50, 90, 0, 50, 90]];
+    (
+        picture.planes[0].stride,
+        picture.planes[1].stride,
+        picture.planes[2].stride,
+    ) = (6, 3, 3);
+    let (shown, made) = fitted(&picture, Turn::None, 1., (3, 2));
+    assert_eq!((shown.width, shown.height), (3, 2));
+    assert_eq!(made, [1, 1, 1, 1, 1, 1, 10, 200, 25, 90]);
+}
+
 // As a DVD's, whose pixels are not square.
 #[test]
 fn a_picture_is_as_wide_as_the_file_tells_and_not_as_it_is_coded() {
@@ -808,7 +906,7 @@ impl Damaged {
 }
 
 impl Samples for Damaged {
-    fn go_to(&mut self, _: f64) -> Result<(), String> {
+    fn go_to(&mut self, _: usize, _: f64) -> Result<(), String> {
         self.taken.set(0);
         Ok(())
     }
@@ -1316,6 +1414,18 @@ mod window {
         assert!(!drawn(cx, "sent-video 0:03"));
     }
 
+    /// gasho-hub tells of the entry `uuid`, which sends `/repo/a.webm` to be shown.
+    fn comes(root: &Entity<Root>, cx: &mut VisualTestContext, uuid: &str) {
+        let event = hub_event(json!({
+            "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": [{"uuid": uuid, "role": "assistant", "blocks": [{
+                "type": "tool_use", "name": "SendUserFile",
+                "sent": {"files": [{"path": "/repo/a.webm", "kind": "video"}]}
+            }]}]
+        }));
+        root.update(cx, |root, cx| root.ws_event(event, cx));
+    }
+
     // Claude records it once more after a change, and sends it from where it was.
     #[test]
     fn a_video_sent_again_from_the_same_path_is_read_again() {
@@ -1328,14 +1438,7 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         let send = |cx: &mut VisualTestContext, uuid: &str| {
-            let event = hub_event(json!({
-                "type": "transcript.append", "machine": "m1", "sessionId": "s1",
-                "entries": [{"uuid": uuid, "role": "assistant", "blocks": [{
-                    "type": "tool_use", "name": "SendUserFile",
-                    "sent": {"files": [{"path": "/repo/a.webm", "kind": "video"}]}
-                }]}]
-            }));
-            root.update(cx, |root, cx| root.ws_event(event, cx));
+            comes(&root, cx, uuid);
             redraw(&root, cx);
         };
         send(cx, "a");
@@ -1348,9 +1451,31 @@ mod window {
         assert_eq!(asked_in_all(&hub), read, "it is told of again, and not sent again");
     }
 
+    // What reads it went on until it had its first picture, beside what reads it as it is now.
+    #[test]
+    fn a_video_sent_again_while_it_is_read_is_not_read_twice() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let stop = |cx: &mut VisualTestContext| {
+            root.update(cx, |root, _| {
+                root.detail_mut().unwrap().file_viewing.covers.stop.clone()
+            })
+        };
+        comes(&root, cx, "a");
+        let first = stop(cx);
+        assert!(!first.load(Ordering::Relaxed));
+        comes(&root, cx, "b");
+        assert!(first.load(Ordering::Relaxed) && !stop(cx).load(Ordering::Relaxed));
+        redraw(&root, cx);
+        assert!(drawn(cx, "sent-video 0:03"));
+    }
+
     #[test]
     fn a_short_and_narrow_video_in_the_conversation_has_room_to_say_how_long_it_is() {
-        let hub = hub("a.webm", NARROW.to_vec(), NARROW.len() as u64);
+        // A picture of 16 by 160.
+        let video = include_bytes!("../../../../tests/fixtures/video/narrow.webm");
+        let hub = hub("a.webm", video.to_vec(), video.len() as u64);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         video_sent(&root, cx, "/repo/a.webm", false);
@@ -1613,12 +1738,12 @@ mod window {
             redraw(&root, cx);
         };
         press(cx);
-        // Twice, or more.
+        // Twice, or more. It is looked at after each: two that came to the picture would undo each other.
         for _ in 0..3 {
             cx.executor().advance_clock(TWICE / 2);
             press(cx);
+            assert!(drawn(cx, "file-viewer-full") && !stopped());
         }
-        assert!(drawn(cx, "file-viewer-full") && !stopped());
         cx.executor().advance_clock(TWICE);
         press(cx);
         assert!(stopped(), "it is of the picture there");
