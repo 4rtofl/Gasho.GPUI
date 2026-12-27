@@ -31,8 +31,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, FocusHandle, Keystroke, MouseDownEvent, MouseMoveEvent,
-    ObjectFit, SharedString, Stateful, Task, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
+    AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, Keystroke, MouseMoveEvent, ObjectFit, SharedString,
+    Stateful, Task, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use self::messages::Facts;
@@ -40,12 +40,13 @@ use self::movie::SAME;
 use self::reading::{By, Picture, Reading, Why};
 use self::source::Source;
 use super::super::Root;
+use super::super::focus_ring::kept_down;
 use super::super::tab_stops::Stops;
 use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, RED_400, SURFACE, TwText, alpha, rgb};
 use super::formats::Format;
 use super::output::Output;
 use super::playback::{Playback, Shared, lock};
-use super::player_controls::{OnPress, Played, Press, controls, keys, seeks, skips};
+use super::player_controls::{OnPress, Played, Press, controls, seeks, skips};
 use super::reader::Failure;
 use super::{FileViewer, Remote, Stage};
 
@@ -111,14 +112,9 @@ pub(super) struct VideoPane {
     /// When the mouse, or a key, last asked something of it.
     touched: Instant,
     drawn: Option<Look>,
-    focus: FocusHandle,
-    /// The keys have not come to it yet since it opened.
-    pub(super) opened: bool,
     /// Where it is, or its volume, is being dragged along.
     held: Rc<Cell<bool>>,
     volume_held: Rc<Cell<bool>>,
-    /// Its picture was pressed since it opened: the second press of a double click that opened it does not count.
-    pressed: Rc<Cell<bool>>,
 }
 
 /// It is shown over the whole screen, until this is dropped. [`keep_full`] has the window follow.
@@ -372,17 +368,9 @@ impl VideoPane {
             full: None,
             touched: cx.background_executor().now(),
             drawn: None,
-            focus: cx.focus_handle(),
-            opened: true,
             held: Rc::default(),
             volume_held: Rc::default(),
-            pressed: Rc::default(),
         }
-    }
-
-    /// Whether it has the keys, once it is pressed.
-    pub(super) fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
     }
 
     /// Whether it takes the whole screen, in place of the Viewer.
@@ -599,31 +587,14 @@ impl VideoPane {
             .child(controls(&played, &self.volume_held, stops, &press, cx));
         let pictures = self.pictures(slow, &press, cx);
         let touched = || cx.listener(|this, _: &MouseMoveEvent, _, cx| this.viewed_video_touched(cx));
-        let player = div()
-            .id("file-viewer-player")
-            .track_focus(&self.focus)
-            .on_key_down(keys(&press))
-            .flex()
-            .flex_col()
-            .text_color(FOREGROUND());
+        let player = div().flex().flex_col().text_color(FOREGROUND());
         if self.is_full() {
             player
                 .debug_selector(|| "file-viewer-full".into())
                 .relative()
                 .size_full()
-                .capture_key_down(cx.listener(|this, _, _, cx| this.viewed_video_touched(cx)))
                 .map(|b| {
-                    // They keep the mouse from what is around them, which the keys would go to.
-                    let focus = self.focus.clone();
-                    let take_keys = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-                        if !window.default_prevented() {
-                            window.focus(&focus, cx);
-                        }
-                    };
-                    let pictures = pictures
-                        .occlude()
-                        .on_mouse_move(touched())
-                        .on_any_mouse_down(take_keys.clone());
+                    let pictures = pictures.occlude().on_mouse_move(touched());
                     let under = under
                         .absolute()
                         .left_0()
@@ -631,8 +602,7 @@ impl VideoPane {
                         .bottom_0()
                         .occlude()
                         .on_mouse_move(touched())
-                        .on_any_mouse_down(take_keys)
-                        .bg(alpha(SURFACE(), 0xe6));
+                        .bg(SURFACE());
                     // Its controls lie over it, so that it stays as large as they go. Pressed, they are, and it is not.
                     // They go under it, where the keys still come to them.
                     if played.hidden {
@@ -655,7 +625,7 @@ impl VideoPane {
 
     /// The picture it is at, as large as there is room for it, on black: pressed, it plays and pauses.
     fn pictures(&self, slow: bool, press: &OnPress, cx: &Context<Root>) -> Stateful<Div> {
-        let (press, pressed) = (press.clone(), self.pressed.clone());
+        let press = press.clone();
         let within = self.within.clone();
         let me = cx.weak_entity();
         div()
@@ -667,12 +637,7 @@ impl VideoPane {
             .w_full()
             .bg(rgba(0x000000ff))
             .cursor_pointer()
-            .on_click(move |event, window, cx| {
-                if event.click_count() == 1 || pressed.get() {
-                    pressed.set(true);
-                    press(Press::PlayOrPause, window, cx);
-                }
-            })
+            .on_click(move |_, window, cx| press(Press::PlayOrPause, window, cx))
             .child(
                 canvas(
                     move |bounds, window, cx| {
@@ -826,17 +791,36 @@ impl Root {
         self.redraw_overlays(cx);
     }
 
-    /// ← and → take the video back and on, whatever of the Viewer has the keys: whether `keystroke` was one of them.
+    /// A key goes down in the window, or is still kept down (`again`), before anything takes it: the controls of a video
+    /// over the whole screen are shown again.
+    pub(super) fn key_around_viewed_video(&mut self, key: &str, again: bool, cx: &mut Context<Self>) {
+        if self.viewed_video().is_none() {
+            return;
+        }
+        self.viewed_video_touched(cx);
+        // Once it has put the video back in the Viewer, Esc would go on to close that.
+        if again && key == "escape" {
+            cx.stop_propagation();
+        }
+    }
+
+    /// Space plays the video and pauses it, and ← and → take it back and on, whatever of the Viewer has the keys: whether
+    /// `keystroke` was one of them. A button that has them takes Space itself.
     pub(in crate::ui) fn viewed_video_key(
         &mut self,
         keystroke: &Keystroke,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(press) = skips(keystroke).filter(|_| self.viewed_video().is_some()) else {
+        let space = keystroke.key == "space" && !keystroke.modifiers.modified();
+        let press = space.then_some(Press::PlayOrPause).or_else(|| skips(keystroke));
+        let Some(press) = press.filter(|_| self.viewed_video().is_some()) else {
             return false;
         };
-        self.press_viewed_video(press, window, cx);
+        // Kept down, Space would play it and pause it by turns.
+        if !(space && kept_down(cx)) {
+            self.press_viewed_video(press, window, cx);
+        }
         true
     }
 

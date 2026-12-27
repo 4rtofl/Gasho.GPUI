@@ -222,19 +222,19 @@ fn waveform(peaks: Rc<[u8]>, played: f32) -> impl IntoElement {
 }
 
 impl Root {
-    /// Gives the keys to what plays the sound, or the video, as it opens: the Viewer opened with them on what closes it,
-    /// which Space would press. They stay where the keys themselves have taken them, which is shown.
+    /// Gives the keys to what plays the sound as it opens: the Viewer opened with them on what closes it, which Space
+    /// would press. They stay where the keys themselves have taken them, which is shown.
     pub(in crate::ui) fn sync_viewed_sound_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_mut() else {
             return;
         };
-        let opened = match detail.file_viewing.open.as_mut().map(|viewer| &mut viewer.stage) {
-            Some(Stage::Sound(pane)) => &mut pane.opened,
-            Some(Stage::Video(pane)) => &mut pane.opened,
-            _ => return,
+        let Some(Stage::Sound(pane)) = detail.file_viewing.open.as_mut().map(|viewer| &mut viewer.stage) else {
+            return;
         };
-        if *opened && let Some(focused) = detail.viewer_stops.focused_id(window) {
-            *opened = false;
+        if pane.opened
+            && let Some(focused) = detail.viewer_stops.focused_id(window)
+        {
+            pane.opened = false;
             if focused == "close" && !window.last_input_was_keyboard() {
                 window.focus(&detail.viewer_stops.get("play", cx), cx);
             }

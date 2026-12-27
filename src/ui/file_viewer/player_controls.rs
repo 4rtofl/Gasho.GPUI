@@ -18,7 +18,9 @@ use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::range::{THUMB, range};
 use super::super::tab_stops::{KeyedExt, Stops};
-use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, SURFACE_RAISED, TwText, border};
+use super::super::theme::{
+    FOREGROUND, HIGHLIGHT, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, SURFACE_RAISED, TwText, border,
+};
 use super::super::tooltip;
 
 const SPEEDS: [f64; 6] = [0.5, 0.75, 1., 1.25, 1.5, 2.];
@@ -181,7 +183,7 @@ fn full_screen(full: bool, hidden: bool, stops: &Stops, press: &OnPress, cx: &Ap
         .justify_center()
         .rounded(px(RADIUS_LG))
         .cursor_pointer()
-        .hover_now(|b| b.bg(SURFACE_RAISED()))
+        .hover_now(|b| b.bg(HIGHLIGHT()))
         .child(icon(name, 16., MUTED_FG()))
         .on_click(move |_, window, cx| press(Press::FullScreen, window, cx))
         .keyed(&stops.stop("full-screen", cx), move |window, cx| {

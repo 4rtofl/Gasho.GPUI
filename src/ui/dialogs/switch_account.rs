@@ -214,7 +214,7 @@ fn target_row(
         )
         .children(
             plan_label(account.plan.as_deref())
-                .map(|plan| div().flex_none().tw_text_xs().text_color(MUTED_FG()).child(plan)),
+                .map(|plan| div().flex_none().tw_text_xs().text_color(MUTED_ON_GRAY()).child(plan)),
         )
 }
 

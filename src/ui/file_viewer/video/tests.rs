@@ -891,11 +891,12 @@ mod window {
 
     use gasho_gpui::state::TranscriptEntry;
     use gpui::{
-        Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext, point, px,
-        size,
+        Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+        VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
+    use super::super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::super::test_hub::{Reply, Request, Server};
     use super::super::super::super::{Root, window_controls};
     use super::super::super::output::DEVICE;
@@ -1062,6 +1063,31 @@ mod window {
         assert_eq!(shown(&root, cx), "red");
         close(&root, cx);
         assert!(asked(&hub) > 0);
+    }
+
+    // The mouse opened it, and pressed nothing in it: none of its controls has the keys.
+    #[test]
+    fn space_pauses_a_video_as_it_opens_and_plays_it_again() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        assert_eq!(at(&root, cx), "the window's");
+        // Kept down, it is told of on X11 as pressed again.
+        for _ in 0..3 {
+            cx.simulate_keystrokes("space");
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer-video") && stopped());
+        }
+        press_and_let_go(&root, cx, "space");
+        press_and_let_go(&root, cx, "space");
+        assert!(!stopped());
+        for control in ["viewer:close", "viewer:play"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
+        press_and_let_go(&root, cx, "space");
+        assert!(stopped(), "once, by the button alone");
+        close(&root, cx);
     }
 
     // The first of the two presses opened it, where it is over what was pressed.
@@ -1358,12 +1384,19 @@ mod window {
         // Pressed there, a control does what it does, and the picture under it nothing.
         click(&root, cx, "player-play");
         assert!(stopped());
-        cx.simulate_keystrokes("escape");
+        // Kept down, it does not go on to close the Viewer.
+        for _ in 0..3 {
+            cx.simulate_keystrokes("escape");
+            settle(&root, cx);
+            assert!(!full(cx) && !drawn(cx, "file-viewer-full"));
+            assert!(drawn(cx, "file-viewer-video") && drawn(cx, "file-viewer-close"));
+        }
+        // Let go, and pressed again.
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("escape").unwrap(),
+        });
         settle(&root, cx);
-        assert!(!full(cx) && !drawn(cx, "file-viewer-full"));
-        assert!(drawn(cx, "file-viewer-video") && drawn(cx, "file-viewer-close"));
-        cx.simulate_keystrokes("escape");
-        redraw(&root, cx);
+        press_and_let_go(&root, cx, "escape");
         assert!(!drawn(cx, "file-viewer"));
 
         // The OS puts the window back.
@@ -1421,12 +1454,6 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
         click(&root, cx, "player-full-screen");
-        let focused = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| {
-                let id = root.read(cx).detail_ref()?.viewer_stops.focused_id(window)?;
-                Some(id.to_string())
-            })
-        };
         let gone = |cx: &mut VisualTestContext| {
             cx.executor().advance_clock(STILL);
             redraw(&root, cx);
@@ -1436,16 +1463,12 @@ mod window {
         cx.simulate_keystrokes("tab");
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer-full-controls"), "a key shows them");
-        assert_eq!(focused(cx).as_deref(), Some("play"));
+        assert_eq!(at(&root, cx), "viewer:play");
         cx.simulate_keystrokes("shift-tab");
-        assert_eq!(
-            focused(cx).as_deref(),
-            Some("full-screen"),
-            "nothing under it is reached"
-        );
+        assert_eq!(at(&root, cx), "viewer:full-screen", "nothing under it is reached");
         cx.simulate_keystrokes("tab");
         gone(cx);
-        assert_eq!(focused(cx).as_deref(), Some("play"), "it keeps the keys");
+        assert_eq!(at(&root, cx), "viewer:play", "it keeps the keys");
         cx.simulate_keystrokes("enter");
         redraw(&root, cx);
         assert!(stopped());
@@ -1464,28 +1487,21 @@ mod window {
         );
     }
 
-    // As in the Viewer: what was pressed or gone to before does not keep them.
+    // As in the Viewer.
     #[test]
-    fn the_keys_go_to_a_full_screen_that_is_pressed() {
+    fn what_was_pressed_before_on_a_full_screen_does_not_keep_the_keys() {
         let hub = webm();
         let mut app = TestAppContext::single();
         let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
         click(&root, cx, "player-full-screen");
-        let has_keys = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| {
-                let detail = root.read(cx).detail_ref().expect("the session is open");
-                super::super::super::text_focused(detail, window)
-            })
-        };
         for pressed in ["file-viewer-video", "player-time 0:00 / 0:03"] {
             click(&root, cx, "player-volume");
-            assert!(!has_keys(cx), "the volume has them");
+            assert_eq!(at(&root, cx), "viewer:volume");
             click(&root, cx, pressed);
-            assert!(has_keys(cx), "{pressed}");
+            assert_eq!(at(&root, cx), "the window's", "{pressed}");
         }
         assert!(stopped());
-        cx.simulate_keystrokes("space");
-        redraw(&root, cx);
+        press_and_let_go(&root, cx, "space");
         assert!(!stopped());
     }
 
