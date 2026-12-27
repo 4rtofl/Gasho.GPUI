@@ -6,6 +6,8 @@
 
 use std::time::Duration;
 
+use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_tree::SessionRef;
 use gasho_gpui::plugin_views::{ScreenAction, ViewKey};
 use gpui::{AnyElement, ClipboardItem, Context, Task, deferred, div, prelude::*, px};
 use serde_json::Value;
@@ -13,6 +15,7 @@ use serde_json::Value;
 use super::super::Root;
 use super::super::dialogs::MODAL_PRIORITY;
 use super::super::theme::*;
+use super::pages;
 
 /// How long a notice shows.
 const SHOWN: Duration = Duration::from_secs(5);
@@ -27,6 +30,11 @@ pub(super) struct Toasts {
 }
 
 impl Toasts {
+    /// How many lines show.
+    pub(super) fn count(&self) -> usize {
+        self.shown.len()
+    }
+
     pub(super) fn render(&self) -> Option<AnyElement> {
         if self.shown.is_empty() {
             return None;
@@ -62,7 +70,7 @@ impl Toasts {
 }
 
 impl Root {
-    /// Does on the screen what the handler of the view `from` asked, in order.
+    /// Does on the screen what a view, `from`, asks, in order ([`Self::plugin_asks`] says which are to be).
     pub(super) fn do_on_screen(&mut self, from: &ViewKey, actions: &[Value], cx: &mut Context<Self>) {
         for action in actions.iter().filter_map(ScreenAction::from_json) {
             match action {
@@ -70,21 +78,60 @@ impl Root {
                 ScreenAction::CopyText(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
                 ScreenAction::OpenUrl(url) if url.starts_with("https://") => cx.open_url(&url),
                 ScreenAction::OpenUrl(_) => {}
-                ScreenAction::OpenSession { machine, session_id } => self.open_session(&machine, &session_id, cx),
+                ScreenAction::OpenSession { machine, session_id } => {
+                    self.open_asked_session(&SessionRef { machine, session_id }, cx);
+                }
                 to => self.go_to_plugin_place(from, to, cx),
             }
         }
     }
 
-    /// Goes where a view of `from`'s plugin asks, among the places of the plugins' views. None of them is on the screen
-    /// yet: the panels beside a session and the worktree's tabs come with 4rtofl/Gasho.GPUI#842, the pages and their
-    /// panels with 4rtofl/Gasho.GPUI#843, each of which fills in its arm.
-    fn go_to_plugin_place(&mut self, _from: &ViewKey, to: ScreenAction, _: &mut Context<Self>) {
+    /// The session `of`, which a view leads to.
+    pub(super) fn open_asked_session(&mut self, of: &SessionRef, cx: &mut Context<Self>) {
+        self.open_session(&of.machine, &of.session_id, cx);
+        self.leave_plugin_detail(cx);
+    }
+
+    /// Goes where a view of `from`'s plugin asks, among the places of the plugins' views: a page, and, from a page, the
+    /// panel beside it ([`pages`]); the panels beside a session and the worktree's tabs (`panels.rs`).
+    pub(super) fn go_to_plugin_place(&mut self, from: &ViewKey, to: ScreenAction, cx: &mut Context<Self>) {
         match to {
-            ScreenAction::OpenPage { .. }
-            | ScreenAction::OpenPanel { .. }
-            | ScreenAction::ClosePanel
-            | ScreenAction::OpenWorktreeView { .. } => {}
+            ScreenAction::OpenPage { page, params } => self.open_plugin_page(&from.plugin, page, params, cx),
+            ScreenAction::OpenPanel { panel, params, replace } if pages::on_page(from) => {
+                self.open_page_panel(from, panel, params, replace, cx);
+            }
+            ScreenAction::ClosePanel if pages::on_page(from) => self.close_page_panel_of(from, cx),
+            ScreenAction::OpenPanel { panel, params, replace } => {
+                self.open_asked_panel(from, panel, params, replace, cx);
+            }
+            ScreenAction::ClosePanel => self.close_asked_panel(from, cx),
+            ScreenAction::OpenWorktreeView {
+                machine,
+                path,
+                view,
+                params,
+            } => {
+                let at = PluginAt {
+                    plugin: from.plugin.clone(),
+                    id: view,
+                    params,
+                };
+                self.open_asked_tab(machine, path, at, cx);
+            }
+            to @ (ScreenAction::OpenSessionPanel { .. }
+            | ScreenAction::ReplacePage { .. }
+            | ScreenAction::ReplaceWorktreeView { .. }
+            | ScreenAction::OpenGasho(_)) => self.go_where_asked(from, to, cx),
+            // Done by [`Self::plugin_asks`].
+            ScreenAction::Keep { .. } | ScreenAction::Notify(_) => {}
+            ScreenAction::EndTerminal { machine, session_id } => {
+                self.end_plugin_terminal(&from.plugin, &SessionRef { machine, session_id }, cx);
+            }
+            ScreenAction::SendInput {
+                machine,
+                session_id,
+                text,
+            } => self.send_plugin_input(&from.plugin, SessionRef { machine, session_id }, text, cx),
             // Done by [`Self::do_on_screen`].
             ScreenAction::OpenSession { .. }
             | ScreenAction::OpenUrl(_)
@@ -93,7 +140,7 @@ impl Root {
         }
     }
 
-    fn plugin_toast(&mut self, message: String, cx: &mut Context<Self>) {
+    pub(super) fn plugin_toast(&mut self, message: String, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         let toasts = &mut live.plugin_views.toasts;
         toasts.said += 1;

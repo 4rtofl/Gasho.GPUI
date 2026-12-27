@@ -124,6 +124,16 @@ pub struct Launch {
     pub name: Option<String>,
     pub agent: Option<String>,
     pub account: Option<String>,
+    /// Starts it as an orchestrator; an ordinary session when absent.
+    pub orchestration: Option<Orchestration>,
+}
+
+/// A session started to hand work to sessions of other agents and models (the trial feature orchestration,
+/// 4rtofl/Gasho.Epic#1735): only Gasho Canary asks for one ([`crate::trial`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Orchestration {
+    /// The model it starts with, by the id its agent's list gives it; the agent's default when absent.
+    pub model: Option<String>,
 }
 
 impl Launch {
@@ -135,6 +145,7 @@ impl Launch {
             name: None,
             agent: None,
             account: None,
+            orchestration: None,
         }
     }
 
@@ -149,11 +160,12 @@ impl Launch {
             name: self.name.clone(),
             agent: self.agent.clone().filter(|agent| agent != CLAUDE),
             trust: trust.then_some(true),
-            model: None,
+            model: self.orchestration.as_ref().and_then(|o| o.model.clone()),
             effort: None,
             profile: None,
             account: self.account.clone(),
             tables: crate::trial::asks_for_tables(machine),
+            orchestration: self.orchestration.is_some(),
         }
     }
 }

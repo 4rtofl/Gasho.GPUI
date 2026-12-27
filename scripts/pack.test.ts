@@ -81,12 +81,26 @@ test("apply writes the version of gasho-gpui only, in Cargo.toml and Cargo.lock"
     assert.equal(changed.length, 1, `${f}: ${changed.map((i) => now[i]).join(", ")}`);
     assert.equal(now[changed[0]], want, f);
     if (f === "Cargo.lock") assert.equal(now[changed[0] - 1], 'name = "gasho-gpui"');
+    else assert.equal(now.slice(0, changed[0]).findLast((line) => line.startsWith("[")), "[workspace.package]");
   }
   const lock = fs.readFileSync(path.join(root, "Cargo.lock"), "utf8");
   // The versions Cargo.lock holds libc and mio at stay: libc 0.2.192, the least wasmtime 51 takes (^0.2.190), and
   // mio 1.2.4.
   assert.match(lock, /name = "libc"\nversion = "0\.2\.192"\n/);
   assert.match(lock, /name = "mio"\nversion = "1\.2\.4"\n/);
+});
+
+test("a Cargo.toml with no version in [workspace.package] is refused, read or written, and says so", () => {
+  // The version of a package, before or after, is not taken for the workspace's.
+  const root = '[package]\nname = "gasho-gpui"\nversion = "0.1.0"\n';
+  const other = '\n[workspace.dependencies.serde]\nversion = "1"\n';
+  for (const [toml, why] of [
+    [root + other, /^Error: Cargo\.toml has no \[workspace\.package\]$/],
+    [`${root}\n[workspace.package]\nedition = "2024"\n${other}`, /^Error: Cargo\.toml has no version in \[workspace\.package\]$/],
+  ] as const) {
+    assert.throws(() => readCargoVersion(toml), why);
+    assert.throws(() => writeCargoVersion(toml, "1.8.3"), why);
+  }
 });
 
 test("the version is read and written in a Cargo.toml and Cargo.lock with CRLF, which stay CRLF", () => {

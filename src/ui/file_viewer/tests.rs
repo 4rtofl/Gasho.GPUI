@@ -40,6 +40,7 @@ fn a_file_the_os_would_run_is_a_program_whatever_its_case_or_what_follows_its_na
         "a.wsb",
         "a.deskthemepack",
         "a.ppkg",
+        "a.flatpakrepo",
         "report.pdf.exe",
         // Windows drops what ends these names as it saves them.
         "a.exe.",
@@ -323,12 +324,18 @@ fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     let read = |bytes: &[u8]| read(bytes.to_vec());
     assert_eq!(read("こんにちは\n".as_bytes()), Contents::Text("こんにちは\n".into()));
     assert_eq!(read(b"PK\x03\x04\x00\x00"), Contents::Unknown, "a NUL");
+    // gasho-daemon looks for one in the first 8,000 bytes: the panel shows a log cut off by NULs, as a computer that lost
+    // its power leaves one.
+    let cut_off = format!("{}\0\0", "a".repeat(8000));
+    assert_eq!(read(cut_off.as_bytes()), Contents::Text(cut_off.clone()));
+    assert_eq!(read(&cut_off.as_bytes()[1..]), Contents::Unknown);
     assert_eq!(read(b"\x82\xb1\x82\xf1"), Contents::Unknown, "Shift_JIS");
     assert_eq!(kind("a.tar.gz"), "GZ ファイル");
     assert_eq!(kind("Makefile"), "ファイル");
     assert_eq!(kind("第 1 章. はじめに"), "ファイル");
     // 「1 ファイル」 would tell how many there are.
     assert_eq!(kind("server.log.1"), "ファイル");
+    assert_eq!(kind("server.log.2026-12-26"), "ファイル");
     assert_eq!(kind("a.7z"), "7Z ファイル");
 }
 
@@ -418,6 +425,10 @@ mod reading {
         );
         assert!(started.elapsed() >= Duration::from_millis(200));
         assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
+        assert_eq!(
+            Failure::TimedOut.said(),
+            "ファイルを開けませんでした。30 秒たっても中身を読み終わらないので、止めました。"
+        );
     }
 
     // Condition 7.
@@ -594,20 +605,23 @@ mod window {
 
     use gasho_gpui::state::{MachineInfo, TranscriptBlock, TranscriptEntry, TranscriptRole};
     use gpui::{
-        Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
-        VisualTestContext, Window, point, px, size,
+        Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton,
+        MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+        Window, point, px, size,
     };
     use serde_json::json;
 
+    use super::super::super::focus_ring::focus_visible;
     use super::super::super::parts::{painted_boxes, window_for_test};
     use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
     use super::super::super::test_hub::{Reply, Server};
-    use super::super::super::tests::root_for_test;
+    use super::super::super::tests::{hub_event, root_for_test};
+    use super::super::super::theme::{self, builtin::BuiltinTheme};
     use super::super::super::tooltip;
     use super::super::super::window_controls;
-    use super::super::super::{INPUT, PALETTE, Root, Screen, SidePanel};
+    use super::super::super::{CLONE_QUERY, INPUT, PALETTE, Popover, Root, Screen, SidePanel};
     use super::super::reader::READER;
-    use super::super::{MAX_BYTES, Stage, TextPane, text_focused};
+    use super::super::{MAX_BYTES, PanelFileAt, Stage, TextPane, text_focused};
 
     const ATTACHED: &str = "/home/me/gasho/attachments/s1/20261222T123456-1-";
 
@@ -699,6 +713,13 @@ mod window {
         redraw(root, cx);
     }
 
+    const OPENED: &str = "別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: ";
+
+    /// Where the Viewer says `said` of what was pressed under its file.
+    fn outcome(said: String) -> &'static str {
+        format!("file-viewer-outcome {said}").leak()
+    }
+
     /// The conversation has `entry` alone.
     fn said(root: &Entity<Root>, cx: &mut VisualTestContext, entry: TranscriptEntry) {
         root.update(cx, |root, _| {
@@ -733,11 +754,34 @@ mod window {
 
     /// The file at `path` is opened from its folder in the file panel, and gasho-daemon answers that it is no text.
     fn pressed_in_panel(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
+        asked_in_panel(root, cx, path);
+        redraw(root, cx);
+    }
+
+    /// As [`pressed_in_panel`], up to what gasho-hub is yet to tell of it.
+    fn asked_in_panel(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str) {
         let file = json!({"path": path, "size": 4, "mtime": 1, "binary": true, "writable": true});
         root.update(cx, |root, cx| {
             root.open_file(path.into(), cx);
             root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
             cx.notify();
+        });
+    }
+
+    /// The `click_count`th click at `position`, of those one after another there.
+    fn press(root: &Entity<Root>, cx: &mut VisualTestContext, position: Point<Pixels>, click_count: usize) {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::none(),
+            click_count,
         });
         redraw(root, cx);
     }
@@ -846,11 +890,7 @@ mod window {
         assert_eq!(std::fs::read(&file).unwrap(), b"PK\x03\x04");
         assert!(drawn(cx, "file-viewer-open-elsewhere"), "it can be opened again");
         // The OS does not tell whether an app opened it: where it is is said, to open it by hand.
-        let said = format!(
-            "file-viewer-outcome 別のアプリに渡しました。開かないときは、保存したファイルを直接開いてください: {}",
-            file.display()
-        );
-        assert!(drawn(cx, said.leak()));
+        assert!(drawn(cx, outcome(format!("{OPENED}{}", file.display()))));
         let _ = std::fs::remove_dir_all(file.parent().unwrap());
 
         // 「保存」 asks where to.
@@ -874,6 +914,8 @@ mod window {
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "file-viewer-open-elsewhere");
         let file = cx.opened_path().expect("the OS is asked to open it");
+        let opened = outcome(format!("{OPENED}{}", file.display()));
+        assert!(drawn(cx, opened));
         let folder = file.parent().unwrap();
         let saved = folder.join("saved.zip");
         cx.simulate_new_path_selection(|_| Some(saved.clone()));
@@ -883,7 +925,58 @@ mod window {
         assert_eq!(notice.as_deref(), Some(said.as_str()));
         let _ = std::fs::remove_dir_all(folder);
         assert!(drawn(cx, "file-viewer"));
-        assert!(!drawn(cx, format!("file-viewer-outcome {said}").leak()));
+        assert!(!drawn(cx, outcome(said)));
+        assert!(drawn(cx, opened), "what came of its own stays");
+        close(&root, cx);
+
+        // Opened by another app only once the next file is in the Viewer.
+        root.update(cx, |root, cx| {
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(2), cx);
+            root.open_viewed_file_elsewhere(cx);
+            root.open_file_viewer("/repo/b.zip".into(), "b.zip".into(), Some(2), cx);
+        });
+        redraw(&root, cx);
+        let file = cx.opened_path().expect("the OS is asked to open it");
+        assert_eq!(file.file_name().unwrap(), "a.zip");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+        assert!(drawn(cx, "file-viewer"));
+        assert!(!drawn(cx, outcome(format!("{OPENED}{}", file.display()))));
+    }
+
+    // One hid the other, and what the conversation says of anything else took their place.
+    #[test]
+    fn what_came_of_saving_a_file_and_of_opening_it_elsewhere_are_both_said_under_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        click(&root, cx, "file-viewer-save");
+        let nowhere = std::env::temp_dir().join(format!("gasho-gpui-nowhere-{}", std::process::id()));
+        cx.simulate_new_path_selection(|_| Some(nowhere.join("a.zip")));
+        redraw(&root, cx);
+        let error = root.read_with(cx, |root, _| root.detail_ref().unwrap().error.clone());
+        let failed = outcome(error.expect("there is no such folder").to_string());
+        assert!(drawn(cx, failed), "{failed}");
+        click(&root, cx, "file-viewer-open-elsewhere");
+        let file = cx.opened_path().expect("the OS is asked to open it");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+        let opened = outcome(format!("{OPENED}{}", file.display()));
+        assert!(drawn(cx, failed) && drawn(cx, opened));
+
+        root.update(cx, |root, cx| {
+            let detail = root.detail_mut().unwrap();
+            detail.notice = None;
+            detail.error = Some("止められませんでした。".into());
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, failed) && drawn(cx, opened));
+        assert!(!drawn(cx, "file-viewer-outcome 止められませんでした。"));
+
+        // Pressed again, it is of the last time.
+        click(&root, cx, "file-viewer-save");
+        assert!(!drawn(cx, failed) && drawn(cx, opened));
     }
 
     // As an image's (`tab_stops/conversation_tests.rs`): the Viewer takes the keys as it opens, Tab goes round its buttons
@@ -903,10 +996,16 @@ mod window {
             live.connected.server = hub.url.clone();
         });
         let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
-        press_and_let_go(&root, cx, "enter");
-        settle(&root, cx);
-        assert!(drawn(cx, "file-viewer"));
-        assert_eq!(at(&root, cx), "viewer:close", "the first of its buttons");
+        // Kept down, it is told of on X11 as pressed again.
+        for _ in 0..2 {
+            cx.simulate_keystrokes("enter");
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer"));
+            assert_eq!(at(&root, cx), "viewer:close", "the first of its buttons");
+        }
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("enter").unwrap(),
+        });
         for button in ["viewer:open-elsewhere", "viewer:save", "viewer:close"] {
             tab(&root, cx, false);
             assert_eq!(at(&root, cx), button);
@@ -921,16 +1020,220 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:open-elsewhere", "it keeps the keys");
 
         tab(&root, cx, false);
-        press_and_let_go(&root, cx, "enter");
-        settle(&root, cx);
-        assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
-        assert_eq!(at(&root, cx), "viewer:save", "it keeps the keys");
+        for _ in 0..2 {
+            cx.simulate_keystrokes("enter");
+            settle(&root, cx);
+            assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+            assert_eq!(at(&root, cx), "viewer:save", "it keeps the keys");
+            // The OS's dialog, open by then, is told of the key as it is let go of, and this window is not.
+            root.update(cx, |root, cx| root.window_activation_changed(false, cx));
+            cx.simulate_new_path_selection(|_| None);
+            settle(&root, cx);
+        }
 
         tab(&root, cx, false);
         press_and_let_go(&root, cx, "enter");
         settle(&root, cx);
         assert!(!drawn(cx, "file-viewer"));
         assert_eq!(at(&root, cx), chip);
+    }
+
+    // As from the command palette over it. The file pressed before, under the dialog, took what was typed in it.
+    #[test]
+    fn a_dialog_opened_over_a_file_has_the_keys_and_gives_them_back_where_they_were_before_the_file() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        attached(&root, cx, "a.zip");
+        let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+
+        cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone(window, cx)));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        assert_eq!(at(&root, cx), format!("input {CLONE_QUERY}"));
+        press_and_let_go(&root, cx, "escape");
+        assert_eq!(at(&root, cx), chip);
+    }
+
+    // As 「リポジトリを登録・解除…」 of the command palette over it. The button of the file's that had the keys is gone with it.
+    #[test]
+    fn the_panel_of_the_repositories_opened_over_a_file_gives_the_keys_back_where_they_were_before_the_file() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        attached(&root, cx, "a.zip");
+        let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:close");
+
+        root.update(cx, |root, cx| root.show_add_repo(cx));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer") && drawn(cx, "repo-add-panel"));
+        press_and_let_go(&root, cx, "escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "repo-add-panel"));
+        assert_eq!(at(&root, cx), chip);
+    }
+
+    // The question a notification tells of stayed under the file, as did the session picked in the palette.
+    #[test]
+    fn going_to_the_session_a_file_is_open_over_closes_the_file() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            // The palette lists those Gasho started.
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true,
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "managed": true, "status": "idle"}]
+            }]))
+            .expect("a machine");
+        });
+        sent(&root, cx, "/repo/a.zip");
+
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer"));
+        root.update_in(cx, |root, window, cx| {
+            root.toggle_palette(window, cx);
+            let row = root.palette_rows(cx, |entries, rows| {
+                (rows.iter()).position(|row| entries[*row].item.group == "セッション")
+            });
+            root.run_palette_row(row.expect("the session is listed"), window, cx);
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "from the palette");
+
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer"));
+        root.update(cx, |root, cx| root.open_notification("n1", "m1", "s1", cx));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"), "from a notification");
+    }
+
+    // As the other commands of the palette do: under the sidebar, the file would have the keys, and Esc close it first.
+    #[test]
+    fn the_sidebar_opened_over_a_file_in_a_narrow_window_closes_the_file() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        attached(&root, cx, "a.zip");
+        click(&root, cx, "attachment-chip");
+        cx.simulate_resize(size(px(740.), px(600.)));
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        let viewing =
+            |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.detail_ref().unwrap().viewing_now.clone());
+        let file = viewing(cx);
+
+        root.update(cx, |root, cx| root.run_sidebar_command(cx));
+        redraw(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.sidebar.drawer));
+        assert!(!drawn(cx, "file-viewer"));
+        assert!(!Rc::ptr_eq(&file, &viewing(cx)), "what is opened next is another");
+        press_and_let_go(&root, cx, "escape");
+        assert!(!root.read_with(cx, |root, _| root.sidebar.drawer));
+    }
+
+    // The button of the file, which has the keys back as the sidebar closes it, opened it again under the sidebar.
+    #[test]
+    fn a_file_opened_under_the_sidebar_of_a_narrow_window_closes_the_sidebar() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        attached(&root, cx, "a.zip");
+        cx.simulate_resize(size(px(740.), px(600.)));
+        redraw(&root, cx);
+        let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+
+        root.update(cx, |root, cx| root.run_sidebar_command(cx));
+        settle(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        assert_eq!(at(&root, cx), chip);
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        assert!(!root.read_with(cx, |root, _| root.sidebar.drawer));
+    }
+
+    // None of its buttons is ringed then: a key that pressed one, as Space closed it, would come as a surprise.
+    #[test]
+    fn a_file_opened_by_the_mouse_has_no_button_the_keys_press_until_tab_comes_to_one() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        sent(&root, cx, "/repo/a.zip");
+        click(&root, cx, "sent-file-chip");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "the window's");
+        for key in ["space", "enter"] {
+            press_and_let_go(&root, cx, key);
+            assert!(drawn(cx, "file-viewer"), "{key}");
+        }
+        tab(&root, cx, false);
+        assert_eq!(at(&root, cx), "viewer:close");
+        tab(&root, cx, true);
+        assert_eq!(at(&root, cx), "viewer:save");
+
+        // The mouse takes the ring off it, wherever it is pressed.
+        click(&root, cx, "file-viewer-stage");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "the window's");
+        press_and_let_go(&root, cx, "space");
+        assert!(drawn(cx, "file-viewer"));
+    }
+
+    // In a window too narrow for both, the panel is over the conversation, and keeps the mouse from the window's own.
+    #[test]
+    fn a_file_opened_by_the_mouse_from_the_panel_over_the_conversation_has_no_button_the_keys_press() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(900.), px(700.)));
+        cx.update(|window, _| window.activate_window());
+        pressed_in_panel(&root, cx, "a.zip");
+        cx.simulate_keystrokes("escape");
+        settle(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        click(&root, cx, "panel-file-viewer");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(at(&root, cx), "the window's");
+    }
+
+    // The Viewer keeps the mouse from the rest of the window, which did not hear it, and still took a key to be the last.
+    #[test]
+    fn a_button_of_the_viewer_pressed_by_the_mouse_after_a_key_has_no_ring() {
+        let mut app = TestAppContext::single();
+        let (_hub, root, cx) = text_open(&mut app, "notes.txt", "一行");
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        let ringed = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let focus = window.focused(cx).expect("something has the focus");
+                focus_visible(&focus, window, cx)
+            })
+        };
+        tab(&root, cx, false);
+        assert!(ringed(cx), "come to by Tab");
+        click(&root, cx, "file-wrap");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:wrap");
+        assert!(!ringed(cx), "pressed by the mouse");
     }
 
     // The conversation is seen, dimmed, through the ground of the window, which had it run into these words.
@@ -995,9 +1298,11 @@ mod window {
             assert!(drawn(cx, "file-viewer"));
         };
         palette(cx);
-        assert_eq!(at(&root, cx), "viewer:close", "as it opened");
-        tab(&root, cx, false);
-        assert_eq!(at(&root, cx), "viewer:wrap");
+        assert_eq!(at(&root, cx), "the window's", "as it opened");
+        for button in ["viewer:close", "viewer:wrap"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), button);
+        }
         palette(cx);
         assert_eq!(at(&root, cx), "viewer:wrap");
         cx.simulate_keystrokes("down");
@@ -1236,6 +1541,71 @@ mod window {
         assert!(drawn(cx, "panel-file-viewer"));
     }
 
+    // It may be back minutes later, by when the person has gone on.
+    #[test]
+    fn a_file_pressed_while_its_working_server_is_offline_does_not_open_as_it_comes_back() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = vec![machine(false)].into();
+            root.open_file("a.zip".into(), cx);
+            let back = json!({"type": "machine", "machine": {
+                "id": "m1", "name": "box", "connected": true,
+                "sessions": [{"sessionId": "s1", "cwd": "/repo", "status": "idle"}]
+            }});
+            root.ws_event(hub_event(back), cx);
+            let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        });
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        assert!(drawn(cx, "panel-file-viewer"));
+    }
+
+    // Pressed twice, as in a file manager, it is still what the person asked for last.
+    #[test]
+    fn a_file_double_clicked_in_the_panel_opens() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        asked_in_panel(&root, cx, "a.zip");
+        press(&root, cx, point(px(700.), px(450.)), 2);
+        assert!(drawn(cx, "file-viewer"));
+    }
+
+    // The second click comes to the Viewer the first opened, whatever of it is under the pointer there, or to what was
+    // under the one the first closed: the 「×」 of the file panel is under its own.
+    #[test]
+    fn the_second_click_of_a_double_click_that_opens_or_closes_the_viewer_presses_nothing() {
+        let mut app = TestAppContext::single();
+        let (_hub, root, cx) = text_open(&mut app, "notes.txt", "hello");
+        root.update(cx, |root, cx| {
+            root.open_panel(
+                SidePanel::File {
+                    path: "notes.txt".into(),
+                },
+                cx,
+            )
+        });
+        redraw(&root, cx);
+        let of_viewer = cx.debug_bounds("file-viewer-close").expect("it is drawn");
+        let of_panel = cx.debug_bounds("panel-close").expect("it is drawn");
+        let both = of_viewer.intersect(&of_panel);
+        assert!(!both.is_empty(), "{of_viewer:?}, {of_panel:?}");
+        press(&root, cx, both.center(), 2);
+        assert!(drawn(cx, "file-viewer"));
+        press(&root, cx, both.center(), 1);
+        assert!(!drawn(cx, "file-viewer"));
+        press(&root, cx, both.center(), 2);
+        assert!(drawn(cx, "panel-close"));
+        press(&root, cx, both.center(), 1);
+        assert!(!drawn(cx, "panel-close"));
+    }
+
     // Gone back to, or once its session is opened again, the file is asked for by the panel alone.
     #[test]
     fn a_file_the_panel_comes_back_to_has_its_button_and_opens_nothing_by_itself() {
@@ -1335,6 +1705,26 @@ mod window {
         }
     }
 
+    // As the Viewer's own buttons are.
+    #[test]
+    fn the_panel_s_button_is_come_to_by_tab_and_pressed_by_the_keys() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        pressed_in_panel(&root, cx, "a.zip");
+        close(&root, cx);
+        let button = tab_until(&root, cx, |at| at == "files:panel-file-viewer");
+        for key in ["enter", "space"] {
+            press_and_let_go(&root, cx, key);
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer"), "{key}");
+            press_and_let_go(&root, cx, "escape");
+            assert!(!drawn(cx, "file-viewer"), "{key}");
+            assert_eq!(at(&root, cx), button, "{key}");
+        }
+    }
+
     // Pressed, the panel's button always opens the Viewer, which says why it cannot read the file.
     #[test]
     fn a_file_gone_since_the_panel_read_it_is_said_so_in_the_viewer() {
@@ -1402,6 +1792,43 @@ mod window {
         redraw(&root, cx);
         assert!(drawn(cx, "file-viewer"));
         assert!(!drawn(cx, "tooltip"));
+    }
+
+    // The card of a number comes over the window once the pointer has rested on it for 0.2 s, and stays while it does.
+    #[test]
+    fn the_card_of_a_number_is_not_drawn_over_the_viewer() {
+        let hub = hub(&[("a.zip", "PK")]);
+        for (rested, came) in [(100, false), (1000, true)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, no_text);
+            root.update(cx, |root, _| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                let mut machine = machine(true);
+                machine.can_read_github_refs = true;
+                live.machines.list = vec![machine].into();
+            });
+            let text = "[#73](https://github.com/4rtofl/Gasho.Hub/issues/73) を見てください。";
+            let reply = json!({"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]});
+            said(&root, cx, serde_json::from_value(reply).expect("an entry"));
+            let number = root.read_with(cx, |root, _| {
+                let picks = &root.detail_ref().unwrap().text_picks;
+                picks.place_in("#73 を見てください。", 1)
+            });
+            cx.simulate_mouse_move(number.expect("the reply is drawn"), None, Modifiers::none());
+            cx.executor().advance_clock(Duration::from_millis(rested));
+            cx.run_until_parked();
+            assert_eq!(drawn(cx, "ref-card"), came, "after {rested} ms");
+            root.update(cx, |root, cx| {
+                root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), None, cx);
+            });
+            redraw(&root, cx);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer"));
+            assert!(!drawn(cx, "ref-card"), "after {rested} ms");
+        }
     }
 
     // The button that lists the messages sent comes over the conversation read to its end, and is not drawn over the
@@ -1478,6 +1905,36 @@ mod window {
         window_controls::show_for_test(false);
     }
 
+    // Light's text is nearly black, as what the Viewer lays over the window is in every theme.
+    #[test]
+    fn in_light_the_window_s_own_buttons_are_seen_under_the_pointer_over_a_file() {
+        window_controls::show_for_test(true);
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        sent(&root, cx, "/repo/a.zip");
+        // The red of the button's ground, which is the color of its icon, laid thinly.
+        let red = |cx: &mut VisualTestContext| {
+            let button = cx.debug_bounds("window-minimize").expect("the window's own");
+            cx.simulate_mouse_move(button.center(), None, Modifiers::none());
+            redraw(&root, cx);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            redraw(&root, cx);
+            let boxes = painted_boxes(cx);
+            let ground = boxes.iter().find(|b| b.bounds == button && b.ground & 0xff != 0);
+            ground
+                .unwrap_or_else(|| panic!("{button:?} is lit up in {boxes:?}"))
+                .ground
+                >> 24
+        };
+        assert!(red(cx) < 0x40, "over the page, which is white");
+        click(&root, cx, "sent-file-chip");
+        assert!(drawn(cx, "file-viewer"));
+        assert!(red(cx) > 0xc0, "over the Viewer");
+        window_controls::show_for_test(false);
+    }
+
     // Moved to what lies unseen under the Viewer, an arrow would choose an answer, and Enter send it.
     #[test]
     fn a_question_asked_under_the_viewer_takes_the_keys_once_it_is_closed() {
@@ -1500,7 +1957,7 @@ mod window {
         settle(&root, cx);
         click(&root, cx, "attachment-chip");
         settle(&root, cx);
-        assert_eq!(at(&root, cx), "viewer:close");
+        assert_eq!(at(&root, cx), "the window's");
 
         root.update(cx, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
@@ -1517,7 +1974,7 @@ mod window {
         });
         settle(&root, cx);
         assert!(root.read_with(cx, |root, _| root.card_keyed("p1")), "its card is there");
-        assert_eq!(at(&root, cx), "viewer:close", "the Viewer keeps the keys");
+        assert_eq!(at(&root, cx), "the window's", "the card takes no keys");
 
         cx.simulate_keystrokes("escape");
         settle(&root, cx);
@@ -1583,14 +2040,18 @@ mod window {
             assert_eq!(press("end"), end, "{name}");
             assert_eq!(press("down"), end, "{name}: no further than its end");
             assert_eq!(press("home"), px(0.), "{name}");
-            // Space presses the button it is on, and scrolls once the text was pressed.
-            click(&root, cx, "file-viewer-text");
-            cx.simulate_keystrokes("space");
-            redraw(&root, cx);
-            assert!(scrolled(&root, cx) > px(200.), "{name}: Space");
-            cx.simulate_keystrokes("shift-space");
-            redraw(&root, cx);
-            assert_eq!(scrolled(&root, cx), px(0.), "{name}: Shift+Space");
+            // Opened by the mouse, which pressed no button in it, and once the text was pressed.
+            for pressed in [false, true] {
+                if pressed {
+                    click(&root, cx, "file-viewer-text");
+                }
+                cx.simulate_keystrokes("space");
+                redraw(&root, cx);
+                assert!(scrolled(&root, cx) > px(200.), "{name}, {pressed}: Space");
+                cx.simulate_keystrokes("shift-space");
+                redraw(&root, cx);
+                assert_eq!(scrolled(&root, cx), px(0.), "{name}, {pressed}: Shift+Space");
+            }
         }
     }
 
@@ -1631,7 +2092,7 @@ mod window {
             first_mouse: false,
         });
         cx.simulate_mouse_up(word, MouseButton::Left, Modifiers::none());
-        assert!(root.read_with(cx, |root, _| root.picked_text()).is_some());
+        assert!(root.read_with(cx, |root, cx| root.picked_text(cx)).is_some());
 
         root.update(cx, |root, cx| {
             root.open_file_viewer(format!("{ATTACHED}notes.txt"), "notes.txt".into(), None, cx);
@@ -1639,15 +2100,9 @@ mod window {
         redraw(&root, cx);
         assert_eq!(copied(cx).as_deref(), Some(""), "nothing is picked of the file");
         let line = pane(&root, cx, |pane| pane.picks[0].place_in(1, 0)).expect("the second line is drawn");
-        cx.simulate_event(MouseDownEvent {
-            button: MouseButton::Left,
-            position: line,
-            modifiers: Modifiers::none(),
-            click_count: 2,
-            first_mouse: false,
-        });
-        cx.simulate_mouse_up(line, MouseButton::Left, Modifiers::none());
-        redraw(&root, cx);
+        for click in [1, 2] {
+            press(&root, cx, line, click);
+        }
         assert_eq!(copied(cx).as_deref(), Some("world"));
     }
 
@@ -1658,8 +2113,15 @@ mod window {
         let (_hub, root, cx) = text_open(&mut app, "notes.md", "# 見出し");
         cx.update(|window, _| window.activate_window());
         settle(&root, cx);
-        assert_eq!(at(&root, cx), "viewer:close");
-        let ways = ["show-drawn", "show-text", "wrap", "open-elsewhere", "save", "close"];
+        let ways = [
+            "close",
+            "show-drawn",
+            "show-text",
+            "wrap",
+            "open-elsewhere",
+            "save",
+            "close",
+        ];
         for button in ways {
             tab(&root, cx, false);
             assert_eq!(at(&root, cx), format!("viewer:{button}"));
@@ -1677,9 +2139,12 @@ mod window {
         assert!(drawn(cx, "file-viewer-lines"), "its lines");
         assert_eq!(at(&root, cx), "viewer:show-text", "it keeps the keys");
         tab(&root, cx, false);
-        press_and_let_go(&root, cx, "space");
-        settle(&root, cx);
-        assert_eq!(shown(&root, cx), (true, !before.1));
+        // Kept down, it is told of on X11 as pressed again.
+        for _ in 0..2 {
+            cx.simulate_keystrokes("space");
+            settle(&root, cx);
+            assert_eq!(shown(&root, cx), (true, !before.1));
+        }
         assert_eq!(at(&root, cx), "viewer:wrap");
     }
 
@@ -1694,11 +2159,11 @@ mod window {
         let (_hub, root, cx) = text_open(&mut app, "notes.md", &text);
         cx.update(|window, _| window.activate_window());
         settle(&root, cx);
-        assert_eq!(at(&root, cx), "viewer:close");
         let mut next = || {
             tab(&root, cx, false);
             (at(&root, cx), scrolled(&root, cx))
         };
+        assert_eq!(next().0, "viewer:close");
         let (link, _) = next();
         assert!(
             link.starts_with("viewer:file-viewer-") && link.contains("-link-"),
@@ -1779,31 +2244,158 @@ mod window {
         }
     }
 
-    // The Viewer takes the keys as it opens: what was typed on would be lost, and Enter would press its 「閉じる」.
+    // The Viewer takes the keys as it opens, and lies over all there is: what was typed on would be lost, what was
+    // picked could not be copied, and what is dragged could not be let go of where it was to be.
     #[test]
     fn a_file_of_the_panel_does_not_open_over_what_the_person_went_on_to() {
         let hub = hub(&[("a.zip", "PK")]);
-        for typed in [true, false] {
+        let place = point(px(700.), px(450.));
+        let over = || FileDropEvent::Entered {
+            position: place,
+            paths: ExternalPaths::default(),
+        };
+        for to in [
+            "a key",
+            "an IME",
+            "the mouse",
+            "files dropped",
+            "files over the window",
+            "the filter",
+        ] {
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, &hub, no_text);
-            let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
-            root.update(cx, |root, cx| {
-                root.open_file("a.zip".into(), cx);
-                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
-                if typed {
-                    root.set_value(INPUT, "書きかけ", cx);
-                } else {
-                    root.sidebar.filter_open = true;
-                }
-                cx.notify();
-            });
+            if to == "files dropped" {
+                cx.simulate_event(over());
+            }
+            asked_in_panel(&root, cx, "a.zip");
+            match to {
+                "a key" => cx.simulate_keystrokes("down"),
+                // It changes what is in the field with no key told of.
+                "an IME" => cx.update(|window, cx| {
+                    let field = root.read(cx).inputs[INPUT].clone();
+                    field.update(cx, |field, cx| {
+                        field.replace_text_in_range(None, "書きかけ", window, cx)
+                    });
+                }),
+                "the mouse" => cx.simulate_mouse_down(place, MouseButton::Left, Modifiers::none()),
+                "files dropped" => cx.simulate_event(FileDropEvent::Submit { position: place }),
+                "files over the window" => cx.simulate_event(over()),
+                _ => root.update(cx, |root, _| root.sidebar.filter_open = true),
+            }
             redraw(&root, cx);
-            assert!(!drawn(cx, "file-viewer"), "typed: {typed}");
-            assert!(
-                drawn(cx, "panel-file-viewer"),
-                "typed: {typed}: the panel has the way to it"
-            );
+            assert!(!drawn(cx, "file-viewer"), "{to}");
+            assert!(drawn(cx, "panel-file-viewer"), "{to}: the panel has the way to it");
         }
+    }
+
+    // X11 tells of a key kept down as pressed again and again.
+    #[test]
+    fn a_file_of_the_panel_opens_while_the_key_pressed_on_it_is_kept_down() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_keystrokes("down");
+        asked_in_panel(&root, cx, "a.zip");
+        cx.simulate_keystrokes("down");
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+    }
+
+    /// The key `key`, said to be let go of, goes down again `ms` later.
+    fn again_after(root: &Entity<Root>, cx: &mut VisualTestContext, ms: u64, key: &'static str) {
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+        });
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.simulate_keystrokes(key);
+        settle(root, cx);
+    }
+
+    // X11 tells of it over and over as let go of and pressed again, which gpui reads apart at times.
+    #[test]
+    fn the_key_that_opened_or_closed_a_file_does_no_more_while_it_is_told_of_as_let_go_of_for_a_moment() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        pressed_in_panel(&root, cx, "a.zip");
+        close(&root, cx);
+        let button = tab_until(&root, cx, |at| at == "files:panel-file-viewer");
+        for (key, shown) in [("enter", true), ("escape", false)] {
+            cx.simulate_keystrokes(key);
+            settle(&root, cx);
+            // It comes again only once it has been down for a while.
+            cx.executor().advance_clock(Duration::from_millis(200));
+            for _ in 0..3 {
+                again_after(&root, cx, 10, key);
+                assert_eq!(drawn(cx, "file-viewer"), shown, "{key}");
+            }
+        }
+        assert_eq!(at(&root, cx), button);
+        // Let go of, and pressed by the person.
+        again_after(&root, cx, 30, "escape");
+        assert!(root.read_with(cx, |root, _| root.panel == SidePanel::None));
+    }
+
+    // What the person did while a frame was drawn is told of all at once after it.
+    #[test]
+    fn a_key_pressed_twice_while_a_frame_is_drawn_is_no_key_kept_down() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        pressed_in_panel(&root, cx, "a.zip");
+        close(&root, cx);
+        tab_until(&root, cx, |at| at == "files:panel-file-viewer");
+        cx.simulate_keystrokes("enter");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:close");
+        again_after(&root, cx, 0, "enter");
+        assert!(!drawn(cx, "file-viewer"));
+    }
+
+    // They only show, and Tab goes on under them, but nothing closed them as a key opened a file: they lay over it, and
+    // what was picked of it was not copied.
+    #[test]
+    fn the_usage_details_close_as_the_viewer_opens() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, _| root.popover = Some(Popover::Usage));
+        pressed_in_panel(&root, cx, "a.zip");
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(root.read_with(cx, |root, _| root.popover), None);
+    }
+
+    // Two sessions may each have a file at the same place in its folder.
+    #[test]
+    fn what_is_told_of_a_file_of_the_session_before_opens_nothing_in_the_next() {
+        let hub = hub(&[("%2Frepo%2Fa.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.machines.list = serde_json::from_value(json!([{
+                "id": "m1", "name": "box", "connected": true, "sessions": [
+                    {"sessionId": "s1", "cwd": "/repo", "status": "idle"},
+                    {"sessionId": "s2", "cwd": "/other", "status": "idle"}
+                ]
+            }]))
+            .expect("a machine");
+            let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
+            root.open_file("a.zip".into(), cx);
+            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            root.open_session("m1", "s2", cx);
+            root.open_file("a.zip".into(), cx);
+            // Asked for too, and not told of yet.
+            root.set_panel_file(Some(("a.zip", PanelFileAt::Checking { opens: true })));
+        });
+        redraw(&root, cx);
+        assert_eq!(hub.routes(), ["HEAD /media/m1/s1?path=%2Frepo%2Fa.zip"]);
+        assert!(!drawn(cx, "file-viewer"));
+        assert!(!drawn(cx, "panel-file-viewer"), "it is still asked for");
     }
 
     // What lies under the Viewer is not seen: the screen's keys do nothing to it.
@@ -1828,7 +2420,8 @@ mod window {
         click(&root, cx, "sent-file-chip");
         let collapsed = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.collapsed);
         let before = collapsed(cx);
-        // One at a time: down then up would come back to the worktree open.
+        // One at a time: down then up would come back to the worktree open. None is told to be let go of, as macOS does
+        // not tell of one pressed with ⌘.
         for key in ["ctrl-alt-down", "ctrl-alt-up", "ctrl-b"] {
             cx.simulate_keystrokes(key);
             redraw(&root, cx);
