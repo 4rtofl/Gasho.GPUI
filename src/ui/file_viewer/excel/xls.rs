@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The formats of the cells of an xls file, which of its formulas have no result, and the results that are long texts.
-//! calamine tells no more of these than which formats are of dates and how the texts start, so the records that say them
-//! (MS-XLS) are read here.
+//! The formats of the cells of an xls file, which of its formulas have no result, the names in these that are of what is
+//! outside the file, and the results that are long texts. calamine tells no more of these than which formats are of dates
+//! and how the texts start, so the records that say them (MS-XLS) are read here.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
@@ -19,6 +19,9 @@ const FILE_PASS: u16 = 0x002F;
 const WRITE_ACCESS: u16 = 0x005C;
 const RECALC_ID: u16 = 0x01C1;
 const UNCALCED: u16 = 0x005E;
+const SUP_BOOK: u16 = 0x01AE;
+const EXTERN_NAME: u16 = 0x0023;
+const EXTERN_SHEET: u16 = 0x0017;
 const FORMAT: u16 = 0x041E;
 const XF: u16 = 0x00E0;
 const FORMULA: u16 = 0x0006;
@@ -116,6 +119,70 @@ pub(super) fn not_calculated(stream: &[u8], sheet: usize) -> HashSet<(u32, u32)>
         formulas.extend(zeros);
     }
     formulas
+}
+
+/// The names that the formulas of the sheet `sheet`, from 0, of the file of the records `stream` have of what is outside
+/// it, by the row and column of each formula: those of the functions xls has no number for, as IFERROR, most of them.
+/// `own`: the names of the file itself, which they may have in the same way.
+pub(super) fn outside_names(stream: &[u8], sheet: usize, own: &[(String, String)]) -> HashMap<(u32, u32), Vec<String>> {
+    // The names in each book, and the book that is at each place the formulas say.
+    let (mut books, mut places) = (Vec::<Vec<String>>::new(), Vec::new());
+    for (record, data) in records(stream).take_while(|(record, _)| *record != EOF) {
+        match record {
+            SUP_BOOK if data.get(2..4).is_some_and(|kind| kind == [1, 4]) => {
+                books.push(own.iter().map(|(name, _)| name.clone()).collect())
+            }
+            SUP_BOOK => books.push(Vec::new()),
+            EXTERN_NAME => {
+                let name = data.get(6).zip(data.get(7..).and_then(units));
+                let name = name.map(|(&count, name)| name.into_iter().take(count.into()).collect::<Vec<_>>());
+                if let Some(book) = books.last_mut() {
+                    book.push(String::from_utf16_lossy(&name.unwrap_or_default()));
+                }
+            }
+            EXTERN_SHEET => {
+                let all = data.get(2..).unwrap_or_default().as_chunks::<6>().0;
+                places.extend(all.iter().map(|[low, high, ..]| u16::from_le_bytes([*low, *high])));
+            }
+            _ => {}
+        }
+    }
+    let name = |token: &[u8]| {
+        // Its place, and its number there, from 1. A cell of the row 58 or 90 may look like one, but for its number.
+        let &[0x39 | 0x59, place, 0, low, high, 0, 0] = token else {
+            return None;
+        };
+        let book = books.get(usize::from(*places.get(usize::from(place))?))?;
+        let number = usize::from(u16::from_le_bytes([low, high]));
+        book.get(number.checked_sub(1)?).cloned()
+    };
+    let formulas = of_the_sheet(stream, sheet).filter(|(record, _)| *record == FORMULA);
+    let names = formulas.filter_map(|(_, data)| {
+        let cell = (u32::from(u16_at(data, 0)?), u32::from(u16_at(data, 2)?));
+        let names: Vec<String> = data.get(22..)?.windows(7).filter_map(name).collect();
+        (!names.is_empty()).then_some((cell, names))
+    });
+    names.collect()
+}
+
+/// `formula` as Excel writes it, of what calamine does: with its `names` ([`outside_names`]).
+pub(super) fn written(formula: &str, names: &[String]) -> String {
+    // calamine reads no table within a formula either.
+    let formula = formula.replace("{PtgArray}", "{…}");
+    let formula = (names.iter()).fold(formula, |formula, name| formula.replacen("[PtgNameX]", name, 1));
+    // A function without a number is the first of what 「User」 is given.
+    let mut parts = formula.split("User(");
+    let mut shown = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let (name, given) = part.split_at(part.find([',', ')']).unwrap_or_default());
+        // A text may have the word too.
+        if name.is_empty() || name.contains('"') {
+            shown.extend(["User(", part]);
+        } else {
+            shown.extend([name, "(", given.strip_prefix(',').unwrap_or(given)]);
+        }
+    }
+    shown
 }
 
 /// The results of formulas that are texts too long for a record, by their row and column, of the sheet `sheet`, from 0,

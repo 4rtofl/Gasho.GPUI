@@ -15,8 +15,8 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{Cursor, Read as _};
 
 use calamine::{
-    CellErrorType, Data, DataRef, DataType, Dimensions, Range, Reader, SheetType, SheetVisible, Xls, XlsError,
-    XlsOptions, Xlsx, XlsxError,
+    CellErrorType, Data, DataRef, DataType, Dimensions, Reader, SheetType, SheetVisible, Xls, XlsError, XlsOptions,
+    Xlsx, XlsxError,
 };
 
 use self::number_format::{NumberFormat, built_in, serial};
@@ -186,15 +186,19 @@ fn read_xlsx(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
                 table.fill(at, &std::mem::take(&mut formulas));
                 at = row;
             }
-            // Excel does not show what its files have before the names newer than their format.
-            let formula = ["_xlfn.", "_xlws.", "_xlpm."]
-                .iter()
-                .fold(formula, |formula, before| formula.replace(before, ""));
-            formulas.insert(column, format!("={formula}"));
+            formulas.insert(column, shown_formula(formula));
         }
         table.fill(at, &formulas);
     }
     Ok((names(sheets), table.done()))
+}
+
+/// `formula` as Excel shows it: without what its files have before the names newer than their format.
+fn shown_formula(formula: String) -> String {
+    let names = ["_xlfn.", "_xlws.", "_xlpm."];
+    names
+        .iter()
+        .fold(format!("={formula}"), |formula, before| formula.replace(before, ""))
 }
 
 /// What the zeros are that an xlsx has for the results of its formulas.
@@ -343,10 +347,11 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
     let mut table = TableBuilder::new(merged(book.merge_cells_by_sheet_name(name).map_err(why)?));
     let cells = book.worksheet_range(name).map_err(why)?;
     let not_calculated = xls::not_calculated(&stream, *place);
-    let formulas = if not_calculated.is_empty() {
-        Range::default()
+    let (formulas, outside_names) = if not_calculated.is_empty() {
+        Default::default()
     } else {
-        book.worksheet_formula(name).map_err(why)?
+        let formulas = book.worksheet_formula(name).map_err(why)?;
+        (formulas, xls::outside_names(&stream, *place, book.defined_names()))
     };
     // It has every sheet, which with the formats of a large one would be more than there is memory for.
     drop(book);
@@ -362,7 +367,10 @@ fn read_xls(bytes: &[u8], sheet: usize) -> Result<Sheet, &'static str> {
             .filter(|_| not_calculated.contains(&(row, column)))
             .filter(|formula| !formula.is_empty() && !formula.starts_with("Unrecognised formula"));
         let (text, number) = match formula {
-            Some(formula) => (format!("={formula}"), false),
+            Some(formula) => {
+                let names = outside_names.get(&(row, column)).map_or(&[][..], Vec::as_slice);
+                (shown_formula(xls::written(formula, names)), false)
+            }
             None => shown_value(value, formats.of_cell(row, column), from_1904),
         };
         if !table.put(row as usize, column as usize, &text, number) {

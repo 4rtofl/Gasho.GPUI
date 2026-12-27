@@ -663,11 +663,12 @@ const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// The moment `value` days after the file's first day, rounded to `step` milliseconds. None for one Excel has not.
 fn moment(value: f64, from_1904: bool, step: i64) -> Option<Moment> {
-    // 9999-12-31 is the last day.
-    if !(0. ..2_958_466.).contains(&value) {
+    // The day after 9999-12-31, which is the last: its end is not rounded to one that is not there.
+    let end = if from_1904 { 2_957_004 } else { 2_958_466 };
+    if !(0. ..end as f64).contains(&value) {
         return None;
     }
-    let time = (value * DAY as f64 / step as f64).round() as i64 * step;
+    let time = ((value * DAY as f64 / step as f64).round() as i64).min(end * DAY / step - 1) * step;
     let (days, milliseconds) = (time / DAY, time % DAY);
     // From here on, as counted from 1900.
     let serial = if from_1904 { days + 1462 } else { days };
@@ -784,21 +785,9 @@ fn show_date(section: &Section, value: f64, from_1904: bool, signed: bool) -> St
         _ => None,
     });
     let step = 10i64.pow(3 - fraction.unwrap_or(0).min(3) as u32);
-    let is_time = |token: &Token| {
-        matches!(
-            token,
-            Token::Hour(_) | Token::Minute(_) | Token::Second(_) | Token::Elapsed(..) | Token::AmPm { .. }
-        )
-    };
     // Where the days are counted from 1904, what is before the first has a minus. Excel shows none of it from 1900.
     let before = from_1904 && value < 0.;
     let after = if before { -value } else { value };
-    // The end of a day, 23:59:59.997, is of the next day once its time is rounded, which only a time shown is.
-    let after = if tokens.iter().any(is_time) {
-        after
-    } else {
-        after.floor()
-    };
     let Some(at) = moment(after, from_1904, step) else {
         return general(value);
     };
