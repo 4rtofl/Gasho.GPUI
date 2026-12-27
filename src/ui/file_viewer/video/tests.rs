@@ -906,7 +906,7 @@ mod window {
         PLAYED, click, close, device, drawn, hear, no_text, redraw, said, sent, stopped, window,
     };
     use super::super::reading::APART;
-    use super::super::{LOOK, STILL, h264};
+    use super::super::{LOOK, STILL, TWICE, h264};
     use super::*;
 
     /// A gasho-hub whose `/media/` has `video` at any path that ends as `name`, `size` bytes in all, and gives as much
@@ -1403,7 +1403,8 @@ mod window {
         sent(&root, cx, "/repo/a.webm");
         click(&root, cx, "sent-file-chip");
         click(&root, cx, "player-full-screen");
-        settle(&root, cx);
+        cx.executor().advance_clock(TWICE);
+        redraw(&root, cx);
         // Paused too, where nothing else draws it again.
         click(&root, cx, "player-play");
         assert!(stopped());
@@ -1413,7 +1414,8 @@ mod window {
 
         // It takes the whole screen again, also before the window is put back, and keeps it.
         click(&root, cx, "player-full-screen");
-        settle(&root, cx);
+        cx.executor().advance_clock(TWICE);
+        redraw(&root, cx);
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert!(!drawn(cx, "file-viewer-full"));
@@ -1421,6 +1423,25 @@ mod window {
         cx.executor().advance_clock(Duration::from_secs(10));
         redraw(&root, cx);
         assert!(full(cx) && drawn(cx, "file-viewer-full"));
+    }
+
+    // The first press takes the button from under the second, which the OS may not say is one.
+    #[test]
+    fn a_double_click_on_the_button_of_the_full_screen_does_not_pause_the_video() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        let button = cx.debug_bounds("player-full-screen").unwrap().center();
+        let press = |cx: &mut VisualTestContext| {
+            cx.simulate_click(button, Modifiers::none());
+            redraw(&root, cx);
+        };
+        press(cx);
+        press(cx);
+        assert!(drawn(cx, "file-viewer-full") && !stopped());
+        cx.executor().advance_clock(TWICE);
+        press(cx);
+        assert!(stopped(), "it is of the picture there");
     }
 
     // Without Esc: its session is left, or another file is opened.
@@ -1494,6 +1515,7 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
         click(&root, cx, "player-full-screen");
+        cx.executor().advance_clock(TWICE);
         for pressed in ["file-viewer-video", "player-time 0:00 / 0:03"] {
             click(&root, cx, "player-volume");
             assert_eq!(at(&root, cx), "viewer:volume");
@@ -1511,6 +1533,7 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
         click(&root, cx, "player-full-screen");
+        cx.executor().advance_clock(TWICE);
         let middle = cx.debug_bounds("file-viewer-progress").unwrap().center();
         cx.simulate_mouse_down(middle, MouseButton::Left, Modifiers::none());
         cx.executor().advance_clock(STILL);
