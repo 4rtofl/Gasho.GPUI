@@ -867,7 +867,6 @@ mod doc {
         assert!(body.contains(word), "{body}");
     }
 
-    // As docboss-doc has one of Word 2.
     // docboss-doc does not tell of the one it has taken.
     #[test]
     fn the_code_page_of_a_doc_before_word_97_is_the_one_its_text_was_read_in() {
@@ -892,6 +891,86 @@ mod doc {
         }
     }
 
+    // docboss-doc has each byte of it for a character, whatever the language.
+    #[test]
+    fn what_is_around_a_number_and_a_bullet_before_word_97_are_in_the_language_of_the_doc() {
+        let labelled = |code_page: u32, format: NumberFormat, font: Option<&str>, text: &str| {
+            let mut level = level(0, format, text);
+            level.run.fonts.ascii = font.map(Into::into);
+            let mut document = Document::default();
+            document.numbering.abstracts = vec![AbstractNumbering {
+                id: 7,
+                levels: vec![level],
+            }];
+            document.numbering.instances = vec![instance(1)];
+            document.sections.push(Section {
+                blocks: vec![Block::Paragraph(item(1, 0, ""))],
+                ..Section::default()
+            });
+            body(&document, Some(code_page))
+        };
+        for (code_page, text, drawn) in [
+            (1251, "Ãëàâà %1", "Глава 1"),
+            (1251, "\u{B9} %1.", "№ 1."),
+            (1252, "\u{96} %1", "– 1"),
+        ] {
+            let body = labelled(code_page, NumberFormat::Decimal, None, text);
+            assert_eq!(said(&body), [drawn]);
+        }
+        for (code_page, font, bullet, drawn) in [
+            (1252, "Arial", "\u{95}", "•"),
+            (1252, "Wingdings", "\u{9F}", "•"),
+            (1257, "Wingdings", "\u{D8}", "➢"),
+            (1251, "Symbol", "\u{B7}", "•"),
+        ] {
+            let body = labelled(code_page, NumberFormat::Bullet, Some(font), bullet);
+            assert_eq!(said(&body), [drawn], "{bullet:?} of {font}");
+        }
+        // One that no other font has, at the place of a letter that is at another in the languages of the Baltic.
+        let body = labelled(1257, NumberFormat::Bullet, Some("Wingdings"), "\u{C6}");
+        assert!(body.contains(r#"<w:sym w:font="Wingdings" w:char="F0C6"/>"#), "{body}");
+    }
+
+    // docxide-pdf puts the words of a line, and the columns of a table, in the order this tells it.
+    #[test]
+    fn what_goes_from_right_to_left_is_said_to() {
+        // Word has the weight and the size of such a text apart from those of any other.
+        let hebrew = RunProperties {
+            right_to_left: Some(true),
+            bold_complex: Some(true),
+            size: Some(20),
+            size_complex: Some(28),
+            ..RunProperties::default()
+        };
+        let latin = RunProperties {
+            right_to_left: None,
+            ..hebrew.clone()
+        };
+        let mut title = Paragraph {
+            inlines: vec![text_of(hebrew, "דוח"), text_of(latin, "Gasho")],
+            ..Paragraph::default()
+        };
+        title.properties.bidi = Some(true);
+        let rows: [&[(i32, &str)]; 2] = [&[(1000, "א"), (2000, "ב"), (3000, "ג")], &[(1000, "ד"), (2000, "ה")]];
+        let Block::Table(mut table) = table(&[1000, 2000, 3000], &rows) else {
+            unreachable!()
+        };
+        table.properties.bidi_visual = true;
+        let body = body_of(vec![vec![Block::Paragraph(title), Block::Table(table)]]);
+        for part in [
+            "<w:p><w:pPr><w:bidi/></w:pPr>",
+            r#"<w:rPr><w:rtl/><w:bCs/><w:szCs w:val="28"/></w:rPr><w:t xml:space="preserve">דוח</w:t>"#,
+            r#"<w:rPr><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">Gasho</w:t>"#,
+            "<w:tbl><w:tblPr><w:bidiVisual/>",
+        ] {
+            assert!(body.contains(part), "{part} in {body}");
+        }
+        // It turns the cells around alone: how many columns are left of them is told as they are seen.
+        let before = body.split(r#"<w:gridBefore w:val=""#).skip(1);
+        assert_eq!(before.map(|row| &row[..1]).collect::<Vec<_>>(), ["0", "1"]);
+    }
+
+    // As docboss-doc has one of Word 2.
     #[test]
     fn a_tab_within_a_text_is_kept() {
         let body = body_of(vec![vec![paragraph(vec![text("品名\t金額")])]]);
