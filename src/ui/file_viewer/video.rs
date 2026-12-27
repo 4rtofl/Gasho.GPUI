@@ -46,7 +46,7 @@ use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, RED_400, SURFACE, TwTex
 use super::formats::Format;
 use super::output::Output;
 use super::playback::{Playback, Shared, lock};
-use super::player_controls::{OnPress, Played, Press, controls, seeks, skips};
+use super::player_controls::{OnPress, Played, Press, controls, pressed_by, seeks};
 use super::reader::Failure;
 use super::{FileViewer, Remote, Stage};
 
@@ -833,13 +833,11 @@ impl Root {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let space = keystroke.key == "space" && !keystroke.modifiers.modified();
-        let press = space.then_some(Press::PlayOrPause).or_else(|| skips(keystroke));
-        let Some(press) = press.filter(|_| self.viewed_video().is_some()) else {
+        let Some(press) = pressed_by(keystroke).filter(|_| self.viewed_video().is_some()) else {
             return false;
         };
         // Kept down, Space would play it and pause it by turns.
-        if !(space && kept_down(cx)) {
+        if !(matches!(press, Press::PlayOrPause) && kept_down(cx)) {
             self.press_viewed_video(press, window, cx);
         }
         true

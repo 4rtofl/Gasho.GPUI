@@ -13,18 +13,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, FocusHandle, Keystroke, SharedString, Task, Window, canvas, div, fill, point,
-    prelude::*, px, size,
+    AnyElement, Bounds, Context, Keystroke, SharedString, Task, canvas, div, fill, point, prelude::*, px, size,
 };
 
 use super::super::Root;
+use super::super::focus_ring::kept_down;
 use super::super::tab_stops::Stops;
 use super::super::theme::{FOREGROUND, MUTED_FG, RED_400, TwText, alpha, rgb};
-use super::Stage;
 use super::formats::{Contents, Format};
 use super::output::Output;
 use super::playback::{Playback, Shared, lock};
-use super::player_controls::{OnPress, Played, Press, controls, keys, seeks, skips};
+use super::player_controls::{OnPress, Played, Press, controls, pressed_by, seeks};
 use super::reader::{self, Failure};
 
 /// How often, while it plays, it is shown where it is and looked at whether the next part is to be read.
@@ -54,9 +53,6 @@ pub(super) struct SoundPane {
     waits_since: Option<Instant>,
     /// Why it does not play.
     said: Option<SharedString>,
-    focus: FocusHandle,
-    /// The keys have not come to it yet since it opened.
-    opened: bool,
     /// Its waveform, or its volume, is being dragged along.
     held: Rc<Cell<bool>>,
     volume_held: Rc<Cell<bool>>,
@@ -83,14 +79,7 @@ impl Drop for SoundPane {
 
 impl SoundPane {
     /// The sound of the file `bytes`, read by `format`: `frames` in all, `rate` a second, as loud as `peaks` tell.
-    pub(super) fn new(
-        format: &'static Format,
-        bytes: Arc<Vec<u8>>,
-        rate: u32,
-        frames: u64,
-        peaks: Vec<u8>,
-        cx: &App,
-    ) -> Self {
+    pub(super) fn new(format: &'static Format, bytes: Arc<Vec<u8>>, rate: u32, frames: u64, peaks: Vec<u8>) -> Self {
         Self {
             format,
             bytes,
@@ -102,16 +91,9 @@ impl SoundPane {
             skipped: None,
             waits_since: None,
             said: None,
-            focus: cx.focus_handle(),
-            opened: true,
             held: Rc::default(),
             volume_held: Rc::default(),
         }
-    }
-
-    /// Whether it has the keys, once it is pressed.
-    pub(super) fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
     }
 
     /// The keys come to its controls by `stops`.
@@ -146,9 +128,6 @@ impl SoundPane {
             .size_full()
             .child(waveform(self.peaks.clone(), share));
         div()
-            .id("file-viewer-sound")
-            .track_focus(&self.focus)
-            .on_key_down(keys(&press))
             .flex_1()
             .min_h_0()
             .flex()
@@ -222,31 +201,16 @@ fn waveform(peaks: Rc<[u8]>, played: f32) -> impl IntoElement {
 }
 
 impl Root {
-    /// Gives the keys to what plays the sound as it opens: the Viewer opened with them on what closes it, which Space
-    /// would press. They stay where the keys themselves have taken them, which is shown.
-    pub(in crate::ui) fn sync_viewed_sound_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(detail) = self.detail_mut() else {
-            return;
-        };
-        let Some(Stage::Sound(pane)) = detail.file_viewing.open.as_mut().map(|viewer| &mut viewer.stage) else {
-            return;
-        };
-        if pane.opened
-            && let Some(focused) = detail.viewer_stops.focused_id(window)
-        {
-            pane.opened = false;
-            if focused == "close" && !window.last_input_was_keyboard() {
-                window.focus(&detail.viewer_stops.get("play", cx), cx);
-            }
-        }
-    }
-
-    /// ← and → take the sound back and on, whatever of the Viewer has the keys: whether `keystroke` was one of them.
+    /// The keys play the sound and take it elsewhere, whatever of the Viewer has them ([`pressed_by`]): whether
+    /// `keystroke` was one of them. A button that has them takes Space itself.
     pub(in crate::ui) fn viewed_sound_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        let Some(press) = skips(keystroke).filter(|_| self.viewed_sound().is_some()) else {
+        let Some(press) = pressed_by(keystroke).filter(|_| self.viewed_sound().is_some()) else {
             return false;
         };
-        self.press_viewed_sound(press, cx);
+        // Kept down, Space would play it and pause it by turns.
+        if !(matches!(press, Press::PlayOrPause) && kept_down(cx)) {
+            self.press_viewed_sound(press, cx);
+        }
         true
     }
 

@@ -1862,18 +1862,24 @@ pub(super) mod window {
         close(&root, cx);
     }
 
-    // The mouse opened it, and pressed nothing in it.
+    // The mouse opened it, and pressed nothing in it: none of its controls has the keys.
     #[test]
     fn space_plays_a_sound_as_it_opens() {
         let hub = hub(&[("a.mp3", "ID3")]);
         let mut app = TestAppContext::single();
         let (root, cx) = with_sound(&mut app, &hub);
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "the window's");
         cx.simulate_keystrokes("right");
         redraw(&root, cx);
         assert!(drawn(cx, "player-time 0:05 / 0:10"));
-        press_and_let_go(&root, cx, "space");
-        assert!(drawn(cx, "file-viewer"), "it is not closed");
-        assert_eq!(hear(&root, cx, 1.), 0.25);
+        // Kept down, it is told of on X11 as pressed again.
+        for _ in 0..3 {
+            cx.simulate_keystrokes("space");
+            redraw(&root, cx);
+            assert!(drawn(cx, "file-viewer"), "it is not closed");
+            assert_eq!(hear(&root, cx, 0.2), 0.25);
+        }
         close(&root, cx);
     }
 
@@ -1892,11 +1898,9 @@ pub(super) mod window {
             redraw(&root, cx);
             assert!(drawn(cx, time), "{time}");
         }
-        cx.simulate_keystrokes("space");
-        redraw(&root, cx);
+        press_and_let_go(&root, cx, "space");
         assert_eq!(hear(&root, cx, 1.), 0.25);
-        cx.simulate_keystrokes("space");
-        redraw(&root, cx);
+        press_and_let_go(&root, cx, "space");
         assert!(stopped());
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
@@ -1914,11 +1918,10 @@ pub(super) mod window {
             tooltip::said_over(cx, "player-play").map(|(said, _)| said),
             Some("再生".to_owned())
         );
-        assert_eq!(
-            at(&root, cx),
-            "viewer:play",
-            "not what closes it, which Space would press"
-        );
+        for control in ["viewer:close", "viewer:play"] {
+            tab(&root, cx, false);
+            assert_eq!(at(&root, cx), control);
+        }
         press_and_let_go(&root, cx, "enter");
         assert_eq!(hear(&root, cx, 1.), 0.25);
         assert_eq!(at(&root, cx), "viewer:play", "it keeps the keys");
@@ -1954,6 +1957,37 @@ pub(super) mod window {
         click(&root, cx, "player-speed 1×");
         press_and_let_go(&root, cx, "space");
         assert!(stopped(), "Space pauses it after the mouse has pressed a speed");
+
+        // The volume takes the keys as the mouse presses it, but Space is not one of its own.
+        click(&root, cx, "player-volume");
+        assert_eq!(at(&root, cx), "viewer:volume");
+        press_and_let_go(&root, cx, "space");
+        assert!(!stopped());
+        close(&root, cx);
+    }
+
+    // What sets a button off in the other themes is as white in this one as what the button is on.
+    #[test]
+    fn the_speed_picked_is_set_off_from_the_others_in_the_light_theme() {
+        let hub = hub(&[("a.mp3", "ID3")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = with_sound(&mut app, &hub);
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        redraw(&root, cx);
+        // It has faded in by then.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let boxes = painted_boxes(cx);
+        let picked = cx.debug_bounds("player-speed 1×").expect("the speeds are drawn");
+        let ground = boxes.iter().find(|b| {
+            (b.bounds.left() - picked.left()).abs() < px(1.)
+                && (b.bounds.size.width - picked.size.width).abs() < px(1.)
+                && b.ground & 0xff == 0xff
+        });
+        let ground = ground
+            .unwrap_or_else(|| panic!("{picked:?} has a ground in {boxes:?}"))
+            .ground;
+        assert_eq!(ground >> 8, theme::to_hex(theme::HIGHLIGHT()));
         close(&root, cx);
     }
 
