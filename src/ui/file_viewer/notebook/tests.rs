@@ -547,6 +547,12 @@ fn what_is_no_notebook_is_its_text_and_why() {
     }
     assert_eq!(read(Vec::new()), Contents::Text(String::new()));
     assert_eq!(read(b"PK\x03\x04\x00".to_vec()), Contents::Unknown);
+    // Past where a text is looked through for one, a NUL is what is no JSON, as a computer that lost its power leaves.
+    let cut_off = format!("{{\"cells\": [], \"a\": \"{}\"}}\n\0\0", "a".repeat(8000));
+    let Contents::OnlyText { why, .. } = read(cut_off.into()) else {
+        panic!("it is a text");
+    };
+    assert!(why.starts_with("JSON の文法が間違っています（2 行目）。"), "{why}");
 }
 
 // What Jupyter reads too.
