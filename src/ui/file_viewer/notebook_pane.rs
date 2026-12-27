@@ -1783,28 +1783,32 @@ mod tests {
     // One beside a large picture would else never be drawn: it may be as large as gpui draws any.
     #[test]
     fn a_small_svg_there_is_no_memory_for_says_how_little_it_takes() {
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="9" height="20"><rect width="9" height="9"/></svg>"#;
-        let picture = Arc::new(Picture {
-            mime: "image/svg+xml".into(),
-            data: svg.into(),
-            size: None,
-            asked: [None; 2],
-        });
-        let room: Arc<Mutex<Room>> = Arc::default();
-        let _large = Taken::of(room.clone(), MAX_PIXELS - 32 * 48);
-        let read = |known| {
-            let svg = SvgRenderer::new(Arc::new(()));
-            let reading = pin!(decode(picture.clone(), svg, room.clone(), known));
-            reading.poll(&mut task::Context::from_waker(Waker::noop()))
+        let room_for = |svg: &str, left: u64, known: Option<u64>| {
+            let picture = Arc::new(Picture {
+                mime: "image/svg+xml".into(),
+                data: svg.into(),
+                size: None,
+                asked: [None; 2],
+            });
+            let room: Arc<Mutex<Room>> = Arc::default();
+            let _large = Taken::of(room.clone(), MAX_PIXELS - left);
+            block_on(decode(picture, SvgRenderer::new(Arc::new(())), room, known))
         };
-        let Poll::Ready(Ok(Read::Pixels(pixels))) = read(None) else {
-            panic!("there is no memory for it");
-        };
-        assert_eq!(pixels, 32 * 48);
-        let Poll::Ready(Ok(Read::Image(drawn, size))) = read(Some(pixels)) else {
-            panic!("there is memory for it");
-        };
-        assert_eq!((drawn.taken.pixels, size), (18 * 40, (9., 20.)));
+        // The second is too thin for gpui to draw it small.
+        for (width, height, most) in [(9_u16, 20_u16, 32 * 48), (60, 4, 120 * 8)] {
+            let size = format!(r#"width="{width}" height="{height}""#);
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {size}><rect width="9" height="9"/></svg>"#);
+            let Ok(Read::Pixels(pixels)) = room_for(&svg, most, None) else {
+                panic!("there is no memory for {svg}");
+            };
+            assert_eq!(pixels, most, "{svg}");
+            let Ok(Read::Image(drawn, size)) = room_for(&svg, most, Some(pixels)) else {
+                panic!("there is memory for {svg}");
+            };
+            assert_eq!(drawn.taken.pixels, u64::from(width) * u64::from(height) * 4, "{svg}");
+            assert_eq!(size, (f32::from(width), f32::from(height)));
+        }
+        assert!(matches!(room_for("<svg", 0, None), Err(NOT_READ)));
     }
 
     // Each frame would take the memory of the whole picture, and gpui goes on for ever at the end of a file cut short.

@@ -3297,8 +3297,9 @@ mod window {
         assert!(last < first - 100.);
         // A mouse's turns by lines, which are as high as gpui takes them to be.
         wheel(&root, cx, view, 2.);
+        let position = cx.debug_bounds(view).expect("the notebook is drawn").center();
         cx.simulate_event(ScrollEvent {
-            position: cx.debug_bounds(view).expect("the notebook is drawn").center(),
+            position,
             delta: ScrollDelta::Lines(point(0., -3.)),
             ..Default::default()
         });
