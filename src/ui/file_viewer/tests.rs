@@ -3676,13 +3676,36 @@ mod window {
         // Once it has faded in: its ground is within the round corners of the box, which gpui does not cut it to.
         cx.executor().advance_clock(Duration::from_secs(1));
         redraw(&root, cx);
-        assert_eq!(round_at_left(cx, last), [px(0.), px(theme::RADIUS_XL - 1.)]);
+        let (round, square) = (px(theme::RADIUS_XL - 1.), px(0.));
+        assert_eq!(round_at_left(cx, last), [square, round]);
+        // So is that of any other at the top or at the bottom of what is in view.
+        for (key, times, table, corners) in [
+            ("up", 40, "file-viewer-database-table t60 0 行", [round, square]),
+            ("down", 30, "file-viewer-database-table t90 0 行", [square, round]),
+        ] {
+            for _ in 0..times {
+                press_and_let_go(&root, cx, key);
+            }
+            settle(&root, cx);
+            let picked = cx.debug_bounds(table).expect("it is in view");
+            assert_eq!(round_at_left(cx, picked), corners, "{table}");
+        }
+        cx.simulate_resize(size(px(1400.), px(600.)));
+        settle(&root, cx);
+        let lower = cx.debug_bounds("file-viewer-stage").unwrap();
+        assert!(
+            lower.bottom() < stage.bottom() - px(100.),
+            "{lower:?} in place of {stage:?}"
+        );
+        let picked = cx.debug_bounds("file-viewer-database-table t90 0 行");
+        let picked = picked.expect("it stays in view as the window is made lower");
+        assert!(picked.bottom() <= lower.bottom(), "{picked:?} in {lower:?}");
         press_and_let_go(&root, cx, "home");
         settle(&root, cx);
         let first = cx
             .debug_bounds("file-viewer-database-table t1 0 行")
             .expect("it is in view");
-        assert_eq!(round_at_left(cx, first), [px(theme::RADIUS_XL - 1.), px(0.)]);
+        assert_eq!(round_at_left(cx, first), [round, square]);
         cx.simulate_event(ScrollEvent {
             position: first.center(),
             delta: ScrollDelta::Pixels(point(px(-30.), px(0.))),
