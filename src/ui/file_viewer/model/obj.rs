@@ -29,7 +29,7 @@ const Z_UP: [&[u8]; 8] = [
 
 pub(super) fn read(mut bytes: Vec<u8>) -> Read<Model> {
     join(&mut bytes);
-    let turned = Z_UP.iter().any(|head| bytes.starts_with(head));
+    let turned = Z_UP.iter().any(|head| unmarked(&bytes).starts_with(head));
     let turn = |place: [f64; 3]| if turned { upright(place) } else { place };
     let mut points = Vec::new();
     let mut normals = Vec::new();

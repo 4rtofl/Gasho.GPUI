@@ -648,7 +648,9 @@ impl Band {
             let picture = &model.pictures[picture];
             let shown = picture.shown(places, corners);
             let sharp = paint.sharp && shown.width == picture.whole.width;
-            (shown, sharp, Spread::<2>::new(corners, places))
+            // What is cut out is told by the whole of it: made smaller, less than half is left of a pixel with a leaf in it.
+            let cut = matches!(paint.hides, Hides::From(_)).then_some(&picture.whole);
+            (shown, sharp, cut, Spread::<2>::new(corners, places))
         });
         // Of what no light changes, a black of its own is as it is told. Black all over, it is seen as any other.
         let own_black = paint.unlit
@@ -674,9 +676,13 @@ impl Band {
                 }
                 let [red, green, blue, hides, light] = shade.as_ref().map_or(shades[0], |shade| shade.at(x, y));
                 let mut color = [red, green, blue, hides];
-                if let Some((picture, sharp, place)) = &picture {
-                    let picture = picture.at(place.at(x, y), paint.wrap, *sharp);
-                    color = from_fn(|channel| color[channel] * picture[channel]);
+                if let Some((picture, sharp, cut, place)) = &picture {
+                    let place = place.at(x, y);
+                    let mut pixel = picture.at(place, paint.wrap, *sharp);
+                    if let Some(whole) = cut {
+                        pixel[3] = whole.at(place, paint.wrap, paint.sharp)[3];
+                    }
+                    color = from_fn(|channel| color[channel] * pixel[channel]);
                 }
                 if paint.hides == Hides::Evenly {
                     color[3] = paint.color[3];
@@ -796,7 +802,16 @@ impl Pixels {
             .map(|at| {
                 let (x, y) = (at % width * 2, at / width * 2);
                 let four = [pixel(x, y), pixel(x + 1, y), pixel(x, y + 1), pixel(x + 1, y + 1)];
-                from_fn(|channel| (four.iter().map(|pixel| pixel[channel]).sum::<u32>() / 4) as u8)
+                // What nothing is seen of has no color, whatever is told there: most often black.
+                let seen: u32 = four.iter().map(|pixel| pixel[3]).sum();
+                from_fn(|channel| {
+                    let mean = if channel < 3 && seen > 0 {
+                        four.iter().map(|pixel| pixel[channel] * pixel[3]).sum::<u32>() / seen
+                    } else {
+                        four.iter().map(|pixel| pixel[channel]).sum::<u32>() / 4
+                    };
+                    mean as u8
+                })
             })
             .collect();
         Some(Self { width, height, colors })

@@ -249,17 +249,14 @@ impl ModelPane {
     pub(super) fn render(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
         let root = cx.entity().downgrade();
         let (dragged, pinched) = (root.clone(), root.clone());
+        let held = self.drag.is_some();
         div()
             .id("file-viewer-model")
             .debug_selector(|| "file-viewer-model".into())
             .relative()
             .flex_1()
             .min_h_0()
-            .cursor(if self.drag.is_some() {
-                CursorStyle::ClosedHand
-            } else {
-                CursorStyle::OpenHand
-            })
+            .cursor(CursorStyle::OpenHand)
             .children(self.drawn.as_ref().map(|drawn| {
                 let Size { width, height } = self.shown(drawn.look.size);
                 div()
@@ -309,6 +306,10 @@ impl ModelPane {
                         window.insert_hitbox(bounds, HitboxBehavior::Normal)
                     },
                     move |_, hitbox, window, _| {
+                        // Also where the pointer goes on out of the box.
+                        if held {
+                            window.set_window_cursor_style(CursorStyle::ClosedHand);
+                        }
                         // `on_pinch` hears of none from a key's press until the pointer moves.
                         window.on_mouse_event(move |event: &PinchEvent, phase, window, cx| {
                             if phase.bubble() && hitbox.should_handle_scroll(window) {
