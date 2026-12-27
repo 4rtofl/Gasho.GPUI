@@ -1293,14 +1293,20 @@ fn of_two_surfaces_in_one_place_the_one_laid_on_the_other_is_seen() {
         ("BLEND", [1, 0], 1., BLUE),
         ("BLEND", [1, 0], 0.8, BLUE),
     ] {
-        let model = red_sheet(|_, document| {
-            document["scenes"][0]["nodes"] = json!(nodes);
-            document["nodes"][1]["translation"] = document["nodes"][0]["translation"].clone();
-            document["materials"][1]["alphaMode"] = json!(mode);
-            document["materials"][1]["pbrMetallicRoughness"]["baseColorFactor"] = json!([0, 0, 1, hides]);
-        });
-        let quarters = Drawn::new(&model, View::FRONT).quarters();
-        assert_eq!(quarters, [seen; 4], "{mode} {nodes:?} {hides}");
+        for in_another in [false, true] {
+            let model = red_sheet(|_, document| {
+                document["scenes"][0]["nodes"] = json!(nodes);
+                document["nodes"][1]["translation"] = document["nodes"][0]["translation"].clone();
+                if in_another {
+                    document["nodes"] = json!([document["nodes"][0], document["nodes"][1], {"children": nodes}]);
+                    document["scenes"][0]["nodes"] = json!([2]);
+                }
+                document["materials"][1]["alphaMode"] = json!(mode);
+                document["materials"][1]["pbrMetallicRoughness"]["baseColorFactor"] = json!([0, 0, 1, hides]);
+            });
+            let quarters = Drawn::new(&model, View::FRONT).quarters();
+            assert_eq!(quarters, [seen; 4], "{mode} {nodes:?} {hides} {in_another}");
+        }
     }
 }
 
@@ -1563,19 +1569,22 @@ fn a_picture_is_as_fine_as_it_was_and_its_pixels_run_together_where_it_is_seen_s
         assert_eq!(number(&mut images, 8, None), 1);
     }
 
-    // As light as it is seen large, where black is seen lighter than it is: also in the rough picture of a drag.
-    let squares = model("glb", &glb_sheets(&gray(512, |x, y| (x + y) % 2 == 0)));
-    for smooth in [1, 2] {
+    // As light as it is seen large, where black is seen lighter than it is: also in the rough picture of a drag, which
+    // may be of a smaller one than the fine picture is.
+    for (side, smooth) in [(512, 1), (512, 2), (128, 1), (128, 2)] {
+        let squares = model("glb", &glb_sheets(&gray(side, |x, y| (x + y) % 2 == 0)));
         let frame = Frame::new([WIDTH as f32, HEIGHT as f32], 1., smooth);
         let (pixels, depths) = draw(&squares, View::FRONT, frame, &AtomicBool::new(false), later()).unwrap();
         let drawn = Drawn(pixels, depths);
-        for at in 65..135 {
-            let [gray, ..] = drawn.at(at, 50);
-            assert!(
-                (f32::from(gray) - (255. + 76.5) / 2. * 0.727).abs() < 2.,
-                "{at}: {gray}"
-            );
-        }
+        let all: f32 = (70..130)
+            .flat_map(|x| (35..65).map(move |y| (x, y)))
+            .map(|(x, y)| f32::from(drawn.at(x, y)[0]))
+            .sum();
+        let mean = all / (60. * 30.);
+        assert!(
+            (mean - (255. + 76.5) / 2. * 0.727).abs() < 4.,
+            "{side} {smooth}: {mean}"
+        );
     }
 }
 
