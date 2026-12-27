@@ -134,7 +134,7 @@ fn without_mark(text: &str) -> &str {
 fn draw(text: &str) -> Result<(String, usvg::Size), String> {
     let renderer = renderer().ok_or(FAILED)?;
     let svg = renderer.render_svg(text).map_err(|error| why(text, &error))?;
-    let svg = numbered(&readable(svg.svg()));
+    let svg = named(&readable(svg.svg()));
     let mut tree = shaped(&svg).ok_or(FAILED)?;
     let over_light = over_light(&tree);
     if !over_light.is_empty() {
@@ -341,28 +341,32 @@ fn is_light(fill: &str) -> bool {
     parse_css_color(fill).is_some_and(|fill| INK.contrast(fill.composite(UNDER, 1.)) < 4.5)
 }
 
-/// What a `text` of an SVG is called, before its number ([`parts`]).
-const TEXT: &str = "gasho-text-";
+/// What the letters of an SVG are called by, before their name: of a `text`, its number ([`parts`]), and of a label,
+/// which `merman` writes in the `defs` for one `use` to show it, what that calls it. `usvg` drops the names in the `defs`.
+const LETTERS: &str = "gasho-letters-";
 
-/// `svg` with each of its `text`s called by its number.
-fn numbered(svg: &str) -> String {
-    let mut numbered = String::with_capacity(svg.len() + svg.len() / 8);
+/// `svg` with each of its `text`s and `use`s called by its name.
+fn named(svg: &str) -> String {
+    let mut named = String::with_capacity(svg.len() + svg.len() / 8);
     for (part, text) in parts(svg) {
-        match part.strip_prefix("<text ").zip(text) {
-            Some((rest, text)) if !part.contains(r#" id=""#) => {
-                let _ = write!(numbered, r#"<text id="{TEXT}{text}" {rest}"#);
-            }
-            _ => numbered.push_str(part),
-        }
+        let label = part
+            .split_once(r##" href="#"##)
+            .and_then(|(_, label)| label.split_once('"'));
+        let _ = match (part.strip_prefix("<text "), part.strip_prefix("<use "), text, label) {
+            _ if part.contains(r#" id=""#) => named.write_str(part),
+            (Some(rest), _, Some(text), _) => write!(named, r#"<text id="{LETTERS}{text}" {rest}"#),
+            (_, Some(rest), _, Some((label, _))) => write!(named, r#"<use id="{LETTERS}{label}" {rest}"#),
+            _ => named.write_str(part),
+        };
     }
-    numbered
+    named
 }
 
-/// The numbers of the `text`s of `tree` written light over a light ground. `merman` writes them dark over a fill of
-/// their own part, but not where that is seen through, nor where it has none and what it is in has a light one.
-fn over_light(tree: &usvg::Tree) -> HashSet<usize> {
+/// The names of the letters of `tree` written light over a light ground. `merman` writes them dark over a fill of their
+/// own part, but not where that is seen through, nor where it has none and what it is in has a light one.
+fn over_light(tree: &usvg::Tree) -> HashSet<String> {
     let mut painted = Painted::default();
-    painted.add(tree.root(), 1.);
+    painted.add(tree.root(), 1., "");
     painted.over_light
 }
 
@@ -371,15 +375,17 @@ fn over_light(tree: &usvg::Tree) -> HashSet<usize> {
 struct Painted {
     grounds: Vec<(usvg::Rect, Color)>,
     some_light: bool,
-    over_light: HashSet<usize>,
+    over_light: HashSet<String>,
 }
 
 impl Painted {
-    fn add(&mut self, group: &usvg::Group, opacity: f32) {
+    /// `name` is what the letters in `group` are called, unless it is itself called otherwise.
+    fn add(&mut self, group: &usvg::Group, opacity: f32, name: &str) {
         let opacity = opacity * group.opacity().get();
+        let name = group.id().strip_prefix(LETTERS).unwrap_or(name);
         for node in group.children() {
             match node {
-                usvg::Node::Group(group) => self.add(group, opacity),
+                usvg::Node::Group(group) => self.add(group, opacity, name),
                 usvg::Node::Path(path) => {
                     if let Some((fill, color)) = path.fill().and_then(|fill| Some((fill, color_of(fill)?))) {
                         let [red, green, blue, _] = color.channels();
@@ -393,9 +399,9 @@ impl Painted {
                     let mut spans = text.chunks().iter().flat_map(|chunk| chunk.spans());
                     if spans.any(|span| span.fill().and_then(color_of).is_some_and(is_ink))
                         && takes_dark(self.under(text.abs_bounding_box()))
-                        && let Some(number) = text.id().strip_prefix(TEXT)
                     {
-                        self.over_light.extend(number.parse::<usize>());
+                        let name = text.id().strip_prefix(LETTERS).unwrap_or(name);
+                        self.over_light.insert(name.to_owned());
                     }
                 }
                 usvg::Node::Text(_) | usvg::Node::Image(_) => {}
@@ -434,11 +440,16 @@ fn takes_dark(ground: Color) -> bool {
     DARK_INK.contrast(ground) > INK.contrast(ground)
 }
 
-/// `svg` with what those of its `text`s write light written dark.
-fn darkened(svg: &str, texts: &HashSet<usize>) -> String {
+/// `svg` with those of its `letters` that are light written dark.
+fn darkened(svg: &str, letters: &HashSet<String>) -> String {
     let mut darkened = String::with_capacity(svg.len());
+    let mut is_dark_label = false;
     for (part, text) in parts(svg) {
-        let is_dark = text.is_some_and(|text| texts.contains(&text));
+        if let Some((label, _)) = part.strip_prefix(r#"<g id=""#).and_then(|id| id.split_once('"')) {
+            is_dark_label = letters.contains(label);
+        }
+        is_dark_label &= !part.starts_with("</defs");
+        let is_dark = is_dark_label || text.is_some_and(|text| letters.contains(&text.to_string()));
         let is_to_change = match declared_fill(part) {
             Some(fill) => parse_css_color(fill).is_some_and(is_ink),
             // It is that of what it is in, or of the style sheet.
