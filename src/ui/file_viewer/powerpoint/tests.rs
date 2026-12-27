@@ -1275,6 +1275,14 @@ fn a_shape_has_its_fill_and_its_line_in_the_parts_that_have_them() {
         [green, [0, 204, 0], [51, 255, 51]],
     );
 
+    // All of them have a shadow, here twenty points to the right.
+    let shadow = r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill><a:effectLst><a:outerShdw blurRad="0" dist="254000" dir="0"><a:srgbClr val="0000FF"/></a:outerShdw></a:effectLst>"#;
+    let deck = with_geometry(&(of_name("cube") + shadow));
+    near(
+        colors(deck, 1, [(200, 300), (410, 200), (410, 390)]),
+        [green, [0, 0, 255], white],
+    );
+
     // One that is drawn in the file: a square without a line, and a line alone along its middle.
     let square = r#"<a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="4" y="0"/></a:lnTo><a:lnTo><a:pt x="4" y="4"/></a:lnTo><a:lnTo><a:pt x="0" y="4"/></a:lnTo><a:close/>"#;
     let corner = r#"<a:moveTo><a:pt x="0" y="2"/></a:moveTo><a:lnTo><a:pt x="2" y="2"/></a:lnTo><a:lnTo><a:pt x="2" y="4"/></a:lnTo>"#;
@@ -1374,20 +1382,23 @@ fn what_a_path_goes_around_twice_is_a_hole() {
     );
     let [side, hole] = colors(with_geometry(&its), 1, [(120, 250), (250, 250)]);
     assert!(is_near(side, [255, 0, 0]) && hole == [255; 3], "{side:?} {hole:?}");
+    // Its shadow, twenty points to the right, has one too.
+    let shadow = r#"<a:effectLst><a:outerShdw blurRad="0" dist="254000" dir="0"><a:srgbClr val="00FF00"/></a:outerShdw></a:effectLst>"#;
+    let [edge, hole] = colors(with_geometry(&(its + shadow)), 1, [(185, 250), (250, 250)]);
+    assert!(is_near(edge, [0, 255, 0]) && hole == [255; 3], "{edge:?} {hole:?}");
 
-    // Nor are two marks of a chart one path: they may be over one another.
+    // Nor are two marks of a chart one path, or two bars: they may be over one another.
     let marked = r#"<c:order val="0"/><c:marker><c:symbol val="circle"/></c:marker>"#;
-    let series = series(0, [3, 5, 4]).replace(r#"<c:order val="0"/>"#, marked);
+    let series = series(0, [3, 5, 4]);
+    let marked = series.replace(r#"<c:order val="0"/>"#, marked);
     let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
-    let drawn = rewritten(&with_chart(&format!(
-        "<c:lineChart>{series}{on}</c:lineChart>{}",
-        axes(1, 2)
-    )));
-    let mut forms = drawn
-        .split("<a:pathLst>")
-        .skip(1)
-        .map(|its| its.split("</a:pathLst>").next().unwrap());
-    assert!(forms.any(|its| its.matches("<a:path ").count() == 3), "{drawn}");
+    for plot in [
+        format!("<c:lineChart>{marked}{on}</c:lineChart>"),
+        format!("<c:barChart>{series}{on}</c:barChart>"),
+    ] {
+        let drawn = rewritten(&with_chart(&(plot + &axes(1, 2))));
+        assert!(forms(&drawn).any(|its| its.matches("<a:path ").count() == 3), "{drawn}");
+    }
 }
 
 #[test]
@@ -1618,7 +1629,6 @@ fn a_slide_has_the_colors_that_its_layout_has_for_its_names() {
     assert!(pixels.contains(&[255; 4]));
 }
 
-// PowerPoint writes all of these with a gradient that is chosen from its list.
 /// The deck with all that is behind the slide `at` in blue.
 fn on_blue(deck: &[u8], at: usize) -> Vec<u8> {
     let behind =
@@ -1732,6 +1742,7 @@ fn a_shadow_is_under_its_shape_and_its_picture() {
     }
 }
 
+// PowerPoint writes all of these with a gradient that is chosen from its list.
 #[test]
 fn a_gradient_is_drawn_whichever_way_it_goes() {
     for (attributes, way, [red, blue]) in [
@@ -2195,6 +2206,12 @@ fn rewritten(deck: &[u8]) -> String {
     String::from_utf8(package.get_part("/ppt/slides/slide2.xml").unwrap().to_vec()).unwrap()
 }
 
+/// The ways that the shapes on `slide`, one that is rewritten, go.
+fn forms(slide: &str) -> impl Iterator<Item = &str> {
+    let forms = slide.split("<a:pathLst>").skip(1);
+    forms.map(|its| its.split("</a:pathLst>").next().unwrap())
+}
+
 // 「Unsupported chart」 would be there for one with a gradient in it, and for a kind that nothing here draws.
 #[test]
 fn a_chart_that_is_not_drawn_does_not_go_without_a_word() {
@@ -2526,6 +2543,34 @@ fn the_days_of_a_chart_are_counted_from_where_its_table_counts_them() {
         put(package, "/ppt/charts/chart1.xml", "44895", "1.5");
     });
     assert!(rewritten(&long).contains("<a:t>36:00</a:t>"));
+}
+
+#[test]
+fn what_is_along_an_axis_of_days_is_by_its_day() {
+    let of_days = |kind: &str, days: [&str; 3]| {
+        let series = series(0, [1, 3, 2])
+            .replace("strRef>", "numRef>")
+            .replace("strCache>", "numCache>")
+            .replacen("<c:ptCount", "<c:formatCode>yyyy/m/d</c:formatCode><c:ptCount", 1);
+        let names = ["東京", "大阪", "名古屋"].into_iter().zip(days);
+        let series = names.fold(series, |series, (name, day)| series.replace(name, day));
+        let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+        let axes = axes(1, 2).replace("catAx>", "dateAx>");
+        rewritten(&with_chart(&format!("<c:{kind}>{series}{on}</c:{kind}>{axes}")))
+    };
+    // A line goes from one day to the next, whatever order the table has them in.
+    let line = of_days("lineChart", ["46003", "46001", "46002"]);
+    let is_line = |its: &&str| its.matches("<a:lnTo>").count() == 2 && its.matches("<a:moveTo>").count() == 1;
+    let line = forms(&line).find(is_line).unwrap();
+    let across = line.split(r#"<a:pt x=""#).skip(1);
+    let across: Vec<f64> = across
+        .map(|its| its.split('"').next().unwrap().parse().unwrap())
+        .collect();
+    assert!(across.len() == 3 && across.is_sorted(), "{across:?}");
+    // A bar is as wide as a day has room for, and not as the second between two of them has.
+    let bars = of_days("barChart", ["46001.5", "46001.50001", "46002"]);
+    let is_bars = |its: &str| its.matches("<a:path ").count() == 3;
+    assert!(forms(&bars).any(is_bars), "{bars}");
 }
 
 #[test]
