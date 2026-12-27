@@ -7,7 +7,7 @@
 
 use gpui::Context;
 
-use super::{Root, Screen};
+use super::{Root, Screen, trial};
 
 impl Root {
     /// gasho-hub ended this device's registration: the drafts stay, and the inputs whose results did not come are kept
@@ -15,6 +15,7 @@ impl Root {
     pub(super) fn keep_written(&mut self, cx: &mut Context<Self>) {
         self.keep_draft(cx);
         self.clear_inflight_inputs();
+        trial::plugin_sends_lost(self, cx);
         self.pending_inputs.clear();
         self.panel_file_connection_lost(cx);
         if let Screen::Connected(live) = &self.screen {

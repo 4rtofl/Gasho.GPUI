@@ -8,4 +8,5 @@
 node_modules/
 # The tests' component's WIT, copied from gasho-wasm-host (scripts/wasm-probe.ts), and what it builds.
 /wasm-probe/wit
+/wasm-probe/wit-2.0
 /wasm-probe/target

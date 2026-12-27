@@ -22,7 +22,7 @@ use super::super::Root;
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE};
 use super::super::focus_ring::FocusRingExt;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
-use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, SURFACE, SURFACE_RAISED, TwText, alpha, border};
+use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, PRIMARY, SURFACE, TwText, alpha, border};
 use super::super::touch::ScrollsDown as _;
 use super::table::{Merged, Span, Table, around, column_name, column_width, text_width, width_up_to};
 
@@ -503,8 +503,8 @@ fn heading(text: String, picked: bool) -> Div {
         .border_r_1()
         .border_b_1()
         .border_color(border())
-        .bg(SURFACE_RAISED())
-        .text_color(if picked { FOREGROUND() } else { MUTED_FG() })
+        .bg(HIGHLIGHT())
+        .text_color(if picked { FOREGROUND() } else { MUTED_ON_GRAY() })
         .child(text)
 }
 
