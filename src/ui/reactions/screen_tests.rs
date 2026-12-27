@@ -61,7 +61,7 @@ fn set_up(live: &mut Live, can: bool) {
 
 /// A window `width` wide on `route`, with the working server of [`set_up`]. ci-fix's conversation was the one opened
 /// last (gasho-web's `lastOpened`): the screen opens it while nothing is picked.
-pub(super) fn window(
+pub(in crate::ui) fn window(
     app: &mut TestAppContext,
     width: f32,
     can: bool,

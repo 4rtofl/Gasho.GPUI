@@ -48,6 +48,9 @@ use super::theme::{
 use super::tooltip;
 use super::{Link, Live, Root, Route, Screen, window_controls};
 
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
+
 /// The runs read from each working server.
 const RUNS: u32 = 100;
 /// The rows of the table shown at first, and the more shown each time (`pageSize`).

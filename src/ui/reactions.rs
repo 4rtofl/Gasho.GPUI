@@ -26,7 +26,7 @@ mod more_tests;
 mod post;
 mod screen;
 #[cfg(all(test, target_os = "linux"))]
-mod screen_tests;
+pub(super) mod screen_tests;
 
 pub(super) use at_work::AtWork;
 pub(super) use post::{Post, post_page};
