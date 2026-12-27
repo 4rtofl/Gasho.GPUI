@@ -390,6 +390,12 @@ fn what_the_font_of_a_text_does_not_have_is_drawn_in_one_font() {
     let apart = [before, run(latin, "1"), run("Microsoft YaHei", "中们")];
     assert!(whole == drawn(chinese(), &apart));
 
+    // A symbol of an equation, which none of those for the text of East Asia has.
+    let looks = [('⋅', 'あ'), ('ℝ', 'い')].map(|(its, looks)| (u32::from(its), looks));
+    let symbols = || office::with_characters("Segoe UI Symbol", false, looks);
+    let apart = [run("Calibri", "A"), run("Segoe UI Symbol", "⋅ℝ"), run("Calibri", "B")];
+    assert!(drawn(symbols(), &[run("Calibri", "A⋅ℝB")]) == drawn(symbols(), &apart));
+
     // The one that the theme has for Japanese, before that of the app.
     let theme = "ＭＳ Ｐゴシック";
     let japanese = || office::renamed(&office::own_font(theme)[1], theme, false);
@@ -2092,6 +2098,29 @@ fn a_word_that_is_wider_than_its_shape_goes_on_in_the_next_line() {
     assert!(has_ink(&little, &(105..145), 402..420) && !has_ink(&little, &(155..540), 0..960));
 }
 
+/// A run for each of `parts`, which has its text and what it looks as.
+fn in_looks<const N: usize>(parts: [(&str, &str); N]) -> String {
+    parts
+        .map(|(text, look)| format!(r#"<a:r><a:rPr sz="6000" {look}/><a:t>{text}</a:t></a:r>"#))
+        .concat()
+}
+
+// As what is copied from an equation has, whose letters few fonts have.
+#[test]
+fn a_letter_of_mathematics_is_drawn_as_the_plain_one_in_its_look() {
+    let drawn = |runs: &str| drawn_with(&format!("<a:p>{runs}</a:p>"));
+    let its = drawn(&in_looks([("且ℎ𝑥\u{302} 𝐀𝟐𝜶ℕ", r#"u="sng""#)]));
+    let written = in_looks([
+        ("且", r#"u="sng""#),
+        ("hx\u{302}", r#"u="sng" i="1""#),
+        (" ", r#"u="sng""#),
+        ("A2", r#"u="sng" b="1""#),
+        ("α", r#"u="sng" b="1" i="1""#),
+        ("ℕ", r#"u="sng""#),
+    ]);
+    assert!(is_as(&its, &drawn(&written)));
+}
+
 // PowerPoint keeps an equation in what rpptx leaves out, and in letters that are slanted on their own.
 #[test]
 fn an_equation_is_drawn_on_the_line_that_it_is_on() {
@@ -2123,9 +2152,19 @@ fn an_equation_is_drawn_on_the_line_that_it_is_on() {
     );
     let start = format!(r#"<mc:AlternateContent xmlns:mc="{MC}"><mc:Choice xmlns:a14="{A14}" Requires="a14">"#);
 
-    let written = drawn_with(
-        r#"<a:p><a:pPr algn="l"/><a:r><a:rPr sz="6000"/><a:t>x³=a/(b+1)+2 1/2 z+y</a:t></a:r><a:r><a:rPr sz="6000" baseline="30000"/><a:t>2</a:t></a:r></a:p>"#,
-    );
+    let line = in_looks([
+        ("x", r#"i="1""#),
+        ("³=", ""),
+        ("a", r#"i="1""#),
+        ("/(", ""),
+        ("b", r#"i="1""#),
+        ("+1)+2 1/2 ", ""),
+        ("z", r#"i="1""#),
+        ("+", ""),
+        ("y", r#"i="1""#),
+        ("2", r#"baseline="30000""#),
+    ]);
+    let written = drawn_with(&format!(r#"<a:p><a:pPr algn="l"/>{line}</a:p>"#));
     assert!(has_ink(&written, &(0..540), 100..960));
     for (what, paragraph) in [
         ("alone", format!("<a:p>{equation}</a:p>")),
@@ -2171,7 +2210,7 @@ fn an_equation_is_drawn_on_the_line_that_it_is_on() {
         let [choice, other] = [&equation[..], ""].map(|its| table.replace(run, its));
         format!("{start}{choice}</mc:Choice><mc:Fallback>{other}</mc:Fallback></mc:AlternateContent>")
     });
-    let its = with_table(&|table| table.replace(run, r#"<a:r><a:rPr sz="6000"/><a:t>x</a:t></a:r>"#));
+    let its = with_table(&|table| table.replace(run, &in_looks([("x", r#"i="1""#)])));
     assert!(is_as(&of_two, &its) && !is_as(&of_two, &with_table(&|table| table.replace(run, ""))));
 }
 
