@@ -607,9 +607,10 @@ impl Root {
 
     /// The ▸／▾ beside 「Reactions」: folds their stack, or unfolds it, as the app opens it next time too.
     pub(super) fn toggle_fold_reactions(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.reactions_folded = !self.sidebar.reactions_folded;
-        self.keep_sidebar();
-        cx.notify();
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        sidebar.reactions_folded = !sidebar.reactions_folded;
+        drop(sidebar);
+        self.keep_sidebar(cx);
     }
 
     /// The records of the runs.

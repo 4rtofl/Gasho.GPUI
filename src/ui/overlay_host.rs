@@ -153,8 +153,8 @@ impl OverlayHost {
             )),
         };
         let palette = self.palette.map(|active| {
-            let lists = root.lists(live);
-            let palette = lists.palette(root, live);
+            let lists = root.lists(live, cx);
+            let palette = lists.palette(root, live, cx);
             let found = palette.found(&self.palette_query);
             let active = active.min(found.len().saturating_sub(1));
             palette::render(

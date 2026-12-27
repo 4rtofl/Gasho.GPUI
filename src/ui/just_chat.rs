@@ -1355,7 +1355,7 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!()
                     };
-                    let entries = root.palette_entries(live, &root.lists(live));
+                    let entries = root.palette_entries(live, &root.lists(live, cx), cx);
                     let chat: Vec<_> = entries
                         .iter()
                         .filter(|entry| entry.item.label.contains("Chat"))

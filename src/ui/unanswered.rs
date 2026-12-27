@@ -37,8 +37,14 @@ impl Root {
             .chain(live.heading_launch.iter().map(Launching::request_id))
             .chain(live.launch_left.iter().filter_map(Launcher::waiting));
         // Those taken back to how it was before them: the newest first.
-        let moves =
-            (self.sidebar.placing.iter().rev().map(|p| p.request_id.as_str())).chain(self.tab_sort.pinning().rev());
+        let moves = (self
+            .sidebar_view
+            .read(cx)
+            .placing
+            .iter()
+            .rev()
+            .map(|p| p.request_id.as_str()))
+        .chain(self.tab_sort.pinning().rev());
         let removals = (live.removing.iter())
             .filter(|r| !r.asked)
             .map(|r| r.request_id.as_str());
@@ -264,7 +270,7 @@ mod tests {
         root.update(&mut app, |root, cx| {
             live(root).machines.list = vec![machine()].into();
             for (at, path) in ["/app-old", "/app-wt"].into_iter().enumerate() {
-                root.sidebar.placing.push(Placing {
+                root.sidebar_view.as_mut(cx).placing.push(Placing {
                     request_id: format!("r{at}"),
                     key: worktree::key("m1", path),
                     heading: Some("h2".into()),
@@ -274,9 +280,16 @@ mod tests {
                 });
             }
             lost(root, cx);
-            assert!(root.sidebar.placing.is_empty(), "the rows are back under their heading");
+            assert!(
+                root.sidebar_view.read(cx).placing.is_empty(),
+                "the rows are back under their heading"
+            );
             assert_eq!(
-                root.sidebar.move_error.as_ref().map(|(text, _)| text.to_string()),
+                root.sidebar_view
+                    .read(cx)
+                    .move_error
+                    .as_ref()
+                    .map(|(text, _)| text.to_string()),
                 Some(format!("「old」「wt」を移せませんでした（{}）。", result_lost()))
             );
         });

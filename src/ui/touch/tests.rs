@@ -78,7 +78,7 @@ fn window_saying(app: &mut TestAppContext, touch: bool, entries: Vec<Value>) -> 
     }]);
     let (root, cx) = window_for_test(app, move |cx| {
         let mut root = root_for_test("m1", "s1", cx);
-        root.sidebar.grouping = worktree::grouping::Grouping::Repo;
+        root.sidebar_view.as_mut(cx).grouping = worktree::grouping::Grouping::Repo;
         let Screen::Connected(live) = &mut root.screen else {
             unreachable!("the tests' window is connected")
         };

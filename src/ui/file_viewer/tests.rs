@@ -6451,7 +6451,7 @@ pub(in crate::ui) mod window {
                 "the mouse" => cx.simulate_mouse_down(place, MouseButton::Left, Modifiers::none()),
                 "files dropped" => cx.simulate_event(FileDropEvent::Submit { position: place }),
                 "files over the window" => cx.simulate_event(over()),
-                _ => root.update(cx, |root, _| root.sidebar.filter_open = true),
+                _ => root.update(cx, |root, cx| root.sidebar_view.as_mut(cx).filter_open = true),
             }
             redraw(&root, cx);
             assert!(!drawn(cx, "file-viewer"), "{to}");

@@ -95,7 +95,7 @@ pub(super) fn render(more: More, look: &SidebarLook, stop: &Stop, cx: &Context<R
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, _, _, cx| {
-                this.sidebar.more_pressed = false;
+                this.update_sidebar(cx, |sidebar| sidebar.more_pressed = false);
                 this.toggle_more(cx);
             }),
         )
@@ -104,12 +104,14 @@ pub(super) fn render(more: More, look: &SidebarLook, stop: &Stop, cx: &Context<R
             act(cx, |this, _, cx| {
                 this.toggle_more(cx);
                 // Opened by a key, its first item is highlighted, as Radix's menu.
-                this.sidebar.more_highlight = Some(0);
+                this.sidebar_view.as_mut(cx).more_highlight = Some(0);
             }),
         );
     // Pressed with the dropdown open, the press is not one outside it ([`menu`]): it closes by its button.
     let row = div()
-        .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.more_pressed = true))
+        .capture_any_mouse_down(
+            cx.listener(|this, _, _, cx| this.update_sidebar(cx, |sidebar| sidebar.more_pressed = true)),
+        )
         .child(row);
     div()
         .relative()
@@ -135,9 +137,8 @@ pub(super) fn menu(
 ) -> impl IntoElement + use<> {
     let hovered = |at: usize| {
         cx.listener(move |this: &mut Root, _: &gpui::MouseMoveEvent, _, cx| {
-            if this.sidebar.more_highlight != Some(at) {
-                this.sidebar.more_highlight = Some(at);
-                cx.notify();
+            if this.sidebar_view.read(cx).more_highlight != Some(at) {
+                this.sidebar_view.as_mut(cx).more_highlight = Some(at);
             }
         })
     };
@@ -211,13 +212,17 @@ pub(super) fn menu(
         .tw_text_sm()
         .text_color(FOREGROUND())
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-            if !std::mem::take(&mut this.sidebar.more_pressed) {
+            if !this.update_sidebar(cx, |sidebar| std::mem::take(&mut sidebar.more_pressed)) {
                 this.close_more(cx);
             }
         }))
         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-            if !*hovered && this.sidebar.more_highlight.take().is_some() {
-                cx.notify();
+            if !*hovered
+                && this
+                    .update_sidebar(cx, |sidebar| sidebar.more_highlight.take())
+                    .is_some()
+            {
+                this.sidebar_shows(cx);
             }
         }))
         .child(
@@ -305,22 +310,25 @@ pub(super) fn menu(
 
 impl Root {
     pub(in crate::ui) fn toggle_more(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.more_open = !self.sidebar.more_open;
-        self.sidebar.more_highlight = None;
-        self.sidebar.filter_open = false;
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        sidebar.more_open = !sidebar.more_open;
+        sidebar.more_highlight = None;
+        sidebar.filter_open = false;
+        drop(sidebar);
+        // The menu's backdrop is the window's.
         cx.notify();
     }
 
     pub(in crate::ui) fn close_more(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar.more_open {
-            self.sidebar.more_open = false;
+        if self.sidebar_view.read(cx).more_open {
+            self.sidebar_view.as_mut(cx).more_open = false;
             cx.notify();
         }
     }
 
     /// Does what an item of 「その他のツール」 does; it closes.
     pub(in crate::ui) fn run_more_item(&mut self, item: MoreItem, _window: &mut gpui::Window, cx: &mut Context<Self>) {
-        self.sidebar.more_open = false;
+        self.sidebar_view.as_mut(cx).more_open = false;
         match item {
             MoreItem::Open(open) => self.open_sidebar_item(open, cx),
             MoreItem::Settings => {
@@ -341,13 +349,17 @@ impl Root {
         match key {
             "up" | "down" | "home" | "end" => {
                 let usable = vec![true; all.len()];
-                self.sidebar.more_highlight =
-                    super::super::dialogs::menu_step(&usable, self.sidebar.more_highlight, key);
-                cx.notify();
+                let mut sidebar = self.sidebar_view.as_mut(cx);
+                sidebar.more_highlight = super::super::dialogs::menu_step(&usable, sidebar.more_highlight, key);
                 true
             }
             "enter" | "space" => {
-                if let Some(item) = self.sidebar.more_highlight.and_then(|i| all.get(i).cloned()) {
+                if let Some(item) = self
+                    .sidebar_view
+                    .read(cx)
+                    .more_highlight
+                    .and_then(|i| all.get(i).cloned())
+                {
                     self.run_more_item(item, window, cx);
                 }
                 true
@@ -363,7 +375,7 @@ mod tests {
     // others.
     #![cfg_attr(not(feature = "canary"), allow(dead_code, unused_imports))]
 
-    use gpui::{Bounds, Entity, Modifiers, MouseButton, Pixels, VisualTestContext, point, prelude::*, px, size};
+    use gpui::{App, Bounds, Entity, Modifiers, MouseButton, Pixels, VisualTestContext, point, prelude::*, px, size};
     use serde_json::{Value, json};
 
     use super::super::super::{Live, Root, Route, Screen, parts::window_for_test, tests::root_for_test, trial};
@@ -406,12 +418,12 @@ mod tests {
         items.iter().map(|item| item.page).collect()
     }
 
-    fn palette_pages(root: &Root) -> Vec<String> {
+    fn palette_pages(root: &Root, cx: &App) -> Vec<String> {
         let Screen::Connected(live) = &root.screen else {
             unreachable!();
         };
-        let lists = root.lists(live);
-        let palette = lists.palette(root, live);
+        let lists = root.lists(live, cx);
+        let palette = lists.palette(root, live, cx);
         palette
             .entries
             .iter()
@@ -427,7 +439,7 @@ mod tests {
     fn the_items_show_in_the_order_set_without_those_hidden_only_in_gasho_canary() {
         gpui_platform::headless().run(|cx| {
             let root = cx.new(|cx| root_for_test("m1", "s1", cx));
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 let kept = json!({
                     "order": ["plugin:kanban:board", "devices", "home"],
                     "hidden": [CHAT, "plugin:kanban:board"]
@@ -441,7 +453,7 @@ mod tests {
                     assert_eq!(shown.hidden[0].plugin.as_deref(), Some("Just Chat"));
                     assert!(shown.hides(Some("chat")) && !shown.hides(Some("home")));
                     assert_eq!(
-                        palette_pages(root),
+                        palette_pages(root, cx),
                         ["端末", "プラグイン", "自動処理", "ホーム", "Chat", "設定"]
                     );
                 } else {
@@ -459,7 +471,7 @@ mod tests {
                     "none sent"
                 );
                 assert_eq!(
-                    palette_pages(root),
+                    palette_pages(root, cx),
                     ["ホーム", "Chat", "端末", "プラグイン", "自動処理", "設定"]
                 );
             });
@@ -492,7 +504,7 @@ mod tests {
             root
         });
         cx.simulate_resize(size(px(1400.), px(900.)));
-        let open = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.more_open);
+        let open = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.sidebar_view.read(cx).more_open);
         assert!(laid(&root, cx, "nav-chat").is_none(), "Chat is hidden");
         let more = laid(&root, cx, "sidebar-more").expect("「その他のツール」 shows");
         let settings = laid(&root, cx, "nav-settings").unwrap();

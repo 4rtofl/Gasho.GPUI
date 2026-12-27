@@ -327,7 +327,7 @@ impl Root {
             if let Some(warning) = removed.warning {
                 self.notice = Some(warning.into());
             }
-            self.forget_worktree(&removed.key);
+            self.forget_worktree(&removed.key, cx);
             if shows {
                 self.replacing(cx, |this, cx| this.go(Route::Home, cx));
             }

@@ -28,8 +28,9 @@ use super::super::dialogs::{Dialog, Menu, RepoUnregister};
 use super::super::icons::icon;
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::theme::{FOREGROUND, RADIUS_MD, SECONDARY, SIDEBAR_BORDER, SUBTLE_FG, SUBTLE_ON_GRAY, TwText, alpha};
-use super::super::{LaunchPlacement, Live, Root, Screen, SidebarState, tooltip, touch, trial};
+use super::super::{LaunchPlacement, Live, Root, Screen, tooltip, touch, trial};
 use super::sorting::SortList;
+use super::view::SidebarView;
 use super::{Look, item_row, slot};
 
 /// gasho-web's `text-neutral-300` of a heading's count.
@@ -64,7 +65,7 @@ pub(super) fn render(
     entries: &[WorktreeEntry],
     live: &Live,
     look: Look,
-    state: &SidebarState,
+    state: &SidebarView,
     cx: &Context<Root>,
 ) -> AnyElement {
     let id = group.id.clone();
@@ -194,12 +195,12 @@ pub(super) fn render(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                this.press_sorted(SortList::Groups, &press, event.position);
+                this.press_sorted(SortList::Groups, &press, event.position, cx);
                 this.keep_from_drawer(cx);
             }),
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            if !this.sidebar.sort.swallows_click() {
+            if !this.sidebar_view.read(cx).sort.swallows_click() {
                 this.toggle_fold_group(&fold, cx)
             }
         }))
@@ -251,7 +252,7 @@ fn launch_button(
     entries: &[WorktreeEntry],
     live: &Live,
     look: Look,
-    state: &SidebarState,
+    state: &SidebarView,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
     let target = entries.iter().find(|e| Some(&e.key) == group.launch.as_ref())?;

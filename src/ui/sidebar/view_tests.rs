@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 use super::super::parts::{drawn, window_for_test};
 use super::super::test_hub::temp_dir;
 use super::super::tests::root_for_test;
-use super::super::{Placing, Root, Route, Screen, SidebarState, anim};
+use super::super::{Placing, Root, Route, Screen, anim};
+use super::view::SidebarView;
 use super::{COLLAPSED, WIDTH};
 
 /// The session s1 open on m1, the first of its list, which has 40 worktrees of /repo, wt-0 to wt-39, with a session in each, wt-1 started
@@ -62,12 +63,12 @@ fn window(app: &mut TestAppContext, grouping: Grouping) -> (Entity<Root>, &mut V
 }
 
 /// What `read` makes of what the sidebar keeps.
-fn state<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(&SidebarState) -> T) -> T {
-    root.read_with(cx, |root, _| read(&root.sidebar))
+fn state<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(&SidebarView) -> T) -> T {
+    root.read_with(cx, |root, cx| read(root.sidebar_view.read(cx)))
 }
 
-fn change(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut SidebarState)) {
-    root.update(cx, |root, _| change(&mut root.sidebar));
+fn change(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut SidebarView)) {
+    root.update(cx, |root, cx| root.update_sidebar(cx, change));
 }
 
 /// Drawn until what is measured as it is drawn is known.
@@ -123,6 +124,10 @@ fn drawn_by(
     (after.0 - before.0, after.1 - before.1)
 }
 
+/// What the pointer coming over another row draws at most: egpui's `SidebarRow` (0.3.7) calls `Window::refresh` for its
+/// ground and its tip, which draws every view once.
+const OVER_ANOTHER_ROW: (usize, usize) = (1, 1);
+
 // 完了の条件 1: サイドバーの中だけの操作では、会話の本文も、画面全体の状態も描き直されない.
 #[gpui::test]
 fn the_pointer_and_the_wheel_over_the_list_draw_the_sidebar_alone(app: &mut TestAppContext) {
@@ -131,17 +136,24 @@ fn the_pointer_and_the_wheel_over_the_list_draw_the_sidebar_alone(app: &mut Test
     let (first, second) = (row(cx, 2).center(), row(cx, 3).center());
     let times = drawn_by(&root, cx, |cx| move_to(cx, first));
     assert!(state(&root, cx, |s| s.over_list), "the list is held under the pointer");
-    assert_eq!(times, (0, 0), "the pointer comes over a row");
-    assert_eq!(drawn_by(&root, cx, |cx| move_to(cx, second)), (0, 0), "to the next row");
-    let times = drawn_by(&root, cx, |cx| {
-        cx.simulate_event(ScrollEvent {
-            position: second,
-            delta: ScrollDelta::Pixels(point(px(0.), px(-120.))),
-            ..Default::default()
-        });
-    });
+    assert!(times <= OVER_ANOTHER_ROW, "the pointer comes over a row: {times:?}");
+    let within = first + point(px(6.), px(3.));
+    assert_eq!(drawn_by(&root, cx, |cx| move_to(cx, within)), (0, 0), "within the row");
+    let times = drawn_by(&root, cx, |cx| move_to(cx, second));
+    assert!(times <= OVER_ANOTHER_ROW, "to the next row: {times:?}");
+    let wheel = |by: f32, cx: &mut VisualTestContext| {
+        drawn_by(&root, cx, |cx| {
+            cx.simulate_event(ScrollEvent {
+                position: second,
+                delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..Default::default()
+            });
+        })
+    };
+    assert_eq!(wheel(-6., cx), (0, 0), "the list is scrolled");
+    let times = wheel(-114., cx);
+    assert!(times <= OVER_ANOTHER_ROW, "scrolled to another row: {times:?}");
     assert_eq!(state(&root, cx, |s| s.list_scroll.offset().y), px(-120.));
-    assert_eq!(times, (0, 0), "the list is scrolled");
     let times = drawn_by(&root, cx, rest);
     assert!(!state(&root, cx, |s| s.over_list));
     assert_eq!(times, (0, 0), "the pointer leaves the list");
@@ -160,14 +172,17 @@ fn a_row_dragged_draws_the_sidebar_alone_and_esc_puts_it_back(app: &mut TestAppC
     cx.run_until_parked();
     assert!(state(&root, cx, |s| s.sort.dragging()));
     let before = row(cx, 4).top();
-    let times = drawn_by(&root, cx, |cx| {
-        for _ in 0..2 {
-            cx.simulate_mouse_move(to, held, none);
-            cx.run_until_parked();
-        }
-    });
-    assert!(row(cx, 4).top() < before, "it follows the pointer");
-    assert_eq!(times, (0, 0), "a row is dragged");
+    let drag = |at: Point<Pixels>, cx: &mut VisualTestContext| {
+        drawn_by(&root, cx, |cx| cx.simulate_mouse_move(at, held, none))
+    };
+    let times = drag(to, cx);
+    assert!(times <= OVER_ANOTHER_ROW, "dragged over another row: {times:?}");
+    let there = row(cx, 4).top();
+    assert!(there < before, "it follows the pointer");
+    for by in [2., 4., 6.] {
+        assert_eq!(drag(to + point(px(0.), px(by)), cx), (0, 0), "dragged on by {by}");
+    }
+    assert!(row(cx, 4).top() > there, "it goes on following the pointer");
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!state(&root, cx, |s| s.sort.dragging()));
@@ -307,6 +322,26 @@ fn a_lost_connection_leaves_the_sidebar_and_a_sign_out_drops_what_waits_for_an_a
     assert!(cx.debug_bounds("sidebar-list").is_none(), "the pairing screen has none");
     assert!(state(&root, cx, |s| s.placing.is_empty()));
     assert_eq!(kept(cx), (1, false, true));
+}
+
+// 完了の条件 1: 会話・右のドック・重ねて出す画面だけが描き直されるとき、サイドバーは描き直されない.
+#[gpui::test]
+fn what_is_drawn_beside_the_sidebar_leaves_it_as_it_was_drawn(app: &mut TestAppContext) {
+    let (root, cx) = window(app, Grouping::Flat);
+    let (sidebar, beside) = root.read_with(cx, |root, _| {
+        let conversation = root.parts.conversation.entity_id();
+        (
+            root.sidebar_view.entity_id(),
+            [conversation, root.dock.entity_id(), root.overlay.entity_id()],
+        )
+    });
+    let (before, conversation) = (drawn::times(sidebar), drawn::times(beside[0]));
+    for view in beside {
+        cx.update(|_, cx| cx.notify(view));
+        cx.run_until_parked();
+    }
+    assert!(drawn::times(beside[0]) > conversation);
+    assert_eq!(drawn::times(sidebar), before);
 }
 
 // 完了の条件 6: 畳む・広げる動きのあいだも、隣の画面はサイドバーの右端に付いてくる.

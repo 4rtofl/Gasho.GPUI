@@ -171,8 +171,8 @@ fn the_chevron_folds_the_stack_and_the_heading_opens_the_screen(app: &mut TestAp
     redraw(&root, cx);
     assert!(at(cx, "reactions-stack").is_none(), "folded");
     assert!(at(cx, "reactions-heading").is_some(), "its heading stays");
-    root.update(cx, |root, _| {
-        assert!(root.sidebar.reactions_folded);
+    root.update(cx, |root, cx| {
+        assert!(root.sidebar_view.read(cx).reactions_folded);
         assert_eq!(live(root).route, Route::Home, "folding opens nothing");
     });
 

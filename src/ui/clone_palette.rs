@@ -1237,9 +1237,9 @@ impl Root {
             }
         } else if result.ok {
             let path = result.path.clone().unwrap_or(path);
-            self.show_cloned(&place.machine, &path);
+            self.show_cloned(&place.machine, &path, cx);
             #[cfg(feature = "canary")]
-            self.light_cloned(&place.machine, &path);
+            self.light_cloned(&place.machine, &path, cx);
             Step::Done { repo, place, path }
         } else {
             Step::Unregistered {

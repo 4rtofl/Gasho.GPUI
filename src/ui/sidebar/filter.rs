@@ -126,11 +126,13 @@ pub(super) fn button(
                 .when(open.is_none(), |b| b.tooltip(tooltip::text(label)))
                 // Pressed with the menu open, the press is not one outside it ([`menu`]): the menu closes as Radix's
                 // does, by its button.
-                .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.filter_pressed = true))
+                .capture_any_mouse_down(
+                    cx.listener(|this, _, _, cx| this.update_sidebar(cx, |sidebar| sidebar.filter_pressed = true)),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.sidebar.filter_pressed = false;
+                        this.update_sidebar(cx, |sidebar| sidebar.filter_pressed = false);
                         this.toggle_filter(cx);
                     }),
                 )
@@ -139,7 +141,7 @@ pub(super) fn button(
                     act(cx, |this, _, cx| {
                         this.toggle_filter(cx);
                         // Opened by a key, its first item is highlighted, as Radix's menu.
-                        this.sidebar.filter_highlight = Some(0);
+                        this.sidebar_view.as_mut(cx).filter_highlight = Some(0);
                     }),
                 ),
         )
@@ -194,9 +196,8 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .hover_now(|b| b.bg(HIGHLIGHT()))
             // The pointer over it highlights it, from where the keys go on (Radix's `onPointerMove`).
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if at.is_some() && this.sidebar.filter_highlight != at {
-                    this.sidebar.filter_highlight = at;
-                    cx.notify();
+                if at.is_some() && this.sidebar_view.read(cx).filter_highlight != at {
+                    this.sidebar_view.as_mut(cx).filter_highlight = at;
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.run_filter_item(what.clone(), window, cx)))
@@ -263,14 +264,18 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
         .tw_text_sm()
         .text_color(FOREGROUND())
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-            if !std::mem::take(&mut this.sidebar.filter_pressed) {
+            if !this.update_sidebar(cx, |sidebar| std::mem::take(&mut sidebar.filter_pressed)) {
                 this.close_filter(cx);
             }
         }))
         // The pointer leaving the items leaves none highlighted (Radix's `onPointerLeave`).
         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-            if !*hovered && this.sidebar.filter_highlight.take().is_some() {
-                cx.notify();
+            if !*hovered
+                && this
+                    .update_sidebar(cx, |sidebar| sidebar.filter_highlight.take())
+                    .is_some()
+            {
+                this.sidebar_shows(cx);
             }
         }))
         .child(label("sidebar-filter-repos"))
@@ -355,13 +360,17 @@ impl Root {
         match key {
             "up" | "down" | "home" | "end" => {
                 let usable = vec![true; all.len()];
-                self.sidebar.filter_highlight =
-                    super::super::dialogs::menu_step(&usable, self.sidebar.filter_highlight, key);
-                cx.notify();
+                let mut sidebar = self.sidebar_view.as_mut(cx);
+                sidebar.filter_highlight = super::super::dialogs::menu_step(&usable, sidebar.filter_highlight, key);
                 true
             }
             "enter" | "space" => {
-                if let Some(item) = self.sidebar.filter_highlight.and_then(|i| all.get(i).cloned()) {
+                if let Some(item) = self
+                    .sidebar_view
+                    .read(cx)
+                    .filter_highlight
+                    .and_then(|i| all.get(i).cloned())
+                {
                     self.run_filter_item(item, window, cx);
                 }
                 true

@@ -44,6 +44,7 @@ use super::focus_ring;
 use super::launcher::LaunchFormView;
 use super::reading;
 use super::reply_card;
+use super::sidebar::view::SidebarView;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
 use super::undo_toast::UndoToast;
@@ -202,6 +203,11 @@ pub(super) struct Parts {
     /// The detail of a plugin, over the screen: gpui draws what is deferred at one priority in the order it was deferred,
     /// and the cards' peek cards are at the detail's ([`dialogs::PLUGIN_DETAIL_PRIORITY`]).
     plugin_detail: Entity<Part>,
+    /// Where the sidebar goes ([`SidebarView`]).
+    sidebar_spot: Spot,
+    /// The parts of the sidebar that go on moving, drawn over it: their frames draw it, and not the sidebar.
+    over_sidebar: Entity<Layer>,
+    pub(super) sidebar_motion: Slots,
     /// Where the panel of the session goes ([`super::dock_panel::DockView`]: the files, the Git graph, the terminal):
     /// beside the conversation, over it when the window leaves too little room for both, or in its place in a narrow one.
     dock_spot: Spot,
@@ -236,6 +242,7 @@ impl Parts {
         let palette_motion = Slots::default();
         let screen_motion = Slots::default();
         let beneath_screen_motion = Slots::default();
+        let sidebar_motion = Slots::default();
         let dock_motion = Slots::default();
         let overlays_motion = Slots::default();
         Self {
@@ -266,6 +273,9 @@ impl Parts {
             beneath_screen: cx.new(|_| Layer::new(beneath_screen_motion.clone())),
             beneath_screen_motion,
             plugin_detail: part(draw_plugin_detail, cx),
+            sidebar_spot: Spot::default(),
+            over_sidebar: cx.new(|_| Layer::new(sidebar_motion.clone())),
+            sidebar_motion,
             dock_spot: Spot::default(),
             dock_room: Cell::new(0.),
             over_dock: cx.new(|_| Layer::new(dock_motion.clone())),
@@ -314,6 +324,7 @@ impl Parts {
         self.conversation_spot.forget();
         self.screen_spot.forget();
         self.dock_spot.forget();
+        self.sidebar_spot.forget();
         self.root_motion.clear();
         self.beneath_motion.clear();
         self.popover_motion.clear();
@@ -431,6 +442,36 @@ impl Parts {
                 Some((AnyView::from(working).into_any_element(), at, mask))
             }))
             .child(self.beneath_root.clone())
+    }
+
+    /// Where the sidebar goes, `width` wide beside the page, or, where it is a drawer over it, none: [`Shell`] draws it there.
+    pub(super) fn sidebar(&self, width: f32) -> AnyElement {
+        self.sidebar_spot
+            .hold()
+            .flex_none()
+            .h_full()
+            .w(px(width))
+            .into_any_element()
+    }
+
+    /// The sidebar, `view`, where [`Root`] laid it out: painted before the rest, in no group of its own, Tab comes to it
+    /// first, and to the conversation, a group, after what [`Root`] draws.
+    fn sidebar_under_root(&self, view: Entity<SidebarView>) -> impl IntoElement + use<> {
+        let spot = self.sidebar_spot.clone();
+        drawn_at(move || {
+            let place = spot.get()?;
+            let view = AnyView::from(view).cached(StyleRefinement::default().size_full());
+            Some((view.into_any_element(), place.bounds, place.mask))
+        })
+    }
+
+    /// What moves in the sidebar, drawn with it only, as the panel's is ([`Self::dock_over_root`]).
+    fn moving_in_sidebar(&self) -> impl IntoElement + use<> {
+        let (spot, layer) = (self.sidebar_spot.clone(), self.over_sidebar.clone());
+        drawn_at(move || {
+            let place = spot.get()?;
+            Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
+        })
     }
 
     /// The screen shown, `view`, where [`Root`] laid it out, and what moves in it and under it. In no group of its own, Tab comes to
@@ -676,7 +717,12 @@ impl Shell {
                 over: AnyView::from(self.root.clone())
                     .cached(StyleRefinement::default().size_full())
                     .into_any_element(),
-                under: parts.under_root().into_any_element(),
+                under: div()
+                    .absolute()
+                    .inset_0()
+                    .child(parts.sidebar_under_root(root.sidebar_view.clone()))
+                    .child(parts.under_root())
+                    .into_any_element(),
             })
             .when(root.overlay_shown(cx), |b| {
                 let overlay = AnyView::from(root.overlay.clone());
@@ -688,6 +734,7 @@ impl Shell {
                     .map(|form| AnyView::from(form.clone()).cached(StyleRefinement::default().absolute().inset_0())),
             )
             .child(parts.over_root.clone())
+            .child(parts.moving_in_sidebar())
             .children(root.screen_view().map(|view| parts.screen_over_root(view)))
             .child(AnyView::from(parts.plugin_detail.clone()).cached(StyleRefinement::default().absolute().inset_0()))
             .children(super::trial::header_layer(root))
@@ -957,6 +1004,7 @@ impl Root {
             part.update(cx, |_, cx| cx.notify());
         }
         App::notify(cx, self.dock.entity_id());
+        App::notify(cx, self.sidebar_view.entity_id());
         if let Some(view) = self.screen_view() {
             App::notify(cx, view.entity_id());
         }
@@ -1631,6 +1679,11 @@ mod tests {
         })
     }
 
+    /// The ids of the parts the sidebar laid out to move over its layer.
+    fn moving_over_the_sidebar(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
+        root.read_with(cx, |root, cx| root.parts.over_sidebar.read(cx).laid_out_ids())
+    }
+
     /// The ids of the parts the window's state laid out to move under it.
     fn moving_beneath(root: &Entity<Root>, cx: &mut VisualTestContext) -> Vec<String> {
         root.read_with(cx, |root, cx| root.parts.beneath_root.read(cx).laid_out_ids())
@@ -1649,13 +1702,13 @@ mod tests {
         use gpui::{Modifiers, MouseButton};
 
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, 1400., |root| {
+        let (root, cx) = window_with(&mut app, 1400., |root, cx| {
             serving(root, working());
-            root.sidebar.grouping = Grouping::Flat;
+            root.sidebar_view.as_mut(cx).grouping = Grouping::Flat;
         });
         let key = worktree::key("m1", "/repo");
         let ping = format!("sidebar-ping-{key}");
-        let laid_over = |cx: &mut VisualTestContext| moving(&root, cx).0.contains(&ping);
+        let laid_over = |cx: &mut VisualTestContext| moving_over_the_sidebar(&root, cx).contains(&ping);
         assert!(laid_over(cx));
         let row = cx
             .debug_bounds(format!("sortable-{key}").leak())
@@ -1665,7 +1718,7 @@ mod tests {
         cx.simulate_mouse_down(row, MouseButton::Left, none);
         cx.simulate_mouse_move(row + point(px(0.), px(8.)), held, none);
         cx.simulate_mouse_move(row + point(px(0.), px(8.)), held, none);
-        assert!(root.read_with(cx, |root, _| root.sidebar.sort.dragging()));
+        assert!(root.read_with(cx, |root, cx| root.sidebar_view.read(cx).sort.dragging()));
         assert!(
             !laid_over(cx),
             "the layer, drawn before the row lifted, would not draw its ping"
@@ -1745,15 +1798,13 @@ mod tests {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, working()));
         let (over_root, over_popovers) = moving(&root, cx);
-        // Its row in the sidebar, its tab and, in Gasho, the header over the conversation.
-        let row = format!("sidebar-ping-{}", gasho_gpui::worktree::key("m1", "/repo"));
-        for (id, pings) in [
-            (row.as_str(), true),
-            ("tab-ping-s1", true),
-            ("header-ping", !cfg!(feature = "canary")),
-        ] {
+        // Its tab and, in Gasho, the header over the conversation, and its row in the sidebar.
+        for (id, pings) in [("tab-ping-s1", true), ("header-ping", !cfg!(feature = "canary"))] {
             assert_eq!(over_root.iter().any(|laid| laid == id), pings, "{id} in {over_root:?}");
         }
+        let row = format!("sidebar-ping-{}", gasho_gpui::worktree::key("m1", "/repo"));
+        let over_sidebar = moving_over_the_sidebar(&root, cx);
+        assert!(over_sidebar.contains(&row), "{row} in {over_sidebar:?}");
         assert_eq!(over_popovers, Vec::<String>::new());
 
         root.update(cx, |root, cx| {
@@ -1761,6 +1812,7 @@ mod tests {
             cx.notify();
         });
         assert_eq!(moving(&root, cx), (vec![], vec![]));
+        assert_eq!(moving_over_the_sidebar(&root, cx), Vec::<String>::new());
     }
 
     #[test]
@@ -2367,24 +2419,29 @@ mod tests {
             format!("sidebar-ping-{}", gasho_gpui::worktree::key("m1", "/repo")),
             "tab-ping-s1".to_owned(),
         ];
-        let (over_root, _) = moving(&root, cx);
+        let laid = [moving(&root, cx).0, moving_over_the_sidebar(&root, cx)].concat();
         for dot in &dots {
             let bell = format!("{dot}-bell");
-            assert!(over_root.contains(&bell), "{bell} in {over_root:?}");
-            assert!(
-                !over_root.contains(dot),
-                "{dot} in {over_root:?}: the bell is in its place"
-            );
+            assert!(laid.contains(&bell), "{bell} in {laid:?}");
+            assert!(!laid.contains(dot), "{dot} in {laid:?}: the bell is in its place");
         }
-        let layer = root.read_with(cx, |root, _| root.parts.over_root.clone());
+        let (layer, over_sidebar, sidebar) = root.read_with(cx, |root, _| {
+            let parts = &root.parts;
+            (
+                parts.over_root.clone(),
+                parts.over_sidebar.clone(),
+                root.sidebar_view.entity_id(),
+            )
+        });
         a_frame_draws_only(&layer, root.entity_id(), &root, cx);
+        a_frame_draws_only(&over_sidebar, sidebar, &root, cx);
 
         change(&root, cx, |root| live(root).machines.notifications[0].read = true);
-        let (over_root, _) = moving(&root, cx);
+        let laid = [moving(&root, cx).0, moving_over_the_sidebar(&root, cx)].concat();
         for dot in &dots {
-            assert!(over_root.contains(dot), "{dot} in {over_root:?}");
+            assert!(laid.contains(dot), "{dot} in {laid:?}");
         }
-        assert!(!over_root.iter().any(|laid| laid.ends_with("-bell")), "{over_root:?}");
+        assert!(!laid.iter().any(|id| id.ends_with("-bell")), "{laid:?}");
     }
 
     #[test]

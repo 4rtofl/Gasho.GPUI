@@ -39,6 +39,7 @@ use super::super::theme::{
 use super::super::tooltip;
 use super::super::touch;
 use super::super::{Live, Root, Screen, SidebarState};
+use super::view::SidebarView;
 use super::{TITLE_BUTTON, TITLE_GAP, TITLE_RIGHT, section_button};
 
 #[cfg(all(test, target_os = "linux"))]
@@ -506,10 +507,10 @@ fn can_start(live: &Live, repo: &Repo) -> bool {
 /// 「リポジトリを追加」 beside the worktrees' title, with its panel while it is open. `beside`: how many buttons
 /// are at its right.
 pub(in crate::ui) fn button(root: &Root, live: &Live, beside: usize, cx: &Context<Root>) -> AnyElement {
-    let state = &root.sidebar;
+    let state = root.sidebar_view.read(cx);
     let open = state.add_repo.open;
     let at = div().absolute().size_0();
-    let at = if state.narrow {
+    let at = if root.sidebar.narrow {
         at.top_full().right_0()
     } else {
         at.top_0().left_full()
@@ -524,12 +525,14 @@ pub(in crate::ui) fn button(root: &Root, live: &Live, beside: usize, cx: &Contex
                 .debug_selector(|| "repo-add".into())
                 .when(!open, |b| b.tooltip(tooltip::text(i18n::text("clone-add"))))
                 // As the filter's: pressed with the panel open, the press is not one outside it.
-                .capture_any_mouse_down(cx.listener(|this, _, _, _| this.sidebar.add_repo.pressed = true))
+                .capture_any_mouse_down(
+                    cx.listener(|this, _, _, cx| this.update_sidebar(cx, |sidebar| sidebar.add_repo.pressed = true)),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.sidebar.add_repo.pressed = false;
-                        if this.sidebar.add_repo.open {
+                        this.update_sidebar(cx, |sidebar| sidebar.add_repo.pressed = false);
+                        if this.sidebar_view.read(cx).add_repo.open {
                             this.close_add_repo(cx);
                         } else {
                             this.open_add_repo(cx);
@@ -542,13 +545,20 @@ pub(in crate::ui) fn button(root: &Root, live: &Live, beside: usize, cx: &Contex
                     act(cx, |this, _, cx| this.open_add_repo(cx)),
                 ),
         )
-        .when(open, |b| b.child(at.child(panel(state, live, beside, cx))))
+        .when(open, |b| {
+            b.child(at.child(panel(&state.add_repo, &root.sidebar, live, beside, cx)))
+        })
         .into_any_element()
 }
 
 /// The panel, at the sidebar's right, or below its button in the drawer.
-fn panel(state: &SidebarState, live: &Live, beside: usize, cx: &Context<Root>) -> impl IntoElement + use<> {
-    let add = &state.add_repo;
+fn panel(
+    add: &AddRepo,
+    state: &SidebarState,
+    live: &Live,
+    beside: usize,
+    cx: &Context<Root>,
+) -> impl IntoElement + use<> {
     let query = add.query(cx);
     let lines = lines(&live.machines.list, &query, add);
     let active = picked(&lines, &query, add.highlight.as_ref());
@@ -566,14 +576,18 @@ fn panel(state: &SidebarState, live: &Live, beside: usize, cx: &Context<Root>) -
         .text_color(FOREGROUND())
         .capture_key_down(cx.listener(Root::add_repo_key))
         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-            if !std::mem::take(&mut this.sidebar.add_repo.pressed) {
+            if !this.update_sidebar(cx, |sidebar| std::mem::take(&mut sidebar.add_repo.pressed)) {
                 this.close_add_repo(cx);
             }
         }))
         // The pointer leaving it leaves nothing highlighted.
         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-            if !*hovered && this.sidebar.add_repo.highlight.take().is_some() {
-                cx.notify();
+            if !*hovered
+                && this
+                    .update_sidebar(cx, |sidebar| sidebar.add_repo.highlight.take())
+                    .is_some()
+            {
+                this.sidebar_shows(cx);
             }
         }))
         .child(
@@ -663,10 +677,8 @@ fn panel(state: &SidebarState, live: &Live, beside: usize, cx: &Context<Root>) -
 /// The pointer over `pick` highlights it, from where the keys go on.
 fn highlights(pick: Pick, cx: &Context<Root>) -> impl Fn(&gpui::MouseMoveEvent, &mut Window, &mut gpui::App) + 'static {
     cx.listener(move |this, _, _, cx| {
-        let highlight = &mut this.sidebar.add_repo.highlight;
-        if highlight.as_ref() != Some(&pick) {
-            *highlight = Some(pick.clone());
-            cx.notify();
+        if this.sidebar_view.read(cx).add_repo.highlight.as_ref() != Some(&pick) {
+            this.sidebar_view.as_mut(cx).add_repo.highlight = Some(pick.clone());
         }
     })
 }
@@ -947,7 +959,7 @@ pub(in crate::ui) fn none_yet(live: &Live, collapsed: bool, cx: &Context<Root>) 
 
 /// `body`, a part of the sidebar's list of the repository in the folder `folder` of `machine`: lit while that is the
 /// one registered last, from `top` down.
-pub(in crate::ui) fn lit(state: &SidebarState, machine: &str, folder: Option<&str>, top: f32, body: Div) -> Div {
+pub(in crate::ui) fn lit(state: &SidebarView, machine: &str, folder: Option<&str>, top: f32, body: Div) -> Div {
     let add = &state.add_repo;
     if !add
         .lit
@@ -995,7 +1007,7 @@ pub(in crate::ui) fn lit(state: &SidebarState, machine: &str, folder: Option<&st
 
 /// Put last in the sidebar's list, which scrolls in `scroll`: scrolls it to the repository registered, drawn before it,
 /// once.
-pub(in crate::ui) fn lit_in_view(state: &SidebarState, scroll: &ScrollHandle) -> Option<AnyElement> {
+pub(in crate::ui) fn lit_in_view(state: &SidebarView, scroll: &ScrollHandle) -> Option<AnyElement> {
     let add = &state.add_repo;
     add.lit.as_ref()?;
     let (at, reveal, scroll) = (add.lit_at.clone(), add.reveal.clone(), scroll.clone());
@@ -1079,27 +1091,28 @@ impl Root {
         let field = cx.new(|cx| TextInput::new(false, "", Placeholder::Text("clone-add-search"), cx).search());
         cx.subscribe(&field, |this, _, event, cx| {
             if matches!(event, InputEvent::Edited) {
-                let add = &mut this.sidebar.add_repo;
+                let add = &mut this.sidebar_view.as_mut(cx).add_repo;
                 add.refused = None;
                 add.highlight = None;
                 add.scroll.set_offset(point(px(0.), px(0.)));
-                cx.notify();
             }
         })
         .detach();
-        self.sidebar.close_menus();
-        self.sidebar.add_repo = AddRepo {
+        let mut sidebar = self.sidebar_view.as_mut(cx);
+        sidebar.close_menus();
+        sidebar.add_repo = AddRepo {
             open: true,
             field: Some(field),
-            waiting: self.sidebar.add_repo.waiting.take(),
+            waiting: sidebar.add_repo.waiting.take(),
             ..AddRepo::default()
         };
+        drop(sidebar);
         cx.notify();
     }
 
     fn close_add_repo(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar.add_repo.open {
-            self.sidebar.add_repo.close();
+        if self.sidebar_view.read(cx).add_repo.open {
+            self.sidebar_view.as_mut(cx).add_repo.close();
             cx.notify();
         }
     }
@@ -1108,22 +1121,25 @@ impl Root {
     /// closes, or once the dialog opened from it does. It closes with what it is in: the drawer of a window widened.
     pub(in crate::ui) fn sync_add_repo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let own = self.focus.clone();
-        let add = &mut self.sidebar.add_repo;
+        let add = &self.sidebar_view.read(cx).add_repo;
         let Some(field) = add.field.as_ref().map(|field| field.read(cx).focus_handle(cx)) else {
             return;
         };
         if add.open && add.keyed && !own.contains(&field, window) {
-            add.close();
+            self.update_sidebar(cx, |sidebar| sidebar.add_repo.close());
         }
-        if add.open {
+        if self.sidebar_view.read(cx).add_repo.open {
             if !field.is_focused(window) {
-                if !std::mem::replace(&mut add.keyed, true) {
-                    add.opener = window.focused(cx).filter(|f| *f != own);
-                }
+                let before = window.focused(cx).filter(|f| *f != own);
+                self.update_sidebar(cx, |sidebar| {
+                    if !std::mem::replace(&mut sidebar.add_repo.keyed, true) {
+                        sidebar.add_repo.opener = before;
+                    }
+                });
                 window.focus(&field, cx);
             }
-        } else if std::mem::take(&mut add.keyed) {
-            let opener = add.opener.take();
+        } else if self.update_sidebar(cx, |sidebar| std::mem::take(&mut sidebar.add_repo.keyed)) {
+            let opener = self.update_sidebar(cx, |sidebar| sidebar.add_repo.opener.take());
             if self.dialog_open(cx) {
                 if self.dialog_opener.as_ref().is_none_or(|f| *f == field) {
                     self.dialog_opener = opener;
@@ -1141,14 +1157,17 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return Default::default();
         };
-        let query = self.sidebar.add_repo.query(cx);
-        (lines(&live.machines.list, &query, &self.sidebar.add_repo), query)
+        let query = self.sidebar_view.read(cx).add_repo.query(cx);
+        (
+            lines(&live.machines.list, &query, &self.sidebar_view.read(cx).add_repo),
+            query,
+        )
     }
 
     /// The keys the panel takes before its search box: ↑↓ go through its rows, Enter does what the one highlighted does,
     /// Esc closes it, and Tab stays in it.
     fn add_repo_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let composing = (self.sidebar.add_repo.field()).is_none_or(|field| field.read(cx).is_composing());
+        let composing = (self.sidebar_view.read(cx).add_repo.field()).is_none_or(|field| field.read(cx).is_composing());
         let keystroke = &event.keystroke;
         let shift_tab = keystroke.key == "tab" && keystroke.modifiers.shift;
         if composing || keystroke.modifiers.modified() && !shift_tab {
@@ -1162,7 +1181,7 @@ impl Root {
             "enter" if event.is_held => {}
             "enter" => {
                 let (lines, query) = self.add_repo_lines(cx);
-                if let Some(pick) = picked(&lines, &query, self.sidebar.add_repo.highlight.as_ref()) {
+                if let Some(pick) = picked(&lines, &query, self.sidebar_view.read(cx).add_repo.highlight.as_ref()) {
                     self.run_add_repo(pick, window, cx);
                 }
             }
@@ -1176,7 +1195,7 @@ impl Root {
     fn step_add_repo(&mut self, down: bool, cx: &mut Context<Self>) {
         let (lines, query) = self.add_repo_lines(cx);
         let all = picks(&lines);
-        let at = picked(&lines, &query, self.sidebar.add_repo.highlight.as_ref())
+        let at = picked(&lines, &query, self.sidebar_view.read(cx).add_repo.highlight.as_ref())
             .and_then(|pick| all.iter().position(|p| *p == pick));
         let to = match (at, down) {
             (None, true) => 0,
@@ -1192,10 +1211,9 @@ impl Root {
             _ => false,
         });
         if let Some(row) = row {
-            self.sidebar.add_repo.scroll.scroll_to_item(row);
+            self.sidebar_view.read(cx).add_repo.scroll.scroll_to_item(row);
         }
-        self.sidebar.add_repo.highlight = Some(pick);
-        cx.notify();
+        self.sidebar_view.as_mut(cx).add_repo.highlight = Some(pick);
     }
 
     /// Does what the row `pick` does: registers its repository, starts a session in the one registered, takes off the
@@ -1204,7 +1222,7 @@ impl Root {
         let repo = match pick {
             Pick::Repo(repo) => repo,
             Pick::Clone => {
-                self.sidebar.add_repo.lit = None;
+                self.sidebar_view.as_mut(cx).add_repo.lit = None;
                 self.close_add_repo(cx);
                 self.close_drawer(cx);
                 self.open_clone(window, cx);
@@ -1218,7 +1236,7 @@ impl Root {
         });
         match line {
             Some(Line::Unreadable { name, .. }) => {
-                self.sidebar.add_repo.lit = None;
+                self.sidebar_view.as_mut(cx).add_repo.lit = None;
                 self.close_add_repo(cx);
                 self.open_repo_unregister(&repo.machine, &repo.path, &name, cx);
             }
@@ -1229,7 +1247,7 @@ impl Root {
     }
 
     fn register_picked(&mut self, repo: Repo, cx: &mut Context<Self>) {
-        if self.sidebar.add_repo.waiting.is_some() {
+        if self.sidebar_view.read(cx).add_repo.waiting.is_some() {
             return;
         }
         let sent = self.send_command(|request_id| ClientToHub::RepoRegister {
@@ -1237,18 +1255,18 @@ impl Root {
             machine: repo.machine.clone(),
             path: repo.path.clone(),
         });
-        self.sidebar.add_repo.refused = None;
+        self.sidebar_view.as_mut(cx).add_repo.refused = None;
         match sent {
-            Ok(request_id) => self.sidebar.add_repo.waiting = Some(Waiting { request_id, repo }),
-            Err(why) => self.refuse_repo(repo, why),
+            Ok(request_id) => self.sidebar_view.as_mut(cx).add_repo.waiting = Some(Waiting { request_id, repo }),
+            Err(why) => self.refuse_repo(repo, why, cx),
         }
         cx.notify();
     }
 
     /// Tells why `repo` was not registered: under its row, or, with the panel closed since, over the page.
-    fn refuse_repo(&mut self, repo: Repo, why: SharedString) {
-        if self.sidebar.add_repo.open {
-            self.sidebar.add_repo.refused = Some(Refused { repo, why });
+    fn refuse_repo(&mut self, repo: Repo, why: SharedString, cx: &mut Context<Self>) {
+        if self.sidebar_view.read(cx).add_repo.open {
+            self.sidebar_view.as_mut(cx).add_repo.refused = Some(Refused { repo, why });
         } else {
             let name = folder_repo_name(&repo.path);
             let notice = i18n::text_with(
@@ -1270,7 +1288,7 @@ impl Root {
         let Some(key) = main_worktree(live.machines.list.worktrees(), repo).map(|e| e.key.clone()) else {
             return;
         };
-        self.sidebar.add_repo.lit = None;
+        self.sidebar_view.as_mut(cx).add_repo.lit = None;
         self.close_add_repo(cx);
         self.launch_in(&key, None, None, cx);
     }
@@ -1278,38 +1296,44 @@ impl Root {
     /// The answer to `repo.register`, if `request_id` is the panel's: the repository, in the folder gasho-daemon answers
     /// with (that of the repository a worktree's folder typed is of), keeps its row and is lit in the sidebar.
     pub(in crate::ui) fn add_repo_result(&mut self, request_id: &str, result: &CommandResult, cx: &mut Context<Self>) {
-        let add = &mut self.sidebar.add_repo;
-        let Some(Waiting { repo, .. }) = add.waiting.take_if(|w| w.request_id == request_id) else {
+        let answered = self.update_sidebar(cx, |sidebar| {
+            (sidebar.add_repo.waiting).take_if(|w| w.request_id == request_id)
+        });
+        let Some(Waiting { repo, .. }) = answered else {
             return;
         };
         cx.notify();
         if !result.ok {
             let why = (result.error.clone()).unwrap_or_else(|| i18n::text("clone-add-failed").into());
-            self.refuse_repo(repo, why.into());
+            self.refuse_repo(repo, why.into(), cx);
             return;
         }
+        let add = &self.sidebar_view.read(cx).add_repo;
         let typed = typed_path(&add.query(cx)) == Some(repo.path.as_str());
+        let field = add.field.clone();
         let registered = Repo::new(&repo.machine, result.path.as_deref().unwrap_or(&repo.path));
-        if !add.done.contains(&registered) {
-            add.done.push(registered.clone());
-        }
-        if typed && let Some(field) = add.field.clone() {
+        self.update_sidebar(cx, |sidebar| {
+            if !sidebar.add_repo.done.contains(&registered) {
+                sidebar.add_repo.done.push(registered.clone());
+            }
+        });
+        if typed && let Some(field) = field {
             field.update(cx, |field, cx| field.set_text("", cx));
         }
-        self.show_cloned(&registered.machine, &registered.path);
-        self.sidebar.add_repo.light(registered);
+        self.show_cloned(&registered.machine, &registered.path, cx);
+        self.sidebar_view.as_mut(cx).add_repo.light(registered);
     }
 
     /// The connection has gone: whether the repository was registered is not known.
-    pub(in crate::ui) fn add_repo_lost(&mut self) {
-        if let Some(waiting) = self.sidebar.add_repo.waiting.take() {
-            self.refuse_repo(waiting.repo, lost());
+    pub(in crate::ui) fn add_repo_lost(&mut self, cx: &mut Context<Self>) {
+        if let Some(waiting) = self.update_sidebar(cx, |sidebar| sidebar.add_repo.waiting.take()) {
+            self.refuse_repo(waiting.repo, lost(), cx);
         }
     }
 
     /// The clone ended with the repository at `path` registered on `machine`: it is lit in the sidebar, as one
     /// registered from the panel.
-    pub(in crate::ui) fn light_cloned(&mut self, machine: &str, path: &str) {
-        self.sidebar.add_repo.light(Repo::new(machine, path));
+    pub(in crate::ui) fn light_cloned(&mut self, machine: &str, path: &str, cx: &mut Context<Self>) {
+        self.sidebar_view.as_mut(cx).add_repo.light(Repo::new(machine, path));
     }
 }

@@ -29,6 +29,7 @@ use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
 use super::super::settings::{self, Page, Settings, island, item_look, language, modal, themes};
+use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
@@ -170,21 +171,21 @@ pub(in crate::ui) fn register_repos(root: &mut Root, _: &mut Window, cx: &mut Co
     root.show_add_repo(cx);
 }
 
-pub(in crate::ui) fn sidebar_panel_open(state: &SidebarState) -> bool {
+pub(in crate::ui) fn sidebar_panel_open(state: &SidebarView) -> bool {
     state.add_repo.is_open()
 }
 
-pub(in crate::ui) fn close_sidebar_panel(state: &mut SidebarState) {
+pub(in crate::ui) fn close_sidebar_panel(state: &mut SidebarView) {
     state.add_repo.close();
 }
 
 /// The panel that opened in the place of what was opened from `opener` gives the keys back there: whether it is open.
-pub(in crate::ui) fn sidebar_panel_opened_from(state: &mut SidebarState, opener: &FocusHandle) -> bool {
+pub(in crate::ui) fn sidebar_panel_opened_from(state: &mut SidebarView, opener: &FocusHandle) -> bool {
     state.add_repo.opened_from(opener)
 }
 
 /// The field a trial feature's panel in the sidebar has.
-pub(in crate::ui) fn sidebar_field(state: &SidebarState) -> Option<&Entity<TextInput>> {
+pub(in crate::ui) fn sidebar_field(state: &SidebarView) -> Option<&Entity<TextInput>> {
     state.add_repo.field()
 }
 
@@ -195,12 +196,12 @@ pub(in crate::ui) fn no_repos(live: &Live, collapsed: bool, cx: &Context<Root>) 
 
 /// `body`, a part of the list of the repository in the folder `folder` of `machine`: lit from `top` down while that is
 /// the one registered last.
-pub(in crate::ui) fn lit_repo(state: &SidebarState, machine: &str, folder: Option<&str>, top: f32, body: Div) -> Div {
+pub(in crate::ui) fn lit_repo(state: &SidebarView, machine: &str, folder: Option<&str>, top: f32, body: Div) -> Div {
     add_repo::lit(state, machine, folder, top, body)
 }
 
 /// Last in the list, which scrolls in `scroll`: scrolls it to the repository lit.
-pub(in crate::ui) fn lit_repo_in_view(state: &SidebarState, scroll: &ScrollHandle) -> Option<AnyElement> {
+pub(in crate::ui) fn lit_repo_in_view(state: &SidebarView, scroll: &ScrollHandle) -> Option<AnyElement> {
     add_repo::lit_in_view(state, scroll)
 }
 
@@ -378,11 +379,12 @@ pub(in crate::ui) fn item_tiles(
     look: &SidebarLook,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    (root.sidebar.item_tiles && !look.collapsed).then(|| tiles::render(root, live, cx))
+    (root.sidebar_view.read(cx).item_tiles && !look.collapsed).then(|| tiles::render(root, live, cx))
 }
 
-pub(in crate::ui) fn shows_item_tiles(sidebar: &SidebarState) -> bool {
-    sidebar.item_tiles && (sidebar.narrow || !sidebar.collapsed)
+pub(in crate::ui) fn shows_item_tiles(root: &Root, cx: &App) -> bool {
+    let place = &root.sidebar;
+    root.sidebar_view.read(cx).item_tiles && (place.narrow || !place.collapsed)
 }
 
 /// …which the keys come to: the focus of each on screen, in their order…
@@ -404,7 +406,7 @@ pub(in crate::ui) fn tab_item_tiles(root: &Root, back: bool, window: &mut Window
 /// gasho-hub's: each card says where.
 pub(in crate::ui) const ITEM_LOOK: bool = true;
 
-pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
+pub(in crate::ui) fn item_look_card(sidebar: &SidebarView, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
 }
 

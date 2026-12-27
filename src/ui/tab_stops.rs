@@ -383,11 +383,11 @@ impl Root {
             || m.platform
             || m.function
             // From the sidebar, which every screen has, to the screen beside it. The Reactions' goes as a session's.
-            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar.stops.focused(window))
+            || !((tabs_controls(&live.route) && !self.reactions_open()) || self.sidebar_view.read(cx).stops.focused(window))
             || self.modal_open(cx)
             || self.palette_open(cx)
             || self.menu.is_some()
-            || self.sidebar_menu_open()
+            || self.sidebar_menu_open(cx)
             || self.sidebar.drawer
         {
             return false;
@@ -399,8 +399,8 @@ impl Root {
     }
 
     /// Whether a menu of the sidebar's is open, which holds Tab as Radix's do.
-    fn sidebar_menu_open(&self) -> bool {
-        self.sidebar.menu_open() || self.reactions.more_open
+    fn sidebar_menu_open(&self, cx: &App) -> bool {
+        self.sidebar_view.read(cx).menu_open() || self.reactions.more_open
     }
 
     /// Takes Tab (Shift+Tab back) from a button of the screens before the connection, among their buttons and fields
@@ -479,11 +479,11 @@ impl Root {
             })
         };
         (self.accounts_page(cx).open && self.accounts_page(cx).has_focus(window, cx))
-            || (!self.sidebar.narrow && self.sidebar.stops.focused(window))
+            || (!self.sidebar.narrow && self.sidebar_view.read(cx).stops.focused(window))
             // The button that opens the drawer, which gives the keys back as it does.
             || (self.sidebar.narrow
                 && !self.sidebar.drawer
-                && (window.focused(cx)).is_some_and(|focused| self.sidebar.stops.holding(&focused, window).is_some()))
+                && (window.focused(cx)).is_some_and(|focused| self.sidebar_view.read(cx).stops.holding(&focused, window).is_some()))
             || (matches!(live.route, Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. })
                 && self.tab_sort.stops.focused(window))
             || self.open_history().is_some_and(|history| history.stops.focused(window))
@@ -641,7 +641,7 @@ impl Root {
             }
             if self.focus_dialog_open(cx) {
                 self.dialog_opener = Some(opener);
-            } else if !trial::sidebar_panel_opened_from(&mut self.sidebar, &opener) {
+            } else if !self.update_sidebar(cx, |sidebar| trial::sidebar_panel_opened_from(sidebar, &opener)) {
                 self.focus_back(&opener, window, cx);
             }
         }
@@ -680,7 +680,7 @@ impl Root {
             ("automations", &self.automations.read(cx).page.stops),
             ("plugins", &self.plugins_page(cx).grid.stops),
             ("settings", &self.settings_page(cx).stops),
-            ("sidebar", &self.sidebar.stops),
+            ("sidebar", &self.sidebar_view.read(cx).stops),
             ("tabs", &self.tab_sort.stops),
             ("files", &self.dock.read(cx).files.stops),
         ];
@@ -692,7 +692,7 @@ impl Root {
         // egpui's buttons, which keep their focus to themselves.
         for (name, stops) in [
             ("plugins", &self.plugins_page(cx).grid.stops),
-            ("sidebar", &self.sidebar.stops),
+            ("sidebar", &self.sidebar_view.read(cx).stops),
         ] {
             let held = (stops.0.borrow().iter())
                 .find(|(_, stop)| stop.focus != focused && stop.focus.contains(&focused, window))
@@ -874,7 +874,7 @@ impl Root {
                 popover.holds_tab() && !(popover == Popover::Repos && trial::header_stays(self))
             })
             || self.modal_open(cx)
-            || self.sidebar_menu_open()
+            || self.sidebar_menu_open(cx)
             || self.sidebar.drawer
             || self.panel_alone()
         {
