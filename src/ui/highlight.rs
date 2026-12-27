@@ -278,17 +278,12 @@ impl BlockColors {
             // Another of the same code may not be read as far as this one was while it was written: out of view on the
             // web, it is not read at all.
             same => {
-                let shown = same
-                    .as_ref()
-                    .map(|same| (same.coloring.in_view.get(), same.coloring.colors_in_view()));
-                let coloring = colors_before(&mut blocks, lang, text, same, frame);
-                if let Some((in_view, colors)) = shown {
-                    coloring.in_view.set(in_view);
-                    // The rest of the window can show them as they were, from gpui's cache.
-                    if coloring.colors_in_view() != colors {
-                        cx.spawn(async move |root, cx| root.update(cx, Root::code_read))
-                            .detach();
-                    }
+                let shown = same.as_ref().map(|same| same.coloring.colors_in_view());
+                let coloring = colors_before(&mut blocks, lang, text, same, frame, &self.reading.left);
+                // The rest of the window can show them as they were, from gpui's cache.
+                if shown.is_some_and(|shown| shown != coloring.colors_in_view()) {
+                    cx.spawn(async move |root, cx| root.update(cx, Root::code_read))
+                        .detach();
                 }
                 (coloring, frame)
             }
@@ -344,6 +339,7 @@ fn colors_before(
     text: &SharedString,
     same: Option<Block>,
     frame: u64,
+    left: &RefCell<Vec<Weak<Coloring>>>,
 ) -> Rc<Coloring> {
     // One read further than another goes has no more to be given: its color there may be of a word cut short. Nor is it
     // read anew for what another only has the colors of.
@@ -403,26 +399,34 @@ fn colors_before(
     alike.truncate(4);
     alike.sort_unstable_by_key(|alike| Reverse(*alike));
 
-    let copy = |coloring: &Rc<Coloring>| Coloring::new(coloring.colors.borrow().clone());
     let before = furthest.and_then(|(_, went_on, key)| {
         let block = blocks.get_mut(&key)?;
         block.went_on |= went_on;
-        let copy = copy(&block.coloring);
+        let colors = block.coloring.colors.borrow().clone();
+        // The one of a text stays the same one, for where else it is drawn.
+        if let Some(same) = &same {
+            *same.coloring.colors.borrow_mut() = colors;
+            return None;
+        }
         // One not drawn yet in this frame is taken as it reads: begun anew each time more is written, a reading would
-        // never end. The copy is for where it is drawn still, as in the side panel.
-        let is_taken = went_on && own.is_none() && block.drawn < frame && !copy.colors.borrow().is_read();
-        Some(if is_taken {
-            std::mem::replace(&mut block.coloring, copy)
-        } else {
-            copy
-        })
+        // never end. A copy is for where it is in view still, as in the side panel.
+        let is_taken = went_on && block.drawn < frame && !colors.is_read();
+        let copy = Coloring::new(colors);
+        if !is_taken {
+            return Some(copy);
+        }
+        copy.in_view.set(block.coloring.in_view.replace(NONE_IN_VIEW));
+        if copy.in_view.get() != NONE_IN_VIEW {
+            left.borrow_mut().push(Rc::downgrade(&copy));
+        }
+        Some(std::mem::replace(&mut block.coloring, copy))
     });
     let alike: Vec<_> = (alike.iter())
         .filter_map(|(.., key)| Some(blocks.get(key)?.coloring.clone()))
         .collect();
     let coloring = before
         .or(same.map(|same| same.coloring))
-        .or_else(|| alike.first().map(copy))
+        .or_else(|| Some(Coloring::new(alike.first()?.colors.borrow().clone())))
         .unwrap_or_else(|| Coloring::new(Colors::new(Language::Named(lang.to_owned()), text.clone())));
     let alike: Vec<_> = alike.iter().map(|alike| alike.colors.borrow()).collect();
     let mut colors = coloring.colors.borrow_mut();
