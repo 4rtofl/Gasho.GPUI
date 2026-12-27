@@ -84,6 +84,9 @@ fn pdf_in(bytes: Vec<u8>, machine: impl FnOnce() -> office::Fonts) -> Result<Vec
         return Err(LOCKED.into());
     }
     let mut package = OpcPackage::from_reader(Cursor::new(&bytes)).map_err(|_| BROKEN)?;
+    // rpptx reads all that the file tells of itself, none of which is drawn, and opens none with a mistake in it.
+    let relationships = &mut package.package_rels.items;
+    relationships.retain(|its| its.rel_type.ends_with("/officeDocument"));
     empty_comments(&mut package);
     rewrites::rewrite(&mut package);
     let pictures = Pictures::taken_from(&mut package);

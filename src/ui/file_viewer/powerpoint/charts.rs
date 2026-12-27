@@ -136,10 +136,14 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
             .iter()
             .map(|its| its.values.len())
             .fold(names.len(), usize::max);
+        // Counted from the first day of 1904, as the first tables on a Mac were.
+        let is_later = is_on(val(self.node.document().root_element(), "date1904"));
+        let later = if is_later { 1462. } else { 0. };
         let name = |at: usize| match (names.get(at).copied().flatten(), own) {
-            (Some(name), Some(own)) => {
-                as_number(name).map_or(name.to_owned(), |its| written(its, format.unwrap_or(own)))
-            }
+            (Some(name), Some(own)) => as_number(name).map_or(name.to_owned(), |its| {
+                let format = format.unwrap_or(own);
+                date(its + later, format).unwrap_or_else(|| written(its, format))
+            }),
             (Some(name), None) => name.to_owned(),
             (None, _) if names.is_empty() => (at + 1).to_string(),
             (None, _) => String::new(),
@@ -271,14 +275,27 @@ fn as_number(text: &str) -> Option<f64> {
 
 /// The text of `node`, a `tx`: written in the chart, or in the table it is of.
 fn told(node: Node) -> String {
+    told_with(node, &|_| None)
+}
+
+/// The same, with what `field` gives in place of what is looked up, by the kind of that.
+fn told_with(node: Node, field: &dyn Fn(&str) -> Option<String>) -> String {
     let Some(rich) = child(node, "rich") else {
+        if let Some(said) = child(node, "v").and_then(|its| its.text()) {
+            return said.to_owned();
+        }
         let its = kept(node).map(|(its, _)| its).unwrap_or_default();
         return its.into_iter().flatten().collect::<Vec<_>>().join(" ");
     };
-    let paragraph = |its: Node| {
-        let runs = its.descendants().filter(|its| is(*its, "t"));
-        runs.filter_map(|its| its.text()).collect::<String>()
+    let run = |its: Node| {
+        let kind = its
+            .parent()
+            .filter(|its| is(*its, "fld"))
+            .and_then(|its| its.attribute("type"));
+        kind.and_then(field)
+            .unwrap_or_else(|| its.text().unwrap_or_default().to_owned())
     };
+    let paragraph = |its: Node| -> String { its.descendants().filter(|its| is(*its, "t")).map(run).collect() };
     children(rich, "p").map(paragraph).collect::<Vec<_>>().join("\n")
 }
 
@@ -288,7 +305,7 @@ fn written(value: f64, format: &str) -> String {
         if let Some(date) = date(value, format) {
             return date;
         }
-        let its = NumberFormat::new(format.to_owned(), false).and_then(|its| its.format_value(value));
+        let its = NumberFormat::new(with_commas_first(format), false).and_then(|its| its.format_value(value));
         if let Ok(its) = its {
             return its;
         }
@@ -299,10 +316,48 @@ fn written(value: f64, format: &str) -> String {
     ((value * unit).round() / unit + 0.).to_string()
 }
 
-/// The date that `value` is, by the days after the last one but one of 1899, if `format` is one of dates.
+/// `format` with the commas that each make a number a thousand times smaller before its point, where oxml-chart looks for
+/// them: 「0,.0」 for 「0.0,」.
+fn with_commas_first(format: &str) -> String {
+    let mut made = String::with_capacity(format.len());
+    // Where the point of this part of it is, and whether what is before the next sign stands for a digit after that.
+    let mut point = None;
+    let mut is_after_digit = false;
+    let mut signs = format.chars();
+    while let Some(sign) = signs.next() {
+        if let (',', Some(point), true) = (sign, point, is_after_digit) {
+            made.insert(point, ',');
+            continue;
+        }
+        is_after_digit = point.is_some() && "0#?".contains(sign);
+        match sign {
+            '.' => point = point.or(Some(made.len())),
+            ';' => point = None,
+            _ => {}
+        }
+        made.push(sign);
+        match sign {
+            '"' => {
+                for its in signs.by_ref() {
+                    made.push(its);
+                    if its == '"' {
+                        break;
+                    }
+                }
+            }
+            '\\' | '_' | '*' => made.extend(signs.next()),
+            _ => {}
+        }
+    }
+    made
+}
+
+/// The date that `value` is, by the days after the last one but one of 1899, or the time, if `format` is one of those.
 fn date(value: f64, format: &str) -> Option<String> {
     // Each sign of it, and whether that is for itself.
     let mut signs: Vec<(char, bool)> = Vec::new();
+    // Whether it is of a time that may be longer than a day.
+    let mut is_whole = false;
     let mut rest = format.split(';').next()?.chars();
     while let Some(sign) = rest.next() {
         match sign {
@@ -312,7 +367,12 @@ fn date(value: f64, format: &str) -> Option<String> {
                 let _ = rest.next();
             }
             '[' => {
-                let _ = rest.find(|its| *its == ']');
+                let its: String = rest.by_ref().take_while(|its| *its != ']').collect();
+                let its = its.to_ascii_lowercase();
+                if ["h", "hh", "m", "mm", "s", "ss"].contains(&its.as_str()) {
+                    is_whole = true;
+                    signs.extend(its.chars().map(|its| (its, false)));
+                }
             }
             _ => signs.push((
                 sign.to_ascii_lowercase(),
@@ -324,9 +384,8 @@ fn date(value: f64, format: &str) -> Option<String> {
     if has("0#?") || !has("ymdhs") || !(0. ..2_958_466.).contains(&value) {
         return None;
     }
-    let minutes = (value.fract() * 1440.).round();
-    if has("hs") && !has("yd") {
-        return Some(format!("{}:{:02}", (minutes / 60.).floor(), minutes % 60.));
+    if is_whole || has("hs") && !has("yd") {
+        return Some(time(value, is_whole, &signs));
     }
 
     // By years from March on, of which the leap day is the last, 400 of them at a time.
@@ -366,6 +425,38 @@ fn date(value: f64, format: &str) -> Option<String> {
         };
     }
     Some(made)
+}
+
+/// The time of the day that `value` is, or all of it if it is `whole`, in those of the hours, the minutes and the seconds
+/// that `signs` has.
+fn time(value: f64, is_whole: bool, signs: &[(char, bool)]) -> String {
+    let count = |letter: char| signs.iter().filter(|its| **its == (letter, false)).count();
+    let [has_hours, has_minutes, has_seconds] = ['h', 'm', 's'].map(|letter| count(letter) > 0);
+    let days = if is_whole { value } else { value.fract() };
+    let seconds = if has_seconds {
+        (days * 86_400.).round()
+    } else {
+        (days * 1440.).round() * 60.
+    };
+    let minutes = (seconds / 60.).floor();
+    let mut units = Vec::new();
+    if has_hours {
+        units.push(('h', (minutes / 60.).floor()));
+    }
+    // The largest of them has all of a time that is whole.
+    if has_hours || has_minutes {
+        let is_all = is_whole && units.is_empty();
+        units.push(('m', if is_all { minutes } else { minutes % 60. }));
+    }
+    if has_seconds {
+        let is_all = is_whole && units.is_empty();
+        units.push(('s', if is_all { seconds } else { seconds % 60. }));
+    }
+    let written = units.iter().enumerate().map(|(at, (letter, its))| {
+        let long = if at == 0 { count(*letter).min(2) } else { 2 };
+        format!("{its:0long$}")
+    });
+    written.collect::<Vec<_>>().join(":")
 }
 
 /// How a text looks.
@@ -787,7 +878,8 @@ impl Canvas<'_> {
     }
 
     fn path(&mut self, within: Edges, steps: &str, paint: &str) {
-        if steps.is_empty() {
+        // One with nothing but its end would be drawn as all of the place.
+        if !steps.contains("<a:moveTo>") {
             return;
         }
         let [left, top, right, bottom] = within;
@@ -1142,15 +1234,34 @@ impl Canvas<'_> {
             look = self.look(&look, own);
         }
         let place = told("dLblPos");
-        if let Some(said) = own.and_then(|its| child(its, "tx")) {
-            return Some((self::told(said), look, place));
-        }
         let format = [own, Some(all)]
             .into_iter()
             .flatten()
             .find_map(|its| child(its, "numFmt"));
         let format = format.filter(|its| !is_on(its.attribute("sourceLinked")));
         let format = format.and_then(|its| its.attribute("formatCode"));
+        let value = || {
+            let value = series.values.get(at).copied().flatten()?;
+            // That of the shares, if both are told.
+            let format = format.filter(|its| share.is_none() || !its.contains('%'));
+            Some(written(value, format.unwrap_or(series.format)))
+        };
+        let share = || Some(written(share?, format.filter(|its| its.contains('%')).unwrap_or("0%")));
+        if let Some(said) = own.and_then(|its| child(its, "tx")) {
+            let field = |kind: &str| match kind {
+                "SERIESNAME" => Some(series.name.clone()),
+                "CATEGORYNAME" | "XVALUE" => Some(name.to_owned()),
+                "VALUE" | "YVALUE" => value(),
+                "PERCENTAGE" => share(),
+                "CELLRANGE" => {
+                    let range = series.node.descendants().find(|its| is(*its, "datalabelsRange"));
+                    let (cells, _) = kept(range?)?;
+                    Some(cells.get(at).copied().flatten().unwrap_or_default().to_owned())
+                }
+                _ => None,
+            };
+            return Some((told_with(said, &field), look, place));
+        }
         let mut said = Vec::new();
         if is_on(told("showSerName")) {
             said.push(series.name.clone());
@@ -1159,13 +1270,10 @@ impl Canvas<'_> {
             said.push(name.to_owned());
         }
         if is_on(told("showVal")) {
-            let value = series.values.get(at).copied().flatten()?;
-            // That of the shares, if both are told.
-            let format = format.filter(|its| share.is_none() || !its.contains('%'));
-            said.push(written(value, format.unwrap_or(series.format)));
+            said.push(value()?);
         }
-        if let Some(share) = share.filter(|_| is_on(told("showPercent"))) {
-            said.push(written(share, format.filter(|its| its.contains('%')).unwrap_or("0%")));
+        if is_on(told("showPercent")) {
+            said.extend(share());
         }
         let between = child(all, "separator").and_then(|its| its.text()).unwrap_or(", ");
         (!said.is_empty()).then(|| (said.join(between), look, place))
@@ -1700,6 +1808,12 @@ impl Canvas<'_> {
     fn lines(&mut self, plot: &Plot, on: &On, blanks: &str, labels: &mut Vec<Label>) {
         for (series, spans) in plot.series.iter().zip(plot.spans()) {
             let along = plot.along(series);
+            let of_numbers = child(series.node, "xVal").and_then(kept).and_then(|its| its.1);
+            // A point by two numbers is called by the first of them.
+            let name = |at: usize| match (&on.along.scale, along.get(at)) {
+                (Some(_), Some(Some(its))) => written(*its, of_numbers.unwrap_or("General")),
+                _ => on.names.get(at).cloned().unwrap_or_default(),
+            };
             let spot = |at: usize| {
                 let along = match &on.along.scale {
                     Some(scale) => scale.at((*along.get(at)?)?),
@@ -1733,8 +1847,7 @@ impl Canvas<'_> {
                 self.put(&mark, spots.iter().copied().flatten());
             }
             for (at, spot) in spots.iter().enumerate().take(MOST_LABELS) {
-                let name = on.names.get(at).map_or("", String::as_str);
-                let told = self.told_by(plot, series, (at, name), None, on.look);
+                let told = self.told_by(plot, series, (at, &name(at)), None, on.look);
                 let Some(((said, look, place), spot)) = told.zip(*spot) else {
                     continue;
                 };

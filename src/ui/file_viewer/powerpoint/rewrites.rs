@@ -73,6 +73,8 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
 /// parts and what is in them, and in how a percentage is told. rpptx knows none of the names.
 fn from_strict(package: &mut OpcPackage) {
     const STRICT: &str = "http://purl.oclc.org/ooxml/";
+    /// What of a chart is told by a percentage is one in any other file too, without its sign.
+    const CHART: &str = "http://purl.oclc.org/ooxml/drawingml/chart";
     /// Of the attributes, those with a text that may end with 「%」.
     const TEXTS: [&str; 5] = ["name", "descr", "title", "char", "formatCode"];
     let as_any_other = |text: &str| {
@@ -98,12 +100,15 @@ fn from_strict(package: &mut OpcPackage) {
         .collect();
     for part in parts {
         edit(package, &part, |_, _, document| {
-            let attributes = document.descendants().flat_map(|node| node.attributes());
+            let nodes = document.descendants();
+            let attributes = nodes.flat_map(|node| node.attributes().map(move |its| (node, its)));
             attributes
-                .filter(|its| !TEXTS.contains(&its.name()))
-                .filter_map(|its| {
+                .filter(|(_, its)| !TEXTS.contains(&its.name()))
+                .filter_map(|(node, its)| {
                     let percentage: f64 = its.value().strip_suffix('%')?.parse().ok()?;
-                    Some((its.range_value(), format!("{:.0}", percentage * 1000.)))
+                    let is_of_chart = node.tag_name().namespace() == Some(CHART);
+                    let times = if is_of_chart { 1. } else { 1000. };
+                    Some((its.range_value(), format!("{:.0}", percentage * times)))
                 })
                 .collect()
         });
@@ -206,40 +211,46 @@ fn run(run: Node, edits: &mut Edits) {
     }
 }
 
-/// Writes the numbers of the paragraphs in `body` that rpptx has none but 「1.」 for, as bullets: 「①」, say.
+/// Writes the numbers of the paragraphs in `body` as bullets: 「①」, say. rpptx has 「1.」 for many kinds of them, counts the
+/// paragraphs without a text, which have none, and goes on from the one before where another is to be the first.
 fn numbers(xml: &str, body: Node, edits: &mut Edits) {
-    // The kind of the last number at each level, and the one after it.
-    let mut last: [Option<(&str, u32)>; 9] = [None; 9];
+    // The kind of the last number at each level, the first of its list, and the one after it.
+    let mut last: [Option<(&str, u32, u32)>; 9] = [None; 9];
     for paragraph in children(body, "p") {
         let properties = child(paragraph, "pPr");
+        let own = properties.and_then(|its| child(its, "buAutoNum"));
+        let has_text = |its: Node| is(its, "t") && its.text().is_some_and(|its| !its.is_empty());
+        if own.is_some() && !paragraph.descendants().any(has_text) {
+            continue;
+        }
         let level = properties.and_then(|its| number(its, "lvl")).unwrap_or(0.);
         let level = (level as usize).min(last.len() - 1);
         last[level + 1..].fill(None);
-        last[level] = properties.and_then(|its| child(its, "buAutoNum")).map(|its| {
+        last[level] = own.map(|its| {
             let kind = its.attribute("type").unwrap_or_default();
             let first = number(its, "startAt").unwrap_or(1.).min(32_767.) as u32;
             let at = last[level]
-                .filter(|(of, _)| *of == kind)
-                .map_or(first, |(_, next)| next);
-            if let Some(number) = numbered(kind, at) {
-                let number = format!(r#"<{}buChar char="{number}"/>"#, prefix(xml, its));
-                edits.push((its.range(), number));
-            }
-            (kind, at + 1)
+                .filter(|(of, from, _)| (*of, *from) == (kind, first))
+                .map_or(first, |(_, _, next)| next);
+            let number = format!(r#"<{}buChar char="{}"/>"#, prefix(xml, its), numbered(kind, at));
+            edits.push((its.range(), number));
+            (kind, first, at + 1)
         });
     }
 }
 
-/// The number `at` of a list of `kind`, if it is one that rpptx does not have.
-fn numbered(kind: &str, at: u32) -> Option<String> {
+/// The number `at` of a list of `kind`.
+fn numbered(kind: &str, at: u32) -> String {
     let ends = [
         ("ParenBoth", ["(", ")"]),
         ("ParenR", ["", ")"]),
         ("Period", ["", "."]),
         ("Plain", ["", ""]),
     ];
-    let (kind, end, [before, after]) =
-        (ends.iter()).find_map(|(end, around)| Some((kind.strip_suffix(*end)?, *end, *around)))?;
+    let its = (ends.iter()).find_map(|(end, around)| Some((kind.strip_suffix(*end)?, *around)));
+    let Some((kind, [before, after])) = its else {
+        return format!("{at}.");
+    };
     let one_of = |characters: &[(u32, u32, char)]| {
         let its = characters
             .iter()
@@ -248,7 +259,6 @@ fn numbered(kind: &str, at: u32) -> Option<String> {
             .map_or_else(|| at.to_string(), String::from)
     };
     let number = match kind {
-        "alphaLc" | "alphaUc" | "romanLc" | "romanUc" if end == "Period" => return None,
         "alphaLc" => letters(at),
         "alphaUc" => letters(at).to_uppercase(),
         "romanLc" => roman(at),
@@ -259,9 +269,9 @@ fn numbered(kind: &str, at: u32) -> Option<String> {
             .filter_map(|digit| char::from_u32(u32::from(digit) - u32::from('0') + u32::from('０')))
             .collect(),
         kind if kind.starts_with("ea1") => kanji(at),
-        _ => return None,
+        _ => at.to_string(),
     };
-    Some(format!("{before}{number}{after}"))
+    format!("{before}{number}{after}")
 }
 
 /// 「a」 to 「z」, then 「aa」 to 「zz」.

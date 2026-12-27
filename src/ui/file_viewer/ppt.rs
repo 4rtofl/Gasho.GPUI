@@ -32,6 +32,12 @@ const HEADERS_FOOTERS_ATOM: u16 = 0x0FDA;
 const USER_EDIT_ATOM: u16 = 0x0FF5;
 const PERSIST_DIRECTORY_ATOM: u16 = 0x1772;
 const CLIENT_TEXTBOX: u16 = 0xF00D;
+/// A group of shapes, the more of the properties of a shape, and where in its group one is.
+const GROUP: u16 = 0xF003;
+const MORE_PROPERTIES: u16 = 0xF122;
+const CHILD_ANCHOR: u16 = 0xF00F;
+/// The property of a group that tells whether it is a table.
+const TABLE: u16 = 0x039F;
 /// What puts the number of the slide in place of a 「*」 of the text, and what puts the date, the header or the footer.
 const NUMBER: u16 = 0x0FD8;
 const OTHER_FIELDS: [u16; 5] = [0x0FF7, 0x0FF8, 0x0FF9, 0x0FFA, 0x1015];
@@ -294,10 +300,59 @@ fn add_boxes(texts: &mut Vec<Text>, container: &[u8], outline: &[Text], depth: u
                 add_text(&mut its, &record);
             }
             texts.append(&mut its);
+        } else if record.kind == GROUP && is_table(record.payload) {
+            texts.extend(table(record.payload, outline, depth + 1));
         } else if record.container {
             add_boxes(texts, record.payload, outline, depth + 1);
         }
     }
+}
+
+/// Whether the shapes of `group` are a table. The first of them is the group itself.
+fn is_table(group: &[u8]) -> bool {
+    let its = records(group)
+        .next()
+        .and_then(|shape| records(shape.payload).find(|record| record.kind == MORE_PROPERTIES));
+    its.is_some_and(|its| {
+        // Each has its id, with two bits that tell of its kind, and its value; what does not fit in one is after them all.
+        let properties = its.payload.as_chunks::<6>().0.iter().take(its.instance.into());
+        properties
+            .filter(|its| u16::from_le_bytes([its[0], its[1]]) & 0x3FFF == TABLE)
+            .any(|its| its[2] & 1 != 0)
+    })
+}
+
+/// What the table `group` says, `depth` deep in a slide: a paragraph for each row, with its cells from the left.
+fn table(group: &[u8], outline: &[Text], depth: usize) -> Option<Text> {
+    let mut cells = Vec::new();
+    for shape in records(group).filter(|record| record.container) {
+        let anchor = records(shape.payload).find(|record| record.kind == CHILD_ANCHOR);
+        let side = |at: usize| anchor.as_ref().and_then(|its| word(its.payload, at));
+        let [left, top] = [0, 4].map(|at| side(at).unwrap_or(0).cast_signed());
+        let mut texts = Vec::new();
+        add_boxes(&mut texts, shape.payload, outline, depth);
+        texts.retain(|text| !text.said.trim().is_empty());
+        cells.extend(texts.into_iter().map(|text| ((top, left), text)));
+    }
+    cells.sort_by_key(|(place, _)| *place);
+
+    let mut table = Text::new(false, String::new());
+    let mut long = 0;
+    let mut row = None;
+    for ((top, _), cell) in cells {
+        if let Some(row) = row.replace(top) {
+            table.said.push(if row == top { '\t' } else { '\r' });
+            long += 1;
+        }
+        let fields = cell.fields.into_iter();
+        table
+            .fields
+            .extend(fields.map(|(at, is_number)| (long + at, is_number)));
+        let said = cell.said.trim_end().replace(['\r', '\u{B}'], " ");
+        long += said.encode_utf16().count();
+        table.said += &said;
+    }
+    row.map(|_| table)
 }
 
 impl Deck {
@@ -317,8 +372,11 @@ impl Deck {
     }
 }
 
-/// The smallest text, in halves of a point: what does not fit in the page in it goes on to another.
-const SMALLEST: i32 = 12;
+/// The smallest text, in halves of a point: one can look closer at it, while a slide that went on to another page would
+/// give those after it the wrong numbers.
+const SMALLEST: i32 = 2;
+/// How many spaces a tab is.
+const TAB: usize = 4;
 
 /// Adds the page of a slide of `texts` to `body`, after another page or not. Its text is as large as leaves it on that
 /// page.
@@ -359,7 +417,7 @@ fn add_page(body: &mut String, texts: &[Text], page: &Page, after: bool) {
             if at > 0 {
                 *body += "<w:br/>";
             }
-            *body += &format!("{TEXT}{}</w:t>", escaped(&line.replace('\t', "    ")));
+            *body += &format!("{TEXT}{}</w:t>", escaped(&line.replace('\t', &" ".repeat(TAB))));
         }
         *body += "</w:r></w:p>";
         breaks = "";
@@ -390,7 +448,11 @@ fn lines(line: &str, size: i32, across: i32) -> i64 {
     // In tenths of the size: a character of Latin takes a little more than half of it, and the others all of it.
     let wide: i64 = line
         .chars()
-        .map(|character| if character < '\u{1100}' { 6 } else { 10 })
+        .map(|character| match character {
+            '\t' => 6 * TAB as i64,
+            ..'\u{1100}' => 6,
+            _ => 10,
+        })
         .sum();
     // A line ends before a word that does not fit in it.
     let room = i64::from(across) * 9 / 10;
