@@ -258,8 +258,12 @@ fn texts_are_in_the_order_of_their_letters_whatever_the_database_keeps_them_in()
     for encoding in ["UTF-8", "UTF-16le", "UTF-16be"] {
         let bytes = database(&format!(
             "PRAGMA encoding = '{encoding}'; CREATE TABLE t (v);
-            INSERT INTO t VALUES ('売上'), (''), ('上野'), ('あ'), ('a'), (10), (9);"
+            INSERT INTO t VALUES ('売上'), (''), ('上野'), ('あ'), ('a'), (10), (9);
+            CREATE TABLE 売上 (v); CREATE TABLE 上野 (v); CREATE TABLE あ (v);"
         ));
+        let told = tables(&bytes);
+        let names: Vec<_> = told.iter().map(|table| table.name.as_str()).collect();
+        assert_eq!(names, ["t", "あ", "上野", "売上"], "{encoding}");
         let table = rows(&bytes, 0, Sort::pressed(None, 0), 0);
         assert_eq!(
             texts(&table, 0),
