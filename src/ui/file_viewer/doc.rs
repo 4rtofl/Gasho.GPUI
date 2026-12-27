@@ -63,6 +63,7 @@ pub(super) fn body(document: &Document) -> String {
         started: HashSet::new(),
         starts_page: false,
         breaks_page: false,
+        in_cell: false,
         look: String::new(),
         xml: String::new(),
     };
@@ -88,7 +89,9 @@ struct Body<'a> {
     starts_page: bool,
     /// Whether a page ends within the paragraph being written: docxide-pdf ends no other in the same one.
     breaks_page: bool,
-    /// The `<w:rPr>` of the last run.
+    /// Whether it is in a cell of a table, where docxide-pdf ends none.
+    in_cell: bool,
+    /// The `<w:rPr>` of a field that has no result, which is told of its code alone.
     look: String,
     xml: String,
 }
@@ -114,7 +117,7 @@ impl<'a> Body<'a> {
         let style = paragraph.style_id.as_deref();
         let mark = styles.resolve_run(style, &paragraph.mark);
         self.breaks_page = false;
-        self.look = look(&mark);
+        self.look = size_and_weight(&mark);
         let before = mem::take(&mut self.xml);
         let mut boxes = Vec::new();
         self.inlines(&paragraph.inlines, style, &mut boxes);
@@ -218,13 +221,7 @@ impl<'a> Body<'a> {
             match inline {
                 Inline::Run(run) => self.run(run, style, boxes),
                 Inline::Hyperlink(link) => self.inlines(&link.inlines, style, boxes),
-                Inline::Field(field) if field.result.is_empty() => {
-                    if let Some(drawn) = without_result(&field.instruction) {
-                        self.xml += &format!("<w:r>{}", self.look);
-                        self.text(&drawn);
-                        self.xml += "</w:r>";
-                    }
-                }
+                Inline::Field(field) if field.result.is_empty() => self.without_result(&field.instruction),
                 Inline::Field(field) => self.inlines(&field.result, style, boxes),
                 Inline::Revision(revision) if revision.kind == RevisionKind::Insertion => {
                     self.inlines(&revision.inlines, style, boxes);
@@ -234,18 +231,46 @@ impl<'a> Body<'a> {
         }
     }
 
+    /// What the field of the instruction `code` shows, if it is of a kind that a doc has no result of.
+    fn without_result(&mut self, code: &str) {
+        let code = code.trim_start();
+        let end = code.find(|next: char| !next.is_ascii_alphabetic());
+        let (name, rest) = code.split_at(end.unwrap_or(code.len()));
+        let (name, rest) = (name.to_ascii_uppercase(), rest.trim());
+        if !["EQ", "SYMBOL", "MACROBUTTON", "GOTOBUTTON"].contains(&name.as_str()) {
+            return;
+        }
+        self.xml += &format!("<w:r>{}", self.look);
+        match name.as_str() {
+            // Word writes a text with its ruby, or a character in a circle, as one: the ruby is after what it is over, in
+            // parentheses.
+            "EQ" => self.text(drawn(rest, 0).trim()),
+            "SYMBOL" => {
+                if let Some((font, character)) = symbol_of(rest) {
+                    self.symbol(Some(font), character);
+                }
+            }
+            // It is after what a click on it runs, or goes to.
+            _ => self.text(
+                rest.split_once(char::is_whitespace)
+                    .map_or("", |(_, shown)| shown.trim()),
+            ),
+        }
+        self.xml += "</w:r>";
+    }
+
     fn run(&mut self, run: &'a Run, style: Option<&str>, boxes: &mut Vec<&'a [Block]>) {
         let properties = self.document.styles.resolve_run(style, &run.properties);
         if properties.is_hidden() {
             return;
         }
-        self.look = look(&properties);
-        self.xml += &format!("<w:r>{}", self.look);
+        self.look = size_and_weight(&properties);
+        self.xml += &format!("<w:r>{}", look(&properties));
         for content in &run.content {
             match content {
                 RunContent::Text(text) => self.text_in(text, properties.fonts.ascii.as_deref()),
                 RunContent::Tab => self.xml += "<w:tab/>",
-                RunContent::Break(Break::Page) if !self.breaks_page => {
+                RunContent::Break(Break::Page) if !self.breaks_page && !self.in_cell => {
                     self.breaks_page = true;
                     self.xml += r#"<w:br w:type="page"/>"#;
                 }
@@ -273,22 +298,26 @@ impl<'a> Body<'a> {
         }
     }
 
-    /// `text`, which is in the font `font`: one of symbols, as Wingdings, has them at characters of its own.
+    /// `text`, which is in the font `font`: one of symbols, as Wingdings, has them at characters of its own, and before
+    /// Word 97 at the places of letters.
     fn text_in(&mut self, text: &str, font: Option<&str>) {
-        let mut rest = text;
-        while let Some(at) = rest.find(|character: char| ('\u{F020}'..='\u{F0FF}').contains(&character)) {
-            let (before, from) = rest.split_at(at);
-            self.text(before);
-            let mut characters = from.chars();
-            if let Some(symbol) = characters.next() {
-                self.symbol(font, symbol.into());
+        let mut said = String::new();
+        for character in text.chars() {
+            // That one is typed in Japanese, which is in another font of the same text.
+            let its = font.filter(|_| character != '×');
+            if let Some(known) = its.and_then(|font| in_unicode(font, character.into())) {
+                said.push(known);
+            } else if ('\u{F020}'..='\u{F0FF}').contains(&character) {
+                self.text(&mem::take(&mut said));
+                self.symbol(font, character.into());
+            } else {
+                said.push(character);
             }
-            rest = characters.as_str();
         }
-        self.text(rest);
+        self.text(&said);
     }
 
-    /// What `font`, one of symbols, has at `character`.
+    /// What `font`, one of symbols or not, has at `character`.
     fn symbol(&mut self, font: Option<&str>, character: u32) {
         let font = font.unwrap_or("Symbol");
         if let Some(known) = in_unicode(font, character) {
@@ -320,6 +349,7 @@ impl<'a> Body<'a> {
             self.xml += &format!(r#"<w:gridCol w:w="{column}"/>"#);
         }
         self.xml += "</w:tblGrid>";
+        let in_cell = mem::replace(&mut self.in_cell, true);
         for row in table.rows.iter().filter(|row| !row.cells.is_empty()) {
             let before = before(row, &table.grid, columns.len());
             self.xml += &format!(r#"<w:tr><w:trPr><w:gridBefore w:val="{before}"/></w:trPr>"#);
@@ -336,7 +366,10 @@ impl<'a> Body<'a> {
                     None => "",
                 };
                 self.xml += "</w:tcPr>";
-                self.blocks(&cell.blocks, width - 2 * CELL_MARGIN);
+                // What is in one joined to the one over it is not seen, and its numbers are not counted.
+                if cell.properties.vertical_merge != Some(VerticalMerge::Continue) {
+                    self.blocks(&cell.blocks, width - 2 * CELL_MARGIN);
+                }
                 // A cell ends with a paragraph.
                 if !self.xml.ends_with("</w:p>") {
                     self.xml += "<w:p/>";
@@ -346,6 +379,7 @@ impl<'a> Body<'a> {
             self.xml += "</w:tr>";
         }
         self.xml += "</w:tbl>";
+        self.in_cell = in_cell;
     }
 }
 
@@ -417,6 +451,15 @@ fn look(properties: &RunProperties) -> String {
     look + "</w:rPr>"
 }
 
+/// The look of a text as large and as bold as one of `properties`, and as that in nothing else.
+fn size_and_weight(properties: &RunProperties) -> String {
+    look(&RunProperties {
+        bold: Some(properties.is_bold()),
+        size: properties.size,
+        ..RunProperties::default()
+    })
+}
+
 /// The character of any font which looks as what `font`, one of symbols, has at `character`, if there is one: not every
 /// machine has those fonts. Of Wingdings, those of lists, of check boxes, and that Word writes for `-->` or `:)`.
 fn in_unicode(font: &str, character: u32) -> Option<char> {
@@ -428,7 +471,11 @@ fn in_unicode(font: &str, character: u32) -> Option<char> {
     if !font.eq_ignore_ascii_case("Wingdings") {
         return None;
     }
-    Some(match character & !0xF000 {
+    let place = match character {
+        0xF020..=0xF0FF => character - 0xF000,
+        _ => character,
+    };
+    Some(match place {
         0x28 => '☎',
         0x46 => '☞',
         0x4A => '☺',
@@ -460,19 +507,15 @@ fn in_unicode(font: &str, character: u32) -> Option<char> {
     })
 }
 
-/// `bullet` of a list, in the font `font`, as a character of any font. docboss-doc has made some of them one already, by
-/// its place in the font alone, which is not what Wingdings has there.
+/// `bullet` of a list, in the font `font`, for [`Body::text_in`] to write. docboss-doc has made some of them a character
+/// of any font already, by its place in the font alone, which is not what Wingdings has there.
 fn bullet(font: Option<&str>, bullet: char) -> char {
     let of_wingdings = font.is_some_and(|font| font.eq_ignore_ascii_case("Wingdings"));
     match bullet {
         '•' if of_wingdings => '▪',
         '◦' | '▪' if of_wingdings => '□',
-        _ => font
-            .and_then(|font| in_unicode(font, bullet.into()))
-            .unwrap_or(match bullet {
-                '\u{E000}'..='\u{F8FF}' => '•',
-                _ => bullet,
-            }),
+        '\u{E000}'..='\u{F8FF}' if font.and_then(|font| in_unicode(font, bullet.into())).is_none() => '•',
+        _ => bullet,
     }
 }
 
@@ -529,19 +572,21 @@ fn counted(value: u32, digits: &str, units: [&str; 4], ones: bool) -> Option<Str
     (1..10_000).contains(&value).then_some(counted)
 }
 
-/// What the field of the instruction `code` shows, if it is of a kind that a doc has no result of. Word writes a text with
-/// its ruby, or a character in a circle, as an `EQ` one: the ruby is after what it is over, in parentheses.
-fn without_result(code: &str) -> Option<String> {
-    let code = code.trim_start();
-    let end = code.find(|next: char| !next.is_ascii_alphabetic());
-    let (name, rest) = code.split_at(end.unwrap_or(code.len()));
-    let shown = match name.to_ascii_uppercase().as_str() {
-        "EQ" => drawn(rest, 0),
-        // It is after what a click on it runs, or goes to.
-        "MACROBUTTON" | "GOTOBUTTON" => rest.trim_start().split_once(char::is_whitespace)?.1.to_owned(),
-        _ => return None,
+/// The font and the character of a `SYMBOL` field of this `code`, as `183 \f "Symbol" \s 10`.
+fn symbol_of(code: &str) -> Option<(&str, u32)> {
+    let number = code.split_whitespace().next()?;
+    let character = match number.strip_prefix("0x") {
+        Some(digits) => u32::from_str_radix(digits, 16),
+        None => number.parse(),
     };
-    Some(shown.trim().to_owned())
+    let font = code.split_once(r"\f").and_then(|(_, font)| {
+        let font = font.trim_start();
+        match font.strip_prefix('"') {
+            Some(quoted) => quoted.split('"').next(),
+            None => font.split_whitespace().next(),
+        }
+    });
+    Some((font.unwrap_or(OWN), character.ok()?))
 }
 
 /// What `code`, of an `EQ` field, draws. It is in the parentheses of `within` others.

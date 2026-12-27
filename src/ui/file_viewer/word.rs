@@ -8,6 +8,7 @@
 //!
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
+use std::collections::HashSet;
 use std::io::Cursor;
 
 use docboss_cfb::CompoundFile;
@@ -95,17 +96,24 @@ fn converted(docx: &[u8], own: Option<[Vec<u8>; 2]>) -> Result<Vec<u8>, String> 
 }
 
 /// `docx` with its parts under the names Word gives them, which docxide-pdf looks for: Word on the web can save them with
-/// a number, as `word/document2.xml`. `None` if it has the first of them.
+/// a number, as `word/document2.xml`. `None` if they all are.
 fn named(docx: &[u8]) -> ZipResult<Option<Vec<u8>>> {
     let mut file = ZipArchive::new(Cursor::new(docx))?;
-    if file.index_for_name("word/document.xml").is_some() {
+    let names = file.file_names().map(|name| name.map(|name| name.into_owned()));
+    let names = names.collect::<ZipResult<Vec<String>>>()?;
+    let mut taken: HashSet<String> = names.iter().cloned().collect();
+    let own = names.iter().map(|name| {
+        let own = without_number(name);
+        // One can be there under both names.
+        if taken.insert(own.clone()) { own } else { name.clone() }
+    });
+    let own: Vec<String> = own.collect();
+    if own == names {
         return Ok(None);
     }
     let mut named = ZipWriter::new(Cursor::new(Vec::new()));
-    for at in 0..file.len() {
-        let part = file.by_index_raw(at)?;
-        let name = without_number(&part.name()?);
-        named.raw_copy_file_rename(part, name)?;
+    for (at, name) in own.into_iter().enumerate() {
+        named.raw_copy_file_rename(file.by_index_raw(at)?, name)?;
     }
     Ok(Some(named.finish()?.into_inner()))
 }
