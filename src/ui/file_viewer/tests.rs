@@ -2109,6 +2109,26 @@ mod window {
         assert_eq!(at(&root, cx), "viewer:show-drawn");
     }
 
+    // The window has the keys then, and no part of the Viewer.
+    #[test]
+    fn the_arrows_go_from_cell_to_cell_as_soon_as_the_mouse_opened_the_file() {
+        let hub = hub(&[("a.csv", FRUIT)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, FRUIT));
+        sent(&root, cx, "/repo/a.csv");
+        for (key, picked) in [
+            ("right", "file-viewer-picked 2 行め · 個数 10"),
+            ("down", "file-viewer-picked 3 行め · 品名 みかん"),
+        ] {
+            click(&root, cx, "sent-file-chip");
+            assert_eq!(at(&root, cx), "the window's");
+            press_and_let_go(&root, cx, key);
+            assert!(drawn(cx, picked), "{key}");
+            assert_eq!(at(&root, cx), "viewer:table", "{key}");
+            close(&root, cx);
+        }
+    }
+
     // The column may have been scrolled away since its cell was picked.
     #[test]
     fn the_heading_the_keys_come_to_is_scrolled_into_view() {
