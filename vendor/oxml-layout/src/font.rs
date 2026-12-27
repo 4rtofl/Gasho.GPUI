@@ -2852,6 +2852,9 @@ impl FontManager {
         let mut seen = HashSet::new();
         text.chars()
             .filter(|&ch| !ch.is_whitespace() && !ch.is_control())
+            // These tell which form of the character before them is meant. A
+            // font without that form still draws the character.
+            .filter(|ch| !('\u{e0100}'..='\u{e01ef}').contains(ch))
             .filter(|&ch| face.glyph_index(ch).is_none())
             .filter(|&ch| seen.insert(ch))
             .collect()

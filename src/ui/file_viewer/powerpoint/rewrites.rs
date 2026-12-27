@@ -4,10 +4,11 @@
 
 //! What rpptx leaves out of a slide without a word, written in the pptx as something that it draws and that looks the
 //! same, or nearly so: most gradients, the picture that a theme has behind its slides, a diagram, a chart, a bullet in a
-//! font of symbols (`powerpoint.rs`).
+//! font of symbols, the letters beside an emoji (`powerpoint.rs`).
 
 use std::f64::consts::TAU;
 use std::fmt::Write;
+use std::ops::Range;
 
 use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
@@ -65,6 +66,12 @@ pub(super) fn rewrite(package: &mut OpcPackage) {
                 }
             }
             edits
+        });
+    }
+    for part in &slides {
+        edit(package, part, |_, xml, document| {
+            let runs = document.descendants().filter(|node| is(*node, "r"));
+            runs.filter_map(|run| apart(xml, run)).collect()
         });
     }
 }
@@ -209,6 +216,56 @@ fn run(run: Node, edits: &mut Edits) {
         let its = its.filter(|its| Symbols::of(its.value()).is_some());
         edits.extend(its.map(|its| (its.range_value(), LAST_RESORT.to_owned())));
     }
+}
+
+/// `run` as more than one, for the symbols in its text to be apart from what is beside them. rpptx has one font for a run,
+/// and takes another for all of it where that does not have one of its characters: the letters beside an emoji would be in
+/// another font than the rest of the text, or a box each.
+fn apart(xml: &str, run: Node) -> Option<(Range<usize>, String)> {
+    let its = child(run, "t")?.first_child().filter(Node::is_text)?;
+    let said = its.text()?;
+    let is_east_asian = |character: char| {
+        matches!(
+            character,
+            '\u{1100}'..='\u{11FF}'
+                | '\u{2E80}'..='\u{D7FF}'
+                | '\u{F900}'..='\u{FAFF}'
+                | '\u{FF00}'..='\u{FFEF}'
+                | '\u{20000}'..='\u{3FFFF}'
+        )
+    };
+    let is_east_asian = said.chars().any(is_east_asian);
+    let is_symbol = |character: char| match character {
+        '\u{2300}'..='\u{23FF}' | '\u{25FB}'..='\u{25FE}' | '\u{2600}'..='\u{27BF}' => true,
+        '\u{2B00}'..='\u{2BFF}' | '\u{1F000}'..='\u{1FBFF}' => true,
+        // The arrows, ① and the like, which any font of East Asia has, as wide as its other characters.
+        '\u{2190}'..='\u{25FF}' => !is_east_asian,
+        _ => false,
+    };
+    // Where each begins, and whether it is of symbols.
+    let mut parts: Vec<(usize, bool)> = Vec::new();
+    let mut characters = said.char_indices().peekable();
+    let mut before = None;
+    while let Some((at, character)) = characters.next() {
+        // One emoji can be of more characters: 「1」, U+FE0F and U+20E3, say, or two joined by U+200D.
+        let goes_on = before == Some('\u{200D}')
+            || matches!(character, '\u{300}'..='\u{36F}' | '\u{200D}' | '\u{20E3}' | '\u{FE00}'..='\u{FE0F}')
+            || matches!(character, '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0000}'..='\u{E0FFF}');
+        let is_emoji = matches!(characters.peek(), Some((_, '\u{FE0F}' | '\u{20E3}')));
+        let is_symbol = is_emoji || is_symbol(character);
+        if parts.last().is_none_or(|(_, last)| !goes_on && *last != is_symbol) {
+            parts.push((at, is_symbol));
+        }
+        before = Some(character);
+    }
+    if parts.len() < 2 {
+        return None;
+    }
+    let (whole, text) = (run.range(), its.range());
+    let (head, tail) = (&xml[whole.start..text.start], &xml[text.end..whole.end]);
+    let ends = parts.iter().skip(1).map(|(at, _)| *at).chain([said.len()]);
+    let runs = (parts.iter().zip(ends)).map(|((from, _), to)| format!("{head}{}{tail}", escaped(&said[*from..to])));
+    Some((whole, runs.collect()))
 }
 
 /// Writes the numbers of the paragraphs in `body` as bullets: 「①」, say. rpptx has 「1.」 for many kinds of them, counts the
