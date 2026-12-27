@@ -151,14 +151,14 @@ fn of_a_million_rows_those_asked_for_alone_are_answered() {
 // Condition 3.
 #[test]
 fn all_the_rows_are_put_in_order_and_then_read_a_part_at_a_time() {
-    // The rows' own order, by which those alike follow one another, is that of `id`; what SQLite would read of the
-    // index alone is not.
+    // The rows' own order, by which those alike follow one another, is that of `id`. Left to itself, SQLite would read
+    // them from the index, which has all the columns, in the opposite one.
     let bytes = database(
-        "CREATE TABLE t (id INTEGER PRIMARY KEY, v COLLATE NOCASE);
-        CREATE INDEX by_v ON t (v);
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, v COLLATE NOCASE, back) WITHOUT ROWID;
+        CREATE INDEX by_back ON t (back, v);
         WITH RECURSIVE n (i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM n WHERE i < 2500)
-        INSERT INTO t SELECT i, CASE i % 5 WHEN 0 THEN NULL WHEN 1 THEN '' WHEN 2 THEN 'b' WHEN 3 THEN 'B' ELSE -i END
-        FROM n;",
+        INSERT INTO t SELECT i, CASE i % 5 WHEN 0 THEN NULL WHEN 1 THEN '' WHEN 2 THEN 'b' WHEN 3 THEN 'B' ELSE -i END,
+            -i FROM n;",
     );
     let ordered = |descending| {
         let sort = Some(Sort { column: 1, descending });
