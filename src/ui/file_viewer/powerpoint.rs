@@ -313,7 +313,9 @@ impl Named {
                     && (tag.starts_with("a:t>") || tag.starts_with("c:v>"))
                     && let Some((_, said)) = tag.split_once('>')
                 {
-                    let is_seen = |character: &char| !character.is_whitespace() && !character.is_control();
+                    let is_seen = |character: &char| {
+                        !character.is_whitespace() && !character.is_control() && !office::is_unseen(*character)
+                    };
                     named.characters.extend(said.chars().filter(is_seen));
                 }
             }

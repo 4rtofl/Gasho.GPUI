@@ -1482,6 +1482,9 @@ pub struct FontManager {
 /// Ordered roughly by how likely each is to be installed. This is only a fast
 /// path: if none of them is present the full font database is still searched.
 const BROAD_COVERAGE_FAMILIES: &[&str] = &[
+    // The caller's own font for what others lack. The lines of the bundled
+    // Noto Sans Arabic are twice as high, and it has some punctuation too.
+    "Arial Unicode MS",
     // Deterministic complex-script fallbacks bundled by this crate
     "Noto Sans Arabic",
     "Noto Sans Devanagari",
@@ -1515,9 +1518,25 @@ const BROAD_COVERAGE_FAMILIES: &[&str] = &[
     "Meiryo",
     "Malgun Gothic",
     // Wide-coverage generalists
-    "Arial Unicode MS",
     "DejaVu Sans",
 ];
+
+/// Whether `ch` is drawn as nothing by any font, one that lacks it included: it
+/// tells which way the text goes, where a line may end, or which form of the
+/// character before it is meant.
+fn is_unseen(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{ad}'
+            | '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
 
 const RESOLUTION_CACHE_MAX_ENTRIES: usize = 256;
 const COVERAGE_FALLBACK_MAX_ENTRIES: usize = 256;
@@ -2467,10 +2486,13 @@ impl FontManager {
     /// So the resolved font is checked against the text, and when a character
     /// is missing another font that can draw it is looked for.
     ///
-    /// This is per run rather than per character: the font that covers the
-    /// first missing character is used for the whole run. Text that mixes
-    /// scripts inside one run is therefore still imperfect, but it is a large
-    /// improvement on drawing boxes.
+    /// This is per run rather than per character. A run with a letter or a
+    /// digit that the resolved font has stays in that font:
+    /// `font_for_multilingual_span` looks for another one for each character
+    /// that is missing. Any other run, such as a marker in a script that the
+    /// font lacks, is in the font that covers what is missing. So is one in
+    /// a family that is not here and that has letters the font taken in its
+    /// place lacks, since that font is not like the family.
     pub fn resolve_font_for_text(
         &mut self,
         family: Option<&str>,
@@ -2488,12 +2510,24 @@ impl FontManager {
             return Ok(primary);
         }
 
-        match self.font_covering(&missing, bold, italic) {
-            // Nothing installed can draw it. Keep the original font so the
-            // text still occupies the right space.
-            None => Ok(primary),
-            Some(id) => Ok(id),
+        // Looked for even if it is not used here: the missing characters are
+        // then all drawn in it, not each in the first font that has it.
+        let covering = self.font_covering(&missing, bold, italic);
+        let is_of_other_script = missing.iter().any(|ch| ch.is_alphabetic());
+        let is_elsewhere = family.is_some_and(|name| {
+            !self.fonts[idx].own_face
+                && !self.caller_aliases.contains_key(&name.to_lowercase())
+                && map_font_name(name).is_empty()
+        });
+        let has_some = text
+            .chars()
+            .any(|ch| ch.is_alphanumeric() && !missing.contains(&ch));
+        if has_some && !(is_elsewhere && is_of_other_script) {
+            return Ok(primary);
         }
+        // Nothing installed can draw it. Keep the original font so the text
+        // still occupies the right space.
+        Ok(covering.unwrap_or(primary))
     }
 
     /// Current layout's owned approximation facts, never loaded-font history.
@@ -2842,8 +2876,9 @@ impl FontManager {
 
     /// The characters in `text` that the font at `idx` cannot draw.
     ///
-    /// Whitespace and control characters are skipped: a font without a glyph
-    /// for a space is not a reason to go looking for another one.
+    /// Whitespace and control characters are skipped, and so is what no font
+    /// draws: a font without a glyph for a space is not a reason to go looking
+    /// for another one.
     fn uncovered(&self, idx: usize, text: &str) -> Vec<char> {
         let font = &self.fonts[idx];
         let Ok(face) = ttf_parser::Face::parse(&font.data, font.face_index) else {
@@ -2852,9 +2887,7 @@ impl FontManager {
         let mut seen = HashSet::new();
         text.chars()
             .filter(|&ch| !ch.is_whitespace() && !ch.is_control())
-            // These tell which form of the character before them is meant. A
-            // font without that form still draws the character.
-            .filter(|ch| !('\u{e0100}'..='\u{e01ef}').contains(ch))
+            .filter(|&ch| !is_unseen(ch))
             .filter(|&ch| face.glyph_index(ch).is_none())
             .filter(|&ch| seen.insert(ch))
             .collect()
@@ -4005,6 +4038,7 @@ impl FontManager {
         let required = text
             .chars()
             .filter(|character| !character.is_whitespace() && !character.is_control())
+            .filter(|character| !is_unseen(*character))
             .collect::<Vec<_>>();
         self.font_covering(&required, bold, italic)
             .unwrap_or(preferred)
