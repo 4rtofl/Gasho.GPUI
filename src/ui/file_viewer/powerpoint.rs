@@ -12,6 +12,7 @@
 mod charts;
 mod colors;
 mod diagrams;
+mod numbers;
 mod pictures;
 mod rewrites;
 mod symbols;

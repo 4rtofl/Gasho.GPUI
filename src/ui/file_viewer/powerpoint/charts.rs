@@ -10,11 +10,11 @@ use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::fmt::Write;
 
-use oxml_chart::NumberFormat;
 use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
 
 use super::colors::Colors;
+use super::numbers::written;
 use super::xml::{R, at, brought, called, child, children, copied, escaped, in_place_of, is, is_on, number, text, val};
 
 const NOT_DRAWN: &str = "このグラフは表示できません。";
@@ -101,6 +101,9 @@ struct Plot<'a, 'i: 'a> {
     node: Node<'a, 'i>,
     kind: Kind,
     series: Vec<Series<'a, 'i>>,
+    /// How many days its table counts dates from after those of others: those from the first one of 1904 on, as the first
+    /// tables on a Mac did.
+    later: f64,
 }
 
 struct Series<'a, 'i: 'a> {
@@ -145,34 +148,49 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
             node,
             kind,
             series: series.collect(),
+            later: if is_on(val(node.document().root_element(), "date1904")) {
+                1462.
+            } else {
+                0.
+            },
         })
     }
 
     /// The names of what is along it, those that are numbers as `format` has them if there is one.
     fn names(&self, format: Option<&str>) -> Vec<String> {
-        let its = self.series.iter().find_map(|its| {
-            let names = child(its.node, "cat")?;
-            Some((kept(names)?, formats_in(names)))
-        });
-        let ((names, own), formats) = its.unwrap_or_default();
+        let mut nodes = self.series.iter().filter_map(|its| child(its.node, "cat"));
+        let node = nodes.find(|its| kept(*its).is_some());
+        let (names, own) = node.and_then(kept).unwrap_or_default();
+        let formats = node.map(formats_in).unwrap_or_default();
         let count = self
             .series
             .iter()
             .map(|its| its.values.len())
             .fold(names.len(), usize::max);
-        // Counted from the first day of 1904, as the first tables on a Mac were.
-        let is_later = is_on(val(self.node.document().root_element(), "date1904"));
-        let later = if is_later { 1462. } else { 0. };
         let name = |at: usize| match (names.get(at).copied().flatten(), own) {
             (Some(name), Some(own)) => as_number(name).map_or(name.to_owned(), |its| {
                 let format = format.or(formats.get(&at).copied()).unwrap_or(own);
-                date(its, later, format).unwrap_or_else(|| written(its, format))
+                written(its, self.later, format)
             }),
             (Some(name), None) => name.to_owned(),
             (None, _) if names.is_empty() => (at + 1).to_string(),
             (None, _) => String::new(),
         };
-        (0..count).map(name).collect()
+        let mut names: Vec<String> = (0..count).map(name).collect();
+
+        // The first of those that are together under another name is told with that: 「2026年 Q1」.
+        let levels = node.into_iter().flat_map(|its| its.descendants());
+        for level in levels.filter(|its| is(*its, "lvl")).skip(1) {
+            for point in children(level, "pt") {
+                let said = child(point, "v").and_then(|its| its.text());
+                if let Some((at, said)) = number(point, "idx").zip(said)
+                    && let Some(name) = names.get_mut(at as usize)
+                {
+                    *name = format!("{said} {name}");
+                }
+            }
+        }
+        names
     }
 
     /// The days that its points are of, if the axis that they are along is one of those.
@@ -198,9 +216,10 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
         }
     }
 
-    /// How many of its values there are to one of what `axis`, one of its own, tells.
-    fn unit_on(&self, axis: Option<Node>) -> f64 {
-        unit_of(axis.filter(|_| !self.is_of_shares())).map_or(1., |its| its.0)
+    /// `value`, one of `axis`, as that tells it in `format`.
+    fn told_on(&self, axis: Option<Node>, value: f64, format: &str) -> String {
+        let unit = unit_of(axis.filter(|_| !self.is_of_shares())).map_or(1., |its| its.0);
+        written(value / unit, self.later, format)
     }
 
     /// Where the points of `series` are along it, if by a number.
@@ -334,259 +353,6 @@ fn told_with(node: Node, field: &dyn Fn(&str) -> Option<String>) -> String {
     };
     let paragraph = |its: Node| -> String { its.descendants().filter(|its| is(*its, "t")).map(run).collect() };
     children(rich, "p").map(paragraph).collect::<Vec<_>>().join("\n")
-}
-
-/// `value` as the cells of a table of `format` show it.
-fn written(value: f64, format: &str) -> String {
-    if !matches!(format, "" | "General") {
-        if let Some(date) = date(value, 0., format) {
-            return date;
-        }
-        let (part, value) = part_for(value, format);
-        let general = part.split_once("General");
-        if let Some((before, after)) = general.and_then(|(before, after)| said(before).zip(said(after))) {
-            return before + &written(value, "General") + &after;
-        }
-        let its = NumberFormat::new(with_commas_first(&part), false).and_then(|its| its.format_value(value));
-        // There may be no number in it at all: 「;;;」 is for what nobody is to see.
-        if let Some(its) = its.ok().or_else(|| said(&part)) {
-            return its;
-        }
-    }
-    // Without what is left at the end by counting in twos.
-    let places = 9 - value.abs().max(1e-90).log10().floor() as i32;
-    let unit = 10_f64.powi(places);
-    ((value * unit).round() / unit + 0.).to_string()
-}
-
-/// The part of `format` that is for a number as `value` is, without its color and what tells which it is for: oxml-chart
-/// knows few of those. And the number to write by it: without its sign, if none but those below zero are written so.
-fn part_for(value: f64, format: &str) -> (String, f64) {
-    let mut parts: Vec<(String, Option<(String, f64)>)> = vec![Default::default()];
-    let mut signs = format.chars();
-    while let Some(sign) = signs.next() {
-        let last = parts.len() - 1;
-        let (part, limit) = &mut parts[last];
-        match sign {
-            ';' => parts.push(Default::default()),
-            '"' => {
-                part.push(sign);
-                part.extend(signs.by_ref().take_while(|its| *its != '"'));
-                part.push(sign);
-            }
-            '\\' | '_' | '*' => {
-                part.push(sign);
-                part.extend(signs.next());
-            }
-            '[' => {
-                let its: String = signs.by_ref().take_while(|its| *its != ']').collect();
-                if let Some(money) = its.strip_prefix('$') {
-                    // With the language that it is of after it.
-                    let money = money.split('-').next().unwrap_or_default();
-                    part.extend(money.chars().flat_map(|its| ['\\', its]));
-                } else if its.starts_with(['<', '>', '=']) {
-                    let than = its.trim_start_matches(['<', '>', '=']);
-                    let how = its[..its.len() - than.len()].to_owned();
-                    *limit = as_number(than).map(|than| (how, than));
-                }
-            }
-            _ => part.push(sign),
-        }
-    }
-    // The fourth is for a text.
-    parts.truncate(3);
-    let count = parts.len();
-    let is_for = |at: usize| match (&parts[at].1, at) {
-        (Some((how, than)), _) => match how.as_str() {
-            "<" => value < *than,
-            "<=" => value <= *than,
-            ">" => value > *than,
-            ">=" => value >= *than,
-            "<>" => value != *than,
-            _ => value == *than,
-        },
-        (None, 0) if count == 2 => value >= 0.,
-        (None, 0) if count == 3 => value > 0.,
-        (None, 1) if count == 3 => value < 0.,
-        _ => true,
-    };
-    let at = (0..count).find(|at| is_for(*at)).unwrap_or(count - 1);
-    let is_of_those_below = match &parts[at].1 {
-        Some((how, than)) => matches!(how.as_str(), "<" | "<=") && *than <= 0.,
-        None => at == 1 && (count == 3 || parts[0].1.is_none()),
-    };
-    let value = if is_of_those_below { -value } else { value };
-    (parts.swap_remove(at).0, value)
-}
-
-/// What the part `format` of one says, if there is nothing in it but what is for itself.
-fn said(format: &str) -> Option<String> {
-    let mut made = String::new();
-    let mut signs = format.chars();
-    while let Some(sign) = signs.next() {
-        match sign {
-            '"' => made.extend(signs.by_ref().take_while(|its| *its != '"')),
-            '\\' => made.extend(signs.next()),
-            '_' | '*' => {
-                let _ = signs.next();
-            }
-            _ if sign.is_ascii_alphanumeric() || "#?@".contains(sign) => return None,
-            _ => made.push(sign),
-        }
-    }
-    Some(made)
-}
-
-/// `format` with the commas that each make a number a thousand times smaller before its point, where oxml-chart looks for
-/// them: 「0,.0」 for 「0.0,」.
-fn with_commas_first(format: &str) -> String {
-    let mut made = String::with_capacity(format.len());
-    // Where the point of this part of it is, and whether what is before the next sign stands for a digit after that.
-    let mut point = None;
-    let mut is_after_digit = false;
-    let mut signs = format.chars();
-    while let Some(sign) = signs.next() {
-        if let (',', Some(point), true) = (sign, point, is_after_digit) {
-            made.insert(point, ',');
-            continue;
-        }
-        is_after_digit = point.is_some() && "0#?".contains(sign);
-        match sign {
-            '.' => point = point.or(Some(made.len())),
-            ';' => point = None,
-            _ => {}
-        }
-        made.push(sign);
-        match sign {
-            '"' => {
-                for its in signs.by_ref() {
-                    made.push(its);
-                    if its == '"' {
-                        break;
-                    }
-                }
-            }
-            '\\' | '_' | '*' => made.extend(signs.next()),
-            _ => {}
-        }
-    }
-    made
-}
-
-/// The date and the time that `value` is, if `format` is of one: by the days after the one that is `later` than the last
-/// but one of 1899.
-fn date(value: f64, later: f64, format: &str) -> Option<String> {
-    // Each sign of it, and whether that is for itself.
-    let mut signs: Vec<(char, bool)> = Vec::new();
-    // Whether it is of a time that may be longer than a day.
-    let mut is_whole = false;
-    let format = ["AM/PM", "am/pm", "A/P"]
-        .iter()
-        .fold(format.split(';').next()?.to_owned(), |format, halves| {
-            format.replace(halves, "p")
-        });
-    let mut rest = format.chars();
-    while let Some(sign) = rest.next() {
-        match sign {
-            '"' => signs.extend(rest.by_ref().take_while(|its| *its != '"').map(|its| (its, true))),
-            '\\' => signs.extend(rest.next().map(|its| (its, true))),
-            '_' | '*' => {
-                let _ = rest.next();
-            }
-            // The parts of a second: a letter for each place of them.
-            '.' if signs.last() == Some(&('s', false)) && rest.clone().next() == Some('0') => {
-                let places = rest.clone().take_while(|its| *its == '0').count();
-                signs.push(('.', true));
-                signs.extend(rest.by_ref().take(places).map(|_| ('f', false)));
-            }
-            '[' => {
-                let its: String = rest.by_ref().take_while(|its| *its != ']').collect();
-                let its = its.to_ascii_lowercase();
-                if ["h", "hh", "m", "mm", "s", "ss"].contains(&its.as_str()) {
-                    is_whole = true;
-                    signs.extend(its.chars().map(|its| (its, false)));
-                }
-            }
-            _ => signs.push((
-                sign.to_ascii_lowercase(),
-                !sign.is_ascii_alphanumeric() && !"#?".contains(sign),
-            )),
-        }
-    }
-    // How long something takes is from nothing on, whatever the days are after.
-    let value = if is_whole { value } else { value + later };
-    let has = |any: &str| signs.iter().any(|(sign, is_itself)| !is_itself && any.contains(*sign));
-    if has("0#?") || !has("ymdhs") || !(0. ..2_958_466.).contains(&value) {
-        return None;
-    }
-
-    // To the last place that is told: a time is not kept as exactly as that.
-    let places = signs.iter().filter(|its| **its == ('f', false)).count().min(3);
-    let parts = 10_i64.pow(places as u32);
-    let all = (value * 86_400. * parts as f64).round() as i64;
-    let seconds = all / parts;
-    let (days, of_day) = (seconds / 86_400, seconds % 86_400);
-    // By years from March on, of which the leap day is the last, 400 of them at a time.
-    let from_march = days + 693_899;
-    let (cycle, day) = (from_march / 146_097, from_march % 146_097);
-    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let day = day - (153 * month + 2) / 5 + 1;
-    let month = if month < 10 { month + 3 } else { month - 9 };
-    let year = year + cycle * 400 + i64::from(month <= 2);
-
-    const MONTHS: &str = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    const DAYS: &str = "SatSunMonTueWedThuFri";
-    const DAYS_IN_JAPANESE: [&str; 7] = ["土", "日", "月", "火", "水", "木", "金"];
-    let of_week = (days % 7) as usize;
-    let mut made = String::new();
-    // The letter before the one that is written.
-    let mut before = ' ';
-    let units: Vec<&[(char, bool)]> = signs.chunk_by(|one, other| one == other).collect();
-    for (at, same) in units.iter().enumerate() {
-        let (sign, is_itself) = same[0];
-        if is_itself {
-            made.extend(same.iter().map(|its| its.0));
-            continue;
-        }
-        let long = same.len();
-        let after = units[at + 1..].iter().find(|its| !its[0].1).map(|its| its[0].0);
-        let is_of_minutes = is_whole || before == 'h' || after == Some('s');
-        before = sign;
-        // How many seconds it has, and how many of it the next larger one has.
-        let of_time = match sign {
-            'h' => Some((3600, 24)),
-            'm' if is_of_minutes => Some((60, 60)),
-            's' => Some((1, 60)),
-            _ => None,
-        };
-        let _ = match (sign, of_time) {
-            (_, Some((each, count))) => {
-                // The first one of a time that is whole has all of that.
-                let its = if std::mem::take(&mut is_whole) {
-                    seconds / each
-                } else if sign == 'h' && has("p") {
-                    (of_day / each + 11) % 12 + 1
-                } else {
-                    of_day / each % count
-                };
-                write!(made, "{its:0long$}", long = long.min(2))
-            }
-            ('f', _) => write!(made, "{:0places$}", all % parts),
-            ('p', _) => write!(made, "{}", if of_day < 43_200 { "AM" } else { "PM" }),
-            // The years of an emperor are told as the others are.
-            ('y', _) if long < 3 => write!(made, "{:02}", year % 100),
-            ('y' | 'e', _) => write!(made, "{year}"),
-            ('m', _) if long < 3 => write!(made, "{month:0long$}"),
-            ('m', _) => write!(made, "{}", &MONTHS[month as usize * 3 - 3..month as usize * 3]),
-            ('d', _) if long < 3 => write!(made, "{day:0long$}"),
-            ('d', _) => write!(made, "{}", &DAYS[of_week * 3..of_week * 3 + 3]),
-            ('a', _) => write!(made, "{}", DAYS_IN_JAPANESE[of_week]),
-            _ => Ok(()),
-        };
-    }
-    Some(made)
 }
 
 /// How a text looks.
@@ -864,7 +630,14 @@ fn unit_of(axis: Option<Node>) -> Option<(f64, String)> {
         return Some((its.1, its.2.to_owned()));
     }
     let unit = val(units, "custUnit").and_then(as_number).filter(|unit| *unit > 0.)?;
-    Some((unit, format!("×{}", written(unit, "General"))))
+    Some((unit, format!("×{}", written(unit, 0., "General"))))
+}
+
+/// What tells the unit of the values along `axis`, and what that says.
+fn unit_told<'a, 'i: 'a>(axis: Node<'a, 'i>) -> Option<(Node<'a, 'i>, String)> {
+    let its = at(axis, &["dispUnits", "dispUnitsLbl"])?;
+    let (_, name) = unit_of(Some(axis))?;
+    Some((its, child(its, "tx").map_or(name, told)))
 }
 
 /// Where on `scale`, across from it, the axis `node` is.
@@ -1394,9 +1167,12 @@ impl Canvas<'_> {
             let format = format.filter(|its| share.is_none() || !its.contains('%'));
             let format = format.or(series.formats.get(&at).copied());
             let up = plot.node.parent().and_then(|area| plot.axes(area)[1]);
-            Some(written(value / plot.unit_on(up), format.unwrap_or(series.format)))
+            Some(plot.told_on(up, value, format.unwrap_or(series.format)))
         };
-        let share = || Some(written(share?, format.filter(|its| its.contains('%')).unwrap_or("0%")));
+        let share = || {
+            let format = format.filter(|its| its.contains('%')).unwrap_or("0%");
+            Some(written(share?, 0., format))
+        };
         if let Some(said) = own.and_then(|its| child(its, "tx")) {
             let field = |kind: &str| match kind {
                 "SERIESNAME" => Some(series.name.clone()),
@@ -1581,10 +1357,19 @@ impl Canvas<'_> {
         let format = format_of(up)
             .or(plot.series.first().map(|its| its.format))
             .unwrap_or("General");
-        let unit = plot.unit_on(up);
+        if let Some((unit, said)) = up.filter(|_| has_values).and_then(unit_told) {
+            let look = self.look(&of_values, unit);
+            // Where nothing else is: what is around the middle leaves the corners.
+            let place = [left, top, look.long(&said) * 1.1 + 4., look.high(&said)];
+            let placed = Placed {
+                along: "l",
+                ..Placed::default()
+            };
+            self.say(&said, place, &look, placed);
+        }
         for step in steps.into_iter().filter(|_| has_values) {
             self.label(&Label {
-                said: written(step / unit, format),
+                said: plot.told_on(up, step, format),
                 spot: on(0, step),
                 way: [-1., 0.],
                 look: of_values.clone(),
@@ -1612,8 +1397,7 @@ impl Canvas<'_> {
             let room = if is_up != is_lying {
                 (inside[BOTTOM] - inside[TOP]) * 0.8 / look.size / 2.2
             } else {
-                let unit = plot.unit_on(axis);
-                let long = ends.map(|end| look.long(&written(end / unit, &how(axis, plot, is_up))));
+                let long = ends.map(|end| look.long(&plot.told_on(axis, end, &how(axis, plot, is_up))));
                 (inside[RIGHT] - inside[LEFT]) * 0.8 / (long[0].max(long[1]) + look.size * 2.)
             };
             Scale::of(axis, ends, room.max(2.), is_up && plot.is_of_shares())
@@ -1673,13 +1457,13 @@ impl Canvas<'_> {
                     let across = crossing(node, up);
                     [[0., across], [1., across]]
                 };
-                let (format, unit) = (how(Some(node), plot, is_up), plot.unit_on(Some(node)));
+                let format = how(Some(node), plot, is_up);
                 let scale = if is_up { Some(up) } else { along.scale.as_ref() };
                 let mut told: Vec<(f64, String)> = match scale {
                     Some(its) => its
                         .steps()
                         .into_iter()
-                        .map(|step| (its.at(step), written(step / unit, &format)))
+                        .map(|step| (its.at(step), plot.told_on(Some(node), step, &format)))
                         .collect(),
                     None => along.spots.iter().copied().zip(names.iter().cloned()).collect(),
                 };
@@ -1708,9 +1492,7 @@ impl Canvas<'_> {
         for axis in &shown {
             let is_upright = matches!(axis.side, LEFT | RIGHT);
             let title = child(axis.node, "title").and_then(|its| Some((its, self::told(child(its, "tx")?))));
-            let unit = at(axis.node, &["dispUnits", "dispUnitsLbl"]).zip(unit_of(Some(axis.node)));
-            let unit = unit.map(|(its, (_, name))| (its, child(its, "tx").map_or(name, self::told)));
-            for (title, said) in [title, unit].into_iter().flatten() {
+            for (title, said) in [title, unit_told(axis.node)].into_iter().flatten() {
                 if said.trim().is_empty() {
                     continue;
                 }
@@ -1970,7 +1752,7 @@ impl Canvas<'_> {
             let of_numbers = child(series.node, "xVal").and_then(kept).and_then(|its| its.1);
             // A point by two numbers is called by the first of them.
             let name = |at: usize| match (&on.along.scale, along.get(at)) {
-                (Some(_), Some(Some(its))) => written(*its, of_numbers.unwrap_or("General")),
+                (Some(_), Some(Some(its))) => written(*its, plot.later, of_numbers.unwrap_or("General")),
                 _ => on.names.get(at).cloned().unwrap_or_default(),
             };
             let spot = |at: usize| {
@@ -2026,61 +1808,6 @@ impl Canvas<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_number_is_written_as_the_cells_of_a_table_show_it() {
-        for (value, format, its) in [
-            (0.1 + 0.2, "General", "0.3"),
-            (1_234_567., "General", "1234567"),
-            (1_234_567., "#,##0", "1,234,567"),
-            (0.256, "0.0%", "25.6%"),
-            (46_357., "yyyy/m/d", "2026/12/1"),
-            (45_351., "m\"月\"d\"日\"(aaa)", "2月29日(木)"),
-            (45_352., "[$-409]mmm\\-yy;@", "Mar-24"),
-            (46_357., "[$-411]ggge\"年\"m\"月\"d\"日\"", "2026年12月1日"),
-            (46_357.375, "yyyy/m/d h:mm", "2026/12/1 9:00"),
-            (46_357.375, "m/d hh\"時\"", "12/1 09時"),
-            (0.75, "h:mm", "18:00"),
-            (0.75, "h:mm AM/PM", "6:00 PM"),
-            // A minute that is not over is not told, but one that is only just is.
-            (35_970. / 86_400., "h:mm", "9:59"),
-            (8. / 24. + 5. / 1440., "h:mm", "8:05"),
-            (1.5, "h:mm:ss", "12:00:00"),
-            (1.5, "[h]:mm:ss", "36:00:00"),
-            (225. / 86_400., "mm:ss", "03:45"),
-            (0.0625, "[m]", "90"),
-            (225.46 / 86_400., "mm:ss.0", "03:45.5"),
-            (5., ";;;", ""),
-            (5., "[$¥-ja-JP]#,##0", "¥5"),
-            (-0.256, "[Color10]0.0%;[Red]\"▲\"0.0%", "▲25.6%"),
-            (1_234_567., "[>=1000000]0.0,,\"M\";[>=1000]0.0,\"K\";0", "1.2M"),
-            (1_500., "[>=1000000]0.0,,\"M\";[>=1000]0.0,\"K\";0", "1.5K"),
-            (-12., "[>=1000000]0.0,,\"M\";[>=1000]0.0,\"K\";0", "-12"),
-            (1_234_567., "#,##0.0,,\"M\"", "1.2M"),
-            (-1_234_567., "0.00,\"K\";-0.0,\"K\"", "-1234.6K"),
-            (12_345_678_901., "General", "12345678901"),
-            (1_234_567., "#,0", "1,234,567"),
-            (0.256, ".0%", "25.6%"),
-            (0.125, "0%", "13%"),
-            (0.285, "0%", "29%"),
-            (1.15, "0.0", "1.2"),
-            (2.5, "0", "3"),
-            (9.96, "0.0", "10.0"),
-            (1_234_567., "0.00E+00", "1.23E+06"),
-            (930., "0\"時\"00\"分\"", "9時30分"),
-            (46_357., "m/d/yyyy", "2026/12/1"),
-            (46_357., "[$-F800]dddd\\,\\ mmmm\\ dd\\,\\ yyyy", "2026年12月1日"),
-            (46_357., "aaaa", "火曜日"),
-            (46_357., "e\"年\"", "2026年"),
-            (-1.5, "[h]\"時間\"", "-36時間"),
-            (0., "#,##0;-#,##0;\"-\"", "-"),
-            (-0.1, "[>0]\"▲\"0.0%;\"▼\"0.0%", "▼10.0%"),
-            (25., "General\"件\"", "25件"),
-            (-3., "\\+General;[Red]\"▲\"General", "▲3"),
-        ] {
-            assert_eq!(written(value, format), its, "{value} {format}");
-        }
-    }
 
     #[test]
     fn an_axis_has_a_place_for_all_of_its_values() {

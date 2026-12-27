@@ -2321,7 +2321,6 @@ dependencies = [
  "markdown",
  "notify-rust",
  "objc",
- "oxml-chart",
  "oxml-drawing",
  "oxml-layout",
  "oxml-media",

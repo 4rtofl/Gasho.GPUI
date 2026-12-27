@@ -70,10 +70,8 @@ notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
 # put in between the two (src/ui/file_viewer/powerpoint/pictures.rs).
 oxml-layout = { version = "0.16.0", default-features = false, optional = true }
 oxml-pdf = { version = "0.16.0", optional = true }
-# How a chart writes a number, what a color of a slide is after the changes to it, and how large a picture is, for what is
-# written anew in a PowerPoint file before rpptx has it (src/ui/file_viewer/powerpoint/rewrites.rs): at the versions it
-# brings.
-oxml-chart = { version = "0.16.0", optional = true }
+# What a color of a slide is after the changes to it, and how large a picture is, for what is written anew in a PowerPoint
+# file before rpptx has it (src/ui/file_viewer/powerpoint/rewrites.rs): at the versions it brings.
 oxml-drawing = { version = "0.16.0", optional = true }
 oxml-media = { version = "0.16.0", optional = true }
 # The WebSocket thread waits on its socket and on what is queued to send at once (src/ws/native.rs): the version gpui 0.3.0
@@ -169,7 +167,6 @@ canary = [
     "dep:docboss-model",
     "dep:docxide-pdf",
     "dep:fontdb",
-    "dep:oxml-chart",
     "dep:oxml-drawing",
     "dep:oxml-layout",
     "dep:oxml-media",
