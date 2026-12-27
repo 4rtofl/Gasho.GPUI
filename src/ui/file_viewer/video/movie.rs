@@ -37,7 +37,7 @@ pub(super) struct Sample {
     pub(super) at: f64,
     /// No picture coded after it is shown before this.
     pub(super) settled: f64,
-    /// It needs no other to be decoded.
+    /// It is told to need no other to be decoded.
     pub(super) key: bool,
     /// Which of the ways its track tells it is coded in, from 0.
     pub(super) way: usize,
@@ -75,6 +75,10 @@ pub(super) trait Samples {
     fn go_to(&mut self, track: usize, at: f64) -> Result<(), String>;
     /// None at the end, and where the file is cut.
     fn next(&mut self) -> Option<Sample>;
+    /// The first one of the track it is in, without going there: none where what decodes them has no need of it.
+    fn first(&mut self) -> Option<Sample> {
+        None
+    }
 }
 
 pub(super) trait Decoder {
@@ -285,7 +289,12 @@ impl Pictures {
                     if self.failed > 0 && !sample.key && self.decoder.needs_key() {
                         continue;
                     }
-                    self.decoder.decode(&sample, &mut decoded)
+                    let done = self.decoder.decode(&sample, &mut decoded);
+                    if sample.key && self.decoder.lost() {
+                        self.decode_after_first(&sample, &mut decoded)
+                    } else {
+                        done
+                    }
                 }
                 None => {
                     self.ended = true;
@@ -308,5 +317,15 @@ impl Pictures {
                 .extend(decoded.into_iter().filter(|picture| picture.at >= self.from));
             self.ready.sort_by(|one, other| one.at.total_cmp(&other.at));
         }
+    }
+
+    /// Decodes `sample`, told to need no other, once more, now after the first of its track. It needs some picture before
+    /// it all the same, whatever that shows, where each picture has only a part of it coded anew (x264's `intra-refresh`):
+    /// all of it is as it should be once every part was.
+    fn decode_after_first(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+        if let Some(first) = self.samples.first() {
+            self.decoder.decode(&first, &mut Vec::new())?;
+        }
+        self.decoder.decode(sample, decoded)
     }
 }

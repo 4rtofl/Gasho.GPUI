@@ -916,6 +916,19 @@ impl Glide {
         }
     }
 
+    /// The same, as what is above parts of the transcript takes more room or less: `moved` tells where one scrolled to is
+    /// then.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn moved(self, moved: impl Fn(Pixels) -> Pixels) -> Self {
+        let put = moved(self.put);
+        Self {
+            from: self.from + (put - self.put),
+            to: moved(self.to),
+            put,
+            ..self
+        }
+    }
+
     /// Where it has the transcript at `now`, and whether it goes on after.
     fn at(&self, now: Instant) -> (Pixels, bool) {
         let elapsed = now.saturating_duration_since(self.start);

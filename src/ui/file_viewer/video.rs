@@ -439,12 +439,14 @@ impl VideoPane {
         self.ended = false;
     }
 
-    /// Has the picture it is paused at made again, where it was for less room than there is now.
-    fn look_closer(&mut self) {
+    /// Has the picture it is paused at made again, where it was for less room than there is now: whether it was.
+    fn look_closer(&mut self) -> bool {
         let coarse = (self.shown.as_ref()).is_some_and(|shown| shown.is_coarse(self.within.get()));
-        if coarse && self.go_to.is_none() && self.failed.is_none() && !lock(&self.playback).playing {
+        let closer = coarse && self.go_to.is_none() && self.failed.is_none() && !lock(&self.playback).playing;
+        if closer {
             self.look_there();
         }
+        closer
     }
 
     /// Shows the picture there is to show at `now`, or has the sound wait for it: whether it looks another way.
@@ -908,7 +910,9 @@ impl Root {
         let Some(pane) = self.viewed_video() else {
             return false;
         };
-        pane.look_closer();
+        if pane.look_closer() {
+            pane.ticking = Some(tick(cx));
+        }
         let changed = pane.go_on(now);
         pane.start_work(cx);
         // As it was drawn: the device may have ended since, which is to be drawn too.

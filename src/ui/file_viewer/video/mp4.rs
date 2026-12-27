@@ -720,6 +720,13 @@ impl movie::Samples for Coded {
         listed.next += 1;
         Some(next)
     }
+
+    fn first(&mut self) -> Option<movie::Sample> {
+        let next = std::mem::take(&mut self.tracks[self.track].next);
+        let first = movie::Samples::next(self);
+        self.tracks[self.track].next = next;
+        first
+    }
 }
 
 impl Packets for Coded {

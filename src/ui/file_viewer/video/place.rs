@@ -5,7 +5,7 @@
 //! What is read under a video in the conversation stays where it is as the video takes more room or less: the file it
 //! stays, where it is not played, is not as high as the picture it may have.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -13,6 +13,8 @@ use gpui::{
     AnyElement, App, Bounds, Canvas, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
     Pixels, ScrollHandle, Styled, Window, canvas, px,
 };
+
+use super::super::super::detail::Glide;
 
 /// Where the videos sent together are in the conversation.
 #[derive(Clone, Default)]
@@ -29,37 +31,44 @@ struct Drawn {
 }
 
 impl Places {
-    /// Goes before the box `scroll` scrolls, which it scrolls before what is in it is placed.
-    pub(super) fn hold(&self, scroll: &ScrollHandle) -> Canvas<()> {
+    /// Goes before the box `scroll` scrolls, and `glide` too, after what has it glide: it is scrolled before what is in it
+    /// is placed.
+    pub(super) fn hold(&self, scroll: &ScrollHandle, glide: &Rc<Cell<Option<Glide>>>) -> Canvas<()> {
         {
             let mut drawn = self.0.borrow_mut();
             drawn.scroll = scroll.clone();
             drawn.laid.clear();
         }
-        let places = self.clone();
-        canvas(move |_, window, _| places.scroll(window), |_, (), _, _| {}).absolute()
+        let (places, glide) = (self.clone(), glide.clone());
+        canvas(move |_, window, _| places.scroll(&glide, window), |_, (), _, _| {}).absolute()
     }
 
-    fn scroll(&self, window: &mut Window) {
+    fn scroll(&self, glide: &Cell<Option<Glide>>, window: &mut Window) {
         let Drawn { scroll, laid, last } = &mut *self.0.borrow_mut();
-        let mut offset = scroll.offset();
-        let mut more = Pixels::ZERO;
+        let mut changed = Vec::new();
         for (key, id) in laid.drain(..) {
-            // What is under one whose top is seen goes along with its end.
-            let Some((_, height)) = last.get(&key).filter(|(top, _)| *top + offset.y < Pixels::ZERO) else {
+            let Some((top, height)) = last.remove(&key) else {
                 continue;
             };
-            let by = window.layout_bounds(id).size.height - *height;
+            let more = window.layout_bounds(id).size.height - height;
             // Moved by a part of a pixel, it may be rounded to another height.
-            if by.abs() >= px(1.) {
-                more += by;
+            if more.abs() >= px(1.) {
+                changed.push((top, more));
             }
         }
         last.clear();
-        if more != Pixels::ZERO {
-            offset.y -= more;
-            scroll.set_offset(offset);
+        if changed.is_empty() {
+            return;
         }
+        // What is under one whose top is seen goes along with its end.
+        let moved = |offset: Pixels| {
+            let above = changed.iter().filter(|(top, _)| *top + offset < Pixels::ZERO);
+            offset - above.map(|(_, more)| *more).sum::<Pixels>()
+        };
+        let mut offset = scroll.offset();
+        offset.y = moved(offset.y);
+        scroll.set_offset(offset);
+        glide.set(glide.get().map(|glide| glide.moved(moved)));
     }
 
     /// `child`, which shows the videos sent as `key`.

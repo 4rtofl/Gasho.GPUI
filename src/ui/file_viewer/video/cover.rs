@@ -6,7 +6,9 @@
 //! of it is played there. The videos are read one at a time, each no further than its first picture; one that cannot be
 //! stays the file it was.
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,6 +16,7 @@ use gasho_gpui::attachment::remote_file_name;
 use gasho_gpui::state::{SentFileKind, TranscriptBlock};
 use gpui::{AnyElement, Canvas, Context, ObjectFit, ScrollHandle, SharedString, Task, div, img, prelude::*, px, rgba};
 
+use super::super::super::detail::Glide;
 use super::super::super::focus_ring::FocusRingExt;
 use super::super::super::icons::icon;
 use super::super::super::tab_stops::{BUTTON_KEYS, act};
@@ -25,7 +28,8 @@ use super::Opening;
 use super::place::{Placed, Places};
 use super::reading::{Picture, Why};
 
-/// The box the pictures are made for: the largest they are drawn in, on a screen of two pixels to one.
+/// The box the pictures are made for: a little less than the largest they are drawn in on a screen of two pixels to one,
+/// for one of 1080 lines not to be drawn from all of them on a screen of one to one, where its writing would be rough.
 const WITHIN: (u32, u32) = (960, 540);
 /// The width over the height of a video not read yet.
 const WIDE: f32 = 16. / 9.;
@@ -78,8 +82,8 @@ impl Covers {
 
     /// Goes before the box `scroll` scrolls the conversation in: what is read there stays where it is as a video over it
     /// takes more room or less.
-    pub(in crate::ui) fn hold(&self, scroll: &ScrollHandle) -> Canvas<()> {
-        self.places.hold(scroll)
+    pub(in crate::ui) fn hold(&self, scroll: &ScrollHandle, glide: &Rc<Cell<Option<Glide>>>) -> Canvas<()> {
+        self.places.hold(scroll, glide)
     }
 
     /// `files`, which has the videos sent as `key`.
@@ -132,6 +136,7 @@ impl Root {
             return;
         };
         let covers = &mut detail.file_viewing.covers;
+        let before = covers.covers.len();
         for entry in &detail.transcript.entries {
             for path in entry.blocks.iter().flat_map(shown_videos) {
                 if !covers.covers.contains_key(path) && format_of(path).is_some() {
@@ -140,8 +145,11 @@ impl Root {
                 }
             }
         }
+        let more = covers.covers.len() > before;
         if covers.reading.is_none() && !covers.waiting.is_empty() {
             self.read_next_cover(cx);
+        }
+        if more {
             self.redraw_conversation(cx);
         }
     }
@@ -205,11 +213,7 @@ impl Root {
             covers.waiting.push(path.to_owned());
             return self.read_next_cover(cx);
         }
-        // The file it stays is not as high as it was: the latest entries stay in view when they were.
         covers.covers.insert(path.to_owned(), cover);
-        if detail.near_end() {
-            detail.scroll_to_bottom();
-        }
         self.redraw_conversation(cx);
         self.read_next_cover(cx);
     }
