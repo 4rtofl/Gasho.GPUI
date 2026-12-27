@@ -36,6 +36,7 @@ use gpui::{
 };
 
 use self::formats::{Contents, Format, LARGE_TEXT, is_model, is_text_name, kind};
+use self::model::has_surface;
 use self::model_pane::ModelPane;
 use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
@@ -555,7 +556,7 @@ impl Root {
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
     /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
     /// panel's all the same, which says why it does not show it. A 3D model is the Viewer's also when the panel has its
-    /// text.
+    /// text, and opens over one with a surface in it.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -577,8 +578,10 @@ impl Root {
         if matches!(asked, Some(PanelFileAt::Checking { .. } | PanelFileAt::Readable)) {
             return;
         }
+        // Over a text with no surface in it, the Viewer would only say so.
+        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
         let checking = PanelFileAt::Checking {
-            opens: asked == Some(PanelFileAt::Asked),
+            opens: asked == Some(PanelFileAt::Asked) && text.is_none_or(|text| has_surface(path, text)),
         };
         self.set_panel_file(Some((path, checking)));
         let path = path.to_owned();

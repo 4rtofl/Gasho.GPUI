@@ -15,7 +15,8 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::{
-    BROKEN, Hides, Look, MOST, Model, PART, Paint, Picture, Pixels, Read, Shape, TOO_FINE, UNPAINTED, WHITE, Wrap, unit,
+    BROKEN, Hides, Look, MOST, Model, PART, Paint, Part, Picture, Pixels, Read, Shape, TOO_FINE, UNPAINTED, WHITE,
+    Wrap, unit,
 };
 
 /// The extensions read, and those that change nothing of the shape and its colors. A file that needs another is refused.
@@ -34,6 +35,8 @@ const KNOWN_MATERIALS: &str = "KHR_materials_";
 const MANY_OF_ONE: &str = "EXT_mesh_gpu_instancing";
 /// How much is seen through what all of the light goes through: what is left is what glass shows of itself.
 const CLEAR: f64 = 0.75;
+/// How light each channel of a color is that is hardly told from the box of the light theme.
+const PALE: f32 = 0.9;
 /// The most pixels of a picture that are read, of a larger one those at even steps: beside it, as it is in the file, there
 /// is no room for as many more.
 const MOST_PIXELS: usize = 1 << 25;
@@ -494,6 +497,19 @@ pub(super) fn read(bytes: &[u8]) -> Read<Model> {
     }
     let mut model = shape.finish(true, false)?;
     glb.paste(&images, &mut model);
+    // White all over and changed by no light, as where its pictures cannot be read, it would tell no form, and not be
+    // seen on the box of the light theme: it is lit as any other.
+    let blank = |part: &Part| {
+        let picture = part.paint.picture.map(|at| &model.pictures[at].whole.colors);
+        part.paint.unlit
+            && part.paint.color[..3].iter().all(|&channel| channel > PALE)
+            && picture.is_none_or(|colors| colors.iter().all(|color| *color == WHITE))
+    };
+    if model.colors.is_empty() && model.parts.iter().all(blank) {
+        for part in &mut model.parts {
+            part.paint.unlit = false;
+        }
+    }
     Ok(model)
 }
 

@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use super::formats::Contents;
+use super::formats::{Contents, extension};
 
 /// The most a model takes, in bytes: written as base64, what is taken of the answer of the process that reads it, 64 MiB
 /// (`reader.rs`), less a little. A million triangles fit, also when no two have a corner in common.
@@ -339,6 +339,19 @@ fn lines(text: &[u8]) -> impl Iterator<Item = impl Iterator<Item = &[u8]>> {
     unmarked(text)
         .split(|&byte| byte == b'\n' || byte == b'\r')
         .map(|line| line.split(u8::is_ascii_whitespace).filter(|word| !word.is_empty()))
+}
+
+/// Whether `text`, of the file called `name`, has a surface to show: a face of an obj, or a triangle of an stl. That of a
+/// glb has none.
+pub(super) fn has_surface(name: &str, text: &str) -> bool {
+    let faces = extension(name).is_some_and(|extension| extension.eq_ignore_ascii_case("obj"));
+    lines(text.as_bytes()).any(|mut words| {
+        if faces {
+            matches!(words.next(), Some(b"f"))
+        } else {
+            words.any(|word| word.eq_ignore_ascii_case(b"facet"))
+        }
+    })
 }
 
 /// The next three words of a line, as numbers.
