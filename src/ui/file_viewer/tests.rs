@@ -317,6 +317,15 @@ fn a_file_larger_than_its_format_reads_is_told_the_format_s_own_limit() {
     }
 }
 
+// The panel shows it, as it does a text of any other name.
+#[test]
+fn a_text_that_tells_of_pdfs_is_a_pdf_by_its_name_alone() {
+    for (name, is_one) in [("a.pdf", true), ("a.doc", false), ("a.docx", false), ("a.txt", false)] {
+        let format = Format::of(name).unwrap();
+        assert_eq!(format.is_in("PDF は %PDF-1.7 で始まる"), is_one, "{name}");
+    }
+}
+
 #[test]
 fn a_text_is_told_by_its_bytes_and_any_other_file_is_not_read_as_one() {
     let Reads::Whole(read) = Format::by_id("text").unwrap().reads else {
@@ -405,7 +414,7 @@ fn a_doc_has_its_numbers_its_ruby_its_symbols_and_its_pages_as_word_shows_them()
             "2.二つめ",
             "イ-1その下",
             "漢字(かんじ)を読む",
-            "済み",
+            "済み✓",
             "105H2消した",
             "次のページ",
             "章",
@@ -414,7 +423,6 @@ fn a_doc_has_its_numbers_its_ruby_its_symbols_and_its_pages_as_word_shows_them()
     );
     let said = |text: &str| format!("</w:rPr>{}{text}</w:t>", super::doc::TEXT);
     for part in [
-        r#"<w:sym w:font="Wingdings" w:char="F0FC"/>"#,
         &format!(r#"<w:vertAlign w:val="superscript"/>{}"#, said("5")),
         &format!(r#"<w:vertAlign w:val="subscript"/>{}"#, said("2")),
     ] {
@@ -436,11 +444,13 @@ fn a_doc_has_its_numbers_its_ruby_its_symbols_and_its_pages_as_word_shows_them()
 /// What Word writes in a doc and LibreOffice, which wrote those of `tests/fixtures/word`, does not.
 mod doc {
     use docboss_model::{
-        Block, Break, Document, Drawing, Field, GroupMember, Inline, Paragraph, Revision, RevisionKind, Run,
-        RunContent, RunProperties, Section, SectionBreak, Table, TableCell, TableRow,
+        AbstractNumbering, Block, Break, Document, Drawing, Field, GroupMember, Inline, Level, Media, NumberFormat,
+        NumberingInstance, NumberingRef, Paragraph, Revision, RevisionKind, Run, RunContent, RunProperties, Section,
+        SectionBreak, Table, TableCell, TableRow,
     };
 
     use super::super::doc::body;
+    use super::super::word;
     use super::said;
 
     fn run(content: RunContent) -> Inline {
@@ -470,6 +480,48 @@ mod doc {
             section.blocks = blocks;
             document.sections.push(section);
         }
+        body(&document)
+    }
+
+    /// The level `level` of a list, with `text` before each of its paragraphs: the number, in the format `format`, where
+    /// it has `%1` for the first level.
+    fn level(level: u8, format: NumberFormat, text: &str) -> Level {
+        Level {
+            level,
+            format,
+            text: text.into(),
+            ..Level::default()
+        }
+    }
+
+    /// The paragraph `said`, at the level `level` of the list as `num_id` has it.
+    fn item(num_id: i64, level: u8, said: &str) -> Paragraph {
+        let mut item = Paragraph {
+            inlines: vec![text(said)],
+            ..Paragraph::default()
+        };
+        item.properties.numbering = Some(NumberingRef { num_id, level });
+        item
+    }
+
+    /// The list, as the paragraphs refer to it by `num_id`.
+    fn instance(num_id: i64) -> NumberingInstance {
+        NumberingInstance {
+            num_id,
+            abstract_id: 7,
+            ..NumberingInstance::default()
+        }
+    }
+
+    /// The body of a doc of `items`, with a list of these levels.
+    fn listed(levels: Vec<Level>, instances: Vec<NumberingInstance>, items: Vec<Paragraph>) -> String {
+        let mut document = Document::default();
+        document.numbering.abstracts = vec![AbstractNumbering { id: 7, levels }];
+        document.numbering.instances = instances;
+        document.sections.push(Section {
+            blocks: items.into_iter().map(Block::Paragraph).collect(),
+            ..Section::default()
+        });
         body(&document)
     }
 
@@ -523,9 +575,14 @@ mod doc {
             (r"eq \o\ac(○,印)", "印"),
             (r"EQ \f(1,2)", "1/2"),
             (r"EQ \o\ac(□,\f(a\,b,c))", "a,b/c"),
+            // Two rows of characters in one line.
+            (r"EQ \o(\s\up 8(株式),\s\do 3(会社))", "株式会社"),
+            (" MACROBUTTON NoMacro [ここをクリック] ", "[ここをクリック]"),
+            ("GOTOBUTTON 図1 図 1 を見る", "図 1 を見る"),
             // None that is drawn.
             (" PAGE ", ""),
             ("EQUAL(1)", ""),
+            (" MACROBUTTON NoMacro", ""),
             ("", ""),
             // Of a broken file.
             (r"EQ \o\ad(\s\up 9(とう", "とう"),
@@ -544,6 +601,164 @@ mod doc {
             result: Vec::new(),
         });
         body_of(vec![vec![paragraph(vec![field])]]);
+    }
+
+    #[test]
+    fn a_list_starts_again_where_the_doc_starts_it() {
+        let again = NumberingInstance {
+            start_overrides: vec![(0, 1)],
+            ..instance(2)
+        };
+        let mut own = level(0, NumberFormat::Decimal, "(%1)");
+        own.start = 5;
+        // With a level of its own, the start is in that.
+        let changed = NumberingInstance {
+            start_overrides: vec![(0, 1)],
+            level_overrides: vec![own],
+            ..instance(3)
+        };
+        let body = listed(
+            vec![level(0, NumberFormat::Decimal, "%1.")],
+            vec![instance(1), again, changed],
+            vec![
+                item(1, 0, "起票"),
+                item(1, 0, "実装"),
+                item(2, 0, "確認"),
+                item(2, 0, "公開"),
+                item(1, 0, "続き"),
+                item(3, 0, "付録"),
+                item(3, 0, "索引"),
+            ],
+        );
+        assert_eq!(
+            said(&body),
+            ["1.起票", "2.実装", "1.確認", "2.公開", "3.続き", "(5)付録", "(6)索引"]
+        );
+    }
+
+    #[test]
+    fn a_number_goes_on_under_the_next_heading_where_the_doc_has_it_go_on() {
+        let mut article = level(1, NumberFormat::Decimal, "第%2条");
+        article.restart_after = Some(0);
+        // Not after an article, but after a chapter.
+        let mut note = level(3, NumberFormat::Decimal, "注%4");
+        note.restart_after = Some(1);
+        let levels = vec![
+            level(0, NumberFormat::Decimal, "第%1章"),
+            article,
+            level(2, NumberFormat::Decimal, "%3"),
+            note,
+        ];
+        let items = [0, 1, 2, 2, 3, 1, 2, 3, 0, 1, 2, 3].map(|level| item(1, level, "。"));
+        assert_eq!(
+            said(&listed(levels, vec![instance(1)], items.into())),
+            [
+                "第1章。",
+                "第1条。",
+                "1。",
+                "2。",
+                "注1。",
+                "第2条。",
+                "1。",
+                "注2。",
+                "第2章。",
+                "第3条。",
+                "1。",
+                "注1。"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_number_looks_as_the_text_after_it() {
+        let mut small = level(1, NumberFormat::Decimal, "%2)");
+        small.run.size = Some(18);
+        let items = [0, 1].map(|level| {
+            let mut heading = item(1, level, "概要");
+            heading.mark.bold = Some(true);
+            heading.mark.size = Some(32);
+            heading
+        });
+        let body = listed(
+            vec![level(0, NumberFormat::Decimal, "%1."), small],
+            vec![instance(1)],
+            items.into(),
+        );
+        for number in [
+            r#"<w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">1.</w:t>"#,
+            r#"<w:rPr><w:b/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">1)</w:t>"#,
+        ] {
+            assert!(body.contains(number), "{number} in {body}");
+        }
+    }
+
+    // Not every machine has the fonts of symbols.
+    #[test]
+    fn a_symbol_and_a_bullet_are_characters_that_other_fonts_have() {
+        for (font, character, drawn) in [
+            ("Wingdings", 0xF0FC, "✓"),
+            ("Wingdings", 0xF0E0, "→"),
+            ("Wingdings", 0xF083, "③"),
+            ("Symbol", 0xF061, "α"),
+            ("Symbol", 0xF0A3, "≤"),
+        ] {
+            let symbol = RunContent::Symbol {
+                font: Some(font.into()),
+                char: character,
+            };
+            let body = body_of(vec![vec![paragraph(vec![run(symbol)])]]);
+            assert_eq!(said(&body), [drawn], "{character:X} of {font}");
+        }
+        // The upper part of a tall bracket, and a font whose symbols no other has.
+        for (font, character) in [("Symbol", "F0E9"), ("Webdings", "F061")] {
+            let symbol = RunContent::Symbol {
+                font: Some(font.into()),
+                char: u32::from_str_radix(character, 16).unwrap(),
+            };
+            let body = body_of(vec![vec![paragraph(vec![run(symbol)])]]);
+            assert!(body.contains(&format!(r#"<w:sym w:font="{font}" w:char="{character}"/>"#)));
+        }
+        // As docboss-doc tells them: some it has made characters, whatever the font.
+        for (font, bullet, drawn) in [
+            ("Wingdings", "\u{F06C}", "●"),
+            ("Wingdings", "\u{F06E}", "■"),
+            ("Wingdings", "\u{F075}", "◆"),
+            ("Wingdings", "◦", "□"),
+            ("Wingdings", "▪", "□"),
+            ("Wingdings", "•", "▪"),
+            ("Symbol", "•", "•"),
+            ("Webdings", "\u{F061}", "•"),
+            ("ＭＳ 明朝", "・", "・"),
+        ] {
+            let mut level = level(0, NumberFormat::Bullet, bullet);
+            level.run.fonts.ascii = Some(font.into());
+            let body = listed(vec![level], vec![instance(1)], vec![item(1, 0, "")]);
+            assert_eq!(said(&body), [drawn], "{bullet:?} of {font}");
+        }
+        // No number, but what is written in its place.
+        let body = listed(
+            vec![level(0, NumberFormat::None, "注）")],
+            vec![instance(1)],
+            vec![item(1, 0, "火気厳禁")],
+        );
+        assert_eq!(said(&body), ["注）火気厳禁"]);
+    }
+
+    #[test]
+    fn a_doc_of_pictures_alone_is_said_to_have_no_text() {
+        let mut document = Document::default();
+        document.sections.push(Section::default());
+        assert!(word::body_of(&document).is_ok(), "nothing is in it, as in Word");
+        document.media.push(Media {
+            name: "media/image1.png".into(),
+            content_type: "image/png".into(),
+            data: Vec::new().into(),
+        });
+        let why =
+            "ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。";
+        assert_eq!(word::body_of(&document), Err(why));
+        document.sections[0].blocks = vec![paragraph(vec![text("図 1")])];
+        assert!(word::body_of(&document).is_ok());
     }
 
     #[test]

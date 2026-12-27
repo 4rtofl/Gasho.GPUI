@@ -495,13 +495,20 @@ fn japanese_and_a_table_are_drawn_of_a_docx_and_of_a_doc() {
 fn a_word_file_that_does_not_open_is_told_why() {
     let broken = "ファイルを開けませんでした。Word のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。";
     let empty = "空のファイルです。";
-    let no_text =
-        "ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。";
     let locked = "パスワードが付いているので、開けません。";
+    let word_95 = "ファイルを開けませんでした。Word 95 で作られた日本語などのファイルは、文字を読み取れません。";
     let docx = include_bytes!("fixtures/word/plain.docx");
     let doc = include_bytes!("fixtures/word/plain.doc");
-    let files: [(&str, &[u8], &str); 10] = [
-        ("docx", include_bytes!("fixtures/word/locked.docx"), locked),
+    let locked_docx = include_bytes!("fixtures/word/locked.docx");
+    let at = |part: &[u8]| doc.windows(part.len()).position(|bytes| bytes == part).unwrap();
+    // What tells how the text is written is under a name Word does not look for.
+    let mut without_table = doc.to_vec();
+    without_table[at(b"1\0T\0a\0b\0l\0e\0")] = b'2';
+    // The version of the format, after what tells that it is of Word.
+    let mut of_word_95 = doc.to_vec();
+    of_word_95[at(b"\xEC\xA5\x01\x01") + 2..][..2].copy_from_slice(&[0x68, 0]);
+    let files: [(&str, &[u8], &str); 14] = [
+        ("docx", locked_docx, locked),
         ("doc", include_bytes!("fixtures/word/locked.doc"), locked),
         ("docx", b"", empty),
         ("docx", b"PK\x03\x04\x00\x00", broken),
@@ -511,8 +518,12 @@ fn a_word_file_that_does_not_open_is_told_why() {
         ("doc", docx, broken),
         ("doc", b"", empty),
         ("doc", &doc[..1024], broken),
-        // It ends before its text does, and after what tells that it is of Word.
-        ("doc", &doc[..15_000], no_text),
+        ("doc", locked_docx, locked),
+        // It ends after its text, and before what tells how that is written: a character would come out as two others.
+        ("doc", &doc[..15_000], broken),
+        ("doc", &doc[..18_000], broken),
+        ("doc", &without_table, broken),
+        ("doc", &of_word_95, word_95),
     ];
     for (format, file, why) in files {
         let (drawer, opened) = Drawer::open_as(format, file);
