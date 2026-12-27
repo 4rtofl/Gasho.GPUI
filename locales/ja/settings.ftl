@@ -14,8 +14,9 @@ settings-display-words = 会話の文字の大きさ 見本 標準に戻す
 
 settings-theme = テーマ
 settings-theme-description = 画面全体の配色です。選ぶまでは、有効にしているテーマのプラグインの配色になります。この端末だけの設定です。
-# Gasho's own theme. The others go by their names, the same in every language.
+# Gasho's own themes. The others go by their names, the same in every language.
 settings-theme-gasho = Gasho（標準）
+settings-theme-light = ライト
 settings-theme-not-saved = テーマを保存できませんでした。{ $error }
 # What 「設定を探す」 finds 「表示」 by where it has 「テーマ」, besides the themes' names, never shown.
 settings-theme-words = テーマ 配色

@@ -104,6 +104,9 @@ fn pairs_connects_and_logs_out() {
             session_header_hidden: true,
             ctrl_enter_send: true,
             language: Some("en".into()),
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
         },
@@ -130,6 +133,9 @@ fn pairs_connects_and_logs_out() {
             session_header_hidden: true,
             ctrl_enter_send: true,
             language: Some("en".into()),
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -160,6 +166,9 @@ fn pairs_connects_and_logs_out() {
             session_header_hidden: true,
             ctrl_enter_send: true,
             language: Some("en".into()),
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -218,6 +227,9 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             session_header_hidden: false,
             ctrl_enter_send: false,
             language: None,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: web.url.clone(),
@@ -246,6 +258,9 @@ fn saves_the_hub_gasho_web_names_and_keeps_the_token() {
             session_header_hidden: false,
             ctrl_enter_send: false,
             language: None,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -274,6 +289,9 @@ fn a_revoked_token_is_unauthorized() {
         session_header_hidden: false,
         ctrl_enter_send: false,
         language: None,
+        plugin_kept: Default::default(),
+        #[cfg(feature = "canary")]
+        plugin_views: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: hub.url.clone(),
@@ -309,6 +327,9 @@ fn reconnects_at_another_url_and_saves_it_once_it_answers() {
         session_header_hidden: false,
         ctrl_enter_send: false,
         language: None,
+        plugin_kept: Default::default(),
+        #[cfg(feature = "canary")]
+        plugin_views: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: closed_url(),
@@ -346,6 +367,9 @@ fn logging_out_a_token_the_hub_forgot_forgets_it_too() {
             session_header_hidden: false,
             ctrl_enter_send: false,
             language: None,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: hub.url.clone(),
@@ -376,6 +400,9 @@ fn logging_out_where_nothing_answers_keeps_the_token() {
         session_header_hidden: false,
         ctrl_enter_send: false,
         language: None,
+        plugin_kept: Default::default(),
+        #[cfg(feature = "canary")]
+        plugin_views: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: closed_url(),
@@ -416,6 +443,9 @@ fn logs_out_with_json_and_the_cookie() {
             session_header_hidden: false,
             ctrl_enter_send: false,
             language: None,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
             notify: None,
             panel_flags: Default::default(),
             server: server.url.clone(),

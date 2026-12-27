@@ -384,7 +384,7 @@ fn chat_button(
     let base = match kind {
         Kind::Plain => base.border_color(border()).text_color(FOREGROUND()),
         Kind::Primary => base.text_color(PRIMARY_FG()),
-        Kind::Danger => base.border_color(alpha(RED_500, 0x66)).text_color(DESTRUCTIVE()),
+        Kind::Danger => base.border_color(alpha(RED_500, 0x66)).text_color(DESTRUCTIVE_ON_RED()),
     };
     base.when(!enabled, |b| b.opacity(0.5))
         .hover_now(move |b| match (enabled, kind) {
@@ -794,6 +794,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         layer: None,
         cards: None,
         wide,
+        ends: Default::default(),
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
     detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx).into_any_element()

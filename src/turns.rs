@@ -271,6 +271,12 @@ pub fn skill_line(name: &str, input: &str) -> Option<String> {
     })
 }
 
+/// What a call of the tool `name` that puts a plan forward (ExitPlanMode) says on its line, in place of the tool and of
+/// its input, the JSON of a long Markdown text. None for another tool.
+pub fn plan_line(name: &str) -> Option<&'static str> {
+    (name == "ExitPlanMode").then_some("計画を出した")
+}
+
 /// What the result of a call of [`SKILL_TOOL`] says ("Launching skill: pr-draft"), in words: "pr-draft を始めました"
 /// (`skillResultText`); any other result as it is.
 pub fn skill_result_text(content: &str) -> Cow<'_, str> {
@@ -485,7 +491,8 @@ pub fn pill_label(turns: &[TranscriptTurn], state: TurnState, away: Option<&(Str
     let n = turns.len();
     match state {
         TurnState::Work => return format!("{n} 件目を作業中 · 見る"),
-        TurnState::Wait => return format!("{n} 件目で確認を待っています · 見る"),
+        // What it asks is over the message box, on this page too.
+        TurnState::Wait => return format!("最新（{n} 件目）に戻る"),
         _ => {}
     }
     // It ended since the person left it.
@@ -805,6 +812,11 @@ mod tests {
         let turns = vec![turn(0, "a", "1"), turn(3, "b", "2")];
         assert_eq!(pill_label(&turns, TurnState::Work, None), "2 件目を作業中 · 見る");
         assert_eq!(pill_label(&turns, TurnState::Done, None), "最新（2 件目）に戻る");
+        // What is asked is over the message box on every page: the pill does not say it again.
+        let at_work = ("b".to_owned(), TurnState::Work);
+        for away in [None, Some(&at_work)] {
+            assert_eq!(pill_label(&turns, TurnState::Wait, away), "最新（2 件目）に戻る");
+        }
         let away = ("b".to_owned(), TurnState::Work);
         assert_eq!(pill_label(&turns, TurnState::Done, Some(&away)), "2 件目が完了 · 見る");
         let away = ("a".to_owned(), TurnState::Done);
@@ -859,6 +871,13 @@ mod tests {
         );
         assert_eq!(skill_line(SKILL_TOOL, r#"{"skill":"pdf"}"#).as_deref(), Some("pdf"));
         assert_eq!(skill_line("Bash", r#"{"skill":"pdf"}"#), None);
+    }
+
+    // 4rtofl/Gasho.Epic#1751, 完了の条件 5.
+    #[test]
+    fn a_plan_s_line_says_that_it_was_put_forward() {
+        assert_eq!(plan_line("ExitPlanMode"), Some("計画を出した"));
+        assert_eq!(plan_line("Bash"), None);
     }
 
     #[test]

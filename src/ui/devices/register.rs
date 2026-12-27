@@ -18,8 +18,8 @@ use super::super::{
     dialogs::{Control, Dialog, DialogFocus, pressable_button, secondary},
     icons::icon,
     theme::{
-        FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, SURFACE_RAISED, TwText, alpha,
-        border, command_line, rgb,
+        FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_XL, RED_400, SURFACE_HOVER, TwText,
+        alpha, border, command_line, rgb,
     },
     tooltip,
 };
@@ -273,7 +273,7 @@ fn icon_button(id: &'static str) -> super::super::anim::Hovered<gpui::Stateful<D
         .justify_center()
         .rounded(px(RADIUS_LG))
         .cursor_pointer()
-        .hover_colors(HoverColors::default().bg(alpha(SURFACE_RAISED(), 0), SURFACE_RAISED()))
+        .hover_colors(HoverColors::default().bg(alpha(HIGHLIGHT(), 0), HIGHLIGHT()))
 }
 
 /// The code and the time it has left (gasho-web's `CodeLine`): the code copies with a click, as its button does, which
@@ -374,7 +374,7 @@ fn tabs(at: RegisterTab, focus: &DialogFocus, cx: &Context<Root>) -> Div {
             .justify_center()
             .rounded(px(9.))
             .text_size(px(13.))
-            .text_color(if on { FOREGROUND() } else { MUTED_FG() })
+            .text_color(if on { FOREGROUND() } else { MUTED_ON_GRAY() })
             .when(on, |b| b.bg(SURFACE_HOVER()))
             .cursor_pointer()
             .child(label)
@@ -401,7 +401,7 @@ fn tabs(at: RegisterTab, focus: &DialogFocus, cx: &Context<Root>) -> Div {
         .rounded(px(RADIUS_XL))
         .border_1()
         .border_color(border())
-        .bg(alpha(SURFACE_RAISED(), 0x80))
+        .bg(alpha(HIGHLIGHT(), 0x80))
         .p_1()
         .child(tab(RegisterTab::Browser, "ブラウザ"))
         .child(tab(RegisterTab::Machine, "working server"))

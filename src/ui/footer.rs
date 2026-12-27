@@ -7,7 +7,7 @@
 //! line is a phone's: numbers only, the memory opening the details too. What does not fit its width wraps onto a
 //! second line, which its height keeps out of sight.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER, AMBER_400, RED_400, alpha, rgb};
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, MachineInfo, MachineMemory, MachineUsage, SessionInfo};
 use gasho_gpui::usage::{
     LimitRow, LimitSource, LimitsView, Tone, agy_model_name, antigravity_rows, clamp_percent, codex_plan_name,
@@ -20,7 +20,7 @@ use gpui::{
 };
 
 use super::anim::HoverColorsExt;
-use super::stat_card::CHART_BLUE;
+use super::stat_card::{CHART_AMBER, CHART_BLUE, CHART_RED};
 use super::theme::*;
 use super::tooltip;
 use super::touch::{self, ScrollsDown as _};
@@ -83,11 +83,11 @@ fn tone_bar(tone: Tone) -> gpui::Rgba {
 
 /// The bar of the memory in use, in the colors gasho-web writes for it (`MEMORY_LEVELS`, `memory-meters.tsx`).
 fn memory_bar(tone: Tone) -> gpui::Rgba {
-    rgb(match tone {
-        Tone::Normal => CHART_BLUE,
-        Tone::Warn => 0xf59e0b,
-        Tone::Danger => 0xef4444,
-    })
+    match tone {
+        Tone::Normal => rgb(CHART_BLUE),
+        Tone::Warn => rgb(CHART_AMBER),
+        Tone::Danger => rgb(CHART_RED),
+    }
 }
 
 /// A short bar of a share.
@@ -187,17 +187,17 @@ fn known_usage<'a>(live: &'a Live, machine: &MachineInfo, session: &SessionInfo)
 /// The limits of the session's plan, as the footer and the details show them: of the Claude.ai plan in a session of
 /// Claude Code (`view`), of the plan Codex uses in a session of Codex, and in a session of Antigravity those of its
 /// model's group, as `agy usage` told them of its account (4rtofl/Gasho.Epic#1053).
-struct Limits<'a> {
+pub(super) struct Limits<'a> {
     claude: bool,
     /// When gasho-daemon read Antigravity's, in a session of Antigravity whose account's are read.
     agy_at: Option<f64>,
     known: Option<&'a MachineUsage>,
     view: Option<LimitsView>,
-    rows: Vec<LimitRow>,
+    pub(super) rows: Vec<LimitRow>,
 }
 
 impl<'a> Limits<'a> {
-    fn of(live: &'a Live, machine: &MachineInfo, session: &SessionInfo) -> Self {
+    pub(super) fn of(live: &'a Live, machine: &MachineInfo, session: &SessionInfo) -> Self {
         if reads_agy_usage(machine, session) {
             let known = live
                 .machines

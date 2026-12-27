@@ -45,5 +45,6 @@ settings-text-size-standard 002a7ea5 48123de4
 settings-theme e94d8364 efb52e71
 settings-theme-description 2f9fcb5c c7a68ff2
 settings-theme-gasho a2644bbe 8703c408
+settings-theme-light b1b81744 dbcd5e7b
 settings-theme-not-saved 3cda540a 7087367c
 settings-theme-words 3bb5725b 5fe478cd
