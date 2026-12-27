@@ -124,6 +124,18 @@ test("gasho-gpui-ui-kit draws the dialogs with nothing of the screens", () => {
   }
 });
 
+// 4rtofl/Gasho.GPUI#1002: a list is given its rows and the one highlighted, and tells the app of the keys and presses:
+// the state machine that moves the highlight stays in gasho-gpui-core.
+test("gasho-gpui-ui-kit draws the lists picked from with nothing of the screens", () => {
+  const code = readFileSync(new URL("crates/ui-kit/src/selectable_list.rs", ROOT), "utf8")
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("//"))
+    .join("\n");
+  for (const what of ["gasho_gpui::", "gasho_gpui_core", "Root", "Live", "AppStore", "ClientToHub", "CommandResult"]) {
+    assert.ok(!new RegExp(`\\b${what}`).test(code), `crates/ui-kit/src/selectable_list.rs names ${what}`);
+  }
+});
+
 // Its feature test-support keeps what the tests read of what was drawn, and gives each thread colors of its own.
 test("no build of the app has gasho-gpui-ui-kit's test-support", () => {
   for (const features of [[], ["--features", "canary"]]) {
