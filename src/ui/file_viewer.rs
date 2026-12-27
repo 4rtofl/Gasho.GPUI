@@ -606,7 +606,7 @@ impl Root {
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
                     // The usage details only show, and close as it opens.
                     && this.popover.is_none_or(|popover| popover == Popover::Usage)
-                    && !this.keys_owned_beside_popover()
+                    && !(this.modal_open() || trial::plugin_dialog_open(this) || this.keys_beside_popover())
                     && !cx.has_active_drag()
                     && !this.written_in_bubble(cx)
                     && this

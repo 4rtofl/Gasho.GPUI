@@ -6,7 +6,7 @@
 //! the shell of the session's folder in the side panel, drawn from [`Terminal`]'s screen. Keys go to the shell as they
 //! are typed (IME commits through the platform's input handler); those with ⌘ (the platform key) stay the window's.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{is_light, rgb};
 use std::{cell::Cell, cmp::Ordering, ops::Range, rc::Rc, time::Duration};
 
 use gasho_gpui::{
@@ -16,10 +16,10 @@ use gasho_gpui::{
 };
 use gpui::{
     AnyElement, App, BorderStyle, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, ElementInputHandler,
-    Entity, EntityInputHandler, FocusHandle, FontStyle, FontWeight, Hitbox, HitboxBehavior, KeyDownEvent, Keystroke,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Subscription, Task,
-    TextRun, UTF16Selection, UnderlineStyle, WeakEntity, Window, canvas, div, fill, font, point, prelude::*, px, quad,
-    size, transparent_black,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, FontStyle, FontWeight, Hitbox, HitboxBehavior, KeyDownEvent,
+    Keystroke, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Subscription,
+    Task, TextRun, UTF16Selection, UnderlineStyle, WeakEntity, Window, canvas, div, fill, font, point, prelude::*, px,
+    quad, size, transparent_black,
 };
 use web_time::Instant;
 
@@ -72,7 +72,7 @@ pub(super) struct Panel {
     /// The working server and the session whose folder it is of; none: the session it is beside.
     session: Option<(String, String)>,
     focus: FocusHandle,
-    terminal: Terminal,
+    pub(super) terminal: Terminal,
     /// Drawn once: it opens at the size it is drawn at.
     measured: bool,
     /// Reconnected, and the machines and plugins not known again yet.
@@ -99,6 +99,11 @@ pub(super) struct Panel {
     /// Hides the scrollbar a while after the lines scroll.
     scrollbar_hiding: Option<Task<()>>,
 }
+
+/// The shell of a terminal ended by itself.
+pub(super) struct ShellEnded;
+
+impl EventEmitter<ShellEnded> for Panel {}
 
 /// Where the cells are drawn.
 #[derive(Clone, Copy, Default)]
@@ -174,6 +179,10 @@ impl Panel {
 
     /// Takes gasho-hub's `message` for it ([`Self::takes`]): what to send back.
     fn receive(&mut self, message: HubToClient, cx: &mut Context<Self>) -> Vec<ClientToHub> {
+        // With an error, it is the connection that ended, or the working server's.
+        if matches!(message, HubToClient::TerminalExit { error: None, .. }) {
+            cx.emit(ShellEnded);
+        }
         let replies = self.terminal.receive(message);
         cx.notify();
         self.blink_again(cx);
@@ -515,7 +524,7 @@ impl Root {
         panel.update(cx, |panel, cx| panel.asked(request, failed, cx));
     }
 
-    fn send_terminal(&self, message: &ClientToHub) -> Result<(), gasho_gpui::hub::Error> {
+    pub(super) fn send_terminal(&self, message: &ClientToHub) -> Result<(), gasho_gpui::hub::Error> {
         if let Screen::Connected(live) = &self.screen
             && matches!(live.link, Link::Online)
         {
@@ -631,6 +640,7 @@ pub(super) fn heading(root: &Root, cx: &Context<Root>) -> Heading {
             .map(IntoElement::into_any_element)
             .into_iter()
             .collect(),
+        own: None,
     }
 }
 
@@ -648,6 +658,16 @@ pub(super) fn render(root: &Root, alone: bool, cx: &Context<Root>) -> AnyElement
         // The panel's body (`px-4 py-4`).
         .child(div().flex().flex_col().flex_1().min_h_0().p_4().child(panel.clone()))
         .into_any_element()
+}
+
+/// The colors of what is said over the terminal: of how its shell ended, and of its opening.
+/// In Light, whose grays are for a pale ground, they are Gasho's own.
+fn over_colors() -> (gpui::Rgba, gpui::Rgba) {
+    if is_light() {
+        (rgb(0xf5f5f5), rgb(0xa1a1a1))
+    } else {
+        (NEUTRAL_100(), NEUTRAL_400())
+    }
 }
 
 /// The terminal in its frame, as gasho-web's `Terminal`: a problem hides the terminal and says why; the shell's end, or
@@ -750,7 +770,7 @@ impl Render for Panel {
                                 .py_2()
                                 .bg(alpha(0x000000, 0xbf))
                                 .tw_text_xs()
-                                .text_color(NEUTRAL_100())
+                                .text_color(over_colors().0)
                                 .child(said)
                                 .when(ended, |b| b.child(retry_button(cx))),
                         )
@@ -765,7 +785,7 @@ impl Render for Panel {
                                 .px_3()
                                 .py_2()
                                 .tw_text_xs()
-                                .text_color(NEUTRAL_400())
+                                .text_color(over_colors().1)
                                 .child("開いています…"),
                         )
                     }),
@@ -1670,6 +1690,43 @@ mod tests {
         root.read_with(cx, |root, cx| {
             assert_eq!(root.terminal.as_ref().unwrap().read(cx).terminal.size(), fitted);
         });
+    }
+
+    /// Each run of the terminal's text, with its color and its ground's.
+    #[cfg(feature = "canary")]
+    fn colored(root: &Entity<Root>, cx: &VisualTestContext) -> Vec<(String, u32, u32)> {
+        root.read_with(cx, |root, cx| {
+            let panel = root.terminal.as_ref().unwrap().read(cx);
+            let screen = panel.terminal.screen();
+            super::screen_spans(screen, Bounds::default(), size(px(8.), px(16.)))
+                .into_iter()
+                .map(|span| (span.text.to_string(), span.style.fg, span.style.bg))
+                .collect()
+        })
+    }
+
+    /// Light (theme-setting) leaves the terminal dark, and what is laid over it in the colors of the dark theme.
+    #[cfg(feature = "canary")]
+    #[gpui::test]
+    fn the_terminal_is_as_dark_in_light(app: &mut TestAppContext) {
+        use super::super::theme::{self, builtin::BuiltinTheme};
+
+        let (root, cx) = terminal_window(app, "plain\x1b[31mred\x1b[7mon red\x1b[0m");
+        let dark = colored(&root, cx);
+        assert_eq!(
+            dark,
+            [
+                ("plain".to_owned(), 0xe6e6e6, 0x16171b),
+                ("red".to_owned(), 0xf0716b, 0x16171b),
+                ("on red".to_owned(), 0x16171b, 0xf0716b),
+            ]
+        );
+        let said = super::over_colors();
+        cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        drawn(&root, cx);
+        assert_eq!(theme::BACKGROUND(), theme::rgb(0xffffff));
+        assert_eq!(colored(&root, cx), dark);
+        assert_eq!(super::over_colors(), said);
     }
 
     // FitAddon's `proposeDimensions`, from the width and height in whole pixels: 2 columns and a row at least.
