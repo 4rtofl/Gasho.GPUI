@@ -195,6 +195,12 @@ impl Root {
         }
     }
 
+    /// Whether the key of `event`, which is not to come to [`Root::plugin_key_down`], was held down since before.
+    pub(in crate::ui) fn key_held_on(&self, event: &KeyDownEvent) -> bool {
+        let key = key_name(&event.keystroke.key, event.keystroke.key_char.as_deref());
+        (self.plugin_views()).map_or(event.is_held, |views| views.down.goes_down(&key, event))
+    }
+
     pub(in crate::ui) fn plugin_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(views) = self.plugin_views() else { return };
         if !REPEATS_UNSAID {
