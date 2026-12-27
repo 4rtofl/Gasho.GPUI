@@ -37,8 +37,9 @@ pub(in crate::ui) struct Covers {
     covers: HashMap<String, Cover>,
     /// Those to be read, the last first: the conversation is at its end.
     waiting: Vec<String>,
-    /// The one being read.
+    /// The one being read, and whether it is to be read once more where that fails: there is another connection since.
     reading: Option<(String, Task<()>)>,
+    again: bool,
     /// Set as the session closes, and as the one being read is sent again, to stop what reads it; it also tells what
     /// was read for these from what was for another session's.
     pub(super) stop: Arc<AtomicBool>,
@@ -67,6 +68,7 @@ impl Covers {
     /// Those that could not be read because gasho-hub or the working server was away are read again, once asked for.
     pub(in crate::ui) fn forget_failed(&mut self) {
         self.covers.retain(|_, cover| !matches!(cover, Cover::Failed));
+        self.again = self.reading.is_some();
     }
 
     /// Those asked for already of the videos `block` sends.
@@ -182,6 +184,10 @@ impl Root {
         let covers = &mut detail.file_viewing.covers;
         if !Arc::ptr_eq(&covers.stop, stop) {
             return;
+        }
+        if std::mem::take(&mut covers.again) && matches!(cover, Cover::Failed) {
+            covers.waiting.push(path.to_owned());
+            return self.read_next_cover(cx);
         }
         // It is not as high as its picture, or as the file it stays: the latest entries stay in view when they were.
         covers.covers.insert(path.to_owned(), cover);

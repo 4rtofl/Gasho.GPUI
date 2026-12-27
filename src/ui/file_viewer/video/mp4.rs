@@ -417,6 +417,16 @@ impl Listed {
             .unwrap_or(0)
     }
 
+    /// When the first of what `part` has starts in the video, and the last ends.
+    fn span(&self, part: &Part) -> [f64; 2] {
+        [self.first, self.last].map(|at| (at + part.late).clamp(part.start, part.end))
+    }
+
+    fn is_empty(&self, part: &Part) -> bool {
+        let [start, end] = self.span(part);
+        end <= start
+    }
+
     /// Which of the ways of all the tracks `sample` is coded in.
     fn way(&self, sample: &re_mp4::Sample) -> usize {
         self.before + (sample.id as usize).min(self.ways.len() - 1)
@@ -439,21 +449,20 @@ struct Coded {
 impl Coded {
     /// What `track` has, and those of `others` that are not shown or heard with it, as one in another language is.
     fn of<'a>(track: &'a Track, others: impl Iterator<Item = &'a Track>, mp4: &Mp4, file: &File) -> Self {
-        let alone = |track| {
-            let (listed, parts) = Listed::of(track, mp4, file);
-            Self {
-                file: file.clone(),
-                tracks: vec![listed],
-                parts,
-                part: 0,
-                track: 0,
-            }
+        let (listed, parts) = Listed::of(track, mp4, file);
+        let mut coded = Self {
+            file: file.clone(),
+            tracks: vec![listed],
+            parts,
+            part: 0,
+            track: 0,
         };
-        let mut coded = alone(track);
         for other in others.filter(|other| other.track_id != track.track_id) {
-            let other = alone(other);
-            if !coded.is_with(&other) {
-                coded.join(other);
+            let (listed, mut parts) = Listed::of(other, mp4, file);
+            // One that ended before where the video was cut from has nothing in it.
+            parts.retain(|part| !listed.is_empty(part));
+            if !parts.is_empty() && !coded.is_with(&listed, &parts) {
+                coded.join(listed, parts);
             }
         }
         coded
@@ -461,36 +470,30 @@ impl Coded {
 
     /// When the first of what `part` has starts in the video, and the last ends.
     fn span(&self, part: &Part) -> [f64; 2] {
-        let listed = &self.tracks[part.track];
-        [listed.first, listed.last].map(|at| (at + part.late).clamp(part.start, part.end))
+        self.tracks[part.track].span(part)
     }
 
-    /// Whether any of `other` is shown or heard while any of these is.
-    fn is_with(&self, other: &Self) -> bool {
+    /// Whether any of `parts`, which are of the track `other`, is shown or heard while any of these is.
+    fn is_with(&self, other: &Listed, parts: &[Part]) -> bool {
         self.parts.iter().any(|part| {
             let [start, end] = self.span(part);
-            (other.parts.iter()).map(|part| other.span(part)).any(|[starts, ends]| {
+            parts.iter().map(|part| other.span(part)).any(|[starts, ends]| {
                 let shorter = (end - start).min(ends - starts);
                 end.min(ends) - start.max(starts) > TOGETHER.min(shorter / 2.)
             })
         })
     }
 
-    fn join(&mut self, mut other: Self) {
-        for coded in [&mut *self, &mut other] {
-            for i in 0..coded.parts.len() {
-                coded.parts[i].start = coded.span(&coded.parts[i])[0];
-            }
+    /// Adds `parts`, which are of the track `other` and have something in them.
+    fn join(&mut self, mut other: Listed, parts: Vec<Part>) {
+        other.before = self.ways().count();
+        self.parts.retain(|part| !self.tracks[part.track].is_empty(part));
+        let track = self.tracks.len();
+        self.tracks.push(other);
+        self.parts.extend(parts.into_iter().map(|part| Part { track, ..part }));
+        for part in &mut self.parts {
+            part.start = self.tracks[part.track].span(part)[0];
         }
-        let (tracks, ways) = (self.tracks.len(), self.ways().count());
-        self.tracks.extend(other.tracks.into_iter().map(|listed| Listed {
-            before: listed.before + ways,
-            ..listed
-        }));
-        self.parts.extend(other.parts.into_iter().map(|part| Part {
-            track: part.track + tracks,
-            ..part
-        }));
         self.parts.sort_by(|one, other| one.start.total_cmp(&other.start));
         for i in 1..self.parts.len() {
             self.parts[i - 1].end = self.parts[i - 1].end.min(self.parts[i].start);

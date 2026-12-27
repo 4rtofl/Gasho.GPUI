@@ -42,7 +42,7 @@ use self::source::Source;
 use super::super::Root;
 use super::super::focus_ring::kept_down;
 use super::super::tab_stops::Stops;
-use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, RED_400, SURFACE, TwText, alpha, rgb};
+use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, RADIUS_XL, RED_400, SURFACE, TwText, alpha, rgb};
 use super::formats::Format;
 use super::output::Output;
 use super::playback::{Playback, Shared, lock};
@@ -81,6 +81,8 @@ const MOVES: usize = 20;
 const TRIES: usize = 5;
 /// The box its first picture is made for, before the one it is shown in is laid out.
 const WITHIN: (u32, u32) = (1920, 1080);
+/// The round corners of the box it is shown in, within its border: gpui clips what is in it to a rectangle, not to them.
+const CORNER: f32 = RADIUS_XL - 1.;
 
 pub(super) struct VideoPane {
     remote: Arc<Remote>,
@@ -157,8 +159,8 @@ impl Drop for FullScreen {
     }
 }
 
-/// Has `window` be the whole screen as long as that is `wanted`, and puts it back then. Once the person puts it back, the
-/// video goes back in the Viewer.
+/// Has `window` be the whole screen as long as that is `wanted`, and puts it back then. Once the person puts it back, or
+/// has something else open over the Viewer, the video goes back in the Viewer.
 async fn keep_full(
     wanted: Rc<Cell<bool>>,
     mut way: Way,
@@ -168,6 +170,12 @@ async fn keep_full(
 ) {
     loop {
         cx.background_executor().timer(LOOK).await;
+        root.update(cx, |root, cx| {
+            if !root.viewer_shown() {
+                root.leave_viewed_full_screen(cx);
+            }
+        })
+        .ok();
         let Ok(step) = window.update(cx, |_, window, _| {
             let step = way.next(window.is_fullscreen(), wanted.get());
             if step == Step::Turn {
@@ -276,6 +284,8 @@ struct Look {
     still: bool,
     failed: bool,
     mute: bool,
+    /// The picture comes to the corners of the box it is shown in, or nearly.
+    corners: bool,
 }
 
 /// What its process is asked for.
@@ -469,6 +479,7 @@ impl VideoPane {
             still: playing && !self.held.get() && !self.volume_held.get() && now.duration_since(self.touched) >= STILL,
             failed: self.failed.is_some(),
             mute: self.mute.is_some(),
+            corners: (self.shown.as_ref()).is_some_and(|shown| comes_to_corners(shown, self.within.get())),
         };
         let changed = self.drawn.as_ref() != Some(&look);
         self.drawn = Some(look);
@@ -635,6 +646,7 @@ impl VideoPane {
         let press = press.clone();
         let within = self.within.clone();
         let me = cx.weak_entity();
+        let corners = !self.is_full() && self.drawn.as_ref().is_some_and(|look| look.corners);
         div()
             .id("file-viewer-video")
             .debug_selector(|| "file-viewer-video".into())
@@ -643,6 +655,7 @@ impl VideoPane {
             .min_h_0()
             .w_full()
             .bg(rgba(0x000000ff))
+            .when(!self.is_full(), |b| b.rounded_t(px(CORNER)))
             .cursor_pointer()
             .on_click(move |_, window, cx| press(Press::PlayOrPause, window, cx))
             .child(
@@ -669,6 +682,7 @@ impl VideoPane {
                     .inset_0()
                     .size_full()
                     .object_fit(ObjectFit::Contain)
+                    .when(corners, |picture| picture.rounded_t(px(CORNER)))
             }))
             .when(slow, |b| {
                 b.child(
@@ -692,6 +706,15 @@ impl VideoPane {
                 )
             })
     }
+}
+
+/// Whether `picture` comes to the corners of the box `within` it is shown in, or nearly.
+fn comes_to_corners(picture: &Picture, within: (u32, u32)) -> bool {
+    let [across, down] = [within.0, within.1].map(|side| side as f32);
+    let size = picture.image.size(0);
+    let [width, height] = [size.width.0, size.height.0].map(|side| side as f32);
+    let times = (across / width).min(down / height);
+    (across - width * times).max(down - height * times) < 2. * CORNER
 }
 
 /// Why it does not play (`red`), or plays without its sound.
