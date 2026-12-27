@@ -281,8 +281,8 @@ impl Views {
 }
 
 /// The plugin whose detail is over the screen, with the views of its settings in it.
-fn detail_shown(live: &Live) -> Option<&str> {
-    match &live.dialog {
+fn detail_shown<'a>(live: &Live, cx: &'a App) -> Option<&'a str> {
+    match live.dialog(cx) {
         Some(Dialog::PluginDetail(id)) => Some(id),
         _ => None,
     }
@@ -741,7 +741,7 @@ impl Root {
                     .live_mut()
                     .is_some_and(|live| live.plugin_views.get(&instance).is_some())
                 {
-                    let over = self.over_plugin_detail();
+                    let over = self.over_plugin_detail(cx);
                     self.open_dialog(Dialog::PluginButton(PluginButtonAsk { over, ..asked.clone() }), cx);
                 }
             }
@@ -758,18 +758,18 @@ impl Root {
     /// What the view `instance` asked about is gone: so is the question, with no answer.
     fn plugin_question_gone(&mut self, instance: &str, cx: &mut Context<Self>) {
         if let Some(live) = self.live_mut()
-            && matches!(&live.dialog, Some(Dialog::PluginButton(asked)) if asked.instance == instance)
+            && matches!(live.dialog(cx), Some(Dialog::PluginButton(asked)) if asked.instance == instance)
             && !self.back_to_plugin_detail(cx)
             && let Some(live) = self.live_mut()
         {
-            live.dialog = None;
+            live.drop_dialog(cx);
             cx.notify();
         }
     }
 
     /// The person said yes to a `confirm`: the view does what it asked about, if it is still open.
     pub(in crate::ui) fn plugin_button_yes(&mut self, cx: &mut Context<Self>) {
-        let asked = match self.live_mut().and_then(|l| l.dialog.as_ref()) {
+        let asked = match self.live_mut().and_then(|live| live.dialog(cx)) {
             Some(Dialog::PluginButton(asked)) if !asked.is_shut(cx) => asked.clone(),
             _ => return,
         };
@@ -820,7 +820,7 @@ impl Root {
         };
         let instance = instance.as_str();
         let done = view.read(cx).events.done_as(n);
-        self.plugin_event_from_here(instance, n, done);
+        self.plugin_event_from_here(instance, n, done, cx);
         if source == Source::App {
             self.app_part_event(&plugin, instance, n, event, cx);
             return;
@@ -1131,7 +1131,7 @@ impl Root {
     /// ([`PluginView::detail`]) is not under that.
     pub(super) fn is_over_plugin_view(&self, detail: Option<&str>, cx: &App) -> bool {
         let within =
-            detail.is_some() && matches!(&self.screen, Screen::Connected(live) if detail_shown(live) == detail);
+            detail.is_some() && matches!(&self.screen, Screen::Connected(live) if detail_shown(live, cx) == detail);
         if within {
             self.keys_over_dialogs(cx)
         } else {

@@ -111,8 +111,8 @@ pub(super) fn fails(root: &Entity<Root>, wire: &Value, why: &str, cx: &mut Visua
 }
 
 pub(super) fn asks(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.update(cx, |root, _| {
-        matches!(root.live_mut().unwrap().dialog, Some(Dialog::PluginButton(_)))
+    root.update(cx, |root, cx| {
+        matches!(root.live_mut().unwrap().dialog(cx), Some(Dialog::PluginButton(_)))
     })
 }
 

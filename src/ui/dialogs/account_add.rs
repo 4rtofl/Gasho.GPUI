@@ -909,17 +909,27 @@ impl Root {
         }
     }
 
-    fn account_add_mut(&mut self) -> Option<&mut AccountAdd> {
-        match self.live_mut().and_then(|l| l.dialog.as_mut()) {
+    fn account_add<'a>(&self, cx: &'a App) -> Option<&'a AccountAdd> {
+        match &self.overlay.read(cx).dialog {
             Some(Dialog::AccountAdd(d, _)) => Some(d),
             _ => None,
         }
     }
 
+    fn change_account_add<T>(&self, cx: &mut App, change: impl FnOnce(&mut AccountAdd) -> T) -> Option<T> {
+        match &mut self.overlay.as_mut(cx).dialog {
+            Some(Dialog::AccountAdd(d, _)) => Some(change(d)),
+            _ => None,
+        }
+    }
+
     /// The fields the dialog shows, while nothing is open over it.
-    pub(in crate::ui) fn account_add_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+    pub(in crate::ui) fn account_add_fields<'a>(
+        &self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = &'a Entity<TextInput>> + use<'a> {
         let open = match &self.screen {
-            Screen::Connected(live) if self.palette.is_none() => match &live.dialog {
+            Screen::Connected(live) if !self.palette_open(cx) => match live.dialog(cx) {
                 Some(Dialog::AccountAdd(d, fields)) => Some((d.fields(), fields)),
                 _ => None,
             },
@@ -938,7 +948,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let input = &self.accounts.read(cx).add[field];
-        if !self.account_add_fields().any(|shown| shown == input) {
+        if !self.account_add_fields(cx).any(|shown| shown == input) {
             return;
         }
         match (event, field) {
@@ -974,9 +984,9 @@ impl Root {
         cx: &mut Context<Self>,
     ) {
         let sent = self.send_command(message);
-        let Some(d) = self.account_add_mut() else {
+        if self.account_add(cx).is_none() {
             return;
-        };
+        }
         if let Ok(request_id) = &sent {
             let request_id = request_id.clone();
             cx.spawn(async move |this, cx| {
@@ -995,19 +1005,16 @@ impl Root {
             })
             .detach();
         }
-        keep(d, sent.map_err(|e| e.to_string()));
+        self.change_account_add(cx, |d| keep(d, sent.map_err(|e| e.to_string())));
         cx.notify();
     }
 
     pub(in crate::ui) fn start_account_login(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.account_add_mut() else {
+        let Some(d) = self.account_add(cx).filter(|d| d.start_request.is_none() && !d.api()) else {
             return;
         };
-        if d.start_request.is_some() || d.api() {
-            return;
-        }
-        d.start_error = None;
         let (machine, agent) = (d.machine.clone(), d.provider.agent());
+        self.change_account_add(cx, |d| d.start_error = None);
         self.send_for_account_add(
             |request_id| ClientToHub::AccountLoginStart {
                 request_id,
@@ -1025,10 +1032,8 @@ impl Root {
 
     /// The page was opened, or its URL copied, or a code typed.
     pub(in crate::ui) fn account_add_opened(&mut self, cx: &mut Context<Self>) {
-        if let Some(d) = self.account_add_mut()
-            && !d.opened
-        {
-            d.opened = true;
+        if self.account_add(cx).is_some_and(|d| !d.opened) {
+            self.change_account_add(cx, |d| d.opened = true);
             cx.notify();
         }
     }
@@ -1039,7 +1044,7 @@ impl Root {
             return;
         }
         let code = fields.text(AddField::Code, cx);
-        let Some(d) = self.account_add_mut() else {
+        let Some(d) = self.account_add(cx) else {
             return;
         };
         let Some(login) = d.login().map(|l| l.login_id.clone()) else {
@@ -1048,8 +1053,8 @@ impl Root {
         if code.is_empty() || d.code_request.is_some() || d.code_ok {
             return;
         }
-        d.code_error = None;
         let machine = d.machine.clone();
+        self.change_account_add(cx, |d| d.code_error = None);
         self.send_for_account_add(
             |request_id| ClientToHub::AccountLoginCode {
                 request_id,
@@ -1067,11 +1072,12 @@ impl Root {
     }
 
     pub(in crate::ui) fn toggle_api_key(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.account_add_mut() else {
+        let Some(shown) = self.change_account_add(cx, |d| {
+            d.key_shown = !d.key_shown;
+            d.key_shown
+        }) else {
             return;
         };
-        d.key_shown = !d.key_shown;
-        let shown = d.key_shown;
         let key = self.accounts.read(cx).add.key.clone();
         key.update(cx, |field, cx| field.set_masked(!shown, cx));
         cx.notify();
@@ -1084,7 +1090,7 @@ impl Root {
             return;
         }
         let [name, url, model, tokens, key] = AddField::API.map(|field| fields.text(field, cx));
-        let Some(d) = self.account_add_mut() else {
+        let Some(d) = self.account_add(cx) else {
             return;
         };
         if d.busy() || d.added.is_some() {
@@ -1095,13 +1101,13 @@ impl Root {
         let form = match checked {
             Ok(form) => form,
             Err(problem) => {
-                d.api_error = Some(problem);
+                self.change_account_add(cx, |d| d.api_error = Some(problem));
                 cx.notify();
                 return;
             }
         };
-        d.api_error = None;
         let machine = d.machine.clone();
+        self.change_account_add(cx, |d| d.api_error = None);
         let sent = form.clone();
         self.send_for_account_add(
             |request_id| ClientToHub::AccountApiAdd {
@@ -1129,18 +1135,18 @@ impl Root {
         result: &CommandResult,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Screen::Connected(live) = &mut self.screen else {
+        let Screen::Connected(live) = &self.screen else {
             return false;
         };
-        let Some(Dialog::AccountAdd(d, fields)) = &mut live.dialog else {
+        let answered = self.change_account_add(cx, |d| {
+            d.answered(&live.machines.list, request_id, result).then(|| d.api())
+        });
+        let Some(api) = answered.flatten() else {
             return false;
         };
-        let api = d.api();
-        if !d.answered(&live.machines.list, request_id, result) {
-            return false;
-        }
         // An API connection added: its key goes from the field.
         if api && result.ok {
+            let fields = self.accounts.read(cx).add.clone();
             fields.set_text(AddField::Key, "", cx);
         }
         self.account_add_changed(cx);
@@ -1150,22 +1156,22 @@ impl Root {
     /// After the dialog changed: what was added is said under the working server's rows once; an ended login whose
     /// account is not listed yet is waited for a little.
     pub(in crate::ui) fn account_add_changed(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.account_add_mut() else {
+        let Some(d) = self.account_add(cx) else {
             return;
         };
         if let Some(added) = d.added.clone().filter(|_| !d.reported) {
-            d.reported = true;
             let (machine, agent) = (d.machine.clone(), d.provider.agent());
+            self.change_account_add(cx, |d| d.reported = true);
             self.account_added(&machine, agent, &added.name, cx);
         } else if d.finished() && d.added.is_none() && !d.waiting {
-            d.waiting = true;
+            self.change_account_add(cx, |d| d.waiting = true);
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(NAMED_WAIT).await;
                 this.update(cx, |this, cx| {
-                    if let Some(d) = this.account_add_mut() {
+                    this.change_account_add(cx, |d| {
                         d.waited = true;
                         d.settle();
-                    }
+                    });
                     this.account_add_changed(cx);
                     cx.notify();
                 })
@@ -1178,7 +1184,7 @@ impl Root {
 
     /// The dialog closes: a login not done yet is cancelled, and the key goes from its field.
     pub(super) fn account_add_closing(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.account_add_mut() else {
+        let Some(d) = self.account_add(cx) else {
             return;
         };
         let cancel = (!d.finished() && d.added.is_none())

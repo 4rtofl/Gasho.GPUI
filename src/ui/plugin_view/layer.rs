@@ -342,7 +342,7 @@ fn follows_places(placed: Vec<Entity<PluginView>>, cx: &Context<Layer>) -> impl 
                 let root = layer.read(cx).root.upgrade()?;
                 match &root.read(cx).screen {
                     Screen::Connected(live) => {
-                        let detail = live.dialog.as_ref().and_then(detail_in);
+                        let detail = live.dialog(cx).and_then(detail_in);
                         Some((live.plugin_views.placed(detail, cx).cloned()).collect::<Vec<_>>())
                     }
                     _ => None,
@@ -374,7 +374,7 @@ impl Render for Layer {
             };
             let views = &live.plugin_views;
             // Under a question that a button of the settings asks, the detail is there too.
-            let detail = live.dialog.as_ref().and_then(detail_in);
+            let detail = live.dialog(cx).and_then(detail_in);
             (
                 views.all().cloned().collect::<Vec<_>>(),
                 views.placed(detail, cx).cloned().collect::<Vec<_>>(),

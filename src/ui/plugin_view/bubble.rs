@@ -417,8 +417,8 @@ impl Root {
         let Some(open) = &live.plugin_views.bubble.open else {
             return false;
         };
-        if self.modal_open()
-            || self.palette.is_some()
+        if self.modal_open(cx)
+            || self.palette_open(cx)
             || self.menu.is_some()
             || self.popover.is_some()
             || self.sidebar.drawer

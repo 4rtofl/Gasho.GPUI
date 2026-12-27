@@ -52,7 +52,7 @@ fn wheel(cx: &mut VisualTestContext, at: Point<Pixels>, by: f32) {
 fn dialog_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     root.read_with(
         cx,
-        |root, _| matches!(&root.screen, Screen::Connected(live) if live.dialog.is_some()),
+        |root, cx| matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_some()),
     )
 }
 
@@ -238,7 +238,7 @@ fn a_device_s_new_name_is_typed_in_none_of_the_window_s_fields(app: &mut TestApp
     cx.simulate_input("ci");
     cx.run_until_parked();
     let typed = root.read_with(cx, |root, cx| {
-        let mut fields = root.inputs.iter();
+        let mut fields = root.own_fields(cx);
         fields.any(|field| matches!(field.read(cx).text(), "ci" | "beta"))
     });
     assert!(!typed, "the name is not in Root's fields");
@@ -248,8 +248,8 @@ fn a_device_s_new_name_is_typed_in_none_of_the_window_s_fields(app: &mut TestApp
         root.save_device_name(cx);
     });
     // Asked, or already answered that nothing is there to ask.
-    let sent = root.update(cx, |root, _| {
-        root.device_dialog().is_some_and(|d| d.busy || d.error.is_some())
+    let sent = root.update(cx, |root, cx| {
+        root.change_device_dialog(cx, |d| d.busy || d.error.is_some()) == Some(true)
     });
     assert!(sent);
 }
@@ -270,7 +270,7 @@ fn the_keys_of_a_name_being_converted_do_not_reach_the_dialog(app: &mut TestAppC
     cx.simulate_keystrokes("escape");
     assert!(dialog_open(&root, cx), "Esc is the IME's");
     root.update(cx, |root, cx| root.save_device_name(cx));
-    let busy = root.update(cx, |root, _| root.device_dialog().is_some_and(|d| d.busy));
+    let busy = root.update(cx, |root, cx| root.change_device_dialog(cx, |d| d.busy) == Some(true));
     assert!(!busy, "nothing is sent of it");
     cx.update(|window, cx| field.update(cx, |field, cx| field.unmark_text(window, cx)));
     cx.simulate_keystrokes("escape");

@@ -104,8 +104,8 @@ fn pressed_field(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str
     cx.update(|window, cx| {
         let root = root.read(cx);
         let focused = |field: &Entity<TextInput>| field.focus_handle(cx).is_focused(window);
-        let own = root.inputs.iter().any(focused);
-        let mut fields = root.inputs.iter().chain(root.additional_fields(cx));
+        let own = root.own_fields(cx).any(focused);
+        let mut fields = root.own_fields(cx).chain(root.additional_fields(cx));
         let field = fields.find(|field| focused(field)).cloned();
         (field.unwrap_or_else(|| panic!("{selector} takes the focus")), own)
     })

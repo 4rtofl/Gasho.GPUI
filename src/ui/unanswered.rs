@@ -122,7 +122,7 @@ impl Root {
                 }
                 return;
             }
-            Some(LaunchOutcome::NeedsTrust) if !self.dialog_open() => {
+            Some(LaunchOutcome::NeedsTrust) if !self.dialog_open(cx) => {
                 return self.open_failed_launch(launch, None, result.trust_warnings.clone(), cx);
             }
             // Asked over what is being written in the dialog open, it would take its place.
@@ -305,14 +305,14 @@ mod tests {
             assert!(root.launcher(cx).is_some_and(|l| l.busy()), "its own ✕ waits");
 
             root.new_session(LaunchPlacement::Modal, cx);
-            assert!(root.modal_open(), "another form, over it");
+            assert!(root.modal_open(cx), "another form, over it");
             root.close_modal(cx);
             assert!(
                 (root.launcher(cx)).is_some_and(|l| l.busy() && l.placement == LaunchPlacement::Home),
                 "back, still waiting"
             );
             root.open_dialog(Dialog::Repos(Default::default()), cx);
-            assert!(root.modal_open());
+            assert!(root.modal_open(cx));
             root.close_modal(cx);
 
             root.go(Route::Home, cx);
@@ -426,7 +426,7 @@ mod tests {
                 answer(root, &wire, json!({"ok": false, "needsTrust": true}), cx);
                 let asked = root.launcher(cx).is_some_and(|l| l.flow.to_trust().is_some());
                 assert_eq!((asked, root.notice.is_some()), (!dialog, dialog));
-                assert_eq!(matches!(live(root).dialog, Some(Dialog::Repos(_))), dialog);
+                assert_eq!(matches!(live(root).dialog(cx), Some(Dialog::Repos(_))), dialog);
             });
         }
     }
@@ -460,7 +460,7 @@ mod tests {
             root.set_value(LAUNCH_NAME, "書きかけ", cx);
             answer(root, &wire, json!({"ok": true, "sessionId": "s2"}), cx);
             assert_eq!(live(root).route, session("s2"));
-            assert!(root.modal_open(), "the dialog stays over the session");
+            assert!(root.modal_open(cx), "the dialog stays over the session");
             assert_eq!(root.value(LAUNCH_NAME, cx), "書きかけ");
         });
     }

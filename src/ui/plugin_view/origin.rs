@@ -11,7 +11,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use gasho_gpui::plugin_views::{Moves, ScreenAction, Source, ViewFor, ViewKey};
-use gpui::{Context, Entity};
+use gpui::{App, Context, Entity};
 use serde_json::Value;
 
 use super::super::{Live, Root, Route, SidePanel};
@@ -154,14 +154,14 @@ fn key_now(live: &Live, key: &ViewKey) -> ViewKey {
 }
 
 impl Root {
-    fn here(&mut self) -> Option<Here> {
+    fn here(&mut self, cx: &App) -> Option<Here> {
         let (panel, settings) = (self.panel.clone(), self.settings_modal_open());
         let viewing = (self.detail_ref().filter(|detail| detail.viewing())).map(|detail| detail.viewing_now.clone());
         let live = self.live_mut()?;
         Some(Here {
             route: live.route.clone(),
             panel,
-            detail: live.dialog.as_ref().and_then(detail_in).map(str::to_owned),
+            detail: live.dialog(cx).and_then(detail_in).map(str::to_owned),
             settings,
             viewing,
         })
@@ -169,7 +169,7 @@ impl Root {
 
     /// The person did something in `view` just now, which may wait to be sent: this is where they are.
     pub(super) fn plugin_events_done_here(&mut self, view: &Entity<PluginView>, cx: &mut Context<Self>) {
-        let here = self.here();
+        let here = self.here(cx);
         let (instance, pending) = {
             let view = view.read(cx);
             (view.instance.clone(), view.events.pending().collect::<Vec<_>>())
@@ -193,8 +193,8 @@ impl Root {
 
     /// What the person did in the view `instance` is told to its part as the event `n`: which of all that was done there
     /// it is (`done`), or, with none, one done just now.
-    pub(super) fn plugin_event_from_here(&mut self, instance: &str, n: u64, done: Option<u64>) {
-        let now = self.here();
+    pub(super) fn plugin_event_from_here(&mut self, instance: &str, n: u64, done: Option<u64>, cx: &App) {
+        let now = self.here(cx);
         if let (Some(live), Some(now)) = (self.live_mut(), now) {
             let origin = live.plugin_views.origins.of.entry(instance.to_owned()).or_default();
             let then = origin.done.iter().find(|(which, _)| Some(*which) == done);
@@ -244,10 +244,10 @@ impl Root {
                         self.do_on_screen(&from, std::slice::from_ref(asked), cx);
                         continue;
                     };
-                    if self.went_elsewhere(instance, n, moves) {
+                    if self.went_elsewhere(instance, n, moves, cx) {
                         continue;
                     }
-                    let before = self.here();
+                    let before = self.here(cx);
                     // Not one opened since, which the person is at by now.
                     let then = (self.live_mut())
                         .and_then(|live| live.plugin_views.origins.since(instance, n)?.viewing.clone());
@@ -257,7 +257,7 @@ impl Root {
                         root.do_on_screen(&from, std::slice::from_ref(asked), cx);
                     });
                     if let Some(before) = before {
-                        self.went_with(instance, &before);
+                        self.went_with(instance, &before, cx);
                     }
                 }
             }
@@ -291,7 +291,11 @@ impl Root {
     pub(super) fn leave_plugin_detail(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         let leaves_viewer = live.plugin_views.origins.leaves_viewer;
-        let detail = live.dialog.take_if(|dialog| detail_in(dialog).is_some());
+        let detail = live
+            .overlay
+            .as_mut(cx)
+            .dialog
+            .take_if(|dialog| detail_in(dialog).is_some());
         if detail.is_some() {
             cx.notify();
         }
@@ -302,8 +306,8 @@ impl Root {
 
     /// Whether the person went to another place since they did the event `n` in the view `instance` (the last one, with
     /// none).
-    fn went_elsewhere(&mut self, instance: &str, n: Option<u64>, moves: Moves) -> bool {
-        let Some(now) = self.here() else { return true };
+    fn went_elsewhere(&mut self, instance: &str, n: Option<u64>, moves: Moves, cx: &App) -> bool {
+        let Some(now) = self.here(cx) else { return true };
         let Some(live) = self.live_mut() else { return true };
         let views = &live.plugin_views;
         let Some(since) = views.origins.since(instance, n) else {
@@ -317,8 +321,8 @@ impl Root {
     }
 
     /// The plugin itself went elsewhere from `before`: whoever was there goes with it.
-    fn went_with(&mut self, instance: &str, before: &Here) {
-        let Some(now) = self.here() else { return };
+    fn went_with(&mut self, instance: &str, before: &Here, cx: &App) {
+        let Some(now) = self.here(cx) else { return };
         let Some(live) = self.live_mut() else { return };
         let before = by_now(live, before);
         let Some(mut origin) = live.plugin_views.origins.of.remove(instance) else {

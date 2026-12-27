@@ -222,7 +222,7 @@ pub(in crate::ui) fn plugin_page_items(live: &Live) -> Vec<Item> {
 /// The view of the settings of the plugin whose detail is open, after why the sidebar does not show its list of the
 /// sessions.
 pub(in crate::ui) fn plugin_settings(live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
-    let detail = live.dialog.as_ref().and_then(plugin_view::pages::detail_in);
+    let detail = live.dialog(cx).and_then(plugin_view::pages::detail_in);
     let trouble = detail.and_then(|id| plugin_list_trouble(live, id));
     let settings = plugin_view::pages::settings(live, cx);
     let Some(trouble) = trouble else { return settings };
@@ -243,12 +243,15 @@ pub(in crate::ui) fn plugin_settings(live: &Live, cx: &Context<Root>) -> Option<
 }
 
 /// The text fields of [`plugin_settings`].
-pub(in crate::ui) fn plugin_settings_fields(root: &Root) -> impl Iterator<Item = &Entity<TextInput>> {
+pub(in crate::ui) fn plugin_settings_fields<'a>(
+    root: &'a Root,
+    cx: &'a App,
+) -> impl Iterator<Item = &'a Entity<TextInput>> {
     let live = match &root.screen {
         Screen::Connected(live) => Some(live),
         _ => None,
     };
-    (live.into_iter()).flat_map(|live| plugin_view::pages::settings_fields(live))
+    (live.into_iter()).flat_map(|live| plugin_view::pages::settings_fields(live, cx))
 }
 
 /// A worktree has the plugins' tabs: the one open last opens again as the app starts.

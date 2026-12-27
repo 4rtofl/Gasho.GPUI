@@ -2568,10 +2568,10 @@ pub(in crate::ui) mod window {
         let palette = |cx: &mut VisualTestContext| {
             cx.simulate_keystrokes("ctrl-k");
             settle(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.palette.is_some()));
+            assert!(root.read_with(cx, |root, cx| root.palette_open(cx)));
             cx.simulate_keystrokes("ctrl-k");
             settle(&root, cx);
-            assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+            assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)));
             assert!(drawn(cx, "file-viewer"));
         };
         palette(cx);
@@ -2612,7 +2612,7 @@ pub(in crate::ui) mod window {
         let beside = point(palette.left() - px(20.), palette.center().y);
         cx.simulate_click(beside, Modifiers::none());
         settle(&root, cx);
-        assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+        assert!(root.read_with(cx, |root, cx| !root.palette_open(cx)));
         assert_eq!(at(&root, cx), "viewer:close");
         let ringed = cx.update(|window, cx| {
             let focus = window.focused(cx).expect("the button has the focus");
@@ -4942,7 +4942,7 @@ pub(in crate::ui) mod window {
 
         // With the palette over it, it stays where it is.
         scroll(cx, -24. * 50_000.);
-        root.update(cx, |root, _| root.palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
         redraw(&root, cx);
         let place = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| root.viewed_table(cx).unwrap().read(cx).place().1)
@@ -6628,7 +6628,7 @@ pub(in crate::ui) mod window {
                 "sessions": [{"sessionId": "s1", "cwd": folder, "managed": true, "status": "idle", "name": "会話の名前"}]
             }]))
             .expect("a machine");
-            root.palette = Some(0);
+            root.overlay.as_mut(cx).palette = Some(0);
             root.set_value(PALETTE, "会話の名前", cx);
             cx.notify();
         });

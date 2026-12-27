@@ -452,7 +452,7 @@ impl Root {
         }
         let request_id = self.request_id();
         self.sidebar.move_error = None;
-        self.plugin_event_from_here(&request_id, 0, None);
+        self.plugin_event_from_here(&request_id, 0, None, cx);
         let Some(live) = self.live_mut() else { return };
         let Some(plugin) = live.plugin_views.list.of.as_ref().map(|of| of.plugin.clone()) else {
             return;

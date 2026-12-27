@@ -70,7 +70,7 @@ fn focused(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
 }
 
 fn dialog_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-    root.update(cx, |root, _| live(root).dialog.is_some())
+    root.update(cx, |root, cx| live(root).dialog(cx).is_some())
 }
 
 /// c2 made the default, and not answered yet: its row turns.
@@ -311,8 +311,8 @@ fn typed_in_the_dialog(app: &mut TestAppContext, provider: Provider) {
     let (text, own) = cx.update(|window, cx| {
         let root = root.read(cx);
         let focused = |field: &Entity<TextInput>| field.focus_handle(cx).is_focused(window);
-        let own = root.inputs.iter().any(focused);
-        let mut fields = root.inputs.iter().chain(root.additional_fields(cx));
+        let own = root.own_fields(cx).any(focused);
+        let mut fields = root.own_fields(cx).chain(root.additional_fields(cx));
         let field = fields
             .find(|field| focused(field))
             .expect("the first field has the focus");
@@ -363,7 +363,7 @@ fn the_keys_of_a_name_being_converted_do_not_reach_the_dialog(app: &mut TestAppC
     redraw(&root, cx);
     let field = cx.update(|window, cx| {
         let root = root.read(cx);
-        let mut fields = root.inputs.iter().chain(root.additional_fields(cx));
+        let mut fields = root.own_fields(cx).chain(root.additional_fields(cx));
         let field = fields.find(|field| field.focus_handle(cx).is_focused(window));
         field.cloned().expect("the name has the focus as the dialog opens")
     });

@@ -368,7 +368,7 @@ fn a_plugin_s_detail_has_the_view_of_its_settings(app: &mut TestAppContext) {
     // Esc closes the detail, and its view with it.
     cx.simulate_keystrokes("escape");
     redraw(&root, cx);
-    assert!(!root.read_with(cx, |root, _| root.modal_open()));
+    assert!(!root.read_with(cx, |root, cx| root.modal_open(cx)));
     assert_eq!(sent().unwrap()["type"], "plugin.view.close");
 }
 
@@ -400,7 +400,10 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
         cx.simulate_click(at.center(), Modifiers::none());
         redraw(&root, cx);
         redraw(&root, cx);
-        assert!(root.update(cx, |root, _| matches!(live(root).dialog, Some(Dialog::PluginButton(_)))));
+        assert!(root.update(cx, |root, cx| matches!(
+            live(root).dialog(cx),
+            Some(Dialog::PluginButton(_))
+        )));
         assert!(written.drew("本当に消しますか？"));
         assert!(
             cx.debug_bounds("plugin-settings-view").is_some(),
@@ -421,7 +424,7 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
         );
         root.update(
             cx,
-            |root, _| matches!(&live(root).dialog, Some(Dialog::PluginDetail(id)) if id == "kanban"),
+            |root, cx| matches!(live(root).dialog(cx), Some(Dialog::PluginDetail(id)) if id == "kanban"),
         )
     };
     // How many times what the button does was sent, each event answered.
@@ -460,7 +463,7 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
     assert_eq!(cleared(cx), 1);
     cx.simulate_keystrokes("escape");
     redraw(&root, cx);
-    assert!(!root.read_with(cx, |root, _| root.modal_open()));
+    assert!(!root.read_with(cx, |root, cx| root.modal_open(cx)));
     assert_eq!(sent().unwrap()["type"], "plugin.view.close");
 }
 

@@ -259,7 +259,7 @@ impl Root {
         let Screen::Connected(live) = &mut self.screen else {
             return;
         };
-        let picking = matches!(live.dialog, Some(Dialog::Schedule(_)));
+        let picking = matches!(live.dialog(cx), Some(Dialog::Schedule(_)));
         let waiting =
             (live.open_session()).is_some_and(|(machine, session)| of_session(machine, session).any(|m| !m.failed()));
         let Some(detail) = &mut live.detail else {
@@ -670,8 +670,8 @@ mod window_tests {
         // Its own do nothing meanwhile; the other's do.
         click(cx, "scheduled-cancel-k1");
         click(cx, "scheduled-edit-k1");
-        root.read_with(cx, |root, _| {
-            assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog.is_none()));
+        root.read_with(cx, |root, cx| {
+            assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_none()));
         });
         click(cx, "scheduled-cancel-k2");
         let second = next();
@@ -729,7 +729,7 @@ mod window_tests {
     fn open_picker(root: &Entity<Root>, cx: &mut VisualTestContext) -> (i64, i64) {
         cx.update(|window, cx| root.update(cx, |root, cx| root.open_schedule(None, window, cx)));
         cx.run_until_parked();
-        root.update(cx, |root, _| match &live(root).dialog {
+        root.update(cx, |root, cx| match live(root).dialog(cx) {
             Some(Dialog::Schedule(d)) => (d.at, d.now),
             _ => panic!("the picker is open"),
         })
@@ -850,11 +850,11 @@ mod window_tests {
         // The tests' clock moves the timers alone, not `now`: a minute goes by as the times come a minute nearer, which
         // the window is not told.
         let at = at - 60_000;
-        root.update(cx, |root, _| {
+        root.update(cx, |root, cx| {
             root.detail_mut().expect("the session is open").send_at = Some(at);
             let live = live(root);
             live.machines.list = machine(waiting_and_failed(at), json!({}));
-            if let Some(Dialog::Schedule(d)) = &mut live.dialog {
+            if let Some(Dialog::Schedule(d)) = &mut live.overlay.as_mut(cx).dialog {
                 d.at = at;
             }
         });

@@ -944,7 +944,7 @@ pub(in crate::ui) mod tests {
             live(root).machines.list = vec![machine()].into();
             let sent = connect(root, "repo.unregister", cx);
             root.open_repo_unregister("m1", "/app", "app", cx);
-            let Some(Dialog::RepoUnregister(d)) = &live(root).dialog else {
+            let Some(Dialog::RepoUnregister(d)) = live(root).dialog(cx) else {
                 panic!("the dialog opens");
             };
             let plan = (d.plan.staying, d.plan.sessions, d.plan.leaving);
@@ -958,14 +958,14 @@ pub(in crate::ui) mod tests {
             let wire = sent().expect("repo.unregister");
             assert_eq!((&wire["machine"], &wire["path"]), (&json!("m1"), &json!("/app")));
             let request_id = wire["requestId"].as_str().unwrap().to_owned();
-            assert!(live(root).dialog.as_ref().is_some_and(Dialog::busy));
+            assert!(live(root).dialog(cx).is_some_and(Dialog::busy));
             let failed = CommandResult {
                 ok: false,
                 error: Some("外せない理由".into()),
                 ..CommandResult::default()
             };
             root.dialog_result(&request_id, &failed, cx);
-            let Some(Dialog::RepoUnregister(d)) = &live(root).dialog else {
+            let Some(Dialog::RepoUnregister(d)) = live(root).dialog(cx) else {
                 panic!("it stays open");
             };
             assert_eq!(d.error.as_deref(), Some("外せない理由"));
@@ -977,7 +977,7 @@ pub(in crate::ui) mod tests {
                 ..CommandResult::default()
             };
             root.dialog_result(wire["requestId"].as_str().unwrap(), &ok, cx);
-            assert!(live(root).dialog.is_none());
+            assert!(live(root).dialog(cx).is_none());
 
             // Offline, it does not open.
             live(root).machines.list = vec![MachineInfo {
@@ -986,7 +986,7 @@ pub(in crate::ui) mod tests {
             }]
             .into();
             root.open_repo_unregister("m1", "/app", "app", cx);
-            assert!(live(root).dialog.is_none());
+            assert!(live(root).dialog(cx).is_none());
         });
     }
 }

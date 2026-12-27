@@ -8,7 +8,7 @@
 
 use gasho_gpui::{devices_cards, hub::PairingCode, i18n, usage::now_ms};
 use gpui::{
-    AnyElement, ClipboardItem, Context, Div, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, ClipboardItem, Context, Div, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*, px,
 };
 
 use super::super::{
@@ -78,26 +78,23 @@ impl RegisterDialog {
     }
 }
 
-/// Whether the registration is open over `screen`.
-pub(in crate::ui) fn open_in(screen: &Screen) -> bool {
-    matches!(screen, Screen::Connected(live) if open(live).is_some())
-}
-
 /// The registration open over `live`'s screen.
-pub(in crate::ui) fn open(live: &Live) -> Option<&RegisterDialog> {
-    match &live.dialog {
+pub(in crate::ui) fn open<'a>(live: &Live, cx: &'a App) -> Option<&'a RegisterDialog> {
+    match live.dialog(cx) {
         Some(Dialog::DeviceRegister(d)) => Some(d),
         _ => None,
     }
 }
 
 impl Root {
-    fn register_dialog(&mut self) -> Option<&mut RegisterDialog> {
-        match &mut self.screen {
-            Screen::Connected(live) => match &mut live.dialog {
-                Some(Dialog::DeviceRegister(d)) => Some(d),
-                _ => None,
-            },
+    /// Whether the registration is open over the screen.
+    pub(super) fn registering(&self, cx: &App) -> bool {
+        matches!(&self.screen, Screen::Connected(live) if open(live, cx).is_some())
+    }
+
+    fn change_register_dialog<T>(&self, cx: &mut App, change: impl FnOnce(&mut RegisterDialog) -> T) -> Option<T> {
+        match &mut self.overlay.as_mut(cx).dialog {
+            Some(Dialog::DeviceRegister(d)) => Some(change(d)),
             _ => None,
         }
     }
@@ -126,43 +123,36 @@ impl Root {
     /// Issues a code, in place of the one shown (「コードを発行」, 「新しいコードを発行」).
     pub(in crate::ui) fn issue_code(&mut self, cx: &mut Context<Self>) {
         let sent = self.device_request(DeviceRequest::Pairing, cx);
-        if let Some(d) = self.register_dialog() {
+        self.change_register_dialog(cx, |d| {
             d.error = (!sent).then(|| i18n::text("devices-code-failed").into());
-        }
+        });
         cx.notify();
     }
 
     /// What gasho-hub answered to the code asked: shown in the registration, if it is still open.
-    pub(super) fn code_issued(&mut self, result: Result<PairingCode, String>) {
-        if let Some(d) = self.register_dialog() {
-            match result {
-                Ok(code) => {
-                    d.code = Some(code);
-                    d.copied_at = None;
-                }
-                Err(error) => d.error = Some(error.into()),
+    pub(super) fn code_issued(&mut self, result: Result<PairingCode, String>, cx: &mut App) {
+        self.change_register_dialog(cx, |d| match result {
+            Ok(code) => {
+                d.code = Some(code);
+                d.copied_at = None;
             }
-        }
+            Err(error) => d.error = Some(error.into()),
+        });
     }
 
     /// Copies the code, and shows a check on its button a while.
     fn copy_register_code(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.register_dialog() else {
-            return;
-        };
-        let Some(code) = &d.code else {
-            return;
-        };
-        cx.write_to_clipboard(ClipboardItem::new_string(code.code.clone()));
-        d.copied_at = Some(now_ms());
-        cx.notify();
+        let copied = self.change_register_dialog(cx, |d| {
+            d.copied_at = d.code.as_ref().map(|_| now_ms()).or(d.copied_at);
+            d.code.as_ref().map(|code| code.code.clone())
+        });
+        if let Some(code) = copied.flatten() {
+            cx.write_to_clipboard(ClipboardItem::new_string(code));
+        }
     }
 
     fn pick_register_tab(&mut self, tab: RegisterTab, cx: &mut Context<Self>) {
-        if let Some(d) = self.register_dialog().filter(|d| d.tab != tab) {
-            d.tab = tab;
-            cx.notify();
-        }
+        self.change_register_dialog(cx, |d| d.tab = tab);
     }
 }
 

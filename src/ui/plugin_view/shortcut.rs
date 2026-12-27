@@ -296,7 +296,7 @@ impl Root {
         };
         let views = &live.plugin_views;
         if self.types_in_field(window, cx)
-            || self.is_over_plugin_view(detail_shown(live), cx)
+            || self.is_over_plugin_view(detail_shown(live, cx), cx)
             || (self.detail_ref().is_some_and(|detail| detail.viewing()) && !views.dialogs.is_open())
             || self.terminal_focused(window, cx)
             || (views.all()).any(|view| view.read(cx).kept.open.borrow().is_some())
@@ -321,7 +321,7 @@ impl Root {
         };
         let views = &live.plugin_views;
         let mut found = Vec::new();
-        for view in views.placed(detail_shown(live), cx) {
+        for view in views.placed(detail_shown(live, cx), cx) {
             found.extend(view.read(cx).buttons_of(key).into_iter().map(|id| (view.clone(), id)));
         }
         let [(view, id)] = found.as_slice() else { return None };

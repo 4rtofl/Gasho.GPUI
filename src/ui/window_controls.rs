@@ -1319,8 +1319,8 @@ mod window_tests {
         assert!(launch.right() < laid(cx, "window-controls").left(), "{launch:?}");
         assert!(!told::at(cx, at));
         cx.simulate_click(at, Modifiers::none());
-        root.update(cx, |root, _| {
-            assert!(live(root).launcher_at(LaunchPlacement::Home), "pressed");
+        root.update(cx, |root, cx| {
+            assert!(live(root).launcher_at(LaunchPlacement::Home, cx), "pressed");
         });
     }
 
@@ -1397,10 +1397,10 @@ mod window_tests {
         let (root, cx) = window(&mut app, true, 3, 1100.);
         go(&root, cx, Route::Home);
         let at = point(page_left(&root, cx) + px(8.), px(8.));
-        root.update(cx, |root, _| root.palette = Some(0));
+        root.update(cx, |root, cx| root.overlay.as_mut(cx).palette = Some(0));
         redraw(&root, cx);
         assert!(!told::at(cx, at));
-        root.update(cx, |root, _| root.palette = None);
+        root.update(cx, |root, cx| root.drop_palette(cx));
         redraw(&root, cx);
         assert!(told::at(cx, at));
     }

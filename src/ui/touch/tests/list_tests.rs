@@ -178,7 +178,7 @@ fn offered(touch: bool, by: Point<Pixels>) -> SharedString {
             unreachable!("the tests' window is connected")
         };
         live.machines.list = serde_json::from_value(machine).expect("a machine");
-        live.dialog = Some(Dialog::Repos(Repos::default()));
+        live.show_dialog(Dialog::Repos(Repos::default()), cx);
         cx.notify();
     });
     settle(&root, cx);

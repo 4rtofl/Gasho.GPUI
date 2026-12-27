@@ -509,7 +509,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return &[];
         };
-        if self.palette.is_some() || self.dialog_open() || !trial::settings_shown(self) {
+        if self.palette_open(cx) || self.dialog_open(cx) || !trial::settings_shown(self) {
             return &[];
         }
         let settings = self.settings_page(cx);

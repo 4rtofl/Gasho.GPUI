@@ -308,7 +308,8 @@ impl Root {
         level: Option<ScreenLevel>,
         cx: &mut Context<Self>,
     ) {
-        let Some(Dialog::ScreenGrant(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) else {
+        let mut overlay = self.overlay.as_mut(cx);
+        let Some(Dialog::ScreenGrant(d)) = &mut overlay.dialog else {
             return;
         };
         if d.busy.is_some() {
@@ -321,7 +322,6 @@ impl Root {
             d.level = level;
         }
         d.error = None;
-        cx.notify();
     }
 
     /// The dialog's 「許す」: `screen.grant`, answered by the session's gasho-daemon.
@@ -330,7 +330,7 @@ impl Root {
             return;
         };
         let devices = shown_senju(live).unwrap_or_default();
-        let Some(Dialog::ScreenGrant(d)) = &live.dialog else {
+        let Some(Dialog::ScreenGrant(d)) = live.dialog(cx) else {
             return;
         };
         let Some(device) = d.picked(devices).map(|p| p.id.clone()).filter(|_| d.busy.is_none()) else {
@@ -344,7 +344,7 @@ impl Root {
             device,
             level,
         });
-        if let Some(Dialog::ScreenGrant(d)) = self.live_mut().and_then(|l| l.dialog.as_mut()) {
+        if let Some(Dialog::ScreenGrant(d)) = &mut self.overlay.as_mut(cx).dialog {
             match sent {
                 Ok(request_id) => {
                     d.busy = Some(request_id);

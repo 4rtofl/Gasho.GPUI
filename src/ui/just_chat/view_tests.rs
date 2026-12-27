@@ -210,8 +210,8 @@ fn a_chat_s_name_is_typed_in_none_of_the_window_s_fields(app: &mut TestAppContex
     assert!(focused(&field, cx));
     cx.simulate_input("調べもの");
     root.read_with(cx, |root, cx| {
-        assert!(root.inputs.iter().all(|own| own.entity_id() != field.entity_id()));
-        assert!(root.inputs.iter().all(|own| own.read(cx).text() != "調べもの"));
+        assert!(root.own_fields(cx).all(|own| own.entity_id() != field.entity_id()));
+        assert!(root.own_fields(cx).all(|own| own.read(cx).text() != "調べもの"));
     });
 }
 

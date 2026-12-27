@@ -223,6 +223,7 @@ use web_time::Instant;
 use composer::{PermissionCard, permission_card};
 use input::{HistoryNav, InputEvent, Nav, Placeholder, TextInput};
 use launcher::{LaunchForms, LaunchOpen, LaunchPlacement, Launcher, Tool};
+use overlay_host::{OVERLAY_FIELDS, OverlayHost};
 use parts::Versioned;
 use theme::StatusDot;
 
@@ -701,8 +702,8 @@ struct Live {
     /// What the log was told could not be read on the connection open now, each once: a message that comes over and over
     /// (a terminal's output) would fill it.
     unreadable: HashSet<ws::Unreadable>,
-    /// A dialog open over the screen besides the launcher's.
-    dialog: Option<dialogs::Dialog>,
+    /// The palettes and the dialogs, [`Root`]'s: the dialog open over the screen besides the launcher's is in it.
+    overlay: Entity<OverlayHost>,
     /// The GitHub repositories the working servers can clone, read for the clone palette and kept a minute.
     cloneable: Cloneable,
     /// The transcripts of the sessions no longer open, kept for a minute in case one opens again.
@@ -1832,7 +1833,7 @@ impl Live {
             detail.github_refs_lost();
         }
         self.launch_connection_lost(cx);
-        if let Some(dialog) = &mut self.dialog {
+        if let Some(dialog) = &mut self.overlay.as_mut(cx).dialog {
             dialog.connection_lost();
         }
         self.cloneable.connection_lost(Instant::now());
@@ -2402,22 +2403,23 @@ const NAME: usize = 1;
 /// The boxes of a registration code: `ABCD-EF23`.
 const CODE_GROUPS: [usize; 2] = [4, 4];
 const INPUT: usize = 2;
-/// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
-pub(crate) const REACTION_NAME: usize = 3;
+/// What narrows the list of the turns, on the session's pages.
+const PAGE_QUERY: usize = 3;
+/// The fields of the palettes and the dialogs, after those of [`Root::inputs`]: [`overlay_host::OverlayHost`] has them.
 const PALETTE: usize = 4;
 const WORKTREE_NAME: usize = 5;
 /// The text to replace in the names of the worktrees selected together, and what to replace it with.
 const NAMES_SEARCH: usize = 6;
 const NAMES_REPLACE: usize = 7;
-/// What narrows the list of the turns, on the session's pages.
-const PAGE_QUERY: usize = 8;
+/// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
+pub(crate) const REACTION_NAME: usize = 8;
 /// The name of a fork, in its dialog.
 const FORK_NAME: usize = 9;
 /// The name of a session, in the dialog its menu opens.
 pub(crate) const SESSION_NAME: usize = 10;
 /// The one box of the clone palette: the repository, the place, then the name.
 const CLONE_QUERY: usize = 11;
-/// The fields of a launch form, after those of [`Root::inputs`]: each form has its own ([`launcher::LaunchFormView`]).
+/// The fields of a launch form, after those of the palettes and the dialogs: each form has its own ([`launcher::LaunchFormView`]).
 const FOLDER: usize = 12;
 const LAUNCH_NAME: usize = 13;
 /// The new folder's name, in the launcher.
@@ -2457,9 +2459,8 @@ pub struct Root {
     download_agent: hub::Agent,
     path: Result<PathBuf, String>,
     screen: Screen,
-    /// The fields, by [`URL`], [`NAME`], [`INPUT`], [`REACTION_NAME`], [`PALETTE`], [`WORKTREE_NAME`],
-    /// [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`PAGE_QUERY`], [`FORK_NAME`], [`SESSION_NAME`] and [`CLONE_QUERY`].
-    inputs: [Entity<TextInput>; 12],
+    /// The fields, by [`URL`], [`NAME`], [`INPUT`] and [`PAGE_QUERY`].
+    inputs: [Entity<TextInput>; 4],
     /// The boxes of the registration code ([`CODE_GROUPS`]); the tests' roots have none unless they make it.
     code: Option<Entity<OTPInput>>,
     /// Where the keys go while no field has them: the shortcuts are read from them here.
@@ -2474,13 +2475,8 @@ pub struct Root {
     sidebar: SidebarState,
     /// The sidebar's rows and the palette's commands, with what they were worked out from ([`Self::lists`]).
     lists: RefCell<Option<(ListInputs, Rc<Lists>)>>,
-    /// The row of the open command palette that Enter runs.
-    palette: Option<usize>,
-    /// The search the palette's row was picked in: another one starts from the first row.
-    palette_query: String,
-    palette_scroll: gpui::ListState,
-    /// ↑↓ moved the palette's row: the list scrolls it into view.
-    palette_follow: bool,
+    /// The palettes and the dialogs, a view of their own: its state is [`OverlayHost`]'s.
+    overlay: Entity<OverlayHost>,
     /// What had the focus when the palette opened: it goes back there as the palette closes.
     palette_opener: Option<FocusHandle>,
     /// What had the focus when the registering or the clone dialog opened: it goes back there as the dialog closes.
@@ -2688,19 +2684,7 @@ impl Root {
                     .prompt()
                     .tab_stop()
             }),
-            cx.new(|cx| {
-                TextInput::new(false, "", Placeholder::Text("app-reaction-name"), cx)
-                    .form()
-                    .max_chars(reactions::MAX_NAME)
-            }),
-            cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-palette-search"), cx).bare()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "feat/", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-filter-conversations"), cx).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
         ];
         let code = auth::code_input(window, cx);
         for (index, input) in inputs.iter().enumerate() {
@@ -2717,6 +2701,17 @@ impl Root {
             let root = cx.weak_entity();
             cx.new(|cx| dock_panel::DockView::new(root, &panel_flags, cx))
         };
+        let overlay = {
+            let root = cx.weak_entity();
+            cx.new(|cx| OverlayHost::new(root, cx))
+        };
+        for index in OVERLAY_FIELDS {
+            let input = overlay.read(cx).fields[index].clone();
+            cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
+                this.input_event(index, event, window, cx)
+            })
+            .detach();
+        }
         let launch = LaunchForms::new(cx);
         for form in [&launch.home, &launch.dialog] {
             for index in LAUNCH_FIELDS {
@@ -2824,10 +2819,7 @@ impl Root {
             plus_for_test: Vec::new(),
             sidebar: SidebarState::restore(&kept),
             lists: RefCell::new(None),
-            palette: None,
-            palette_query: String::new(),
-            palette_scroll: palette::scroll(),
-            palette_follow: false,
+            overlay,
             palette_opener: None,
             dialog_opener: None,
             dialog_focus: dialogs::DialogFocus::default(),
@@ -2929,11 +2921,14 @@ impl Root {
 
     /// The field `index` in use: of those of a launch form, the open one's, else the dialog's.
     fn field<'a>(&'a self, index: usize, cx: &'a App) -> &'a Entity<TextInput> {
+        if OVERLAY_FIELDS.contains(&index) {
+            return &self.overlay.read(cx).fields[index];
+        }
         if !LAUNCH_FIELDS.contains(&index) {
             return &self.inputs[index];
         }
         let open = match &self.screen {
-            Screen::Connected(live) => live.launch_form(),
+            Screen::Connected(live) => live.launch_form(cx),
             _ => None,
         };
         &open.unwrap_or(&self.launch.dialog).read(cx).fields[index]
@@ -3151,7 +3146,7 @@ impl Root {
         self.sidebar.placing.clear();
         self.run(cx, logout, move |this, result, cx| match result {
             Ok(()) => {
-                this.palette = None;
+                this.overlay.update(cx, OverlayHost::reset);
                 this.notice = None;
                 this.forget_written(cx);
                 this.outside_notices.clear();
@@ -3165,15 +3160,12 @@ impl Root {
                 this.screen = Screen::Pair;
             }
             Err(e) => {
-                match this.device_dialog().filter(|_| in_dialog) {
-                    Some(dialog) => {
-                        dialog.busy = false;
-                        dialog.error = Some(e.to_string().into());
-                    }
-                    None => {
-                        let error = ("error", e.to_string().into());
-                        this.notice = Some(i18n::text_with("app-log-out-failed", [error]).into());
-                    }
+                let told = in_dialog
+                    .then(|| this.change_device_dialog(cx, |dialog| dialog.refused(e.to_string().into())))
+                    .flatten();
+                if told.is_none() {
+                    let error = ("error", e.to_string().into());
+                    this.notice = Some(i18n::text_with("app-log-out-failed", [error]).into());
                 }
                 this.open_ws(cx);
             }
@@ -3189,6 +3181,7 @@ impl Root {
         self.accounts.update(cx, accounts::AccountsView::reset);
         self.just_chat.update(cx, just_chat::JustChatView::reset);
         self.launch.reset(cx);
+        self.overlay.update(cx, OverlayHost::reset);
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
             connected,
@@ -3202,6 +3195,7 @@ impl Root {
             worktree_history: History::default(),
             trail: trail::Trail::default(),
             launch: self.launch.clone(),
+            overlay: self.overlay.clone(),
             launch_open: LaunchOpen::default(),
             launch_left: Vec::new(),
             #[cfg(feature = "canary")]
@@ -3216,7 +3210,6 @@ impl Root {
             list_unread: false,
             app_update: false,
             unreadable: HashSet::new(),
-            dialog: None,
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
@@ -3318,7 +3311,7 @@ impl Root {
         self.open_pressed_notification(cx);
         // A session has come to the worktree open without one (started elsewhere): it opens, as on gasho-web.
         if let Screen::Connected(live) = &self.screen
-            && live.launcher_open().is_none()
+            && live.launcher_open(cx).is_none()
             && let Route::Worktree { machine, path } = &live.route
         {
             let key = worktree::key(machine, path);
@@ -3520,7 +3513,7 @@ impl Root {
                     let unified = gasho_gpui::trial::UNIFIED_ACCOUNTS;
                     self.accounts
                         .update(cx, |accounts, _| accounts.page.sync(&live.machines.list, unified));
-                    if let Some(dialogs::Dialog::AccountAdd(d, _)) = &mut live.dialog {
+                    if let Some(dialogs::Dialog::AccountAdd(d, _)) = &mut live.overlay.as_mut(cx).dialog {
                         d.sync(&live.machines.list);
                     }
                 }
@@ -3759,7 +3752,7 @@ impl Root {
                 self.message = Some(Error::Unauthorized.to_string().into());
                 self.change_settings(cx, settings::Settings::connection_lost);
                 self.sidebar.placing.clear();
-                self.palette = None;
+                self.overlay.update(cx, OverlayHost::reset);
                 self.notice = None;
                 self.keep_written(cx);
                 self.outside_notices.clear();
@@ -3787,19 +3780,19 @@ impl Root {
     /// The fields of [`Self::inputs`] the screen shows, in Tab order. The settings' own are [`Self::settings_fields`].
     fn visible_fields(&self, cx: &App) -> &'static [usize] {
         match &self.screen {
-            _ if self.palette.is_some() => &[PALETTE],
+            _ if self.palette_open(cx) => &[PALETTE],
             Screen::Pair if self.show_server => &[NAME, URL],
             Screen::Pair => &[NAME],
             Screen::Retry => &[URL],
             Screen::Connected(live) => {
-                if let Some(dialog) = &live.dialog {
+                if let Some(dialog) = live.dialog(cx) {
                     return dialog.visible_fields();
                 }
                 // The home's form may be written in the screen behind them.
-                if trial::settings_modal_open(self) && !self.dialog_open() {
+                if trial::settings_modal_open(self) && !self.dialog_open(cx) {
                     return &[];
                 }
-                if let Some(form) = live.launch_form() {
+                if let Some(form) = live.launch_form(cx) {
                     return launcher::visible_fields(live, form.read(cx), cx);
                 }
                 if live.route == Route::JustChat {
@@ -3832,9 +3825,9 @@ impl Root {
     }
 
     /// The text fields of the permission forms of the conversations on the screen, including plan feedback.
-    fn form_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
+    fn form_fields(&self, cx: &App) -> impl Iterator<Item = &Entity<TextInput>> {
         let under_none =
-            self.palette.is_none() && !self.modal_open() && !self.detail_ref().is_some_and(Detail::viewing);
+            !self.palette_open(cx) && !self.modal_open(cx) && !self.detail_ref().is_some_and(Detail::viewing);
         self.details()
             .filter(move |_| under_none)
             .flat_map(|d| d.forms.iter().flat_map(|f| f.fields.iter()))
@@ -4014,7 +4007,7 @@ impl Root {
             Screen::Retry => self.retry(cx),
             Screen::Connected(_) => match index {
                 PALETTE => {
-                    if let Some(row) = self.palette {
+                    if let Some(row) = self.overlay.read(cx).palette {
                         self.run_palette_row(row, window, cx);
                     }
                 }
@@ -5903,7 +5896,7 @@ impl Render for Root {
         self.sync_history_focus(window, cx);
         self.sync_viewer_focus(window, cx);
         self.focus_opened_dialog(window, cx);
-        if let Some(opener) = self.closed_opener() {
+        if let Some(opener) = self.closed_opener(cx) {
             self.focus_back(&opener, window, cx);
         }
         // After what gives the focus back as it closes, which the settings were opened from.
@@ -5944,7 +5937,7 @@ impl Render for Root {
         self.sync_accounts_page(cx);
         self.top_of_page(cx);
         self.prepare_account_codes(cx);
-        if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
+        if !self.palette_open(cx) && !self.modal_open(cx) && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
         }
         // Asked behind the settings, it takes the keys once they close.
@@ -5995,9 +5988,9 @@ impl Render for Root {
             let settings = trial::settings_shown(self);
             let chat_name = self.chat_name_field(cx);
             let of_dialog = self
-                .device_name_field()
+                .device_name_field(cx)
                 .or(chat_name)
-                .or_else(|| self.account_add_fields().next().filter(|_| !settings))
+                .or_else(|| self.account_add_fields(cx).next().filter(|_| !settings))
                 .map(|field| field.read(cx).focus_handle(cx));
             match visible.first() {
                 // The registration code is the first field of the pairing screen.
@@ -6024,14 +6017,6 @@ impl Render for Root {
         self.sync_placeholder(cx);
         self.clone_palette_frame(cx);
         let idle = self.task.is_none();
-        let query = self.inputs[PALETTE].read(cx).text();
-        if query != self.palette_query {
-            query.clone_into(&mut self.palette_query);
-            self.palette_scroll = palette::scroll();
-            if let Some(active) = &mut self.palette {
-                *active = 0;
-            }
-        }
         // The sidebar's list, beside the page or in the drawer once it is open: held while the pointer is over it, and
         // the row dragged under the pointer.
         let list = matches!(&self.screen, Screen::Connected(live) if !settings::replaces_list(&self.settings_drawn(live, self.settings.read(cx), cx)))
@@ -6063,7 +6048,6 @@ impl Render for Root {
             self.change_settings(cx, settings::Settings::not_drawn);
         }
         let page = div().id("root").relative().size_full().flex();
-        let follow = std::mem::take(&mut self.palette_follow);
         let not_shown = self.session_not_shown(cx);
         let Screen::Connected(live) = &self.screen else {
             return page.child(auth::render(self, &self.screen, idle, cx));
@@ -6081,7 +6065,6 @@ impl Render for Root {
         if self.inputs[INPUT].read(cx).is_ctrl_enter_send() != ctrl_enter_send {
             self.inputs[INPUT].update(cx, |input, _| input.set_ctrl_enter_send(ctrl_enter_send));
         }
-        let lists = self.lists(live);
         let main_width = self.room();
         // While the window is narrow, the files or the Git graph take the conversation's place, as on gasho-web.
         let alone = self.panel_alone().then(|| self.parts.panel_alone(main_width));
@@ -6217,45 +6200,7 @@ impl Render for Root {
                     .children(window_controls::top("page-drag", beside.map_or(0., |dock| dock.width)))
                     .children(dock),
             );
-        let palette = self.palette.map(|active| {
-            let palette = lists.palette(self, live);
-            let found = palette.found(&self.palette_query);
-            let active = active.min(found.len().saturating_sub(1));
-            palette::render(
-                palette.entries.clone(),
-                found,
-                active,
-                self.inputs[PALETTE].clone(),
-                &self.palette_scroll,
-                follow,
-                room,
-                &self.parts.palette_motion,
-                cx,
-            )
-        });
         let turn_sheet = session_pages::turn_sheet(live, &self.inputs[PAGE_QUERY], &self.parts.root_motion, window, cx);
-        // [`Shell`] draws the launch form's over this ([`Self::launch_dialog`]).
-        let modal = match &live.dialog {
-            Some(dialogs::Dialog::ClonePalette(d)) => Some(clone_palette::render(
-                live,
-                d,
-                &self.inputs[CLONE_QUERY],
-                room,
-                &self.parts.modal_motion,
-                cx,
-            )),
-            // [`Shell`] draws it over the screen ([`parts::Parts::plugin_detail`]).
-            Some(dialogs::Dialog::PluginDetail(_)) => None,
-            Some(dialog) => Some(dialogs::render(
-                live,
-                dialog,
-                &self.inputs,
-                &self.dialog_focus,
-                &self.parts.modal_motion,
-                cx,
-            )),
-            None => None,
-        };
         let menu = self.menu.as_ref().map(|menu| dialogs::render_menu(live, menu, cx));
         // Before the sidebar, whose filter menu is deferred after it.
         let page = page.when(
@@ -6291,10 +6236,7 @@ impl Render for Root {
                     }),
             )
             .child(main);
-        page.children(turn_sheet)
-            .children(modal)
-            .children(menu)
-            .children(palette)
+        page.children(turn_sheet).children(menu)
     }
 }
 
@@ -7074,6 +7016,7 @@ impl Root {
             for input in self.inputs.iter().chain([&device_name]).chain(add.iter()) {
                 input.update(cx, |input, _| input.set_touched(false));
             }
+            self.overlay.update(cx, |overlay, cx| overlay.untouched(cx));
             {
                 let name = self.just_chat.read(cx).name.clone();
                 name.update(cx, |input, _| input.set_touched(false));
@@ -7108,7 +7051,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return;
         };
-        if live.route != Route::Home || live.launcher_open().is_some() {
+        if live.route != Route::Home || live.launcher_open(cx).is_some() {
             return;
         }
         let entries = live.machines.list.worktrees();
@@ -7411,7 +7354,7 @@ impl Root {
         };
         if placement == LaunchPlacement::Home {
             self.home.read(cx).scroll.set_offset(gpui::point(px(0.), px(0.)));
-            if live.launcher_at(placement) {
+            if live.launcher_at(placement, cx) {
                 cx.notify();
                 return;
             }
@@ -7434,21 +7377,27 @@ impl Root {
             .any(|button| button.is_focused(window))
     }
 
+    /// The fields of the window and of what opens over it.
+    #[cfg(all(test, target_os = "linux"))]
+    fn own_fields<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
+        self.inputs.iter().chain(self.overlay.read(cx).fields.iter())
+    }
+
     fn additional_fields<'a>(&'a self, cx: &'a App) -> impl Iterator<Item = &'a Entity<TextInput>> {
         let settings_over = trial::settings_modal_open(self);
         // An image or a file open on the screen lies under them.
         let viewing = !settings_over && self.detail_ref().is_some_and(|d| d.viewing());
-        let under_none = self.palette.is_none() && !self.dialog_open() && !viewing;
+        let under_none = !self.palette_open(cx) && !self.dialog_open(cx) && !viewing;
         let unobscured = under_none && !settings_over;
         let chat_name = self.chat_name_field(cx);
-        self.form_fields()
-            .chain(self.device_name_field())
+        self.form_fields(cx)
+            .chain(self.device_name_field(cx))
             .chain(chat_name)
-            .chain(self.account_add_fields())
+            .chain(self.account_add_fields(cx))
             .chain((self.settings_fields(cx).iter()).map(|&field| &self.settings.read(cx).fields[field]))
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
-            .chain(trial::plugin_settings_fields(self).filter(move |_| self.palette.is_none()))
+            .chain(trial::plugin_settings_fields(self, cx).filter(move |_| !self.palette_open(cx)))
             .chain(self.accounts_page(cx).inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input(cx)).flatten())
             .chain(
@@ -7501,7 +7450,7 @@ impl Root {
 
     /// [`Self::keys_owned`], by what is not a plugin's: over the dialog of one of its views too.
     fn own_keys(&self, cx: &App) -> bool {
-        self.modal_open() || self.keys_over_dialogs(cx)
+        self.modal_open(cx) || self.keys_over_dialogs(cx)
     }
 
     /// [`Self::own_keys`], by what is open over a dialog too.
@@ -7511,7 +7460,7 @@ impl Root {
 
     /// As [`Self::keys_over_dialogs`], by any of them but a popover.
     fn keys_beside_popover(&self, cx: &App) -> bool {
-        self.palette.is_some()
+        self.palette_open(cx)
             || self.menu.is_some()
             || self.sidebar.menu_open()
             || self.reactions.more_open
@@ -7562,7 +7511,7 @@ impl Root {
         let up = keystroke.key == "up";
         let worktree = worktree_key(keystroke, APPLE, typing);
         let sorting = sort_key(keystroke);
-        let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
+        let viewing = !self.palette_open(cx) && !self.modal_open(cx) && self.detail_ref().is_some_and(|d| d.viewing());
         let over_file = self.detail_ref().is_some_and(trial::viewing_file);
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
         if trial::plugin_dialog_key(self, event, window, cx) {
@@ -7603,7 +7552,7 @@ impl Root {
                     && !m.platform
                     && !m.function
                     && trial::tab_settings_modal(self, m.shift, window, cx) => {}
-            "escape" if self.palette.is_some() => self.close_palette(cx),
+            "escape" if self.palette_open(cx) => self.close_palette(cx),
             "escape" if self.menu.is_some() => self.close_menu(cx),
             // The bubble of a 「i」, over a dialog too, closes before the dialog.
             "escape" if info_tip::close(cx) => {}
@@ -7618,8 +7567,8 @@ impl Root {
             "up" | "down" | "home" | "end" | "enter" | "space"
                 if !m.modified() && trial::model_picker_key(self, &keystroke.key, window, cx) => {}
             // What is open in the settings of a plugin's detail closes before that.
-            "escape" if self.dialog_open() && trial::escape_plugin_settings(self, cx) => {}
-            "escape" if self.dialog_open() => self.close_modal(cx),
+            "escape" if self.dialog_open(cx) && trial::escape_plugin_settings(self, cx) => {}
+            "escape" if self.dialog_open(cx) => self.close_modal(cx),
             "escape" if trial::escape_settings_modal(self, window, cx) => {}
             "escape" if viewing => self.close_viewed(cx),
             // Before the images: a table takes ← and → too.
@@ -7631,8 +7580,8 @@ impl Root {
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"
                 if !m.modified()
-                    && self.palette.is_none()
-                    && !self.modal_open()
+                    && !self.palette_open(cx)
+                    && !self.modal_open(cx)
                     && self.panel_image_focused(window, cx)
                     && self.panel_image_has_others(cx) =>
             {
@@ -7669,7 +7618,7 @@ impl Root {
             "escape" if self.leave_notifications(window, cx) => {}
             "b" if only_secondary && !over_file => self.toggle_sidebar(cx),
             // The palette closes with it as it opened: it is the palette's own key.
-            "k" if only_secondary && self.palette.is_some() => self.close_palette(cx),
+            "k" if only_secondary && self.palette_open(cx) => self.close_palette(cx),
             "k" if only_secondary && !self.keys_owned(cx) => self.toggle_palette(window, cx),
             "w" if remove_session_key(keystroke, APPLE, typing)
                 && !self.keys_owned(cx)
@@ -7685,14 +7634,14 @@ impl Root {
             "up" | "down"
                 if sorting.is_some()
                     && !over_file
-                    && self.palette.is_none()
-                    && !self.modal_open()
+                    && !self.palette_open(cx)
+                    && !self.modal_open(cx)
                     && self.menu.is_none()
                     && self.popover.is_none()
                     && !self.sidebar.menu_open()
                     && !self.accounts_page(cx).open
                     && self.step_sorted(sorting.unwrap_or_default(), cx) => {}
-            "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
+            "up" | "down" if self.palette_open(cx) && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
             "escape" if self.sidebar.more_open => self.close_more(cx),
             "escape" if self.reactions.more_open => self.close_reactions_more(cx),
@@ -7710,8 +7659,8 @@ impl Root {
             // The card over the pages' message box answers with keys, while no field has them.
             "1" | "2" | "3" | "escape"
                 if !m.modified()
-                    && self.palette.is_none()
-                    && !self.modal_open()
+                    && !self.palette_open(cx)
+                    && !self.modal_open(cx)
                     && !viewing
                     && !self.panel_alone()
                     && self.card_key(keystroke.key.as_str(), window, cx) => {}
@@ -7723,16 +7672,16 @@ impl Root {
             "escape" if self.escape_last(in_prompt, cx) => {}
             "s" if only_secondary
                 && !viewing
-                && self.palette.is_none()
-                && !self.modal_open()
+                && !self.palette_open(cx)
+                && !self.modal_open(cx)
                 && matches!(self.panel, SidePanel::File { .. }) =>
             {
                 self.save_panel_file(cx)
             }
             "v" if only_secondary
                 && !viewing
-                && self.palette.is_none()
-                && !self.modal_open()
+                && !self.palette_open(cx)
+                && !self.modal_open(cx)
                 && self.can_attach_open() =>
             {
                 if let Some(item) = cx.read_from_clipboard() {
@@ -7752,7 +7701,7 @@ impl Root {
     }
 
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
+        if self.palette_open(cx) {
             self.close_palette(cx);
             return;
         }
@@ -7760,15 +7709,18 @@ impl Root {
         self.popover = None;
         self.sidebar.close_menus();
         self.palette_opener = window.focused(cx);
-        self.palette = Some(0);
-        self.palette_scroll = palette::scroll();
+        {
+            let mut overlay = self.overlay.as_mut(cx);
+            overlay.palette = Some(0);
+            overlay.palette_scroll = palette::scroll();
+        }
         self.set_value(PALETTE, "", cx);
         window.focus(&self.focus(PALETTE, cx), cx);
         cx.notify();
     }
 
     fn close_palette(&mut self, cx: &mut Context<Self>) {
-        self.palette = None;
+        self.drop_palette(cx);
         cx.notify();
     }
 
@@ -7784,9 +7736,8 @@ impl Root {
     }
 
     fn hover_palette(&mut self, row: usize, cx: &mut Context<Self>) {
-        if self.palette.is_some_and(|active| active != row) {
-            self.palette = Some(row);
-            cx.notify();
+        if self.overlay.read(cx).palette.is_some_and(|active| active != row) {
+            self.overlay.as_mut(cx).palette = Some(row);
         }
     }
 
@@ -7796,16 +7747,19 @@ impl Root {
         };
         let lists = self.lists(live);
         let palette = lists.palette(self, live);
-        read(&palette.entries, &palette.found(self.inputs[PALETTE].read(cx).text()))
+        read(
+            &palette.entries,
+            &palette.found(self.field(PALETTE, cx).read(cx).text()),
+        )
     }
 
     fn step_palette(&mut self, by: isize, cx: &mut Context<Self>) {
         let len = self.palette_rows(cx, |_, rows| rows.len());
-        if let Some(active) = &mut self.palette {
-            *active = step((*active).min(len.saturating_sub(1)), len, by);
-            self.palette_follow = true;
+        let mut overlay = self.overlay.as_mut(cx);
+        if let Some(active) = overlay.palette {
+            overlay.palette = Some(step(active.min(len.saturating_sub(1)), len, by));
+            overlay.palette_follow = true;
         }
-        cx.notify();
     }
 
     /// Closes the palette and does what its row `row` does.
@@ -7818,7 +7772,7 @@ impl Root {
         }) else {
             return;
         };
-        self.palette = None;
+        self.drop_palette(cx);
         // The focus goes back before the row is run, as on gasho-web: a dialog the row opens gives it back there.
         if let Some(opener) = self.palette_opener.take() {
             self.focus_back(&opener, window, cx);
@@ -8093,7 +8047,7 @@ impl Root {
         };
         live.open_launcher(launcher, &typed, cx);
         live.read_account_usage(Some(machine));
-        live.dialog = None;
+        live.drop_dialog(cx);
         if let Some(detail) = &mut live.detail {
             detail.stop_viewing();
         }
@@ -8162,7 +8116,7 @@ impl Root {
         let Screen::Connected(live) = &self.screen else {
             return None;
         };
-        live.launch_form()?;
+        live.launch_form(cx)?;
         let sent = live.send(&build(&request_id, &live.machines));
         cx.notify();
         live.change_launcher(cx, |launcher| {
@@ -8353,7 +8307,7 @@ impl Root {
         let Some((machine, session)) = live.open_session().map(|(m, s)| (m.id.clone(), s.session_id.clone())) else {
             return;
         };
-        self.palette = None;
+        self.drop_palette(cx);
         self.popover = None;
         self.ask_remove(&machine, &session, cx);
     }
@@ -9208,8 +9162,8 @@ impl Root {
     }
 
     /// Whether an image or a file is open over the whole window, and drawn: a dialog or the settings show in its place.
-    fn viewer_shown(&self) -> bool {
-        !self.modal_open() && self.detail_ref().is_some_and(|detail| detail.viewing())
+    fn viewer_shown(&self, cx: &App) -> bool {
+        !self.modal_open(cx) && self.detail_ref().is_some_and(|detail| detail.viewing())
     }
 
     /// Closes the image or the file seen over the window: one opened from another file there goes back to that file.
@@ -10086,17 +10040,13 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(true, "", "", cx).prompt().tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).form().max_chars(reactions::MAX_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
-            cx.new(|cx| TextInput::new(false, "", "", cx)),
             cx.new(|cx| TextInput::new(false, "", "", cx).tab_stop()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
-            cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
         ];
         let launch = LaunchForms::new(cx);
+        let overlay = {
+            let root = cx.weak_entity();
+            cx.new(|cx| OverlayHost::new(root, cx))
+        };
         let connected = Connected {
             server: "http://127.0.0.1:0".into(),
             device: config::Device {
@@ -10131,6 +10081,7 @@ mod tests {
             worktree_history: History::default(),
             trail: trail::Trail::default(),
             launch: launch.clone(),
+            overlay: overlay.clone(),
             launch_open: LaunchOpen::default(),
             launch_left: Vec::new(),
             #[cfg(feature = "canary")]
@@ -10145,7 +10096,6 @@ mod tests {
             list_unread: false,
             app_update: false,
             unreadable: HashSet::new(),
-            dialog: None,
             cloneable: Cloneable::default(),
             hidden: HiddenTranscripts::default(),
             watching: Watching::default(),
@@ -10169,10 +10119,7 @@ mod tests {
             plus_for_test: Vec::new(),
             sidebar: SidebarState::restore(&config::Sidebar::default()),
             lists: RefCell::new(None),
-            palette: None,
-            palette_query: String::new(),
-            palette_scroll: palette::scroll(),
-            palette_follow: false,
+            overlay,
             palette_opener: None,
             dialog_opener: None,
             dialog_focus: dialogs::DialogFocus::default(),
@@ -11418,7 +11365,7 @@ mod tests {
                     }))
                     .unwrap(),
                 );
-                root.inputs[PALETTE].update(cx, |i, cx| i.set_text("削除", cx));
+                root.set_value(PALETTE, "削除", cx);
 
                 for (managed, connected, version, reason) in [
                     (false, true, "0.9.0", Some("セッションを開いているときに使えます。")),
@@ -11455,7 +11402,7 @@ mod tests {
 
                     root.notice = None;
                     if let Screen::Connected(live) = &mut root.screen {
-                        live.dialog = None;
+                        live.drop_dialog(cx);
                     }
                     root.ask_remove_open(cx);
                     assert_eq!(
@@ -11463,13 +11410,13 @@ mod tests {
                         if managed { reason } else { None }
                     );
                     let asks = matches!(&root.screen, Screen::Connected(live)
-                        if matches!(live.dialog, Some(dialogs::Dialog::SessionRemove(_))));
+                        if matches!(live.dialog(cx), Some(dialogs::Dialog::SessionRemove(_))));
                     assert_eq!(asks, reason.is_none());
                     assert_eq!(root.next_request, 0);
                 }
 
                 root.close_modal(cx);
-                assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog.is_none()));
+                assert!(matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_none()));
                 assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
                 root.remove_asked(cx);
                 assert_eq!(root.next_request, 0);
@@ -11672,18 +11619,21 @@ mod tests {
                 let key_repo = worktree::key("m1", "/repo");
                 if let Screen::Connected(live) = &mut root.screen {
                     live.machines.list = vec![machine].into();
-                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
-                        machine: "m1".into(),
-                        machine_name: "box".into(),
-                        worktree_path: "/repo".into(),
-                        worktree_key: key_repo.clone(),
-                        sessions: vec![],
-                        busy: Some("req-1".into()),
-                        pending: vec![],
-                        ended_so_far: vec![],
-                        warnings: vec![],
-                        error: None,
-                    }));
+                    live.show_dialog(
+                        dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                            machine: "m1".into(),
+                            machine_name: "box".into(),
+                            worktree_path: "/repo".into(),
+                            worktree_key: key_repo.clone(),
+                            sessions: vec![],
+                            busy: Some("req-1".into()),
+                            pending: vec![],
+                            ended_so_far: vec![],
+                            warnings: vec![],
+                            error: None,
+                        }),
+                        cx,
+                    );
                 }
                 let res: CommandResult =
                     serde_json::from_value(serde_json::json!({ "ok": true, "ended": ["ext-b"] })).unwrap();
@@ -11691,7 +11641,7 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
-                assert!(live.dialog.is_none());
+                assert!(live.dialog(cx).is_none());
                 assert_eq!(
                     live.route,
                     Route::Session {
@@ -11709,18 +11659,21 @@ mod tests {
                         machine: "m1".into(),
                         session_id: "ext-only".into(),
                     };
-                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
-                        machine: "m1".into(),
-                        machine_name: "box".into(),
-                        worktree_path: "/repo2".into(),
-                        worktree_key: key_repo2.clone(),
-                        sessions: vec![],
-                        busy: Some("req-2".into()),
-                        pending: vec![],
-                        ended_so_far: (0..100).map(|i| format!("prior-{i}")).collect(),
-                        warnings: vec![],
-                        error: None,
-                    }));
+                    live.show_dialog(
+                        dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                            machine: "m1".into(),
+                            machine_name: "box".into(),
+                            worktree_path: "/repo2".into(),
+                            worktree_key: key_repo2.clone(),
+                            sessions: vec![],
+                            busy: Some("req-2".into()),
+                            pending: vec![],
+                            ended_so_far: (0..100).map(|i| format!("prior-{i}")).collect(),
+                            warnings: vec![],
+                            error: None,
+                        }),
+                        cx,
+                    );
                 }
                 let res2: CommandResult =
                     serde_json::from_value(serde_json::json!({ "ok": true, "ended": ["ext-only"] })).unwrap();
@@ -11728,7 +11681,7 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
-                assert!(live.dialog.is_none());
+                assert!(live.dialog(cx).is_none());
                 assert_eq!(
                     live.route,
                     Route::Worktree {
@@ -11783,35 +11736,38 @@ mod tests {
                         machine: "m1".into(),
                         session_id: "ext-1".into(),
                     };
-                    live.dialog = Some(dialogs::Dialog::EndOutside(dialogs::EndOutside {
-                        machine: "m1".into(),
-                        machine_name: "box".into(),
-                        worktree_path: "/repo3".into(),
-                        worktree_key: key_repo3.clone(),
-                        sessions: vec![
-                            dialogs::OutsideRow {
-                                session_id: "ext-1".into(),
-                                pid: Some(1001),
-                                name: "ext-1".into(),
-                                dot: theme::rgb(0),
-                                time: None,
-                                working: false,
-                            },
-                            dialogs::OutsideRow {
-                                session_id: "ext-2".into(),
-                                pid: Some(1002),
-                                name: "ext-2".into(),
-                                dot: theme::rgb(0),
-                                time: None,
-                                working: false,
-                            },
-                        ],
-                        busy: Some("req-b1".into()),
-                        pending: vec!["ext-2".into()],
-                        ended_so_far: vec![],
-                        warnings: vec![],
-                        error: None,
-                    }));
+                    live.show_dialog(
+                        dialogs::Dialog::EndOutside(dialogs::EndOutside {
+                            machine: "m1".into(),
+                            machine_name: "box".into(),
+                            worktree_path: "/repo3".into(),
+                            worktree_key: key_repo3.clone(),
+                            sessions: vec![
+                                dialogs::OutsideRow {
+                                    session_id: "ext-1".into(),
+                                    pid: Some(1001),
+                                    name: "ext-1".into(),
+                                    dot: theme::rgb(0),
+                                    time: None,
+                                    working: false,
+                                },
+                                dialogs::OutsideRow {
+                                    session_id: "ext-2".into(),
+                                    pid: Some(1002),
+                                    name: "ext-2".into(),
+                                    dot: theme::rgb(0),
+                                    time: None,
+                                    working: false,
+                                },
+                            ],
+                            busy: Some("req-b1".into()),
+                            pending: vec!["ext-2".into()],
+                            ended_so_far: vec![],
+                            warnings: vec![],
+                            error: None,
+                        }),
+                        cx,
+                    );
                 }
                 // Batch 1 ends ext-1 (with warning), then batch 2 send fails (ws is None in test).
                 let res_b1: CommandResult = serde_json::from_value(serde_json::json!({
@@ -11832,7 +11788,7 @@ mod tests {
                         session_id: "managed-keep".into(),
                     }
                 );
-                let Some(dialogs::Dialog::EndOutside(d)) = &live.dialog else {
+                let Some(dialogs::Dialog::EndOutside(d)) = live.dialog(cx) else {
                     panic!("dialog must stay open showing batch-2 send error");
                 };
                 assert!(d.error.is_some());
@@ -11887,7 +11843,7 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         panic!("expected connected screen");
                     };
-                    let Some(dialogs::Dialog::EndOutside(d)) = &live.dialog else {
+                    let Some(dialogs::Dialog::EndOutside(d)) = live.dialog(cx) else {
                         panic!("dialog must remain open while retry request is in flight");
                     };
                     assert!(d.error.is_none());
@@ -11918,7 +11874,7 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
-                assert!(live.dialog.is_none());
+                assert!(live.dialog(cx).is_none());
                 assert_eq!(
                     root.outside_notices.get(&key_repo3).map(|s| s.as_ref()),
                     Some(outside::end_notice(2, Some("warn-1 / warn-2")).as_str())
@@ -11973,14 +11929,14 @@ mod tests {
             root.update(cx, |root, cx| {
                 root.new_session(LaunchPlacement::Home, cx);
                 assert_eq!(route_of(root), Route::Home);
-                assert!(!root.modal_open());
+                assert!(!root.modal_open(cx));
 
                 root.close_modal(cx);
                 root.launcher_machine("m2", cx);
                 let launcher = root.launcher(cx).unwrap();
                 assert!(launcher.placement == LaunchPlacement::Home);
                 assert_eq!(launcher.machine, "m2");
-                assert!(!root.modal_open());
+                assert!(!root.modal_open(cx));
 
                 root.close_launcher(cx);
                 assert!(root.launcher(cx).is_none());
@@ -11990,7 +11946,7 @@ mod tests {
                 root.new_session(LaunchPlacement::Home, cx);
                 root.set_value(LAUNCH_NAME, "ホームから", cx);
                 root.new_session(LaunchPlacement::Modal, cx);
-                assert!(root.modal_open());
+                assert!(root.modal_open(cx));
                 assert!(root.launcher(cx).unwrap().placement == LaunchPlacement::Modal);
                 assert!(root.value(LAUNCH_NAME, cx).is_empty());
                 // gasho-web's home form is its own: back as it was once the dialog closes.
@@ -12081,7 +12037,7 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     unreachable!()
                 };
-                let stops = launcher::stops(live, live.launch_form().unwrap().read(cx), cx);
+                let stops = launcher::stops(live, live.launch_form(cx).unwrap().read(cx), cx);
                 assert!(stops.contains(&(dialogs::Stop::Control(dialogs::Control::Launch), true)));
                 assert!(
                     !stops
@@ -12106,7 +12062,7 @@ mod tests {
                     let Screen::Connected(live) = &root.screen else {
                         unreachable!()
                     };
-                    launcher::stops(live, live.launch_form().unwrap().read(cx), cx)
+                    launcher::stops(live, live.launch_form(cx).unwrap().read(cx), cx)
                 };
                 assert_eq!(
                     order(root, cx),
@@ -12176,7 +12132,7 @@ mod tests {
                     cx,
                 );
                 assert_eq!(route_of(root), Route::Home);
-                assert!(root.modal_open());
+                assert!(root.modal_open(cx));
                 assert_eq!(root.visible_fields(cx), &[] as &[usize]);
                 root.open_started(cx);
                 assert!(matches!(route_of(root), Route::Session { session_id, .. } if session_id == "s1"));
@@ -12271,7 +12227,7 @@ mod tests {
                     assert!(root.detail_ref().unwrap().transcript.is_for("m1", "s1"));
                     assert!(matches!(route_of(root), Route::Session { session_id, .. } if session_id == "s1"));
                     assert!(root.launcher(cx).is_none());
-                    assert!(!root.modal_open());
+                    assert!(!root.modal_open(cx));
                 }
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();

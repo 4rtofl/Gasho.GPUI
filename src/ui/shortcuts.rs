@@ -225,7 +225,7 @@ mod tests {
         }
 
         fn launching(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
-            root.update(cx, |root, _| live(root).launcher_at(LaunchPlacement::Modal))
+            root.update(cx, |root, cx| live(root).launcher_at(LaunchPlacement::Modal, cx))
         }
 
         #[test]
@@ -326,14 +326,14 @@ mod tests {
             let (root, cx) = window(&mut app);
             for key in KEYS {
                 in_message_box(&root, cx, "ctrl-k");
-                assert!(root.update(cx, |root, _| root.palette.is_some()));
+                assert!(root.update(cx, |root, cx| root.palette_open(cx)));
                 cx.simulate_keystrokes(key);
                 assert_eq!(route(&root, cx), on("s1"), "{key} over the palette");
                 assert!(!launching(&root, cx), "{key} over the palette");
                 root.update(cx, |root, cx| root.close_palette(cx));
             }
             root.update(cx, |root, cx| {
-                live(root).dialog = Some(Dialog::Repos(Repos::default()));
+                live(root).show_dialog(Dialog::Repos(Repos::default()), cx);
                 cx.notify();
             });
             for key in KEYS {

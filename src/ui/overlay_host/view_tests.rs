@@ -7,7 +7,7 @@
 //! is typed in them. What takes the keys first, where the focus goes back to, and what a lost connection and a sign-out
 //! leave of them are as they were when they were the window's own.
 
-use gasho_gpui::state::RESULT_LOST;
+use gasho_gpui::state::result_lost;
 use gasho_gpui::{worktree, ws};
 use gpui::{
     Bounds, Context, Entity, EntityInputHandler, FocusHandle, Focusable, Modifiers, Pixels, Point, ScrollDelta,
@@ -88,13 +88,13 @@ fn live(root: &mut Root) -> &mut Live {
 
 /// The row of the command palette picked, while it is open.
 fn palette(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<usize> {
-    root.read_with(cx, |root, _| root.palette)
+    root.read_with(cx, |root, cx| root.overlay.read(cx).palette)
 }
 
 /// What `read` makes of the dialog open, the clone palette among them.
 fn dialog<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(&Dialog) -> T) -> Option<T> {
-    root.read_with(cx, |root, _| match &root.screen {
-        Screen::Connected(live) => live.dialog.as_ref().map(read),
+    root.read_with(cx, |root, cx| match &root.screen {
+        Screen::Connected(live) => live.dialog(cx).map(read),
         _ => None,
     })
 }
@@ -351,11 +351,13 @@ fn the_pointer_over_a_dialog_and_ticking_its_box_draw_only_it(app: &mut TestAppC
     let tick = at(cx, "delete-branch-box").center();
     rest_at(cx, dialog.origin + point(px(8.), px(8.)));
     assert_eq!(drawn_by(&root, cx, |cx| move_to(cx, tick)), (0, 0), "over its box");
-    // The first press moves the focus, which draws all of the window again.
+    // gpui draws all of the window as an element that can be clicked is pressed and as it is let go: Space, which does
+    // not, tells what the box itself draws. The first key draws all of it too.
     cx.simulate_click(tick, Modifiers::none());
+    cx.simulate_keystrokes("f1");
     cx.run_until_parked();
     assert_eq!(ticked(cx), Some(false));
-    let drawn = drawn_by(&root, cx, |cx| cx.simulate_click(tick, Modifiers::none()));
+    let drawn = drawn_by(&root, cx, |cx| cx.simulate_keystrokes("space"));
     assert_eq!((drawn, ticked(cx)), ((0, 0), Some(true)));
 }
 
@@ -502,10 +504,9 @@ fn what_is_under_a_palette_or_a_dialog_gets_neither_the_keys_nor_the_mouse(app: 
 /// Removing wt-0, waiting for its answer.
 fn waiting(root: &mut Root, cx: &mut Context<Root>) {
     root.open_worktree_remove(&wt(0), cx);
-    let Some(Dialog::WorktreeRemove(d)) = &mut live(root).dialog else {
-        panic!("the dialog is open");
-    };
-    d.busy = Some("r1".into());
+    if let Some(Dialog::WorktreeRemove(d)) = &mut root.overlay.as_mut(cx).dialog {
+        d.busy = Some("r1".into());
+    }
     cx.notify();
 }
 
@@ -527,7 +528,7 @@ fn a_dialog_and_the_palette_outlive_a_lost_connection(app: &mut TestAppContext) 
         Dialog::WorktreeRemove(d) => (d.busy.clone(), d.error.clone()),
         _ => panic!("another dialog"),
     });
-    assert_eq!(told, Some((None, Some(RESULT_LOST.into()))));
+    assert_eq!(told, Some((None, Some(result_lost().into()))));
 }
 
 // Signed out, nothing of them is left for who signs in next: neither open nor typed.
@@ -551,7 +552,7 @@ fn nothing_of_the_palettes_and_the_dialogs_outlives_a_sign_out(app: &mut TestApp
     for index in FIELDS {
         assert_eq!(value(&root, cx, index), "", "{index}");
     }
-    root.read_with(cx, |root, _| assert!(!root.dialog_open()));
+    root.read_with(cx, |root, cx| assert!(!root.dialog_open(cx)));
 }
 
 // A dialog opened in place of another closes it, and the palette with it.

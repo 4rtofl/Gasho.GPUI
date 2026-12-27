@@ -148,7 +148,7 @@ fn leave_the_settings(root: &Entity<Root>, cx: &mut VisualTestContext) {
 fn dialog_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     root.read_with(
         cx,
-        |root, _| matches!(&root.screen, Screen::Connected(live) if live.dialog.is_some()),
+        |root, cx| matches!(&root.screen, Screen::Connected(live) if live.dialog(cx).is_some()),
     )
 }
 

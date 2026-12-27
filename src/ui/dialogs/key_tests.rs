@@ -105,8 +105,8 @@ fn act(root: &Entity<Root>, cx: &mut VisualTestContext, f: impl FnOnce(&mut Root
 
 /// What the dialog open is, and nothing where none is.
 fn dialog<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(&Dialog) -> T) -> Option<T> {
-    root.read_with(cx, |root, _| match &root.screen {
-        Screen::Connected(live) => live.dialog.as_ref().map(read),
+    root.read_with(cx, |root, cx| match &root.screen {
+        Screen::Connected(live) => live.dialog(cx).map(read),
         _ => None,
     })
 }
@@ -115,7 +115,9 @@ fn dialog<T>(root: &Entity<Root>, cx: &mut VisualTestContext, read: impl FnOnce(
 fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Stop> {
     cx.update(|window, cx| {
         let root = root.read(cx);
-        let field = (0..root.inputs.len()).find(|&i| root.focus(i, cx).is_focused(window));
+        let field = (0..root.inputs.len())
+            .chain(crate::ui::OVERLAY_FIELDS)
+            .find(|&i| root.focus(i, cx).is_focused(window));
         let add = &root.accounts.read(cx).add;
         let of_account = AddField::ALL
             .into_iter()

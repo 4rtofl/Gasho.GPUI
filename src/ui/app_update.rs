@@ -243,7 +243,7 @@ impl Root {
 
     fn update_found(&mut self, offer: Offer, cx: &mut Context<Self>) {
         // The person is asked about the version offered before: this one is found again at the next look.
-        if self.app_update_asked() {
+        if self.app_update_asked(cx) {
             return;
         }
         let updates = &mut self.updates;
@@ -260,12 +260,12 @@ impl Root {
     }
 
     /// Whether the dialog that asks whether to update this app is open.
-    fn app_update_asked(&self) -> bool {
+    fn app_update_asked(&self, cx: &App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
         };
         matches!(
-            &live.dialog,
+            live.dialog(cx),
             Some(Dialog::DeviceUpdate(UpdateDialog {
                 ask: UpdateAsk::App(_),
                 ..
@@ -369,7 +369,7 @@ impl Root {
         let on_the_screen = match &self.screen {
             Screen::Connected(live) => {
                 live.plugin_views.written(cx)
-                    || matches!(&live.dialog, Some(Dialog::AccountAdd(d, fields)) if d.form_written(fields, cx))
+                    || matches!(live.dialog(cx), Some(Dialog::AccountAdd(d, fields)) if d.form_written(fields, cx))
                     || (live.detail.as_ref())
                         .is_some_and(|detail| !detail.attachments.is_empty() || detail.answer_written(cx))
             }
