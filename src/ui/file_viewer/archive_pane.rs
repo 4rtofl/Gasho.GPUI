@@ -15,7 +15,7 @@ use gpui::{AnyElement, Context, Keystroke, ScrollHandle, SharedString, Window, d
 
 use super::super::anim::HoverColorsExt;
 use super::super::dock_panel::panel_button;
-use super::super::focus_ring::{FocusRingExt as _, by_keyboard};
+use super::super::focus_ring::{FocusRingExt as _, key_pressed_last};
 use super::super::icons::icon;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
@@ -376,7 +376,7 @@ impl Root {
             // The row goes with the list: the keys come to the first button, or to the window when the mouse pressed it,
             // as when the Viewer opens ([`Root::focus_into_viewer`]).
             let close =
-                (self.detail_ref().filter(|_| by_keyboard(cx))).map(|detail| detail.viewer_stops.get("close", cx));
+                (self.detail_ref().filter(|_| key_pressed_last(cx))).map(|detail| detail.viewer_stops.get("close", cx));
             window.focus(&close.unwrap_or_else(|| self.focus.clone()), cx);
         } else if let Some(pane) = self.viewed_archive() {
             pane.fold(at);

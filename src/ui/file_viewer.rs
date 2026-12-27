@@ -45,7 +45,7 @@ use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
 use super::dock_panel::panel_button;
 use super::files_panel::view_options_on_viewer;
-use super::focus_ring::{Acts, acted, kept_down, note_press};
+use super::focus_ring::{Acts, acted, button_pressed, kept_down, watch_pointer};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, Stops, act};
 use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
@@ -85,7 +85,6 @@ pub(super) fn watch_buttons(root: &Entity<Root>) -> AnyElement {
         move |_, (), window, _| {
             window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase.capture() {
-                    note_press(event, cx);
                     root.update(cx, |root, cx| root.button_around_viewer(event, window, cx))
                         .ok();
                 }
@@ -573,6 +572,7 @@ impl Root {
 
     /// The mouse is pressed in the window, before anything drawn takes it.
     fn button_around_viewer(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        button_pressed(event, cx);
         let again = event.click_count > 1;
         self.press_around_viewer(again, cx);
         // Nor does the second click of a double click press what has come in the place of 「読み込み中…」 since the first.
@@ -839,7 +839,7 @@ pub(super) fn render(root: &Root, online: bool, window: Size<Pixels>, cx: &Conte
     Some(
         enter::backdrop(
             "file-viewer-backdrop",
-            div()
+            watch_pointer(div())
                 .id("file-viewer")
                 .debug_selector(|| "file-viewer".into())
                 .absolute()
