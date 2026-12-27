@@ -476,3 +476,18 @@ fn a_file_changed_in_its_middle_keeps_the_colors_above_and_is_read_from_there() 
     read_on(&mut colors);
     assert_eq!(found(&colors), [("# 旦".to_owned(), Kind::Comment)]);
 }
+
+#[test]
+fn the_lines_between_two_changes_of_a_text_keep_their_colors() {
+    for (before, now) in [
+        ("a = 1\n# two\nb = 2\n", "a = 3\nc = 4\n# two\nb = 5\n"),
+        // One line more, which starts as the one under it does.
+        ("# one\n# two\n", "# one\n# on it\n# two\n"),
+    ] {
+        let mut colors = read(of_file("a.toml"), before);
+        colors.set_text(now.into());
+        assert_eq!(colors.line(2).collect::<Vec<_>>(), [(0..5, Kind::Comment)], "{now:?}");
+        read_on(&mut colors);
+        assert_eq!(found(&colors), found(&read(of_file("a.toml"), now)));
+    }
+}
