@@ -250,7 +250,7 @@ fn shapes_of(shape: Node, last: &mut u32) -> Option<String> {
     let filled = drawn.iter().filter(|((fill, _), _)| has_fill && fill.is_some());
     let filled: Vec<&str> = filled.map(|(_, paths)| paths.as_str()).collect();
     let mut its = fill_in(properties).into_iter().flat_map(|its| its.descendants());
-    let is_thin = its.any(|its| is(its, "alpha") || is(its, "alphaModFix"));
+    let is_thin = its.any(|its| ["alpha", "alphaModFix", "blip"].contains(&its.tag_name().name()));
     if filled.len() > 1 && !is_thin {
         let filled = filled.concat();
         drawn.insert(0, (FILL, filled));
@@ -432,9 +432,15 @@ pub(super) fn put_right(shape: &ResolvedShape, elements: &mut Vec<PositionedElem
                 its.path.fill_rule = FillRule::EvenOdd;
                 its.stroke.iter_mut().for_each(shorten);
             }
-            // The picture that it is filled with.
-            PositionedElement::Group(GroupElement { clip: Some(clip), .. }) if is_one => {
-                clip.fill_rule = FillRule::EvenOdd;
+            // The picture that it is filled with, which is in a group of its own if it can be seen through.
+            PositionedElement::Group(GroupElement { clip, children, .. }) if is_one => {
+                let in_it = children.iter_mut().filter_map(|its| match its {
+                    PositionedElement::Group(its) => its.clip.as_mut(),
+                    _ => None,
+                });
+                for clip in clip.iter_mut().chain(in_it) {
+                    clip.fill_rule = FillRule::EvenOdd;
+                }
             }
             _ => {}
         }

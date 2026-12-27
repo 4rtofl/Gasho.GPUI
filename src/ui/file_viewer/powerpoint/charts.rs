@@ -621,9 +621,8 @@ struct Along {
 }
 
 impl Along {
-    /// For as many as `count` points, or for those of `days`.
+    /// For as many as `count` points, which are of `days` if there are any.
     fn of(axis: Option<Node>, days: Option<Vec<f64>>, count: usize, is_between: bool) -> Self {
-        let days = days.filter(|its| its.len() == count);
         let days = days.unwrap_or_else(|| (0..count).map(|at| at as f64).collect());
         let mut in_order = days.clone();
         in_order.sort_by(f64::total_cmp);
@@ -1579,10 +1578,17 @@ impl Canvas<'_> {
         let names = names.rev().max_by_key(Vec::len).unwrap_or_default();
         let is_at_ends = |its: Option<Node>| its.and_then(|its| val(its, "crossBetween")) == Some("midCat");
         let is_between = plots.iter().any(|its| its.kind == Kind::Bar) || !axes.iter().any(|its| is_at_ends(its[1]));
+        // One of them may leave to another on the same axis what days they are of.
+        let days = |axis: Option<Node>| {
+            let on_it = plots.iter().zip(&axes).filter(|(_, axes)| axes[0] == axis);
+            on_it
+                .filter_map(|(plot, _)| plot.days(axis))
+                .find(|its| its.len() == names.len())
+        };
         let alongs: Vec<Along> = (plots.iter().zip(&axes))
             .map(|(plot, axes)| {
                 if plot.kind != Kind::Scatter {
-                    return Along::of(axes[0], plot.days(axes[0]), names.len(), is_between);
+                    return Along::of(axes[0], days(axes[0]), names.len(), is_between);
                 }
                 let values = plot.series.iter().flat_map(|its| plot.along(its)).flatten();
                 Along {
@@ -1635,7 +1641,12 @@ impl Canvas<'_> {
                             (its.at(step), name)
                         })
                         .collect(),
-                    None => along.spots.iter().copied().zip(names.iter().cloned()).collect(),
+                    None => {
+                        let in_order = along.in_order(names.len()).into_iter();
+                        in_order
+                            .filter_map(|at| Some((*along.spots.get(at)?, names[at].clone())))
+                            .collect()
+                    }
                 };
                 let skipped = val(node, "tickLblSkip")
                     .and_then(|its| its.parse::<usize>().ok())
@@ -1711,9 +1722,9 @@ impl Canvas<'_> {
             } else {
                 (widest * 1.1 + look.size, look.size * 1.3)
             };
-            let every = (each / slot).ceil().max(1.) as usize;
+            let every = (each / slot).ceil().max(1.);
             let place = cut(&mut inside, axis.side, deep + 5.);
-            told.push((axis, place, every, slot * every as f64, is_slanted));
+            told.push((axis, place, axis.each * every, slot * every, is_slanted));
         }
         inside[RIGHT] = inside[RIGHT].max(inside[LEFT] + 1.);
         inside[BOTTOM] = inside[BOTTOM].max(inside[TOP] + 1.);
@@ -1777,9 +1788,15 @@ impl Canvas<'_> {
             let steps = through(axis.line.map(|[along, up]| field.spot(along, up)), inside);
             self.path(inside, &steps, &line);
         }
-        for (axis, place, every, wide, is_slanted) in told {
+        for (axis, place, each, wide, is_slanted) in told {
             let mut last = "";
-            for (spot, name) in axis.names.iter().step_by(every) {
+            // Not all days are as far from the one before them.
+            let mut before = f64::INFINITY;
+            for (spot, name) in &axis.names {
+                if (spot - before).abs() < each * 0.99 {
+                    continue;
+                }
+                before = *spot;
                 // What is over more than one is told with the first of those that are told.
                 let said = if name.of == last {
                     name.its.clone()
