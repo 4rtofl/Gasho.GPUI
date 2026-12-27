@@ -21,7 +21,7 @@ use gpui::{
 use super::super::anim::{GroupHoverExt, HoverColorsExt};
 use super::super::dock_panel::panel_button;
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE};
-use super::super::focus_ring::{FocusRingExt, focus_visible};
+use super::super::focus_ring::{FocusRingExt, focus_visible, watch_pointer};
 use super::super::fonts::{mono_text, sans};
 use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
@@ -764,7 +764,8 @@ impl Render for JsonPane {
             }
             this.render_rows(rows, window, cx)
         });
-        div()
+        // The panel over the conversation keeps the mouse from the window's own.
+        watch_pointer(div())
             .debug_selector(|| "json-tree".into())
             .flex_initial()
             .min_h_0()
