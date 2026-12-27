@@ -125,7 +125,7 @@ settings-defaults-claude-description = המודל וה-Effort לסשנים חד�
 settings-defaults-pick-model = בחירת מודל
 settings-defaults-models = מודלים של { $agent }
 settings-defaults-price = קלט { "\u2066" }${ $input }{ "\u2069" } · פלט { "\u2066" }${ $output }{ "\u2069" }
-settings-defaults-model-missing = { "\u200F" }{ $model }: { $why }.
+settings-defaults-model-missing = המודל { $model } { $why }.
 
 settings-claude-model-description = המודל לסשנים חדשים של Claude Code, שהותחלו מהמסך, מתוסף או באמצעות gasho-daemon session launch. אחרי שסשן מתחיל, אפשר להחליף את המודל שלו בתיבת ההודעה. לא חל על פתיחה מחדש או על פיצול של סשן. ההגדרה זהה בכל המכשירים.
 settings-claude-effort-description = ה-Effort לסשנים חדשים של Claude Code. אם הוא לא קיים במודל, הסשן מתחיל עם הקרוב ביותר שיש במודל. לא חל על פתיחה מחדש או על פיצול של סשן. ההגדרה זהה בכל המכשירים.

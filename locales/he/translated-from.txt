@@ -1754,7 +1754,7 @@ settings-default-model-gone b0f081e8 a6d5dffb
 settings-defaults-agent 2aa8effc a9b9e6f1
 settings-defaults-agent-description 0e6e6971 4f530ad9
 settings-defaults-claude-description 949e87ff c8eccace
-settings-defaults-model-missing ac33faa1 89f36631
+settings-defaults-model-missing ac33faa1 af0e98a3
 settings-defaults-models d1d3c140 5ae257ff
 settings-defaults-pick-model 190ab87d 3c15070e
 settings-defaults-price f0262e1a 3fa18479

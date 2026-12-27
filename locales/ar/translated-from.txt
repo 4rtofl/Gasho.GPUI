@@ -1343,7 +1343,7 @@ orchestration-reset 531b5664 eba9daea
 orchestration-reset-ask 37cc8265 e963ad4f
 orchestration-reset-confirm f9dc85b1 51428b70
 orchestration-reset-done e72cdffc b84d0696
-orchestration-resets cfa07125 844dd716
+orchestration-resets cfa07125 317e49f0
 orchestration-role 58bf2c95 de69d94f
 orchestration-role-and-model 9396a162 c0629e54
 orchestration-role-changed 9af6dfd4 146738f0
@@ -1754,7 +1754,7 @@ settings-default-model-gone b0f081e8 f91decd9
 settings-defaults-agent 2aa8effc 1cde53c8
 settings-defaults-agent-description 0e6e6971 824e54ac
 settings-defaults-claude-description 949e87ff 3db5c6cd
-settings-defaults-model-missing ac33faa1 89f36631
+settings-defaults-model-missing ac33faa1 e16c973a
 settings-defaults-models d1d3c140 7de7628c
 settings-defaults-pick-model 190ab87d e2d53e85
 settings-defaults-price f0262e1a dbe1f129

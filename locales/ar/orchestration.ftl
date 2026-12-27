@@ -29,7 +29,7 @@ orchestration-as-reached = بسبب بلوغ { $limit }
 orchestration-as-used = بسبب استخدام { "\u2066" }{ $percent }%{ "\u2069" } من { $limit }
 orchestration-as-near = بسبب اقتراب بلوغ { $limit }
 # Right after what happened. { $reset }: usage-reset-at or usage-reset-on.
-orchestration-resets = { " " }{ "\u200F" }{ $reset }.
+orchestration-resets = { " " }والحد { $reset }.
 orchestration-reset-done = { " " }وقد تجدّد بالفعل.
 # What comes of the session that is not handed over: alone, or in orchestration-not-switched.
 orchestration-stays-once-usable = يمكنك المتابعة في هذه المحادثة عندما يصبح الاستخدام متاحًا من جديد

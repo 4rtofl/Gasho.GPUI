@@ -127,7 +127,7 @@ settings-defaults-claude-description = النموذج ومستوى Effort لجل
 settings-defaults-pick-model = اختيار نموذج
 settings-defaults-models = نماذج { $agent }
 settings-defaults-price = الإدخال { "\u2066" }${ $input }{ "\u2069" } · الإخراج { "\u2066" }${ $output }{ "\u2069" }
-settings-defaults-model-missing = { "\u200F" }{ $model }: { $why }.
+settings-defaults-model-missing = النموذج { $model } { $why }.
 
 settings-claude-model-description = نموذج جلسات Claude Code الجديدة، سواء بدأت من الشاشة أو من مكوّن إضافي أو عبر gasho-daemon session launch. بعد بدء الجلسة، يمكنك تبديل نموذجها من مربع الرسالة. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها. وهو موحّد على كل الأجهزة.
 settings-claude-effort-description = مستوى Effort لجلسات Claude Code الجديدة. إذا لم يكن المستوى متوفرًا في النموذج، تبدأ الجلسة بأقرب مستوى متوفر فيه. لا يُستخدم هذا الإعداد عند إعادة فتح جلسة أو تفريعها. وهو موحّد على كل الأجهزة.
