@@ -71,6 +71,8 @@ pub(super) mod orchestration;
 mod orchestration_tests;
 #[cfg(feature = "canary")]
 pub(super) mod themes;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
 pub(super) use nav::Category;
 
