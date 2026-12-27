@@ -3313,6 +3313,29 @@ mod window {
         assert_ne!(at(&root, cx), last);
     }
 
+    // The panel over the conversation keeps the mouse from the window's own, whose rings still go by the key before it:
+    // the code went away from under the pointer that was picking some of it.
+    #[test]
+    fn code_pressed_after_a_key_in_the_panel_over_the_conversation_stays_under_the_pointer() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.simulate_resize(size(px(900.), px(700.)));
+        cx.update(|window, _| window.activate_window());
+        let long = json!({"cell_type": "code", "metadata": {}, "source": "x\n".repeat(200), "outputs": []});
+        read_in_panel(&root, cx, "a.ipynb", &cells_of(&[long]));
+        wheel(&root, cx, "panel-file-view", -1000.);
+        cx.simulate_keystrokes("down");
+        settle(&root, cx);
+        let before = cell(cx, 1, "code").expect("it is drawn");
+        let view = cx.debug_bounds("panel-file-view").expect("the notebook is drawn");
+        assert!(before.top() < view.top() - px(500.), "{before:?} in {view:?}");
+        click(&root, cx, "panel-file-view");
+        settle(&root, cx);
+        assert!(at(&root, cx).ends_with("-code"), "{}", at(&root, cx));
+        assert_eq!(cell(cx, 1, "code"), Some(before));
+    }
+
     // ← and → go through the pages of the conversation by the panel.
     #[test]
     fn the_arrows_across_in_a_notebook_leave_the_conversation_where_it_is() {
