@@ -550,6 +550,35 @@ fn a_figure_s_part_has_one_focus_ring_and_the_area_chart_none() {
     assert_eq!(focus_rings(&area, "figure-interactive-area-chart"), 0);
 }
 
+/// The number of focus rings at each stop in the figure of `block` that shows any, as Tab goes round a window tall enough
+/// for all of it.
+#[cfg(feature = "canary")]
+fn rings_by_stop(block: &Value, selector: &'static str) -> Vec<usize> {
+    let mut stops = Vec::new();
+    tab_round(block, |root, cx| {
+        cx.simulate_resize(size(px(1400.), px(2000.)));
+        redraw(root, cx);
+        // A field's ring comes in over 150ms.
+        cx.executor().advance_clock(Duration::from_millis(200));
+        redraw(root, cx);
+        let figure = drawn(root, cx, selector);
+        stops.push(rings_in(cx, figure).len());
+    });
+    stops.retain(|rings| *rings > 0);
+    stops
+}
+
+#[cfg(feature = "canary")]
+#[test]
+fn a_table_s_search_and_headings_have_one_focus_ring() {
+    let rows: Vec<_> = (1..=30).map(|i| json!({"name": format!("見本 {i}"), "n": i})).collect();
+    let block = json!({"component": "data-table", "rows": rows, "columns": [
+        {"key": "name", "label": "名前", "type": "text"}, {"key": "n", "label": "数", "type": "number"}
+    ]});
+    // The search, the box of the rows (the line at its bottom), the two headings, and 「さらに表示」.
+    assert_eq!(rings_by_stop(&block, "figure-data-table"), [1, 1, 1, 1, 1]);
+}
+
 // gasho-web's `<a>` has no `outline-none`: the browser's outline is all that tells where the focus is.
 #[test]
 fn the_link_under_a_candlestick_chart_has_one_focus_ring() {
