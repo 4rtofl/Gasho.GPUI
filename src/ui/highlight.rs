@@ -309,8 +309,8 @@ impl BlockColors {
 /// tell how a PHP block is to be read yet. Of several, those that go the furthest; with the `same` block there already,
 /// only those that go further than its own.
 ///
-/// Or, where they go further, those of one all read that most of `text` is of: a part of it changed, as in a file read
-/// again.
+/// Or, where they go further, those of another that is alike for the most part: a part of it changed, as in a file read
+/// again. It is read, or starts with `text`, whose colors it took over as more of it was written.
 fn colors_before(
     blocks: &mut HashMap<(usize, u64), Block>,
     lang: &str,
@@ -336,9 +336,9 @@ fn colors_before(
             if own.is_none_or(|own| to > own) {
                 written_on = written_on.max(Some((to, *key)));
             }
-        } else if own.is_none() && colors.is_read() {
+        } else if own.is_none() && (colors.is_read() || colors.text().starts_with(&text[..])) {
             let (above, under) = parse::alike(colors.text(), text);
-            if (above + under) * 2 > text.len() {
+            if (above + under) * 2 > text.len().min(colors.text().len()) {
                 changed = changed.max(Some((above + under, colors.colored_to(above), *key)));
             }
         }
