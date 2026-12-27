@@ -43,29 +43,33 @@ pub(super) fn pdf_of_doc(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     if office::is_locked(&bytes) {
         return Err(LOCKED.into());
     }
-    if is_of_word_95(&bytes) {
+    let file = CompoundFile::parse(&bytes).ok();
+    let stream = file.as_ref().and_then(|file| file.open_stream("WordDocument").ok());
+    // What tells of it (the FIB) is where its text is, or, before Word 6, where the file starts.
+    let header: &[u8] = stream.as_deref().unwrap_or(&bytes);
+    let number = |at: usize| Some(u16::from_le_bytes(*header.get(at..)?.first_chunk()?));
+    let flags = number(10).unwrap_or_default();
+    // docboss-doc tells of the password of the later ones alone (`fEncrypted`).
+    if docboss_doc::is_word2(&bytes) && flags & 0x0100 != 0 {
+        return Err(LOCKED.into());
+    }
+    // The version of the format, which is 0xC1 and up from Word 97 on.
+    let before_97 = number(2).is_some_and(|version| version < 0xC0);
+    // In Japanese, Chinese or Korean (`fExtChar`), it has two bytes for each character: docboss-doc takes each of them
+    // for one.
+    if stream.is_some() && before_97 && flags & 0x1000 != 0 {
         return Err(WORD_95.into());
     }
     let document = docboss_doc::read(&bytes).map_err(|error| match error {
         Error::Encrypted | Error::WrongPassword | Error::UnsupportedEncryption(_) => LOCKED,
         _ => BROKEN,
     })?;
-    let docx = doc::docx(&body_of(&document)?).map_err(|_| BROKEN)?;
+    let docx = doc::docx(&body_of(&document, before_97)?).map_err(|_| BROKEN)?;
     converted(&docx, Some(office::own_font(office::OWN)))
 }
 
-/// Whether `bytes` are a doc of Word 95 in Japanese, Chinese or Korean, which has two bytes for each character:
-/// docboss-doc takes each of them for one.
-fn is_of_word_95(bytes: &[u8]) -> bool {
-    let file = CompoundFile::parse(bytes).ok();
-    let stream = file.as_ref().and_then(|file| file.open_stream("WordDocument").ok());
-    let number = |at: usize| Some(u16::from_le_bytes(*stream.as_ref()?.get(at..)?.first_chunk()?));
-    // The version of the format, which is 0xC1 and up from Word 97 on, and `fExtChar`.
-    number(2).is_some_and(|version| version < 0xC0) && number(10).is_some_and(|flags| flags & 0x1000 != 0)
-}
-
-/// The body of the docx of what is in `document`, or why it is not shown.
-pub(super) fn body_of(document: &Document) -> Result<String, &'static str> {
+/// The body of the docx of what is in `document`, of a Word before 97 or not, or why it is not shown.
+pub(super) fn body_of(document: &Document, before_97: bool) -> Result<String, &'static str> {
     // Of a broken file docboss-doc reads what it can. Without what tells how the text is written, it takes each byte from
     // where the text starts (fcMin) for a character: right for English alone. So it does in a doc of Word 95 that is cut,
     // which it reads from the header it finds (the FIB) on.
@@ -73,7 +77,7 @@ pub(super) fn body_of(document: &Document) -> Result<String, &'static str> {
     if document.diagnostics.iter().any(|said| guessed(&said.message)) {
         return Err(BROKEN);
     }
-    let body = doc::body(document);
+    let body = doc::body(document, before_97);
     if !body.contains(doc::TEXT) && !(document.diagnostics.is_empty() && document.media.is_empty()) {
         return Err(NO_TEXT);
     }

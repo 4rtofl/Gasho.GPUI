@@ -11,7 +11,6 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
 use std::mem;
 
-use docboss_font::symbol_to_unicode;
 use docboss_model::{
     Block, Break, Document, Drawing, Inline, Level, NumberFormat, NumberingRef, Paragraph, RevisionKind, Run,
     RunContent, RunProperties, SectionBreak, Table, TableRow, VerticalAlign, VerticalMerge, linear_text, number_label,
@@ -20,7 +19,7 @@ use zip::result::ZipResult;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-use super::office::OWN;
+use super::office::{OWN, in_unicode};
 
 /// What each text of [`body`] comes after.
 pub(super) const TEXT: &str = r#"<w:t xml:space="preserve">"#;
@@ -55,8 +54,8 @@ pub(super) fn docx(body: &str) -> ZipResult<Vec<u8>> {
     Ok(file.finish()?.into_inner())
 }
 
-/// What the body of the docx has.
-pub(super) fn body(document: &Document) -> String {
+/// What the body of the docx of `document` has, which is of a Word before 97 (in another language than Japanese) or not.
+pub(super) fn body(document: &Document, before_97: bool) -> String {
     let mut body = Body {
         document,
         counts: HashMap::new(),
@@ -64,6 +63,7 @@ pub(super) fn body(document: &Document) -> String {
         starts_page: false,
         breaks_page: false,
         in_cell: false,
+        before_97,
         look: String::new(),
         xml: String::new(),
     };
@@ -91,6 +91,8 @@ struct Body<'a> {
     breaks_page: bool,
     /// Whether it is in a cell of a table, where docxide-pdf ends none.
     in_cell: bool,
+    /// Whether the doc is of a Word before 97, which has no Japanese.
+    before_97: bool,
     /// The `<w:rPr>` of a field that has no result, which is told of its code alone.
     look: String,
     xml: String,
@@ -122,11 +124,8 @@ impl<'a> Body<'a> {
         let mut boxes = Vec::new();
         self.inlines(&paragraph.inlines, style, &mut boxes);
         let runs = mem::replace(&mut self.xml, before);
-        let mut inlines = paragraph.inlines.iter();
-        let deleted =
-            inlines.any(|inline| matches!(inline, Inline::Revision(change) if change.kind == RevisionKind::Deletion));
         // One deleted while its changes were tracked, or hidden to its end, has no line left, and no number.
-        if runs.is_empty() && boxes.is_empty() && (deleted || mark.is_hidden()) {
+        if runs.is_empty() && boxes.is_empty() && (has_deleted(&paragraph.inlines) || mark.is_hidden()) {
             return;
         }
         let properties = styles.resolve_paragraph(paragraph, numbering);
@@ -303,8 +302,9 @@ impl<'a> Body<'a> {
     fn text_in(&mut self, text: &str, font: Option<&str>) {
         let mut said = String::new();
         for character in text.chars() {
-            // Those are typed in Japanese, which is in another font of the same text, or are a space in any font.
-            let its = font.filter(|_| !"\u{A0}§¨°±´¶×÷".contains(character));
+            // A space in any font, and what is typed in Japanese, which is in another font of the same text.
+            let typed = character == '\u{A0}' || !self.before_97 && "§¨°±´¶×÷".contains(character);
+            let its = font.filter(|_| !typed);
             if let Some(known) = its.and_then(|font| in_unicode(font, character.into())) {
                 said.push(known);
             } else if ('\u{F020}'..='\u{F0FF}').contains(&character) {
@@ -451,59 +451,22 @@ fn look(properties: &RunProperties) -> String {
     look + "</w:rPr>"
 }
 
+/// Whether any of `inlines` was deleted while its changes were tracked.
+fn has_deleted(inlines: &[Inline]) -> bool {
+    inlines.iter().any(|inline| match inline {
+        Inline::Revision(change) => change.kind == RevisionKind::Deletion || has_deleted(&change.inlines),
+        Inline::Field(field) => has_deleted(&field.result),
+        Inline::Hyperlink(link) => has_deleted(&link.inlines),
+        _ => false,
+    })
+}
+
 /// The look of a text as large and as bold as one of `properties`, and as that in nothing else.
 fn size_and_weight(properties: &RunProperties) -> String {
     look(&RunProperties {
         bold: Some(properties.is_bold()),
         size: properties.size,
         ..RunProperties::default()
-    })
-}
-
-/// The character of any font which looks as what `font`, one of symbols, has at `character`, if there is one: not every
-/// machine has those fonts. Of Wingdings, those of lists, of check boxes, and that Word writes for `-->` or `:)`.
-fn in_unicode(font: &str, character: u32) -> Option<char> {
-    if font.eq_ignore_ascii_case("Symbol") {
-        // Few other fonts have the parts that a tall bracket is made of.
-        return symbol_to_unicode("Symbol", char::from_u32(character)?)
-            .filter(|known| !('\u{2300}'..='\u{23FF}').contains(known));
-    }
-    if !font.eq_ignore_ascii_case("Wingdings") {
-        return None;
-    }
-    let place = match character {
-        0xF020..=0xF0FF => character - 0xF000,
-        _ => character,
-    };
-    Some(match place {
-        0x28 => '☎',
-        0x46 => '☞',
-        0x4A => '☺',
-        0x4C => '☹',
-        0x6C => '●',
-        0x6E => '■',
-        0x6F..=0x72 | 0xA8 => '□',
-        0x74 | 0x75 | 0x77 => '◆',
-        0x76 => '❖',
-        digit @ 0x81..=0x8A => char::from_u32(0x2460 + digit - 0x81)?,
-        digit @ 0x8C..=0x95 => char::from_u32(0x2776 + digit - 0x8C)?,
-        0x9F => '•',
-        0xA1 => '○',
-        0xA4 => '◉',
-        0xA5 => '◎',
-        0xA7 => '▪',
-        0xAB => '★',
-        0xD8 => '➢',
-        0xDF | 0xE7 => '←',
-        0xE0 | 0xE8 => '→',
-        0xE1 | 0xE9 => '↑',
-        0xE2 | 0xEA => '↓',
-        0xF0 => '⇨',
-        0xFB => '✗',
-        0xFC => '✓',
-        0xFD => '☒',
-        0xFE => '☑',
-        _ => return None,
     })
 }
 

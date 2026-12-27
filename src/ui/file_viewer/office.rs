@@ -7,10 +7,12 @@
 //!
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
-use std::env;
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::{env, fs};
 
 use docboss_cfb::CompoundFile;
+use docboss_font::{Font, symbol_to_unicode};
 
 use super::super::fonts::GEN_INTERFACE_JP_FILES;
 
@@ -54,18 +56,176 @@ pub(super) const OWN: &str = "Gen Interface JP";
 /// The family that docxide-pdf looks for after every other one, for a character that the font of its text does not have,
 /// or text whose font the machine does not have.
 const LAST_RESORT: &str = "Arial Unicode MS";
-/// The font of that name, as macOS and Office bring it.
-const LAST_RESORT_FILES: [&str; 2] = ["Arial Unicode.ttf", "ARIALUNI.TTF"];
+/// The font of that name, as macOS and Office bring it, in small letters.
+const LAST_RESORT_FILES: &[&str] = &["arial unicode.ttf", "arialuni.ttf"];
 
-/// The app's own font under the name [`LAST_RESORT`], unless the machine has that one in one of `folders`: what draws
-/// Japanese on a machine that has no font for it. The font of that name has more characters, as ☑ and those of Thai.
+/// The fonts of symbols that Word brings, in which it writes ● of a list or a ✓, and the names of their files in small
+/// letters. Linux has none of them, and Windows not all of them without Office.
+const SYMBOLS: [(&str, &[&str]); 5] = [
+    ("Symbol", &["symbol.ttf"]),
+    ("Wingdings", &["wingdings.ttf", "wingding.ttf"]),
+    ("Wingdings 2", &["wingdings 2.ttf", "wingdng2.ttf"]),
+    ("Wingdings 3", &["wingdings 3.ttf", "wingdng3.ttf"]),
+    ("Webdings", &["webdings.ttf"]),
+];
+
+/// The app's own font under the names of those that docxide-pdf looks for and the machine does not have in `folders`.
+/// It is taken before the machine's own, which have more characters, as ☑ and those of Thai. As [`LAST_RESORT`] it draws
+/// Japanese where there is no other font for it; as one of [`SYMBOLS`], what docxide-pdf would draw a letter for.
 pub(super) fn last_resort(folders: &[PathBuf]) -> Vec<Vec<u8>> {
-    let installed = |folder: &PathBuf| LAST_RESORT_FILES.iter().any(|file| folder.join(file).is_file());
-    if folders.iter().any(installed) {
-        Vec::new()
-    } else {
-        own_font(LAST_RESORT).into()
+    let files = files_in(folders);
+    let lacks = |names: &[&str]| !names.iter().any(|name| files.contains(*name));
+    let mut fonts = Vec::new();
+    if lacks(LAST_RESORT_FILES) {
+        fonts.extend(own_font(LAST_RESORT));
     }
+    let lacking = SYMBOLS.iter().filter(|(_, files)| lacks(files));
+    fonts.extend(lacking.map(|(family, _)| symbols(family)));
+    fonts
+}
+
+/// The names of the files in `folders`, and in the folders within them, in small letters.
+fn files_in(folders: &[PathBuf]) -> HashSet<String> {
+    let mut folders = folders.to_vec();
+    let mut files = HashSet::new();
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(entry.path());
+            } else {
+                files.insert(entry.file_name().to_string_lossy().to_lowercase());
+            }
+        }
+    }
+    files
+}
+
+/// The app's own font as `family`, one of [`SYMBOLS`]: with what looks as each of its symbols, and no letters.
+fn symbols(family: &str) -> Vec<u8> {
+    let own = GEN_INTERFACE_JP_FILES[0];
+    let font = Font::parse(own, 0).expect("the app's font is read");
+    let glyph = |place: u32| {
+        let known = in_unicode(family, place)?;
+        // Without a ☑, a □ would be drawn: one that is not checked.
+        let nearest = match known {
+            '☑' => '✓',
+            '☒' => '✗',
+            '➢' => '►',
+            '∗' => '*',
+            '⋅' => '·',
+            '∼' => '~',
+            _ => known,
+        };
+        font.glyph_index(known).or_else(|| font.glyph_index(nearest))
+    };
+    // A text can have them at the places of letters too, but for the space that ends no line.
+    let places = (0x20..=0xFF).filter(|place| *place != 0xA0).chain(0xF020..=0xF0FF);
+    let groups = places.filter_map(|place| Some([place, place, glyph(place)?.into()]));
+    let groups: Vec<u32> = groups.flatten().collect();
+    // The table of characters: version 0, of 1 table, for Windows (3) in all of Unicode (10), at 12. That one is of the
+    // format 12, as long as it is, for no language, of so many groups: from a character, to one, and what draws the first.
+    let count = groups.len() as u32 / 3;
+    let head: [u16; 6] = [0, 1, 3, 10, 0, 12];
+    let table = [12 << 16, 16 + 12 * count, 0, count];
+    let numbers = table.into_iter().chain(groups).flat_map(u32::to_be_bytes);
+    let characters: Vec<u8> = head.into_iter().flat_map(u16::to_be_bytes).chain(numbers).collect();
+    with_table(renamed(own, family, false), b"cmap", &characters)
+}
+
+/// The character of any font which looks as what `font`, one of [`SYMBOLS`], has at `character`, if there is one. Of
+/// those but Symbol, the ones of lists, of check boxes and of numbers, the arrows, and what Word writes for `:)`.
+pub(super) fn in_unicode(font: &str, character: u32) -> Option<char> {
+    let (family, _) = SYMBOLS.iter().find(|(family, _)| family.eq_ignore_ascii_case(font))?;
+    // Where Word has them from 97 on, and before.
+    let place = match character {
+        0xF020..=0xF0FF => character - 0xF000,
+        _ => character,
+    };
+    let nth = |first: char, from: u32| char::from_u32(u32::from(first) + place - from);
+    Some(match (*family, place) {
+        (_, 0x20) => ' ',
+        // Few other fonts have the parts that a tall bracket is made of.
+        ("Symbol", _) => symbol_to_unicode("Symbol", char::from_u32(place)?)
+            .filter(|known| !('\u{2300}'..='\u{23FF}').contains(known))?,
+        ("Wingdings", 0x28) => '☎',
+        ("Wingdings", 0x46) => '☞',
+        ("Wingdings", 0x4A) => '☺',
+        ("Wingdings", 0x4C) => '☹',
+        ("Wingdings", 0x6C) => '●',
+        ("Wingdings", 0x6E) => '■',
+        ("Wingdings", 0x6F..=0x72 | 0xA8) => '□',
+        ("Wingdings", 0x74 | 0x75 | 0x77) => '◆',
+        ("Wingdings", 0x76) => '❖',
+        ("Wingdings", 0x81..=0x8A) => nth('①', 0x81)?,
+        ("Wingdings", 0x8C..=0x95) => nth('❶', 0x8C)?,
+        ("Wingdings", 0x9F) => '•',
+        ("Wingdings", 0xA1..=0xA3) => '○',
+        ("Wingdings", 0xA4) => '◉',
+        ("Wingdings", 0xA5) => '◎',
+        ("Wingdings", 0xA7) => '▪',
+        ("Wingdings", 0xAB) => '★',
+        ("Wingdings", 0xD8) => '➢',
+        ("Wingdings", 0xDF | 0xE7) => '←',
+        ("Wingdings", 0xE0 | 0xE8) => '→',
+        ("Wingdings", 0xE1 | 0xE9) => '↑',
+        ("Wingdings", 0xE2 | 0xEA) => '↓',
+        ("Wingdings", 0xE3 | 0xEB) => '↖',
+        ("Wingdings", 0xE4 | 0xEC) => '↗',
+        ("Wingdings", 0xE5 | 0xED) => '↙',
+        ("Wingdings", 0xE6 | 0xEE) => '↘',
+        ("Wingdings", 0xEF) => '⇦',
+        ("Wingdings", 0xF0) => '⇨',
+        ("Wingdings", 0xF1) => '⇧',
+        ("Wingdings", 0xF2) => '⇩',
+        ("Wingdings", 0xFB) => '✗',
+        ("Wingdings", 0xFC) => '✓',
+        ("Wingdings", 0xFD) => '☒',
+        ("Wingdings", 0xFE) => '☑',
+        ("Wingdings 2", 0x4F) => '✗',
+        ("Wingdings 2", 0x50) => '✓',
+        ("Wingdings 2", 0x51 | 0x53 | 0x54) => '☒',
+        ("Wingdings 2", 0x52) => '☑',
+        ("Wingdings 2", 0x55 | 0x56) => '⊗',
+        ("Wingdings 2", 0x6A..=0x73) => nth('①', 0x6A)?,
+        ("Wingdings 2", 0x75..=0x7E) => nth('❶', 0x75)?,
+        ("Wingdings 2", 0x95 | 0x96) => '•',
+        ("Wingdings 2", 0x97 | 0x98) => '●',
+        ("Wingdings 2", 0x99..=0x9C) => '○',
+        ("Wingdings 2", 0x9D | 0x9E) => '◉',
+        ("Wingdings 2", 0x9F) => '▪',
+        ("Wingdings 2", 0xA1 | 0xA2) => '■',
+        ("Wingdings 2", 0xA3..=0xA6) => '□',
+        ("Wingdings 2", 0xAB..=0xAE) => '◆',
+        ("Wingdings 2", 0xAF) => '◇',
+        ("Wingdings 2", 0xE9 | 0xEA) => '★',
+        ("Wingdings 3", 0x21 | 0x66) => '←',
+        ("Wingdings 3", 0x22 | 0x67) => '→',
+        ("Wingdings 3", 0x23 | 0x68) => '↑',
+        ("Wingdings 3", 0x24 | 0x69) => '↓',
+        ("Wingdings 3", 0x25 | 0x6A) => '↖',
+        ("Wingdings 3", 0x26 | 0x6B) => '↗',
+        ("Wingdings 3", 0x27 | 0x6C) => '↙',
+        ("Wingdings 3", 0x28 | 0x6D) => '↘',
+        ("Wingdings 3", 0x70 | 0x7E | 0x81) => '▲',
+        ("Wingdings 3", 0x71 | 0x80 | 0x82) => '▼',
+        ("Wingdings 3", 0x72) => '△',
+        ("Wingdings 3", 0x73) => '▽',
+        ("Wingdings 3", 0x74 | 0x7C | 0x83) => '◀',
+        ("Wingdings 3", 0x75 | 0x7D | 0x84) => '▶',
+        ("Wingdings 3", 0x76) => '◁',
+        ("Wingdings 3", 0x77) => '▷',
+        ("Webdings", 0x33) => '◀',
+        ("Webdings", 0x34) => '▶',
+        ("Webdings", 0x35) => '▲',
+        ("Webdings", 0x36) => '▼',
+        ("Webdings", 0x59) => '♥',
+        ("Webdings", 0x61) => '✓',
+        ("Webdings", 0x63) => '□',
+        ("Webdings", 0x67) => '■',
+        ("Webdings", 0x6E) => '●',
+        ("Webdings", 0x72) => '✗',
+        _ => return None,
+    })
 }
 
 /// The app's own font, regular and bold, under the name `family`.
@@ -76,23 +236,28 @@ pub(super) fn own_font(family: &str) -> [Vec<u8>; 2] {
 
 /// The TrueType font `font` as the regular or the bold one of `family`.
 fn renamed(font: &[u8], family: &str, bold: bool) -> Vec<u8> {
-    let mut font = font.to_vec();
     // The table of names, with this one alone: version 0, of 1 name, the text at 18; for Windows (3) in Unicode (1) and
     // English (0x409), the family (1), as long as it is, from the start of the text.
     let name: Vec<u8> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
     let head: [u16; 9] = [0, 1, 18, 3, 1, 0x409, 1, name.len() as u16, 0];
-    font.resize(font.len().next_multiple_of(4), 0);
-    let at = font.len() as u32;
-    font.extend(head.into_iter().flat_map(u16::to_be_bytes));
-    font.extend_from_slice(&name);
-    let names = record(&font, b"name");
-    font[names + 8..names + 12].copy_from_slice(&at.to_be_bytes());
-    font[names + 12..names + 16].copy_from_slice(&(18 + name.len() as u32).to_be_bytes());
+    let names: Vec<u8> = head.into_iter().flat_map(u16::to_be_bytes).chain(name).collect();
+    let mut font = with_table(font.to_vec(), b"name", &names);
     // `fsSelection` of the table OS/2: bold (bit 5) or regular (bit 6).
     let metrics = record(&font, b"OS/2") + 8;
     let metrics = u32::from_be_bytes([font[metrics], font[metrics + 1], font[metrics + 2], font[metrics + 3]]) as usize;
     let style: u16 = if bold { 1 << 5 } else { 1 << 6 };
     font[metrics + 62..metrics + 64].copy_from_slice(&style.to_be_bytes());
+    font
+}
+
+/// `font` with `table` in place of its table `tag`.
+fn with_table(mut font: Vec<u8>, tag: &[u8; 4], table: &[u8]) -> Vec<u8> {
+    font.resize(font.len().next_multiple_of(4), 0);
+    let at = font.len() as u32;
+    font.extend_from_slice(table);
+    let record = record(&font, tag);
+    font[record + 8..record + 12].copy_from_slice(&at.to_be_bytes());
+    font[record + 12..record + 16].copy_from_slice(&(table.len() as u32).to_be_bytes());
     font
 }
 
