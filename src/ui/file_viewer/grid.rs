@@ -443,6 +443,11 @@ impl TablePane {
                 div()
                     .id("file-viewer-picked-text")
                     .track_focus(&stop.focus.clone().tab_stop(!text.is_empty()))
+                    // A press takes the focus off all in the Viewer first, and one on the scrollbar is not told of here.
+                    .when(self.keys.within.is_none(), |b| {
+                        let focus = stop.focus.clone();
+                        b.capture_any_mouse_down(move |_, window, cx| window.focus(&focus, cx))
+                    })
                     .flex_1()
                     .min_w_0()
                     .h(px(TEXT_LINES * LINE_HEIGHT))
