@@ -12,7 +12,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use egpui::TabItem;
-use gpui::{AnyElement, Context, FocusHandle, Pixels, ScrollHandle, SharedString, Task, canvas, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, FocusHandle, MouseButton, Pixels, ScrollHandle, SharedString, Task, canvas, div, prelude::*,
+    px,
+};
 
 use super::super::gauge::Pick;
 use super::super::tab_stops::reveal_across;
@@ -178,13 +181,14 @@ impl SheetsPane {
             .flex()
             .flex_col()
             // Kept while a sheet is read, for its table to have the keys then.
-            .track_focus(&focus.tab_stop(self.table().is_some()))
+            .track_focus(&focus.clone().tab_stop(self.table().is_some()))
             .child(sheet)
-            .child(self.render_tabs(&detail.viewer_stops.get("sheets", cx), cx))
+            .child(self.render_tabs(&focus, &detail.viewer_stops.get("sheets", cx), cx))
     }
 
-    fn render_tabs(&self, focus: &FocusHandle, cx: &Context<Root>) -> impl IntoElement + use<> {
-        let me = cx.weak_entity();
+    /// The tabs, whose keys `focus` has. A press in them brings the keys to `table`.
+    fn render_tabs(&self, table: &FocusHandle, focus: &FocusHandle, cx: &Context<Root>) -> impl IntoElement + use<> {
+        let (me, table) = (cx.weak_entity(), table.clone());
         let pick: Pick = Rc::new(move |&sheet, _, cx| {
             me.update(cx, |this, cx| this.show_viewed_sheet(sheet, cx)).ok();
         });
@@ -226,6 +230,8 @@ impl SheetsPane {
             .border_color(border())
             .scroll_across()
             .track_scroll(&self.tabs)
+            // Told after the tab of the sheet shown, which takes the focus itself.
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&table, cx))
             .child(
                 div()
                     .debug_selector(|| "file-viewer-sheets".into())

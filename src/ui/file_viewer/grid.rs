@@ -22,7 +22,9 @@ use super::super::Root;
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE};
 use super::super::focus_ring::FocusRingExt;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
-use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, PRIMARY, SURFACE, TwText, alpha, border};
+use super::super::theme::{
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, PRIMARY, RADIUS_XL, SURFACE, TwText, alpha, border,
+};
 use super::super::touch::ScrollsDown as _;
 use super::table::{Merged, Span, Table, around, column_name, column_width, text_width, width_up_to};
 
@@ -284,6 +286,8 @@ impl TablePane {
             .child(cell)
             .child(cells)
             .children(cut)
+            // Its ring is within the round corners of the box the table is in, which gpui does not cut it to.
+            .rounded_t(px(RADIUS_XL - 1.))
             .focus_ring(Some(focus))
             .inset()
     }
