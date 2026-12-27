@@ -233,6 +233,10 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
         "<img src=\"a.png\"> &nbsp; <img src=\"b.png\">",
         "[<img src=\"a.png\">](b)",
         "| <img src=\"a.png\"> | <img src=\"b.png\"> |\n|---|---|",
+        "<img src=\"a.png\">&#8203;",
+        // A title, with a line under it.
+        "<h1 align=\"center\">売上</h1>\n\n---",
+        "***\n\n<div>1</div>\n\n***",
     ] {
         assert_eq!(
             markdown(html, json!({})),
@@ -247,6 +251,7 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
         "<!-- 売上 -> <b>1</b> -->",
         "<style>\nh1 > b { color: red }\n</style>",
         "<br>&nbsp;\n<br>",
+        "<br>\n\n---\n<!-- 売上 -->",
         "<div>&emsp;&#160;</div>",
         "<div>\n    &nbsp; &#xA0;\n</div>",
         "[//]: # (<img src=\"a.png\">)",
