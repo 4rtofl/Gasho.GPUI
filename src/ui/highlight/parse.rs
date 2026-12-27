@@ -491,17 +491,23 @@ impl Colors {
                     }),
             );
         };
-        let between: HashMap<&str, (usize, &[Piece])> = (above..last)
-            .map(|line| self.of_line(line))
-            .map(|of| (line_at(&self.text, of.0), of))
-            .collect();
+        // None for what is in several lines not all in the same colors: a `}` can be in a string, and another in none.
+        let mut between: HashMap<&str, Option<usize>> = HashMap::with_capacity(last - above);
+        for line in above..last {
+            let was = between
+                .entry(line_at(&self.text, self.of_line(line).0))
+                .or_insert(Some(line));
+            if was.is_some_and(|was| !self.line(was).eq(self.line(line))) {
+                *was = None;
+            }
+        }
         let mut start = first.start as usize;
         while start < to {
             let line = line_at(text, start);
             let (of, most) = match between.get(line) {
-                Some(of) => (*of, line.len()),
+                Some(Some(was)) => (self.of_line(*was), line.len()),
                 // The first may start as it did.
-                None => (self.of_line(above), same.saturating_sub(start)),
+                _ => (self.of_line(above), same.saturating_sub(start)),
             };
             keep(start, of, most);
             start += line.len() + 1;
