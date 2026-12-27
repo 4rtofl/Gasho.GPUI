@@ -382,6 +382,11 @@ impl Parts {
             .into_any_element()
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn conversation_place(&self) -> Option<Place> {
+        self.conversation_spot.get()
+    }
+
     pub(super) fn dock_room(&self) -> f32 {
         self.dock_room.get()
     }

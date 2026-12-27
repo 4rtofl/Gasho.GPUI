@@ -58,6 +58,8 @@ pub(super) mod reactions;
 pub(super) mod sorting;
 #[cfg(feature = "canary")]
 pub(super) mod tiles;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
 /// A badge coming (`initial={{ opacity: 0 }}`, no transition): framer-motion's own for an opacity.
 const BADGE: Tween = Tween::FRAMER_DEFAULT;
