@@ -124,26 +124,24 @@ impl TablePane {
         read: ReadPart,
         keys: Keys,
     ) -> Self {
-        let heading = heading.with_columns(kinds.len());
-        Self {
-            places: Rc::new(Places::of(&heading, count, &kinds)),
-            rows: Rows::Read(Rc::default()),
-            kinds: kinds.into(),
-            parts: Some(Parts {
-                read,
-                bytes,
-                reading: None,
-                anew: false,
-                picked: None,
-                max_kept: MAX_KEPT,
-                cut: false,
-                unread: false,
-                broken,
-            }),
-            // No other is read whole, and the rows are put into this one while nothing else has it.
-            latest: Arc::default(),
-            ..Self::new(heading, None, keys)
-        }
+        let mut pane = Self::new(heading.with_columns(kinds.len()), None, keys);
+        pane.places = Rc::new(Places::of(&pane.table, count, &kinds));
+        pane.rows = Rows::Read(Rc::default());
+        pane.kinds = kinds.into();
+        pane.parts = Some(Parts {
+            read,
+            bytes,
+            reading: None,
+            anew: false,
+            picked: None,
+            max_kept: MAX_KEPT,
+            cut: false,
+            unread: false,
+            broken,
+        });
+        // No other is read whole, and the rows are put into this one while nothing else has it.
+        pane.latest = Arc::default();
+        pane
     }
 
     /// Another table is shown: what is still to be read of this one is once it is shown again.

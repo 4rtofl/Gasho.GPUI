@@ -72,6 +72,8 @@ struct Down {
     /// When it was said to be let go of, which it is unless it goes down again at once ([`GONE_AFTER`]).
     going: Option<Instant>,
     kept: bool,
+    /// No button of the pointer was pressed after it, wherever in the window that was.
+    last: bool,
 }
 
 impl Global for Down {}
@@ -87,11 +89,17 @@ pub(super) fn keys_gone(cx: &mut App) {
     cx.default_global::<Down>().key = None;
 }
 
-/// A button of the pointer is pressed in the window.
-pub(super) fn note_press(event: &MouseDownEvent, cx: &mut App) {
-    cx.set_global(LastInput::Pointer);
-    cx.default_global::<Down>().key = None;
-    egpui::focus::note_mouse_down(cx);
+/// Whether a key was pressed in the window after any button of the pointer. [`by_keyboard`] does not tell: a layer that
+/// occludes the window may leave the rings as they were before a press in it ([`watch_pointer`]).
+pub(super) fn key_pressed_last(cx: &App) -> bool {
+    cx.try_global::<Down>().is_some_and(|down| down.last)
+}
+
+/// A button of the pointer is pressed, wherever in the window that is. The rings are left to [`watch_pointer`].
+pub(super) fn button_pressed(event: &MouseDownEvent, cx: &mut App) {
+    let down = cx.default_global::<Down>();
+    down.key = None;
+    down.last = false;
     // The second press of a double click is still of what the first was.
     if event.click_count < 2 {
         acted(cx);
@@ -113,6 +121,7 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
             // `is_held` is never set on X11, nor of Esc on macOS, which sets it of a key pressed with ⌘.
             down.kept = event.is_held || (!with_command && !gone && down.key.as_ref() == Some(key));
             down.key = Some(key.clone());
+            down.last = true;
             if !down.kept {
                 down.since = Some(now);
                 acted(cx);
@@ -144,7 +153,11 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
 /// `layer`, keeping what the pointer presses in it, as [`watch_input`] does: a layer that occludes what is under it keeps
 /// the presses in it from the element the window draws first.
 pub(super) fn watch_pointer<E: InteractiveElement>(layer: E) -> E {
-    layer.capture_any_mouse_down(|event, _, cx| note_press(event, cx))
+    layer.capture_any_mouse_down(|event, _, cx| {
+        cx.set_global(LastInput::Pointer);
+        egpui::focus::note_mouse_down(cx);
+        button_pressed(event, cx);
+    })
 }
 
 /// Tells egpui that a key has moved the focus where Gasho moved it (Tab), so that its components draw their outline
@@ -170,8 +183,7 @@ pub(super) fn focus_visible(focus: &FocusHandle, window: &Window, cx: &App) -> b
     focus.is_focused(window) && by_keyboard(cx)
 }
 
-/// Whether what was pressed last is a key: a control the focus comes to then is ringed.
-pub(super) fn by_keyboard(cx: &App) -> bool {
+fn by_keyboard(cx: &App) -> bool {
     cx.try_global::<LastInput>() == Some(&LastInput::Keyboard)
 }
 
@@ -476,7 +488,7 @@ pub(super) mod drawn {
         CORNERS.set(Some(corners));
     }
 
-    pub(super) fn last_corners() -> Option<Corners<Pixels>> {
+    pub(in crate::ui) fn last_corners() -> Option<Corners<Pixels>> {
         CORNERS.get()
     }
 

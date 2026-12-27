@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use egpui::TabItem;
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, ScrollHandle, SharedString, Task, canvas, div, prelude::*, px,
+    AnyElement, App, Context, Entity, FocusHandle, Pixels, ScrollHandle, SharedString, Task, canvas, div, prelude::*,
+    px,
 };
 
 use super::super::gauge::Pick;
@@ -30,6 +31,9 @@ use super::table::Table;
 /// The most the sheets that are read take together, in bytes: past it, only the one shown is kept.
 const MAX_KEPT: usize = 96 * 1024 * 1024;
 const EMPTY: &str = "このシートには、表示できるセルがありません。";
+const NOT_READ: &str = "このシートは読めませんでした。「別のアプリで開く」で開いてください。";
+const TIMED_OUT: &str =
+    "このシートは、30 秒たっても読み終わらないので、読むのを止めました。「別のアプリで開く」で開いてください。";
 /// What a tab has at each side of its name, and what the bar and the row have beside the last one.
 const BESIDE_NAME: f32 = 14. + 4. + 6.;
 
@@ -45,8 +49,8 @@ pub(super) struct SheetsPane {
     shown: usize,
     keys: Keys,
     tabs: ScrollHandle,
-    /// The tab scrolled into view last, and whether it had the focus.
-    revealed: Rc<Cell<(usize, bool)>>,
+    /// The tab scrolled into view last, whether it had the focus, and how wide the row of them was.
+    revealed: Rc<Cell<(usize, bool, Pixels)>>,
 }
 
 enum Sheet {
@@ -90,6 +94,10 @@ impl SheetsPane {
         keys: Keys,
         cx: &mut App,
     ) -> Self {
+        let keys = Keys {
+            over_tabs: true,
+            ..keys
+        };
         let mut sheets = vec![Sheet::of(first, None, keys.clone(), cx)];
         sheets.resize_with(names.len().max(1), || Sheet::Unread);
         Self {
@@ -112,15 +120,15 @@ impl SheetsPane {
         }
     }
 
-    /// Keeps no more of the sheets than [`MAX_KEPT`].
-    fn let_go(&mut self, cx: &App) {
+    /// Keeps the sheet shown alone, where they are more than `most` bytes together.
+    pub(super) fn let_go(&mut self, most: usize, cx: &App) {
         let kept: usize = (self.sheets.iter())
             .map(|sheet| match sheet {
                 Sheet::Read(pane) => pane.read(cx).size(),
                 _ => 0,
             })
             .sum();
-        if kept > MAX_KEPT {
+        if kept > most {
             for (i, sheet) in self.sheets.iter_mut().enumerate() {
                 if i != self.shown
                     && let Sheet::Read(pane) = sheet
@@ -129,6 +137,15 @@ impl SheetsPane {
                     *sheet = Sheet::Unread;
                 }
             }
+        }
+    }
+
+    /// What stops the reading of the sheet shown, while it is read.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn reading(&self) -> Option<Arc<AtomicBool>> {
+        match self.sheets.get(self.shown)? {
+            Sheet::Reading(reading) => Some(reading.stop.clone()),
+            _ => None,
         }
     }
 
@@ -163,13 +180,14 @@ impl SheetsPane {
             .flex()
             .flex_col()
             // Kept while a sheet is read, for its table to have the keys then.
-            .track_focus(&focus.tab_stop(self.table().is_some()))
+            .track_focus(&focus.clone().tab_stop(self.table().is_some()))
             .child(sheet)
-            .child(self.render_tabs(&detail.viewer_stops.get("sheets", cx), cx))
+            .child(self.render_tabs(&focus, &detail.viewer_stops.get("sheets", cx), cx))
     }
 
-    fn render_tabs(&self, focus: &FocusHandle, cx: &Context<Root>) -> impl IntoElement + use<> {
-        let me = cx.weak_entity();
+    /// The tabs, whose keys `focus` has. A press in them brings the keys to `table`.
+    fn render_tabs(&self, table: &FocusHandle, focus: &FocusHandle, cx: &Context<Root>) -> impl IntoElement + use<> {
+        let (me, table) = (cx.weak_entity(), table.clone());
         let pick: Pick = Rc::new(move |&sheet, _, cx| {
             me.update(cx, |this, cx| this.show_viewed_sheet(sheet, cx)).ok();
         });
@@ -178,13 +196,14 @@ impl SheetsPane {
             if i != self.shown {
                 return item;
             }
-            // It comes into view as it is picked, or as the keys come to it, once it is laid out.
+            // It comes into view as it is picked, as the keys come to it, or as the window is made narrower, once it is
+            // laid out.
             let (tabs, revealed, focus) = (self.tabs.clone(), self.revealed.clone(), focus.clone());
             let reveal = canvas(
                 move |bounds, window, _| {
-                    let now = (i, focus.is_focused(window));
+                    let now = (i, focus.is_focused(window), tabs.bounds().size.width);
                     let last = revealed.replace(now);
-                    if last.0 != now.0 || (now.1 && !last.1) {
+                    if last.0 != now.0 || (now.1 && !last.1) || now.2 < last.2 {
                         reveal_across(bounds, &tabs);
                         window.request_animation_frame();
                     }
@@ -210,6 +229,8 @@ impl SheetsPane {
             .border_color(border())
             .scroll_across()
             .track_scroll(&self.tabs)
+            // Told after the tab of the sheet shown, which takes the focus itself.
+            .on_any_mouse_down(move |_, window, cx| window.focus(&table, cx))
             .child(
                 div()
                     .debug_selector(|| "file-viewer-sheets".into())
@@ -222,7 +243,7 @@ impl SheetsPane {
 impl Root {
     /// Shows the sheet `sheet` of the workbook in the Viewer, which is read first unless it is there already. One that
     /// could not be read is read again, also as its tab is pressed while it is shown.
-    fn show_viewed_sheet(&mut self, sheet: usize, cx: &mut Context<Self>) {
+    pub(super) fn show_viewed_sheet(&mut self, sheet: usize, cx: &mut Context<Self>) {
         let Some(pane) = self.viewed_sheets() else {
             return;
         };
@@ -270,11 +291,11 @@ impl Root {
         }
         *asked = match read {
             Ok(Contents::Sheet { table, .. }) => Sheet::of(table, pane.places.remove(&sheet), pane.keys.clone(), cx),
-            Ok(Contents::Refused(why)) => Sheet::Said(why.into()),
-            Ok(_) => Sheet::Said(super::NOT_SHOWN.into()),
-            Err(failure) => Sheet::Said(failure.said().into()),
+            // The file is open: what is said of one that is not would be wrong.
+            Err(Failure::TimedOut) => Sheet::Said(TIMED_OUT.into()),
+            Ok(_) | Err(_) => Sheet::Said(NOT_READ.into()),
         };
-        pane.let_go(cx);
+        pane.let_go(MAX_KEPT, cx);
         cx.notify();
     }
 }

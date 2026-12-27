@@ -4,7 +4,8 @@
 
 //! A number, or a text, as Excel in Japanese shows it by its cell's format: `yyyy"年"m"月"d"日"`, `0.0%`, `"¥"#,##0`,
 //! `@"様"`. The colors a format asks for are not kept: where one alone tells a negative number (`0;[Red]0`), it has its
-//! minus. A fraction (`# ?/?`) is shown as a number is without a format.
+//! minus. A fraction (`# ?/?`) is shown as a number is without a format, and digits in another script (`[DBNum1]0`) as
+//! those of any number.
 
 /// The code of the format a file names by its number alone, as Excel in Japanese shows it.
 pub(super) fn built_in(id: u32) -> &'static str {
@@ -57,8 +58,11 @@ enum Token {
     Point,
     Comma,
     Percent,
-    /// `E+` (true) or `E-`.
-    Exponent(bool),
+    /// `E+` or `E-`, whose letter is shown as it is written.
+    Exponent {
+        letter: char,
+        plus: bool,
+    },
     General,
     /// `@`: the text of the cell.
     Text,
@@ -77,9 +81,10 @@ enum Token {
     SecondFraction(usize),
     /// `[h]`, `[m]` or `[s]`: all the hours, minutes or seconds there are.
     Elapsed(char, usize),
-    /// `AM/PM`, or `A/P` (short).
+    /// `AM/PM`, or `A/P` (short), whose letters are shown as small as they are written.
     AmPm {
         short: bool,
+        small: bool,
     },
 }
 
@@ -172,14 +177,11 @@ impl NumberFormat {
         };
         sections.truncate(3);
         sections.retain(|section| !has_text(section));
-        if sections.is_empty() {
-            // A number in a cell for texts is shown as one of them.
-            let number = |token: &Token| match token {
-                Token::Text => Token::General,
-                token => token.clone(),
-            };
+        // A number that no section is for is shown as without a format, as one in a cell for texts is.
+        if sections.len() < 3 && sections.iter().all(|section| section.condition.is_some()) {
             sections.push(Section {
-                tokens: text.iter().flatten().map(number).collect(),
+                condition: Some((Compare::AtLeast, f64::NEG_INFINITY)),
+                tokens: vec![Token::General],
                 ..Section::default()
             });
         }
@@ -224,22 +226,30 @@ impl NumberFormat {
     /// what that section says, unless this is a color alone.
     fn section(&self, value: f64) -> (&Section, bool) {
         let sections = &self.sections;
-        // The third has what the first two leave, whatever condition it says.
         if sections.iter().take(2).any(|section| section.condition.is_some()) {
             let place = |value: f64| {
-                let holds = |(at, section): (usize, &Section)| match section.condition {
-                    Some((compare, with)) => compare.holds(value, with),
-                    None => at > 0 || value > 0.,
+                let holds = |(at, section): (usize, &Section)| match (at, section.condition) {
+                    (0 | 1, Some((compare, with))) => compare.holds(value, with),
+                    (0, None) => value > 0.,
+                    // Of three, the second is for the negative numbers.
+                    (1, None) => sections.len() == 2 || value < 0.,
+                    // The third has what the first two leave, whatever condition it says.
+                    _ => true,
                 };
                 sections.iter().enumerate().position(holds).unwrap_or(0)
             };
             let at = place(value);
             let section = &sections[at];
             let negatives = match section.condition {
-                Some((Compare::Less | Compare::AtMost, with)) => with <= 0.,
+                Some((Compare::Less, with)) => with <= 0.,
+                Some((Compare::AtMost | Compare::Equal, with)) => with < 0.,
                 Some(_) => false,
                 // What the first leaves to the second: `[>=0]#,##0;▲#,##0`.
-                None => at == 1 && matches!(sections[0].condition, Some((Compare::Greater | Compare::AtLeast, 0.))),
+                None => {
+                    let first = sections[0].condition;
+                    let of_two = matches!(first, Some((Compare::Greater | Compare::AtLeast, 0.)));
+                    at == 1 && (sections.len() > 2 || of_two)
+                }
             };
             return (section, !negatives || section.says_by_color(&sections[place(-value)]));
         }
@@ -259,7 +269,7 @@ fn is_date(token: &Token) -> bool {
             | Token::Point
             | Token::Comma
             | Token::Percent
-            | Token::Exponent(_)
+            | Token::Exponent { .. }
             | Token::General
             | Token::Text
     )
@@ -364,8 +374,20 @@ fn token<'a>(left: &'a str, before: &[Token]) -> (Option<Token>, &'a str) {
         '_' => (literal(" "), next().1),
         '*' => (None, next().1),
         _ if starts("General") => (Some(Token::General), &left[7..]),
-        _ if starts("AM/PM") => (Some(Token::AmPm { short: false }), &left[5..]),
-        _ if starts("A/P") => (Some(Token::AmPm { short: true }), &left[3..]),
+        _ if starts("AM/PM") => (
+            Some(Token::AmPm {
+                short: false,
+                small: false,
+            }),
+            &left[5..],
+        ),
+        _ if starts("A/P") => (
+            Some(Token::AmPm {
+                short: true,
+                small: c == 'a',
+            }),
+            &left[3..],
+        ),
         '0' | '#' | '?' => (Some(Token::Digit(c)), after),
         '.' => {
             let zeros = after.chars().take_while(|&c| c == '0').count();
@@ -379,7 +401,13 @@ fn token<'a>(left: &'a str, before: &[Token]) -> (Option<Token>, &'a str) {
         ',' => (Some(Token::Comma), after),
         '%' => (Some(Token::Percent), after),
         '@' => (Some(Token::Text), after),
-        'E' | 'e' if after.starts_with(['+', '-']) => (Some(Token::Exponent(after.starts_with('+'))), &after[1..]),
+        'E' | 'e' if after.starts_with(['+', '-']) => (
+            Some(Token::Exponent {
+                letter: c,
+                plus: after.starts_with('+'),
+            }),
+            &after[1..],
+        ),
         'y' | 'Y' => word(Token::Year(run)),
         'm' | 'M' => word(Token::Month(run)),
         'd' | 'D' => word(Token::Day(run)),
@@ -438,8 +466,8 @@ fn rounded(value: f64, decimals: usize) -> (String, String) {
     (all.trim_start_matches('0').to_owned(), after)
 }
 
-/// A number as Excel shows one without a format, in 11 characters at most with the point; but all the digits of a whole
-/// one, which it would write as 1.23457E+11.
+/// A number as Excel shows one without a format, in 11 characters at most with the point: 0.000012345, but 1.23456E-05.
+/// But all the digits of a whole one, which it would write as 1.23457E+11.
 fn general(value: f64) -> String {
     if !value.is_finite() {
         return value.to_string();
@@ -457,7 +485,9 @@ fn general(value: f64) -> String {
             after => format!("{before}.{after}"),
         }
     };
-    if (-4..15).contains(&exponent) {
+    // Whether nine digits after the point are all of it.
+    let is_short = (-9..-4).contains(&exponent) && digits.is_multiple_of(10u64.pow((5 - exponent) as u32));
+    if is_short || (-4..15).contains(&exponent) {
         return format!("{sign}{}", decimal(value, (9 - exponent.max(0)).max(0) as usize));
     }
     let written = format!("{:.5e}", value.abs());
@@ -499,7 +529,7 @@ fn show_number(section: &Section, value: f64, signed: bool) -> String {
         };
     };
 
-    let exponent = tokens.iter().position(|token| matches!(token, Token::Exponent(_)));
+    let exponent = tokens.iter().position(|token| matches!(token, Token::Exponent { .. }));
     let end = exponent.unwrap_or(tokens.len());
     let point = tokens[..end].iter().position(|token| *token == Token::Point);
     let whole = &tokens[..point.unwrap_or(end)];
@@ -540,11 +570,13 @@ fn show_number(section: &Section, value: f64, signed: bool) -> String {
         shown.push('.');
         shown.push_str(&fraction_part(part, &after));
     }
-    if let Some(at) = exponent {
-        shown.push('E');
+    if let Some(at) = exponent
+        && let Token::Exponent { letter, plus } = tokens[at]
+    {
+        shown.push(letter);
         if power < 0 {
             shown.push('-');
-        } else if tokens[at] == Token::Exponent(true) {
+        } else if plus {
             shown.push('+');
         }
         shown.push_str(&whole_part(&tokens[at + 1..], &power.abs().to_string(), false));
@@ -631,11 +663,12 @@ const DAY: i64 = 24 * 60 * 60 * 1000;
 
 /// The moment `value` days after the file's first day, rounded to `step` milliseconds. None for one Excel has not.
 fn moment(value: f64, from_1904: bool, step: i64) -> Option<Moment> {
-    // 9999-12-31 is the last day.
-    if !(0. ..2_958_466.).contains(&value) {
+    // The day after 9999-12-31, which is the last: its end is not rounded to one that is not there.
+    let end = if from_1904 { 2_957_004 } else { 2_958_466 };
+    if !(0. ..end as f64).contains(&value) {
         return None;
     }
-    let time = (value * DAY as f64 / step as f64).round() as i64 * step;
+    let time = ((value * DAY as f64 / step as f64).round() as i64).min(end * DAY / step - 1) * step;
     let (days, milliseconds) = (time / DAY, time % DAY);
     // From here on, as counted from 1900.
     let serial = if from_1904 { days + 1462 } else { days };
@@ -752,21 +785,9 @@ fn show_date(section: &Section, value: f64, from_1904: bool, signed: bool) -> St
         _ => None,
     });
     let step = 10i64.pow(3 - fraction.unwrap_or(0).min(3) as u32);
-    let is_time = |token: &Token| {
-        matches!(
-            token,
-            Token::Hour(_) | Token::Minute(_) | Token::Second(_) | Token::Elapsed(..) | Token::AmPm { .. }
-        )
-    };
     // Where the days are counted from 1904, what is before the first has a minus. Excel shows none of it from 1900.
     let before = from_1904 && value < 0.;
     let after = if before { -value } else { value };
-    // The end of a day, 23:59:59.997, is of the next day once its time is rounded, which only a time shown is.
-    let after = if tokens.iter().any(is_time) {
-        after
-    } else {
-        after.floor()
-    };
     let Some(at) = moment(after, from_1904, step) else {
         return general(value);
     };
@@ -829,15 +850,20 @@ fn show_date(section: &Section, value: f64, from_1904: bool, signed: bool) -> St
         Token::Elapsed('h', run) => padded(all_seconds / 3600, *run),
         Token::Elapsed('m', run) => padded(all_seconds / 60, *run),
         Token::Elapsed(_, run) => padded(all_seconds, *run),
-        Token::AmPm { short: false } if section.japanese => {
+        Token::AmPm { short: false, .. } if section.japanese => {
             let name = if hour < 12 { "午前" } else { "午後" };
             name.into()
         }
-        Token::AmPm { short } => {
-            let name = if hour < 12 { "AM" } else { "PM" };
+        Token::AmPm { short, small } => {
+            let name = match (hour < 12, *small) {
+                (true, false) => "AM",
+                (false, false) => "PM",
+                (true, true) => "am",
+                (false, true) => "pm",
+            };
             name[..if *short { 1 } else { 2 }].into()
         }
-        Token::Digit(_) | Token::Exponent(_) | Token::General | Token::Text => String::new(),
+        Token::Digit(_) | Token::Exponent { .. } | Token::General | Token::Text => String::new(),
     });
     minus.to_owned() + &shown.collect::<String>()
 }
@@ -890,9 +916,25 @@ mod tests {
                 (NOW, "令和8年12月22日"),
             ],
         );
-        // 23:59:59.997, the last moment of a day in many databases.
-        shows("yyyy/m/d", &[(46022.99999996528, "2025/12/31")]);
-        shows("yyyy/m/d h:mm:ss", &[(46022.99999996528, "2026/1/1 0:00:00")]);
+        // 23:59:59.997, the last moment of a day in many databases, is of the next day, whether its time is shown or not;
+        // and so is a midnight that hours were added up to. But there is none after the last.
+        shows(
+            "yyyy/m/d",
+            &[
+                (46022.99999996528, "2026/1/1"),
+                (45000.99999999994, "2023/3/16"),
+                (45000.999994213, "2023/3/16"),
+                (45000.9999942129, "2023/3/15"),
+                (2958465.99999996, "9999/12/31"),
+            ],
+        );
+        shows(
+            "yyyy/m/d h:mm:ss",
+            &[
+                (46022.99999996528, "2026/1/1 0:00:00"),
+                (2958465.99999996, "9999/12/31 23:59:59"),
+            ],
+        );
         shows("d-mmm-yy", &[(NOW, "22-Dec-26")]);
         shows("dddd, mmmm dd, yyyy", &[(NOW, "Tuesday, December 22, 2026")]);
         shows("[$-F800]dddd\\,\\ mmmm\\ dd\\,\\ yyyy", &[(NOW, "2026年12月22日")]);
@@ -904,13 +946,21 @@ mod tests {
         shows("[$-411]AM/PM h:mm;@", &[(NOW, "午後 1:05"), (0.25, "午前 6:00")]);
         shows("[$-ja-JP]dddd", &[(NOW, "火曜日")]);
         shows("[$-409]h:mm AM/PM", &[(NOW, "1:05 PM")]);
+        shows("h:mm A/P", &[(NOW, "1:05 P")]);
+        shows("h:mm a/p", &[(NOW, "1:05 p"), (0.25, "6:00 a")]);
         shows("[h]:mm:ss", &[(1.5, "36:00:00"), (0.25, "6:00:00")]);
         shows("[mm]:ss.0", &[(0.0625 + 0.25 / 86400., "90:00.3")]);
         // 13:00, whose part of a day is a little less than it.
         shows("h:mm:ss", &[(45943.541666666664, "13:00:00")]);
         // No date of Excel's.
         shows("yyyy/m/d", &[(-1., "-1"), (3e6, "3000000")]);
-        assert_eq!(NumberFormat::new("yyyy/m/d").show(44916., true), "2026/12/22");
+        for (value, shown) in [
+            (44916., "2026/12/22"),
+            (2957003.99999996, "9999/12/31"),
+            (2957004., "2957004"),
+        ] {
+            assert_eq!(NumberFormat::new("yyyy/m/d").show(value, true), shown);
+        }
         // Files count from 1904 for their times to go below 0.
         for code in ["h:mm", "[h]:mm", "[h]:mm;-[h]:mm", "[h]:mm;[Red][h]:mm"] {
             assert_eq!(NumberFormat::new(code).show(-0.5 / 24., true), "-0:30", "{code}");
@@ -975,7 +1025,7 @@ mod tests {
             assert_eq!(NumberFormat::new(code).show_text(text), shown, "{code}");
         }
         // A number in a cell for texts.
-        shows("@\"様\"", &[(5., "5様")]);
+        shows("@\"様\"", &[(5., "5"), (-12.5, "-12.5")]);
         shows(";;;", &[(5., ""), (-5., ""), (0., "")]);
     }
 
@@ -1037,6 +1087,7 @@ mod tests {
             &[(12345., "1.23E+04"), (0.00099999, "1.00E-03"), (0., "0.00E+00")],
         );
         shows("##0.0E+0", &[(12345., "12.3E+3")]);
+        shows("0.0e+0", &[(12345., "1.2e+4")]);
         shows(
             "[>=1000]#,##0\"以上\";[<0]\"負\"0;0",
             &[(1500., "1,500以上"), (5., "5"), (-5., "負5")],
@@ -1050,6 +1101,27 @@ mod tests {
         shows(
             "#,##0;\"▲\"#,##0;[=0]\"-\"",
             &[(5., "5"), (0., "-"), (-1234., "▲1,234")],
+        );
+        // What no section is for is shown as without a format.
+        shows(
+            "[>=1000000]0.0,,\"M\"",
+            &[(1234567., "1.2M"), (500., "500"), (-5., "-5")],
+        );
+        shows("[<-10]0\"以下\"", &[(-11., "11以下"), (-10., "-10")]);
+        shows("[<0]\"▲\"#,##0", &[(-1234., "▲1,234"), (5., "5")]);
+        shows("[=-1]\"なし\"0", &[(-1., "なし1"), (-2., "-2")]);
+        // One that has 0 too is not of the negative numbers alone.
+        shows("[>0]0;[<=0]\"以下\"0", &[(-5., "-以下5"), (0., "以下0")]);
+        shows("[>=0]0.0", &[(5., "5.0"), (-5., "-5")]);
+        shows(
+            "[>=1000000]0.0,,\"M\";[>=1000]0.0,\"K\"",
+            &[(1234567., "1.2M"), (1500., "1.5K"), (500., "500"), (-500., "-500")],
+        );
+        shows("[>=100]0\"大\";[>=10]0\"中\";[>=1]0\"小\"", &[(0.4, "0小")]);
+        // The second of three is for the negative numbers alone.
+        shows(
+            "[Blue][>0]\"▲\"0.0%;[Red]\"▼\"0.0%;0.0%",
+            &[(0.5, "▲50.0%"), (-0.5, "▼50.0%"), (0., "0.0%")],
         );
         // Red in Excel, which is not kept.
         shows("#,##0;[Red]#,##0", &[(980., "980"), (-980., "-980")]);
@@ -1089,6 +1161,10 @@ mod tests {
                 (-12.5, "-12.5"),
                 (0.00012, "0.00012"),
                 (1.5e20, "1.5E+20"),
+                (0.00001, "0.00001"),
+                (0.000012345, "0.000012345"),
+                (-0.000000001, "-0.000000001"),
+                (0.0000000012, "1.2E-09"),
                 (0.0000012345, "1.2345E-06"),
             ],
         );
