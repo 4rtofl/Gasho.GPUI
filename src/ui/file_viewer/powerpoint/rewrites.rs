@@ -99,6 +99,16 @@ fn looks(xml: &str, document: &Document, styles: &[Document]) -> Edits {
             "grpFill" if node.parent().is_some_and(|its| is(its, "spPr")) => {
                 edits.push((node.range(), of_group(xml, node)));
             }
+            // rpptx has a text without a fill in black.
+            "noFill" if node.parent().is_some_and(|its| is(its, "rPr") || is(its, "defRPr")) => {
+                let around = node.parent().and_then(|its| fill_in(child(its, "ln")?));
+                let around = around.filter(|its| is(*its, "solidFill"));
+                let prefix = prefix(xml, node);
+                let unseen = format!(
+                    r#"<{prefix}solidFill><{prefix}srgbClr val="FFFFFF"><{prefix}alpha val="0"/></{prefix}srgbClr></{prefix}solidFill>"#
+                );
+                edits.push((node.range(), around.map_or(unseen, |its| xml[its.range()].to_owned())));
+            }
             "blipFill" if node.parent().is_some_and(|its| is(its, "fillStyleLst")) => {
                 let prefix = prefix(xml, node);
                 let color = format!(r#"<{prefix}solidFill><{prefix}schemeClr val="phClr"/></{prefix}solidFill>"#);
