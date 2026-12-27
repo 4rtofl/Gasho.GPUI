@@ -56,11 +56,11 @@ macOS のランナーが少なく、PR が空き待ちで止まるので、macOS
 
 - main では、動いている run と、ランナーの空きを待っている run を止めません。そのあいだに push が続くと、次に控えるのは最新のコミットの 1 つだけになり、ほかは取り消されます。そのため、macOS の結果が無いコミットもあります
 - main で落ちたら、`gh run view <run> --log-failed` で読み、直す PR を出します。たまたま落ちたもの（ネットワークなど）は、`gh run rerun <run> --failed` で流し直します
-- リリースは、出すコミットの macOS の確かめが通っているときだけ公開します（`.github/workflows/macos-gate.yml` と `scripts/macos-ci.ts`）
+- リリースは、出すコミットの macOS の確かめが通っているときだけ公開します。結果は、リリースの `plan` の job が `scripts/macos-ci.ts` で読んで決めます
   - 通っている：そのまま公開へ進みます
   - 待っている・動いている：その回は公開せず、次の起動（15 分ごと）で見直します。Gasho（Stable）の `stable.yml` は人が動かすものなので、何も変えずに失敗し、終わってから人がもう一度動かします
   - 落ちている：リリースは失敗で終わります。流し直して通るか、直しが入るまで公開しません
-  - 結果が無い：リリースの中で同じ確かめ（`.github/workflows/darwin-check.yml`）を流し、通れば公開します。結果はコミットのステータス `macOS (release)` に残し、次のリリースで同じコミットを流し直しません。たまたま落ちたときは、そのリリースの run を `gh run rerun <run> --failed` で流し直します
+  - 結果が無い：このときだけ、リリースの中で同じ確かめ（`.github/workflows/macos-gate.yml` から `darwin-check.yml`）を流し、通れば公開します。結果はコミットのステータス `macOS (release)` に残し、次のリリースで同じコミットを流し直しません。たまたま落ちたときは、そのリリースの run を `gh run rerun <run> --failed` で流し直します
 
 ### バイナリを受け取る
 

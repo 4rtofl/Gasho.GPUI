@@ -799,7 +799,11 @@ impl Writer<'_> {
                         // One that begins with it still has its number.
                         if !blocks.is_empty() || (ordered && own.is_some() && !parted) {
                             let blocks = mem::take(&mut blocks);
-                            items.push(ListItem { checked, blocks });
+                            items.push(ListItem {
+                                checked,
+                                mark: None,
+                                blocks,
+                            });
                         }
                         self.items(kind, start, mem::take(&mut items));
                         self.written.push(flow);
@@ -808,7 +812,11 @@ impl Writer<'_> {
                 }
             }
             if !parted && (is_item || goes_on) {
-                items.push(ListItem { checked, blocks });
+                items.push(ListItem {
+                    checked,
+                    mark: None,
+                    blocks,
+                });
             }
             if is_item && !goes_on {
                 number = number.saturating_add_signed(step);

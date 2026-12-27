@@ -42,7 +42,7 @@ let repos = 0;
 function repo(tags: string[] = []): { root: string; git: (...args: string[]) => string; change: (file: string) => void } {
   const root = path.join(dir, `repo-${repos++}`);
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
-  fs.writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname = "gasho-gpui"\nversion = "0.1.0"\n');
+  fs.writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname = "gasho-gpui"\nversion.workspace = true\n\n[workspace.package]\nversion = "0.1.0"\n');
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
   fs.writeFileSync(path.join(root, "README.md"), "# Gasho.GPUI\n");
   // A release.ts that releases from the gitlink (one from before it does not read GASHO_GITLINK_URL).
@@ -243,7 +243,7 @@ test("the tag goes on the gitlink's commit as it is, with the version written on
   git("commit", "-q", "-am", "fix");
   const base = git("rev-parse", "HEAD");
   const release = { from: "1.8.0", version: "1.8.1", tag: "gpui-v1.8.1", bump: "patch" as const, why: "修正", pulls: [30] };
-  fs.writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname = "gasho-gpui"\nversion = "1.8.1"\n');
+  fs.writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname = "gasho-gpui"\nversion.workspace = true\n\n[workspace.package]\nversion = "1.8.1"\n');
   assert.deepEqual(tagRelease({ base, ref: base, release }, root), { tag: "gpui-v1.8.1", made: true });
   assert.equal(git("rev-parse", "gpui-v1.8.1^{commit}"), base);
   assert.equal(git("rev-parse", "HEAD"), base, "no commit of the version");

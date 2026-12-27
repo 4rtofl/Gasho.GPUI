@@ -127,6 +127,7 @@ fn a_book_has_its_title_its_contents_and_the_chapter_asked_for() {
     );
     let item = |words: &str| ListItem {
         checked: None,
+        mark: None,
         blocks: vec![p(words)],
     };
     let list = Block::List(List {
@@ -560,6 +561,7 @@ fn a_picture_in_a_list_parts_the_list_whose_numbers_go_on() {
             items: (items.iter())
                 .map(|words| ListItem {
                     checked: None,
+                    mark: None,
                     blocks: vec![p(words)],
                 })
                 .collect(),
@@ -586,6 +588,7 @@ fn a_picture_in_a_list_parts_the_list_whose_numbers_go_on() {
             loose: false,
             items: vec![ListItem {
                 checked: None,
+                mark: None,
                 blocks: Vec::new(),
             }],
         }))
@@ -615,7 +618,11 @@ fn a_picture_in_a_list_parts_the_list_whose_numbers_go_on() {
                 start: 3,
                 loose: false,
                 items: [vec![], vec![p("c")]]
-                    .map(|blocks| ListItem { checked: None, blocks })
+                    .map(|blocks| ListItem {
+                        checked: None,
+                        mark: None,
+                        blocks,
+                    })
                     .into(),
             })),
         ]
@@ -988,7 +995,11 @@ fn the_items_of_a_list_have_the_numbers_the_book_gives_them() {
             start: 1,
             loose: false,
             items: (items.into_iter())
-                .map(|blocks| ListItem { checked: None, blocks })
+                .map(|blocks| ListItem {
+                    checked: None,
+                    mark: None,
+                    blocks,
+                })
                 .collect(),
         })
     };
@@ -1019,6 +1030,7 @@ fn the_items_of_a_list_have_the_numbers_the_book_gives_them() {
     let lettered = |start: u32, items: &[[&str; 2]]| {
         let item = |words: &[&str; 2]| ListItem {
             checked: None,
+            mark: None,
             blocks: vec![Block::Paragraph(words.map(|words| Inline::Text(words.into())).into())],
         };
         Block::List(List {
@@ -1054,7 +1066,11 @@ fn the_items_of_a_list_have_the_numbers_the_book_gives_them() {
 
 #[test]
 fn the_tasks_of_a_list_are_said_to_be_done_or_not() {
-    let item = |checked, blocks| ListItem { checked, blocks };
+    let item = |checked, blocks| ListItem {
+        checked,
+        mark: None,
+        blocks,
+    };
     let list = |items| {
         Block::List(List {
             ordered: false,
@@ -1106,6 +1122,7 @@ fn a_long_paragraph_or_list_is_in_parts() {
 
     let item = |i: usize| ListItem {
         checked: None,
+        mark: None,
         blocks: vec![p(&i.to_string())],
     };
     let list = |start: u32, items: std::ops::Range<usize>| {
@@ -1478,7 +1495,11 @@ fn an_entry_of_the_contents_leads_to_its_own_line_whatever_it_is_in() {
             ordered: true,
             start,
             loose: false,
-            items: vec![ListItem { checked: None, blocks }],
+            items: vec![ListItem {
+                checked: None,
+                mark: None,
+                blocks,
+            }],
         }))
     };
     assert_eq!(
@@ -1509,6 +1530,7 @@ fn what_html_lets_a_page_leave_out_does_not_lose_its_text() {
     assert_eq!(blocks(&many), read);
     let item = |words: &str| ListItem {
         checked: None,
+        mark: None,
         blocks: vec![p(words)],
     };
     let list = List {

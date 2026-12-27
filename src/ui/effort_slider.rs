@@ -7,7 +7,7 @@
 //! left to right, with the name of each under them. It takes the keys as Radix's slider does (←→↑↓, Home, End, Page Up
 //! and Page Down), a press or a drag on it, and a click on a level's name.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{overlay, rgb};
 use gpui::{
     ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, deferred, div, prelude::*, px,
     relative, rgba,
@@ -223,7 +223,7 @@ pub(super) fn render(slider: &Slider, change: Change, on: &Listeners<Root>) -> i
                             .h(px(6.))
                             .overflow_hidden()
                             .rounded_full()
-                            .bg(rgba(0xffffff1a))
+                            .bg(overlay(0x1a))
                             .child(
                                 div()
                                     .absolute()
