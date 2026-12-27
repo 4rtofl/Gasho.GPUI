@@ -11,19 +11,16 @@ use std::sync::Arc;
 
 use gasho_gpui::file_text::format_bytes;
 use gasho_gpui::image_view::is_attached_image;
-use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, Keystroke, ScrollHandle, SharedString, Window, div, prelude::*,
-    px,
-};
+use gpui::{AnyElement, App, Context, FontWeight, Keystroke, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
 use super::super::anim::HoverColorsExt;
 use super::super::dock_panel::panel_button;
-use super::super::focus_ring::FocusRingExt as _;
+use super::super::focus_ring::{FocusRingExt as _, by_keyboard};
 use super::super::icons::icon;
 use super::super::lazy_rows::lazy_rows;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{BUTTON_KEYS, Stops, act};
-use super::super::theme::{FOREGROUND, MUTED_FG, SURFACE_RAISED, TwText, border};
+use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, TwText, border};
 use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root, tooltip};
 use super::formats::Format;
@@ -50,9 +47,6 @@ pub(super) struct MailPane {
     paths: Vec<String>,
     /// None when it has none to show, which its note says.
     text: Option<TextPane>,
-    /// Has the keys once the mail is pressed elsewhere than on its text, which has them itself, or on a button: Space would
-    /// press the button of the Viewer that had them.
-    focus: FocusHandle,
     /// The attachment opened last.
     opened: Option<usize>,
     /// Scrolls the text too.
@@ -68,7 +62,6 @@ impl MailPane {
             bytes,
             paths: paths(&mail.attachments),
             mail,
-            focus: cx.focus_handle(),
             text: (!body.is_empty()).then(|| TextPane::of_mail(&body, scroll.clone(), cx)),
             opened: None,
             scroll,
@@ -77,10 +70,6 @@ impl MailPane {
 
     pub(super) fn text(&self) -> Option<&TextPane> {
         self.text.as_ref()
-    }
-
-    pub(super) fn is_focused(&self, window: &Window) -> bool {
-        self.focus.is_focused(window)
     }
 
     pub(super) fn text_mut(&mut self) -> Option<&mut TextPane> {
@@ -128,7 +117,6 @@ impl MailPane {
         div()
             .id("file-viewer-mail")
             .debug_selector(|| "file-viewer-mail".into())
-            .track_focus(&self.focus)
             .flex_1()
             .min_h_0()
             .scroll_down()
@@ -261,7 +249,7 @@ impl MailPane {
             .border_b_1()
             .border_color(border())
             .cursor_pointer()
-            .hover_now(|b| b.bg(SURFACE_RAISED()))
+            .hover_now(|b| b.bg(HIGHLIGHT()))
             // Before its button, as Tab goes through them.
             .child(stop.holder(
                 BUTTON_KEYS,
@@ -285,7 +273,7 @@ impl MailPane {
                     .flex_none()
                     .tw_text_xs()
                     .tabular_nums()
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child(format_bytes(file.size)),
             )
             .child(
@@ -356,12 +344,13 @@ impl Root {
     ) -> bool {
         let modifiers = keystroke.modifiers;
         let commands = modifiers.control || modifiers.alt || modifiers.platform;
+        let on_button = self.presses_in_viewer("space", window);
         let taken = self.detail_ref().is_some_and(|detail| {
             let Some(pane) = mail_of(detail).filter(|_| detail.file_viewing.image.is_none()) else {
                 return false;
             };
             match keystroke.key.as_str() {
-                "space" if commands || !pane.is_focused(window) => false,
+                "space" if commands || on_button => false,
                 "space" => scroll_by(&pane.scroll, if modifiers.shift { "pageup" } else { "pagedown" }),
                 key => !modifiers.modified() && scroll_by(&pane.scroll, key),
             }
@@ -395,10 +384,10 @@ impl Root {
             pane.opened = Some(at);
         }
         self.open_inner_file(file, path, name, size, cx);
-        // The row goes with the mail: the keys come to the first button, as when the Viewer opens.
-        if let Some(detail) = self.detail_ref() {
-            window.focus(&detail.viewer_stops.get("close", cx), cx);
-        }
+        // The row goes with the mail: the keys come to the first button, or to the window when the mouse pressed it, as
+        // when the Viewer opens.
+        let close = (self.detail_ref().filter(|_| by_keyboard(cx))).map(|detail| detail.viewer_stops.get("close", cx));
+        window.focus(&close.unwrap_or_else(|| self.focus.clone()), cx);
     }
 
     fn save_mail_attachment(&mut self, at: usize, cx: &mut Context<Self>) {
@@ -408,7 +397,6 @@ impl Root {
         let Some((file, path, name, _)) = self.attachment_of_mail(at) else {
             return;
         };
-        self.viewed_file_pressed();
         self.save_inner_file(&file, path, &name, cx);
     }
 }

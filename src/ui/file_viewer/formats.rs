@@ -110,12 +110,15 @@ impl Format {
     }
 }
 
-/// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL.
+/// How much of the start of a file is looked through for a NUL, as gasho-daemon does.
+const SNIFFED: usize = 8000;
+
+/// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL at its start.
 pub(super) fn text(bytes: Vec<u8>) -> Contents {
-    match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => Contents::Text(text),
-        _ => Contents::Unknown,
+    if bytes[..bytes.len().min(SNIFFED)].contains(&0) {
+        return Contents::Unknown;
     }
+    String::from_utf8(bytes).map_or(Contents::Unknown, Contents::Text)
 }
 
 /// The extension of the file `name`, if it has one.
@@ -133,12 +136,12 @@ fn has_extension(name: &str, extensions: &[&str]) -> bool {
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.
 pub(super) fn kind(name: &str) -> String {
     match extension(name) {
-        // What follows the last dot of a sentence is no extension, nor is a number, as of a log kept from before:
-        // 「1 ファイル」 would tell how many files there are.
+        // What follows the last dot of a sentence is no extension, nor is a number or a date, as of a log kept from
+        // before: 「1 ファイル」 would tell how many files there are.
         Some(extension)
             if extension.chars().count() <= 12
                 && !extension.contains(' ')
-                && !extension.chars().all(|c| c.is_ascii_digit()) =>
+                && extension.chars().any(char::is_alphabetic) =>
         {
             format!("{} ファイル", extension.to_uppercase())
         }

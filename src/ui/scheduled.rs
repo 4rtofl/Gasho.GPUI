@@ -15,7 +15,7 @@ use gasho_gpui::local_time::offset_seconds;
 use gasho_gpui::schedule::{default_send_at, next_slot, send_at_label, sending_label};
 use gasho_gpui::state::{ClientToHub, CommandResult, MachineInfo, ScheduledMessage, SessionInfo};
 use gasho_gpui::usage::now_ms;
-use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px, rgba};
+use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
 
 use super::anim::HoverColorsExt;
 use super::dialogs::{Dialog, SchedulePick};
@@ -118,7 +118,7 @@ pub(super) fn render(
                 b.cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| press(this, window, cx)))
             })
-            .hover_now(move |s| if !busy { s.bg(rgba(0xffffff14)) } else { s })
+            .hover_now(move |s| if !busy { s.bg(overlay(0x14)) } else { s })
     };
     let row = |failed: bool| {
         div()
@@ -164,7 +164,7 @@ pub(super) fn render(
                             .child(said),
                     )
                     .children(m.error.clone().filter(|_| failed))
-                    .child(div().truncate().text_color(MUTED_FG()).child(m.text.clone())),
+                    .child(div().truncate().text_color(MUTED_ON_GRAY()).child(m.text.clone())),
             )
             .child(link(
                 format!("scheduled-edit-{id}").into(),

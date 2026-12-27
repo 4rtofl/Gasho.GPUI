@@ -11,6 +11,7 @@
 use std::io::{self, Cursor, Read};
 use std::path::Path;
 use std::process::{ChildStdout, Command};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -27,7 +28,7 @@ use super::super::{Detail, MediaEntry, Root, decoded};
 use super::formats::Format;
 use super::local::local_name;
 use super::reader::{self, Failure, Untaken};
-use super::{FileViewer, MAX_BYTES, NOT_SHOWN, Stage, TOO_LARGE, format_for};
+use super::{FileViewer, MAX_BYTES, NOT_SHOWN, Stage, TOO_LARGE, format_for, saved_again};
 
 /// How long a file is written to where it is saved before it is given up. One of any size is saved, unlike one shown.
 const SAVED_WITHIN: Duration = Duration::from_secs(10 * 60);
@@ -172,11 +173,9 @@ pub(in crate::ui) fn close_inner(detail: &mut Detail) -> bool {
     let image = close_image(detail);
     let viewing = &mut detail.file_viewing;
     if !image {
-        let Some(mut holder) = viewing.under.pop() else {
+        let Some(holder) = viewing.under.pop() else {
             return false;
         };
-        // What comes of a button pressed over it is still to be shown.
-        holder.pressed |= viewing.open.take().is_some_and(|closed| closed.pressed);
         viewing.open = Some(holder);
     }
     viewing.to_focus = match viewing.open.as_ref().map(|viewer| &viewer.stage) {
@@ -228,8 +227,10 @@ impl Root {
         let Some(holder) = viewing.open.take() else {
             return;
         };
-        // As when one opens from the conversation: where the code of the Markdown before it was scrolled to is not its.
+        // As when one opens from the conversation: where the code of the Markdown before it was scrolled to is not its,
+        // and what a plugin was asked over the file that holds it does not close it.
         detail.viewer_stops = Stops::default();
+        detail.viewing_now = Rc::default();
         viewing.under.push(holder);
         viewing.open = Some(FileViewer {
             path,
@@ -239,8 +240,8 @@ impl Root {
             stage,
             stop,
             opening: false,
-            pressed: false,
-            clicked: false,
+            opened: None,
+            saved: None,
             _reading: reading,
         });
         cx.notify();
@@ -307,16 +308,13 @@ impl Root {
                 return;
             }
         };
-        let (name, pressed) = (viewer.name.clone(), viewer.pressed);
+        let name = viewer.name.clone();
         self.images.push(image.clone());
         let Some(detail) = self.detail_mut() else {
             return;
         };
         let viewing = &mut detail.file_viewing;
         viewing.open = viewing.under.pop();
-        if let Some(holder) = &mut viewing.open {
-            holder.pressed |= pressed;
-        }
         viewing.image = Some(key.clone());
         // The other buttons go with what was said while it was read.
         viewing.to_focus = Some("close".into());
@@ -327,6 +325,9 @@ impl Root {
     /// Asks where to save `file`, first called by `name` alone: where it was in the file that holds it, as `../../a`,
     /// does not say where it goes. `path` is as [`Self::open_inner_file`] is told it.
     pub(super) fn save_inner_file(&mut self, file: &InnerFile, path: String, name: &str, cx: &mut Context<Self>) {
+        if let Some(detail) = self.detail_mut() {
+            saved_again(detail, &path);
+        }
         self.save_as(path, local_name(name), file.saving(), cx);
     }
 }
