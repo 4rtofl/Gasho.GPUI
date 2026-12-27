@@ -7,14 +7,15 @@ use gasho_gpui::{
     state::{ClientToHub, HubToClient, NOT_CONNECTED},
 };
 use gpui::{
-    AnyElement, AnyView, App, BoxShadow, Context, Div, ElementId, FontWeight, SharedString, Stateful, Window, div,
-    hsla, prelude::*, px,
+    AnyElement, AnyView, App, BoxShadow, ClickEvent, Context, Div, ElementId, FontWeight, SharedString, Stateful,
+    Window, div, hsla, prelude::*, px,
 };
 
 use super::anim::{GroupHoverExt, HoverColorsExt, Hovered};
 use super::icons::icon;
+use super::sidebar::TopBar;
 use super::theme::{
-    BACKGROUND, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, SURFACE_RAISED, TwShadow, TwText, border, border_hover,
+    BACKGROUND, FOREGROUND, HIGHLIGHT, MUTED_FG, RADIUS_LG, RADIUS_MD, TwShadow, TwText, border, border_hover, shadow,
 };
 use super::touch::ScrollsAcross as _;
 use super::{Link, Root, Route, Screen, SidePanel, files_panel, graph_panel, resize_edge, terminal, tooltip, trial};
@@ -32,8 +33,8 @@ pub(super) const CONVERSATION_MIN: f32 = 140.;
 /// The panel's width when none was given, of the window's.
 const DEFAULT_SHARE: f32 = 0.4;
 /// The shadow of the panel lying over the conversation (`shadow-2xl shadow-black/50`).
-fn overlay_shadow() -> Vec<BoxShadow> {
-    TwShadow::Xl2.colored(hsla(0., 0., 0., 0.5))
+pub(super) fn overlay_shadow() -> Vec<BoxShadow> {
+    TwShadow::Xl2.colored(shadow(hsla(0., 0., 0., 0.5)))
 }
 
 /// How the panel beside the conversation is laid out.
@@ -108,7 +109,7 @@ impl Root {
         let from = self.place();
         if self.panel != panel {
             if self.panel == SidePanel::Terminal {
-                self.detach_terminal();
+                self.detach_terminal(cx);
             }
             self.panel = panel;
             self.graph.open(self.graph_key());
@@ -129,7 +130,7 @@ impl Root {
 
     pub(super) fn close_panel(&mut self, cx: &mut Context<Self>) {
         if self.panel != SidePanel::None {
-            self.detach_terminal();
+            self.detach_terminal(cx);
             self.panel = SidePanel::None;
             self.panel_edge.cancel();
             self.graph.open(None);
@@ -148,6 +149,11 @@ impl Root {
             SidePanel::None => return,
             SidePanel::Terminal => {
                 self.sync_terminal(cx);
+                cx.notify();
+                return;
+            }
+            // Its view is opened as the screen is told of the panel, and asked for by itself.
+            SidePanel::Plugin(_) => {
                 cx.notify();
                 return;
             }
@@ -200,7 +206,7 @@ impl Root {
     }
 
     pub(super) fn panel_connection_lost(&mut self, cx: &mut Context<Self>) {
-        self.terminal_disconnected();
+        self.terminal_disconnected(cx);
         self.cancel_panel_loads(UNCONNECTED);
         self.panel_file_connection_lost(cx);
     }
@@ -353,6 +359,7 @@ impl Root {
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => {
                 files_panel::render(self, detail, alone, width, layer, cx)
             }
+            (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel(self, at, alone, cx),
             // gasho-web's `Missing` of the graph and of the files: why, in place of what the panel shows.
             (panel, None) => {
                 let name = live
@@ -365,7 +372,7 @@ impl Root {
                     .flex()
                     .flex_col()
                     .size_full()
-                    .when(!alone, |b| b.child(not_found_heading(panel).beside(cx)))
+                    .when(!alone, |b| b.child(self.not_found_heading(panel, cx).beside(cx)))
                     .child(
                         div()
                             .debug_selector(|| "panel-not-found".into())
@@ -401,10 +408,16 @@ impl Root {
 
     /// How the panel beside the conversation is laid out in `room`, while one is open beside it: the window is wide.
     pub(super) fn dock_layout(&self, room: f32) -> Option<Dock> {
-        (!self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some()).then(|| Dock {
+        (!self.sidebar.narrow && self.panel != SidePanel::None && self.panel_session().is_some())
+            .then(|| self.dock_in(room))
+    }
+
+    /// How a panel is laid out in `room`, beside what it opened from.
+    pub(super) fn dock_in(&self, room: f32) -> Dock {
+        Dock {
             width: self.panel_width_in(room),
             overlay: panel_is_overlay(room),
-        })
+        }
     }
 
     /// The panel beside the conversation, filling the place [`Self::dock_layout`] lays out for it in `room`.
@@ -469,12 +482,27 @@ pub(super) struct Heading {
     pub(super) subtitle: Option<SharedString>,
     /// The buttons, which the heading lines up 6px apart (`gap-1.5`).
     pub(super) actions: Vec<AnyElement>,
+    /// What a plugin's view heads its panel with, in the place of them all.
+    pub(super) own: Option<OwnHead>,
+}
+
+/// The heading a plugin's view gives its panel (the trial feature wasm-plugins).
+#[cfg_attr(not(feature = "canary"), allow(dead_code))]
+pub(super) struct OwnHead {
+    pub(super) head: AnyElement,
+    /// There is a way back inside the panel: the one out of it is then a ×, not a second arrow beside it.
+    pub(super) back: bool,
 }
 
 impl Heading {
     /// The heading atop the panel beside the conversation, as gasho-web's `SidePanel`'s `header` when `docked`: the
     /// title over what is said under it, the buttons, and × closing the panel.
     pub(super) fn beside(self, cx: &Context<Root>) -> AnyElement {
+        self.beside_closing(cx.listener(|this, _, _, cx| this.close_panel(cx)))
+    }
+
+    /// As [`Self::beside`], × doing `close`.
+    pub(super) fn beside_closing(self, close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
         const CLOSE: &str = "閉じる（Esc）";
         div()
             .debug_selector(|| "panel-heading".into())
@@ -490,21 +518,25 @@ impl Heading {
             .py_3()
             .border_b_1()
             .border_color(border())
-            .child(
-                div().min_w_0().flex_1().child(beside_title(self.title)).children(
-                    self.subtitle
-                        .map(|subtitle| div().truncate().tw_text_xs().text_color(MUTED_FG()).child(subtitle)),
-                ),
-            )
-            .when(!self.actions.is_empty(), |b| {
-                b.child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(6.))
-                        .children(self.actions),
-                )
+            .map(|b| match self.own {
+                Some(own) => b.child(own.head),
+                None => b
+                    .child(
+                        div().min_w_0().flex_1().child(beside_title(self.title)).children(
+                            self.subtitle
+                                .map(|subtitle| div().truncate().tw_text_xs().text_color(MUTED_FG()).child(subtitle)),
+                        ),
+                    )
+                    .when(!self.actions.is_empty(), |b| {
+                        b.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(6.))
+                                .children(self.actions),
+                        )
+                    }),
             })
             .child(
                 div()
@@ -520,11 +552,11 @@ impl Heading {
                     .cursor_pointer()
                     .tooltip(tooltip::text(CLOSE))
                     .hover_group("panel-close")
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .child(
                         icon("x", 16., MUTED_FG()).group_hover_now("panel-close", |icon| icon.text_color(FOREGROUND())),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
+                    .on_click(close),
             )
             .into_any_element()
     }
@@ -532,9 +564,23 @@ impl Heading {
     /// The heading in the top bar of a narrow window, as gasho-web's `SidePanel` puts it there (`PanelBarContext`):
     /// the button back to the conversation, the title over what is said under it, and the buttons, which scroll
     /// sideways when they do not fit beside a few characters of the title.
-    fn in_top_bar(self, cx: &Context<Root>) -> AnyElement {
-        const BACK: &str = "セッションに戻る";
-        div()
+    fn in_top_bar(self, cx: &Context<Root>) -> TopBar {
+        self.in_top_bar_back("セッションに戻る", cx.listener(|this, _, _, cx| this.close_panel(cx)))
+    }
+
+    /// As [`Self::in_top_bar`], the button back, whose tooltip is `back`, doing `close`.
+    pub(super) fn in_top_bar_back(
+        self,
+        back: &'static str,
+        close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> TopBar {
+        let grows = self.own.is_some();
+        let out = if self.own.as_ref().is_some_and(|own| own.back) {
+            "x"
+        } else {
+            "arrow-left"
+        };
+        let heading = div()
             .debug_selector(|| "top-bar-panel".into())
             .flex()
             .flex_1()
@@ -552,50 +598,60 @@ impl Heading {
                     .justify_center()
                     .rounded(px(RADIUS_LG))
                     .cursor_pointer()
-                    .tooltip(tooltip::text(BACK))
+                    .tooltip(tooltip::text(back))
                     .hover_group("top-bar-back")
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .child(
-                        icon("arrow-left", 16., MUTED_FG())
+                        icon(out, 16., MUTED_FG())
                             .group_hover_now("top-bar-back", |icon| icon.text_color(FOREGROUND())),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
+                    .on_click(close),
             )
-            .child(
-                div()
-                    .debug_selector(|| "top-bar-title".into())
-                    .flex_1()
-                    .min_w(px(64.))
+            .map(|b| match self.own {
+                Some(own) => b.child(
+                    super::window_controls::holds(div().id("top-bar-head"))
+                        .flex_1()
+                        .min_w_0()
+                        .child(own.head),
+                ),
+                None => b
                     .child(
                         div()
-                            .truncate()
-                            .text_size(px(14.))
-                            .line_height(px(14. * 1.25))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(self.title),
+                            .debug_selector(|| "top-bar-title".into())
+                            .flex_1()
+                            .min_w(px(64.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(14.))
+                                    .line_height(px(14. * 1.25))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(self.title),
+                            )
+                            .children(self.subtitle.map(|subtitle| {
+                                div()
+                                    .truncate()
+                                    .text_size(px(11.))
+                                    .line_height(px(11. * 1.25))
+                                    .text_color(MUTED_FG())
+                                    .child(subtitle)
+                            })),
                     )
-                    .children(self.subtitle.map(|subtitle| {
-                        div()
-                            .truncate()
-                            .text_size(px(11.))
-                            .line_height(px(11. * 1.25))
-                            .text_color(MUTED_FG())
-                            .child(subtitle)
-                    })),
-            )
-            .when(!self.actions.is_empty(), |b| {
-                b.child(
-                    super::window_controls::holds(div().id("top-bar-actions"))
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(6.))
-                        .scroll_across()
-                        .whitespace_nowrap()
-                        .children(self.actions),
-                )
+                    .when(!self.actions.is_empty(), |b| {
+                        b.child(
+                            super::window_controls::holds(div().id("top-bar-actions"))
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(6.))
+                                .scroll_across()
+                                .whitespace_nowrap()
+                                .children(self.actions),
+                        )
+                    }),
             })
-            .into_any_element()
+            .into_any_element();
+        TopBar::Panel { heading, grows }
     }
 }
 
@@ -612,7 +668,7 @@ fn beside_title(title: SharedString) -> gpui::Div {
 
 impl Root {
     /// The heading of the panel that takes the conversation's place, for the top bar.
-    pub(super) fn panel_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn panel_bar(&self, cx: &Context<Self>) -> Option<TopBar> {
         let (machine, session_id) = self.panel_session()?;
         let Screen::Connected(live) = &self.screen else {
             return None;
@@ -630,9 +686,17 @@ impl Root {
                 cx,
             ),
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => files_panel::heading(self, layer, cx)?,
-            (panel, None) => not_found_heading(panel),
+            (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel_heading(self, at, cx),
+            (panel, None) => self.not_found_heading(panel, cx),
         };
         Some(heading.in_top_bar(cx))
+    }
+
+    fn not_found_heading(&self, panel: &SidePanel, cx: &App) -> Heading {
+        match panel {
+            SidePanel::Plugin(at) => trial::plugin_panel_heading(self, at, cx),
+            _ => not_found_heading(panel),
+        }
     }
 }
 
@@ -647,6 +711,7 @@ fn not_found_heading(panel: &SidePanel) -> Heading {
         title,
         subtitle: None,
         actions: Vec::new(),
+        own: None,
     }
 }
 
