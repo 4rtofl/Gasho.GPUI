@@ -34,8 +34,10 @@ struct Drawn {
     page: Option<String>,
     /// How many times what scrolls them was told to go to its end, and whether it is for this frame.
     to_end: (u64, bool),
-    /// What has the conversation shown whole glide, and the row of the message sent it glides to: none, to its end.
-    glide: Option<(Rc<Cell<Option<Glide>>>, Option<usize>)>,
+    /// What has the conversation shown whole glide: none has a page.
+    glide: Option<Rc<Cell<Option<Glide>>>>,
+    /// The row of the message sent it glides to: none, to its end.
+    to_message: Option<usize>,
     held: Option<Held>,
     /// Where they had it scrolled in this frame.
     put: Option<Pixels>,
@@ -89,7 +91,8 @@ impl Places {
                 drawn.held = None;
             }
             drawn.to_end = (to_end, drawn.to_end.0 != to_end);
-            drawn.glide = drawn.page.is_none().then(|| (glide.clone(), to_message));
+            drawn.glide = drawn.page.is_none().then(|| glide.clone());
+            drawn.to_message = to_message;
         }
         let places = self.clone();
         canvas(move |_, window, _| places.scroll(window), |_, (), _, _| {}).absolute()
@@ -103,6 +106,7 @@ impl Places {
             page,
             to_end: (_, to_end),
             glide,
+            to_message,
             held,
             put,
         } = &mut *self.0.borrow_mut();
@@ -160,8 +164,8 @@ impl Places {
         offset.y = now.scrolled();
         scroll.set_offset(offset);
         *put = Some(offset.y);
-        let gliding = glide.as_ref().and_then(|(glide, to)| Some((glide, glide.get()?, *to)));
-        if let Some((glide, gliding, to_message)) = gliding {
+        let gliding = glide.as_ref().and_then(|glide| Some((glide, glide.get()?)));
+        if let Some((glide, gliding)) = gliding {
             // Where it is to be seen, the message stays.
             let message = to_message
                 .and_then(|row| scroll.bounds_for_item(row))
@@ -247,7 +251,7 @@ impl Element for Placed {
                 .take()
                 .map(|put| (put, put.clamp(-scroll.max_offset().y, Pixels::ZERO)));
             if let Some((put, kept)) = kept
-                && let Some((glide, _)) = glide
+                && let Some(glide) = glide
                 && offset == kept
                 && offset != put
             {

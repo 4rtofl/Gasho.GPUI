@@ -6188,6 +6188,8 @@ impl Render for Root {
                     .child(main)
                     .children(dock),
             );
+        // What opens over them is as large as the window is.
+        let seen = touch::room(window);
         let palette = self.palette.map(|active| {
             let palette = lists.palette(self, live);
             let found = palette.found(&self.palette_query);
@@ -6199,19 +6201,19 @@ impl Render for Root {
                 self.inputs[PALETTE].clone(),
                 &self.palette_scroll,
                 follow,
-                room,
+                seen,
                 &self.parts.palette_motion,
                 cx,
             )
         });
         let turn_sheet = session_pages::turn_sheet(live, &self.inputs[PAGE_QUERY], &self.parts.root_motion, window, cx);
-        let desktop = room.width >= px(plugins_grid::DESKTOP);
+        let desktop = seen.width >= px(plugins_grid::DESKTOP);
         let modal = match (&live.dialog, live.launcher_at(LaunchPlacement::Modal)) {
             (Some(dialogs::Dialog::ClonePalette(d)), _) => Some(clone_palette::render(
                 live,
                 d,
                 &self.inputs[CLONE_QUERY],
-                room,
+                seen,
                 &self.parts.modal_motion,
                 cx,
             )),
@@ -6247,7 +6249,11 @@ impl Render for Root {
         );
         // Beside the page, or, in a window narrower than [`sidebar::NARROW`], a drawer over it that egpui draws: the
         // viewers and the accounts, which `Shell` draws after the conversation, lie under it as they do over the page.
-        let page = page
+        let beside = div()
+            .flex_none()
+            .w(room.width)
+            .h(room.height)
+            .flex()
             .child(
                 div()
                     .relative()
@@ -6260,7 +6266,8 @@ impl Render for Root {
                     }),
             )
             .child(main);
-        page.children(turn_sheet)
+        page.child(beside)
+            .children(turn_sheet)
             .children(under_modal)
             .children(modal)
             .children(menu)
@@ -7320,9 +7327,9 @@ impl Root {
         }
     }
 
-    /// How large it is laid out: as what is seen of the window, but, behind a video that has the window be the whole
-    /// screen, as that was before. In a larger window, what is read near the end of a conversation would be further up in
-    /// it, and stay there once the window is back.
+    /// How large the sidebar and the page are laid out: as what is seen of the window, but, behind a video that has the
+    /// window be the whole screen, as that was before. In a larger window, what is read near the end of a conversation
+    /// would be further up in it, and stay there once the window is back.
     fn laid_out_in(&self, window: &Window) -> gpui::Size<Pixels> {
         if trial::video_has_window() {
             gpui::size(px(self.sidebar.window_width), px(self.sidebar.window_height))

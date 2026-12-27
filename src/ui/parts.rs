@@ -518,14 +518,13 @@ impl Shell {
     fn layers(&self, el: Div, root: &Root, window: &Window) -> Div {
         let parts = &root.parts;
         let controls = window_controls::shown() && !super::trial::takes_full_screen(root);
-        let room = root.laid_out_in(window);
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
             .children(super::trial::watch_buttons(&self.root))
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
-                    .cached(StyleRefinement::default().w(room.width).h(room.height))
+                    .cached(StyleRefinement::default().size_full())
                     .into_any_element(),
                 under: parts.under_root().into_any_element(),
             })

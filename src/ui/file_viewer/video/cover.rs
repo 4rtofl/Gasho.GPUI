@@ -78,14 +78,15 @@ impl Covers {
     }
 
     /// Goes before the box `scroll` scrolls `page` of the conversation in, or all of it, told to go to its end `to_end`
-    /// times, or gliding `to_message`: what is read there stays where it is as a video over it takes more room or less.
+    /// times, or gliding to the row `to_message`: what is read there stays where it is as a video over it takes more room
+    /// or less.
     pub(in crate::ui) fn hold(
         &self,
         scroll: &ScrollHandle,
         page: Option<String>,
         to_end: u64,
         glide: &Rc<Cell<Option<Glide>>>,
-        to_message: bool,
+        to_message: Option<usize>,
     ) -> Canvas<()> {
         self.places.hold(scroll, page, to_end, glide, to_message)
     }
