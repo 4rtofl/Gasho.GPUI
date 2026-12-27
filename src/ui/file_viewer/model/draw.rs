@@ -658,17 +658,20 @@ impl Band {
         let place = places.map(|places| Spread::<2>::new(corners, places));
         let bare = |number: &usize| model.colors.get(*number).is_none_or(|color| color[..3] == WHITE[..3]);
         // Where nothing but light changes the colors of a picture, those of its pixels that are dark are made as light as
-        // they are seen before it is made smaller: black and white in turn are as light then as they are seen large.
-        let raise = !paint.unlit && paint.glow.is_none() && paint.color[..3] == [1.; 3] && numbers.iter().all(bare);
+        // they are seen before they go over into others: black and white in turn are as light however small they are seen.
+        let raise = paint.picture.is_some()
+            && !paint.unlit
+            && paint.glow.is_none()
+            && paint.color[..3] == [1.; 3]
+            && numbers.iter().all(bare);
         let picture = paint.picture.zip(places).map(|(picture, places)| {
             let picture = &model.pictures[picture];
-            let (shown, raised) = picture.shown(places, corners, paint.hides, raise);
+            let (shown, dark) = picture.shown(places, corners, paint.hides, raise);
             let sharp = paint.sharp && shown.width == picture.whole.width;
             // What is cut out is told by the whole of it: made smaller, less than half is left of a pixel with a leaf in it.
             let cut = matches!(paint.hides, Hides::From(_)).then_some(&picture.whole);
-            (shown, sharp, cut, raised)
+            (shown, sharp, cut, dark)
         });
-        let raised = picture.as_ref().is_some_and(|(.., raised)| *raised);
         let glow = paint.glow.as_ref().map(|glow| {
             let [red, green, blue] = glow.color.map(|channel| channel * 255.);
             let picture = glow.picture.zip(places).map(|(picture, places)| {
@@ -704,10 +707,10 @@ impl Band {
                 let [red, green, blue, hides, light] = shade.as_ref().map_or(shades[0], |shade| shade.at(x, y));
                 let mut color = [red, green, blue, hides];
                 let place = place.as_ref().map(|place| place.at(x, y));
-                if let Some(((picture, sharp, cut, _), place)) = picture.as_ref().zip(place) {
-                    let mut pixel = picture.at(place, paint.wrap, *sharp);
+                if let Some(((picture, sharp, cut, dark), place)) = picture.as_ref().zip(place) {
+                    let mut pixel = picture.at(place, paint.wrap, *sharp, *dark);
                     if let Some(whole) = cut {
-                        pixel[3] = whole.at(place, paint.wrap, paint.sharp)[3];
+                        pixel[3] = whole.at(place, paint.wrap, paint.sharp, false)[3];
                     }
                     color = from_fn(|channel| color[channel] * pixel[channel]);
                 }
@@ -716,7 +719,7 @@ impl Band {
                         .as_ref()
                         .zip(place)
                         .map_or([1.; 4], |((picture, sharp), place)| {
-                            picture.at(place, paint.wrap, *sharp)
+                            picture.at(place, paint.wrap, *sharp, false)
                         });
                     // Nearly as a screen shows the light of both. Lighter than it can, it is made darker as a whole: cut
                     // off, a light on what is white would have no color.
@@ -729,7 +732,7 @@ impl Band {
                     color[3] = paint.color[3];
                 }
                 if !own_black {
-                    let back = if raised {
+                    let back = if raise {
                         0.
                     } else {
                         given_back(color[0].max(color[1]).max(color[2]))
@@ -818,8 +821,8 @@ impl Band {
 
 impl Picture {
     /// It as large as a triangle shows it, whose corners are at `places` of it and at `corners` of what is drawn, for a
-    /// paint that `hides` so what is behind it. Made smaller, its dark pixels are as light as they are seen where that is to
-    /// be `raise`d: whether they are is told too.
+    /// paint that `hides` so what is behind it. Its dark pixels are to be as light as they are seen where that is to be
+    /// `raise`d. Whether they are not yet is told too: made smaller, they are.
     fn shown(&self, places: [[f32; 2]; 3], corners: [[f32; 3]; 3], hides: Hides, raise: bool) -> (&Pixels, bool) {
         let area = |[a, b, c]: [[f32; 2]; 3]| ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs();
         let pixels = area(places) * self.whole.colors.len() as f32;
@@ -827,7 +830,7 @@ impl Picture {
         // Each is a quarter of the one before it.
         let halved = ((pixels / samples).log2() / 2.).round() as usize;
         if halved == 0 {
-            return (&self.whole, false);
+            return (&self.whole, raise);
         }
         // What is cut out is told by the whole of it.
         let hides = if hides > Hides::Evenly {
@@ -839,8 +842,8 @@ impl Picture {
         let halves = self.halves[way]
             .get_or_init(|| successors(self.whole.half(hides, raise), |half| half.half(hides, false)).collect());
         match halves.get(halved - 1).or(halves.last()) {
-            Some(half) => (half, raise),
-            None => (&self.whole, false),
+            Some(half) => (half, false),
+            None => (&self.whole, raise),
         }
     }
 }
@@ -855,14 +858,8 @@ impl Pixels {
         }
         let (width, height) = (self.width.div_ceil(2), self.height.div_ceil(2));
         let pixel = |x: usize, y: usize| {
-            let [red, green, blue, hides] =
-                self.colors[y.min(self.height - 1) * self.width + x.min(self.width - 1)].map(u32::from);
-            let back = if raise {
-                given_back(red.max(green).max(blue) as f32) as u32
-            } else {
-                0
-            };
-            [red + back, green + back, blue + back, hides]
+            let pixel = self.pixel(y.min(self.height - 1), x.min(self.width - 1), raise);
+            pixel.map(|channel| channel as u32)
         };
         let colors = (0..width * height)
             .map(|at| {
@@ -887,22 +884,34 @@ impl Pixels {
         Some(Self { width, height, colors })
     }
 
-    /// Its color at a place, each channel up to 1: between the pixels about it, or, `sharp`, that of the one it is in.
-    fn at(&self, [u, v]: [f32; 2], wrap: [Wrap; 2], sharp: bool) -> [f32; 4] {
+    /// One of its pixels, as light as it is seen where that is to be `raise`d.
+    fn pixel(&self, row: usize, column: usize, raise: bool) -> [f32; 4] {
+        let [red, green, blue, hides] = self.colors[row * self.width + column].map(f32::from);
+        let back = if raise {
+            given_back(red.max(green).max(blue))
+        } else {
+            0.
+        };
+        [red + back, green + back, blue + back, hides]
+    }
+
+    /// Its color at a place, each channel up to 1: between the pixels about it, or, `sharp`, that of the one it is in. They
+    /// are as light as they are seen where that is to be `raise`d.
+    fn at(&self, [u, v]: [f32; 2], wrap: [Wrap; 2], sharp: bool, raise: bool) -> [f32; 4] {
         let (x, y) = (u * self.width as f32, v * self.height as f32);
         if sharp {
             let (column, row) = (
                 wrap[0].within(x.floor(), self.width),
                 wrap[1].within(y.floor(), self.height),
             );
-            return self.colors[row * self.width + column].map(|channel| f32::from(channel) / 255.);
+            return self.pixel(row, column, raise).map(|channel| channel / 255.);
         }
         let (x, y) = (x - 0.5, y - 0.5);
         let (left, top) = (x.floor(), y.floor());
         let (right, down) = (x - left, y - top);
         let columns = [left, left + 1.].map(|at| wrap[0].within(at, self.width));
         let rows = [top, top + 1.].map(|at| wrap[1].within(at, self.height));
-        let pixel = |row: usize, column: usize| self.colors[rows[row] * self.width + columns[column]].map(f32::from);
+        let pixel = |row: usize, column: usize| self.pixel(rows[row], columns[column], raise);
         let four = [pixel(0, 0), pixel(0, 1), pixel(1, 0), pixel(1, 1)];
         let shares = [
             (1. - right) * (1. - down),
