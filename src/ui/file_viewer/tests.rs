@@ -501,7 +501,7 @@ mod window {
     };
     use serde_json::json;
 
-    use super::super::super::focus_ring::focus_visible;
+    use super::super::super::focus_ring::{self, focus_visible};
     use super::super::super::parts::{painted_boxes, window_for_test};
     use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
     use super::super::super::test_hub::{Reply, Server};
@@ -1799,6 +1799,18 @@ mod window {
         assert_eq!(copied(cx).as_deref(), Some("題"));
     }
 
+    // The tab of the sheet shown takes the focus from a press itself: ← and → then went to other sheets.
+    #[test]
+    fn the_keys_go_from_cell_to_cell_after_the_tab_of_the_sheet_shown_is_pressed() {
+        let hub = hub(&[("book.xlsx", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = opened(&mut app, &hub, two_sheets);
+        click(&root, cx, "file-viewer-cell A2 日付");
+        click_tab(&root, cx, true);
+        press_and_let_go(&root, cx, "right");
+        assert!(drawn(cx, "file-viewer-picked B2 ¥1,980"));
+    }
+
     // Condition 7 of #709: Ctrl+C copies the cell picked with the focus on any part of the Viewer.
     #[test]
     fn the_keys_alone_go_from_cell_to_cell_and_from_sheet_to_sheet() {
@@ -1823,6 +1835,12 @@ mod window {
         }
         press_and_let_go(&root, cx, "down");
         assert!(drawn(cx, "file-viewer-picked A2 日付"));
+        let corners = focus_ring::drawn::last_corners().expect("the table is ringed");
+        assert_eq!(
+            [corners.top_left, corners.bottom_left],
+            [px(theme::RADIUS_XL - 1.), px(0.)],
+            "within the round corners of the box, which gpui does not cut it to"
+        );
         press_and_let_go(&root, cx, "right");
         assert_eq!(copied(cx).as_deref(), Some("¥1,980"));
 

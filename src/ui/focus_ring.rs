@@ -476,7 +476,7 @@ pub(super) mod drawn {
         CORNERS.set(Some(corners));
     }
 
-    pub(super) fn last_corners() -> Option<Corners<Pixels>> {
+    pub(in crate::ui) fn last_corners() -> Option<Corners<Pixels>> {
         CORNERS.get()
     }
 
