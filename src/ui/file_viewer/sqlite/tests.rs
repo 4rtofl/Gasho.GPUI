@@ -310,6 +310,21 @@ fn a_table_in_an_order_of_the_app_s_own_is_read() {
     }
 }
 
+// SQLite has these two for texts in UTF-8 alone, and asks for them of any other before it takes those.
+#[test]
+fn a_column_in_an_order_sqlite_has_is_compared_in_it_whatever_the_database_keeps_texts_in() {
+    for encoding in ["UTF-8", "UTF-16le", "UTF-16be"] {
+        let bytes = database(&format!(
+            "PRAGMA encoding = '{encoding}';
+            CREATE TABLE t (v TEXT COLLATE nocase, w TEXT COLLATE RTRIM, is_x AS (v = 'x'), is_a AS (w = 'a'));
+            INSERT INTO t VALUES ('X', 'a  ');"
+        ));
+        let table = rows(&bytes, 0, None, 0);
+        assert_eq!(texts(&table, 2), ["1"], "{encoding}");
+        assert_eq!(texts(&table, 3), ["1"], "{encoding}");
+    }
+}
+
 // SQLite counts the rows by an index that is smaller than the table.
 #[test]
 fn a_broken_index_leaves_the_rows_to_be_read() {
