@@ -69,17 +69,19 @@ const SYMBOLS: [(&str, &[&str]); 5] = [
     ("Webdings", &["webdings.ttf"]),
 ];
 
-/// One of the families that docxide-pdf looks for a ☐ in, and for any other symbol, where the font of the text has none.
-/// It is that of a font of Windows, which has the first of [`BOXES_FILES`] too.
-const BOXES: &str = "Segoe UI Emoji";
-/// The files of those of the families that have all of [`LACKED`], in small letters: every machine has one or another, but
-/// a Linux with few fonts.
-const BOXES_FILES: &[&str] = &["seguisym.ttf", "arial unicode.ttf", "arialuni.ttf", "dejavusans.ttf"];
-/// The files of Noto Sans Symbols 2, another of the families, and what it has of [`LACKED`].
-const NOTO_FILES: &[&str] = &["notosanssymbols2-regular.ttf", "notosanssymbols2-regular.otf"];
-const NOTO: &str = "⋅☐☑☒➢";
+/// The families that docxide-pdf looks for a symbol in, where the font of the text has none, and that few machines have,
+/// with the names of their files in small letters. It looks in the first after those that macOS, Windows and Word bring.
+const OTHERS: [(&str, &[&str]); 2] = [
+    (
+        "Noto Sans Symbols 2",
+        &["notosanssymbols2-regular.ttf", "notosanssymbols2-regular.otf"],
+    ),
+    ("Segoe UI Emoji", &["seguiemj.ttf"]),
+];
+/// The file of DejaVu Sans, which it looks in after all of those. It has all of [`LACKED`], as [`LAST_RESORT`] has.
+const DEJAVU_FILES: &[&str] = &["dejavusans.ttf"];
 
-/// What the app's own font has not, in their order, of those that [`in_unicode`] tells, and ≒, which is typed in Japanese.
+/// What the app's own font has not of those that [`in_unicode`] tells, and ≒, which is typed in Japanese.
 const LACKED: &str = "ℑ℘ℜ⇑⇓∗∼≒⋅☐☑☒☹☺➢";
 
 /// The font of that name that macOS brings has its symbols at their places in Unicode alone, and docxide-pdf looks for
@@ -88,9 +90,9 @@ const APPLES_SYMBOL: &str = "/System/Library/Fonts/Symbol.ttf";
 
 /// The app's own font under the names of those that docxide-pdf looks for and the machine does not have in `folders`.
 /// It is taken before the machine's own, which have more characters, as ☑ and those of Thai, and before `embedded`,
-/// those in the file itself. As [`LAST_RESORT`] it draws Japanese where there is no other font for it; as [`BOXES`],
-/// [`LACKED`], in whose place there would be what looks as ☒; as one of [`SYMBOLS`], what docxide-pdf would draw a letter
-/// for.
+/// those in the file itself. As [`LAST_RESORT`] it draws Japanese where there is no other font for it; as one of
+/// [`OTHERS`], the symbols that no other font has, in whose place there would be a box; as one of [`SYMBOLS`], what
+/// docxide-pdf would draw a letter for.
 pub(super) fn last_resort(folders: &[PathBuf], embedded: &[String]) -> Vec<Vec<u8>> {
     let files = files_in(folders);
     let lacks = |names: &[&str]| !names.iter().any(|name| files.contains(*name));
@@ -98,10 +100,8 @@ pub(super) fn last_resort(folders: &[PathBuf], embedded: &[String]) -> Vec<Vec<u
     if lacks(LAST_RESORT_FILES) {
         fonts.extend(own_font(LAST_RESORT));
     }
-    if lacks(BOXES_FILES) {
-        let has = if lacks(NOTO_FILES) { "" } else { NOTO };
-        let lacked = LACKED.chars().filter(|its| !has.contains(*its));
-        fonts.push(with_characters(BOXES, false, lacked.map(|its| (u32::from(its), its))));
+    if let Some((family, _)) = OTHERS.iter().find(|(_, files)| lacks(files)) {
+        fonts.push(others(family, lacks(LAST_RESORT_FILES) && lacks(DEJAVU_FILES)));
     }
     // The one in the file is taken for what is as bold and as slanted alone, and it is mostly a regular one: the app's is
     // then for the others. Apple's Symbol would be taken before it.
@@ -129,6 +129,18 @@ fn files_in(folders: &[PathBuf]) -> HashSet<String> {
         }
     }
     files
+}
+
+/// The app's own font as `family`, one of [`OTHERS`]: with its symbols, those that look as [`LACKED`] if there is no font
+/// that has these (`lacked`), and nothing for the characters that tell the form of the one before them.
+fn others(family: &str, lacked: bool) -> Vec<u8> {
+    let own = Font::parse(GEN_INTERFACE_JP_FILES[0], 0).expect("the app's font is read");
+    let symbols = ('\u{2010}'..='\u{2BFF}')
+        .filter(|its| own.glyph_index(*its).is_some() || lacked && LACKED.contains(*its))
+        .map(|its| (u32::from(its), its));
+    let forms = ('\u{FE00}'..='\u{FE0F}').chain('\u{E0100}'..='\u{E01EF}');
+    let forms = forms.map(|its| (u32::from(its), '\u{FE0F}'));
+    with_characters(family, false, symbols.chain(forms))
 }
 
 /// The app's own font as `family`, one of [`SYMBOLS`], for all of its text or as the `bold` one: with what looks as each

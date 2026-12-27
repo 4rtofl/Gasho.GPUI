@@ -550,8 +550,9 @@ fn bullet(font: Option<&str>, bullet: char) -> char {
         ' '..='\u{FF}' => char::from_u32(0xF000 + u32::from(bullet)).unwrap_or(bullet),
         _ => bullet,
     };
+    let of_symbols = font.is_some_and(is_of_symbols);
     match bullet {
-        _ if font.is_some_and(|font| in_unicode(font, place.into()).is_some()) => place,
+        _ if of_symbols && ('\u{F020}'..='\u{F0FF}').contains(&place) => place,
         '\u{E000}'..='\u{F8FF}' => '•',
         _ => bullet,
     }
