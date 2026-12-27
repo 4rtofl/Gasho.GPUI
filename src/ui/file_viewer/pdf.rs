@@ -11,7 +11,7 @@ use hayro::hayro_interpret::font::{FallbackFontQuery, FontData, FontQuery};
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::object::dict::keys::USER_UNIT;
 use hayro::hayro_syntax::page::Page;
-use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
+use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf, PdfData};
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
@@ -29,7 +29,7 @@ const UNKNOWN_LOCK: &str = "この PDF の暗号化の方式には対応して�
 const MAX_POINTS: f32 = 100_000.;
 
 /// The PDF `bytes` are, or why it cannot be opened.
-pub(super) fn open(bytes: Vec<u8>) -> Result<Pdf, String> {
+pub(super) fn open(bytes: impl Into<PdfData>) -> Result<Pdf, String> {
     let why = match Pdf::new(bytes) {
         Ok(pdf) if !pdf.pages().is_empty() => return Ok(pdf),
         Err(LoadPdfError::Decryption(DecryptionError::PasswordProtected)) => LOCKED,
