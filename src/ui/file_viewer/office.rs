@@ -8,7 +8,7 @@
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use docboss_cfb::CompoundFile;
@@ -69,6 +69,10 @@ const SYMBOLS: [(&str, &[&str]); 5] = [
     ("Webdings", &["webdings.ttf"]),
 ];
 
+/// The font of that name that macOS brings has its symbols at their places in Unicode alone, and docxide-pdf looks for
+/// them where Word's has them: it finds few, and some are other ones.
+const APPLES_SYMBOL: &str = "/System/Library/Fonts/Symbol.ttf";
+
 /// The app's own font under the names of those that docxide-pdf looks for and the machine does not have in `folders`.
 /// It is taken before the machine's own, which have more characters, as ☑ and those of Thai. As [`LAST_RESORT`] it draws
 /// Japanese where there is no other font for it; as one of [`SYMBOLS`], what docxide-pdf would draw a letter for.
@@ -84,7 +88,7 @@ pub(super) fn last_resort(folders: &[PathBuf]) -> Vec<Vec<u8>> {
     fonts
 }
 
-/// The names of the files in `folders`, and in the folders within them, in small letters.
+/// The names of the files in `folders` but [`APPLES_SYMBOL`], and in the folders within them, in small letters.
 fn files_in(folders: &[PathBuf]) -> HashSet<String> {
     let mut folders = folders.to_vec();
     let mut files = HashSet::new();
@@ -92,7 +96,7 @@ fn files_in(folders: &[PathBuf]) -> HashSet<String> {
         for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
             if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 folders.push(entry.path());
-            } else {
+            } else if entry.path() != Path::new(APPLES_SYMBOL) {
                 files.insert(entry.file_name().to_string_lossy().to_lowercase());
             }
         }
@@ -100,23 +104,26 @@ fn files_in(folders: &[PathBuf]) -> HashSet<String> {
     files
 }
 
-/// The app's own font as `family`, one of [`SYMBOLS`]: with what looks as each of its symbols, and no letters.
+/// The app's own font as `family`, one of [`SYMBOLS`]: with what looks as each of its symbols, or a square, and no
+/// letters.
 fn symbols(family: &str) -> Vec<u8> {
     let own = GEN_INTERFACE_JP_FILES[0];
     let font = Font::parse(own, 0).expect("the app's font is read");
     let glyph = |place: u32| {
-        let known = in_unicode(family, place)?;
-        // Without a ☑, a □ would be drawn: one that is not checked.
+        let known = in_unicode(family, place).unwrap_or('□');
+        // For those the font has not. A □ would be a ☑ that is not checked.
         let nearest = match known {
             '☑' => '✓',
             '☒' => '✗',
+            '☺' => '㋡',
             '➢' => '►',
             '∗' => '*',
             '⋅' => '·',
             '∼' => '~',
             _ => known,
         };
-        font.glyph_index(known).or_else(|| font.glyph_index(nearest))
+        // What it draws of itself for one it has not is as ☒.
+        [known, nearest, '□'].into_iter().find_map(|its| font.glyph_index(its))
     };
     // A text can have them at the places of letters too, but for the space that ends no line.
     let places = (0x20..=0xFF).filter(|place| *place != 0xA0).chain(0xF020..=0xF0FF);

@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
 use std::mem;
 
+use docboss_cfb::codepage::encode_char;
 use docboss_model::{
     Block, Break, Document, Drawing, Inline, Level, NumberFormat, NumberingRef, Paragraph, RevisionKind, Run,
     RunContent, RunProperties, SectionBreak, Table, TableRow, VerticalAlign, VerticalMerge, linear_text, number_label,
@@ -305,7 +306,12 @@ impl<'a> Body<'a> {
             // A space in any font, and what is typed in Japanese, which is in another font of the same text.
             let typed = character == '\u{A0}' || !self.before_97 && "§¨°±´¶×÷".contains(character);
             let its = font.filter(|_| !typed);
-            if let Some(known) = its.and_then(|font| in_unicode(font, character.into())) {
+            let place = if self.before_97 {
+                byte(character)
+            } else {
+                character.into()
+            };
+            if let Some(known) = its.and_then(|font| in_unicode(font, place)) {
                 said.push(known);
             } else if ('\u{F020}'..='\u{F0FF}').contains(&character) {
                 self.text(&mem::take(&mut said));
@@ -449,6 +455,17 @@ fn look(properties: &RunProperties) -> String {
         _ => "",
     };
     look + "</w:rPr>"
+}
+
+/// What `character` is in a doc of a Word before 97, where each is a byte: docboss-doc has read them all as of the
+/// language of the doc, those of a font of symbols too. The languages are those of Western and of Central Europe, those
+/// in Cyrillic, and Greek.
+fn byte(character: char) -> u32 {
+    let mut languages = [1252, 1250, 1251, 1253].into_iter();
+    let byte = languages.find_map(|code_page| encode_char(code_page, character));
+    // Those tables have it at each byte that is no character.
+    byte.filter(|_| character != char::REPLACEMENT_CHARACTER)
+        .map_or(character.into(), u32::from)
 }
 
 /// Whether any of `inlines` was deleted while its changes were tracked.
