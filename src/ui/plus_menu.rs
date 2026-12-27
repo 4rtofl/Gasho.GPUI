@@ -529,6 +529,28 @@ mod window_tests {
         assert!(bounds(&root, "plus-menu", cx).is_some());
     }
 
+    // As it was before 4rtofl/Gasho.Epic#1847, which leaves this menu alone.
+    #[test]
+    fn an_item_chosen_with_the_pointer_leaves_no_ring_on_plus_with_or_without_typing() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, vec![item("schedule", "メッセージを予約", None)]);
+        for typed in [false, true] {
+            if typed {
+                cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+                cx.run_until_parked();
+                cx.simulate_keystrokes("x");
+            }
+            let plus = bounds(&root, "plus-menu-button", cx).expect("＋ is drawn");
+            click(plus, cx);
+            let schedule = bounds(&root, "plus-schedule", cx).expect("the item is in the menu");
+            click(schedule, cx);
+            assert!(button_focused(&root, cx));
+            let ringed =
+                cx.update(|window, cx| egpui::focus::is_focus_visible(&root.read(cx).toolbar_focus.attach, window, cx));
+            assert!(!ringed, "typed: {typed}");
+        }
+    }
+
     // Tab from the box comes to ＋; Enter opens the menu on its first item, ↓ goes to the next (round to the first
     // after the last), Enter chooses it, and Esc closes the menu back to ＋.
     #[test]
