@@ -266,7 +266,7 @@ pub(super) fn without(what: &str, with: &str) -> Vec<String> {
     for dir in ["src/ui", "crates/ui-kit/src"] {
         source(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), &mut found);
     }
-    for read in ["fn scroll_down", "pub fn swap"] {
+    for read in ["fn scroll_down", "pub fn swap", "pub fn sideways_only"] {
         assert!(found.iter().any(|(_, code)| code.contains(read)), "{read} is read");
     }
     let missing = found

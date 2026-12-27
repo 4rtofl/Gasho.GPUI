@@ -8,6 +8,7 @@
 // scripts/*.test.ts
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const ROOT = new URL("..", import.meta.url);
@@ -93,6 +94,20 @@ test("gasho-gpui-ui-kit has nothing of gasho-gpui-core", () => {
     // The fields are in it (4rtofl/Gasho.Epic#1882): the message box reads its Markdown with nothing of gasho-gpui-core.
     assert.ok(uiKit.has("markdown"), "gasho-gpui-ui-kit reads the message box's Markdown");
     for (const name of ["gasho-gpui", "gasho-gpui-core", "gasho-gpui-test-support"]) assert.ok(!uiKit.has(name), `gasho-gpui-ui-kit has ${name}`);
+  }
+});
+
+// 4rtofl/Gasho.GPUI#985: the Markdown is drawn by gasho-gpui-ui-kit, from values the app makes of what its screens hold.
+test("gasho-gpui-ui-kit draws the Markdown with nothing of the screens", () => {
+  for (const name of ["markdown_view.rs", "rich_text.rs"]) {
+    assert.ok(!existsSync(new URL(`src/ui/${name}`, ROOT)), `src/ui/${name} is moved`);
+    const code = readFileSync(new URL(`crates/ui-kit/src/${name}`, ROOT), "utf8")
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("//"))
+      .join("\n");
+    for (const what of ["gasho_gpui::", "gasho_gpui_core", "Root", "Detail", "MediaEntry", "GitHubRefKey", "reply_image", "reply_visual"]) {
+      assert.ok(!new RegExp(`\\b${what}`).test(code), `crates/ui-kit/src/${name} names ${what}`);
+    }
   }
 });
 
