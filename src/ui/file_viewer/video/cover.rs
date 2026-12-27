@@ -25,7 +25,7 @@ use super::super::super::{Detail, Root, Screen, tooltip};
 use super::super::formats::Format;
 use super::super::player_controls::told;
 use super::Opening;
-use super::place::{Placed, Places};
+use super::place::Places;
 use super::reading::{Picture, Why};
 
 /// The box the pictures are made for: a little less than the largest they are drawn in on a screen of two pixels to one,
@@ -78,20 +78,16 @@ impl Covers {
     }
 
     /// Goes before the box `scroll` scrolls `page` of the conversation in, or all of it, told to go to its end `to_end`
-    /// times: what is read there stays where it is as a video over it takes more room or less.
+    /// times, or gliding `to_message`: what is read there stays where it is as a video over it takes more room or less.
     pub(in crate::ui) fn hold(
         &self,
         scroll: &ScrollHandle,
         page: Option<String>,
         to_end: u64,
         glide: &Rc<Cell<Option<Glide>>>,
+        to_message: bool,
     ) -> Canvas<()> {
-        self.places.hold(scroll, page, to_end, glide)
-    }
-
-    /// `files`, which has the videos sent as `key`.
-    pub(in crate::ui) fn place(&self, key: &str, files: impl IntoElement) -> Placed {
-        self.places.place(key, files)
+        self.places.hold(scroll, page, to_end, glide, to_message)
     }
 
     /// Those asked for already of the videos `block` sends.
@@ -228,16 +224,26 @@ impl Root {
     }
 }
 
-/// The video at `path`, which Claude sent, `height` high: none of one that is not played here. `id` is its own in the
-/// conversation.
-pub(in crate::ui) fn card(
+/// The video at `path`, which Claude sent, `height` high, or `named` where it is not played here, or while the working
+/// server is away, with no `height`: what is read under it stays where it is as it goes from one to the other. None of a
+/// file that is no video of the Viewer's. `id` is its own in the conversation.
+pub(in crate::ui) fn sent(
     detail: &Detail,
     id: &str,
     path: &str,
-    height: f32,
+    height: Option<f32>,
     scale: f32,
+    named: impl FnOnce() -> AnyElement,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
+    format_of(path)?;
+    let card = height.and_then(|height| card(detail, id, path, height, scale, cx));
+    let places = &detail.file_viewing.covers.places;
+    Some(places.place(id, card.unwrap_or_else(named)).into_any_element())
+}
+
+/// [`sent`], as it is played: none of one that is not.
+fn card(detail: &Detail, id: &str, path: &str, height: f32, scale: f32, cx: &Context<Root>) -> Option<AnyElement> {
     let read = match detail.file_viewing.covers.covers.get(path)? {
         Cover::Reading => None,
         Cover::Read { picture, length } => Some((picture.image.clone(), told(*length, *length))),

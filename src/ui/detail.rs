@@ -53,7 +53,7 @@ use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
 use super::tooltip;
-use super::trial::{OpenFile, hold_under_videos, opens_file, place_videos, video_card};
+use super::trial::{OpenFile, hold_under_videos, opens_file, sent_video};
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
     composer, footer, reply_card, session_pages, session_tabs,
@@ -916,11 +916,11 @@ impl Glide {
         }
     }
 
-    /// The same, as what is above parts of the transcript takes more room or less: it is now `by` from where it was, and
-    /// what was at an offset is at that `moved` tells.
+    /// The same, as what is above parts of the transcript takes more room or less: it is now `put`, and what was at an
+    /// offset is at that `moved` tells.
     #[cfg(all(feature = "canary", not(target_family = "wasm")))]
-    pub(super) fn moved(self, by: Pixels, moved: impl Fn(Pixels) -> Pixels) -> Self {
-        let (to, put) = (moved(self.to), self.put + by);
+    pub(super) fn moved(self, put: Pixels, moved: impl Fn(Pixels) -> Pixels) -> Self {
+        let to = moved(self.to);
         // From where it would have come here by now.
         let left = self.to - self.put;
         let from = if left == px(0.) {
@@ -3647,7 +3647,7 @@ pub(super) fn reply_body(
 /// How the files of a SendUserFile call are shown (gasho-web's `sentFilesLayout`): `shown`, the images drawn as they are
 /// (none when Claude offered them as files, `attach`); `listed`, the others by their names; `viewable`, the images the
 /// viewer goes through, in the order Claude sent them. A video is listed, to save, where gasho-web plays it in the
-/// conversation and in the viewer; [`video_card`] shows it where a trial feature plays it.
+/// conversation and in the viewer; [`sent_video`] shows it where a trial feature plays it.
 fn sent_layout(sent: &SentFiles) -> (Vec<&SentFile>, Vec<&SentFile>, Vec<String>) {
     let images = sent.files.iter().filter(|f| f.kind == SentFileKind::Image);
     let shown: Vec<_> = if sent.attach { vec![] } else { images.clone().collect() };
@@ -3719,17 +3719,37 @@ pub(super) fn render_sent(
         let place = sent.files.iter().position(|sent| std::ptr::eq(sent, file));
         format!("{key}-file-{}", place.unwrap_or_default())
     };
+    let chip = |file: &SentFile| {
+        let press = match file.kind {
+            _ if !online => None,
+            SentFileKind::Image => open(&file.path).map(ChipPress::Open),
+            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
+                Some(open) => ChipPress::File(open),
+                None => ChipPress::Save {
+                    saving: detail
+                        .saving_file
+                        .as_ref()
+                        .map(|(_, p)| p.as_str() == file.path.as_str()),
+                },
+            }),
+        };
+        let id = id(file);
+        let stop = detail.stops.stop(id.clone(), cx);
+        file_chip((&id, &stop), file, press, scale, cx)
+    };
+    let chip_row = || div().flex().flex_wrap().gap(px(6.));
     let mut videos = Vec::new();
-    if online && !sent.attach {
+    if !sent.attach {
         chips.retain(|file| {
-            let card = (file.kind == SentFileKind::Video)
+            let video = (file.kind == SentFileKind::Video)
                 .then(|| {
-                    let height = slot_height(false, files.narrow);
-                    video_card(detail, &id(file), &file.path, height, scale, cx)
+                    let height = online.then(|| slot_height(false, files.narrow));
+                    let named = || chip_row().child(chip(file)).into_any_element();
+                    sent_video(detail, &id(file), &file.path, height, scale, named, cx)
                 })
                 .flatten();
-            let listed = card.is_none();
-            videos.extend(card);
+            let listed = video.is_none();
+            videos.extend(video);
             listed
         });
     }
@@ -3760,33 +3780,9 @@ pub(super) fn render_sent(
                     .children(shown.iter().enumerate().map(|(i, f)| picture(i, f, true))),
             )
         })
-        .when(!videos.is_empty() || !chips.is_empty(), |b| {
-            let files = div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .children(videos)
-                .when(!chips.is_empty(), |b| {
-                    b.child(div().flex().flex_wrap().gap(px(6.)).children(chips.iter().map(|file| {
-                        let press = match file.kind {
-                            _ if !online => None,
-                            SentFileKind::Image => open(&file.path).map(ChipPress::Open),
-                            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
-                                Some(open) => ChipPress::File(open),
-                                None => ChipPress::Save {
-                                    saving: detail
-                                        .saving_file
-                                        .as_ref()
-                                        .map(|(_, p)| p.as_str() == file.path.as_str()),
-                                },
-                            }),
-                        };
-                        let id = id(file);
-                        let stop = detail.stops.stop(id.clone(), cx);
-                        file_chip((&id, &stop), file, press, scale, cx)
-                    })))
-                });
-            b.child(place_videos(detail, key, files))
+        .children(videos)
+        .when(!chips.is_empty(), |b| {
+            b.child(chip_row().children(chips.iter().map(|file| chip(file))))
         })
         .when_some(sent.caption.clone().filter(|c| !c.trim().is_empty()), |b, caption| {
             b.child(

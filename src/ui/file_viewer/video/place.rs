@@ -18,7 +18,7 @@ use gpui::{
 use super::super::super::FOLLOW;
 use super::super::super::detail::Glide;
 
-/// Where the videos sent together are in the conversation.
+/// Where the videos are in the conversation.
 #[derive(Clone, Default)]
 pub(super) struct Places(Rc<RefCell<Drawn>>);
 
@@ -34,7 +34,11 @@ struct Drawn {
     page: Option<String>,
     /// How many times what scrolls them was told to go to its end, and whether it is for this frame.
     to_end: (u64, bool),
+    /// What has the conversation shown whole glide, and whether that is to a message sent and not to its end.
+    glide: Option<(Rc<Cell<Option<Glide>>>, bool)>,
     held: Option<Held>,
+    /// Where they had it scrolled in this frame.
+    put: Option<Pixels>,
 }
 
 /// Where what they are in was scrolled last by anything but them, and what they did to it since. It is scrolled from
@@ -47,8 +51,6 @@ struct Held {
     moved: HashMap<String, Moved>,
     /// Where it was as it was drawn last.
     drawn: Pixels,
-    /// Whether some take more room or less in this frame.
-    fresh: bool,
 }
 
 struct Moved {
@@ -67,13 +69,15 @@ impl Held {
 
 impl Places {
     /// Goes before the box `scroll` scrolls, and `glide` too, after what has it glide: it is scrolled before what is in it
-    /// is placed. The box is of `page`, and was told to go to its end `to_end` times.
+    /// is placed. The box is of `page`, and was told to go to its end `to_end` times; it glides `to_message`, or to its
+    /// end.
     pub(super) fn hold(
         &self,
         scroll: &ScrollHandle,
         page: Option<String>,
         to_end: u64,
         glide: &Rc<Cell<Option<Glide>>>,
+        to_message: bool,
     ) -> Canvas<()> {
         {
             let mut drawn = self.0.borrow_mut();
@@ -85,20 +89,24 @@ impl Places {
                 drawn.held = None;
             }
             drawn.to_end = (to_end, drawn.to_end.0 != to_end);
+            drawn.glide = drawn.page.is_none().then(|| (glide.clone(), to_message));
         }
-        let (places, glide) = (self.clone(), glide.clone());
-        canvas(move |_, window, _| places.scroll(&glide, window), |_, (), _, _| {}).absolute()
+        let places = self.clone();
+        canvas(move |_, window, _| places.scroll(window), |_, (), _, _| {}).absolute()
     }
 
-    fn scroll(&self, glide: &Cell<Option<Glide>>, window: &mut Window) {
+    fn scroll(&self, window: &mut Window) {
         let Drawn {
             scroll,
             laid,
             last,
             page,
             to_end: (_, to_end),
+            glide,
             held,
+            put,
         } = &mut *self.0.borrow_mut();
+        *put = None;
         let mut offset = scroll.offset();
         // The top of each that was drawn before, and how high it was and is.
         let drawn: Vec<_> = (laid.drain(..))
@@ -115,9 +123,6 @@ impl Places {
         if *to_end || (held.as_ref()).is_some_and(|held| (held.drawn - offset.y).abs() > px(0.5)) {
             *held = None;
         }
-        if let Some(held) = held {
-            held.fresh = !changed.is_empty();
-        }
         if changed.is_empty() {
             return;
         }
@@ -130,7 +135,6 @@ impl Places {
             near: near(offset.y, end),
             moved: HashMap::new(),
             drawn: offset.y,
-            fresh: true,
         });
         // More may have come at the end since. With all of it seen, how far the end was cannot be told.
         if end < Pixels::ZERO {
@@ -153,21 +157,24 @@ impl Places {
             });
             moved.more = *height - moved.before;
         }
-        let by = now.scrolled() - offset.y;
-        offset.y += by;
+        offset.y = now.scrolled();
         scroll.set_offset(offset);
-        let lower = |to: Pixels| {
-            let over = (changed.iter()).filter(|(_, top, ..)| near(to, end) || *top + to < Pixels::ZERO);
-            to - over.map(|(_, _, before, height)| *height - *before).sum::<Pixels>()
-        };
-        glide.set(glide.get().map(|glide| glide.moved(by, lower)));
+        *put = Some(offset.y);
+        if let Some((glide, to_message)) = glide {
+            let lower = |to: Pixels| {
+                let followed = !*to_message && near(to, end);
+                let over = (changed.iter()).filter(|(_, top, ..)| followed || *top + to < Pixels::ZERO);
+                to - over.map(|(_, _, before, height)| *height - *before).sum::<Pixels>()
+            };
+            glide.set(glide.get().map(|glide| glide.moved(offset.y, lower)));
+        }
         // It is at its end once it is drawn.
         if *to_end {
             *held = None;
         }
     }
 
-    /// `child`, which shows the videos sent as `key`.
+    /// `child`, which shows the video sent as `key`.
     pub(super) fn place(&self, key: &str, child: impl IntoElement) -> Placed {
         Placed {
             places: self.clone(),
@@ -177,7 +184,7 @@ impl Places {
     }
 }
 
-pub(in crate::ui) struct Placed {
+pub(super) struct Placed {
     places: Places,
     key: String,
     child: AnyElement,
@@ -217,16 +224,30 @@ impl Element for Placed {
         cx: &mut App,
     ) {
         {
-            let Drawn { scroll, last, held, .. } = &mut *self.places.0.borrow_mut();
+            let Drawn {
+                scroll,
+                last,
+                glide,
+                held,
+                put,
+                ..
+            } = &mut *self.places.0.borrow_mut();
             let offset = scroll.offset().y;
             let top = bounds.top() - scroll.bounds().top() - offset;
             last.insert(self.key.clone(), (top, bounds.size.height));
+            // gpui keeps it between its start and its end.
+            let kept = put
+                .take()
+                .map(|put| (put, put.clamp(-scroll.max_offset().y, Pixels::ZERO)));
+            if let Some((put, kept)) = kept
+                && let Some((glide, _)) = glide
+                && offset == kept
+                && offset != put
+            {
+                glide.set(glide.get().map(|glide| glide.moved(offset, |to| to)));
+            }
             if let Some(now) = held {
-                let to = if now.fresh {
-                    now.scrolled().clamp(-scroll.max_offset().y, Pixels::ZERO)
-                } else {
-                    now.drawn
-                };
+                let to = kept.map_or(now.drawn, |(_, kept)| kept);
                 // More came above, or something else takes less room and the end is above where it was.
                 if (offset - to).abs() > px(0.5) {
                     *held = None;

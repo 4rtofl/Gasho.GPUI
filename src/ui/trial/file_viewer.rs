@@ -6,8 +6,7 @@
 
 use gasho_gpui::state::TranscriptBlock;
 use gpui::{
-    AnyElement, App, Canvas, Context, Entity, InteractiveElement, IntoElement, Keystroke, Pixels, ScrollHandle, Size,
-    Window,
+    AnyElement, App, Canvas, Context, Entity, InteractiveElement, Keystroke, Pixels, ScrollHandle, Size, Window,
 };
 
 use super::super::tab_stops::Stop;
@@ -69,6 +68,11 @@ pub(in crate::ui) fn takes_full_screen(root: &Root) -> bool {
     root.viewer_shown() && root.detail_ref().is_some_and(viewer::takes_full_screen)
 }
 
+/// Whether one has the window be the whole screen, or it is on its way there or back.
+pub(in crate::ui) fn video_has_window() -> bool {
+    viewer::has_window()
+}
+
 /// The first pictures of the videos Claude sent (4rtofl/Gasho.Epic#1268) are read with the images it sent…
 pub(in crate::ui) fn read_covers(root: &mut Root, cx: &mut Context<Root>) {
     root.read_covers(cx);
@@ -88,31 +92,28 @@ pub(in crate::ui) fn forget_cover(detail: &mut Detail, path: &str) {
     viewer::forget_cover(detail, path);
 }
 
-/// …and open them in the Viewer from the conversation, `height` high in it: none of a video that is not played, which is
-/// listed with the other files.
-pub(in crate::ui) fn video_card(
+/// …and open them in the Viewer from the conversation, `height` high in it. One that is not played, or with no `height` as
+/// the working server is away, is `named` in its place. None of a file the Viewer plays no video of, which is listed with
+/// the other files.
+pub(in crate::ui) fn sent_video(
     detail: &Detail,
     id: &str,
     path: &str,
-    height: f32,
+    height: Option<f32>,
     scale: f32,
+    named: impl FnOnce() -> AnyElement,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    viewer::video_card(detail, id, path, height, scale, cx)
+    viewer::sent_video(detail, id, path, height, scale, named, cx)
 }
 
-/// What is read under one stays where it is as it takes more room or less: this goes before the box `scroll` scrolls…
+/// What is read under one stays where it is as it takes more room or less: this goes before the box `scroll` scrolls.
 pub(in crate::ui) fn hold_under_videos(
     detail: &Detail,
     page: Option<String>,
     scroll: &ScrollHandle,
 ) -> Option<Canvas<()>> {
     Some(viewer::hold_under_videos(detail, page, scroll))
-}
-
-/// …and this around `files`, which has those sent as `key`.
-pub(in crate::ui) fn place_videos(detail: &Detail, key: &str, files: impl IntoElement) -> viewer::Placed {
-    viewer::place_videos(detail, key, files)
 }
 
 pub(in crate::ui) fn file_viewer(

@@ -32,8 +32,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, ImageId, Keystroke, MouseMoveEvent, ObjectFit,
-    SharedString, Stateful, Task, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
+    AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, ImageId, Keystroke, MouseMoveEvent, ObjectFit, Pixels,
+    SharedString, Size, Stateful, Task, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
 };
 
 use self::messages::Facts;
@@ -51,8 +51,7 @@ use super::player_controls::{OnPress, Played, Press, controls, pressed_by, seeks
 use super::reader::Failure;
 use super::{FileViewer, Remote, Stage};
 
-pub(in crate::ui) use self::cover::{Covers, card};
-pub(in crate::ui) use self::place::Placed;
+pub(in crate::ui) use self::cover::{Covers, sent};
 pub(super) use self::serve::serve;
 pub(super) use self::source::Parts;
 
@@ -139,6 +138,11 @@ thread_local! {
     static WANTED: RefCell<Weak<Cell<bool>>> = const { RefCell::new(Weak::new()) };
 }
 
+/// Whether a video has the window be the whole screen, or it is on its way there or back.
+pub(in crate::ui) fn has_window() -> bool {
+    WANTED.with_borrow(|wanted| wanted.strong_count() > 0)
+}
+
 impl FullScreen {
     fn new(window: &Window, cx: &Context<Root>) -> Self {
         if let Some(wanted) = WANTED.with_borrow(Weak::upgrade) {
@@ -151,8 +155,8 @@ impl FullScreen {
         if !already {
             window.toggle_fullscreen();
         }
-        let (followed, window) = (wanted.clone(), window.window_handle());
-        cx.spawn(async move |root, cx| keep_full(followed, Way::new(already), window, root, cx).await)
+        let (followed, size, window) = (wanted.clone(), window.viewport_size(), window.window_handle());
+        cx.spawn(async move |root, cx| keep_full(followed, Way::new(already), size, window, root, cx).await)
             .detach();
         Self(wanted)
     }
@@ -164,15 +168,17 @@ impl Drop for FullScreen {
     }
 }
 
-/// Has `window` be the whole screen as long as that is `wanted`, and puts it back then. Once the person puts it back, or
-/// has something else open over the Viewer, the video goes back in the Viewer.
+/// Has `window` be the whole screen as long as that is `wanted`, and puts it back then, `size` large. Once the person puts
+/// it back, or has something else open over the Viewer, the video goes back in the Viewer.
 async fn keep_full(
     wanted: Rc<Cell<bool>>,
     mut way: Way,
+    size: Size<Pixels>,
     window: AnyWindowHandle,
     root: WeakEntity<Root>,
     cx: &mut AsyncApp,
 ) {
+    let mut left = MOVES;
     loop {
         cx.background_executor().timer(LOOK).await;
         root.update(cx, |root, cx| {
@@ -181,24 +187,28 @@ async fn keep_full(
             }
         })
         .ok();
-        let Ok(step) = window.update(cx, |_, window, _| {
+        let Ok((step, as_it_was)) = window.update(cx, |_, window, _| {
             let step = way.next(window.is_fullscreen(), wanted.get());
             if step == Step::Turn {
                 window.toggle_fullscreen();
             }
-            step
+            (step, window.viewport_size() == size)
         }) else {
             return;
         };
         match step {
-            Step::Wait | Step::Turn => {}
+            Step::Wait | Step::Turn => left = MOVES,
             Step::PutBack => {
                 root.update(cx, |root, cx| root.viewed_video_put_back(cx)).ok();
-                return;
             }
-            Step::End => return,
+            Step::End if as_it_was || left == 0 => break,
+            // It may be as large as it was only after.
+            Step::End => left -= 1,
         }
     }
+    // What is behind the video is laid out in the window again.
+    drop(wanted);
+    root.update(cx, |_, cx| cx.notify()).ok();
 }
 
 /// How far the window is on its way to the whole screen, or back.
@@ -254,7 +264,11 @@ impl Way {
             };
         }
         if self.done {
-            return if wanted { Step::PutBack } else { Step::End };
+            if !wanted {
+                return Step::End;
+            }
+            self.asked = false;
+            return Step::PutBack;
         }
         if wanted == self.asked {
             if self.slow && self.looks >= MOVES && self.tries < TRIES {

@@ -99,32 +99,43 @@ pub(super) struct Place {
 /// Where [`Root`] last laid out a part that [`Shell`] draws there. It keeps it while [`Root`] is drawn from gpui's cache,
 /// which lays nothing out again.
 #[derive(Clone, Default)]
-pub(super) struct Spot(Rc<Cell<Option<Place>>>);
+pub(super) struct Spot {
+    place: Rc<Cell<Option<Place>>>,
+    /// Where it was, if it is to be laid out there again.
+    stays: Rc<Cell<Option<Place>>>,
+}
 
 impl Spot {
     pub(super) fn get(&self) -> Option<Place> {
-        self.0.get()
+        self.place.get()
     }
 
     #[cfg(all(test, target_os = "linux", feature = "canary"))]
     pub(super) fn put(&self, place: Place) {
-        self.0.set(Some(place));
+        self.place.set(Some(place));
     }
 
     /// Forgotten, until it is laid out again.
     pub(super) fn forget(&self) {
-        self.0.set(None);
+        self.place.set(None);
+        self.stays.set(None);
+    }
+
+    /// The same, but it is where it was once it is laid out again.
+    fn stay(&self) {
+        self.stays.set(self.place.take());
     }
 
     /// Laid out as it is styled, and drawn empty: keeps where it is laid out, for the part to be drawn there.
     pub(super) fn hold(&self) -> Canvas<()> {
-        let spot = self.0.clone();
+        let (spot, stays) = (self.place.clone(), self.stays.clone());
         canvas(
             move |bounds, window, _| {
-                spot.set(Some(Place {
+                let place = Place {
                     bounds,
                     mask: window.content_mask().bounds,
-                }));
+                };
+                spot.set(Some(stays.get().unwrap_or(place)));
             },
             |_, (), _, _| {},
         )
@@ -245,10 +256,16 @@ impl Parts {
     }
 
     /// Forgets where [`Root`] laid out the parts it does not draw, and what moves in it: run as [`Root`] is drawn
-    /// again, which lays out again those it still has.
-    pub(super) fn root_drawn(&self) {
-        self.conversation_spot.forget();
-        self.dock_spot.forget();
+    /// again, which lays out again those it still has. Behind a video that `has_window`, they stay where they were: in a
+    /// larger window, what is read near the end of one would be further up in it, and stay there once the window is back.
+    pub(super) fn root_drawn(&self, has_window: bool) {
+        for spot in [&self.conversation_spot, &self.dock_spot] {
+            if has_window {
+                spot.stay();
+            } else {
+                spot.forget();
+            }
+        }
         self.root_motion.clear();
         self.beneath_motion.clear();
         self.popover_motion.clear();
@@ -269,7 +286,10 @@ impl Parts {
 
     /// Where the panel beside the conversation goes, laid out as `room` lays it out: [`Shell`] draws it there.
     pub(super) fn docked(&self, layout: super::dock_panel::Dock, room: f32) -> AnyElement {
-        self.dock_room.set(room);
+        // Where it stays, it is as wide as it was.
+        if self.dock_spot.stays.get().is_none() {
+            self.dock_room.set(room);
+        }
         self.dock_spot
             .hold()
             .when(layout.overlay, |b| b.absolute().right_0().top_0())

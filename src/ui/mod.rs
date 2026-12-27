@@ -5851,7 +5851,8 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, target_os = "linux"))]
         parts::drawn::count(cx.entity_id());
-        self.parts.root_drawn();
+        let behind_video = trial::video_has_window();
+        self.parts.root_drawn(behind_video);
         trial::follow_plugin_views(self, cx);
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
@@ -5889,7 +5890,12 @@ impl Render for Root {
         trial::focus_plugin_panel(self, window, cx);
         let room = touch::room(window);
         let window_width = f32::from(room.width);
-        let height = f32::from(room.height);
+        // The conversation is as it was behind a video, its pictures as high too.
+        let height = if behind_video {
+            self.sidebar.window_height
+        } else {
+            f32::from(room.height)
+        };
         let was_high = std::mem::replace(&mut self.sidebar.window_height, height);
         // The keyboard of a device used by touch came or went: read at its end, the conversation stays there.
         if touch::on()

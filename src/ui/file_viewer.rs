@@ -55,7 +55,7 @@ use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
 use super::{Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, trial, window_controls};
 
-pub(super) use self::video::{Placed, card as video_card};
+pub(super) use self::video::{has_window, sent as sent_video};
 
 /// The largest file whose contents are read whole, whatever its format.
 const MAX_BYTES: u64 = 50 * 1024 * 1024;
@@ -330,12 +330,8 @@ pub(super) fn read_videos<'a>(detail: &'a Detail, block: &'a TranscriptBlock) ->
 pub(super) fn hold_under_videos(detail: &Detail, page: Option<String>, scroll: &ScrollHandle) -> Canvas<()> {
     // What comes has the conversation shown whole go to its end, though a page of it is shown.
     let to_end = if page.is_some() { 0 } else { detail.scrolled };
-    detail.file_viewing.covers.hold(scroll, page, to_end, &detail.glide)
-}
-
-/// `files`, which has the videos sent as `key`.
-pub(super) fn place_videos(detail: &Detail, key: &str, files: impl IntoElement) -> Placed {
-    detail.file_viewing.covers.place(key, files)
+    let covers = &detail.file_viewing.covers;
+    covers.hold(scroll, page, to_end, &detail.glide, detail.jumping)
 }
 
 /// The video at `path` was sent again, perhaps changed.

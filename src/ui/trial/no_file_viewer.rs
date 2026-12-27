@@ -6,8 +6,7 @@
 
 use gasho_gpui::state::TranscriptBlock;
 use gpui::{
-    AnyElement, App, Canvas, Context, Entity, InteractiveElement, IntoElement, Keystroke, Pixels, ScrollHandle, Size,
-    Window,
+    AnyElement, App, Canvas, Context, Entity, InteractiveElement, Keystroke, Pixels, ScrollHandle, Size, Window,
 };
 
 use super::super::tab_stops::Stop;
@@ -48,6 +47,10 @@ pub(in crate::ui) fn takes_full_screen(_: &Root) -> bool {
     false
 }
 
+pub(in crate::ui) fn video_has_window() -> bool {
+    false
+}
+
 /// …a video Claude sent is listed with the other files…
 pub(in crate::ui) fn read_covers(_: &mut Root, _: &mut Context<Root>) {}
 
@@ -59,12 +62,13 @@ pub(in crate::ui) fn read_videos<'a>(_: &'a Detail, _: &'a TranscriptBlock) -> i
 
 pub(in crate::ui) fn forget_cover(_: &mut Detail, _path: &str) {}
 
-pub(in crate::ui) fn video_card(
+pub(in crate::ui) fn sent_video(
     _: &Detail,
     _id: &str,
     _path: &str,
-    _height: f32,
+    _height: Option<f32>,
     _scale: f32,
+    _named: impl FnOnce() -> AnyElement,
     _: &Context<Root>,
 ) -> Option<AnyElement> {
     None
@@ -72,10 +76,6 @@ pub(in crate::ui) fn video_card(
 
 pub(in crate::ui) fn hold_under_videos(_: &Detail, _: Option<String>, _: &ScrollHandle) -> Option<Canvas<()>> {
     None
-}
-
-pub(in crate::ui) fn place_videos<E: IntoElement>(_: &Detail, _key: &str, files: E) -> E {
-    files
 }
 
 pub(in crate::ui) fn file_viewer(
