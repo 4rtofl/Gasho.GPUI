@@ -868,7 +868,6 @@ fn the_esc_that_closes_the_viewer_does_not_interrupt_the_agent_until_it_is_let_g
         assert_eq!(sent(), None, "held: {is_held}");
     }
     cx.simulate_event(KeyUpEvent { keystroke: escape() });
-    cx.executor().advance_clock(Duration::from_millis(30));
     down(cx, false);
     assert_eq!(sent().unwrap()["type"], "session.interrupt");
 

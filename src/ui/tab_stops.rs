@@ -1135,8 +1135,6 @@ mod tests {
 
 #[cfg(all(test, target_os = "linux"))]
 pub(super) mod session_tests {
-    use std::time::Duration;
-
     use gpui::{
         Bounds, Entity, Hsla, KeyUpEvent, Keystroke, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size,
     };
@@ -1228,8 +1226,6 @@ pub(super) mod session_tests {
         cx.simulate_event(KeyUpEvent {
             keystroke: Keystroke::parse(key).unwrap(),
         });
-        // For good: it does not go down again at once, as one kept down does under X11.
-        cx.executor().advance_clock(Duration::from_millis(30));
         redraw(root, cx);
     }
 

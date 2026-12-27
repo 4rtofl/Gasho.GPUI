@@ -1019,6 +1019,31 @@ mod window {
         assert!(!root.read_with(cx, |root, _| root.sidebar.drawer));
     }
 
+    // The button of the file, which has the keys back as the sidebar closes it, opened it again under the sidebar.
+    #[test]
+    fn a_file_opened_under_the_sidebar_of_a_narrow_window_closes_the_sidebar() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        attached(&root, cx, "a.zip");
+        cx.simulate_resize(size(px(740.), px(600.)));
+        redraw(&root, cx);
+        let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+
+        root.update(cx, |root, cx| root.run_sidebar_command(cx));
+        settle(&root, cx);
+        assert!(!drawn(cx, "file-viewer"));
+        assert_eq!(at(&root, cx), chip);
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        assert!(!root.read_with(cx, |root, _| root.sidebar.drawer));
+    }
+
     // None of its buttons is ringed then: a key that pressed one, as Space closed it, would come as a surprise.
     #[test]
     fn a_file_opened_by_the_mouse_has_no_button_the_keys_press_until_tab_comes_to_one() {
@@ -2151,6 +2176,16 @@ mod window {
         assert!(drawn(cx, "file-viewer"));
     }
 
+    /// The key `key`, said to be let go of, goes down again `ms` later.
+    fn again_after(root: &Entity<Root>, cx: &mut VisualTestContext, ms: u64, key: &'static str) {
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+        });
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.simulate_keystrokes(key);
+        settle(root, cx);
+    }
+
     // X11 tells of it over and over as let go of and pressed again, which gpui reads apart at times.
     #[test]
     fn the_key_that_opened_or_closed_a_file_does_no_more_while_it_is_told_of_as_let_go_of_for_a_moment() {
@@ -2161,30 +2196,37 @@ mod window {
         pressed_in_panel(&root, cx, "a.zip");
         close(&root, cx);
         let button = tab_until(&root, cx, |at| at == "files:panel-file-viewer");
-        let again_after = |ms: u64, key: &'static str, cx: &mut VisualTestContext| {
-            cx.simulate_event(KeyUpEvent {
-                keystroke: Keystroke::parse(key).unwrap(),
-            });
-            cx.executor().advance_clock(Duration::from_millis(ms));
+        for (key, shown) in [("enter", true), ("escape", false)] {
             cx.simulate_keystrokes(key);
             settle(&root, cx);
-        };
+            // It comes again only once it has been down for a while.
+            cx.executor().advance_clock(Duration::from_millis(200));
+            for _ in 0..3 {
+                again_after(&root, cx, 10, key);
+                assert_eq!(drawn(cx, "file-viewer"), shown, "{key}");
+            }
+        }
+        assert_eq!(at(&root, cx), button);
+        // Let go of, and pressed by the person.
+        again_after(&root, cx, 30, "escape");
+        assert!(root.read_with(cx, |root, _| root.panel == SidePanel::None));
+    }
+
+    // What the person did while a frame was drawn is told of all at once after it.
+    #[test]
+    fn a_key_pressed_twice_while_a_frame_is_drawn_is_no_key_kept_down() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        pressed_in_panel(&root, cx, "a.zip");
+        close(&root, cx);
+        tab_until(&root, cx, |at| at == "files:panel-file-viewer");
         cx.simulate_keystrokes("enter");
         settle(&root, cx);
-        for _ in 0..3 {
-            again_after(10, "enter", cx);
-            assert!(drawn(cx, "file-viewer"));
-        }
-        cx.simulate_keystrokes("escape");
-        settle(&root, cx);
-        for _ in 0..3 {
-            again_after(10, "escape", cx);
-            assert!(!drawn(cx, "file-viewer"));
-            assert_eq!(at(&root, cx), button);
-        }
-        // Let go of, and pressed by the person.
-        again_after(30, "escape", cx);
-        assert!(root.read_with(cx, |root, _| root.panel == SidePanel::None));
+        assert_eq!(at(&root, cx), "viewer:close");
+        again_after(&root, cx, 0, "enter");
+        assert!(!drawn(cx, "file-viewer"));
     }
 
     // They only show, and Tab goes on under them, but nothing closed them as a key opened a file: they lay over it, and
