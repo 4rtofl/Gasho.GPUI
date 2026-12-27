@@ -114,6 +114,7 @@ static SCOPES: LazyLock<Vec<(Scope, Says)>> = LazyLock::new(|| {
         ("entity.other.pseudo-class", Says::Is(Tag)),
         ("entity.other.pseudo-element", Says::Is(Tag)),
         ("support.type.property-name", Says::Is(Tag)),
+        ("support.type.vendor-prefix", Says::AsAround),
         ("entity.name", Says::Is(Type)),
         ("entity.other.inherited-class", Says::Is(Type)),
         ("support.type", Says::Is(Type)),
@@ -136,6 +137,17 @@ static KEYS: LazyLock<[Scope; 2]> = LazyLock::new(|| {
 /// What is of one kind, the signs and the names in it too: `0x1f`, `&amp;`, a comment with `@param {string} name`.
 static WHOLE: LazyLock<[Scope; 2]> =
     LazyLock::new(|| ["comment", "constant"].map(|whole| Scope::new(whole).expect("a scope's name")));
+
+/// The names of CSS's properties and values: its syntax finds the ones it knows in others too, as `filter` in
+/// `backdrop-filter`, and all of the name is of that kind.
+static NAMES: LazyLock<[Scope; 3]> = LazyLock::new(|| {
+    [
+        "support.type.property-name",
+        "support.constant.property-value",
+        "support.constant.font-name",
+    ]
+    .map(|name| Scope::new(name).expect("a scope's name"))
+});
 
 /// The colon after a key of YAML's. The key itself is told of by what it is written as: a string, a number, or a word
 /// that is a constant elsewhere (`on`).
@@ -289,16 +301,31 @@ impl Reader {
         let first = pieces.len();
         let end = line.trim_end_matches('\n').len();
         let add = |pieces: &mut Vec<Piece>, range: Range<usize>, scopes: &ScopeStack| {
-            let range = range.start..range.end.min(end);
+            // The piece before it may be of a name that goes on in it.
+            let after = |pieces: &[Piece]| pieces[first..].last().map_or(0, |last| last.end as usize - at);
+            let mut range = range.start.max(after(pieces))..range.end.min(end);
             if range.is_empty() {
                 return;
             }
-            let Some(kind) = line
-                .get(range.clone())
-                .and_then(|text| kind_of(scopes.as_slice(), text))
-            else {
+            let scopes = scopes.as_slice();
+            let Some(kind) = line.get(range.clone()).and_then(|text| kind_of(scopes, text)) else {
                 return;
             };
+            if let Some(scope) = scopes.last()
+                && NAMES.iter().any(|name| name.is_prefix_of(*scope))
+            {
+                let in_name = |byte: &&u8| byte.is_ascii_alphanumeric() || **byte == b'-';
+                let (before, under) = (&line.as_bytes()[..range.start], &line.as_bytes()[range.end..]);
+                range.start -= before.iter().rev().take_while(in_name).count();
+                range.end += under.iter().take_while(in_name).count();
+                while pieces[first..]
+                    .last()
+                    .is_some_and(|last| last.start as usize >= at + range.start)
+                {
+                    pieces.pop();
+                }
+                range.start = range.start.max(after(pieces));
+            }
             let (start, end) = ((at + range.start) as u32, (at + range.end) as u32);
             match pieces.get_mut(first..).and_then(|line| line.last_mut()) {
                 Some(last) if last.end == start && last.kind == kind => last.end = end,
