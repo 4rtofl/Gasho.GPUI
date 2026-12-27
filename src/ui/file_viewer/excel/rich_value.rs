@@ -90,7 +90,7 @@ fn text<'a>(value: &Value<'a>, other: impl Fn(&str) -> Option<&'a Value<'a>>) ->
         ("_error", "11") => "#UNKNOWN!",
         ("_error", "12") => "#FIELD!",
         ("_error", "13") => "#CALC!",
-        ("_error", "14") => "#BUSY!",
+        ("_error", "14" | "17") => "#BUSY!",
         ("_error", "18") => "#PYTHON!",
         ("_error", "19") => "#TIMEOUT!",
         _ => return None,

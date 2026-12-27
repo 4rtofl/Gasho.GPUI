@@ -12,10 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use egpui::TabItem;
-use gpui::{
-    AnyElement, Context, FocusHandle, MouseButton, Pixels, ScrollHandle, SharedString, Task, canvas, div, prelude::*,
-    px,
-};
+use gpui::{AnyElement, Context, FocusHandle, Pixels, ScrollHandle, SharedString, Task, canvas, div, prelude::*, px};
 
 use super::super::gauge::Pick;
 use super::super::tab_stops::reveal_across;
@@ -231,7 +228,7 @@ impl SheetsPane {
             .scroll_across()
             .track_scroll(&self.tabs)
             // Told after the tab of the sheet shown, which takes the focus itself.
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| window.focus(&table, cx))
+            .on_any_mouse_down(move |_, window, cx| window.focus(&table, cx))
             .child(
                 div()
                     .debug_selector(|| "file-viewer-sheets".into())
