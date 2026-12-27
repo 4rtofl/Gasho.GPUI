@@ -9,7 +9,7 @@
 use std::fmt::Write;
 
 use oxml_drawing::geometry::{CT_PresetGeometry2D, EvaluatedPathCommand};
-use oxml_layout::{FillRule, LineCap, Path, PathCommand, Point, PositionedElement, Stroke};
+use oxml_layout::{FillRule, GroupElement, LineCap, Path, PathCommand, Point, PositionedElement, Stroke};
 use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
 use rpptx_layout::{ResolvedGeometry, ResolvedLineEnd, ResolvedLineEndKind, ResolvedLineEndSize, ResolvedShape};
@@ -237,7 +237,7 @@ fn shapes_of(shape: Node, last: &mut u32) -> Option<String> {
         of_file(child(properties, "custGeom")?)?
     };
     let [has_fill, has_line] = paints(shape);
-    let drawn: Vec<(Part, String)> = parts
+    let mut drawn: Vec<(Part, String)> = parts
         .chunk_by(|(one, _), (other, _)| one == other)
         .map(|alike| {
             let paths: String = alike.iter().map(|(_, path)| path.as_str()).collect();
@@ -245,6 +245,16 @@ fn shapes_of(shape: Node, last: &mut u32) -> Option<String> {
         })
         .filter(|((fill, line), _)| (has_fill && fill.is_some()) || (has_line && *line))
         .collect();
+    // All that is filled has one shadow, which is that of the first. It is not seen, but where what is over it can be seen
+    // through.
+    let filled = drawn.iter().filter(|((fill, _), _)| has_fill && fill.is_some());
+    let filled: Vec<&str> = filled.map(|(_, paths)| paths.as_str()).collect();
+    let mut its = fill_in(properties).into_iter().flat_map(|its| its.descendants());
+    let is_thin = its.any(|its| is(its, "alpha") || is(its, "alphaModFix"));
+    if filled.len() > 1 && !is_thin {
+        let filled = filled.concat();
+        drawn.insert(0, (FILL, filled));
+    }
 
     let mut made = String::new();
     for (at, ((fill, has_line), paths)) in drawn.iter().enumerate() {
@@ -414,11 +424,19 @@ pub(super) fn of_text(shape: Node, [width, height]: [f64; 2]) -> [f64; 2] {
 pub(super) fn put_right(shape: &ResolvedShape, elements: &mut Vec<PositionedElement>) {
     /// The width that those of a thinner line are for.
     const LEAST: f64 = 2.;
+    let is_one = matches!(&shape.geometry, ResolvedGeometry::Custom { paths, .. } if paths.len() == 1);
     for its in elements.iter_mut() {
-        if let PositionedElement::Path(its) = its {
-            // What is around a part of it twice is around none of it.
-            its.path.fill_rule = FillRule::EvenOdd;
-            its.stroke.iter_mut().for_each(shorten);
+        // What is around a part of it twice is around none of it.
+        match its {
+            PositionedElement::Path(its) => {
+                its.path.fill_rule = FillRule::EvenOdd;
+                its.stroke.iter_mut().for_each(shorten);
+            }
+            // The picture that it is filled with.
+            PositionedElement::Group(GroupElement { clip: Some(clip), .. }) if is_one => {
+                clip.fill_rule = FillRule::EvenOdd;
+            }
+            _ => {}
         }
     }
 

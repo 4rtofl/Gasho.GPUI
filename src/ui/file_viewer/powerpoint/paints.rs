@@ -250,21 +250,23 @@ impl Paints {
             f: by[1],
             ..Transform::IDENTITY
         };
-        let whole = [Path::rect(Rect {
+        let whole = Rect {
             x: 0.,
             y: 0.,
             width: shape.bounds.width,
             height: shape.bounds.height,
-        })];
-        let paths = match &shape.geometry {
-            ResolvedGeometry::Custom { paths, .. } => paths.as_slice(),
-            _ => &whole,
         };
-        let its = self.blurred(paths, *blur, color).map(|its| vec![its]);
+        let mut paths = match &shape.geometry {
+            ResolvedGeometry::Custom { paths, .. } => paths.clone(),
+            _ => vec![Path::rect(whole)],
+        };
+        for its in &mut paths {
+            its.fill_rule = FillRule::EvenOdd;
+        }
+        let its = self.blurred(&paths, *blur, color).map(|its| vec![its]);
         // One with an edge.
         let its = its.unwrap_or_else(|| {
-            let paths = paths.iter().cloned();
-            let filled = paths.map(|path| PathElement {
+            let filled = paths.into_iter().map(|path| PathElement {
                 path,
                 fill: Some(Paint::Solid(color)),
                 stroke: None,
@@ -424,41 +426,30 @@ fn is_whole(elements: &[PositionedElement]) -> bool {
     many > 0 && whole == many
 }
 
-/// Adds how much of each square of `side` in `around`, `columns` of which are a row, is in `path` to `covered`.
+/// Adds how much of each square of `side` in `around`, `columns` of which are a row, is in `path` to `covered`: what that is
+/// around twice is not.
 fn cover(path: &Path, around: Rect, side: f64, columns: usize, covered: &mut [f32]) {
     /// How many lines across are looked at in each row.
     const LINES: usize = 4;
-    let mut crossings: Vec<Vec<(f64, i32)>> = vec![Vec::new(); covered.len() / columns * LINES];
+    let mut crossings: Vec<Vec<f64>> = vec![Vec::new(); covered.len() / columns * LINES];
     for ends in lines(path) {
         let [from, to] = ends.map(|its| [(its.x - around.x) / side, (its.y - around.y) / side * LINES as f64]);
-        let (above, below, way) = if from[1] <= to[1] {
-            (from, to, 1)
-        } else {
-            (to, from, -1)
-        };
+        let (above, below) = if from[1] <= to[1] { (from, to) } else { (to, from) };
         // Those whose middle is between the two.
         let [first, last] = [above, below].map(|its| (its[1] - 0.5).ceil().max(0.) as usize);
         for (line, its) in crossings.iter_mut().enumerate().take(last).skip(first) {
             let share = (line as f64 + 0.5 - above[1]) / (below[1] - above[1]);
-            its.push((above[0] + (below[0] - above[0]) * share, way));
+            its.push(above[0] + (below[0] - above[0]) * share);
         }
     }
     for (line, its) in crossings.iter_mut().enumerate() {
-        its.sort_by(|one, other| one.0.total_cmp(&other.0));
+        its.sort_by(f64::total_cmp);
         let row = &mut covered[line / LINES * columns..][..columns];
-        let mut winding = 0;
-        for pair in its.windows(2) {
-            winding += pair[0].1;
-            let is_in = match path.fill_rule {
-                FillRule::NonZero => winding != 0,
-                FillRule::EvenOdd => winding % 2 != 0,
-            };
-            let [from, to] = [pair[0].0, pair[1].0].map(|its| its.clamp(0., columns as f64));
-            if is_in {
-                for (at, its) in row.iter_mut().enumerate().take(to.ceil() as usize).skip(from as usize) {
-                    let part = to.min(at as f64 + 1.) - from.max(at as f64);
-                    *its += part as f32 / LINES as f32;
-                }
+        for ends in its.as_chunks::<2>().0 {
+            let [from, to] = ends.map(|its| its.clamp(0., columns as f64));
+            for (at, its) in row.iter_mut().enumerate().take(to.ceil() as usize).skip(from as usize) {
+                let part = to.min(at as f64 + 1.) - from.max(at as f64);
+                *its += part as f32 / LINES as f32;
             }
         }
     }

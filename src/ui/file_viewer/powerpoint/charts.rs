@@ -243,12 +243,14 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
         names
     }
 
-    /// The days that its points are of, if the axis that they are along is one of those.
+    /// The days that its points are of, if the axis that they are along is one of those: whatever time of them it is.
     fn days(&self, axis: Option<Node>) -> Option<Vec<f64>> {
         axis.filter(|its| is(*its, "dateAx"))?;
         let kept = self.series.iter().find_map(|its| kept(child(its.node, "cat")?));
         let (days, _) = kept.filter(|its| its.1.is_some())?;
-        days.into_iter().map(|its| its.and_then(as_number)).collect()
+        days.into_iter()
+            .map(|its| its.and_then(as_number).map(f64::floor))
+            .collect()
     }
 
     /// The axes in `area` that it is on: the one its points are along, and that of the values.
@@ -645,6 +647,18 @@ impl Along {
             spots: days.into_iter().map(spot).collect(),
             each: if is_back { -1. } else { 1. } / all,
         }
+    }
+
+    /// The first `count` points, as a line goes through them: by their days, whichever of them the table has first.
+    fn in_order(&self, count: usize) -> Vec<usize> {
+        let far = |at: &usize| {
+            self.spots
+                .get(*at)
+                .map_or(f64::INFINITY, |its| its * self.each.signum())
+        };
+        let mut all: Vec<usize> = (0..count).collect();
+        all.sort_by(|one, other| far(one).total_cmp(&far(other)));
+        all
     }
 }
 
@@ -1887,8 +1901,9 @@ impl Canvas<'_> {
                     let corners = [[left, top], [right, top], [right, bottom], [left, bottom]];
                     through(corners, within) + "<a:close/>"
                 };
-                let steps: String = bars.into_iter().map(bar).collect();
-                self.path(within, &steps, &paint);
+                // Each is whole, as two of one day are over one another.
+                let steps: Vec<String> = bars.into_iter().map(bar).collect();
+                self.paths(within, &steps, &paint);
             }
         }
     }
@@ -1896,8 +1911,9 @@ impl Canvas<'_> {
     fn areas(&mut self, plot: &Plot, on: &On, labels: &mut Vec<Label>) {
         for (series, spans) in plot.series.iter().zip(plot.spans()) {
             let spot = |at: usize, end: usize| Some(on.spot(*on.along.spots.get(at)?, (*spans.get(at)?)?[end]));
-            let over = (0..spans.len()).filter_map(|at| spot(at, 1));
-            let under = (0..spans.len()).rev().filter_map(|at| spot(at, 0));
+            let in_order = on.along.in_order(spans.len());
+            let over = in_order.iter().filter_map(|at| spot(*at, 1));
+            let under = in_order.iter().rev().filter_map(|at| spot(*at, 0));
             let within = on.field.inside;
             let paint = self.filled(plot, series, None);
             self.path(within, &(through(over.chain(under), within) + "<a:close/>"), &paint);
@@ -1944,7 +1960,7 @@ impl Canvas<'_> {
             let own = own.map(|(at, its)| (at, self.lined(series, Some(its))));
             let own: BTreeMap<usize, String> = own.filter(|(_, its)| *its != line).collect();
             let mut parts: Vec<(Option<&String>, String)> = Vec::new();
-            let whole = spots.iter().enumerate();
+            let whole = on.along.in_order(spots.len()).into_iter().map(|at| (at, spots[at]));
             let whole = whole.filter(|(_, its)| its.is_some() || blanks != "span");
             let whole: Vec<_> = whole.map(|(at, its)| its.map(|its| (at, its))).collect();
             for run in whole.split(Option::is_none).filter(|run| run.len() > 1) {
