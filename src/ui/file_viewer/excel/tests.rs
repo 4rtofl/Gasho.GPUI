@@ -220,6 +220,45 @@ fn a_formula_not_calculated_yet_is_read_as_it_is_written() {
     }
 }
 
+// Of some cells Excel keeps what it shows apart, and has #VALUE! in them for what is older: the errors that came after
+// #N/A, stocks and the like, and the pictures placed in cells, which XlsxWriter writes so too.
+#[test]
+fn a_cell_whose_value_is_kept_apart_is_read_as_excel_shows_it() {
+    let cells: String = (["A1", "B1", "C1", "D1"].iter().zip(1..))
+        .map(|(name, value)| format!(r#"<c r="{name}" t="e" vm="{value}"><v>#VALUE!</v></c>"#))
+        .collect();
+    let rows = format!(r#"<row r="1">{cells}<c r="E1" t="e"><v>#VALUE!</v></c></row>"#);
+    let blocks: String = [0, 1, 3, 4]
+        .map(|value| format!(r#"<bk><extLst><ext uri="a"><xlrd:rvb i="{value}"/></ext></extLst></bk>"#))
+        .concat();
+    let places: String = [0, 1, 2, 3]
+        .map(|place| format!(r#"<bk><rc t="2" v="{place}"/></bk>"#))
+        .concat();
+    let metadata = format!(
+        r#"<metadata><metadataTypes count="2"><metadataType name="XLDAPR"/><metadataType name="XLRICHVALUE"/>
+           </metadataTypes><futureMetadata name="XLRICHVALUE">{blocks}</futureMetadata>
+           <cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata>
+           <valueMetadata count="4">{places}</valueMetadata></metadata>"#
+    );
+    let structures = r#"<rvStructures count="5"><s t="_error"><k n="colOffset" t="i"/><k n="errorType" t="i"/></s>
+        <s t="_localImage"><k n="_rvRel:LocalImageIdentifier" t="i"/><k n="CalcOrigin" t="i"/></s>
+        <s t="_linkedentitycore"><k n="%EntityId" t="s"/><k n="_DisplayString" t="s"/></s>
+        <s t="_linkedentity"><k n="%cvi" t="r"/></s><s t="_error"><k n="errorType" t="i"/></s></rvStructures>"#;
+    let values = r#"<rvData count="5"><rv s="0"><v>1</v><v>8</v></rv><rv s="1"><v>0</v><v>5</v></rv>
+        <rv s="2"><v>a1</v><v>AT&amp;T INC.</v></rv><rv s="3"><v>2</v></rv><rv s="4"><v>13</v></rv></rvData>"#;
+    let mut file = zip::ZipWriter::new_append(Cursor::new(xlsx(&[], &[0], &rows))).unwrap();
+    for (name, part) in [
+        ("xl/metadata.xml", metadata.as_str()),
+        ("xl/richData/rdrichvaluestructure.xml", structures),
+        ("xl/richData/rdrichvalue.xml", values),
+    ] {
+        file.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        file.write_all(part.as_bytes()).unwrap();
+    }
+    let (_, table) = sheet(&file.finish().unwrap().into_inner(), 0);
+    assert_eq!(row(&table, 0), ["#SPILL!", "", "AT&T INC.", "#CALC!", "#VALUE!"]);
+}
+
 // Excel writes the result of `=IF(B1="","",B1)` as a text without letters, and shows an empty cell.
 #[test]
 fn a_formula_whose_result_is_an_empty_text_shows_nothing() {
@@ -279,6 +318,38 @@ fn a_formula_of_an_xls_without_its_result_is_read_as_it_is_written() {
     let cells = [asks_of_the_sheet, formula(0, (zero, saved)), formula(1, (zero, saved))];
     let (_, table) = sheet(&xls(0x0600, 0, &general, &cells), 0);
     assert_eq!(row(&table, 0), ["=1+2", "=1+2"]);
+}
+
+// Apache POI does not ask it of a formula entered over many cells, for which it saves 0 too. Excel does not either, of
+// those it has calculated.
+#[test]
+fn a_formula_of_many_cells_of_an_xls_without_its_result_is_read_as_it_is_written() {
+    let general = [&[7, 0, 0][..], b"General"].concat();
+    let formula = |column: u8, result: f64, asks: u8, tokens: &[u8]| {
+        let result = result.to_le_bytes();
+        record(
+            0x0006,
+            &[&[0, 0, column, 0, 0, 0], &result, &[asks, 0, 0, 0, 0, 0], tokens],
+        )
+    };
+    let sum = [7, 0, 0x1E, 1, 0, 0x1E, 2, 0, 0x03];
+    // Of the cells A1 and B1, each of which says where the first is.
+    let over_two = record(0x0221, &[&[0, 0, 0, 0, 0, 1], &[0; 6], &sum]);
+    let there = [5, 0, 0x01, 0, 0, 0, 0];
+    for (first, second, third, shown) in [
+        (0., 0., 2, ["=1+2", "=1+2", "=1+2"]),
+        (0., 0., 0, ["0", "0", "0"]),
+        (0., 5., 2, ["0", "5", "=1+2"]),
+    ] {
+        let cells = [
+            formula(0, first, 0, &there),
+            over_two.clone(),
+            formula(1, second, 0, &there),
+            formula(2, 0., third, &sum),
+        ];
+        let (_, table) = sheet(&xls(0x0600, 0, &general, &cells), 0);
+        assert_eq!(row(&table, 0), shown);
+    }
 }
 
 // Those xls has no number for, as IFERROR, are named in records before the sheets', as Apache POI and xlwt name them.
