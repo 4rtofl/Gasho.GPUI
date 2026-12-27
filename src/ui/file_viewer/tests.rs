@@ -3458,6 +3458,8 @@ mod window {
             let text = around(&fenced(&long()));
             let reply = json!([{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]}]);
             let (root, cx) = session(&mut app, true, reply, json!([]));
+            // The diagram and its tools are lower than what is seen of the conversation over both.
+            cx.simulate_resize(size(px(1400.), px(1100.)));
             root.update(cx, |root, _| {
                 let Screen::Connected(live) = &mut root.screen else {
                     unreachable!("the tests' window is connected")
@@ -4189,10 +4191,10 @@ mod window {
             root.read_fence(FLOW.into(), cx);
             root.read_fence("flowchart LR\n  C --> D\n".into(), cx);
             let fences = &root.detail_ref().unwrap().file_viewing.fences;
-            assert!(fences.is_reading(FLOW));
-            // Where there are no more than two threads for all that is done apart from the window, the other waits.
-            let threads = std::thread::available_parallelism().map_or(1, usize::from);
-            assert_eq!(fences.is_reading("flowchart LR\n  C --> D\n"), threads > 2);
+            assert!(
+                fences.is_reading(FLOW) && fences.is_reading("flowchart LR\n  C --> D\n"),
+                "one does not wait for the other"
+            );
             assert!(fences.is_empty());
             // What the person does meanwhile is done at once.
             root.open_file("a.txt".into(), cx);
