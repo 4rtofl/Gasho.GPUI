@@ -5505,3 +5505,5 @@ mod handoff_tests;
 mod panel_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod press_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
