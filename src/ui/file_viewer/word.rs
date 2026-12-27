@@ -10,7 +10,9 @@
 
 use std::io::Cursor;
 
+use docboss_cfb::CompoundFile;
 use docboss_doc::Error;
+use docboss_model::Document;
 use docxide_pdf::{Compression, ConvertOptions};
 use zip::result::ZipResult;
 use zip::{ZipArchive, ZipWriter};
@@ -22,6 +24,7 @@ const BROKEN: &str =
     "ファイルを開けませんでした。Word のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。";
 const NO_TEXT: &str =
     "ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。";
+const WORD_95: &str = "ファイルを開けませんでした。Word 95 で作られた日本語などのファイルは、文字を読み取れません。";
 
 /// The PDF of a docx, or why it cannot be opened. What was deleted while its changes were tracked is left out, and so
 /// are its comments.
@@ -35,17 +38,43 @@ pub(super) fn pdf_of_docx(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
 
 /// The PDF of the text and the tables of a doc, or why it cannot be opened.
 pub(super) fn pdf_of_doc(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    // A docx, by another name.
+    if office::is_locked(&bytes) {
+        return Err(LOCKED.into());
+    }
+    if is_of_word_95(&bytes) {
+        return Err(WORD_95.into());
+    }
     let document = docboss_doc::read(&bytes).map_err(|error| match error {
         Error::Encrypted | Error::WrongPassword | Error::UnsupportedEncryption(_) => LOCKED,
         _ => BROKEN,
     })?;
-    let body = doc::body(&document);
-    // Of a broken file it reads what it can, and says what it could not: that can be all of it.
-    if !document.diagnostics.is_empty() && !body.contains(doc::TEXT) {
-        return Err(NO_TEXT.into());
-    }
-    let docx = doc::docx(&body).map_err(|_| BROKEN)?;
+    let docx = doc::docx(&body_of(&document)?).map_err(|_| BROKEN)?;
     converted(&docx, Some(office::own_font(office::OWN)))
+}
+
+/// Whether `bytes` are a doc of Word 95 in Japanese, Chinese or Korean, which has two bytes for each character:
+/// docboss-doc takes each of them for one.
+fn is_of_word_95(bytes: &[u8]) -> bool {
+    let file = CompoundFile::parse(bytes).ok();
+    let stream = file.as_ref().and_then(|file| file.open_stream("WordDocument").ok());
+    let number = |at: usize| Some(u16::from_le_bytes(*stream.as_ref()?.get(at..)?.first_chunk()?));
+    // The version of the format, which is 0xC1 and up from Word 97 on, and `fExtChar`.
+    number(2).is_some_and(|version| version < 0xC0) && number(10).is_some_and(|flags| flags & 0x1000 != 0)
+}
+
+/// The body of the docx of what is in `document`, or why it is not shown.
+pub(super) fn body_of(document: &Document) -> Result<String, &'static str> {
+    // Of a broken file docboss-doc reads what it can. Without what tells how the text is written, it takes each byte from
+    // where the text starts (fcMin) for a character: right for English alone.
+    if document.diagnostics.iter().any(|said| said.message.contains("fcMin")) {
+        return Err(BROKEN);
+    }
+    let body = doc::body(document);
+    if !body.contains(doc::TEXT) && !(document.diagnostics.is_empty() && document.media.is_empty()) {
+        return Err(NO_TEXT);
+    }
+    Ok(body)
 }
 
 /// The PDF of `docx`, laid out in the fonts of this machine, and in `own` before them.

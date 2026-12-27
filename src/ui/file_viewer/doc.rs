@@ -7,13 +7,14 @@
 //! a new page starts, and the tables, in one font on pages of A4. The pictures, the notes, and what is over and under
 //! each page are left out.
 
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
 use std::mem;
 
+use docboss_font::symbol_to_unicode;
 use docboss_model::{
-    Block, Break, Document, Drawing, Inline, NumberFormat, Numbering, NumberingCounter, NumberingRef, Paragraph,
-    RevisionKind, Run, RunContent, RunProperties, SectionBreak, Table, TableRow, VerticalAlign, VerticalMerge,
-    linear_text,
+    Block, Break, Document, Drawing, Inline, Level, NumberFormat, NumberingRef, Paragraph, RevisionKind, Run,
+    RunContent, RunProperties, SectionBreak, Table, TableRow, VerticalAlign, VerticalMerge, linear_text, number_label,
 };
 use zip::result::ZipResult;
 use zip::write::SimpleFileOptions;
@@ -35,8 +36,6 @@ const LEVEL: i32 = 360;
 /// What is left on each side of the text of a cell.
 const CELL_MARGIN: i32 = 108;
 
-/// What is on each side of a number of a list, for [`Body::label`] to write it as the doc has it ([`marked`]).
-const MARK: char = '\u{1}';
 /// What an `EQ` field draws a character in.
 const ENCLOSING: [&str; 6] = ["○", "◯", "〇", "□", "△", "◇"];
 
@@ -58,10 +57,10 @@ pub(super) fn docx(body: &str) -> ZipResult<Vec<u8>> {
 
 /// What the body of the docx has.
 pub(super) fn body(document: &Document) -> String {
-    let numbering = marked(&document.numbering);
     let mut body = Body {
         document,
-        labels: numbering.counter(),
+        counts: HashMap::new(),
+        started: HashSet::new(),
         starts_page: false,
         breaks_page: false,
         look: String::new(),
@@ -81,8 +80,10 @@ pub(super) fn body(document: &Document) -> String {
 
 struct Body<'a> {
     document: &'a Document,
-    /// The numbers and the bullets of the lists, in the order of their paragraphs.
-    labels: NumberingCounter<'a>,
+    /// The number that each level of a list has got to, if it has one since the last above it.
+    counts: HashMap<i64, [Option<u32>; 9]>,
+    /// What paragraphs have referred to a list by, and at which level.
+    started: HashSet<(i64, u8)>,
     /// Whether what comes next is at the top of a page.
     starts_page: bool,
     /// Whether a page ends within the paragraph being written: docxide-pdf ends no other in the same one.
@@ -132,13 +133,17 @@ impl<'a> Body<'a> {
         }
         let label = properties
             .numbering
-            .and_then(|list| Some((list.level, self.label(list)?)))
+            .and_then(|list| self.label(list))
             .filter(|(_, label)| !label.is_empty());
         if let Some((level, label)) = label {
-            let left = LEVEL * (i32::from(level) + 1);
-            self.xml += &format!(r#"<w:ind w:left="{left}" w:hanging="{LEVEL}"/></w:pPr><w:r>"#);
-            // A bullet of a font of symbols, which has no other character for it.
-            self.text(&label.replace(|bullet: char| ('\u{E000}'..='\u{F8FF}').contains(&bullet), "•"));
+            let left = LEVEL * (i32::from(level.level) + 1);
+            let mut its = mark;
+            its.apply(&level.run);
+            self.xml += &format!(
+                r#"<w:ind w:left="{left}" w:hanging="{LEVEL}"/></w:pPr><w:r>{}"#,
+                look(&its)
+            );
+            self.text_in(&label, its.fonts.ascii.as_deref());
             self.xml += "<w:tab/></w:r>";
         } else {
             self.xml += "</w:pPr>";
@@ -150,31 +155,61 @@ impl<'a> Body<'a> {
         }
     }
 
-    /// The number or the bullet of the next paragraph of `list`.
-    fn label(&mut self, list: NumberingRef) -> Option<String> {
-        let label = self.labels.next(list)?;
+    /// What is before the text of the next paragraph of `list`, its number or its bullet, and the level that says so.
+    /// docboss-model can tell it too, but starts no list again where the doc does, and has every number under a heading
+    /// start again.
+    fn label(&mut self, list: NumberingRef) -> Option<(&'a Level, String)> {
         let numbering = &self.document.numbering;
-        let in_digits = numbering.level(list).is_some_and(|level| level.legal);
-        let mut said = String::new();
-        // Each second part is between two marks: the digit of a level, and its number.
-        for (at, part) in label.split(MARK).enumerate() {
-            let Some((level, number)) = part.split_at_checked(1).filter(|_| at % 2 == 1) else {
-                said += part;
+        let instance = numbering.instance(list.num_id)?;
+        let level_at = |level: u8| numbering.level(NumberingRef { level, ..list });
+        let level = level_at(list.level)?;
+        // Where the paragraphs that refer to the list by this number start it again.
+        let again_at = |level: u8| {
+            let (_, start) = instance.start_overrides.iter().find(|(its, _)| *its == level)?;
+            let mut own = instance.level_overrides.iter();
+            Some(own.find(|own| own.level == level).map_or(*start, |own| own.start))
+        };
+        let start_at = |level: u8| again_at(level).or_else(|| Some(level_at(level)?.start)).unwrap_or(1);
+        let counts = self.counts.entry(instance.abstract_id).or_default();
+        for (under, count) in (0..).zip(counts.iter_mut()).skip(usize::from(list.level) + 1) {
+            // One can go on after some of the levels it is under.
+            let goes_on = level_at(under).and_then(|level| level.restart_after);
+            if goes_on.is_none_or(|from| list.level < from) {
+                *count = None;
+            }
+        }
+        let is_first = self.started.insert((list.num_id, list.level));
+        let count = counts.get_mut(usize::from(list.level))?;
+        *count = again_at(list.level)
+            .filter(|_| is_first)
+            .or_else(|| Some((*count)? + 1))
+            .or_else(|| Some(start_at(list.level)));
+
+        if level.format == NumberFormat::Bullet {
+            let font = level.run.fonts.ascii.as_deref();
+            return Some((level, level.text.chars().map(|its| bullet(font, its)).collect()));
+        }
+        let mut label = String::new();
+        let mut characters = level.text.chars().peekable();
+        while let Some(character) = characters.next() {
+            // `%1` is the number of the first level.
+            let digit = characters.next_if(|next| character == '%' && ('1'..='9').contains(next));
+            let Some(of) = digit.and_then(|digit| digit.to_digit(10)) else {
+                label.push(character);
                 continue;
             };
-            let level = level.parse::<u8>().ok().and_then(|level| level.checked_sub(1));
-            let format = level
-                .and_then(|level| numbering.level(NumberingRef { level, ..list }))
-                .map(|level| &level.format);
+            let of = of as u8 - 1;
+            let value = counts[usize::from(of)].unwrap_or_else(|| start_at(of));
+            let format = level_at(of)
+                .filter(|_| !level.legal)
+                .map_or(&NumberFormat::Decimal, |level| &level.format);
             let own = match format {
-                Some(NumberFormat::Other(name)) if !in_digits => {
-                    number.parse().ok().and_then(|value| written(name, value))
-                }
+                NumberFormat::Other(name) => written(name, value),
                 _ => None,
             };
-            said += own.as_deref().unwrap_or(number);
+            label += &own.unwrap_or_else(|| number_label(format, value));
         }
-        Some(said)
+        Some((level, label))
     }
 
     /// `inlines` of a paragraph of the style `style`. What is in its boxes of text is added to `boxes`.
@@ -184,7 +219,7 @@ impl<'a> Body<'a> {
                 Inline::Run(run) => self.run(run, style, boxes),
                 Inline::Hyperlink(link) => self.inlines(&link.inlines, style, boxes),
                 Inline::Field(field) if field.result.is_empty() => {
-                    if let Some(drawn) = equation(&field.instruction) {
+                    if let Some(drawn) = without_result(&field.instruction) {
                         self.xml += &format!("<w:r>{}", self.look);
                         self.text(&drawn);
                         self.xml += "</w:r>";
@@ -255,8 +290,12 @@ impl<'a> Body<'a> {
 
     /// What `font`, one of symbols, has at `character`.
     fn symbol(&mut self, font: Option<&str>, character: u32) {
-        let font = escaped(font.unwrap_or("Symbol"));
-        self.xml += &format!(r#"<w:sym w:font="{font}" w:char="{character:04X}"/>"#);
+        let font = font.unwrap_or("Symbol");
+        if let Some(known) = in_unicode(font, character) {
+            self.text(&known.to_string());
+        } else {
+            self.xml += &format!(r#"<w:sym w:font="{}" w:char="{character:04X}"/>"#, escaped(font));
+        }
     }
 
     fn text(&mut self, text: &str) {
@@ -378,27 +417,63 @@ fn look(properties: &RunProperties) -> String {
     look + "</w:rPr>"
 }
 
-/// `numbering`, with each number in its labels between two [`MARK`]s, after the digit that tells its level: docboss-model
-/// writes 1, 2, 3 for every format it does not know.
-fn marked(numbering: &Numbering) -> Numbering {
-    let mut numbering = numbering.clone();
-    let defined = numbering.abstracts.iter_mut().flat_map(|list| list.levels.iter_mut());
-    let overridden = numbering
-        .instances
-        .iter_mut()
-        .flat_map(|list| list.level_overrides.iter_mut());
-    for level in defined.chain(overridden) {
-        let mut text = String::new();
-        let mut characters = level.text.chars().filter(|character| *character != MARK).peekable();
-        while let Some(character) = characters.next() {
-            match characters.next_if(|next| character == '%' && next.is_ascii_digit()) {
-                Some(digit) => text.extend([MARK, digit, '%', digit, MARK]),
-                None => text.push(character),
-            }
-        }
-        level.text = text;
+/// The character of any font which looks as what `font`, one of symbols, has at `character`, if there is one: not every
+/// machine has those fonts. Of Wingdings, those of lists, of check boxes, and that Word writes for `-->` or `:)`.
+fn in_unicode(font: &str, character: u32) -> Option<char> {
+    if font.eq_ignore_ascii_case("Symbol") {
+        // Few other fonts have the parts that a tall bracket is made of.
+        return symbol_to_unicode("Symbol", char::from_u32(character)?)
+            .filter(|known| !('\u{2300}'..='\u{23FF}').contains(known));
     }
-    numbering
+    if !font.eq_ignore_ascii_case("Wingdings") {
+        return None;
+    }
+    Some(match character & !0xF000 {
+        0x28 => '☎',
+        0x46 => '☞',
+        0x4A => '☺',
+        0x4C => '☹',
+        0x6C => '●',
+        0x6E => '■',
+        0x6F..=0x72 | 0xA8 => '□',
+        0x74 | 0x75 | 0x77 => '◆',
+        0x76 => '❖',
+        digit @ 0x81..=0x8A => char::from_u32(0x2460 + digit - 0x81)?,
+        digit @ 0x8C..=0x95 => char::from_u32(0x2776 + digit - 0x8C)?,
+        0x9F => '•',
+        0xA1 => '○',
+        0xA4 => '◉',
+        0xA5 => '◎',
+        0xA7 => '▪',
+        0xAB => '★',
+        0xD8 => '➢',
+        0xDF | 0xE7 => '←',
+        0xE0 | 0xE8 => '→',
+        0xE1 | 0xE9 => '↑',
+        0xE2 | 0xEA => '↓',
+        0xF0 => '⇨',
+        0xFB => '✗',
+        0xFC => '✓',
+        0xFD => '☒',
+        0xFE => '☑',
+        _ => return None,
+    })
+}
+
+/// `bullet` of a list, in the font `font`, as a character of any font. docboss-doc has made some of them one already, by
+/// its place in the font alone, which is not what Wingdings has there.
+fn bullet(font: Option<&str>, bullet: char) -> char {
+    let of_wingdings = font.is_some_and(|font| font.eq_ignore_ascii_case("Wingdings"));
+    match bullet {
+        '•' if of_wingdings => '▪',
+        '◦' | '▪' if of_wingdings => '□',
+        _ => font
+            .and_then(|font| in_unicode(font, bullet.into()))
+            .unwrap_or(match bullet {
+                '\u{E000}'..='\u{F8FF}' => '•',
+                _ => bullet,
+            }),
+    }
 }
 
 /// `value` as Word writes the numbers of a list in the format that docboss-doc names `format`, by its code (MSONFC in
@@ -454,12 +529,19 @@ fn counted(value: u32, digits: &str, units: [&str; 4], ones: bool) -> Option<Str
     (1..10_000).contains(&value).then_some(counted)
 }
 
-/// What the field of the instruction `code` draws, if it is an `EQ` one, of which a doc has no result: Word writes a text
-/// with its ruby, or a character in a circle, as one. The ruby is after what it is over, in parentheses.
-fn equation(code: &str) -> Option<String> {
-    let (name, rest) = code.trim_start().split_at_checked(2)?;
-    let is_one = name.eq_ignore_ascii_case("EQ") && !rest.starts_with(|next: char| next.is_ascii_alphanumeric());
-    is_one.then(|| drawn(rest, 0).trim().to_owned())
+/// What the field of the instruction `code` shows, if it is of a kind that a doc has no result of. Word writes a text with
+/// its ruby, or a character in a circle, as an `EQ` one: the ruby is after what it is over, in parentheses.
+fn without_result(code: &str) -> Option<String> {
+    let code = code.trim_start();
+    let end = code.find(|next: char| !next.is_ascii_alphabetic());
+    let (name, rest) = code.split_at(end.unwrap_or(code.len()));
+    let shown = match name.to_ascii_uppercase().as_str() {
+        "EQ" => drawn(rest, 0),
+        // It is after what a click on it runs, or goes to.
+        "MACROBUTTON" | "GOTOBUTTON" => rest.trim_start().split_once(char::is_whitespace)?.1.to_owned(),
+        _ => return None,
+    };
+    Some(shown.trim().to_owned())
 }
 
 /// What `code`, of an `EQ` field, draws. It is in the parentheses of `within` others.
@@ -487,7 +569,12 @@ fn drawn(code: &str, within: usize) -> String {
                 characters = after.chars();
                 let texts: Vec<String> = parts.iter().map(|part| drawn(part, within + 1)).collect();
                 match (mem::take(&mut switches).chars().next(), &texts[..]) {
-                    (Some('o' | 'O'), [ruby, under @ ..]) if parts[0].contains("\\up") && !under.is_empty() => {
+                    // With one that is lowered too, it is two rows of characters in one line.
+                    (Some('o' | 'O'), [ruby, under @ ..])
+                        if parts[0].contains("\\up")
+                            && !under.is_empty()
+                            && !parts.iter().any(|part| part.contains("\\do")) =>
+                    {
                         said += &format!("{}({ruby})", under.concat());
                     }
                     (Some('o' | 'O'), [around, inside @ ..])

@@ -49,7 +49,7 @@ pub(super) struct PageSize {
 enum Opened {
     Ok(Vec<PageSize>),
     /// The same, and the next answer is what to give another process in place of the file: making a PDF of that again
-    /// could take longer than a part is waited for.
+    /// could take longer than a part is waited for. One larger than an answer can be is not given.
     Made(Vec<PageSize>),
     Err(String),
 }

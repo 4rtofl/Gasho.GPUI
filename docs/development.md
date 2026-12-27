@@ -66,7 +66,7 @@ Gasho Canary の Viewer は、フォントを埋め込んでいない PDF の日
 - 切り抜きの枠（`CropBox`）の面積が 0 か、用紙（`MediaBox`）の外にあるページ：A4 の白紙になります
 - 半透明の切り抜き（ソフトマスク）が 1 ページに 100 個を超える図：切り抜きごとに、描く大きさと同じだけのメモリーを使うので、上限の 1 GiB を超えると、ページごと「表示できません」になります。縮小すると出ることがあります
 
-Word のファイルは PDF に変えてから描きます（`src/ui/file_viewer/word.rs`）。docx の文字は、ファイルが指す書体か、それに近い書体を、その端末に入っているものから選びます。日本語の書体が端末に無ければ、Gen Interface JP を使います。doc の文字は、どの OS でも Gen Interface JP です。docx を PDF に変える docxide-pdf は jpeg-encoder を使い、その一部は Independent JPEG Group のソフトウェアを元にしています（this software is based in part on the work of the Independent JPEG Group）。使用許諾の文面は `assets/licenses/jpeg-encoder-IJG.txt` にあり、リリースのアーカイブにも入ります。
+Word のファイルは PDF に変えてから描きます（`src/ui/file_viewer/word.rs`）。docx の文字は、ファイルが指す書体か、それに近い書体を、その端末に入っているものから選びます。日本語の書体が端末に無ければ、Gen Interface JP を使います。doc の文字は、どの OS でも Gen Interface JP です。そこに無い字（ハングル・☑ など）だけ、端末の書体で描きます。docx を PDF に変える docxide-pdf は jpeg-encoder を使い、その一部は Independent JPEG Group のソフトウェアを元にしています（this software is based in part on the work of the Independent JPEG Group）。使用許諾の文面は `assets/licenses/jpeg-encoder-IJG.txt` にあり、リリースのアーカイブにも入ります。
 
 ### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
 
