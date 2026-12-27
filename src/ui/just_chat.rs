@@ -1710,9 +1710,9 @@ mod tests {
                 "覚えられませんでした：値を保存できませんでした。",
             ),
         ] {
-            root.update(cx, |root, _| {
+            root.update(cx, |root, cx| {
                 let at = (JustChat::ID.to_owned(), WORKING_SERVER.to_owned());
-                root.plugins.setting_errors.insert(at, error.into());
+                root.change_plugins(cx, |page| page.setting_errors.insert(at, error.into()));
             });
             redraw(&root, cx);
             assert!(written.drew(said), "{said}");

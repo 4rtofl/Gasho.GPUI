@@ -94,8 +94,9 @@ impl Root {
                 .or_else(|| {
                     let open = matches!(&self.screen, Screen::Connected(live)
                         if matches!(live.dialog, Some(Dialog::PluginDetail(_))));
-                    (open && self.plugins.grid.stops.focused(window))
-                        .then(|| self.plugins.grid.detail_focus.clone())
+                    let grid = &self.plugins_page(cx).grid;
+                    (open && grid.stops.focused(window))
+                        .then(|| grid.detail_focus.clone())
                         .flatten()
                 }),
         };

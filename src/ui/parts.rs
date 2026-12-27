@@ -44,9 +44,10 @@ use super::reading;
 use super::reply_card;
 use super::theme::{BACKGROUND, FOREGROUND, TwText};
 use super::trail::Way;
+use super::undo_toast::UndoToast;
 use super::{
     Back, Loading, PAGE_QUERY, PendingState, Popover, Root, Route, Screen, accounts, attached_image, conversation_pick,
-    dialogs, fonts, palette, sidebar, tab_stops, terminal, touch, traffic_lights, window_controls,
+    dialogs, fonts, palette, plugins_grid, sidebar, tab_stops, terminal, touch, traffic_lights, window_controls,
 };
 
 /// A value with how many times it was taken to be changed, for what is drawn from it to tell whether it changed.
@@ -189,6 +190,9 @@ pub(super) struct Parts {
     /// The parts of that screen that go on moving, drawn over it: their frames draw it, and not the screen.
     pub(super) over_screen: Entity<Layer>,
     pub(super) screen_motion: Slots,
+    /// The detail of a plugin, over the screen: gpui draws what is deferred at one priority in the order it was deferred,
+    /// and the cards' peek cards are at the detail's ([`dialogs::PLUGIN_DETAIL_PRIORITY`]).
+    plugin_detail: Entity<Part>,
     /// The panel beside the conversation while the window is wide (the files, the Git graph, the terminal): over the
     /// conversation, when the window leaves too little room for both.
     dock: Entity<Part>,
@@ -248,6 +252,7 @@ impl Parts {
             screen_spot: Spot::default(),
             over_screen: cx.new(|_| Layer::new(screen_motion.clone())),
             screen_motion,
+            plugin_detail: part(draw_plugin_detail, cx),
             dock: part(draw_dock, cx),
             dock_spot: Spot::default(),
             dock_room: Cell::new(0.),
@@ -484,6 +489,7 @@ impl Render for Shell {
             // Once it is laid out in what is seen of the window now.
             cx.defer_in(window, Self::reveal_typed);
         }
+        let undo = self.root.update(cx, |root, cx| root.undo_offered(cx));
         let root = self.root.read(cx);
         let shell = focus_ring::watch_input(div())
             .key_context("Gasho")
@@ -540,11 +546,12 @@ impl Render for Shell {
                         .w(seen.size.width)
                         .h(seen.size.height),
                     root,
+                    undo,
                     window,
                 ),
             )
         } else {
-            self.layers(shell, root, window)
+            self.layers(shell, root, undo, window)
         }
     }
 }
@@ -585,8 +592,8 @@ impl Shell {
         });
     }
 
-    /// All the window shows, in `el`, which is as large as what is seen of it.
-    fn layers(&self, el: Div, root: &Root, window: &Window) -> Div {
+    /// All the window shows, in `el`, which is as large as what is seen of it, `undo` among it.
+    fn layers(&self, el: Div, root: &Root, undo: Option<Entity<UndoToast>>, window: &Window) -> Div {
         let parts = &root.parts;
         // On macOS: where the window's three buttons lie over it, and where it is dragged by.
         let lights = traffic_lights::lay(root, window);
@@ -594,6 +601,8 @@ impl Shell {
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
             .children(super::trial::watch_buttons(&self.root))
+            // Before [`Root`], which defers its dialogs at the same priority: they are drawn over it.
+            .children(undo)
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
                     .cached(StyleRefinement::default().size_full())
@@ -602,6 +611,7 @@ impl Shell {
             })
             .child(parts.over_root.clone())
             .children(root.screen_view().map(|view| parts.screen_over_root(view)))
+            .child(AnyView::from(parts.plugin_detail.clone()).cached(StyleRefinement::default().absolute().inset_0()))
             .children(super::trial::header_layer(root))
             .child(parts.dock_over_root())
             .children(super::trial::plugin_layer(root))
@@ -855,7 +865,7 @@ impl Root {
             self.parts.conversation.update(cx, |_, cx| cx.notify());
         }
         // Drawn from much of the window's state, these are drawn again each time [`Root`] is told to be.
-        for part in [&self.parts.dock, &self.parts.overlays] {
+        for part in [&self.parts.dock, &self.parts.overlays, &self.parts.plugin_detail] {
             part.update(cx, |_, cx| cx.notify());
         }
         if let Some(view) = self.screen_view() {
@@ -869,6 +879,7 @@ impl Root {
             Screen::Connected(live) => match live.route {
                 Route::Devices => Some(self.devices.clone().into()),
                 Route::Automations => Some(self.automations.clone().into()),
+                Route::Plugins => Some(self.plugins.clone().into()),
                 _ => None,
             },
             _ => None,
@@ -961,6 +972,24 @@ fn draw_dock(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> An
     root.parts.dock_motion.clear();
     root.docked_panel(root.parts.dock_room.get(), window, cx)
         .unwrap_or_else(|| Empty.into_any_element())
+}
+
+fn draw_plugin_detail(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
+    let Screen::Connected(live) = &root.screen else {
+        return Empty.into_any_element();
+    };
+    let Some(dialog) = &live.dialog else {
+        return Empty.into_any_element();
+    };
+    let id = match dialog {
+        dialogs::Dialog::PluginDetail(id) => id,
+        dialog => match dialog.over_detail() {
+            Some(id) => id,
+            None => return Empty.into_any_element(),
+        },
+    };
+    let desktop = touch::room(window).width >= px(plugins_grid::DESKTOP);
+    plugins_grid::detail(live, root.plugins_page(cx), id, desktop, cx)
 }
 
 fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> AnyElement {
@@ -2796,10 +2825,11 @@ mod tests {
     }
 
     #[test]
-    fn the_plugins_being_read_turn_their_arrows_over_the_window_s_state() {
+    fn the_plugins_being_read_turn_their_arrows_over_their_screen() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
-        let over_root = root.read_with(cx, |root, _| root.parts.over_root.clone());
+        let (over_screen, screen) =
+            root.read_with(cx, |root, _| (root.parts.over_screen.clone(), root.plugins.entity_id()));
         let catalog = |loading| {
             Some(PluginCatalog {
                 loading,
@@ -2811,11 +2841,11 @@ mod tests {
             live.route = Route::Plugins;
             live.machines.catalog = catalog(true);
         });
-        assert_eq!(drew(&over_root, cx), 1, "「再読み込み」");
-        a_frame_draws_only(&over_root, root.entity_id(), &root, cx);
+        assert_eq!(drew(&over_screen, cx), 1, "「再読み込み」");
+        a_frame_draws_only(&over_screen, screen, &root, cx);
 
         change(&root, cx, |root| live(root).machines.catalog = catalog(false));
-        assert_eq!(drew(&over_root, cx), 0, "read, nothing moves");
+        assert_eq!(drew(&over_screen, cx), 0, "read, nothing moves");
     }
 
     #[test]
