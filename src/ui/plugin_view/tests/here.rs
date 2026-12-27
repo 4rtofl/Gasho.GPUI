@@ -130,6 +130,25 @@ fn the_dialog_of_a_view_in_any_place_shows_over_the_app(app: &mut TestAppContext
     assert!(asks(cx), "in the page");
 }
 
+/// 4rtofl/Gasho.Epic#1260: a button of a plugin's, over the Viewer, that leads to the session under it closes the file.
+#[gpui::test]
+fn what_leads_to_the_session_under_a_file_closes_the_file(app: &mut TestAppContext) {
+    let (root, cx, _sent) = window(app);
+    root.update(cx, |root, cx| {
+        // Too large to be read, which no gasho-hub is asked for.
+        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+    });
+    redraw(&root, cx);
+    assert!(bounds("file-viewer", cx).is_some());
+    let s1 = SessionRef {
+        machine: "m1".into(),
+        session_id: "s1".into(),
+    };
+    root.update(cx, |root, cx| root.open_asked_session(&s1, cx));
+    redraw(&root, cx);
+    assert!(bounds("file-viewer", cx).is_none());
+}
+
 /// 4rtofl/Gasho.Epic#1260: a dialog that comes over the Viewer says its tooltips, unlike what is under the Viewer.
 #[test]
 fn a_dialog_over_the_viewer_says_its_tooltips() {

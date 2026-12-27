@@ -11,6 +11,7 @@ use super::super::super::tab_stops::session_tests::press_and_let_go;
 use super::super::super::trail::Way;
 use super::super::super::{CLONE_QUERY, SidePanel};
 use super::super::part_tests::part;
+use super::super::typing_tests::{field, of};
 use super::pages::render;
 use super::*;
 
@@ -362,6 +363,26 @@ fn a_panel_a_handler_opens_under_the_viewer_leaves_it_the_keys(app: &mut TestApp
     assert!(focused(&shown(&root, cx), cx));
     press_and_let_go(&root, cx, "escape");
     assert_eq!(panel(&root, cx), SidePanel::None);
+}
+
+/// 4rtofl/Gasho.Epic#1260: what the panel shows may come once the person has gone on to a file: what they type would go
+/// to its field, unseen under the Viewer.
+#[gpui::test]
+fn a_field_that_appears_under_the_viewer_leaves_it_the_keys(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    click(&root, "meta-plugin-p-panel", cx);
+    let wire = render(&sent);
+    tab(&root, cx, false);
+    root.update(cx, |root, cx| {
+        // Too large to be read, which no gasho-hub is asked for.
+        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+    });
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:close");
+
+    draws(&root, &wire, of(&[field("t", json!({"autofocus": true}))]), cx);
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:close");
 }
 
 /// 4rtofl/Gasho.Epic#1260: as the Viewer closes, the keys go to the panel opened under it while that is there, beside the
