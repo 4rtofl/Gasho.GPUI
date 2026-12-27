@@ -263,13 +263,9 @@ pub(super) fn is_open(detail: &Detail) -> bool {
     detail.file_viewing.open.is_some()
 }
 
-/// Whether the text or the sound of the file open in the Viewer has the keys.
+/// Whether the text of the file open in the Viewer has the keys.
 pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
-    match detail.file_viewing.open.as_ref().map(|viewer| &viewer.stage) {
-        Some(Stage::Text(pane)) => pane.is_focused(window),
-        Some(Stage::Sound(pane)) => pane.is_focused(window),
-        _ => false,
-    }
+    matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
 }
 
 /// What is picked of the text of the file open in the Viewer.
@@ -428,7 +424,7 @@ impl Root {
             }
             Ok((Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
             Ok((Contents::Sound { rate, frames, peaks }, bytes)) => {
-                Stage::Sound(Box::new(SoundPane::new(format, bytes, rate, frames, peaks, cx)))
+                Stage::Sound(Box::new(SoundPane::new(format, bytes, rate, frames, peaks)))
             }
             Ok((Contents::Unknown, _)) if is_text_name(&viewer.name) => Stage::Said(NOT_READ_AS_TEXT.into()),
             Ok((Contents::Samples(_) | Contents::Unknown, _)) => Stage::Said(NOT_SHOWN.into()),

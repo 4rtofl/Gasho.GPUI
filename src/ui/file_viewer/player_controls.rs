@@ -10,15 +10,15 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Div, HitboxBehavior, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, SharedString, Stateful, Window, canvas, div, prelude::*, px,
+    App, Bounds, Div, HitboxBehavior, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    SharedString, Stateful, Window, canvas, div, prelude::*, px,
 };
 
 use super::super::anim::HoverColorsExt;
 use super::super::icons::icon;
 use super::super::range::{THUMB, range};
 use super::super::tab_stops::{KeyedExt, Stops};
-use super::super::theme::{FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, SURFACE_RAISED, TwText, border};
+use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, TwText, border};
 use super::super::tooltip;
 
 const SPEEDS: [f64; 6] = [0.5, 0.75, 1., 1.25, 1.5, 2.];
@@ -73,7 +73,7 @@ fn time(at: f64, length: f64) -> String {
 }
 
 /// The row of the controls, each of which the keys come to by `stops`. A press of the mouse on a button leaves the keys
-/// to what is played ([`keys`]). `volume_held` keeps, between two frames, that the volume is being dragged along.
+/// to the window ([`pressed_by`]). `volume_held` keeps, between two frames, that the volume is being dragged along.
 pub(super) fn controls(
     played: &Played,
     volume_held: &Rc<Cell<bool>>,
@@ -180,7 +180,7 @@ fn speeds(speed: f64, stops: &Stops, press: &OnPress, cx: &App) -> impl IntoElem
                 .when(i == 0, |b| b.rounded_l(px(RADIUS_LG - 1.)))
                 .when(i + 1 == SPEEDS.len(), |b| b.rounded_r(px(RADIUS_LG - 1.)))
                 .text_color(if on { FOREGROUND() } else { MUTED_FG() })
-                .when(on, |b| b.bg(SURFACE_RAISED()))
+                .when(on, |b| b.bg(HIGHLIGHT()))
                 .cursor_pointer()
                 .hover_now(|b| b.text_color(FOREGROUND()))
                 .child(label)
@@ -267,22 +267,12 @@ pub(super) fn seeks(surface: Stateful<Div>, held: &Rc<Cell<bool>>, press: &OnPre
     ))
 }
 
-/// What the keys do where what is played has them: Space plays and pauses it.
-pub(super) fn keys(press: &OnPress) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static + use<> {
-    let press = press.clone();
-    move |event, window, cx| {
-        let keystroke = &event.keystroke;
-        if keystroke.key == "space" && !keystroke.modifiers.modified() && !event.is_held {
-            cx.stop_propagation();
-            press(Press::PlayOrPause, window, cx);
-        }
-    }
-}
-
-/// What `keystroke` does whatever has the keys: ← and → take what is played back and on.
-pub(super) fn skips(keystroke: &Keystroke) -> Option<Press> {
+/// What `keystroke` does whatever has the keys, unless that takes it: Space plays and pauses what is played, and ← and →
+/// take it back and on.
+pub(super) fn pressed_by(keystroke: &Keystroke) -> Option<Press> {
     match keystroke.key.as_str() {
         _ if keystroke.modifiers.modified() => None,
+        "space" => Some(Press::PlayOrPause),
         "left" => Some(Press::Skip(-SKIP)),
         "right" => Some(Press::Skip(SKIP)),
         _ => None,

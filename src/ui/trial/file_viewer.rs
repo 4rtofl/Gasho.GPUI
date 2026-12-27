@@ -28,8 +28,8 @@ pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool
     viewer::text_focused(detail, window)
 }
 
-/// The keys that scroll the text of the file open in the Viewer, and pick all of it, and those that take its sound
-/// elsewhere: whether `keystroke` was one.
+/// The keys that scroll the text of the file open in the Viewer, and pick all of it, and those that play its sound and
+/// take it elsewhere: whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
