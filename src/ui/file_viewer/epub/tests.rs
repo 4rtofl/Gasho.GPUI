@@ -495,6 +495,26 @@ fn the_text_is_put_together_as_a_browser_does() {
             "<title>t</title><script>s</script><p hidden=\"\">h</p><p>a</p>",
             vec![p("a")],
         ),
+        // Nor is what its own style has not drawn, but for a note, which a reader opens from the text.
+        (
+            r#"<p>a<a style="color: red; Display:none !important">h</a></p><aside style="display:none">1. b</aside>"#,
+            vec![p("a"), p("1. b")],
+        ),
+        // Tabs, as sphinx-tabs writes them: nothing opens the others here.
+        (
+            r#"<div role="tablist"><button role="tab">A</button><button role="tab">B</button></div>
+                <div role="tabpanel">a</div><div hidden="true" role="tabpanel">b</div>"#,
+            vec![p("A"), p("B"), p("a"), p("b")],
+        ),
+        // Of what is in a code, too, there is what is seen: as sphinx-prompt writes its prompts, and a book its arrows.
+        (
+            "<pre><style>\nspan:before {\n}\n</style><span>a <math>\n  <mo>←</mo>\n</math> b</span></pre>",
+            vec![Block::CodeBlock {
+                lang: "text".into(),
+                code: "a ← b".into(),
+                open: None,
+            }],
+        ),
         ("<p>a &nope; b & c &#x3042;</p>", vec![p("a &nope; b & c あ")]),
     ] {
         assert_eq!(blocks(html), read, "{html}");
@@ -580,7 +600,7 @@ fn a_picture_in_a_list_parts_the_list_whose_numbers_go_on() {
             list(5, &["c"]),
         ]
     );
-    // An item that begins with one has its number over it.
+    // An item that begins with one has its number over it, on a line of its own.
     let number = |start: u32| {
         Flow::Block(Block::List(List {
             ordered: true,
@@ -589,7 +609,7 @@ fn a_picture_in_a_list_parts_the_list_whose_numbers_go_on() {
             items: vec![ListItem {
                 checked: None,
                 mark: None,
-                blocks: Vec::new(),
+                blocks: vec![p("\u{a0}")],
             }],
         }))
     };
@@ -617,7 +637,7 @@ fn a_picture_in_a_list_parts_the_list_whose_numbers_go_on() {
                 ordered: true,
                 start: 3,
                 loose: false,
-                items: [vec![], vec![p("c")]]
+                items: [vec![p("\u{a0}")], vec![p("c")]]
                     .map(|blocks| ListItem {
                         checked: None,
                         mark: None,
@@ -958,6 +978,17 @@ fn a_picture_in_a_table_is_where_its_row_is() {
             r#"<table><tr><td><img src="a.png"/></td><td><img src="b.png"/></td></tr>{head}</table>"#
         )),
         [picture("a.png"), picture("b.png"), table(&[])]
+    );
+    // One that is not seen parts nothing, as those of the modules Sphinx lists.
+    assert_eq!(
+        blocks(
+            r#"<table><tr><td><img src="minus.png" style="display: none" alt="-"/></td><td>json</td><td>読む</td></tr></table>"#
+        ),
+        [Block::Table(Table {
+            aligns: vec![None; 3],
+            head: vec![Vec::new(); 3],
+            rows: vec![vec![Vec::new(), text("json"), text("読む")]],
+        })]
     );
     // What is under them is no heading.
     let read = read_body(&format!("<table>{two}{four}</table>"));
