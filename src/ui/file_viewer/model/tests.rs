@@ -16,9 +16,10 @@ use serde_json::{Value, json};
 
 use super::super::formats::{Contents, Format};
 use super::draw::{Depths, Frame, View, draw};
-use super::glb::{fit, thinned};
+use super::glb::{Used, fit, thinned};
 use super::{
-    BROKEN, EMPTY, Hides, Look, Model, PLAIN, Paint, Picture, Pixels, Shape, UNPAINTED, dot, has_surface, minus,
+    BROKEN, EMPTY, Glow, Hides, Look, MOST, Model, PART, PLAIN, Paint, Part, Picture, Pixels, Shape, UNPAINTED, dot,
+    has_surface, minus,
 };
 
 const WIDTH: usize = 200;
@@ -444,6 +445,12 @@ fn a_file_is_read_as_other_programs_write_it() {
             "stl",
             format!("\u{feff}{}", stl_text()).into(),
             12,
+        ),
+        (
+            "an stl of two solids on one line",
+            "stl",
+            stl_text().repeat(2).replace('\n', " ").into(),
+            24,
         ),
         (
             "a face over two lines",
@@ -979,13 +986,46 @@ fn what_a_picture_has_nothing_of_is_seen_through_however_small_it_is_drawn() {
         assert!((35..58).contains(&(red / 60)), "{mode}: {red}");
     }
     // Without a mode, what it tells of how much it hides counts for nothing: all of its colors are seen, here a quarter
-    // of the red and black.
+    // of the red and black, which is as light as black is seen.
     let whole = Drawn::new(&model("glb", &glb_sheets(&cut_out(512, |x| x % 4 == 0))), View::FRONT);
     let [red, _, blue, hides] = whole.at(100, 50);
     assert!(
-        (65..85).contains(&red) && blue < 40 && hides == 255,
+        (80..96).contains(&red) && (34..49).contains(&blue) && hides == 255,
         "{red} {blue} {hides}"
     );
+    // Also where another paint, whichever is first, cuts it out: it is kept once for both. It is green where it has
+    // nothing, which is seen of the sheet behind.
+    let picture = RgbaImage::from_fn(2, 2, |x, _| {
+        Rgba(if x == 0 { [255, 0, 0, 255] } else { [0, 255, 0, 0] })
+    });
+    let mut png = Cursor::new(Vec::new());
+    DynamicImage::from(picture)
+        .write_to(&mut png, ImageFormat::Png)
+        .unwrap();
+    for nodes in [[0, 1], [1, 0]] {
+        let glb = sheets_of(png.get_ref(), |_, document| {
+            document["scenes"][0]["nodes"] = json!(nodes);
+            document["materials"][1] = document["materials"][0].clone();
+            document["materials"][0]["alphaMode"] = json!("MASK");
+            document["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] = json!([1, 0, 0, 1]);
+        });
+        let two = model("glb", &glb);
+        assert_eq!(two.pictures.len(), 1);
+        assert_eq!(
+            Drawn::new(&two, View::FRONT).quarters(),
+            [RED, GREEN, RED, GREEN],
+            "{nodes:?}"
+        );
+    }
+    // What hides all of it is not cut, not even where all is asked for: it is a little less by rounding.
+    let glb = sheets_of(&gray(7, |_, _| true), |_, document| {
+        document["materials"][0]["alphaMode"] = json!("MASK");
+        document["materials"][0]["alphaCutoff"] = json!(1);
+    });
+    let sheet = Drawn::new(&model("glb", &glb), View::FRONT);
+    for (x, y) in (70..130).flat_map(|x| (35..65).map(move |y| (x, y))) {
+        assert_eq!(sheet.at(x, y), [185, 185, 185, 255], "{x} {y}");
+    }
 }
 
 // Condition 4: a color is an amount of light, and a file has more than one way to tell it.
@@ -1006,6 +1046,16 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
             "one it gives off",
             json!({"pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]}, "emissiveFactor": [0, 1, 0.5]}),
             [0., 255., 187.5],
+        ),
+        (
+            "one it gives off beside its own",
+            json!({"pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.2, 0.2, 1]}, "emissiveFactor": [1, 0, 0]}),
+            [255., 123.5, 123.5],
+        ),
+        (
+            "one it gives off that is its own",
+            json!({"pbrMetallicRoughness": {"baseColorFactor": [0.2, 0, 0, 1]}, "emissiveFactor": [0.2, 0, 0]}),
+            [174.7, 0., 0.],
         ),
         (
             "a cut through what is less than half there",
@@ -1104,11 +1154,12 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
             "beside {beside:?}, {in_a_picture}: {red} {green} {blue}"
         );
     }
-    // Of a picture, or of colors at its corners, it is as they are.
+    // Of a picture, or of colors at its corners, it is as they are, whatever light it is told to give off.
     for told in ["in a picture", "at its corners"] {
         let glb = sheets_of(&png(), |lists, document| {
             for at in 0..2 {
-                document["materials"][at] = json!({"extensions": {"KHR_materials_unlit": {}}});
+                document["materials"][at] =
+                    json!({"emissiveFactor": [1, 1, 1], "extensions": {"KHR_materials_unlit": {}}});
             }
             if told == "in a picture" {
                 document["materials"][0]["pbrMetallicRoughness"] = json!({"baseColorTexture": {"index": 0}});
@@ -1161,6 +1212,42 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
         let quarters = Drawn::new(&model, View::FRONT).quarters();
         assert_eq!(quarters, [RED, GREEN, BLUE, WHITE], "{name}");
     }
+
+    // A picture that tells where it gives off light, beside the one of its color: here of blue, at the upper left. One
+    // that cannot be read, or is laid on by another list of places, tells it of nowhere.
+    let light = RgbaImage::from_fn(2, 2, |x, y| Rgba([0, 0, if (x, y) == (0, 0) { 255 } else { 0 }, 255]));
+    let mut picture = Cursor::new(Vec::new());
+    DynamicImage::from(light)
+        .write_to(&mut picture, ImageFormat::Png)
+        .unwrap();
+    let light = picture.into_inner();
+    for (name, bytes, list, first, missing) in [
+        ("one that is read", light.as_slice(), 0, [true, false, true], false),
+        ("one that is not", &light[..40], 0, RED, true),
+        ("one laid on another way", light.as_slice(), 1, RED, false),
+    ] {
+        let glb = sheets_of(&png(), |_, document| {
+            let uri = format!("data:image/png;base64,{}", base64_encode(bytes));
+            document["images"] = json!([document["images"][0], {"uri": uri}]);
+            document["textures"] = json!([{"source": 0}, {"source": 1}]);
+            document["materials"][0]["emissiveFactor"] = json!([1, 1, 1]);
+            document["materials"][0]["emissiveTexture"] = json!({"index": 1, "texCoord": list});
+        });
+        let model = model("glb", &glb);
+        assert_eq!(model.pictures_missing, missing, "{name}");
+        let quarters = Drawn::new(&model, View::FRONT).quarters();
+        assert_eq!(quarters, [first, GREEN, BLUE, WHITE], "{name}");
+    }
+    // Alone on what has a color of its own, here nearly black.
+    let model = red_sheet(|_, document| {
+        document["materials"][0] = json!({
+            "pbrMetallicRoughness": {"baseColorFactor": [0.001, 0.001, 0.001, 1]},
+            "emissiveFactor": [1, 1, 1],
+            "emissiveTexture": on
+        });
+    });
+    let quarters = Drawn::new(&model, View::FRONT).quarters();
+    assert_eq!(quarters, [RED, GREEN, BLUE, WHITE]);
 
     let model = red_sheet(|lists, document| {
         let (green, blue) = ([0., 1., 0.], [0., 0., 1.]);
@@ -1386,26 +1473,44 @@ fn a_picture_is_as_fine_as_it_was_and_its_pixels_run_together_where_it_is_seen_s
     assert_eq!(grays, [0, 3, 6, 30, 33, 36]);
 
     // One there is no room to keep is kept smaller. What is cut out of it is as before: of a line of one pixel, less than
-    // half would be left.
-    for (hides, seen) in [(Hides::From(0.5), 255), (Hides::Partly, 127)] {
+    // half would be left. How much it hides tells how much its color counts, unless it hides all.
+    for (hides, kept) in [
+        (Hides::From(0.5), [255, 0, 0, 255]),
+        (Hides::Partly, [255, 0, 0, 127]),
+        (Hides::All, [127, 0, 0, 127]),
+    ] {
         let line = [[0; 4], [255, 0, 0, 255], [0; 4], [0; 4]];
-        let mut pictures = [Picture {
+        let picture = || Picture {
             whole: Pixels {
                 width: 4,
                 height: 2,
                 colors: line.repeat(2),
             },
             halves: Default::default(),
-        }];
-        fit(&mut pictures, &[(0, hides)], 2);
-        assert_eq!(pictures[0].whole.colors, [[255, 0, 0, seen], [0; 4]], "{hides:?}");
+        };
+        let used = |hides| Used { image: 0, hides };
+        let mut pictures = [picture()];
+        fit(&mut pictures, &[used(Some(hides))], 2);
+        assert_eq!(pictures[0].whole.colors, [kept, [0; 4]], "{hides:?}");
+        // One that tells only the light that is given off is so before the others.
+        let mut pictures = [picture(), picture(), picture()];
+        fit(&mut pictures, &[used(Some(hides)), used(None), used(Some(hides))], 18);
+        assert_eq!(pictures.map(|picture| picture.whole.width), [4, 2, 4]);
     }
 
+    // As light as it is seen large, where black is seen lighter than it is: also in the rough picture of a drag.
     let squares = model("glb", &glb_sheets(&gray(512, |x, y| (x + y) % 2 == 0)));
-    let drawn = Drawn::new(&squares, View::FRONT);
-    for at in 65..135 {
-        let [gray, ..] = drawn.at(at, 50);
-        assert!((f32::from(gray) - 127.5 * 0.727).abs() < 6., "{at}: {gray}");
+    for smooth in [1, 2] {
+        let frame = Frame::new([WIDTH as f32, HEIGHT as f32], 1., smooth);
+        let (pixels, depths) = draw(&squares, View::FRONT, frame, &AtomicBool::new(false), later()).unwrap();
+        let drawn = Drawn(pixels, depths);
+        for at in 65..135 {
+            let [gray, ..] = drawn.at(at, 50);
+            assert!(
+                (f32::from(gray) - (255. + 76.5) / 2. * 0.727).abs() < 2.,
+                "{at}: {gray}"
+            );
+        }
     }
 }
 
@@ -1678,4 +1783,23 @@ fn a_model_goes_through_the_answer_of_the_process_as_it_is() {
     let read = read("glb", &glb_sheets(&png()));
     let answer = serde_json::to_vec(&read).unwrap();
     assert_eq!(serde_json::from_slice::<Contents>(&answer).unwrap(), read);
+
+    // The longest a part is there, of four letters for each three bytes that are counted for it.
+    let share = 0.012_345_679;
+    let part = Part {
+        count: MOST,
+        paint: Paint {
+            color: [share; 4],
+            picture: Some(MOST),
+            glow: Some(Glow {
+                color: [share; 3],
+                picture: Some(MOST),
+            }),
+            hides: Hides::From(share),
+            both_sides: false,
+            ..PLAIN
+        },
+    };
+    let letters = serde_json::to_string(&part).unwrap().len() + 1;
+    assert!(letters * 3 <= PART * 4, "{letters}");
 }
