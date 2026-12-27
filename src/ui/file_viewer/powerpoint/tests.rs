@@ -289,6 +289,30 @@ fn an_emoji_is_drawn_in_outlines_on_any_machine() {
         pixels(pdf, 1)
     };
     assert!(drawn("🚀") != drawn("📊"), "the same box in place of each");
+    // By its number, as some apps have it.
+    assert!(is_as(&drawn("&#x1F680;"), &drawn("🚀")));
+
+    // On what the slide is made after alone.
+    let deck = deck_after(|package| {
+        let shape = r#"<p:sp><p:nvSpPr><p:cNvPr id="9" name=""/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="1270000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:p><a:r><a:t>🚀</a:t></a:r></a:p></p:txBody></p:sp></p:spTree>"#;
+        put(package, "/ppt/slideLayouts/slideLayout7.xml", "</p:spTree>", shape);
+    });
+    assert!(fonts_of(&pdf_on_machine(&[], deck)).contains("NotoEmoji"));
+
+    // Whatever other font of the machine has it.
+    let looks = [('⋅', 'あ'), ('🚀', 'い')].map(|(its, looks)| (u32::from(its), looks));
+    let deck = deck_after(|package| {
+        let both = r#"⋅</a:t></a:r><a:r><a:rPr sz="20000"/><a:t>🚀"#;
+        put(package, "/ppt/slides/slide2.xml", "日", both);
+    });
+    let pdf = pdf_on_machine(&[office::with_characters("DejaVu Sans", false, looks)], deck);
+    let fonts = fonts_of(&pdf);
+    assert!(
+        ["NotoEmoji", "DejaVuSans"]
+            .iter()
+            .all(|its| fonts.iter().any(|font| font.contains(its))),
+        "{fonts:?}"
+    );
 }
 
 // rpptx has one font for all of a run where its own has not all of it, and that of the emoji has no letters.
@@ -517,18 +541,77 @@ fn a_text_in_columns_goes_on_in_the_next_one_from_the_top() {
     let top = |across: Range<usize>| (0..540).find(|y| has_ink(&close, &(*y..y + 1), across.clone()));
     assert!(top(100..240).is_some() && top(100..240) == top(260..400));
 
-    // A text without a fill in a group half as large as what is in it is half as large too.
+    // In a group half as large as what is in it: the text is as large as it says.
     let deck = deck_after(|package| {
         let slide = "/ppt/slides/slide2.xml";
         in_a_group(package, "", [6_096_000, 3_429_000]);
         put(package, slide, r#"wrap="none""#, &format!(r#"wrap="square" {two}"#));
         let one = r#"<a:p><a:r><a:rPr sz="4000"/><a:t>日</a:t></a:r></a:p>"#;
         let text = r#"<a:p><a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r></a:p>"#;
-        put(package, slide, text, &one.repeat(8));
+        put(package, slide, text, &one.repeat(4));
     });
+    // Three lines of 48 in 150, in columns of 65 with 20 between them.
     let half = pixels(pdf_on_machine(&[], deck), 1);
-    assert!(has_ink(&half, &(50..74), 50..70) && has_ink(&half, &(50..74), 130..150));
-    assert!(!has_ink(&half, &(0..540), 71..130) && !has_ink(&half, &(200..540), 0..960));
+    assert!(has_ink(&half, &(50..98), 74..90) && has_ink(&half, &(146..194), 50..90));
+    assert!(has_ink(&half, &(50..98), 135..175) && !has_ink(&half, &(98..540), 91..960));
+}
+
+// PowerPoint has the shapes in a group as large as that makes them, but not their texts.
+#[test]
+fn a_text_in_a_group_is_as_large_as_it_says() {
+    let drawn = |place: &dyn Fn(&mut OpcPackage), fill: &str| {
+        let deck = deck_after(|package| {
+            place(package);
+            put(package, "/ppt/slides/slide2.xml", "<a:noFill/>", fill);
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let its = drawn(
+        &|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            put(package, slide, r#"x="1270000" y="1270000""#, r#"x="635000" y="317500""#);
+            put(
+                package,
+                slide,
+                r#"cx="3810000" cy="3810000""#,
+                r#"cx="1905000" cy="952500""#,
+            );
+        },
+        "",
+    );
+    assert!(has_ink(&its, &(25..540), 50..960));
+    for fill in ["", "<a:noFill/>"] {
+        let in_group = drawn(&|package| in_a_group(package, "", [6_096_000, 1_714_500]), fill);
+        assert!(is_as(&in_group, &its), "{fill}");
+    }
+
+    // A chart is laid out as large as it is there.
+    let of_chart = |change: &dyn Fn(&str) -> String| {
+        let bars = format!(
+            r#"<c:barChart>{}<c:axId val="1"/><c:axId val="2"/></c:barChart>{}"#,
+            series(0, [1, 25, 3]),
+            axes(1, 2)
+        );
+        let deck = changed(&with_chart(&bars), |package| {
+            let slide = "/ppt/slides/slide2.xml";
+            let xml = String::from_utf8(package.get_part(slide).unwrap().to_vec()).unwrap();
+            let [from, to] = ["<p:graphicFrame>", "</p:spTree>"].map(|its| xml.find(its).unwrap());
+            put(package, slide, &xml[from..to], &change(&xml[from..to]));
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let place = r#"<a:off x="0" y="0"/><a:ext cx="12192000" cy="6858000"/>"#;
+    let half = r#"<a:off x="0" y="0"/><a:ext cx="6096000" cy="3429000"/>"#;
+    let its = of_chart(&|frame| {
+        assert!(frame.contains(place));
+        frame.replace(place, half)
+    });
+    let in_group = of_chart(&|frame| {
+        format!(
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="8" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>{half}<a:chOff x="0" y="0"/><a:chExt cx="12192000" cy="6858000"/></a:xfrm></p:grpSpPr>{frame}</p:grpSp>"#
+        )
+    });
+    assert!(is_as(&in_group, &its));
 }
 
 #[test]
@@ -632,7 +715,7 @@ fn a_text_without_a_fill_is_not_black() {
 
 #[test]
 fn a_link_is_in_the_color_of_the_theme_with_a_line_under_it() {
-    let drawn = |attributes: &str, properties: &dyn Fn(&str) -> String| {
+    let of_text = |text: &str, attributes: &str, properties: &dyn Fn(&str) -> String| {
         let deck = deck_after(|package| {
             let slide = "/ppt/slides/slide2.xml";
             let kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
@@ -640,9 +723,11 @@ fn a_link_is_in_the_color_of_the_theme_with_a_line_under_it() {
             let id = rels.add_external(kind, "https://example.com/");
             let its = format!(r#"<a:rPr sz="8000"{attributes}>{}</a:rPr>"#, properties(&id));
             put(package, slide, r#"<a:rPr sz="20000"/>"#, &its);
+            put(package, slide, "日", text);
         });
         pixels(pdf_on_machine(&[], deck), 1)
     };
+    let drawn = |attributes: &str, properties: &dyn Fn(&str) -> String| of_text("日", attributes, properties);
     let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
     let font = r#"<a:latin typeface="Calibri"/>"#;
     let color = r#"<a:solidFill><a:schemeClr val="hlink"/></a:solidFill>"#;
@@ -658,10 +743,11 @@ fn a_link_is_in_the_color_of_the_theme_with_a_line_under_it() {
 
     // PowerPoint tells of one that has been given a color of its own.
     let keeps = r#"<a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"/></a:ext></a:extLst>"#;
-    let own = drawn("", &|id| {
-        format!(r#"{red}{font}<a:hlinkClick r:id="{id}">{keeps}</a:hlinkClick>"#)
-    });
-    assert!(is_as(&own, &drawn(r#" u="sng""#, &|_| format!("{red}{font}"))));
+    let keeps = |id: &str| format!(r#"{red}{font}<a:hlinkClick r:id="{id}">{keeps}</a:hlinkClick>"#);
+    let its = |_: &str| format!("{red}{font}");
+    assert!(is_as(&drawn("", &keeps), &drawn(r#" u="sng""#, &its)));
+    let slanted = of_text("x", r#" u="sng" i="1""#, &its);
+    assert!(is_as(&of_text("𝑥", "", &keeps), &slanted));
 }
 
 #[test]
@@ -2109,13 +2195,13 @@ fn in_looks<const N: usize>(parts: [(&str, &str); N]) -> String {
 #[test]
 fn a_letter_of_mathematics_is_drawn_as_the_plain_one_in_its_look() {
     let drawn = |runs: &str| drawn_with(&format!("<a:p>{runs}</a:p>"));
-    let its = drawn(&in_looks([("且ℎ𝑥\u{302} 𝐀𝟐𝜶ℕ", r#"u="sng""#)]));
+    let its = drawn(&in_looks([("且ℎ𝑥\u{302} 𝐀𝟐𝜶𝝐ℕ", r#"u="sng""#)]));
     let written = in_looks([
         ("且", r#"u="sng""#),
         ("hx\u{302}", r#"u="sng" i="1""#),
         (" ", r#"u="sng""#),
         ("A2", r#"u="sng" b="1""#),
-        ("α", r#"u="sng" b="1" i="1""#),
+        ("αϵ", r#"u="sng" b="1" i="1""#),
         ("ℕ", r#"u="sng""#),
     ]);
     assert!(is_as(&its, &drawn(&written)));
