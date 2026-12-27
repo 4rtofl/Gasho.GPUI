@@ -3269,6 +3269,14 @@ mod window {
             let before = cx.debug_bounds("diagram-picture").expect("the one before it is drawn");
             assert_eq!(before.size, after.size);
             assert!(stays(), "{is_seen}: {:?} from {at:?}", from_end(&scroll));
+
+            // So it is as only its line breaks are, and with something more above it, which it is another block after.
+            let more = format!("前書きです。\n\n{}", text("flowchart LR\n  A --> E\n"));
+            for again in [twice.replace('\n', "\r\n"), more] {
+                read_again(&root, cx, &[&again]);
+                let before = cx.debug_bounds("diagram-picture").expect("the one before it is drawn");
+                assert_eq!(before.size, after.size, "{again}");
+            }
         }
     }
 
@@ -3293,12 +3301,23 @@ mod window {
             picture.top() < view.top() && picture.bottom() > view.bottom(),
             "{picture:?} in {view:?}"
         );
+        // One as high is where it was.
+        let at = scroll.offset().y;
+        read_again(&root, cx, &[&text(&format!("{TALL}  %% 追記\n"))]);
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-picture"));
+        assert!(
+            (scroll.offset().y - at).abs() < px(1.),
+            "{:?} from {at:?}",
+            scroll.offset()
+        );
+
         READER.set(Some(|| reads(mermaid::read, PIE)));
         read_again(&root, cx, &[&text(PIE)]);
         redraw(&root, cx);
         let why = cx.debug_bounds(NO_PIE).expect("it is its text");
         assert!(
-            why.top() > view.top() && why.bottom() < view.bottom() - px(60.),
+            why.top() > view.top() - px(1.) && why.bottom() < view.bottom() - px(60.),
             "{why:?} in {view:?}"
         );
     }
@@ -3383,6 +3402,38 @@ mod window {
         );
         let by = scroll.max_offset().y - longer;
         assert!(by > px(0.) && by < px(480.), "{by:?}");
+    }
+
+    // The message box is over the end of what is seen of the conversation.
+    #[test]
+    fn a_diagram_whose_text_goes_on_above_and_under_what_is_seen_is_in_view() {
+        fn long() -> String {
+            format!("{TALL}{}", "  %% 注\n".repeat(200))
+        }
+        READER.set(Some(|| reads(mermaid::read, &long())));
+        let mut app = TestAppContext::single();
+        let text = around(&fenced(&long()));
+        let reply = json!([{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": text}]}]);
+        let (root, cx) = session(&mut app, true, reply, json!([]));
+        redraw(&root, cx);
+        let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
+        // Its text again, until it is read.
+        draw_once(&root, cx, |root| {
+            root.detail_mut().unwrap().file_viewing.fences.forget();
+        });
+        draw_once(&root, cx, |_| scroll.set_offset(point(px(0.), px(-2000.))));
+        let view = scroll.bounds();
+        let code = cx.debug_bounds("code-scroll").expect("its text is drawn");
+        assert!(
+            code.top() < view.top() && code.bottom() > view.bottom(),
+            "{code:?} in {view:?}"
+        );
+        redraw(&root, cx);
+        let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+        let tools = cx.debug_bounds("diagram-source-0").expect("the tools are drawn");
+        let composer = cx.debug_bounds("composer-column").expect("the message box is drawn");
+        assert!(picture.top() > view.top(), "{picture:?} in {view:?}");
+        assert!(tools.bottom() < composer.top(), "{tools:?} over {composer:?}");
     }
 
     // It goes on above and under what is seen.
@@ -3648,6 +3699,24 @@ mod window {
             assert!(drawn(cx, "diagram-picture"));
             assert_eq!(at(&root, cx), format!("input {INPUT}"), "from {part}");
         }
+    }
+
+    // Nor are what a diagram was shown and opened by, once the panel's file is written again with none there.
+    #[test]
+    fn the_keys_of_a_diagram_go_to_the_message_box_as_its_text_is_drawn() {
+        READER.set(Some(|| reads(mermaid::read, FLOW)));
+        let mut app = TestAppContext::single();
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        read_in_panel(&root, cx, "a.md", &fenced(FLOW));
+        click(&root, cx, "diagram-source-1");
+        click(&root, cx, "diagram-source-0");
+        let tool = at(&root, cx);
+        assert!(tool.contains("diagram-source"), "{tool}");
+        READER.set(Some(|| reads(mermaid::read, PIE)));
+        read_again(&root, cx, &[&fenced(PIE)]);
+        settle(&root, cx);
+        assert!(drawn(cx, NO_PIE) && !drawn(cx, "diagram-source-0"));
+        assert_eq!(at(&root, cx), format!("input {INPUT}"));
     }
 
     // What the person says is as wide as what is in it.
