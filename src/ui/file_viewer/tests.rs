@@ -507,6 +507,7 @@ mod window {
 
     use super::super::super::focus_ring::focus_visible;
     use super::super::super::parts::{painted_boxes, window_for_test};
+    use super::super::super::scrollbar::thumbs_on;
     use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::{hub_event, root_for_test};
@@ -2126,6 +2127,30 @@ mod window {
             assert!(drawn(cx, picked), "{key}");
             assert_eq!(at(&root, cx), "viewer:table", "{key}");
             close(&root, cx);
+        }
+    }
+
+    // Its bar keeps the press from it, and the Viewer took the focus off it before.
+    #[test]
+    fn the_keys_scroll_the_text_of_the_cell_whose_scrollbar_was_pressed() {
+        const LINES: &str = "品名,個数\n\"1\n2\n3\n4\n5\n6\",10\nみかん,9\n";
+        let hub = hub(&[("a.csv", LINES)]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(csv::read, LINES));
+        sent(&root, cx, "/repo/a.csv");
+        click(&root, cx, "sent-file-chip");
+        let top = |cx: &mut VisualTestContext| f32::from(cx.debug_bounds("file-viewer-picked-text").unwrap().top());
+        let first = top(cx);
+        for focused in ["viewer:picked", "viewer:table"] {
+            tab_until(&root, cx, |at| at == focused);
+            let thumb = thumbs_on("file-viewer-picked-text").expect("more lines than there is room for")[0];
+            cx.simulate_click(thumb.center(), Modifiers::none());
+            redraw(&root, cx);
+            assert_eq!(at(&root, cx), "viewer:picked", "from {focused}");
+            press_and_let_go(&root, cx, "end");
+            assert_eq!((first - top(cx)).round(), 80., "from {focused}");
+            press_and_let_go(&root, cx, "home");
+            assert_eq!(top(cx), first, "from {focused}");
         }
     }
 
