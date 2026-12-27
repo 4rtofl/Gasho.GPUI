@@ -48,7 +48,7 @@ const ONE: &[u8] = include_bytes!("../../../../tests/fixtures/video/one.webm");
 /// One that another is put in the middle of, which has tracks of its own as it is coded otherwise: a second of red, one of
 /// blue, 240 by 120 and to be shown turned, then one of green. Each has its tone in its second half.
 const TRACKS: &[u8] = include_bytes!("../../../../tests/fixtures/video/apart.mp4");
-const VIDEOS: [(&str, &[u8]); 9] = [
+const VIDEOS: [(&str, &[u8]); 10] = [
     ("colors.mp4", MP4),
     (
         "colors.mov",
@@ -56,6 +56,11 @@ const VIDEOS: [(&str, &[u8]); 9] = [
     ),
     // Those of its pictures that need no other, but for the first, do not tell what decodes them to forget those before.
     ("open.mp4", include_bytes!("../../../../tests/fixtures/video/open.mp4")),
+    // Its second that needs no other is made from the one before it all the same, but that all of it is soon coded anew.
+    (
+        "refresh.mp4",
+        include_bytes!("../../../../tests/fixtures/video/refresh.mp4"),
+    ),
     ("fragments.mp4", FRAGMENTS),
     ("runs.mp4", RUNS),
     ("every.mp4", EVERY),
@@ -1131,6 +1136,83 @@ fn a_picture_that_needs_those_that_are_not_there_keeps_no_other_from_being_shown
     }
 }
 
+/// Ten pictures of a second, each of which is told to need no other. What decodes them shows none before it was given the
+/// first, as VideoToolbox those that are coded anew part by part.
+#[derive(Default)]
+struct Refreshed {
+    next: usize,
+    begun: bool,
+    lost: bool,
+}
+
+impl Refreshed {
+    fn sample(i: usize) -> Option<Sample> {
+        (i < 10).then(|| Sample {
+            data: Vec::new(),
+            at: i as f64,
+            settled: f64::INFINITY,
+            key: true,
+            way: 0,
+        })
+    }
+}
+
+impl Samples for Refreshed {
+    fn go_to(&mut self, _: usize, at: f64) -> Result<(), String> {
+        self.next = at as usize;
+        Ok(())
+    }
+
+    fn next(&mut self) -> Option<Sample> {
+        self.next += 1;
+        Self::sample(self.next - 1)
+    }
+
+    fn first(&mut self) -> Option<Sample> {
+        Self::sample(0)
+    }
+}
+
+impl Decoder for Refreshed {
+    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+        self.begun |= sample.at == 0.;
+        self.lost = !self.begun;
+        if self.begun {
+            decoded.push(Decoded {
+                at: sample.at,
+                ..small()
+            });
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn reset(&mut self) -> Result<(), String> {
+        self.begun = false;
+        Ok(())
+    }
+
+    fn lost(&self) -> bool {
+        self.lost
+    }
+}
+
+#[test]
+fn a_picture_that_is_decoded_only_after_another_is_shown_as_it_is_gone_to() {
+    let [samples, decoder] = [Refreshed::default(), Refreshed::default()];
+    let mut pictures = Pictures::new(Box::new(samples), Box::new(decoder), vec![Part::whole(0.)]);
+    for from in [5, 2] {
+        let mut shown = vec![pictures.at(f64::from(from)).unwrap().expect("a picture").at];
+        while let Some(picture) = pictures.next(0.).unwrap() {
+            shown.push(picture.at);
+        }
+        assert_eq!(shown, (from..10).map(f64::from).collect::<Vec<_>>());
+    }
+}
+
 /// A window as macOS has it: it is the whole screen from when it starts to go there until it is back, takes a second each
 /// way, and takes no notice of what it is asked meanwhile.
 struct Slow {
@@ -1297,7 +1379,7 @@ mod window {
         PLAYED, click, close, device, drawn, hear, no_text, redraw, said, sent, stopped, window,
     };
     use super::super::reading::APART;
-    use super::super::{LOOK, SLOW, STILL, TWICE, h264};
+    use super::super::{LOOK, SLOW, STILL, TICK, TWICE, h264};
     use super::*;
 
     /// A gasho-hub whose `/media/` has `video` at any path that ends as `name`, `size` bytes in all, and gives as much
@@ -1387,6 +1469,33 @@ mod window {
             serde_json::from_value::<TranscriptEntry>(entry).expect("an entry"),
         );
         root.update(cx, |root, cx| root.fetch_media(cx));
+        redraw(root, cx);
+    }
+
+    /// The conversation has 80 messages of the person's, and the video at `path`, which Claude sent after `place` of them.
+    fn among_messages(root: &Entity<Root>, cx: &mut VisualTestContext, path: &str, place: usize) {
+        root.update(cx, |root, _| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let message = |i: usize| {
+                let text = json!({"type": "text", "text": format!("{i}")});
+                json!({"uuid": format!("t{i}"), "role": "user", "blocks": [text]})
+            };
+            let mut entries: Vec<_> = (0..80).map(message).collect();
+            let sent = json!({"files": [{"path": path, "kind": "video"}]});
+            let call = json!({"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": sent});
+            entries.insert(place, json!({"uuid": "v", "role": "assistant", "blocks": [call]}));
+            transcript.entries = serde_json::from_value(json!(entries)).expect("entries");
+            transcript.revision += 1;
+        });
+        redraw(root, cx);
+    }
+
+    /// Scrolls the conversation, shown whole, to `down` under its start.
+    fn scrolled(root: &Entity<Root>, cx: &mut VisualTestContext, down: f32) {
+        root.update(cx, |root, _| {
+            let scroll = &root.detail_mut().expect("the session is open").scroll;
+            scroll.set_offset(point(px(0.), px(-down)));
+        });
         redraw(root, cx);
     }
 
@@ -1581,13 +1690,13 @@ mod window {
         assert!(!drawn(cx, "sent-video 0:03"));
     }
 
-    /// gasho-hub tells of the entry `uuid`, which sends `/repo/a.webm` to be shown.
-    fn comes(root: &Entity<Root>, cx: &mut VisualTestContext, uuid: &str) {
+    /// gasho-hub tells of the entry `uuid`, which sends the video at `path` to be shown.
+    fn comes(root: &Entity<Root>, cx: &mut VisualTestContext, uuid: &str, path: &str) {
         let event = hub_event(json!({
             "type": "transcript.append", "machine": "m1", "sessionId": "s1",
             "entries": [{"uuid": uuid, "role": "assistant", "blocks": [{
                 "type": "tool_use", "name": "SendUserFile",
-                "sent": {"files": [{"path": "/repo/a.webm", "kind": "video"}]}
+                "sent": {"files": [{"path": path, "kind": "video"}]}
             }]}]
         }));
         root.update(cx, |root, cx| root.ws_event(event, cx));
@@ -1629,10 +1738,10 @@ mod window {
                 root.detail_mut().unwrap().file_viewing.covers.stop.clone()
             })
         };
-        comes(&root, cx, "a");
+        comes(&root, cx, "a", "/repo/a.webm");
         let first = stop(cx);
         assert!(!first.load(Ordering::Relaxed));
-        comes(&root, cx, "b");
+        comes(&root, cx, "b", "/repo/a.webm");
         assert!(first.load(Ordering::Relaxed) && !stop(cx).load(Ordering::Relaxed));
         redraw(&root, cx);
         assert!(drawn(cx, "sent-video 0:03"));
@@ -1696,7 +1805,7 @@ mod window {
         });
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
-        comes(&root, cx, "a");
+        comes(&root, cx, "a", "/repo/a.webm");
         root.update(cx, |root, cx| root.read_failed_media_again(cx));
         redraw(&root, cx);
         assert!(drawn(cx, "sent-video 0:03"));
@@ -1799,19 +1908,9 @@ mod window {
         });
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
+        among_messages(&root, cx, "/repo/a.webm", 80);
         root.update(cx, |root, cx| {
-            let detail = root.detail_mut().expect("the session is open");
-            let sent = json!({"files": [{"path": "/repo/a.webm", "kind": "video"}]});
-            let blocks = (0..80)
-                .map(|i| json!({"type": "text", "text": format!("{i}")}))
-                .chain([json!({"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": sent})]);
-            detail.transcript.entries = blocks
-                .enumerate()
-                .map(|(i, block)| json!({"uuid": format!("t{i}"), "role": "assistant", "blocks": [block]}))
-                .map(|entry| serde_json::from_value(entry).expect("an entry"))
-                .collect();
-            detail.transcript.revision += 1;
-            detail.scroll_to_bottom();
+            root.detail_mut().unwrap().scroll_to_bottom();
             root.fetch_media(cx);
         });
         redraw(&root, cx);
@@ -1821,6 +1920,75 @@ mod window {
         assert!(drawn(cx, "sent-video"));
         let end = to_end(&root, cx);
         assert!(end < 2., "{end}");
+    }
+
+    #[test]
+    fn what_is_read_near_the_end_of_a_conversation_stays_as_a_video_is_read() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        among_messages(&root, cx, "/repo/a.webm", 0);
+        let all = root.update(cx, |root, _| root.detail_mut().unwrap().scroll.max_offset().y);
+        scrolled(&root, cx, f32::from(all) - 60.);
+        root.update(cx, |root, cx| root.fetch_media(cx));
+        redraw(&root, cx);
+        assert!(drawn(cx, "sent-video 0:03"));
+        let end = to_end(&root, cx);
+        assert!((58.0..62.).contains(&end), "{end}");
+    }
+
+    // The video is above what is seen as it starts, and is no more a picture then: it goes to the end, or to a message
+    // above the video.
+    #[test]
+    fn the_conversation_glides_on_as_a_video_in_it_takes_less_room() {
+        for (place, message) in [(0, None), (10, Some(4))] {
+            let hub = hub("a.mp4", vec![1; 100], 100);
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, no_text);
+            among_messages(&root, cx, "/repo/a.mp4", place);
+            scrolled(&root, cx, 1500.);
+            assert!(to_end(&root, cx) > 300.);
+            root.update(cx, |root, cx| root.fetch_media(cx));
+            assert!(drawn(cx, "sent-video"));
+            let glide = |cx: &mut VisualTestContext, reduced: bool| {
+                root.update(cx, |root, cx| {
+                    let now = cx.background_executor().now();
+                    let detail = root.detail_mut().expect("the session is open");
+                    match message {
+                        Some(row) => detail.scroll_to_sent(row, now, reduced),
+                        None => detail.glide_to_end(now, reduced),
+                    }
+                });
+                redraw(&root, cx);
+            };
+            glide(cx, false);
+            assert!(!drawn(cx, "sent-video"));
+            cx.executor().advance_clock(Duration::from_secs(1));
+            redraw(&root, cx);
+            let glided = to_end(&root, cx);
+            // At once, it is where it is to be.
+            glide(cx, true);
+            let there = to_end(&root, cx);
+            assert!((glided - there).abs() < 2., "{message:?}: {glided}, not {there}");
+        }
+    }
+
+    // Another is being read as it is connected again.
+    #[test]
+    fn a_video_that_failed_is_shown_as_it_waits_to_be_read_again() {
+        let hub = Server::start(|_| Reply {
+            status: 502,
+            headers: Vec::new(),
+            body: Vec::new(),
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        video_sent(&root, cx, "/repo/a.webm", false);
+        assert!(drawn(cx, "sent-file-chip"));
+        comes(&root, cx, "b", "/repo/b.webm");
+        assert!(drawn(cx, "sent-video") && drawn(cx, "sent-file-chip"));
+        root.update(cx, |root, cx| root.read_failed_media_again(cx));
+        assert!(!drawn(cx, "sent-file-chip"));
     }
 
     #[test]
@@ -1940,7 +2108,7 @@ mod window {
         });
         press_line(&root, cx, 0.9);
         assert!(!drawn(cx, "file-viewer-video-waits"));
-        cx.executor().advance_clock(SLOW);
+        cx.executor().advance_clock(SLOW + TICK);
         cx.run_until_parked();
         assert!(drawn(cx, "file-viewer-video-waits"));
         root.update(cx, |root, cx| {
@@ -1997,7 +2165,20 @@ mod window {
         redraw(&root, cx);
         assert!(wide(cx) < 160, "{} wide", wide(cx));
         let coarse = root.update(cx, |root, _| root.viewed_video().unwrap().shown.clone().unwrap());
+        // What reads it is at work on something else for a while.
+        root.update(cx, |root, _| {
+            root.viewed_video().unwrap().working = Some(Task::ready(()));
+        });
         cx.simulate_resize(size(px(1400.), px(900.)));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-video-waits"));
+        cx.executor().advance_clock(SLOW + TICK);
+        cx.run_until_parked();
+        assert!(drawn(cx, "file-viewer-video-waits"));
+        root.update(cx, |root, cx| {
+            root.viewed_video().unwrap().working = None;
+            root.go_on_with_viewed_video(cx);
+        });
         redraw(&root, cx);
         assert_eq!(wide(cx), 160);
         assert_eq!(shown(&root, cx), "blue", "where it was");
