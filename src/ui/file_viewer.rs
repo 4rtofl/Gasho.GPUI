@@ -35,6 +35,7 @@ use gasho_gpui::file_text::{format_bytes, is_markdown};
 use gasho_gpui::http::block_on;
 use gasho_gpui::hub;
 use gasho_gpui::image_view::is_previewed_image;
+use gasho_gpui::state::TranscriptBlock;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, KeyDownEvent, MouseDownEvent, MouseUpEvent, Pixels, Rgba,
     SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
@@ -318,6 +319,16 @@ pub(super) fn takes_full_screen(detail: &Detail) -> bool {
 /// The videos of the conversation that could not be read, gasho-hub or the working server being away, are read again.
 pub(super) fn forget_failed_covers(detail: &mut Detail) {
     detail.file_viewing.covers.forget_failed();
+}
+
+/// Those read already of the videos `block` sends.
+pub(super) fn read_videos<'a>(detail: &'a Detail, block: &'a TranscriptBlock) -> impl Iterator<Item = &'a str> {
+    detail.file_viewing.covers.asked_for(block)
+}
+
+/// The video at `path` was sent again, perhaps changed.
+pub(super) fn forget_cover(detail: &mut Detail, path: &str) {
+    detail.file_viewing.covers.forget(path);
 }
 
 impl Root {

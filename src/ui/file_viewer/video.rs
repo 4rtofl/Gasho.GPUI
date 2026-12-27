@@ -802,12 +802,13 @@ impl Root {
         self.redraw_overlays(cx);
     }
 
-    /// The mouse is pressed in the window, before anything takes it: the second press of a double click on the button of
-    /// the full screen does nothing to what came where the button was ([`TWICE`]).
+    /// The mouse is pressed in the window, before anything takes it: the presses that go on from one on the button of the
+    /// full screen, as the second of a double click, do nothing to what came where the button was ([`TWICE`]).
     pub(super) fn button_around_viewed_video(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        let turned = self.viewed_video().and_then(|pane| pane.turned);
-        if turned.is_some_and(|turned| now.duration_since(turned) < TWICE) {
+        let turned = self.viewed_video().and_then(|pane| pane.turned.as_mut());
+        if let Some(turned) = turned.filter(|turned| now.duration_since(**turned) < TWICE) {
+            *turned = now;
             cx.stop_propagation();
         }
     }

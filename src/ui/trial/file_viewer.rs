@@ -4,6 +4,7 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
+use gasho_gpui::state::TranscriptBlock;
 use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, Size, Window};
 
 use super::super::tab_stops::Stop;
@@ -62,7 +63,7 @@ pub(in crate::ui) fn leave_full_screen(root: &mut Root, cx: &mut Context<Root>) 
 
 /// Whether a video of the Viewer takes the whole screen, over the window's own buttons too.
 pub(in crate::ui) fn takes_full_screen(root: &Root) -> bool {
-    root.detail_ref().is_some_and(viewer::takes_full_screen)
+    root.viewer_shown() && root.detail_ref().is_some_and(viewer::takes_full_screen)
 }
 
 /// The first pictures of the videos Claude sent (4rtofl/Gasho.Epic#1268) are read with the images it sent…
@@ -73,6 +74,15 @@ pub(in crate::ui) fn read_covers(root: &mut Root, cx: &mut Context<Root>) {
 /// …those that could not be, once more after this…
 pub(in crate::ui) fn forget_failed_covers(detail: &mut Detail) {
     viewer::forget_failed_covers(detail);
+}
+
+/// …those read already of what `block` sends, again as Claude sends them again…
+pub(in crate::ui) fn read_videos<'a>(detail: &'a Detail, block: &'a TranscriptBlock) -> impl Iterator<Item = &'a str> {
+    viewer::read_videos(detail, block)
+}
+
+pub(in crate::ui) fn forget_cover(detail: &mut Detail, path: &str) {
+    viewer::forget_cover(detail, path);
 }
 
 /// …and open them in the Viewer from the conversation, `height` high in it: none of a video that is not played, which is

@@ -19,8 +19,8 @@ use super::SOUND_PART;
 /// How long before a part gone to it is decoded from, in seconds: a packet needs some of what is in the one before.
 pub(super) const LEAD: f64 = 0.1;
 /// How far, in seconds, a packet may be told from the end of the one before and go on from it: what it is kept in
-/// rounds the times.
-const GOES_ON: f64 = 0.02;
+/// rounds the times, and what wrote it may tell one as late as the next, of 1024 frames in most sounds.
+const GOES_ON: f64 = 0.03;
 const OPUS_RATE: u32 = 48_000;
 
 /// Why the sound `what` is not played.
@@ -211,12 +211,12 @@ impl Voice {
             self.before.clear();
             self.codecs.iter_mut().flatten().for_each(Codec::reset);
         }
-        let mut frames = self.decode(&packet);
         let told = self.frame(packet.at);
         let near = (GOES_ON * f64::from(self.rate)) as u64;
         let from = (self.follows)
             .filter(|follows| follows.abs_diff(told) <= near)
             .unwrap_or(told);
+        let mut frames = self.decode(&packet, from);
         // One that is broken leaves a silence as long as it is told to be by the next.
         self.follows = (!frames.is_empty()).then(|| from + frames.len() as i64);
         let [start, end] =
@@ -227,8 +227,8 @@ impl Voice {
         Some((from + before as i64, frames))
     }
 
-    /// What `packet` is decoded to, at the rate of the sound.
-    fn decode(&mut self, packet: &Packet) -> Vec<[f32; 2]> {
+    /// What `packet` is decoded to, at the rate of the sound, to start at the frame `from`.
+    fn decode(&mut self, packet: &Packet, from: i64) -> Vec<[f32; 2]> {
         let way = packet.way.min(self.codecs.len() - 1);
         let Some(codec) = &mut self.codecs[way] else {
             return Vec::new();
@@ -243,11 +243,13 @@ impl Voice {
         if codec.rate == self.rate || frames.is_empty() {
             return frames;
         }
-        let end = packet.at + frames.len() as f64 / f64::from(codec.rate);
+        let length = frames.len() as f64 / f64::from(codec.rate);
         let last = frames[frames.len().saturating_sub(BEFORE)..].to_vec();
         let before = std::mem::replace(&mut self.before, last);
-        // As many as there are from when it starts to when it ends, for none to be missing or too many in the long run.
-        let count = self.frame(end) - self.frame(packet.at);
-        stretched(&before, &frames, count.max(1) as usize)
+        // As many as it lasts: one more or one less is by when it is told to end, for these not to add up.
+        let lasts = length * f64::from(self.rate);
+        let count = (self.frame(packet.at + length) - from) as f64;
+        let count = count.clamp(lasts.floor(), lasts.ceil()).max(1.);
+        stretched(&before, &frames, count as usize)
     }
 }

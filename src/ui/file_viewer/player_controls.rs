@@ -55,7 +55,7 @@ pub(super) struct Played {
 }
 
 /// 「1:05」, and 「1:02:05」 from an hour on.
-pub(super) fn clock(seconds: f64) -> String {
+fn clock(seconds: f64) -> String {
     let seconds = seconds as u64;
     let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if hours > 0 {
@@ -65,17 +65,19 @@ pub(super) fn clock(seconds: f64) -> String {
     }
 }
 
-/// Where what is played is, and how long it is: one of less than a second in tenths of it, of which it has one at least.
+/// Where what is played is, and how long it is.
 fn time(at: f64, length: f64) -> String {
-    let told = |seconds: f64| {
-        if length < 1. {
-            let least = u64::from(seconds >= length);
-            format!("0:00.{}", ((seconds * 10.) as u64).max(least))
-        } else {
-            clock(seconds)
-        }
-    };
-    format!("{} / {}", told(at), told(length))
+    format!("{} / {}", told(at, length), told(length, length))
+}
+
+/// `seconds` of what is `length` long: of one of less than a second in tenths of it, of which it has one at least.
+pub(super) fn told(seconds: f64, length: f64) -> String {
+    if length < 1. {
+        let least = u64::from(seconds >= length);
+        format!("0:00.{}", ((seconds * 10.) as u64).max(least))
+    } else {
+        clock(seconds)
+    }
 }
 
 /// The row of the controls, each of which the keys come to by `stops`. A press of the mouse on a button leaves the keys

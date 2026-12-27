@@ -4,6 +4,7 @@
 
 //! No file-viewer: in Gasho, and in Gasho Canary on the web, where the app can start no process to read a file with.
 
+use gasho_gpui::state::TranscriptBlock;
 use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, Size, Window};
 
 use super::super::tab_stops::Stop;
@@ -48,6 +49,12 @@ pub(in crate::ui) fn takes_full_screen(_: &Root) -> bool {
 pub(in crate::ui) fn read_covers(_: &mut Root, _: &mut Context<Root>) {}
 
 pub(in crate::ui) fn forget_failed_covers(_: &mut Detail) {}
+
+pub(in crate::ui) fn read_videos<'a>(_: &'a Detail, _: &'a TranscriptBlock) -> impl Iterator<Item = &'a str> {
+    std::iter::empty()
+}
+
+pub(in crate::ui) fn forget_cover(_: &mut Detail, _path: &str) {}
 
 pub(in crate::ui) fn video_card(
     _: &Detail,

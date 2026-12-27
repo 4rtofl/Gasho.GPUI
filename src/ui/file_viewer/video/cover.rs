@@ -20,7 +20,7 @@ use super::super::super::tab_stops::{BUTTON_KEYS, act};
 use super::super::super::theme::{RADIUS_LG, TwText, border};
 use super::super::super::{Detail, Root, Screen, tooltip};
 use super::super::formats::Format;
-use super::super::player_controls::clock;
+use super::super::player_controls::told;
 use super::Opening;
 use super::reading::{Picture, Why};
 
@@ -28,6 +28,8 @@ use super::reading::{Picture, Why};
 const WITHIN: (u32, u32) = (960, 540);
 /// The width over the height of a video not read yet.
 const WIDE: f32 = 16. / 9.;
+/// The room what is drawn over a picture takes: its sign and how long it is.
+const ROOM: f32 = 72.;
 
 /// The videos of the open session's conversation, by where they are on the working server.
 #[derive(Default)]
@@ -35,7 +37,8 @@ pub(in crate::ui) struct Covers {
     covers: HashMap<String, Cover>,
     /// Those to be read, the last first: the conversation is at its end.
     waiting: Vec<String>,
-    reading: Option<Task<()>>,
+    /// The one being read.
+    reading: Option<(String, Task<()>)>,
     /// Set as the session closes, to stop what reads them; it also tells these from another session's.
     stop: Arc<AtomicBool>,
 }
@@ -63,6 +66,20 @@ impl Covers {
     /// Those that could not be read because gasho-hub or the working server was away are read again, once asked for.
     pub(in crate::ui) fn forget_failed(&mut self) {
         self.covers.retain(|_, cover| !matches!(cover, Cover::Failed));
+    }
+
+    /// Those asked for already of the videos `block` sends.
+    pub(in crate::ui) fn asked_for<'a>(&'a self, block: &'a TranscriptBlock) -> impl Iterator<Item = &'a str> {
+        shown_videos(block).filter(move |path| self.covers.contains_key(*path))
+    }
+
+    /// The video at `path` was sent again, perhaps changed: it is to be read as it is now.
+    pub(in crate::ui) fn forget(&mut self, path: &str) {
+        self.covers.remove(path);
+        self.waiting.retain(|waiting| waiting != path);
+        if (self.reading.as_ref()).is_some_and(|(reading, _)| reading == path) {
+            self.reading = None;
+        }
     }
 }
 
@@ -120,6 +137,7 @@ impl Root {
             self.cover_read(&stop, &path, Cover::Failed, cx);
             return;
         };
+        let read = path.clone();
         let reading = cx.spawn(async move |this, cx| {
             let asked = remote.clone();
             let size = (cx.background_executor()).spawn(async move { asked.size() }).await;
@@ -144,7 +162,7 @@ impl Root {
                 .ok();
         });
         if let Some(covers) = self.covers() {
-            covers.reading = Some(reading);
+            covers.reading = Some((read, reading));
         }
     }
 
@@ -189,7 +207,7 @@ pub(in crate::ui) fn card(
 ) -> Option<AnyElement> {
     let read = match detail.file_viewing.covers.covers.get(path)? {
         Cover::Reading => None,
-        Cover::Read { picture, length } => Some((picture.image.clone(), clock(*length))),
+        Cover::Read { picture, length } => Some((picture.image.clone(), told(*length, *length))),
         Cover::Refused | Cover::Failed => return None,
     };
     let wide = read.as_ref().map_or(WIDE, |(image, _)| {
@@ -209,7 +227,7 @@ pub(in crate::ui) fn card(
         .tooltip(tooltip::text(format!("{name}（押すと再生）")))
         .relative()
         .h(px(height))
-        .w(px(height * wide))
+        .w(px((height * wide).max(ROOM)))
         .max_w_full()
         .rounded(px(RADIUS_LG))
         .overflow_hidden()

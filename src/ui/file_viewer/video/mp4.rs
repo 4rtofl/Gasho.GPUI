@@ -62,11 +62,12 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     let length = (packets.iter()).fold(pictures.ends(), |length, packets| length.max(packets.ends()));
     let voice = (sound.zip(packets)).map(|(sound, packets)| voice(sound, &mp4, packets, length));
     if pictures.in_several_ways() {
-        decoder = Box::new(Several {
-            ways: ways(track, &mp4, file),
-            way: 0,
-            decoder,
-        });
+        let ways = ways(track, &mp4, file);
+        // Said now, and not once it comes to those that cannot be decoded.
+        for way in &ways {
+            self::decoder(way)?;
+        }
+        decoder = Box::new(Several { ways, way: 0, decoder });
     }
     let parts = pictures.parts.clone();
     Ok(Movie {
