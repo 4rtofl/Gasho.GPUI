@@ -319,7 +319,9 @@ impl Root {
             saved: None,
             _reading: reading,
         });
-        // They are drawn over the Viewer: the usage details, the bubble, and the card of a number, open or about to be.
+        // They are drawn over the Viewer: the sidebar of a narrow window, the usage details, the bubble, and the card of
+        // a number, open or about to be.
+        self.close_drawer(cx);
         self.close_popover(cx);
         self.close_bubble(cx);
         rich_text::close_card(cx);

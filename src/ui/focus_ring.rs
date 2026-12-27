@@ -58,12 +58,17 @@ pub(super) const REPEATS_UNSAID: bool = cfg!(any(target_os = "linux", target_os 
 /// X11 says of a key held down that it was let go, and that it went down again, at the same time. gpui drops the first
 /// where it reads both together; else the second comes well within this, sooner than a person presses a key twice.
 pub(super) const GONE_AFTER: Duration = Duration::from_millis(30);
+/// Sooner than this after it went down, X11 has no key come again. One let go of and down again by then was pressed
+/// twice, though the window is told of both at once, as after a frame that took long to draw.
+const REPEATS_FROM: Duration = Duration::from_millis(150);
 
 /// The key pressed last in the window, until it is let go of, a button of the pointer is pressed or the keys go to
 /// another window, and whether the window was last told of it as it was only kept down.
 #[derive(Default)]
 struct Down {
     key: Option<Keystroke>,
+    /// When it was pressed.
+    since: Option<Instant>,
     /// When it was said to be let go of, which it is unless it goes down again at once ([`GONE_AFTER`]).
     going: Option<Instant>,
     kept: bool,
@@ -101,19 +106,24 @@ pub(super) fn watch_input<E: InteractiveElement>(root: E) -> E {
             let (key, with_command) = (&event.keystroke, event.keystroke.modifiers.platform);
             let now = cx.background_executor().now();
             let down = cx.default_global::<Down>();
-            let gone = (down.going.take()).is_some_and(|at| now.saturating_duration_since(at) >= GONE_AFTER);
+            let passed = |since: Instant| now.saturating_duration_since(since);
+            let repeats = down.since.is_some_and(|since| passed(since) >= REPEATS_FROM);
+            let gone = (down.going.take()).is_some_and(|going| !repeats || passed(going) >= GONE_AFTER);
             // `is_held` is never set on X11, nor of Esc on macOS, which sets it of a key pressed with ⌘.
             down.kept = event.is_held || (!with_command && !gone && down.key.as_ref() == Some(key));
             down.key = Some(key.clone());
-            if !kept_down(cx) {
+            if !down.kept {
+                down.since = Some(now);
                 acted(cx);
             }
         })
         .capture_key_up(|event, _, cx| {
             let now = cx.background_executor().now();
+            // Wayland's are said to be held down.
+            let repeats_unsaid = REPEATS_UNSAID && cx.compositor_name() != "Wayland";
             let down = cx.default_global::<Down>();
             if down.key.as_ref().is_some_and(|key| key.key == event.keystroke.key) {
-                if REPEATS_UNSAID {
+                if repeats_unsaid {
                     down.going = Some(now);
                 } else {
                     down.key = None;
