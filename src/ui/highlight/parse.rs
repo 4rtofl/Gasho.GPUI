@@ -155,20 +155,10 @@ static NAMES: LazyLock<[Scope; 3]> = LazyLock::new(|| {
 static YAML_COLON: LazyLock<Scope> =
     LazyLock::new(|| Scope::new("punctuation.separator.key-value.mapping.yaml").expect("a scope's name"));
 
-/// The scopes of the head of a function of Swift's, and of what it returns. Its syntax ends them with the function's
-/// body alone, and one in a protocol has none: they go on over what comes after it, comments too, in no color. That is
-/// read from a start of its own.
-static SWIFT_HEAD: LazyLock<[Scope; 3]> = LazyLock::new(|| {
-    [
-        "source.swift",
-        "meta.function-declaration.swift",
-        "meta.function-result.swift",
-    ]
-    .map(|name| Scope::new(name).expect("a scope's name"))
-});
-
-/// What a line that goes on with the head of a function of Swift's starts with.
-const SWIFT_HEAD_GOES_ON: [&str; 6] = ["->", "async", "rethrows", "throws", "where", "{"];
+/// What Swift's syntax reads the head of a function in, from its `func` on to the end of its body. It knows no string and
+/// no comment there, and a function in a protocol has no body to end it.
+static SWIFT_FUNCTION: LazyLock<Scope> =
+    LazyLock::new(|| Scope::new("meta.function-declaration.swift").expect("a scope's name"));
 
 /// What `text` is, in the scopes `scopes`, the outermost first.
 fn kind_of(scopes: &[Scope], text: &str) -> Option<Kind> {
@@ -328,14 +318,17 @@ impl Language {
 struct Reader {
     state: ParseState,
     scopes: ScopeStack,
+    is_swift: bool,
 }
 
 impl Reader {
     /// Reads `text` from its start; none for a language not known.
     fn new(language: &Language, text: &str) -> Option<Self> {
+        let syntax = language.syntax(text)?;
         Some(Self {
-            state: ParseState::new(language.syntax(text)?),
+            state: ParseState::new(syntax),
             scopes: ScopeStack::new(),
+            is_swift: syntax.name == "Swift",
         })
     }
 
@@ -345,41 +338,40 @@ impl Reader {
         if line.len() > LONGEST_LINE {
             return Some(());
         }
-        let start = line.trim_start();
-        if self.is_in_swift_head() && !SWIFT_HEAD_GOES_ON.iter().any(|word| start.starts_with(word)) {
-            *self = Self::of_swift()?;
-        }
-        let comment = (line.match_indices('/').map(|(at, _)| at))
-            .find(|at| line[at + 1..].starts_with(['/', '*']))
-            .filter(|at| !line[..*at].trim_start().is_empty());
-        if let Some(comment) = comment
-            && (self.scopes.as_slice().first()).is_none_or(|scope| *scope == SWIFT_HEAD[0])
-        {
-            let (mut head, mut of_head) = (self.clone(), Vec::new());
-            let is_read = head.read_part(&line[..comment], at, &mut of_head).is_some();
-            if is_read && head.is_in_swift_head() {
-                *self = Self::of_swift()?;
-                pieces.extend(of_head);
-                return self.read_part(&line[comment..], at + comment, pieces);
-            }
+        // The syntaxes tell the end of a line by `\n` alone, and a Markdown file's code can have `\r\n`.
+        let in_lf = line.strip_suffix("\r\n").map(|line| format!("{line}\n"));
+        let (mut line, mut at) = (in_lf.as_deref().unwrap_or(line), at);
+        while let Some((word, name)) = self.swift_function(line) {
+            self.read_part(&line[..word.start], at, pieces)?;
+            let end = name.end;
+            pieces.extend(
+                [(word, Kind::Keyword), (name, Kind::Function)].map(|(range, kind)| Piece {
+                    start: (at + range.start) as u32,
+                    end: (at + range.end) as u32,
+                    kind,
+                }),
+            );
+            (line, at) = (&line[end..], at + end);
         }
         self.read_part(line, at, pieces)
     }
 
-    fn of_swift() -> Option<Self> {
-        Self::new(&Language::Named("swift".to_owned()), "")
-    }
-
-    fn is_in_swift_head(&self) -> bool {
-        let scopes = self.scopes.as_slice();
-        scopes.len() > 1 && SWIFT_HEAD.starts_with(scopes)
+    /// The `func` and the name of the first function of Swift's in `line`. What comes after them is read as what is
+    /// around the function is, not as its head ([`SWIFT_FUNCTION`]).
+    fn swift_function(&self, line: &str) -> Option<(Range<usize>, Range<usize>)> {
+        if !self.is_swift || !line.contains("func") {
+            return None;
+        }
+        let changes = self.state.clone().parse_line(line, &SYNTAXES).ok()?;
+        let head = (changes.iter()).position(|(_, change)| *change == ScopeStackOp::Push(*SWIFT_FUNCTION))?;
+        let &[(word, _), (word_end, _), (name, _), (name_end, _), ..] = changes.get(head + 1..)? else {
+            return None;
+        };
+        Some((word..word_end, name..name_end))
     }
 
     /// Reads `line`, or a part of one, as its syntax alone tells.
     fn read_part(&mut self, line: &str, at: usize, pieces: &mut Vec<Piece>) -> Option<()> {
-        // The syntaxes tell the end of a line by `\n` alone, and a Markdown file's code can have `\r\n`.
-        let in_lf = line.strip_suffix("\r\n").map(|line| format!("{line}\n"));
-        let line = in_lf.as_deref().unwrap_or(line);
         let changes = self.state.parse_line(line, &SYNTAXES).ok()?;
         let first = pieces.len();
         let end = line.trim_end_matches('\n').len();
