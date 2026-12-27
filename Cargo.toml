@@ -180,8 +180,10 @@ rev = "ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e"
 
 # rpptx's `oxml-layout` 0.16.0 asks for `icu_segmenter` "=2.3.0", which no version of the ICU crates that `icu_normalizer`
 # 2.4 above asks for goes with. This is that crate as crates.io has it but for that line of its Cargo.toml ("2.3"), its
-# fonts/*.ttf, which only its own tests read, and a `match` on `fontdb::Source` in its src/font.rs, which does not compile
-# without its `system-fonts` once `fontdb` above has "memmap". To be taken out once a version of it needs neither change.
+# fonts/*.ttf, which only its own tests read, and two places of its src/font.rs: a `match` on `fontdb::Source`, which does
+# not compile without its `system-fonts` once `fontdb` above has "memmap", and `face_style_adjustment`, which left the text
+# in a variable font at the font's own weight, the thinnest of Noto Sans JP. To be taken out once a version of it needs
+# none of these changes (docs/development.md).
 [patch.crates-io.oxml-layout]
 path = "vendor/oxml-layout"
 

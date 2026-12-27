@@ -1281,6 +1281,13 @@ fn face_style_adjustment(
             None => face.is_bold() || face.weight().to_number() >= 700,
         }
     } else {
+        // The default of a variable font may be its thinnest, not its regular.
+        // An axis without 400 is on a scale of its own.
+        if let Some(weight) = axis(b"wght")
+            .filter(|axis| axis.min_value <= 400.0 && axis.max_value >= 400.0)
+        {
+            select(*b"wght", weight, 400.0);
+        }
         false
     };
     let mut genuine_italic = face.style() != ttf_parser::Style::Normal;
