@@ -1305,6 +1305,30 @@ mod window {
         assert!(!drawn(cx, "file-viewer"), "Esc closes the Viewer");
     }
 
+    // Space, to go on in the text, presses the button that has the focus back: it is seen to have it, as is a control of
+    // the session with nothing open over it.
+    #[test]
+    fn the_palette_closed_by_the_mouse_over_the_viewer_gives_a_button_the_keys_back_with_its_ring() {
+        let mut app = TestAppContext::single();
+        let (_hub, root, cx) = text_open(&mut app, "notes.txt", "一行");
+        cx.update(|window, _| window.activate_window());
+        settle(&root, cx);
+        tab(&root, cx, false);
+        cx.simulate_keystrokes("ctrl-k");
+        settle(&root, cx);
+        let palette = cx.debug_bounds("palette").expect("the palette is open");
+        let beside = point(palette.left() - px(20.), palette.center().y);
+        cx.simulate_click(beside, Modifiers::none());
+        settle(&root, cx);
+        assert!(root.read_with(cx, |root, _| root.palette.is_none()));
+        assert_eq!(at(&root, cx), "viewer:close");
+        let ringed = cx.update(|window, cx| {
+            let focus = window.focused(cx).expect("the button has the focus");
+            focus_visible(&focus, window, cx)
+        });
+        assert!(ringed);
+    }
+
     // Condition 3.
     #[test]
     fn a_program_is_only_saved() {
@@ -2169,6 +2193,32 @@ mod window {
         press_on(&root, cx, "file-viewer-entry inside", 2);
         assert!(drawn(cx, "file-viewer-entry a.txt"));
         press_on(&root, cx, "file-viewer-entry a.txt", 1);
+        assert!(drawn(cx, "file-viewer-text"));
+    }
+
+    // A row of its list is under the pointer by the second of the clicks.
+    #[test]
+    fn a_double_click_begun_before_an_archive_is_read_presses_nothing_of_it() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = archive_open(&mut app, &hub);
+        let row = (cx.debug_bounds("file-viewer-entry notes.txt")).expect("the row is drawn");
+        let show = |cx: &mut VisualTestContext, stage: Stage| {
+            let before = root.update(cx, |root, _| {
+                let viewer = root.detail_mut().unwrap().file_viewing.open.as_mut().unwrap();
+                std::mem::replace(&mut viewer.stage, stage)
+            });
+            redraw(&root, cx);
+            before
+        };
+        let list = show(cx, Stage::Reading);
+        assert!(!drawn(cx, "file-viewer-archive"));
+        press(&root, cx, row.center(), 1);
+        show(cx, list);
+        press(&root, cx, row.center(), 2);
+        assert!(drawn(cx, "file-viewer-archive"));
+        // One that begins on the list opens the file.
+        press(&root, cx, row.center(), 1);
         assert!(drawn(cx, "file-viewer-text"));
     }
 

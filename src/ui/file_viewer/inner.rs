@@ -24,7 +24,7 @@ use image::{AnimationDecoder, ImageDecoder, ImageReader, Limits};
 
 use super::super::attached_image::AttachedViewer;
 use super::super::tab_stops::Stops;
-use super::super::{Detail, MediaEntry, Root, decoded};
+use super::super::{Detail, MediaEntry, Root};
 use super::formats::Format;
 use super::local::local_name;
 use super::reader::{self, Failure, Untaken};
@@ -109,11 +109,14 @@ fn read_image(
     if mime == "image/gif" {
         return gif(&bytes).ok_or(NO_IMAGE);
     }
-    match decoded(key, mime, bytes, svg_renderer).1 {
-        MediaEntry::Loaded(image) => Ok(image),
-        MediaEntry::Unsupported(_) => Err(NOT_SHOWN),
-        _ => Err(NO_IMAGE),
-    }
+    // Not as the images of the conversation are (`decoded`), which nobody asked for one by one: a photo of 100 million
+    // pixels is too large there, and would be said to be broken here.
+    let format = ImageFormat::from_mime_type(mime).ok_or(NOT_SHOWN)?;
+    let image = gpui::Image::from_bytes(format, bytes).to_image_data(svg_renderer);
+    image.map_err(|error| {
+        eprintln!("画像をデコードできませんでした（{key}）: {error}");
+        NO_IMAGE
+    })
 }
 
 /// The type of an image by how it begins, or `named`: one saved from a page, or by a phone, often has the extension of
@@ -334,7 +337,11 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
-    use super::{gif, is_large_image};
+    use std::sync::Arc;
+
+    use gpui::SvgRenderer;
+
+    use super::{gif, is_large_image, read_image};
 
     /// A picture of one pixel, of the first of the colors, in a GIF.
     const PICTURE: &[u8] = b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0";
@@ -360,7 +367,7 @@ mod tests {
             (262, if samples == 4 { 5 } else { 2 }),
             (273, 8),
             (277, samples),
-            (279, 1),
+            (279, samples),
         ];
         let long = |number: usize| {
             let bytes = (number as u64).to_le_bytes();
@@ -401,6 +408,23 @@ mod tests {
                 "{side} {samples} {big}"
             );
         }
+    }
+
+    // The images of the conversation leave it out, as they do one of more than 256 MiB, which is shown here too.
+    #[test]
+    fn a_big_tiff_is_shown() {
+        let image = read_image(
+            "a.zip/scan.tif",
+            "image/tiff",
+            tiff(1, 3, true),
+            SvgRenderer::new(Arc::new(())),
+        );
+        // Its one pixel is what is 8 bytes into it: where its directory is.
+        assert_eq!(
+            image.expect("it is read").as_bytes(0),
+            Some(&[0, 0, 16, 255][..]),
+            "blue comes first in gpui"
+        );
     }
 
     // Each frame is kept as large as the whole picture: 100 of 2000 x 2000 are 1.6 GB, of a file of 2 KB.
