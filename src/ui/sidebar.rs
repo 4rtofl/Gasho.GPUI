@@ -16,6 +16,9 @@ use std::sync::Arc;
 use egpui::motion::{Easing, Tween as SidebarTween};
 use egpui::{Sidebar, SidebarLook, SidebarRow, SidebarSection, SidebarTrigger};
 use gasho_gpui::i18n;
+use gasho_gpui::sidebar_ui_state::{
+    FAILED, RowMark, filter_label, list_title, row_badge, row_description, row_mark, row_tip,
+};
 use gasho_gpui::worktree::grouping::{Group, Grouping};
 use gasho_gpui::worktree::{RepoChoice, Row, WorktreeEntry, WorktreeStatus};
 use std::time::Duration;
@@ -144,17 +147,7 @@ fn plugins_badge(live: &Live) -> Option<String> {
 impl List<'_> {
     /// The worktrees' title: with the repositories it is narrowed to, in the menu's order.
     fn title(&self) -> String {
-        let narrowed: Vec<&str> = self
-            .repos
-            .iter()
-            .filter(|c| self.narrowed.contains(&c.key))
-            .map(|c| c.name.as_str())
-            .collect();
-        if narrowed.is_empty() {
-            i18n::text("sidebar-worktrees").into()
-        } else {
-            i18n::text_with("sidebar-worktrees-of", [("repos", i18n::listed(narrowed).into())])
-        }
+        list_title(self.repos, self.narrowed)
     }
 }
 
@@ -535,7 +528,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             // Bright while the list is narrowed or grouped, as gasho-web's.
             .child(filter::button(
                 !list.narrowed.is_empty() || list.grouping != Grouping::Flat,
-                filter::label(list.repos, list.narrowed, list.grouping),
+                filter_label(list.repos, list.narrowed, list.grouping),
                 filter,
                 &state.stops.stop("repo-filter", cx),
                 cx,
@@ -1299,9 +1292,6 @@ fn count(label: impl Into<SharedString>) -> AnyElement {
     tinted_count(label, SECONDARY(), NEUTRAL_300())
 }
 
-/// What a row's badge says of a session an error stopped.
-const FAILED: &str = "sidebar-state-failed";
-
 /// [`row_badge`]'s words, on red where they are of an error.
 fn row_count(badge: Cow<'static, str>) -> AnyElement {
     if badge == i18n::text(FAILED) {
@@ -1373,20 +1363,14 @@ fn status_ping(status: WorktreeStatus) -> Ping {
 /// while one of its sessions has a notification not read yet (gasho-web's `worktreeDot`). With all its sessions at rest
 /// and one an error stopped, the mark of an error: the row's badge says so also beside a bell or another that works.
 pub(super) fn worktree_dot(entry: &WorktreeEntry, unread: &Unread) -> StatusDot {
-    if entry
-        .sessions
-        .iter()
-        .any(|s| unread.has(&entry.machine_id, &s.session_id))
-    {
-        return StatusDot::Bell;
-    }
-    let status = entry.status();
-    if status == WorktreeStatus::Idle && unread.stopped_in(entry) {
-        return StatusDot::Failed;
-    }
-    StatusDot::Dot {
-        color: status_color(status),
-        ping: status_ping(status),
+    let not_read = (entry.sessions.iter()).any(|s| unread.has(&entry.machine_id, &s.session_id));
+    match row_mark(entry, not_read, unread.stopped_in(entry)) {
+        RowMark::Bell => StatusDot::Bell,
+        RowMark::Failed => StatusDot::Failed,
+        RowMark::Status(status) => StatusDot::Dot {
+            color: status_color(status),
+            ping: status_ping(status),
+        },
     }
 }
 
@@ -1509,23 +1493,6 @@ struct RowStyle {
     fold: Option<FocusHandle>,
 }
 
-/// What a worktree's row tells at its right (gasho-web's `worktreeRow`): that it is removed in the background, that its
-/// working server is offline, that one of its sessions, or of those folded under it, waits for an answer, or that an
-/// error stopped one of its sessions (`failed`).
-fn row_badge(entry: &WorktreeEntry, hidden_waiting: bool, failed: bool, removing: bool) -> Option<Cow<'static, str>> {
-    if removing {
-        Some(i18n::text("sidebar-worktree-deleting"))
-    } else if !entry.connected {
-        Some(i18n::text("common-offline"))
-    } else if entry.waits() || hidden_waiting {
-        Some(i18n::text("sidebar-worktree-waiting"))
-    } else if failed {
-        Some(i18n::text(FAILED))
-    } else {
-        None
-    }
-}
-
 fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &Context<Root>) -> AnyElement {
     let collapsed = look.collapsed;
     let RowStyle {
@@ -1538,28 +1505,13 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
         fold: fold_focus,
         ..
     } = style;
-    let description = (grouping != Grouping::Repo)
-        .then(|| {
-            i18n::in_a_row(
-                [entry.repo.clone(), several.then(|| entry.machine_name.clone())]
-                    .into_iter()
-                    .flatten(),
-            )
-        })
-        .filter(|description| !description.is_empty());
+    let description = row_description(entry, grouping, several);
     let badge = row_badge(entry, row.hidden_waiting, failed, removing);
     let key = entry.key.clone();
     let (menu_key, held_key) = (key.clone(), key.clone());
     let id = SharedString::from(format!("worktree-{}", entry.key));
     // Folded, its name and its line; open, the branch of one that has a name (gasho-web's `worktreeOrigin`).
-    let tip = if collapsed {
-        Some(match &description {
-            Some(description) => i18n::in_a_row([entry.title(), description]),
-            None => entry.title().to_owned(),
-        })
-    } else {
-        entry.name.as_ref().map(|_| entry.origin())
-    };
+    let tip = row_tip(entry, description.as_deref(), collapsed);
     let button = item_row(look.row, id, tip.map(Into::into))
         .lit(look.lit)
         .py_1()
@@ -1740,6 +1692,26 @@ pub(super) mod tests {
     thread_local! {
         /// What egpui's tooltip said since [`said`] last asked, as [`Sidebar::tip_face`] drew it.
         pub(in crate::ui) static TIP_SAID: RefCell<Vec<String>> = RefCell::default();
+    }
+
+    impl Root {
+        fn sidebar_entries(&self, live: &Live, narrowed: &HashSet<String>, cx: &App) -> Arc<Vec<WorktreeEntry>> {
+            self.sidebar_input(live, cx).entries(narrowed)
+        }
+
+        fn sidebar_rows(
+            &self,
+            live: &Live,
+            entries: &[WorktreeEntry],
+            open: Option<&str>,
+            cx: &App,
+        ) -> (Vec<Row>, Vec<Group>) {
+            self.sidebar_input(live, cx).rows(entries, open)
+        }
+
+        fn has_order(&self, grouping: Grouping, cx: &App) -> bool {
+            self.sidebar_view.read(cx).dragged().has_order(grouping)
+        }
     }
 
     /// The paths of the rows of each category of the sidebar as it shows now, by the category's id.

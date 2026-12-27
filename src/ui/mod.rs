@@ -210,6 +210,7 @@ use gasho_gpui::plugin::{PluginAt, PluginInfo};
 use gasho_gpui::question::QuestionDraft;
 #[cfg(feature = "canary")]
 use gasho_gpui::question_bubbles::QuestionBubbles;
+use gasho_gpui::sidebar_ui_state::{HeldList, Placed, SidebarInput, SidebarUiState};
 use gasho_gpui::slash;
 use gasho_gpui::state::{
     ANTIGRAVITY, CLAUDE, CODEX, CatalogModel, ClientToHub, CommandResult, FEATURES, GashoNotification,
@@ -223,8 +224,8 @@ use gasho_gpui::transcript_group;
 use gasho_gpui::turns;
 use gasho_gpui::usage::{self, now_ms};
 use gasho_gpui::working::{self, Working};
-use gasho_gpui::worktree::grouping::{self, Group, Grouping};
-use gasho_gpui::worktree::{self, Row, WorktreeEntry};
+use gasho_gpui::worktree::grouping::Grouping;
+use gasho_gpui::worktree::{self, WorktreeEntry};
 use gasho_gpui::ws;
 #[cfg(all(test, target_os = "linux"))]
 use gasho_gpui_test_support as test_hub;
@@ -5555,13 +5556,6 @@ fn timed(working: Option<&Working>) -> bool {
     working.is_some_and(|work| work.started_at.is_some())
 }
 
-/// The key of the worktree whose page or session is open, when the sidebar lists it.
-fn open_worktree_key(live: &Live, entries: &[WorktreeEntry]) -> Option<String> {
-    route_worktree_key(live)
-        .flatten()
-        .filter(|key| entries.iter().any(|e| e.key == *key))
-}
-
 /// The key of the worktree whose page or session the route opens: `Some(None)` for a screen of no worktree, `None`
 /// for a session not known yet.
 fn route_worktree_key(live: &Live) -> Option<Option<String>> {
@@ -5687,7 +5681,7 @@ struct ListInputs {
     folded_groups: BTreeMap<Grouping, Vec<String>>,
     group_order: BTreeMap<Grouping, Vec<String>>,
     row_order: BTreeMap<Grouping, BTreeMap<String, Vec<String>>>,
-    held: Option<sidebar::sorting::Held>,
+    held: Option<HeldList>,
     /// [`session_tabs::unread_notified`]: with the machines, which of the palette's dots are bells.
     unread: Vec<(String, String)>,
     /// [`Machines::failures`]: with the machines, which of them have the mark of an error.
@@ -5804,14 +5798,17 @@ impl ListInputs {
 
 /// The sidebar's rows as it shows them, and the palette's commands once it is opened, kept by [`Root::lists`].
 struct Lists {
-    /// The repositories the list can be narrowed to, and the keys of those it is narrowed to.
-    repos: Vec<worktree::RepoChoice>,
-    narrowed: HashSet<String>,
-    entries: Arc<Vec<WorktreeEntry>>,
-    open: Option<String>,
-    rows: Vec<Row>,
-    groups: Vec<Group>,
+    sidebar: SidebarUiState,
     palette: OnceCell<Palette>,
+}
+
+/// What reads the rows need not know that they are kept with the palette.
+impl std::ops::Deref for Lists {
+    type Target = SidebarUiState;
+
+    fn deref(&self) -> &SidebarUiState {
+        &self.sidebar
+    }
 }
 
 /// The palette's commands, and the rows of them the last search shows.
@@ -5822,37 +5819,9 @@ struct Palette {
 }
 
 impl Lists {
-    /// The key of the worktree under (`step` 1) or over (-1) the open one, as the sidebar shows them; the first or the
-    /// last while none of them is open. None past the ends (gasho-web's `rowFrom`).
-    fn worktree_from(&self, step: isize) -> Option<&str> {
-        let keys: Vec<&str> = self
-            .rows
-            .iter()
-            .chain(self.groups.iter().flat_map(|group| &group.rows))
-            .map(|r| self.entries[r.index].key.as_str())
-            .collect();
-        let at = self.open.as_deref().and_then(|o| keys.iter().position(|k| *k == o));
-        match at {
-            Some(at) => at.checked_add_signed(step).and_then(|i| keys.get(i)).copied(),
-            None if step > 0 => keys.first().copied(),
-            None => keys.last().copied(),
-        }
-    }
-
     fn of(root: &Root, live: &Live, cx: &App) -> Self {
-        let all = live.machines.list.worktrees();
-        let repos = worktree::repo_choices(all);
-        let narrowed = worktree::narrowed(&repos, &root.sidebar_view.read(cx).repos);
-        let entries = root.sidebar_entries(live, &narrowed, cx);
-        let open = open_worktree_key(live, &entries);
-        let (rows, groups) = root.sidebar_rows(live, &entries, open.as_deref(), cx);
         Self {
-            repos,
-            narrowed,
-            entries,
-            open,
-            rows,
-            groups,
+            sidebar: SidebarUiState::new(&root.sidebar_input(live, cx), route_worktree_key(live).flatten()),
             palette: OnceCell::new(),
         }
     }
@@ -5898,22 +5867,34 @@ impl Root {
         lists
     }
 
-    /// The keys of the repositories the list is narrowed to ([`worktree::narrowed`]).
-    fn narrowed(&self, live: &Live, cx: &App) -> HashSet<String> {
-        worktree::narrowed(
-            &worktree::repo_choices(live.machines.list.worktrees()),
-            &self.sidebar_view.read(cx).repos,
-        )
+    /// What the sidebar's list is worked out from.
+    fn sidebar_input<'a>(&self, live: &'a Live, cx: &'a App) -> SidebarInput<'a> {
+        let sidebar = self.sidebar_view.read(cx);
+        SidebarInput {
+            worktrees: live.machines.list.shared_worktrees(),
+            headings: headings(live),
+            several: live.machines.list.len() > 1,
+            grouping: sidebar.grouping,
+            picked_repos: &sidebar.repos,
+            unnested: sidebar.unnested,
+            folded: &sidebar.folded,
+            folded_groups: &sidebar.folded_groups,
+            dragged: sidebar.dragged(),
+            held: sidebar.held.as_ref(),
+            placed: sidebar
+                .placing
+                .iter()
+                .map(|p| Placed {
+                    key: &p.key,
+                    heading: p.heading.as_deref(),
+                })
+                .collect(),
+        }
     }
 
-    /// `entries`, not nested under those they were started from while "worktree を入れ子にする" is off.
-    fn nested(&self, mut entries: Vec<WorktreeEntry>, cx: &App) -> Vec<WorktreeEntry> {
-        if self.sidebar_view.read(cx).unnested {
-            for entry in &mut entries {
-                entry.launched_from = None;
-            }
-        }
-        entries
+    /// The keys of the repositories the list is narrowed to ([`worktree::narrowed`]).
+    fn narrowed(&self, live: &Live, cx: &App) -> HashSet<String> {
+        self.sidebar_input(live, cx).narrowed()
     }
 
     /// The sidebar's rows, from `lists`.
@@ -5922,110 +5903,21 @@ impl Root {
             entries: &lists.entries,
             rows: &lists.rows,
             groups: &lists.groups,
-            grouping: self.shown_grouping(live, cx),
-            manual_offered: headings(live).is_some(),
+            grouping: lists.grouping,
+            manual_offered: lists.manual_offered,
             open: lists.open.as_deref(),
             repos: &lists.repos,
             narrowed: &lists.narrowed,
             several: live.machines.list.len() > 1,
             selection: &self.sidebar_view.read(cx).selection,
             removals: &live.remove_in_turn,
-            ordered: self.has_order(self.shown_grouping(live, cx), cx),
+            ordered: lists.ordered,
         }
     }
 
-    /// The grouping the sidebar shows: the one picked, but the worktrees ungrouped while 「手で決めた状態」 is picked
-    /// and gasho-hub keeps no headings (an older one), as in Web.
+    /// The grouping the sidebar shows ([`SidebarInput::shown_grouping`]).
     fn shown_grouping(&self, live: &Live, cx: &App) -> Grouping {
-        match self.sidebar_view.read(cx).grouping {
-            Grouping::Manual if headings(live).is_none() => Grouping::Flat,
-            grouping => grouping,
-        }
-    }
-
-    fn sidebar_entries(&self, live: &Live, narrowed: &HashSet<String>, cx: &App) -> Arc<Vec<WorktreeEntry>> {
-        let sidebar = self.sidebar_view.read(cx);
-        let grouping = self.shown_grouping(live, cx);
-        let all = live.machines.list.shared_worktrees();
-        let ordered = grouping == Grouping::Flat && (sidebar.held.is_some() || !sidebar.order.is_empty());
-        let placing = grouping == Grouping::Manual && !sidebar.placing.is_empty();
-        if !ordered && !placing && narrowed.is_empty() && !sidebar.unnested {
-            return all.clone();
-        }
-        let mut entries = all.to_vec();
-        if grouping == Grouping::Manual {
-            // A row dropped under another heading shows there while gasho-hub has not answered yet.
-            for placing in &sidebar.placing {
-                if let Some(entry) = entries.iter_mut().find(|e| e.key == placing.key) {
-                    entry.heading = placing.heading.clone();
-                }
-            }
-        }
-        let entries = if grouping == Grouping::Flat {
-            self.in_order(entries, cx)
-        } else {
-            entries
-        };
-        Arc::new(self.nested(worktree::narrow(entries, narrowed), cx))
-    }
-
-    /// `entries` as held, then in the order dragged into.
-    fn in_order(&self, entries: Vec<WorktreeEntry>, cx: &App) -> Vec<WorktreeEntry> {
-        let sidebar = self.sidebar_view.read(cx);
-        let held = sidebar.held.as_ref().map_or(&[][..], |h| h.order.as_slice());
-        worktree::arrange(worktree::arrange(entries, held), &sidebar.order)
-    }
-
-    /// What puts the categories of `grouping` and their rows in order: the orders dragged into, and `held`.
-    fn order_of<'a>(
-        &'a self,
-        live: &'a Live,
-        grouping: Grouping,
-        held: Option<&'a [grouping::Held]>,
-        cx: &'a App,
-    ) -> grouping::Order<'a> {
-        let sidebar = self.sidebar_view.read(cx);
-        static NONE: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        grouping::Order {
-            headings: headings(live).unwrap_or_default(),
-            categories: sidebar.group_order.get(&grouping).map_or(&[], Vec::as_slice),
-            rows: sidebar.row_order.get(&grouping).unwrap_or(&NONE),
-            held,
-        }
-    }
-
-    fn sidebar_rows(
-        &self,
-        live: &Live,
-        entries: &[WorktreeEntry],
-        open: Option<&str>,
-        cx: &App,
-    ) -> (Vec<Row>, Vec<Group>) {
-        let sidebar = self.sidebar_view.read(cx);
-        let grouping = self.shown_grouping(live, cx);
-        if grouping == Grouping::Flat {
-            return (worktree::rows(entries, &sidebar.folded, open), Vec::new());
-        }
-        let groups = grouping::groups(
-            grouping,
-            entries,
-            live.machines.list.len() > 1,
-            sidebar.folded_groups.get(&grouping).map_or(&[], Vec::as_slice),
-            &sidebar.folded,
-            open,
-            self.order_of(
-                live,
-                grouping,
-                sidebar
-                    .held
-                    .as_ref()
-                    .and_then(|h| h.categories.as_ref())
-                    .filter(|(held, _)| *held == grouping)
-                    .map(|(_, categories)| categories.as_slice()),
-                cx,
-            ),
-        );
-        (Vec::new(), groups)
+        self.sidebar_input(live, cx).shown_grouping()
     }
 
     /// What gasho-hub answered to a `worktree.place`: the row goes back where it was when it was refused.
@@ -6101,7 +5993,7 @@ impl Root {
 
     /// The worktrees of all working servers, as held, and in the order dragged into where there is one.
     fn arranged(&self, live: &Live, cx: &App) -> Vec<WorktreeEntry> {
-        self.in_order(live.machines.list.worktrees().to_vec(), cx)
+        self.sidebar_input(live, cx).arranged()
     }
 
     /// Keeps the worktrees with sessions, so that they stay in the list once their sessions are gone, as gasho-web's

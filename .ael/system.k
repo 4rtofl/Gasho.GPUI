@@ -260,6 +260,7 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("crates/core/src/schedule.rs")
         impl.glob("crates/core/src/senju.rs")
         impl.glob("crates/core/src/sidebar_items.rs")
+        impl.glob("crates/core/src/sidebar_ui_state.rs")
         impl.glob("crates/core/src/slash.rs")
         impl.glob("crates/core/src/state.rs")
         impl.glob("crates/core/src/store.rs")

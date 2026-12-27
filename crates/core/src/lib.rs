@@ -85,6 +85,7 @@ pub mod session;
 #[cfg(feature = "canary")]
 pub mod session_list;
 pub mod sidebar_items;
+pub mod sidebar_ui_state;
 pub mod slash;
 pub mod state;
 pub mod store;
