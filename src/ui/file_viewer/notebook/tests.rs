@@ -222,6 +222,7 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
         "<div>\n売上\n</div>",
         "<img src=\"a.png\">\n",
         "<embed src=\"a.svg\">",
+        "<input type=\"button\" value=\"売上\">",
         "<style>b {}</style>\n<div>売上</div>",
         "<!-- 1 -->次へ >",
         // Marks of an empty list in Markdown, and texts in HTML.
@@ -587,6 +588,15 @@ fn what_is_no_notebook_is_its_text_and_why() {
         ),
         // Cut short: its last line with something on it.
         ("{\n \"cells\": [\n", "JSON の文法が間違っています（2 行目）。"),
+        // Not that of a half of a character, which is read.
+        (
+            "{\n \"cells\": [\n  {\"cell_type\": \"raw\", \"source\": \"\\ud83d\",\n  }\n ]\n}\n",
+            "JSON の文法が間違っています（4 行目）。",
+        ),
+        (
+            r#"{"cells": [{"cell_type": "raw", "source": "\ud83d"}, 1]}"#,
+            "Jupyter Notebook の形になっていません。",
+        ),
         ("[1, 2]", "Jupyter Notebook の形になっていません。"),
         ("{\"a\": 1}", "Jupyter Notebook の形になっていません。"),
         (

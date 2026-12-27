@@ -3379,6 +3379,35 @@ mod window {
         assert_eq!(seen(cx)[0].0, 1, "another starts from its top");
     }
 
+    // Claude runs it again: each figure is drawn anew, as large as it was. How large is known only once it is decoded.
+    #[test]
+    fn a_notebook_read_again_with_its_pictures_drawn_anew_is_where_it_was_scrolled_to() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let run = |width| {
+            let data = json!({"image/bmp": base64_encode(&bmp(width, 420))});
+            let picture = json!({"output_type": "display_data", "metadata": {}, "data": data});
+            let mut cells = vec![code(None, "x", printed("1\n2\n3\n")); 60];
+            cells.extend([1, 2].map(|_| code(None, "", picture.clone())));
+            cells.push(json!({"cell_type": "code", "metadata": {}, "source": "x", "outputs": []}));
+            cells_of(&cells)
+        };
+        // Its last code is drawn from anywhere, for Tab to come to it.
+        let last = |cx: &mut VisualTestContext| f32::from(cell(cx, 63, "code").expect("it is drawn").top());
+        read_in_panel(&root, cx, "a.ipynb", &run(20));
+        for by in [-1_000_000., -1_000_000., 300.] {
+            wheel(&root, cx, "panel-file-view", by);
+            settle(&root, cx);
+        }
+        let before = last(cx);
+        read_in_panel(&root, cx, "a.ipynb", &run(24));
+        settle(&root, cx);
+        assert!(drawn(cx, "notebook-output 62.1 picture"), "it is decoded");
+        let now = last(cx);
+        assert!((now - before).abs() < 1., "{now} from {before}");
+    }
+
     // Claude adds a cell over what is read, and another writes more than it did.
     #[test]
     fn what_is_read_of_a_notebook_stays_as_it_is_as_the_file_is_read_again() {
