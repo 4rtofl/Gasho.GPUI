@@ -33,6 +33,8 @@ use super::{
 
 pub(super) mod cards;
 pub(super) mod register;
+#[cfg(all(test, target_os = "linux"))]
+mod view_tests;
 
 pub(super) use cards::{AppUpdate, render};
 
@@ -1165,7 +1167,7 @@ mod dialog_tests {
     use crate::ui::tests::root_for_test;
     use gasho_gpui::state::{LatestVersions, MachineInfo, UpdateInfo};
 
-    fn device(id: &str, name: &str, kind: &str, current: bool) -> DeviceInfo {
+    pub(super) fn device(id: &str, name: &str, kind: &str, current: bool) -> DeviceInfo {
         DeviceInfo {
             id: id.into(),
             kind: kind.into(),
@@ -1752,7 +1754,7 @@ mod dialog_tests {
     /// A window on the 端末 screen, wide enough for the Gasho server's cards side by side: the Gasho server 1.60.0, the
     /// working server m1 ("box"), one registered that never connected ("build"), and the browsers alpha (this one),
     /// beta and gamma.
-    fn screen(app: &mut gpui::TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
+    pub(super) fn screen(app: &mut gpui::TestAppContext) -> (Entity<Root>, &mut gpui::VisualTestContext) {
         let (root, cx) = crate::ui::parts::window_for_test(app, |cx| {
             let mut root = devices_root(cx);
             if let Screen::Connected(live) = &mut root.screen {
@@ -1791,12 +1793,12 @@ mod dialog_tests {
         (root, cx)
     }
 
-    fn redraw(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) {
+    pub(super) fn redraw(root: &Entity<Root>, cx: &mut gpui::VisualTestContext) {
         root.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
     }
 
-    fn bounds(cx: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
+    pub(super) fn bounds(cx: &mut gpui::VisualTestContext, selector: &'static str) -> gpui::Bounds<gpui::Pixels> {
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is drawn"))
     }
