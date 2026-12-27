@@ -235,9 +235,11 @@ impl Material {
         let surface = surface.unwrap_or(&self.pbr_metallic_roughness);
         let color = surface.base_color_factor.unwrap_or([1.; 4]);
         let light = (self.emissive_factor != [0.; 3]).then_some((self.emissive_factor, self.emissive_texture.as_ref()));
-        // One that is black is seen by the light it gives off, if it does.
+        // One that is black all over is seen by the light it gives off, if it does. A picture on it may tell what is cut
+        // out of it.
         if let Some(([red, green, blue], picture)) = light
             && color[..3] == [0.; 3]
+            && surface.base_color_texture.is_none()
         {
             return ([red, green, blue, color[3]], picture, None);
         }

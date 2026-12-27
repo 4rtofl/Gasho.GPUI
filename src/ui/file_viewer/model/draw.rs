@@ -694,7 +694,8 @@ impl Band {
                 let near = near.at(x, y)[0].clamp(farthest, nearest) - behind;
                 // The back of what is seen through and has one side is seen where there is nothing else.
                 let hidden = behind > 0. && seen_through && self.nearest[at] > BACK;
-                if near <= self.nearest[at] || hidden {
+                // Of two as near, the later is laid on the other.
+                if near < self.nearest[at] || hidden {
                     continue;
                 }
                 let [red, green, blue, hides, light] = shade.as_ref().map_or(shades[0], |shade| shade.at(x, y));
