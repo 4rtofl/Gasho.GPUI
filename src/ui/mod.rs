@@ -7153,8 +7153,8 @@ impl Root {
         if self.sidebar.narrow && !self.sidebar.drawer {
             self.sidebar.drawer = true;
             // The command palette opens it from over a file too, which would go on with the keys under it.
-            if let Some(detail) = self.detail_mut() {
-                trial::close_file(detail);
+            if let Some(detail) = self.detail_mut().filter(|detail| trial::viewing_file(detail)) {
+                detail.stop_viewing();
             }
             cx.notify();
         }
