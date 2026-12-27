@@ -55,6 +55,8 @@ mod info_tip;
 mod info_tip_tests;
 mod input;
 mod just_chat;
+#[cfg(all(test, target_os = "linux"))]
+mod key_tests;
 mod launcher;
 mod lazy_rows;
 mod markdown_view;
