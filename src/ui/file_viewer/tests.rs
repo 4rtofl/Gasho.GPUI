@@ -924,6 +924,9 @@ mod doc {
             (1257, "Wingdings", "\u{D8}", "➢"),
             (1251, "Symbol", "\u{B7}", "•"),
             (932, "Wingdings", "\u{A7}", "▪"),
+            // As docboss-doc has one that the doc has no character of.
+            (1252, "Wingdings", "•", "•"),
+            (1252, "Symbol", "•", "•"),
             // Of two bytes, docboss-doc has the first alone.
             (932, "ＭＳ 明朝", "\u{81}", "•"),
         ] {
