@@ -933,6 +933,28 @@ mod window {
         assert_eq!(at(&root, cx), chip);
     }
 
+    // As 「リポジトリを登録・解除…」 of the command palette over it. The button of the file's that had the keys is gone with it.
+    #[test]
+    fn the_panel_of_the_repositories_opened_over_a_file_gives_the_keys_back_where_they_were_before_the_file() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        attached(&root, cx, "a.zip");
+        let chip = tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+        press_and_let_go(&root, cx, "enter");
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:close");
+
+        root.update(cx, |root, cx| root.show_add_repo(cx));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer") && drawn(cx, "repo-add-panel"));
+        press_and_let_go(&root, cx, "escape");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "repo-add-panel"));
+        assert_eq!(at(&root, cx), chip);
+    }
+
     // As the other commands of the palette do: under the sidebar, the file would have the keys, and Esc close it first.
     #[test]
     fn the_sidebar_opened_over_a_file_in_a_narrow_window_closes_the_file() {
