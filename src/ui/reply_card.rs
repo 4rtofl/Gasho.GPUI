@@ -431,7 +431,8 @@ pub(super) struct Drawn<'a> {
 impl Drawn<'_> {
     /// What the plugins put at the end of `turn`'s card: of the latest alone, while there is something in it.
     fn end_of(&self, turn: &Turn<'_>, cx: &Context<Root>) -> Option<gpui::Div> {
-        super::trial::reply_card_end(self.ends.filter(|_| turn.latest)?, cx)
+        let apart = |end: gpui::Div| end.mt_2().pt_3().border_t_1().border_color(border_60());
+        super::trial::reply_card_end(self.ends.filter(|_| turn.latest)?, apart, cx)
     }
 }
 
@@ -613,7 +614,6 @@ pub(super) fn render(turn: &Turn<'_>, body: Vec<AnyElement>, drawn: &Drawn<'_>, 
         );
     }
     if let Some(end) = drawn.end_of(turn, cx) {
-        let end = end.mt_2().pt_3().border_t_1().border_color(border_60());
         card = card.child(end.into_any_element());
     }
     match waiting {

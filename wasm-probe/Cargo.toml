@@ -4,7 +4,7 @@
 
 # An app part of plugin API 2 for the tests (tests/app_part.rs) and for the check of the signed macOS build
 # (`gasho-gpui wasm-check`): built for wasm32-wasip3, apart from the workspace, by CI (scripts/wasm-probe.ts), with the
-# WIT of the gasho-wasm-host that Cargo.lock pins (copied into wit/, which git does not keep).
+# WIT of the gasho-wasm-host that Cargo.lock pins (copied into wit/ and wit-2.0/, which git does not keep).
 [package]
 name = "gasho-app-probe"
 version = "0.1.0"
@@ -13,6 +13,10 @@ publish = false
 
 [lib]
 crate-type = ["cdylib"]
+
+[features]
+# Built with plugin API 2.0's WIT (wit-2.0/) rather than wit/: a part as the plugins released for 2.0 are.
+api-2-0 = []
 
 [dependencies]
 serde_json = "1"

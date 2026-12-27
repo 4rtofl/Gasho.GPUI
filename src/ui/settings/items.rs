@@ -25,8 +25,8 @@ use super::super::sortable::{Mode, Sorter};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::*;
 use super::super::tooltip;
-use super::super::{Link, Live, Root, Screen};
-use super::{SETTINGS_TIMEOUT, Settings, heading_button};
+use super::super::{Link, Live, Root, Screen, trial};
+use super::{PRIORITY, SETTINGS_TIMEOUT, Settings, heading_button};
 
 /// The changes sent and not answered yet, what they were made from, and what was said of the last refused.
 pub(super) struct ItemChanges {
@@ -44,7 +44,7 @@ impl Default for ItemChanges {
             sent: None,
             pending: Vec::new(),
             error: None,
-            sort: Sorter::new(Mode::List),
+            sort: Sorter::new(Mode::List).over(if trial::SETTINGS_MODAL { PRIORITY } else { 0 }),
         }
     }
 }
@@ -257,7 +257,7 @@ pub(super) fn reset_action(live: &Live, settings: &Settings, cx: &Context<Root>)
 /// An item's 「上へ」 or 「下へ」 (gasho-web's `QUIET`): `size-7 rounded-md text-muted-foreground`, lit under the pointer
 /// (`hover:bg-surface-hover hover:text-foreground`), its icon 14px; at 30% where it cannot go (`act` is none), and the
 /// keys stay on it there.
-fn step_button(
+pub(super) fn step_button(
     id: String,
     glyph: &'static str,
     title: &'static str,

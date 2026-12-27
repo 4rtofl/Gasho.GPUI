@@ -33,7 +33,14 @@ use super::info_tip::info_tip_at;
 use super::input::TextInput;
 use super::select::{OnPick, SelectOption, select};
 use super::theme::*;
-use super::{CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus, Tool};
+use super::{
+    CLONE_AS, CLONE_REPO, FOLDER, FOLDER_NAME, LAUNCH_NAME, Launcher, Live, Root, Screen, ScrollFocus, Tool, trial,
+};
+
+#[cfg(feature = "canary")]
+pub(super) mod orchestration;
+#[cfg(all(test, target_os = "linux"))]
+mod orchestration_tests;
 
 /// The title of the form, on the home and in the dialog.
 const TITLE: &str = "新しいセッションを起動する";
@@ -147,6 +154,7 @@ pub(super) fn stops(live: &Live, launcher: &Launcher, inputs: &[Entity<TextInput
     if !account_choices(machine, agent).is_empty() {
         stops.push(control(Control::LaunchAccount, !busy));
     }
+    stops.extend(trial::launch_option_stops(live, launcher, machine));
     if agent == CLAUDE {
         stops.push(control(Control::Tip, true));
     }
@@ -243,7 +251,7 @@ pub(super) fn render_home(
 }
 
 /// What the form is drawn with.
-struct Drawn<'a> {
+pub(super) struct Drawn<'a> {
     focus: Option<&'a DialogFocus>,
     busy: bool,
     /// The window is as wide as Tailwind's `sm:` at least.
@@ -497,6 +505,8 @@ fn render_form(
             drawn.pick(move |this, i, cx| this.pick_launch_account(&ids[i], cx)),
         )));
     }
+
+    form = form.children(trial::launch_options(live, launcher, machine, drawn));
 
     // The folder: one of the list, or one typed in under it.
     let selected = match &picked {

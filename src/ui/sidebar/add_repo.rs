@@ -37,7 +37,7 @@ use super::super::theme::{
 };
 use super::super::tooltip;
 use super::super::touch;
-use super::super::{Live, Root, Screen, SidebarState, settings};
+use super::super::{Live, Root, Screen, SidebarState};
 use super::{TITLE_BUTTON, TITLE_GAP, TITLE_RIGHT, section_button};
 
 #[cfg(all(test, target_os = "linux"))]
@@ -1046,8 +1046,8 @@ pub(in crate::ui) fn worktree_menu_actions(
 }
 
 impl Root {
-    /// The command palette's 「リポジトリを登録・解除…」: the sidebar is brought in, if it is folded, in the drawer or gives
-    /// its place to the settings, and the panel opens in it.
+    /// The command palette's 「リポジトリを登録・解除…」: the sidebar is brought in, if it is folded, in the drawer or behind
+    /// the settings, and the panel opens in it.
     pub(in crate::ui) fn show_add_repo(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -1055,12 +1055,9 @@ impl Root {
         if live.modal_busy() {
             return;
         }
-        let in_settings = settings::replaces_list(&self.settings_page(live));
         self.close_modal(cx);
         self.close_viewer(cx);
-        if in_settings {
-            self.leave_settings(cx);
-        }
+        self.close_settings(cx);
         if self.sidebar.narrow {
             self.open_drawer(cx);
         } else if self.sidebar.collapsed {
@@ -1100,8 +1097,7 @@ impl Root {
     }
 
     /// Before each drawing: the keys are the search box's while the panel is open, and go back to what had them once it
-    /// closes, or once the dialog opened from it does. It closes with what it is in: the drawer of a window widened, the
-    /// sidebar's list as the settings take its place.
+    /// closes, or once the dialog opened from it does. It closes with what it is in: the drawer of a window widened.
     pub(in crate::ui) fn sync_add_repo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let own = self.focus.clone();
         let add = &mut self.sidebar.add_repo;
@@ -1120,7 +1116,7 @@ impl Root {
             }
         } else if std::mem::take(&mut add.keyed) {
             let opener = add.opener.take();
-            if self.modal_open() {
+            if self.dialog_open() {
                 if self.dialog_opener.as_ref().is_none_or(|f| *f == field) {
                     self.dialog_opener = opener;
                 }

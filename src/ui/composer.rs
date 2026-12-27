@@ -42,8 +42,8 @@ use super::anim::{
     pinging_dot, spinner,
 };
 use super::conversation_pick::{Kind, TextPicks};
-use super::detail::{COLUMN, FADE, RISE, SlashView, View, render_markdown};
-use super::focus_ring::{FocusRingExt, Ringed};
+use super::detail::{COLUMN, FADE, RISE, SlashView, View, offline_over_box, render_markdown};
+use super::focus_ring::{FocusRingExt, Ringed, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -65,6 +65,8 @@ use super::{
 };
 
 pub(super) mod bubble;
+#[cfg(feature = "canary")]
+pub(super) mod handoff;
 mod motion;
 
 /// Claude Code's effort levels, lowest first, with its own names.
@@ -138,30 +140,23 @@ pub fn render(
                 .children(super::trial::scheduled_messages(machine, session, detail, cx))
                 .child(bubble::render(said, detail, cx))
                 .map(|b| {
-                    let asking = session.permission_requests.first();
+                    let asking = asks(machine, session, detail);
                     let shell = session.allows_shell(machine) && is_shell_input(input.read(cx).text());
-                    let (over, top) = if asking.is_some() { (top, None) } else { (None, top) };
+                    let (over, top) = if asking { (top, None) } else { (None, top) };
                     let toolbar = Toolbar {
                         buttons,
                         background,
                         top,
-                        asking: asking.is_some(),
+                        asking,
                     };
                     let prompt = render_prompt(machine, session, detail, input.clone(), view, toolbar, cx);
-                    let Some(asking) = asking else {
+                    if !asking {
                         return b.child(prompt);
-                    };
+                    }
                     let prefix = (pages.and_then(|p| p.prefix)).map_or_else(String::new, |n| format!("{n} 件目 · "));
-                    let queued = next_if_refused(session, asking).filter(|_| pages.is_some());
-                    let requests = render_requests(
-                        session,
-                        detail,
-                        &prefix,
-                        machine.connected,
-                        view.tall,
-                        screen_cards(live),
-                        cx,
-                    );
+                    let queued = next_if_refused(session).filter(|_| pages.is_some());
+                    let requests =
+                        render_requests(machine, session, detail, &prefix, view.tall, screen_cards(live), cx);
                     let panel = div()
                         .min_h_0()
                         .flex()
@@ -190,7 +185,7 @@ pub fn render(
                 .when(chat, |b| b.children(note.map(render_note)))
                 .children(prompt::foot(
                     &message,
-                    asks(session).then_some(&detail.permission_scroll),
+                    asks(machine, session, detail).then_some(&detail.permission_scroll),
                     // `pb-2`, and the 12px under a chat's.
                     if chat { 8. + 12. } else { 8. },
                 ))
@@ -214,6 +209,7 @@ pub fn render(
                 &detail.over.stop("to-latest", cx),
                 cx,
             ))
+            .children(offline_over_box(live, detail))
             // Just Chat gives its MessageInput `px-3 pb-3`.
             .child(
                 div()
@@ -289,7 +285,9 @@ fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement +
                 .items_center()
                 .justify_center()
                 .when(shown, |place| {
-                    place.on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation))
+                    place
+                        .debug_selector(|| "to-latest".into())
+                        .on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation))
                 })
                 .child(button)
                 .with_transition("to-latest-fade", risen, FADE, |place, opacity| place.opacity(opacity)),
@@ -301,31 +299,36 @@ fn to_latest_risen(risen: f32) -> (f32, f32) {
     (0.8 + 0.2 * risen, 6. * (1. - risen))
 }
 
-/// What the agent asks, oldest first, with a line between two of them: the frame round them and the message box is
-/// [`render_asking`]'s. `prefix`: put before each heading (which turn asks, while the pages show another one). In a
-/// window `tall` high. `screens`: the working servers, while the trial feature senju is enabled, for the questions of
-/// screen tools to have cards of their own ([`screen_cards`]).
+/// What the agent asks, oldest first, with a line between two of them, under the card of who goes on for the session
+/// ([`super::trial::handoff_card`]): the frame round them and the message box is [`render_asking`]'s. `prefix`: put
+/// before each heading (which turn asks, while the pages show another one). In a window `tall` high. `screens`: the
+/// working servers, while the trial feature senju is enabled, for the questions of screen tools to have cards of their
+/// own ([`screen_cards`]).
 fn render_requests(
+    machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
     prefix: &str,
-    connected: bool,
     tall: Pixels,
     screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
 ) -> Scrollbars {
-    div()
+    let handoff = super::trial::handoff_card(machine, session, detail, tall, cx);
+    let under = handoff.is_some();
+    // Not all that is over the conversation's end: the effort menu's button keeps its ring after typing, as Radix's.
+    watch_pointer(div())
         .id("permissions")
         .min_h_0()
         .scroll_down()
         .track_scroll(&detail.permission_scroll)
         .flex()
         .flex_col()
+        .children(handoff)
         .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
             let form = detail.forms.iter().find(|f| f.permission_id == request.id);
             // gasho-web's `disabled`: while its answer is sent and once it was taken, and while the working server is
             // offline.
-            let held = held(detail, request) || !connected;
+            let held = held(detail, request) || !machine.connected;
             let agent = session.agent();
             let asked = match (permission_card(request, screens.is_some()), form) {
                 (PermissionCard::Terminal(reason), _) => {
@@ -366,7 +369,7 @@ fn render_requests(
                 .flex_none()
                 .flex()
                 .flex_col()
-                .when(i > 0, |b| b.border_t_1().border_color(border()))
+                .when(under || i > 0, |b| b.border_t_1().border_color(border()))
                 .child(asked)
         }))
         .on_mouse_down(MouseButton::Left, cx.listener(Root::press_card_text))
@@ -2304,9 +2307,10 @@ fn hibernation_note(machine: &MachineInfo, session: &SessionInfo, asked: Option<
     Some((text, failed))
 }
 
-/// The agent waits for an answer that Gasho can give: what it asks is over the message box, in its frame.
-fn asks(session: &SessionInfo) -> bool {
-    !session.permission_requests.is_empty()
+/// The agent waits for an answer that Gasho can give, or the session for who goes on for it: what is asked is over the
+/// message box, in its frame.
+fn asks(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+    !session.permission_requests.is_empty() || super::trial::asks_handoff(machine, session, detail)
 }
 
 /// The list of the work in the background is open over the message box, where it `offers` it.
@@ -2315,15 +2319,17 @@ fn background_over_box(session: &SessionInfo, detail: &Detail, offers: bool) -> 
 }
 
 /// The message box, with what is asked at its top, is the first under the conversation shown in pages: nothing is
-/// over it, and the note of a hibernated session, which has no ground, the least (gasho-web's `boxOnTop`). The pages
-/// go on under its top corners only then ([`super::detail::under_composer`]).
+/// over it, and the note of a hibernated session, which has no ground, the least (gasho-web's `boxOnTop`), nor that its
+/// working server is offline ([`offline_over_box`]). The pages go on under its top corners only then
+/// ([`super::detail::under_composer`]).
 pub(super) fn box_on_top(live: &Live) -> bool {
     let (Some((machine, session)), Some(detail)) = (live.open_session(), live.detail.as_ref()) else {
         // "このセッションは終了しました" in its place.
         return false;
     };
     let offers = offers_background(live, true);
-    !background_over_box(session, detail, offers)
+    machine.connected
+        && !background_over_box(session, detail, offers)
         && hibernation_note(machine, session, None).is_none()
         && !super::trial::scheduled_over_box(machine, session, detail)
 }
@@ -2506,9 +2512,9 @@ fn render_asking(panel: impl IntoElement, prompt: impl IntoElement, ring: gpui::
         )
 }
 
-/// What becomes of the instructions sent meanwhile, as the first request (`asking`) is not answered: where the session
-/// has some.
-fn next_if_refused(session: &SessionInfo, asking: &PermissionRequestInfo) -> Option<&'static str> {
+/// What becomes of the instructions sent meanwhile, as the first request is not answered: where the session has some.
+fn next_if_refused(session: &SessionInfo) -> Option<&'static str> {
+    let asking = session.permission_requests.first()?;
     let queued = session.queued_inputs.as_ref().is_some_and(|q| !q.is_empty());
     queued.then_some(if asking.questions.is_some() {
         "答えずに止めると、送った指示の 1 件目が次の指示になります"
@@ -5412,6 +5418,8 @@ mod details_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod bubble_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod handoff_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod panel_tests;
 #[cfg(all(test, target_os = "linux"))]

@@ -980,7 +980,10 @@ fn tab_bar(
     let default = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
     let launch_title = machine.map(|m| launch_title(m, default, "この worktree で新しいセッションを起動"));
     // The menu of agents and accounts to start with, on a right-click, where there is a choice.
-    let menu = worktree.filter(|_| can_launch && machine.is_some_and(|m| !launch_menu(m).is_empty()));
+    let menu = worktree.filter(|key| {
+        let has = |m| !launch_menu(m).is_empty() || super::trial::launch_menu_action(m, key).is_some();
+        can_launch && machine.is_some_and(has)
+    });
     let launch = if launching {
         let spinner = loader("tabs-launching", 16., MUTED_FG(), 0.4, layers.root);
         row_button("tabs-launch", false, false, move |_| spinner)
@@ -1894,14 +1897,9 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                 }),
         )
         .when_some(open, |b, (machine, session)| {
-            let meta = render_meta(machine, session, view.panel, view.popover == Some(Popover::Repos), cx);
-            b.child(meta.children(super::trial::plugin_buttons(
-                live,
-                machine,
-                view.panel,
-                &view.tabs.stops,
-                cx,
-            )))
+            let plugins = super::trial::plugin_buttons(live, machine, session, view.panel, &view.tabs.stops, cx);
+            let repos_open = view.popover == Some(Popover::Repos);
+            b.child(render_meta(machine, session, view.panel, repos_open, plugins, cx))
         })
 }
 
@@ -1926,8 +1924,17 @@ fn render_meta(
     session: &SessionInfo,
     panel: &SidePanel,
     repos_open: bool,
+    plugins: Vec<(f64, AnyElement)>,
     cx: &Context<Root>,
 ) -> gpui::Div {
+    // The plugins' items go between these by their order, as gasho-web's: the repository at 100, the
+    // branch at 200, the files at 400, the pull requests at 800, the last activity at 900 and the cost at 1000.
+    let mut plugins = plugins.into_iter().peekable();
+    let mut plugins_before = |order: f64| -> Vec<AnyElement> {
+        std::iter::from_fn(|| plugins.next_if(|(of, _)| *of < order))
+            .map(|(_, item)| item)
+            .collect()
+    };
     // On a device used by touch, one longer than the window is cut at its edge.
     let cut = touch::on();
     let item = || {
@@ -1986,6 +1993,7 @@ fn render_meta(
         .gap_y_1()
         .tw_text_xs()
         .text_color(MUTED_FG())
+        .children(plugins_before(100.))
         .map(|b| {
             if several {
                 b.child(repo_picker(&session.repos, repos_open, cx)).child(
@@ -2010,6 +2018,7 @@ fn render_meta(
                 b.child(item().debug_selector(|| "meta-repo".into()).child(name(repo_text)))
             }
         })
+        .children(plugins_before(200.))
         .when_some(branch.filter(|_| !several), |b, branch| {
             let tree = github
                 .as_ref()
@@ -2051,6 +2060,7 @@ fn render_meta(
                     }),
             )
         })
+        .children(plugins_before(400.))
         // gasho-daemon 0.11 reads and writes the files of the session's folder.
         .when(daemon_at_least(machine.daemon_version.as_deref(), 0, 11), |b| {
             b.child(
@@ -2064,6 +2074,7 @@ fn render_meta(
                     .child("ファイル"),
             )
         })
+        .children(plugins_before(800.))
         .children(session.pr_links.iter().enumerate().map(|(i, pr)| {
             let url = pr.url.clone();
             let group = SharedString::from(format!("meta-pr-{i}"));
@@ -2088,12 +2099,15 @@ fn render_meta(
                 )
                 .child(format!("#{}", pr.number))
         }))
+        .children(plugins_before(900.))
         .when_some(session.last_activity_at, |b, at| {
             b.child(item().child(format!("最終更新 {}", relative_time(at, now_ms()))))
         })
+        .children(plugins_before(1000.))
         .when_some(session.cost_usd, |b, cost| {
             b.child(item().child(format!("費用 ${cost:.2}")))
         })
+        .children(plugins.map(|(_, item)| item))
 }
 
 /// "複数のリポジトリ…" (gasho-web's `RepoPicker`), and while it is open, the repositories in the session's folder:
@@ -2828,6 +2842,9 @@ mod dragging {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
         };
         config::save(&path, &config).unwrap();
         path
@@ -4141,6 +4158,9 @@ mod header_tests {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
         };
         config::save(&path, &config).unwrap();
         path
