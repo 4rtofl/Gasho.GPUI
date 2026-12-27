@@ -12,7 +12,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::Duration;
 
-use super::{MAX_REDIRECTS, Request, SendError, Times};
+use super::{CUT_OFF, MAX_REDIRECTS, Request, SendError, Times};
 
 #[derive(Clone)]
 pub struct Agent(ureq::Agent);
@@ -31,6 +31,7 @@ impl Agent {
             .max_redirects(MAX_REDIRECTS)
             .timeout_connect(Some(times.connect))
             .timeout_recv_response(times.response)
+            .timeout_per_read(times.read)
             .timeout_global(times.total)
             .build()
             .into();
@@ -57,8 +58,17 @@ impl Request<'_> {
             Some(body) => run(&self, request.body(body.as_str())),
             None => run(&self, request.body(())),
         };
-        sent.map(Response).map_err(|e| SendError(e.to_string()))
+        sent.map(Response).map_err(|e| match e {
+            ureq::Error::Io(e) if closed(&e) => SendError(CUT_OFF.to_owned()),
+            e => SendError(e.to_string()),
+        })
     }
+}
+
+/// Whether `e` tells that the server closed the connection.
+fn closed(e: &io::Error) -> bool {
+    use io::ErrorKind::{ConnectionAborted, ConnectionReset, UnexpectedEof};
+    matches!(e.kind(), UnexpectedEof | ConnectionReset | ConnectionAborted)
 }
 
 fn run<B: ureq::AsSendBody>(
@@ -118,7 +128,26 @@ impl Response {
 
     /// The body as it comes, of any length.
     pub fn reader(&mut self) -> impl Read + '_ {
-        self.0.body_mut().as_reader()
+        Told(self.0.body_mut().as_reader())
+    }
+}
+
+/// What `0` reads, a body that stands still or is cut off told in words: ureq's are "timeout: per read" and "Peer
+/// disconnected".
+struct Told<R>(R);
+
+impl<R: Read> Read for Told<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf).map_err(|e| {
+            let why = e.get_ref().and_then(|why| why.downcast_ref::<ureq::Error>());
+            if matches!(why, Some(ureq::Error::Timeout(ureq::Timeout::PerRead))) {
+                io::Error::other("通信が途中で止まりました")
+            } else if closed(&e) {
+                io::Error::other(CUT_OFF)
+            } else {
+                e
+            }
+        })
     }
 }
 

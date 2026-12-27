@@ -9,7 +9,7 @@
 //! (`components/session-menu.tsx`), and renaming a registered device and revoking its registration
 //! (`views/devices.tsx`), which `devices` opens and answers.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{DESTRUCTIVE_ON_RED, HIGHLIGHT, RED_400, Shade, alpha, rgb, soft};
 use crate::ui::touch::ScrollsDown as _;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -35,7 +35,7 @@ use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
 use super::clone_palette::ClonePalette;
 use super::devices::{self, DeviceDialog};
 use super::enter;
-use super::focus_ring::{FocusRingExt, Ringed};
+use super::focus_ring::{self, FocusRingExt, Ringed};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -74,7 +74,7 @@ use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
 use bulk_remove::BulkRemove;
 #[cfg(feature = "canary")]
-pub use plugin_button::PluginButtonAsk;
+pub use plugin_button::{OverDetail, PluginAsks, PluginButtonAsk};
 pub use plugin_confirm::{PluginAsk, PluginConfirm};
 pub use reaction::ReactionDialog;
 pub use remove_in_turn::RemoveInTurn;
@@ -88,8 +88,10 @@ pub use session_rename::SessionRename;
 #[cfg(feature = "canary")]
 pub use switch_account::SwitchAccount;
 
-/// red-600, the ground of the button that removes.
+/// red-600, the ground of the button that removes, and red-500, its ground under the pointer: in Light a deeper one, for
+/// its white words to be read as well.
 const DANGER: u32 = RED_600;
+const DANGER_HOVER: Shade = Shade::new(0xfb2c36, 0xc10007);
 
 pub(super) fn session_actions_unavailable(machine: &MachineInfo) -> Option<String> {
     if !machine.connected {
@@ -477,6 +479,12 @@ pub enum Control {
     LaunchAgent,
     LaunchAccount,
     LaunchFolder,
+    /// The launch form's 「オーケストレーション」, and the model its orchestrator starts with (the trial feature
+    /// orchestration, Gasho Canary's).
+    #[cfg(feature = "canary")]
+    LaunchOrchestration,
+    #[cfg(feature = "canary")]
+    LaunchModel,
     /// The launch form's 「新しいフォルダー」 and 「GitHub から clone」.
     ToolFolder,
     ToolClone,
@@ -652,13 +660,13 @@ fn offer_combobox(machine: String, window: &mut Window, cx: &mut Context<Root>) 
                 c.search_text = FOREGROUND().into();
                 c.placeholder = MUTED_FG().into();
                 c.field_outline = gpui::transparent_black();
-                c.highlight = SURFACE_RAISED().into();
+                c.highlight = HIGHLIGHT().into();
                 c.option_text = FOREGROUND().into();
                 c.option_text_active = FOREGROUND().into();
                 c.match_text = FOREGROUND().into();
                 c.match_underline = MUTED_FG().into();
-                c.description = MUTED_FG().into();
-                c.aside = MUTED_FG().into();
+                c.description = MUTED_ON_GRAY().into();
+                c.aside = MUTED_ON_GRAY().into();
                 c.empty = MUTED_FG().into();
             })
     })
@@ -760,6 +768,15 @@ impl Dialog {
             return true;
         }
         matches!(self, Self::ScreenGrant(_))
+    }
+
+    /// The plugin whose detail is open under it, for what the view of its settings asks.
+    pub(super) fn over_detail(&self) -> Option<&str> {
+        #[cfg(feature = "canary")]
+        if let Self::PluginButton(asked) = self {
+            return asked.over.as_ref().map(|over| over.plugin.as_str());
+        }
+        None
     }
 
     /// Whether it asks to confirm what was picked (gasho-web's `AlertDialog`): its cancel has the focus as it opens.
@@ -1129,7 +1146,7 @@ pub fn modal_at(
                 .border_color(border())
                 .bg(SURFACE())
                 .shadow(TwShadow::Xl2.layers()),
-            div()
+            focus_ring::watch_pointer(div())
                 .id(id)
                 .occlude()
                 .min_h_0()
@@ -1144,6 +1161,7 @@ pub fn modal_at(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(panel)
                 .scrollbars()
+                .inside_corners(RADIUS_2XL, RADIUS_2XL, 1.)
                 .when_some(scroll, |b, scroll| b.handle(scroll)),
         ));
     deferred(enter::backdrop(
@@ -1181,7 +1199,7 @@ pub(super) const MENU_PRIORITY: usize = MODAL_PRIORITY + 1;
 pub(super) const BACKDROP: u32 = 0x00000080;
 
 /// The sky the border of the control with the focus shows, as the question cards' controls show it.
-const FOCUS_RING: u32 = SKY_400;
+const FOCUS_RING: Shade = SKY_400;
 
 /// `el`, pressed by a click and, with the focus, by Enter or Space, as a button of gasho-web is; with `focus`, Tab
 /// reaches it, and its border shows the focus. Nothing presses it while it cannot be used.
@@ -1371,8 +1389,8 @@ pub(super) fn secondary(
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer())
         .hover_colors(HoverColors::default().bg(
-            alpha(SURFACE_RAISED(), 0),
-            alpha(SURFACE_RAISED(), if enabled { 0xff } else { 0 }),
+            alpha(HIGHLIGHT(), 0),
+            alpha(HIGHLIGHT(), if enabled { 0xff } else { 0 }),
         ))
 }
 
@@ -1404,7 +1422,7 @@ pub(super) fn danger(
         .child(label.into())
         .when(!enabled, |b| b.opacity(0.5))
         .when(enabled, |b| b.cursor_pointer())
-        .hover_colors(HoverColors::default().bg(rgb(DANGER), rgb(if enabled { RED_500 } else { DANGER })))
+        .hover_colors(HoverColors::default().bg(rgb(DANGER), if enabled { rgb(DANGER_HOVER) } else { rgb(DANGER) }))
 }
 
 pub(super) fn error_text(error: Option<SharedString>) -> Option<impl IntoElement> {
@@ -1499,7 +1517,13 @@ pub fn render(
         ),
         // Drawn by [`super::clone_palette::render`], over the screen as the command palette is.
         Dialog::ClonePalette(_) => gpui::Empty.into_any_element(),
-        Dialog::Plugin(d) => modal("plugin-confirm", 448., plugin_confirm::render(d, focus, cx), None, cx),
+        Dialog::Plugin(d) => modal(
+            "plugin-confirm",
+            448.,
+            plugin_confirm::render(live, d, focus, cx),
+            None,
+            cx,
+        ),
         #[cfg(feature = "canary")]
         Dialog::PluginButton(d) => modal("plugin-button", 448., plugin_button::render(d, focus, cx), None, cx),
         // Drawn by `plugins_grid`, which knows how its plugin stands.
@@ -2436,6 +2460,10 @@ pub enum MenuAction {
         agent: &'static str,
         account: Option<String>,
     },
+    /// Opens the launch form on the folder of the worktree of this key, with orchestration on (the trial feature
+    /// orchestration).
+    #[cfg(feature = "canary")]
+    Orchestrate(String),
     UnregisterRepo {
         machine: String,
         path: String,
@@ -2526,6 +2554,7 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
                         account: item.account,
                     })
                 })
+                .chain(super::trial::launch_menu_action(machine, key).map(Some))
                 .collect()
         }
         Menu::Repo { machine, path, title } => {
@@ -2556,7 +2585,7 @@ pub fn menu_actions(live: &Live, menu: &Menu) -> Vec<Option<MenuAction>> {
             if m.can_do(s.agent(), "fork") {
                 actions.push((ok && m.can_launch).then(|| action(SessionAction::Fork)));
             }
-            if let Some(pin) = pin_action(s) {
+            if let Some(pin) = pin_action(live, s) {
                 actions.push((m.connected && m.can_pin_sessions).then(|| action(pin)));
             }
             actions.push(ok.then(|| action(SessionAction::Remove)));
@@ -2674,8 +2703,8 @@ fn text_item(
         .child(div().min_w_0().truncate().child(label))
         .when(!enabled, |b| b.opacity(0.4))
         .when(enabled, |b| b.cursor_pointer())
-        .when(highlighted, |b| b.bg(SURFACE_RAISED()))
-        .hover_now(move |b| if enabled { b.bg(SURFACE_RAISED()) } else { b })
+        .when(highlighted, |b| b.bg(HIGHLIGHT()))
+        .hover_now(move |b| if enabled { b.bg(HIGHLIGHT()) } else { b })
 }
 
 /// The top of a worktree's menu: its name, and what the name stands in for, as gasho-web's menu shows it where no
@@ -2700,7 +2729,7 @@ fn worktree_header(entry: &worktree::WorktreeEntry) -> gpui::Div {
         })
 }
 
-fn menu_item(
+pub(super) fn menu_item(
     id: &'static str,
     name: &'static str,
     label: impl Into<SharedString>,
@@ -2708,11 +2737,15 @@ fn menu_item(
     destructive: bool,
     highlighted: bool,
 ) -> Hovered<gpui::Stateful<gpui::Div>> {
-    let color = if destructive { DESTRUCTIVE() } else { FOREGROUND() };
+    let color = if destructive {
+        DESTRUCTIVE_ON_RED()
+    } else {
+        FOREGROUND()
+    };
     let lit = match (enabled, destructive) {
         (false, _) => None,
         (true, true) => Some(soft(RED_500)),
-        (true, false) => Some(SURFACE_RAISED()),
+        (true, false) => Some(HIGHLIGHT()),
     };
     div()
         .id(id)
@@ -2747,8 +2780,8 @@ fn cvp_item(on: bool, highlighted: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
         .py(px(6.))
         .rounded(px(RADIUS_LG))
         .cursor_pointer()
-        .when(highlighted, |b| b.bg(SURFACE_RAISED()))
-        .hover_now(|b| b.bg(SURFACE_RAISED()))
+        .when(highlighted, |b| b.bg(HIGHLIGHT()))
+        .hover_now(|b| b.bg(HIGHLIGHT()))
         .child(icon("shield-check", 16., if on { rgb(EMERALD) } else { MUTED_FG() }))
         .child(
             div().flex_1().min_w_0().child("CVP が有効").child(
@@ -2756,7 +2789,7 @@ fn cvp_item(on: bool, highlighted: bool) -> Hovered<gpui::Stateful<gpui::Div>> {
                     .debug_selector(|| "menu-account-cvp-note".into())
                     .text_size(px(11.))
                     .line_height(px(16.))
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child("Opus・Sonnet・Mythos のセッションのモデル名に「CVP」と出す"),
             ),
         )
@@ -2914,8 +2947,9 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                 return div().into_any_element();
             };
             let (label, items, problems) = super::sidebar::launch_menu_items(machine, key);
+            let agents = items.len();
             div()
-                .child(header(label.to_owned()))
+                .when(agents > 0, |b| b.child(header(label.to_owned())))
                 .children(items.into_iter().enumerate().map(|(i, item)| {
                     // The account in the muted color after the agent (gasho-web's `text-muted-foreground` span).
                     let from = item.label.len();
@@ -2934,6 +2968,9 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                     entry(text_item(("menu-launch", i), label, item.enabled, lit(i)), i)
                 }))
                 .children(problems.into_iter().map(note))
+                .when_some(super::trial::launch_menu_item(machine, lit(agents)), |b, item| {
+                    b.when(agents > 0, |b| b.child(separator())).child(entry(item, agents))
+                })
         }
         Menu::Repo { machine, path, title } => {
             let Some(m) = live.machines.list.iter().find(|m| m.id == *machine) else {
@@ -2981,7 +3018,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
             };
             let unavailable = session_actions_unavailable(m);
             let fork = m.can_do(s.agent(), "fork");
-            let pin = pin_action(s).is_some();
+            let pin = pin_action(live, s).is_some();
             let pin_at = 1 + usize::from(fork);
             let remove = pin_at + usize::from(pin);
             div()
@@ -3052,7 +3089,7 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                                     .truncate()
                                     .text_size(px(11.))
                                     .line_height(px(16.))
-                                    .text_color(MUTED_FG())
+                                    .text_color(MUTED_ON_GRAY())
                                     .child(if can {
                                         provider.how()
                                     } else {
@@ -3062,8 +3099,8 @@ pub fn render_menu(live: &Live, open: &OpenMenu, cx: &Context<Root>) -> AnyEleme
                         )
                         .when(!can, |b| b.opacity(0.6))
                         .when(can, |b| b.cursor_pointer())
-                        .when(can && lit(i), |b| b.bg(SURFACE_RAISED()))
-                        .hover_now(move |b| if can { b.bg(SURFACE_RAISED()) } else { b });
+                        .when(can && lit(i), |b| b.bg(HIGHLIGHT()))
+                        .hover_now(move |b| if can { b.bg(HIGHLIGHT()) } else { b });
                     entry(item, i)
                 }))
         }
@@ -3199,6 +3236,8 @@ impl Root {
                     self.launch_in(&key, Some(agent), account, cx);
                 }
             }
+            #[cfg(feature = "canary")]
+            MenuAction::Orchestrate(key) => self.open_orchestration(&key, cx),
             MenuAction::UnregisterRepo { machine, path, title } => {
                 self.open_repo_unregister(&machine, &path, &title, cx)
             }
@@ -3276,7 +3315,7 @@ impl Root {
             let Some(opener) = self.menu_opener.take() else {
                 return;
             };
-            if self.modal_open() {
+            if self.dialog_open() {
                 if self.dialog_opener.as_ref().is_none_or(|f| *f == self.focus) {
                     self.dialog_opener = Some(opener);
                 }
@@ -3300,9 +3339,9 @@ pub enum SessionAction {
 
 /// What the menu of a session's tab has between 「フォーク…」 and 「削除…」 (gasho-web's `onPin`), in Gasho Canary
 /// (session-tab-pin): 「固定を解除」 on a pinned tab, else 「タブを固定」, but none on the tab of a
-/// session a Reaction started, which is not pinned from it.
-fn pin_action(session: &SessionInfo) -> Option<SessionAction> {
-    if !gasho_gpui::trial::SESSION_TAB_PIN {
+/// session a Reaction started, which is not pinned from it, nor while the sessions have no tabs.
+fn pin_action(live: &Live, session: &SessionInfo) -> Option<SessionAction> {
+    if !gasho_gpui::trial::SESSION_TAB_PIN || super::trial::hides_session_tabs(live) {
         None
     } else if session.pinned {
         Some(SessionAction::Unpin)
@@ -3322,14 +3361,22 @@ impl Root {
         }
     }
 
-    /// Whether a dialog is open over the screen.
+    /// Whether a dialog, or the settings in one, is open over the screen, which has neither the keys nor the mouse.
     pub(super) fn modal_open(&self) -> bool {
+        self.dialog_open() || trial::settings_modal_open(self)
+    }
+
+    /// Whether a dialog is open over the screen, and over the settings where they are in one.
+    pub(super) fn dialog_open(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live)
             if live.dialog.is_some() || live.launcher_at(LaunchPlacement::Modal).is_some())
     }
 
     /// Closes the dialog open, unless something waits for its answer.
     pub(super) fn close_modal(&mut self, cx: &mut Context<Self>) {
+        if super::trial::back_to_plugin_detail(self, cx) {
+            return;
+        }
         let Some(live) = self.live_mut() else {
             return;
         };
@@ -3372,7 +3419,7 @@ impl Root {
     }
 
     /// Whether a dialog is open (the launch form is none of them): what had the focus gets it back as it closes.
-    fn focus_dialog_open(&self) -> bool {
+    pub(super) fn focus_dialog_open(&self) -> bool {
         matches!(&self.screen, Screen::Connected(live) if live.dialog.is_some())
     }
 
@@ -3575,7 +3622,7 @@ impl Root {
             Stop::RepoField(machine) => repo_field(machine).is_some_and(|f| f.is_focused(window)),
         });
         // The home's form takes Tab only from its own controls: the rest of the home is the page's.
-        if at.is_none() && !self.modal_open() {
+        if at.is_none() && !self.dialog_open() {
             return false;
         }
         let usable: Vec<bool> = stops.iter().map(|(_, usable)| *usable).collect();
@@ -4577,7 +4624,10 @@ impl Root {
 
 fn shows_removed_worktree(route: &Route, machine: &str, path: &str, ended: &[String]) -> bool {
     match route {
-        Route::Worktree { machine: m, path: p } => m == machine && p == path,
+        Route::Worktree { machine: m, path: p }
+        | Route::PluginTab {
+            machine: m, path: p, ..
+        } => m == machine && p == path,
         Route::Session { machine: m, session_id } => m == machine && ended.contains(session_id),
         _ => false,
     }
@@ -5518,6 +5568,96 @@ mod root_tests {
             cx.update(|window, _| input.is_focused(window)),
             "the focus is back in the message box"
         );
+    }
+
+    // A dialog occludes the window under it, whose own element hears nothing of what is pressed in the dialog.
+    #[gpui::test]
+    fn what_is_pressed_in_a_dialog_has_no_ring_though_a_key_opened_it(app: &mut gpui::TestAppContext) {
+        let (root, cx) = confirming_window(app);
+        let input = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&input, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("x");
+        let key = gasho_gpui::worktree::key("m1", "/repo-wt");
+        root.update(cx, |root, cx| root.open_worktree_remove(&key, cx));
+        cx.run_until_parked();
+        assert_eq!(focused(&root, cx), Some(Control::Cancel));
+        assert_eq!(rings(&root, cx).0, 1, "opened by a key");
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(&root, cx), Some(Control::Confirm));
+        assert_eq!(rings(&root, cx).0, 1, "Tab brought the focus there");
+
+        let checkbox = cx.debug_bounds("delete-branch-box").expect("the checkbox").center();
+        cx.simulate_click(checkbox, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            focused(&root, cx),
+            Some(Control::DeleteBranch),
+            "a click gives it the focus"
+        );
+        assert_eq!(rings(&root, cx).0, 0, "pressed by the pointer");
+
+        cx.simulate_keystrokes("tab");
+        assert_eq!(focused(&root, cx), Some(Control::Cancel));
+        assert_eq!(rings(&root, cx).0, 1, "Tab again");
+    }
+
+    // 4rtofl/Gasho.Epic#1815: a dialog scrolls whole, its bar down its side from one round corner to the other.
+    #[gpui::test]
+    fn the_thumb_of_a_dialog_taller_than_the_window_stays_inside_its_round_corners(app: &mut gpui::TestAppContext) {
+        use gpui::{Bounds, Modifiers, MouseButton, Pixels, VisualTestContext, point, px, size};
+
+        use super::super::parts::painted_boxes;
+        use super::super::scrollbar::{out_of_panel, thumbs_on};
+        use super::super::theme::RADIUS_2XL;
+
+        fn drawn(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Bounds<Pixels>, Bounds<Pixels>) {
+            for _ in 0..3 {
+                cx.executor().advance_clock(std::time::Duration::from_millis(500));
+                root.update(cx, |_, cx| cx.notify());
+                cx.run_until_parked();
+            }
+            let thumbs = thumbs_on("worktree-remove").expect("the dialog has a scrollbar");
+            let [thumb] = thumbs[..] else {
+                panic!("one thumb, not {thumbs:?}")
+            };
+            let boxes = painted_boxes(cx);
+            let panel = (boxes.iter())
+                .find(|b| b.sides == [true; 4] && (b.bounds.size.width - px(448.)).abs() < px(0.5))
+                .unwrap_or_else(|| panic!("the panel is not among {boxes:?}"));
+            (thumb, panel.bounds)
+        }
+
+        let (root, cx) = confirming_window(app);
+        cx.simulate_resize(size(px(1000.), px(240.)));
+        let key = gasho_gpui::worktree::key("m1", "/repo-wt");
+        root.update(cx, |root, cx| root.open_worktree_remove(&key, cx));
+        let (first, panel) = drawn(&root, cx);
+        let out = out_of_panel(first, panel, RADIUS_2XL);
+        assert!(out < 0.01, "at the head, {first:?} is {out}px out of {panel:?}");
+
+        let drag = |cx: &mut VisualTestContext, thumb: Bounds<Pixels>, to: f32| {
+            let to = point(thumb.center().x, px(to));
+            cx.simulate_mouse_down(thumb.center(), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            drawn(&root, cx).0
+        };
+        let last = drag(cx, first, 2000.);
+        assert!(last.top() > first.top(), "dragged down");
+        let out = out_of_panel(last, panel, RADIUS_2XL);
+        assert!(out < 0.01, "at the foot, {last:?} is {out}px out of {panel:?}");
+
+        // Past the track's foot, in the corner, a press comes neither to the bar nor to what is behind the dialog, which
+        // closes it.
+        assert_eq!(drag(cx, last, -2000.), first);
+        let below = last.bottom() + (panel.bottom() - last.bottom()) / 2.;
+        cx.simulate_click(point(last.center().x, below), Modifiers::none());
+        assert_eq!(drawn(&root, cx).0, first, "it does not scroll");
+        assert!(root.read_with(
+            cx,
+            |root, _| matches!(&root.screen, Screen::Connected(live) if live.dialog.is_some())
+        ));
     }
 
     // gasho-web's `sessionLabel` and `title`: a session of a terminal is named by its title before its name.

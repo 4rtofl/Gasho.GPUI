@@ -64,7 +64,7 @@ Word のファイルは PDF に変えてから描きます（`src/ui/file_viewer
 
 アプリのアイコンは、Web 版のホーム画面のアイコンと同じ Noto Emoji の 🙏（SIL OFL 1.1）です。元の絵 `assets/icon/icon-512.png` は Gasho.Web の `apps/web/public/icons/icon-512.png` そのままで、Windows の `assets/icon/gasho.ico` は、それを手の所で切り詰め、16・32・48・256 px で描いたものです（作り方は `assets/windows/gasho.rc` にある）。使用許諾の文面は `assets/licenses/noto-emoji-OFL.txt` にあり、リリースのアーカイブにも入ります。Gasho Canary のアイコン（`assets/icon-canary/`）は、同じ絵の色相を回した仮のものです（作り方は `REUSE.toml` にある）。`Gasho.app` と `Gasho Canary.app` のアイコン（それぞれのフォルダーの `gasho.icns`）も、同じ絵を 32〜512 px で描いて `scripts/icns.ts` でまとめたものです。
 
-Windows では、`build.rs` が `assets/windows/gasho.rc` を `embed-resource` で exe にリンクします。ID 1 のアイコン（GPUI がウィンドウとタスクバーに使う）と、エクスプローラーのプロパティの「詳細」に出る版の情報（製品名 `Gasho`、Gasho Canary では `Gasho Canary`。版は `Cargo.toml` の `gasho-gpui` のもの）が入ります。Gasho Canary のアイコンは `assets/icon-canary/gasho.ico` です。リリースのビルド（`--release`）はコンソール窓を出さない GUI のアプリになり、`cargo run` の開発時は今までどおりコンソールに出します。macOS と Linux では、`build.rs` は何もしません。
+Windows では、`build.rs` が `assets/windows/gasho.rc` を `embed-resource` で exe にリンクします。ID 1 のアイコン（GPUI がウィンドウとタスクバーに使う）と、エクスプローラーのプロパティの「詳細」に出る版の情報（製品名 `Gasho`、Gasho Canary では `Gasho Canary`。版は `Cargo.toml` の `[workspace.package]` のもの）が入ります。Gasho Canary のアイコンは `assets/icon-canary/gasho.ico` です。リリースのビルド（`--release`）はコンソール窓を出さない GUI のアプリになり、`cargo run` の開発時は今までどおりコンソールに出します。macOS と Linux では、`build.rs` は何もしません。
 
 macOS と Linux では、起動したときにアプリがアイコンを出します（`src/app_icon.rs`）。手の所で切り詰めた絵を、Linux 用の `assets/icon/icon-256.png` と、Apple のアイコンの余白（1024 の中に 824）に合わせて 205 px で真ん中に置いた macOS 用の `assets/icon/icon-mac-256.png` にしてあります（作り方は `REUSE.toml` の注にある）。
 

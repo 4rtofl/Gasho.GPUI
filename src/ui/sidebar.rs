@@ -5,7 +5,7 @@
 //! The left pane, as gasho-web's sidebar: the logo, the pages, the worktrees of all working servers (nested under the
 //! worktree they were started from, narrowed to some repositories), and the button that folds it to its icons.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, Shade, is_light, overlay, rgb, shadow};
 use crate::ui::theme::{NEUTRAL_300, NEUTRAL_900, NEUTRAL_950};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -21,7 +21,7 @@ use std::time::Duration;
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
     HoverListenerMode, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Rgba, ScrollHandle, SharedString, Stateful,
-    Window, anchored, canvas, deferred, div, point, prelude::*, px, rgba,
+    Window, anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
 use gasho_gpui::motion::{Tween, ease};
@@ -34,8 +34,8 @@ use super::session_tabs::Unread;
 use super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stop, Stops, act, on_keys};
 use super::theme::{
     AMBER, CARD, DESTRUCTIVE, EMERALD, FOREGROUND, NEUTRAL_400, NEUTRAL_DOT, Ping, RADIUS_LG, RADIUS_MD, RED_200,
-    RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, StatusDot, Tint, TwShadow, TwText, UNKNOWN_DOT,
-    alpha, dot, status_dot,
+    RED_500, RING, SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SUBTLE_FG, SUBTLE_ON_GRAY, StatusDot, Tint, TwShadow, TwText,
+    UNKNOWN_DOT, alpha, dot, status_dot,
 };
 use super::{Command, Live, Root, Route, Screen, SidebarState, settings, touch, trial, window_controls};
 use sorting::SortList;
@@ -48,6 +48,8 @@ pub(super) mod items;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 pub(super) mod more;
+#[cfg(feature = "canary")]
+pub(super) mod plugin_list;
 
 pub(super) use heading::{Launching, launch_menu_items};
 pub(super) mod reactions;
@@ -81,10 +83,19 @@ fn row_hover() -> gpui::Rgba {
     NEUTRAL_900()
 }
 /// White at 4.5% and its ring at 25%: a row selected together with others, as Web marks it.
-const SELECTED_BG: u32 = 0xffffff0b;
-const SELECTED_RING: u32 = 0xffffff40;
+const SELECTED_BG: u8 = 0x0b;
+const SELECTED_RING: u8 = 0x40;
 /// `dark:text-amber-400` of a section's notice.
-const SECTION_NOTICE: u32 = 0xffb900;
+const SECTION_NOTICE: Shade = AMBER_400;
+
+/// What dims the page behind the drawer (`bg-neutral-950/40`), as dark in Light, where the step of that name is not.
+fn scrim() -> gpui::Rgba {
+    if is_light() {
+        alpha(0x0a0a0a, 0x66)
+    } else {
+        alpha(NEUTRAL_950(), 0x66)
+    }
+}
 
 /// What the list shows, worked out once for the render and the keys that move through it.
 pub struct List<'a> {
@@ -303,7 +314,7 @@ fn sortable(
                     .bottom(px(-1.))
                     .rounded(px(RADIUS_LG + 1.))
                     .border_1()
-                    .border_color(alpha(0xffffff, 0x1a)),
+                    .border_color(overlay(0x1a)),
             )
         })
         .when(press, |b| {
@@ -475,21 +486,14 @@ const TITLE_BUTTON: f32 = 24.;
 /// The worktrees' title with the buttons beside it, and under it the notice of the last row dropped under another
 /// heading that could not be put there. Folded to icons, a line.
 fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    if let Some(title) = trial::plugin_list_title(root, live, look, cx) {
+        return title;
+    }
     let state = &root.sidebar;
     let lists = root.lists(live);
     let list = root.shown_list(live, &lists);
     let collapsed = look.collapsed;
-    let heading = if collapsed {
-        // gasho-web's `mx-2.5` in the list's `px-2`, which this lies out of.
-        div()
-            .debug_selector(|| "list-title-divider".into())
-            .mx(px(18.))
-            .mt_1()
-            .mb_2()
-            .h(px(1.))
-            .bg(SIDEBAR_BORDER())
-            .into_any_element()
-    } else {
+    let heading = (!collapsed).then(|| {
         let title = list.title();
         let filter = state.filter_open.then_some(filter::Filter {
             choices: list.repos,
@@ -503,25 +507,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
             window_height: state.window_height,
             highlight: state.filter_highlight,
         });
-        div()
-            .debug_selector(|| "list-title".into())
-            .relative()
-            .flex()
-            .items_center()
-            .gap(px(TITLE_GAP))
-            .pt_4()
-            .pb_1()
-            .pl(px(18.))
-            .pr(px(TITLE_RIGHT))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .tw_text_xs()
-                    .text_color(SUBTLE_FG())
-                    .child(title),
-            )
+        title_bar(title.into())
             // Bright while the list is narrowed or grouped, as gasho-web's.
             .child(filter::button(
                 !list.narrowed.is_empty() || list.grouping != Grouping::Flat,
@@ -530,7 +516,7 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                 &state.stops.stop("repo-filter", cx),
                 cx,
             ))
-            .child(trial::repo_button(root, live, list.ordered, cx))
+            .child(trial::repo_button(root, live, usize::from(list.ordered), cx))
             .when(list.ordered, |b| {
                 b.child(
                     section_button("order-reset", "list-restart", false, false)
@@ -543,36 +529,77 @@ fn title(root: &Root, live: &Live, look: &SidebarLook, cx: &Context<Root>) -> An
                         ),
                 )
             })
-            .into_any_element()
-    };
+    });
     // gasho-web's section notice (`sidebar.tsx`), only while the worktrees are grouped.
-    let notice = state
-        .move_error
-        .as_ref()
-        .filter(|_| !collapsed && list.grouping != Grouping::Flat)
-        .map(|(text, _)| {
-            div()
-                .mt(px(2.))
-                .px(px(18.))
-                .pb_1()
-                .text_size(px(11.))
-                .line_height(px(16.))
-                .text_color(rgb(SECTION_NOTICE))
-                .debug_selector(|| "move-error".into())
-                .child(text.clone())
-        });
-    // The part that stays has 8 of room at each side, which the heading has in its own.
+    let refused = (state.move_error.as_ref())
+        .filter(|_| list.grouping != Grouping::Flat)
+        .map(|(text, _)| text.clone());
+    title_frame(heading, trial::plugin_list_notice(root, live), refused)
+}
+
+/// The list's title `title`, beside which its buttons go.
+fn title_bar(title: SharedString) -> Div {
     div()
-        .mx(px(-8.))
+        .debug_selector(|| "list-title".into())
+        .relative()
         .flex()
-        .flex_col()
-        .child(heading)
-        .children(notice)
-        .into_any_element()
+        .items_center()
+        .gap(px(TITLE_GAP))
+        .pt_4()
+        .pb_1()
+        .pl(px(18.))
+        .pr(px(TITLE_RIGHT))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .tw_text_xs()
+                .text_color(SUBTLE_FG())
+                .child(title),
+        )
+}
+
+/// The list's `heading` with what it notices under it: why another list cannot show (`failed`), and why what was dropped
+/// last could not be put there (`refused`). Folded to icons, there is none: a line.
+fn title_frame(heading: Option<Div>, failed: Option<SharedString>, refused: Option<SharedString>) -> AnyElement {
+    let notice = |id: &'static str, text: SharedString| {
+        div()
+            .mt(px(2.))
+            .px(px(18.))
+            .pb_1()
+            .text_size(px(11.))
+            .line_height(px(16.))
+            .text_color(rgb(SECTION_NOTICE))
+            .debug_selector(move || id.into())
+            .child(text)
+    };
+    // The part that stays has 8 of room at each side, which the heading has in its own.
+    let frame = div().mx(px(-8.)).flex().flex_col();
+    let frame = match heading {
+        Some(heading) => frame
+            .child(heading)
+            .children(failed.map(|text| notice("list-failed", text)))
+            .children(refused.map(|text| notice("move-error", text))),
+        // gasho-web's `mx-2.5` in the list's `px-2`, which this lies out of.
+        None => frame.child(
+            div()
+                .debug_selector(|| "list-title-divider".into())
+                .mx(px(18.))
+                .mt_1()
+                .mb_2()
+                .h(px(1.))
+                .bg(SIDEBAR_BORDER()),
+        ),
+    };
+    frame.into_any_element()
 }
 
 /// The worktrees, with the categories' headings among them.
 fn rows(root: &Root, live: &Live, sidebar_look: &SidebarLook, cx: &Context<Root>) -> AnyElement {
+    if let Some(rows) = trial::plugin_list_rows(root, live, sidebar_look, cx) {
+        return rows;
+    }
     let state = &root.sidebar;
     let lists = root.lists(live);
     let list = root.shown_list(live, &lists);
@@ -839,7 +866,8 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
         }
         sections.push(section(&entity, true, title));
         sections.push(section(&entity, false, rows));
-        active_id(live, lists.open.as_deref(), super::trial::shows_item_tiles(state))
+        trial::plugin_row_id(root, live)
+            .unwrap_or_else(|| active_id(live, lists.open.as_deref(), trial::shows_item_tiles(state)))
     };
     let width = state.shown_width();
     let login = super::accounts::needs_login(&live.machines.list, super::accounts::unified());
@@ -911,9 +939,9 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
             c.title = SUBTLE_FG().into();
             c.faint = SUBTLE_FG().into();
             c.badge_text = NEUTRAL_300().into();
-            c.scrim = alpha(NEUTRAL_950(), 0x66).into();
-            c.scroll_edge_line = alpha(0xffffff, 0x12).into();
-            c.scroll_edge_shadow = alpha(0x000000, 0x40).into();
+            c.scrim = scrim().into();
+            c.scroll_edge_line = overlay(0x12).into();
+            c.scroll_edge_shadow = shadow(alpha(0x000000, 0x40));
             c.ring = alpha(RING(), 0x80).into();
         })
         .selectors(|s| {
@@ -950,14 +978,19 @@ pub fn render(root: &Root, live: &Live, accounts_open: bool, cx: &mut Context<Ro
 /// What the top bar shows beside the button that opens the sidebar, as gasho-web's on a phone.
 pub enum TopBar {
     Logo,
-    /// The session on the page: its name and its state, and, at the bar's right, the header's toggle.
+    /// The session on the page: its name and its state (none is said while it waits for an answer or is offline), and,
+    /// at the bar's right, the header's toggle.
     Session {
         name: SharedString,
-        state: AnyElement,
+        state: Option<AnyElement>,
         toggle: AnyElement,
     },
-    /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]).
-    Panel(AnyElement),
+    /// The heading of the panel that takes the page's place ([`super::dock_panel::Heading::in_top_bar`]). One a plugin
+    /// gives its panel `grows`: it may go on in the next line.
+    Panel {
+        heading: AnyElement,
+        grows: bool,
+    },
 }
 
 /// The bar over the page while the window is narrow, as gasho-web's on a phone (`md:hidden`): the button that opens the
@@ -974,7 +1007,7 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                 .rounded(px(RADIUS_LG))
                 .colors(|c| {
                     c.muted = row_text().into();
-                    c.primary = rgb(0xffffff).into();
+                    c.primary = overlay(0xff).into();
                     c.hover_background = SECONDARY().into();
                 })
                 .icon(|size, color| icon("panel-left", f32::from(size), color).into_any_element())
@@ -985,10 +1018,12 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
         .around(div().id("sidebar-opener"))
         .flex_none();
     let trigger = on_keys(around, BUTTON_KEYS, act(cx, |this, _, cx| this.open_drawer(cx))).child(trigger);
+    let grows = matches!(shows, TopBar::Panel { grows: true, .. });
     let bar = div()
         .debug_selector(|| "top-bar".into())
         .relative()
-        .h(px(TOP_BAR))
+        // Around the button that opens the sidebar, 36px high, and over the line under it, it is as high with one line.
+        .when_else(grows, |b| b.min_h(px(TOP_BAR)).py(px(5.5)), |b| b.h(px(TOP_BAR)))
         .flex_none()
         .flex()
         .items_center()
@@ -1032,10 +1067,10 @@ pub fn render_top_bar(connected: bool, shows: TopBar, stops: &Stops, cx: &Contex
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(name),
             )
-            .child(div().debug_selector(|| "top-bar-state".into()).flex_none().child(state)),
+            .children(state.map(|state| div().debug_selector(|| "top-bar-state".into()).flex_none().child(state))),
             Some(toggle),
         ),
-        TopBar::Panel(heading) => (bar.child(heading), None),
+        TopBar::Panel { heading, .. } => (bar.child(heading), None),
     };
     // gasho-web shows the connection in a session's footer, and here only while it is down.
     bar.when(!connected, |b| {
@@ -1067,9 +1102,11 @@ fn route_page(route: &Route) -> Option<&'static str> {
         Route::Automations => Some("automations"),
         Route::Settings => Some("settings"),
         Route::Accounts => Some("accounts"),
-        Route::Session { .. } | Route::Worktree { .. } => None,
+        Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. } => None,
         #[cfg(feature = "just-chat")]
         Route::JustChat => Some("chat"),
+        #[cfg(feature = "canary")]
+        Route::Plugin(place) => super::plugin_view::pages::sidebar_page(place),
     }
 }
 
@@ -1303,7 +1340,7 @@ impl SidebarState {
             return;
         };
         let as_one = self.list_scroll.bounds().top() <= px(HEADER);
-        if stop.within.is_some() || as_one && stop.focus != self.stops.get(FOOT, cx) {
+        if !stop.within.is_empty() || as_one && stop.focus != self.stops.get(FOOT, cx) {
             tab_stops::reveal(stop.bounds(), [&self.list_scroll]);
         }
     }
@@ -1478,9 +1515,9 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                     .left_0()
                     .size_full()
                     .rounded(px(RADIUS_LG))
-                    .bg(rgba(SELECTED_BG))
+                    .bg(overlay(SELECTED_BG))
                     .border_1()
-                    .border_color(rgba(SELECTED_RING)),
+                    .border_color(overlay(SELECTED_RING)),
             )
         })
         .child(slot(status_dot(
@@ -1504,7 +1541,7 @@ fn row_body(entry: &WorktreeEntry, row: &Row, look: Look, style: RowStyle, cx: &
                                 .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
-                                .text_color(SUBTLE_FG())
+                                .text_color(SUBTLE_ON_GRAY())
                                 .child(description),
                         )
                     }),
@@ -4630,7 +4667,7 @@ pub(super) mod tests {
                 root.open_drawer(cx);
                 root.pick_page(Route::Settings, cx);
                 assert!(!root.sidebar.drawer);
-                assert_eq!(route(root), Route::Settings);
+                assert!(trial::settings_shown(root));
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });

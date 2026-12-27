@@ -9,7 +9,9 @@
 //! (`plugins/conversation.tsx`), with no hints but a line of what its buttons switch under it. What became of the last
 //! input is said in one bubble over the box ([`bubble`]), or over the card in its place.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{
+    AMBER, AMBER_400, DESTRUCTIVE_ON_RED, NEUTRAL_700, RED_400, Shade, alpha, over_shadow, overlay, rgb, soft, well,
+};
 use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
@@ -32,7 +34,7 @@ use gasho_gpui::usage::now_ms;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, ExternalPaths, FontWeight, HighlightStyle, HoverListenerMode,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollHandle, SharedString, StyledText,
-    UnderlineStyle, Window, div, prelude::*, px, rgba,
+    UnderlineStyle, Window, div, prelude::*, px,
 };
 
 use super::anim::{
@@ -40,8 +42,8 @@ use super::anim::{
     pinging_dot, spinner,
 };
 use super::conversation_pick::{Kind, TextPicks};
-use super::detail::{COLUMN, FADE, RISE, SlashView, View, render_markdown};
-use super::focus_ring::{FocusRingExt, Ringed};
+use super::detail::{COLUMN, FADE, RISE, SlashView, View, offline_over_box, render_markdown};
+use super::focus_ring::{FocusRingExt, Ringed, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -50,7 +52,7 @@ use super::plus_menu::{self, NO_FILES_IN_SHELL};
 use super::reply_card;
 use super::rich_text::{Inlines, Piece, rich_text};
 use super::scrollbar::{Scrollbars, ScrollbarsExt};
-use super::session_pages::{self, ComposerPages};
+use super::session_pages;
 use super::tab_stops::{BOX_PLACE, LINK_KEYS, Stop, act, act_on_key_down};
 use super::theme::*;
 use super::tooltip;
@@ -63,6 +65,8 @@ use super::{
 };
 
 pub(super) mod bubble;
+#[cfg(feature = "canary")]
+pub(super) mod handoff;
 mod motion;
 
 /// Claude Code's effort levels, lowest first, with its own names.
@@ -86,7 +90,6 @@ pub fn render(
     // The pages have their own way to the latest (the pill over the ticks).
     let pages = view.page_query.as_ref().and_then(|_| live.composer_pages());
     let near_end = detail.near_end() || pages.is_some();
-    let carded = pages.is_some_and(|p| p.card.is_some());
     // Not over the message box while the latest turn shows it.
     let paged = view.page_query.is_some() && live.shown_turns().is_some();
     // Just Chat's box is gasho-web's MessageInput.
@@ -122,7 +125,7 @@ pub fn render(
                 !detail.attachments.is_empty(),
                 pages.is_some() && (queued || !view.pending.is_empty()),
                 background_over_box(session, detail, background),
-                super::trial::scheduled_over_box(machine, session, detail, carded),
+                super::trial::scheduled_over_box(machine, session, detail),
             ]);
             let said = bubble::said(machine, session, detail, view.unsent, pages.is_some());
             let top = pages.map(|pages| page_top(live, machine, session, detail, view, pages.next_number, cx));
@@ -130,52 +133,59 @@ pub fn render(
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .when(requests_over_box(session, carded), |b| {
-                    let screens = screen_cards(live);
-                    b.child(render_requests(session, detail, "", machine.connected, view.tall, screens, cx).mb_2())
-                })
                 .when(background_over_box(session, detail, background), |b| {
                     b.child(render_background(machine, session, detail, view.layers.root, cx))
                 })
                 .children(render_hibernation(machine, session, detail, cx))
-                // Over the card that takes the box's place too, as gasho-web's `ScheduledMessages`.
-                .children(super::trial::scheduled_messages(machine, session, detail, carded, cx))
+                .children(super::trial::scheduled_messages(machine, session, detail, cx))
                 .child(bubble::render(said, detail, cx))
-                .map(|b| match (pages, top) {
-                    (Some(pages), Some(top)) if carded => b.child(render_carded(
-                        machine,
-                        session,
-                        detail,
+                .map(|b| {
+                    let asking = asks(machine, session, detail);
+                    let shell = session.allows_shell(machine) && is_shell_input(input.read(cx).text());
+                    let (over, top) = if asking { (top, None) } else { (None, top) };
+                    let toolbar = Toolbar {
+                        buttons,
+                        background,
                         top,
-                        pages,
-                        view.tall,
-                        screen_cards(live),
-                        cx,
-                    )),
-                    (_, top) => {
-                        let toolbar = Toolbar {
-                            buttons,
-                            background,
-                            top,
-                        };
-                        b.child(render_prompt(
-                            machine,
-                            session,
-                            detail,
-                            input.clone(),
-                            view,
-                            toolbar,
-                            cx,
-                        ))
-                        .when(!chat, |b| {
-                            b.children(render_hints(machine, session, input, view.narrow, cx))
-                        })
+                        asking,
+                    };
+                    let prompt = render_prompt(machine, session, detail, input.clone(), view, toolbar, cx);
+                    if !asking {
+                        return b.child(prompt);
                     }
+                    let prefix = (pages.and_then(|p| p.prefix)).map_or_else(String::new, |n| format!("{n} 件目 · "));
+                    let queued = next_if_refused(session).filter(|_| pages.is_some());
+                    let requests =
+                        render_requests(machine, session, detail, &prefix, view.tall, screen_cards(live), cx);
+                    let panel = div()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .children(over.map(|over| div().flex_none().child(over)))
+                        .child(div().min_h_0().flex().flex_col().px_2().py_1().child(requests))
+                        .children(queued.map(|said| {
+                            div()
+                                .flex_none()
+                                .px_5()
+                                .pb_2()
+                                .tw_text_xs()
+                                .text_color(MUTED_FG())
+                                .child(said)
+                        }));
+                    let (rest, focused) = box_ring(shell);
+                    b.child(render_asking(
+                        panel,
+                        prompt,
+                        if view.focus_within { focused } else { rest },
+                    ))
+                })
+                .when(!chat, |b| {
+                    b.children(render_hints(machine, session, input, view.narrow, cx))
                 })
                 .when(chat, |b| b.children(note.map(render_note)))
                 .children(prompt::foot(
                     &message,
-                    requests_over_box(session, carded).then_some(&detail.permission_scroll),
+                    asks(machine, session, detail).then_some(&detail.permission_scroll),
                     // `pb-2`, and the 12px under a chat's.
                     if chat { 8. + 12. } else { 8. },
                 ))
@@ -199,6 +209,7 @@ pub fn render(
                 &detail.over.stop("to-latest", cx),
                 cx,
             ))
+            .children(offline_over_box(live, detail))
             // Just Chat gives its MessageInput `px-3 pb-3`.
             .child(
                 div()
@@ -238,11 +249,17 @@ fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement +
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(alpha(NEUTRAL_800(), 0xb3))
+        .bg(over_shadow(NEUTRAL_800(), 0xb3))
         .border_1()
-        .border_color(rgba(0xffffff26))
+        .border_color(overlay(0x26))
         .shadow(TwShadow::Lg.layers())
-        .hover_now(move |b| if shown { b.bg(alpha(NEUTRAL_700(), 0xcc)) } else { b })
+        .hover_now(move |b| {
+            if shown {
+                b.bg(over_shadow(NEUTRAL_700(), 0xcc))
+            } else {
+                b
+            }
+        })
         .when(shown, |b| b.cursor_pointer())
         .child(arrow);
     let button = stop
@@ -268,7 +285,9 @@ fn to_latest(shown: bool, stop: &Stop, cx: &Context<Root>) -> impl IntoElement +
                 .items_center()
                 .justify_center()
                 .when(shown, |place| {
-                    place.on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation))
+                    place
+                        .debug_selector(|| "to-latest".into())
+                        .on_mouse_down(MouseButton::Left, cx.listener(Root::press_over_conversation))
                 })
                 .child(button)
                 .with_transition("to-latest-fade", risen, FADE, |place, opacity| place.opacity(opacity)),
@@ -280,34 +299,38 @@ fn to_latest_risen(risen: f32) -> (f32, f32) {
     (0.8 + 0.2 * risen, 6. * (1. - risen))
 }
 
-/// The cards of the permission requests, oldest first. `prefix`: put before each card's heading (which turn asks,
-/// while the pages show another one).
-/// The cards of the requests, in a window `tall` high. `screens`: the working servers, while the trial feature senju is
-/// enabled, for the questions of screen tools to have cards of their own ([`screen_cards`]).
+/// What the agent asks, oldest first, with a line between two of them, under the card of who goes on for the session
+/// ([`super::trial::handoff_card`]): the frame round them and the message box is [`render_asking`]'s. `prefix`: put
+/// before each heading (which turn asks, while the pages show another one). In a window `tall` high. `screens`: the
+/// working servers, while the trial feature senju is enabled, for the questions of screen tools to have cards of their
+/// own ([`screen_cards`]).
 fn render_requests(
+    machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
     prefix: &str,
-    connected: bool,
     tall: Pixels,
     screens: Option<&[MachineInfo]>,
     cx: &Context<Root>,
 ) -> Scrollbars {
-    div()
+    let handoff = super::trial::handoff_card(machine, session, detail, tall, cx);
+    let under = handoff.is_some();
+    // Not all that is over the conversation's end: the effort menu's button keeps its ring after typing, as Radix's.
+    watch_pointer(div())
         .id("permissions")
         .min_h_0()
         .scroll_down()
         .track_scroll(&detail.permission_scroll)
         .flex()
         .flex_col()
-        .gap_2()
+        .children(handoff)
         .children(session.permission_requests.iter().enumerate().map(|(i, request)| {
             let form = detail.forms.iter().find(|f| f.permission_id == request.id);
             // gasho-web's `disabled`: while its answer is sent and once it was taken, and while the working server is
             // offline.
-            let held = held(detail, request) || !connected;
+            let held = held(detail, request) || !machine.connected;
             let agent = session.agent();
-            match (permission_card(request, screens.is_some()), form) {
+            let asked = match (permission_card(request, screens.is_some()), form) {
                 (PermissionCard::Terminal(reason), _) => {
                     let app = card_stop("open-official-app", request, detail, cx);
                     render_terminal_answer(i, request, reason, session, &detail.card_picks, prefix, tall, &app)
@@ -341,7 +364,13 @@ fn render_requests(
                     render_screen(&asks, form, detail, cx).into_any_element()
                 }
                 _ => render_permission(i, request, detail, prefix, agent, held, cx).into_any_element(),
-            }
+            };
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .when(under || i > 0, |b| b.border_t_1().border_color(border()))
+                .child(asked)
         }))
         .on_mouse_down(MouseButton::Left, cx.listener(Root::press_card_text))
         .on_mouse_down_out(cx.listener(Root::press_out_of_card))
@@ -350,8 +379,8 @@ fn render_requests(
         .handle(&detail.permission_scroll)
 }
 
-/// What the pages put at the top of the message box, or of the card that takes its place (gasho-web's `paging.top`):
-/// the ticks' row, then what was sent and waits.
+/// What the pages put at the top of the message box, over what is asked too (gasho-web's `paging.top`): the ticks'
+/// row, then what was sent and waits.
 fn page_top(
     live: &Live,
     machine: &MachineInfo,
@@ -414,7 +443,7 @@ fn render_waiting(
             .px_3()
             .py_2()
             .border_b_1()
-            .border_color(rgba(0xffffff0f))
+            .border_color(overlay(0x0f))
             .child(
                 div()
                     .tw_text_xs()
@@ -437,8 +466,8 @@ fn render_waiting(
                         .rounded(px(RADIUS_LG))
                         .border_1()
                         .border_dashed()
-                        .border_color(rgb(0x3a3a42))
-                        .bg(rgb(0x17171b))
+                        .border_color(rgb(Shade::new(0x3a3a42, 0xd4d4d4)))
+                        .bg(rgb(Shade::new(0x17171b, 0xffffff)))
                         .child(
                             div()
                                 .flex_1()
@@ -576,74 +605,6 @@ pub(super) fn waiting_rows(
     rows
 }
 
-/// The pages' message box while Claude asks: the first request's card takes its place, until 指示を書く, as on
-/// gasho-web.
-#[allow(clippy::too_many_arguments)]
-fn render_carded(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    top: AnyElement,
-    pages: ComposerPages<'_>,
-    tall: Pixels,
-    screens: Option<&[MachineInfo]>,
-    cx: &Context<Root>,
-) -> impl IntoElement + use<> {
-    let asking = pages.card.expect("a card to show");
-    let question = asking.questions.is_some() || asking.tool_name == "AskUserQuestion";
-    let prefix = pages.prefix.map(|total| format!("{total} 件目 · ")).unwrap_or_default();
-    let queued = session.queued_inputs.as_ref().is_some_and(|q| !q.is_empty());
-    let id = asking.id.clone();
-    div().min_h_0().flex().flex_col().child(
-        div()
-            .debug_selector(|| "carded-box".into())
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .p_2()
-            .rounded(px(RADIUS_COMPOSER))
-            .border_1()
-            .border_color(rgb(if question { 0x1d3a5c } else { 0x5a4314 }))
-            .bg(SURFACE())
-            // `rounded-[24px] border bg-surface p-2`: no shadow, as gasho-web's.
-            .child(top_edge(top).mb_2())
-            .child(render_requests(
-                session,
-                detail,
-                &prefix,
-                machine.connected,
-                tall,
-                screens,
-                cx,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .px_1()
-                    .pt_2()
-                    .when(queued, |b| {
-                        b.child(div().flex_1().min_w_0().tw_text_xs().text_color(MUTED_FG()).child(
-                            if asking.questions.is_some() {
-                                "答えずに止めると、送った指示の 1 件目が次の指示になります"
-                            } else {
-                                "拒否すると、送った指示の 1 件目が次の指示になります"
-                            },
-                        ))
-                    })
-                    .child(div().ml_auto().child(card_action(
-                        &detail.over.stop("write-instead", cx),
-                        "write-instead",
-                        "指示を書く",
-                        Look::Write,
-                        Some(act(cx, move |this, window, cx| this.write_instead(&id, window, cx))),
-                    ))),
-            ),
-    )
-}
-
 fn note(text: &'static str) -> impl IntoElement {
     div()
         .flex_1()
@@ -663,8 +624,6 @@ enum Look {
     Deny,
     /// 断る under the reason written for it.
     Refuse,
-    /// 指示を書く under a card that takes the box's place.
-    Write,
 }
 
 fn card_button(
@@ -688,19 +647,16 @@ fn card_button(
         .child(label);
     let b = match look {
         Look::Primary => b.bg(PRIMARY()).text_color(PRIMARY_FG()),
-        Look::Secondary => b.bg(rgba(0xffffff14)).text_color(FOREGROUND()),
-        Look::Quiet => b.text_color(MUTED_FG()),
-        Look::Deny => b.text_color(DESTRUCTIVE()),
+        Look::Secondary => b.bg(overlay(0x14)).text_color(FOREGROUND()),
+        Look::Quiet => b.text_color(MUTED_ON_GRAY()),
+        Look::Deny => b.text_color(DESTRUCTIVE_ON_RED()),
         Look::Refuse => b.bg(alpha(RED_500, 0x26)).text_color(rgb(RED_300)),
-        Look::Write => (b.flex().items_center().min_h(px(36.)))
-            .font_weight(FontWeight::NORMAL)
-            .text_color(MUTED_FG()),
     };
     let b = b.hover_now(move |b| match look {
         _ if !enabled => b,
         Look::Primary => b.bg(alpha(PRIMARY(), 0xe6)),
-        Look::Secondary => b.bg(rgba(0xffffff24)),
-        Look::Quiet | Look::Write => b.bg(rgba(0xffffff0f)).text_color(FOREGROUND()),
+        Look::Secondary => b.bg(overlay(0x24)),
+        Look::Quiet => b.bg(overlay(0x0f)).text_color(FOREGROUND()),
         Look::Deny => b.bg(soft(RED_500)),
         Look::Refuse => b.bg(alpha(RED_500, 0x40)),
     });
@@ -720,22 +676,9 @@ fn card_action(
         .button_outline()
 }
 
-/// A card of what waits for an answer, in the color of its kind.
-fn card(edge_color: impl Tint) -> gpui::Div {
-    card_face(edge_color)
-        .flex()
-        .flex_col()
-        .rounded(px(RADIUS_XL))
-        .tw_text_sm()
-}
-
-/// The background, border and shadow of a card (`CARD`'s `shadow-lg`).
-fn card_face(edge_color: impl Tint) -> gpui::Div {
-    div()
-        .border_1()
-        .border_color(edge(edge_color))
-        .bg(alpha(NEUTRAL_900(), 0xe6))
-        .shadow(TwShadow::Lg.layers())
+/// What waits for an answer, in the frame of [`render_asking`]: only its heading tells its kind by its color.
+fn card() -> gpui::Div {
+    div().flex().flex_col().tw_text_sm()
 }
 
 fn card_title(
@@ -789,7 +732,7 @@ fn answer_error_note(detail: &Detail, request: &PermissionRequestInfo, index: us
         div()
             .debug_selector(move || format!("answer-error-{index}"))
             .tw_text_xs()
-            .text_color(DESTRUCTIVE())
+            .text_color(DESTRUCTIVE_ON_RED())
             // On lines of its own, where it is longer than the row of the buttons.
             .when(touch::on(), |b| b.max_w_full())
             .child(error.clone()),
@@ -855,7 +798,7 @@ fn render_terminal_answer(
     };
     let questions = request.questions.as_deref().unwrap_or_default();
     let heading = terminal_heading(request, session.agent());
-    card(AMBER)
+    card()
         .child(
             div()
                 .flex()
@@ -899,7 +842,7 @@ fn render_terminal_answer(
                     .rounded(px(RADIUS_LG))
                     .border_1()
                     .border_color(border())
-                    .bg(rgba(0x00000033))
+                    .bg(well(0x33))
                     .px_3()
                     .py_2()
                     .children(questions.iter().enumerate().map(|(q, question)| {
@@ -943,7 +886,7 @@ fn render_terminal_answer(
                                         .flex_col()
                                         .gap(px(2.))
                                         .tw_text_xs()
-                                        .text_color(MUTED_FG())
+                                        .text_color(MUTED_ON_GRAY())
                                         .children(question.options.iter().map(|option| {
                                             div()
                                                 .flex()
@@ -1096,7 +1039,7 @@ fn render_permission(
         .items_center()
         .gap_1()
         .tw_text_xs()
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .cursor_pointer()
         .hover_now(|b| b.text_color(FOREGROUND()))
         .child(chevron(
@@ -1104,11 +1047,11 @@ fn render_permission(
             Turn::Quarter,
             input_open,
             14.,
-            MUTED_FG(),
+            MUTED_ON_GRAY(),
             Tween::TRANSITION,
         ))
         .child("入力");
-    card(AMBER)
+    card()
         .debug_selector(|| "permission-card".into())
         .child(
             div()
@@ -1157,7 +1100,7 @@ fn render_permission(
                                             .flex_1()
                                             .truncate()
                                             .tw_text_xs()
-                                            .text_color(MUTED_FG())
+                                            .text_color(MUTED_ON_GRAY())
                                             .child(mono_text(clip(&summary, 200))),
                                     )
                                 }),
@@ -1190,7 +1133,7 @@ fn render_permission(
                             .px(px(10.))
                             .py_2()
                             .rounded(px(RADIUS_SM))
-                            .bg(rgba(0x0000004d))
+                            .bg(well(0x4d))
                             .font_family(MONO)
                             .text_size(px(11.))
                             .leading_relaxed()
@@ -1207,7 +1150,7 @@ fn render_permission(
                     .px_3()
                     .pt_2()
                     .tw_text_xs()
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child("この working server の gasho-daemon は古いため、Gasho からは答えられません。ターミナルか公式アプリで答えてください。"),
             )
         })
@@ -1274,7 +1217,7 @@ struct Asks<'a> {
     held: bool,
 }
 
-/// gasho-web's `Panel`, as the cards over the message box are: `bg-popover shadow-xl ring-1 ring-white/[0.1]`, round
+/// gasho-web's `Panel`, as the list over the message box is: `bg-popover shadow-xl ring-1 ring-white/[0.1]`, round
 /// by `rounded-2xl`.
 fn panel_face() -> Div {
     div()
@@ -1313,15 +1256,15 @@ fn choice_tile(on: bool, round: bool) -> Div {
                     .text_color(rgb(SKY_300))
                     .border_color(alpha(SKY_400, 0x4d))
             } else {
-                tile.bg(rgba(0xffffff0d))
+                tile.bg(overlay(0x0d))
                     .text_color(NEUTRAL_400())
-                    .border_color(rgba(0xffffff0f))
+                    .border_color(overlay(0x0f))
             }
         })
 }
 
 /// `bg-white/[0.06]`: a row chosen.
-const CHOSEN: u32 = 0xffffff0f;
+const CHOSEN: u8 = 0x0f;
 
 /// An AskUserQuestion, as gasho-web's `QuestionCard` draws it in a panel: its questions, each option in a row with its
 /// number in a tile, and a row to answer in one's own words; how many are answered, and its two buttons.
@@ -1388,12 +1331,12 @@ fn render_questions(
         .hover_colors(if can_stop {
             HoverColors::default()
                 .bg(gpui::transparent_black(), alpha(RED_500, 0x1a))
-                .text(NEUTRAL_500(), rgb(RED_300))
+                .text(SUBTLE_ON_GRAY(), rgb(RED_300))
         } else {
-            HoverColors::default().text(NEUTRAL_500(), NEUTRAL_500())
+            HoverColors::default().text(SUBTLE_ON_GRAY(), SUBTLE_ON_GRAY())
         })
         .focus_ring(Some(&controls.stop.handle))
-        .ring_color(rgba(0xffffff66));
+        .ring_color(overlay(0x66));
     let send = div()
         .id(("answer-questions", index))
         .debug_selector(|| "answer-questions".into())
@@ -1420,10 +1363,10 @@ fn render_questions(
         .when(!form.draft.is_complete(), |b| b.tooltip(tooltip::text(ANSWER_ALL)))
         .child(sending_label(detail, request, Pressed::Allow, "回答する"))
         // `bg-neutral-100 hover:bg-white`, not while it cannot be pressed (`disabled:hover:bg-neutral-100`).
-        .hover_colors(HoverColors::default().bg(NEUTRAL_100(), rgb(if ready { rgb(0xffffff) } else { NEUTRAL_100() })))
+        .hover_colors(HoverColors::default().bg(NEUTRAL_100(), if ready { overlay(0xff) } else { NEUTRAL_100() }))
         .focus_ring(Some(&controls.answer.handle))
-        .ring_color(rgba(0xffffff66));
-    let body = div()
+        .ring_color(overlay(0x66));
+    div()
         .flex()
         .flex_col()
         .child(
@@ -1453,7 +1396,7 @@ fn render_questions(
                         .px(px(6.))
                         .py(px(1.))
                         .rounded_full()
-                        .bg(rgba(0xffffff14))
+                        .bg(overlay(0x14))
                         .text_size(px(10.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(NEUTRAL_400())
@@ -1467,7 +1410,7 @@ fn render_questions(
                     .px(px(14.))
                     .pb_1()
                     .text_size(px(12.))
-                    .text_color(NEUTRAL_500())
+                    .text_color(SUBTLE_ON_GRAY())
                     .child(AS_MESSAGE),
             )
         })
@@ -1498,7 +1441,7 @@ fn render_questions(
                 .items_center()
                 .gap_2()
                 .border_t_1()
-                .border_color(rgba(0xffffff0f))
+                .border_color(overlay(0x0f))
                 .py(px(6.))
                 .pr(px(6.))
                 .pl(px(14.))
@@ -1510,9 +1453,9 @@ fn render_questions(
                         .when(!touch::on(), |b| b.truncate())
                         .text_size(px(12.))
                         .map(|said| match detail.answers.get(&request.id) {
-                            Some(Answer::Failed(error)) => said.text_color(DESTRUCTIVE()).child(error.clone()),
+                            Some(Answer::Failed(error)) => said.text_color(DESTRUCTIVE_ON_RED()).child(error.clone()),
                             Some(Answer::Sent { .. }) => said.text_color(rgb(SKY_300)).child("送りました"),
-                            _ => said.text_color(NEUTRAL_500()).child(format!(
+                            _ => said.text_color(SUBTLE_ON_GRAY()).child(format!(
                                 "{} / {} 問に答えました",
                                 form.draft.answered(),
                                 questions.len()
@@ -1521,14 +1464,7 @@ fn render_questions(
                 )
                 .child(stop)
                 .child(send),
-        );
-    motion::panel(
-        SharedString::from(format!("questions-panel-{}", request.id)),
-        div().flex().flex_col().p(px(1.)),
-        panel_face(),
-        RADIUS_2XL,
-        body,
-    )
+        )
 }
 
 /// One question (`QuestionField`): its header, what it asks, and its rows: each option, and the answer written; the
@@ -1569,7 +1505,7 @@ fn render_question(
             .px_2()
             .py(px(6.))
             .rounded(px(RADIUS_XL))
-            .when(on, |b| b.bg(rgba(CHOSEN)))
+            .when(on, |b| b.bg(overlay(CHOSEN)))
             .track_focus(&focus.handle.clone().tab_stop(stops_at(at)))
             .track_scroll(&focus.layout)
             .on_key_down(cx.listener(move |this, event, window, cx| {
@@ -1612,12 +1548,12 @@ fn render_question(
                             .child(option.label.clone()),
                     )
                     .when_some(option.description.clone(), |b, description| {
-                        b.child(div().text_size(px(12.)).text_color(NEUTRAL_500()).child(description))
+                        b.child(div().text_size(px(12.)).text_color(SUBTLE_ON_GRAY()).child(description))
                     }),
             )
-            .hover_now(move |b| if on { b } else { b.bg(rgba(0xffffff0a)) })
+            .hover_now(move |b| if on { b } else { b.bg(overlay(0x0a)) })
             .focus_ring(Some(&focus))
-            .ring_color(rgba(0xffffff4d))
+            .ring_color(overlay(0x4d))
     });
     // The answer written: its tile (`PenLine`), which chooses it, and its field, writing in which chooses it too.
     let own = field.map(|field| {
@@ -1635,7 +1571,7 @@ fn render_question(
             .px_2()
             .py(px(6.))
             .rounded(px(RADIUS_XL))
-            .when(other, |b| b.bg(rgba(CHOSEN)))
+            .when(other, |b| b.bg(overlay(CHOSEN)))
             .child(
                 choice_tile(other, !multi)
                     .id(SharedString::from(format!("option-{index}-{q}-{at}")))
@@ -1661,7 +1597,7 @@ fn render_question(
                         rgb(if other { rgb(SKY_300) } else { NEUTRAL_400() }),
                     ))
                     .focus_ring(Some(&focus))
-                    .ring_color(rgba(0xffffff4d)),
+                    .ring_color(overlay(0x4d)),
             )
             .child(div().flex_1().min_w_0().max_h(px(160.)).child(field))
     });
@@ -1712,7 +1648,7 @@ fn render_question(
                     b.child(
                         div()
                             .text_size(px(11.5))
-                            .text_color(NEUTRAL_500())
+                            .text_color(SUBTLE_ON_GRAY())
                             .child("いくつでも選べます"),
                     )
                 }),
@@ -1737,7 +1673,7 @@ fn render_question(
                     .px(px(10.))
                     .py_2()
                     .rounded(px(RADIUS_MD))
-                    .bg(rgba(0x0000004d))
+                    .bg(well(0x4d))
                     .font_family(MONO)
                     .text_size(px(11.))
                     .leading_relaxed()
@@ -1937,10 +1873,7 @@ fn render_screen(
             )
             .children(answer_error_note(detail, request, index))
     };
-    card(AMBER)
-        .debug_selector(|| "screen-card".into())
-        .child(head)
-        .child(body)
+    card().debug_selector(|| "screen-card".into()).child(head).child(body)
 }
 
 /// An ExitPlanMode: the plan, to approve in one of two modes, to send back with what to change, or to stop at. In a
@@ -1981,7 +1914,7 @@ fn render_plan(
     let plan_key = format!("plan-{}", request.id);
     let plan_scroll = detail.card_picks.scroll_of(plan_key.clone());
     let plan_picks = detail.card_picks.within(&plan_scroll);
-    card(VIOLET)
+    card()
         .child(card_title(
             "clipboard-list",
             VIOLET_400,
@@ -1993,7 +1926,7 @@ fn render_plan(
                 .px_3()
                 .pt_1()
                 .tw_text_xs()
-                .text_color(MUTED_FG())
+                .text_color(MUTED_ON_GRAY())
                 .child(format!("{speaker} が計画を立てました。この計画で進めますか？")),
         )
         .child(
@@ -2010,7 +1943,7 @@ fn render_plan(
                 .rounded(px(RADIUS_LG))
                 .border_1()
                 .border_color(border())
-                .bg(rgba(0x00000033))
+                .bg(well(0x33))
                 .child(render_markdown(&plan_key, plan, detail, &plan_picks, cx))
                 .scrollbars()
                 .handle(&plan_scroll),
@@ -2123,7 +2056,7 @@ fn render_background(
     let stopping_all = matches!(&detail.stopping, Some((_, None)));
     let now = now_ms();
     // `focus-visible:ring-white/40` of `STOP`.
-    let ring = rgba(0xffffff66);
+    let ring = overlay(0x66);
     // `STOP` (`panel.tsx`): quiet until pointed at, then red over `duration-150`. While it cannot be pressed
     // (`disabled:pointer-events-none`), the pointer finds nothing: no red, and nothing said of it.
     let stop_button = |id: gpui::ElementId, label: &'static str, color: gpui::Rgba, title: &'static str| {
@@ -2182,7 +2115,7 @@ fn render_background(
                         .flex_none()
                         .px(px(6.))
                         .rounded_full()
-                        .bg(rgba(0xffffff14))
+                        .bg(overlay(0x14))
                         .text_size(px(10.5))
                         .tabular_nums()
                         .font_weight(FontWeight::MEDIUM)
@@ -2198,7 +2131,7 @@ fn render_background(
                         } else {
                             "すべて止める"
                         },
-                        NEUTRAL_500(),
+                        SUBTLE_ON_GRAY(),
                         "バックグラウンドで動いているものを、すべて止めます",
                     )
                     .debug_selector(|| "stop-all".into());
@@ -2230,7 +2163,7 @@ fn render_background(
                     )
                     .debug_selector(move || format!("stop-task-{i}"))
                     .border_1()
-                    .border_color(rgba(0xffffff14));
+                    .border_color(overlay(0x14));
                     let act = enabled.then(|| act(cx, move |this, _, cx| this.stop_task(None, Some(id.clone()), cx)));
                     div()
                         .id(("background-task", i))
@@ -2243,7 +2176,7 @@ fn render_background(
                         .py(px(6.))
                         .rounded(px(RADIUS_XL))
                         // `hover:bg-white/[0.04]`, at once: `PANEL_ROW` has no transition.
-                        .hover_now(|b| b.bg(rgba(0xffffff0a)))
+                        .hover_now(|b| b.bg(overlay(0x0a)))
                         .child(
                             div()
                                 .flex_none()
@@ -2252,9 +2185,9 @@ fn render_background(
                                 .items_center()
                                 .justify_center()
                                 .rounded(px(RADIUS_LG))
-                                .bg(rgba(0xffffff0d))
+                                .bg(overlay(0x0d))
                                 .border_1()
-                                .border_color(rgba(0xffffff0f))
+                                .border_color(overlay(0x0f))
                                 .child(icon(task_icon(task), 16., NEUTRAL_300())),
                         )
                         .child(
@@ -2277,7 +2210,7 @@ fn render_background(
                                     task_line(task, now)
                                         .id(("background-task-note", i))
                                         .tw_text_xs()
-                                        .text_color(NEUTRAL_500())
+                                        .text_color(SUBTLE_ON_GRAY())
                                         .when_some(command, |b, command| b.tooltip(tooltip::text(command))),
                                 ),
                         )
@@ -2290,7 +2223,7 @@ fn render_background(
         .children(detail.stop_said.as_ref().map(|(said, error)| {
             div()
                 .border_t_1()
-                .border_color(rgba(0xffffff0f))
+                .border_color(overlay(0x0f))
                 .px(px(14.))
                 .py_2()
                 .tw_text_xs()
@@ -2374,9 +2307,10 @@ fn hibernation_note(machine: &MachineInfo, session: &SessionInfo, asked: Option<
     Some((text, failed))
 }
 
-/// Claude's requests are in cards over the message box: not where one takes its place (`carded`).
-fn requests_over_box(session: &SessionInfo, carded: bool) -> bool {
-    !carded && !session.permission_requests.is_empty()
+/// The agent waits for an answer that Gasho can give, or the session for who goes on for it: what is asked is over the
+/// message box, in its frame.
+fn asks(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+    !session.permission_requests.is_empty() || super::trial::asks_handoff(machine, session, detail)
 }
 
 /// The list of the work in the background is open over the message box, where it `offers` it.
@@ -2384,20 +2318,20 @@ fn background_over_box(session: &SessionInfo, detail: &Detail, offers: bool) -> 
     session.managed && detail.background_open && !session.background.is_empty() && offers
 }
 
-/// The message box, or the card that takes its place, is the first under the conversation shown in pages: nothing is
-/// over it, and the note of a hibernated session, which has no ground, the least (gasho-web's `boxOnTop`). The pages
-/// go on under its top corners only then ([`super::detail::under_composer`]).
+/// The message box, with what is asked at its top, is the first under the conversation shown in pages: nothing is
+/// over it, and the note of a hibernated session, which has no ground, the least (gasho-web's `boxOnTop`), nor that its
+/// working server is offline ([`offline_over_box`]). The pages go on under its top corners only then
+/// ([`super::detail::under_composer`]).
 pub(super) fn box_on_top(live: &Live) -> bool {
     let (Some((machine, session)), Some(detail)) = (live.open_session(), live.detail.as_ref()) else {
         // "このセッションは終了しました" in its place.
         return false;
     };
-    let carded = live.composer_pages().is_some_and(|p| p.card.is_some());
     let offers = offers_background(live, true);
-    !requests_over_box(session, carded)
+    machine.connected
         && !background_over_box(session, detail, offers)
         && hibernation_note(machine, session, None).is_none()
-        && !super::trial::scheduled_over_box(machine, session, detail, carded)
+        && !super::trial::scheduled_over_box(machine, session, detail)
 }
 
 /// A hibernated session coming back, or why it could not, with a button to try again.
@@ -2434,11 +2368,11 @@ fn render_hibernation(
                     .px_2()
                     .py_1()
                     .rounded(px(RADIUS_SM))
-                    .bg(rgba(0xffffff14))
+                    .bg(overlay(0x14))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(FOREGROUND())
                     .when(waking, |b| b.opacity(0.5))
-                    .hover_now(move |b| if waking { b } else { b.bg(rgba(0xffffff24)) })
+                    .hover_now(move |b| if waking { b } else { b.bg(overlay(0x24)) })
                     .when(!waking, |b| b.cursor_pointer())
                     .child("もう一度再開");
                 let act = (!waking).then(|| act(cx, |this, _, cx| this.wake(cx)));
@@ -2516,8 +2450,10 @@ struct Toolbar {
     buttons: Buttons,
     /// The box offers the work in the background: not while the conversation shows it, nor in a chat's box.
     background: bool,
-    /// The pages' parts at the top of the box ([`page_top`]).
+    /// The pages' parts at the top of the box ([`page_top`]): over what is asked, while something is.
     top: Option<AnyElement>,
+    /// Something is asked over the box: the frame round both is [`render_asking`]'s.
+    asking: bool,
 }
 
 /// What the message box says while it is empty, where the conversation is not shown in pages.
@@ -2529,18 +2465,71 @@ pub(super) const CHAT_PLACEHOLDER: &str = "メッセージを入力…";
 /// The `title` of the mark that what is written is a shell command.
 const SHELL_TITLE: &str = "「!」で始まる入力は、Claude Code のシェルモードで、そのままシェルのコマンドとして実行します";
 
-/// The pages' parts at the top of a box of [`RADIUS_COMPOSER`] (`-mx-2 -mt-2`): over its padding, to its sides.
-fn top_edge(top: AnyElement) -> Div {
-    div().mx(px(-8.)).mt(px(-8.)).flex().flex_col().child(top)
+/// The ring round the message box, at rest and as it has the focus: `ring-1` in `ring-white/[0.09]
+/// focus-within:ring-white/25`, and in a shell command (`shell`) `ring-amber-400/40 focus-within:ring-amber-400/60`.
+fn box_ring(shell: bool) -> (gpui::Rgba, gpui::Rgba) {
+    if shell {
+        (alpha(AMBER_400, 0x66), alpha(AMBER_400, 0x99))
+    } else {
+        (overlay(0x17), overlay(0x40))
+    }
+}
+
+/// While the agent waits for an answer: what it asks, `panel`, over the message box, `prompt`, in one frame, with a line
+/// between them (4rtofl/Gasho.Epic#1751). The frame is as the box's own, with its `ring`. The panel scrolls where the
+/// window is too low for both; the box keeps its height.
+fn render_asking(panel: impl IntoElement, prompt: impl IntoElement, ring: gpui::Rgba) -> impl IntoElement {
+    div()
+        .debug_selector(|| "asking-box".into())
+        .relative()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_COMPOSER))
+        .bg(SURFACE())
+        .child(
+            div()
+                .debug_selector(|| "asking-panel".into())
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .border_b_1()
+                .border_color(border())
+                .child(panel),
+        )
+        .child(div().flex_none().child(prompt))
+        // Outside the edge, as the box's: no hitbox, so it takes nothing from what is under it.
+        .child(
+            div()
+                .absolute()
+                .top(px(-1.))
+                .bottom(px(-1.))
+                .left(px(-1.))
+                .right(px(-1.))
+                .rounded(px(RADIUS_COMPOSER + 1.))
+                .border_1()
+                .border_color(ring),
+        )
+}
+
+/// What becomes of the instructions sent meanwhile, as the first request is not answered: where the session has some.
+fn next_if_refused(session: &SessionInfo) -> Option<&'static str> {
+    let asking = session.permission_requests.first()?;
+    let queued = session.queued_inputs.as_ref().is_some_and(|q| !q.is_empty());
+    queued.then_some(if asking.questions.is_some() {
+        "答えずに止めると、送った指示の 1 件目が次の指示になります"
+    } else {
+        "拒否すると、送った指示の 1 件目が次の指示になります"
+    })
 }
 
 /// The colors of the buttons of the toolbar (gasho-web's `softBtn`): gray, and `bg-white/[0.07] text-neutral-100` under
 /// the pointer and while lit; the ring of a focus a key moved to is `focusRing`'s (`ring-white/40`).
 pub(super) fn tool_colors(c: &mut PromptToolButtonColors) {
-    c.ground = rgba(0xffffff12).into();
+    c.ground = overlay(0x12).into();
     c.ink = NEUTRAL_500().into();
     c.ink_active = NEUTRAL_100().into();
-    c.ring = alpha(0xffffff, 0x66).into();
+    c.ring = overlay(0x66).into();
     c.outline = None;
 }
 
@@ -2592,6 +2581,7 @@ fn render_prompt(
     let can_attach =
         managed && machine.connected && allow_attachments && !shell && attachments_len < attachment::MAX_FILES;
     let session_buttons = matches!(toolbar.buttons, Buttons::Session(_));
+    let asking = toolbar.asking;
     // A chat's box has no hints under it, nor a session's in a narrow window: it says how long the text is beside its
     // send button once near the limit.
     let count = input_len(&text);
@@ -2831,19 +2821,14 @@ fn render_prompt(
         .drop_label("ドロップして添付")
         .drop_icon(|color| icon("paperclip", 18., color).into_any_element())
         .colors(move |c| {
-            // `ring-1` in `ring-white/[0.09] focus-within:ring-white/25`, and in a shell command `ring-amber-400/40
-            // focus-within:ring-amber-400/60`.
-            let (rest, focused) = if shell {
-                (alpha(AMBER_400, 0x66), alpha(AMBER_400, 0x99))
-            } else {
-                (rgba(0xffffff17), rgba(0xffffff40))
-            };
+            let (rest, focused) = box_ring(shell);
             c.background = SURFACE().into();
-            c.ring = Some(rest.into());
-            c.ring_focused = Some(focused.into());
-            c.drop_background = rgba(0x000000bf).into();
+            // Under what is asked, the ring goes round both.
+            c.ring = (!asking).then(|| rest.into());
+            c.ring_focused = (!asking).then(|| focused.into());
+            c.drop_background = alpha(Shade::new(0x000000, 0xffffff), 0xbf).into();
             c.drop_text = NEUTRAL_200().into();
-            c.drop_outline = rgba(0xffffff66).into();
+            c.drop_outline = overlay(0x66).into();
         })
         .metrics(|m| {
             m.radius = RADIUS_COMPOSER;
@@ -2952,12 +2937,12 @@ fn send_button(
                 }))
                 .colors(|c| {
                     // `focusRing`'s `focus-visible:ring-2 dark:focus-visible:ring-white/40`.
-                    c.focus_ring = alpha(0xffffff, 0x66).into();
+                    c.focus_ring = overlay(0x66).into();
                     // No outline around the ring: gasho-web draws the ring alone.
                     c.outline = None;
-                    c.ground = rgba(0xffffff14).into();
+                    c.ground = overlay(0x14).into();
                     c.ink = NEUTRAL_500().into();
-                    c.ground_ready = rgb(0xffffff).into();
+                    c.ground_ready = overlay(0xff).into();
                     c.ink_ready = NEUTRAL_900().into();
                     c.ground_hot = Some(NEUTRAL_200().into());
                 })
@@ -3082,7 +3067,7 @@ fn slash_row(skill: &SkillInfo, row: usize, at: usize, typed: usize) -> AnyEleme
                     .min_w_0()
                     .truncate()
                     .text_size(px(12.5))
-                    .text_color(NEUTRAL_500())
+                    .text_color(SUBTLE_ON_GRAY())
                     .child(description),
             )
         })
@@ -3180,7 +3165,7 @@ fn suggestions(
         .colors(|c| {
             c.background = CARD().into();
             c.border = border().into();
-            c.highlight = rgba(0xffffff12).into();
+            c.highlight = overlay(0x12).into();
         })
         .selectors(move |s| s.list = Some(id.into()))
 }
@@ -3222,7 +3207,7 @@ fn render_hints(
             .justify_center()
             .px_1()
             .rounded(px(5.))
-            .bg(rgba(0xffffff14))
+            .bg(overlay(0x14))
             .text_size(px(10.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(NEUTRAL_300())
@@ -3267,7 +3252,8 @@ fn render_hints(
         .px_3()
         .pt_2()
         .tw_text_xs()
-        .text_color(NEUTRAL_500())
+        // The box's glow, while Claude works, comes under it.
+        .text_color(SUBTLE_ON_GRAY())
         .child(left)
         .when(session.managed && !narrow, |b| {
             b.child(
@@ -3279,7 +3265,7 @@ fn render_hints(
                     .text_color(rgb(if count > MAX_INPUT {
                         rgb(ROSE_500)
                     } else {
-                        NEUTRAL_500()
+                        SUBTLE_ON_GRAY()
                     }))
                     .child(format!("{count}/{MAX_INPUT}")),
             )
@@ -3310,7 +3296,7 @@ fn render_attachments(detail: &Detail, cx: &Context<Root>) -> PromptChips {
         .remove_button(|_, button| {
             button
                 .colors(|c| {
-                    c.ground = rgba(0xffffff14).into();
+                    c.ground = overlay(0x14).into();
                     c.ink = NEUTRAL_500().into();
                     c.ink_active = NEUTRAL_500().into();
                     c.outline = None;
@@ -3324,13 +3310,13 @@ fn render_attachments(detail: &Detail, cx: &Context<Root>) -> PromptChips {
         })
         .remove_icon(|ink, scale| icon("x", 14. * scale, ink).into_any_element())
         .colors(|c| {
-            c.background = rgba(0xffffff0d).into();
+            c.background = overlay(0x0d).into();
             c.ring = None;
-            c.border = Some(rgba(0xffffff0f).into());
-            c.thumbnail_background = rgba(0xffffff12).into();
+            c.border = Some(overlay(0x0f).into());
+            c.thumbnail_background = overlay(0x12).into();
             c.icon = NEUTRAL_500().into();
             c.name = NEUTRAL_200().into();
-            c.size = NEUTRAL_500().into();
+            c.size = SUBTLE_ON_GRAY().into();
         })
         .metrics(|m| {
             m.radius = Some(12.);
@@ -3737,7 +3723,10 @@ mod chat_box_tests {
             assert!(root.slash_matches(cx).is_none());
             assert!(root.emoji_matches().is_none());
         });
-        assert!(cx.debug_bounds("bubble-state").is_some(), "says it is offline");
+        assert!(
+            cx.debug_bounds("composer-bubble").is_none(),
+            "the conversation says it is offline"
+        );
         let model = cx.debug_bounds("pick-model");
         if let Some(model) = model {
             cx.simulate_click(model.center(), Modifiers::none());
@@ -4940,10 +4929,12 @@ mod says_tests {
         assert_eq!(source(&detail, None), Some(Source::Notice));
         detail.notice = None;
         assert_eq!(source(&detail, None), None, "closed");
-        let offline = bubble::said(&machine(false), &asks, &detail, None, false).unwrap();
-        assert_eq!(offline.source, Source::State(State::Offline));
-
-        // A notice hides that the working server is offline, as before.
+        detail.closed_state = None;
+        assert_eq!(
+            bubble::said(&machine(false), &asks, &detail, None, false),
+            None,
+            "the conversation says it is offline"
+        );
         detail.notice = Some("警告".into());
         let said = bubble::said(&machine(false), &asks, &detail, None, false).unwrap();
         assert_eq!(said.source, Source::Notice);
@@ -4972,9 +4963,9 @@ mod says_tests {
         assert_eq!(said(json!({"status": "idle"})), None);
         assert_eq!(said(json!({"status": "busy"})), None);
         assert_eq!(
-            state_of(false, json!({"status": "waiting", "pendingInputs": 2}), false).as_deref(),
-            Some("working server がオフラインです。"),
-            "offline"
+            state_of(false, json!({"status": "waiting", "pendingInputs": 2}), false),
+            None,
+            "offline, which the conversation says"
         );
         assert_eq!(state_of(false, json!({"managed": false}), false), None, "not Gasho's");
         assert_eq!(
@@ -5427,5 +5418,9 @@ mod details_tests {
 
 #[cfg(all(test, target_os = "linux"))]
 mod bubble_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod handoff_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod panel_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod press_tests;

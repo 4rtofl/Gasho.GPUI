@@ -14,7 +14,7 @@ use super::super::tab_stops::session_tests::{
     at, hub, press_and_let_go, redraw, round_from_the_box, session, settle, tab, tab_to,
 };
 use super::super::test_hub::temp_dir;
-use super::super::{INPUT, Root, Route, Screen};
+use super::super::{INPUT, Root, Route, Screen, trial};
 
 /// The window of [`session`] on s1, which runs in /r1 of m1. s2 runs in /r1-wt, a worktree started from /r1, and s3 in
 /// /r2, another repository, all of them listed in the sidebar as `grouping` has them.
@@ -169,7 +169,7 @@ fn enter_opens_the_worktree_or_the_page_of_the_row_tab_comes_to(app: &mut TestAp
 
     tab_to(&root, cx, "sidebar:nav-settings");
     press_and_let_go(&root, cx, "enter");
-    assert!(matches!(route(&root, cx), Route::Settings));
+    assert!(root.read_with(cx, |root, _| trial::settings_shown(root)));
 }
 
 #[gpui::test]
@@ -361,14 +361,20 @@ fn narrowed(root: &Entity<Root>, cx: &mut VisualTestContext) {
 #[gpui::test]
 fn tab_goes_on_from_the_button_that_opens_the_sidebar_of_a_narrow_window(app: &mut TestAppContext) {
     let (root, cx) = window(app, Grouping::Flat);
-    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    // Gasho Canary's settings are over the page, and hold Tab.
+    let (page, stops) = if trial::SETTINGS_MODAL {
+        (Route::Devices, "devices:")
+    } else {
+        (Route::Settings, "settings:")
+    };
+    root.update(cx, |root, cx| root.go(page, cx));
     narrowed(&root, cx);
     let before = at(&root, cx);
     tab(&root, cx, false);
     assert_eq!(at(&root, cx), OPENER);
     tab(&root, cx, false);
     let next = at(&root, cx);
-    assert!(next.starts_with("settings:"), "{next}");
+    assert!(next.starts_with(stops), "{next}");
     tab(&root, cx, true);
     assert_eq!(at(&root, cx), OPENER);
 

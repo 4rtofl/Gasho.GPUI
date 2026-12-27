@@ -32,9 +32,16 @@ pub(crate) struct Times {
     /// From the request to the head of its answer. The page has no such time, only the two others.
     #[cfg_attr(target_family = "wasm", expect(dead_code))]
     pub response: Option<Duration>,
+    /// From one part of the answer to the next, for one with no time in all: nothing tells of a connection cut on its
+    /// way. The page has no such time either.
+    #[cfg_attr(target_family = "wasm", expect(dead_code))]
+    pub read: Option<Duration>,
     /// From the start to the end of the answer's body.
     pub total: Option<Duration>,
 }
+
+/// Why a connection the server closed gave no answer, or not the whole of one.
+pub(crate) const CUT_OFF: &str = "通信が途中で切れました";
 
 /// Why no answer came: nothing answered, or not in time.
 #[derive(Debug)]
