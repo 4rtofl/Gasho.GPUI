@@ -62,7 +62,10 @@ use super::theme::{FOREGROUND, MUTED_FG, RADIUS_XL, SURFACE, TwText, border};
 use super::touch::ScrollsDown as _;
 use super::{Detail, Popover, Root, Screen, SidePanel, enter, icons::icon, rich_text, tooltip, trial, window_controls};
 
-pub(super) use self::diagram_fence::{hold as hold_fences, render as render_fence, saved as diagram_saved};
+pub(super) use self::diagram_fence::{
+    had_keys as fence_had_keys, hold as hold_fences, hold_box as hold_boxed_fences, render as render_fence,
+    saved as diagram_saved,
+};
 pub(super) use self::views::PanelView;
 
 /// The largest file whose contents are read, whatever its format.

@@ -1919,6 +1919,8 @@ fn render_plan(
     let plan_key = format!("plan-{}", request.id);
     let plan_scroll = detail.card_picks.scroll_of(plan_key.clone());
     let plan_picks = detail.card_picks.within(&plan_scroll);
+    let plan = render_markdown(&plan_key, plan, detail, &plan_picks, cx);
+    let hold = super::trial::hold_box(detail, &plan_key, &plan_scroll);
     card()
         .child(card_title(
             "clipboard-list",
@@ -1934,6 +1936,7 @@ fn render_plan(
                 .text_color(MUTED_ON_GRAY())
                 .child(format!("{speaker} が計画を立てました。この計画で進めますか？")),
         )
+        .children(hold)
         .child(
             div()
                 .id(("plan", index))
@@ -1949,7 +1952,7 @@ fn render_plan(
                 .border_1()
                 .border_color(border())
                 .bg(well(0x33))
-                .child(render_markdown(&plan_key, plan, detail, &plan_picks, cx))
+                .child(plan)
                 .scrollbars()
                 .handle(&plan_scroll),
         )

@@ -2885,7 +2885,15 @@ fn render_compaction(
         )
         .when_some(summary.filter(|_| open), |b, summary| {
             let scroll = detail.text_picks.scroll_of(format!("{key}-body"));
-            b.child(
+            let summary = markdown_body(
+                &format!("{key}-md"),
+                &detail.transcript_cache.markdown(summary),
+                detail,
+                scale,
+                &detail.text_picks.within(&scroll),
+                cx,
+            );
+            b.children(super::trial::hold_box(detail, &key, &scroll)).child(
                 div()
                     .id(SharedString::from(format!("{key}-body")))
                     .debug_selector(|| "compaction-summary".into())
@@ -2900,14 +2908,7 @@ fn render_compaction(
                     .bg(fold_ground())
                     .tw_text_xs_by(scale)
                     .text_color(alpha(FOREGROUND(), 0xcc))
-                    .child(markdown_body(
-                        &format!("{key}-md"),
-                        &detail.transcript_cache.markdown(summary),
-                        detail,
-                        scale,
-                        &detail.text_picks.within(&scroll),
-                        cx,
-                    ))
+                    .child(summary)
                     .scrollbars()
                     .handle(&scroll),
             )

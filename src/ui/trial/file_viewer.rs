@@ -151,3 +151,13 @@ pub(in crate::ui) fn diagram_saved(detail: &Detail) -> Option<AnyElement> {
 pub(in crate::ui) fn hold_text(detail: &Detail, within: Option<&ScrollHandle>) -> Option<AnyElement> {
     Some(viewer::hold_fences(detail, within))
 }
+
+/// The same, before a box in a text or a card, `key`, which `within` scrolls by itself.
+pub(in crate::ui) fn hold_box(detail: &Detail, key: &str, within: &ScrollHandle) -> Option<AnyElement> {
+    Some(viewer::hold_boxed_fences(detail, key, within))
+}
+
+/// Whether the keys are in a code that is drawn no more, its diagram having taken its place.
+pub(in crate::ui) fn diagram_had_keys(detail: &Detail, window: &Window) -> bool {
+    viewer::fence_had_keys(detail, window)
+}

@@ -110,6 +110,7 @@ impl Root {
             detail.over.focused(window)
                 || detail.viewer_stops.focused(window)
                 || (live.shown_turns().is_some() && detail.stops.focused(window))
+                || trial::diagram_had_keys(detail, window)
         }));
         if of_session
             || history.is_some()

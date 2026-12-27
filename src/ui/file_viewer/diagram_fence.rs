@@ -66,6 +66,10 @@ pub(super) struct Fences {
     said: Option<Saved>,
     /// Those drawn since [`hold`] was last asked for.
     laid: RefCell<HashMap<Fence, Laid>>,
+    /// Those drawn in a box that scrolls by itself since [`hold_box`] was.
+    boxed: RefCell<HashMap<Fence, Laid>>,
+    /// The keys of the blocks drawn as their diagrams.
+    pictured: RefCell<HashSet<SharedString>>,
 }
 
 /// How a block is shown.
@@ -82,12 +86,15 @@ enum Shown {
 /// A block as it is drawn, with what it is laid out as once it is.
 type Laid = (Shown, Rc<Cell<Option<LayoutId>>>);
 
-/// Where a block is in what scrolls it, as if that were not scrolled.
+/// Where a block is under where [`held`] is drawn, as if what scrolls it were not scrolled.
 struct Place {
     shown: Shown,
     top: Pixels,
     bottom: Pixels,
 }
+
+/// What the conversation glides by, and whether that is to a message at its top, or else (`false`) to its end.
+type Gliding<'a> = (&'a Cell<Option<Glide>>, bool);
 
 /// A block of code: where it is, and its text. The same text may be in several places.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -305,12 +312,17 @@ pub(in crate::ui) fn render(
             (shown, column().child(body).child(tools))
         }
     };
-    // What is in a box that scrolls by itself moves nothing out of it.
-    if md.picks.is_in_box() {
-        return Some(block.into_any_element());
+    if shown == Shown::Diagram {
+        fences.pictured.borrow_mut().insert(fence.key.clone());
     }
+    // What is in a box that scrolls by itself moves nothing out of it.
+    let laid = if md.picks.is_in_box() {
+        &fences.boxed
+    } else {
+        &fences.laid
+    };
     let layout = Rc::new(Cell::new(None));
-    fences.laid.borrow_mut().insert(fence, (shown, layout.clone()));
+    laid.borrow_mut().insert(fence, (shown, layout.clone()));
     let block = AnchorElement {
         child: block.into_any_element(),
         layout,
@@ -363,6 +375,16 @@ pub(in crate::ui) fn saved(detail: &Detail) -> Option<AnyElement> {
     is_said.then(|| outcome(saved).into_any_element())
 }
 
+/// Whether the keys are still in the text of a block of `detail` that its diagram took the place of.
+pub(in crate::ui) fn had_keys(detail: &Detail, window: &Window) -> bool {
+    let Some(id) = detail.stops.focused_id(window) else {
+        return false;
+    };
+    // As `Md::code_block` names them.
+    let key = id.strip_prefix("copy-").or_else(|| id.strip_suffix("-code"));
+    key.is_some_and(|key| detail.file_viewing.fences.pictured.borrow().contains(key))
+}
+
 /// Keeps what is read of a text where it is as a block above it, or one it is in, is shown another way: drawn before
 /// what `within` scrolls, which the blocks of `detail` drawn last are in, for it to be placed there in the same frame.
 /// Without that, it is the whole conversation, which is also left at its end as one is read, and gets where it glides to.
@@ -371,25 +393,47 @@ pub(in crate::ui) fn hold(detail: &Detail, within: Option<&ScrollHandle>) -> Any
     let whole = within.is_none();
     let at_end = whole && detail.near_end();
     let glide = whole.then(|| (detail.glide.clone(), detail.jumping));
-    let scroll = within.unwrap_or(&detail.scroll).clone();
-    let (gliding, glided) = (detail.glide.clone(), scroll.clone());
+    let scroll = within.unwrap_or(&detail.scroll);
+    held("diagrams".into(), laid, scroll, at_end, glide)
+}
+
+/// As [`hold`], what is read in a box that scrolls by itself, `key`: drawn right before that, once what is in it is made.
+pub(in crate::ui) fn hold_box(detail: &Detail, key: &str, within: &ScrollHandle) -> AnyElement {
+    let laid = detail.file_viewing.fences.boxed.take();
+    held(format!("{key}-diagrams").into(), laid, within, false, None)
+}
+
+fn held(
+    id: SharedString,
+    laid: HashMap<Fence, Laid>,
+    scroll: &ScrollHandle,
+    at_end: bool,
+    glide: Option<(Rc<Cell<Option<Glide>>>, bool)>,
+) -> AnyElement {
+    let (scroll, glided) = (scroll.clone(), scroll.clone());
+    let gliding = glide.as_ref().map(|(glide, _)| glide.clone());
     canvas(
-        move |_, window, cx| {
+        move |bounds, window, cx| {
             let time = cx.background_executor().now();
+            // What a box is in may be scrolled too, and it goes with that.
+            let origin = bounds.top();
             let places: HashMap<Fence, Place> = laid
                 .into_iter()
                 .filter_map(|(fence, (shown, layout))| {
                     let bounds = window.layout_bounds(layout.get()?);
-                    let (top, bottom) = (bounds.top(), bounds.bottom());
+                    let (top, bottom) = (bounds.top() - origin, bounds.bottom() - origin);
                     Some((fence, Place { shown, top, bottom }))
                 })
                 .collect();
-            window.with_global_id("diagrams".into(), |id, window| {
-                window.with_element_state(id, |last: Option<HashMap<Fence, Place>>, _| {
+            window.with_global_id(id.into(), |id, window| {
+                window.with_element_state(id, |last: Option<(Pixels, HashMap<Fence, Place>)>, _| {
                     let glide = glide.as_ref().map(|(glide, jumping)| (&**glide, *jumping));
-                    let is_going_on =
-                        last.is_some_and(|last| keep_in_place(&last, &places, &scroll, at_end, glide, time));
-                    (is_going_on, places)
+                    let is_going_on = last.is_some_and(|(origin, last)| {
+                        // Where it was drawn last, as they were.
+                        let view = (scroll.bounds().top() - origin, scroll.bounds().bottom() - origin);
+                        keep_in_place(&last, &places, &scroll, view, at_end, glide, time)
+                    });
+                    (is_going_on, (origin, places))
                 })
             })
         },
@@ -398,6 +442,7 @@ pub(in crate::ui) fn hold(detail: &Detail, within: Option<&ScrollHandle>) -> Any
             // it is that something else scrolled it.
             let at = glided.offset().y;
             if is_going_on
+                && let Some(gliding) = gliding
                 && let Some(glide) = gliding.get()
                 && at == glide.put().clamp(-glided.max_offset().y, px(0.))
             {
@@ -411,14 +456,15 @@ pub(in crate::ui) fn hold(detail: &Detail, within: Option<&ScrollHandle>) -> Any
     .into_any_element()
 }
 
-/// `glide` is what the text glides by at `time`, to a message at its top or else (`false`) to its end. Whether it goes on
-/// to another place.
+/// `view` is from where to where `scroll` showed it, and `glide` what the text glides by at `time`. Whether it goes on to
+/// another place.
 fn keep_in_place(
     last: &HashMap<Fence, Place>,
     now: &HashMap<Fence, Place>,
     scroll: &ScrollHandle,
+    (view_top, view_bottom): (Pixels, Pixels),
     at_end: bool,
-    glide: Option<(&Cell<Option<Glide>>, bool)>,
+    glide: Option<Gliding>,
     time: Instant,
 ) -> bool {
     let changed: Vec<(&Place, &Place)> = last
@@ -430,22 +476,22 @@ fn keep_in_place(
         scroll.scroll_to_bottom();
         return false;
     }
-    let (view, mut offset) = (scroll.bounds(), scroll.offset());
+    let mut offset = scroll.offset();
     // The lowest one that begins above `y` of the text: what is under it went as far as its end did.
     let above = |y: Pixels| {
         let above = changed.iter().filter(|(last, _)| last.top < y);
         above.max_by_key(|(last, _)| last.bottom)
     };
-    if let Some((last, now)) = above(view.top() - offset.y) {
+    if let Some((last, now)) = above(view_top - offset.y) {
         // Of one that went on under what is seen, its end is seen instead.
-        offset.y = (last.bottom + offset.y).min(view.bottom()) - now.bottom;
+        offset.y = (last.bottom + offset.y).min(view_bottom) - now.bottom;
         scroll.set_offset(offset);
     }
     if !changed.is_empty()
         && let Some((glide, jumping)) = glide
         && let Some(gliding) = glide.get()
     {
-        let edge = if jumping { view.top() } else { view.bottom() };
+        let edge = if jumping { view_top } else { view_bottom };
         let by = above(edge - gliding.to()).map_or(px(0.), |(last, now)| now.bottom - last.bottom);
         glide.set(Some(gliding.go_on(offset.y, gliding.to() - by, time)));
         return true;
