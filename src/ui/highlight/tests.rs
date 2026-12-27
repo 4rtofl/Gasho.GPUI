@@ -517,6 +517,17 @@ fn draw_block(
     root.update(cx, |_, cx| blocks.draw(lang, &text.to_owned().into(), cx)(0))
 }
 
+/// Reads a step of `text`, one of the `blocks`.
+fn read_step(blocks: &BlockColors, text: &str) {
+    for block in blocks.blocks.borrow().values() {
+        let mut colors = block.coloring.colors.borrow_mut();
+        if colors.text()[..] == *text {
+            let step = colors.next_step().expect("not read yet");
+            colors.take(step.run());
+        }
+    }
+}
+
 #[test]
 fn a_php_block_that_starts_with_spaces_is_read_by_what_comes_after_them() {
     let mut app = TestAppContext::single();
@@ -689,28 +700,48 @@ fn a_code_block_read_in_part_is_not_read_anew_for_the_colors_of_one_that_starts_
     let draw = |cx: &mut VisualTestContext, text: &str| {
         root.update(cx, |_, cx| blocks.draw("toml", &text.to_owned().into(), cx))
     };
-    let read_step = |text: &str| {
-        for block in blocks.blocks.borrow().values() {
-            let mut colors = block.coloring.colors.borrow_mut();
-            if colors.text()[..] == *text {
-                let step = colors.next_step().expect("not read yet");
-                colors.take(step.run());
-            }
-        }
-    };
     let text = format!("# one\n{}# two\n# three", "a = 1\n".repeat(1000));
     let longer = format!("{text}\n# four");
     let (with_two, with_three) = ("# two\nb = 1", "# three\nb = 1");
     draw(cx, with_two);
-    read_step(with_two);
+    read_step(&blocks, with_two);
     for text in [with_three, &longer, &text] {
         draw(cx, text);
     }
-    read_step(&text);
-    read_step(with_three);
+    read_step(&blocks, &text);
+    read_step(&blocks, with_three);
     blocks.sweep(0);
     draw(cx, &longer);
     assert_eq!(draw(cx, &text)(0), [(0..5, Kind::Comment.color())]);
+}
+
+// The side panel is drawn without the conversation as it is scrolled, and the other way round.
+#[test]
+fn a_code_block_in_two_places_is_drawn_again_in_both_for_the_colors_it_has_from_another() {
+    let text = "# one\na = 1\n# two";
+    for other in [format!("{text}\nb = 2"), format!("b = 2\n{text}")] {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app);
+        let blocks = Rc::new(BlockColors {
+            wait: true,
+            ..BlockColors::default()
+        });
+        let told = Rc::new(Cell::new(false));
+        cx.update(|_, cx| {
+            let told = told.clone();
+            cx.observe(&root, move |_, _| told.set(true)).detach();
+        });
+        assert!(draw_block(&blocks, &root, cx, "toml", text).is_empty());
+        root.update(cx, |_, cx| drop(blocks.draw("toml", &other.clone().into(), cx)));
+        read_step(&blocks, &other);
+        let comment = [(0..5, Kind::Comment.color())];
+        assert_eq!(draw_block(&blocks, &root, cx, "toml", text), comment);
+        cx.run_until_parked();
+        assert!(told.replace(false), "{other}");
+        assert_eq!(draw_block(&blocks, &root, cx, "toml", text), comment);
+        cx.run_until_parked();
+        assert!(!told.get(), "{other}");
+    }
 }
 
 // In another session, which has a longer one out of view: on the web, it is not read.

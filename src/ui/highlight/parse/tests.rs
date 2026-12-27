@@ -246,6 +246,19 @@ fn the_tags_in_a_javascript_are_read_as_tags_and_the_code_after_them_as_code() {
     }
 }
 
+// A Markdown file's code has the line breaks of the file.
+#[test]
+fn a_code_of_windows_line_breaks_has_the_colors_it_has_without() {
+    for (name, code) in [
+        ("toml", "members = [\n    \"a\",\n    1,\n]\n"),
+        ("css", "@import \"a\";\n.b {\n  color: red;\n}\n"),
+        ("sh", "cat <<EOF\na\nEOF\ncurl \\\n  -H \"b\"\n"),
+    ] {
+        let in_windows = read(named(name), &code.replace('\n', "\r\n"));
+        assert_eq!(found(&in_windows), found(&read(named(name), code)), "{name}");
+    }
+}
+
 #[test]
 fn a_php_block_is_read_as_php_with_and_without_its_opening_tag() {
     for code in [
