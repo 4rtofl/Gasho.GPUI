@@ -174,10 +174,15 @@ impl Writer {
                         }
                     }
                 }
-                // The set of characters.
-                '(' | ')' => {
-                    next();
-                    return;
+                // The set of characters, say, up to what is neither a space nor a sign.
+                ' '..='/' => {
+                    while let Some(c) = next() {
+                        match c {
+                            ' '..='/' => {}
+                            '\u{1b}' => break,
+                            _ => return,
+                        }
+                    }
                 }
                 _ => return,
             }
