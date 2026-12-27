@@ -9,14 +9,15 @@
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
 use std::collections::HashSet;
-use std::io::{Cursor, Read as _};
+use std::io::{Cursor, Read as _, Write as _};
 
 use docboss_cfb::CompoundFile;
 use docboss_doc::Error;
 use docboss_model::Document;
 use docxide_pdf::{Compression, ConvertOptions};
 use zip::result::ZipResult;
-use zip::{ZipArchive, ZipWriter};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use super::pdf::LOCKED;
 use super::{doc, office};
@@ -33,8 +34,8 @@ pub(super) fn pdf_of_docx(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     if office::is_locked(&bytes) {
         return Err(LOCKED.into());
     }
-    let named = named(&bytes).ok().flatten();
-    converted(&named.unwrap_or(bytes), None)
+    let readied = readied(&bytes).ok().flatten();
+    converted(&readied.unwrap_or(bytes), None)
 }
 
 /// The PDF of the text and the tables of a doc, or why it cannot be opened.
@@ -148,9 +149,10 @@ pub(super) fn embedded(docx: &[u8]) -> Vec<String> {
     names.map(|(name, _)| name.to_owned()).collect()
 }
 
-/// `docx` with its parts under the names Word gives them, which docxide-pdf looks for: Word on the web can save them with
-/// a number, as `word/document2.xml`. `None` if they all are.
-fn named(docx: &[u8]) -> ZipResult<Option<Vec<u8>>> {
+/// `docx` as docxide-pdf lays it out right, or `None` if it does as it is. Its parts are under the names Word gives them:
+/// Word on the web can save them with a number, as `word/document2.xml`. The characters that Word draws nothing for
+/// ([`office::is_unseen`]) are left out.
+pub(super) fn readied(docx: &[u8]) -> ZipResult<Option<Vec<u8>>> {
     let mut file = ZipArchive::new(Cursor::new(docx))?;
     let names = file.file_names().map(|name| name.map(|name| name.into_owned()));
     let names = names.collect::<ZipResult<Vec<String>>>()?;
@@ -161,14 +163,32 @@ fn named(docx: &[u8]) -> ZipResult<Option<Vec<u8>>> {
         if taken.insert(own.clone()) { own } else { name.clone() }
     });
     let own: Vec<String> = own.collect();
-    if own == names {
+    // Of each part, what is left of its text, if anything is left out of it.
+    let texts = names.iter().enumerate().map(|(at, name)| {
+        let mut text = String::new();
+        let has_text = name.starts_with("word/") && name.ends_with(".xml");
+        let is_read = has_text
+            && file
+                .by_index(at)
+                .is_ok_and(|mut part| part.read_to_string(&mut text).is_ok());
+        (is_read && text.contains(office::is_unseen)).then(|| text.replace(office::is_unseen, ""))
+    });
+    let texts: Vec<Option<String>> = texts.collect();
+    if own == names && texts.iter().all(Option::is_none) {
         return Ok(None);
     }
-    let mut named = ZipWriter::new(Cursor::new(Vec::new()));
-    for (at, name) in own.into_iter().enumerate() {
-        named.raw_copy_file_rename(file.by_index_raw(at)?, name)?;
+    let mut readied = ZipWriter::new(Cursor::new(Vec::new()));
+    // It is read at once, and goes nowhere.
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    for (at, (name, text)) in own.into_iter().zip(texts).enumerate() {
+        if let Some(text) = text {
+            readied.start_file(name, options)?;
+            readied.write_all(text.as_bytes())?;
+        } else {
+            readied.raw_copy_file_rename(file.by_index_raw(at)?, name)?;
+        }
     }
-    Ok(Some(named.finish()?.into_inner()))
+    Ok(Some(readied.finish()?.into_inner()))
 }
 
 /// `name` of a part of a docx, without the number of one that a docx has one of.

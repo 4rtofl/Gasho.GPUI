@@ -100,7 +100,8 @@ pub(super) fn last_resort(folders: &[PathBuf], embedded: &[String]) -> Vec<Vec<u
     if lacks(LAST_RESORT_FILES) {
         fonts.extend(own_font(LAST_RESORT));
     }
-    if let Some((family, _)) = OTHERS.iter().find(|(_, files)| lacks(files)) {
+    let embeds = |family: &str| embedded.iter().any(|its| its.eq_ignore_ascii_case(family));
+    if let Some((family, _)) = OTHERS.iter().find(|(family, files)| lacks(files) && !embeds(family)) {
         fonts.push(others(family, lacks(LAST_RESORT_FILES) && lacks(DEJAVU_FILES)));
     }
     // The one in the file is taken for what is as bold and as slanted alone, and it is mostly a regular one: the app's is
@@ -108,8 +109,7 @@ pub(super) fn last_resort(folders: &[PathBuf], embedded: &[String]) -> Vec<Vec<u
     let apples = folders
         .iter()
         .any(|folder| Path::new(APPLES_SYMBOL).starts_with(folder));
-    let within =
-        |family: &str| embedded.iter().any(|its| its.eq_ignore_ascii_case(family)) && !(apples && family == "Symbol");
+    let within = |family: &str| embeds(family) && !(apples && family == "Symbol");
     let lacking = SYMBOLS.iter().filter(|(_, files)| lacks(files));
     fonts.extend(lacking.map(|(family, _)| symbols(family, within(family))));
     fonts
@@ -131,16 +131,27 @@ fn files_in(folders: &[PathBuf]) -> HashSet<String> {
     files
 }
 
-/// The app's own font as `family`, one of [`OTHERS`]: with its symbols, those that look as [`LACKED`] if there is no font
-/// that has these (`lacked`), and nothing for the characters that tell the form of the one before them.
+/// The app's own font as `family`, one of [`OTHERS`]: with its symbols alone, and those that look as [`LACKED`] if there
+/// is no font that has these (`lacked`).
 fn others(family: &str, lacked: bool) -> Vec<u8> {
     let own = Font::parse(GEN_INTERFACE_JP_FILES[0], 0).expect("the app's font is read");
     let symbols = ('\u{2010}'..='\u{2BFF}')
         .filter(|its| own.glyph_index(*its).is_some() || lacked && LACKED.contains(*its))
         .map(|its| (u32::from(its), its));
-    let forms = ('\u{FE00}'..='\u{FE0F}').chain('\u{E0100}'..='\u{E01EF}');
-    let forms = forms.map(|its| (u32::from(its), '\u{FE0F}'));
-    with_characters(family, false, symbols.chain(forms))
+    with_characters(family, false, symbols)
+}
+
+/// Whether `character` is one that Word draws nothing for, but docxide-pdf a box, or the line that Arial has for it: those
+/// that tell which way a text goes, or what it is joined to, and those that tell the form of the one before them.
+pub(super) fn is_unseen(character: char) -> bool {
+    matches!(
+        character,
+        '\u{61C}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{E0000}'..='\u{E0FFF}'
+    )
 }
 
 /// The app's own font as `family`, one of [`SYMBOLS`], for all of its text or as the `bold` one: with what looks as each
