@@ -903,9 +903,15 @@ fn a_shape_that_shows_what_is_behind_its_slide_is_filled_with_that() {
     // Red as far as 120 across.
     let picture = RgbImage::from_fn(160, 90, |x, _| Rgb(if x < 20 { [255, 0, 0] } else { [0, 0, 255] }));
     // From 60 to 180 across, over a picture; and with what has the background: the slide, or its master.
-    let drawn = |on_slide: Option<&str>| {
+    let drawn = |on_slide: Option<&str>, has_style: bool| {
         let deck = deck_after(|package| {
             let slide = "/ppt/slides/slide1.xml";
+            if !has_style {
+                let xml = String::from_utf8(package.get_part(slide).unwrap().to_vec()).unwrap();
+                let (before, style) = xml.split_once("<p:style>").unwrap();
+                let (_, after) = style.split_once("</p:style>").unwrap();
+                package.set_part(slide, [before, after].concat().into_bytes());
+            }
             package.set_part(
                 "/ppt/media/image9.png",
                 written(&picture.clone().into(), ImageFormat::Png),
@@ -945,14 +951,16 @@ fn a_shape_that_shows_what_is_behind_its_slide_is_filled_with_that() {
     };
     let green = r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#;
     let picture = r#"<a:blipFill><a:blip r:embed="{id}"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#;
-    for (on_slide, expected) in [
-        (None, [[0xC0, 0x50, 0x4D]; 2]),
-        (Some(green), [[0, 255, 0]; 2]),
-        (Some(picture), [[255, 0, 0], [0, 0, 255]]),
+    for (on_slide, has_style, expected) in [
+        (None, true, [[0xC0, 0x50, 0x4D]; 2]),
+        // As one that was in a ppt.
+        (None, false, [[0xC0, 0x50, 0x4D]; 2]),
+        (Some(green), true, [[0, 255, 0]; 2]),
+        (Some(picture), true, [[255, 0, 0], [0, 0, 255]]),
     ] {
-        let is = drawn(on_slide);
+        let is = drawn(on_slide, has_style);
         let are_near = is.into_iter().zip(expected).all(|(is, its)| is_near(is, its));
-        assert!(are_near, "{on_slide:?}: {is:?}");
+        assert!(are_near, "{on_slide:?} {has_style}: {is:?}");
     }
 }
 
