@@ -446,6 +446,10 @@ fn what_is_after_a_tab_is_in_a_column() {
     };
     assert!(has_ink(&underlined, 100..148, 126..134) && !has_ink(&plain, 100..148, 126..134));
 
+    // Four stops of a centimeter, which is no whole number of points: 113 from the side.
+    let fourth = drawn(1. / 2.54, as_it_is, [r#"sz="4000""#, "A\t\t\t\tB"]);
+    assert!(has_ink(&fourth, 100..148, 213..235) && !has_ink(&fourth, 100..148, 130..213));
+
     // Where there is less than an inch: a line that ends at the side of its place, and one that goes on.
     let narrow = drawn(1., ["635000", "square"], [r#"sz="1000""#, "A\tB"]);
     assert!(has_ink(&narrow, 100..112, 110..150), "on another line");
