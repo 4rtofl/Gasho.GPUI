@@ -5889,12 +5889,11 @@ impl Render for Root {
         trial::sync_settings_modal(self, window, cx);
         trial::focus_plugin_panel(self, window, cx);
         let room = touch::room(window);
-        let window_width = f32::from(room.width);
-        // The conversation is as it was behind a video, its pictures as high too.
-        let height = if behind_video {
-            self.sidebar.window_height
+        // Behind a video, what is laid out by them is as in the window before.
+        let (window_width, height) = if behind_video {
+            (self.sidebar.window_width, self.sidebar.window_height)
         } else {
-            f32::from(room.height)
+            (f32::from(room.width), f32::from(room.height))
         };
         let was_high = std::mem::replace(&mut self.sidebar.window_height, height);
         // The keyboard of a device used by touch came or went: read at its end, the conversation stays there.

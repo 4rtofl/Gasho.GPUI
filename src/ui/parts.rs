@@ -286,10 +286,7 @@ impl Parts {
 
     /// Where the panel beside the conversation goes, laid out as `room` lays it out: [`Shell`] draws it there.
     pub(super) fn docked(&self, layout: super::dock_panel::Dock, room: f32) -> AnyElement {
-        // Where it stays, it is as wide as it was.
-        if self.dock_spot.stays.get().is_none() {
-            self.dock_room.set(room);
-        }
+        self.dock_room.set(room);
         self.dock_spot
             .hold()
             .when(layout.overlay, |b| b.absolute().right_0().top_0())
