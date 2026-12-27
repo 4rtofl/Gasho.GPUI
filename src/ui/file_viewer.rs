@@ -1012,7 +1012,7 @@ fn render_stage(
         return stage
             .bg(SURFACE())
             .children(why.map(|why| why.px_3().py_2().border_b_1().border_color(border())))
-            .child(hold_fences(detail, name, Some(&pane.scroll)))
+            .child(hold_fences(detail, name, Some(&pane.scroll), px(0.)))
             .child(text);
     }
     let said = match &viewer.stage {

@@ -1372,7 +1372,7 @@ fn render_transcript(
                 .flex_none()
                 .w_full()
                 .children(offline.map(offline_space))
-                .child(div().h(px(32.) + detail.composer_height)),
+                .child(div().h(END_GAP + detail.composer_height)),
         )
         .scrollbars()
         .handle(&detail.scroll)
@@ -1389,7 +1389,11 @@ fn render_transcript(
     } else {
         rows
     };
-    let hold = super::trial::hold_text(detail, "conversation", None);
+    // What is over the end of the conversation has room under its last row.
+    let last = detail.scroll.children_count().checked_sub(1);
+    let room = last.and_then(|last| detail.scroll.bounds_for_item(last));
+    let under = room.map_or(px(0.), |room| room.size.height - END_GAP);
+    let hold = super::trial::hold_text(detail, "conversation", None, under);
     div()
         .relative()
         .flex_1()
@@ -1411,6 +1415,8 @@ fn render_transcript(
         ))
 }
 
+/// The room between the end of the conversation shown whole and what is over it.
+const END_GAP: Pixels = px(32.);
 const READING_LINE: Pixels = px(120.);
 const SENT_GAP: Pixels = px(16.);
 /// The border the list of the messages sent keeps its place by, under its face's.

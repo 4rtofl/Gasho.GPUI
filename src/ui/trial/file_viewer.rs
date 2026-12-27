@@ -154,13 +154,15 @@ pub(in crate::ui) fn panel_drawn(detail: &Detail, path: &str, text: &str, blocks
 }
 
 /// Before what `within` scrolls, once the texts in it are made, or without that, before the whole conversation: what is
-/// read of them, `name` among the texts of `detail`, stays where it is as a diagram takes the place of its text.
+/// read of them, `name` among the texts of `detail`, stays where it is as a diagram takes the place of its text. `under`:
+/// how much of the end of what is seen of it something else is over.
 pub(in crate::ui) fn hold_text(
     detail: &Detail,
     name: &'static str,
     within: Option<&ScrollHandle>,
+    under: Pixels,
 ) -> Option<AnyElement> {
-    Some(viewer::hold_fences(detail, name, within))
+    Some(viewer::hold_fences(detail, name, within, under))
 }
 
 /// The same, before a box in a text or a card, `key`, which `within` scrolls by itself.

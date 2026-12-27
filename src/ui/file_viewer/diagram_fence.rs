@@ -514,38 +514,38 @@ pub(in crate::ui) fn had_keys(detail: &Detail, window: &Window) -> bool {
 /// Keeps what is read of a text where it is as a block above it, or one it is in, is shown another way: drawn before
 /// what `within` scrolls, which the blocks of `detail` drawn last are in, for it to be placed there in the same frame.
 /// Without that, it is the whole conversation, which is also left at its end as one is read, and gets where it glides to.
-/// `name` is that of the text among those of `detail`.
-pub(in crate::ui) fn hold(detail: &Detail, name: &'static str, within: Option<&ScrollHandle>) -> AnyElement {
+/// `name` is that of the text among those of `detail`, and `under` how much of the end of what is seen of it something
+/// else is over.
+pub(in crate::ui) fn hold(
+    detail: &Detail,
+    name: &'static str,
+    within: Option<&ScrollHandle>,
+    under: Pixels,
+) -> AnyElement {
     let laid = detail.file_viewing.fences.laid.take();
     let whole = within.is_none();
     let at_end = whole && detail.near_end();
     let glide = whole.then(|| (detail.glide.clone(), detail.jumping));
     let scroll = within.unwrap_or(&detail.scroll);
-    held(detail, name.into(), laid, scroll, at_end, glide)
+    held(detail, name.into(), laid, (scroll, under), at_end, glide)
 }
 
 /// As [`hold`], what is read in a box that scrolls by itself, `key`: drawn right before that, once what is in it is made.
 pub(in crate::ui) fn hold_box(detail: &Detail, key: &str, within: &ScrollHandle) -> AnyElement {
     let laid = detail.file_viewing.fences.boxed.take();
-    held(detail, key.to_owned().into(), laid, within, false, None)
+    held(detail, key.to_owned().into(), laid, (within, px(0.)), false, None)
 }
 
 fn held(
     detail: &Detail,
     name: SharedString,
     laid: HashMap<Fence, Laid>,
-    scroll: &ScrollHandle,
+    (scroll, under): (&ScrollHandle, Pixels),
     at_end: bool,
     glide: Option<(Rc<Cell<Option<Glide>>>, bool)>,
 ) -> AnyElement {
     let (scroll, glided) = (scroll.clone(), scroll.clone());
     let gliding = glide.as_ref().map(|(glide, _)| glide.clone());
-    // The message box is over the end of the whole conversation.
-    let under = if glide.is_some() {
-        detail.composer_height
-    } else {
-        px(0.)
-    };
     let placed = detail.file_viewing.fences.placed.clone();
     canvas(
         move |bounds, window, cx| {

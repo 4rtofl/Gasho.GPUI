@@ -1262,7 +1262,7 @@ pub(super) fn render(
         _ => return div().into_any_element(),
     };
     let heading = (!alone).then(|| heading(root, layer, cx)).flatten();
-    let hold = trial::hold_text(detail, "panel", Some(&root.files.scroll));
+    let hold = trial::hold_text(detail, "panel", Some(&root.files.scroll), px(0.));
     div()
         .size_full()
         .min_w_0()

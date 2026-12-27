@@ -104,7 +104,12 @@ pub(in crate::ui) fn diagram_saved(_: &Detail) -> Option<AnyElement> {
 
 pub(in crate::ui) fn panel_drawn(_: &Detail, _path: &str, _text: &str, _blocks: &[Block]) {}
 
-pub(in crate::ui) fn hold_text(_: &Detail, _name: &'static str, _within: Option<&ScrollHandle>) -> Option<AnyElement> {
+pub(in crate::ui) fn hold_text(
+    _: &Detail,
+    _name: &'static str,
+    _within: Option<&ScrollHandle>,
+    _under: Pixels,
+) -> Option<AnyElement> {
     None
 }
 
