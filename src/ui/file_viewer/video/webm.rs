@@ -63,11 +63,11 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     // A part of a longer one that keeps its times starts at once all the same. What it tells is either its length or when
     // it ends: which of them, it does not tell.
     let (first, end) = if seconds(first, webm.tick) > APART {
-        (first, webm.last().or(told))
+        (first, webm.last().unwrap_or(first).max(first))
     } else {
-        (0, told.or_else(|| webm.last()))
+        (0, told.or_else(|| webm.last()).ok_or(BROKEN)?)
     };
-    webm.end = end.filter(|&end| end > first).ok_or(BROKEN)?;
+    webm.end = end;
     let length = seconds(webm.end - first, webm.tick);
     let late = -seconds(first, webm.tick);
     let webm = Rc::new(RefCell::new(webm));

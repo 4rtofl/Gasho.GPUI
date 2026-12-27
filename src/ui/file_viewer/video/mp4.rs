@@ -7,7 +7,7 @@
 
 use std::io::{self, Read, Seek, SeekFrom};
 
-use re_mp4::{Mp4, StsdBoxContent, Track};
+use re_mp4::{Mp4, StsdBoxContent, TfhdBox, Track};
 use symphonia::core::codecs::audio::AudioCodecParameters;
 use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
 
@@ -24,8 +24,9 @@ const AAC_RATES: [u32; 13] = [
 ];
 /// What is said of an AAC sound that symphonia does not decode: HE-AAC is one.
 const AAC: &str = "この種類の AAC の音";
-/// How many times in a row `re_mp4` may read the same place: a box that tells that it takes no room, it reads for ever.
-const AGAIN: u32 = 16;
+/// How many times `re_mp4` may go back in the file: over a box that tells that it takes no room, it does for ever, and it
+/// does a few times for each track of a file that is whole.
+const BACK: u32 = 1000;
 
 pub(super) fn open(file: &File) -> Result<Movie, String> {
     let mp4 = Mp4::read(Tables::of(file.clone()), file.size()).map_err(|_| BROKEN)?;
@@ -140,9 +141,8 @@ struct Tables {
     /// `re_mp4` cannot read some that QuickTime ends with no more than a zero, and nothing is taken from them here.
     for_people: Vec<u64>,
     at: u64,
-    /// Where it was read last, and how many times in a row before that.
-    last: u64,
-    again: u32,
+    /// How many times it went back.
+    back: u32,
 }
 
 impl Tables {
@@ -151,19 +151,13 @@ impl Tables {
             for_people: for_people(&mut file).unwrap_or_default(),
             file,
             at: 0,
-            last: u64::MAX,
-            again: 0,
+            back: 0,
         }
     }
 }
 
 impl Read for Tables {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-        self.again = if self.at == self.last { self.again + 1 } else { 0 };
-        self.last = self.at;
-        if self.again == AGAIN {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
         self.file.seek(SeekFrom::Start(self.at))?;
         let count = self.file.read(into)?;
         let from = self.at;
@@ -184,8 +178,13 @@ impl Seek for Tables {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
         // Where the file is, it is only as it is read.
         self.file.seek(SeekFrom::Start(self.at))?;
-        self.at = self.file.seek(to)?;
-        Ok(self.at)
+        let to = self.file.seek(to)?;
+        self.back += u32::from(to < self.at);
+        if self.back > BACK {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.at = to;
+        Ok(to)
     }
 }
 
@@ -245,18 +244,14 @@ struct Coded {
 
 impl Coded {
     fn of(track: &Track, mp4: &Mp4, file: &File) -> Self {
-        let mut samples = track.samples.clone();
-        for sample in &mut samples {
-            // `re_mp4` takes one of a fragment that is shown before it is decoded for one shown ages after.
-            if sample.composition_timestamp.saturating_sub(sample.decode_timestamp) > i64::from(i32::MAX) {
-                sample.composition_timestamp -= 1 << 32;
-            }
-        }
         let Placed { moved, late, end } = placed(track, mp4);
-        let tables = track.trak(mp4).mdia.minf.stbl.stsz.sample_count as usize;
-        for sample in samples.iter_mut().skip(tables) {
-            sample.composition_timestamp = sample.composition_timestamp.saturating_sub(moved);
-        }
+        let mut samples = track.samples.clone();
+        samples.truncate(samples.len() - in_fragments(track, mp4));
+        let fragments = fragments(track, mp4, &samples);
+        samples.extend(fragments.into_iter().map(|sample| re_mp4::Sample {
+            composition_timestamp: sample.composition_timestamp.saturating_sub(moved),
+            ..sample
+        }));
         let mut settled = vec![i64::MAX; samples.len()];
         for i in (1..settled.len()).rev() {
             settled[i - 1] = settled[i].min(samples[i].composition_timestamp);
@@ -354,8 +349,8 @@ fn placed(track: &Track, mp4: &Mp4) -> Placed {
             end: f64::INFINITY,
         };
     };
-    // One of a fragmented file tells no length.
-    let end = if part.segment_duration == 0 || parts.next().is_some() {
+    // One of a file in fragments tells no length, or that of what its tables have.
+    let end = if part.segment_duration == 0 || parts.next().is_some() || in_fragments(track, mp4) > 0 {
         f64::INFINITY
     } else {
         late + part.segment_duration as f64 * movie_tick
@@ -365,6 +360,83 @@ fn placed(track: &Track, mp4: &Mp4) -> Placed {
         late: late + (moved as f64 - part.media_time as f64) * tick,
         end,
     }
+}
+
+/// How many samples of `track` are in the fragments of `mp4`: `re_mp4` has them after those of the tables.
+fn in_fragments(track: &Track, mp4: &Mp4) -> usize {
+    (mp4.moofs.iter().flat_map(|moof| &moof.trafs))
+        .filter(|traf| traf.tfhd.track_id == track.track_id)
+        .flat_map(|traf| &traf.truns)
+        .map(|run| run.sample_count as usize)
+        .sum()
+}
+
+/// The samples of `track` in the fragments of `mp4`, after those of its `tables`. `re_mp4` has each run of them go on from
+/// the one before, in the file and in time, whatever is told of where it is and when.
+fn fragments(track: &Track, mp4: &Mp4, tables: &[re_mp4::Sample]) -> Vec<re_mp4::Sample> {
+    let usuals = mp4.moov.mvex.as_ref().map_or(&[][..], |mvex| mvex.trexs.as_slice());
+    let mut samples = Vec::new();
+    // When the next is decoded: at first, once those of the tables are.
+    let lasts = (track.trak(mp4).mdia.minf.stbl.stts.entries.last()).map_or(0, |run| i64::from(run.sample_delta));
+    let mut at = match (tables.first(), tables.last()) {
+        (Some(first), Some(last)) => last.decode_timestamp - first.decode_timestamp + lasts,
+        _ => 0,
+    };
+    // How much later they are than they are told to be: one that starts again after another goes on from it.
+    let mut later = 0;
+    for moof in &mp4.moofs {
+        // Where the last run ends in the file.
+        let mut from = moof.start;
+        for traf in &moof.trafs {
+            let head = &traf.tfhd;
+            let usual = usuals.iter().find(|usual| usual.track_id == head.track_id);
+            let duration = (head.default_sample_duration).or(usual.map(|usual| usual.default_sample_duration));
+            let size = (head.default_sample_size).or(usual.map(|usual| usual.default_sample_size));
+            let flags = (head.default_sample_flags).or(usual.map(|usual| usual.default_sample_flags));
+            let base = match head.base_data_offset {
+                Some(base) => base,
+                None if head.flags & TfhdBox::FLAG_DEFAULT_BASE_IS_MOOF != 0 => moof.start,
+                None => from,
+            };
+            from = base;
+            let of_it = head.track_id == track.track_id;
+            if let Some(told) = traf.tfdt.as_ref().filter(|_| of_it) {
+                let told = told.base_media_decode_time.cast_signed();
+                if told.saturating_add(later).saturating_add_unsigned(track.timescale) < at {
+                    later = at.saturating_sub(told);
+                }
+                at = told.saturating_add(later);
+            }
+            for run in &traf.truns {
+                if let Some(offset) = run.data_offset {
+                    from = base.saturating_add_signed(offset.into());
+                }
+                for i in 0..run.sample_count as usize {
+                    let size = u64::from(run.sample_sizes.get(i).copied().or(size).unwrap_or(0));
+                    if of_it {
+                        let duration = u64::from(run.sample_durations.get(i).copied().or(duration).unwrap_or(0));
+                        let first = run.first_sample_flags.filter(|_| i == 0);
+                        let flags = run.sample_flags.get(i).copied().or(first).or(flags).unwrap_or(0);
+                        // It may be shown before it is decoded.
+                        let shown = run.sample_cts.get(i).map_or(0, |late| i64::from(late.cast_signed()));
+                        samples.push(re_mp4::Sample {
+                            id: 0,
+                            is_sync: flags & (1 << 16) == 0,
+                            size,
+                            offset: from,
+                            timescale: track.timescale,
+                            decode_timestamp: at,
+                            composition_timestamp: at.saturating_add(shown),
+                            duration,
+                        });
+                        at = at.saturating_add_unsigned(duration);
+                    }
+                    from = from.saturating_add(size);
+                }
+            }
+        }
+    }
+    samples
 }
 
 fn seconds(ticks: i64, sample: &re_mp4::Sample) -> f64 {
