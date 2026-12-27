@@ -281,7 +281,7 @@ fn symbols(family: &str, bold: bool) -> Vec<u8> {
 
 /// The app's own font as the regular or the bold one of `family`, with `characters` alone, in their order: where each
 /// is, and which it looks as.
-fn with_characters(family: &str, bold: bool, characters: impl IntoIterator<Item = (u32, char)>) -> Vec<u8> {
+pub(super) fn with_characters(family: &str, bold: bool, characters: impl IntoIterator<Item = (u32, char)>) -> Vec<u8> {
     let own = GEN_INTERFACE_JP_FILES[0];
     let font = Font::parse(own, 0).expect("the app's font is read");
     let glyph = |known: char| {

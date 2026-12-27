@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 use std::io::Read;
+use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgb, RgbImage};
@@ -305,8 +306,70 @@ fn a_character_that_the_font_of_a_text_does_not_have_is_drawn_as_the_rest_of_it(
     // One that ends no line.
     assert!(run("Calibri", "A\u{2011}") == run("Calibri", "A-"));
     assert!(run("Calibri", "中") == run(LAST_RESORT, "中"));
-    // The letters of a Japanese font that the machine does not have.
+    // The letters of a Japanese font that the machine does not have, and of one in the place of which rpptx has another,
+    // without all of those of Vietnamese.
     assert!(run("Nowhere", "A中") == run(LAST_RESORT, "A中"));
+    assert!(run("Cambria", "Kế") == run(LAST_RESORT, "Kế"));
+}
+
+// Not each in the first font that has it: that of the app has some of the characters of Chinese, but not all.
+#[test]
+fn what_the_font_of_a_text_does_not_have_is_drawn_in_one_font() {
+    let run = |font: &str, text: &str| {
+        format!(
+            r#"<a:r><a:rPr sz="10000"><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr><a:t>{text}</a:t></a:r>"#
+        )
+    };
+    let drawn = |font: Vec<u8>, runs: &[String]| {
+        let deck = deck_after(|package| {
+            let text = r#"<a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r>"#;
+            put(package, "/ppt/slides/slide2.xml", text, &runs.concat());
+        });
+        pixels(pdf_on_machine(&[font], deck), 1)
+    };
+    let latin = "Liberation Sans";
+    // With other looks for its characters than the app's font has.
+    let looks = [('中', 'あ'), ('们', 'い')].map(|(its, looks)| (u32::from(its), looks));
+    let chinese = || office::with_characters("Microsoft YaHei", false, looks);
+    let before = run(latin, "中") + "</a:p><a:p>";
+    let whole = drawn(chinese(), &[before.clone(), run(latin, "1中们")]);
+    let apart = [before, run(latin, "1"), run("Microsoft YaHei", "中们")];
+    assert!(whole == drawn(chinese(), &apart));
+
+    // The one that the theme has for Japanese, before that of the app.
+    let theme = "ＭＳ Ｐゴシック";
+    let japanese = || office::renamed(&office::own_font(theme)[1], theme, false);
+    assert!(drawn(japanese(), &[run("Calibri", "中")]) == drawn(japanese(), &[run(theme, "中")]));
+}
+
+#[test]
+fn a_text_that_goes_from_side_to_side_takes_all_of_its_width() {
+    let drawn = |align: &str, wrap: &str, text: &str| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            put(package, slide, r#"wrap="none""#, &format!(r#"wrap="{wrap}""#));
+            let run = format!(r#"<a:pPr algn="{align}"/><a:r><a:rPr sz="8000"/><a:t>{text}</a:t></a:r>"#);
+            put(package, slide, r#"<a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r>"#, &run);
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    // The text is from 100 to 400 across, and its first line down to 180 at least. Each character is 76 wide.
+    let is_as = |is: &[[u8; 4]], its: &[[u8; 4]], across: Range<usize>| {
+        (100..180).all(|y| {
+            let row = |of: &[[u8; 4]]| of[y * 960..][across.clone()].to_vec();
+            let pixels = row(is).into_iter().zip(row(its));
+            pixels
+                .flat_map(|(is, its)| is.into_iter().zip(its))
+                .all(|(is, its)| is.abs_diff(its) <= 3)
+        })
+    };
+    // The second one goes on to another line, which is where it would be in any other text.
+    for (align, wrap, text) in [("dist", "none", "日本"), ("just", "square", "日本語中")] {
+        let [is, left, right] = [align, "l", "r"].map(|align| drawn(align, wrap, text));
+        assert!(is_as(&is, &left, 90..176), "{align}: the first character");
+        assert!(is_as(&is, &right, 324..410), "{align}: the last one");
+        assert!(!is_as(&left, &right, 324..410));
+    }
 }
 
 // python-pptx leaves a text without its language, and an Office in Japanese has Japanese for that of any text.
