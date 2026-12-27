@@ -15,6 +15,7 @@ mod colors;
 mod diagrams;
 mod drawings;
 mod equations;
+mod letters;
 mod numbers;
 mod objects;
 mod paints;
@@ -66,6 +67,10 @@ static SCRIPTS: [(&str, &str, &[&str]); 4] = [
 ];
 const NONE: &[&str] = &[];
 const TRADITIONAL: &[&str] = &["Microsoft JhengHei", "Heiti TC", "Noto Sans CJK TC"];
+
+/// The fonts of a machine that have the symbols of mathematics and the like: that of Windows, those of macOS, and the one
+/// that most of Linux has.
+const SYMBOLS: [&str; 4] = ["Segoe UI Symbol", "Apple Symbols", "Zapf Dingbats", "DejaVu Sans"];
 
 /// The emoji in outlines, of Noto Emoji (docs/development.md): a machine may have them as pictures alone.
 static EMOJI: (&str, &[u8]) = (
@@ -242,7 +247,23 @@ fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>, machine: &office::Fonts) -> Vec<
         named.fonts.insert(font.into());
         left = &left - &its;
     }
-    let has_emoji = !office::drawn_by(EMOJI.1, 0, &left).is_empty();
+    let emoji = office::drawn_by(EMOJI.1, 0, &left);
+    let mut left = &left - &emoji;
+    left.retain(|its| ('\u{2100}'..='\u{2BFF}').contains(its));
+    let symbols = SYMBOLS.into_iter().filter(|font| {
+        let its = machine.drawn_by(font, &left);
+        left = &left - &its;
+        !its.is_empty() && !named.fonts.contains(*font)
+    });
+    // After the emoji, some of which such a font has too.
+    let symbols: Vec<(String, Vec<u8>)> = symbols
+        .flat_map(|font| {
+            let files = machine.files(font).into_iter();
+            files.filter_map(move |(file, index)| {
+                Some((font.to_owned(), office::alone(std::fs::read(file).ok()?, index)))
+            })
+        })
+        .collect();
 
     // Each file, with which of the fonts in it goes by the name if not all go by one of their own. One may go by more
     // names than one: a theme may have 「游ゴシック Light」 where a text has 「Yu Gothic Light」.
@@ -298,7 +319,8 @@ fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>, machine: &office::Fonts) -> Vec<
             Some((font.clone(), its))
         })
         .chain(east_asian.into_iter().map(|font| (String::new(), font)))
-        .chain(has_emoji.then(|| (EMOJI.0.to_owned(), EMOJI.1.to_vec())))
+        .chain((!emoji.is_empty()).then(|| (EMOJI.0.to_owned(), EMOJI.1.to_vec())))
+        .chain(symbols)
         .chain(office::own_font(LAST_RESORT).map(|font| (LAST_RESORT.to_owned(), font)))
         .collect()
 }

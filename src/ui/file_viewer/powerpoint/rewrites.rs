@@ -7,8 +7,8 @@
 //! its group, or in the looks of its place, one with a line along a part of it, a diagram, a chart, an equation, an object
 //! of another app, the lines around a cell that goes over others, a bullet in a font of symbols, a link in its color, a
 //! hyphen that ends no line, the height of a line that a break leaves empty, how small a raised text is, a color told in
-//! another way than most are (`powerpoint.rs`). So is what it opens no file with. What it does not do with the lines of a
-//! text is done after it (`texts.rs`).
+//! another way than most are, a letter of mathematics (`powerpoint.rs`). So is what it opens no file with. What it does not
+//! do with the lines of a text is done after it (`texts.rs`).
 
 use std::cell::LazyCell;
 use std::collections::BTreeMap;
@@ -28,7 +28,7 @@ use super::xml::{
     Edits, SLIDES, alone, at, child, children, copied, edit, edited, escaped, fill_in, from_theme, has_text, is,
     last_id, number, parts_of, prefix, set, text, written_in,
 };
-use super::{backgrounds, charts, diagrams, equations, objects, shapes, tables};
+use super::{backgrounds, charts, diagrams, equations, letters, objects, shapes, tables};
 
 /// The parts besides the slides that tell how things on them look.
 const STYLES: [&str; 3] = [".main+xml", ".theme+xml", ".tableStyles+xml"];
@@ -71,6 +71,11 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
             }
             edits
         });
+    }
+    for part in &slides {
+        if text(package, part).is_some_and(|xml| letters::has_one(&xml)) {
+            edit(package, part, |_, _, document| letters::plain(document));
+        }
     }
     // A text may have its style from what its part is made after, from the closest to it on, and then from the deck. Many
     // slides are made after the same.

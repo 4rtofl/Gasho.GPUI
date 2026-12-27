@@ -5,7 +5,6 @@
 //! The equations on a slide, as text on the line that they are on. rpptx leaves out each that is in a text; and of a shape
 //! that is there for what knows equations alone, as pandoc writes one, it leaves out all.
 
-use icu_normalizer::ComposingNormalizerBorrowed;
 use roxmltree::Node;
 use rpptx::OpcPackage;
 
@@ -152,18 +151,7 @@ fn write(node: Node, by: i32, line: &mut Line) {
         }
     };
     match node.tag_name().name() {
-        "t" => {
-            for its in node.text().unwrap_or_default().chars() {
-                match its {
-                    // PowerPoint has a slanted 「x」 as a character of its own, which few fonts have.
-                    'ℎ' | '\u{1D400}'..='\u{1D7FF}' => {
-                        let its = its.to_string();
-                        say(line, by, &ComposingNormalizerBorrowed::new_nfkc().normalize(&its));
-                    }
-                    _ => say(line, by, its.encode_utf8(&mut [0; 4])),
-                }
-            }
-        }
+        "t" => say(line, by, node.text().unwrap_or_default()),
         "f" => {
             // 「1021/2」 is not a hundred and two and a half.
             let is_beside = |its: Option<char>| its.is_some_and(char::is_alphanumeric);
@@ -252,7 +240,7 @@ fn as_one(node: Option<Node>, by: i32, line: &mut Line) {
     if let Some(node) = node {
         write(node, by, &mut its);
     }
-    let is_one = |said: &str| said.chars().count() <= 1 || said.chars().all(|its| its.is_ascii_digit());
+    let is_one = |said: &str| said.chars().count() <= 1 || said.chars().all(char::is_numeric);
     let is_plain = matches!(&its[..], [] | [_]) && its.iter().all(|(_, said)| is_one(said));
     let [open, close] = if is_plain { ["", ""] } else { ["(", ")"] };
     say(line, by, open);

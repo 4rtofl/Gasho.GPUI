@@ -35,8 +35,10 @@ enum Token {
 }
 
 /// Those that are written in one way.
-const WORDS: [(&str, Token); 9] = [
+const WORDS: [(&str, Token); 11] = [
     ("General", General),
+    ("general", General),
+    ("GENERAL", General),
     ("G/標準", General),
     ("@", General),
     ("AM/PM", Half(true)),
