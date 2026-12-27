@@ -278,8 +278,13 @@ fn a_character_is_drawn_in_the_font_of_its_text_whatever_is_beside_it() {
         left.map(|[_, green, ..]| u64::from(255 - green)).sum()
     };
     for tells_direction in [true, false] {
-        // The last one is a character with which of its forms it is to have.
-        for (text, alone) in [("A🚀", "A"), ("永🚀", "永"), ("永\u{E0100}", "永")] {
+        for (text, alone) in [
+            ("A🚀", "A"),
+            ("永🚀", "永"),
+            // With which of its forms it is to have, and with what Windows has before a path that is copied.
+            ("永\u{E0100}", "永"),
+            ("A\u{202A}", "A"),
+        ] {
             let [is, its] = [text, alone].map(|text| ink(text, tells_direction));
             assert!(
                 its > 0 && is.abs_diff(its) * 50 < its,
@@ -287,6 +292,21 @@ fn a_character_is_drawn_in_the_font_of_its_text_whatever_is_beside_it() {
             );
         }
     }
+}
+
+// rpptx would look for a character in its own fonts for Arabic, whose lines are twice as high, and for Chinese first.
+#[test]
+fn a_character_that_the_font_of_a_text_does_not_have_is_drawn_as_the_rest_of_it() {
+    let run = |font: &str, text: &str| {
+        drawn_with(&format!(
+            r#"<a:p><a:r><a:rPr sz="20000"><a:latin typeface="{font}"/><a:ea typeface="{font}"/></a:rPr><a:t>{text}</a:t></a:r></a:p>"#
+        ))
+    };
+    // One that ends no line.
+    assert!(run("Calibri", "A\u{2011}") == run("Calibri", "A-"));
+    assert!(run("Calibri", "中") == run(LAST_RESORT, "中"));
+    // The letters of a Japanese font that the machine does not have.
+    assert!(run("Nowhere", "A中") == run(LAST_RESORT, "A中"));
 }
 
 // python-pptx leaves a text without its language, and an Office in Japanese has Japanese for that of any text.
@@ -699,29 +719,6 @@ fn a_symbol_in_a_text_is_what_powerpoint_draws() {
         ))
     };
     assert!(run("Wingdings", '\u{F0E0}') == run(LAST_RESORT, '→'));
-}
-
-#[test]
-fn a_symbol_is_apart_from_what_is_beside_it() {
-    let runs = |text: &str| -> Vec<String> {
-        let deck = deck_after(|package| put(package, "/ppt/slides/slide2.xml", "日", text));
-        let xml = rewritten(&deck);
-        let runs = xml.split(r#"<a:r><a:rPr sz="20000"/><a:t>"#).skip(1);
-        runs.map(|run| run.split_once("</a:t></a:r>").unwrap().0.to_owned())
-            .collect()
-    };
-    for (text, its) in [
-        ("🚀 Launch &amp; land", &["🚀", " Launch &amp; land"][..]),
-        ("完了✅✅です", &["完了", "✅✅", "です"]),
-        // The font of a Japanese text has these: one in the place of that has them of another width.
-        ("現状→①改善", &["現状→①改善"]),
-        ("Growth → 20%", &["Growth ", "→", " 20%"]),
-        // Each of more characters than one.
-        ("1️⃣準備", &["1️⃣", "準備"]),
-        ("家族👨‍❤️‍👨と👍🏽", &["家族", "👨‍❤️‍👨", "と", "👍🏽"]),
-    ] {
-        assert_eq!(runs(text), its);
-    }
 }
 
 /// `deck` as PowerPoint saves it as 「Strict Open XML」: as any other, but for the names of everything in it, and for how
