@@ -16,8 +16,8 @@ use super::super::enter;
 use super::super::icons::icon;
 use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, RADIUS_2XL, RADIUS_LG, RADIUS_XL, SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText,
-    alpha, border, rgb,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, RADIUS_2XL, RADIUS_LG, RADIUS_XL, SUBTLE_ON_GRAY, SURFACE,
+    TwShadow, TwText, alpha, border, rgb,
 };
 use super::super::{Command, Root, Route, Screen, touch};
 use super::items::{Item, Items};
@@ -160,8 +160,8 @@ pub(super) fn menu(
             .py(px(6.))
             .rounded(px(RADIUS_XL))
             .cursor_pointer()
-            .when(highlight == Some(at), |b| b.bg(SURFACE_RAISED()))
-            .hover_now(|b| b.bg(SURFACE_RAISED()))
+            .when(highlight == Some(at), |b| b.bg(HIGHLIGHT()))
+            .hover_now(|b| b.bg(HIGHLIGHT()))
             .on_mouse_move(hovered(at))
             .on_click(cx.listener(move |this, _, window, cx| this.run_more_item(what.clone(), window, cx)))
             .child(
@@ -192,7 +192,7 @@ pub(super) fn menu(
                             .child(item.label),
                     )
                     .when(!note.is_empty(), |b| {
-                        b.child(div().truncate().tw_text_xs().text_color(SUBTLE_FG()).child(note))
+                        b.child(div().truncate().tw_text_xs().text_color(SUBTLE_ON_GRAY()).child(note))
                     }),
             )
             .children(item.badge.clone().map(count))
@@ -245,7 +245,7 @@ pub(super) fn menu(
                         .text_size(px(10.5))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .tabular_nums()
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(hidden.len().to_string()),
                 ),
         )
@@ -263,9 +263,11 @@ pub(super) fn menu(
                     .rounded(px(RADIUS_LG))
                     .cursor_pointer()
                     .text_size(px(12.5))
-                    .when(highlight == Some(settings_at), |b| b.bg(SURFACE_RAISED()))
-                    .hover_colors(super::super::anim::HoverColors::default().text(rgb(MUTED_FG()), rgb(FOREGROUND())))
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .when(highlight == Some(settings_at), |b| b.bg(HIGHLIGHT()))
+                    .hover_colors(
+                        super::super::anim::HoverColors::default().text(rgb(MUTED_ON_GRAY()), rgb(FOREGROUND())),
+                    )
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .on_mouse_move(hovered(settings_at))
                     .on_click(cx.listener(|this, _, window, cx| this.run_more_item(MoreItem::Settings, window, cx)))
                     .child(icon("settings", 14., MUTED_FG()))

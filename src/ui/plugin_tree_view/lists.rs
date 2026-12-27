@@ -209,7 +209,7 @@ impl Drawing {
             .flex_col()
             .child(line(div().tw_text_sm().text_color(FOREGROUND())).child(title.clone()))
             .children(
-                (subtitle.clone()).map(|subtitle| line(div().tw_text_xs().text_color(MUTED_FG())).child(subtitle)),
+                (subtitle.clone()).map(|subtitle| line(div().tw_text_xs().text_color(MUTED_ON_GRAY())).child(subtitle)),
             )
             .when_some(says.clone(), |words, says| words.tooltip(tooltip::text(says)));
         let in_line = || div().min_w_0().flex().items_center().gap(px(8.));
