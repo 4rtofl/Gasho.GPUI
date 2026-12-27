@@ -1557,49 +1557,68 @@ fn a_text_or_a_cell_in_a_gradient_is_in_the_middle_of_it() {
     assert!(is_near(its, half) && !is_near(its, [255, 0, 0]), "{its:?} {half:?}");
 }
 
-// PowerPoint tells the lines of such a cell in it alone, and rpptx draws those of the cells that it goes over.
+// PowerPoint tells the lines of such a cell in it alone, or some of them in the cells that it goes over. rpptx draws those of
+// all of them, and opens no file with one twice in a cell.
 #[test]
 fn a_cell_that_goes_over_others_has_its_lines_all_around() {
-    let lines = ["L", "R", "T", "B"]
-        .map(|its| format!(r#"<a:ln{its} w="50800"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln{its}>"#));
-    let its = format!("<a:tcPr>{}</a:tcPr>", lines.concat());
+    let told = |sides: &[&str]| {
+        let line = |its: &&str| {
+            format!(r#"<a:ln{its} w="50800"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln{its}>"#)
+        };
+        format!("<a:tcPr>{}</a:tcPr>", sides.iter().map(line).collect::<String>())
+    };
     let cell = |attributes: &str, properties: &str| {
         format!(r#"<a:tc {attributes}><a:txBody><a:bodyPr/><a:lstStyle/><a:p/></a:txBody>{properties}</a:tc>"#)
     };
-    let rows = [
+    for [first, beside, below, last] in [
         [
-            cell(r#"gridSpan="2" rowSpan="2""#, &its),
-            cell(r#"rowSpan="2" hMerge="1""#, ""),
+            told(&["L", "R", "T", "B"]),
+            String::new(),
+            "<a:tcPr/>".to_owned(),
+            r#"<a:tcPr anchor="ctr"></a:tcPr>"#.to_owned(),
         ],
         [
-            cell(r#"gridSpan="2" vMerge="1""#, "<a:tcPr/>"),
-            cell(r#"hMerge="1" vMerge="1""#, r#"<a:tcPr anchor="ctr"></a:tcPr>"#),
+            told(&["L", "T", "B"]),
+            told(&["R", "T"]),
+            told(&["L", "B"]),
+            told(&["R"]),
         ],
-    ];
-    let rows = rows
-        .map(|row| format!(r#"<a:tr h="762000">{}</a:tr>"#, row.concat()))
-        .concat();
-    let deck = deck_after(|package| {
-        let slide = "/ppt/slides/slide1.xml";
-        let xml = String::from_utf8(package.get_part(slide).unwrap().to_vec()).unwrap();
-        let [from, to] = ["<a:tr ", "</a:tbl>"].map(|its| xml.find(its).unwrap());
-        put(package, slide, &xml[from..to], &rows);
-    });
-    // It is from 60 to 300 across and from 300 to 420 down. The last one is in the middle of it.
-    let around = [
-        (100, 300),
-        (240, 300),
-        (60, 330),
-        (60, 400),
-        (300, 330),
-        (300, 400),
-        (100, 420),
-        (240, 420),
-        (180, 360),
-    ];
-    let [around @ .., middle] = colors(deck, 0, around);
-    assert!(around.iter().all(|its| is_near(*its, [255, 0, 0])), "{around:?}");
-    assert!(!is_near(middle, [255, 0, 0]), "{middle:?}");
+    ] {
+        let rows = [
+            [
+                cell(r#"gridSpan="2" rowSpan="2""#, &first),
+                cell(r#"rowSpan="2" hMerge="1""#, &beside),
+            ],
+            [
+                cell(r#"gridSpan="2" vMerge="1""#, &below),
+                cell(r#"hMerge="1" vMerge="1""#, &last),
+            ],
+        ];
+        let rows = rows
+            .map(|row| format!(r#"<a:tr h="762000">{}</a:tr>"#, row.concat()))
+            .concat();
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide1.xml";
+            let xml = String::from_utf8(package.get_part(slide).unwrap().to_vec()).unwrap();
+            let [from, to] = ["<a:tr ", "</a:tbl>"].map(|its| xml.find(its).unwrap());
+            put(package, slide, &xml[from..to], &rows);
+        });
+        // It is from 60 to 300 across and from 300 to 420 down. The last one is in the middle of it.
+        let sides = [
+            (100, 300),
+            (240, 300),
+            (60, 330),
+            (60, 400),
+            (300, 330),
+            (300, 400),
+            (100, 420),
+            (240, 420),
+        ];
+        let around = colors(deck.clone(), 0, sides);
+        assert!(around.iter().all(|its| is_near(*its, [255, 0, 0])), "{around:?}");
+        let [middle] = colors(deck, 0, [(180, 360)]);
+        assert!(!is_near(middle, [255, 0, 0]), "{middle:?}");
+    }
 }
 
 // PowerPoint has the text of a shape as the deck tells, and that of a table as the master does for all other text. The two
@@ -2082,20 +2101,30 @@ fn an_equation_is_drawn_on_the_line_that_it_is_on() {
     let said = |its: &str| {
         format!(r#"<m:r><m:rPr/><a:rPr sz="6000"><a:latin typeface="Cambria Math"/></a:rPr><m:t>{its}</m:t></m:r>"#)
     };
-    let fraction = format!(
-        "<m:f><m:fPr><m:ctrlPr/></m:fPr><m:num>{}</m:num><m:den>{}</m:den></m:f>",
-        said("𝑎"),
-        said("𝑏+1")
-    );
+    let fraction = |of: &str, by: &str| {
+        format!(
+            "<m:f><m:fPr><m:ctrlPr/></m:fPr><m:num>{}</m:num><m:den>{}</m:den></m:f>",
+            said(of),
+            said(by)
+        )
+    };
     let raised = format!("<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>", said("𝑦"), said("2"));
-    let its = format!("{}{fraction}{}{raised}", said("𝑥="), said("+"));
+    let its = [
+        said("𝑥³="),
+        fraction("𝑎", "𝑏+1"),
+        said("+2"),
+        fraction("1", "2"),
+        said("𝑧+"),
+        raised,
+    ]
+    .concat();
     let equation = format!(
         r#"<a14:m xmlns:a14="{A14}"><m:oMathPara xmlns:m="{M}"><m:oMathParaPr><m:jc m:val="left"/></m:oMathParaPr><m:oMath>{its}</m:oMath></m:oMathPara></a14:m>"#
     );
     let start = format!(r#"<mc:AlternateContent xmlns:mc="{MC}"><mc:Choice xmlns:a14="{A14}" Requires="a14">"#);
 
     let written = drawn_with(
-        r#"<a:p><a:pPr algn="l"/><a:r><a:rPr sz="6000"/><a:t>x=a/(b+1)+y</a:t></a:r><a:r><a:rPr sz="6000" baseline="30000"/><a:t>2</a:t></a:r></a:p>"#,
+        r#"<a:p><a:pPr algn="l"/><a:r><a:rPr sz="6000"/><a:t>x³=a/(b+1)+2 1/2 z+y</a:t></a:r><a:r><a:rPr sz="6000" baseline="30000"/><a:t>2</a:t></a:r></a:p>"#,
     );
     assert!(has_ink(&written, &(0..540), 100..960));
     for (what, paragraph) in [
@@ -2121,6 +2150,29 @@ fn an_equation_is_drawn_on_the_line_that_it_is_on() {
         put(package, slide, "</p:sp>", "</p:sp></mc:Choice></mc:AlternateContent>");
     });
     assert!(is_as(&pixels(pdf_on_machine(&[], deck), 1), &written));
+
+    // A table, which is there again without the text of its equations.
+    let with_table = |change: &dyn Fn(&str) -> String| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide1.xml";
+            let xml = String::from_utf8(package.get_part(slide).unwrap().to_vec()).unwrap();
+            let [from, to] = ["<p:graphicFrame>", "</p:graphicFrame>"].map(|its| xml.find(its).unwrap());
+            let table = &xml[from..to + "</p:graphicFrame>".len()];
+            put(package, slide, table, &change(table));
+        });
+        pixels(pdf_on_machine(&[], deck), 0)
+    };
+    let run = "<a:r><a:t>りんご</a:t></a:r>";
+    let equation = format!(
+        r#"<a14:m xmlns:a14="{A14}"><m:oMath xmlns:m="{M}">{}</m:oMath></a14:m>"#,
+        said("𝑥")
+    );
+    let of_two = with_table(&|table| {
+        let [choice, other] = [&equation[..], ""].map(|its| table.replace(run, its));
+        format!("{start}{choice}</mc:Choice><mc:Fallback>{other}</mc:Fallback></mc:AlternateContent>")
+    });
+    let its = with_table(&|table| table.replace(run, r#"<a:r><a:rPr sz="6000"/><a:t>x</a:t></a:r>"#));
+    assert!(is_as(&of_two, &its) && !is_as(&of_two, &with_table(&|table| table.replace(run, ""))));
 }
 
 // The fonts of symbols are on Windows alone, and rpptx draws a letter of one as that letter.
@@ -2252,6 +2304,8 @@ fn a_deck_with_what_rpptx_does_not_take_is_opened() {
         r#"<a:custGeom><a:avLst/><a:gdLst><a:gd name="x" fmla="+- 100 0 0 7"/></a:gdLst><a:pathLst><a:path w="100" h="100"><a:moveTo>{from}</a:moveTo>{to}<a:close/></a:path></a:pathLst></a:custGeom><a:solidFill><a:srgbClr val="0000FF"/>"#
     );
 
+    let of_text = r#"<a:rPr sz="4000"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+
     let as_it_is = pixels(pdf_on_machine(&[], deck_after(|_| {})), 0);
     for (part, from, to) in [
         (&slide, end, format!("</p:clrMapOvr>{of_google}</p:sld>")),
@@ -2267,6 +2321,17 @@ fn a_deck_with_what_rpptx_does_not_take_is_opened() {
             as_the_table.to_owned(),
         ),
         (&slide, square, by_formula),
+        // As PowerPoint for the Mac has written some.
+        (
+            &slide,
+            of_text,
+            format!(r#"{of_text}<a:ea typeface=""/><a:cs typeface=""/>"#),
+        ),
+        (
+            &slide,
+            r#"<a:p><a:r><a:rPr sz="4000">"#,
+            r#"<a:p><a:pPr><a:buFont typeface=""/><a:buChar char=""/></a:pPr><a:r><a:rPr sz="4000">"#.to_owned(),
+        ),
     ] {
         let deck = deck_after(|package| put(package, part, from, &to));
         assert!(pixels(pdf_on_machine(&[], deck), 0) == as_it_is, "{to}");
@@ -2280,6 +2345,15 @@ fn a_deck_with_what_rpptx_does_not_take_is_opened() {
         pixels(pdf_on_machine(&[], deck), 0) == as_it_is,
         "a style of the master"
     );
+    for in_bytes in [u16::to_le_bytes, u16::to_be_bytes] {
+        let deck = deck_after(|package| {
+            let xml = String::from_utf8(package.get_part(&slide).unwrap().to_vec()).unwrap();
+            let xml = format!("\u{FEFF}{}", xml.replace("UTF-8", "UTF-16"));
+            let xml: Vec<u8> = xml.encode_utf16().flat_map(in_bytes).collect();
+            package.set_part(&slide, xml);
+        });
+        assert!(pixels(pdf_on_machine(&[], deck), 0) == as_it_is, "UTF-16");
+    }
 }
 
 // PowerPoint 2007 has the picture of a table of Excel in the VML of its slide.
