@@ -48,12 +48,14 @@ const ONE: &[u8] = include_bytes!("../../../../tests/fixtures/video/one.webm");
 /// One that another is put in the middle of, which has tracks of its own as it is coded otherwise: a second of red, one of
 /// blue, 240 by 120 and to be shown turned, then one of green. Each has its tone in its second half.
 const TRACKS: &[u8] = include_bytes!("../../../../tests/fixtures/video/apart.mp4");
-const VIDEOS: [(&str, &[u8]); 8] = [
+const VIDEOS: [(&str, &[u8]); 9] = [
     ("colors.mp4", MP4),
     (
         "colors.mov",
         include_bytes!("../../../../tests/fixtures/video/colors.mov"),
     ),
+    // Those of its pictures that need no other, but for the first, do not tell what decodes them to forget those before.
+    ("open.mp4", include_bytes!("../../../../tests/fixtures/video/open.mp4")),
     ("fragments.mp4", FRAGMENTS),
     ("runs.mp4", RUNS),
     ("every.mp4", EVERY),
@@ -186,7 +188,6 @@ fn heard(sound: &[i16], from: usize, count: usize) -> (usize, u16) {
 // edit.
 #[test]
 fn a_track_all_of_which_was_taken_out_is_not_played() {
-    let mut video = TRACKS.to_vec();
     let places = |name: &[u8]| -> Vec<usize> {
         (TRACKS.windows(4).enumerate())
             .filter(|(_, four)| *four == name)
@@ -194,17 +195,25 @@ fn a_track_all_of_which_was_taken_out_is_not_played() {
             .collect()
     };
     let (headers, edits) = (places(b"tkhd"), places(b"edts"));
-    for (header, edit) in headers.iter().zip(&edits).take(2) {
-        video[header + 24..header + 28].fill(0);
-        video[*edit..edit + 4].copy_from_slice(b"free");
-    }
-    let (mut reading, facts) = read(&video).unwrap();
+    let without = |tracks: [usize; 2]| {
+        let mut video = TRACKS.to_vec();
+        for track in tracks {
+            let (header, edit) = (headers[track], edits[track]);
+            video[header + 24..header + 28].fill(0);
+            video[edit..edit + 4].copy_from_slice(b"free");
+        }
+        read(&video).unwrap()
+    };
+    let (mut reading, facts) = without([0, 1]);
     let picture = reading.picture(Some(0.), 0., WITHIN).unwrap().expect("a picture");
     let size = picture.image.size(0);
     assert_eq!((color(&picture), size.width.0, size.height.0), ("blue", 120, 240));
     let rate = facts.rate.expect("it has a sound") as usize;
     let (waves, _) = heard(&reading.sound(0).unwrap(), rate / 2 + rate / 20, rate * 2 / 5);
     assert!((174..=178).contains(&waves), "{waves} waves");
+
+    let (_, facts) = without([1, 3]);
+    assert_eq!((facts.rate, facts.mute), (None, None), "no sound is left");
 }
 
 // It tells that its colors are those of BT.601 under the name BT.470BG has: a picture as large as this one was taken for
@@ -1381,6 +1390,14 @@ mod window {
         redraw(root, cx);
     }
 
+    /// How far the end of the conversation, shown whole, is from that of what is seen of it.
+    fn to_end(root: &Entity<Root>, cx: &mut VisualTestContext) -> f32 {
+        root.update(cx, |root, _| {
+            let scroll = &root.detail_mut().expect("the session is open").scroll;
+            f32::from(scroll.max_offset().y + scroll.offset().y)
+        })
+    }
+
     /// What the picture the Viewer shows is of.
     fn shown(root: &Entity<Root>, cx: &mut VisualTestContext) -> &'static str {
         root.update(cx, |root, _| {
@@ -1685,7 +1702,52 @@ mod window {
         assert!(drawn(cx, "sent-video 0:03"));
     }
 
-    // It takes less room as the file it stays than while it is read: here one of an older page, which comes above.
+    // It takes less room as the file it stays than while it is read. In a conversation shown a page at a time, it is over
+    // the answer.
+    #[test]
+    fn a_video_that_is_read_again_does_not_move_the_answer_under_it() {
+        let hub = hub("a.mp4", vec![1; 100], 100);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, _| {
+            let transcript = &mut root.detail_mut().expect("the session is open").transcript;
+            let answer = ["答え。"; 80].join("\n\n");
+            let entries = json!([
+                {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "録って"}]},
+                {"uuid": "e1", "role": "assistant", "blocks": [{
+                    "type": "tool_use", "id": "t1", "name": "SendUserFile",
+                    "sent": {"files": [{"path": "/repo/a.mp4", "kind": "video"}]}
+                }]},
+                {"uuid": "e2", "role": "assistant", "blocks": [{"type": "text", "text": answer}]}
+            ]);
+            transcript.entries = serde_json::from_value(entries).expect("entries");
+            let turn = json!({"index": 0, "uuid": "e0", "prompt": "録って", "endTs": "2026-12-13T03:10:00Z"});
+            transcript.turns = serde_json::from_value(json!([turn])).expect("turns");
+            transcript.revision += 1;
+        });
+        redraw(&root, cx);
+        root.update(cx, |root, _| {
+            let scroll = &root.detail_mut().unwrap().paging.scroll;
+            scroll.set_offset(point(px(0.), px(-500.)));
+        });
+        redraw(&root, cx);
+        let top = |cx: &mut VisualTestContext| {
+            let answer = cx.debug_bounds("page-answer-2").expect("the answer is drawn");
+            f32::from(answer.top())
+        };
+        let before = top(cx);
+        assert!(before < 0. && drawn(cx, "sent-file-chip"), "{before}");
+        root.update(cx, |root, cx| root.fetch_media(cx));
+        assert!(drawn(cx, "sent-video"));
+        let read = top(cx);
+        assert!((read - before).abs() < 2., "{before}, then {read}");
+        redraw(&root, cx);
+        assert!(!drawn(cx, "sent-video") && drawn(cx, "sent-file-chip"));
+        let after = top(cx);
+        assert!((after - before).abs() < 2., "{before}, then {after}");
+    }
+
+    // The same, shown whole: here one of an older page, which comes above.
     #[test]
     fn a_video_that_is_not_played_does_not_move_what_is_read_under_it() {
         let hub = hub("a.mp4", vec![1; 100], 100);
@@ -1711,14 +1773,7 @@ mod window {
             scroll.set_offset(point(px(0.), px(-1000.)));
         });
         redraw(&root, cx);
-        // How far the end of the conversation is from that of what is seen.
-        let to_end = |cx: &mut VisualTestContext| {
-            root.update(cx, |root, _| {
-                let scroll = &root.detail_mut().unwrap().scroll;
-                f32::from(scroll.max_offset().y + scroll.offset().y)
-            })
-        };
-        let before = to_end(cx);
+        let before = to_end(&root, cx);
         assert!(before > 400., "{before}");
         let page = hub_event(json!({
             "type": "transcript.page", "machine": "m1", "sessionId": "s1", "start": 0, "total": 80,
@@ -1731,8 +1786,41 @@ mod window {
         cx.run_until_parked();
         redraw(&root, cx);
         assert!(drawn(cx, "sent-file-chip"));
-        let after = to_end(cx);
+        let after = to_end(&root, cx);
         assert!((after - before).abs() < 2., "{before}, then {after}");
+    }
+
+    #[test]
+    fn the_last_video_of_a_conversation_stays_in_view_as_it_is_read_again() {
+        let hub = Server::start(|_| Reply {
+            status: 502,
+            headers: Vec::new(),
+            body: Vec::new(),
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, cx| {
+            let detail = root.detail_mut().expect("the session is open");
+            let sent = json!({"files": [{"path": "/repo/a.webm", "kind": "video"}]});
+            let blocks = (0..80)
+                .map(|i| json!({"type": "text", "text": format!("{i}")}))
+                .chain([json!({"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": sent})]);
+            detail.transcript.entries = blocks
+                .enumerate()
+                .map(|(i, block)| json!({"uuid": format!("t{i}"), "role": "assistant", "blocks": [block]}))
+                .map(|entry| serde_json::from_value(entry).expect("an entry"))
+                .collect();
+            detail.transcript.revision += 1;
+            detail.scroll_to_bottom();
+            root.fetch_media(cx);
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "sent-file-chip"));
+        assert!(to_end(&root, cx) < 2.);
+        root.update(cx, |root, cx| root.read_failed_media_again(cx));
+        assert!(drawn(cx, "sent-video"));
+        let end = to_end(&root, cx);
+        assert!(end < 2., "{end}");
     }
 
     #[test]
