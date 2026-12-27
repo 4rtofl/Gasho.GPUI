@@ -136,6 +136,20 @@ test("gasho-gpui-ui-kit draws the lists picked from with nothing of the screens"
   }
 });
 
+// 4rtofl/Gasho.GPUI#1003: the notices are given what they say, and tell the app of the presses and the pointer: when each
+// goes (NoticeQueue) stays in gasho-gpui-core.
+test("gasho-gpui-ui-kit draws the notices with nothing of the screens", () => {
+  for (const name of ["toast.rs", "inline_notice.rs"]) {
+    const code = readFileSync(new URL(`crates/ui-kit/src/${name}`, ROOT), "utf8")
+      .split("\n")
+      .filter((line) => !line.trimStart().startsWith("//"))
+      .join("\n");
+    for (const what of ["gasho_gpui::", "gasho_gpui_core", "Root", "Live", "AppStore", "ClientToHub", "CommandResult"]) {
+      assert.ok(!new RegExp(`\\b${what}`).test(code), `crates/ui-kit/src/${name} names ${what}`);
+    }
+  }
+});
+
 // Its feature test-support keeps what the tests read of what was drawn, and gives each thread colors of its own.
 test("no build of the app has gasho-gpui-ui-kit's test-support", () => {
   for (const features of [[], ["--features", "canary"]]) {
