@@ -17,7 +17,7 @@ use rpptx_layout::{ParagraphAlignment, ResolvedContent, ResolvedGeometry, Resolv
 
 use super::rewrites::of_place;
 use super::shapes::of_text;
-use super::xml::{Edits, at, child, escaped, is, is_on, number, prefix, scale_of, set, written_in};
+use super::xml::{Edits, at, child, escaped, is, is_on, is_on_side, number, prefix, scale_of, set, written_in};
 
 /// How the language of a text that is one of [`Texts`] ends, before which of them it is.
 const TEXT: &str = "-x-text-";
@@ -237,8 +237,7 @@ impl Text {
 /// and `told` gives what the properties of the text do.
 fn on_its_side<'a>(shapes: &[Node], told: impl Fn(&str) -> Option<&'a str>) -> Vec<(&'static str, String)> {
     let mut places = shapes.iter().filter_map(|its| at(*its, &["spPr", "xfrm"]));
-    let turned = places.next().and_then(|its| number(its, "rot")).unwrap_or(0.) / 60_000.;
-    if !(45. ..135.).contains(&turned.rem_euclid(180.)) {
+    if !places.next().is_some_and(is_on_side) {
         return Vec::new();
     }
     let Some(size) = size_of(shapes) else {

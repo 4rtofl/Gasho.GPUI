@@ -183,16 +183,28 @@ pub(super) fn alone(made: &str) -> String {
 /// What the element around something [`copied`] has.
 pub(super) const NAMESPACES: &str = r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
 
+/// Whether what has its place in `place` lies on its side.
+pub(super) fn is_on_side(place: Node) -> bool {
+    let turned = number(place, "rot").unwrap_or(0.) / 60_000.;
+    (45. ..135.).contains(&turned.rem_euclid(180.))
+}
+
 /// How many times as wide, and as high, as `node` says it is the groups that it is in make it.
 pub(super) fn scale_of(node: Node) -> [f64; 2] {
     let mut scale = [1.; 2];
+    let mut sides = ["cx", "cy"];
     for group in node.ancestors().filter(|its| is(*its, "grpSp")) {
-        let size = |name: &str| at(group, &["grpSpPr", "xfrm", name]);
-        if let Some((made, inside)) = size("ext").zip(size("chExt")) {
-            for (scale, side) in scale.iter_mut().zip(["cx", "cy"]) {
+        let Some(place) = at(group, &["grpSpPr", "xfrm"]) else {
+            continue;
+        };
+        if let Some((made, inside)) = child(place, "ext").zip(child(place, "chExt")) {
+            for (scale, side) in scale.iter_mut().zip(sides) {
                 let sides = number(made, side).zip(number(inside, side));
                 *scale *= sides.filter(|(_, its)| *its > 0.).map_or(1., |(made, its)| made / its);
             }
+        }
+        if is_on_side(place) {
+            sides.reverse();
         }
     }
     scale

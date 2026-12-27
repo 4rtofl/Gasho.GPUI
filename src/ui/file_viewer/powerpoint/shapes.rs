@@ -8,6 +8,7 @@
 //! itself.
 
 use std::fmt::Write;
+use std::ops::Range;
 
 use oxml_drawing::geometry::{CT_PresetGeometry2D, EvaluatedPathCommand};
 use oxml_layout::{FillRule, GroupElement, LineCap, Path, PathCommand, Point, PositionedElement, Stroke};
@@ -17,8 +18,8 @@ use rpptx_layout::{ResolvedGeometry, ResolvedLineEnd, ResolvedLineEndKind, Resol
 
 use super::rewrites::of_place;
 use super::xml::{
-    A, Edits, NAMESPACES, alone, at, brought, child, children, copied, fill_in, has_text, is, is_on, last_id, number,
-    one_of, scale_of, written_in,
+    A, Edits, NAMESPACES, alone, at, brought, child, children, copied, fill_in, has_text, is, is_on, is_on_side,
+    last_id, number, one_of, scale_of, set, written_in,
 };
 
 /// What a shape may have of its looks, in their order: its form, its fill, its line and its shadow.
@@ -106,25 +107,56 @@ fn paints(shape: Node) -> [bool; 2] {
     })
 }
 
-/// A fill that is not seen, for each shape of `document`, of `xml`, that has a text and nothing else to draw, in a group that
-/// is not as large as what is in it. rpptx would have the text of one without any larger or smaller by as much.
+/// What to write in `document`, of `xml`, for what is in a group that is not as large as what is in it to be as PowerPoint
+/// has it there.
 pub(super) fn in_groups(xml: &str, document: &Document) -> Edits {
-    let is_scaled = |shape: Node| scale_of(shape).iter().any(|its| (its - 1.).abs() > 1e-4);
-    let shapes = document.descendants().filter(|its| is(*its, "sp") && has_text(*its));
-    let shapes = shapes.filter(|its| !paints(*its).contains(&true) && is_scaled(*its));
-    shapes
-        .filter_map(|shape| {
-            let properties = child(shape, "spPr")?;
+    let mut edits = Edits::new();
+    for shape in document.descendants().filter(Node::is_element) {
+        let kind = shape.tag_name().name();
+        if !["sp", "pic", "cxnSp"].contains(&kind) {
+            continue;
+        }
+        let scale @ [across, down] = scale_of(shape);
+        if scale.iter().all(|its| (its - 1.).abs() < 1e-4) {
+            continue;
+        }
+        let Some(properties) = child(shape, "spPr") else {
+            continue;
+        };
+        if across > 0. && down > 0. && (across / down - 1.).abs() > 1e-4 {
+            edits.extend(on_its_side(xml, properties, down / across).into_iter().flatten());
+        }
+        // rpptx has a text that nothing else is drawn with larger or smaller by as much as its group, but not one in a
+        // fill, which may be one that is not seen.
+        if kind == "sp" && has_text(shape) && !paints(shape).contains(&true) {
             let fill = format!(
                 r#"<a:solidFill xmlns:a="{A}"><a:srgbClr val="FFFFFF"><a:alpha val="0"/></a:srgbClr></a:solidFill>"#
             );
-            if let Some(none) = fill_in(properties) {
-                return Some((none.range(), fill));
-            }
             let is_before = |name: &str| name == "xfrm" || LOOKS[0].contains(&name);
-            written_in(xml, properties, &fill, |name| !is_before(name))
-        })
-        .collect()
+            edits.extend(match fill_in(properties) {
+                Some(none) => Some((none.range(), fill)),
+                None => written_in(xml, properties, &fill, |name| !is_before(name)),
+            });
+        }
+    }
+    edits
+}
+
+/// The place of the shape with `properties` in a group that makes what is in it `more` times as high as it makes it wide, if
+/// it lies on its side: as wide as it is seen is as high as it says. rpptx looks at what it says alone.
+fn on_its_side(xml: &str, properties: Node, more: f64) -> Option<[(Range<usize>, String); 4]> {
+    let place = child(properties, "xfrm").filter(|its| is_on_side(*its))?;
+    let [from, size] = [child(place, "off")?, child(place, "ext")?];
+    let told = |node: Node, name: &str, value: f64| set(xml, node, name, &format!("{value:.0}"));
+    let [width, height] = [number(size, "cx")?, number(size, "cy")?];
+    let [x, y] = [number(from, "x")?, number(from, "y")?];
+    let [across, down] = [width * more, height / more];
+    Some([
+        told(from, "x", x + (width - across) / 2.),
+        told(from, "y", y + (height - down) / 2.),
+        told(size, "cx", across),
+        told(size, "cy", down),
+    ])
 }
 
 /// How a part of a shape is drawn: by how many hundredths its fill is lighter than that of the shape, if it has one, and
