@@ -264,7 +264,7 @@ fn render_models(
             .px_2()
             .py_1()
             .rounded(px(RADIUS_XL))
-            .when(on, |b| b.bg(rgba(CHOSEN)))
+            .when(on, |b| b.bg(overlay(CHOSEN)))
             .when(idle, |b| b.cursor_pointer())
             .child(choice_tile(on, true).map(|tile| {
                 if on {
@@ -295,9 +295,9 @@ fn render_models(
             )
             .when(i == 0, |b| b.child(quiet("おすすめ")));
         (radios.option(i, row))
-            .hover_now(move |b| if on { b } else { b.bg(rgba(0xffffff0a)) })
+            .hover_now(move |b| if on { b } else { b.bg(overlay(0x0a)) })
             .focus_ring(radios.focus(i))
-            .ring_color(rgba(0xffffff4d))
+            .ring_color(overlay(0x4d))
     });
     div()
         .id("handoff-models")
@@ -359,7 +359,7 @@ fn render_foot(
         .gap_x_2()
         .gap_y_1()
         .border_t_1()
-        .border_color(rgba(0xffffff0f))
+        .border_color(overlay(0x0f))
         .py(px(6.))
         .pr(px(6.))
         .pl(px(14.))
@@ -410,8 +410,8 @@ fn button(
 ) -> Ringed<Hovered<Stateful<Div>>> {
     let (ground, lit, ink) = match look {
         Look::Primary => (NEUTRAL_100(), rgb(0xffffff), CARD()),
-        Look::Secondary => (rgba(0xffffff14), rgba(0xffffff24), NEUTRAL_100()),
-        _ => (rgba(0xffffff00), rgba(0xffffff14), NEUTRAL_400()),
+        Look::Secondary => (overlay(0x14), overlay(0x24), NEUTRAL_100()),
+        _ => (overlay(0x00), overlay(0x14), NEUTRAL_400()),
     };
     let enabled = act.is_some();
     let button = div()
@@ -430,7 +430,7 @@ fn button(
         .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.4))
         .child(label)
         .hover_colors(HoverColors::default().bg(ground, if enabled { lit } else { ground }));
-    stop.button(button, act).ring_color(rgba(0xffffff66))
+    stop.button(button, act).ring_color(overlay(0x66))
 }
 
 impl Root {
