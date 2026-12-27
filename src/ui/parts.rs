@@ -99,43 +99,32 @@ pub(super) struct Place {
 /// Where [`Root`] last laid out a part that [`Shell`] draws there. It keeps it while [`Root`] is drawn from gpui's cache,
 /// which lays nothing out again.
 #[derive(Clone, Default)]
-pub(super) struct Spot {
-    place: Rc<Cell<Option<Place>>>,
-    /// Where it was, if it is to be laid out there again.
-    stays: Rc<Cell<Option<Place>>>,
-}
+pub(super) struct Spot(Rc<Cell<Option<Place>>>);
 
 impl Spot {
     pub(super) fn get(&self) -> Option<Place> {
-        self.place.get()
+        self.0.get()
     }
 
     #[cfg(all(test, target_os = "linux", feature = "canary"))]
     pub(super) fn put(&self, place: Place) {
-        self.place.set(Some(place));
+        self.0.set(Some(place));
     }
 
     /// Forgotten, until it is laid out again.
     pub(super) fn forget(&self) {
-        self.place.set(None);
-        self.stays.set(None);
-    }
-
-    /// The same, but it is where it was once it is laid out again.
-    fn stay(&self) {
-        self.stays.set(self.place.take());
+        self.0.set(None);
     }
 
     /// Laid out as it is styled, and drawn empty: keeps where it is laid out, for the part to be drawn there.
     pub(super) fn hold(&self) -> Canvas<()> {
-        let (spot, stays) = (self.place.clone(), self.stays.clone());
+        let spot = self.0.clone();
         canvas(
             move |bounds, window, _| {
-                let place = Place {
+                spot.set(Some(Place {
                     bounds,
                     mask: window.content_mask().bounds,
-                };
-                spot.set(Some(stays.get().unwrap_or(place)));
+                }));
             },
             |_, (), _, _| {},
         )
@@ -256,16 +245,10 @@ impl Parts {
     }
 
     /// Forgets where [`Root`] laid out the parts it does not draw, and what moves in it: run as [`Root`] is drawn
-    /// again, which lays out again those it still has. Behind a video that `has_window`, they stay where they were: in a
-    /// larger window, what is read near the end of one would be further up in it, and stay there once the window is back.
-    pub(super) fn root_drawn(&self, has_window: bool) {
-        for spot in [&self.conversation_spot, &self.dock_spot] {
-            if has_window {
-                spot.stay();
-            } else {
-                spot.forget();
-            }
-        }
+    /// again, which lays out again those it still has.
+    pub(super) fn root_drawn(&self) {
+        self.conversation_spot.forget();
+        self.dock_spot.forget();
         self.root_motion.clear();
         self.beneath_motion.clear();
         self.popover_motion.clear();
@@ -535,13 +518,14 @@ impl Shell {
     fn layers(&self, el: Div, root: &Root, window: &Window) -> Div {
         let parts = &root.parts;
         let controls = window_controls::shown() && !super::trial::takes_full_screen(root);
+        let room = root.laid_out_in(window);
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
             .children(super::trial::watch_buttons(&self.root))
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
-                    .cached(StyleRefinement::default().size_full())
+                    .cached(StyleRefinement::default().w(room.width).h(room.height))
                     .into_any_element(),
                 under: parts.under_root().into_any_element(),
             })
@@ -826,7 +810,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         window_height: gpui::px(root.sidebar.window_height),
         layer: Some(&root.parts.conversation_motion),
         cards: reply_card::cards_of(live),
-        wide: super::touch::room(window).width >= gpui::px(reply_card::WIDE),
+        wide: root.laid_out_in(window).width >= gpui::px(reply_card::WIDE),
         ends: super::trial::conversation_ends(root),
     };
     let clock = Clock::new(now_ms());

@@ -1386,8 +1386,8 @@ struct Detail {
     sent_highlight: Option<usize>,
     /// The list of the messages sent was just opened: it scrolls to the one being read once its items are laid out.
     sent_center: Rc<Cell<bool>>,
-    /// The transcript glides to a message picked from the list of those sent.
-    jumping: bool,
+    /// The row of the message picked from the list of those sent that the transcript glides to.
+    jumping: Option<usize>,
     /// How tall the message box over the end of the conversation is, without what says that the working server is offline
     /// (`offline_room`): the conversation makes room for it under its end.
     composer_height: Pixels,
@@ -1571,7 +1571,7 @@ impl Detail {
             sent_prompts_scroll: ScrollHandle::new(),
             sent_highlight: None,
             sent_center: Rc::default(),
-            jumping: false,
+            jumping: None,
             composer_height: px(0.),
             composer_online: true,
             offline_room: Rc::default(),
@@ -1662,7 +1662,7 @@ impl Detail {
     /// Scrolls the transcript smoothly to where its end is now, as a browser scrolls by `behavior: "smooth"`; at once
     /// where the OS asks for less motion, as gasho-web scrolls by `behavior: "auto"` there.
     fn glide_to_end(&mut self, now: Instant, reduced: bool) {
-        self.jumping = false;
+        self.jumping = None;
         if reduced {
             self.glide.set(None);
             self.scroll_to_bottom();
@@ -1690,7 +1690,7 @@ impl Detail {
             self.scroll.set_offset(gpui::point(offset.x, to));
         } else {
             self.glide.set(Some(detail::Glide::new(offset.y, to, now)));
-            self.jumping = true;
+            self.jumping = Some(row);
         }
     }
 
@@ -1698,7 +1698,7 @@ impl Detail {
     fn near_end(&self) -> bool {
         // On its way to a message sent, as gasho-web's `jumpGoesOn`: its first frames are still near the end, where what
         // comes would take it back.
-        if self.jumping && self.glide.get().is_some() {
+        if self.jumping.is_some() && self.glide.get().is_some() {
             return false;
         }
         let scroll = &self.scroll;
@@ -5851,8 +5851,7 @@ impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(all(test, target_os = "linux"))]
         parts::drawn::count(cx.entity_id());
-        let behind_video = trial::video_has_window();
-        self.parts.root_drawn(behind_video);
+        self.parts.root_drawn();
         trial::follow_plugin_views(self, cx);
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
@@ -5888,13 +5887,9 @@ impl Render for Root {
         // After what gives the focus back as it closes, which the settings were opened from.
         trial::sync_settings_modal(self, window, cx);
         trial::focus_plugin_panel(self, window, cx);
-        let room = touch::room(window);
-        // Behind a video, what is laid out by them is as in the window before.
-        let (window_width, height) = if behind_video {
-            (self.sidebar.window_width, self.sidebar.window_height)
-        } else {
-            (f32::from(room.width), f32::from(room.height))
-        };
+        let room = self.laid_out_in(window);
+        let window_width = f32::from(room.width);
+        let height = f32::from(room.height);
         let was_high = std::mem::replace(&mut self.sidebar.window_height, height);
         // The keyboard of a device used by touch came or went: read at its end, the conversation stays there.
         if touch::on()
@@ -7322,6 +7317,17 @@ impl Root {
                 }
             }
             _ => sidebar::TopBar::Logo,
+        }
+    }
+
+    /// How large it is laid out: as what is seen of the window, but, behind a video that has the window be the whole
+    /// screen, as that was before. In a larger window, what is read near the end of a conversation would be further up in
+    /// it, and stay there once the window is back.
+    fn laid_out_in(&self, window: &Window) -> gpui::Size<Pixels> {
+        if trial::video_has_window() {
+            gpui::size(px(self.sidebar.window_width), px(self.sidebar.window_height))
+        } else {
+            touch::room(window)
         }
     }
 

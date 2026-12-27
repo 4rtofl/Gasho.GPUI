@@ -155,7 +155,8 @@ impl FullScreen {
         if !already {
             window.toggle_fullscreen();
         }
-        let (followed, size, window) = (wanted.clone(), window.viewport_size(), window.window_handle());
+        let size = (!already).then(|| window.viewport_size());
+        let (followed, window) = (wanted.clone(), window.window_handle());
         cx.spawn(async move |root, cx| keep_full(followed, Way::new(already), size, window, root, cx).await)
             .detach();
         Self(wanted)
@@ -168,12 +169,13 @@ impl Drop for FullScreen {
     }
 }
 
-/// Has `window` be the whole screen as long as that is `wanted`, and puts it back then, `size` large. Once the person puts
-/// it back, or has something else open over the Viewer, the video goes back in the Viewer.
+/// Has `window` be the whole screen as long as that is `wanted`, and puts it back then, `size` large: none, where it was
+/// the whole screen. Once the person puts it back, or has something else open over the Viewer, the video goes back in the
+/// Viewer.
 async fn keep_full(
     wanted: Rc<Cell<bool>>,
     mut way: Way,
-    size: Size<Pixels>,
+    size: Option<Size<Pixels>>,
     window: AnyWindowHandle,
     root: WeakEntity<Root>,
     cx: &mut AsyncApp,
@@ -192,7 +194,7 @@ async fn keep_full(
             if step == Step::Turn {
                 window.toggle_fullscreen();
             }
-            (step, window.viewport_size() == size)
+            (step, size.is_none_or(|size| window.viewport_size() == size))
         }) else {
             return;
         };
@@ -213,7 +215,7 @@ async fn keep_full(
 
 /// How far the window is on its way to the whole screen, or back.
 struct Way {
-    /// It was the whole screen before the video was: it stays so.
+    /// It was the whole screen before the video was: it stays so, unless the person puts it back.
     already: bool,
     /// It moves for a while, as macOS has it: it is the whole screen from when it starts to go there until it is back, and
     /// takes no notice of what it is asked meanwhile.
@@ -267,7 +269,7 @@ impl Way {
             if !wanted {
                 return Step::End;
             }
-            self.asked = false;
+            (self.already, self.asked) = (false, false);
             return Step::PutBack;
         }
         if wanted == self.asked {

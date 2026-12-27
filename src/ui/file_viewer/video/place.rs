@@ -34,8 +34,8 @@ struct Drawn {
     page: Option<String>,
     /// How many times what scrolls them was told to go to its end, and whether it is for this frame.
     to_end: (u64, bool),
-    /// What has the conversation shown whole glide, and whether that is to a message sent and not to its end.
-    glide: Option<(Rc<Cell<Option<Glide>>>, bool)>,
+    /// What has the conversation shown whole glide, and the row of the message sent it glides to: none, to its end.
+    glide: Option<(Rc<Cell<Option<Glide>>>, Option<usize>)>,
     held: Option<Held>,
     /// Where they had it scrolled in this frame.
     put: Option<Pixels>,
@@ -69,15 +69,15 @@ impl Held {
 
 impl Places {
     /// Goes before the box `scroll` scrolls, and `glide` too, after what has it glide: it is scrolled before what is in it
-    /// is placed. The box is of `page`, and was told to go to its end `to_end` times; it glides `to_message`, or to its
-    /// end.
+    /// is placed. The box is of `page`, and was told to go to its end `to_end` times; it glides to the row `to_message`, or
+    /// to its end.
     pub(super) fn hold(
         &self,
         scroll: &ScrollHandle,
         page: Option<String>,
         to_end: u64,
         glide: &Rc<Cell<Option<Glide>>>,
-        to_message: bool,
+        to_message: Option<usize>,
     ) -> Canvas<()> {
         {
             let mut drawn = self.0.borrow_mut();
@@ -160,16 +160,23 @@ impl Places {
         offset.y = now.scrolled();
         scroll.set_offset(offset);
         *put = Some(offset.y);
-        if let Some((glide, to_message)) = glide {
+        let gliding = glide.as_ref().and_then(|(glide, to)| Some((glide, glide.get()?, *to)));
+        if let Some((glide, gliding, to_message)) = gliding {
+            // Where it is to be seen, the message stays.
+            let message = to_message
+                .and_then(|row| scroll.bounds_for_item(row))
+                .map(|row| row.top() - scroll.bounds().top());
             let lower = |to: Pixels| {
-                let followed = !*to_message && near(to, end);
-                let over = (changed.iter()).filter(|(_, top, ..)| followed || *top + to < Pixels::ZERO);
+                let over = (changed.iter()).filter(|(_, top, ..)| match message {
+                    Some(message) => *top < message,
+                    None => near(to, end) || *top + to < Pixels::ZERO,
+                });
                 to - over.map(|(_, _, before, height)| *height - *before).sum::<Pixels>()
             };
-            glide.set(glide.get().map(|glide| glide.moved(offset.y, lower)));
+            glide.set(Some(gliding.moved(offset.y, lower)));
         }
-        // It is at its end once it is drawn.
-        if *to_end {
+        // It is at its end once it is drawn, or is read where it glides to.
+        if *to_end || gliding.is_some() {
             *held = None;
         }
     }
