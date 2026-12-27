@@ -70,16 +70,14 @@ const SYMBOLS: [(&str, &[&str]); 5] = [
 ];
 
 /// One of the families that docxide-pdf looks for a ☐ in, and for any other symbol, where the font of the text has none.
-const BOXES: &str = "Noto Sans Symbols 2";
-/// The files of all of those families, in small letters: every machine has one or another, but a Linux with few fonts.
-const BOXES_FILES: &[&str] = &[
-    "seguisym.ttf",
-    "arial unicode.ttf",
-    "arialuni.ttf",
-    "notosanssymbols2-regular.ttf",
-    "notosanssymbols2-regular.otf",
-    "dejavusans.ttf",
-];
+/// It is that of a font of Windows, which has the first of [`BOXES_FILES`] too.
+const BOXES: &str = "Segoe UI Emoji";
+/// The files of those of the families that have all of [`LACKED`], in small letters: every machine has one or another, but
+/// a Linux with few fonts.
+const BOXES_FILES: &[&str] = &["seguisym.ttf", "arial unicode.ttf", "arialuni.ttf", "dejavusans.ttf"];
+/// The files of Noto Sans Symbols 2, another of the families, and what it has of [`LACKED`].
+const NOTO_FILES: &[&str] = &["notosanssymbols2-regular.ttf", "notosanssymbols2-regular.otf"];
+const NOTO: &str = "⋅☐☑☒➢";
 
 /// What the app's own font has not, in their order, of those that [`in_unicode`] tells, and ≒, which is typed in Japanese.
 const LACKED: &str = "ℑ℘ℜ⇑⇓∗∼≒⋅☐☑☒☹☺➢";
@@ -101,11 +99,9 @@ pub(super) fn last_resort(folders: &[PathBuf], embedded: &[String]) -> Vec<Vec<u
         fonts.extend(own_font(LAST_RESORT));
     }
     if lacks(BOXES_FILES) {
-        fonts.push(with_characters(
-            BOXES,
-            false,
-            LACKED.chars().map(|its| (u32::from(its), its)),
-        ));
+        let has = if lacks(NOTO_FILES) { "" } else { NOTO };
+        let lacked = LACKED.chars().filter(|its| !has.contains(*its));
+        fonts.push(with_characters(BOXES, false, lacked.map(|its| (u32::from(its), its))));
     }
     // The one in the file is taken for what is as bold and as slanted alone, and it is mostly a regular one: the app's is
     // then for the others. Apple's Symbol would be taken before it.

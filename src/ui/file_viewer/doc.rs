@@ -535,17 +535,22 @@ fn size_and_weight(properties: &RunProperties) -> String {
 }
 
 /// `bullet` of a list, in the font `font`, for [`Body::text_in`] to write. docboss-doc has made some of them a character
-/// of any font already, by its place in the font alone, which is not what Wingdings has there.
+/// of any font already, by its place in the font alone, whichever font it is.
 fn bullet(font: Option<&str>, bullet: char) -> char {
     let of_wingdings = font.is_some_and(|font| font.eq_ignore_ascii_case("Wingdings"));
     // Where Word has it from 97 on.
     let place = match bullet {
+        // What docboss-doc has for F0B7 too, that of Symbol.
+        '•' if of_wingdings => '\u{F0A7}',
+        '◦' => '\u{F06F}',
+        '▪' => '\u{F0A8}',
+        '➢' => '\u{F0D8}',
+        '✓' => '\u{F0FC}',
+        '❖' => '\u{F076}',
         ' '..='\u{FF}' => char::from_u32(0xF000 + u32::from(bullet)).unwrap_or(bullet),
         _ => bullet,
     };
     match bullet {
-        '•' if of_wingdings => '▪',
-        '◦' | '▪' if of_wingdings => '□',
         _ if font.is_some_and(|font| in_unicode(font, place.into()).is_some()) => place,
         '\u{E000}'..='\u{F8FF}' => '•',
         _ => bullet,
