@@ -25,6 +25,8 @@ const LIGHT: [f32; 3] = [-0.45, 0.65, 0.61];
 const SHADE: f32 = 0.3;
 /// What is seen of black, as its surface gives back some of the light: on the dark of the window it would tell no form.
 const BLACK: f32 = 0.3 * 255.;
+/// By how much a share may be told as less than it is, by rounding.
+const ROUNDED: f32 = 1e-4;
 /// How many triangles are drawn before it is looked whether the picture is still wanted.
 const LOOK: usize = 256;
 /// How many pixels across what [`Depths`] tells apart is.
@@ -535,6 +537,11 @@ fn light(normal: [f32; 3]) -> f32 {
     SHADE + (1. - SHADE) * dot(normal, LIGHT).max(0.)
 }
 
+/// How much is added to a color for what its surface gives back, by the `most` of its red, green and blue: up to 255.
+fn given_back(most: f32) -> f32 {
+    (BLACK - most * (BLACK / 127.5)).max(0.)
+}
+
 /// `color` over what is `under` it, which it hides as much of as it says.
 fn over(under: [u8; 4], color: [f32; 4]) -> [u8; 4] {
     let hides = color[3].clamp(0., 1.);
@@ -643,14 +650,30 @@ impl Band {
             [red, green, blue, hides / 255., light]
         });
         let shade = (shades[0] != shades[1] || shades[0] != shades[2]).then(|| Spread::<5>::new(corners, shades));
-        let picture = paint.picture.map(|picture| {
-            let places = numbers.map(|number| model.places[number]);
+        let laid = paint.picture.or(paint.glowing());
+        let places = laid.map(|_| numbers.map(|number| model.places[number]));
+        let place = places.map(|places| Spread::<2>::new(corners, places));
+        let bare = |number: &usize| model.colors.get(*number).is_none_or(|color| color[..3] == WHITE[..3]);
+        // Where nothing but light changes the colors of a picture, those of its pixels that are dark are made as light as
+        // they are seen before it is made smaller: black and white in turn are as light then as they are seen large.
+        let raise = !paint.unlit && paint.glow.is_none() && paint.color[..3] == [1.; 3] && numbers.iter().all(bare);
+        let picture = paint.picture.zip(places).map(|(picture, places)| {
             let picture = &model.pictures[picture];
-            let shown = picture.shown(places, corners);
+            let (shown, raised) = picture.shown(places, corners, paint.hides, raise);
             let sharp = paint.sharp && shown.width == picture.whole.width;
             // What is cut out is told by the whole of it: made smaller, less than half is left of a pixel with a leaf in it.
             let cut = matches!(paint.hides, Hides::From(_)).then_some(&picture.whole);
-            (shown, sharp, cut, Spread::<2>::new(corners, places))
+            (shown, sharp, cut, raised)
+        });
+        let raised = picture.as_ref().is_some_and(|(.., raised)| *raised);
+        let glow = paint.glow.as_ref().map(|glow| {
+            let [red, green, blue] = glow.color.map(|channel| channel * 255.);
+            let picture = glow.picture.zip(places).map(|(picture, places)| {
+                let picture = &model.pictures[picture];
+                let (shown, _) = picture.shown(places, corners, Hides::All, false);
+                (shown, paint.sharp && shown.width == picture.whole.width)
+            });
+            ([red, green, blue, 0.], picture)
         });
         // Of what no light changes, a black of its own is as it is told. Black all over, it is seen as any other.
         let own_black = paint.unlit
@@ -676,20 +699,33 @@ impl Band {
                 }
                 let [red, green, blue, hides, light] = shade.as_ref().map_or(shades[0], |shade| shade.at(x, y));
                 let mut color = [red, green, blue, hides];
-                if let Some((picture, sharp, cut, place)) = &picture {
-                    let place = place.at(x, y);
+                let place = place.as_ref().map(|place| place.at(x, y));
+                if let Some(((picture, sharp, cut, _), place)) = picture.as_ref().zip(place) {
                     let mut pixel = picture.at(place, paint.wrap, *sharp);
                     if let Some(whole) = cut {
                         pixel[3] = whole.at(place, paint.wrap, paint.sharp)[3];
                     }
                     color = from_fn(|channel| color[channel] * pixel[channel]);
                 }
+                if let Some((light, picture)) = &glow {
+                    let pixel = picture
+                        .as_ref()
+                        .zip(place)
+                        .map_or([1.; 4], |((picture, sharp), place)| {
+                            picture.at(place, paint.wrap, *sharp)
+                        });
+                    // Nearly as a screen shows the light of both.
+                    color = from_fn(|channel| color[channel].hypot(light[channel] * pixel[channel]).min(255.));
+                }
                 if paint.hides == Hides::Evenly {
                     color[3] = paint.color[3];
                 }
                 if !own_black {
-                    let most = color[0].max(color[1]).max(color[2]);
-                    let back = (BLACK - most * (BLACK / 127.5)).max(0.);
+                    let back = if raised {
+                        0.
+                    } else {
+                        given_back(color[0].max(color[1]).max(color[2]))
+                    };
                     for channel in &mut color[..3] {
                         *channel = (*channel + back) * light;
                     }
@@ -713,7 +749,7 @@ impl Band {
                         continue;
                     }
                     Hides::Partly | Hides::Evenly if color[3] < SOLID => continue,
-                    Hides::From(least) if color[3] < least => continue,
+                    Hides::From(least) if color[3] + ROUNDED < least => continue,
                     _ => {}
                 }
                 let [red, green, blue, _] = color.map(|channel| (channel + 0.5) as u8);
@@ -771,47 +807,66 @@ impl Band {
 }
 
 impl Picture {
-    /// It as large as a triangle shows it, whose corners are at `places` of it and at `corners` of what is drawn.
-    fn shown(&self, places: [[f32; 2]; 3], corners: [[f32; 3]; 3]) -> &Pixels {
+    /// It as large as a triangle shows it, whose corners are at `places` of it and at `corners` of what is drawn, for a
+    /// paint that `hides` so what is behind it. Made smaller, its dark pixels are as light as they are seen where that is to
+    /// be `raise`d: whether they are is told too.
+    fn shown(&self, places: [[f32; 2]; 3], corners: [[f32; 3]; 3], hides: Hides, raise: bool) -> (&Pixels, bool) {
         let area = |[a, b, c]: [[f32; 2]; 3]| ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs();
         let pixels = area(places) * self.whole.colors.len() as f32;
         let samples = area(corners.map(|[x, y, _]| [x, y]));
         // Each is a quarter of the one before it.
         let halved = ((pixels / samples).log2() / 2.).round() as usize;
         if halved == 0 {
-            return &self.whole;
+            return (&self.whole, false);
         }
-        let halves = self
-            .halves
-            .get_or_init(|| successors(self.whole.half(false), |half| half.half(false)).collect());
-        halves.get(halved - 1).or(halves.last()).unwrap_or(&self.whole)
+        // What is cut out is told by the whole of it.
+        let hides = if hides > Hides::Evenly {
+            Hides::Partly
+        } else {
+            Hides::All
+        };
+        let way = usize::from(hides == Hides::Partly) * 2 + usize::from(raise);
+        let halves = self.halves[way]
+            .get_or_init(|| successors(self.whole.half(hides, raise), |half| half.half(hides, false)).collect());
+        match halves.get(halved - 1).or(halves.last()) {
+            Some(half) => (half, raise),
+            None => (&self.whole, false),
+        }
     }
 }
 
 impl Pixels {
-    /// It half as large; none once it is one pixel. What is `cut` out of it is told by it from then on: a line of one pixel
-    /// stays, and hides as much.
-    pub(super) fn half(&self, cut: bool) -> Option<Self> {
+    /// It half as large, for a paint that `hides` so what is behind it; none once it is one pixel. What is cut out of it is
+    /// told by it from then on: a line of one pixel stays, and hides as much. Its dark pixels are as light as they are seen
+    /// where that is to be `raise`d.
+    pub(super) fn half(&self, hides: Hides, raise: bool) -> Option<Self> {
         if self.colors.len() <= 1 {
             return None;
         }
         let (width, height) = (self.width.div_ceil(2), self.height.div_ceil(2));
         let pixel = |x: usize, y: usize| {
-            self.colors[y.min(self.height - 1) * self.width + x.min(self.width - 1)].map(u32::from)
+            let [red, green, blue, hides] =
+                self.colors[y.min(self.height - 1) * self.width + x.min(self.width - 1)].map(u32::from);
+            let back = if raise {
+                given_back(red.max(green).max(blue) as f32) as u32
+            } else {
+                0
+            };
+            [red + back, green + back, blue + back, hides]
         };
         let colors = (0..width * height)
             .map(|at| {
                 let (x, y) = (at % width * 2, at / width * 2);
                 let four = [pixel(x, y), pixel(x + 1, y), pixel(x, y + 1), pixel(x + 1, y + 1)];
-                // What nothing is seen of has no color, whatever is told there: most often black.
-                let mut hides = four.map(|pixel| pixel[3]);
-                let seen: u32 = hides.iter().sum();
-                hides.sort_unstable();
+                let mut shares = four.map(|pixel| pixel[3]);
+                let seen: u32 = shares.iter().sum();
+                shares.sort_unstable();
                 from_fn(|channel| {
-                    let mean = if channel < 3 && seen > 0 {
+                    // What nothing is seen of has no color, whatever is told there: most often black.
+                    let mean = if channel < 3 && seen > 0 && hides > Hides::Evenly {
                         four.iter().map(|pixel| pixel[channel] * pixel[3]).sum::<u32>() / seen
-                    } else if channel == 3 && cut {
-                        hides[2]
+                    } else if channel == 3 && matches!(hides, Hides::From(_)) {
+                        shares[2]
                     } else {
                         four.iter().map(|pixel| pixel[channel]).sum::<u32>() / 4
                     };

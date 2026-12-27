@@ -15,8 +15,8 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::{
-    BROKEN, Hides, Look, MOST, Model, PART, Paint, Part, Picture, Pixels, Read, Shape, TOO_FINE, UNPAINTED, WHITE,
-    Wrap, unit,
+    BROKEN, Glow, Hides, Look, MOST, Model, PART, Paint, Part, Picture, Pixels, Read, Shape, TOO_FINE, UNPAINTED,
+    WHITE, Wrap, unit,
 };
 
 /// The extensions read, and those that change nothing of the shape and its colors. A file that needs another is refused.
@@ -225,18 +225,25 @@ struct Surface {
     base_color_texture: Option<TextureUse>,
 }
 
+/// The color of the light something gives off, and the picture that tells where it does.
+type Light<'a> = ([f32; 3], Option<&'a TextureUse>);
+
 impl Material {
-    /// Its color, and the picture on it.
-    fn color(&self) -> ([f32; 4], Option<&TextureUse>) {
+    /// Its color, the picture on it, and the light it gives off beside.
+    fn color(&self) -> ([f32; 4], Option<&TextureUse>, Option<Light<'_>>) {
         let surface = self.extensions.glossiness.as_ref();
         let surface = surface.unwrap_or(&self.pbr_metallic_roughness);
         let color = surface.base_color_factor.unwrap_or([1.; 4]);
+        let light = (self.emissive_factor != [0.; 3]).then_some((self.emissive_factor, self.emissive_texture.as_ref()));
         // One that is black is seen by the light it gives off, if it does.
-        if color[..3] == [0.; 3] && self.emissive_factor != [0.; 3] {
-            let [red, green, blue] = self.emissive_factor;
-            return ([red, green, blue, color[3]], self.emissive_texture.as_ref());
+        if let Some(([red, green, blue], picture)) = light
+            && color[..3] == [0.; 3]
+        {
+            return ([red, green, blue, color[3]], picture, None);
         }
-        (color, surface.base_color_texture.as_ref())
+        // One that no light changes gives off none.
+        let light = light.filter(|_| self.extensions.unlit.is_none());
+        (color, surface.base_color_texture.as_ref(), light)
     }
 }
 
@@ -250,13 +257,22 @@ struct TextureUse {
     extensions: TextureUseExtensions,
 }
 
+impl TextureUse {
+    /// Which list tells the places of the corners on the picture, and how it is moved on them.
+    fn places(&self) -> (usize, Option<&Transform>) {
+        let transform = self.extensions.transform.as_ref();
+        let list = transform.and_then(|transform| transform.tex_coord);
+        (list.unwrap_or(self.tex_coord), transform)
+    }
+}
+
 #[derive(Default, Deserialize)]
 struct TextureUseExtensions {
     #[serde(rename = "KHR_texture_transform")]
     transform: Option<Transform>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Transform {
     offset: [f64; 2],
@@ -465,9 +481,14 @@ fn get<T>(all: &[T], at: usize) -> Read<&T> {
     all.get(at).ok_or_else(|| BROKEN.into())
 }
 
-/// An image of the file, by its number, and how the paint it is on hides what is behind it: that tells what is made of how
-/// much each of its pixels says it hides.
-type Used = (usize, Hides);
+/// An image of the file that is on a paint.
+pub(super) struct Used {
+    /// Its number.
+    pub(super) image: usize,
+    /// How the paints hide what is behind them whose color it is: that which makes the most of how much each of its pixels
+    /// says it hides. None when it tells only the light they give off.
+    pub(super) hides: Option<Hides>,
+}
 
 struct Glb<'a> {
     document: Document,
@@ -726,19 +747,18 @@ impl<'a> Glb<'a> {
             Some(material) => Some(get(&self.document.materials, material)?),
             None => None,
         };
-        let (color, texture) = material.map_or(([1.; 4], None), Material::color);
+        let (color, texture, light) = material.map_or(([1.; 4], None, None), Material::color);
         // A box that something may run into is there, and not to be seen.
-        if !self.paint(material, color, None, images)?.shows() {
+        if !self.paint(material, color, None, None, images)?.shows() {
             return Ok(());
         }
-        let transform = texture.and_then(|texture| texture.extensions.transform.as_ref());
-        let places = match texture {
-            Some(texture) => {
-                let set = transform.and_then(|t| t.tex_coord).unwrap_or(texture.tex_coord);
-                self.attribute::<2>(primitive, &format!("TEXCOORD_{set}"), &["VEC2", "VEC3"])?
-            }
+        let laid = texture.or(light.and_then(|(_, texture)| texture));
+        let laid = laid.map(TextureUse::places);
+        let places = match laid {
+            Some((list, _)) => self.attribute::<2>(primitive, &format!("TEXCOORD_{list}"), &["VEC2", "VEC3"])?,
             None => None,
         };
+        let transform = laid.and_then(|(_, transform)| transform);
 
         // Where the corner `at` is put.
         let place = |at: usize| -> Read<Matrix> {
@@ -834,20 +854,25 @@ impl<'a> Glb<'a> {
             shape.triangle(numbers)?;
         }
         if count > 0 {
-            // Without the places of its corners, a picture is on none of them.
+            // Without the places of its corners, a picture is on none of them. Each has one: of a light that is told by
+            // another, it is not known where it is.
             let texture = texture.filter(|_| places.is_some());
-            shape.paint(self.paint(material, color, texture, images)?);
+            let light = light.filter(|(_, texture)| {
+                texture.is_none_or(|texture| places.is_some() && Some(texture.places()) == laid)
+            });
+            shape.paint(self.paint(material, color, texture, light, images)?);
         }
         Ok(())
     }
 
-    /// The paint of a material of `color`, and which of the file's images is on it: added to `images`, unless it is
-    /// there.
+    /// The paint of a material of `color` that gives off `light`, and which of the file's images are on it: added to
+    /// `images`, unless they are there.
     fn paint(
         &self,
         material: Option<&Material>,
         color: [f32; 4],
         texture: Option<&TextureUse>,
+        light: Option<Light<'_>>,
         images: &mut Vec<Used>,
     ) -> Read<Paint> {
         let [red, green, blue, hides] = color.map(f64::from);
@@ -872,6 +897,7 @@ impl<'a> Glb<'a> {
             picture: None,
             wrap: [Wrap::Repeat; 2],
             sharp: false,
+            glow: None,
             both_sides: material.is_some_and(|material| material.double_sided),
             hides: match mode {
                 Some("MASK") => Hides::From(material.and_then(|material| material.alpha_cutoff).unwrap_or(0.5)),
@@ -881,62 +907,81 @@ impl<'a> Glb<'a> {
             },
             unlit: extensions.is_some_and(|extensions| extensions.unlit.is_some()),
         };
-        if let Some(texture) = texture {
-            let texture = get(&self.document.textures, texture.index)?;
-            if let Some(sampler) = texture.sampler {
-                let sampler = get(&self.document.samplers, sampler)?;
-                paint.sharp = sampler.mag_filter == Some(9728);
-                paint.wrap = [sampler.wrap_s, sampler.wrap_t].map(|wrap| match wrap {
-                    Some(33071) => Wrap::Clamp,
-                    Some(33648) => Wrap::Mirror,
-                    _ => Wrap::Repeat,
-                });
-            }
-            // One that has none here has it in a format not read: past the images, it is found missing.
-            let image = texture
-                .extensions
-                .webp
-                .as_ref()
-                .map(|webp| webp.source)
-                .or(texture.source);
-            let image = image.unwrap_or(usize::MAX);
-            // What is as clear everywhere takes no more of it than what is not clear.
-            let hides = match paint.hides {
-                Hides::Evenly => Hides::All,
-                hides => hides,
-            };
-            let used = (image, hides);
-            let at = images.iter().position(|&other| other == used).unwrap_or_else(|| {
-                images.push(used);
-                images.len() - 1
+        if let Some(laid) = texture.or(light.and_then(|(_, texture)| texture))
+            && let Some(sampler) = get(&self.document.textures, laid.index)?.sampler
+        {
+            let sampler = get(&self.document.samplers, sampler)?;
+            paint.sharp = sampler.mag_filter == Some(9728);
+            paint.wrap = [sampler.wrap_s, sampler.wrap_t].map(|wrap| match wrap {
+                Some(33071) => Wrap::Clamp,
+                Some(33648) => Wrap::Mirror,
+                _ => Wrap::Repeat,
             });
-            paint.picture = Some(at);
+        }
+        if let Some(texture) = texture {
+            paint.picture = Some(self.image(texture, Some(paint.hides), images)?);
+        }
+        if let Some((color, texture)) = light {
+            paint.glow = Some(Glow {
+                color: color.map(|channel| on_screen(f64::from(channel)) as f32),
+                picture: match texture {
+                    Some(texture) => Some(self.image(texture, None, images)?),
+                    None => None,
+                },
+            });
         }
         Ok(paint)
+    }
+
+    /// Where the image of a texture is among `images`: added to them, unless it is there. Of a paint that `hides` so what
+    /// is behind it, it is the color; of none, the light.
+    fn image(&self, texture: &TextureUse, hides: Option<Hides>, images: &mut Vec<Used>) -> Read<usize> {
+        let texture = get(&self.document.textures, texture.index)?;
+        // One that has none here has it in a format not read: past the images, it is found missing.
+        let image = texture
+            .extensions
+            .webp
+            .as_ref()
+            .map(|webp| webp.source)
+            .or(texture.source)
+            .unwrap_or(usize::MAX);
+        let at = images
+            .iter()
+            .position(|used| used.image == image)
+            .unwrap_or(images.len());
+        if at == images.len() {
+            images.push(Used { image, hides });
+        } else if hides > images[at].hides {
+            images[at].hides = hides;
+        }
+        Ok(at)
     }
 
     /// Reads the `images` the paints of `model` name, as large as there is room for.
     fn paste(&self, images: &[Used], model: &mut Model) {
         let room = MOST.saturating_sub(model.bytes() + PART * images.len()) / 4;
-        for &(image, hides) in images {
-            let picture = self.picture(image);
-            model.pictures_missing |= picture.is_none();
+        let mut missing = Vec::with_capacity(images.len());
+        for used in images {
+            let picture = self.picture(used.image);
+            missing.push(picture.is_none());
             // In the place of one that is missing, white, which leaves the color of the paint.
-            let mut whole = picture.unwrap_or(Pixels {
+            let whole = picture.unwrap_or(Pixels {
                 width: 1,
                 height: 1,
                 colors: vec![WHITE],
             });
-            if hides == Hides::All {
-                for pixel in &mut whole.colors {
-                    pixel[3] = 255;
-                }
-            }
             model.pictures.push(Picture {
                 whole,
                 halves: Default::default(),
             });
             fit(&mut model.pictures, images, room);
+        }
+        model.pictures_missing = missing.contains(&true);
+        // Where the light is that a missing one tells of is not known.
+        for part in &mut model.parts {
+            if part.paint.glowing().is_some_and(|at| missing[at]) {
+                part.paint.glow = None;
+            }
         }
     }
 
@@ -952,15 +997,15 @@ impl<'a> Glb<'a> {
 }
 
 /// Makes the `pictures`, of the images as they are `used`, smaller until they have no more than so many pixels: the largest
-/// first.
+/// first, and one that tells only a light before a color as large.
 pub(super) fn fit(pictures: &mut [Picture], used: &[Used], most: usize) {
     while pictures.iter().map(|picture| picture.whole.colors.len()).sum::<usize>() > most {
         let largest = pictures
             .iter_mut()
             .zip(used)
-            .max_by_key(|(picture, _)| picture.whole.colors.len());
-        let Some((picture, half)) = largest.and_then(|(picture, (_, hides))| {
-            let half = picture.whole.half(matches!(hides, Hides::From(_)))?;
+            .max_by_key(|(picture, used)| picture.whole.colors.len() * if used.hides.is_none() { 4 } else { 1 });
+        let Some((picture, half)) = largest.and_then(|(picture, used)| {
+            let half = picture.whole.half(used.hides.unwrap_or(Hides::All), false)?;
             Some((picture, half))
         }) else {
             break;

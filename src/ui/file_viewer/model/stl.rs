@@ -65,12 +65,23 @@ fn read_text(text: &[u8], shape: &mut Shape, known: &mut Known) -> Read<()> {
                 let triangle: [[f32; 3]; 3] = corners.as_slice().try_into().map_err(|_| BROKEN)?;
                 add(triangle, shape, known)?;
                 corners.clear();
-            } else if !is(b"endloop") {
+            } else if is(b"solid") || is(b"endsolid") {
                 // There may be more than one solid.
-                if is(b"solid") || is(b"endsolid") {
-                    ended = is(b"endsolid");
+                ended = is(b"endsolid");
+                // The rest is its name, which may be of any words, also of these. Where all is on one line, a triangle
+                // is after it.
+                let mut before = word;
+                let begins = words.any(|word| {
+                    let begins = before.eq_ignore_ascii_case(b"facet") && word.eq_ignore_ascii_case(b"normal");
+                    before = word;
+                    begins
+                });
+                if begins {
+                    ended = false;
+                    words.nth(2);
                 }
-                // The rest is its name, or a remark: that may be of any words, also of these.
+            } else if !is(b"endloop") {
+                // The rest is a remark, which may be of any words too.
                 break;
             }
         }

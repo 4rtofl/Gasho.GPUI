@@ -28,7 +28,7 @@ use super::formats::{Contents, extension};
 /// (`reader.rs`), less a little. A million triangles fit, also when no two have a corner in common.
 const MOST: usize = 49_000_000;
 /// What a part takes of it.
-const PART: usize = 160;
+const PART: usize = 216;
 /// How much shorter than the longest side of a model another is that only rounding made.
 const ROUNDING: f64 = 1e-6;
 
@@ -87,11 +87,21 @@ struct Paint {
     wrap: [Wrap; 2],
     /// The pixels of the picture, where it is seen large, do not go over into one another.
     sharp: bool,
+    /// The light it gives off, seen together with its color.
+    glow: Option<Glow>,
     hides: Hides,
     /// It is on both sides of the surface, and not only on that from which its corners go around to the left.
     both_sides: bool,
     /// No light changes it.
     unlit: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Glow {
+    /// Red, green and blue, as those of a paint.
+    color: [f32; 3],
+    /// Which of the model's pictures tells how much of it there is at each place. It is laid on as that of the paint.
+    picture: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -101,16 +111,16 @@ enum Wrap {
     Clamp,
 }
 
-/// How a paint hides what is behind it.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+/// How a paint hides what is behind it: the later, the more is made of how much its picture says it hides.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
 enum Hides {
     All,
-    /// All where it hides at least this much, and nothing elsewhere.
-    From(f32),
-    /// As much as it says.
-    Partly,
     /// As much as its color says, whatever its picture and its corners do.
     Evenly,
+    /// As much as it says.
+    Partly,
+    /// All where it hides at least this much, and nothing elsewhere.
+    From(f32),
 }
 
 impl Hides {
@@ -121,6 +131,11 @@ impl Hides {
 }
 
 impl Paint {
+    /// Which of the model's pictures tells where it gives off light.
+    fn glowing(&self) -> Option<usize> {
+        self.glow.as_ref()?.picture
+    }
+
     /// Whether anything is seen of what is painted with it.
     fn shows(&self) -> bool {
         match self.hides {
@@ -137,6 +152,7 @@ const PLAIN: Paint = Paint {
     picture: None,
     wrap: [Wrap::Repeat; 2],
     sharp: false,
+    glow: None,
     hides: Hides::All,
     // An stl and an obj go around either way.
     both_sides: true,
@@ -146,9 +162,10 @@ const PLAIN: Paint = Paint {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Picture {
     whole: Pixels,
-    /// It made half as large, again and again down to one pixel, for a surface that shows it small. Made as it is drawn.
+    /// It made half as large, again and again down to one pixel, for a surface that shows it small: in each of the ways
+    /// that [`Picture::shown`] tells apart. Made as it is drawn.
     #[serde(skip)]
-    halves: OnceLock<Vec<Pixels>>,
+    halves: [OnceLock<Vec<Pixels>>; 4],
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -252,7 +269,8 @@ impl Shape {
         let middle: [f64; 3] = from_fn(|axis| low[axis] + size[axis] / 2.);
         let looks = &self.looks;
         let round = looks.iter().any(|look| look.normal != UNPAINTED.normal);
-        let placed = self.parts.iter().any(|part| part.paint.picture.is_some());
+        let placed = |part: &Part| part.paint.picture.or(part.paint.glowing()).is_some();
+        let placed = self.parts.iter().any(placed);
         let colored = looks.iter().any(|look| look.color != WHITE);
         let mut model = Model {
             // Of a floor that a node turned, a height is left that is none.
