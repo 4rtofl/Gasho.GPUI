@@ -61,7 +61,8 @@ const BESIDE: f32 = 8.;
 const LINE_PADDING: f32 = 14.;
 /// How many of the lines that seem the widest are measured.
 const MEASURED: usize = 8;
-/// The least contrast of a color of a text that is not of the theme with the ground: a notebook may be made on another.
+/// The least contrast of a color of a text with the ground: a notebook may be made on another, and on the grounds of an
+/// error and a warning Light's own colors have less.
 const LEAST_CONTRAST: f32 = 4.5;
 /// The box of a picture whose size is not known yet, and the height of what is said of one that is not drawn.
 const UNKNOWN_SIZE: f32 = 120.;
@@ -466,6 +467,13 @@ impl NotebookPane {
         cx.notify();
     }
 
+    /// A press out of it lets go of what is picked of it, but not one of its scrollbar.
+    fn press_out(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if event.button == MouseButton::Left && !self.on_scrollbar(event.position) && self.let_go() {
+            cx.notify();
+        }
+    }
+
     /// Whether `at`, out of the text, is on the scrollbar beside it.
     fn on_scrollbar(&self, at: Point<Pixels>) -> bool {
         let frame = self.scroll.bounds();
@@ -809,6 +817,8 @@ impl Render for NotebookPane {
                     .scroll_down()
                     .restrict_scroll_to_axis()
                     .track_scroll(&self.scroll)
+                    // The bounds of the parts go on, over and under the frame they are scrolled in.
+                    .on_mouse_down_out(cx.listener(Self::press_out))
                     // In a low window the panel scrolls too: not with the notebook, but once that is at its end. The
                     // notebook has been moved by this already, past its end where there is less left.
                     .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
@@ -831,14 +841,7 @@ impl Render for NotebookPane {
                             .p(px(PADDING))
                             .when(self.place.within.is_none(), |b| b.track_focus(&self.focus))
                             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
-                            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                                if event.button == MouseButton::Left
-                                    && !this.on_scrollbar(event.position)
-                                    && this.let_go()
-                                {
-                                    cx.notify();
-                                }
-                            }))
+                            .on_mouse_down_out(cx.listener(Self::press_out))
                             .child(column)
                             .children(left_out.map(|said| {
                                 let selector = format!("notebook-said {said}");
@@ -1402,10 +1405,7 @@ impl Longest {
 }
 
 fn highlight(style: Style, tone: Tone) -> HighlightStyle {
-    let text = |color: Color| match color {
-        Color::Indexed(0..=15) if style.ground.is_none() => Hsla::from(drawn_color(color)),
-        _ => Hsla::from(readable(drawn_color(color), under(style, tone))),
-    };
+    let text = |color| Hsla::from(readable(drawn_color(color), under(style, tone)));
     HighlightStyle {
         color: style.text.map(text),
         background_color: style.ground.map(|color| Hsla::from(drawn_ground(color))),
@@ -1437,9 +1437,13 @@ fn drawn_ground(color: Color) -> Rgba {
     }
 }
 
-/// `color` mixed with white, or on a light ground with black, as far as it takes for a text in it to be read on `ground`.
+/// `color` as it is where a text in it is read on `ground`, or mixed with white, or on a light ground with black, as far
+/// as that takes.
 fn readable(color: Rgba, ground: Rgba) -> Rgba {
     let (light, under) = (luminance(color), luminance(ground) + 0.05);
+    if (light + 0.05).max(under) >= (light + 0.05).min(under) * LEAST_CONTRAST {
+        return color;
+    }
     let lighter = under * LEAST_CONTRAST - 0.05;
     let mixed = if lighter < 1. {
         let by = ((lighter - light) / (1. - light)).max(0.);
