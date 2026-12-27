@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Div, Element,
-    ElementId, Entity, FontWeight, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId, MouseButton,
+    ElementId, Entity, FontWeight, GlobalElementId, InspectorElementId, Keystroke, LayoutId, MouseButton,
     MouseDownEvent, Pixels, Point, Render, Rgba, ScrollEvent, ScrollHandle, SharedString, Style, Task, WeakEntity,
     Window, div, fill, point, prelude::*, px, relative, size,
 };
@@ -371,9 +371,9 @@ impl TablePane {
 
     /// The arrows, Page Up and Page Down, Home and End pick another cell, whatever part around the table has the focus,
     /// which the table then takes, unless they go along the names of the columns. On the text of the cell picked, they
-    /// scroll it where it has more lines than there is room for. Whether `event` was one of them.
-    pub(super) fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let (key, modifiers) = (event.keystroke.key.as_str(), event.keystroke.modifiers);
+    /// scroll it where it has more lines than there is room for. Whether `keystroke` was one of them.
+    pub(super) fn key_down(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (key, modifiers) = (keystroke.key.as_str(), keystroke.modifiers);
         if modifiers.modified() {
             return false;
         }
@@ -395,10 +395,10 @@ impl TablePane {
     }
 
     /// Ctrl+C (⌘C) with the focus in the table copies the text of the cell picked, and an empty one leaves what was
-    /// copied before. Whether `event` was that.
-    fn copy(&self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
-        let modifiers = event.keystroke.modifiers;
-        if event.keystroke.key != "c" || !modifiers.secondary(cx) || modifiers.alt || modifiers.shift {
+    /// copied before. Whether `keystroke` was that.
+    fn copy(&self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let modifiers = keystroke.modifiers;
+        if keystroke.key != "c" || !modifiers.secondary(cx) || modifiers.alt || modifiers.shift {
             return false;
         }
         let text = self.picked_text();
@@ -545,7 +545,8 @@ pub(super) fn with_keys(pane: &Entity<TablePane>, stop: &Stop) -> impl IntoEleme
         .flex()
         .flex_col()
         .on_key_down(move |event, window, cx| {
-            if keyed.update(cx, |pane, cx| pane.key_down(event, window, cx) || pane.copy(event, cx)) {
+            let key = &event.keystroke;
+            if keyed.update(cx, |pane, cx| pane.key_down(key, window, cx) || pane.copy(key, cx)) {
                 cx.stop_propagation();
             }
         })
