@@ -1264,7 +1264,7 @@ mod window {
     fn looked_at(root: &Entity<Root>, cx: &mut VisualTestContext) -> (View, Option<View>) {
         root.read_with(cx, |root, _| {
             let pane = model_pane(root);
-            (pane.view, pane.drawn_view())
+            (pane.view(), pane.drawn_view())
         })
     }
 
@@ -1582,7 +1582,7 @@ mod window {
         sent(&root, cx, "/repo/block.obj");
         click(&root, cx, "sent-file-chip");
         root.update(cx, |root, cx| {
-            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
+            root.change_viewed_model(cx, |pane| pane.look_as(View::TOP));
             let pane = model_pane(root);
             assert!(pane.is_drawing());
             assert_eq!(
@@ -1605,13 +1605,13 @@ mod window {
         sent(&root, cx, "/repo/block.obj");
         click(&root, cx, "sent-file-chip");
         root.update(cx, |root, cx| {
-            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
+            root.change_viewed_model(cx, |pane| pane.look_as(View::TOP));
         });
         while !root.read_with(cx, |root, _| model_pane(root).is_drawing_finely()) {
             assert!(cx.executor().tick(), "the fine picture is drawn after the rough one");
         }
         root.update(cx, |root, cx| {
-            root.change_viewed_model(cx, |pane| pane.view = View::SIDE);
+            root.change_viewed_model(cx, |pane| pane.look_as(View::SIDE));
         });
         redraw(&root, cx);
         assert_eq!(looked_at(&root, cx), (View::SIDE, Some(View::SIDE)));
@@ -1628,7 +1628,7 @@ mod window {
         sent(&root, cx, "/repo/block.obj");
         click(&root, cx, "sent-file-chip");
         root.update(cx, |root, cx| {
-            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
+            root.change_viewed_model(cx, |pane| pane.look_as(View::TOP));
             root.viewed_model_took_too_long(cx);
         });
         redraw(&root, cx);
@@ -1640,15 +1640,15 @@ mod window {
         );
         // Looked at another way by then, it is drawn that way.
         root.update(cx, |root, cx| {
-            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
-            root.change_viewed_model(cx, |pane| pane.view = View::SIDE);
+            root.change_viewed_model(cx, |pane| pane.look_as(View::TOP));
+            root.change_viewed_model(cx, |pane| pane.look_as(View::SIDE));
             root.viewed_model_took_too_long(cx);
         });
         redraw(&root, cx);
         assert_eq!(looked_at(&root, cx), (View::SIDE, Some(View::SIDE)));
         // Without the fine picture the rough one stays, and the other is not begun again as the model is pressed.
         root.update(cx, |root, cx| {
-            root.change_viewed_model(cx, |pane| pane.view = View::TOP);
+            root.change_viewed_model(cx, |pane| pane.look_as(View::TOP));
         });
         while !root.read_with(cx, |root, _| model_pane(root).is_drawing_finely()) {
             assert!(cx.executor().tick(), "the fine picture is drawn after the rough one");
@@ -1666,10 +1666,37 @@ mod window {
             assert!(!model_pane(root).is_drawing());
         });
         for view in [View::SIDE, View::TOP] {
-            root.update(cx, |root, cx| root.change_viewed_model(cx, |pane| pane.view = view));
+            root.update(cx, |root, cx| root.change_viewed_model(cx, |pane| pane.look_as(view)));
             redraw(&root, cx);
             assert_eq!(looked_at(&root, cx), (view, Some(view)));
         }
+        // What is held stays where it is seen also when it was zoomed meanwhile, and is seen as before.
+        let within = cx.debug_bounds("file-viewer-model").unwrap();
+        let twice_as_large = PinchEvent {
+            position: within.center(),
+            delta: 1.,
+            modifiers: Modifiers::none(),
+            phase: TouchPhase::Started,
+        };
+        let turned = [false, true].map(|zoomed| {
+            click(&root, cx, "file-viewer-front");
+            cx.simulate_event(twice_as_large.clone());
+            redraw(&root, cx);
+            let at = within.center() + point(px(90.), px(30.));
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            if zoomed {
+                cx.update(|window, cx| {
+                    window.dispatch_event(PlatformInput::Pinch(twice_as_large.clone()), cx);
+                });
+                root.update(cx, |root, cx| root.viewed_model_took_too_long(cx));
+            }
+            let to = at + point(px(40.), px(0.));
+            cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            redraw(&root, cx);
+            looked_at(&root, cx).0
+        });
+        assert_eq!(turned[0], turned[1]);
 
         let Contents::Model(model) = read_obj(BLOCK.into()) else {
             panic!("it is a model");
