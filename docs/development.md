@@ -68,6 +68,15 @@ Gasho Canary の Viewer は、フォントを埋め込んでいない PDF の日
 
 Word のファイルは PDF に変えてから描きます（`src/ui/file_viewer/word.rs`）。docx の文字は、ファイルが指す書体か、それに近い書体を、その端末に入っているものから選びます。日本語の書体が端末に無ければ、Gen Interface JP を使います。doc の文字は、どの OS でも Gen Interface JP です。そこに無い字（ハングル・☑ など）だけ、端末の書体で描きます。docx を PDF に変える docxide-pdf は jpeg-encoder を使い、その一部は Independent JPEG Group のソフトウェアを元にしています（this software is based in part on the work of the Independent JPEG Group）。使用許諾の文面は `assets/licenses/jpeg-encoder-IJG.txt` にあり、リリースのアーカイブにも入ります。
 
+Word のファイルのうち、次のものは、読むのに使うライブラリの作りのために、出ないか、違って出ます。
+
+- docx の段落番号のうち、漢数字（第一条）・イロハ・甲乙丙・半角のアイウなど：1, 2, 3 で出ます。①・全角の数字・全角のアイウは、そのまま出ます
+- docx の囲い文字：囲いだけが出て、中の文字は出ません。印を付けた □ は ☑ で出ます
+- doc のフォームで、付けたチェックと、ドロップダウンで選んだ項目：出ません。未記入に見えます
+- doc の変更履歴で消した、ルビと囲い文字：消していない文字と同じに出ます
+- doc の、番号を自動で振るフィールド（`AUTONUM`・`LISTNUM` など）：番号が出ません
+- Word 95 までの doc：日本語・中国語・韓国語のものは開けません。ほかの言語のものは、段落番号が出ないことがあります
+
 ### アイコンと Windows の exe、macOS の Dock、Linux のタスクバー
 
 アプリのアイコンは、Web 版のホーム画面のアイコンと同じ Noto Emoji の 🙏（SIL OFL 1.1）です。元の絵 `assets/icon/icon-512.png` は Gasho.Web の `apps/web/public/icons/icon-512.png` そのままで、Windows の `assets/icon/gasho.ico` は、それを手の所で切り詰め、16・32・48・256 px で描いたものです（作り方は `assets/windows/gasho.rc` にある）。使用許諾の文面は `assets/licenses/noto-emoji-OFL.txt` にあり、リリースのアーカイブにも入ります。Gasho Canary のアイコン（`assets/icon-canary/`）は、同じ絵の色相を回した仮のものです（作り方は `REUSE.toml` にある）。`Gasho.app` と `Gasho Canary.app` のアイコン（それぞれのフォルダーの `gasho.icns`）も、同じ絵を 32〜512 px で描いて `scripts/icns.ts` でまとめたものです。
