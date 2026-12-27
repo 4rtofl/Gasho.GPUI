@@ -3202,6 +3202,34 @@ mod window {
         stays(cx, scroll);
     }
 
+    // It is another block by its text, in the same place.
+    #[test]
+    fn what_is_read_in_the_panel_stays_in_place_as_a_diagram_above_it_is_written_again() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
+        let text = |code: &str| format!("{}{}", fenced(code), "\n\n続きです。".repeat(80));
+        read_in_panel(&root, cx, "a.md", &text(TALL));
+        assert!(drawn(cx, "diagram-picture"));
+        let scroll = root.read_with(cx, |root, _| root.files.scroll.clone());
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(400.)))
+        });
+        READER.set(Some(|| reads(mermaid::read, FLOW)));
+        // As its text first, and of one read before, as its diagram at once.
+        for code in [FLOW, TALL] {
+            let text = text(code);
+            let file = json!({"path": "a.md", "size": text.len(), "mtime": 2, "text": text, "writable": true});
+            root.update(cx, |root, cx| {
+                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+                cx.notify();
+            });
+            redraw(&root, cx);
+            assert!(drawn(cx, "diagram-picture"));
+            assert!((from_end(&scroll) - px(400.)).abs() < px(1.), "{:?}", from_end(&scroll));
+        }
+    }
+
     // The conversation is by the panel, which has its own.
     #[test]
     fn the_conversation_stays_where_it_is_as_a_diagram_of_the_panel_is_drawn() {
