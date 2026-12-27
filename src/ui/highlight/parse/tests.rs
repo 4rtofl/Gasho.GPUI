@@ -265,6 +265,23 @@ fn a_swift_function_with_no_body_leaves_what_comes_after_it_its_colors() {
     }
 }
 
+#[test]
+fn a_swift_function_has_its_comments_and_no_others_in_their_color() {
+    let code = "func get(_ at: URL = URL(), accept: String = \"*/*\") -> Data {\n    let x = 1\n}\n\
+        func find(_ id: Int /* id */) -> Item // one\n";
+    let colors = read(named("swift"), code);
+    for (piece, is) in [
+        ("get", Kind::Function),
+        ("\"*/*\"", Kind::String),
+        ("let", Kind::Keyword),
+        ("find", Kind::Function),
+        ("/* id */", Kind::Comment),
+        ("// one", Kind::Comment),
+    ] {
+        assert_eq!(kind(&colors, piece), Some(is), "{piece}");
+    }
+}
+
 // A Markdown file's code has the line breaks of the file.
 #[test]
 fn a_code_of_windows_line_breaks_has_the_colors_it_has_without() {
