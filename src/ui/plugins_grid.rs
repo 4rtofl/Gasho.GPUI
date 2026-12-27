@@ -187,7 +187,7 @@ impl Root {
 
     /// 「外す」 of the detail: it closes, the plugin is hidden, and 「元に戻す」 offered for 5 seconds; another plugin
     /// waiting to be removed is removed now.
-    fn grid_remove(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+    pub(super) fn grid_remove(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
         if let Some(live) = self.live_mut() {
             live.dialog = None;
         }
@@ -280,7 +280,7 @@ impl Root {
         }
     }
 
-    fn open_plugin_detail(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
+    pub(super) fn open_plugin_detail(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
         let opener = self.dialog_opener_now(window, cx);
         self.open_dialog(Dialog::PluginDetail(id.to_owned()), cx);
         self.dialog_opener = opener;
