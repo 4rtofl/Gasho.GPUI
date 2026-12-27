@@ -688,6 +688,8 @@ mod reading {
 #[cfg(target_os = "linux")]
 mod window {
     use std::cell::Cell;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
     use std::process::Command;
     use std::rc::Rc;
     use std::sync::Arc;
@@ -1855,10 +1857,11 @@ mod window {
 
     const JSON: &str = r#"{"items":[{"id":12345678901234567890,"name":"佐藤"},{"id":2,"tags":["a b"]}],"ok":true}"#;
 
-    /// A process that answers what the app reads `text` into.
+    /// A process that answers what the app reads `text` into: given it in parts, none longer than Linux takes (128KB).
     fn reads(read: fn(Vec<u8>) -> Contents, text: &str) -> Command {
-        let mut command = sh(r#"cat > /dev/null; printf %s "$0""#);
-        command.arg(serde_json::to_string(&read(text.into())).unwrap());
+        let mut command = sh(r#"cat > /dev/null; printf %s "$0" "$@""#);
+        let answer = serde_json::to_string(&read(text.into())).unwrap();
+        command.args(answer.as_bytes().chunks(100_000).map(OsStr::from_bytes));
         command
     }
 
@@ -3388,6 +3391,12 @@ mod window {
             click(&root, cx, "file-viewer-close");
             assert!(!drawn(cx, "diagram-stage"));
             assert!(!Rc::ptr_eq(&in_diagram, &viewing(cx)));
+            // As in a file the mouse opened: Space goes on in the text, where it would open the diagram again.
+            settle(&root, cx);
+            assert_eq!(at(&root, cx), "the window's");
+            press_and_let_go(&root, cx, "space");
+            settle(&root, cx);
+            assert!(!drawn(cx, "diagram-stage"));
         }
         close(&root, cx);
 
