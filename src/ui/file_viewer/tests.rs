@@ -769,6 +769,11 @@ mod doc {
             ("Symbol", "•", "•"),
             ("Webdings", "\u{F061}", "•"),
             ("ＭＳ 明朝", "・", "・"),
+            // As Word 95 has them.
+            ("Wingdings", "§", "▪"),
+            ("Wingdings", "l", "●"),
+            ("Symbol", "·", "•"),
+            ("ＭＳ 明朝", "§", "§"),
             // Its last two digits are those of ✗ in Wingdings.
             ("Wingdings", "・", "・"),
         ] {
@@ -777,10 +782,12 @@ mod doc {
             let body = listed(vec![level], vec![instance(1)], vec![item(1, 0, "")]);
             assert_eq!(said(&body), [drawn], "{bullet:?} of {font}");
         }
-        // Before Word 97 they were at the places of letters. That one is typed in Japanese, in the font for that.
+        // Before Word 97 they were at the places of letters. Some of those are typed in Japanese, in the font for that.
         for (font, text, drawn) in [
             ("Symbol", "m", "μ"),
-            ("Symbol", "a×b", "α×β"),
+            ("Symbol", "a×b\u{A0}c", "α×β\u{A0}χ"),
+            ("Symbol", "§¨´¶", "§¨´¶"),
+            ("Wingdings", "§¨", "§¨"),
             ("Wingdings", "\u{FC}", "✓"),
             ("ＭＳ 明朝", "m", "m"),
         ] {

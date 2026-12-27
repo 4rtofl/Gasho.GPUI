@@ -520,7 +520,7 @@ fn a_word_file_that_does_not_open_is_told_why() {
     // The version of the format, after what tells that it is of Word.
     let mut of_word_95 = doc.to_vec();
     of_word_95[at(b"\xEC\xA5\x01\x01") + 2..][..2].copy_from_slice(&[0x68, 0]);
-    let files: [(&str, &[u8], &str); 14] = [
+    let files: [(&str, &[u8], &str); 15] = [
         ("docx", locked_docx, locked),
         ("doc", include_bytes!("fixtures/word/locked.doc"), locked),
         ("docx", b"", empty),
@@ -537,6 +537,7 @@ fn a_word_file_that_does_not_open_is_told_why() {
         ("doc", &doc[..18_000], broken),
         ("doc", &without_table, broken),
         ("doc", &of_word_95, word_95),
+        ("doc", &of_word_95[..18_000], broken),
     ];
     for (format, file, why) in files {
         let (drawer, opened) = Drawer::open_as(format, file);
