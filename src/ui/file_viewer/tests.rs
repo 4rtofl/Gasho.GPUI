@@ -1551,6 +1551,26 @@ mod window {
         }
     }
 
+    // As the Viewer's own buttons are.
+    #[test]
+    fn the_panel_s_button_is_come_to_by_tab_and_pressed_by_the_keys() {
+        let hub = hub(&[("a.zip", "PK")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        cx.update(|window, _| window.activate_window());
+        pressed_in_panel(&root, cx, "a.zip");
+        close(&root, cx);
+        let button = tab_until(&root, cx, |at| at == "files:panel-file-viewer");
+        for key in ["enter", "space"] {
+            press_and_let_go(&root, cx, key);
+            settle(&root, cx);
+            assert!(drawn(cx, "file-viewer"), "{key}");
+            press_and_let_go(&root, cx, "escape");
+            assert!(!drawn(cx, "file-viewer"), "{key}");
+            assert_eq!(at(&root, cx), button, "{key}");
+        }
+    }
+
     // Pressed, the panel's button always opens the Viewer, which says why it cannot read the file.
     #[test]
     fn a_file_gone_since_the_panel_read_it_is_said_so_in_the_viewer() {
