@@ -31,7 +31,7 @@ const BACK: u32 = 1000;
 const TOGETHER: f64 = 0.1;
 
 pub(super) fn open(file: &File) -> Result<Movie, String> {
-    let mp4 = Mp4::read(Tables::of(file.clone()), file.size()).map_err(|_| BROKEN)?;
+    let mp4 = Mp4::read(Ahead::of(Tables::of(file.clone())), file.size()).map_err(|_| BROKEN)?;
     // A cover comes beside the pictures as a track of its own: the first that can be decoded is shown.
     let mut why = NO_PICTURE.to_owned();
     let mut shown = None;
@@ -127,6 +127,8 @@ fn decoder(way: &StsdBoxContent) -> Result<Box<dyn Decoder>, String> {
             b"dvh1" | b"dvhe" => "Dolby Vision".into(),
             b"mp4v" => "MPEG-4 Visual".into(),
             b"jpeg" | b"mjpa" | b"mjpb" => "Motion JPEG".into(),
+            // `re_mp4` knows these, and could not read what this tells.
+            b"avc1" | b"vp09" => return Err(BROKEN.into()),
             code => String::from_utf8_lossy(code).trim().to_owned(),
         },
         StsdBoxContent::Mp4a(_) | StsdBoxContent::Tx3g(_) => return Err(BROKEN.into()),
@@ -235,7 +237,7 @@ fn ways(track: &Track, mp4: &Mp4, file: &File) -> Vec<StsdBoxContent> {
             // As the only one there is, after the head of what they are in.
             let mut alone = Cursor::new([&[0; 16][..], &way].concat());
             alone.set_position(8);
-            let told = StsdBox::read_box(&mut alone, 16 + way.len() as u64);
+            let told = StsdBox::read_box(&mut Ahead::of(alone), 16 + way.len() as u64);
             ways.push(told.map_or(StsdBoxContent::Unknown(FourCC { value: kind }), |told| told.contents));
             at = next;
         }
@@ -246,6 +248,37 @@ fn ways(track: &Track, mp4: &Mp4, file: &File) -> Vec<StsdBoxContent> {
     ways
 }
 
+/// What `re_mp4` reads, which it may go back in [`BACK`] times.
+struct Ahead<R> {
+    of: R,
+    /// How many times it went back.
+    back: u32,
+}
+
+impl<R> Ahead<R> {
+    fn of(of: R) -> Self {
+        Self { of, back: 0 }
+    }
+}
+
+impl<R: Read> Read for Ahead<R> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        self.of.read(into)
+    }
+}
+
+impl<R: Seek> Seek for Ahead<R> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let from = self.of.stream_position()?;
+        let to = self.of.seek(to)?;
+        self.back += u32::from(to < from);
+        if self.back > BACK {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(to)
+    }
+}
+
 /// The file as `re_mp4` is to read what it tells, from its start.
 struct Tables {
     file: File,
@@ -253,8 +286,6 @@ struct Tables {
     /// `re_mp4` cannot read some that QuickTime ends with no more than a zero, and nothing is taken from them here.
     for_people: Vec<u64>,
     at: u64,
-    /// How many times it went back.
-    back: u32,
 }
 
 impl Tables {
@@ -263,7 +294,6 @@ impl Tables {
             for_people: for_people(&mut file).unwrap_or_default(),
             file,
             at: 0,
-            back: 0,
         }
     }
 }
@@ -290,13 +320,8 @@ impl Seek for Tables {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
         // Where the file is, it is only as it is read.
         self.file.seek(SeekFrom::Start(self.at))?;
-        let to = self.file.seek(to)?;
-        self.back += u32::from(to < self.at);
-        if self.back > BACK {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        self.at = to;
-        Ok(to)
+        self.at = self.file.seek(to)?;
+        Ok(self.at)
     }
 }
 

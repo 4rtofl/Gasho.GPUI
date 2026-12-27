@@ -30,27 +30,61 @@ struct Drawn {
     laid: Vec<(String, LayoutId)>,
     /// The top of each in what scrolls it, and its height, as it was drawn last.
     last: HashMap<String, (Pixels, Pixels)>,
-    /// The last time some took more room or less, while nothing has scrolled them since.
-    change: Option<Change>,
+    /// The page they are in; none of the conversation shown whole.
+    page: Option<String>,
+    /// How many times what scrolls them was told to go to its end, and whether it is for this frame.
+    to_end: (u64, bool),
+    held: Option<Held>,
 }
 
-/// Some took more room or less. Once they are again as they were, they are scrolled again to where they were.
-struct Change {
-    /// How much more each took.
-    more: HashMap<String, Pixels>,
-    /// Where they were scrolled before, and where they are.
+/// Where what they are in was scrolled last by anything but them, and what they did to it since. It is scrolled from
+/// there each time: as high again as they were, they leave it where it was, whatever came between.
+struct Held {
+    /// Where it would be, were they all as high as then.
+    offset: Pixels,
+    /// Whether that is near its end.
+    near: bool,
+    moved: HashMap<String, Moved>,
+    /// Where it was as it was drawn last.
+    drawn: Pixels,
+    /// Whether some take more room or less in this frame.
+    fresh: bool,
+}
+
+struct Moved {
     before: Pixels,
-    after: Pixels,
+    more: Pixels,
+    /// Whether what is read is under it.
+    over: bool,
+}
+
+impl Held {
+    fn scrolled(&self) -> Pixels {
+        let over = self.moved.values().filter(|moved| moved.over);
+        self.offset - over.map(|moved| moved.more).sum::<Pixels>()
+    }
 }
 
 impl Places {
     /// Goes before the box `scroll` scrolls, and `glide` too, after what has it glide: it is scrolled before what is in it
-    /// is placed.
-    pub(super) fn hold(&self, scroll: &ScrollHandle, glide: &Rc<Cell<Option<Glide>>>) -> Canvas<()> {
+    /// is placed. The box is of `page`, and was told to go to its end `to_end` times.
+    pub(super) fn hold(
+        &self,
+        scroll: &ScrollHandle,
+        page: Option<String>,
+        to_end: u64,
+        glide: &Rc<Cell<Option<Glide>>>,
+    ) -> Canvas<()> {
         {
             let mut drawn = self.0.borrow_mut();
             drawn.scroll = scroll.clone();
             drawn.laid.clear();
+            if drawn.page != page {
+                drawn.page = page;
+                drawn.last.clear();
+                drawn.held = None;
+            }
+            drawn.to_end = (to_end, drawn.to_end.0 != to_end);
         }
         let (places, glide) = (self.clone(), glide.clone());
         canvas(move |_, window, _| places.scroll(&glide, window), |_, (), _, _| {}).absolute()
@@ -61,56 +95,71 @@ impl Places {
             scroll,
             laid,
             last,
-            change,
+            page,
+            to_end: (_, to_end),
+            held,
         } = &mut *self.0.borrow_mut();
         let mut offset = scroll.offset();
-        // Those that take more room or less: their tops, and how much more.
-        let mut changed = HashMap::new();
+        // Those that take more room or less: their tops, and how high they were and are.
+        let mut changed = Vec::new();
         for (key, id) in laid.drain(..) {
-            let Some((top, height)) = last.remove(&key) else {
+            let Some((top, before)) = last.remove(&key) else {
                 continue;
             };
-            let more = window.layout_bounds(id).size.height - height;
+            let height = window.layout_bounds(id).size.height;
             // Moved by a part of a pixel, it may be rounded to another height.
-            if more.abs() >= px(1.) {
-                changed.insert(key, (top, more));
+            if (height - before).abs() >= px(1.) {
+                changed.push((key, top, before, height));
             }
         }
         last.clear();
-        if (change.as_ref()).is_some_and(|change| (change.after - offset.y).abs() > px(0.5)) {
-            *change = None;
+        if *to_end || (held.as_ref()).is_some_and(|held| (held.drawn - offset.y).abs() > px(0.5)) {
+            *held = None;
+        }
+        if let Some(held) = held {
+            held.fresh = !changed.is_empty();
         }
         if changed.is_empty() {
             return;
         }
-        let undone = change.take().filter(|change| {
-            (change.more.iter())
-                .all(|(key, more)| changed.get(key).is_some_and(|(_, back)| (*more + *back).abs() < px(1.)))
-        });
-        // How far what is seen from `offset` on goes down with `changed`: what is under one whose top is seen goes along
-        // with its end, but near the end of it all, which is followed.
         let end = -scroll.max_offset().y;
-        let lower = |offset: Pixels, undone: Option<&Change>| -> Pixels {
-            let at_end = offset < Pixels::ZERO && offset <= end + px(FOLLOW);
-            (changed.iter())
-                .filter(|(key, (top, _))| {
-                    (at_end || *top + offset < Pixels::ZERO)
-                        && undone.is_none_or(|undone| !undone.more.contains_key(*key))
-                })
-                .map(|(_, (_, more))| *more)
-                .sum()
-        };
-        let before = offset.y;
-        let by = undone.as_ref().map_or(Pixels::ZERO, |undone| undone.before - before) - lower(before, undone.as_ref());
+        // The end of the conversation is followed, all of it seen or not; a page is read from its top.
+        let near =
+            |offset: Pixels, end: Pixels| offset <= end + px(FOLLOW) && (page.is_none() || offset < Pixels::ZERO);
+        let now = held.get_or_insert_with(|| Held {
+            offset: offset.y,
+            near: near(offset.y, end),
+            moved: HashMap::new(),
+            drawn: offset.y,
+            fresh: true,
+        });
+        // More may have come at the end since. With all of it seen, how far the end was cannot be told.
+        if end < Pixels::ZERO {
+            let more = now.moved.values().map(|moved| moved.more).sum::<Pixels>();
+            now.near = near(now.offset, end + more);
+        }
+        let seen = now.scrolled();
+        for (key, top, before, height) in &changed {
+            // What is under one whose top is seen goes along with its end, but near the end of it all.
+            let over = now.near || *top + seen < Pixels::ZERO;
+            let moved = now.moved.entry(key.clone()).or_insert(Moved {
+                before: *before,
+                more: Pixels::ZERO,
+                over,
+            });
+            moved.more = *height - moved.before;
+        }
+        let by = now.scrolled() - offset.y;
         offset.y += by;
         scroll.set_offset(offset);
-        glide.set(glide.get().map(|glide| glide.moved(by, |to| to - lower(to, None))));
-        if undone.is_none() {
-            *change = Some(Change {
-                more: changed.iter().map(|(key, (_, more))| (key.clone(), *more)).collect(),
-                before,
-                after: offset.y.min(Pixels::ZERO),
-            });
+        let lower = |to: Pixels| {
+            let over = (changed.iter()).filter(|(_, top, ..)| near(to, end) || *top + to < Pixels::ZERO);
+            to - over.map(|(_, _, before, height)| *height - *before).sum::<Pixels>()
+        };
+        glide.set(glide.get().map(|glide| glide.moved(by, lower)));
+        // It is at its end once it is drawn.
+        if *to_end {
+            *held = None;
         }
     }
 
@@ -172,17 +221,16 @@ impl Element for Placed {
         cx: &mut App,
     ) {
         {
-            let Drawn {
-                scroll, last, change, ..
-            } = &mut *self.places.0.borrow_mut();
+            let Drawn { scroll, last, held, .. } = &mut *self.places.0.borrow_mut();
             let offset = scroll.offset().y;
             let top = bounds.top() - scroll.bounds().top() - offset;
             last.insert(self.key.clone(), (top, bounds.size.height));
-            // The box keeps what it scrolls from going past its end, and goes on to the end where it was told to.
-            if (change.as_ref()).is_some_and(|change| offset < change.after - px(0.5)) {
-                *change = None;
-            } else if let Some(change) = change {
-                change.after = offset;
+            if let Some(held) = held {
+                // Something else took less room, and the end is above where it was scrolled to.
+                if !held.fresh {
+                    held.offset += offset - held.drawn;
+                }
+                held.drawn = offset;
             }
         }
         self.child.prepaint(window, cx);

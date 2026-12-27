@@ -102,8 +102,12 @@ pub(in crate::ui) fn video_card(
 }
 
 /// What is read under one stays where it is as it takes more room or less: this goes before the box `scroll` scrolls…
-pub(in crate::ui) fn hold_under_videos(detail: &Detail, scroll: &ScrollHandle) -> Option<Canvas<()>> {
-    Some(viewer::hold_under_videos(detail, scroll))
+pub(in crate::ui) fn hold_under_videos(
+    detail: &Detail,
+    page: Option<String>,
+    scroll: &ScrollHandle,
+) -> Option<Canvas<()>> {
+    Some(viewer::hold_under_videos(detail, page, scroll))
 }
 
 /// …and this around `files`, which has those sent as `key`.

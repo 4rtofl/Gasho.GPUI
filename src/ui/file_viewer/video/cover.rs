@@ -77,10 +77,16 @@ impl Covers {
         self.again = self.reading.is_some();
     }
 
-    /// Goes before the box `scroll` scrolls the conversation in: what is read there stays where it is as a video over it
-    /// takes more room or less.
-    pub(in crate::ui) fn hold(&self, scroll: &ScrollHandle, glide: &Rc<Cell<Option<Glide>>>) -> Canvas<()> {
-        self.places.hold(scroll, glide)
+    /// Goes before the box `scroll` scrolls `page` of the conversation in, or all of it, told to go to its end `to_end`
+    /// times: what is read there stays where it is as a video over it takes more room or less.
+    pub(in crate::ui) fn hold(
+        &self,
+        scroll: &ScrollHandle,
+        page: Option<String>,
+        to_end: u64,
+        glide: &Rc<Cell<Option<Glide>>>,
+    ) -> Canvas<()> {
+        self.places.hold(scroll, page, to_end, glide)
     }
 
     /// `files`, which has the videos sent as `key`.

@@ -1388,7 +1388,7 @@ fn render_transcript(
         // Before the transcript: its prepaint scrolls the transcript before the transcript is placed in the frame.
         .child(glide_frames(detail.glide.clone(), detail.scroll.clone()))
         .child(detail.text_picks.autoscroll_frames(detail.scroll.clone()))
-        .children(hold_under_videos(detail, &detail.scroll))
+        .children(hold_under_videos(detail, None, &detail.scroll))
         .child(rows)
         .child(render_sent_prompts(
             grouped.sent.clone(),

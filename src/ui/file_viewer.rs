@@ -326,10 +326,11 @@ pub(super) fn read_videos<'a>(detail: &'a Detail, block: &'a TranscriptBlock) ->
     detail.file_viewing.covers.asked_for(block)
 }
 
-/// Goes before the box `scroll` scrolls the conversation in, for what is read there to stay where it is as a video over it
-/// takes more room or less.
-pub(super) fn hold_under_videos(detail: &Detail, scroll: &ScrollHandle) -> Canvas<()> {
-    detail.file_viewing.covers.hold(scroll, &detail.glide)
+/// Goes before the box `scroll` scrolls the conversation in, or the turn `page` of it, for what is read there to stay
+/// where it is as a video over it takes more room or less.
+pub(super) fn hold_under_videos(detail: &Detail, page: Option<String>, scroll: &ScrollHandle) -> Canvas<()> {
+    let covers = &detail.file_viewing.covers;
+    covers.hold(scroll, page, detail.scrolled, &detail.glide)
 }
 
 /// `files`, which has the videos sent as `key`.

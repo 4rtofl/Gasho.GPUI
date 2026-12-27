@@ -70,7 +70,7 @@ pub(in crate::ui) fn video_card(
     None
 }
 
-pub(in crate::ui) fn hold_under_videos(_: &Detail, _: &ScrollHandle) -> Option<Canvas<()>> {
+pub(in crate::ui) fn hold_under_videos(_: &Detail, _: Option<String>, _: &ScrollHandle) -> Option<Canvas<()>> {
     None
 }
 
