@@ -2981,8 +2981,9 @@ mod window {
         redraw(&root, cx);
         let entry = cx.debug_bounds("file-viewer-book-entry 章 1").expect("it is in view");
         let boxes = painted_boxes(cx);
+        // The last of them: the Viewer is over the rest of the window.
         let row = (boxes.iter())
-            .find(|b| b.ground & 0xff != 0 && b.bounds.size.height < px(40.) && b.bounds.contains(&entry.center()));
+            .rfind(|b| b.ground & 0xff != 0 && b.bounds.size.height < px(40.) && b.bounds.contains(&entry.center()));
         let ground = row.expect("the row has a ground").ground;
         assert!(ground >> 24 < 0xf8, "#{ground:08x} on #fafafa");
 

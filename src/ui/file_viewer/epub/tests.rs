@@ -780,6 +780,10 @@ fn a_formula_is_on_a_line_that_says_the_same() {
             "sin xf(x, y)",
         ),
         ("<mover><mi>x</mi><mo>¯</mo></mover>", "x\u{304}"),
+        // As pandoc writes `\hat`.
+        (r#"<mover><mi>β</mi><mo accent="true">&#x302;</mo></mover>"#, "β\u{302}"),
+        // And KaTeX `\check`.
+        (r#"<mover accent="true"><mi>x</mi><mo>ˇ</mo></mover>"#, "x\u{30c}"),
         (
             "<msup><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><mn>2</mn></msup>",
             "(a + b)²",
@@ -821,7 +825,11 @@ fn a_formula_is_on_a_line_that_says_the_same() {
         r#"a<math display="block"><semantics>{matrix}<annotation encoding="application/x-tex">\pmatrix{{1}}</annotation></semantics></math>b"#
     );
     let source = Block::Paragraph(vec![Inline::Code(r"\pmatrix{1}".into())]);
-    assert_eq!(blocks(&tex), [p("a"), source, p("b")]);
+    assert_eq!(blocks(&tex), [p("a"), source.clone(), p("b")]);
+    // So is what it is called; but not where that is to be read aloud, or says nothing of it.
+    let called = |name: &str| blocks(&format!(r#"<math alttext="{name}">{matrix}</math>"#));
+    assert_eq!(called(r"\pmatrix{1}"), [source]);
+    assert_eq!(called("Alternative text not available"), [p("(1, 2; 3, 4)")]);
 }
 
 #[test]
@@ -1518,6 +1526,11 @@ fn an_entry_of_the_contents_leads_to_its_own_line_whatever_it_is_in() {
     // What is before it is nothing that is seen.
     assert_eq!(
         place_in(r#"<p>x</p><p><br/><a id="here"></a>a</p>"#),
+        (vec![Part::Text(p("x")), Part::Text(p("a"))], 1)
+    );
+    // Nor is a heading that is there for the contents alone.
+    assert_eq!(
+        place_in(r#"<p>x</p><h2 id="here" style="display: none">b</h2><p>a</p>"#),
         (vec![Part::Text(p("x")), Part::Text(p("a"))], 1)
     );
     let list = |start: u32, item: &str| {
