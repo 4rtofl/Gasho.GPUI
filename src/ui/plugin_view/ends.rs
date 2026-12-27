@@ -5,18 +5,26 @@
 //! The views of plugins at the end of the latest reply's card and of the open session's conversation in Gasho Canary
 //! (4rtofl/Gasho.GPUI#844), as gasho-web's `PluginReplyCardEnd` and `PluginConversationEnd` (`plugins/parts.tsx`). They
 //! are drawn in the conversation, as high as what they show, and take no room while there is nothing in them. A
-//! conversation at its end stays there as they grow.
+//! conversation at its end stays there as they grow; a page, read from its top, follows them only where they put its
+//! end, in sight until then, out of it ([`ConversationEnds::follow_page`]).
 //!
 //! The view of a reply is of that one alone: as another reply comes, it closes, and one of the new reply's own opens.
 //! It is known by the message the reply answers, which stays as the reply is written.
 
-use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, latest_reply, slot};
-use gpui::{App, Context, Div, Entity, div, prelude::*, px};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
-use super::super::{FOLLOW, Live, Root, Route};
+use gasho_gpui::plugin_views::{Contributed, ViewFor, ViewKey, ViewOpen, contributed, latest_reply, slot};
+use gpui::{App, Canvas, Context, Div, Entity, Pixels, ScrollHandle, canvas, div, point, prelude::*, px};
+
+use super::super::{Live, Root, Route};
 use super::panels::drawn_on;
 use super::view::{PluginView, fitted};
 use super::{Screen, Views};
+
+/// The slots of the views in the conversation, which itself says over the message box that its working server is
+/// offline.
+pub(super) const IN_CONVERSATION: [&str; 2] = ["reply-card-end", "conversation-end"];
 
 /// Their keys in gasho-plugin.json `wasm.contributes`.
 const REPLY: &str = "replyCardEnd";
@@ -56,6 +64,19 @@ pub(super) struct Ends {
 pub(in crate::ui) struct ConversationEnds {
     reply: Vec<Entity<PluginView>>,
     conversation: Vec<Entity<PluginView>>,
+    /// How high they are on the page being laid out, with what sets them apart.
+    rooms: [Rc<Cell<Pixels>>; 2],
+    /// The latest page, as it was laid out last.
+    page: Rc<RefCell<Option<Page>>>,
+}
+
+/// The latest page as it was laid out.
+struct Page {
+    turn: String,
+    /// How high the views on it were.
+    room: Pixels,
+    /// How far it scrolled.
+    most: Pixels,
 }
 
 impl ConversationEnds {
@@ -63,21 +84,75 @@ impl ConversationEnds {
         self.reply.iter().chain(&self.conversation)
     }
 
-    pub(in crate::ui) fn of_reply(&self, cx: &App) -> Option<Div> {
-        shown(&self.reply, "reply-card-end", cx)
+    pub(in crate::ui) fn of_reply(&self, apart: impl FnOnce(Div) -> Div, cx: &App) -> Option<Div> {
+        shown(&self.reply, "reply-card-end", &self.rooms[0], apart, cx)
     }
 
-    pub(in crate::ui) fn of_conversation(&self, cx: &App) -> Option<Div> {
-        shown(&self.conversation, "conversation-end", cx)
+    pub(in crate::ui) fn of_conversation(&self, apart: impl FnOnce(Div) -> Div, cx: &App) -> Option<Div> {
+        shown(&self.conversation, "conversation-end", &self.rooms[1], apart, cx)
+    }
+
+    /// Goes after the latest page, that of `turn`, which `scroll` scrolls (none while another page shows): once that is
+    /// laid out, it is scrolled to its end if the views on it grew and put that out of sight. What the reply grew by
+    /// scrolls nothing, nor does a page laid out for the first time.
+    pub(in crate::ui) fn follow_page(&self, turn: Option<String>, scroll: &ScrollHandle) -> Canvas<()> {
+        let (rooms, page, scroll) = (self.rooms.clone(), self.page.clone(), scroll.clone());
+        canvas(
+            move |_, window, cx| {
+                // One that is not drawn next has none.
+                let room = rooms.iter().fold(px(0.), |sum, room| sum + room.take());
+                let most = scroll.max_offset().y;
+                let now = turn.map(|turn| Page { turn, room, most });
+                let before = page.replace(now);
+                let page = page.borrow();
+                let Some((before, now)) = before
+                    .zip(page.as_ref())
+                    .filter(|(before, now)| before.turn == now.turn)
+                else {
+                    return;
+                };
+                let grown = now.room - before.room;
+                // Where its end was, but for the views: further down if the reply grew too.
+                let end = before.most.max(now.most - grown);
+                let offset = scroll.offset();
+                if grown > px(0.) && -offset.y < now.most && -offset.y + px(1.) >= end {
+                    scroll.set_offset(point(offset.x, -now.most));
+                    // The page is placed already.
+                    let view = window.current_view();
+                    window.defer(cx, move |_, cx| cx.notify(view));
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0()
     }
 }
 
-/// Those of `views` with something in them, one under another; none without one.
-fn shown(views: &[Entity<PluginView>], id: &'static str, cx: &App) -> Option<Div> {
+/// Those of `views` with something in them, one under another, set `apart` from what is before them; none without one.
+/// `room` is how high that is, once it is laid out.
+fn shown(
+    views: &[Entity<PluginView>],
+    id: &'static str,
+    room: &Rc<Cell<Pixels>>,
+    apart: impl FnOnce(Div) -> Div,
+    cx: &App,
+) -> Option<Div> {
     let mut views = views.iter().filter(|view| view.read(cx).shows()).peekable();
     views.peek()?;
     let column = div().debug_selector(move || id.into()).w_full().flex().flex_col();
-    Some(column.gap_3().children(views.map(|view| fitted(view, cx))))
+    let column = apart(column.gap_3().children(views.map(|view| fitted(view, cx))));
+    let room = room.clone();
+    // Its margin too, which its own bounds leave out.
+    let measured = canvas(move |bounds, _, _| room.set(bounds.size.height), |_, (), _, _| {});
+    let whole = div().relative().w_full().flex().flex_col();
+    Some(whole.child(column).child(measured.absolute().inset_0()))
+}
+
+impl Ends {
+    pub(super) fn has(&self, view: &Entity<PluginView>) -> bool {
+        self.open.all().any(|open| open == view)
+    }
 }
 
 impl Views {
@@ -131,9 +206,15 @@ impl Root {
         if ends.wanted == wanted {
             return;
         }
-        ends.wanted = None;
+        let read = ends.wanted.take().map(|wanted| wanted.read);
         let before = std::mem::take(&mut ends.open);
         let mut open = ConversationEnds::default();
+        if let (Some(read), Some(wanted)) = (read, &wanted)
+            && (read.detail, read.paged) == (wanted.read.detail, wanted.read.paged)
+        {
+            open.rooms = before.rooms.clone();
+            open.page = before.page.clone();
+        }
         if let (Some(wanted), Some(session)) = (&wanted, session) {
             let detail = live.detail.as_ref();
             let turn = (detail.filter(|_| !wanted.reply.is_empty())).and_then(|detail| {
@@ -206,31 +287,27 @@ impl Root {
     pub(super) fn plugin_view_shows(&mut self, view: &Entity<PluginView>, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         let mut tiles = live.plugin_views.pages.tiles.values().flatten();
-        if tiles.any(|tile| tile.views.iter().any(|(_, of)| of == view)) {
+        if tiles.any(|tile| tile.views.iter().any(|(_, of)| of == view)) || live.plugin_views.added.has(view) {
             cx.notify();
+        }
+        if self.live_mut().is_some_and(|live| live.plugin_views.pages.names(view)) {
+            self.redraw_plugin_layer(cx);
         }
         self.follow_end_of(view, cx);
     }
 
     /// `view`, if it is at an end of the conversation, is higher or lower than it was, or is about to be: the
-    /// conversation stays at its end if it was there.
+    /// conversation stays at its end if it was there. A page sees to that as it is laid out
+    /// ([`ConversationEnds::follow_page`]).
     pub(super) fn follow_end_of(&mut self, view: &Entity<PluginView>, cx: &mut Context<Self>) {
         let Some(live) = self.live_mut() else { return };
         if !live.plugin_views.ends.open.all().any(|end| end == view) {
             return;
         }
-        let pages = live.pages().map(|pages| pages.turns.len());
+        let paged = live.shown_turns().is_some();
         let Some(detail) = live.detail.as_mut() else { return };
-        match pages {
-            Some(count) => {
-                let scroll = &detail.paging.scroll;
-                let latest = detail.paging.current(count) == count.saturating_sub(1);
-                if latest && scroll.offset().y <= -scroll.max_offset().y + px(FOLLOW) {
-                    scroll.scroll_to_bottom();
-                }
-            }
-            None if detail.near_end() => detail.scroll_to_bottom(),
-            None => {}
+        if !paged && detail.near_end() {
+            detail.scroll_to_bottom();
         }
         self.parts.conversation.update(cx, |_, cx| cx.notify());
     }

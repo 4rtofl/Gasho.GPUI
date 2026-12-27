@@ -5,7 +5,7 @@
 //! The session screen, as gasho-web's `views/session.tsx` lays it out: the tabs and the header, the transcript in a
 //! column in the middle, the message box floating under it, and the footer.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, HIGHLIGHT, Shade, alpha, overlay, rgb, shadow, well};
 use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
@@ -43,7 +43,7 @@ use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Mo
 use super::clock::Clock;
 use super::conversation_pick::{Kind, TextPicks};
 use super::enter;
-use super::focus_ring::{FocusRingExt, focus_visible};
+use super::focus_ring::{FocusRingExt, focus_visible, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
@@ -557,7 +557,7 @@ fn fold_ground() -> gpui::Rgba {
 }
 
 /// `bg-primary/10`: the ground of what the person sent.
-fn bubble_ground() -> gpui::Rgba {
+pub(super) fn bubble_ground() -> gpui::Rgba {
     alpha(PRIMARY(), 0x1a)
 }
 
@@ -595,6 +595,7 @@ pub fn render(
         .when(view.header_open, |b| {
             b.child(session_tabs::render_header(live, detail, &view, cx))
         })
+        .children(open.and_then(|(machine, session)| super::trial::rerouted(machine, session, view.narrow, view.tall)))
         .child(render_conversation(
             live,
             detail,
@@ -661,7 +662,9 @@ pub(super) fn render_conversation(
             None => conversation.child(composer),
         };
     }
-    let known = detail.composer_height;
+    let known = (detail.composer_height, detail.composer_online);
+    let online = offline(live).is_none();
+    let offline_room = detail.offline_room.clone();
     let root = cx.entity().downgrade();
     // gasho-web's footer, sticking to the bottom of the conversation, which scrolls on behind it: at most as tall as
     // the conversation. The pointer goes through it to nothing behind it, but the wheel scrolls the conversation.
@@ -689,11 +692,12 @@ pub(super) fn render_conversation(
         .child(
             gpui::canvas(
                 move |bounds, _, cx| {
-                    let height = bounds.size.height;
-                    if height != known {
+                    // The conversation makes room for the note over the box by itself ([`offline_space`]).
+                    let height = bounds.size.height - offline_room.get();
+                    if (height, online) != known {
                         let root = root.clone();
                         cx.defer(move |cx| {
-                            let _ = root.update(cx, |this, cx| this.composer_resized(height, cx));
+                            let _ = root.update(cx, |this, cx| this.composer_resized(height, online, cx));
                         });
                     }
                 },
@@ -958,8 +962,8 @@ enum InPlace {
     /// Why the latest page could not be read, with a button to ask for it again.
     Failed(String),
     Note(&'static str),
-    /// Not asked for while the working server is offline, which the note at the end of the conversation says
-    /// ([`offline_note`]): it is read once that connects.
+    /// Not asked for while the working server is offline, which the note over the message box says
+    /// ([`offline_over_box`]): it is read once that connects.
     Offline,
 }
 
@@ -990,13 +994,41 @@ pub(super) fn offline(live: &Live) -> Option<&str> {
 }
 
 /// What the conversation says of its working server, `name`, being offline.
-fn offline_said(name: &str) -> String {
+pub(super) fn offline_said(name: &str) -> String {
     format!("working server「{name}」がオフラインです。つながったら、続きを読み込みます。")
 }
 
-/// [`offline_said`] at the end of the conversation, shown whole or a turn at a time: the one place of the session's
-/// screen that says it (4rtofl/Gasho.Epic#1751).
-pub(super) fn offline_note(name: &str) -> gpui::Div {
+/// The room between [`offline_note`] and what is under it: the message box, or what is over that.
+const OFFLINE_GAP: f32 = 8.;
+
+/// [`offline_said`] at the bottom of the conversation, shown whole or a turn at a time, in the message box's column over
+/// all else there: the one place of the session's screen that says it (4rtofl/Gasho.Epic#1751), in sight wherever the
+/// conversation is scrolled (4rtofl/Gasho.Epic#1807). It tells `detail` how much room it takes.
+pub(super) fn offline_over_box(live: &Live, detail: &Detail) -> Option<gpui::Div> {
+    let room = detail.offline_room.clone();
+    room.set(px(0.));
+    let name = offline(live)?;
+    Some(
+        div()
+            .relative()
+            .flex_none()
+            .pb(px(OFFLINE_GAP))
+            .child(offline_note(name))
+            .child(
+                gpui::canvas(move |bounds, _, _| room.set(bounds.size.height), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            ),
+    )
+}
+
+/// The room of [`offline_over_box`] under the end of the conversation shown whole, which goes on behind it: laid out
+/// as it is, not drawn. The conversation has it in the frame the note comes in, and stays where it is read.
+fn offline_space(name: &str) -> gpui::Div {
+    column(offline_note(name)).pb(px(OFFLINE_GAP)).invisible()
+}
+
+fn offline_note(name: &str) -> gpui::Div {
     div()
         .debug_selector(|| "offline-note".into())
         .flex()
@@ -1307,10 +1339,15 @@ fn render_transcript(
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
-        .children(super::trial::conversation_end(&view.ends, cx).map(|end| column(end).flex_none()))
-        .children(offline.map(|name| column(offline_note(name)).flex_none()))
-        // `pb-12` under the rows, and the message box over the end of the conversation.
-        .child(div().flex_none().h(px(32.) + detail.composer_height))
+        .children(super::trial::conversation_end(&view.ends, |end| end, cx).map(|end| column(end).flex_none()))
+        // `pb-12` under the rows, and the message box over the end of the conversation, with the note over it.
+        .child(
+            div()
+                .flex_none()
+                .w_full()
+                .children(offline.map(offline_space))
+                .child(div().h(px(32.) + detail.composer_height)),
+        )
         .scrollbars()
         .handle(&detail.scroll)
         // The column stays over the message box's, which has no bar.
@@ -1486,9 +1523,9 @@ fn render_sent_prompts(
                 .bg(alpha(SURFACE(), 0xf2))
                 // `shadow-[0_10px_30px_rgba(0,0,0,0.6)]` under `ring-1 ring-white/5`.
                 .shadow(with_ring(
-                    vec![css_shadow(0., 10., 30., 0., alpha(0x000000, 0x99))],
+                    vec![css_shadow(0., 10., 30., 0., shadow(alpha(0x000000, 0x99)))],
                     1.,
-                    alpha(0xffffff, 0x0d),
+                    overlay(0x0d),
                 ))
                 .text_size(chat_px(12., scale))
                 .text_color(FOREGROUND())
@@ -1583,6 +1620,7 @@ fn render_sent_prompts(
                 .bg(SURFACE())
                 .shadow(TwShadow::Xl.layers());
             let centered_list = list.clone();
+            let ink = MUTED_ON_GRAY();
             // `animate-in fade-in-0 zoom-in-95`, as a menu of gasho-web comes in.
             let mut menu = enter::panel(
                 "sent-prompts-menu-enter",
@@ -1646,7 +1684,7 @@ fn render_sent_prompts(
                             } else {
                                 gpui::transparent_black().into()
                             })
-                            .when(current, |b| b.bg(SURFACE_RAISED()))
+                            .when(current, |b| b.bg(HIGHLIGHT()))
                             .when(highlight == Some(shown), |b| b.bg(SURFACE_HOVER()))
                             // Radix's item takes the highlight as the pointer moves on it, and gives it up as it leaves.
                             .on_mouse_move(move |_, _, cx| {
@@ -1672,7 +1710,7 @@ fn render_sent_prompts(
                             .children(
                                 times[index]
                                     .clone()
-                                    .map(|time| div().flex_none().tabular_nums().text_color(MUTED_FG()).child(time)),
+                                    .map(|time| div().flex_none().tabular_nums().text_color(ink).child(time)),
                             )
                     }))
                     .scrollbars()
@@ -1859,9 +1897,10 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown)
         })
 }
 
-/// Claude's orange, of the star and the word (`.dark .pondering`), and the lighter orange of the light over the word.
-const PONDERING_INK: u32 = 0xd77757;
-const PONDERING_SHINE: u32 = 0xf6cbb7;
+/// Claude's orange, of the star and the word (`.dark .pondering`), and the lighter orange of the light over the word;
+/// in Light, `.pondering`'s.
+const PONDERING_INK: Shade = Shade::new(0xd77757, 0xb5502f);
+const PONDERING_SHINE: Shade = Shade::new(0xf6cbb7, 0xf0a383);
 
 /// Claude Code's star, there and back (`.pondering-glyph`). ✳ asks for its text form (U+FE0E), not to be an emoji.
 const STAR: [&str; 10] = ["·", "✢", "✳\u{fe0e}", "✶", "✻", "✽", "✻", "✶", "✳\u{fe0e}", "✢"];
@@ -2338,7 +2377,7 @@ fn render_entry(
                             .flex()
                             .justify_end()
                             .text_size(chat_px(10., scale))
-                            .text_color(MUTED_FG())
+                            .text_color(MUTED_ON_GRAY())
                             .child(div().whitespace_nowrap().child(t))
                     })),
             )
@@ -2492,7 +2531,7 @@ fn attachment_thumbnail(
     .rounded(px(RADIUS_LG))
     .border_1()
     .border_color(fold_border())
-    .bg(rgba(0xffffff0f))
+    .bg(overlay(0x0f))
     .cursor_pointer()
     .hover_now(|b| b.border_color(border()))
     .when_some(
@@ -2557,11 +2596,11 @@ fn attachment_chip(
         .px_2()
         .py_1()
         .rounded(px(RADIUS_LG))
-        .bg(rgba(0xffffff0f))
+        .bg(overlay(0x0f))
         .tw_text_xs_by(scale)
         .child(icon("paperclip", 14., FOREGROUND()))
         .child(div().min_w_0().truncate().child(name.to_owned()))
-        .hover_now(move |b| if image { b.bg(rgba(0xffffff1a)) } else { b })
+        .hover_now(move |b| if image { b.bg(overlay(0x1a)) } else { b })
         .focus_ring(image.then_some(&stop.focus))
 }
 
@@ -2639,7 +2678,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                                     .px_2()
                                     .py_1()
                                     .rounded(px(RADIUS_MD))
-                                    .bg(alpha(0xffffff, 0x0f))
+                                    .bg(overlay(0x0f))
                                     .tw_text_xs_by(scale)
                                     .child(icon("paperclip", 14., FOREGROUND()))
                                     .child(div().min_w_0().truncate().child(name.clone()))
@@ -2651,7 +2690,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                         .flex()
                         .justify_end()
                         .text_size(chat_px(10., scale))
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(div().min_w_0().text_right().child(state)),
                 ),
         )
@@ -2720,13 +2759,13 @@ fn shell_card(
                         .px(px(14.))
                         .py(px(10.))
                         // `border-white/[0.06]`, whatever the theme's border is.
-                        .when(has_command, |b| b.border_t_1().border_color(rgba(0xffffff0f)))
-                        .bg(alpha(0x000000, 0x40))
+                        .when(has_command, |b| b.border_t_1().border_color(overlay(0x0f)))
+                        .bg(well(0x40))
                         .font_family(MONO)
                         .tw_text_xs_by(scale)
                         .leading_relaxed()
                         .when(stdout.is_empty() && stderr.is_empty(), |b| {
-                            b.child(div().text_color(MUTED_FG()).child("（出力なし）"))
+                            b.child(div().text_color(MUTED_ON_GRAY()).child("（出力なし）"))
                         })
                         .when(!stdout.is_empty(), |b| {
                             b.child(div().child(picks.mono_block(format!("{key}-stdout"), stdout)))
@@ -2748,7 +2787,7 @@ fn shell_card(
                         .pt_1()
                         .pb_2()
                         .text_size(chat_px(10., scale))
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(footer),
                 )
             }),
@@ -3227,7 +3266,7 @@ fn status_icon(state: CallState, key: &str, layer: Option<&Slots>) -> impl IntoE
             .child(icon("circle-alert", 14., DESTRUCTIVE())),
         CallState::Stopped => mark
             .border_1()
-            .border_color(alpha(0xffffff, 0x14))
+            .border_color(overlay(0x14))
             .child(icon("pause", 12., MUTED_FG())),
     };
     div().flex_none().rounded_full().bg(SURFACE()).child(mark)
@@ -3332,8 +3371,8 @@ fn timeline_step(
                                     .p(px(10.))
                                     .rounded(px(RADIUS_MD))
                                     .border_1()
-                                    .border_color(alpha(0xffffff, 0x0a))
-                                    .bg(alpha(SURFACE_RAISED(), 0x80)),
+                                    .border_color(overlay(0x0a))
+                                    .bg(alpha(HIGHLIGHT(), 0x80)),
                             )
                     })),
             )
@@ -3508,6 +3547,7 @@ pub(super) fn markdown_body(
             pictures: None,
             layer: None,
             picks,
+            plugin: None,
             cx,
         },
     )
@@ -3554,6 +3594,7 @@ pub(super) fn reply_body(
             }),
             layer,
             picks: &detail.text_picks,
+            plugin: None,
             cx,
         },
     )
@@ -3772,9 +3813,9 @@ fn file_chip(
         .px_2()
         .py_1()
         .rounded(px(RADIUS_LG))
-        .bg(rgba(0xffffff0f))
+        .bg(overlay(0x0f))
         .tw_text_xs_by(scale)
-        .hover_now(move |b| if pressed { b.bg(rgba(0xffffff1a)) } else { b })
+        .hover_now(move |b| if pressed { b.bg(overlay(0x1a)) } else { b })
         // A `<button>` that opens it, or an `<a download>` that saves it: the keys come to it (Enter alone, to a link).
         .map(|b| match press {
             Some(ChipPress::Open((paths, index))) => stop
@@ -3806,7 +3847,7 @@ fn file_chip(
                     .flex_none()
                     .whitespace_nowrap()
                     .text_size(chat_px(11., scale))
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child("保存中…"),
             )
         })
@@ -3857,7 +3898,7 @@ fn sent_picture(
         .debug_selector(|| "sent-slot".into())
         .h(px(slot_height(cell, narrow)))
         .w_full()
-        .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(rgba(0xffffff08)));
+        .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(overlay(0x08)));
     match entry {
         None | Some(MediaEntry::Loading(_)) => slot.into_any_element(),
         Some(MediaEntry::Loaded(image)) => {
@@ -3989,7 +4030,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
         .border_1()
         .border_color(fold_border())
         .tw_text_xs_by(scale)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .map(|b| {
             if cell {
                 b.h(px(slot_height(true, narrow)))
@@ -3997,7 +4038,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
                     .items_center()
                     .justify_center()
                     .text_center()
-                    .bg(rgba(0xffffff08))
+                    .bg(overlay(0x08))
             } else {
                 b.items_center()
             }
@@ -4027,7 +4068,8 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
     let several = viewer.paths.len() > 1;
     let round = |id: &'static str, name: &'static str, size_px: f32, title: &'static str| {
-        div()
+        // Not the whole layer: a press beside the image closes it, and leaves the ring a key had the picture have.
+        watch_pointer(div())
             .id(id)
             .tooltip(tooltip::text(title))
             .size(px(36.))

@@ -7,10 +7,10 @@
 
 use gasho_gpui::plugin::{PluginAt, TileSize};
 use gasho_gpui::session_list::Mode;
-use gasho_gpui::state::{HubToClient, MachineInfo};
+use gasho_gpui::state::{HubToClient, MachineInfo, SessionInfo};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, IntoElement, Pixels, Point, SharedString, Window, div,
-    prelude::*,
+    AnyElement, App, Canvas, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Pixels,
+    Point, ScrollHandle, SharedString, Window, div, prelude::*,
 };
 
 use super::super::dialogs;
@@ -18,6 +18,7 @@ use super::super::dock_panel::Heading;
 use super::super::home::TileOrder;
 use super::super::input::TextInput;
 use super::super::session_tabs::TabSort;
+use super::super::sidebar::TopBar;
 use super::super::sidebar::items::Item;
 use super::super::sidebar::plugin_list::reorder;
 use super::super::sidebar::sorting::SortList;
@@ -41,9 +42,25 @@ pub(in crate::ui) fn plugin_views_changed(root: &mut Root, cx: &mut Context<Root
     root.plugin_views_changed(cx);
 }
 
+/// The session `from` of `machine` goes on as `to` (`/clear`): what this device keeps of the views it had goes with it.
+pub(in crate::ui) fn plugin_session_changed(
+    root: &mut Root,
+    machine: &str,
+    from: &str,
+    to: &str,
+    cx: &mut Context<Root>,
+) {
+    root.plugin_session_changed(machine, from, to, cx);
+}
+
 /// The connection to gasho-hub ended: what the views asked of it has no answer to come.
 pub(in crate::ui) fn plugin_views_lost(root: &mut Root, cx: &mut Context<Root>) {
     root.plugin_views_lost(cx);
+}
+
+/// This device is signed out: what was sent from the views and not answered may have been sent.
+pub(in crate::ui) fn plugin_sends_lost(root: &mut Root, cx: &mut Context<Root>) {
+    root.plugin_sends_lost(cx);
 }
 
 /// The connection came back: the views open are asked for again.
@@ -91,6 +108,7 @@ pub(in crate::ui) fn follow_plugin_views(root: &Root, cx: &mut Context<Root>) {
     }
     root.follow_session_list();
     root.follow_bubble(cx);
+    root.follow_unsent(cx);
     root.follow_plugin_pages(cx);
 }
 
@@ -114,10 +132,54 @@ pub(in crate::ui) fn plugin_views_focused(root: &Root, window: &Window, cx: &App
     views(root).is_some_and(|views| views.focused(window, cx))
 }
 
-/// Tab (Shift+Tab `back`) goes round what is in the bubble while it is open, or in the panel that covers a narrow window:
-/// whether it did.
+/// Whether the person types in a view: in a text field of it, or in its terminal.
+pub(in crate::ui) fn plugin_views_typed_in(root: &Root, window: &Window, cx: &App) -> bool {
+    views(root).is_some_and(|views| views.typed_in(window, cx))
+}
+
+/// `shell`, around the whole window, takes the keys that press the views' buttons before what has the focus.
+pub(in crate::ui) fn take_plugin_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
+    shell
+        .capture_key_down(window.listener_for(root, Root::plugin_key_down))
+        .capture_key_up(window.listener_for(root, Root::plugin_key_up))
+}
+
+/// The window is left: the key held down for a button of a view counts for nothing.
+pub(in crate::ui) fn plugin_keys_let_go(root: &Root, cx: &mut Context<Root>) {
+    root.plugin_keys_let_go(cx);
+}
+
+/// Whether the dialog of a view is over the screen.
+pub(in crate::ui) fn plugin_dialog_open(root: &Root) -> bool {
+    views(root).is_some_and(PluginViews::dialog_open)
+}
+
+/// `key` while it is: whether it is the dialog's, as each is but those of what is open over that.
+pub(in crate::ui) fn plugin_dialog_key(
+    root: &Root,
+    key: &KeyDownEvent,
+    window: &mut Window,
+    cx: &mut Context<Root>,
+) -> bool {
+    root.plugin_dialog_key(key, window, cx)
+}
+
+/// Tab (Shift+Tab `back`) goes round what is in the small window of a view that has the keys, in the bubble while it is
+/// open, or in the panel that covers a narrow window: whether it did.
 pub(in crate::ui) fn tab_plugin_views(root: &Root, back: bool, window: &mut Window, cx: &mut App) -> bool {
-    root.tab_bubble(back, window, cx) || root.tab_plugin_panel(back, window, cx)
+    root.tab_plugin_window(back, window, cx)
+        || root.tab_bubble(back, window, cx)
+        || root.tab_plugin_panel(back, window, cx)
+}
+
+/// Tab goes round what is in the small window of a view that has the keys: whether it did.
+pub(in crate::ui) fn tab_plugin_window(root: &Root, back: bool, window: &mut Window, cx: &mut App) -> bool {
+    root.tab_plugin_window(back, window, cx)
+}
+
+/// Esc closes the innermost of what is open in the views of a plugin's settings, in its detail: whether it did.
+pub(in crate::ui) fn escape_plugin_settings(root: &Root, cx: &mut Context<Root>) -> bool {
+    root.escape_plugin_settings(cx)
 }
 
 /// Esc closes the list open in a view, the bubble, or the panel with the keys: whether it did.
@@ -141,7 +203,7 @@ pub(in crate::ui) fn plugin_page(root: &Root, width: f32, window: &Window, cx: &
 }
 
 /// The heading of the panel that takes the place of a plugin's page in a narrow window, for the top bar.
-pub(in crate::ui) fn plugin_panel_bar(root: &Root, cx: &Context<Root>) -> Option<AnyElement> {
+pub(in crate::ui) fn plugin_panel_bar(root: &Root, cx: &Context<Root>) -> Option<TopBar> {
     plugin_view::pages::panel_bar(root, cx)
 }
 
@@ -191,6 +253,8 @@ pub(in crate::ui) fn follow_plugin_places(root: &mut Root, cx: &mut Context<Root
     root.follow_plugin_places(cx);
     root.follow_home_tiles(cx);
     root.follow_conversation_ends(cx);
+    root.follow_added(cx);
+    root.tell_plugin_views_where(cx);
 }
 
 /// [`Root`] is being drawn: the keys go to the plugin's panel just opened.
@@ -204,20 +268,22 @@ pub(in crate::ui) fn back_to_plugin_detail(root: &mut Root, cx: &mut Context<Roo
     root.back_to_plugin_detail(cx)
 }
 
-/// The plugin's panel open beside the session that goes on beside another of the working server `machine`.
-pub(in crate::ui) fn panel_carried_to(root: &Root, machine: &str) -> Option<SidePanel> {
-    root.plugin_panel_carried_to(machine)
+/// The plugin's panel open beside the session that goes on beside another, `session_id` of `machine`.
+pub(in crate::ui) fn panel_carried_to(root: &Root, machine: &str, session_id: &str) -> Option<SidePanel> {
+    root.plugin_panel_carried_to(machine, session_id)
 }
 
-/// The buttons over a session of `machine` that open the plugins' panels; `panel` is the one open.
+/// The plugins' items over `session` of `machine`, by their order among Gasho's own: the buttons that open their panels,
+/// of which `panel` is the one open, and what they add to the header, last.
 pub(in crate::ui) fn plugin_buttons(
     live: &Live,
     machine: &MachineInfo,
+    session: &SessionInfo,
     panel: &SidePanel,
     stops: &Stops,
     cx: &Context<Root>,
-) -> Vec<AnyElement> {
-    plugin_view::buttons(live, machine, panel, stops, cx)
+) -> Vec<(f64, AnyElement)> {
+    plugin_view::buttons(live, machine, session, panel, stops, cx)
 }
 
 /// The plugins' tabs of the open worktree, after `before` others in the row.
@@ -230,8 +296,8 @@ pub(in crate::ui) fn plugin_panel(root: &Root, at: &PluginAt, alone: bool, cx: &
     plugin_view::panel(root, at, alone, cx)
 }
 
-pub(in crate::ui) fn plugin_panel_heading(root: &Root, at: &PluginAt) -> Heading {
-    plugin_view::heading(root, at)
+pub(in crate::ui) fn plugin_panel_heading(root: &Root, at: &PluginAt, cx: &App) -> Heading {
+    plugin_view::heading(root, at, true, cx)
 }
 
 /// The page of the worktree `path` of `machine` on a plugin's tab.
@@ -279,14 +345,28 @@ pub(in crate::ui) fn conversation_ends(root: &Root) -> ConversationEnds {
     views(root).map(PluginViews::conversation_ends).unwrap_or_default()
 }
 
-/// What the plugins put at the end of the latest reply's card: none while there is nothing in it.
-pub(in crate::ui) fn reply_card_end(ends: &ConversationEnds, cx: &App) -> Option<Div> {
-    ends.of_reply(cx)
+/// What the plugins put at the end of the latest reply's card, set `apart` from what is before it: none while there is
+/// nothing in it.
+pub(in crate::ui) fn reply_card_end(ends: &ConversationEnds, apart: impl FnOnce(Div) -> Div, cx: &App) -> Option<Div> {
+    ends.of_reply(apart, cx)
 }
 
 /// What the plugins put at the end of the conversation, as [`reply_card_end`].
-pub(in crate::ui) fn conversation_end(ends: &ConversationEnds, cx: &App) -> Option<Div> {
-    ends.of_conversation(cx)
+pub(in crate::ui) fn conversation_end(
+    ends: &ConversationEnds,
+    apart: impl FnOnce(Div) -> Div,
+    cx: &App,
+) -> Option<Div> {
+    ends.of_conversation(apart, cx)
+}
+
+/// Goes after the latest page, that of `turn` (none while another shows): its end stays in sight as those grow.
+pub(in crate::ui) fn follow_page_ends(
+    ends: &ConversationEnds,
+    turn: Option<String>,
+    scroll: &ScrollHandle,
+) -> Option<Canvas<()>> {
+    Some(ends.follow_page(turn, scroll))
 }
 
 /// The sidebar's sessions in the categories of a plugin, in place of the worktrees (4rtofl/Gasho.GPUI#845,
