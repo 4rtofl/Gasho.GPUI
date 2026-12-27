@@ -364,8 +364,8 @@ impl Layout<'_> {
             // What was in the box is drawn again until it is `DRAWN` away from it: for up to 1 + `DRAWN` times the zoom
             // there was. Zoomed in on further, what was drawn for that is this far away at most.
             let zoomed = scale / part.scale;
-            let margin = margin.max((1. + DRAWN) * zoomed - 1.);
-            (self.scrolled_over(part.page, scrolled)).is_some_and(|scrolled| self.away(part, scrolled) <= margin)
+            (self.near(part.page, scrolled, margin))
+                .is_some_and(|(scrolled, margin)| self.away(part, scrolled) <= margin.max((1. + DRAWN) * zoomed - 1.))
         };
         let mut of_use: Vec<bool> = drawn.iter().map(is_near).collect();
         let mut near: Vec<&Part> = drawn.iter().filter(|part| is_near(part)).collect();
@@ -392,9 +392,9 @@ impl Layout<'_> {
         of_use
     }
 
-    /// The pages within `margin` of the box, each with how far the box is scrolled as it is shown. Around the slide shown
-    /// are the next one and then the one before it.
-    fn drawn(&self, scrolled: Spot, margin: f32) -> Vec<(usize, Spot)> {
+    /// The pages within `margin` of the box, each as [`Self::near`] has it. Around the slide shown are the next one and
+    /// then the one before it.
+    fn drawn(&self, scrolled: Spot, margin: f32) -> Vec<(usize, (Spot, f32))> {
         let pages: Vec<usize> = match self.sheets.alone {
             None => self.pages(scrolled.y, margin).collect(),
             Some(shown) if margin > 0. => [Some(shown), Some(shown + 1), shown.checked_sub(1)]
@@ -405,16 +405,16 @@ impl Layout<'_> {
             Some(shown) => vec![shown],
         };
         (pages.into_iter())
-            .filter_map(|page| Some((page, self.scrolled_over(page, scrolled)?)))
+            .filter_map(|page| Some((page, self.near(page, scrolled, margin)?)))
             .collect()
     }
 
-    /// How far the box scrolled by `scrolled` is as `page` is shown: a slide beside the one shown is from its top, and the
-    /// others are not near.
-    fn scrolled_over(&self, page: usize, scrolled: Spot) -> Option<Spot> {
+    /// How far the box scrolled by `scrolled` is as `page` is shown, and how much around the box of what is within `margin`
+    /// is of use: of a slide beside the one shown, what is seen of it first alone, from its top. The others are not near.
+    fn near(&self, page: usize, scrolled: Spot, margin: f32) -> Option<(Spot, f32)> {
         match self.sheets.alone.map_or(0, |shown| shown.abs_diff(page)) {
-            0 => Some(scrolled),
-            1 => Some(Spot { y: 0., ..scrolled }),
+            0 => Some((scrolled, margin)),
+            1 => Some((Spot { y: 0., ..scrolled }, 0.)),
             _ => None,
         }
     }
@@ -461,7 +461,7 @@ impl Layout<'_> {
     pub(super) fn parts(&self, scrolled: Spot, margin: f32, device: f32) -> Vec<Part> {
         let scale = self.scale(device);
         let mut parts = Vec::new();
-        for (turn, (page, scrolled)) in self.drawn(scrolled, margin).into_iter().enumerate() {
+        for (turn, (page, (scrolled, margin))) in self.drawn(scrolled, margin).into_iter().enumerate() {
             let turn = if self.sheets.are_slides() { turn } else { 0 };
             let sheet = self.page(page);
             let size = self.sheets.sizes[page];

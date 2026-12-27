@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageFormat, ImageReader, Rgb, RgbImage};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Rgb, RgbImage};
 use oxml_layout::output::walk;
 use oxml_layout::{Color, GroupElement, LayoutResult, Point, PositionedElement, Rect, Transform};
 use oxml_pdf::{ImageDrawClass, classify_image_draw};
@@ -20,9 +20,10 @@ use rpptx::OpcPackage;
 
 /// The most pixels of a picture in the PDF: a larger one is made smaller.
 const MOST_PIXELS: u64 = 4096 * 4096;
-/// The most of all those that can be seen through together. The PDF is written with each pixel of these in the memory.
-const MOST_CLEAR_PIXELS: u64 = 8 * MOST_PIXELS;
-/// From how many pixels on a picture that cannot be seen through goes in the PDF as a JPEG, for the same reason.
+/// The most of all those that go in the PDF as anything but a JPEG: it is written with every pixel of these in the memory.
+const MOST_PIXELS_KEPT: u64 = 8 * MOST_PIXELS;
+/// From how many pixels on a picture that cannot be seen through goes in the PDF as a JPEG: from fewer where there are so
+/// many that they do not all have the room for that.
 const JPEG_FROM: u64 = 1024 * 1024;
 
 /// The pictures of a pptx, by the file of one pixel that is in the place of each.
@@ -84,7 +85,8 @@ impl Pictures {
                 }
             });
         }
-        let most_clear = (MOST_CLEAR_PIXELS / drawn.len().max(1) as u64).clamp(MOST_PIXELS / 32, MOST_PIXELS);
+        let kept = drawn.values().map(|picture| pixels_kept(&picture.file)).collect();
+        let most = most_each(kept, MOST_PIXELS_KEPT).min(MOST_PIXELS);
         let waiting = Mutex::new(drawn.into_values());
         // One that takes much memory at a time.
         let large = Mutex::new(());
@@ -97,7 +99,7 @@ impl Pictures {
                         };
                         picture
                             .drawable
-                            .get_or_init(|| drawable(&picture.file, most_clear, &large).map(Arc::from));
+                            .get_or_init(|| drawable(&picture.file, most, &large).map(Arc::from));
                     }
                 });
             }
@@ -145,19 +147,50 @@ fn tiled(xml: &[u8]) -> BTreeSet<String> {
     tiled
 }
 
-/// The picture in `file` as the PDF can have it, with `most_clear` pixels at the most if it can be seen through. `large`
-/// is held while one of more pixels than [`MOST_PIXELS`] is read.
-fn drawable(file: &[u8], most_clear: u64, large: &Mutex<()>) -> Option<Vec<u8>> {
+/// How many pixels of the picture in `file` are kept as the PDF is written, were it to go in it as large as it is.
+fn pixels_kept(file: &[u8]) -> u64 {
+    if goes_as_it_is(file) {
+        return 0;
+    }
+    let reader = ImageReader::new(Cursor::new(file)).with_guessed_format().ok();
+    let Some(picture) = reader.and_then(|reader| reader.into_decoder().ok()) else {
+        return 0;
+    };
+    let pixels = of(picture.dimensions());
+    let is_jpeg = pixels >= JPEG_FROM && !picture.color_type().has_alpha();
+    if is_jpeg { 0 } else { pixels }
+}
+
+/// The most that each of `sizes` can be for all of them together to be `room` at the most.
+fn most_each(mut sizes: Vec<u64>, mut room: u64) -> u64 {
+    sizes.sort_unstable();
+    for (at, size) in sizes.iter().enumerate() {
+        let each = room / (sizes.len() - at) as u64;
+        if *size > each {
+            return each;
+        }
+        room -= size;
+    }
+    u64::MAX
+}
+
+fn of((width, height): (u32, u32)) -> u64 {
+    u64::from(width) * u64::from(height)
+}
+
+/// The picture in `file` as the PDF can have it, with no more pixels than `most` but in a JPEG. `large` is held while one
+/// of more pixels than [`MOST_PIXELS`] is read.
+fn drawable(file: &[u8], most: u64, large: &Mutex<()>) -> Option<Vec<u8>> {
     if goes_as_it_is(file) {
         return Some(file.to_vec());
     }
     let reader = || ImageReader::new(Cursor::new(file)).with_guessed_format().ok();
-    let of = |(width, height): (u32, u32)| u64::from(width) * u64::from(height);
     let is_large = reader()?.into_dimensions().is_ok_and(|size| of(size) > MOST_PIXELS);
     let held = is_large.then(|| large.lock());
     let Ok(picture) = reader()?.decode() else {
-        // Some of the EMF, and of the TIFF.
-        return (classify_image_draw(file, "") == ImageDrawClass::Drawn).then(|| file.to_vec());
+        // Some of the EMF, and of the TIFF. Not one too large to be read, which is as large there.
+        let is_drawn = !is_large && classify_image_draw(file, "") == ImageDrawClass::Drawn;
+        return is_drawn.then(|| file.to_vec());
     };
 
     let mut picture: DynamicImage = if picture.color().has_alpha() {
@@ -171,16 +204,17 @@ fn drawable(file: &[u8], most_clear: u64, large: &Mutex<()>) -> Option<Vec<u8>> 
         picture.into_rgb8().into()
     };
     let is_clear = picture.color().has_alpha();
-    let most = if is_clear { most_clear } else { MOST_PIXELS };
     let pixels = of((picture.width(), picture.height()));
-    if pixels > most {
-        let scale = (most as f64 / pixels as f64).sqrt();
+    let goes_as_jpeg = !is_clear && pixels >= JPEG_FROM.min(most);
+    let room = if goes_as_jpeg { MOST_PIXELS } else { most };
+    if pixels > room {
+        let scale = (room as f64 / pixels as f64).sqrt();
         let [width, height] = [picture.width(), picture.height()].map(|side| (f64::from(side) * scale) as u32);
         picture = picture.thumbnail_exact(width.max(1), height.max(1));
     }
     drop(held);
 
-    let jpeg = (!is_clear && pixels >= JPEG_FROM).then(|| {
+    let jpeg = goes_as_jpeg.then(|| {
         let mut file = Vec::new();
         let made = picture.write_with_encoder(JpegEncoder::new_with_quality(&mut file, 95));
         made.is_ok().then_some(file)
