@@ -721,6 +721,28 @@ fn a_chart_of_any_kind_that_is_drawn_has_its_series_in_their_colors() {
     }
 }
 
+// 「Unsupported chart」 would be there for one with a gradient in it, and for a kind that nothing here draws.
+#[test]
+fn a_chart_that_is_not_drawn_does_not_go_without_a_word() {
+    let words = |plots: &str| {
+        let bytes = with_chart(plots);
+        let mut package = OpcPackage::from_reader(Cursor::new(&bytes)).unwrap();
+        rewrites::rewrite(&mut package);
+        String::from_utf8(package.get_part("/ppt/slides/slide2.xml").unwrap().to_vec()).unwrap()
+    };
+    let bubbles = format!("<c:bubbleChart>{}</c:bubbleChart>", series(0, [1, 2, 3]));
+    assert!(words(&bubbles).contains("このグラフは表示できません。"));
+    let gradient = r#"<c:order val="0"/><c:spPr><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFF00"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill></c:spPr>"#;
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let bars = format!("<c:barChart>{}{on}</c:barChart>{}", series(0, [1, 2, 3]), axes(1, 2));
+    let bars = bars.replace(r#"<c:order val="0"/>"#, gradient);
+    let drawn = words(&bars);
+    assert!(
+        drawn.contains("gradFill") && drawn.contains("名古屋") && !drawn.contains("graphicFrame"),
+        "{drawn}"
+    );
+}
+
 // A theme has 「游ゴシック Light」, say, where a text has 「Yu Gothic Light」.
 #[test]
 fn a_font_goes_by_each_of_the_names_that_a_deck_has_for_it() {

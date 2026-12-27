@@ -21,7 +21,6 @@ mod page_layout;
 mod page_pane;
 mod pages;
 mod pdf;
-mod pictures;
 mod powerpoint;
 mod ppt;
 mod reader;

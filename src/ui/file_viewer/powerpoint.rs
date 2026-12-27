@@ -3,13 +3,21 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! A PowerPoint file made into a PDF of a page for each slide, which the Viewer shows ([`Reads::Pages`]). rpptx lays a
-//! pptx out much as PowerPoint does, but for its pictures (`pictures.rs`). Nothing does that for a ppt, the format of
-//! PowerPoint 97 to 2003: the text of each of its slides alone is laid out (`ppt.rs`), by what lays a Word file out.
+//! pptx out much as PowerPoint does, but for its pictures (`pictures.rs`) and for what it leaves out (`rewrites.rs`).
+//! Nothing does that for a ppt, the format of PowerPoint 97 to 2003: the text of each of its slides alone is laid out
+//! (`ppt.rs`), by what lays a Word file out.
 //!
 //! [`Reads::Pages`]: super::formats::Reads::Pages
 
+mod charts;
+mod colors;
+mod diagrams;
+mod pictures;
+mod rewrites;
+mod symbols;
 #[cfg(test)]
 mod tests;
+mod xml;
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -18,10 +26,10 @@ use std::sync::Arc;
 
 use rpptx::{OpcPackage, Presentation};
 
+use self::pictures::Pictures;
 use super::super::fonts::GEN_INTERFACE_JP_FILES;
 use super::office::LAST_RESORT;
 use super::pdf::LOCKED;
-use super::pictures::Pictures;
 use super::{office, ppt, word};
 
 pub(super) const BROKEN: &str =
@@ -77,6 +85,7 @@ fn pdf_in(bytes: Vec<u8>, machine: impl FnOnce() -> office::Fonts) -> Result<Vec
     }
     let mut package = OpcPackage::from_reader(Cursor::new(&bytes)).map_err(|_| BROKEN)?;
     empty_comments(&mut package);
+    rewrites::rewrite(&mut package);
     let pictures = Pictures::taken_from(&mut package);
     let mut file = Cursor::new(Vec::new());
     let written = package.write_to_buffer(&mut file).is_ok();
@@ -171,14 +180,15 @@ fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>, machine: &office::Fonts) -> Vec<
     }
     let has_emoji = !office::drawn_by(EMOJI.1, 0, &left).is_empty();
 
-    // Each file, with which of the fonts in it goes by the name if not all go by one of their own.
+    // Each file, with which of the fonts in it goes by the name if not all go by one of their own. One may go by more
+    // names than one: a theme may have 「游ゴシック Light」 where a text has 「Yu Gothic Light」.
     let mut files = BTreeMap::new();
     for font in &named.fonts {
         let its = machine.files(font);
         let of_weight = its.is_empty().then(|| machine.files_of_weight(font));
         let its = its.into_iter().map(|(file, _)| (file, None));
         let of_weight = of_weight.into_iter().flatten();
-        for file in its.chain(of_weight.map(|(file, index)| (file, Some(index)))) {
+        for file in its.chain(of_weight.map(|(file, index)| (file, Some((index, font))))) {
             files.entry(file).or_insert(font);
         }
     }
@@ -215,10 +225,10 @@ fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>, machine: &office::Fonts) -> Vec<
 
     files
         .into_iter()
-        .filter_map(|((file, index), font)| {
+        .filter_map(|((file, of_weight), font)| {
             let its = std::fs::read(file).ok()?;
-            let its = match index {
-                Some(index) => office::alone(its, index),
+            let its = match of_weight {
+                Some((index, _)) => office::alone(its, index),
                 None => its,
             };
             Some((font.clone(), its))
@@ -264,6 +274,12 @@ impl Named {
                     && let Some(language) = attribute(tag, " lang=\"")
                 {
                     named.languages.insert(language.into());
+                }
+                // A text may have its bullets from what the slide is made after.
+                if tag.starts_with("a:buChar ")
+                    && let Some(bullet) = attribute(tag, " char=\"")
+                {
+                    named.characters.extend(bullet.chars());
                 }
                 // A run of a text, or what a chart has of its table.
                 if is_drawn
