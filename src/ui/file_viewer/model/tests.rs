@@ -1304,6 +1304,26 @@ fn of_two_surfaces_in_one_place_the_one_laid_on_the_other_is_seen() {
     }
 }
 
+// Condition 4: as a pane that stands aslant, whose middle is farther than what is behind the nearer half of it.
+#[test]
+fn a_pane_is_seen_before_what_hides_all_however_that_is_told() {
+    let (sin, cos) = std::f32::consts::FRAC_PI_8.sin_cos();
+    for mode in ["OPAQUE", "BLEND"] {
+        let model = red_sheet(|_, document| {
+            document["materials"][0]["alphaMode"] = json!(mode);
+            document["materials"][1]["alphaMode"] = json!("BLEND");
+            document["materials"][1]["pbrMetallicRoughness"]["baseColorFactor"] = json!([0, 0, 1, 0.3]);
+            document["nodes"][1] = json!({"mesh": 1, "translation": [0, 0, 1], "rotation": [0, sin, 0, cos]});
+        });
+        let [red, _, blue, _] = Drawn::new(&model, View::FRONT).at(89, 64);
+        // 0.7 of the red of the sheet, and 0.3 of the blue of the pane, which has less of the light.
+        assert!(
+            (128..133).contains(&red) && (27..32).contains(&blue),
+            "{mode}: {red} {blue}"
+        );
+    }
+}
+
 // Condition 4: whichever is first in the file.
 #[test]
 fn what_is_seen_through_lies_over_what_is_behind_it() {
