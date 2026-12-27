@@ -1019,7 +1019,10 @@ impl Element for Grid {
         let mask = |from: Point<Pixels>, to: Point<Pixels>| ContentMask {
             bounds: Bounds::from_corners(from, point(to.x.max(from.x), to.y.max(from.y))),
         };
-        let cells_mask = mask(origin, end);
+        // What is said in a row that is not read yet may be wider than all the columns.
+        let said_end = (origin.x + px(READING_WIDTH)).min(view.right());
+        let cells_mask = mask(origin, point(end.x.max(said_end), end.y));
+        let width = (end.x - origin.x).max(px(0.));
         let names_mask = mask(point(origin.x, origin.y - head), point(end.x, origin.y));
         let numbers_mask = mask(point(origin.x - gutter, origin.y), point(origin.x, end.y));
 
@@ -1031,10 +1034,7 @@ impl Element for Grid {
             ));
         }
         for row in rows.clone() {
-            lines.push(Bounds::new(
-                point(origin.x, y(row + 1) - px(1.)),
-                size(cells_mask.bounds.size.width, px(1.)),
-            ));
+            lines.push(Bounds::new(point(origin.x, y(row + 1) - px(1.)), size(width, px(1.))));
         }
 
         // Those a text of the rows in view may come to, and those in view.
