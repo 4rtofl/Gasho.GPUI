@@ -103,21 +103,61 @@ fn set(element: &Element, on_a_line: &mut bool) -> String {
                 Some(mark) => format!("{mark} "),
                 None => String::new(),
             };
-            let within: Vec<String> = (0..parts.len()).map(part).collect();
-            format!("{}{}{}", mark("open", "("), within.join(&between), mark("close", ")"))
+            let (open, close) = (mark("open", "("), mark("close", ")"));
+            let within = match parts[..] {
+                [only] if unboxed(only).name == "mtable" && !open.is_empty() && !close.is_empty() => {
+                    table(unboxed(only), true, on_a_line)
+                }
+                _ => (0..parts.len()).map(part).collect::<Vec<_>>().join(&between),
+            };
+            format!("{open}{within}{close}")
         }
-        "mtable" => {
-            *on_a_line = false;
-            let rows: Vec<String> = (parts.iter())
-                .map(|row| {
-                    let cells: Vec<String> = row.elements().map(|cell| set(cell, on_a_line)).collect();
-                    cells.join(", ")
-                })
-                .collect();
-            rows.join("; ")
-        }
+        "mtable" => table(element, false, on_a_line),
         _ => row(&parts, on_a_line),
     }
+}
+
+/// The rows of `table` after one another: those of a matrix, or of what is only set under each other, as equations are.
+fn table(table: &Element, is_matrix: bool, on_a_line: &mut bool) -> String {
+    *on_a_line = false;
+    let mut line = String::new();
+    for row in table.elements() {
+        let cells: Vec<String> = row.elements().map(|cell| set(cell, on_a_line)).collect();
+        let row = if is_matrix { cells.join(", ") } else { aligned(&cells) };
+        if row.is_empty() {
+            continue;
+        }
+        if !line.is_empty() {
+            let is_open = |c: char| matches!(c, ',' | ';' | '.') || is_infix_letter(c);
+            let goes_on = !is_matrix && line.ends_with(is_open);
+            line.push_str(if goes_on { " " } else { "; " });
+        }
+        line.push_str(&row);
+    }
+    line
+}
+
+/// The cells of a row that are only to stand under those of the others: apart, but around a sign.
+fn aligned(cells: &[String]) -> String {
+    let mut line = String::new();
+    for cell in cells.iter().map(|cell| cell.trim()).filter(|cell| !cell.is_empty()) {
+        let sign = cell.chars().next().filter(|c| is_infix_letter(*c));
+        if !line.is_empty() {
+            let is_near = sign.is_some() || line.ends_with(is_infix_letter);
+            line.push(if is_near { ' ' } else { '\u{2003}' });
+        }
+        // `= 1`, but `-1`.
+        let after = (sign.filter(|sign| !matches!(sign, '+' | '-' | '−' | '±' | '∓')))
+            .map(|sign| (sign, cell[sign.len_utf8()..].trim_start()))
+            .filter(|(_, after)| {
+                !after.is_empty() && !after.starts_with(|c: char| matches!(c, '=' | '^' | '_') || is_small(c))
+            });
+        match after {
+            Some((sign, after)) => line.push_str(&format!("{sign} {after}")),
+            None => line.push_str(cell),
+        }
+    }
+    line
 }
 
 /// Whether the length `length` is 0, in whatever it is said.
@@ -128,12 +168,37 @@ fn is_nothing(length: &str) -> bool {
 
 /// `parts` after one another, with room around the signs between them.
 fn row(parts: &[&Element], on_a_line: &mut bool) -> String {
-    let texts: Vec<String> = parts.iter().map(|part| set(part, on_a_line)).collect();
+    let is_bracket = |part: Option<&&Element>| part.is_some_and(|part| part.name == "mo" && is_fence(&part.text()));
+    let texts: Vec<String> = (parts.iter().enumerate())
+        .map(|(i, part)| {
+            let is_within = is_bracket(parts[..i].last()) && is_bracket(parts.get(i + 1));
+            let own = unboxed(part);
+            if is_within && own.name == "mtable" {
+                table(own, true, on_a_line)
+            } else {
+                set(part, on_a_line)
+            }
+        })
+        .collect();
+    // As that of a function, which a book has upright among letters that are not.
+    let is_name = |i: usize| {
+        let text = texts[i].as_str();
+        matches!(parts[i].name.as_str(), "mi" | "mo")
+            && text.chars().count() > 1
+            && text.starts_with(char::is_lowercase)
+            && text.chars().all(char::is_alphabetic)
+    };
+    let ends_one = |c: char| c.is_alphanumeric() || matches!(c, ')' | ']' | '}') || is_small(c);
     let mut line = String::new();
     for (i, (part, text)) in parts.iter().zip(&texts).enumerate() {
         let before = line.chars().next_back();
         let after = texts[i + 1..].iter().find_map(|text| text.chars().next());
-        let is_between = !matches!(before, None | Some(' ' | '(' | '[' | '{' | '|' | '√'));
+        let is_between = before.is_some_and(|c| !matches!(c, ' ' | '(' | '[' | '{' | '|' | '√') && !is_infix_letter(c));
+        if (is_name(i) && before.is_some_and(ends_one))
+            || (i > 0 && is_name(i - 1) && text.starts_with(char::is_alphanumeric))
+        {
+            line.push(' ');
+        }
         match text.as_str() {
             sign if part.name == "mo" && is_between && is_infix(sign) => line.push_str(&format!(" {sign} ")),
             "," | ";" if part.name == "mo" => line.push_str(&format!("{text} ")),
@@ -146,10 +211,9 @@ fn row(parts: &[&Element], on_a_line: &mut bool) -> String {
 /// `text`, as which `element` is set, between the letters `before` and `after`: a fraction or a root in brackets, where
 /// more would be read as under its line than is, as in `1/2x`. 2 and a third is `2 1/3`.
 fn beside_others(element: &Element, text: &str, before: Option<char>, after: Option<char>) -> String {
-    let is_sign = |c: char| is_infix(c.encode_utf8(&mut [0; 4]));
-    let goes_on_before = before.is_some_and(|c| !matches!(c, ' ' | '(' | '[' | '{' | '|' | ',') && !is_sign(c));
+    let goes_on_before = before.is_some_and(|c| !matches!(c, ' ' | '(' | '[' | '{' | '|' | ',') && !is_infix_letter(c));
     let goes_on_after =
-        after.is_some_and(|c| !matches!(c, ' ' | ')' | ']' | '}' | '|' | ',' | ';' | '.' | ':') && !is_sign(c));
+        after.is_some_and(|c| !matches!(c, ' ' | ')' | ']' | '}' | '|' | ',' | ';' | '.' | ':') && !is_infix_letter(c));
     let is_grouped = match unboxed(element).name.as_str() {
         "mfrac" => {
             let of_numbers = text.chars().all(|c| c.is_ascii_digit() || c == '/');
@@ -175,6 +239,22 @@ fn unboxed(element: &Element) -> &Element {
         ("mrow" | "mstyle" | "mpadded", Some(only), None) => unboxed(only),
         _ => element,
     }
+}
+
+/// Whether `text` is a bracket, or a line in the place of one.
+fn is_fence(text: &str) -> bool {
+    let mut letters = text.chars();
+    let is_one = |c: char| {
+        matches!(
+            c,
+            '(' | ')' | '[' | ']' | '{' | '}' | '|' | '‖' | '∥' | '⌈'..='⌋' | '⟨' | '⟩'
+        )
+    };
+    letters.next().is_some_and(is_one) && letters.next().is_none()
+}
+
+fn is_infix_letter(c: char) -> bool {
+    is_infix(c.encode_utf8(&mut [0; 4]))
 }
 
 fn is_infix(sign: &str) -> bool {

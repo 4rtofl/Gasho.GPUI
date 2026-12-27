@@ -182,7 +182,7 @@ pub(super) struct Heights {
     at: (usize, f32),
     /// The parts that were in view.
     shown: Range<usize>,
-    /// How far down the box was scrolled then.
+    /// How far down the box was left scrolled then.
     scrolled: f64,
     /// Whether the last part is to be at the bottom of the view as they are drawn next.
     ends: bool,
@@ -200,6 +200,9 @@ struct Placed {
     top: f32,
     /// How far down the box is scrolled then.
     scrolled: f64,
+    /// Whether it is to be put there. Not by less than it shows: the box goes as far as whole pixels of the screen do, a
+    /// little past the parts, and is left there.
+    moved: bool,
     /// Whether they are to be placed once more as the box rests.
     again: bool,
 }
@@ -381,6 +384,7 @@ impl Heights {
             self.laid = first;
         }
         let before = self.sum(0..first);
+        let was = scrolled;
         let scrolled = if anew || rests || first == 0 || scrolled < f64::from(high) {
             // Near the first, which is where the box starts.
             self.top = 0.;
@@ -394,11 +398,13 @@ impl Heights {
         };
         self.at = (first, -top / self.of[first].max(1.));
         self.shown = shown.clone();
-        self.scrolled = scrolled;
+        let moved = (scrolled - was).abs() > 0.5;
+        self.scrolled = if moved { scrolled } else { was };
         Placed {
             shown,
             top,
             scrolled,
+            moved,
             again: near && !rests,
         }
     }
@@ -672,12 +678,11 @@ impl Element for Column {
             element.prepaint_at(point(bounds.left(), view.top() + px(top)), window, cx);
             under = Some((part + 1, top + heights.of[*part]));
         }
-        let moved = (placed.scrolled - scrolled).abs() > 0.5;
-        if moved {
+        if placed.moved {
             (self.scroll).set_offset(point(offset.x, px(-placed.scrolled as f32)));
         }
         let revealed = self.reveal(&focus, &mut heights);
-        if moved
+        if placed.moved
             || revealed
             || placed.again
             || (heights.total(&fit) - f64::from(f32::from(bounds.size.height))).abs() > 1.
