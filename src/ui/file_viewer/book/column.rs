@@ -794,6 +794,40 @@ mod tests {
         }
     }
 
+    // Further than the view is high in a step, as two pages before the next frame are.
+    #[test]
+    fn a_step_down_into_a_part_goes_no_further_than_asked_and_not_back_out_of_it() {
+        for high in [3_000., 12_000.] {
+            let line = Extent::Text {
+                lines: 1.,
+                ems: 1.,
+                room: 8.,
+            };
+            // A table, say, told to be 6833px high.
+            let table = Extent::Text {
+                lines: 300.,
+                ems: 1.,
+                room: 8.,
+            };
+            let mut heights = Heights::new([vec![line; 10], vec![table], vec![line; 10]].concat());
+            let mut place = |scrolled| {
+                let placed = heights.place(
+                    fit(500.),
+                    scrolled,
+                    HIGH,
+                    none,
+                    |part| {
+                        if part == 10 { high } else { 30.75 }
+                    },
+                );
+                heights.place_of(10, &placed)
+            };
+            place(0.);
+            let top = place(400.);
+            assert!((-92.6..0.).contains(&top), "{high}: {top}");
+        }
+    }
+
     #[test]
     fn both_ends_are_come_to_whatever_the_parts_between_turn_out() {
         for high in [12., 90.] {

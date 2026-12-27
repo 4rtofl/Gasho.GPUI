@@ -2770,7 +2770,11 @@ mod window {
         });
         for (down, part, link) in [(60., 0, 1), (600., 2, 0)] {
             wheel(&root, cx, down);
-            click(&root, cx, "file-viewer-stage");
+            // Beside the text: a code that is pressed takes the focus itself.
+            let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
+            let beside = gpui::point(stage.left() + px(260.), stage.center().y);
+            cx.simulate_click(beside, Modifiers::none());
+            redraw(&root, cx);
             tab(&root, cx, false);
             let (start, end) = (format!("viewer:file-viewer-book-0-{part}-"), format!("-link-{link}"));
             let at = at(&root, cx);
@@ -2972,6 +2976,8 @@ mod window {
             book_of([&quotation, "<p>b</p>", "<p>c</p>"], &[])
         });
         cx.update(|_, cx| theme::draw_with(&BuiltinTheme::Light.values(), cx));
+        // Once it has faded in.
+        cx.executor().advance_clock(Duration::from_secs(1));
         redraw(&root, cx);
         let entry = cx.debug_bounds("file-viewer-book-entry 章 1").expect("it is in view");
         let boxes = painted_boxes(cx);
