@@ -156,7 +156,8 @@ impl Root {
         {
             return Some(shown.clone());
         }
-        let mut categories = session_list::categories(tree, live.machines.list.worktrees());
+        let ids = session_list::moved(&live.machines.list);
+        let mut categories = session_list::categories(tree, live.machines.list.worktrees(), &ids);
         for moved in &inputs.moves {
             let home = categories
                 .iter_mut()
@@ -170,7 +171,6 @@ impl Root {
         }
         // 「その他」 is there only for what is in it.
         categories.retain(|c| c.id != session_list::OTHER || !c.sessions.is_empty());
-        let ids = session_list::moved(&live.machines.list);
         let mut categories = session_list::arrange(categories, &inputs.prefs, inputs.held.as_deref(), &ids);
         for moved in &inputs.moves {
             if let Some(to) = categories.iter_mut().find(|c| c.id == moved.to) {
@@ -307,20 +307,31 @@ impl Root {
         }
     }
 
-    /// Asks the part for its tree: once more after the one on its way, if one is.
+    /// Asks the part for its tree: once more after the one on its way, if one is; and as the app is seen, while it is not.
     pub(super) fn ask_session_list(&mut self, cx: &mut Context<Self>) {
+        if self.plugins_unseen() {
+            return;
+        }
         let narrow = self.sidebar.narrow;
         let request_id = self.request_id();
+        let of = self.live_mut().and_then(|live| live.plugin_views.list.of.clone());
+        let Some(of) = of else { return };
+        let mut app = plugin_views::app_context(narrow, &of.settings);
+        if let Some(told) = self.plugin_told(&of.plugin) {
+            told.tell(&mut app);
+        }
         let Some(live) = self.live_mut() else { return };
         let list = &mut live.plugin_views.list;
-        let Some(of) = list.of.clone() else { return };
         let Some(n) = list.renders.ask() else { return };
         list.asked = Some((request_id.clone(), n));
         let sent = live.send(&ClientToHub::PluginViewContributions {
             request_id: request_id.clone(),
             plugin: of.plugin,
             place: PLACE.to_owned(),
-            app: plugin_views::app_context(narrow, &of.settings),
+            machine: None,
+            session_id: None,
+            worktree: None,
+            app,
         });
         if sent.is_err() {
             // Not connected: it is asked for as the connection comes.
@@ -337,8 +348,14 @@ impl Root {
         .detach();
     }
 
-    /// The request `request_id` was answered with the tree, or why there is none: whether it was the list's.
-    fn session_list_said(&mut self, request_id: &str, tree: Result<Value, String>, cx: &mut Context<Self>) -> bool {
+    /// The request `request_id` was answered with the tree and the revision of its parts, or why there is none: whether it
+    /// was the list's.
+    fn session_list_said(
+        &mut self,
+        request_id: &str,
+        tree: Result<(Value, u32), String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let Some(live) = self.live_mut() else { return false };
         let list = &mut live.plugin_views.list;
         let Some((_, n)) = list.asked.take_if(|(id, _)| id.as_str() == request_id) else {
@@ -349,7 +366,7 @@ impl Root {
             list.said = Some(Said {
                 plugin: of.plugin.clone(),
                 hash: of.hash.clone(),
-                tree: tree.and_then(|tree| gasho_gpui::plugin_tree::Tree::from_json(&tree)),
+                tree: tree.and_then(|(tree, revision)| gasho_gpui::plugin_tree::Tree::read(&tree, revision)),
             });
             list.times += 1;
         }
@@ -371,13 +388,13 @@ impl Root {
         match message {
             HubToClient::PluginViewTree {
                 request_id,
+                revision,
                 tree,
                 error,
-                ..
             } => {
                 let tree = match (tree, error) {
                     (_, Some(why)) => Err(why.clone()),
-                    (Some(tree), None) => Ok(tree.clone()),
+                    (Some(tree), None) => Ok((tree.clone(), revision.unwrap_or(1))),
                     (None, None) => Err(gasho_gpui::plugin_tree::BAD_TREE.into()),
                 };
                 self.session_list_said(request_id, tree, cx)
@@ -434,6 +451,7 @@ impl Root {
         }
         let request_id = self.request_id();
         self.sidebar.move_error = None;
+        self.plugin_event_from_here(&request_id, 0, None);
         let Some(live) = self.live_mut() else { return };
         let Some(plugin) = live.plugin_views.list.of.as_ref().map(|of| of.plugin.clone()) else {
             return;
@@ -442,6 +460,9 @@ impl Root {
             request_id: request_id.clone(),
             plugin,
             place: PLACE.to_owned(),
+            machine: None,
+            session_id: None,
+            worktree: None,
             event: on_drop.event(&session.session),
         });
         let moves = &mut live.plugin_views.list.moves;
@@ -475,6 +496,10 @@ impl Root {
         let Some(at) = (list.moves.iter()).position(|moved| moved.request_id == request_id && !moved.taken) else {
             return false;
         };
+        if said.is_err() {
+            live.plugin_views.origins.forget(request_id);
+        }
+        let list = &mut live.plugin_views.list;
         match said {
             Ok(actions) => {
                 list.moves[at].taken = true;
@@ -483,7 +508,12 @@ impl Root {
                     slot: PLACE.to_owned(),
                     ..ViewOpen::default()
                 };
-                self.do_on_screen(&ViewKey::new(&plugin, &from), &actions, cx);
+                if self.plugin_asks(&ViewKey::new(&plugin, &from), request_id, Some(0), &actions, cx) {
+                    self.tell_plugin_views(&plugin, None, cx);
+                }
+                if let Some(live) = self.live_mut() {
+                    live.plugin_views.origins.forget(request_id);
+                }
                 self.ask_session_list(cx);
             }
             Err(why) => {

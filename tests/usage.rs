@@ -201,11 +201,11 @@ fn resets_are_said_by_the_clock() {
 
     assert_eq!(
         short_reset_in(LimitKind::FiveHour, now + 120. * minute, now, JST),
-        "2:00 後"
+        "2h00m 後"
     );
     assert_eq!(
         short_reset_in(LimitKind::FiveHour, now + 133. * minute, now, JST),
-        "2:13 後"
+        "2h13m 後"
     );
     assert_eq!(short_reset_in(LimitKind::SevenDay, five_pm, now, JST), "17:00 まで");
     // 2026-11-29 17:00.

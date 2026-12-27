@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // An app part for the tests (tests/app_part.rs): its views try one thing the host allows or refuses, and say what came
-// of it, by their id (view-context.id).
+// of it, by their id (view-context.id). It is of plugin API 2.2 (ui_2.rs), or with the feature api-2-0 of 2.0 (ui_1.rs,
+// built with that WIT), as the plugins released for it are: the same views, drawn with the parts of either revision.
 //
 // - "ok": what it was opened with (slot, id, the selected text and the reply's), the app, and a button "call" (key
 //   "b1") and a button "hub" (key "b2").
@@ -14,26 +15,34 @@
 // - "spin": a render that never ends. "trap": a render that panics. "bad": a tree whose part names a node after it.
 //
 // Their handle: "call" calls the method "echo" of the daemon part on the working server of the param "machine" (or
-// "m1") and toasts its answer; "hub" calls the hub part's "echo"; "spin" never ends; "trap" panics; "fail" fails with a
+// "m1") and toasts its answer; "hub" calls the hub part's "echo"; "spin" never ends; "trap" panics; "huge" toasts 65 MB; "fail" fails with a
 // user error; "changed" toasts what lifecycle.changed was told; "sandbox" tries what the view "sandbox" shows and toasts
-// "tried"; anything else toasts "<action> <key> <value>".
+// "tried"; anything else toasts "<action> <key> <value>". What the views of 2.2 do besides, ui_2.rs says.
 use std::cell::RefCell;
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
 
+#[cfg(not(feature = "api-2-0"))]
 wit_bindgen::generate!({
     path: "wit",
     world: "gasho:plugin/app-plugin",
     generate_all,
 });
+#[cfg(feature = "api-2-0")]
+wit_bindgen::generate!({
+    path: "wit-2.0",
+    world: "gasho:plugin/app-plugin",
+    generate_all,
+});
 
-use exports::gasho::plugin::{lifecycle, ui};
-use gasho::plugin::parts::{
-    Align, Button, ButtonStyle, Direction, EventValue, FieldValue, Gap, Node, Part, Stack, Text, TextStyle, Tone, Tree,
-    UiEvent,
-};
-use gasho::plugin::types::{LogLevel, PluginError, Session, Worktree};
+#[cfg(feature = "api-2-0")]
+mod ui_1;
+#[cfg(not(feature = "api-2-0"))]
+mod ui_2;
+
+use exports::gasho::plugin::lifecycle;
+use gasho::plugin::types::{LogLevel, PluginError};
 use gasho::plugin::ui_types::{Screen, ViewContext};
 use gasho::plugin::{app_host, daemons, hub};
 
@@ -75,51 +84,24 @@ fn spin() -> u64 {
     }
 }
 
-fn text(t: &str) -> Node {
-    Node {
-        part: Part::Text(Text {
-            text: t.into(),
-            style: TextStyle::Normal,
-            tone: Tone::Neutral,
-            max_lines: None,
-            selectable: false,
-        }),
-        key: None,
-    }
+/// What a view draws, one a line under a column, whichever revision of the parts it is drawn with.
+enum Line {
+    Text(String),
+    Button {
+        label: &'static str,
+        action: &'static str,
+        key: &'static str,
+    },
 }
 
-fn button(label: &str, action: &str, key: &str) -> Node {
-    Node {
-        part: Part::Button(Button {
-            label: label.into(),
-            action: action.into(),
-            style: ButtonStyle::Primary,
-            icon: None,
-            disabled: false,
-            confirm: None,
-        }),
-        key: Some(key.into()),
-    }
+enum Drawing {
+    Lines(Vec<Line>),
+    /// A tree whose part names a node after it.
+    Bad,
 }
 
-fn column(children: Vec<u32>) -> Node {
-    Node {
-        part: Part::Stack(Stack {
-            direction: Direction::Column,
-            gap: Gap::Small,
-            align: Align::Stretch,
-            spread: false,
-            children,
-        }),
-        key: None,
-    }
-}
-
-/// A tree of texts, one a line, under a column.
-fn lines(lines: Vec<String>) -> Tree {
-    let mut nodes: Vec<Node> = lines.iter().map(|l| text(l)).collect();
-    nodes.push(column((0..lines.len() as u32).collect()));
-    Tree { nodes }
+fn texts(lines: Vec<String>) -> Drawing {
+    Drawing::Lines(lines.into_iter().map(Line::Text).collect())
 }
 
 fn sandbox(params: &[(String, String)]) -> Vec<String> {
@@ -196,74 +178,63 @@ fn info() -> Vec<String> {
 }
 
 struct View {
-    context: ViewContext,
-    params: Vec<(String, String)>,
+    #[cfg_attr(feature = "api-2-0", allow(dead_code))]
+    instance: String,
+    context: RefCell<ViewContext>,
     /// What came of handle's "sandbox".
     tried: RefCell<Option<Vec<String>>>,
 }
 
-fn value_text(v: &EventValue) -> String {
-    match v {
-        EventValue::None => "none".into(),
-        EventValue::Text(t) => t.clone(),
-        EventValue::Flag(f) => f.to_string(),
-        EventValue::Form(fields) => fields
-            .iter()
-            .map(|(k, v)| match v {
-                FieldValue::Text(t) => format!("{k}={t}"),
-                FieldValue::Flag(f) => format!("{k}={f}"),
-            })
-            .collect::<Vec<_>>()
-            .join("&"),
-        _ => "other".into(),
-    }
-}
-
-impl ui::GuestView for View {
-    fn new(_instance: String, context: ViewContext) -> Self {
-        let params = context.params();
+impl View {
+    fn opened(instance: String, context: ViewContext) -> Self {
         View {
-            context,
-            params,
+            instance,
+            context: RefCell::new(context),
             tried: RefCell::new(None),
         }
     }
 
-    fn render(&self) -> Tree {
-        let c = &self.context;
+    fn draws(&self) -> Drawing {
+        let c = self.context.borrow();
         match c.id().as_str() {
-            "sandbox" => lines(self.tried.borrow().clone().unwrap_or_else(|| vec!["not tried".into()])),
-            "info" => lines(info()),
+            "sandbox" => texts(self.tried.borrow().clone().unwrap_or_else(|| vec!["not tried".into()])),
+            "info" => texts(info()),
             "spin" => {
                 spin();
-                Tree { nodes: Vec::new() }
+                texts(Vec::new())
             }
             "trap" => panic!("probe: trap"),
-            "bad" => Tree {
-                nodes: vec![column(vec![1]), text("a")],
-            },
+            "bad" => Drawing::Bad,
             _ => {
                 let app = c.app();
-                let mut t = lines(vec![
+                let said = [
                     format!("slot {}", c.slot()),
                     format!("id {}", c.id()),
                     format!("selected {}", c.selected_text().unwrap_or_default()),
                     format!("reply {}", c.reply_text().unwrap_or_default()),
                     format!("app {} {} {}", app.kind(), app.revision(), app.narrow()),
-                ]);
-                let column_at = t.nodes.len() - 1;
-                t.nodes.insert(column_at, button("呼ぶ", "call", "b1"));
-                t.nodes.insert(column_at + 1, button("hub", "hub", "b2"));
-                let n = t.nodes.len() as u32;
-                t.nodes[n as usize - 1] = column((0..n - 1).collect());
-                t
+                ];
+                let mut lines: Vec<Line> = said.into_iter().map(Line::Text).collect();
+                lines.push(Line::Button {
+                    label: "呼ぶ",
+                    action: "call",
+                    key: "b1",
+                });
+                lines.push(Line::Button {
+                    label: "hub",
+                    action: "hub",
+                    key: "b2",
+                });
+                Drawing::Lines(lines)
             }
         }
     }
 
-    async fn handle(&self, event: UiEvent, screen: Screen) -> Result<(), PluginError> {
-        let param = |k: &str| self.params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
-        match event.action.as_str() {
+    /// Handles `action`, from the node of `key`, with `value` as text.
+    async fn does(&self, action: &str, key: Option<String>, value: String, screen: &Screen) -> Result<(), PluginError> {
+        let params = self.context.borrow().params();
+        let param = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+        match action {
             "call" => {
                 let machine = param("machine").unwrap_or_else(|| "m1".into());
                 let answer = daemons::call(machine, "echo".into(), json!({"from": "app"}).to_string()).await?;
@@ -277,31 +248,15 @@ impl ui::GuestView for View {
                 spin();
             }
             "trap" => panic!("probe: trap"),
+            "huge" => screen.toast(&"x".repeat(65 << 20)),
             "fail" => return Err(user("probe: handle failed")),
             "changed" => screen.toast(&Value::Array(CHANGED.lock().unwrap().clone()).to_string()),
             "sandbox" => {
-                *self.tried.borrow_mut() = Some(sandbox(&self.params));
+                *self.tried.borrow_mut() = Some(sandbox(&params));
                 screen.toast("tried");
             }
-            action => screen.toast(&format!(
-                "{action} {} {}",
-                event.key.unwrap_or_default(),
-                value_text(&event.value)
-            )),
+            action => screen.toast(&format!("{action} {} {value}", key.unwrap_or_default())),
         }
-        Ok(())
-    }
-}
-
-impl ui::Guest for Probe {
-    type View = View;
-
-    fn contributions(_place: String, _session: Option<Session>, _worktree: Option<Worktree>) -> Tree {
-        Tree { nodes: Vec::new() }
-    }
-
-    async fn contribution_event(_place: String, event: UiEvent, screen: Screen) -> Result<(), PluginError> {
-        screen.toast(&event.action);
         Ok(())
     }
 }
