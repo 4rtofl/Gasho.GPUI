@@ -301,14 +301,14 @@ fn what_a_view_closed_since_asks_leaves_the_person_where_they_are() {
 }
 
 /// 4rtofl/Gasho.Epic#1260: what a view asks for beside the session under a file closes the file that what it answers
-/// was done over, as the button of a notice is pressed; one opened since stays.
+/// was done over, as the button of a notice is pressed; one opened since stays, also in the place of that.
 #[test]
 fn what_a_view_asks_for_closes_the_file_it_was_asked_over_and_not_one_opened_since() {
     let session = json!({"type": "open-session", "machine": "m1", "sessionId": "s1"});
     let more = json!({"type": "open-panel", "panel": "more", "params": {}});
     for how in HOWS {
         for (open, beside) in [(&session, "panel"), (&more, "more")] {
-            for over in [true, false] {
+            for (before, since) in [(true, false), (false, true), (true, true)] {
                 let mut app = TestAppContext::single();
                 let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
                 let view_file = |cx: &mut VisualTestContext| {
@@ -324,16 +324,18 @@ fn what_a_view_asks_for_closes_the_file_it_was_asked_over_and_not_one_opened_sin
                 });
                 redraw(&root, cx);
                 let wire = next_of(&sent, "plugin.view.render");
-                if over {
+                if before {
                     view_file(cx);
                 }
                 let event = pressed(&root, &wire, how, &sent, cx);
-                if !over {
+                if since {
+                    root.update(cx, |root, cx| root.close_viewer(cx));
+                    redraw(&root, cx);
                     view_file(cx);
                 }
                 asks(&root, how, &event, json!([open]), cx);
-                let which = format!("{how:?} {open} over: {over}");
-                assert_eq!(cx.debug_bounds("file-viewer").is_none(), over, "{which}");
+                let which = format!("{how:?} {open} before: {before} since: {since}");
+                assert_eq!(cx.debug_bounds("file-viewer").is_some(), since, "{which}");
                 let beside = SidePanel::Plugin(plugin_at(beside, &[]));
                 assert_eq!(panel(&root, cx), beside, "{which}");
             }
