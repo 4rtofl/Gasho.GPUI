@@ -29,8 +29,9 @@ use super::super::icons::icon;
 use super::super::reactions::{self, Listed, Reactions, STACK_MAX};
 use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, NEUTRAL_100, NEUTRAL_400, NEUTRAL_500, RADIUS_2XL, RADIUS_MD, RADIUS_XL, SECONDARY,
-    SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_100, NEUTRAL_400, RADIUS_2XL, RADIUS_MD, RADIUS_XL,
+    SECONDARY, SIDEBAR_BG, SIDEBAR_BORDER, SKY_400, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, Shade, TwShadow, TwText, alpha,
+    border, rgb, shadow,
 };
 use super::super::{Live, Root, SidebarState, tooltip, touch};
 use super::{item_row, row_text, slot};
@@ -242,7 +243,7 @@ fn stack(list: &[Listed<'_>], reactions: &Reactions, cx: &Context<Root>) -> gpui
         })
         .colors(|c| {
             c.circle = SECONDARY().into();
-            c.text = MUTED_FG().into();
+            c.text = MUTED_ON_GRAY().into();
             c.border = SIDEBAR_BG().into();
             c.dot = rgb(SKY_400).into();
             c.more_hover_text = FOREGROUND().into();
@@ -254,14 +255,14 @@ fn stack(list: &[Listed<'_>], reactions: &Reactions, cx: &Context<Root>) -> gpui
             c.ring = gpui::transparent_black();
             c.lift_shadow = vec![
                 BoxShadow {
-                    color: hsla(0., 0., 0.898, 0.4),
+                    color: alpha(Shade::new(0xe5e5e5, 0x262626), 0x66).into(),
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(0.),
                     spread_radius: px(2.),
                     inset: false,
                 },
                 BoxShadow {
-                    color: hsla(0., 0., 0., 0.4),
+                    color: shadow(hsla(0., 0., 0., 0.4)),
                     offset: point(px(0.), px(20.)),
                     blur_radius: px(25.),
                     spread_radius: px(-5.),
@@ -316,7 +317,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
             .py(px(6.))
             .rounded(px(RADIUS_XL))
             .cursor_pointer()
-            .when(reactions.more_highlight == Some(at), |b| b.bg(SURFACE_RAISED()))
+            .when(reactions.more_highlight == Some(at), |b| b.bg(HIGHLIGHT()))
             .on_mouse_move(cx.listener(move |this, _: &gpui::MouseMoveEvent, _, cx| {
                 if this.reactions.more_highlight != Some(at) {
                     this.reactions.more_highlight = Some(at);
@@ -344,7 +345,7 @@ fn menu(rest: &[Listed<'_>], reactions: &Reactions, offset: i64, cx: &Context<Ro
                             .truncate()
                             .tw_text_xs()
                             .tabular_nums()
-                            .text_color(NEUTRAL_500())
+                            .text_color(SUBTLE_ON_GRAY())
                             .child(note),
                     ),
             )
@@ -448,7 +449,7 @@ pub(in crate::ui) fn row_glyph(text: &str, emoji: bool, dim: bool) -> gpui::Div 
         .justify_center()
         .rounded_full()
         .font_weight(FontWeight::MEDIUM)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .line_height(gpui::relative(1.))
         .when(emoji, |b| b.text_size(px(15.)))
         .when(!emoji, |b| b.text_size(px(10.)).bg(SECONDARY()))

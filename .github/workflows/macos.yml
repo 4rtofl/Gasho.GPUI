@@ -8,8 +8,8 @@
 #
 # Not pull requests: macOS runners are few, and a pull request waited hours for one (4rtofl/Gasho.Epic#1549). It is a
 # workflow of its own, not a job of ci.yml: a job skipped on a pull request would count as a success there, and its
-# concurrency must not touch the jobs on Linux and Windows. A release looks at its result (macos-gate.yml), by the name
-# of its check, `macOS / darwin-arm64` (scripts/macos-ci.ts).
+# concurrency must not touch the jobs on Linux and Windows. A release looks at its result, by the name of its check,
+# `macOS / darwin-arm64` (scripts/macos-ci.ts).
 #
 # Of a branch, one run is under way or waits for a runner, and only the newest of the later ones waits behind it. The
 # first is never cancelled, not even while it waits: the newer one would wait from the end of the line again, and none

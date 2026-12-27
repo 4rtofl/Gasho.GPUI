@@ -10,7 +10,8 @@ use gasho_gpui::plugin::PartKind;
 use gasho_gpui::state::SessionInfo;
 use gasho_gpui::ws;
 use gpui::{
-    Bounds, EntityInputHandler, Focusable, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, size,
+    Bounds, EntityInputHandler, Focusable, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use serde_json::json;
 
@@ -18,12 +19,60 @@ use super::super::detail::layer_tests::Written;
 use super::super::parts::{Place, drawn};
 use super::super::sidebar::heading::tests::connect_to;
 use super::super::tab_stops::session_tests::{at, redraw, session, tab};
+use super::super::test_hub::{Reply, Server};
 use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
+use super::part_tests::{click, shows};
 use super::*;
 
-const KINDS: [&str; 4] = [
+/// What the plugins ask of the screen since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
+mod asks;
+/// What the person did in a view as its part goes and comes back (4rtofl/Gasho.GPUI#861).
+mod back;
+/// What closes the bubble over the text picked (4rtofl/Gasho.GPUI#852).
+mod bubble;
+/// What a plugin does by a session since plugin API 2.2, and the images its host gave (4rtofl/Gasho.GPUI#861).
+mod deeds;
+/// The ends of the latest reply's card and of the conversation (4rtofl/Gasho.GPUI#844).
+mod ends;
+/// The views as high as their places, and the margins of a full page (4rtofl/Gasho.GPUI#852).
+mod fills;
+/// The views on a device used by touch (4rtofl/Gasho.GPUI#852).
+mod fingers;
+/// The header of a view's tree since plugin API 2.2 (4rtofl/Gasho.GPUI#852).
+mod heads;
+/// What the places of the views know of the screen for them (4rtofl/Gasho.GPUI#852).
+mod here;
+/// The views drawn by an app part (4rtofl/Gasho.GPUI#853).
+mod in_app;
+/// The keys of the buttons, beside a conversation (4rtofl/Gasho.GPUI#853).
+mod keys;
+/// Going elsewhere from the view of a plugin's settings (4rtofl/Gasho.GPUI#852).
+mod leaving;
+/// How a view goes on while it shows (4rtofl/Gasho.GPUI#861).
+mod life;
+/// The sidebar's sessions in a plugin's categories (4rtofl/Gasho.GPUI#845).
+mod list;
+/// The pages, the panels beside them and the settings (4rtofl/Gasho.GPUI#843).
+mod pages;
+/// The panels beside a session and the tabs of a worktree (4rtofl/Gasho.GPUI#842).
+mod panels;
+/// The places of plugin API 2.2 (4rtofl/Gasho.GPUI#852).
+mod places;
+/// What the agent asks while a view is typed in (4rtofl/Gasho.GPUI#853).
+mod questions;
+/// What opens in the view of a plugin's settings, in the plugin's detail (4rtofl/Gasho.GPUI#851).
+mod settings;
+/// The keys of the terminals in the views (4rtofl/Gasho.GPUI#853).
+mod shells;
+/// The tiles of the home (4rtofl/Gasho.GPUI#844).
+mod tiles;
+/// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
+mod told;
+
+const KINDS: [&str; 5] = [
     "plugin.view.render",
+    "plugin.view.contributions",
     "plugin.view.event",
     "plugin.view.close",
     "session.interrupt",
@@ -42,7 +91,9 @@ fn on_m1() -> Value {
 
 /// A window on the session s1, at work, of the working server m1, with the plugins p and q; and what is sent to
 /// gasho-hub of [`KINDS`].
-fn window(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
+pub(super) fn window(
+    app: &mut TestAppContext,
+) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
     let entries = json!([{"uuid": "u1", "role": "user", "blocks": [{"type": "text", "text": "こんにちは"}]},
         {"uuid": "a1", "role": "assistant", "blocks": [{"type": "text", "text": "合掌です。"}]}]);
     let (root, cx) = session(app, true, entries, json!([]));
@@ -76,7 +127,7 @@ fn of_s1() -> ViewOpen {
 }
 
 /// The view of `plugin`, opened for the session s1.
-fn opened(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+pub(super) fn opened(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let view = root.update(cx, |root, cx| {
         let item = item(root, plugin);
         root.open_plugin_view(&item, of_s1(), cx).unwrap()
@@ -85,11 +136,40 @@ fn opened(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Enti
     view
 }
 
+/// The part of the plugin p on m1 runs, or no longer does.
+pub(super) fn part_runs(root: &Entity<Root>, runs: bool, cx: &mut VisualTestContext) {
+    root.update(cx, |root, cx| {
+        let daemon = if runs {
+            on_m1()
+        } else {
+            json!({"m1": {"state": "failed", "error": "落ちました", "wasm": true}})
+        };
+        let live = root.live_mut().unwrap();
+        live.machines.plugins = serde_json::from_value(json!([a_plugin("p", daemon), a_plugin("q", on_m1())])).unwrap();
+        root.plugin_views_changed(cx);
+    });
+    cx.run_until_parked();
+}
+
 /// The bubble opened on the view of `plugin`, as its item of the menu of the text picked is pressed.
-fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+pub(super) fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+    in_bubble_as(root, plugin, of_s1(), cx)
+}
+
+/// A view of the settings of `plugin`. Its place in the plugin's detail comes with the pages of plugins
+/// (4rtofl/Gasho.GPUI#843): the bubble draws it here, over that.
+pub(super) fn settings_of(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> Entity<PluginView> {
+    let open = ViewOpen {
+        slot: "settings".into(),
+        ..of_s1()
+    };
+    in_bubble_as(root, plugin, open, cx)
+}
+
+fn in_bubble_as(root: &Entity<Root>, plugin: &str, open: ViewOpen, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let view = root.update(cx, |root, cx| {
         let item = item(root, plugin);
-        root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
+        root.show_menu(vec![item], open, point(px(500.), px(200.)), cx);
         root.open_bubble_item(0, cx);
         let live = root.live_mut().unwrap();
         let instance = live.plugin_views.bubble.view().unwrap().to_owned();
@@ -100,7 +180,7 @@ fn in_bubble(root: &Entity<Root>, plugin: &str, cx: &mut VisualTestContext) -> E
 }
 
 /// What gasho-hub says, taken; and all of it drawn.
-fn says(root: &Entity<Root>, message: Value, cx: &mut VisualTestContext) {
+pub(super) fn says(root: &Entity<Root>, message: Value, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| root.ws_event(hub_event(message), cx));
     cx.run_until_parked();
 }
@@ -124,9 +204,10 @@ fn tree(text: &str, more: &[Value]) -> Value {
     json!({"nodes": nodes})
 }
 
-fn button(label: &str, action: &str) -> Value {
+/// A button of both revisions of the parts: the first names its action, the second what a press does.
+pub(super) fn button(label: &str, action: &str) -> Value {
     json!({"key": action, "part": {"tag": "button", "val": {"label": label, "style": "primary", "icon": null,
-        "disabled": false, "action": action, "confirm": null}}})
+        "disabled": false, "action": action, "press": {"tag": "action", "val": action}, "confirm": null}}})
 }
 
 fn field(name: &str) -> Value {
@@ -135,31 +216,46 @@ fn field(name: &str) -> Value {
 }
 
 /// Answers the render `wire` asked for with `tree`.
-fn draws(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
+#[track_caller]
+pub(super) fn draws(root: &Entity<Root>, wire: &Value, tree: Value, cx: &mut VisualTestContext) {
     assert_eq!(wire["type"], "plugin.view.render", "{wire}");
-    let message = json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": 1, "tree": tree});
+    // Only a tree of revision 2 says whether it fills its place.
+    let revision = if tree.get("fill").is_some() { 2 } else { 1 };
+    let message =
+        json!({"type": "plugin.view.tree", "requestId": wire["requestId"], "revision": revision, "tree": tree});
     says(root, message, cx);
 }
 
-fn invalidate(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+pub(super) fn invalidate(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
     let (plugin, instance) = view.read_with(cx, |view, _| (view.key.plugin.clone(), view.instance.clone()));
     let message = json!({"type": "plugin.view.invalidate", "machine": "m1", "plugin": plugin, "instance": instance});
     says(root, message, cx);
 }
 
 /// Where the control `what` of the node of `view` with the key `key` is.
-fn control(view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
-    cx.update(|_, cx| view.read(cx).stops.stop(format!("{what}-k:{key}"), cx).bounds())
+#[track_caller]
+pub(super) fn control(view: &Entity<PluginView>, what: &str, key: &str, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    let kept = kept_by(view, key, cx);
+    cx.update(|_, cx| view.read(cx).stops.stop(format!("{what}-{kept}"), cx).bounds())
 }
 
-fn bubble_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+/// What the node of `view` with the key `key` is kept by ([`gasho_gpui::plugin_tree::Tree::state_key`]).
+pub(super) fn kept_by(view: &Entity<PluginView>, key: &str, cx: &mut VisualTestContext) -> String {
+    view.read_with(cx, |view, _| {
+        let tree = view.tree.as_ref().expect("it shows a tree");
+        let id = (tree.nodes.iter()).position(|node| node.key.as_deref() == Some(key));
+        tree.state_key(id.expect("a node has the key")).to_owned()
+    })
+}
+
+pub(super) fn bubble_open(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
     root.update(cx, |root, _| {
         root.live_mut().unwrap().plugin_views.bubble.view().is_some()
     })
 }
 
 /// The window's text, written down.
-fn written() -> (Arc<Written>, TestAppContext) {
+pub(super) fn written() -> (Arc<Written>, TestAppContext) {
     let written = Arc::new(Written::default());
     let app = TestAppContext::build_with_text_system(gpui::TestDispatcher::new(0), None, written.clone());
     (written, app)
@@ -207,8 +303,13 @@ fn a_view_drawn_again_draws_neither_another_nor_the_conversation() {
 }
 
 /// Keeps room for `view` beside the bubble, as its place in [`Root`]'s drawing does ([`room`]).
-fn place(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
-    let bounds = Bounds::new(point(px(900.), px(100.)), size(px(300.), px(300.)));
+pub(super) fn place(root: &Entity<Root>, view: &Entity<PluginView>, cx: &mut VisualTestContext) {
+    place_wide(root, view, 300., cx);
+}
+
+/// [`place`], `width` px wide.
+pub(super) fn place_wide(root: &Entity<Root>, view: &Entity<PluginView>, width: f32, cx: &mut VisualTestContext) {
+    let bounds = Bounds::new(point(px(1200. - width), px(100.)), size(px(width), px(600.)));
     view.read_with(cx, |view, _| view.room.put(Place { bounds, mask: bounds }));
     root.update(cx, |root, cx| root.redraw_plugin_layer(cx));
     cx.run_until_parked();
@@ -355,7 +456,7 @@ fn a_view_its_app_part_could_not_draw_stays_with_its_daemon_part(app: &mut TestA
             let sources = vec![Source::App, Source::Daemon("m1".into())];
             view.part_changed(ViewParts::new(sources), None, cx);
             view.tries.files(Some("h1".into()));
-            view.ask(false).unwrap()
+            view.ask(false, String::new()).unwrap()
         });
         root.plugin_tree_said(&instance, n, Err("動かせません".into()), cx);
     });
@@ -371,9 +472,9 @@ fn a_view_its_app_part_could_not_draw_stays_with_its_daemon_part(app: &mut TestA
         cx.run_until_parked();
     };
     connect(false, cx);
-    let (drawn_by, why) = view.read_with(cx, |view, _| (view.parts.current().cloned(), view.trouble.clone()));
-    assert_eq!(drawn_by, None, "not the app part: {why:?}");
-    assert!(why.is_some_and(|why| why.contains("box")));
+    let (drawn_by, away) = view.read_with(cx, |view, _| (view.parts.current().cloned(), view.away));
+    assert_eq!(drawn_by, None, "not the app part");
+    assert!(away, "its tree stays until then");
     connect(true, cx);
     let again = std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.render");
     let again = again.expect("its daemon part is asked again");
@@ -652,6 +753,142 @@ fn the_bubble_closes_as_the_viewer_opens(app: &mut TestAppContext) {
     assert_eq!(sent().unwrap()["type"], "plugin.view.close");
 }
 
+/// 4rtofl/Gasho.Epic#1260: the Viewer opens by itself once gasho-hub has told of a file the panel cannot show, by when
+/// the person may be at a plugin's view: neither closed with what is in it, nor left without the keys. What was open
+/// before the file was pressed, with nothing written in it, gives way to the Viewer.
+#[gpui::test]
+fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContext) {
+    fn pressed(root: &mut Root, hub: &Server, cx: &mut Context<Root>) {
+        root.live_mut().unwrap().connected.server = hub.url.clone();
+        root.open_file("a.zip".into(), cx);
+        let file = json!({"path": "a.zip", "size": 2, "mtime": 1, "binary": true, "writable": true});
+        root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+    }
+    // Too large to be read, which the Viewer says at once.
+    let hub = Server::start(|_| Reply::json(200, "").header("content-length", "62914560"));
+    let (root, cx, sent) = window(app);
+    root.update(cx, |root, cx| {
+        let item = item(root, "p");
+        root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
+        pressed(root, &hub, cx);
+    });
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("file-viewer").is_some());
+    let menu_open = root.update(cx, |root, cx| {
+        root.close_panel(cx);
+        root.close_viewer(cx);
+        root.close_bubble(cx)
+    });
+    assert!(!menu_open);
+    redraw(&root, cx);
+
+    let view = in_bubble(&root, "p", cx);
+    draws(&root, &sent().unwrap(), tree("p", &[field("f")]), cx);
+    let input = view.read_with(cx, |view, _| view.fields()[0].clone());
+    for written in [true, false] {
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                if written {
+                    input.replace_text_in_range(None, "書きかけ", window, cx);
+                } else {
+                    input.set_text("", cx);
+                }
+            });
+        });
+        cx.run_until_parked();
+        root.update(cx, |root, cx| pressed(root, &hub, cx));
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("file-viewer").is_some(), !written, "written: {written}");
+        assert_eq!(bubble_open(&root, cx), written, "written: {written}");
+        root.update(cx, |root, cx| {
+            root.close_panel(cx);
+            root.close_viewer(cx);
+        });
+        redraw(&root, cx);
+    }
+
+    let view = opened(&root, "q", cx);
+    let wire = std::iter::from_fn(&sent).last().unwrap();
+    draws(&root, &wire, tree("q", &[field("f")]), cx);
+    place(&root, &view, cx);
+    for typed in [true, false] {
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.close_panel(cx);
+                pressed(root, &hub, cx);
+                if typed {
+                    let input = view.read(cx).fields()[0].clone();
+                    input.update(cx, |input, cx| {
+                        input.replace_text_in_range(None, "書きかけ", window, cx)
+                    });
+                }
+            });
+        });
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("file-viewer").is_none(), typed, "typed: {typed}");
+    }
+}
+
+/// 4rtofl/Gasho.Epic#1260: Esc closes the Viewer, and kept down, as it is easily, stops nothing under it. macOS and X11
+/// have it told of as pressed again and again.
+#[gpui::test]
+fn the_esc_that_closes_the_viewer_does_not_interrupt_the_agent_until_it_is_let_go_of(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let input = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+    cx.update(|window, cx| {
+        window.activate_window();
+        window.focus(&input, cx);
+    });
+    redraw(&root, cx);
+    let view = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            root.live_mut().unwrap().detail.as_mut().unwrap().interrupting = None;
+            // Too large to be read, which no gasho-hub is asked for.
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+        });
+        cx.run_until_parked();
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("file-viewer").is_some());
+    };
+    view(cx);
+    let escape = || Keystroke::parse("escape").unwrap();
+    let down = |cx: &mut VisualTestContext, is_held| {
+        cx.simulate_event(KeyDownEvent {
+            keystroke: escape(),
+            is_held,
+            prefer_character_input: false,
+        });
+        redraw(&root, cx);
+    };
+    down(cx, false);
+    assert!(cx.debug_bounds("file-viewer").is_none());
+    assert_eq!(at(&root, cx), format!("input {INPUT}"));
+    for is_held in [true, false] {
+        down(cx, is_held);
+        assert_eq!(sent(), None, "held: {is_held}");
+    }
+    cx.simulate_event(KeyUpEvent { keystroke: escape() });
+    down(cx, false);
+    assert_eq!(sent().unwrap()["type"], "session.interrupt");
+
+    // macOS does not tell of a key let go of while ⌘ is down.
+    for next in ["escape", "cmd-escape"] {
+        view(cx);
+        cx.simulate_keystrokes("cmd-escape");
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("file-viewer").is_none());
+        cx.simulate_keystrokes(next);
+        redraw(&root, cx);
+        assert_eq!(sent().unwrap()["type"], "session.interrupt", "{next}");
+    }
+    view(cx);
+    down(cx, false);
+    cx.simulate_modifiers_change(Modifiers::command());
+    cx.simulate_modifiers_change(Modifiers::none());
+    down(cx, false);
+    assert_eq!(sent().unwrap()["type"], "session.interrupt", "let go of under ⌘");
+}
+
 /// 4rtofl/Gasho.GPUI#846 (10): the bubble of a session closes as another is gone to.
 #[gpui::test]
 fn the_bubble_closes_as_another_session_is_gone_to(app: &mut TestAppContext) {
@@ -681,7 +918,7 @@ fn the_bubble_closes_as_another_session_is_gone_to(app: &mut TestAppContext) {
     cx.run_until_parked();
     in_bubble(&root, "p", cx);
     assert!(bubble_open(&root, cx));
-    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    root.update(cx, |root, cx| root.go(Route::Home, cx));
     cx.run_until_parked();
     assert!(!bubble_open(&root, cx));
 }
@@ -719,7 +956,7 @@ fn a_handler_s_toast_shows_for_a_while() {
     let view = in_bubble(&root, "p", cx);
     draws(&root, &sent().unwrap(), tree("p", &[button("押す", "go")]), cx);
     let event = json!({"action": "go", "key": null, "value": {"tag": "none"}});
-    view.update(cx, |view, cx| view.press(event, cx));
+    view.update(cx, |view, cx| view.press("go", event, cx));
     let wire = sent().unwrap();
     written.clear();
     says(
@@ -753,18 +990,12 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
     draws(&root, &sent().unwrap(), tree("p", &[]), cx);
     let event = json!({"action": "remove", "key": "b1", "value": {"tag": "none"}});
     let ask = |label: &str, cx: &mut VisualTestContext| {
+        let shown = json!({"key": "b1", "part": {"tag": "button", "val": {"label": label, "style": "danger", "icon": null,
+            "disabled": false, "action": "remove", "confirm": "本当に消しますか？\n元には戻せません。"}}});
+        shows(&root, &view, &sent, tree("p", &[shown]), cx);
         // Before: gpui draws the window as the update ends, and reuses the lines of the frame before after that.
         written.clear();
-        view.update(cx, |view, cx| {
-            cx.emit(Said::Ask(PluginButtonAsk {
-                instance: view.instance.clone(),
-                text: "本当に消しますか？\n元には戻せません。".into(),
-                label: label.to_owned(),
-                danger: true,
-                event: event.clone(),
-            }));
-        });
-        redraw(&root, cx);
+        click(&root, control(&view, "button", "b1", cx), cx);
         assert!(
             root.update(cx, |root, _| matches!(
                 root.live_mut().unwrap().dialog,
@@ -791,6 +1022,13 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
         assert!(written.drew(drawn), "{drawn}, of a button with no label");
     }
     root.update(cx, |root, cx| root.plugin_button_yes(cx));
+    assert_eq!(
+        sent(),
+        None,
+        "a yes that comes with the question is of what was there before"
+    );
+    cx.executor().advance_clock(Duration::from_millis(500));
+    root.update(cx, |root, cx| root.plugin_button_yes(cx));
     assert!(
         root.update(cx, |root, _| root.live_mut().unwrap().dialog.is_none()),
         "the dialog closes"
@@ -804,9 +1042,10 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
         json!({"type": "plugin.view.result", "requestId": wire["requestId"], "screen": []}),
         cx,
     );
-    assert_eq!(sent().unwrap()["type"], "plugin.view.render");
+    draws(&root, &sent().unwrap(), tree("p", &[]), cx);
 
     ask("消す", cx);
+    cx.executor().advance_clock(Duration::from_millis(500));
     root.update(cx, |root, cx| {
         root.close_bubble(cx);
         root.plugin_button_yes(cx);
@@ -815,8 +1054,8 @@ fn a_button_s_event_is_sent_once_the_person_says_yes_to_its_confirm() {
     assert_eq!(sent(), None, "not to a view that is gone");
 }
 
-/// What is written in any of the views open is seen, for the app not to end over it: in a field that went from its view
-/// and came back too.
+/// What is written in any of the views open is seen, for the app not to end over it. It goes with its field
+/// (`ViewState::follow`), which comes back as its part has it.
 #[gpui::test]
 fn what_is_written_in_any_of_the_views_is_seen(app: &mut TestAppContext) {
     let (root, cx, sent) = window(app);
@@ -828,21 +1067,26 @@ fn what_is_written_in_any_of_the_views_is_seen(app: &mut TestAppContext) {
     let written =
         |cx: &mut VisualTestContext| root.update(cx, |root, cx| root.live_mut().unwrap().plugin_views.written(cx));
     assert!(!written(cx));
-    let input = views[1].read_with(cx, |view, _| view.fields()[0].clone());
-    // Typed, which the view hears of, as it does not of a text set.
-    cx.update(|window, cx| {
-        input.update(cx, |input, cx| {
-            input.replace_text_in_range(None, "書きかけ", window, cx)
+    let write = |cx: &mut VisualTestContext| {
+        let input = views[1].read_with(cx, |view, _| view.fields()[0].clone());
+        // Typed, which the view hears of, as it does not of a text set.
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, "書きかけ", window, cx)
+            });
         });
-    });
-    cx.run_until_parked();
+        cx.run_until_parked();
+    };
+    write(cx);
     assert!(written(cx));
 
     for fields in [Vec::new(), vec![field("f")]] {
         invalidate(&root, &views[1], cx);
         draws(&root, &sent().unwrap(), tree("q", &fields), cx);
     }
-    assert!(written(cx), "the field came back with it");
+    assert!(!written(cx), "it went with its field");
+    write(cx);
+    assert!(written(cx));
     let instance = views[1].read_with(cx, |view, _| view.instance.clone());
     root.update(cx, |root, cx| root.close_plugin_view(&instance, cx));
     assert!(!written(cx), "the view is closed");
@@ -864,21 +1108,25 @@ impl Root {
                 };
                 let open = ViewOpen::default();
                 let key = ViewKey::new("p", &open);
-                let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, cx));
+                let app = (self.agent.clone(), cx.weak_entity());
+                let view = cx.new(|cx| PluginView::new(INSTANCE.into(), key, "P".into(), item, open, app, cx));
                 let said = cx.subscribe(&view, Self::plugin_view_said);
+                let heads = cx.observe(&view, |_, _, _| {});
                 let held = Held {
                     view: view.clone(),
                     fields: Vec::new(),
+                    embeds: embeds::Held::default(),
                     _said: said,
+                    _heads: heads,
                 };
                 self.live_mut().unwrap().plugin_views.open.insert(INSTANCE.into(), held);
                 view
             }
         };
         let n = view
-            .update(cx, |view, _| view.ask(false))
+            .update(cx, |view, _| view.ask(false, String::new()))
             .expect("no render on its way");
-        self.plugin_tree_said(INSTANCE, n, Ok(tree), cx);
+        self.plugin_tree_said(INSTANCE, n, Ok((tree, 1)), cx);
     }
 
     /// The input of the field `key` of the view [`Self::show_view_for_test`] opened.
