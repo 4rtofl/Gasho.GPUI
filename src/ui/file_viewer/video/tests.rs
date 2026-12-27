@@ -1325,6 +1325,9 @@ fn a_window_that_turns_slowly_ends_as_it_was_asked_to_be_last() {
         assert!(window.full && window.moves == 0);
         window.turn();
         assert_eq!(window.looked(&mut way, true, 30), Step::PutBack, "after {unwanted}");
+        // It is back, and goes there again for another.
+        assert_eq!(way.next(window.full, false), Step::End);
+        assert_eq!(way.next(window.full, true), Step::Turn);
     }
     // It takes no notice of the first time it is asked to go there.
     let (mut window, mut way) = there();
@@ -2163,6 +2166,39 @@ mod window {
         assert!((after - before).abs() < px(2.), "{before:?}, then {after:?}");
     }
 
+    // Two sent at once, the second of which turns out not to be played.
+    #[test]
+    fn a_video_stays_where_it_is_looked_at_as_the_one_under_it_takes_less_room() {
+        let away = Arc::new(AtomicBool::new(false));
+        let hub = webms_but_a(away.clone());
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        among_messages(&root, cx, "/repo/b.webm", 0);
+        let scroll = root.update(cx, |root, cx| {
+            let detail = root.detail_mut().expect("the session is open");
+            let files = ["b", "a"].map(|name| json!({"path": format!("/repo/{name}.webm"), "kind": "video"}));
+            let call = json!({"type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": files}});
+            let entry = json!({"uuid": "v", "role": "assistant", "blocks": [call]});
+            detail.transcript.entries[0] = serde_json::from_value(entry).expect("an entry");
+            detail.transcript.revision += 1;
+            let scroll = detail.scroll.clone();
+            root.fetch_media(cx);
+            scroll
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "sent-video 0:03") && !drawn(cx, "sent-file-chip"));
+        // The top of the first is out of sight.
+        scrolled(&root, cx, 100.);
+        let under = || scroll.bounds_for_item(2).expect("a message").top();
+        let before = under();
+        away.store(true, Ordering::Relaxed);
+        comes(&root, cx, "w", "/repo/a.webm");
+        redraw(&root, cx);
+        assert!(drawn(cx, "sent-file-chip") && under() < before - px(200.));
+        let offset = scroll.offset().y;
+        assert!((offset + px(100.)).abs() < px(2.), "{offset:?}");
+    }
+
     #[test]
     fn a_conversation_scrolled_while_the_working_server_is_away_stays_there_as_it_comes_back() {
         let hub = webm();
@@ -2295,15 +2331,20 @@ mod window {
     // above the video.
     #[test]
     fn the_conversation_glides_on_as_a_video_in_it_takes_less_room() {
-        for (place, message) in [(0, None), (10, Some(4))] {
+        // Near its start, there is less over what is seen of it than the video leaves.
+        for (place, message, from) in [(0, None, 1500.), (0, None, 100.), (10, Some(4), 1500.)] {
             let hub = hub("a.mp4", vec![1; 100], 100);
             let mut app = TestAppContext::single();
             let (root, cx) = window(&mut app, &hub, no_text);
             among_messages(&root, cx, "/repo/a.mp4", place);
-            scrolled(&root, cx, 1500.);
+            scrolled(&root, cx, from);
             assert!(to_end(&root, cx) > 300.);
             root.update(cx, |root, cx| root.fetch_media(cx));
             assert!(drawn(cx, "sent-video"));
+            root.update(cx, |root, _| {
+                let scroll = &root.detail_mut().expect("the session is open").scroll;
+                scroll.set_offset(point(px(0.), px(-from)));
+            });
             let glide = |cx: &mut VisualTestContext, reduced: bool| {
                 root.update(cx, |root, cx| {
                     let now = cx.background_executor().now();
@@ -2323,8 +2364,46 @@ mod window {
             // At once, it is where it is to be.
             glide(cx, true);
             let there = to_end(&root, cx);
-            assert!((glided - there).abs() < 2., "{message:?}: {glided}, not {there}");
+            assert!(
+                (glided - there).abs() < 2.,
+                "{message:?} from {from}: {glided}, not {there}"
+            );
         }
+    }
+
+    // The message is near the end, which goes further down.
+    #[test]
+    fn the_conversation_glides_to_a_message_sent_as_a_video_under_it_takes_more_room() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        among_messages(&root, cx, "/repo/a.webm", 79);
+        let scroll = root.update(cx, |root, cx| {
+            root.fetch_media(cx);
+            root.detail_mut().expect("the session is open").scroll.clone()
+        });
+        redraw(&root, cx);
+        connects(&root, cx, false);
+        let glide = |cx: &mut VisualTestContext, reduced: bool| {
+            scrolled(&root, cx, 500.);
+            root.update(cx, |root, cx| {
+                let now = cx.background_executor().now();
+                let detail = root.detail_mut().expect("the session is open");
+                detail.scroll_to_sent(77, now, reduced);
+            });
+            redraw(&root, cx);
+        };
+        // At once, it is where it is to be.
+        glide(cx, true);
+        let there = scroll.offset().y;
+        assert!(there < px(-1000.) && to_end(&root, cx) < 100.);
+        glide(cx, false);
+        connects(&root, cx, true);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        redraw(&root, cx);
+        let glided = scroll.offset().y;
+        assert!((glided - there).abs() < px(2.), "{glided:?}, not {there:?}");
+        assert!(to_end(&root, cx) > 100.);
     }
 
     // Another is being read as it is connected again.
@@ -2686,6 +2765,70 @@ mod window {
         cx.executor().advance_clock(Duration::from_secs(10));
         redraw(&root, cx);
         assert!(full(cx) && drawn(cx, "file-viewer-full"));
+    }
+
+    // The window is larger meanwhile, and shows more of the conversation.
+    #[test]
+    fn a_conversation_stays_where_it_is_read_behind_a_video_on_the_whole_screen() {
+        DEVICE.set(Some(device));
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        among_messages(&root, cx, "/repo/a.webm", 40);
+        let scroll = root.update(cx, |root, _| {
+            root.detail_mut().expect("the session is open").scroll.clone()
+        });
+        let resized = |cx: &mut VisualTestContext, width: f32, height: f32| {
+            cx.simulate_resize(size(px(width), px(height)));
+            redraw(&root, cx);
+        };
+        // On the whole screen, and back in the window, which tells its size after.
+        let there_and_back = |cx: &mut VisualTestContext, height: f32, comes: bool| {
+            root.update(cx, |root, cx| {
+                root.open_file_viewer("/repo/a.webm".into(), "a.webm".into(), None, cx);
+            });
+            redraw(&root, cx);
+            click(&root, cx, "player-full-screen");
+            resized(cx, 1800., 1300.);
+            assert!(full(cx) && drawn(cx, "file-viewer-full"));
+            if comes {
+                let reply = hub_event(json!({
+                    "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+                    "entries": [{"uuid": "w", "role": "assistant", "blocks": [{"type": "text", "text": "答え。"}]}]
+                }));
+                root.update(cx, |root, cx| root.ws_event(reply, cx));
+                redraw(&root, cx);
+            }
+            press_and_let_go(&root, cx, "escape");
+            settle(&root, cx);
+            assert!(!full(cx));
+            resized(cx, 1400., height);
+            settle(&root, cx);
+            close(&root, cx);
+        };
+        scrolled(&root, cx, 100_000.);
+        let up = -scroll.max_offset().y + px(200.);
+        scroll.set_offset(point(px(0.), up));
+        redraw(&root, cx);
+        there_and_back(cx, 900., false);
+        let offset = scroll.offset().y;
+        assert!((offset - up).abs() < px(2.), "{up:?}, then {offset:?}");
+
+        scrolled(&root, cx, 100_000.);
+        let end = scroll.max_offset().y;
+        there_and_back(cx, 900., true);
+        assert!(scroll.max_offset().y > end);
+        let end = to_end(&root, cx);
+        assert!(end < 2., "{end}");
+
+        // It is laid out in the window as that is from then on, also where it is not as large as it was.
+        let height = scroll.bounds().size.height;
+        resized(cx, 1400., 1000.);
+        assert!((scroll.bounds().size.height - height - px(100.)).abs() < px(2.));
+        there_and_back(cx, 700., false);
+        cx.executor().advance_clock(Duration::from_secs(3));
+        redraw(&root, cx);
+        assert!((scroll.bounds().size.height - height + px(200.)).abs() < px(2.));
     }
 
     // The first press takes the button from under the second, which the OS may not say is one.

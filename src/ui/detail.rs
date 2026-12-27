@@ -4682,7 +4682,7 @@ mod motion_tests {
         assert!(px(-400.) < y && y < px(-200.), "{y:?}");
         glide.set(glide.get().map(|glide| {
             // 50px less, 400px down.
-            glide.moved(px(0.), |y| if y < px(-400.) { y + px(50.) } else { y })
+            glide.moved(y, |y| if y < px(-400.) { y + px(50.) } else { y })
         }));
         assert!(glide_on(&glide, &scroll, start + 160 * MS));
         assert!(
