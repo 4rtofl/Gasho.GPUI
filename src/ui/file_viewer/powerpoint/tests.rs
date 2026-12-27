@@ -1386,6 +1386,9 @@ fn a_bullet_has_no_line_of_the_text_after_it() {
     assert!(has_red(&format!(
         r#"<a:gradFill><a:gsLst><a:gs pos="0">{red}</a:gs><a:gs pos="100000">{red}</a:gs></a:gsLst><a:lin ang="0"/></a:gradFill>"#
     )));
+    assert!(has_red(&format!(
+        "<a:ln><a:solidFill>{red}</a:solidFill></a:ln><a:noFill/>"
+    )));
 }
 
 #[test]
@@ -2008,7 +2011,12 @@ fn a_text_of_a_chart_is_in_its_box_and_in_the_lines_that_a_break_makes() {
     let label = format!(r#"<c:dLbls>{}<c:showVal val="1"/></c:dLbls><c:cat>"#, looks("FF00FF"));
     let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
     let series = series(0, [1, 2, 3]).replace("<c:cat>", &label);
-    let bars = format!("<c:barChart>{series}{on}</c:barChart>{}", axes(1, 2));
+    let of_axis = format!(
+        "<c:majorGridlines/><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>千円</a:t></a:r></a:p></c:rich></c:tx>{}</c:title>",
+        looks("00FFFF")
+    );
+    let axes = axes(1, 2).replace("<c:majorGridlines/>", &of_axis);
+    let bars = format!("<c:barChart>{series}{on}</c:barChart>{axes}");
     let deck = changed(&with_chart(&bars), |package| {
         let chart = "/ppt/charts/chart1.xml";
         let title = format!(
@@ -2026,7 +2034,7 @@ fn a_text_of_a_chart_is_in_its_box_and_in_the_lines_that_a_break_makes() {
     for said in ["2026年度", "売上"] {
         assert!(drawn.contains(&format!("<a:t>{said}</a:t>")), "{drawn}");
     }
-    for (color, count) in [("FF00FF", 3), ("00FF00", 1), ("0000FF", 1)] {
+    for (color, count) in [("FF00FF", 3), ("00FF00", 1), ("0000FF", 1), ("00FFFF", 1)] {
         assert_eq!(drawn.matches(color).count(), count, "{color}");
     }
     // That of the title is around it, and not as wide as the chart.
@@ -2064,6 +2072,46 @@ fn a_point_of_a_line_may_look_as_no_other_does() {
     assert!(count([0x4F, 0x81, 0xBD], 0..480) > 100);
 }
 
+// python-pptx writes the color of a line alone, or its dashes.
+#[test]
+fn a_line_of_a_chart_has_the_width_that_it_does_not_tell() {
+    let copied = |its: &str, name: &str| its.replace("/>", &format!("></a:{name}>"));
+    let color = r#"<a:solidFill><a:srgbClr val="FF00FF"/></a:solidFill>"#;
+    let dashes = r#"<a:prstDash val="dash"/>"#;
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let looks = |its: &str| format!("<c:spPr><a:ln>{its}</a:ln></c:spPr>");
+    let drawn = |of_series: &str, of_point: &str| {
+        let of_series = looks(of_series);
+        let of_point = format!(r#"<c:dPt><c:idx val="2"/>{}</c:dPt>"#, looks(of_point));
+        let order = r#"<c:order val="0"/>"#;
+        let series = series(0, [3, 5, 4]).replace(order, &[order, &of_series, &of_point].concat());
+        let grid = format!("<c:majorGridlines>{}</c:majorGridlines>", looks(dashes));
+        let axes = axes(1, 2).replace("<c:majorGridlines/>", &grid);
+        rewritten(&with_chart(&format!("<c:lineChart>{series}{on}</c:lineChart>{axes}")))
+    };
+    let (its_color, its_dashes) = (copied(color, "srgbClr"), copied(dashes, "prstDash"));
+    let of_theme = r#"<a:solidFill><a:schemeClr val="accent1"></a:schemeClr></a:solidFill>"#;
+    for (of_series, of_point, line, own) in [
+        ("", dashes, of_theme.to_owned(), format!("{of_theme}{its_dashes}")),
+        (
+            dashes,
+            color,
+            format!("{of_theme}{its_dashes}"),
+            format!("{its_color}{its_dashes}"),
+        ),
+        (color, dashes, its_color.clone(), format!("{its_color}{its_dashes}")),
+    ] {
+        let drawn = drawn(of_series, of_point);
+        for its in [line, own] {
+            let its = format!(r#"<a:ln w="28575">{its}</a:ln>"#);
+            assert_eq!(drawn.matches(&its).count(), 1, "{its} {drawn}");
+        }
+        // Those across from the axis.
+        let mut others = drawn.split(r#"<a:ln w="9525">"#).skip(1);
+        assert!(others.any(|its| its.split_once("</a:ln>").unwrap().0.ends_with(&its_dashes)));
+    }
+}
+
 #[test]
 fn what_is_put_on_a_chart_is_where_it_is_on_that() {
     let looks =
@@ -2089,7 +2137,7 @@ fn what_is_put_on_a_chart_is_where_it_is_on_that() {
         between([0.6, 0.2], [0.7, 0.6], &shape(r#" rot="5400000""#, nowhere, "")),
         between([0.75, 0.5], [1., 1.], &group),
         format!(
-            r#"<cdr:absSizeAnchor>{}<cdr:ext cx="1270000" cy="635000"/>{}</cdr:absSizeAnchor>"#,
+            r#"<cdr:absSizeAnchor>{}<cdr:ext cx="1270000" cy="635000"/><mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="a14"/><mc:Fallback>{}</mc:Fallback></mc:AlternateContent></cdr:absSizeAnchor>"#,
             spot("from", [0.1, 0.8]),
             shape("", nowhere, "")
         ),
@@ -2110,6 +2158,14 @@ fn what_is_put_on_a_chart_is_where_it_is_on_that() {
             r#"<c:userShapes xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="{id}"/></c:chartSpace>"#
         );
         put(package, chart, "</c:chartSpace>", &its);
+        // The last id that there can be.
+        let slide = "/ppt/slides/slide2.xml";
+        put(
+            package,
+            slide,
+            r#"id="2" name="TextBox 1""#,
+            r#"id="4294967295" name="TextBox 1""#,
+        );
     });
     assert!(rewritten(&deck).contains("目標"));
     // The first and the last of what is in each of them, and what is beside those.
