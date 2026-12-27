@@ -334,19 +334,31 @@ fn a_video_put_together_from_several_tracks_shows_and_plays_each_in_its_turn() {
         }
     }
 
-    // As one of two languages, and of two angles: all of it is while the first is.
-    let mut video = TRACKS.to_vec();
-    for at in 0..video.len() - 20 {
-        // Its type, 4 bytes, how many edits there are, then the first: how long it is, and that it has nothing.
-        if &video[at..at + 4] == b"elst" && video[at + 16..at + 20] == [0xff; 4] {
-            video[at + 12..at + 16].fill(0);
+    // As one of two languages, and of two angles: all of it is while the first is, or it ended before where the video was
+    // cut from.
+    for cut in [false, true] {
+        let mut video = TRACKS.to_vec();
+        for at in 0..video.len() - 36 {
+            // Its type, 4 bytes, how many edits there are, then the first: how long it is, and that it has nothing.
+            if &video[at..at + 4] == b"elst" && video[at + 16..at + 20] == [0xff; 4] {
+                video[at + 12..at + 16].fill(0);
+                if cut {
+                    // From where the second takes it: where it ends, a second of pictures or 45 packets on.
+                    let from = &mut video[at + 28..at + 32];
+                    let ends: u32 = if *from == [0; 4] { 10_240 } else { 45 * 1024 };
+                    from.copy_from_slice(&ends.to_be_bytes());
+                }
+            }
         }
+        let (mut reading, facts) = read(&video).unwrap();
+        assert!(near(facts.length, 3.), "{cut}: {} s", facts.length);
+        let picture = reading.picture(Some(0.5), 0., WITHIN).unwrap().expect("a picture");
+        assert_eq!(look(&picture), of(0.5), "{cut}");
+        let picture = reading.picture(Some(1.5), 0., WITHIN).unwrap().expect("a picture");
+        assert!(near(picture.at, 0.9), "{cut}: {}", picture.at);
+        let (waves, _) = heard(&reading.sound(0).unwrap(), 24_000 + 2400, 19_200);
+        assert!((174..=178).contains(&waves), "{cut}: {waves} waves");
     }
-    let (mut reading, _) = read(&video).unwrap();
-    let picture = reading.picture(Some(0.5), 0., WITHIN).unwrap().expect("a picture");
-    assert_eq!(look(&picture), of(0.5));
-    let picture = reading.picture(Some(1.5), 0., WITHIN).unwrap().expect("a picture");
-    assert!(near(picture.at, 0.9), "{}", picture.at);
 }
 
 // It stopped at the last picture of the first, and the sound went on.
@@ -1513,6 +1525,28 @@ mod window {
         assert!(!drawn(cx, "sent-file-chip"));
     }
 
+    // It was being read as the connection was lost, and that was told only once there was another.
+    #[test]
+    fn a_video_in_the_conversation_that_fails_after_it_is_connected_again_is_read_again() {
+        let asked = Arc::new(AtomicBool::new(false));
+        let hub = Server::start(move |request| {
+            if !asked.swap(true, Ordering::Relaxed) {
+                return Reply {
+                    status: 502,
+                    headers: Vec::new(),
+                    body: Vec::new(),
+                };
+            }
+            answered(request, "a.webm", OPUS, OPUS.len() as u64)
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        comes(&root, cx, "a");
+        root.update(cx, |root, cx| root.read_failed_media_again(cx));
+        redraw(&root, cx);
+        assert!(drawn(cx, "sent-video 0:03"));
+    }
+
     #[test]
     fn the_last_video_of_a_conversation_is_read_first() {
         let hub = hub("webm", OPUS.to_vec(), OPUS.len() as u64);
@@ -1883,16 +1917,21 @@ mod window {
         settle(&root, cx);
         assert!(drawn(cx, "window-controls"));
 
-        // The settings, which the command palette opens over it, are over the window as it is without the video.
+        // The settings, which the command palette opens over it, are over the window as it is without the video: Windows
+        // has its buttons do nothing as long as it is the whole screen.
         cx.executor().advance_clock(TWICE);
         click(&root, cx, "player-full-screen");
-        assert!(drawn(cx, "file-viewer-full"));
+        settle(&root, cx);
+        assert!(full(cx) && drawn(cx, "file-viewer-full"));
         root.update(cx, |root, cx| root.go(Route::Settings, cx));
         redraw(&root, cx);
         assert!(!drawn(cx, "file-viewer-full") && drawn(cx, "window-controls"));
+        settle(&root, cx);
+        assert!(!full(cx));
         root.update(cx, |root, cx| root.close_settings(cx));
         redraw(&root, cx);
-        assert!(drawn(cx, "file-viewer-full") && !drawn(cx, "window-controls"));
+        assert!(!drawn(cx, "file-viewer-full") && drawn(cx, "file-viewer-video"));
+        assert!(drawn(cx, "window-controls"));
         window_controls::show_for_test(false);
     }
 }
