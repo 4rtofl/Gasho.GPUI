@@ -7,6 +7,7 @@
 
 use gpui::Context;
 
+use super::composer::view::ComposerView;
 use super::{Root, Screen, trial};
 
 impl Root {
@@ -14,7 +15,7 @@ impl Root {
     /// to be put back.
     pub(super) fn keep_written(&mut self, cx: &mut Context<Self>) {
         self.keep_draft(cx);
-        self.clear_inflight_inputs();
+        self.clear_inflight_inputs(cx);
         trial::plugin_sends_lost(self, cx);
         self.pending_inputs.clear();
         self.panel_file_connection_lost(cx);
@@ -31,12 +32,8 @@ impl Root {
     }
 
     pub(super) fn forget_written(&mut self, cx: &mut Context<Self>) {
-        self.drafts.clear();
-        self.kept_picks.clear();
-        self.sending_inputs.clear();
-        self.unsent.clear();
+        self.update_composer(cx, ComposerView::forget_kept);
         self.pending_inputs.clear();
-        self.prompt_histories.clear();
         self.dock.update(cx, |dock, _| dock.files.forget_drafts());
     }
 }
@@ -46,7 +43,7 @@ mod tests {
     use gasho_gpui::hub::Me;
     use gasho_gpui::session::Connected;
     use gasho_gpui::ws;
-    use gpui::{Context, TestAppContext, prelude::*};
+    use gpui::{App, Context, TestAppContext, prelude::*};
     use serde_json::json;
 
     use super::super::sidebar::heading::tests::{connect, live, machine};
@@ -79,9 +76,13 @@ mod tests {
         root.set_value(INPUT, "s2 の書きかけ", cx);
         root.open_session("m1", "s1", cx);
         root.set_value(INPUT, "s1 の書きかけ", cx);
-        root.sending_inputs
+        root.composer
+            .as_mut(cx)
+            .sending_inputs
             .push(Sending::for_test(("m1", "s1"), "r1", "送った指示"));
-        root.prompt_histories
+        root.composer
+            .as_mut(cx)
+            .prompt_histories
             .entry(("m1".into(), "s1".into()))
             .or_default()
             .push("送った指示");
@@ -109,8 +110,14 @@ mod tests {
         live(root).machines.list = vec![machine()].into();
     }
 
-    fn unsent(root: &Root) -> Vec<String> {
-        root.unsent.values().flatten().map(|u| u.text.clone()).collect()
+    fn unsent(root: &Root, cx: &App) -> Vec<String> {
+        root.composer
+            .read(cx)
+            .unsent
+            .values()
+            .flatten()
+            .map(|u| u.text.clone())
+            .collect()
     }
 
     // Where gasho-web keeps them.
@@ -131,15 +138,18 @@ mod tests {
                 Some("ファイルの書きかけ")
             );
             let key = ("m1".to_owned(), "s1".to_owned());
-            assert_eq!(root.prompt_histories[&key].entries(), ["送った指示".to_owned()]);
+            assert_eq!(
+                root.composer.read(cx).prompt_histories[&key].entries(),
+                ["送った指示".to_owned()]
+            );
 
             // Asked about, and not sent again by itself: it may have been typed into the session.
-            assert_eq!(unsent(root), ["送った指示"]);
+            assert_eq!(unsent(root, cx), ["送った指示"]);
             let snapshot = json!({"type": "snapshot", "machines": [machine_json()]});
             root.ws_event(hub_event(snapshot), cx);
-            assert!(root.sending_inputs.is_empty() && root.pending_inputs.is_empty());
+            assert!(root.composer.read(cx).sending_inputs.is_empty() && root.pending_inputs.is_empty());
             assert!(sent().is_none());
-            assert_eq!(unsent(root), ["送った指示"]);
+            assert_eq!(unsent(root, cx), ["送った指示"]);
         });
     }
 
@@ -154,8 +164,8 @@ mod tests {
             root.open_session("m1", session, cx);
             assert_eq!(root.value(INPUT, cx), "", "{session}");
         }
-        assert_eq!(unsent(root), [""; 0]);
-        assert!(root.prompt_histories.is_empty());
+        assert_eq!(unsent(root, cx), [""; 0]);
+        assert!(root.composer.read(cx).prompt_histories.is_empty());
         assert_eq!(root.file_written_for_test("notes.md", cx), None);
     }
 

@@ -35,7 +35,7 @@ use super::super::theme::{
     RADIUS_MD, RED_500, SECONDARY, SKY_400, SURFACE, SURFACE_HOVER, TwText, alpha, border, rgb, switch,
 };
 use super::super::window_controls;
-use super::super::{Detail, INPUT, Link, Live, PAGE_QUERY, Root};
+use super::super::{Detail, Link, Live, PAGE_QUERY, Root};
 use super::{Listed, Pane, cannot_run, groups, key, listed};
 
 /// The list's width (`flex: 0 0 288px`).
@@ -46,7 +46,6 @@ const CARDS_BELOW: f32 = 640.;
 /// The screen, in a window `window_width` wide.
 pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Context<Root>) -> AnyElement {
     let narrow = sidebar::is_narrow(window_width);
-    let wide = window_width >= reply_card::WIDE;
     let list = listed(live);
     let picked = root.reactions.picked(&list, narrow);
     let pane = &root.reactions.pane;
@@ -56,7 +55,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
         match (pane, picked) {
             // [`super::super::automations::AutomationsView`] draws them there ([`runs_pane`]).
             (Pane::Runs, _) => root.parts.screen(),
-            (_, Some(r)) => chat_pane(root, live, &r, narrow, wide, cx),
+            (_, Some(r)) => chat_pane(root, live, &r, narrow, cx),
             (Pane::Chat { machine, id }, None) if root.reactions.chats.contains_key(&key(machine, id)) => {
                 preparing().into_any_element()
             }
@@ -531,7 +530,7 @@ pub(in crate::ui) fn runs_pane(
 }
 
 /// The conversation of a Reaction.
-fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool, cx: &Context<Root>) -> AnyElement {
+fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, cx: &Context<Root>) -> AnyElement {
     let a = r.automation;
     let key = r.key();
     let reactions = &root.reactions;
@@ -711,7 +710,7 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         ))
         .debug_selector(|| "reaction-offline".into())
         .into_any_element(),
-        Some(detail) => conversation(root, live, detail, wide, cx),
+        Some(_) => root.parts.conversation_and_box(),
         None => match reactions.chat_error(&key) {
             Some(why) => chat_failed(why, machine, id, stops, cx).into_any_element(),
             None => preparing().into_any_element(),
@@ -747,42 +746,20 @@ fn chat_pane(root: &Root, live: &Live, r: &Listed<'_>, narrow: bool, wide: bool,
         .into_any_element()
 }
 
-/// The conversation, as the session screen draws it a page at a time, its posts among its pages.
-fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Context<Root>) -> AnyElement {
+/// The conversation, as the session screen draws it a page at a time, its posts among its pages: the message box's view
+/// draws it with the box ([`super::super::composer::view::ComposerView`]).
+pub(in crate::ui) fn transcript(
+    root: &Root,
+    live: &Live,
+    detail: &Detail,
+    wide: bool,
+    cx: &Context<Root>,
+) -> AnyElement {
     let detail_key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-    let pending = root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice);
-    let view = detail::View {
-        header_open: false,
-        controls_room: false,
-        under_tabs: None,
-        narrow: root.sidebar.narrow,
-        popover: root.popover,
-        slash: root.slash_matches(cx),
-        emoji: root
-            .emoji_matches()
-            .zip(root.emoji_typed.as_ref().map(|t| t.name.len()))
-            .filter(|_| !detail.left_box),
-        pending,
-        unsent: root.unsent_view(detail),
-        outside_banner: None,
-        page_query: Some(root.inputs[PAGE_QUERY].clone()),
-        layers: root.parts.layers(),
-        tabs: &root.tab_sort,
-        wide,
-        tall: px(root.sidebar.window_height),
-        toolbar: &root.toolbar_focus,
-        list_active: root.list_keys.active,
-        list_scroll: &root.list_keys.scroll,
-        plus: root.plus_items(),
-        focus_within: !detail.left_box,
-        panel: &root.panel,
-        #[cfg(feature = "canary")]
-        island: None,
-    };
     let transcript = detail::TranscriptView {
         popover: root.popover,
         chat_text_size: root.chat_text_size,
-        pending,
+        pending: root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice),
         working: None,
         page_query: Some(root.inputs[PAGE_QUERY].clone()),
         narrow: root.sidebar.narrow,
@@ -795,8 +772,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &Clock::new(now_ms()), cx);
     // Its pages go on under the message box's top corners, which takes the pointer there.
-    let transcript = detail::hit_above(transcript, detail::under_composer(live));
-    detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx).into_any_element()
+    detail::hit_above(transcript, detail::under_composer(live))
 }
 
 /// What a button of a conversation's heading shows.

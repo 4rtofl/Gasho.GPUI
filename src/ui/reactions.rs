@@ -30,7 +30,7 @@ pub(super) mod screen_tests;
 
 pub(super) use at_work::AtWork;
 pub(super) use post::{Post, post_page};
-pub(super) use screen::{intro, render, runs_pane};
+pub(super) use screen::{intro, render, runs_pane, transcript};
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};

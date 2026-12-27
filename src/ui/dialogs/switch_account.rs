@@ -729,14 +729,16 @@ mod window_tests {
         let (root, cx, _next) = window(app, session(json!({})), json!({}));
         click(&root, cx, "plus-menu-button");
         click(&root, cx, "plus-switch-account");
-        let on_plus =
-            |cx: &mut VisualTestContext| cx.update(|window, cx| root.read(cx).toolbar_focus.attach.is_focused(window));
+        let on_plus = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| root.read(cx).composer.read(cx).toolbar_focus.attach.is_focused(window))
+        };
         assert!(!on_plus(cx), "the keys are the dialog's");
         press(&root, cx, "escape");
         assert!(dialog(&root, cx, |_| ()).is_none());
         assert!(on_plus(cx));
-        let ringed =
-            cx.update(|window, cx| egpui::focus::is_focus_visible(&root.read(cx).toolbar_focus.attach, window, cx));
+        let ringed = cx.update(|window, cx| {
+            egpui::focus::is_focus_visible(&root.read(cx).composer.read(cx).toolbar_focus.attach, window, cx)
+        });
         assert!(ringed, "closed by a key, the button shows its ring");
     }
 }

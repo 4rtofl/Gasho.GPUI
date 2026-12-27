@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use super::super::detail::layer_tests::Written;
 use super::super::sidebar::heading::tests::connect_to;
 use super::super::tab_stops::session_tests::redraw;
-use super::super::{INPUT, Root, Route, terminal, trial};
+use super::super::{Root, Route, terminal, trial};
 use super::PluginView;
 use super::part_tests::{click, column, event, of, part, showing, shows, text};
 use super::tests::{bubble_open, control, draws, kept_by, opened, place_wide, says, window, written};
@@ -156,7 +156,7 @@ fn a_view_s_terminal_shows_its_shell_and_takes_what_is_typed(app: &mut TestAppCo
         });
     });
     assert_eq!(next(&sent, "terminal.input")["data"], "日本");
-    let own = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned());
+    let own = root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned());
     assert_eq!(own, "", "the message box has none of it");
 
     // The same terminal goes on as its view is drawn again, and is left once the view has none.
@@ -558,12 +558,16 @@ fn a_view_s_conversation_is_apart_from_the_open_session_s() {
     let read = |root: &Entity<Root>, cx: &mut VisualTestContext| {
         root.read_with(cx, |root, cx| {
             let transcript = &root.detail_ref().unwrap().transcript;
-            (transcript.entries.len(), root.inputs[INPUT].read(cx).text().to_owned())
+            (
+                transcript.entries.len(),
+                root.message_box(cx).read(cx).text().to_owned(),
+            )
         })
     };
     let (own, _) = read(&root, cx);
     root.update(cx, |root, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+        root.message_box(cx)
+            .update(cx, |input, cx| input.set_text("書きかけ", cx));
     });
     let nodes = [
         on_session("c", "transcript", "s1"),
@@ -1178,20 +1182,21 @@ fn a_message_box_is_typed_in_as_it_appears(app: &mut TestAppContext) {
     redraw(&root, cx);
     cx.simulate_input("続けて");
     assert_eq!(typed(&view, cx), "続けて");
-    root.read_with(cx, |root, cx| assert_eq!(root.inputs[INPUT].read(cx).text(), ""));
+    root.read_with(cx, |root, cx| assert_eq!(root.message_box(cx).read(cx).text(), ""));
 
     // One that appears while the person types elsewhere leaves them there.
     shows(&root, &view, &sent, of_2(&[text("x", "なし")]), cx);
     root.update_in(cx, |root, window, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
-        let own = root.inputs[INPUT].read(cx).focus_handle(cx);
+        root.message_box(cx)
+            .update(cx, |input, cx| input.set_text("書きかけ", cx));
+        let own = root.message_box(cx).read(cx).focus_handle(cx);
         window.focus(&own, cx);
     });
     redraw(&root, cx);
     shows(&root, &view, &sent, of_2(&[input()]), cx);
     redraw(&root, cx);
     let own = root.update_in(cx, |root, window, cx| {
-        root.inputs[INPUT].read(cx).focus_handle(cx).is_focused(window)
+        root.message_box(cx).read(cx).focus_handle(cx).is_focused(window)
     });
     assert!(own);
 }

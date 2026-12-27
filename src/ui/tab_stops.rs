@@ -764,7 +764,7 @@ impl Root {
                 }
             }
         }
-        let toolbar = &self.toolbar_focus;
+        let toolbar = &self.composer.read(cx).toolbar_focus;
         let buttons = [
             ("attach", &toolbar.attach),
             ("model", &toolbar.model),
@@ -777,6 +777,7 @@ impl Root {
             return format!("toolbar:{name}");
         }
         if let Some(i) = (0..self.inputs.len())
+            .chain([super::INPUT])
             .chain(super::OVERLAY_FIELDS)
             .find(|&i| self.focus(i, cx) == focused)
         {
@@ -1439,7 +1440,7 @@ pub(super) mod session_tests {
                 {"id": "b1", "kind": "shell", "title": "試験を見張る", "command": "npm test"}
             ]}]}]))
             .unwrap();
-            root.inputs[INPUT].update(cx, |input, cx| input.set_text(text, cx));
+            root.message_box(cx).update(cx, |input, cx| input.set_text(text, cx));
         });
         redraw(root, cx);
     }
@@ -1495,7 +1496,7 @@ pub(super) mod session_tests {
             assert!(box_lit(&root, cx), "the box's ring lights on {button}");
             redraw(&root, cx);
             let ringed = cx.update(|window, cx| {
-                let toolbar = &root.read(cx).toolbar_focus;
+                let toolbar = &root.read(cx).composer.read(cx).toolbar_focus;
                 let focus = if button == "toolbar:send" {
                     &toolbar.send
                 } else {

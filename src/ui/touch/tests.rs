@@ -31,8 +31,7 @@ use super::super::settings::{Category, SettingsField};
 use super::super::test_hub::{Reply, Server, temp_dir};
 use super::super::tests::root_for_test;
 use super::super::{
-    FOLDER_NAME, INPUT, LaunchPlacement, Launcher, NAME, Popover, Root, Route, Screen, SidePanel, Tool, URL,
-    WORKTREE_NAME,
+    FOLDER_NAME, LaunchPlacement, Launcher, NAME, Popover, Root, Route, Screen, SidePanel, Tool, URL, WORKTREE_NAME,
 };
 use super::{asked_for_test, set_for_test};
 
@@ -164,7 +163,7 @@ fn press_long(cx: &mut VisualTestContext, at: Point<Pixels>) {
 }
 
 fn input(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<TextInput> {
-    root.read_with(cx, |root, _| root.inputs[INPUT].clone())
+    root.read_with(cx, |root, cx| root.message_box(cx))
 }
 
 /// Whether the platform has the keyboard up: the field with the focus takes text.

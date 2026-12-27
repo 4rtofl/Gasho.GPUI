@@ -153,7 +153,8 @@ fn what_is_written_in_the_panel_is_in_none_of_the_window_s_fields(app: &mut Test
     let (root, cx) = window(app, 1400.);
     read(&root, cx, "notes.txt", json!({"text": "本文"}));
     let editor = edit(&root, cx);
-    assert!(!root.read_with(cx, |root, _| root.inputs.contains(&editor)));
+    assert!(!root.read_with(cx, |root, cx| root.inputs.contains(&editor)
+        || root.message_box(cx) == editor));
     cx.simulate_input("追記");
     cx.run_until_parked();
     assert!(editor.read_with(cx, |editor, _| editor.text().contains("追記")));

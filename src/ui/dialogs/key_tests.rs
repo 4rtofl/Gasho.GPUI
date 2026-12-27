@@ -10,6 +10,7 @@ use gasho_gpui::state::ScreenLevel;
 use gpui::{Entity, FocusHandle, Keystroke, TestAppContext, VisualTestContext, size};
 use serde_json::{Value, json};
 
+use super::super::INPUT;
 use super::super::input::InputEvent;
 use super::super::parts::window_for_test;
 use super::super::test_hub::ws_hub;
@@ -116,6 +117,7 @@ fn at(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<Stop> {
     cx.update(|window, cx| {
         let root = root.read(cx);
         let field = (0..root.inputs.len())
+            .chain([INPUT])
             .chain(crate::ui::OVERLAY_FIELDS)
             .find(|&i| root.focus(i, cx).is_focused(window));
         let add = &root.accounts.read(cx).add;

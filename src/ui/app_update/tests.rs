@@ -554,7 +554,8 @@ fn an_update_waits_for_the_person_while_something_is_written() {
     app.executor().allow_parking();
     let (root, cx) = devices(&mut app, Updates::new(Some(feed), Some(place.clone()), None));
     root.update(cx, |root, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+        root.message_box(cx)
+            .update(cx, |input, cx| input.set_text("書きかけ", cx));
     });
     found(&root, cx, offer(Some(how)));
     click(&root, cx, "app-update");
@@ -591,7 +592,8 @@ fn what_is_written_and_not_sent_is_seen() {
     let (root, cx) = window(&mut app, Updates::default());
     assert!(!root.read_with(cx, |root, cx| root.something_written(cx)));
     root.update(cx, |root, cx| {
-        root.inputs[INPUT].update(cx, |input, cx| input.set_text("書きかけ", cx));
+        root.message_box(cx)
+            .update(cx, |input, cx| input.set_text("書きかけ", cx));
     });
     assert!(root.read_with(cx, |root, cx| root.something_written(cx)));
 }

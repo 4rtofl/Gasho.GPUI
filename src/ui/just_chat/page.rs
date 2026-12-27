@@ -14,6 +14,7 @@ use gasho_gpui::state::agent_name;
 use gpui::Div;
 
 use super::*;
+use crate::ui::composer::view::Placed;
 use crate::ui::focus_ring::{FocusRingExt, Ringed};
 use crate::ui::sidebar;
 use crate::ui::tab_stops::{CHAT_ACTIONS, KeyedExt, LINK_KEYS, Stop, act};
@@ -766,36 +767,16 @@ fn chat_view(
 
 /// The conversation of a chat's session with its chat box, as the session screen draws them.
 fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Context<Root>) -> AnyElement {
-    let detail_key = (detail.transcript.machine.clone(), detail.transcript.session_id.clone());
-    let view = detail::View {
-        header_open: false,
-        controls_room: false,
-        under_tabs: None,
-        narrow: root.sidebar.narrow,
-        popover: root.popover,
-        slash: root.slash_matches(cx),
-        emoji: root
-            .emoji_matches()
-            .zip(root.emoji_typed.as_ref().map(|t| t.name.len()))
-            .filter(|_| !detail.left_box),
-        pending: root.pending_inputs.get(&detail_key).map_or(&[][..], Vec::as_slice),
-        unsent: None,
-        outside_banner: None,
-        page_query: None,
+    let placed = Placed {
         layers: root.parts.screen_layers(),
-        tabs: &root.tab_sort,
+        pages: false,
         wide,
-        tall: px(root.sidebar.window_height),
-        toolbar: &root.toolbar_focus,
-        list_active: root.list_keys.active,
-        list_scroll: &root.list_keys.scroll,
-        plus: Vec::new(),
+        slash: true,
         // The screen keeps the keys in the box: it is left only as the conversation is clicked.
+        emoji: !detail.left_box,
         focus_within: !detail.left_box,
-        panel: &root.panel,
-        #[cfg(feature = "canary")]
-        island: None,
     };
+    let view = root.box_view(detail, placed, cx);
     let transcript = detail::TranscriptView {
         popover: root.popover,
         chat_text_size: root.chat_text_size,
@@ -811,7 +792,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         covered: 0.,
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
-    detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx).into_any_element()
+    detail::render_conversation(live, detail, root.message_box(cx), &view, transcript, cx).into_any_element()
 }
 
 /// The first screen of a new chat, as gasho-web's Just Chat draws it (`NewChat`): the chat icon, 「Just Chat」, and a

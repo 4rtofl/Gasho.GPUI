@@ -205,7 +205,9 @@ fn the_palettes_and_the_dialogs_are_typed_in_none_of_the_window_s_fields(app: &m
     let (root, cx) = window(app);
     root.read_with(cx, |root, cx| {
         for index in FIELDS {
-            assert!(!root.inputs.contains(root.field(index, cx)), "{index} is theirs");
+            let field = root.field(index, cx);
+            assert!(!root.inputs.contains(field), "{index} is theirs");
+            assert!(root.message_box(cx) != *field, "{index} is theirs");
         }
     });
 }

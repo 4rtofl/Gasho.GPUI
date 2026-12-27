@@ -849,7 +849,7 @@ fn a_panel_a_plugin_opens_leaves_the_person_typing(app: &mut TestAppContext) {
     asks(&root, &[more("open-panel", "1")], cx);
     redraw(&root, cx);
     cx.simulate_input("かけ");
-    let written = root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned());
+    let written = root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned());
     assert_eq!(written, "書きかけ");
     assert!(!focused(&shown(&root, cx), cx));
 

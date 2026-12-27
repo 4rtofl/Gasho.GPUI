@@ -112,9 +112,9 @@ fn attached(root: &Entity<Root>, cx: &mut VisualTestContext) -> AttachmentQueue 
 
 /// The row chosen of the "/" list, that of the ":" list, and that lit of the open list of the toolbar.
 fn chosen(root: &Entity<Root>, cx: &mut VisualTestContext) -> (Option<usize>, usize, Option<usize>) {
-    root.read_with(cx, |root, _| {
+    root.read_with(cx, |root, cx| {
         let detail = root.detail_ref().expect("the session is open");
-        (detail.slash_active, detail.emoji_active, root.list_keys.active)
+        (detail.slash_active, detail.emoji_active, root.lit_list_row(cx))
     })
 }
 
@@ -129,9 +129,8 @@ fn attach(root: &mut Root, name: &str, cx: &mut Context<Root>) {
 }
 
 /// `text` was sent to s1 before.
-fn remember(root: &mut Root, text: &str, _: &mut Context<Root>) {
-    let history = root.prompt_histories.entry(("m1".into(), "s1".into())).or_default();
-    history.push(text);
+fn remember(root: &mut Root, text: &str, cx: &mut Context<Root>) {
+    root.update_composer(cx, |composer| composer.remember(("m1".into(), "s1".into()), text));
 }
 
 #[track_caller]
@@ -244,7 +243,7 @@ fn the_lists_of_the_box_are_gone_through_without_the_window_s_state_drawn_again(
         (0, 0),
         "the : list comes"
     );
-    assert!(root.read_with(cx, |root, _| root.emoji_matches().is_some()));
+    assert!(root.read_with(cx, |root, cx| root.emoji_matches(cx).is_some()));
     assert_eq!(drawn_by(&root, cx, |cx| cx.simulate_keystrokes("down")), (0, 0));
     assert_eq!(chosen(&root, cx).1, 1);
     assert_eq!(
@@ -285,6 +284,29 @@ fn files_beside_others_are_attached_and_taken_off_without_the_window_s_state_dra
     });
     assert_eq!(times, (0, 0), "taken off");
     assert_eq!(attached(&root, cx).names(), ["a.txt"]);
+}
+
+// 完了の条件 1.
+#[gpui::test]
+fn what_is_drawn_beside_the_box_leaves_it_as_it_was_drawn(app: &mut TestAppContext) {
+    let (root, cx) = window(app, json!({}), false);
+    let (message_box, beside) = root.read_with(cx, |root, _| {
+        (
+            root.composer.entity_id(),
+            [
+                root.parts.conversation.entity_id(),
+                root.dock.entity_id(),
+                root.sidebar_view.entity_id(),
+            ],
+        )
+    });
+    let (before, conversation) = (drawn::times(message_box), drawn::times(beside[0]));
+    for view in beside {
+        cx.update(|_, cx| cx.notify(view));
+        cx.run_until_parked();
+    }
+    assert!(drawn::times(beside[0]) > conversation);
+    assert_eq!(drawn::times(message_box), before);
 }
 
 // 完了の条件 6: 入力欄の高さが変わっても、会話のページはいつもその上の角の下で終わる.

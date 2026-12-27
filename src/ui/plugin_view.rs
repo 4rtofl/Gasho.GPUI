@@ -97,7 +97,7 @@ use serde_json::{Value, json};
 use super::dialogs::{Dialog, PluginButtonAsk};
 use super::input::TextInput;
 use super::tab_stops::round_until;
-use super::{INPUT, Link, Live, Root, Screen, focus_ring};
+use super::{Link, Live, Root, Screen, focus_ring};
 
 pub(super) use layer::Layer;
 // For the places of the views (4rtofl/Gasho.Epic#1678), which come after the bubble.
@@ -1113,7 +1113,7 @@ impl Root {
     /// which the app gives the keys when nothing else has them, is not typed in while it is empty.
     fn types(&self, window: &Window, cx: &App) -> bool {
         let waits = || {
-            let input = self.inputs[INPUT].read(cx);
+            let input = self.message_box(cx).read(cx);
             input.text().is_empty() && input.focus_handle(cx).is_focused(window)
         };
         let in_field = (window.context_stack().iter()).any(|context| context.contains("TextInput"));

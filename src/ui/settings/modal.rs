@@ -100,7 +100,8 @@ impl Root {
     fn top_of_settings(&self, cx: &mut Context<Self>) {
         self.settings_page(cx).scroll.set_offset(Point::default());
         if touch::on() {
-            for input in &self.inputs {
+            let message = self.message_box(cx);
+            for input in self.inputs.iter().chain([&message]) {
                 input.update(cx, |input, _| input.set_touched(false));
             }
             self.overlay.update(cx, |overlay, cx| overlay.untouched(cx));

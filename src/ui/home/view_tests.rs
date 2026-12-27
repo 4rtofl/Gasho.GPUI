@@ -289,7 +289,10 @@ fn an_order_not_kept_is_said_and_goes_back(app: &mut TestAppContext) {
 fn the_home_s_form_is_typed_in_none_of_the_window_s_fields(app: &mut TestAppContext) {
     let (root, cx) = home(app);
     let own = |cx: &mut VisualTestContext| {
-        root.read_with(cx, |root, _| root.inputs.each_ref().map(|field| field.entity_id()))
+        root.read_with(cx, |root, cx| {
+            let fields = root.inputs.iter().cloned().chain([root.message_box(cx)]);
+            fields.map(|field| field.entity_id()).collect::<Vec<_>>()
+        })
     };
     let window = own(cx);
     open_form(&root, cx);

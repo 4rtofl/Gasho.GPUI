@@ -1813,7 +1813,7 @@ pub(in crate::ui) mod window {
     use super::super::super::theme::{self, builtin::BuiltinTheme};
     use super::super::super::tooltip;
     use super::super::super::window_controls;
-    use super::super::super::{CLONE_QUERY, INPUT, PALETTE, Popover, Root, Screen, SidePanel};
+    use super::super::super::{CLONE_QUERY, PALETTE, Popover, Root, Screen, SidePanel};
     use super::super::formats::Contents;
     use super::super::output::DEVICE;
     use super::super::playback::{Shared, lock};
@@ -6443,7 +6443,7 @@ pub(in crate::ui) mod window {
                 "a key" => cx.simulate_keystrokes("down"),
                 // It changes what is in the field with no key told of.
                 "an IME" => cx.update(|window, cx| {
-                    let field = root.read(cx).inputs[INPUT].clone();
+                    let field = root.read(cx).message_box(cx);
                     field.update(cx, |field, cx| {
                         field.replace_text_in_range(None, "書きかけ", window, cx)
                     });

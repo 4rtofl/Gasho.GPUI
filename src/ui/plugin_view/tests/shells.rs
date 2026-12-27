@@ -91,7 +91,7 @@ fn in_terminal(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
 
 /// What is written to the session's agent.
 fn message(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
-    root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().to_owned())
+    root.read_with(cx, |root, cx| root.message_box(cx).read(cx).text().to_owned())
 }
 
 fn to_message_box(root: &Entity<Root>, cx: &mut VisualTestContext) {
