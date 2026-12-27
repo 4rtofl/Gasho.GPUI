@@ -31,9 +31,10 @@ use super::super::detail::{book_body_on_viewer, chat_scale};
 use super::super::dock_panel::panel_button;
 use super::super::focus_ring::focus_visible;
 use super::super::lazy_rows::lazy_rows;
+use super::super::markdown_view::line;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::act;
-use super::super::theme::{FOREGROUND, MUTED_FG, SURFACE_RAISED, TwText, border};
+use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, TwText, border};
 use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root, icons::icon, tooltip};
 use super::epub::{Book, Chapter, Part, TocEntry};
@@ -490,10 +491,10 @@ impl BookPane {
                 .items_center()
                 .cursor_pointer()
                 .tw_text_sm()
-                .text_color(if is_current { FOREGROUND() } else { MUTED_FG() })
-                .when(is_current, |b| b.bg(SURFACE_RAISED()).font_weight(FontWeight::MEDIUM))
+                .text_color(if is_current { FOREGROUND() } else { MUTED_ON_GRAY() })
+                .when(is_current, |b| b.bg(HIGHLIGHT()).font_weight(FontWeight::MEDIUM))
                 .child(div().min_w_0().truncate().child(label))
-                .hover_now(|b| b.bg(SURFACE_RAISED()));
+                .hover_now(|b| b.bg(HIGHLIGHT()));
             let press = act(cx, move |this, _, cx| this.show_viewed_chapter(chapter, Some(i), cx));
             Some(
                 (detail.viewer_stops)
@@ -846,7 +847,7 @@ impl Root {
         };
         // The line beside a quotation goes on between its parts.
         let between = matches!(parts.get(item), Some(Part::Rest(Block::Quote(_))))
-            .then(|| div().h(px(8.)).border_l_2().border_color(border()));
+            .then(|| div().h(px(8.)).border_l_2().border_color(line()));
         let last = item + 1 == parts.len() + usize::from(chapter.note.is_some());
         let selector = format!("file-viewer-book-part {at} {item}");
         // The room is the parts', so that it scrolls with them.
