@@ -316,26 +316,25 @@ impl PagePane {
         }
     }
 
-    /// When `part` has its turn to be drawn: what is in the box first, and there last what only its edge is of.
+    /// When `part` has its turn to be drawn: what is in the box first, and there last what only its edge is of, and after
+    /// that what could not be drawn for another zoom, which can take as long again.
     fn turn(&self, part: &Part) -> u8 {
         let shown = (self.layout()).map_or(0., |layout| layout.shown(part, self.scrolled()));
-        if shown >= EDGE {
-            0
-        } else if shown > 0. {
-            1
-        } else {
+        let failed = self.failed.iter().any(|(page, ..)| *page == part.page);
+        if shown <= 0. {
+            3 + u8::from(failed)
+        } else if failed {
             2
+        } else {
+            u8::from(shown < EDGE)
         }
     }
 
-    /// Which of what is `wanted` to draw now: of those whose turn it is, last what could not be drawn for another zoom,
-    /// which can take as long again.
+    /// Which of what is `wanted` to draw now.
     fn next(&self, wanted: &[Part]) -> Option<Part> {
-        let failed = |part: &Part| self.failed.iter().any(|(page, ..)| *page == part.page);
-        wanted
-            .iter()
+        (wanted.iter())
             .filter(|part| self.lacks(part))
-            .min_by_key(|part| (self.turn(part), failed(part)))
+            .min_by_key(|part| self.turn(part))
             .copied()
     }
 
@@ -612,6 +611,12 @@ impl PagePane {
             .into_any_element()
     }
 
+    /// How large the pages are shown. The widest there can be is at less than half a percent in the smallest window.
+    fn percent(&self) -> String {
+        let zoom = self.layout().map_or(1., |layout| layout.zoom);
+        format!("{}%", (zoom * 100.).round().max(1.))
+    }
+
     /// Under the box: the page being read, and how large the pages are shown, by buttons the keys come to as `stops`.
     pub(super) fn render_options(&self, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
         let place = self.place();
@@ -639,7 +644,7 @@ impl PagePane {
         let widen = act(cx, |this, _, cx| {
             this.change_viewed_pages(cx, |pane| pane.zoom(Zoom::Width(MAX_ZOOM)));
         });
-        let shown = format!("{}%", (zoom * 100.).round());
+        let shown = self.percent();
         let (page, percent) = (
             format!("file-viewer-place {place}"),
             format!("file-viewer-zoom {shown}"),
