@@ -25,6 +25,8 @@ const NOT_SQLITE: &str = "ファイルを開けませんでした。暗号化さ
 const BROKEN: &str = "ファイルを開けませんでした。壊れているので、読み取れません。";
 /// Said of rows, under those that are read.
 pub(super) const UNREAD: &str = "読み取れなかった行があります。";
+/// Said in the cells of a column that [`unmade`] tells.
+const UNMADE: &str = "読み取れません";
 
 /// What every database starts with, one that is encrypted aside.
 const HEADER: &[u8] = b"SQLite format 3\0";
@@ -272,21 +274,66 @@ fn rows(db: &Connection, ask: Ask) -> rusqlite::Result<Table> {
         .ok_or(Error::QueryReturnedNoRows)?;
     // Without an index, the rows come in the table's own order, and those alike in a column stay in it. It is told from
     // `unordered` by its database.
-    let all = format!("SELECT * FROM main.{} NOT INDEXED", quoted(&name));
+    let from = format!("FROM main.{} NOT INDEXED", quoted(&name));
+    let told = columns(db, &name).unwrap_or_default();
+    // All the rows are read to be put in order.
+    let read = match ask.sort {
+        Some(_) => from.clone(),
+        None => format!("{from} LIMIT {PART} OFFSET {}", ask.part.saturating_mul(PART)),
+    };
+    let unmade = unmade(db, &told, &read);
+    let part_of = |select: &str| part_of(db, select, ask.part, &unmade);
+    let all = if unmade.is_empty() {
+        format!("SELECT * {from}")
+    } else {
+        let list = told.iter().enumerate().map(|(place, (column, _))| {
+            if unmade.contains(&place) {
+                "NULL".to_owned()
+            } else {
+                quoted(&column.name)
+            }
+        });
+        format!("SELECT {} {from}", list.collect::<Vec<_>>().join(", "))
+    };
     let Some(sort) = ask.sort else {
-        return part_of(db, &all, ask.part);
+        return part_of(&all);
     };
     // The columns go by their places: SQL has no way to say a name that is no UTF-8.
     let columns: Vec<_> = (0..db.prepare(&all)?.column_count()).map(column).collect();
     let (columns, order) = (columns.join(", "), order(db, sort)?);
     let ordered = |all: &str| format!("WITH unordered ({columns}) AS ({all}) SELECT * FROM unordered{order}");
-    part_of(db, &ordered(&all), ask.part).or_else(|error| {
+    part_of(&ordered(&all)).or_else(|error| {
         // Of a broken table, those that can be read are put in order: SQLite reads all of them before it answers one.
         match before_broken(db, &all)? {
             0 => Err(error),
-            rows => part_of(db, &ordered(&format!("{all} LIMIT {rows}")), ask.part),
+            rows => part_of(&ordered(&format!("{all} LIMIT {rows}"))),
         }
     })
+}
+
+/// The places of those among `columns` that are made of the others, and cannot be in the rows `from` tells: by a
+/// function SQLite does not have here, or of a value it is not for, as a text that is no JSON. `SELECT *` would answer
+/// none of the others either.
+fn unmade(db: &Connection, columns: &[(Column, bool)], from: &str) -> Vec<usize> {
+    let cannot_be = |places: &[usize]| {
+        let names: Vec<_> = places.iter().map(|&place| quoted(&columns[place].0.name)).collect();
+        // Asked for the most of each, SQLite makes them all.
+        let most: Vec<_> = names.iter().map(|name| format!("max({name})")).collect();
+        let select = format!("SELECT {} FROM (SELECT {} {from})", most.join(", "), names.join(", "));
+        match db.query_row(&select, [], |_| Ok(())) {
+            // A table that is broken is told by another.
+            Err(Error::SqliteFailure(error, _) | Error::SqlInputError { error, .. }) => {
+                error.extended_code.get() == ffi::SQLITE_ERROR
+            }
+            _ => false,
+        }
+    };
+    let mut made: Vec<_> = (0..columns.len()).filter(|&place| columns[place].1).collect();
+    if made.is_empty() || !cannot_be(&made) {
+        return Vec::new();
+    }
+    made.retain(|&place| cannot_be(&[place]));
+    made
 }
 
 /// What the column at `place` goes by in [`order`].
@@ -294,8 +341,8 @@ fn column(place: usize) -> String {
     format!("c{place}")
 }
 
-/// The part `part` of the rows `select` answers.
-fn part_of(db: &Connection, select: &str, part: usize) -> rusqlite::Result<Table> {
+/// The part `part` of the rows `select` answers, whose columns at the places `unmade` are said to be so.
+fn part_of(db: &Connection, select: &str, part: usize, unmade: &[usize]) -> rusqlite::Result<Table> {
     let mut statement = db.prepare(&format!("{select} LIMIT ?1 OFFSET ?2"))?;
     let columns = statement.column_count();
     let mut rows = statement.query([PART as i64, part.saturating_mul(PART) as i64])?;
@@ -310,7 +357,12 @@ fn part_of(db: &Connection, select: &str, part: usize) -> rusqlite::Result<Table
             Err(error) => return Err(error),
         };
         for column in 0..columns {
-            if !put(&mut table, at, column, row.get_ref(column)?) {
+            let fits = if unmade.contains(&column) {
+                table.say(at, column, UNMADE)
+            } else {
+                put(&mut table, at, column, row.get_ref(column)?)
+            };
+            if !fits {
                 break 'rows;
             }
         }
