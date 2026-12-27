@@ -14,7 +14,7 @@
 //                                    gasho-gpui at its top
 //   manifest.json                    the version, and the file, SHA-256 and size of each archive
 //
-// The version is that of the package gasho-gpui in Cargo.toml (release.ts writes it there and in Cargo.lock). With
+// The version is that of [workspace.package] in Cargo.toml (release.ts writes it there and in Cargo.lock). With
 // GASHO_NATIVE_REQUIRED=1 (the release), the program missing for one of RELEASE_TARGETS, or the app, fails the build.
 //
 // The .zip is written here, with zlib, rather than by a zip command: the release job and the tests have no need of one,
@@ -71,10 +71,10 @@ export function archiveName(platform: string): string {
   return `${PACKAGE}-${platform}${platform.startsWith("windows-") ? ".zip" : ".tar.gz"}`;
 }
 
-/** Where the [package] table of Cargo.toml starts and ends. */
-function packageTable(text: string): [number, number] {
-  const head = /^\[package\][ \t]*(?=\r?$)/m.exec(text);
-  if (!head) throw new Error(`${CARGO_TOML} has no [package]`);
+/** Where the [workspace.package] table of Cargo.toml starts and ends. */
+function workspacePackageTable(text: string): [number, number] {
+  const head = /^\[workspace\.package\][ \t]*(?=\r?$)/m.exec(text);
+  if (!head) throw new Error(`${CARGO_TOML} has no [workspace.package]`);
   const start = head.index + head[0].length;
   const next = /^\[/m.exec(text.slice(start));
   return [start, next ? start + next.index : text.length];
@@ -84,19 +84,19 @@ function packageTable(text: string): [number, number] {
 const TOML_VERSION_RE = /^version = "([^"]*)"(?=\r?$)/m;
 const LOCK_VERSION_RE = new RegExp(`^(\\[\\[package\\]\\]\\r?\\nname = "${PACKAGE}"\\r?\\nversion = ")([^"]*)(?="\\r?$)`, "m");
 
-/** The version in the [package] table of the text of Cargo.toml. */
+/** The version in the [workspace.package] table of the text of Cargo.toml. */
 export function readCargoVersion(text: string): string {
-  const [start, end] = packageTable(text);
+  const [start, end] = workspacePackageTable(text);
   const version = TOML_VERSION_RE.exec(text.slice(start, end))?.[1];
-  if (!version) throw new Error(`${CARGO_TOML} has no version in [package]`);
+  if (!version) throw new Error(`${CARGO_TOML} has no version in [workspace.package]`);
   return version;
 }
 
-/** Cargo.toml with `version` in its [package] table, and nothing else changed. */
+/** Cargo.toml with `version` in its [workspace.package] table, and nothing else changed. */
 export function writeCargoVersion(text: string, version: string): string {
-  const [start, end] = packageTable(text);
+  const [start, end] = workspacePackageTable(text);
   const table = text.slice(start, end);
-  if (!TOML_VERSION_RE.test(table)) throw new Error(`${CARGO_TOML} has no version in [package]`);
+  if (!TOML_VERSION_RE.test(table)) throw new Error(`${CARGO_TOML} has no version in [workspace.package]`);
   return text.slice(0, start) + table.replace(TOML_VERSION_RE, `version = "${version}"`) + text.slice(end);
 }
 

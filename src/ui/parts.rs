@@ -417,8 +417,10 @@ impl Render for Shell {
         let shell = focus_ring::watch_input(div())
             .key_context("Gasho")
             .track_focus(&root.focus)
+            .map(|shell| super::trial::watch_keys(shell, &self.root, window))
             .capture_key_down(window.listener_for(&self.root, Root::copy_picked))
             .map(|shell| super::trial::take_keys(shell, &self.root, window))
+            .map(|shell| super::trial::take_plugin_keys(shell, &self.root, window))
             .on_key_down(window.listener_for(&self.root, Root::key_down))
             .on_mouse_move(window.listener_for(&self.root, |this, event: &MouseMoveEvent, _, cx| {
                 this.drag_edges(event, cx);
@@ -518,6 +520,7 @@ impl Shell {
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
             .child(follow_sorted(&self.root))
+            .children(super::trial::watch_buttons(&self.root))
             .child(Beneath {
                 over: AnyView::from(self.root.clone())
                     .cached(StyleRefinement::default().size_full())
@@ -543,6 +546,8 @@ impl Shell {
                 } else {
                     window_controls::HEIGHT
                 };
+                // An image or a file is open over the window on black, in every theme.
+                let over_dark = root.viewer_shown();
                 // With no sidebar, the window is dragged by its top, left of the buttons.
                 b.when(!connected, |b| {
                     b.child(window_controls::drags(
@@ -557,13 +562,11 @@ impl Shell {
                 })
                 // Over all the rest, the dialogs and the palette too, as the system's titlebar is.
                 .child(
-                    deferred(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .child(window_controls::render(window.is_maximized(), height)),
-                    )
+                    deferred(div().absolute().top_0().right_0().child(window_controls::render(
+                        window.is_maximized(),
+                        height,
+                        over_dark,
+                    )))
                     .with_priority(window_controls::PRIORITY),
                 )
             })
@@ -681,6 +684,8 @@ struct ConversationKey {
     pending: Vec<(String, PendingState, bool)>,
     chat_text_size: u16,
     sent_prompts: bool,
+    /// An image or a file is open over the window: the button of the messages sent is not drawn.
+    viewing: bool,
     sent_highlight: Option<usize>,
     composer_height: Pixels,
     files: Files,
@@ -731,6 +736,7 @@ impl Root {
             pending,
             chat_text_size: self.chat_text_size,
             sent_prompts: self.popover == Some(Popover::SentPrompts),
+            viewing: detail.viewing(),
             sent_highlight: detail.sent_highlight,
             composer_height: detail.composer_height,
             files: Files {
@@ -748,6 +754,7 @@ impl Root {
 
     /// Tells the parts whose state changed to be drawn again. Run each time [`Root`] is notified.
     pub(super) fn parts_changed(&mut self, cx: &mut Context<Self>) {
+        super::trial::follow_plugin_places(self, cx);
         let key = self.conversation_key();
         if key.as_ref().is_some_and(|key| key.pages) || key != self.parts.conversation_key {
             self.parts.conversation_key = key;
@@ -802,6 +809,7 @@ fn draw_conversation(root: &mut Root, window: &mut Window, cx: &mut Context<Root
         layer: Some(&root.parts.conversation_motion),
         cards: reply_card::cards_of(live),
         wide: super::touch::room(window).width >= gpui::px(reply_card::WIDE),
+        ends: super::trial::conversation_ends(root),
     };
     let clock = Clock::new(now_ms());
     let area = detail::render_transcript_area(live, detail, &view, &clock, cx);
@@ -869,7 +877,9 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
                 file
             }
         });
-    super::tooltip::cover(file_viewer_drawn, cx);
+    // The palette and the dialog of a plugin's view come over the Viewer, and what is in them says its tooltips.
+    let under_none = root.palette.is_none() && !super::trial::plugin_dialog_open(root);
+    super::tooltip::cover(file_viewer_drawn && under_none, cx);
     div()
         .relative()
         .size_full()
@@ -877,6 +887,7 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
         .when(root.accounts.open, |b| {
             b.child(accounts::render(root, live, window, cx))
         })
+        .children(super::trial::settings_modal(root, live, cx))
         .into_any_element()
 }
 
@@ -1109,8 +1120,16 @@ mod tests {
                 root.detail_mut().unwrap().transcript_error = Some("見つかりません".into());
             }));
             // The message box grew: the conversation makes room for it under its end.
-            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(px(140.), cx)));
-            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(px(140.), cx)));
+            assert!(drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(
+                px(140.),
+                true,
+                cx
+            )));
+            assert!(!drawn_again(&root, &drawn, cx, |root, cx| root.composer_resized(
+                px(140.),
+                true,
+                cx
+            )));
             assert!(drawn_again(&root, &drawn, cx, |root, _| root.chat_text_size += 1));
             assert!(drawn_again(&root, &drawn, cx, |root, _| {
                 root.pending_inputs
@@ -1474,7 +1493,7 @@ mod tests {
     }
 
     #[test]
-    fn the_header_pings_a_session_that_works_waits_or_comes_back_and_not_one_at_rest_or_unknown() {
+    fn the_header_pings_a_session_that_works_or_comes_back_and_not_one_that_waits_is_at_rest_or_unknown() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, 1400., |root| serving(root, idle()));
         let session = |status: &str, hibernation: Option<&str>| {
@@ -1484,7 +1503,8 @@ mod tests {
         };
         for (status, hibernation, pings) in [
             ("busy", None, true),
-            ("waiting", None, true),
+            // Its tab and its row in the sidebar say so (4rtofl/Gasho.Epic#1751).
+            ("waiting", None, false),
             ("idle", Some("resuming"), true),
             ("idle", None, false),
             ("unknown", None, false),
@@ -3141,6 +3161,35 @@ mod tests {
         cx.run_until_parked();
         assert!(root.read_with(cx, |root, _| root.panel == SidePanel::None));
         assert!(at(cx, "top-bar-name").is_some(), "back at the session");
+    }
+
+    // gasho-web's top bar on a phone (`h-12`) is as high over a panel as over the session it takes the place of.
+    #[test]
+    fn a_panel_in_the_conversation_s_place_leaves_the_top_bar_as_high_as_it_was() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, 700., |root| serving(root, idle()));
+        let high = |cx: &mut VisualTestContext| {
+            root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+            drawn("top-bar", cx).size.height
+        };
+        assert_eq!(high(cx), px(super::super::sidebar::TOP_BAR));
+        let panels = [
+            SidePanel::Folder { path: "/repo".into() },
+            SidePanel::File {
+                path: "/repo/a.txt".into(),
+            },
+            SidePanel::Graph { repo: None },
+            SidePanel::Terminal,
+        ];
+        for panel in panels {
+            root.update_in(cx, |root, window, cx| match panel.clone() {
+                SidePanel::Terminal => root.open_terminal(super::super::builtin_plugins::TERMINAL_TEST, window, cx),
+                panel => root.open_panel(panel, cx),
+            });
+            assert_eq!(high(cx), px(super::super::sidebar::TOP_BAR), "{panel:?}");
+            assert!(cx.debug_bounds("top-bar-title").is_some(), "{panel:?}");
+        }
     }
 
     /// A browser's keys for its history, as gasho-web leaves them to it: Alt+←/→, or ⌘[ / ⌘] on macOS.

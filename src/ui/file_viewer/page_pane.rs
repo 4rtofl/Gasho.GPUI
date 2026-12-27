@@ -22,12 +22,12 @@ use super::super::dock_panel::panel_button;
 use super::super::icons::icon;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stops, act};
-use super::super::theme::{MUTED_FG, SURFACE, TwText, border};
+use super::super::theme::{SURFACE, TwText, border};
 use super::super::tooltip;
-use super::Stage;
 use super::page_layout::{Layout, MAX_ZOOM, MIN_ZOOM, Rect, Sheets, Spot, next_zoom};
 use super::pages::{PageSize, Pages, Part};
 use super::reader::{Failure, WITHIN};
+use super::{Stage, dim};
 
 /// How far around the box the pages are drawn, and how far what was drawn is kept, in boxes.
 const DRAWN: f32 = 0.5;
@@ -492,7 +492,7 @@ impl PagePane {
                 .debug_selector(move || id.into())
                 .px(px(5.))
                 .tooltip(tooltip::text_on_viewer(tip))
-                .child(icon(glyph, 14., MUTED_FG()));
+                .child(icon(glyph, 14., dim()));
             // At the last slide it does nothing more and keeps the keys, as those of the zoom.
             let press = act(cx, move |this, _, cx| this.step_viewed_slides(by, cx));
             stops.stop(name, cx).button(button, Some(press)).button_outline()
@@ -504,7 +504,7 @@ impl PagePane {
                 .debug_selector(move || id.into())
                 .px(px(5.))
                 .tooltip(tooltip::text_on_viewer(tip))
-                .child(icon(name, 14., MUTED_FG()));
+                .child(icon(name, 14., dim()));
             // At the last step it does nothing more and keeps the keys, as 「保存」 does while it saves.
             let press = act(cx, move |this, _, cx| {
                 if enabled {
@@ -517,7 +517,7 @@ impl PagePane {
             let button = panel_button(id, true)
                 .debug_selector(move || id.into())
                 .tooltip(tooltip::text_on_viewer(tip))
-                .child(icon(glyph, 14., MUTED_FG()))
+                .child(icon(glyph, 14., dim()))
                 .child(label);
             let press = act(cx, move |this, _, cx| {
                 this.change_viewed_pages(cx, |pane| pane.zoom(zoom));

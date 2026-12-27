@@ -22,7 +22,7 @@ use web_time::Instant;
 
 use crate::config::Device;
 pub use crate::http::Agent;
-use crate::http::{MAX_REDIRECTS, Response, SendError, Times};
+use crate::http::{CUT_OFF, MAX_REDIRECTS, Response, SendError, Times};
 
 /// Asked of the URL a person gave (gasho-web, 7740) when it does not answer as gasho-hub.
 pub const WELL_KNOWN_PATH: &str = "/.well-known/gasho-hub";
@@ -115,7 +115,8 @@ pub enum Error {
     Unreachable,
     /// gasho-hub answered 404: it has no device of the id asked for. What it says is of it.
     NotFound(String),
-    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name.
+    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name. Or
+    /// gasho-daemon does not let the file asked for be read ([`media_size`]).
     Refused(String),
     Other(String),
 }
@@ -163,15 +164,18 @@ pub fn agent() -> Agent {
     Agent::new(Times {
         connect: Duration::from_secs(5),
         response: None,
+        read: None,
         total: Some(Duration::from_secs(15)),
     })
 }
 
-/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s.
+/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s,
+/// but gives up one that stands still.
 pub fn download_agent() -> Agent {
     Agent::new(Times {
         connect: Duration::from_secs(10),
         response: Some(Duration::from_secs(30)),
+        read: Some(Duration::from_secs(30)),
         total: None,
     })
 }
@@ -658,6 +662,26 @@ pub async fn fetch_media_with_limit(
     fetch_media_until(agent, server, device, machine, session_id, path, max_bytes, &stop).await
 }
 
+/// Why a file did not come whole from gasho-hub, or at all: it closes the connection as well when the file changed since
+/// it began to read it, as a log that is written on does.
+fn cut_off(why: impl fmt::Display) -> String {
+    let why = why.to_string();
+    if why == CUT_OFF {
+        "通信が途中で切れたか、読んでいる間にファイルが変わりました".into()
+    } else {
+        why
+    }
+}
+
+/// `e`, for which gasho-hub did not begin to answer with a file: `failed`, when it had taken the request.
+fn unanswered(e: SendError, failed: &str) -> Error {
+    if e.to_string() == CUT_OFF {
+        other(format!("{failed}: {}", cut_off(e)))
+    } else {
+        Error::Unreachable
+    }
+}
+
 /// The size of the file at `path` on `machine` that `session_id` may show, which gasho-hub tells without reading it.
 pub async fn media_size(
     agent: &Agent,
@@ -673,12 +697,19 @@ pub async fn media_size(
         .header("cookie", cookie(device))
         .call()
         .await
-        .map_err(|e| other(format!("gasho-hub につながりません: {e}")))?;
+        .map_err(|_| Error::Unreachable)?;
     // An answer to HEAD has no body to say why.
     match response.status() {
         200 => content_length(&response).ok_or_else(|| other("ファイルの容量が分かりませんでした")),
         401 => Err(Error::Unauthorized),
+        403 => Err(Error::Refused(
+            "working server が、このファイルを読めませんでした（403）".into(),
+        )),
         404 => Err(other("ファイルがありません（消されたか、移された）")),
+        503 => Err(other(
+            "working server がオフラインなので、ファイルを読めませんでした（503）",
+        )),
+        504 => Err(other("working server から応答がありませんでした（504）")),
         status => Err(other(format!("ファイルを読めませんでした（{status}）"))),
     }
 }
@@ -697,13 +728,43 @@ pub async fn fetch_media_until(
     stop: &AtomicBool,
 ) -> Result<Media, Error> {
     let url = media_url(server, machine, session_id, path);
+    fetch_picture(agent, url, device, max_bytes, stop).await
+}
+
+/// A picture the host of plugins gave a tree of `plugin` (`plugin_host::asset_of`), by its SHA-256 on `machine`: read
+/// through gasho-hub, which hands it to this plugin's screens, with `device`'s token.
+pub async fn fetch_plugin_asset(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    plugin: &str,
+    sha256: &str,
+) -> Result<Media, Error> {
+    let url = format!(
+        "{server}/plugin-assets/{}/{}/{sha256}",
+        encode_uri_component(machine),
+        encode_uri_component(plugin)
+    );
+    fetch_picture(agent, url, device, MAX_MEDIA_BYTES, &AtomicBool::new(false)).await
+}
+
+/// The file gasho-hub hands out at `url` to `device`'s cookie, refused once it is larger than `max_bytes`, and given up
+/// once `stop` is set.
+async fn fetch_picture(
+    agent: &Agent,
+    url: String,
+    device: &Device,
+    max_bytes: usize,
+    stop: &AtomicBool,
+) -> Result<Media, Error> {
     let mut response = agent
         .get(url)
         .header("cookie", cookie(device))
         .max_bytes(max_bytes as u64)
         .call()
         .await
-        .map_err(|_| Error::Unreachable)?;
+        .map_err(|e| unanswered(e, "ファイルを読み切れませんでした"))?;
     let status = response.status();
     if status == 401 {
         return Err(Error::Unauthorized);
@@ -801,7 +862,7 @@ fn read_media(response: &mut Response, max_bytes: usize, stop: &AtomicBool) -> R
         .unwrap_or_default();
     let bytes = response
         .read_up_to(max_bytes as u64 + 1, stop)
-        .map_err(|e| other(format!("ファイルを読み切れませんでした: {e}")))?;
+        .map_err(|e| other(format!("ファイルを読み切れませんでした: {}", cut_off(e))))?;
     if bytes.len() > max_bytes {
         return Err(too_large());
     }
@@ -826,7 +887,7 @@ pub async fn download_media(
         .header("cookie", cookie(device))
         .call()
         .await
-        .map_err(|_| Error::Unreachable)?;
+        .map_err(|e| unanswered(e, "ファイルを保存し切れませんでした"))?;
     let status = response.status();
     if status == 401 {
         return Err(Error::Unauthorized);
@@ -846,7 +907,7 @@ pub async fn download_media(
         Err(e) => {
             drop(file);
             let _ = std::fs::remove_file(&tmp_path);
-            return Err(other(format!("ファイルを保存し切れませんでした: {e}")));
+            return Err(other(format!("ファイルを保存し切れませんでした: {}", cut_off(e))));
         }
     };
     drop(file);
@@ -856,6 +917,10 @@ pub async fn download_media(
     }
     Ok(written)
 }
+
+/// What the name of the file a download is staged into begins with. One is left where the app ends meanwhile.
+#[cfg(not(target_family = "wasm"))]
+pub const STAGED: &str = ".gasho-download-";
 
 #[cfg(not(target_family = "wasm"))]
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -869,7 +934,7 @@ fn create_sibling_temp(dest: &Path) -> Result<(File, PathBuf), Error> {
     let pid = std::process::id();
     for _ in 0..64 {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".gasho-download-{pid}-{seq}.tmp"));
+        let candidate = parent.join(format!("{STAGED}{pid}-{seq}.tmp"));
         match OpenOptions::new().write(true).create_new(true).open(&candidate) {
             Ok(file) => return Ok((file, candidate)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

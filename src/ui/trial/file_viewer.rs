@@ -4,8 +4,9 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, Context, Pixels, Size, Window};
+use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, Size, Window};
 
+use super::super::tab_stops::Stop;
 use super::super::{Detail, Root, file_viewer as viewer};
 use super::OpenFile;
 
@@ -27,6 +28,26 @@ pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool
     viewer::text_focused(detail, window)
 }
 
+/// The keys that scroll the text of the file open in the Viewer, and pick all of it: whether `keystroke` was one.
+pub(in crate::ui) fn viewed_file_key(
+    root: &mut Root,
+    keystroke: &Keystroke,
+    window: &Window,
+    cx: &mut Context<Root>,
+) -> bool {
+    root.viewed_text_key(keystroke, window, cx)
+}
+
+/// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.
+pub(in crate::ui) fn picked_of_viewed_file(root: &Root) -> Option<String> {
+    viewer::picked_text(root)
+}
+
+/// The conversation was just told what came of saving the file at `path`.
+pub(in crate::ui) fn told_of_file(detail: &mut Detail, path: &str) {
+    viewer::told_of(detail, path);
+}
+
 pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
 }
@@ -45,9 +66,26 @@ pub(in crate::ui) fn file_viewer(
     viewer::render(root, online, window, cx)
 }
 
+/// Hears what the pointer does wherever in the window, for the Viewer not to open by itself once the person went on to
+/// something else, for the one the mouse opens to have none of its own pressed by the keys, and for a double click that
+/// opens or closes it to press nothing more.
+pub(in crate::ui) fn watch_buttons(root: &Entity<Root>) -> Option<AnyElement> {
+    Some(viewer::watch_buttons(root))
+}
+
+/// The key that opened the Viewer or closed it, kept down, does nothing more.
+pub(in crate::ui) fn watch_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
+    shell.capture_key_down(window.listener_for(root, Root::key_around_viewer))
+}
+
 /// The file panel opens the file at `path` of the session's folder…
-pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str) {
-    root.panel_file_asked(path);
+pub(in crate::ui) fn panel_file_asked(root: &mut Root, path: &str, cx: &App) {
+    root.panel_file_asked(path, cx);
+}
+
+/// …or is about to read it again by itself, as the working server is back…
+pub(in crate::ui) fn panel_file_read_again(root: &mut Root) {
+    root.panel_file_read_again();
 }
 
 /// …and has read it: the Viewer opens one the panel has nothing of to show (`shown`)…
@@ -56,6 +94,11 @@ pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, c
 }
 
 /// …and opens it again, once closed, from under what the panel says of it.
-pub(in crate::ui) fn panel_file_button(detail: &Detail, path: &str, cx: &Context<Root>) -> Option<AnyElement> {
-    viewer::panel_file_button(detail, path, cx)
+pub(in crate::ui) fn panel_file_button(
+    detail: &Detail,
+    path: &str,
+    stop: &Stop,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    viewer::panel_file_button(detail, path, stop, cx)
 }

@@ -20,7 +20,7 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// The page has no time for the head of an answer alone (`Times::response`).
+    /// The page has no time for the head of an answer alone (`Times::response`), nor for each part of it (`Times::read`).
     pub(crate) fn new(times: Times) -> Self {
         Self {
             connect: times.connect,

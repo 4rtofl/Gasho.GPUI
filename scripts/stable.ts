@@ -17,7 +17,7 @@
 // today, or from before this file: the jobs after the plan run the scripts of the commit they build. The plan gives them
 // the SHA it checked, not the name of a tag.
 //
-// `stable` is moved once the macOS check of the commit passed (macos-gate.yml) and before anything is built, by a push of
+// `stable` is moved once the macOS check of the commit passed (stable.yml) and before anything is built, by a push of
 // its own that replaces what it was even when it cannot be fast-forwarded (a Stable with fixes on it stays in its tag),
 // unless someone moved it after the plan. When a later job fails, the version has no tag yet, and cutting the same Canary
 // again makes it; until then a fix is refused, or has nothing to release when that Canary is on the last Stable's own

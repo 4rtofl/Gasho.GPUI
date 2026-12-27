@@ -33,7 +33,7 @@ pub(super) struct Format {
     /// What names it to the process that reads it.
     pub(super) id: &'static str,
     /// Whether it reads the file of this name, by its extension.
-    takes: fn(&str) -> bool,
+    pub(super) takes: fn(&str) -> bool,
     /// The largest file it reads, and what is said of a larger one.
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
@@ -87,6 +87,22 @@ static FORMATS: &[Format] = &[
     },
 ];
 
+/// What is said of a text larger than one is read.
+pub(super) const LARGE_TEXT: &str = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
+
+/// The extensions of texts, for what is said of one that is not shown.
+const TEXTS: &[&str] = &[
+    "txt", "text", "log", "md", "markdown", "rst", "tex", "csv", "tsv", "json", "jsonl", "ndjson", "xml", "html",
+    "htm", "css", "scss", "js", "mjs", "cjs", "jsx", "ts", "tsx", "rs", "go", "py", "rb", "php", "java", "kt", "swift",
+    "c", "h", "cc", "cpp", "hpp", "cs", "lua", "pl", "sh", "bash", "zsh", "ps1", "bat", "sql", "yml", "yaml", "toml",
+    "ini", "conf", "cfg", "env", "lock", "diff", "patch", "srt", "vtt",
+];
+
+/// Whether the file `name` is a text by its extension. Of another name it may be one too, which its bytes tell.
+pub(super) fn is_text_name(name: &str) -> bool {
+    extension(name).is_some_and(|extension| TEXTS.iter().any(|text| extension.eq_ignore_ascii_case(text)))
+}
+
 impl Format {
     pub(super) fn of(name: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| (format.takes)(name))
@@ -115,12 +131,15 @@ impl Format {
     }
 }
 
-/// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL.
+/// How much of the start of a file is looked through for a NUL, as gasho-daemon does.
+const SNIFFED: usize = 8000;
+
+/// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL at its start.
 fn text(bytes: Vec<u8>) -> Contents {
-    match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => Contents::Text(text),
-        _ => Contents::Unknown,
+    if bytes[..bytes.len().min(SNIFFED)].contains(&0) {
+        return Contents::Unknown;
     }
+    String::from_utf8(bytes).map_or(Contents::Unknown, Contents::Text)
 }
 
 /// The extension of the file `name`, if it has one.
@@ -137,8 +156,13 @@ fn has_extension(name: &str, its: &str) -> bool {
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.
 pub(super) fn kind(name: &str) -> String {
     match extension(name) {
-        // What follows the last dot of a sentence is no extension.
-        Some(extension) if extension.chars().count() <= 12 && !extension.contains(' ') => {
+        // What follows the last dot of a sentence is no extension, nor is a number or a date, as of a log kept from
+        // before: 「1 ファイル」 would tell how many files there are.
+        Some(extension)
+            if extension.chars().count() <= 12
+                && !extension.contains(' ')
+                && extension.chars().any(char::is_alphabetic) =>
+        {
             format!("{} ファイル", extension.to_uppercase())
         }
         _ => "ファイル".into(),
