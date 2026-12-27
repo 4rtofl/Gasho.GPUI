@@ -148,6 +148,30 @@ fn a_table_of_the_app_s_by_the_name_of_one_a_search_keeps_is_shown() {
     assert_eq!(texts(&rows(&bytes, 1, None, 0), 3), ["c"]);
 }
 
+#[test]
+fn tables_by_the_names_of_what_sqlite_tells_of_tables_are_shown_with_the_others() {
+    let bytes = database(
+        "CREATE TABLE pragma_table_list (a); CREATE TABLE pragma_table_xinfo (b); CREATE TABLE t (v INTEGER);
+        CREATE VIRTUAL TABLE search USING fts5(body);",
+    );
+    let told: Vec<_> = (tables(&bytes).into_iter())
+        .map(|table| (table.name, table.columns[0].name.clone()))
+        .collect();
+    let told: Vec<_> = told
+        .iter()
+        .map(|(name, first)| (name.as_str(), first.as_str()))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            ("pragma_table_list", "a"),
+            ("pragma_table_xinfo", "b"),
+            ("search", "body"),
+            ("t", "v"),
+        ]
+    );
+}
+
 // Condition 2.
 #[test]
 fn of_a_million_rows_those_asked_for_alone_are_answered() {
