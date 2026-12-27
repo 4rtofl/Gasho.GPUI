@@ -565,29 +565,35 @@ fn a_code_block_whose_closing_fence_comes_in_parts_keeps_its_colors() {
 fn a_code_block_written_as_one_not_read_yet_keeps_its_colors() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
-    let not_read = "# a note\na = 1";
+    let not_read = "a = 1\n# note";
     for (written, drawn_still) in [
         (not_read, true),
         (not_read, false),
-        ("# a note\na = 1\nb = 2", true),
-        ("# a note\na = 1\nb = 2", false),
+        ("a = 1\n# note\nb = 2", true),
+        ("a = 1\n# note\nb = 2", false),
     ] {
         let blocks = BlockColors {
             wait: true,
             ..BlockColors::default()
         };
         let mut colors = Vec::new();
-        for (drawn, text) in [(true, "# a note"), (drawn_still, written)] {
+        for (drawn, text) in [
+            (true, "a = 1"),
+            (true, "a = 1\n#"),
+            (true, "a = 1\n# no"),
+            (drawn_still, written),
+        ] {
             blocks.sweep(0);
             colors = root.update(cx, |_, cx| {
                 if drawn {
                     blocks.draw("toml", &not_read.into(), cx);
                 }
-                blocks.draw("toml", &text.into(), cx)(0)
+                blocks.draw("toml", &text.into(), cx)(1)
             });
             cx.run_until_parked();
         }
-        assert_eq!(colors, [(0..8, Kind::Comment.color())], "{written:?}, {drawn_still}");
+        // As far as it was written before.
+        assert_eq!(colors, [(0..4, Kind::Comment.color())], "{written:?}, {drawn_still}");
     }
 }
 
