@@ -1433,14 +1433,14 @@ pub struct FontManager {
     fonts: Vec<LoadedFont>,
     /// Next font ID counter.
     next_id: u32,
-    /// Fonts already discovered as covering something the requested family
-    /// could not, keyed by (bold, italic).
+    /// The font found for the characters that the requested family lacks, keyed
+    /// by them, bold and italic.
     ///
     /// Finding a font that covers a character means loading and inspecting
-    /// faces, which is far too slow to repeat per character. Once a CJK face
-    /// has been found for one character it almost always covers the rest of
-    /// the run, so it is tried first next time.
-    coverage_fallbacks: HashMap<(bool, bool), Vec<usize>>,
+    /// faces, which is far too slow to repeat per character. The font is not
+    /// tried first for other characters: which one they are drawn in would
+    /// depend on the text before them.
+    coverage_fallbacks: HashMap<(Vec<char>, bool, bool), usize>,
     /// Characters already searched for and not found in any available font, so
     /// the scan is not repeated for every occurrence.
     coverage_misses: HashSet<char>,
@@ -1482,8 +1482,11 @@ pub struct FontManager {
 /// Ordered roughly by how likely each is to be installed. This is only a fast
 /// path: if none of them is present the full font database is still searched.
 const BROAD_COVERAGE_FAMILIES: &[&str] = &[
-    // The caller's own font for what others lack. The lines of the bundled
-    // Noto Sans Arabic are twice as high, and it has some punctuation too.
+    // The caller's fonts: the one a theme that names none for East Asian text
+    // asks for, which is for the language of the document, and the one for what
+    // others lack. The lines of the bundled Noto Sans Arabic are twice as high,
+    // and it has some punctuation too.
+    "",
     "Arial Unicode MS",
     // Deterministic complex-script fallbacks bundled by this crate
     "Noto Sans Arabic",
@@ -1524,7 +1527,7 @@ const BROAD_COVERAGE_FAMILIES: &[&str] = &[
 /// Whether `ch` is drawn as nothing by any font, one that lacks it included: it
 /// tells which way the text goes, where a line may end, or which form of the
 /// character before it is meant.
-fn is_unseen(ch: char) -> bool {
+pub(crate) fn is_unseen(ch: char) -> bool {
     matches!(
         ch,
         '\u{ad}'
@@ -2486,13 +2489,13 @@ impl FontManager {
     /// So the resolved font is checked against the text, and when a character
     /// is missing another font that can draw it is looked for.
     ///
-    /// This is per run rather than per character. A run with a letter or a
-    /// digit that the resolved font has stays in that font:
-    /// `font_for_multilingual_span` looks for another one for each character
-    /// that is missing. Any other run, such as a marker in a script that the
-    /// font lacks, is in the font that covers what is missing. So is one in
-    /// a family that is not here and that has letters the font taken in its
-    /// place lacks, since that font is not like the family.
+    /// This is per run rather than per character. A run that has letters or
+    /// digits of the resolved font stays in it: where the paragraph is shaped,
+    /// `font_for_multilingual_span` finds another one for the characters that
+    /// are missing. A marker is not shaped there, but one in a script that the
+    /// font lacks has only punctuation in it, and is in the other font whole.
+    /// So is a run with missing letters whose font is only in the place of the
+    /// requested family: its letters are then all of one design.
     pub fn resolve_font_for_text(
         &mut self,
         family: Option<&str>,
@@ -2506,28 +2509,27 @@ impl FontManager {
             return Ok(primary);
         };
         let missing = self.uncovered(idx, text);
-        if missing.is_empty() {
+        // Nothing missing, or nothing installed that can draw it. Then the
+        // original font is kept so the text still occupies the right space.
+        let Some(covering) = self.font_covering(&missing, bold, italic) else {
             return Ok(primary);
-        }
+        };
 
-        // Looked for even if it is not used here: the missing characters are
-        // then all drawn in it, not each in the first font that has it.
-        let covering = self.font_covering(&missing, bold, italic);
-        let is_of_other_script = missing.iter().any(|ch| ch.is_alphabetic());
-        let is_elsewhere = family.is_some_and(|name| {
-            !self.fonts[idx].own_face
-                && !self.caller_aliases.contains_key(&name.to_lowercase())
-                && map_font_name(name).is_empty()
-        });
         let has_some = text
             .chars()
             .any(|ch| ch.is_alphanumeric() && !missing.contains(&ch));
-        if has_some && !(is_elsewhere && is_of_other_script) {
+        let is_requested = family.is_some_and(|name| {
+            self.fonts[idx].own_face || self.caller_aliases.contains_key(&name.to_lowercase())
+        });
+        let lacks_letters = missing.iter().any(|ch| ch.is_alphabetic());
+        let covers_all = self.index_of(covering).is_some_and(|other| {
+            let left = self.uncovered(other, text);
+            !left.iter().any(|ch| ch.is_alphanumeric())
+        });
+        if has_some && (is_requested || !lacks_letters || !covers_all) {
             return Ok(primary);
         }
-        // Nothing installed can draw it. Keep the original font so the text
-        // still occupies the right space.
-        Ok(covering.unwrap_or(primary))
+        Ok(covering)
     }
 
     /// Current layout's owned approximation facts, never loaded-font history.
@@ -2893,15 +2895,8 @@ impl FontManager {
             .collect()
     }
 
-    /// Whether the font at `idx` has a glyph for `ch`.
-    fn covers(&self, idx: usize, ch: char) -> bool {
-        let font = &self.fonts[idx];
-        ttf_parser::Face::parse(&font.data, font.face_index)
-            .map(|face| face.glyph_index(ch).is_some())
-            .unwrap_or(false)
-    }
-
-    /// Find a font that can draw `missing`.
+    /// Find a font that can draw `missing`, the same one whatever was looked for
+    /// before.
     ///
     /// A font covering every missing character wins. Failing that the one
     /// covering the most is used, because a single run gets a single font and
@@ -2913,10 +2908,22 @@ impl FontManager {
         if missing.iter().all(|ch| self.coverage_misses.contains(ch)) {
             return None;
         }
+        let known = (missing.to_vec(), bold, italic);
+        if let Some(&idx) = self.coverage_fallbacks.get(&known) {
+            let id = self.fonts[idx].id;
+            self.record_layout_font(id);
+            return Some(id);
+        }
 
         let mut best: Option<(usize, usize)> = None; // (covered count, font index)
         let consider = |this: &Self, idx: usize, best: &mut Option<(usize, usize)>| -> bool {
-            let covered = missing.iter().filter(|&&ch| this.covers(idx, ch)).count();
+            let font = &this.fonts[idx];
+            let covered = ttf_parser::Face::parse(&font.data, font.face_index)
+                .map(|face| {
+                    let has = |ch: &&char| face.glyph_index(**ch).is_some();
+                    missing.iter().filter(has).count()
+                })
+                .unwrap_or(0);
             if covered == 0 {
                 return false;
             }
@@ -2925,18 +2932,6 @@ impl FontManager {
             }
             covered == missing.len()
         };
-
-        // Fonts that already rescued an earlier run, which for a document in
-        // one script is almost always the answer again.
-        if let Some(known) = self.coverage_fallbacks.get(&(bold, italic)).cloned() {
-            for idx in known {
-                if consider(self, idx, &mut best) {
-                    let id = self.fonts[idx].id;
-                    self.record_layout_font(id);
-                    return Some(id);
-                }
-            }
-        }
 
         // Families with broad coverage, then everything else the database
         // knows about. Both go through resolve_font so loading and caching
@@ -2960,14 +2955,14 @@ impl FontManager {
             };
             let complete = consider(self, idx, &mut best);
             if complete {
-                self.remember_coverage_fallback(bold, italic, idx);
+                self.remember_coverage_fallback(missing, bold, italic, idx);
                 return Some(id);
             }
         }
 
         match best {
             Some((_, idx)) => {
-                self.remember_coverage_fallback(bold, italic, idx);
+                self.remember_coverage_fallback(missing, bold, italic, idx);
                 let id = self.fonts[idx].id;
                 self.record_layout_font(id);
                 Some(id)
@@ -3791,6 +3786,17 @@ impl FontManager {
             logical_ranges.push((start, segment.text.len(), current_script, current_level));
         }
 
+        // All that the run's font lacks is drawn in one font where there is one.
+        // Each character in the first font that has it would mix two in a word.
+        let covering = if legacy_shaping {
+            None
+        } else {
+            let missing = self
+                .index_of(segment.font_id)
+                .map(|index| self.uncovered(index, &segment.text))
+                .unwrap_or_default();
+            self.font_covering(&missing, segment.bold, segment.italic)
+        };
         let mut font_ranges = Vec::new();
         for (start, end, script, level) in logical_ranges {
             let boundaries = icu_segmenter::GraphemeClusterSegmenter::new()
@@ -3806,7 +3812,7 @@ impl FontManager {
                     segment.font_id
                 } else {
                     self.font_for_multilingual_span(
-                        segment.font_id,
+                        (segment.font_id, covering),
                         &segment.text[grapheme_start..grapheme_end],
                         segment.bold,
                         segment.italic,
@@ -4024,7 +4030,7 @@ impl FontManager {
 
     fn font_for_multilingual_span(
         &mut self,
-        preferred: FontId,
+        (preferred, covering): (FontId, Option<FontId>),
         text: &str,
         bold: bool,
         italic: bool,
@@ -4034,6 +4040,13 @@ impl FontManager {
         };
         if self.uncovered(index, text).is_empty() {
             return preferred;
+        }
+        if let Some(covering) = covering
+            && self
+                .index_of(covering)
+                .is_some_and(|index| self.uncovered(index, text).is_empty())
+        {
+            return covering;
         }
         let required = text
             .chars()
@@ -4369,10 +4382,16 @@ impl FontManager {
         }
     }
 
-    fn remember_coverage_fallback(&mut self, bold: bool, italic: bool, index: usize) {
-        let known = self.coverage_fallbacks.entry((bold, italic)).or_default();
-        if known.len() < COVERAGE_FALLBACK_MAX_ENTRIES && !known.contains(&index) {
-            known.push(index);
+    fn remember_coverage_fallback(
+        &mut self,
+        missing: &[char],
+        bold: bool,
+        italic: bool,
+        index: usize,
+    ) {
+        if self.coverage_fallbacks.len() < COVERAGE_FALLBACK_MAX_ENTRIES {
+            self.coverage_fallbacks
+                .insert((missing.to_vec(), bold, italic), index);
         }
     }
 
@@ -8911,10 +8930,11 @@ for feature in ['smcp=0','smcp=1']:
     #[test]
     fn persistent_coverage_and_loaded_face_state_is_bounded_and_deduplicated() {
         let mut fm = FontManager::new_deterministic().expect("bundled fonts load");
-        for _ in 0..(COVERAGE_FALLBACK_MAX_ENTRIES + 20) {
-            fm.remember_coverage_fallback(false, false, 0);
+        for value in 0..(COVERAGE_FALLBACK_MAX_ENTRIES as u32 + 20) {
+            let missing = char::from_u32(0x10_000 + value).unwrap();
+            fm.remember_coverage_fallback(&[missing], false, false, 0);
         }
-        assert_eq!(fm.coverage_fallbacks[&(false, false)], vec![0]);
+        assert_eq!(fm.coverage_fallbacks.len(), COVERAGE_FALLBACK_MAX_ENTRIES);
 
         let misses = (0..(COVERAGE_MISS_MAX_ENTRIES + 20))
             .filter_map(|value| char::from_u32(0x10_000 + value as u32))

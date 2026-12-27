@@ -314,7 +314,10 @@ impl Named {
                     && let Some((_, said)) = tag.split_once('>')
                 {
                     let is_seen = |character: &char| {
-                        !character.is_whitespace() && !character.is_control() && !office::is_unseen(*character)
+                        // The places where a line may end, too, and what joins the ones beside it.
+                        let is_joint = matches!(character, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{FEFF}');
+                        let is_unseen = is_joint || character.is_control() || office::is_unseen(*character);
+                        !character.is_whitespace() && !is_unseen
                     };
                     named.characters.extend(said.chars().filter(is_seen));
                 }

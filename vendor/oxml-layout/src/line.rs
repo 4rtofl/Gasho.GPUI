@@ -3,7 +3,9 @@
 //! Uses a greedy algorithm with unicode-linebreak for break opportunities.
 
 use crate::error::{LayoutError, Result};
-use crate::font::{FontManager, MultilingualTextSegment, TextDirection, explicit_direction_levels};
+use crate::font::{
+    FontManager, MultilingualTextSegment, TextDirection, explicit_direction_levels, is_unseen,
+};
 use crate::output::{
     Color, FieldKind, FieldSource, FontId, GroupElement, MediaId, SourceSpan, StructureId,
 };
@@ -1230,7 +1232,90 @@ pub fn break_multilingual_into_lines(
 ) -> Result<Vec<LayoutLine>> {
     let mut lines = break_into_lines(items, params, fm)?;
     reorder_multilingual_lines(&mut lines, base_direction, None)?;
+    for line in &mut lines {
+        spread_rich_text(line, params.jc)?;
+    }
     Ok(lines)
+}
+
+/// Widens the gaps in the rich text of a justified or a distributed line until
+/// it takes all of the available width. A caller does so with plain text as it
+/// draws that, but draws rich text with the advances it has.
+fn spread_rich_text(line: &mut LayoutLine, alignment: Option<Align>) -> Result<()> {
+    // A line that ends at a break is as long as it was written, as the last is.
+    let every_gap = match alignment {
+        Some(Align::Distribute) => true,
+        Some(Align::Justify) if !line.is_last && line.forced_break_after.is_none() => false,
+        _ => return Ok(()),
+    };
+    // The spaces that hang past the end of the line are not in its width, and
+    // what is before a tab stays where it is.
+    let (hang_start, hang_end) = line.hanging_space_counts();
+    let end = line.items.len() - hang_end;
+    let width: f64 = line.items[hang_start..end]
+        .iter()
+        .map(LineItem::width)
+        .sum();
+    let start = line.items[..end]
+        .iter()
+        .rposition(|item| matches!(item, LineItem::Tab { .. }))
+        .map_or(hang_start, |tab| tab + 1);
+
+    // Each by the glyph before it, for each of the items.
+    let mut gaps = vec![Vec::new(); line.items.len()];
+    for (index, item) in line.items.iter().enumerate().take(end).skip(start) {
+        let LineItem::MultilingualText(span) = item else {
+            continue;
+        };
+        let characters = span.text().chars().collect::<Vec<_>>();
+        for cluster in span.clusters() {
+            let character = characters.get(cluster.char_start as usize);
+            let is_last = index + 1 == end && cluster.glyph_end as usize == span.glyph_ids().len();
+            if !is_last
+                && character.is_some_and(|character| {
+                    !is_unseen(*character)
+                        && (every_gap || character.is_whitespace() || is_ideographic(*character))
+                })
+            {
+                gaps[index].push(cluster.glyph_end as usize - 1);
+            }
+        }
+    }
+    let count: usize = gaps.iter().map(Vec::len).sum();
+    let remaining = line.available_width - width;
+    if count == 0 || remaining <= 0.0 {
+        return Ok(());
+    }
+    let extra = remaining / count as f64;
+    for (item, gaps) in line.items.iter_mut().zip(gaps) {
+        let LineItem::MultilingualText(span) = item else {
+            continue;
+        };
+        let mut advances = span.x_advances().to_vec();
+        let mut base = span.base().clone();
+        for glyph in gaps {
+            advances[glyph] += extra;
+            base.width += extra;
+        }
+        base.advances.clone_from(&advances);
+        *span = span.clone().with_base_and_advances(base, advances)?;
+    }
+    line.width += remaining;
+    Ok(())
+}
+
+/// Whether `character` is of a script written without spaces between its words,
+/// Chinese or Japanese, whose characters come apart in a justified line.
+fn is_ideographic(character: char) -> bool {
+    matches!(
+        character,
+        '\u{2e80}'..='\u{312f}'
+            | '\u{3190}'..='\u{9fff}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{fe30}'..='\u{fe4f}'
+            | '\u{ff00}'..='\u{ff9f}'
+            | '\u{20000}'..='\u{323af}'
+    )
 }
 
 fn reorder_multilingual_lines(

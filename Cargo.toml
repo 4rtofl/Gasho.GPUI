@@ -204,7 +204,8 @@ rev = "ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e"
 # does not compile without its `system-fonts` once `fontdb` above has "memmap", `face_style_adjustment`, which left the text
 # in a variable font at the font's own weight, the thinnest of Noto Sans JP, and what draws a character that the font of its
 # text does not have (`resolve_font_for_text`, `font_for_multilingual_span`, `uncovered`, `BROAD_COVERAGE_FAMILIES`), which
-# had the text beside it in another font too. To be taken out once a version of it needs none of these changes
+# had the text beside it in another font too. And one in its src/line.rs: `spread_rich_text`, without which a justified or a
+# distributed text in Japanese is at the left. To be taken out once a version of it needs none of these changes
 # (docs/development.md).
 [patch.crates-io.oxml-layout]
 path = "vendor/oxml-layout"
