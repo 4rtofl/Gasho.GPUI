@@ -127,6 +127,19 @@ impl Operation {
 }
 
 impl ChatPage {
+    /// A chat is open on it, whose session is `session` of `machine`.
+    #[cfg(all(test, target_os = "linux", feature = "canary"))]
+    pub(super) fn for_test(machine: &str, session: &str) -> Self {
+        let chat = json!({
+            "id": "c1", "agent": "claude", "createdAt": 1_796_700_000_000_f64, "cwd": "/repo", "sessionId": session
+        });
+        Self {
+            page: Page::Chat(Key::new(machine, "c1")),
+            lists: HashMap::from([(machine.into(), Ok(vec![serde_json::from_value(chat).expect("a chat")]))]),
+            ..Self::default()
+        }
+    }
+
     fn chat(&self, key: &Key) -> Option<&Chat> {
         self.lists
             .get(&key.machine)?

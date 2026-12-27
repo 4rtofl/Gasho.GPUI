@@ -1330,6 +1330,16 @@ fn a_window_that_turns_slowly_ends_as_it_was_asked_to_be_last() {
         assert_eq!(way.next(window.full, false), Step::End);
         assert_eq!(way.next(window.full, true), Step::Turn);
     }
+    // So it does where it was the whole screen before, and is not any more once that one is left.
+    let (mut window, mut way) = there();
+    way.already = true;
+    assert_eq!(window.looked(&mut way, true, 30), Step::Wait);
+    window.turn();
+    assert_eq!(window.looked(&mut way, true, 30), Step::PutBack);
+    assert_eq!(window.looked(&mut way, true, 60), Step::Wait);
+    assert!(window.full && window.moves == 0);
+    assert_eq!(window.looked(&mut way, false, 60), Step::End);
+    assert!(!window.full);
     // It takes no notice of the first time it is asked to go there.
     let (mut window, mut way) = there();
     (window.full, window.moves) = (false, 0);
@@ -1411,6 +1421,8 @@ mod window {
     use serde_json::json;
 
     use super::super::super::super::focus_ring::focus_visible;
+    #[cfg(feature = "just-chat")]
+    use super::super::super::super::just_chat::ChatPage;
     use super::super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::super::test_hub::{Reply, Request, Server};
     use super::super::super::super::tests::hub_event;
@@ -2372,39 +2384,70 @@ mod window {
         }
     }
 
-    // The message is near the end, which goes further down.
+    // The message is near the end, which goes further down: over the video, or under it.
     #[test]
-    fn the_conversation_glides_to_a_message_sent_as_a_video_under_it_takes_more_room() {
+    fn the_conversation_glides_to_a_message_sent_as_a_video_by_it_takes_more_room() {
+        for (place, row) in [(79, 77), (77, 79)] {
+            let hub = webm();
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, no_text);
+            among_messages(&root, cx, "/repo/a.webm", place);
+            let scroll = root.update(cx, |root, cx| {
+                root.fetch_media(cx);
+                root.detail_mut().expect("the session is open").scroll.clone()
+            });
+            redraw(&root, cx);
+            connects(&root, cx, false);
+            let glide = |cx: &mut VisualTestContext, reduced: bool| {
+                scrolled(&root, cx, 500.);
+                root.update(cx, |root, cx| {
+                    let now = cx.background_executor().now();
+                    let detail = root.detail_mut().expect("the session is open");
+                    detail.scroll_to_sent(row, now, reduced);
+                });
+                redraw(&root, cx);
+            };
+            let seen = || scroll.bounds_for_item(row).expect("it is laid out").top() + scroll.offset().y;
+            // At once, it is where it is to be.
+            glide(cx, true);
+            let there = seen();
+            let max = scroll.max_offset().y;
+            assert!(scroll.offset().y < px(-1000.) && to_end(&root, cx) < 100.);
+            glide(cx, false);
+            connects(&root, cx, true);
+            cx.executor().advance_clock(Duration::from_secs(1));
+            redraw(&root, cx);
+            assert!(scroll.max_offset().y > max + px(100.));
+            let glided = seen();
+            assert!((glided - there).abs() < px(2.), "{row}: {glided:?}, not {there:?}");
+        }
+    }
+
+    // As the video is no more a picture, the end comes to where the conversation is on its way there.
+    #[test]
+    fn the_conversation_stays_at_the_end_it_glided_to_as_the_working_server_goes_and_comes_back() {
         let hub = webm();
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         among_messages(&root, cx, "/repo/a.webm", 79);
-        let scroll = root.update(cx, |root, cx| {
+        let end = root.update(cx, |root, cx| {
             root.fetch_media(cx);
-            root.detail_mut().expect("the session is open").scroll.clone()
+            root.detail_mut().expect("the session is open").scroll.max_offset().y
+        });
+        redraw(&root, cx);
+        scrolled(&root, cx, f32::from(end) - 250.);
+        root.update(cx, |root, cx| {
+            let now = cx.background_executor().now();
+            (root.detail_mut().expect("the session is open")).glide_to_end(now, false);
         });
         redraw(&root, cx);
         connects(&root, cx, false);
-        let glide = |cx: &mut VisualTestContext, reduced: bool| {
-            scrolled(&root, cx, 500.);
-            root.update(cx, |root, cx| {
-                let now = cx.background_executor().now();
-                let detail = root.detail_mut().expect("the session is open");
-                detail.scroll_to_sent(77, now, reduced);
-            });
-            redraw(&root, cx);
-        };
-        // At once, it is where it is to be.
-        glide(cx, true);
-        let there = scroll.offset().y;
-        assert!(there < px(-1000.) && to_end(&root, cx) < 100.);
-        glide(cx, false);
-        connects(&root, cx, true);
         cx.executor().advance_clock(Duration::from_secs(1));
         redraw(&root, cx);
-        let glided = scroll.offset().y;
-        assert!((glided - there).abs() < px(2.), "{glided:?}, not {there:?}");
-        assert!(to_end(&root, cx) > 100.);
+        assert!(to_end(&root, cx) < 2.);
+        connects(&root, cx, true);
+        let end = to_end(&root, cx);
+        assert!(end < 2., "{end}");
     }
 
     // Another is being read as it is connected again.
@@ -2794,6 +2837,7 @@ mod window {
         assert!(!full(cx));
         resized(root, cx, wide, high);
         settle(root, cx);
+        cx.executor().advance_clock(TWICE);
         close(root, cx);
     }
 
@@ -2861,6 +2905,33 @@ mod window {
         root.update(cx, |root, cx| root.close_panel(cx));
         redraw(&root, cx);
         assert!(drawn(cx, "conversation"));
+        let end = to_end(&root, cx);
+        assert!(end < 2., "{end}");
+    }
+
+    #[cfg(feature = "just-chat")]
+    #[test]
+    fn a_chat_stays_at_its_end_behind_a_video_on_the_whole_screen() {
+        DEVICE.set(Some(device));
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.route = Route::JustChat;
+            live.chat = ChatPage::for_test("m1", "s1");
+        });
+        among_messages(&root, cx, "/repo/a.webm", 40);
+        scrolled(&root, cx, 100_000.);
+        let far = root.update(cx, |root, _| {
+            let scroll = &root.detail_mut().expect("the chat is open").scroll;
+            (scroll.max_offset().y, scroll.bounds().size.height)
+        });
+        assert!(far.0 > px(1000.) && far.1 > px(500.), "{far:?}");
+        assert!(to_end(&root, cx) < 2.);
+        on_the_whole_screen(&root, cx, (1400., 900.), |_| {});
         let end = to_end(&root, cx);
         assert!(end < 2., "{end}");
     }
