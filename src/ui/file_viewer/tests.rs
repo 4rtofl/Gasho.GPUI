@@ -972,6 +972,15 @@ mod doc {
         assert!(body.contains(drawn), "{body}");
     }
 
+    #[test]
+    fn what_word_draws_nothing_for_is_not_in_the_text_of_a_doc() {
+        let hidden = "\u{202A}C:\\報告\u{202C}と葛\u{E0100}城\u{2060}";
+        assert_eq!(
+            said(&body_of(vec![vec![paragraph(vec![text(hidden)])]])),
+            ["C:\\報告と葛城"]
+        );
+    }
+
     // docxide-pdf puts the words of a line, and the columns of a table, in the order this tells it.
     #[test]
     fn what_goes_from_right_to_left_is_said_to() {
@@ -1209,12 +1218,6 @@ fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
         for symbol in "⚠⬆₿⓫".chars() {
             assert!(font.glyph_index(symbol).is_some(), "{symbol} beside {file}");
         }
-        // Which form of the 葛 or the ⚠ before it is meant: Word draws nothing for it.
-        for form in ['\u{FE00}', '\u{FE0F}', '\u{E0100}', '\u{E01EF}'] {
-            let glyph = font.glyph_index(form).unwrap();
-            assert_eq!(font.glyph_hor_advance(glyph), Some(0));
-            assert_eq!(font.glyph_bounding_box(glyph), None);
-        }
         // Japanese is for the fonts of it.
         assert_eq!(font.glyph_index('葛'), None);
         std::fs::remove_file(within.join(file)).unwrap();
@@ -1228,6 +1231,8 @@ fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
             .filter(|font| ttf_parser::Face::parse(font, 0).unwrap().is_bold());
         bold.map(|font| family_of(font)).collect()
     };
+    let noto = families(&["Noto Sans Symbols 2".to_owned()]);
+    assert!(noto.iter().all(|family| family != "Noto Sans Symbols 2"), "{noto:?}");
     let embedded = ["Wingdings".to_owned(), "webdings".to_owned()];
     assert_eq!(families(&embedded), all);
     assert_eq!(bold(&embedded), ["Arial Unicode MS", "Wingdings", "Webdings"]);
@@ -1261,6 +1266,41 @@ fn the_fonts_in_a_docx_are_told_by_their_names() {
     assert_eq!(super::word::embedded(&fonts), ["Wingdings"]);
     assert!(super::word::embedded(&docx("")).is_empty());
     assert!(super::word::embedded(b"no zip").is_empty());
+}
+
+// Arial draws a line for some, as for the one before a path that Windows has copied, and few fonts have the others.
+#[test]
+fn what_word_draws_nothing_for_is_taken_out_of_a_docx() {
+    use std::io::{Cursor, Read as _, Write as _};
+
+    let docx = |parts: &[(&str, &str)]| {
+        let mut file = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, part) in parts {
+            file.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            file.write_all(part.as_bytes()).unwrap();
+        }
+        file.finish().unwrap().into_inner()
+    };
+    let text = "<w:t>\u{202A}C:\\報告\u{202C}と葛\u{E0100}城\u{2060}、⚠\u{FE0F}\u{2066}注意\u{2069}</w:t>";
+    let image = "\u{202A}\u{FE0F}";
+    let of_word_on_the_web = docx(&[("word/document2.xml", text), ("word/media/image1.png", image)]);
+    let readied = super::word::readied(&of_word_on_the_web).unwrap().unwrap();
+    let mut readied = zip::ZipArchive::new(Cursor::new(readied)).unwrap();
+    for (name, holds) in [
+        ("word/document.xml", "<w:t>C:\\報告と葛城、⚠注意</w:t>"),
+        ("word/media/image1.png", image),
+    ] {
+        let mut part = String::new();
+        readied.by_name(name).unwrap().read_to_string(&mut part).unwrap();
+        assert_eq!(part, holds, "{name}");
+    }
+    // Most have none: they are read as they are.
+    let plain = docx(&[
+        ("word/document.xml", "<w:t>葛城</w:t>"),
+        ("word/media/image1.png", image),
+    ]);
+    assert!(super::word::readied(&plain).unwrap().is_none());
 }
 
 // docxide-pdf would take the letter at the same place of another font.
