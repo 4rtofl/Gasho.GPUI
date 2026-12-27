@@ -507,6 +507,7 @@ mod window {
 
     use super::super::super::focus_ring::focus_visible;
     use super::super::super::parts::{painted_boxes, window_for_test};
+    use super::super::super::scrollbar::thumbs_on;
     use super::super::super::tab_stops::session_tests::{at, press_and_let_go, session, settle, tab, tab_until};
     use super::super::super::test_hub::{Reply, Server};
     use super::super::super::tests::{hub_event, root_for_test};
@@ -3346,6 +3347,11 @@ mod window {
         assert!(drawn(cx, "file-viewer-database-table t1 0 行"));
         assert!(!drawn(cx, "file-viewer-database-table t100 0 行"));
         tab_until(&root, cx, |at| at == "viewer:tables");
+        // The bar beside it keeps the press from it, and the Viewer took the focus off it before.
+        let thumb = thumbs_on("file-viewer-database-tables").expect("more of them than there is room for")[0];
+        cx.simulate_click(thumb.center(), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:tables");
         press_and_let_go(&root, cx, "end");
         settle(&root, cx);
         let stage = cx.debug_bounds("file-viewer-stage").unwrap();
