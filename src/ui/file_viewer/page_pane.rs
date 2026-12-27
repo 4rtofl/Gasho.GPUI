@@ -1203,6 +1203,37 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_was_not_drawn_for_another_zoom_does_not_keep_the_others_in_the_box_waiting() {
+        // The first page is in the box, and the edge of the second.
+        let mut pane = pane(3, 0.48, 0.);
+        let wanted = pane.near(DRAWN);
+        let [first, second] = wanted[..] else {
+            panic!("{wanted:?}");
+        };
+        assert_eq!(pane.next(&wanted), Some(first));
+        pane.failed.push((0, 9., "だめだった。"));
+        assert_eq!(pane.next(&wanted), Some(second));
+        pane.drawing = Some(drawing(first));
+        assert!(pane.keeps_waiting(&wanted));
+        draw(&mut pane, second);
+        assert!(!pane.keeps_waiting(&wanted));
+        assert_eq!(pane.next(&wanted), Some(first));
+    }
+
+    #[test]
+    fn however_wide_a_page_is_it_is_not_shown_at_0_percent() {
+        let mut pane = pane(1, 1., 0.);
+        assert_eq!(pane.percent(), "100%");
+        pane.sheets = Sheets::new(vec![PageSize {
+            width: 100_000.,
+            height: 100.,
+        }]);
+        pane.view.width = 680.;
+        pane.view.zoom = Zoom::Width(1.);
+        assert_eq!(pane.percent(), "1%");
+    }
+
+    #[test]
     fn a_key_pressed_while_a_swipe_still_scrolls_does_not_zoom() {
         let mut pane = pane(1, 1., 0.);
         let start = Instant::now();
