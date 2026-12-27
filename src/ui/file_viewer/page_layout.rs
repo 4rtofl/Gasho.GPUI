@@ -9,6 +9,8 @@ use super::pages::{MAX_SIDE, PageSize, Part};
 
 /// The space between the pages, and around them.
 const GAP: f32 = 12.;
+/// How far around the box the pages are drawn, in boxes.
+pub(super) const DRAWN: f32 = 0.5;
 /// How many pixels a point takes at 100 %.
 const POINT: f32 = 96. / 72.;
 /// The steps of 「拡大」 and 「縮小」.
@@ -57,11 +59,71 @@ impl Rect {
         let (y, height) = side(self.y, self.height, other.y, other.height);
         Self { x, y, width, height }
     }
+
+    pub(super) fn area(self) -> f32 {
+        self.width * self.height
+    }
+
+    /// Whether it is no more than what two zooms round otherwise.
+    pub(super) fn is_thin(self) -> bool {
+        self.width <= 2. || self.height <= 2.
+    }
+
+    /// What `covers` leave of it: every area beside them, as wide and high as it can be, some of them over each other.
+    pub(super) fn left_by(self, covers: impl IntoIterator<Item = Self>) -> Vec<Self> {
+        let mut left = vec![self];
+        for cover in covers {
+            let mut around = Vec::new();
+            for area in left.into_iter().flat_map(|area| area.around(cover)) {
+                if !area.is_thin() && !around.contains(&area) {
+                    around.push(area);
+                }
+            }
+            left = around;
+        }
+        left.retain(|area| !area.is_thin());
+        left
+    }
+
+    /// What of it is above `cover`, under it, and at its left and its right: all of it where that is not over it.
+    fn around(self, cover: Self) -> Vec<Self> {
+        let over = cover.within(self);
+        if over.width <= 0. || over.height <= 0. {
+            return vec![self];
+        }
+        let (right, bottom) = (over.x + over.width, over.y + over.height);
+        vec![
+            Self {
+                height: over.y - self.y,
+                ..self
+            },
+            Self {
+                y: bottom,
+                height: self.y + self.height - bottom,
+                ..self
+            },
+            Self {
+                width: over.x - self.x,
+                ..self
+            },
+            Self {
+                x: right,
+                width: self.x + self.width - right,
+                ..self
+            },
+        ]
+    }
 }
 
 /// How far what is `long` from `start` is from the box that has `room` from `from`, in such boxes: 0 in it.
 fn away(start: f32, long: f32, from: f32, room: f32) -> f32 {
     (from - (start + long)).max(start - (from + room)).max(0.) / room
+}
+
+/// How much of what `room` from `from` can show at once of what is `long` from `start` it does: from none to 1.
+fn shown(start: f32, long: f32, from: f32, room: f32) -> f32 {
+    let both = (start + long).min(from + room) - start.max(from);
+    (both / long.min(room)).max(0.)
 }
 
 /// The pages of a file, by their size.
@@ -90,9 +152,10 @@ impl Sheets {
         self.sizes.len()
     }
 
-    /// The zoom at which the widest page is as wide as a view `width` wide leaves it.
+    /// The zoom at which the widest page is as wide as a view `width` wide leaves it: no less than the widest there can be
+    /// takes in the smallest window.
     pub(super) fn zoom_to_width(&self, width: f32) -> f32 {
-        (width - 2. * GAP) / (self.widest * POINT)
+        ((width - 2. * GAP) / (self.widest * POINT)).max(0.004)
     }
 }
 
@@ -146,15 +209,21 @@ impl Layout<'_> {
         from
     }
 
-    /// The page being read, scrolled `down`: the one under a line that goes from the top of the box, at the first page,
-    /// to its bottom, at the last. So each page has its turn, also the last ones where many fit in the box.
+    /// The page being read, scrolled `down`: the one under a line in the middle of the box, which starts at its top where
+    /// the pages do, and goes to its bottom where they end. So each page has its turn, also where many fit in the box.
     pub(super) fn current(&self, down: f32) -> usize {
         let most = self.content().1 - self.height;
-        let along = if most > 0. { (down / most).clamp(0., 1.) } else { 0. };
-        self.page_at(down + self.height * along)
+        if most <= 0. {
+            return self.page_at(down);
+        }
+        // Within half a box of an end, or half the way there.
+        let near = self.height.min(most) / 2.;
+        let from = |end: f32| (end / near).clamp(0., 1.) / 2.;
+        self.page_at(down + self.height * (0.5 + from(down) - from(most - down)))
     }
 
-    /// Scrolled by `scrolled` in `before`, how far to scroll here for what was at `at` in the box to stay there.
+    /// Scrolled by `scrolled` in `before`, how far to scroll here for what was at `at` in the box to stay there: as far
+    /// from its middle, where it is wider or narrower.
     pub(super) fn scrolled_from(&self, before: &Self, scrolled: Spot, at: Spot) -> Spot {
         let grown = self.point() / before.point();
         let y = scrolled.y + at.y;
@@ -167,7 +236,7 @@ impl Layout<'_> {
         let from_middle = scrolled.x + at.x - before.content().0 / 2.;
         let x = self.content().0 / 2. + from_middle * grown;
         self.held(Spot {
-            x: x - at.x,
+            x: x - (at.x + (self.width - before.width) / 2.),
             y: y - at.y,
         })
     }
@@ -215,39 +284,16 @@ impl Layout<'_> {
         in_box.within(Rect { x: 0., y: 0., ..sheet })
     }
 
-    /// Whether `over` shows all that `part` does of their page, but for what two zooms round otherwise.
-    fn covers(&self, over: &Part, part: &Part) -> bool {
-        let edges = |part: &Part| {
-            let (page, on_page) = (self.page(part.page), self.on_page(part));
-            let (right, bottom) = (on_page.x + on_page.width, on_page.y + on_page.height);
-            [-on_page.x, -on_page.y, right.min(page.width), bottom.min(page.height)]
-        };
-        over.page == part.page && std::iter::zip(edges(over), edges(part)).all(|(over, part)| over >= part - 2.)
-    }
-
-    /// Whether what is `drawn` for one zoom shows all of `area` of `page`, but for what two zooms round otherwise.
-    pub(super) fn shows(&self, drawn: &[Part], page: usize, area: Rect) -> bool {
-        drawn.iter().any(|one| {
-            // They are side by side.
-            let shown: f32 = drawn
-                .iter()
-                .filter(|part| part.page == page && part.scale == one.scale)
-                .map(|part| self.on_page(part).within(area))
-                .map(|part| part.width * part.height)
-                .sum();
-            area.width * area.height - shown <= 2. * (area.width + area.height)
-        })
-    }
-
     /// Whether the pages are wider than the box, and higher: not by what a width that fits it is rounded by.
     pub(super) fn overflows(&self) -> (bool, bool) {
         let (width, height) = self.content();
         (width > self.width + 0.5, height > self.height + 0.5)
     }
 
-    /// Which of `drawn`, in the order they were drawn, are of use with the pages scrolled by `scrolled`: those within
-    /// `margin` of the box. One drawn for another zoom is until there is what replaces it: one drawn after it that shows
-    /// as much, or what is `wanted` of its page.
+    /// Which of `drawn` are of use with the pages scrolled by `scrolled`: those within `margin` of the box, and as far as
+    /// what was in it can be, zoomed in on. One drawn for another zoom is where the others do not show all that it does;
+    /// until its page is drawn again, with all that is `wanted` of it, also where they do, but blurred. What was drawn
+    /// least sharp of each place on a page is there once the pages are zoomed out again.
     pub(super) fn of_use(
         &self,
         drawn: &[Part],
@@ -257,18 +303,53 @@ impl Layout<'_> {
         device: f32,
     ) -> Vec<bool> {
         let scale = self.scale(device);
-        let replaced = |k: usize, part: &Part| {
-            drawn[k + 1..].iter().any(|later| self.covers(later, part))
-                || wanted
-                    .iter()
-                    .filter(|wanted| wanted.page == part.page)
-                    .all(|wanted| drawn.contains(wanted))
+        // With half as many pixels. So those kept of a page that goes on being zoomed are few: each can take 36 MiB.
+        let is_blurred = |part: &Part, scale: f32| 2. * part.scale * part.scale <= scale * scale;
+        let is_near = |part: &Part| {
+            // What was in the box is drawn again until it is `DRAWN` away from it: for up to 1 + `DRAWN` times the zoom
+            // there was. Zoomed in on further, what was drawn for that is this far away at most.
+            let zoomed = scale / part.scale;
+            self.away(part, scrolled) <= margin.max((1. + DRAWN) * zoomed - 1.)
         };
-        drawn
-            .iter()
-            .enumerate()
-            .map(|(k, part)| self.away(part, scrolled) <= margin && (part.scale == scale || !replaced(k, part)))
-            .collect()
+        let mut of_use: Vec<bool> = drawn.iter().map(is_near).collect();
+        let mut near: Vec<&Part> = drawn.iter().filter(|part| is_near(part)).collect();
+        near.sort_by(|a, b| a.scale.total_cmp(&b.scale));
+        let mut least: Vec<&Part> = Vec::new();
+        for part in near {
+            if is_blurred(part, scale) && self.shows_more(part, least.iter().copied()) {
+                least.push(part);
+            }
+        }
+        for (k, part) in drawn.iter().enumerate() {
+            if !of_use[k] || part.scale == scale || least.contains(&part) {
+                continue;
+            }
+            let is_drawn_again = (drawn.iter()).any(|other| other.page == part.page && other.scale == scale)
+                && (wanted.iter()).all(|wanted| wanted.page != part.page || drawn.contains(wanted));
+            let others = (drawn.iter().enumerate())
+                .filter(|(other, _)| *other != k && of_use[*other])
+                .map(|(_, other)| other)
+                .filter(|other| is_drawn_again || !is_blurred(other, part.scale.min(scale)));
+            let shows_more = self.shows_more(part, others);
+            of_use[k] = shows_more;
+        }
+        of_use
+    }
+
+    /// Whether `part` shows any of its page that `others` do not.
+    fn shows_more<'a>(&self, part: &Part, others: impl Iterator<Item = &'a Part>) -> bool {
+        // Its last pixels go over the edge of the page.
+        let sheet = Rect {
+            x: 0.,
+            y: 0.,
+            ..self.page(part.page)
+        };
+        let of_page = others.filter(|other| other.page == part.page);
+        let left = self
+            .on_page(part)
+            .within(sheet)
+            .left_by(of_page.map(|other| self.on_page(other)));
+        !left.is_empty()
     }
 
     /// How far `part` is from the box scrolled by `scrolled`, in boxes.
@@ -277,6 +358,14 @@ impl Layout<'_> {
         let across = away(sheet.x + on_page.x, on_page.width, scrolled.x, self.width);
         let down = away(sheet.y + on_page.y, on_page.height, scrolled.y, self.height);
         across.max(down)
+    }
+
+    /// How much of `part` is in the box scrolled by `scrolled`, of what can be at once: from none to 1.
+    pub(super) fn shown(&self, part: &Part, scrolled: Spot) -> f32 {
+        let (sheet, on_page) = (self.page(part.page), self.on_page(part));
+        let across = shown(sheet.x + on_page.x, on_page.width, scrolled.x, self.width);
+        let down = shown(sheet.y + on_page.y, on_page.height, scrolled.y, self.height);
+        across.min(down)
     }
 
     /// The parts of the pages in the box scrolled by `scrolled`, and within `margin` of its size around it, for a screen
@@ -353,6 +442,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_page_being_read_is_the_one_in_the_middle_of_the_box_once_away_from_the_ends() {
+        let sheets = Sheets::new(vec![A4; 500]);
+        let layout = at(&sheets, 1.);
+        let most = layout.content().1 - layout.height;
+        // The middle is three pixels into the second page, and three from the end of the last but one.
+        assert_eq!(layout.current(850.), 1);
+        assert_eq!(layout.current(most - 850.), 498);
+    }
+
     // Condition 3.
     #[test]
     fn only_what_is_near_the_box_is_drawn_and_what_is_in_it_first() {
@@ -416,20 +515,148 @@ mod tests {
             let wanted = layout.parts(Spot::default(), 0.5, 1.);
             layout.of_use(drawn, &wanted, Spot::default(), 1., 1.)
         };
-        let [first, second, third, now] = [0.33, 0.4, 0.45, 0.5].map(|zoom| whole(&sheets, 0, zoom));
+        let [first, second, third, now] = [0.3, 0.4, 0.45, 0.5].map(|zoom| whole(&sheets, 0, zoom));
         assert_eq!(of_use(&[first]), [true]);
-        assert_eq!(of_use(&[first, second, third]), [false, false, true]);
+        assert_eq!(of_use(&[first, second, third]), [true, false, true]);
         assert_eq!(of_use(&[third, now]), [false, true]);
+        // The first is there once the pages are zoomed out again.
+        assert_eq!(of_use(&[first, now]), [true, true]);
         // One of another page does not take its place, nor a part of it the whole.
-        assert_eq!(of_use(&[first, whole(&sheets, 1, 0.4)]), [true, true]);
-        let corner = Part { height: 100, ..second };
-        assert_eq!(of_use(&[first, corner]), [true, true]);
-        assert_eq!(of_use(&[corner, third]), [false, true]);
+        assert_eq!(of_use(&[second, whole(&sheets, 1, 0.45)]), [true, true]);
+        let corner = |part: Part| Part { height: 100, ..part };
+        assert_eq!(of_use(&[second, corner(third)]), [true, false]);
+        assert_eq!(of_use(&[corner(second), third]), [false, true]);
         // Away from the box, neither is.
         assert_eq!(
             of_use(&[whole(&sheets, 8, 0.4), whole(&sheets, 8, 0.5)]),
             [false, false]
         );
+    }
+
+    #[test]
+    fn as_the_pages_are_zoomed_on_and_on_what_others_show_nearly_as_sharp_is_let_go_of() {
+        let sheets = Sheets::new(vec![A4]);
+        let layout = at(&sheets, 4.);
+        // The corner of the page, ever less of it.
+        let corners = [1.25, 1.5, 1.75, 2., 2.5].map(|zoom| Part {
+            width: 800,
+            height: 800,
+            ..whole(&sheets, 0, zoom)
+        });
+        let of_use = |drawn: &[Part]| {
+            let wanted = layout.parts(Spot::default(), 0.5, 1.);
+            layout.of_use(drawn, &wanted, Spot::default(), 1., 1.)
+        };
+        assert_eq!(of_use(&corners), [true, false, false, true, false]);
+        let mut drawn = vec![whole(&sheets, 0, 1.)];
+        drawn.extend(corners);
+        assert_eq!(of_use(&drawn), [true, false, true, false, false, true]);
+    }
+
+    #[test]
+    fn what_was_drawn_for_another_zoom_is_kept_until_what_is_as_sharp_shows_it() {
+        let sheets = Sheets::new(vec![A4]);
+        let layout = at(&sheets, 4.);
+        let parts = |margin: f32| layout.parts(Spot::default(), margin, 1.);
+        let of_use = |drawn: &[Part]| layout.of_use(drawn, &parts(0.5), Spot::default(), 10., 1.);
+        let [near] = parts(0.5)[..] else {
+            panic!("{:?}", parts(0.5));
+        };
+        let first = whole(&sheets, 0, 1.);
+        // What was read, for one step of the zoom, and not the first, which is blurred.
+        let mut drawn = vec![first];
+        drawn.extend(at(&sheets, 3.).parts(Spot::default(), 10., 1.));
+        assert_eq!(of_use(&drawn), [true, true, true]);
+        drawn.extend(parts(10.));
+        assert_eq!(of_use(&drawn), [true, false, false, true, true, true, true]);
+        // Once what is near is drawn again, the first is enough for the rest.
+        let corner = Part {
+            width: 800,
+            height: 800,
+            ..whole(&sheets, 0, 2.)
+        };
+        assert_eq!(of_use(&[first, corner]), [true, true]);
+        assert_eq!(of_use(&[first, corner, near]), [true, false, true]);
+        // One of a page too far away to be drawn again yet.
+        assert_eq!(layout.of_use(&[first], &[], Spot::default(), 1., 1.), [true]);
+    }
+
+    #[test]
+    fn what_is_in_the_box_once_the_pages_are_zoomed_out_again_is_kept() {
+        // One page of nine parts at 100 %, each 2963 pixels high.
+        let sheets = Sheets::new(vec![PageSize {
+            width: 600.,
+            height: 20_000.,
+        }]);
+        let first = at(&sheets, 1.).parts(Spot::default(), 10., 1.);
+        assert_eq!(first.len(), 3);
+        // Four boxes and a half under the end of the first at 400 %: at 67 %, where they were zoomed in on, it is in the
+        // box, and it can have been drawn for 100 % on the way.
+        let of_use = |drawn: &[Part], down: f32| {
+            let scrolled = Spot { x: 0., y: down };
+            at(&sheets, 4.).of_use(drawn, &[], scrolled, 1., 1.)
+        };
+        assert_eq!(of_use(&first, 14_564.), [true, true, false]);
+        // A box and a half above the second, over one less sharp that shows only what is before that.
+        let less_sharp = at(&sheets, 0.9).parts(Spot::default(), 0., 1.);
+        assert_eq!(less_sharp.len(), 1);
+        assert_eq!(of_use(&[less_sharp[0], first[1]], 10_364.), [true, true]);
+    }
+
+    #[test]
+    fn a_page_out_of_the_box_is_not_blurred_before_it_is_drawn_again() {
+        let sheets = Sheets::new(vec![A4; 9]);
+        // How far under the box the second page is, in boxes.
+        let of_use = |zoom: f32, drawn: &[Part], away: f32| {
+            let layout = at(&sheets, zoom);
+            let scrolled = Spot {
+                x: 0.,
+                y: layout.page(1).y - 600. * (1. + away),
+            };
+            layout.of_use(drawn, &layout.parts(scrolled, 0.5, 1.), scrolled, 1., 1.)
+        };
+        let [first, second, now] = [0.25, 1., 1.1].map(|zoom| whole(&sheets, 1, zoom));
+        assert_eq!(of_use(1.1, &[first, second], 0.7), [true, true]);
+        assert_eq!(of_use(1.1, &[first, second, now], 0.7), [true, false, true]);
+        // One for a zoom somewhat smaller is as far away as what was in the box then can be.
+        assert_eq!(of_use(1.4, &[second], 1.05), [true]);
+        assert_eq!(of_use(1.4, &[second], 1.2), [false]);
+    }
+
+    #[test]
+    fn the_widest_page_there_can_be_is_as_wide_as_the_box() {
+        let sheets = Sheets::new(vec![PageSize {
+            width: 100_000.,
+            height: 100.,
+        }]);
+        let layout = Layout {
+            width: 720.,
+            ..at(&sheets, sheets.zoom_to_width(720.))
+        };
+        assert_eq!(layout.overflows(), (false, false));
+        assert!(sheets.zoom_to_width(1.) > 0.);
+    }
+
+    #[test]
+    fn what_covers_leave_of_an_area_is_all_that_is_beside_them() {
+        let rect = |[x, y, width, height]: [f32; 4]| Rect { x, y, width, height };
+        let area = rect([10., 10., 100., 200.]);
+        let left = |covers: &[[f32; 4]]| area.left_by(covers.iter().copied().map(rect));
+        assert_eq!(left(&[]), [area]);
+        assert_eq!(left(&[[200., 0., 50., 50.]]), [area], "one that is not over it");
+        assert_eq!(left(&[[0., 0., 500., 60.]]), [rect([10., 60., 100., 150.])]);
+        // In a corner: under it and beside it, each as far as it goes.
+        let corner = [0., 0., 40., 60.];
+        let (under, beside) = (rect([10., 60., 100., 150.]), rect([40., 10., 70., 200.]));
+        assert_eq!(left(&[corner]), [under, beside]);
+        // And in the one opposite.
+        let opposite = [40., 60., 100., 200.];
+        assert_eq!(
+            left(&[corner, opposite]),
+            [rect([10., 60., 30., 150.]), rect([40., 10., 70., 50.])]
+        );
+        // All of it, but for what two zooms round otherwise.
+        assert!(left(&[[0., 0., 109., 500.]]).is_empty());
     }
 
     #[test]

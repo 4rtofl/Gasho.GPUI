@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
 use gpui::{
-    AnyElement, Bounds, Context, DispatchPhase, HitboxBehavior, ObjectFit, PinchEvent, Pixels, Point, RenderImage,
-    ScrollEvent, ScrollHandle, Task, TouchPhase, canvas, div, fill, img, point, prelude::*, px, rgb, size,
+    AnyElement, App, Bounds, Context, DispatchPhase, FocusHandle, HitboxBehavior, Keystroke, ObjectFit, PinchEvent,
+    Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, Task, TouchPhase, Window, canvas, div, fill, img, point,
+    prelude::*, px, rgb, size,
 };
 use image::{Frame, RgbaImage};
 
@@ -21,18 +22,27 @@ use super::super::dock_panel::panel_button;
 use super::super::icons::icon;
 use super::super::scrollbar::{ScrollbarsExt, THICKNESS};
 use super::super::tab_stops::{Stops, act};
-use super::super::theme::{MUTED_FG, SURFACE, TwText, border};
+use super::super::theme::{SURFACE, TwText, border};
 use super::super::tooltip;
-use super::Stage;
-use super::page_layout::{Layout, MAX_ZOOM, MIN_ZOOM, Rect, Sheets, Spot, next_zoom};
+use super::page_layout::{DRAWN, Layout, MAX_ZOOM, MIN_ZOOM, Rect, Sheets, Spot, next_zoom};
 use super::pages::{PageSize, Pages, Part};
 use super::reader::{Failure, WITHIN};
+use super::text::{ARROW, PAGE};
+use super::{Stage, dim};
 
-/// How far around the box the pages are drawn, and how far what was drawn is kept, in boxes.
-const DRAWN: f32 = 0.5;
+/// How far around the box what was drawn is kept, in boxes.
 const KEPT: f32 = 1.;
+/// How much of a page, or of the box if that is smaller, is more than the edge of one that is nearly out of it.
+const EDGE: f32 = 0.25;
 /// How long a page is white in the box before it says that it is being drawn.
 const SLOW: Duration = Duration::from_secs(1);
+/// The least width that what is said of a page is read in, in full and in short, the space at each side of it there, and
+/// the size of its letters and its lines.
+const SAID_WIDTH: f32 = 120.;
+const SHORT_WIDTH: f32 = 74.;
+const SAID_BESIDE: f32 = 12.;
+const SAID_LETTER: f32 = 14.;
+const SAID_LINE: f32 = 20.;
 /// What a trackpad scrolls comes closer together than this until the swipe ends.
 const SWIPE: Duration = Duration::from_millis(150);
 
@@ -73,12 +83,16 @@ pub(super) struct PagePane {
     sheets: Sheets,
     view: View,
     scroll: ScrollHandle,
+    /// Has the keys once the pages are pressed, for Space to scroll them and press no button.
+    focus: FocusHandle,
     /// The file, while nothing is being drawn from it.
     pages: Option<Pages>,
     drawing: Option<Drawing>,
     drawn: Vec<(Part, Arc<RenderImage>)>,
-    /// The pages that could not be drawn, at which scale the last time, and why.
+    /// The pages of which a part could not be drawn, at which scale, and why.
     failed: Vec<(usize, f32, &'static str)>,
+    /// The parts that were drawn, let go of since or not: they are again, though another of their page could not be.
+    done: Vec<Part>,
     waits: Vec<Wait>,
     /// Whether the last swipe on a trackpad zooms, and when it last did or scrolled.
     swiped: Option<(bool, Instant)>,
@@ -93,6 +107,19 @@ fn why_not(failure: &Failure) -> &'static str {
     }
 }
 
+/// The largest of `areas` that is `least` wide and has room for all of `said`, and how much above and under it there.
+fn place(said: &str, least: f32, areas: &[Rect]) -> Option<(Rect, f32)> {
+    // Its letters are as wide as they are high, and a line can end one before it is full.
+    let long = said.chars().count() as f32 * SAID_LETTER;
+    let lines = |width: f32| (long / (width - 2. * SAID_BESIDE - SAID_LETTER)).ceil();
+    areas
+        .iter()
+        .filter(|on| on.width >= least)
+        .map(|on| (*on, (on.height - lines(on.width) * SAID_LINE) / 2.))
+        .filter(|(_, room)| *room >= 0.)
+        .max_by(|(a, _), (b, _)| a.area().total_cmp(&b.area()))
+}
+
 fn spot(at: Point<Pixels>) -> Spot {
     Spot {
         x: at.x.into(),
@@ -101,7 +128,7 @@ fn spot(at: Point<Pixels>) -> Spot {
 }
 
 impl PagePane {
-    pub(super) fn new(pages: Pages, sizes: Vec<PageSize>) -> Self {
+    pub(super) fn new(pages: Pages, sizes: Vec<PageSize>, cx: &App) -> Self {
         Self {
             sheets: Sheets::new(sizes),
             view: View {
@@ -111,19 +138,26 @@ impl PagePane {
                 device: 1.,
             },
             scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
             pages: Some(pages),
             drawing: None,
             drawn: Vec::new(),
             failed: Vec::new(),
+            done: Vec::new(),
             waits: Vec::new(),
             swiped: None,
             pinched: 1.,
         }
     }
 
+    /// Whether the pages pressed have the keys.
+    pub(super) fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
     fn layout_in(&self, view: View) -> Option<Layout<'_>> {
         let zoom = match view.zoom {
-            Zoom::Width(most) => self.sheets.zoom_to_width(view.width).clamp(0.01, most),
+            Zoom::Width(most) => self.sheets.zoom_to_width(view.width).min(most),
             Zoom::At(zoom) => zoom,
         };
         (view.width > 0. && view.height > 0.).then_some(Layout {
@@ -149,25 +183,72 @@ impl PagePane {
         self.layout().map_or(scrolled, |layout| layout.held(scrolled))
     }
 
-    /// Looks at the pages as `view`, scrolled for what is `at` in the box to stay there.
-    fn look(&mut self, view: View, at: Spot) {
+    /// Looks at the pages, which were scrolled by `scrolled`, as `view`, for what is `at` in the box to stay there.
+    fn look(&mut self, view: View, scrolled: Spot, at: Spot) {
         let to = self
             .layout()
             .zip(self.layout_in(view))
-            .map(|(before, after)| after.scrolled_from(&before, self.scrolled(), at));
+            .map(|(before, after)| after.scrolled_from(&before, scrolled, at));
         if let Some(to) = to {
             self.scroll.set_offset(point(px(-to.x), px(-to.y)));
         }
         self.view = view;
     }
 
-    /// Zooms the pages, whose top in the box stays there.
-    fn zoom(&mut self, zoom: Zoom) {
-        let top = Spot {
+    /// The middle of the top of the box.
+    fn top(&self) -> Spot {
+        Spot {
             x: self.view.width / 2.,
             y: 0.,
+        }
+    }
+
+    /// Zooms the pages, whose top in the box stays there.
+    fn zoom(&mut self, zoom: Zoom) {
+        self.look(View { zoom, ..self.view }, self.scrolled(), self.top());
+    }
+
+    /// Zooms the pages by `factor` about `at`, in the window.
+    fn zoom_by(&mut self, factor: f32, at: Point<Pixels>) {
+        let Some(zoom) = self.layout().map(|layout| layout.zoom) else {
+            return;
         };
-        self.look(View { zoom, ..self.view }, top);
+        // Pages smaller or larger than that, to be as wide as the box, are not brought there by a turn the other way, and
+        // a turn back makes them as small again.
+        let least = self.sheets.zoom_to_width(self.view.width).min(MIN_ZOOM);
+        let next = (zoom * factor).clamp(least.min(zoom), MAX_ZOOM.max(zoom));
+        // Pages as wide as the box stay so as it changes.
+        if next == zoom {
+            return;
+        }
+        let at = spot(at - self.scroll.bounds().origin);
+        let view = View {
+            zoom: Zoom::At(next),
+            ..self.view
+        };
+        self.look(view, self.scrolled(), at);
+    }
+
+    /// Scrolls the pages as `key` does a page in a browser: whether it is a key that does.
+    fn scroll_by(&self, key: &str) -> bool {
+        let Some(layout) = self.layout() else {
+            return false;
+        };
+        let (at, page) = (self.scrolled(), layout.height * PAGE);
+        let (x, y) = match key {
+            "up" => (at.x, at.y - ARROW),
+            "down" => (at.x, at.y + ARROW),
+            "left" => (at.x - ARROW, at.y),
+            "right" => (at.x + ARROW, at.y),
+            "pageup" => (at.x, at.y - page),
+            "pagedown" => (at.x, at.y + page),
+            "home" => (at.x, 0.),
+            "end" => (at.x, f32::MAX),
+            _ => return false,
+        };
+        let to = layout.held(Spot { x, y });
+        self.scroll.set_offset(point(px(-to.x), px(-to.y)));
+        true
     }
 
     /// Whether `event` zooms the pages, with the key for that `held` or not. A swipe on a trackpad goes on for a while
@@ -211,27 +292,57 @@ impl PagePane {
 
     /// Whether `part` is still to be drawn.
     fn lacks(&self, part: &Part) -> bool {
-        let failed = |(page, scale, _): &(usize, f32, _)| *page == part.page && *scale == part.scale;
-        !self.has(part) && !self.failed.iter().any(failed)
+        !self.has(part) && self.given_up(part).is_none()
     }
 
-    /// Which of what is `wanted` to draw now: what is in the box first, and there last what could not be drawn for
-    /// another zoom, which can take as long again.
+    /// Why `part` is drawn no more, if it is not: it or another of its page could not be, and it never was.
+    fn given_up(&self, part: &Part) -> Option<&'static str> {
+        let failed = |(page, scale, _): &&(usize, f32, _)| *page == part.page && *scale == part.scale;
+        let (_, _, why) = self.failed.iter().find(failed)?;
+        (!self.done.contains(part)).then_some(*why)
+    }
+
+    fn drew(&mut self, part: Part, image: Arc<RenderImage>) {
+        if !self.done.contains(&part) {
+            self.done.push(part);
+        }
+        self.drawn.push((part, image));
+    }
+
+    fn gave_up(&mut self, part: Part, failure: &Failure) {
+        self.done.retain(|done| *done != part);
+        if self.given_up(&part).is_none() {
+            self.failed.push((part.page, part.scale, why_not(failure)));
+        }
+    }
+
+    /// When `part` has its turn to be drawn: what is in the box first, and there last what only its edge is of, and after
+    /// that what could not be drawn for another zoom, which can take as long again.
+    fn turn(&self, part: &Part) -> u8 {
+        let shown = (self.layout()).map_or(0., |layout| layout.shown(part, self.scrolled()));
+        let failed = self.failed.iter().any(|(page, ..)| *page == part.page);
+        if shown <= 0. {
+            3 + u8::from(failed)
+        } else if failed {
+            2
+        } else {
+            u8::from(shown < EDGE)
+        }
+    }
+
+    /// Which of what is `wanted` to draw now.
     fn next(&self, wanted: &[Part]) -> Option<Part> {
-        let in_box = self.near(0.);
-        let failed = |part: &Part| self.failed.iter().any(|(page, ..)| *page == part.page);
-        wanted
-            .iter()
+        (wanted.iter())
             .filter(|part| self.lacks(part))
-            .min_by_key(|part| (!in_box.contains(part), failed(part)))
+            .min_by_key(|part| self.turn(part))
             .copied()
     }
 
-    /// Whether what is being drawn is none of what is `wanted`, or is out of the box, where another part waits for it.
+    /// Whether what is being drawn is none of what is `wanted`, or another part waits for it whose turn is before its.
     fn keeps_waiting(&self, wanted: &[Part]) -> bool {
         self.drawing.as_ref().is_some_and(|Drawing { part, .. }| {
-            let in_box = self.near(0.);
-            !wanted.contains(part) || !in_box.contains(part) && in_box.iter().any(|part| self.lacks(part))
+            let turn = self.turn(part);
+            !wanted.contains(part) || wanted.iter().any(|part| self.lacks(part) && self.turn(part) < turn)
         })
     }
 
@@ -250,7 +361,7 @@ impl PagePane {
     fn count_waits(&mut self, mut start: impl FnMut(usize) -> Task<()>) {
         let in_box = self.layout().map(|layout| layout.pages(self.scrolled().y, 0.));
         let white: Vec<usize> = (in_box.into_iter().flatten())
-            .filter(|page| self.white(*page).is_some())
+            .filter(|page| !self.white(*page).is_empty())
             .collect();
         self.waits.retain(|wait| white.contains(&wait.page));
         for page in white {
@@ -290,6 +401,7 @@ impl PagePane {
             .min_h_0()
             .overflow_scroll()
             .track_scroll(&self.scroll)
+            .track_focus(&self.focus)
             .child(
                 div()
                     .relative()
@@ -374,46 +486,82 @@ impl PagePane {
         .size_full()
     }
 
-    /// Where the page `page` is white in the box, from the page's top left corner: the first of its parts there that
-    /// nothing drawn shows, for another zoom either.
-    fn white(&self, page: usize) -> Option<Rect> {
-        let layout = self.layout()?;
+    /// What of the page `page` is white in the box, from the page's top left corner: every area that nothing drawn of it
+    /// is over, for another zoom either.
+    fn white(&self, page: usize) -> Vec<Rect> {
+        let Some(layout) = self.layout() else {
+            return Vec::new();
+        };
+        let drawn = self.drawn.iter().filter(|(part, _)| part.page == page);
+        layout
+            .seen(page, self.scrolled())
+            .left_by(drawn.map(|(part, _)| layout.on_page(part)))
+    }
+
+    /// What is in the box of each part of the page `page` that could not be drawn for this zoom, and why.
+    fn undrawn(&self, page: usize) -> Vec<(Rect, &'static str)> {
+        let Some(layout) = self.layout() else {
+            return Vec::new();
+        };
         let seen = layout.seen(page, self.scrolled());
-        let drawn: Vec<Part> = self.drawn.iter().map(|(part, _)| *part).collect();
-        (self.near(0.).into_iter())
-            .filter(|part| part.page == page)
-            .map(|part| layout.on_page(&part).within(seen))
-            .find(|area| !layout.shows(&drawn, page, *area))
+        (self.near(0.).iter())
+            .filter(|part| part.page == page && !self.has(part))
+            .filter_map(|part| Some((layout.on_page(part).within(seen), self.given_up(part)?)))
+            .filter(|(area, _)| !area.is_thin())
+            .collect()
     }
 
     /// Why the page `page` is white, or not drawn again as it is zoomed: none where all that is in the box is drawn.
     fn said(&self, page: usize) -> Option<String> {
-        if (self.near(0.).iter()).all(|part| part.page != page || self.has(part)) {
-            return None;
-        }
-        let scale = self.layout()?.scale(self.view.device);
-        let failed = |(failed, at, _): &&(usize, f32, _)| *failed == page && *at == scale;
-        if let Some((_, _, why)) = self.failed.iter().find(failed) {
+        if let Some((_, why)) = self.undrawn(page).first() {
             let drawn = self.drawn.iter().any(|(part, _)| part.page == page);
             let zoomed = if drawn { "、この倍率では" } else { "" };
             return Some(format!("このページは{zoomed}表示できません。{why}"));
         }
         let slow = self.waits.iter().any(|wait| wait.page == page && wait.slow);
-        (slow && self.white(page).is_some()).then(|| "描いています…".to_owned())
+        (slow && !self.white(page).is_empty()).then(|| "描いています…".to_owned())
+    }
+
+    /// What is said of the page `page`, where on it, and how far under the top of that: in short where there is no room
+    /// for all of it, and nothing where there is none for that either. Never on what is drawn for this zoom, and on what
+    /// was for another one only of a page that could not be, where too little of it is white.
+    fn said_on(&self, page: usize) -> Option<(String, Rect, f32)> {
+        let said = self.said(page)?;
+        let stretched: Vec<Rect> = self.undrawn(page).into_iter().map(|(area, _)| area).collect();
+        let short = if stretched.is_empty() {
+            "描画中…"
+        } else {
+            "描けません"
+        };
+        let places = [(self.white(page), 48.), (stretched, 12.)];
+        [(said, SAID_WIDTH), (short.to_owned(), SHORT_WIDTH)]
+            .into_iter()
+            .find_map(|(said, least)| {
+                let (on, room) = places.iter().find_map(|(areas, most)| {
+                    let (on, room) = place(&said, least, areas)?;
+                    Some((on, room.min(*most)))
+                })?;
+                Some((said, on, room))
+            })
+    }
+
+    /// What is drawn of the page `page`, each over those before it: what is for this zoom over what is stretched until it
+    /// is there, and of that the sharper over the less sharp.
+    fn layers(&self, page: usize) -> Vec<&(Part, Arc<RenderImage>)> {
+        let scale = self.layout().map(|layout| layout.scale(self.view.device));
+        let mut drawn: Vec<_> = self.drawn.iter().filter(|(part, _)| part.page == page).collect();
+        drawn.sort_by(|(a, _), (b, _)| {
+            let is_for_this = |part: &Part| Some(part.scale) == scale;
+            (is_for_this(a).cmp(&is_for_this(b))).then(a.scale.total_cmp(&b.scale))
+        });
+        drawn
     }
 
     /// A sheet of white, with what is drawn of the page and what is said of it.
     fn page(&self, layout: &Layout, page: usize) -> AnyElement {
         let sheet = layout.page(page);
         let scale = layout.scale(self.view.device);
-        let mut drawn: Vec<_> = self.drawn.iter().filter(|(part, _)| part.page == page).collect();
-        // Over what is stretched until it is there.
-        drawn.sort_by_key(|(part, _)| part.scale == scale);
-        // Where it is white in the box, or else at the top of what is in it, however far down the page that is.
-        let white = self.white(page);
-        let room = if white.is_some() { 48. } else { 12. };
-        let on = white.unwrap_or_else(|| layout.seen(page, self.scrolled()));
-        let said = self.said(page).map(|said| {
+        let said = self.said_on(page).map(|(said, on, room)| {
             let selector = format!("file-viewer-page {} {said}", page + 1);
             div()
                 .debug_selector(move || selector)
@@ -421,15 +569,20 @@ impl PagePane {
                 .left(px(on.x))
                 .top(px(on.y))
                 .w(px(on.width))
-                .bg(rgb(0xffffff))
-                .px_6()
-                .py(px(room))
-                .text_center()
-                .tw_text_sm()
-                .text_color(rgb(0x52525c))
-                .child(said)
+                .h(px(on.height))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .bg(rgb(0xffffff))
+                        .px(px(SAID_BESIDE))
+                        .py(px(room))
+                        .text_center()
+                        .tw_text_sm()
+                        .text_color(rgb(0x52525c))
+                        .child(said),
+                )
         });
-        let parts = drawn.into_iter().map(|(part, image)| {
+        let parts = self.layers(page).into_iter().map(|(part, image)| {
             let on_page = layout.on_page(part);
             // What is stretched is rounded to the screen's pixels otherwise than what is beside it.
             let over = if part.scale == scale { 0. } else { 1. };
@@ -458,6 +611,12 @@ impl PagePane {
             .into_any_element()
     }
 
+    /// How large the pages are shown. The widest there can be is at less than half a percent in the smallest window.
+    fn percent(&self) -> String {
+        let zoom = self.layout().map_or(1., |layout| layout.zoom);
+        format!("{}%", (zoom * 100.).round().max(1.))
+    }
+
     /// Under the box: the page being read, and how large the pages are shown, by buttons the keys come to as `stops`.
     pub(super) fn render_options(&self, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
         let place = self.place();
@@ -468,7 +627,7 @@ impl PagePane {
                 .debug_selector(move || id.into())
                 .px(px(5.))
                 .tooltip(tooltip::text_on_viewer(tip))
-                .child(icon(name, 14., MUTED_FG()));
+                .child(icon(name, 14., dim()));
             // At the last step it does nothing more and keeps the keys, as 「保存」 does while it saves.
             let press = act(cx, move |this, _, cx| {
                 if enabled {
@@ -480,12 +639,12 @@ impl PagePane {
         let as_wide = panel_button("file-viewer-zoom-width", true)
             .debug_selector(|| "file-viewer-zoom-width".into())
             .tooltip(tooltip::text_on_viewer("ページの幅を、枠の幅に合わせる"))
-            .child(icon("move-horizontal", 14., MUTED_FG()))
+            .child(icon("move-horizontal", 14., dim()))
             .child("幅に合わせる");
         let widen = act(cx, |this, _, cx| {
             this.change_viewed_pages(cx, |pane| pane.zoom(Zoom::Width(MAX_ZOOM)));
         });
-        let shown = format!("{}%", (zoom * 100.).round());
+        let shown = self.percent();
         let (page, percent) = (
             format!("file-viewer-place {place}"),
             format!("file-viewer-zoom {shown}"),
@@ -530,26 +689,34 @@ impl Root {
         }
     }
 
+    /// The keys that scroll a page in a browser scroll the pages, whatever of the Viewer has the focus: whether
+    /// `keystroke` was one of them. Space presses the button it is on.
+    pub(in crate::ui) fn viewed_pages_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let on_button = (self.detail_ref()).is_some_and(|detail| detail.viewer_stops.focused(window));
+        let Some(pane) = self.viewed_pages() else {
+            return false;
+        };
+        let modifiers = keystroke.modifiers;
+        let taken = match keystroke.key.as_str() {
+            "space" if on_button || modifiers.control || modifiers.alt || modifiers.platform => false,
+            "space" => pane.scroll_by(if modifiers.shift { "pageup" } else { "pagedown" }),
+            key => !modifiers.modified() && pane.scroll_by(key),
+        };
+        if taken {
+            cx.notify();
+        }
+        taken
+    }
+
     /// Zooms the pages by `factor` about `at`, in the window.
     fn zoom_viewed_pages(&mut self, factor: f32, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.change_viewed_pages(cx, |pane| {
-            let Some(zoom) = pane.layout().map(|layout| layout.zoom) else {
-                return;
-            };
-            // One smaller or larger than that, to be as wide as the box, is not brought there by a turn the other way.
-            let next = (zoom * factor).clamp(MIN_ZOOM.min(zoom), MAX_ZOOM.max(zoom));
-            // Pages as wide as the box stay so as it changes.
-            if next == zoom {
-                return;
-            }
-            let at = spot(at - pane.scroll.bounds().origin);
-            pane.look(
-                View {
-                    zoom: Zoom::At(next),
-                    ..pane.view
-                },
-                at,
-            );
+            pane.zoom_by(factor, at);
         });
     }
 
@@ -572,13 +739,9 @@ impl Root {
         };
         let changed = view != pane.view;
         if changed {
-            pane.look(
-                view,
-                Spot {
-                    x: view.width / 2.,
-                    y: 0.,
-                },
-            );
+            // As they were laid out, they were scrolled back from past the end of a larger box.
+            let (scrolled, top) = (pane.held(scrolled), pane.top());
+            pane.look(view, scrolled, top);
         }
         // A scrollbar scrolled them as they were laid out. Past their end, they were put back to where they are drawn.
         let (offset, drawn) = (pane.scroll.offset(), pane.held(scrolled));
@@ -657,13 +820,10 @@ impl Root {
         pane.pages = Some(pages);
         pane.drawing = None;
         match drawn {
-            Ok(image) => pane.drawn.push((part, image)),
+            Ok(image) => pane.drew(part, image),
             // It went out of view.
             Err(Failure::Stopped) => {}
-            Err(failure) => {
-                pane.failed.retain(|(page, ..)| *page != part.page);
-                pane.failed.push((part.page, part.scale, why_not(&failure)));
-            }
+            Err(failure) => pane.gave_up(part, &failure),
         }
         self.draw_viewed_pages(cx);
         cx.notify();
@@ -672,7 +832,7 @@ impl Root {
 
 #[cfg(test)]
 mod tests {
-    use gpui::ScrollDelta;
+    use gpui::{ScrollDelta, TestAppContext};
 
     use super::*;
 
@@ -684,6 +844,7 @@ mod tests {
         };
         let scroll = ScrollHandle::new();
         scroll.set_offset(point(px(0.), px(-down)));
+        let focus = TestAppContext::single().update(|cx| cx.focus_handle());
         PagePane {
             sheets: Sheets::new(vec![size; pages]),
             view: View {
@@ -693,20 +854,25 @@ mod tests {
                 device: 1.,
             },
             scroll,
+            focus,
             pages: None,
             drawing: None,
             drawn: Vec::new(),
             failed: Vec::new(),
+            done: Vec::new(),
             waits: Vec::new(),
             swiped: None,
             pinched: 1.,
         }
     }
 
+    fn image() -> Arc<RenderImage> {
+        Arc::new(RenderImage::new([Frame::new(RgbaImage::new(1, 1))]))
+    }
+
     /// Draws `part` in no time.
     fn draw(pane: &mut PagePane, part: Part) {
-        let image = RenderImage::new([Frame::new(RgbaImage::new(1, 1))]);
-        pane.drawn.push((part, Arc::new(image)));
+        pane.drawn.push((part, image()));
     }
 
     fn drawing(part: Part) -> Drawing {
@@ -755,9 +921,36 @@ mod tests {
         assert!(pane.keeps_waiting(&pane.near(DRAWN)));
     }
 
+    // It can take 30 seconds.
+    #[test]
+    fn the_edge_of_a_page_does_not_keep_the_one_that_fills_the_box_waiting() {
+        // The first page ends 79 pixels under the top of the box.
+        let mut pane = pane(3, 1., 1000.);
+        let wanted = pane.near(DRAWN);
+        let [first, second] = wanted[..] else {
+            panic!("{wanted:?}");
+        };
+        assert_eq!((first.page, second.page), (0, 1));
+        assert_eq!(pane.next(&wanted), Some(second));
+        pane.drawing = Some(drawing(second));
+        assert!(!pane.keeps_waiting(&wanted));
+        pane.drawing = Some(drawing(first));
+        assert!(pane.keeps_waiting(&wanted));
+        draw(&mut pane, second);
+        assert!(!pane.keeps_waiting(&wanted));
+        assert_eq!(pane.next(&wanted), Some(first));
+        // With more of the first in the box, what is drawn of it is not lost.
+        pane.drawn.clear();
+        pane.scroll.set_offset(point(px(0.), px(-900.)));
+        let wanted = pane.near(DRAWN);
+        assert!(!pane.keeps_waiting(&wanted));
+        assert_eq!(pane.next(&wanted), Some(first));
+    }
+
     #[test]
     fn while_it_goes_on_being_zoomed_one_picture_of_a_page_is_kept() {
         let mut pane = pane(1, 1., 0.);
+        let first = pane.near(DRAWN)[0];
         for step in 0..20 {
             pane.view.zoom = Zoom::At(1. + step as f32 / 100.);
             let part = pane.near(DRAWN)[0];
@@ -766,7 +959,7 @@ mod tests {
             pane.view.zoom = Zoom::At(3.);
             pane.let_go(&pane.near(DRAWN));
             assert_eq!(pane.drawn.len(), 1, "{step}");
-            assert_eq!(pane.drawn[0].0, part);
+            assert_eq!(pane.drawn[0].0, first);
         }
     }
 
@@ -820,10 +1013,12 @@ mod tests {
         assert_eq!(wait(&mut pane), [0]);
         assert_eq!(pane.said(0).as_deref(), Some("描いています…"));
         // From where it is white to the bottom of the box, on a page 12 pixels down.
-        let white = pane.white(0).expect("nothing is drawn there");
+        let [white] = pane.white(0)[..] else {
+            panic!("{:?}", pane.white(0));
+        };
         assert_eq!((white.y, white.y + white.height), (under.y as f32, 2988.));
         draw(&mut pane, under);
-        assert!(pane.white(0).is_none() && pane.said(0).is_none());
+        assert!(pane.white(0).is_empty() && pane.said(0).is_none());
         // Nor of a part that could not be drawn, out of the box.
         pane.failed.push((0, under.scale, "だめだった。"));
         assert_eq!(pane.said(0), None);
@@ -835,7 +1030,165 @@ mod tests {
         pane.drawn.clear();
         draw(&mut pane, page);
         pane.view.zoom = Zoom::At(5.);
-        assert!(pane.white(0).is_none() && pane.said(0).is_none());
+        assert!(pane.white(0).is_empty() && pane.said(0).is_none());
+    }
+
+    #[test]
+    fn why_a_part_is_white_is_said_in_it_and_over_none_of_what_is_drawn() {
+        // Four parts of 2000 by 2667 pixels, from 12 pixels right and down.
+        let mut pane = pane(1, 5., 2400.);
+        let [above, under] = pane.near(0.)[..] else {
+            panic!("{:?}", pane.near(0.));
+        };
+        pane.failed.push((0, above.scale, "だめだった。"));
+        let said_on = |pane: &PagePane| pane.said_on(0).map(|(_, on, room)| (on, room));
+        let (on, room) = said_on(&pane).expect("both are white");
+        assert_eq!((on.y, on.height, room), (2388., 600., 48.));
+
+        // Only the end of the one above: a line, less than one, and what two zooms round otherwise.
+        draw(&mut pane, under);
+        for (seen, is_said) in [(30., true), (10., false), (1., false)] {
+            let end = 12. + above.height as f32;
+            pane.scroll.set_offset(point(px(0.), px(seen - end)));
+            let on = said_on(&pane).map(|(on, room)| (on.height.round(), room.round()));
+            assert_eq!(on, is_said.then_some((30., 5.)), "{seen}");
+        }
+        // Of one beside the other, too narrow for more than a letter to a line.
+        for (seen, is_said) in [(200., true), (40., false)] {
+            pane.drawn.clear();
+            pane.scroll
+                .set_offset(point(px(seen - 12. - above.width as f32), px(0.)));
+            let parts = pane.near(0.);
+            let beside = *parts.iter().find(|part| part.x > 0).expect("the one at the right");
+            draw(&mut pane, beside);
+            let on = said_on(&pane).map(|(on, _)| on.width.round());
+            assert_eq!(on, is_said.then_some(seen), "{seen}");
+        }
+    }
+
+    #[test]
+    fn why_a_page_is_not_drawn_again_is_said_under_what_was_drawn_for_another_zoom() {
+        let mut pane = pane(1, 1., 0.);
+        let scale = pane.near(0.)[0].scale;
+        pane.failed.push((0, scale, "だめだった。"));
+        // The top of it, 355 pixels high here. Then all of it but 10 pixels, too few for a line, and all of it.
+        for (height, on_top, room) in [(1065, 355., 48.), (1734, 0., 12.), (3300, 0., 12.)] {
+            let larger = Part {
+                page: 0,
+                scale: scale * 3.,
+                x: 0,
+                y: 0,
+                width: 2400,
+                height,
+            };
+            pane.drawn.clear();
+            draw(&mut pane, larger);
+            let (_, on, is) = pane.said_on(0).expect("it is said");
+            assert_eq!((on.y.round(), (on.y + on.height).round(), is), (on_top, 588., room));
+        }
+
+        // While it is being drawn, what was drawn can be read.
+        pane.failed.clear();
+        for (height, is_said) in [(1065, true), (1734, false)] {
+            pane.drawn.clear();
+            let larger = Part {
+                page: 0,
+                scale: scale * 3.,
+                x: 0,
+                y: 0,
+                width: 2400,
+                height,
+            };
+            draw(&mut pane, larger);
+            wait(&mut pane);
+            assert_eq!(pane.said(0).as_deref(), Some("描いています…"));
+            assert_eq!(pane.said_on(0).is_some(), is_said, "{height}");
+        }
+    }
+
+    #[test]
+    fn what_is_said_of_a_page_is_said_in_full_or_in_short() {
+        let mut pane = pane(1, 1., 0.);
+        // A business card.
+        pane.sheets = Sheets::new(vec![PageSize {
+            width: 258.,
+            height: 156.,
+        }]);
+        // Of 172 by 104 pixels, for four lines of ten letters; and of 86 by 52, for two of four.
+        for (zoom, in_full, room) in [(0.5, true, 12.), (0.25, false, 6.)] {
+            pane.view.zoom = Zoom::At(zoom);
+            pane.failed = vec![(0, pane.near(0.)[0].scale, why_not(&Failure::TimedOut))];
+            let (said, _, is) = pane.said_on(0).expect("it is said");
+            assert_eq!((Some(&said) == pane.said(0).as_ref(), is.round()), (in_full, room));
+        }
+        assert_eq!(pane.said_on(0).map(|(said, ..)| said).as_deref(), Some("描けません"));
+        pane.failed.clear();
+        wait(&mut pane);
+        assert_eq!(pane.said_on(0).map(|(said, ..)| said).as_deref(), Some("描画中…"));
+    }
+
+    #[test]
+    fn a_part_that_was_drawn_is_drawn_again_though_another_of_its_page_could_not_be() {
+        let mut pane = pane(1, 5., 2400.);
+        let wanted = pane.near(0.);
+        let [above, under] = wanted[..] else {
+            panic!("{wanted:?}");
+        };
+        pane.drew(above, image());
+        pane.gave_up(under, &Failure::TimedOut);
+        assert_eq!(pane.next(&wanted), None);
+        // The pages were scrolled away, and back to where only the one drawn is.
+        pane.drawn.clear();
+        assert_eq!(pane.next(&wanted), Some(above));
+        pane.scroll.set_offset(point(px(0.), px(-1200.)));
+        assert_eq!(pane.said(0), None);
+        assert_eq!(wait(&mut pane), [0]);
+        assert_eq!(pane.said(0).as_deref(), Some("描いています…"));
+        // It takes longer this time, and is tried no more.
+        pane.gave_up(above, &Failure::TimedOut);
+        assert_eq!(pane.next(&wanted), None);
+        let said = pane.said(0).expect("it is white");
+        assert!(said.starts_with("このページは表示できません。"), "{said}");
+    }
+
+    // One less sharp can be drawn after another: of a page zoomed out, and in again before all of it was there.
+    #[test]
+    fn the_sharpest_drawn_of_a_page_is_over_the_others_and_what_is_for_this_zoom_over_all() {
+        let mut pane = pane(2, 1., 0.);
+        let now = pane.near(0.)[0];
+        let at = |zoom: f32| Part {
+            scale: now.scale * zoom,
+            ..now
+        };
+        for part in [at(4.), now, at(0.5), at(2.), Part { page: 1, ..now }] {
+            draw(&mut pane, part);
+        }
+        let order: Vec<f32> = pane.layers(0).iter().map(|(part, _)| part.scale / now.scale).collect();
+        assert_eq!(order, [0.5, 2., 4., 1.]);
+    }
+
+    #[test]
+    fn a_turn_back_makes_a_page_as_small_as_it_was_as_wide_as_the_box() {
+        let mut pane = pane(1, 1., 0.);
+        let zoom = |pane: &PagePane| pane.layout().expect("it is laid out").zoom;
+        let smaller = |pane: &mut PagePane| {
+            for _ in 0..50 {
+                pane.zoom_by(1. / 1.1, point(px(0.), px(0.)));
+            }
+            zoom(pane)
+        };
+        assert_eq!(smaller(&mut pane), MIN_ZOOM);
+        // 8000 pixels wide, in a box of 1000.
+        pane.sheets = Sheets::new(vec![PageSize {
+            width: 6000.,
+            height: 4000.,
+        }]);
+        pane.view.zoom = Zoom::Width(1.);
+        let fits = zoom(&pane);
+        assert!(fits < MIN_ZOOM);
+        pane.zoom_by(1.5, point(px(0.), px(0.)));
+        assert!(zoom(&pane) > fits);
+        assert_eq!(smaller(&mut pane), fits);
     }
 
     #[test]
@@ -852,6 +1205,37 @@ mod tests {
             draw(&mut pane, part);
         }
         assert_eq!(order, [1, 0, 2]);
+    }
+
+    #[test]
+    fn a_page_that_was_not_drawn_for_another_zoom_does_not_keep_the_others_in_the_box_waiting() {
+        // The first page is in the box, and the edge of the second.
+        let mut pane = pane(3, 0.48, 0.);
+        let wanted = pane.near(DRAWN);
+        let [first, second] = wanted[..] else {
+            panic!("{wanted:?}");
+        };
+        assert_eq!(pane.next(&wanted), Some(first));
+        pane.failed.push((0, 9., "だめだった。"));
+        assert_eq!(pane.next(&wanted), Some(second));
+        pane.drawing = Some(drawing(first));
+        assert!(pane.keeps_waiting(&wanted));
+        draw(&mut pane, second);
+        assert!(!pane.keeps_waiting(&wanted));
+        assert_eq!(pane.next(&wanted), Some(first));
+    }
+
+    #[test]
+    fn however_wide_a_page_is_it_is_not_shown_at_0_percent() {
+        let mut pane = pane(1, 1., 0.);
+        assert_eq!(pane.percent(), "100%");
+        pane.sheets = Sheets::new(vec![PageSize {
+            width: 100_000.,
+            height: 100.,
+        }]);
+        pane.view.width = 680.;
+        pane.view.zoom = Zoom::Width(1.);
+        assert_eq!(pane.percent(), "1%");
     }
 
     #[test]

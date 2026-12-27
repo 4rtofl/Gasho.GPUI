@@ -138,6 +138,8 @@ struct Drawer {
     process: Option<Child>,
     parts: Sender<Part>,
     answers: Receiver<Vec<u8>>,
+    /// Whether it drew a part.
+    drew: bool,
 }
 
 impl Drop for Drawer {
@@ -185,6 +187,7 @@ impl Drawer {
             process: Some(process),
             parts,
             answers,
+            drew: false,
         })
     }
 
@@ -203,10 +206,11 @@ impl Drawer {
         }
     }
 
-    fn draw(&self, part: &Part, deadline: Instant, given_up: &dyn Fn() -> bool) -> Result<Vec<u8>, Failure> {
+    fn draw(&mut self, part: &Part, deadline: Instant, given_up: &dyn Fn() -> bool) -> Result<Vec<u8>, Failure> {
         self.parts.send(*part).map_err(|_| Failure::Crashed)?;
         let pixels = self.answer(deadline, given_up)?;
-        (pixels.len() == part.bytes()).then_some(pixels).ok_or(Failure::Crashed)
+        self.drew = pixels.len() == part.bytes();
+        self.drew.then_some(pixels).ok_or(Failure::Crashed)
     }
 }
 
@@ -272,16 +276,17 @@ impl Pages {
             || stop.load(Ordering::Relaxed) || unwanted.load(Ordering::Relaxed) && started.elapsed() >= UNWANTED_FOR;
         // What the process keeps of the pages it drew can fill its memory: one that crashes having drawn others says
         // nothing of this one, which is given a process of its own.
-        if let Some(drawer) = self.drawer.take() {
+        if let Some(mut drawer) = self.drawer.take() {
+            let drew = drawer.drew;
             match drawer.draw(part, deadline, &given_up) {
-                Err(Failure::Crashed) => {}
+                Err(Failure::Crashed) if drew => {}
                 drawn => {
                     self.drawer = drawn.is_ok().then_some(drawer);
                     return drawn;
                 }
             }
         }
-        let (drawer, _) = self.start(deadline, &given_up)?;
+        let (mut drawer, _) = self.start(deadline, &given_up)?;
         let drawn = drawer.draw(part, deadline, &given_up)?;
         self.drawer = Some(drawer);
         Ok(drawn)
@@ -314,9 +319,12 @@ fn answer(
     output: &mut impl Write,
 ) -> io::Result<()> {
     let is_made = !file.starts_with(b"%PDF") && !file.starts_with(MADE);
-    let bytes = match file.strip_prefix(MADE) {
-        Some(pdf) => Ok(pdf.to_vec()),
-        None => to_pdf(file),
+    let bytes = if file.is_empty() {
+        Err("空のファイルです。".to_owned())
+    } else if let Some(pdf) = file.strip_prefix(MADE) {
+        Ok(pdf.to_vec())
+    } else {
+        to_pdf(file)
     };
     let opened = bytes
         .map(Arc::new)
