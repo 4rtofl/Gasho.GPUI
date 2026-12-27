@@ -395,7 +395,7 @@ fn the_text_of_each_slide_of_a_ppt_is_read_without_the_notes() {
         texts(&deck),
         [
             vec![(true, "売上の見通し"), (false, "国内\r海外\rシンガポール")],
-            vec![(false, "残る文字 <&> ABC"), (false, "品目"), (false, "金額")],
+            vec![(false, "残る文字 <&> ABC"), (false, "品目\t金額")],
             vec![],
             vec![(false, "日")],
             vec![(false, "本")],
@@ -552,6 +552,57 @@ fn the_number_and_the_foot_of_a_slide_of_a_ppt_are_read_as_they_are_on_it() {
             vec![(false, "マスターなし")],
         ]
     );
+}
+
+/// What the Viewer tells the number of a slide by is the number of its page.
+#[test]
+fn a_slide_of_a_ppt_with_much_on_it_is_one_page_with_its_tables_in_rows() {
+    use written::{atom, chars, container, record, slide, text_box};
+
+    let say = |its: &str| text_box(&[atom(3999, &[4]), chars(its)]);
+    // A table is a group of shapes, the first of which is the group itself, with what tells so among its properties.
+    let is_table = [
+        &0x0200_u16.to_le_bytes()[..],
+        &1_u32.to_le_bytes(),
+        &0x039F_u16.to_le_bytes(),
+        &1_u32.to_le_bytes(),
+    ]
+    .concat();
+    let mut shapes = vec![container(0xF004, &[record(0x23, 0xF122, &is_table)])];
+    // Its cells are in no order.
+    shapes.extend((0..40).rev().map(|cell: u32| {
+        let (row, column) = (cell / 5, cell % 5);
+        let place = atom(0xF00F, &[column * 100, row * 100, column * 100 + 100, row * 100 + 100]);
+        let said = if cell == 7 {
+            String::new()
+        } else {
+            format!("{row}\r{column}")
+        };
+        container(0xF004, &[place, say(&said)])
+    }));
+    let slides = [
+        slide(&[], &[container(0xF003, &shapes)]),
+        slide(&[], &[say(&"長い文章。".repeat(1500))]),
+        slide(&[], &[say("最後")]),
+    ];
+    let mut file = Vec::new();
+    let mut put = |record: Vec<u8>| {
+        file.extend_from_slice(&record);
+        (file.len() - record.len()) as u32
+    };
+    let listed = [2, 3, 4].map(|slide| atom(1011, &[slide, 0, 0, 256 + slide, 0]));
+    let document = put(container(1000, &[atom(1001, &[5760, 4320]), container(4080, &listed)]));
+    let places = slides.map(&mut put);
+    let directory = put(atom(6002, &[&[1 | (4 << 20), document][..], &places].concat()));
+    let last = put(atom(4085, &[256, 0, 0, directory, 1, 5, 0]));
+    let user = atom(4086, &[20, 0xE391_C05F, last]);
+
+    let deck = super::ppt::deck(&file, &user).unwrap();
+    let rows: Vec<&str> = deck.slides[0].iter().flat_map(|text| text.said.split('\r')).collect();
+    assert_eq!(rows.len(), 8);
+    assert_eq!(rows[..2], ["0 0\t0 1\t0 2\t0 3\t0 4", "1 0\t1 1\t1 3\t1 4"]);
+    let pdf = super::word::pdf_of_docx(deck.docx().unwrap()).unwrap();
+    assert_eq!(super::pdf::sizes(&super::pdf::open(pdf).unwrap()).len(), 3);
 }
 
 /// As PowerPoint 97 saves one for PowerPoint 95 too: the streams of its own are in a folder in the file.

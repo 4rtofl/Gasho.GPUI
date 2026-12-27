@@ -357,20 +357,45 @@ mod tests {
     #[test]
     fn a_paragraph_is_numbered_as_powerpoint_does() {
         for (kind, at, its) in [
-            ("alphaLcParenR", 2, Some("b)")),
-            ("alphaUcParenBoth", 28, Some("(BB)")),
-            ("romanLcParenR", 14, Some("xiv)")),
-            ("romanUcParenBoth", 1999, Some("(MCMXCIX)")),
-            ("circleNumDbPlain", 20, Some("⑳")),
-            ("circleNumDbPlain", 21, Some("㉑")),
-            ("circleNumWdBlackPlain", 11, Some("⓫")),
-            ("arabicDbPeriod", 12, Some("１２.")),
-            ("ea1JpnChsDbPeriod", 10, Some("十.")),
-            ("ea1JpnChsDbPeriod", 21, Some("二十一.")),
-            // rpptx has this one.
-            ("arabicPeriod", 3, None),
+            ("arabicPeriod", 3, "3."),
+            ("arabicParenBoth", 3, "(3)"),
+            ("alphaLcParenR", 2, "b)"),
+            ("alphaUcParenBoth", 28, "(BB)"),
+            ("romanLcParenR", 14, "xiv)"),
+            ("romanUcParenBoth", 1999, "(MCMXCIX)"),
+            ("circleNumDbPlain", 20, "⑳"),
+            ("circleNumDbPlain", 21, "㉑"),
+            ("circleNumWdBlackPlain", 11, "⓫"),
+            ("arabicDbPeriod", 12, "１２."),
+            ("ea1JpnChsDbPeriod", 10, "十."),
+            ("ea1JpnChsDbPeriod", 21, "二十一."),
         ] {
-            assert_eq!(numbered(kind, at).as_deref(), its, "{kind} {at}");
+            assert_eq!(numbered(kind, at), its, "{kind} {at}");
         }
+    }
+
+    #[test]
+    fn a_number_is_counted_by_the_paragraphs_with_a_text() {
+        let numbered = |how: &str, text: &str| {
+            format!(r#"<p><pPr><buAutoNum type="arabicPeriod"{how}/></pPr><r><t>{text}</t></r></p>"#)
+        };
+        let paragraphs = [
+            numbered("", "one"),
+            numbered("", ""),
+            numbered("", "two"),
+            numbered(r#" startAt="5""#, "five"),
+            numbered(r#" startAt="5""#, "six"),
+            "<p><r><t>not one of them</t></r></p>".to_owned(),
+            numbered("", "one"),
+        ];
+        let xml = format!("<txBody>{}</txBody>", paragraphs.concat());
+        let document = Document::parse(&xml).unwrap();
+        let mut edits = Edits::new();
+        numbers(&xml, document.root_element(), &mut edits);
+        let bullets: Vec<&str> = edits.iter().map(|(_, bullet)| bullet.as_str()).collect();
+        assert_eq!(
+            bullets,
+            ["1.", "2.", "5.", "6.", "1."].map(|number| format!(r#"<buChar char="{number}"/>"#))
+        );
     }
 }

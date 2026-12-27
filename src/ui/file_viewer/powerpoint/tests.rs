@@ -13,8 +13,12 @@ use super::*;
 
 /// `deck.pptx` after `change`.
 fn deck_after(change: impl FnOnce(&mut OpcPackage)) -> Vec<u8> {
-    let deck = include_bytes!("../../../../tests/fixtures/slides/deck.pptx");
-    let mut package = OpcPackage::from_reader(Cursor::new(&deck[..])).unwrap();
+    changed(include_bytes!("../../../../tests/fixtures/slides/deck.pptx"), change)
+}
+
+/// `deck` after `change`.
+fn changed(deck: &[u8], change: impl FnOnce(&mut OpcPackage)) -> Vec<u8> {
+    let mut package = OpcPackage::from_reader(Cursor::new(deck)).unwrap();
     change(&mut package);
     let mut file = Cursor::new(Vec::new());
     package.write_to_buffer(&mut file).unwrap();
@@ -576,18 +580,20 @@ fn a_symbol_in_a_text_is_what_powerpoint_draws() {
     assert!(run("Wingdings", '\u{F0E0}') == run(LAST_RESORT, '→'));
 }
 
-// PowerPoint can save a deck so. It is as any other, but for the names of everything in it.
-#[test]
-fn a_deck_saved_as_strict_open_xml_is_opened() {
+/// `deck` as PowerPoint saves it as 「Strict Open XML」: as any other, but for the names of everything in it, and for how
+/// a percentage is told.
+fn strict(deck: &[u8]) -> Vec<u8> {
     let strict = |text: &str| {
         let mut text = text.to_owned();
         for kind in ["presentationml", "drawingml", "officeDocument"] {
             let its = format!("http://schemas.openxmlformats.org/{kind}/2006/");
             text = text.replace(&its, &format!("http://purl.oclc.org/ooxml/{kind}/"));
         }
-        text
+        text.replace("extended-properties", "extendedProperties")
+            .replace("custom-properties", "customProperties")
+            .replace(r#"<c:gapWidth val="50"/>"#, r#"<c:gapWidth val="50%"/>"#)
     };
-    let deck = deck_after(|package| {
+    changed(deck, |package| {
         let relationships = package.part_rels.values_mut().chain([&mut package.package_rels]);
         for its in relationships.flat_map(|its| &mut its.items) {
             its.rel_type = strict(&its.rel_type);
@@ -602,10 +608,43 @@ fn a_deck_saved_as_strict_open_xml_is_opened() {
             let xml = String::from_utf8(package.get_part(&part).unwrap().to_vec()).unwrap();
             package.set_part(&part, strict(&xml).into_bytes());
         }
+    })
+}
+
+/// Adds to `package` what an organization keeps with its files, as `its`.
+fn add_properties(package: &mut OpcPackage, its: &str) {
+    let part = "/docProps/custom.xml";
+    package.set_part(part, its.as_bytes().to_vec());
+    let kind = "officedocument.custom-properties";
+    let kind = format!("application/vnd.openxmlformats-{kind}+xml");
+    package.content_types.add_override(part, &kind);
+    let kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties";
+    package.package_rels.add(kind, "docProps/custom.xml");
+}
+
+#[test]
+fn a_deck_saved_as_strict_open_xml_is_opened() {
+    let deck = deck_after(|package| {
+        let its = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="Label"><vt:lpwstr>1</vt:lpwstr></property></Properties>"#;
+        add_properties(package, its);
     });
-    let as_any_other = deck_after(|_| {});
-    let [is, its] = [deck, as_any_other].map(|deck| pixels(pdf_on_machine(&[], deck), 0));
-    assert!(is == its);
+    let on = r#"<c:gapWidth val="50"/><c:axId val="1"/><c:axId val="2"/>"#;
+    let bars = format!(
+        r#"<c:barChart><c:barDir val="col"/>{}{on}</c:barChart>{}"#,
+        series(0, [3, 5, 4]),
+        axes(1, 2)
+    );
+    for (deck, slide) in [(deck, 0), (with_chart(&bars), 1)] {
+        let [is, its] = [strict(&deck), deck].map(|deck| pixels(pdf_on_machine(&[], deck), slide));
+        assert!(is == its, "slide {slide}");
+    }
+}
+
+// rpptx reads all that the file tells of itself before it opens it, none of which is drawn.
+#[test]
+fn a_deck_with_properties_that_cannot_be_read_is_opened() {
+    let deck = deck_after(|package| add_properties(package, "<Properties/>"));
+    pdf_on_machine(&[], deck);
 }
 
 // PowerPoint keeps with a diagram the shapes that it drew it with.
@@ -721,26 +760,84 @@ fn a_chart_of_any_kind_that_is_drawn_has_its_series_in_their_colors() {
     }
 }
 
+/// What rpptx is given in place of the second slide of `deck`.
+fn rewritten(deck: &[u8]) -> String {
+    let mut package = OpcPackage::from_reader(Cursor::new(deck)).unwrap();
+    rewrites::rewrite(&mut package);
+    String::from_utf8(package.get_part("/ppt/slides/slide2.xml").unwrap().to_vec()).unwrap()
+}
+
 // 「Unsupported chart」 would be there for one with a gradient in it, and for a kind that nothing here draws.
 #[test]
 fn a_chart_that_is_not_drawn_does_not_go_without_a_word() {
-    let words = |plots: &str| {
-        let bytes = with_chart(plots);
-        let mut package = OpcPackage::from_reader(Cursor::new(&bytes)).unwrap();
-        rewrites::rewrite(&mut package);
-        String::from_utf8(package.get_part("/ppt/slides/slide2.xml").unwrap().to_vec()).unwrap()
-    };
     let bubbles = format!("<c:bubbleChart>{}</c:bubbleChart>", series(0, [1, 2, 3]));
-    assert!(words(&bubbles).contains("このグラフは表示できません。"));
+    assert!(rewritten(&with_chart(&bubbles)).contains("このグラフは表示できません。"));
     let gradient = r#"<c:order val="0"/><c:spPr><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFF00"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill></c:spPr>"#;
     let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
     let bars = format!("<c:barChart>{}{on}</c:barChart>{}", series(0, [1, 2, 3]), axes(1, 2));
     let bars = bars.replace(r#"<c:order val="0"/>"#, gradient);
-    let drawn = words(&bars);
+    let drawn = rewritten(&with_chart(&bars));
     assert!(
         drawn.contains("gradFill") && drawn.contains("名古屋") && !drawn.contains("graphicFrame"),
         "{drawn}"
     );
+}
+
+// What stands in the file for a value that a label looks up is 「[値]」, in the language of who made it.
+#[test]
+fn a_chart_tells_its_names_and_the_values_that_its_labels_look_up() {
+    let field = |kind: &str| format!(r#"<a:fld id="{{0}}" type="{kind}"><a:rPr/><a:t>[{kind}]</a:t></a:fld>"#);
+    let fields = ["SERIESNAME", "CATEGORYNAME", "VALUE", "CELLRANGE"].map(field).join("");
+    let label = format!(
+        r#"<c:dLbls><c:dLbl><c:idx val="1"/><c:tx><c:rich><a:bodyPr/><a:p>{fields}</a:p></c:rich></c:tx><c:showVal val="1"/></c:dLbl><c:showVal val="0"/></c:dLbls><c:cat>"#
+    );
+    let range = r#"<c:extLst><c:ext uri="{0}" xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart"><c15:datalabelsRange><c15:f>C</c15:f><c15:dlblRangeCache><c:ptCount val="3"/><c:pt idx="1"><c:v>増</c:v></c:pt></c15:dlblRangeCache></c15:datalabelsRange></c:ext></c:extLst></c:ser>"#;
+    let named = r#"<c:order val="0"/><c:tx><c:v>売上</c:v></c:tx>"#;
+    let series = series(0, [1, 25, 3])
+        .replace(r#"<c:order val="0"/>"#, named)
+        .replace("<c:cat>", &label)
+        .replace("</c:ser>", range);
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let drawn = rewritten(&with_chart(&format!(
+        "<c:barChart>{series}{on}</c:barChart>{}",
+        axes(1, 2)
+    )));
+    assert!(drawn.contains("<a:t>売上大阪25増</a:t>"), "{drawn}");
+}
+
+#[test]
+fn a_series_of_a_radar_chart_without_a_value_is_not_drawn() {
+    let drawn = |series: &str| {
+        let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+        let radar = format!(r#"<c:radarChart><c:radarStyle val="filled"/>{series}{on}</c:radarChart>"#);
+        rewritten(&with_chart(&(radar + &axes(1, 2))))
+            .matches("<a:custGeom>")
+            .count()
+    };
+    let one = series(0, [3, 5, 4]);
+    let values = ["3", "5", "4"].map(|its| format!("<c:v>{its}</c:v>"));
+    let empty = values
+        .iter()
+        .fold(series(1, [3, 5, 4]), |series, its| series.replace(its, ""));
+    assert_eq!(drawn(&(one.clone() + &empty)), drawn(&one));
+}
+
+#[test]
+fn the_days_of_a_chart_are_counted_from_where_its_table_counts_them() {
+    let days = series(0, [1, 2, 3])
+        .replace("strRef>", "numRef>")
+        .replace("strCache>", "numCache>")
+        .replacen("<c:ptCount", "<c:formatCode>yyyy/m/d</c:formatCode><c:ptCount", 1)
+        .replace("東京", "44895");
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let bars = format!("<c:barChart>{days}{on}</c:barChart>{}", axes(1, 2));
+    let deck = with_chart(&bars);
+    assert!(rewritten(&deck).contains("2022/11/30"));
+    let from_1904 = changed(&deck, |package| {
+        let its = r#"<c:date1904 val="1"/><c:chart>"#;
+        put(package, "/ppt/charts/chart1.xml", "<c:chart>", its);
+    });
+    assert!(rewritten(&from_1904).contains("2026/12/1"));
 }
 
 // A theme has 「游ゴシック Light」, say, where a text has 「Yu Gothic Light」.
