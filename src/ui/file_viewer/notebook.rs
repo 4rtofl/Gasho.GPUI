@@ -356,10 +356,13 @@ fn is_html(source: &str) -> bool {
     if !source.contains('<') || !blank(Html::Skip) || blank(Html::Text) {
         return false;
     }
-    let source = without_unseen(&source.to_ascii_lowercase()).replace("&nbsp;", " ");
-    let no_text = |part: &str| part.split_once('>').map_or(part, |(_, text)| text).trim().is_empty();
+    let source = without_unseen(&source.to_ascii_lowercase());
+    let text: String = (source.split('<'))
+        .map(|part| part.split_once('>').map_or(part, |(_, text)| text))
+        .collect();
     let shown = ["<img", "<svg", "<iframe", "<video", "<audio"];
-    !source.split('<').all(no_text) || shown.iter().any(|tag| source.contains(tag))
+    // Read as Markdown too, for the spaces written as `&nbsp;` and the like.
+    !are_blank(&parse(&text, Html::Skip)) || shown.iter().any(|tag| source.contains(tag))
 }
 
 /// Whether nothing is written in `blocks`: what is left of a Markdown whose HTML is left out may be its line breaks, or

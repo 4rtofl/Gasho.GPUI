@@ -761,12 +761,14 @@ impl NotebookPane {
 impl Render for NotebookPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let stops = self.place.stops.clone();
-        let focused = stops.focused_id(window).filter(|id| self.place_of(id).is_some());
+        let has_keys = stops.focused_id(window);
+        let focused = has_keys.clone().filter(|id| self.place_of(id).is_some());
         if std::mem::take(&mut self.read_again) {
             let part = |id: &str| part_of(&self.key, id).map(|part| self.places.get(&part).map(|&i| &self.parts[i]));
             self.picks.forget_boxes(|key| matches!(part(key), Some(None)));
+            // Also of a part that is gone, the one that has the keys stays, as in [`Self::new`].
             stops.forget(|id| {
-                part(id).is_some_and(|part| part.is_none_or(|part| part.changed)) && focused.as_deref() != Some(id)
+                part(id).is_some_and(|part| part.is_none_or(|part| part.changed)) && has_keys.as_deref() != Some(id)
             });
             for part in &mut self.parts {
                 part.changed = false;
