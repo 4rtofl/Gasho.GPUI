@@ -1136,12 +1136,14 @@ fn a_picture_that_needs_those_that_are_not_there_keeps_no_other_from_being_shown
     }
 }
 
-/// Ten pictures of a second, each of which is told to need no other. What decodes them shows none before it was given the
-/// first, as VideoToolbox those that are coded anew part by part.
+/// Ten pictures of a second, each of which is told to need no other, and of which five are coded in one way and five in
+/// another. What decodes them shows none before it was given the first of its way, as VideoToolbox those that are coded
+/// anew part by part.
 #[derive(Default)]
 struct Refreshed {
     next: usize,
-    begun: bool,
+    /// The way whose first it was given last.
+    begun: Option<usize>,
     lost: bool,
 }
 
@@ -1152,7 +1154,7 @@ impl Refreshed {
             at: i as f64,
             settled: f64::INFINITY,
             key: true,
-            way: 0,
+            way: i / 5,
         })
     }
 }
@@ -1168,16 +1170,18 @@ impl Samples for Refreshed {
         Self::sample(self.next - 1)
     }
 
-    fn first(&mut self) -> Option<Sample> {
-        Self::sample(0)
+    fn first(&mut self, way: usize) -> Option<Sample> {
+        Self::sample(way * 5)
     }
 }
 
 impl Decoder for Refreshed {
     fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
-        self.begun |= sample.at == 0.;
-        self.lost = !self.begun;
-        if self.begun {
+        if sample.at == (sample.way * 5) as f64 {
+            self.begun = Some(sample.way);
+        }
+        self.lost = self.begun != Some(sample.way);
+        if !self.lost {
             decoded.push(Decoded {
                 at: sample.at,
                 ..small()
@@ -1191,7 +1195,7 @@ impl Decoder for Refreshed {
     }
 
     fn reset(&mut self) -> Result<(), String> {
-        self.begun = false;
+        self.begun = None;
         Ok(())
     }
 
@@ -1204,7 +1208,7 @@ impl Decoder for Refreshed {
 fn a_picture_that_is_decoded_only_after_another_is_shown_as_it_is_gone_to() {
     let [samples, decoder] = [Refreshed::default(), Refreshed::default()];
     let mut pictures = Pictures::new(Box::new(samples), Box::new(decoder), vec![Part::whole(0.)]);
-    for from in [5, 2] {
+    for from in [7, 2] {
         let mut shown = vec![pictures.at(f64::from(from)).unwrap().expect("a picture").at];
         while let Some(picture) = pictures.next(0.).unwrap() {
             shown.push(picture.at);
@@ -1371,7 +1375,7 @@ mod window {
     use super::super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::super::test_hub::{Reply, Request, Server};
     use super::super::super::super::tests::hub_event;
-    use super::super::super::super::{Loading, Root, Route, window_controls};
+    use super::super::super::super::{Loading, Root, Route, Screen, window_controls};
     use super::super::super::output::DEVICE;
     use super::super::super::playback::{Shared, lock};
     use super::super::super::reader::Failure;
@@ -1714,7 +1718,7 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, no_text);
         let send = |cx: &mut VisualTestContext, uuid: &str| {
-            comes(&root, cx, uuid);
+            comes(&root, cx, uuid, "/repo/a.webm");
             redraw(&root, cx);
         };
         send(cx, "a");
@@ -1920,6 +1924,81 @@ mod window {
         assert!(drawn(cx, "sent-video"));
         let end = to_end(&root, cx);
         assert!(end < 2., "{end}");
+    }
+
+    // A video is but a file while the working server is away.
+    #[test]
+    fn a_conversation_at_its_end_stays_there_as_the_working_server_comes_back() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        among_messages(&root, cx, "/repo/a.webm", 80);
+        root.update(cx, |root, cx| {
+            root.detail_mut().unwrap().scroll_to_bottom();
+            root.fetch_media(cx);
+        });
+        redraw(&root, cx);
+        for connected in [false, true] {
+            root.update(cx, |root, cx| {
+                let Screen::Connected(live) = &mut root.screen else {
+                    unreachable!("the tests' window is connected")
+                };
+                live.machines.list[0].connected = connected;
+                if connected {
+                    root.read_failed_media_again(cx);
+                }
+            });
+            redraw(&root, cx);
+            assert_eq!(drawn(cx, "sent-video 0:03"), connected);
+            let end = to_end(&root, cx);
+            assert!(end < 2., "{connected}: {end}");
+        }
+    }
+
+    // One before the other is a file until it is read again.
+    #[test]
+    fn the_keys_stay_on_a_video_as_another_sent_with_it_is_read() {
+        for (place, name) in [("-file-0", "a.webm"), ("-file-1", "b.webm")] {
+            let away = Arc::new(AtomicBool::new(true));
+            let now = away.clone();
+            let hub = Server::start(move |request| {
+                if request.path.ends_with("a.webm") && now.load(Ordering::Relaxed) {
+                    return Reply {
+                        status: 502,
+                        headers: Vec::new(),
+                        body: Vec::new(),
+                    };
+                }
+                answered(request, ".webm", OPUS, OPUS.len() as u64)
+            });
+            let mut app = TestAppContext::single();
+            DEVICE.set(Some(device));
+            let (root, cx) = window(&mut app, &hub, no_text);
+            let files = ["a", "b"].map(|name| json!({"path": format!("/repo/{name}.webm"), "kind": "video"}));
+            let entry = json!({"uuid": "a", "role": "assistant", "blocks": [{
+                "type": "tool_use", "id": "t1", "name": "SendUserFile", "sent": {"files": files, "attach": false}
+            }]});
+            said(&root, cx, serde_json::from_value(entry).expect("an entry"));
+            root.update(cx, |root, cx| root.fetch_media(cx));
+            redraw(&root, cx);
+            assert!(drawn(cx, "sent-file-chip") && drawn(cx, "sent-video 0:03"));
+            let come = (0..200).any(|_| {
+                tab(&root, cx, false);
+                at(&root, cx).ends_with(place)
+            });
+            assert!(come, "Tab comes to {name}");
+            away.store(false, Ordering::Relaxed);
+            root.update(cx, |root, cx| root.read_failed_media_again(cx));
+            redraw(&root, cx);
+            assert!(!drawn(cx, "sent-file-chip"));
+            press_and_let_go(&root, cx, "enter");
+            let opened = root.update(cx, |root, _| {
+                let viewer = root.detail_ref().unwrap().file_viewing.open.as_ref();
+                viewer.map(|viewer| viewer.name.clone())
+            });
+            assert_eq!(opened.as_deref(), Some(name));
+            close(&root, cx);
+        }
     }
 
     #[test]

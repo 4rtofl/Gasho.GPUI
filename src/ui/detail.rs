@@ -4668,6 +4668,30 @@ mod motion_tests {
         assert_eq!(glide.get(), None);
     }
 
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    #[test]
+    fn a_glide_goes_on_from_where_it_is_as_what_is_on_its_way_takes_less_room() {
+        let scroll = ScrollHandle::new();
+        scroll.set_offset(point(px(0.), px(-100.)));
+        let start = Instant::now();
+        let glide = Cell::new(Some(Glide::new(px(-100.), px(-500.), start)));
+        assert!(glide_on(&glide, &scroll, start + 160 * MS));
+        let y = scroll.offset().y;
+        assert!(px(-400.) < y && y < px(-200.), "{y:?}");
+        glide.set(glide.get().map(|glide| {
+            // 50px less, 400px down.
+            glide.moved(|y| if y < px(-400.) { y + px(50.) } else { y })
+        }));
+        assert!(glide_on(&glide, &scroll, start + 160 * MS));
+        assert!(
+            (scroll.offset().y - y).abs() < px(0.1),
+            "{:?}, not {y:?}",
+            scroll.offset().y
+        );
+        assert!(!glide_on(&glide, &scroll, start + 400 * MS));
+        assert_eq!(scroll.offset().y, px(-450.));
+    }
+
     #[test]
     fn the_pill_comes_in_once_the_conversation_is_on_screen_and_goes_saying_what_it_said() {
         let said = |text: &str| Some(SharedString::from(text.to_owned()));
