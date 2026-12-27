@@ -206,6 +206,11 @@ fn the_pictures_of_markdown_are_under_it_in_its_order() {
             shown(&third, 300.),
         ]
     );
+    // In lines, as `base64` writes it: a browser reads that too.
+    let (start, end) = third.split_at(20);
+    let in_lines = format!("a <img src=\"data:image/png;base64,\n{start}\n{end}\n\"/>");
+    let without = "a <img src=\"data:image/png;base64,\"/>".to_owned();
+    assert_eq!(markdown(&in_lines, json!({})), (without, vec![shown(&third, 300.)]));
     // One in a text on them is no picture.
     for said in [
         "`data:image/png;base64,` and what it is",
@@ -534,7 +539,10 @@ fn what_is_too_long_to_be_drawn_is_left_out_and_said_so() {
     // One cell with too much is left out alone.
     let cell = |source: &str| json!({"cell_type": "code", "source": source, "outputs": []});
     let large = "a".repeat(MAX_TEXT);
-    let read = notebook(&json!({"cells": [cell("a"), cell(&large), cell("b")]}).to_string());
+    // To read a table of so many cells as Markdown takes minutes.
+    let table = format!("|a|\n|-|\n{}", "|<NA>|\n".repeat(400_000));
+    let table = json!({"cell_type": "markdown", "source": table});
+    let read = notebook(&json!({"cells": [cell("a"), cell(&large), table, cell("b")]}).to_string());
     assert_eq!(read.left_out, 0);
     let shown: Vec<_> = read
         .cells
@@ -542,7 +550,7 @@ fn what_is_too_long_to_be_drawn_is_left_out_and_said_so() {
         .map(|cell| (cell.source.as_str(), cell.outputs.as_slice()))
         .collect();
     let why = [said("大きいので、このセルは表示していません。")];
-    assert_eq!(shown, [("a", &[][..]), ("", &why[..]), ("b", &[][..])]);
+    assert_eq!(shown, [("a", &[][..]), ("", &why[..]), ("", &why[..]), ("b", &[][..])]);
     // A picture in Markdown is not laid out with it.
     let figure = png(640, 480) + &"A".repeat(2 * MAX_TEXT);
     let pasted = json!({"cell_type": "markdown", "source": format!("![](data:image/png;base64,{figure})")});
