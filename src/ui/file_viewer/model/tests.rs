@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::super::formats::{Contents, Format};
 use super::draw::{Depths, Frame, View, draw};
-use super::glb::{Used, fit, thinned};
+use super::glb::{Used, fit, number, thinned};
 use super::{
     BROKEN, EMPTY, Glow, Hides, Look, MOST, Model, PART, PLAIN, Paint, Part, Picture, Pixels, Shape, UNPAINTED, dot,
     has_surface, minus,
@@ -1050,7 +1050,12 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
         (
             "one it gives off beside its own",
             json!({"pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.2, 0.2, 1]}, "emissiveFactor": [1, 0, 0]}),
-            [255., 123.5, 123.5],
+            [255., 111.2, 111.2],
+        ),
+        (
+            "one it gives off beside white",
+            json!({"emissiveFactor": [0, 0.62, 0.66]}),
+            [196.4, 253., 255.],
         ),
         (
             "one it gives off that is its own",
@@ -1496,6 +1501,16 @@ fn a_picture_is_as_fine_as_it_was_and_its_pixels_run_together_where_it_is_seen_s
         let mut pictures = [picture(), picture(), picture()];
         fit(&mut pictures, &[used(Some(hides)), used(None), used(Some(hides))], 18);
         assert_eq!(pictures.map(|picture| picture.whole.width), [4, 2, 4]);
+    }
+
+    // On more than one paint, whichever is first, it is kept once, for the one that makes the most of what it tells.
+    let ways = [None, Some(Hides::All), Some(Hides::Partly), Some(Hides::From(0.5))];
+    for (first, second) in (0..4).flat_map(|first| (0..4).map(move |second| (first, second))) {
+        let mut images = Vec::new();
+        let numbers = [first, second].map(|way| number(&mut images, 7, ways[way]));
+        assert_eq!((numbers, images.len()), ([0, 0], 1));
+        assert_eq!(images[0].hides, ways[first.max(second)], "{first} {second}");
+        assert_eq!(number(&mut images, 8, None), 1);
     }
 
     // As light as it is seen large, where black is seen lighter than it is: also in the rough picture of a drag.
