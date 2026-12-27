@@ -2306,6 +2306,12 @@ mod window {
         press_and_let_go(&root, cx, "down");
         assert_eq!(at(&root, cx), "viewer:table", "the others go to the cells");
         assert!(drawn(cx, "file-viewer-picked 3 行め · 個数 9"));
+        let corners = focus_ring::drawn::last_corners().expect("the table is ringed");
+        assert_eq!(
+            [corners.top_left, corners.bottom_left],
+            [px(theme::RADIUS_XL - 1.); 2],
+            "nothing is under it in its box, as the tabs are under a sheet"
+        );
         tab(&root, cx, false);
         tab(&root, cx, false);
         tab(&root, cx, false);
