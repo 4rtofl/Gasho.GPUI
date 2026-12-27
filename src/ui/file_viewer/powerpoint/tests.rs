@@ -45,6 +45,17 @@ fn in_a_place(package: &mut OpcPackage, properties: &str, style: &str) {
     put(package, "/ppt/slideLayouts/slideLayout7.xml", "</p:spTree>", &shape);
 }
 
+/// Puts the text on the second slide of `package` in a group from its corner, which goes `way` and is as large as `size` where
+/// what is in it is as large as the slide.
+fn in_a_group(package: &mut OpcPackage, way: &str, [width, height]: [u32; 2]) {
+    let slide = "/ppt/slides/slide2.xml";
+    let group = format!(
+        r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="8" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm{way}><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/><a:chOff x="0" y="0"/><a:chExt cx="12192000" cy="6858000"/></a:xfrm></p:grpSpPr><p:sp>"#
+    );
+    put(package, slide, "<p:sp>", &group);
+    put(package, slide, "</p:sp>", "</p:sp></p:grpSp>");
+}
+
 /// What `made` gives on a machine that has `fonts` alone.
 fn on_machine<T>(fonts: &[Vec<u8>], made: impl FnOnce(office::Fonts) -> T) -> T {
     static MACHINES: AtomicUsize = AtomicUsize::new(0);
@@ -105,6 +116,12 @@ fn colors<const N: usize>(deck: Vec<u8>, page: usize, spots: [(usize, usize); N]
 fn has_ink(pixels: &[[u8; 4]], down: &Range<usize>, across: Range<usize>) -> bool {
     let mut rows = pixels.chunks(960).skip(down.start).take(down.len());
     rows.any(|row| row[across.clone()].iter().any(|pixel| pixel[1] < 128))
+}
+
+/// Whether one slide looks as the other does.
+fn is_as(is: &[[u8; 4]], its: &[[u8; 4]]) -> bool {
+    let mut channels = is.as_flattened().iter().zip(its.as_flattened());
+    channels.all(|(is, its)| is.abs_diff(*its) <= 3)
 }
 
 fn is_near(is: [u8; 3], its: [u8; 3]) -> bool {
@@ -473,15 +490,150 @@ fn a_text_in_columns_goes_on_in_the_next_one_from_the_top() {
 
     // One that the first has room for is as it would be without another.
     assert!(drawn(two, &["日"; 2]) == drawn("", &["日"; 2]));
+
+    // From the right, for a language that is read from there.
+    let first_on_right = drawn(&format!(r#"{two} rtlCol="1""#), &["日"; 8]);
+    let down = 340..388;
+    assert!(has_ink(&first_on_right, &down, 260..300) && !has_ink(&first_on_right, &down, 100..240));
+    assert!(has_ink(&first_on_right, &(100..148), 100..140));
+
+    // Lines that are close to each other, all of one paragraph: ten of them, of which the first column has no room for all.
+    let close = r#"<a:pPr><a:lnSpc><a:spcPct val="70000"/></a:lnSpc></a:pPr><a:r>"#;
+    let deck = deck_after(|package| {
+        let slide = "/ppt/slides/slide2.xml";
+        put(package, slide, r#"wrap="none""#, &format!(r#"wrap="square" {two}"#));
+        put(package, slide, "<a:r>", close);
+        put(package, slide, r#"sz="20000""#, r#"sz="4000""#);
+        put(package, slide, "日", &"日".repeat(30));
+    });
+    let close = pixels(pdf_on_machine(&[], deck), 1);
+    let top = |across: Range<usize>| (0..540).find(|y| has_ink(&close, &(*y..y + 1), across.clone()));
+    assert!(top(100..240).is_some() && top(100..240) == top(260..400));
+
+    // A text without a fill in a group half as large as what is in it is half as large too.
+    let deck = deck_after(|package| {
+        let slide = "/ppt/slides/slide2.xml";
+        in_a_group(package, "", [6_096_000, 3_429_000]);
+        put(package, slide, r#"wrap="none""#, &format!(r#"wrap="square" {two}"#));
+        let one = r#"<a:p><a:r><a:rPr sz="4000"/><a:t>日</a:t></a:r></a:p>"#;
+        let text = r#"<a:p><a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r></a:p>"#;
+        put(package, slide, text, &one.repeat(8));
+    });
+    let half = pixels(pdf_on_machine(&[], deck), 1);
+    assert!(has_ink(&half, &(50..74), 50..70) && has_ink(&half, &(50..74), 130..150));
+    assert!(!has_ink(&half, &(0..540), 71..130) && !has_ink(&half, &(200..540), 0..960));
+}
+
+#[test]
+fn a_text_goes_as_powerpoint_has_it_whichever_way_its_shape_does() {
+    // What is on the second slide, with `shape` and `way` for its shape and `body` for how the text is in it.
+    let drawn = |shape: &str, way: &str, body: &str| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            put(package, slide, r#"prst="rect""#, &format!(r#"prst="{shape}""#));
+            put(package, slide, "<a:xfrm>", &format!("<a:xfrm{way}>"));
+            put(
+                package,
+                slide,
+                r#"wrap="none" lIns="0""#,
+                &format!(r#"wrap="square" {body}"#),
+            );
+            put(package, slide, r#"sz="20000""#, r#"sz="8000""#);
+            put(package, slide, "日", "F");
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let inset = |points: u32| format!(r#"lIns="{}""#, points * 12_700);
+    let none = inset(0);
+    let plain = drawn("rect", "", &none);
+    let upside_down = drawn("rect", r#" rot="10800000""#, &none);
+    assert!(!is_as(&plain, &upside_down));
+
+    // It is not mirrored, but goes to where its place in the shape does: from 75 across, of a shape that has it as far as
+    // 225 of 300.
+    assert!(is_as(&drawn("rect", r#" flipH="1""#, &none), &plain));
+    assert!(is_as(
+        &drawn("homePlate", r#" flipH="1""#, &none),
+        &drawn("rect", "", &inset(75))
+    ));
+    // One that is upside down has its text so.
+    for way in [r#" flipV="1""#, r#" flipH="1" flipV="1""#] {
+        assert!(is_as(&drawn("rect", way, &none), &upside_down), "{way}");
+    }
+    let in_flipped = deck_after(|package| {
+        let slide = "/ppt/slides/slide2.xml";
+        in_a_group(package, r#" flipH="1""#, [12_192_000, 6_858_000]);
+        // As far from the right as it is from the left without that.
+        put(package, slide, r#"<a:off x="1270000""#, r#"<a:off x="7112000""#);
+        put(package, slide, r#"sz="20000""#, r#"sz="8000""#);
+        put(package, slide, "日", "F");
+    });
+    assert!(is_as(&pixels(pdf_on_machine(&[], in_flipped), 1), &plain));
+
+    // It is turned in its shape, or not with it.
+    let [turned, level] = [r#" rot="10800000""#, r#" upright="1""#].map(|its| format!("{none}{its}"));
+    assert!(is_as(&drawn("rect", "", &turned), &upside_down));
+    for body in [turned, level] {
+        assert!(is_as(&drawn("rect", r#" rot="10800000""#, &body), &plain), "{body}");
+    }
+
+    // The lines of one are in the middle of its shape, each as it is from the others: this one is as long as all of them.
+    let middle = drawn("rect", "", &format!(r#"{none} anchorCtr="1""#));
+    let across = |its: &[[u8; 4]]| -> Vec<usize> {
+        let columns = (0..960).filter(|x| has_ink(its, &(0..540), *x..x + 1));
+        columns.collect()
+    };
+    let [is, was] = [across(&middle), across(&plain)];
+    assert!(is.len().abs_diff(was.len()) <= 1);
+    assert!((is[0] - 100).abs_diff(400 - is[is.len() - 1]) < 12, "{is:?}");
+}
+
+#[test]
+fn a_link_is_in_the_color_of_the_theme_with_a_line_under_it() {
+    let drawn = |attributes: &str, properties: &dyn Fn(&str) -> String| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            let kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+            let rels = package.get_or_create_part_rels(slide);
+            let id = rels.add_external(kind, "https://example.com/");
+            let its = format!(r#"<a:rPr sz="8000"{attributes}>{}</a:rPr>"#, properties(&id));
+            put(package, slide, r#"<a:rPr sz="20000"/>"#, &its);
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+    let font = r#"<a:latin typeface="Calibri"/>"#;
+    let color = r#"<a:solidFill><a:schemeClr val="hlink"/></a:solidFill>"#;
+    let its = drawn(r#" u="sng""#, &|_| format!("{color}{font}"));
+    assert!(
+        its.iter()
+            .any(|[blue, green, red, _]| *blue > 250 && *green < 5 && *red < 5)
+    );
+    for own in ["", red] {
+        let link = drawn("", &|id| format!(r#"{own}{font}<a:hlinkClick r:id="{id}"/>"#));
+        assert!(is_as(&link, &its), "{own}");
+    }
+
+    // PowerPoint tells of one that has been given a color of its own.
+    let keeps = r#"<a:extLst><a:ext uri="{A12FA001-AC4F-418D-AE19-62706E023703}"><ahyp:hlinkClr xmlns:ahyp="http://schemas.microsoft.com/office/drawing/2018/hyperlinkcolor" val="tx"/></a:ext></a:extLst>"#;
+    let own = drawn("", &|id| {
+        format!(r#"{red}{font}<a:hlinkClick r:id="{id}">{keeps}</a:hlinkClick>"#)
+    });
+    assert!(is_as(&own, &drawn(r#" u="sng""#, &|_| format!("{red}{font}"))));
 }
 
 #[test]
 fn a_text_that_goes_down_has_its_characters_of_east_asia_upright() {
     // From its right, 400 across, and from its top, 100 down.
-    let drawn = |text: &str| {
+    let going = |way: &str, text: &str| {
         let deck = deck_after(|package| {
             let slide = "/ppt/slides/slide2.xml";
-            put(package, slide, r#"wrap="none""#, r#"wrap="square" vert="eaVert""#);
+            put(
+                package,
+                slide,
+                r#"wrap="none""#,
+                &format!(r#"wrap="square" vert="{way}""#),
+            );
             put(
                 package,
                 slide,
@@ -492,6 +644,7 @@ fn a_text_that_goes_down_has_its_characters_of_east_asia_upright() {
         });
         pixels(pdf_on_machine(&[], deck), 1)
     };
+    let drawn = |text: &str| going("eaVert", text);
     // How far that goes across, and how far down, where it is in `down` and `across`.
     let ink = |is_ink: &dyn Fn(usize, usize) -> bool, down: Range<usize>, across: Range<usize>| {
         let mut ink = [[usize::MAX, 0]; 2];
@@ -516,6 +669,12 @@ fn a_text_that_goes_down_has_its_characters_of_east_asia_upright() {
     for (text, expected) in [("一", true), ("ー", false), ("I", true)] {
         assert_eq!(is_wide(of_text(text)), expected, "{text}");
     }
+    // All that is as high as a letter is upright in the other one, and what joins two others still goes down.
+    let stacked = |text: &str| going("wordArtVertRtl", text);
+    assert!(stacked("日ー") == drawn("日ー"));
+    let pixels_of_letter = stacked("I");
+    let letter = ink(&|x, y| pixels_of_letter[y * 960 + x][1] < 128, 0..540, 0..960);
+    assert!(!is_wide(letter) && letter[0][0] > 300, "{letter:?}");
     // At the top right of its place, the middle of which is at 343 across and 150 down.
     let [[left, _], [_, bottom]] = of_text("。");
     assert!(left > 343 && bottom < 150, "{left} {bottom}");
@@ -994,6 +1153,83 @@ fn a_shape_that_has_the_fill_of_its_group_is_filled_with_that() {
     assert!(is_near(green, [0, 255, 0]), "{green:?}");
     let none = drawn("");
     assert!(is_near(none, [255; 3]), "{none:?}");
+}
+
+#[test]
+fn a_text_has_the_looks_that_its_layout_has_in_its_place() {
+    let looks = |fill: &str, line: &str| {
+        format!(
+            r#"<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{fill}"/></a:solidFill><a:ln w="127000"><a:solidFill><a:srgbClr val="{line}"/></a:solidFill></a:ln>"#
+        )
+    };
+    // At the corner of the ellipse, in it, and on its line.
+    let drawn = |own: &str| {
+        let deck = deck_after(|package| {
+            in_a_place(package, "", "");
+            let of_layout = format!("<p:spPr>{}</p:spPr>", looks("00FF00", "FF0000"));
+            put(package, "/ppt/slideLayouts/slideLayout7.xml", "<p:spPr/>", &of_layout);
+            let its = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>"#;
+            put(package, "/ppt/slides/slide2.xml", its, own);
+        });
+        colors(deck, 1, [(110, 110), (250, 125), (396, 250)])
+    };
+    let near = |is: [[u8; 3]; 3], its: [[u8; 3]; 3]| {
+        let mut both = is.into_iter().zip(its);
+        assert!(both.all(|(is, its)| is_near(is, its)), "{is:?}");
+    };
+    near(drawn(""), [[255; 3], [0, 255, 0], [255, 0, 0]]);
+    near(drawn("<a:noFill/>"), [[255; 3], [255; 3], [255, 0, 0]]);
+    near(
+        drawn(&looks("0000FF", "FFFF00")),
+        [[255; 3], [0, 0, 255], [255, 255, 0]],
+    );
+}
+
+#[test]
+fn a_shape_has_its_fill_and_its_line_in_the_parts_that_have_them() {
+    // Of one from 100 to 400 across and down.
+    let drawn = |geometry: &str, fill: &str, line: &str, spots: [(usize, usize); 3]| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            let of = |color: &str| match color {
+                "" => "<a:noFill/>".to_owned(),
+                color => format!(r#"<a:solidFill><a:srgbClr val="{color}"/></a:solidFill>"#),
+            };
+            let its = format!(r#"{geometry}{}<a:ln w="127000">{}</a:ln>"#, of(fill), of(line));
+            let was = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>"#;
+            put(package, slide, was, &its);
+            put(package, slide, "日", "");
+        });
+        colors(deck, 1, spots)
+    };
+    let of_name = |name: &str| format!(r#"<a:prstGeom prst="{name}"><a:avLst/></a:prstGeom>"#);
+    let near = |is: [[u8; 3]; 3], its: [[u8; 3]; 3]| {
+        assert!(is.iter().zip(its).all(|(is, its)| is_near(*is, its)), "{is:?}");
+    };
+    let [white, red, green] = [[255; 3], [255, 0, 0], [0, 255, 0]];
+
+    // Two brackets, with nothing from one to the other but what is in them.
+    let spots = [(250, 101), (101, 250), (250, 250)];
+    near(drawn(&of_name("bracketPair"), "", "FF0000", spots), [white, red, white]);
+    near(
+        drawn(&of_name("bracketPair"), "00FF00", "FF0000", spots),
+        [green, red, green],
+    );
+    // The front of a cube, a side and the top.
+    let spots = [(200, 300), (380, 250), (250, 140)];
+    near(
+        drawn(&of_name("cube"), "00FF00", "", spots),
+        [green, [0, 204, 0], [51, 255, 51]],
+    );
+
+    // One that is drawn in the file: a square without a line, and a line alone along its middle.
+    let square = r#"<a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="4" y="0"/></a:lnTo><a:lnTo><a:pt x="4" y="4"/></a:lnTo><a:lnTo><a:pt x="0" y="4"/></a:lnTo><a:close/>"#;
+    let corner = r#"<a:moveTo><a:pt x="0" y="2"/></a:moveTo><a:lnTo><a:pt x="2" y="2"/></a:lnTo><a:lnTo><a:pt x="2" y="4"/></a:lnTo>"#;
+    let own = format!(
+        r#"<a:custGeom><a:avLst/><a:pathLst><a:path w="4" h="4" stroke="0">{square}</a:path><a:path w="4" h="4" fill="none">{corner}</a:path></a:pathLst></a:custGeom>"#
+    );
+    let spots = [(250, 101), (175, 250), (200, 300)];
+    near(drawn(&own, "00FF00", "FF0000", spots), [green, red, green]);
 }
 
 // PowerPoint writes all of these with a gradient that is chosen from its list.
