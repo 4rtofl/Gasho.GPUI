@@ -515,7 +515,7 @@ impl Root {
                     (of_a_card && !in_closed_detail) || grid.tab_focus.as_ref().is_some_and(|f| f.is_focused(window))
                 }
                 Route::Session { .. } => conversation(),
-                _ => (self.chat_stops()).is_some_and(|chat| chat.focused(window) || conversation()),
+                _ => (self.chat_stops(cx)).is_some_and(|chat| chat.focused(window) || conversation()),
             }
     }
 
@@ -547,11 +547,11 @@ impl Root {
     }
 
     /// The controls of the Chat page, while it is open.
-    pub(super) fn chat_stops(&self) -> Option<&Stops> {
+    pub(super) fn chat_stops<'a>(&self, cx: &'a App) -> Option<&'a Stops> {
         if let Screen::Connected(live) = &self.screen
             && live.route == Route::JustChat
         {
-            return Some(&live.chat.stops);
+            return Some(&self.chat_page_kept(cx).stops);
         }
         None
     }
@@ -559,7 +559,7 @@ impl Root {
     /// What is around the buttons at the right of a chat's or a Reaction's name, while one that comes and goes has the
     /// focus: as they ask whether to remove it, or as they wait for what a Reaction's asked.
     pub(super) fn around_actions(&self, window: &Window, cx: &App) -> Option<FocusHandle> {
-        if let Some(chat) = self.chat_stops() {
+        if let Some(chat) = self.chat_stops(cx) {
             let removes = chat.focused_id(window)?.starts_with("chat-remove");
             return removes.then(|| chat.get(CHAT_ACTIONS, cx));
         }
@@ -701,7 +701,7 @@ impl Root {
                 return format!("{name}:{id}");
             }
         }
-        if let Some(id) = self.chat_stops().and_then(|chat| chat.focused_id(window)) {
+        if let Some(id) = self.chat_stops(cx).and_then(|chat| chat.focused_id(window)) {
             return format!("chat:{id}");
         }
         let history = self.open_history().and_then(|history| history.stops.focused_id(window));
@@ -785,6 +785,9 @@ impl Root {
         {
             return "a screen's search".into();
         }
+        if self.just_chat.read(cx).name.read(cx).focus_handle(cx) == focused {
+            return "a chat's name".into();
+        }
         if focused == self.focus {
             return "the window's".into();
         }
@@ -856,7 +859,7 @@ impl Root {
         let there = match live.route {
             Route::Session { .. } => live.detail.is_some(),
             Route::Automations => self.reactions_open(),
-            _ => self.chat_stops().is_some(),
+            _ => self.chat_stops(cx).is_some(),
         };
         if !there
             || live.detail.as_ref().is_some_and(|detail| detail.viewing())
@@ -1177,7 +1180,8 @@ mod tests {
 #[cfg(all(test, target_os = "linux"))]
 pub(super) mod session_tests {
     use gpui::{
-        Bounds, Entity, Hsla, KeyUpEvent, Keystroke, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size,
+        Bounds, Entity, Focusable, Hsla, KeyUpEvent, Keystroke, Modifiers, Pixels, TestAppContext, VisualTestContext,
+        px, size,
     };
     use serde_json::{Value, json};
 
@@ -1187,7 +1191,7 @@ pub(super) mod session_tests {
     use super::super::test_hub::ws_hub;
     use super::super::tests::{connect_for_test, root_for_test};
     use super::super::theme::{RING, alpha};
-    use super::super::{INPUT, PAGE_QUERY, RENAME, Root, Screen, SidePanel};
+    use super::super::{INPUT, PAGE_QUERY, Root, Screen, SidePanel};
 
     /// A window on the session s1, its conversation `entries` loaded, and what it asks (`requests`). Not `listed`, the
     /// working server does not list it: the conversation is drawn without cards, and with no message box.
@@ -1245,9 +1249,19 @@ pub(super) mod session_tests {
     pub(in crate::ui) fn tab(root: &Entity<Root>, cx: &mut VisualTestContext, back: bool) {
         let field = cx.update(|window, cx| {
             let root = root.read(cx);
-            [INPUT, PAGE_QUERY, RENAME]
+            [INPUT, PAGE_QUERY]
                 .into_iter()
                 .find(|&i| root.focus(i, cx).is_focused(window))
+        });
+        let chat_name = cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                let name = root.just_chat.read(cx).name.read(cx).focus_handle(cx);
+                let focused = name.is_focused(window);
+                if focused {
+                    root.chat_name_event(&InputEvent::Tab { back }, window, cx);
+                }
+                focused
+            })
         });
         if let Some(field) = field {
             cx.update(|window, cx| {
@@ -1255,7 +1269,7 @@ pub(super) mod session_tests {
                     root.input_event(field, &InputEvent::Tab { back }, window, cx);
                 });
             });
-        } else {
+        } else if !chat_name {
             cx.simulate_keystrokes(if back { "shift-tab" } else { "tab" });
         }
         redraw(root, cx);

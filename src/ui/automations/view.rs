@@ -35,7 +35,7 @@ impl Render for AutomationsView {
         self.root
             .update(cx, |root, cx| {
                 // Nothing here goes on moving: what the screen before this one laid out over it is let go.
-                root.parts.screen_motion.clear();
+                root.parts.screen_drawn();
                 let Screen::Connected(live) = &root.screen else {
                     return Empty.into_any_element();
                 };

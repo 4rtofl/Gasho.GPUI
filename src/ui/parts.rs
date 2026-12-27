@@ -190,6 +190,10 @@ pub(super) struct Parts {
     /// The parts of that screen that go on moving, drawn over it: their frames draw it, and not the screen.
     pub(super) over_screen: Entity<Layer>,
     pub(super) screen_motion: Slots,
+    /// The parts of that screen that go on moving under it, where it shows what lies under it: laid out
+    /// `.over(&root.parts.beneath_screen_motion)`.
+    beneath_screen: Entity<Layer>,
+    beneath_screen_motion: Slots,
     /// The detail of a plugin, over the screen: gpui draws what is deferred at one priority in the order it was deferred,
     /// and the cards' peek cards are at the detail's ([`dialogs::PLUGIN_DETAIL_PRIORITY`]).
     plugin_detail: Entity<Part>,
@@ -226,6 +230,7 @@ impl Parts {
         let modal_motion = Slots::default();
         let palette_motion = Slots::default();
         let screen_motion = Slots::default();
+        let beneath_screen_motion = Slots::default();
         let dock_motion = Slots::default();
         let overlays_motion = Slots::default();
         Self {
@@ -252,6 +257,8 @@ impl Parts {
             screen_spot: Spot::default(),
             over_screen: cx.new(|_| Layer::new(screen_motion.clone())),
             screen_motion,
+            beneath_screen: cx.new(|_| Layer::new(beneath_screen_motion.clone())),
+            beneath_screen_motion,
             plugin_detail: part(draw_plugin_detail, cx),
             dock: part(draw_dock, cx),
             dock_spot: Spot::default(),
@@ -271,6 +278,23 @@ impl Parts {
             beneath: &self.beneath_motion,
             popovers: &self.popover_motion,
         }
+    }
+
+    /// The layers the parts of a screen that is a view of its own are laid out over, as [`Self::layers`] are those of
+    /// [`Root`]'s.
+    pub(super) fn screen_layers(&self) -> RootLayers<'_> {
+        RootLayers {
+            root: &self.screen_motion,
+            beneath: &self.beneath_screen_motion,
+            popovers: &self.popover_motion,
+        }
+    }
+
+    /// Forgets what moves in the screen that is a view of its own: run as it is drawn again, which lays out again what
+    /// it still has.
+    pub(super) fn screen_drawn(&self) {
+        self.screen_motion.clear();
+        self.beneath_screen_motion.clear();
     }
 
     /// Forgets where [`Root`] laid out the parts it does not draw, and what moves in it: run as [`Root`] is drawn
@@ -325,9 +349,9 @@ impl Parts {
     }
 
     /// The ids of what moves under Just Chat's page.
-    #[cfg(all(test, target_os = "linux", feature = "just-chat"))]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn under_the_chat(&self, cx: &App) -> Vec<String> {
-        self.beneath_root.read(cx).laid_out_ids()
+        self.beneath_screen.read(cx).laid_out_ids()
     }
 
     /// Where the panel beside the conversation goes, laid out as `room` lays it out: [`Shell`] draws it there.
@@ -385,19 +409,29 @@ impl Parts {
             .child(self.beneath_root.clone())
     }
 
-    /// The screen shown, `view`, where [`Root`] laid it out, and what moves in it. In no group of its own, Tab comes to
+    /// The screen shown, `view`, where [`Root`] laid it out, and what moves in it and under it. In no group of its own, Tab comes to
     /// it from the sidebar and the bands over it, as when it was drawn in [`Root`].
     fn screen_over_root(&self, view: AnyView) -> impl IntoElement + use<> {
         let spot = self.screen_spot.clone();
         let over_screen = (self.screen_spot.clone(), self.over_screen.clone());
+        let beneath_screen = (self.screen_spot.clone(), self.beneath_screen.clone());
+        let screen = drawn_at(move || {
+            let place = spot.get()?;
+            let view = view.cached(StyleRefinement::default().size_full());
+            Some((view.into_any_element(), place.bounds, place.mask))
+        });
+        let beneath_screen = drawn_at(move || {
+            let (spot, layer) = beneath_screen;
+            let place = spot.get()?;
+            Some((AnyView::from(layer).into_any_element(), place.bounds, place.mask))
+        });
         div()
             .absolute()
             .inset_0()
-            .child(drawn_at(move || {
-                let place = spot.get()?;
-                let view = view.cached(StyleRefinement::default().size_full());
-                Some((view.into_any_element(), place.bounds, place.mask))
-            }))
+            .child(Beneath {
+                over: screen.into_any_element(),
+                under: beneath_screen.into_any_element(),
+            })
             .child(drawn_at(move || {
                 let (spot, layer) = over_screen;
                 let place = spot.get()?;
@@ -901,6 +935,7 @@ impl Root {
                 Route::Plugins => Some(self.plugins.clone().into()),
                 Route::Accounts => Some(self.accounts.clone().into()),
                 Route::Settings => Some(self.settings.clone().into()),
+                Route::JustChat => Some(self.just_chat.clone().into()),
                 _ if super::home::home_shown(live) => Some(self.home.clone().into()),
                 _ => None,
             },

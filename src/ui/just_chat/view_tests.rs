@@ -17,33 +17,31 @@ use super::super::tests::root_for_test;
 use super::*;
 
 /// What the page keeps.
-fn page<'a>(root: &'a Root, _: &'a App) -> &'a ChatPage {
-    let Screen::Connected(live) = &root.screen else {
-        unreachable!("the tests' window is connected")
-    };
-    &live.chat
+fn page<'a>(root: &'a Root, cx: &'a App) -> &'a ChatPage {
+    root.chat_page_kept(cx)
 }
 
 fn change_page<T>(root: &Entity<Root>, cx: &mut VisualTestContext, change: impl FnOnce(&mut ChatPage) -> T) -> T {
-    root.update(cx, |root, _| change(&mut root.chat_live().unwrap().chat))
+    root.update(cx, |root, cx| root.change_chat(cx, |_, page| change(page)).unwrap())
 }
 
 /// The field of the open chat's new name.
-fn name_field(root: &Root, _: &App) -> Entity<TextInput> {
-    root.inputs[RENAME].clone()
+fn name_field(root: &Root, cx: &App) -> Entity<TextInput> {
+    root.just_chat.read(cx).name.clone()
 }
 
 /// As `Root::new` listens to the page's fields.
 fn listen(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update_in(cx, |root, window, cx| {
-        for index in [INPUT, RENAME] {
-            cx.subscribe_in(
-                &root.inputs[index].clone(),
-                window,
-                move |root, _, event, window, cx| root.input_event(index, event, window, cx),
-            )
-            .detach();
-        }
+        cx.subscribe_in(&root.inputs[INPUT].clone(), window, |root, _, event, window, cx| {
+            root.input_event(INPUT, event, window, cx)
+        })
+        .detach();
+        let name = name_field(root, cx);
+        cx.subscribe_in(&name, window, |root, _, event, window, cx| {
+            root.chat_name_event(event, window, cx)
+        })
+        .detach();
     });
 }
 
@@ -145,7 +143,7 @@ fn focused(field: &Entity<TextInput>, cx: &mut VisualTestContext) -> bool {
 /// The chat open is being renamed, its field with the focus.
 fn rename(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<TextInput> {
     root.update(cx, |root, cx| root.chat_rename(cx));
-    let field = root.read_with(cx, |root, cx| name_field(root, cx));
+    let field = root.read_with(cx, name_field);
     cx.update(|window, cx| window.focus(&field.focus_handle(cx), cx));
     redraw(root, cx);
     field
