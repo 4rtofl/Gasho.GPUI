@@ -518,9 +518,10 @@ impl Colors {
             .map(|other| (other, other.by_text(0..other.lines.len())))
             .collect();
         let colored_to = |(start, pieces): (usize, &[Piece])| pieces.last().map_or(0, |last| last.end as usize - start);
-        let above = self.lines.partition_point(|line| (line.start as usize) < self.read);
+        // Where its next step starts: more may have been written of the last line read.
+        let mut start = self.marks.last().map_or(0, |mark| mark.at);
+        let above = self.lines.partition_point(|line| (line.start as usize) < start);
         let (mut lines, mut pieces) = (Vec::new(), Vec::new());
-        let mut start = self.read;
         while start < self.text.len() {
             let line = line_at(&self.text, start);
             let own = self.of_line(above + lines.len());
@@ -550,13 +551,15 @@ impl Colors {
     }
 
     /// Those of `lines` by their text: none for one that several have, not all in the same colors, as a `}` in a string
-    /// and one in none.
+    /// and one in none. One that may only have no color yet is not among them.
     fn by_text(&self, lines: Range<usize>) -> HashMap<&str, Option<usize>> {
         let mut by_text = HashMap::with_capacity(lines.len());
         for line in lines {
-            let was = by_text
-                .entry(line_at(&self.text, self.of_line(line).0))
-                .or_insert(Some(line));
+            let (start, pieces) = self.of_line(line);
+            if pieces.is_empty() && start >= self.read {
+                continue;
+            }
+            let was = by_text.entry(line_at(&self.text, start)).or_insert(Some(line));
             if was.is_some_and(|was| !self.line(was).eq(self.line(line))) {
                 *was = None;
             }

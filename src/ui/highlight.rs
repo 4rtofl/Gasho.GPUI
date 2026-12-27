@@ -315,8 +315,8 @@ impl BlockColors {
 /// several, and of those that start with `text`, the ones that go the furthest; with the `same` one, only those that go
 /// further than its own.
 ///
-/// Its other lines are in the colors they have in the blocks read that are alike for the most part, of which it may be
-/// one with a part changed, as in a file read again: in the one drawn last that has each.
+/// Its other lines are in the colors they have in the blocks that are alike for the most part, of which it may be one
+/// with a part changed, as in a file read again: in the one drawn last that has each.
 fn colors_before(
     blocks: &mut HashMap<(usize, u64), Block>,
     lang: &str,
@@ -324,10 +324,11 @@ fn colors_before(
     same: Option<Block>,
     frame: u64,
 ) -> Rc<Coloring> {
-    // One read further than another goes has no more to be given: its color there may be of a word cut short.
+    // One read further than another goes has no more to be given: its color there may be of a word cut short. Nor is it
+    // read anew for what another only has the colors of.
     let own = same.as_ref().map(|same| {
         let colors = same.coloring.colors.borrow();
-        colors.colored_to(text.len()).max(colors.read_to())
+        (colors.colored_to(text.len()).max(colors.read_to()), colors.read_to())
     });
     let mut furthest: Option<(usize, bool, (usize, u64))> = None;
     let mut others = Vec::new();
@@ -344,20 +345,25 @@ fn colors_before(
         let went_on = !written.is_empty() && text.starts_with(written);
         if went_on || colors.text().starts_with(&text[..]) {
             let to = colors.colored_to(written.len().min(text.len()));
-            if own.is_none_or(|own| to > own) {
+            if own.is_none_or(|(own, read)| to > own && colors.read_to() >= read) {
                 furthest = furthest.max(Some((to, went_on, *key)));
             }
         }
-        if colors.is_read() && same.as_ref().is_none_or(|same| block.read_in >= same.drawn) {
-            others.push((block.drawn, *key, block.coloring.clone()));
+        let has_color = colors.colored_to(colors.text().len()) > 0;
+        if has_color
+            && same
+                .as_ref()
+                .is_none_or(|same| colors.is_read() && block.read_in >= same.drawn)
+        {
+            others.push((block.drawn, *key, block));
         }
     }
     others.sort_unstable_by_key(|(drawn, key, _)| Reverse((*drawn, *key)));
     let lines = LazyCell::new(|| text.split('\n').collect::<HashSet<_>>());
     let mut by_line = 0;
     let mut alike = Vec::new();
-    for (drawn, key, coloring) in others {
-        let colors = coloring.colors.borrow();
+    for (drawn, key, block) in others {
+        let colors = block.coloring.colors.borrow();
         let (above, under) = parse::alike(colors.text(), text);
         let mut in_common = above + under;
         if by_line < COMPARED_BY_LINE {
@@ -368,13 +374,13 @@ fn colors_before(
         if in_common * 2 > text.len().min(colors.text().len()) {
             // One drawn in this frame already is no nearer than those of the last.
             let drawn = drawn.min(frame.saturating_sub(1));
-            drop(colors);
-            alike.push((drawn, in_common, key, coloring));
+            alike.push((drawn, in_common, key));
         }
     }
-    alike.sort_unstable_by_key(|(drawn, in_common, key, _)| Reverse((*drawn, *in_common, *key)));
-    // Those after have hardly a line that is in none of these.
+    // Those with less in common have hardly a line that is in none of these.
+    alike.sort_unstable_by_key(|(drawn, in_common, key)| Reverse((*in_common, *drawn, *key)));
     alike.truncate(4);
+    alike.sort_unstable_by_key(|alike| Reverse(*alike));
 
     let copy = |coloring: &Rc<Coloring>| Coloring::new(coloring.colors.borrow().clone());
     let before = furthest.and_then(|(_, went_on, key)| {
@@ -390,11 +396,14 @@ fn colors_before(
             copy
         })
     });
+    let alike: Vec<_> = (alike.iter())
+        .filter_map(|(.., key)| Some(blocks.get(key)?.coloring.clone()))
+        .collect();
     let coloring = before
         .or(same.map(|same| same.coloring))
-        .or_else(|| alike.first().map(|(.., nearest)| copy(nearest)))
+        .or_else(|| alike.first().map(copy))
         .unwrap_or_else(|| Coloring::new(Colors::new(Language::Named(lang.to_owned()), text.clone())));
-    let alike: Vec<_> = alike.iter().map(|(.., alike)| alike.colors.borrow()).collect();
+    let alike: Vec<_> = alike.iter().map(|alike| alike.colors.borrow()).collect();
     let mut colors = coloring.colors.borrow_mut();
     colors.set_text(text.clone());
     if !alike.is_empty() {
