@@ -3,15 +3,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The text and the tables of a doc, as the docx that is laid out in its place (`word.rs`): the paragraphs, with the
-//! numbers and the bullets of the lists, how large each text is and whether it is bold, struck through or raised, where
-//! a new page starts, and the tables, in one font on pages of A4. The pictures, the notes, and what is over and under
-//! each page are left out.
+//! numbers and the bullets of the lists, how large each text is and whether it is bold, struck through or raised, what
+//! goes from right to left, where a new page starts, and the tables, in one font on pages of A4. The pictures, the
+//! notes, and what is over and under each page are left out.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Write};
 use std::mem;
 
-use docboss_cfb::codepage::encode_char;
+use docboss_cfb::codepage::{decode, encode_char};
 use docboss_model::{
     Block, Break, Document, Drawing, Inline, Level, NumberFormat, NumberingRef, Paragraph, RevisionKind, Run,
     RunContent, RunProperties, SectionBreak, Table, TableRow, VerticalAlign, VerticalMerge, linear_text, number_label,
@@ -135,6 +135,9 @@ impl<'a> Body<'a> {
         if mem::take(&mut self.starts_page) || properties.page_break_before == Some(true) {
             self.xml += "<w:pageBreakBefore/>";
         }
+        if properties.bidi == Some(true) {
+            self.xml += "<w:bidi/>";
+        }
         let label = properties
             .numbering
             .and_then(|list| self.label(list))
@@ -189,12 +192,17 @@ impl<'a> Body<'a> {
             .or_else(|| Some((*count)? + 1))
             .or_else(|| Some(start_at(list.level)));
 
+        let font = level.run.fonts.ascii.as_deref();
+        let text = match self.code_page {
+            Some(code_page) => read(&level.text, font, code_page),
+            None if level.format == NumberFormat::Bullet => level.text.chars().map(|its| bullet(font, its)).collect(),
+            None => level.text.clone(),
+        };
         if level.format == NumberFormat::Bullet {
-            let font = level.run.fonts.ascii.as_deref();
-            return Some((level, level.text.chars().map(|its| bullet(font, its)).collect()));
+            return Some((level, text));
         }
         let mut label = String::new();
-        let mut characters = level.text.chars().peekable();
+        let mut characters = text.chars().peekable();
         while let Some(character) = characters.next() {
             // `%1` is the number of the first level.
             let digit = characters.next_if(|next| character == '%' && ('1'..='9').contains(next));
@@ -344,7 +352,12 @@ impl<'a> Body<'a> {
     fn table(&mut self, table: &'a Table, width: i32) {
         let columns = columns(table, width);
         let whole: i32 = columns.iter().sum();
-        self.xml += &format!(r#"<w:tbl><w:tblPr><w:tblW w:w="{whole}" w:type="dxa"/><w:tblBorders>"#);
+        let from_right = table.properties.bidi_visual;
+        self.xml += "<w:tbl><w:tblPr>";
+        if from_right {
+            self.xml += "<w:bidiVisual/>";
+        }
+        self.xml += &format!(r#"<w:tblW w:w="{whole}" w:type="dxa"/><w:tblBorders>"#);
         for side in ["top", "left", "bottom", "right", "insideH", "insideV"] {
             self.xml += &format!(r#"<w:{side} w:val="single" w:sz="4" w:space="0" w:color="auto"/>"#);
         }
@@ -360,7 +373,14 @@ impl<'a> Body<'a> {
         let in_cell = mem::replace(&mut self.in_cell, true);
         for row in table.rows.iter().filter(|row| !row.cells.is_empty()) {
             let before = before(row, &table.grid, columns.len());
-            self.xml += &format!(r#"<w:tr><w:trPr><w:gridBefore w:val="{before}"/></w:trPr>"#);
+            let spans: usize = row.cells.iter().map(|cell| cell.span() as usize).sum();
+            // docxide-pdf turns the cells around, and leaves this many columns on the left all the same.
+            let on_left = if from_right {
+                columns.len().saturating_sub(before + spans)
+            } else {
+                before
+            };
+            self.xml += &format!(r#"<w:tr><w:trPr><w:gridBefore w:val="{on_left}"/></w:trPr>"#);
             let mut left = &columns[before..];
             for cell in &row.cells {
                 let (over, rest) = left.split_at(left.len().min(cell.span() as usize));
@@ -441,15 +461,23 @@ fn columns(table: &Table, width: i32) -> Vec<i32> {
 /// The `<w:rPr>` of what is kept of the look of a text of `properties`.
 fn look(properties: &RunProperties) -> String {
     let mut look = String::from("<w:rPr>");
-    if properties.is_bold() {
-        look += "<w:b/>";
+    // A text from right to left has a weight and a size of its own (`Cs`).
+    let (bold, size, its) = if properties.right_to_left == Some(true) {
+        look += "<w:rtl/>";
+        let size = properties.size_complex.or(properties.size);
+        (properties.bold_complex == Some(true), size, "Cs")
+    } else {
+        (properties.is_bold(), properties.size, "")
+    };
+    if bold {
+        look += &format!("<w:b{its}/>");
     }
     if properties.strike == Some(true) || properties.double_strike == Some(true) {
         look += "<w:strike/>";
     }
-    if let Some(size) = properties.size {
+    if let Some(size) = size {
         // In halves of a point: Word's own go from 1 to 1638 points.
-        look += &format!(r#"<w:sz w:val="{}"/>"#, size.clamp(2, 3276));
+        look += &format!(r#"<w:sz{its} w:val="{}"/>"#, size.clamp(2, 3276));
     }
     look += match properties.vertical_align {
         Some(VerticalAlign::Superscript) => r#"<w:vertAlign w:val="superscript"/>"#,
@@ -468,6 +496,22 @@ fn byte(code_page: u32, character: char) -> u32 {
         .map_or(character.into(), u32::from)
 }
 
+/// `text` of a level of a list in the font `font`, in a doc of a Word before 97, for [`Body::text_in`] to write:
+/// docboss-doc has each byte of it for a character, and has read none as in `code_page`.
+fn read(text: &str, font: Option<&str>, code_page: u32) -> String {
+    let of_symbols = font.is_some_and(is_of_symbols);
+    let mut read = String::new();
+    for character in text.chars() {
+        match u8::try_from(character) {
+            // Where Word has it from 97 on.
+            Ok(byte @ (0x21..=0x9F | 0xA1..)) if of_symbols => read.extend(char::from_u32(0xF000 + u32::from(byte))),
+            Ok(byte) => read += &decode(code_page, &[byte]).0,
+            Err(_) => read.push(character),
+        }
+    }
+    read
+}
+
 /// Whether any of `inlines` was deleted while its changes were tracked.
 fn has_deleted(inlines: &[Inline]) -> bool {
     inlines.iter().any(|inline| match inline {
@@ -478,12 +522,13 @@ fn has_deleted(inlines: &[Inline]) -> bool {
     })
 }
 
-/// The look of a text as large and as bold as one of `properties`, and as that in nothing else.
+/// The look of a text as large and as bold as one of `properties`, and in its direction, but as that in nothing else.
 fn size_and_weight(properties: &RunProperties) -> String {
     look(&RunProperties {
-        bold: Some(properties.is_bold()),
-        size: properties.size,
-        ..RunProperties::default()
+        strike: None,
+        double_strike: None,
+        vertical_align: None,
+        ..properties.clone()
     })
 }
 
