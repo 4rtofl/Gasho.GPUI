@@ -9,11 +9,12 @@
 #[cfg(test)]
 mod tests;
 
-use std::cmp::Ordering;
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::ptr::null_mut;
 
 use gasho_gpui::file_text::format_bytes;
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, Error, MAIN_DB, Row};
+use rusqlite::{Connection, Error, MAIN_DB, Row, ffi};
 use serde::{Deserialize, Serialize};
 
 use super::formats::{self, Contents, MAX_TEXT};
@@ -135,29 +136,26 @@ fn open(bytes: &[u8]) -> rusqlite::Result<Connection> {
         PRAGMA trusted_schema = OFF;
         PRAGMA cell_size_check = ON;"
     ))?;
+    know_orders(&db)?;
     db.deserialize_read_exact(MAIN_DB, bytes, bytes.len(), true)?;
-    db.create_collation(LETTERS, by_letters)?;
-    for order in own_orders(&db)? {
-        db.create_collation(order.as_str(), by_letters)?;
-    }
     Ok(db)
 }
 
-/// The orders that only the app the database is of knows, of the tables without row ids. SQLite reads no table that is
-/// kept in an order it does not know, also where it puts nothing in it. It would ask for them itself, but rusqlite
-/// answers it for the databases in UTF-8 alone.
-fn own_orders(db: &Connection) -> rusqlite::Result<Vec<String>> {
-    let mut statement = db.prepare(
-        "SELECT DISTINCT info.coll
-        FROM pragma_table_list AS t, pragma_index_list(t.name) AS i, pragma_index_xinfo(i.name) AS info
-        WHERE t.schema = 'main' AND t.wr AND upper(info.coll) NOT IN ('BINARY', 'NOCASE', 'RTRIM')",
-    )?;
-    let orders = statement.query_map([], |row| name_at(row, 0))?;
-    orders.collect()
-}
-
-fn by_letters(one: &str, other: &str) -> Ordering {
-    one.cmp(other)
+/// Has `db` put texts in order by their letters in each order SQLite does not know: [`LETTERS`], and those that only the
+/// app the database is of knows. SQLite asks for one also where it puts nothing in it, as to read a table that is kept
+/// in it. rusqlite's own `collation_needed` answers it for the databases in UTF-8 alone.
+fn know_orders(db: &Connection) -> rusqlite::Result<()> {
+    unsafe extern "C" fn asked(_: *mut c_void, db: *mut ffi::sqlite3, _: c_int, name: *const c_char) {
+        // SAFETY: SQLite gives the connection that asks, and a name with its end, both there until this returns.
+        let (db, name) = unsafe { (Connection::from_handle(db), CStr::from_ptr(name)) };
+        // Where it fails, SQLite does not know the order, and says so of what is read in it.
+        let _ = db.and_then(|db| db.create_collation(name, |one, other| one.cmp(other)));
+    }
+    // SAFETY: the connection is open, and `asked` is given nothing of this one's to keep.
+    match unsafe { ffi::sqlite3_collation_needed(db.handle(), null_mut(), Some(asked)) } {
+        ffi::SQLITE_OK => Ok(()),
+        code => Err(Error::SqliteFailure(ffi::Error::new(code), None)),
+    }
 }
 
 /// The names of the tables, in their order: neither those SQLite and its searches keep for themselves, nor the views,
