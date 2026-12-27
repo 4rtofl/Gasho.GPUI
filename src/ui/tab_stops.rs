@@ -621,10 +621,10 @@ impl Root {
                 root.update(cx, |root, cx| root.focus_into_viewer(window, cx)).ok();
             });
         } else if let Some(opener) = detail.viewer_opener.take() {
+            // The dialog, or the panel of the sidebar, that opened in its place keeps the focus, and gives it back there.
             if self.focus_dialog_open() {
-                // The dialog that opened in its place keeps the focus, and gives it back there.
                 self.dialog_opener = Some(opener);
-            } else {
+            } else if !trial::sidebar_panel_opened_from(&mut self.sidebar, &opener) {
                 self.focus_back(&opener, window, cx);
             }
         }
