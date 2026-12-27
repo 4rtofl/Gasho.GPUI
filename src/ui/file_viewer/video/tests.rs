@@ -1385,6 +1385,7 @@ mod window {
     };
     use serde_json::json;
 
+    use super::super::super::super::focus_ring::focus_visible;
     use super::super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::super::test_hub::{Reply, Request, Server};
     use super::super::super::super::tests::hub_event;
@@ -2683,6 +2684,27 @@ mod window {
         assert!(stopped());
         press_and_let_go(&root, cx, "space");
         assert!(!stopped());
+    }
+
+    // As in the Viewer, which hears nothing of what is pressed there.
+    #[test]
+    fn a_control_of_a_full_screen_pressed_by_the_mouse_after_a_key_has_no_ring() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
+        cx.update(|window, _| window.activate_window());
+        click(&root, cx, "player-full-screen");
+        let ringed = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let focus = window.focused(cx).expect("something has the focus");
+                focus_visible(&focus, window, cx)
+            })
+        };
+        tab(&root, cx, false);
+        assert!(ringed(cx), "come to by Tab");
+        click(&root, cx, "player-volume");
+        assert_eq!(at(&root, cx), "viewer:volume");
+        assert!(!ringed(cx), "pressed by the mouse");
     }
 
     #[test]
