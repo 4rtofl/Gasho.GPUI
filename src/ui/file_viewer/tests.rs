@@ -3370,6 +3370,73 @@ mod window {
         assert!(picture.bottom() > scroll.bounds().top(), "{picture:?}");
     }
 
+    // As one in the conversation, those of a plan to approve and of a summary, which scroll in a box of their own.
+    #[test]
+    fn a_diagram_shown_again_in_a_box_of_its_own_is_in_view() {
+        READER.set(Some(|| reads(mermaid::read, &many())));
+        let lines: String = (0..60).map(|i| format!("\n\n{i} 行目")).collect();
+        let text = fenced(&many()) + &lines;
+        let plan = json!([{"id": "p1", "toolName": "ExitPlanMode", "input": "{}", "plan": text}]);
+        let summary = json!([
+            {"uuid": "s", "role": "user", "compaction": "summary", "blocks": [{"type": "text", "text": text}]}
+        ]);
+        for (entries, requests, selector) in [(json!([]), plan, "plan-0"), (summary, json!([]), "compaction-summary")] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = session(&mut app, true, entries, requests);
+            if selector == "compaction-summary" {
+                click(&root, cx, "compaction");
+            }
+            settle(&root, cx);
+            let shown = cx.debug_bounds(selector).expect("the box is drawn");
+            let to_middle = |cx: &mut VisualTestContext, part: &'static str| {
+                let part = cx.debug_bounds(part).expect("it is drawn").center().y;
+                cx.simulate_event(ScrollEvent {
+                    position: shown.center(),
+                    delta: ScrollDelta::Pixels(point(px(0.), shown.center().y - part)),
+                    ..Default::default()
+                });
+                redraw(&root, cx);
+            };
+            to_middle(cx, "diagram-source-1");
+            click(&root, cx, "diagram-source-1");
+            assert!(!drawn(cx, "diagram-picture"), "{selector}");
+            to_middle(cx, "diagram-source-0");
+            let before = cx.debug_bounds("diagram-source-0").expect("the tools are drawn");
+            assert!(
+                (before.center().y - shown.center().y).abs() < px(1.),
+                "{selector}: {before:?} in {shown:?}"
+            );
+            click(&root, cx, "diagram-source-0");
+            let after = cx.debug_bounds("diagram-source-0").expect("the tools are drawn");
+            assert!(
+                (after.top() - before.top()).abs() < px(1.),
+                "{selector}: {after:?} from {before:?}"
+            );
+            let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+            assert!(picture.bottom() > shown.top(), "{selector}: {picture:?} in {shown:?}");
+        }
+    }
+
+    // The code, and the button that copies it, are drawn no more then, and get no key.
+    #[test]
+    fn the_keys_of_a_code_go_to_the_message_box_as_its_diagram_is_drawn() {
+        READER.set(Some(|| reads(mermaid::read, FLOW)));
+        let mut app = TestAppContext::single();
+        let reply = json!([{"uuid": "a", "role": "assistant", "blocks": [{"type": "text", "text": fenced(FLOW)}]}]);
+        let (root, cx) = session(&mut app, true, reply, json!([]));
+        for part in ["code-scroll", "code-copy"] {
+            // Its text again, until it is read.
+            draw_once(&root, cx, |root| {
+                root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+            });
+            assert!(!drawn(cx, "diagram-picture"));
+            click(&root, cx, part);
+            settle(&root, cx);
+            assert!(drawn(cx, "diagram-picture"));
+            assert_eq!(at(&root, cx), format!("input {INPUT}"), "from {part}");
+        }
+    }
+
     // What the person says is as wide as what is in it.
     #[test]
     fn a_diagram_the_person_says_is_as_large_as_there_is_room_for() {
