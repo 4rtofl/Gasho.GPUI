@@ -100,19 +100,18 @@ impl Places {
             held,
         } = &mut *self.0.borrow_mut();
         let mut offset = scroll.offset();
-        // Those that take more room or less: their tops, and how high they were and are.
-        let mut changed = Vec::new();
-        for (key, id) in laid.drain(..) {
-            let Some((top, before)) = last.remove(&key) else {
-                continue;
-            };
-            let height = window.layout_bounds(id).size.height;
-            // Moved by a part of a pixel, it may be rounded to another height.
-            if (height - before).abs() >= px(1.) {
-                changed.push((key, top, before, height));
-            }
-        }
+        // The top of each that was drawn before, and how high it was and is.
+        let drawn: Vec<_> = (laid.drain(..))
+            .filter_map(|(key, id)| {
+                let (top, before) = last.remove(&key)?;
+                Some((key, top, before, window.layout_bounds(id).size.height))
+            })
+            .collect();
         last.clear();
+        // Moved by a part of a pixel, one may be rounded to another height.
+        let changed: Vec<_> = (drawn.iter())
+            .filter(|(_, _, before, height)| (*height - *before).abs() >= px(1.))
+            .collect();
         if *to_end || (held.as_ref()).is_some_and(|held| (held.drawn - offset.y).abs() > px(0.5)) {
             *held = None;
         }
@@ -138,10 +137,15 @@ impl Places {
             let more = now.moved.values().map(|moved| moved.more).sum::<Pixels>();
             now.near = near(now.offset, end + more);
         }
-        let seen = now.scrolled();
-        for (key, top, before, height) in &changed {
-            // What is under one whose top is seen goes along with its end, but near the end of it all.
-            let over = now.near || *top + seen < Pixels::ZERO;
+        // What is under one whose top was seen goes along with its end, but near the end of it all.
+        let over: Vec<_> = (changed.iter())
+            .map(|(_, top, ..)| {
+                let above = drawn.iter().filter(|(_, other, ..)| other < top);
+                let more = above.filter_map(|(key, ..)| now.moved.get(key)).map(|moved| moved.more);
+                now.near || *top - more.sum::<Pixels>() + now.offset < Pixels::ZERO
+            })
+            .collect();
+        for ((key, _, before, height), over) in changed.iter().zip(over) {
             let moved = now.moved.entry(key.clone()).or_insert(Moved {
                 before: *before,
                 more: Pixels::ZERO,
@@ -177,14 +181,6 @@ pub(in crate::ui) struct Placed {
     places: Places,
     key: String,
     child: AnyElement,
-}
-
-impl IntoElement for Placed {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for Placed {
@@ -225,12 +221,18 @@ impl Element for Placed {
             let offset = scroll.offset().y;
             let top = bounds.top() - scroll.bounds().top() - offset;
             last.insert(self.key.clone(), (top, bounds.size.height));
-            if let Some(held) = held {
-                // Something else took less room, and the end is above where it was scrolled to.
-                if !held.fresh {
-                    held.offset += offset - held.drawn;
+            if let Some(now) = held {
+                let to = if now.fresh {
+                    now.scrolled().clamp(-scroll.max_offset().y, Pixels::ZERO)
+                } else {
+                    now.drawn
+                };
+                // More came above, or something else takes less room and the end is above where it was.
+                if (offset - to).abs() > px(0.5) {
+                    *held = None;
+                } else {
+                    now.drawn = offset;
                 }
-                held.drawn = offset;
             }
         }
         self.child.prepaint(window, cx);

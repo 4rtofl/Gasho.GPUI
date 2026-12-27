@@ -328,8 +328,9 @@ pub(super) fn read_videos<'a>(detail: &'a Detail, block: &'a TranscriptBlock) ->
 /// Goes before the box `scroll` scrolls the conversation in, or the turn `page` of it, for what is read there to stay
 /// where it is as a video over it takes more room or less.
 pub(super) fn hold_under_videos(detail: &Detail, page: Option<String>, scroll: &ScrollHandle) -> Canvas<()> {
-    let covers = &detail.file_viewing.covers;
-    covers.hold(scroll, page, detail.scrolled, &detail.glide)
+    // What comes has the conversation shown whole go to its end, though a page of it is shown.
+    let to_end = if page.is_some() { 0 } else { detail.scrolled };
+    detail.file_viewing.covers.hold(scroll, page, to_end, &detail.glide)
 }
 
 /// `files`, which has the videos sent as `key`.

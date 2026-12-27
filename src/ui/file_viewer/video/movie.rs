@@ -171,10 +171,19 @@ impl Pictures {
 
     /// The picture shown at `at`: the first one, before it.
     pub(super) fn at(&mut self, at: f64) -> Result<Option<Decoded>, String> {
-        match self.go_to(self.part_at(at + SAME), at)? {
-            None => self.following(),
-            shown => Ok(shown),
+        let part = self.part_at(at + SAME);
+        let mut shown = self.go_to(part, at)?;
+        if shown.is_none() {
+            shown = self.following()?;
         }
+        // Cut short, it has nothing from there on: the last there is.
+        for before in (0..part).rev() {
+            if shown.is_some() {
+                break;
+            }
+            shown = self.go_to(before, at)?;
+        }
+        Ok(shown)
     }
 
     fn part_at(&self, at: f64) -> usize {
