@@ -511,6 +511,19 @@ fn a_mov_whose_tables_stop_short_is_refused_at_once() {
     }
 }
 
+// The second of those it is joined from tells that what is in it takes no room: that was read again and again, too.
+#[test]
+fn a_video_joined_from_one_that_tells_its_coding_wrong_is_refused_at_once() {
+    let mut video = JOINED.to_vec();
+    let way = video.windows(4).rposition(|kind| kind == b"vp09").unwrap();
+    video[way..way + 4].copy_from_slice(b"avc1");
+    assert_eq!(&video[way + 86..way + 90], b"vpcC");
+    video[way + 82..way + 86].fill(0);
+    let started = Instant::now();
+    assert_eq!(read(&video).err().as_deref(), Some(BROKEN));
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
 // As one that was not downloaded whole: its second fragment is told of, and not there.
 #[test]
 fn a_video_whose_end_is_missing_shows_its_last_picture_there() {
@@ -1367,8 +1380,8 @@ mod window {
 
     use gasho_gpui::state::TranscriptEntry;
     use gpui::{
-        Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Task, TestAppContext,
-        VisualTestContext, point, px, size,
+        Entity, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, ScrollHandle,
+        Task, TestAppContext, VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
@@ -1514,6 +1527,20 @@ mod window {
             transcript.revision += 1;
         });
         redraw(root, cx);
+    }
+
+    /// Makes the window as high as has `scroll` scroll a little, the video in sight at the end too, and goes to that end.
+    fn scrolls_a_little(root: &Entity<Root>, cx: &mut VisualTestContext, scroll: &ScrollHandle) -> Pixels {
+        let scrolls = (480_u16..=2000).rev().step_by(20).any(|height| {
+            cx.simulate_resize(size(px(1400.), px(f32::from(height))));
+            redraw(root, cx);
+            scroll.max_offset().y > px(20.)
+        });
+        assert!(scrolls);
+        let end = -scroll.max_offset().y;
+        scroll.set_offset(point(px(0.), end));
+        redraw(root, cx);
+        end
     }
 
     /// Scrolls the conversation, shown whole, to `down` under its start.
@@ -1967,6 +1994,64 @@ mod window {
         }
     }
 
+    // One is a file before the other, and both have their pictures again at once.
+    #[test]
+    fn a_conversation_stays_where_it_is_read_as_its_videos_are_files_one_after_the_other() {
+        for up in [0., 100., 400.] {
+            let hub = webm();
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, &hub, no_text);
+            among_messages(&root, cx, "/repo/a.webm", 80);
+            comes(&root, cx, "w", "/repo/b/a.webm");
+            root.update(cx, |root, cx| root.fetch_media(cx));
+            redraw(&root, cx);
+            let all = root.update(cx, |root, _| root.detail_mut().unwrap().scroll.max_offset().y);
+            scrolled(&root, cx, f32::from(all) - up);
+            root.update(cx, |root, _| {
+                let detail = root.detail_mut().expect("the session is open");
+                detail.file_viewing.covers.forget("/repo/a.webm");
+            });
+            redraw(&root, cx);
+            assert!(drawn(cx, "sent-file-chip") && drawn(cx, "sent-video 0:03"));
+            for connected in [false, true] {
+                connects(&root, cx, connected);
+            }
+            assert!(!drawn(cx, "sent-file-chip"));
+            let end = to_end(&root, cx);
+            assert!((end - up).abs() < 2., "{up} from the end: then {end}");
+        }
+    }
+
+    // All of it is seen with the video a file, and the reply too.
+    #[test]
+    fn a_conversation_is_at_its_end_after_a_reply_came_while_the_working_server_was_away() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        among_messages(&root, cx, "/repo/a.webm", 0);
+        let scroll = root.update(cx, |root, cx| {
+            root.fetch_media(cx);
+            let detail = root.detail_mut().expect("the session is open");
+            detail.transcript.entries.truncate(6);
+            detail.transcript.revision += 1;
+            detail.scroll.clone()
+        });
+        redraw(&root, cx);
+        scrolls_a_little(&root, cx, &scroll);
+        connects(&root, cx, false);
+        let reply = hub_event(json!({
+            "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+            "entries": [{"uuid": "w", "role": "assistant", "blocks": [{"type": "text", "text": "答え。"}]}]
+        }));
+        root.update(cx, |root, cx| root.ws_event(reply, cx));
+        redraw(&root, cx);
+        assert_eq!(scroll.max_offset().y, px(0.));
+        connects(&root, cx, true);
+        assert!(scroll.max_offset().y > px(20.));
+        let end = to_end(&root, cx);
+        assert!(end < 2., "{end}");
+    }
+
     #[test]
     fn a_conversation_scrolled_while_the_working_server_is_away_stays_there_as_it_comes_back() {
         let hub = webm();
@@ -1994,21 +2079,46 @@ mod window {
         a_turn(&root, cx, "/repo/a.webm", 5);
         root.update(cx, |root, cx| root.fetch_media(cx));
         let scroll = root.update(cx, |root, _| root.detail_mut().unwrap().paging.scroll.clone());
-        // As high as has it scroll a little: the top of the video is seen at the end too.
-        let scrolls = (480_u16..=900).rev().step_by(20).any(|height| {
-            cx.simulate_resize(size(px(1400.), px(f32::from(height))));
-            redraw(&root, cx);
-            scroll.max_offset().y > px(20.)
-        });
-        assert!(scrolls);
-        let end = -scroll.max_offset().y;
-        scroll.set_offset(point(px(0.), end));
-        redraw(&root, cx);
+        let end = scrolls_a_little(&root, cx, &scroll);
         for connected in [false, true] {
             connects(&root, cx, connected);
         }
         let offset = scroll.offset().y;
         assert!((offset - end).abs() < px(2.), "{end:?}, then {offset:?}");
+    }
+
+    #[test]
+    fn a_turn_opened_again_while_the_working_server_is_away_stays_at_its_top_as_it_comes_back() {
+        let hub = webm();
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        a_turn(&root, cx, "/repo/a.webm", 5);
+        let scroll = root.update(cx, |root, cx| {
+            let detail = root.detail_mut().expect("the session is open");
+            for (uuid, role) in [("e3", "user"), ("e4", "assistant")] {
+                let text = json!({"type": "text", "text": "次"});
+                let entry = json!({"uuid": uuid, "role": role, "blocks": [text]});
+                (detail.transcript.entries).push(serde_json::from_value(entry).expect("an entry"));
+            }
+            let turn = json!({"index": 3, "uuid": "e3", "prompt": "次", "endTs": "2026-12-13T03:20:00Z"});
+            let turns = detail.transcript.turns.as_mut().expect("turns");
+            turns.push(serde_json::from_value(turn).expect("a turn"));
+            detail.transcript.revision += 1;
+            let scroll = detail.paging.scroll.clone();
+            root.go_page(0, cx);
+            root.fetch_media(cx);
+            scroll
+        });
+        redraw(&root, cx);
+        scrolls_a_little(&root, cx, &scroll);
+        connects(&root, cx, false);
+        for page in [1, 0] {
+            root.update(cx, |root, cx| root.go_page(page, cx));
+            redraw(&root, cx);
+            assert_eq!(drawn(cx, "sent-file-chip"), page == 0);
+        }
+        connects(&root, cx, true);
+        assert_eq!(scroll.offset().y, px(0.));
     }
 
     // One before the other is a file until it is read again.
