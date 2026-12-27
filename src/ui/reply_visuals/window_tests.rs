@@ -552,7 +552,6 @@ fn a_figure_s_part_has_one_focus_ring_and_the_area_chart_none() {
 
 /// The number of focus rings at each stop in the figure of `block` that shows any, as Tab goes round a window tall enough
 /// for all of it.
-#[cfg(feature = "canary")]
 fn rings_by_stop(block: &Value, selector: &'static str) -> Vec<usize> {
     let mut stops = Vec::new();
     tab_round(block, |root, cx| {
@@ -566,6 +565,17 @@ fn rings_by_stop(block: &Value, selector: &'static str) -> Vec<usize> {
     });
     stops.retain(|rings| *rings > 0);
     stops
+}
+
+// gasho-web's `outline-none`: the plot's own ring is under its canvas.
+#[test]
+fn a_candlestick_chart_s_buttons_have_one_focus_ring_and_its_plot_none() {
+    let bars: Vec<_> = (1..=30)
+        .map(|day| json!({"time": format!("2026-11-{day:02}"), "open": 1, "high": 2, "low": 0.5, "close": 1.5}))
+        .collect();
+    let block = json!({"component": "candlestick-chart", "symbol": "XMPL", "bars": bars});
+    // The two ranges, the button that resets the zoom, and the link; the plot between the last two shows none.
+    assert_eq!(rings_by_stop(&block, "figure-candlestick-chart"), [1, 1, 1, 1]);
 }
 
 #[cfg(feature = "canary")]
