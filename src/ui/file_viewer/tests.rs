@@ -870,9 +870,13 @@ mod doc {
     // docboss-doc does not tell of the one it has taken.
     #[test]
     fn the_code_page_of_a_doc_before_word_97_is_the_one_its_text_was_read_in() {
-        for (language, letters) in (1_u16..0x40).flat_map(|language| [(language, 100), (language, 0)]) {
-            let language = 0x0400 | language;
-            let text: Vec<u8> = [vec![b'a'; letters], (0xC0..=0xFF).collect()].concat();
+        let every = (1_u16..0x40).map(|language| 0x0400 | language).chain([0x0804]);
+        for (language, letters) in every.flat_map(|language| [(language, 100), (language, 0)]) {
+            let text: Vec<u8> = match language {
+                // Chinese, Japanese and Korean, with another character for the same two bytes in each.
+                0x0404 | 0x0804 | 0x0411 | 0x0412 => vec![0xB0, 0xA1],
+                _ => [vec![b'a'; letters], (0xC0..=0xFF).collect()].concat(),
+            };
             // As Word 2 has it: the version of the format, the language, and where the text starts and ends.
             let mut file = vec![0; 32];
             file[..4].copy_from_slice(b"\xDB\xA5\x2D\0");
@@ -881,13 +885,8 @@ mod doc {
             file[28] = 32 + text.len() as u8;
             file.extend(&text);
             let document = docboss_doc::read(&file).unwrap();
-            if let Some(code_page) = word::code_page(language, &document) {
-                let (read, _) = docboss_cfb::codepage::decode(code_page, &text);
-                assert_eq!(said(&body(&document, None)), [read], "{language:X}");
-            } else {
-                // Chinese, Japanese and Korean.
-                assert!([0x0404, 0x0411, 0x0412].contains(&language), "{language:X}");
-            }
+            let (read, _) = docboss_cfb::codepage::decode(word::code_page(language, &document), &text);
+            assert_eq!(said(&body(&document, None)), [read], "{language:X}");
         }
     }
 
@@ -913,6 +912,8 @@ mod doc {
             (1251, "Ãëàâà %1", "Глава 1"),
             (1251, "\u{B9} %1.", "№ 1."),
             (1252, "\u{96} %1", "– 1"),
+            // Two bytes for each.
+            (932, "\u{91}\u{E6}%1\u{8F}\u{CD}", "第1章"),
         ] {
             let body = labelled(code_page, NumberFormat::Decimal, None, text);
             assert_eq!(said(&body), [drawn]);
@@ -922,6 +923,9 @@ mod doc {
             (1252, "Wingdings", "\u{9F}", "•"),
             (1257, "Wingdings", "\u{D8}", "➢"),
             (1251, "Symbol", "\u{B7}", "•"),
+            (932, "Wingdings", "\u{A7}", "▪"),
+            // Of two bytes, docboss-doc has the first alone.
+            (932, "ＭＳ 明朝", "\u{81}", "•"),
         ] {
             let body = labelled(code_page, NumberFormat::Bullet, Some(font), bullet);
             assert_eq!(said(&body), [drawn], "{bullet:?} of {font}");
@@ -929,6 +933,21 @@ mod doc {
         // One that no other font has, at the place of a letter that is at another in the languages of the Baltic.
         let body = labelled(1257, NumberFormat::Bullet, Some("Wingdings"), "\u{C6}");
         assert!(body.contains(r#"<w:sym w:font="Wingdings" w:char="F0C6"/>"#), "{body}");
+    }
+
+    // Word has the weight and the size of Thai where it has those of what goes from right to left.
+    #[test]
+    fn a_text_of_thai_is_as_large_as_in_word() {
+        let thai = RunProperties {
+            complex_script: Some(true),
+            bold: Some(true),
+            size: Some(24),
+            size_complex: Some(32),
+            ..RunProperties::default()
+        };
+        let body = body_of(vec![vec![paragraph(vec![text_of(thai, "ภาษาไทย")])]]);
+        let drawn = r#"<w:rPr><w:cs/><w:szCs w:val="32"/></w:rPr><w:t xml:space="preserve">ภาษาไทย</w:t>"#;
+        assert!(body.contains(drawn), "{body}");
     }
 
     // docxide-pdf puts the words of a line, and the columns of a table, in the order this tells it.
@@ -1122,7 +1141,7 @@ fn the_app_s_font_takes_only_the_names_that_no_font_of_the_machine_has() {
         // Regular and bold.
         "Arial Unicode MS",
         "Arial Unicode MS",
-        // For ☐, ☑ and ☒.
+        // For ☐, ➢ and the like.
         "Noto Sans Symbols 2",
         "Symbol",
         "Wingdings",
@@ -1219,6 +1238,10 @@ fn the_app_s_font_has_its_symbols_where_a_font_of_symbols_has_them() {
         ("Noto Sans Symbols 2", '☐', '□'),
         ("Noto Sans Symbols 2", '☑', '✓'),
         ("Noto Sans Symbols 2", '☒', '✗'),
+        ("Noto Sans Symbols 2", '➢', '►'),
+        ("Noto Sans Symbols 2", '⋅', '·'),
+        ("Noto Sans Symbols 2", '≒', '≈'),
+        ("Noto Sans Symbols 2", '⇑', '□'),
         ("Wingdings 3", '\u{F07D}', '▶'),
         ("Webdings", '\u{F061}', '✓'),
         // What Word writes for `:)`.
@@ -1233,6 +1256,18 @@ fn the_app_s_font_has_its_symbols_where_a_font_of_symbols_has_them() {
         let glyph = ttf_parser::Face::parse(font, 0).unwrap().glyph_index(place);
         assert!(glyph.is_some());
         assert_eq!(glyph, own.glyph_index(drawn), "{place:?} of {family}");
+    }
+    // Each that a doc has written in place of one of its own is drawn, whatever fonts the machine has.
+    let others = fonts
+        .iter()
+        .find(|font| family_of(font) == "Noto Sans Symbols 2")
+        .unwrap();
+    let others = ttf_parser::Face::parse(others, 0).unwrap();
+    for family in ["Symbol", "Wingdings", "Wingdings 2", "Wingdings 3", "Webdings"] {
+        for known in (0xF020..=0xF0FF).filter_map(|place| super::office::in_unicode(family, place)) {
+            let glyph = own.glyph_index(known).or_else(|| others.glyph_index(known));
+            assert!(glyph.is_some(), "{known} of {family}");
+        }
     }
 }
 
