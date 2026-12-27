@@ -321,8 +321,13 @@ fn the_letters_beside_japanese_are_as_wide_as_in_a_text_of_their_own() {
         )
     };
     let drawn = |runs: &[String]| drawn_with(&format!("<a:p>{}</a:p>", runs.concat()));
-    let apart = [run("Calibri", "A"), run(LAST_RESORT, "々中")];
-    assert!(drawn(&[run("Calibri", "A々中")]) == drawn(&apart));
+    for other in ["々中", "Ⅱ"] {
+        let apart = [run("Calibri", "A"), run(LAST_RESORT, other)];
+        assert!(
+            drawn(&[run("Calibri", &format!("A{other}"))]) == drawn(&apart),
+            "{other}"
+        );
+    }
 }
 
 // Not each in the first font that has it: that of the app has some of the characters of Chinese, but not all.
@@ -389,35 +394,89 @@ fn a_text_that_goes_from_side_to_side_takes_all_of_its_width() {
 
 #[test]
 fn what_is_after_a_tab_is_in_a_column() {
-    let drawn = |text: &str| {
-        drawn_with(&format!(
-            r#"<a:p><a:r><a:rPr sz="4000"><a:latin typeface="Calibri"/></a:rPr><a:t>{text}</a:t></a:r></a:p>"#
-        ))
+    // With `body` for how the text is in its place, 300 wide from 100 on or as wide as `width` tells, and with a stop at
+    // each `inches`.
+    let drawn = |inches: f64, [width, body]: [&str; 2], [run, text]: [&str; 2]| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            let stops = format!(r#"defTabSz="{:.0}""#, inches * 914_400.);
+            put(package, "/ppt/presentation.xml", r#"defTabSz="457200""#, &stops);
+            put(package, slide, r#"cx="3810000""#, &format!(r#"cx="{width}""#));
+            put(package, slide, r#"wrap="none""#, &format!(r#"wrap="{body}""#));
+            let calibri = format!(r#"<a:rPr {run}><a:latin typeface="Calibri"/></a:rPr>"#);
+            put(package, slide, r#"<a:rPr sz="20000"/>"#, &calibri);
+            put(package, slide, "日", text);
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
     };
-    // The text is from 100 across, with a stop at each 72 of it.
-    let column = |text: &str| -> Vec<_> { drawn(text).chunks(960).flat_map(|row| row[172..].to_vec()).collect() };
-    assert!(column("A\tB") == column("AAA\tB"));
-    assert!(column("A\tB") != column("A"));
-    assert!(drawn("A\t") == drawn("A"), "a box in place of it");
+    let as_it_is = ["3810000", "none"];
+    // From a stop on.
+    let column = |inches: f64, stop: usize, text: &str| -> Vec<_> {
+        let pixels = drawn(inches, as_it_is, [r#"sz="4000""#, text]);
+        pixels.chunks(960).flat_map(|row| row[100 + stop..].to_vec()).collect()
+    };
+    for (inches, stop, [one, other]) in [(0.5, 36, ["A\tB", "i\tB"]), (1., 72, ["A\tB", "AAA\tB"])] {
+        assert!(column(inches, stop, one) == column(inches, stop, other), "{inches}");
+        assert!(column(inches, stop, one) != column(inches, stop, "A"), "{inches}");
+    }
+
+    let [plain, alone, underlined] = [
+        [r#"sz="4000""#, "A\t"],
+        [r#"sz="4000""#, "A"],
+        [r#"sz="4000" u="sng""#, "A\t"],
+    ]
+    .map(|run| drawn(0.5, as_it_is, run));
+    assert!(plain == alone, "a box in place of it");
+    // As the place to write a name in is.
+    let has_ink = |pixels: &[[u8; 4]], down: Range<usize>, across: Range<usize>| {
+        let mut rows = pixels.chunks(960).skip(down.start).take(down.len());
+        rows.any(|row| row[across.clone()].iter().any(|pixel| pixel[1] < 128))
+    };
+    assert!(has_ink(&underlined, 100..148, 126..134) && !has_ink(&plain, 100..148, 126..134));
+
+    // Where there is less than an inch, and where the text would be made smaller until it is as wide as its place.
+    let narrow = drawn(1., ["635000", "square"], [r#"sz="1000""#, "A\tB"]);
+    assert!(has_ink(&narrow, 100..112, 110..150), "on another line");
+    let [is, its] = ["normAutofit", "noAutofit"].map(|fit| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            put(package, slide, r#"cx="3810000""#, r#"cx="635000""#);
+            put(package, slide, "<a:spAutoFit/>", &format!("<a:{fit}/>"));
+            put(package, slide, r#"sz="20000""#, r#"sz="4000""#);
+            put(package, slide, "日", "A\tB");
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    });
+    assert!(is == its);
 }
 
 #[test]
-fn a_line_with_nothing_in_it_is_as_high_as_the_others() {
-    let drawn = |lines: &[&str]| {
-        let run = |text: &&str| match *text {
-            "" => String::new(),
-            text => format!(r#"<a:r><a:rPr sz="4000"/><a:t>{text}</a:t></a:r>"#),
-        };
-        let runs: Vec<String> = lines.iter().map(run).collect();
-        drawn_with(&format!("<a:p>{}</a:p>", runs.join("<a:br/>")))
-    };
+fn a_line_with_nothing_in_it_is_as_high_as_its_break_is() {
+    let a = r#"<a:r><a:rPr sz="4000"/><a:t>A</a:t></a:r>"#;
+    let br = |size: u32| format!(r#"<a:br><a:rPr sz="{size}"/></a:br>"#);
+    let paragraph = |its: &[&str]| drawn_with(&format!("<a:p>{}</a:p>", its.concat()));
     // The text is from 100 down, and each of its lines 48 high.
-    let third = |lines: &[&str]| drawn(lines)[190 * 960..].to_vec();
-    let its = third(&["A", "A", "A"]);
-    assert!(its != third(&["A", "A"]));
-    for nothing in ["", "\t"] {
-        assert!(its == third(&["A", nothing, "A"]), "{nothing:?}");
-    }
+    let third = |pixels: &[[u8; 4]]| pixels[190 * 960..].to_vec();
+    let [high, low] = [4000, 1000].map(br);
+    let its = third(&paragraph(&[a, &high, a, &high, a]));
+    assert!(its != third(&paragraph(&[a, &high, a])));
+    assert!(its == third(&paragraph(&[a, &high, &high, a])));
+    let tab = a.replace('A', "\t");
+    assert!(its == third(&paragraph(&[a, &high, &tab, &high, a])));
+
+    // The second line is 12 high, so that the third is 60 below the first.
+    let pixels = paragraph(&[a, &high, &low, a]);
+    let line = |from: usize| pixels[from * 960..][..40 * 960].as_flattened();
+    let mut channels = line(100).iter().zip(line(160));
+    assert!(channels.all(|(is, its)| is.abs_diff(*its) <= 3));
+
+    // No text at all, and so no bullet.
+    let nothing = format!(
+        r#"<a:p><a:pPr marL="0"><a:buChar char="•"/></a:pPr>{high}<a:endParaRPr sz="4000"/></a:p><a:p>{a}</a:p>"#
+    );
+    let pixels = drawn_with(&nothing);
+    assert!(third(&pixels) == its);
+    assert!(pixels[..190 * 960].iter().all(|pixel| *pixel == pixels[0]));
 }
 
 // python-pptx leaves a text without its language, and an Office in Japanese has Japanese for that of any text.
