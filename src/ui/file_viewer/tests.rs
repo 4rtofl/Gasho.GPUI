@@ -1960,7 +1960,7 @@ mod window {
     fn the_start_of_a_text_longer_than_excel_has_is_shown_and_all_of_it_copied() {
         let hub = hub(&[("book.xlsx", "PK")]);
         let mut app = TestAppContext::single();
-        let (root, cx) = opened(&mut app, &hub, || {
+        let (_root, cx) = opened(&mut app, &hub, || {
             sh(r#"cat > /dev/null
                 awk 'BEGIN {
                     printf "{\"sheet\":{\"names\":[\"a\"],\"table\":{\"rows\":[\"\177"
