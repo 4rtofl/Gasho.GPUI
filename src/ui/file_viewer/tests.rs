@@ -3198,14 +3198,19 @@ mod window {
         assert_eq!(copied(cx).as_deref(), Some(""), "a press under it");
     }
 
-    // Only what is near the view is drawn, and Tab goes to what is drawn alone: a long result ended it.
     // Else they would go to the message box, where Esc interrupts what the agent does.
     #[test]
-    fn the_keys_stay_in_the_panel_as_the_notebook_whose_code_had_them_is_left() {
+    fn the_keys_stay_in_the_panel_as_the_code_that_had_them_goes() {
         let hub = hub(&[("a.ipynb", "{}")]);
         let mut app = TestAppContext::single();
         let (root, cx) = notebook_session(&mut app, &hub, json!([]));
         read_in_panel(&root, cx, "a.ipynb", &runs(2, 3));
+        for _ in 0..2 {
+            tab_until(&root, cx, |at| at.ends_with("-code"));
+        }
+        read_in_panel(&root, cx, "a.ipynb", &runs(1, 3));
+        settle(&root, cx);
+        assert_eq!(at(&root, cx), "the panel's", "its cell alone");
         tab_until(&root, cx, |at| at.ends_with("-code"));
         read_in_panel(&root, cx, "b.ipynb", &runs(2, 3));
         settle(&root, cx);
@@ -3216,6 +3221,7 @@ mod window {
         assert_eq!(at(&root, cx), "the panel's", "for its folder");
     }
 
+    // Only what is near the view is drawn, and Tab goes to what is drawn alone: a long result ended it.
     #[test]
     fn tab_goes_through_all_the_code_of_a_long_notebook_and_brings_it_into_view() {
         const CODES: usize = 6;

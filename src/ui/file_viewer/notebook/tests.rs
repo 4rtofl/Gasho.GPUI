@@ -241,6 +241,7 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
         "<!-- 売上 -> <b>1</b> -->",
         "<style>\nh1 > b { color: red }\n</style>",
         "<br>&nbsp;\n<br>",
+        "<div>&emsp;&#160;</div>",
         "[//]: # (<img src=\"a.png\">)",
         "",
     ] {
