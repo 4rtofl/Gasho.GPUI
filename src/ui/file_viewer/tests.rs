@@ -2311,29 +2311,7 @@ mod window {
         let (root, cx) = window(&mut app, &hub, || reads(json::read, &numbers()));
         sent(&root, cx, "/repo/a.json");
         click(&root, cx, "sent-file-chip");
-        let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
-        let cut_off = |cx: &mut VisualTestContext| {
-            (0..90)
-                .map(|i| -> &'static str { format!("json-row list[{i}] = 7").leak() })
-                .find(|&row| {
-                    cx.debug_bounds(row)
-                        .is_some_and(|row| row.bottom() > stage.bottom() && row.center().y < stage.bottom() - px(2.))
-                })
-        };
-        let mut row = cut_off(cx);
-        for _ in 0..24 {
-            if row.is_some() {
-                break;
-            }
-            cx.simulate_event(ScrollEvent {
-                position: stage.center(),
-                delta: ScrollDelta::Pixels(point(px(0.), px(-1.))),
-                ..Default::default()
-            });
-            redraw(&root, cx);
-            row = cut_off(cx);
-        }
-        let row = row.expect("the foot of the box cuts one off");
+        let row = row_cut_off(&root, cx, "file-viewer-stage");
         let place = cx.debug_bounds(row);
         for _ in 0..2 {
             click(&root, cx, row);
@@ -2342,8 +2320,42 @@ mod window {
         }
         press_and_let_go(&root, cx, "down");
         press_and_let_go(&root, cx, "up");
+        let stage = cx.debug_bounds("file-viewer-stage").expect("the box is drawn");
         let row = cx.debug_bounds(row).expect("the keys bring it into view");
         assert!(row.bottom() <= stage.bottom(), "{row:?} in {stage:?}");
+    }
+
+    // That panel keeps the mouse from the window's own, whose rings stay as a key left them.
+    #[test]
+    fn a_row_pressed_in_the_panel_over_the_conversation_after_a_key_is_the_mouse_s() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        READER.set(Some(no_text));
+        let (root, cx) = session(&mut app, true, json!([]), json!([]));
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            live.connected.server = hub.url.clone();
+        });
+        cx.simulate_resize(size(px(900.), px(900.)));
+        read_in_panel(&root, cx, "a.json", &numbers());
+        let row = row_cut_off(&root, cx, "panel-file-view");
+        let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+        cx.update(|window, cx| window.focus(&message, cx));
+        redraw(&root, cx);
+        cx.simulate_input("a");
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), format!("input {INPUT}"));
+
+        let place = cx.debug_bounds(row);
+        click(&root, cx, row);
+        assert_eq!(at(&root, cx), "files:json-row");
+        assert_eq!(cx.debug_bounds(row), place, "it stays under the pointer");
+        let copy: &str = row.replace("json-row", "json-copy-value").replace(" = 7", "").leak();
+        assert!(copies_seen(cx, copy), "under the pointer, the row has what copies it");
+        point_at(&root, cx, "file-source-1");
+        assert!(!copies_seen(cx, copy), "which goes with the pointer");
     }
 
     // What is raised is as white in Light as the box the rows are in.
@@ -2388,15 +2400,7 @@ mod window {
         click(&root, cx, "json-row items[0] = {2}");
         assert!(!drawn(cx, id));
         assert_eq!(at(&root, cx), "viewer:json-row");
-        let copies = |cx: &mut VisualTestContext| {
-            let copy = cx.debug_bounds("json-copy-value items[0]").expect("Tab goes on to it");
-            painted_boxes(cx).iter().any(|b| {
-                (b.bounds.left() - copy.left()).abs() < px(1.)
-                    && (b.bounds.top() - copy.top()).abs() < px(1.)
-                    && (b.bounds.size.width - copy.size.width).abs() < px(1.)
-                    && b.ground & 0xff == 0xff
-            })
-        };
+        let copies = |cx: &mut VisualTestContext| copies_seen(cx, "json-copy-value items[0]");
         assert!(copies(cx), "under the pointer, the row has what copies it");
         point_at(&root, cx, "file-viewer-close");
         assert!(!copies(cx), "which goes with the pointer");
@@ -2559,6 +2563,41 @@ mod window {
     /// A JSON all of whose rows are open at first, and are more than there is room for.
     fn numbers() -> String {
         format!(r#"{{"list":[{}]}}"#, ["7"; 90].join(","))
+    }
+
+    /// The row of [`numbers`] that the foot of the box `view` cuts off below its middle, once the wheel has brought one
+    /// there.
+    fn row_cut_off(root: &Entity<Root>, cx: &mut VisualTestContext, view: &'static str) -> &'static str {
+        let view = cx.debug_bounds(view).expect("the box is drawn");
+        for _ in 0..24 {
+            let cut_off = (0..90)
+                .map(|i| -> &'static str { format!("json-row list[{i}] = 7").leak() })
+                .find(|&row| {
+                    cx.debug_bounds(row)
+                        .is_some_and(|row| row.bottom() > view.bottom() && row.center().y < view.bottom() - px(2.))
+                });
+            if let Some(row) = cut_off {
+                return row;
+            }
+            cx.simulate_event(ScrollEvent {
+                position: view.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-1.))),
+                ..Default::default()
+            });
+            redraw(root, cx);
+        }
+        panic!("the foot of the box cuts one off");
+    }
+
+    /// Whether `copy`, of what copies the row the keys are on, is painted: it is there for Tab when it is not.
+    fn copies_seen(cx: &mut VisualTestContext, copy: &'static str) -> bool {
+        let copy = cx.debug_bounds(copy).expect("Tab goes on to it");
+        painted_boxes(cx).iter().any(|b| {
+            (b.bounds.left() - copy.left()).abs() < px(1.)
+                && (b.bounds.top() - copy.top()).abs() < px(1.)
+                && (b.bounds.size.width - copy.size.width).abs() < px(1.)
+                && b.ground & 0xff == 0xff
+        })
     }
 
     // A low window has no room for the whole panel, which then scrolls too.
