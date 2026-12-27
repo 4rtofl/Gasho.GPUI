@@ -137,7 +137,7 @@ impl Layer {
         }
         let next = (turns.waiting.first()).and_then(|first| asks.iter().find(|(instance, ..)| instance == first));
         let detail = next.and_then(|(.., view)| view.read(cx).detail());
-        let covered = (self.root.upgrade()).is_some_and(|root| root.read(cx).is_over_plugin_view(detail));
+        let covered = (self.root.upgrade()).is_some_and(|root| root.read(cx).is_over_plugin_view(detail, cx));
         let same = match (&turns.showing, next) {
             (Some(showing), Some((instance, key, _))) => showing.instance == *instance && showing.key == *key,
             (None, None) => true,
