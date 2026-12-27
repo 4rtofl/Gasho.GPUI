@@ -221,6 +221,7 @@ fn a_cell_of_html_alone_is_said_not_to_be_shown() {
     for html in [
         "<div>\n売上\n</div>",
         "<img src=\"a.png\">\n",
+        "<embed src=\"a.svg\">",
         "<style>b {}</style>\n<div>売上</div>",
         "<!-- 1 -->次へ >",
         // Marks of an empty list in Markdown, and texts in HTML.

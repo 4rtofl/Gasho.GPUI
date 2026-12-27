@@ -3569,6 +3569,40 @@ mod window {
         assert!(shown.bottom() <= view.bottom(), "{shown:?} in {view:?}");
     }
 
+    // What is in it is put on the pixels of the screen, and its end is a little further by that alone. Of its pictures one
+    // is lower than the room kept for it, and one is higher.
+    #[test]
+    fn a_notebook_scrolled_to_within_a_pixel_of_its_end_stays_at_it_as_its_pictures_come_in() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let picture = |height| {
+            let data = json!({"image/bmp": base64_encode(&bmp(20, height))});
+            json!({"output_type": "display_data", "metadata": {}, "data": data})
+        };
+        let mut cells = vec![code(None, "x", printed("1\n2\n3\n")); 60];
+        cells.extend([code(None, "", picture(40)), code(None, "", picture(300))]);
+        cells.push(json!({"cell_type": "code", "metadata": {}, "source": "x", "outputs": []}));
+        // Its last code is drawn from anywhere, for Tab to come to it.
+        let under = |cx: &mut VisualTestContext| {
+            let view = cx.debug_bounds("panel-file-view").expect("the notebook is drawn");
+            f32::from(cell(cx, 63, "code").expect("it is drawn").bottom() - view.bottom())
+        };
+        read_in_panel(&root, cx, "a.ipynb", &cells_of(&cells));
+        wheel(&root, cx, "panel-file-view", -1_000_000.);
+        settle(&root, cx);
+        wheel(&root, cx, "panel-file-view", -1_000_000.);
+        let end = under(cx);
+        read_in_panel(&root, cx, "b.ipynb", &cells_of(&cells));
+        settle(&root, cx);
+        let by = under(cx) - end;
+        assert!(by > 3000., "too far for its pictures to be decoded: {by}");
+        wheel(&root, cx, "panel-file-view", 0.5 - by);
+        settle(&root, cx);
+        let now = under(cx);
+        assert!((now - end).abs() < 1., "{now} and not {end}");
+    }
+
     // Condition 3.
     #[test]
     fn what_an_error_wrote_is_on_a_red_ground() {
