@@ -3619,7 +3619,8 @@ mod window {
         assert_eq!(ring(), [square, square, round, round]);
     }
 
-    /// How round what is drawn at `place` is at its left, at the top and at the bottom.
+    /// How round what is drawn at `place` is at its left, at the top and at the bottom, in whole pixels: gpui rounds how
+    /// far a list is scrolled.
     fn round_at_left(cx: &mut VisualTestContext, place: Bounds<Pixels>) -> [Pixels; 2] {
         let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
         let near = |one: Pixels, other: Pixels| (one - other).abs() < px(1.);
@@ -3634,7 +3635,7 @@ mod window {
             {
                 let corners = [quad.corner_radii.top_left, quad.corner_radii.bottom_left];
                 for (most, corner) in round.iter_mut().zip(corners) {
-                    *most = (*most).max(px(corner.0 / scale));
+                    *most = (*most).max(px((corner.0 / scale).round()));
                 }
             }
         }
