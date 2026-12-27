@@ -330,6 +330,9 @@ impl Reader {
         if line.len() > LONGEST_LINE {
             return Some(());
         }
+        // The syntaxes tell the end of a line by `\n` alone, and a Markdown file's code can have `\r\n`.
+        let in_lf = line.strip_suffix("\r\n").map(|line| format!("{line}\n"));
+        let line = in_lf.as_deref().unwrap_or(line);
         let changes = self.state.parse_line(line, &SYNTAXES).ok()?;
         let first = pieces.len();
         let end = line.trim_end_matches('\n').len();

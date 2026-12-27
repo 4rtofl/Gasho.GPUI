@@ -71,6 +71,13 @@ impl Coloring {
             reading: Cell::default(),
         })
     }
+
+    /// The colors of its lines `in_view`.
+    fn colors_in_view(&self) -> Vec<Vec<(Range<usize>, Kind)>> {
+        let (first, end) = self.in_view.get();
+        let colors = self.colors.borrow();
+        (first..end).map(|line| colors.line(line).collect()).collect()
+    }
 }
 
 /// How many codes are read at a time, for each in view not to wait for the others.
@@ -270,7 +277,21 @@ impl BlockColors {
             Some(same) if same.coloring.colors.borrow().is_read() => (same.coloring, same.read_in),
             // Another of the same code may not be read as far as this one was while it was written: out of view on the
             // web, it is not read at all.
-            same => (colors_before(&mut blocks, lang, text, same, frame), frame),
+            same => {
+                let shown = same
+                    .as_ref()
+                    .map(|same| (same.coloring.in_view.get(), same.coloring.colors_in_view()));
+                let coloring = colors_before(&mut blocks, lang, text, same, frame);
+                if let Some((in_view, colors)) = shown {
+                    coloring.in_view.set(in_view);
+                    // The rest of the window can show them as they were, from gpui's cache.
+                    if coloring.colors_in_view() != colors {
+                        cx.spawn(async move |root, cx| root.update(cx, Root::code_read))
+                            .detach();
+                    }
+                }
+                (coloring, frame)
+            }
         };
         self.reading.draw(&coloring, text, self.wait, Root::code_read, cx);
         let colors = self.reading.lines_from(&coloring, 0);
