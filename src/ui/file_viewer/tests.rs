@@ -3293,6 +3293,7 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = opened_database(&mut app, &hub, two_tables);
         for control in [
+            "viewer:close",
             "viewer:tables",
             "viewer:table",
             "viewer:picked",
@@ -3302,7 +3303,7 @@ mod window {
             tab(&root, cx, false);
             assert_eq!(at(&root, cx), control);
         }
-        // A press of a table brings the keys to the list, and not to 「閉じる」, which Space would press.
+        // A press of a table brings the keys to the list.
         click(&root, cx, "file-viewer-database-table fruit 4 行");
         for (key, orders) in [
             ("down", true),
@@ -3344,7 +3345,7 @@ mod window {
         });
         assert!(drawn(cx, "file-viewer-database-table t1 0 行"));
         assert!(!drawn(cx, "file-viewer-database-table t100 0 行"));
-        tab(&root, cx, false);
+        tab_until(&root, cx, |at| at == "viewer:tables");
         press_and_let_go(&root, cx, "end");
         settle(&root, cx);
         let stage = cx.debug_bounds("file-viewer-stage").unwrap();
@@ -3377,10 +3378,7 @@ mod window {
         let mut app = TestAppContext::single();
         let (root, cx) = opened_database(&mut app, &hub, orders);
         assert!(drawn(cx, "file-viewer-cell A1 order 0"));
-        for _ in 0..4 {
-            tab(&root, cx, false);
-        }
-        assert_eq!(at(&root, cx), "viewer:heading");
+        tab_until(&root, cx, |at| at == "viewer:heading");
         press_and_let_go(&root, cx, "right");
         // Up, down, and as they are in the file.
         for order in [
