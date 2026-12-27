@@ -24,9 +24,9 @@ use symphonia::core::units::TimeBase;
 use symphonia::default::formats::MkvReader;
 
 use super::file::File;
-use super::movie::{self, BROKEN, Movie, NO_PICTURE, Pictures, SAME, not_played};
+use super::movie::{self, BROKEN, Movie, NO_PICTURE, Part, Pictures, SAME, not_played};
 use super::picture::{Turn, pixel};
-use super::voice::{self, Packets, Voice};
+use super::voice::{self, Codec, Packets, Voice};
 use super::vp9::{Vp9, is_key};
 
 /// The ids of its elements that are looked for in the file.
@@ -102,19 +102,19 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     let pictures = pictures?;
     let pixel = webm.borrow().pixel(pictures.track);
     let voice = sound.map(|(params, packets)| {
-        let packets = Box::new(packets);
-        match params.codec {
-            CODEC_ID_OPUS => Voice::opus(params.extra_data.as_deref().unwrap_or_default(), packets, length),
-            CODEC_ID_VORBIS => Voice::by_symphonia(params, "この Vorbis の音", packets, length),
+        let codec = match params.codec {
+            CODEC_ID_OPUS => Codec::opus(params.extra_data.as_deref().unwrap_or_default()),
+            CODEC_ID_VORBIS => Codec::by_symphonia(params, "この Vorbis の音"),
             _ => Err(voice::not_played("Opus でも Vorbis でもない音")),
-        }
+        };
+        codec.map(|codec| Voice::new(codec, [], Box::new(packets), length))
     });
     Ok(Movie {
         length,
         turn: Turn::None,
         pixel,
         voice,
-        pictures: Pictures::new(Box::new(pictures), Box::new(Vp9::new())).placed(late, f64::INFINITY),
+        pictures: Pictures::new(Box::new(pictures), Box::new(Vp9::new()), vec![Part::whole(late)]),
     })
 }
 
@@ -436,6 +436,7 @@ impl movie::Samples for Coded {
             data: packet.data.into_vec(),
             // A webm has its pictures in the order they are shown.
             settled: f64::INFINITY,
+            way: 0,
         })
     }
 }
@@ -458,6 +459,8 @@ impl Packets for Coded {
         let packet = self.packet()?;
         Some(voice::Packet {
             at: seconds(packet.pts.get(), self.tick) + self.late,
+            heard: 0. ..f64::INFINITY,
+            way: 0,
             data: packet.data.into_vec(),
         })
     }

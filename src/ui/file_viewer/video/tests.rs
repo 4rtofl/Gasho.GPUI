@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use super::messages::{Facts, Shown};
-use super::movie::{BROKEN, Decoder, Pictures, Sample, Samples};
+use super::movie::{BROKEN, Decoder, Part, Pictures, Sample, Samples};
 use super::picture::{Decoded, Plane, Turn, bgra, fitted};
 use super::reading::{By, Picture, Reading, Why};
 use super::source::{BLOCK, Parts, Source};
@@ -765,7 +765,7 @@ impl Damaged {
                 lost: false,
             })
         };
-        (Pictures::new(damaged(), damaged()), taken)
+        (Pictures::new(damaged(), damaged(), vec![Part::whole(0.)]), taken)
     }
 }
 
@@ -783,6 +783,7 @@ impl Samples for Damaged {
             at: i as f64,
             settled: f64::INFINITY,
             key: i % self.apart == 0,
+            way: 0,
         })
     }
 }

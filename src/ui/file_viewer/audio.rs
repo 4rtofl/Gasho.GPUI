@@ -47,7 +47,7 @@ const AAC_FRAMES: u64 = 1024;
 const MP3_TICKS: u32 = 14_112_000;
 /// How many frames before a packet its first ones are made of too, where its rate is not the sound's: as many of the
 /// highest rate of an mp3 as one of the lowest lasts.
-const BEFORE: usize = 6;
+pub(super) const BEFORE: usize = 6;
 const BROKEN: &str = "この音声は再生できません。ファイルが壊れているか、対応していない形式です。";
 
 pub(super) fn read(bytes: Vec<u8>, part: usize) -> Contents {
@@ -194,7 +194,7 @@ fn told_by_mp3(packet: &[u8]) -> Option<(u64, u32)> {
 
 /// `frames`, which go on from those of `before`, made `count` of them that last as long. Each is made of those near it,
 /// the nearer the more: of as many of them as it lasts, so that what is too high for fewer frames is left out.
-fn stretched(before: &[[f32; 2]], frames: &[[f32; 2]], count: usize) -> Vec<[f32; 2]> {
+pub(super) fn stretched(before: &[[f32; 2]], frames: &[[f32; 2]], count: usize) -> Vec<[f32; 2]> {
     let all = [before, frames].concat();
     let step = frames.len() as f64 / count as f64;
     let near = step.max(1.);
