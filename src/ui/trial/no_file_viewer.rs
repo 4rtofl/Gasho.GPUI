@@ -80,6 +80,8 @@ pub(in crate::ui) fn panel_file_read_again(_: &mut Root) {}
 
 pub(in crate::ui) fn panel_file_read(_: &mut Root, _path: &str, _shown: bool, _: &mut Context<Root>) {}
 
+pub(in crate::ui) fn panel_file_left(_: &mut Root) {}
+
 pub(in crate::ui) fn panel_file_button(_: &Detail, _path: &str, _: &Stop, _: &Context<Root>) -> Option<AnyElement> {
     None
 }

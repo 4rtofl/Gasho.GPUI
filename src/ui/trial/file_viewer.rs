@@ -116,6 +116,12 @@ pub(in crate::ui) fn panel_file_read_again(root: &mut Root) {
 /// …and has read it: the Viewer opens one the panel has nothing of to show (`shown`)…
 pub(in crate::ui) fn panel_file_read(root: &mut Root, path: &str, shown: bool, cx: &mut Context<Root>) {
     root.panel_file_read(path, shown, cx);
+    root.panel_fences_read();
+}
+
+/// …or shows another file, or none, instead of it…
+pub(in crate::ui) fn panel_file_left(root: &mut Root) {
+    root.panel_fences_left();
 }
 
 /// …and opens it again, once closed, from under what the panel says of it.

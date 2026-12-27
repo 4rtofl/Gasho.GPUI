@@ -226,7 +226,7 @@ pub(super) struct Files {
     dirs: HashMap<FileKey, (DirListing, f64)>,
     reads: HashMap<FileKey, (FileContent, f64)>,
     /// The text of `file`.
-    shown: Option<Shown>,
+    pub(super) shown: Option<Shown>,
     /// What that text is drawn as, beside its Markdown and its picture.
     pub(super) view: trial::PanelView,
     pub(super) error: Option<String>,
@@ -486,6 +486,7 @@ impl Root {
         self.files.create = None;
         self.files.pick = Pick::default();
         self.files.picks = TextPicks::default();
+        trial::panel_file_left(self);
         if let Some(draft) = self.files.draft() {
             let wrap = self.files.wrap;
             let scroll = self.files.scroll.clone();

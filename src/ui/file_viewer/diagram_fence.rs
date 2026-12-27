@@ -4,9 +4,9 @@
 
 //! The blocks of code in Mermaid of the conversation, and of a Markdown's file, drawn as the diagrams they say, with
 //! the ways to see the text, to see the diagram over the whole window and to save it. One that says none is its text,
-//! under why. Each is read once, as it is first drawn, a few at a time, and is its text until then. It is painted while
-//! it is near what is seen. None is as high as its text: what is read under one stays where it is as one takes the place
-//! of the other ([`hold`]).
+//! under why. Each is read once, as it is first drawn, a few at a time, and is its text until then, or, written again in
+//! the panel's file, the diagram it was. It is painted while it is near what is seen. None is as high as its text: what is
+//! read under one stays where it is as one takes the place of the other ([`hold`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use gasho_gpui::image_view::{Point, Size, fit_scale};
-use gasho_gpui::markdown::is_mermaid;
+use gasho_gpui::markdown::{Block, is_mermaid};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Div, Element, ElementId, GlobalElementId, InspectorElementId,
     IntoElement, LayoutId, Pixels, RenderImage, ScrollHandle, SharedString, Stateful, Style, Task, Window, canvas, div,
@@ -68,8 +68,11 @@ pub(super) struct Fences {
     laid: RefCell<HashMap<Fence, Laid>>,
     /// Those drawn in a box that scrolls by itself since [`hold_box`] was.
     boxed: RefCell<HashMap<Fence, Laid>>,
-    /// The keys of the blocks drawn as their diagrams.
-    pictured: RefCell<HashSet<SharedString>>,
+    /// The text each block, by its key, was drawn last as what was read of.
+    drawn_as: RefCell<HashMap<SharedString, SharedString>>,
+    /// That of the blocks of the panel's file before it was read again: each stays as it was until its text by then is
+    /// read, rather than to be that text, as high as it may be, between the two.
+    before: HashMap<SharedString, SharedString>,
 }
 
 /// How a block is shown.
@@ -299,22 +302,31 @@ pub(in crate::ui) fn render(
         code: code.to_owned().into(),
     };
     let column = || div().min_w_0().flex().flex_col().gap_2();
-    let (shown, block) = match fences.read.get(code) {
-        None => {
-            let asked = div().relative().min_w_0().child(text());
-            (Shown::Asked, asked.child(ask(fence.code.clone(), cx)))
-        }
-        Some(Err(why)) => (Shown::Failed, column().child(only_text(why)).child(text())),
-        Some(Ok(drawing)) => {
-            let source = fences.sources.contains(&fence);
+    let is_read = fences.read.contains_key(code);
+    let read = (fences.read.get_key_value(code)).or_else(|| fences.read.get_key_value(fences.before.get(&fence.key)?));
+    let (shown, block) = match read {
+        None => (Shown::Asked, div().min_w_0().child(text())),
+        Some((_, Err(why))) => (Shown::Failed, column().child(only_text(why)).child(text())),
+        Some((code, Ok(drawing))) => {
+            let source = [code, &fence.code].into_iter().any(|code| {
+                fences.sources.contains(&Fence {
+                    key: fence.key.clone(),
+                    code: code.clone(),
+                })
+            });
             let (body, tools) = drawn(session, &fence, source, drawing, text, md, path);
             let shown = if source { Shown::Text } else { Shown::Diagram };
             (shown, column().child(body).child(tools))
         }
     };
-    if shown == Shown::Diagram {
-        fences.pictured.borrow_mut().insert(fence.key.clone());
+    if let Some((code, _)) = read {
+        fences.drawn_as.borrow_mut().insert(fence.key.clone(), code.clone());
     }
+    let (shown, block) = if is_read {
+        (shown, block)
+    } else {
+        (Shown::Asked, block.relative().child(ask(fence.code.clone(), cx)))
+    };
     // What is in a box that scrolls by itself moves nothing out of it.
     let laid = if md.picks.is_in_box() {
         &fences.boxed
@@ -331,6 +343,16 @@ pub(in crate::ui) fn render(
     Some(block.into_any_element())
 }
 
+/// Whether the text of a block of code in `blocks` is `code`.
+fn has(blocks: &[Block], code: &str) -> bool {
+    blocks.iter().any(|block| match block {
+        Block::CodeBlock { code: text, .. } => text == code,
+        Block::Quote(blocks) => has(blocks, code),
+        Block::List(list) => list.items.iter().any(|item| has(&item.blocks, code)),
+        _ => false,
+    })
+}
+
 /// The block `fence` that says `drawing`, as that or as its text (`source`), and what is under it.
 fn drawn(
     (detail, cx): Session,
@@ -341,7 +363,10 @@ fn drawn(
     md: &Md,
     path: &Path,
 ) -> (AnyElement, Div) {
-    let can_save = !detail.file_viewing.fences.saving;
+    let fences = &detail.file_viewing.fences;
+    // Nothing is done with the one before it.
+    let can_open = fences.read.contains_key(&fence.code);
+    let can = [can_open, can_open && !fences.saving];
     let body = if source {
         text()
     } else {
@@ -362,7 +387,7 @@ fn drawn(
             .child(unseen(&fence.key, &fence.code, md, path))
             .into_any_element()
     };
-    (body, tools(fence, source, drawing, can_save, md, cx))
+    (body, tools(fence, source, drawing, can, md, cx))
 }
 
 /// What the conversation of `detail` says came of saving a diagram, until that is closed or gives way to something else.
@@ -381,8 +406,14 @@ pub(in crate::ui) fn had_keys(detail: &Detail, window: &Window) -> bool {
         return false;
     };
     // As `Md::code_block` names them.
-    let key = id.strip_prefix("copy-").or_else(|| id.strip_suffix("-code"));
-    key.is_some_and(|key| detail.file_viewing.fences.pictured.borrow().contains(key))
+    let Some(key) = id.strip_prefix("copy-").or_else(|| id.strip_suffix("-code")) else {
+        return false;
+    };
+    let fences = &detail.file_viewing.fences;
+    let drawn_as = fences.drawn_as.borrow();
+    drawn_as
+        .get(key)
+        .is_some_and(|code| matches!(fences.read.get(code), Some(Ok(_))))
 }
 
 /// Keeps what is read of a text where it is as a block above it, or one it is in, is shown another way: drawn before
@@ -456,18 +487,6 @@ fn held(
     .into_any_element()
 }
 
-/// Where the block that was `fence` is `now`, its text being another as the panel's file is read again: in its place,
-/// unless what was there is elsewhere, or what is there was.
-fn written_again<'a>(fence: &Fence, last: &HashMap<Fence, Place>, now: &'a HashMap<Fence, Place>) -> Option<&'a Place> {
-    if !fence.key.starts_with(IN_PANEL) {
-        return None;
-    }
-    let (other, place) = now.iter().find(|(other, _)| other.key == fence.key)?;
-    let is_moved =
-        now.keys().any(|other| other.code == fence.code) || last.keys().any(|fence| fence.code == other.code);
-    (!is_moved).then_some(place)
-}
-
 /// `view` is from where to where `scroll` showed it, and `glide` what the text glides by at `time`. Whether it goes on to
 /// another place.
 fn keep_in_place(
@@ -481,10 +500,8 @@ fn keep_in_place(
 ) -> bool {
     let changed: Vec<(&Place, &Place)> = last
         .iter()
-        .filter_map(|(fence, before)| match now.get(fence) {
-            Some(place) => (before.shown != place.shown).then_some((before, place)),
-            None => Some((before, written_again(fence, last, now)?)),
-        })
+        .filter_map(|(fence, last)| Some((last, now.get(fence)?)))
+        .filter(|(last, now)| last.shown != now.shown)
         .collect();
     if at_end && changed.iter().any(|(last, _)| last.shown == Shown::Asked) {
         scroll.scroll_to_bottom();
@@ -497,8 +514,14 @@ fn keep_in_place(
         above.max_by_key(|(last, _)| last.bottom)
     };
     if let Some((last, now)) = above(view_top - offset.y) {
-        // Of one that went on under what is seen, its end is seen instead.
-        offset.y = (last.bottom + offset.y).min(view_bottom) - now.bottom;
+        let end = last.bottom + offset.y;
+        // Of one that went on under what is seen, its end is seen instead, unless its text is still there, under why.
+        let end = if now.shown == Shown::Failed {
+            end
+        } else {
+            end.min(view_bottom)
+        };
+        offset.y = end - now.bottom;
         scroll.set_offset(offset);
     }
     if !changed.is_empty()
@@ -545,9 +568,16 @@ fn ask(code: SharedString, cx: &Context<Root>) -> impl IntoElement + use<> {
     .size_0()
 }
 
-/// Under the diagram: how it is shown, and what can be done with it. One waiting for where another is saved
-/// (`can_save`) does nothing more and keeps the keys.
-fn tools(fence: &Fence, source: bool, drawing: &Arc<Drawing>, can_save: bool, md: &Md, cx: &Context<Root>) -> Div {
+/// Under the diagram: how it is shown, and what can be done with it. One it cannot be opened or saved by for now (`can`),
+/// as while another is saved, does nothing more and keeps the keys.
+fn tools(
+    fence: &Fence,
+    source: bool,
+    drawing: &Arc<Drawing>,
+    [can_open, can_save]: [bool; 2],
+    md: &Md,
+    cx: &Context<Root>,
+) -> Div {
     let key = &fence.key;
     let colors = [FOREGROUND(), quiet(), HIGHLIGHT(), line()];
     let toggle = view_toggle(
@@ -573,7 +603,13 @@ fn tools(fence: &Fence, source: bool, drawing: &Arc<Drawing>, can_save: bool, md
             .child(icon(mark, 14., quiet()))
             .child(label)
     };
-    let large = button("diagram-large", "ウィンドウ全体で見る", "maximize", "大きく見る", true);
+    let large = button(
+        "diagram-large",
+        "ウィンドウ全体で見る",
+        "maximize",
+        "大きく見る",
+        can_open,
+    );
     let save = button(
         "diagram-save",
         "図を PNG の画像で、この端末に保存する",
@@ -593,13 +629,17 @@ fn tools(fence: &Fence, source: bool, drawing: &Arc<Drawing>, can_save: bool, md
         .child(toggle)
         .child(
             pressed(large, format!("diagram-large-{key}"), md, cx, move |root, cx| {
-                root.open_diagram(opened.clone(), NAME.into(), cx);
+                if can_open {
+                    root.open_diagram(opened.clone(), NAME.into(), cx);
+                }
             })
             .button_outline(),
         )
         .child(
             pressed(save, format!("diagram-save-{key}"), md, cx, move |root, cx| {
-                root.save_fence(&of, saved.clone(), cx);
+                if can_save {
+                    root.save_fence(&of, saved.clone(), cx);
+                }
             })
             .button_outline(),
         )
@@ -642,6 +682,35 @@ impl Root {
         fences.reading.retain(|(text, _)| *text != code);
         fences.read.insert(code, read);
         self.fences_changed(cx);
+    }
+
+    /// The panel shows another file: what its blocks were is of no use to the next one's.
+    pub(in crate::ui) fn panel_fences_left(&mut self) {
+        if let Some(detail) = self.detail_mut() {
+            let fences = &mut detail.file_viewing.fences;
+            fences.drawn_as.get_mut().retain(|key, _| !key.starts_with(IN_PANEL));
+            fences.before.clear();
+        }
+    }
+
+    /// The panel has read its file again.
+    pub(in crate::ui) fn panel_fences_read(&mut self) {
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        let drawn_as = detail.file_viewing.fences.drawn_as.get_mut();
+        let mut before: HashMap<_, _> = drawn_as.extract_if(|key, _| key.starts_with(IN_PANEL)).collect();
+        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
+        if !before.is_empty()
+            && let (Some(shown), Some(text)) = (&self.files.shown, text)
+        {
+            // One still in it went elsewhere, and what is where it was is another.
+            let blocks = shown.markdown(text);
+            before.retain(|_, code| !has(blocks, code));
+        }
+        if let Some(detail) = self.detail_mut() {
+            detail.file_viewing.fences.before = before;
+        }
     }
 
     fn show_fence(&mut self, fence: &Fence, source: bool, cx: &mut Context<Self>) {
