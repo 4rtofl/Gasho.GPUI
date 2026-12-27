@@ -21,7 +21,7 @@ use gpui::{
 use super::super::anim::{GroupHoverExt, HoverColorsExt};
 use super::super::dock_panel::panel_button;
 use super::super::files_panel::{LINE_HEIGHT, TEXT_SIZE};
-use super::super::focus_ring::{FocusRingExt, key_pressed_last};
+use super::super::focus_ring::{FocusRingExt, focus_visible, watch_pointer};
 use super::super::fonts::{mono_text, sans};
 use super::super::icons::icon;
 use super::super::input::{InputEvent, TextInput};
@@ -542,7 +542,7 @@ impl JsonPane {
         let stop = current.then(|| stops.stop(ROW, cx));
         // Those the mouse gave it leave the end of the row to be read, and Tab still goes on to what copies it.
         let keyed = self.part_with_keys(window, cx).filter(|_| current);
-        let by_mouse = keyed.is_some() && !key_pressed_last(cx);
+        let by_mouse = keyed.is_some_and(|part| !focus_visible(&stops.get(part, cx), window, cx));
         let found = self.found_value() == Some(value);
         let holds = tree.holds(value);
         let open = holds && self.open[value];
@@ -747,8 +747,8 @@ impl Render for JsonPane {
         }
         // Tab brings the keys to the row wherever the tree was scrolled to. The mouse leaves the row it presses there.
         let had_keys = std::mem::replace(&mut self.had_keys, has_keys);
-        let came = has_keys.is_some() && has_keys != had_keys;
-        if let Some(row) = row.filter(|_| came && key_pressed_last(cx)) {
+        let by_key = has_keys.is_some_and(|part| focus_visible(&self.place.stops.get(part, cx), window, cx));
+        if let Some(row) = row.filter(|_| by_key && has_keys != had_keys) {
             self.reveal(row);
         }
         if let Some(row) = self.showing.take() {
@@ -764,7 +764,8 @@ impl Render for JsonPane {
             }
             this.render_rows(rows, window, cx)
         });
-        div()
+        // The panel over the conversation keeps the mouse from the window's own.
+        watch_pointer(div())
             .debug_selector(|| "json-tree".into())
             .flex_initial()
             .min_h_0()
