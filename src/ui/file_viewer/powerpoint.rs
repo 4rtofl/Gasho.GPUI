@@ -35,12 +35,14 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use oxml_layout::{LayoutResult, PositionedElement};
+use roxmltree::{Document, Node};
 use rpptx::{OpcPackage, Presentation};
 use rpptx_layout::ResolvedSlide;
 
 use self::paints::Paints;
 use self::pictures::Pictures;
 use self::texts::Texts;
+use self::xml::{A, at, is};
 use super::super::fonts::GEN_INTERFACE_JP_FILES;
 use super::office::LAST_RESORT;
 use super::pdf::LOCKED;
@@ -333,7 +335,7 @@ struct Named {
     of_scripts: BTreeMap<String, String>,
     /// The languages of the text on its slides.
     languages: BTreeSet<String>,
-    /// What that text, and that of what the slides have of other files, is written with.
+    /// What that text, and that of what the slides have of other files and are made after, is written with.
     characters: BTreeSet<char>,
 }
 
@@ -343,34 +345,43 @@ impl Named {
         // In their order: the first theme is that of the slides, before those of the notes and of the handouts.
         let parts: BTreeMap<_, _> = parts.iter().filter(|(part, _)| part.ends_with(".xml")).collect();
         for (part, xml) in parts {
+            let xml = std::str::from_utf8(xml).ok();
+            let Some(document) = xml.and_then(|xml| Document::parse(xml).ok()) else {
+                continue;
+            };
             // Of the two fonts a theme has for a script, the last one is kept, that of the body.
             let mut of_scripts = BTreeMap::new();
-            let is_drawn = ["/slides/", "/charts/", "/diagrams/"]
-                .iter()
-                .any(|its| part.contains(its));
-            for tag in String::from_utf8_lossy(xml).split('<') {
-                if let Some(font) = attribute(tag, " typeface=\"") {
-                    if let Some(script) = attribute(tag, " script=\"") {
+            let is_in = |folders: &[&str]| folders.iter().any(|its| part.contains(its));
+            let is_on_slide = is_in(&["/slides/", "/charts/", "/diagrams/"]);
+            let is_drawn = is_on_slide || is_in(&["/slideLayouts/", "/slideMasters/"]);
+            for node in document.descendants().filter(Node::is_element) {
+                if let Some(font) = node.attribute("typeface") {
+                    if let Some(script) = node.attribute("script") {
                         of_scripts.insert(script.to_owned(), font.to_owned());
                     } else {
                         named.fonts.insert(font.into());
                     }
                 }
                 if part.contains("/slides/")
-                    && let Some(language) = attribute(tag, " lang=\"")
+                    && let Some(language) = node.attribute("lang")
                 {
                     named.languages.insert(language.into());
                 }
                 // A text may have its bullets from what the slide is made after.
-                if tag.starts_with("a:buChar ")
-                    && let Some(bullet) = attribute(tag, " char=\"")
+                if is(node, "buChar")
+                    && let Some(bullet) = node.attribute("char")
                 {
                     named.characters.extend(bullet.chars());
                 }
+                // What is in the places of that is on no slide.
+                let is_of_place = || {
+                    let mut around = node.ancestors();
+                    around.any(|its| at(its, &["nvSpPr", "nvPr", "ph"]).is_some())
+                };
                 // A run of a text, or what a chart has of its table.
                 if is_drawn
-                    && (tag.starts_with("a:t>") || tag.starts_with("c:v>"))
-                    && let Some((_, said)) = tag.split_once('>')
+                    && (is(node, "t") && node.tag_name().namespace() == Some(A) || is(node, "v"))
+                    && (is_on_slide || !is_of_place())
                 {
                     let is_seen = |character: &char| {
                         // The places where a line may end, too, and what joins the ones beside it.
@@ -378,6 +389,7 @@ impl Named {
                         let is_unseen = is_joint || character.is_control() || office::is_unseen(*character);
                         !character.is_whitespace() && !is_unseen
                     };
+                    let said = node.text().unwrap_or_default();
                     named.characters.extend(said.chars().filter(is_seen));
                 }
             }
@@ -387,9 +399,4 @@ impl Named {
         }
         named
     }
-}
-
-/// What follows `start`, the name of an attribute as far as its quote, in `tag`.
-fn attribute<'a>(tag: &'a str, start: &str) -> Option<&'a str> {
-    tag.split_once(start)?.1.split('"').next()
 }

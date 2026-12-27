@@ -73,8 +73,9 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
         });
     }
     for part in &slides {
-        if text(package, part).is_some_and(|xml| letters::has_one(&xml)) {
-            edit(package, part, |_, _, document| letters::plain(document));
+        // Some apps have each by its number.
+        if text(package, part).is_some_and(|xml| xml.contains("&#") || letters::has_one(&xml)) {
+            edit(package, part, |_, xml, document| letters::plain(xml, document));
         }
     }
     // A text may have its style from what its part is made after, from the closest to it on, and then from the deck. Many
@@ -100,6 +101,7 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
             edit(package, part, |package, xml, document| {
                 looks(package, part, xml, document, &styles)
             });
+            edit(package, part, |_, xml, document| shapes::in_groups(xml, document));
             edit(package, part, |_, _, document| {
                 let texts = document.descendants().filter(|node| is(*node, "t"));
                 let texts = texts.filter_map(|its| its.first_child().filter(Node::is_text));

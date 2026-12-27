@@ -19,7 +19,8 @@ use super::colors::Colors;
 use super::drawings;
 use super::numbers::written;
 use super::xml::{
-    R, at, brought, called, child, children, copied, escaped, in_place_of, is, is_on, is_set, number, one_of, text, val,
+    R, at, brought, called, child, children, copied, escaped, in_place_of, is, is_on, is_set, number, one_of, scale_of,
+    text, val,
 };
 
 const NOT_DRAWN: &str = "このグラフは表示できません。";
@@ -72,7 +73,8 @@ pub(super) fn shapes(package: &mut OpcPackage, part: &str, frame: Node, last: &m
     let xml = text(package, &chart)?;
     let document = Document::parse(&xml).ok()?;
     let size = at(frame, &["xfrm", "ext"])?;
-    let size = [number(size, "cx")?, number(size, "cy")?].map(|side| side / EMU);
+    let scale = scale_of(frame);
+    let size = [number(size, "cx")? * scale[0], number(size, "cy")? * scale[1]].map(|side| side / EMU);
     // rpptx draws none of one as small, and nothing can be read on it.
     if size.iter().any(|side| *side < 20.) {
         return None;
@@ -103,7 +105,7 @@ pub(super) fn shapes(package: &mut OpcPackage, part: &str, frame: Node, last: &m
     if let Some(colors) = Colors::of_chart(package, part, &chart, document.root_element()) {
         canvas.shapes = colors.told_in(&canvas.shapes);
     }
-    in_place_of(frame, &canvas.shapes)
+    in_place_of(frame, scale, &canvas.shapes)
 }
 
 /// What is along a chart at one place, and what is over that and those beside it: 「Q1」 of 「2026年」.

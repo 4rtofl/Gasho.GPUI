@@ -1540,7 +1540,8 @@ const BROAD_COVERAGE_FAMILIES: &[&str] = &[
     // The caller's fonts: the one a theme that names none for East Asian text
     // asks for, which is for the language of the document, and the one for what
     // others lack. The lines of the bundled Noto Sans Arabic are twice as high,
-    // and it has some punctuation too.
+    // and it has some punctuation too. 「DejaVu Sans」 is not here: it has some
+    // of the emoji, for which the caller has a font.
     "",
     "Arial Unicode MS",
     // Deterministic complex-script fallbacks bundled by this crate
@@ -1575,8 +1576,6 @@ const BROAD_COVERAGE_FAMILIES: &[&str] = &[
     "MS Gothic",
     "Meiryo",
     "Malgun Gothic",
-    // Wide-coverage generalists
-    "DejaVu Sans",
 ];
 
 /// Whether `ch` is drawn as nothing by any font, one that lacks it included: it

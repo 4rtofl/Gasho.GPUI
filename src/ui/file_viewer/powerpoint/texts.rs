@@ -16,8 +16,8 @@ use roxmltree::{Document, Node};
 use rpptx_layout::{ParagraphAlignment, ResolvedContent, ResolvedGeometry, ResolvedShape, ResolvedTextBody};
 
 use super::rewrites::of_place;
-use super::shapes::{of_text, paints};
-use super::xml::{Edits, at, child, escaped, is, is_on, number, prefix, set, written_in};
+use super::shapes::of_text;
+use super::xml::{Edits, at, child, escaped, is, is_on, number, prefix, scale_of, set, written_in};
 
 /// How the language of a text that is one of [`Texts`] ends, before which of them it is.
 const TEXT: &str = "-x-text-";
@@ -267,29 +267,10 @@ fn of_body<'a>(told: &impl Fn(&str) -> Option<&'a str>, name: &str, or: f64) -> 
 /// How wide and how high the first of `shapes` is, which may have that from the others, the places it is in, once rpptx has
 /// it as large as its group does.
 fn size_of(shapes: &[Node]) -> Option<[f64; 2]> {
-    let size = |place: Node, name: &str| {
-        let its = child(place, name)?;
-        Some([number(its, "cx")?, number(its, "cy")?])
-    };
-    let mut places = shapes.iter().filter_map(|its| at(*its, &["spPr", "xfrm"]));
-    let [mut width, mut height] = places.find_map(|its| size(its, "ext"))?;
-    // It lays the text of one that nothing else is drawn of out as large as it is in its group, and then has all of it as
-    // large as the group makes it.
-    let has_shadow = at(shapes[0], &["spPr", "effectLst", "outerShdw"]).is_some();
-    let is_alone = !has_shadow && !paints(shapes[0]).contains(&true);
-    let groups = shapes[0].ancestors().filter(|its| is(*its, "grpSp") && !is_alone);
-    for group in groups {
-        let place = at(group, &["grpSpPr", "xfrm"]);
-        let sizes = place.and_then(|its| size(its, "ext").zip(size(its, "chExt")));
-        if let Some(([across, down], [of_width, of_height])) = sizes
-            && of_width > 0.
-            && of_height > 0.
-        {
-            width *= across / of_width;
-            height *= down / of_height;
-        }
-    }
-    Some([width, height])
+    let mut places = shapes.iter().filter_map(|its| at(*its, &["spPr", "xfrm", "ext"]));
+    let [width, height] = places.find_map(|its| Some([number(its, "cx")?, number(its, "cy")?]))?;
+    let [across, down] = scale_of(shapes[0]);
+    Some([width * across, height * down])
 }
 
 impl Columns {

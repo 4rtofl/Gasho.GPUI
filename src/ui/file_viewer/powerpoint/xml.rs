@@ -183,16 +183,32 @@ pub(super) fn alone(made: &str) -> String {
 /// What the element around something [`copied`] has.
 pub(super) const NAMESPACES: &str = r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
 
-/// `shapes`, placed from the top left of `frame`, as a group in the place of it.
-pub(super) fn in_place_of(frame: Node, shapes: &str) -> Option<String> {
+/// How many times as wide, and as high, as `node` says it is the groups that it is in make it.
+pub(super) fn scale_of(node: Node) -> [f64; 2] {
+    let mut scale = [1.; 2];
+    for group in node.ancestors().filter(|its| is(*its, "grpSp")) {
+        let size = |name: &str| at(group, &["grpSpPr", "xfrm", name]);
+        if let Some((made, inside)) = size("ext").zip(size("chExt")) {
+            for (scale, side) in scale.iter_mut().zip(["cx", "cy"]) {
+                let sides = number(made, side).zip(number(inside, side));
+                *scale *= sides.filter(|(_, its)| *its > 0.).map_or(1., |(made, its)| made / its);
+            }
+        }
+    }
+    scale
+}
+
+/// `shapes`, placed from the top left of `frame`, as a group in the place of it. They are told in a size that is `scale` times
+/// the one that `frame` says it has.
+pub(super) fn in_place_of(frame: Node, scale: [f64; 2], shapes: &str) -> Option<String> {
     let place = child(frame, "xfrm")?;
     let size = child(place, "ext")?;
-    let [width, height] = [size.attribute("cx")?, size.attribute("cy")?];
+    let [width, height] = [number(size, "cx")? * scale[0], number(size, "cy")? * scale[1]];
     let its_own = |id: &str| id.to_owned();
     let [name, from, size] =
         [at(frame, &["nvGraphicFramePr", "cNvPr"])?, child(place, "off")?, size].map(|node| copied(node, &its_own));
     Some(format!(
-        r#"<p:grpSp {NAMESPACES}><p:nvGrpSpPr>{name}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>{from}{size}<a:chOff x="0" y="0"/><a:chExt cx="{width}" cy="{height}"/></a:xfrm></p:grpSpPr>{shapes}</p:grpSp>"#
+        r#"<p:grpSp {NAMESPACES}><p:nvGrpSpPr>{name}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>{from}{size}<a:chOff x="0" y="0"/><a:chExt cx="{width:.0}" cy="{height:.0}"/></a:xfrm></p:grpSpPr>{shapes}</p:grpSp>"#
     ))
 }
 

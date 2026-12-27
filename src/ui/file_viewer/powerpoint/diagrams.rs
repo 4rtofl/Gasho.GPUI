@@ -56,5 +56,5 @@ pub(super) fn shapes(package: &mut OpcPackage, part: &str, frame: Node, last: &m
             copied(said, &id)
         );
     }
-    in_place_of(frame, &shapes)
+    in_place_of(frame, [1.; 2], &shapes)
 }

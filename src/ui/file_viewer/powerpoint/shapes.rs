@@ -4,7 +4,8 @@
 
 //! The shapes that rpptx does not draw as a slide has them (`rewrites.rs`): those whose looks are told where their layout has
 //! a place for them, those with parts that have a fill or a line alone, those with nothing to draw, pictures with a fill
-//! behind them, the ends of lines, dashes with round ends, and what goes around itself.
+//! behind them, texts alone in a group of another size, the ends of lines, dashes with round ends, and what goes around
+//! itself.
 
 use std::fmt::Write;
 
@@ -16,8 +17,8 @@ use rpptx_layout::{ResolvedGeometry, ResolvedLineEnd, ResolvedLineEndKind, Resol
 
 use super::rewrites::of_place;
 use super::xml::{
-    Edits, NAMESPACES, alone, at, brought, child, children, copied, fill_in, has_text, is, is_on, last_id, number,
-    one_of, written_in,
+    A, Edits, NAMESPACES, alone, at, brought, child, children, copied, fill_in, has_text, is, is_on, last_id, number,
+    one_of, scale_of, written_in,
 };
 
 /// What a shape may have of its looks, in their order: its form, its fill, its line and its shadow.
@@ -94,7 +95,7 @@ pub(super) fn in_places(
 }
 
 /// Whether `shape` has a fill, and whether it has a line.
-pub(super) fn paints(shape: Node) -> [bool; 2] {
+fn paints(shape: Node) -> [bool; 2] {
     let properties = child(shape, "spPr");
     let line = properties.and_then(|its| child(its, "ln"));
     [(properties, "fillRef"), (line, "lnRef")].map(|(its, of_style)| match its.and_then(fill_in) {
@@ -103,6 +104,27 @@ pub(super) fn paints(shape: Node) -> [bool; 2] {
             .and_then(|its| number(its, "idx"))
             .is_some_and(|its| its > 0.),
     })
+}
+
+/// A fill that is not seen, for each shape of `document`, of `xml`, that has a text and nothing else to draw, in a group that
+/// is not as large as what is in it. rpptx would have the text of one without any larger or smaller by as much.
+pub(super) fn in_groups(xml: &str, document: &Document) -> Edits {
+    let is_scaled = |shape: Node| scale_of(shape).iter().any(|its| (its - 1.).abs() > 1e-4);
+    let shapes = document.descendants().filter(|its| is(*its, "sp") && has_text(*its));
+    let shapes = shapes.filter(|its| !paints(*its).contains(&true) && is_scaled(*its));
+    shapes
+        .filter_map(|shape| {
+            let properties = child(shape, "spPr")?;
+            let fill = format!(
+                r#"<a:solidFill xmlns:a="{A}"><a:srgbClr val="FFFFFF"><a:alpha val="0"/></a:srgbClr></a:solidFill>"#
+            );
+            if let Some(none) = fill_in(properties) {
+                return Some((none.range(), fill));
+            }
+            let is_before = |name: &str| name == "xfrm" || LOOKS[0].contains(&name);
+            written_in(xml, properties, &fill, |name| !is_before(name))
+        })
+        .collect()
 }
 
 /// How a part of a shape is drawn: by how many hundredths its fill is lighter than that of the shape, if it has one, and
