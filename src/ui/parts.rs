@@ -313,6 +313,11 @@ impl Parts {
             .into_any_element()
     }
 
+    /// What lies over the whole window drawn again, and not [`Root`], as what it alone shows changes.
+    pub(super) fn redraw_overlays(&self, cx: &mut App) {
+        self.overlays.update(cx, |_, cx| cx.notify());
+    }
+
     /// The panel beside the conversation drawn again, as a change it does not hear of shows in it.
     #[cfg(all(test, target_os = "linux"))]
     pub(super) fn redraw_dock(&self, cx: &mut App) {
@@ -880,6 +885,7 @@ impl Root {
                 Route::Devices => Some(self.devices.clone().into()),
                 Route::Automations => Some(self.automations.clone().into()),
                 Route::Plugins => Some(self.plugins.clone().into()),
+                Route::Accounts => Some(self.accounts.clone().into()),
                 _ => None,
             },
             _ => None,
@@ -1020,12 +1026,13 @@ fn draw_overlays(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -
     // The palette and the dialog of a plugin's view come over the Viewer, and what is in them says its tooltips.
     let under_none = root.palette.is_none() && !super::trial::plugin_dialog_open(root);
     super::tooltip::cover(file_viewer_drawn && under_none, cx);
+    let accounts = root.accounts_page(cx);
     div()
         .relative()
         .size_full()
         .children(viewer)
-        .when(root.accounts.open, |b| {
-            b.child(accounts::render(root, live, window, cx))
+        .when(accounts.open, |b| {
+            b.child(accounts::render(root, live, accounts, window, cx))
         })
         .children(super::trial::settings_modal(root, live, cx))
         .into_any_element()
@@ -2798,7 +2805,7 @@ mod tests {
         let (over_overlays, overlays) = root.read_with(cx, |root, _| {
             (root.parts.over_overlays.clone(), root.parts.overlays.entity_id())
         });
-        change(&root, cx, |root| {
+        root.update(cx, |root, cx| {
             let Screen::Connected(live) = &mut root.screen else {
                 unreachable!()
             };
@@ -2814,13 +2821,17 @@ mod tests {
                 .unwrap(),
             ]
             .into();
-            root.accounts.sync(&live.machines.list, false);
-            root.accounts.open = true;
+            let list = live.machines.list.clone();
+            root.change_accounts(cx, |accounts| {
+                accounts.sync(&list, false);
+                accounts.open = true;
+            });
+            cx.notify();
         });
         assert_eq!(drew(&over_overlays, cx), 1, "「ログインが終わるのを待っています…」");
         a_frame_draws_only(&over_overlays, overlays, &root, cx);
 
-        change(&root, cx, |root| root.accounts.open = false);
+        root.update(cx, |root, cx| root.close_accounts(cx));
         assert_eq!(drew(&over_overlays, cx), 0, "closed, nothing moves");
     }
 

@@ -2582,16 +2582,8 @@ const FORK_NAME: usize = 17;
 pub(crate) const SESSION_NAME: usize = 18;
 /// The one box of the clone palette: the repository, the place, then the name.
 const CLONE_QUERY: usize = 19;
-/// The code a login shows, pasted in the dialog that adds an account (unified-accounts).
-const ACCOUNT_CODE: usize = 20;
-/// An API connection's name, URL, model, context and key, in the dialog that registers it (unified-accounts).
-const API_NAME: usize = 21;
-const API_URL: usize = 22;
-const API_MODEL: usize = 23;
-const API_TOKENS: usize = 24;
-const API_KEY: usize = 25;
 /// A Reaction's name, in the dialog that makes it and changes it (4rtofl/Gasho.Epic#823).
-pub(crate) const REACTION_NAME: usize = 26;
+pub(crate) const REACTION_NAME: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SidePanel {
@@ -2626,9 +2618,8 @@ pub struct Root {
     /// The fields, by [`URL`], [`NAME`], [`INPUT`], [`FOLDER`], [`LAUNCH_NAME`], [`RENAME`], [`PALETTE`],
     /// [`FOLDER_NAME`], [`CLONE_REPO`], [`CLONE_AS`], [`WORKTREE_NAME`], [`HEADING_NEW`],
     /// [`HEADING_TITLE`], [`NAMES_SEARCH`], [`NAMES_REPLACE`], [`PAGE_QUERY`], [`SETTINGS_QUERY`],
-    /// [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`], [`ACCOUNT_CODE`], [`API_NAME`], [`API_URL`], [`API_MODEL`],
-    /// [`API_TOKENS`], [`API_KEY`] and [`REACTION_NAME`].
-    inputs: [Entity<TextInput>; 27],
+    /// [`FORK_NAME`], [`SESSION_NAME`], [`CLONE_QUERY`] and [`REACTION_NAME`].
+    inputs: [Entity<TextInput>; 21],
     /// The boxes of the registration code ([`CODE_GROUPS`]); the tests' roots have none unless they make it.
     code: Option<Entity<OTPInput>>,
     /// The fields of [`LAUNCH_FIELDS`] not in [`Self::inputs`] now: the home's form's while a dialog is open over it,
@@ -2773,7 +2764,7 @@ pub struct Root {
     #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
     pressed_notification: Option<String>,
     settings: settings::Settings,
-    accounts: accounts::Accounts,
+    accounts: Entity<accounts::AccountsView>,
     automations: Entity<automations::AutomationsView>,
     reactions: reactions::Reactions,
     chat_text_size: u16,
@@ -2883,21 +2874,6 @@ impl Root {
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
-            cx.new(|cx| TextInput::new(false, "", Placeholder::Text("app-login-code"), cx).small_code()),
-            cx.new(|cx| {
-                TextInput::new(false, "", Placeholder::Text("app-api-name"), cx)
-                    .form()
-                    .max_len(gasho_gpui::api_account::MAX_NAME)
-            }),
-            cx.new(dialogs::account_add::api_url_field),
-            cx.new(|cx| {
-                TextInput::new(false, "", "qwen3-coder-480b", cx)
-                    .form()
-                    .mono()
-                    .max_len(gasho_gpui::api_account::MAX_MODEL)
-            }),
-            cx.new(|cx| TextInput::new(false, "", "200000", cx).form().mono()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono().right_room(36.)),
             cx.new(|cx| {
                 TextInput::new(false, "", Placeholder::Text("app-reaction-name"), cx)
                     .form()
@@ -2931,6 +2907,17 @@ impl Root {
             let root = cx.weak_entity();
             cx.new(|cx| plugins::PluginsView::new(root, cx))
         };
+        let accounts = {
+            let root = cx.weak_entity();
+            cx.new(|cx| accounts::AccountsView::new(root, cx))
+        };
+        for field in dialogs::AddField::ALL {
+            let input = accounts.read(cx).add[field].clone();
+            cx.subscribe_in(&input, window, move |this, _, event, window, cx| {
+                this.account_add_event(field, event, window, cx)
+            })
+            .detach();
+        }
         let device_name = devices.read(cx).name.clone();
         cx.subscribe_in(&device_name, window, |this, _, event, window, cx| {
             this.device_name_event(event, window, cx)
@@ -3053,7 +3040,7 @@ impl Root {
             #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
             pressed_notification: None,
             settings,
-            accounts: accounts::Accounts::default(),
+            accounts,
             automations,
             reactions,
             chat_text_size,
@@ -3291,7 +3278,7 @@ impl Root {
         };
         self.panel_connection_lost(cx);
         self.settings.connection_lost();
-        self.accounts.connection_lost();
+        self.change_accounts(cx, accounts::Accounts::connection_lost);
         self.automations
             .update(cx, |automations, _| automations.page.connection_lost());
         self.reactions_connection_lost();
@@ -3306,7 +3293,7 @@ impl Root {
                 this.panel_file_logout(cx);
                 this.devices_reset(cx);
                 this.plugins_reset(cx);
-                this.accounts = accounts::Accounts::default();
+                this.accounts.update(cx, accounts::AccountsView::reset);
                 this.screen = Screen::Pair;
             }
             Err(e) => {
@@ -3331,7 +3318,7 @@ impl Root {
         self.devices_reset(cx);
         self.plugins_reset(cx);
         self.settings.reset();
-        self.accounts = accounts::Accounts::default();
+        self.accounts.update(cx, accounts::AccountsView::reset);
         self.message = None;
         self.screen = Screen::Connected(Box::new(Live {
             connected,
@@ -3570,7 +3557,7 @@ impl Root {
                 self.devices.update(cx, |devices, _| devices.page.connection_lost());
                 self.change_plugins(cx, plugins::Plugins::connection_lost);
                 self.settings.connection_lost();
-                self.accounts.connection_lost();
+                self.change_accounts(cx, accounts::Accounts::connection_lost);
                 self.automations
                     .update(cx, |automations, _| automations.page.connection_lost());
                 self.reactions_connection_lost();
@@ -3662,13 +3649,18 @@ impl Root {
                 }
                 if machines_changed {
                     let unified = gasho_gpui::trial::UNIFIED_ACCOUNTS;
-                    self.accounts.sync(&live.machines.list, unified);
-                    if let Some(dialogs::Dialog::AccountAdd(d)) = &mut live.dialog {
+                    self.accounts
+                        .update(cx, |accounts, _| accounts.page.sync(&live.machines.list, unified));
+                    if let Some(dialogs::Dialog::AccountAdd(d, _)) = &mut live.dialog {
                         d.sync(&live.machines.list);
                     }
                 }
                 // The accounts open read their usage again as they change.
-                if machines_changed && self.accounts.usage_to_read(&live.machines) {
+                if machines_changed
+                    && self
+                        .accounts
+                        .update(cx, |accounts, _| accounts.page.usage_to_read(&live.machines))
+                {
                     live.read_account_usage(None);
                 }
                 if machines_changed {
@@ -3680,7 +3672,9 @@ impl Root {
                     result,
                 }) = &message
                 {
-                    self.accounts.result(&live.machines.list, machine, request_id, result);
+                    self.accounts.update(cx, |accounts, _| {
+                        accounts.page.result(&live.machines.list, machine, request_id, result);
+                    });
                     self.automations.update(cx, |automations, _| {
                         automations.page.result(machine, request_id, result);
                     });
@@ -3904,7 +3898,7 @@ impl Root {
                 self.panel_file_logout(cx);
                 self.devices_reset(cx);
                 self.plugins_reset(cx);
-                self.accounts = accounts::Accounts::default();
+                self.accounts.update(cx, accounts::AccountsView::reset);
                 self.screen = Screen::Pair;
             }
             ws::Event::Protocol(mismatch) => live.protocol = mismatch,
@@ -4079,18 +4073,6 @@ impl Root {
             InputEvent::Edited if index == REACTION_NAME => self.reaction_name_edited(cx),
             InputEvent::Edited if matches!(index, NAMES_SEARCH | NAMES_REPLACE) => self.names_edited(cx),
             InputEvent::Edited if matches!(index, PAGE_QUERY | SETTINGS_QUERY) => cx.notify(),
-            // A code typed: the page was gone to (gasho-web's `setOpened(true)`).
-            InputEvent::Edited if index == ACCOUNT_CODE => self.account_add_opened(cx),
-            // The context takes digits alone (`replace(/\D/g, "")`).
-            InputEvent::Edited if index == API_TOKENS => {
-                let text = self.value(API_TOKENS, cx);
-                if text.chars().any(|c| !c.is_ascii_digit()) {
-                    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
-                    self.set_value(API_TOKENS, &digits, cx);
-                }
-                cx.notify();
-            }
-            InputEvent::Edited if matches!(index, API_NAME | API_URL | API_MODEL | API_KEY) => cx.notify(),
             // A folder typed anew: Claude Code's question for the one before goes (gasho-web's `setTrustAsk(undefined)`).
             InputEvent::Edited if index == FOLDER => self.folder_typed(cx),
             InputEvent::Edited => {}
@@ -4171,8 +4153,6 @@ impl Root {
                 CLONE_REPO | CLONE_AS => self.clone_in_launcher(cx),
                 WORKTREE_NAME => self.save_worktree_name(false, cx),
                 FORK_NAME => self.send_fork(cx),
-                ACCOUNT_CODE => self.send_account_code(cx),
-                API_NAME | API_URL | API_MODEL | API_TOKENS | API_KEY => self.send_api_account(cx),
                 SESSION_NAME => self.save_session_name(cx),
                 REACTION_NAME => self.send_reaction_dialog(cx),
                 NAMES_SEARCH | NAMES_REPLACE => self.rename_worktrees(cx),
@@ -5702,7 +5682,7 @@ impl Root {
             || !modifiers.secondary(cx)
             || modifiers.alt
             || modifiers.shift
-            || self.keys_owned()
+            || self.keys_owned(cx)
             || self.terminal_focused(window)
         {
             return;
@@ -6081,7 +6061,7 @@ impl Render for Root {
             self.sync_reactions(cx);
         }
         // The list beside the アカウント button goes with it as the window narrows: the drawer has none.
-        if self.sidebar.narrow && self.accounts.open {
+        if self.sidebar.narrow && self.accounts_page(cx).open {
             self.close_accounts(cx);
         }
         self.sync_turn_sheet(cx.background_executor().now());
@@ -6091,9 +6071,9 @@ impl Render for Root {
             let conversation = matches!(live.route, Route::Session { .. }) && !self.panel_alone();
             detail.transcript_cache.sweep(conversation);
         }
-        self.sync_accounts_page();
+        self.sync_accounts_page(cx);
         self.top_of_page(cx);
-        self.accounts.prepare_inputs(cx);
+        self.prepare_account_codes(cx);
         if self.palette.is_none() && !self.modal_open() && self.detail_ref().is_none_or(|d| !d.viewing()) {
             self.focus_panel_file_input(window, cx);
         }
@@ -6143,7 +6123,10 @@ impl Render for Root {
             // gasho-web's settings put the keys in none of their fields by themselves: their search box lights as it is
             // clicked or tabbed to, and Esc leaves it.
             let settings = trial::settings_shown(self);
-            let device_name = self.device_name_field().map(|field| field.read(cx).focus_handle(cx));
+            let of_dialog = self
+                .device_name_field()
+                .or_else(|| self.account_add_fields().next().filter(|_| !settings))
+                .map(|field| field.read(cx).focus_handle(cx));
             match visible.first() {
                 // The registration code is the first field of the pairing screen.
                 _ if matches!(self.screen, Screen::Pair) && self.code.is_some() => {
@@ -6156,7 +6139,7 @@ impl Render for Root {
                         code.update(cx, |code, cx| code.focus(window, cx));
                     }
                 }
-                _ if let Some(device_name) = &device_name => window.focus(device_name, cx),
+                _ if let Some(field) = &of_dialog => window.focus(field, cx),
                 Some(&first) if !settings && !(card_takes_keys && first == INPUT) => {
                     window.focus(&self.focus(first, cx), cx)
                 }
@@ -6307,7 +6290,7 @@ impl Render for Root {
             #[cfg(feature = "canary")]
             (Route::Plugin(_), _, _) => trial::plugin_page(self, main_width, window, cx),
             (Route::Settings, _, _) => settings::render(&self.settings_page(live, cx), cx),
-            (Route::Accounts, _, _) => accounts::render_page(self, live, self.sidebar.narrow, cx),
+            (Route::Accounts, _, _) => self.parts.screen(),
             (Route::Home | Route::Session { .. }, _, _) => {
                 home::render_home(live, self, main_width, window, cx).into_any_element()
             }
@@ -6424,17 +6407,20 @@ impl Render for Root {
                     .h_full()
                     .flex_none()
                     .flex()
-                    .map(|b| match traffic_lights::corner() {
-                        // On macOS, the folded sidebar, and its line, begin under the window's three buttons.
-                        Some(corner) => b.flex_col().child(corner).child(
-                            div()
-                                .debug_selector(|| "sidebar-beside".into())
-                                .flex_1()
-                                .min_h_0()
-                                .flex()
-                                .child(sidebar::render(self, live, self.accounts.shown(), cx)),
-                        ),
-                        None => b.child(sidebar::render(self, live, self.accounts.shown(), cx)),
+                    .map(|b| {
+                        let sidebar = sidebar::render(self, live, self.accounts_page(cx).shown(), cx);
+                        match traffic_lights::corner() {
+                            // On macOS, the folded sidebar, and its line, begin under the window's three buttons.
+                            Some(corner) => b.flex_col().child(corner).child(
+                                div()
+                                    .debug_selector(|| "sidebar-beside".into())
+                                    .flex_1()
+                                    .min_h_0()
+                                    .flex()
+                                    .child(sidebar),
+                            ),
+                            None => b.child(sidebar),
+                        }
                     })
                     .when(!self.sidebar.collapsed && !self.sidebar.narrow, |b| {
                         b.child(resize_edge::render(resize_edge::Pane::Sidebar, self, window, cx))
@@ -7211,7 +7197,8 @@ impl Root {
         // Nor is the keyboard of a device used by touch up, until a field of the page is touched.
         if touch::on() {
             let device_name = self.devices.read(cx).name.clone();
-            for input in self.inputs.iter().chain([&device_name]) {
+            let add = self.accounts.read(cx).add.clone();
+            for input in self.inputs.iter().chain([&device_name]).chain(add.iter()) {
                 input.update(cx, |input, _| input.set_touched(false));
             }
         }
@@ -7576,10 +7563,11 @@ impl Root {
         let unobscured = under_none && !settings_over;
         self.form_fields()
             .chain(self.device_name_field())
+            .chain(self.account_add_fields())
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
             .chain(trial::plugin_settings_fields(self).filter(move |_| self.palette.is_none()))
-            .chain(self.accounts.inputs().filter(move |_| unobscured))
+            .chain(self.accounts_page(cx).inputs().filter(move |_| unobscured))
             .chain(unobscured.then(|| self.panel_file_input()).flatten())
             .chain(
                 (unobscured && self.plugins_open())
@@ -7625,28 +7613,28 @@ impl Root {
     /// Whether the keys belong to what is open over the screen (the palette, a dialog, a menu, a popover, the sidebar's
     /// filter, the accounts or the drawer), and are not the screen's shortcuts: gasho-web's `useShortcuts` leaves the
     /// keys pressed in a dialog or a menu to it.
-    fn keys_owned(&self) -> bool {
-        self.own_keys() || trial::plugin_dialog_open(self)
+    fn keys_owned(&self, cx: &App) -> bool {
+        self.own_keys(cx) || trial::plugin_dialog_open(self)
     }
 
     /// [`Self::keys_owned`], by what is not a plugin's: over the dialog of one of its views too.
-    fn own_keys(&self) -> bool {
-        self.modal_open() || self.keys_over_dialogs()
+    fn own_keys(&self, cx: &App) -> bool {
+        self.modal_open() || self.keys_over_dialogs(cx)
     }
 
     /// [`Self::own_keys`], by what is open over a dialog too.
-    fn keys_over_dialogs(&self) -> bool {
-        self.popover.is_some() || self.keys_beside_popover()
+    fn keys_over_dialogs(&self, cx: &App) -> bool {
+        self.popover.is_some() || self.keys_beside_popover(cx)
     }
 
     /// As [`Self::keys_over_dialogs`], by any of them but a popover.
-    fn keys_beside_popover(&self) -> bool {
+    fn keys_beside_popover(&self, cx: &App) -> bool {
         self.palette.is_some()
             || self.menu.is_some()
             || self.sidebar.menu_open()
             || self.reactions.more_open
             || self.sidebar.drawer
-            || self.accounts.open
+            || self.accounts_page(cx).open
     }
 
     /// Whether the field with the focus has what the IME is converting, which takes the keys first.
@@ -7757,7 +7745,7 @@ impl Root {
                 && self.field_in_focus(window, cx).is_none()
                 && trial::viewed_file_key(self, keystroke, window, cx) => {}
             "left" | "right" if viewing => self.step_viewer(reading::step(&keystroke.key), cx),
-            "escape" if self.accounts.open => self.close_accounts(cx),
+            "escape" if self.accounts_page(cx).open => self.close_accounts(cx),
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"
                 if !m.modified()
@@ -7800,14 +7788,14 @@ impl Root {
             "b" if only_secondary && !over_file => self.toggle_sidebar(cx),
             // The palette closes with it as it opened: it is the palette's own key.
             "k" if only_secondary && self.palette.is_some() => self.close_palette(cx),
-            "k" if only_secondary && !self.keys_owned() => self.toggle_palette(window, cx),
+            "k" if only_secondary && !self.keys_owned(cx) => self.toggle_palette(window, cx),
             "w" if remove_session_key(keystroke, APPLE, typing)
-                && !self.keys_owned()
+                && !self.keys_owned(cx)
                 && self.detail_ref().is_none_or(|d| !d.viewing()) =>
             {
                 self.ask_remove_open(cx)
             }
-            "up" | "down" if worktree.is_some() && !over_file && !self.keys_owned() => {
+            "up" | "down" if worktree.is_some() && !over_file && !self.keys_owned(cx) => {
                 self.move_worktree(worktree.unwrap_or_default(), cx)
             }
             // The keys of the row or heading pressed, as gasho-web's, in the drawer too. The keys of the window go back to
@@ -7820,7 +7808,7 @@ impl Root {
                     && self.menu.is_none()
                     && self.popover.is_none()
                     && !self.sidebar.menu_open()
-                    && !self.accounts.open
+                    && !self.accounts_page(cx).open
                     && self.step_sorted(sorting.unwrap_or_default(), cx) => {}
             "up" | "down" if self.palette.is_some() && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
             "escape" if self.sidebar.filter_open => self.toggle_filter(cx),
@@ -7847,8 +7835,9 @@ impl Root {
                     && self.card_key(keystroke.key.as_str(), window, cx) => {}
             // Not in a dialog or a menu over the screen (gasho-web's `overScreen`).
             "left" | "right"
-                if !m.modified() && !self.keys_owned() && self.flip_page(reading::step(&keystroke.key), window, cx) => {
-            }
+                if !m.modified()
+                    && !self.keys_owned(cx)
+                    && self.flip_page(reading::step(&keystroke.key), window, cx) => {}
             "escape" if self.escape_last(in_prompt, cx) => {}
             "s" if only_secondary
                 && !viewing
@@ -10344,12 +10333,6 @@ mod tests {
             cx.new(|cx| TextInput::new(false, "", "", cx).max_chars(dialogs::session_fork::MAX_SESSION_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).max_len(worktree::MAX_NAME)),
             cx.new(|cx| TextInput::new(false, "", "", cx).palette_box()),
-            cx.new(|cx| TextInput::new(false, "", "コード", cx).small_code()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).form()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono()),
-            cx.new(|cx| TextInput::new(false, "", "", cx).form().mono().right_room(36.)),
             cx.new(|cx| TextInput::new(false, "", "", cx).form().max_chars(reactions::MAX_NAME)),
         ];
         let connected = Connected {
@@ -10506,7 +10489,10 @@ mod tests {
             #[cfg(any(target_family = "wasm", all(test, target_os = "linux")))]
             pressed_notification: None,
             settings: settings::Settings::default(),
-            accounts: accounts::Accounts::default(),
+            accounts: {
+                let root = cx.weak_entity();
+                cx.new(|cx| accounts::AccountsView::new(root, cx))
+            },
             automations: {
                 let root = cx.weak_entity();
                 cx.new(|cx| automations::AutomationsView::new(root, cx))

@@ -343,7 +343,7 @@ fn the_dialog_of_a_page_gives_way_while_its_working_server_is_away() {
     let plain = of(&[key("a"), key("d"), row(&[0, 1])]);
     let dialog = json!({"title": "聞く", "wide": false, "children": [], "actions": [1], "onClose": "close"});
     let asks = of(&[key("a"), key("d"), part("ask", "dialog", dialog), row(&[0, 2])]);
-    let owned = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.keys_owned());
+    let owned = |cx: &mut VisualTestContext| root.read_with(cx, |root, cx| root.keys_owned(cx));
 
     // Let go too: one that comes again without that is held down, on Linux.
     let press = |key: &'static str, cx: &mut VisualTestContext| {

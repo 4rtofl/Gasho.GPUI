@@ -74,6 +74,7 @@ mod text_tests;
 use super::accounts::unified::{self, Provider};
 use super::info_tip::{InfoTip, info_tip_at};
 pub use account_add::AccountAdd;
+pub(super) use account_add::{AddField, AddFields};
 use bulk_remove::BulkRemove;
 #[cfg(feature = "canary")]
 pub use plugin_button::{OverDetail, PluginAsks, PluginButtonAsk};
@@ -124,7 +125,7 @@ fn not_removed(name: &str, error: &str) -> String {
 pub enum Dialog {
     Repos(Repos),
     /// Adding an account to a working server (unified-accounts, [`account_add`]): boxed, as it keeps a login's steps.
-    AccountAdd(Box<AccountAdd>),
+    AccountAdd(Box<AccountAdd>, AddFields),
     /// The clone dialog ([`super::clone_palette`]).
     ClonePalette(ClonePalette),
     WorktreeName(WorktreeName),
@@ -379,7 +380,6 @@ impl Dialog {
             Self::Reaction(_) => &[REACTION_NAME],
             Self::WorktreeNames(_) => &[NAMES_SEARCH, NAMES_REPLACE],
             Self::SessionFork(d) if d.notice.is_none() && d.busy.is_none() => &[FORK_NAME],
-            Self::AccountAdd(d) => d.fields(),
             _ => &[],
         }
     }
@@ -392,7 +392,7 @@ impl Dialog {
             Self::WorktreeName(d) => d.busy.is_some(),
             Self::WorktreeNames(d) => !d.busy.is_empty(),
             Self::SessionFork(d) => d.busy.is_some(),
-            Self::AccountAdd(d) => d.busy(),
+            Self::AccountAdd(d, _) => d.busy(),
             Self::WorktreeRemove(d) => d.busy.is_some(),
             Self::BulkRemove(d) => d.busy(),
             Self::EndOutside(d) => d.busy.is_some(),
@@ -456,7 +456,7 @@ impl Dialog {
             Self::RepoUnregister(d) => d.connection_lost(),
             Self::SessionRemove(d) => d.connection_lost(),
             Self::SessionFork(d) => d.connection_lost(),
-            Self::AccountAdd(d) => d.connection_lost(),
+            Self::AccountAdd(d, _) => d.connection_lost(),
             Self::SessionRename(d) => d.connection_lost(),
             Self::Reaction(d) => d.connection_lost(),
             #[cfg(feature = "canary")]
@@ -562,6 +562,8 @@ pub enum Stop {
     RepoField(String),
     /// The new name of a registered device ([`Dialog::DeviceRename`]).
     DeviceName,
+    /// A field of the dialog that adds an account ([`Dialog::AccountAdd`]).
+    AccountAdd(AddField),
 }
 
 /// The focus of the controls of the dialogs Tab goes through, and what scrolls to show the one Tab goes to.
@@ -910,7 +912,7 @@ impl Dialog {
                 stops.push(control(Control::Cancel, d.busy.is_empty()));
                 stops.push(control(Control::Confirm, worktree_names_ready(d, changes, inputs, cx)));
             }
-            Self::AccountAdd(d) => stops.extend(d.stops(matches!(live.link, super::Link::Online), inputs, cx)),
+            Self::AccountAdd(d, fields) => stops.extend(d.stops(matches!(live.link, super::Link::Online), fields, cx)),
             Self::DeviceRename(d, name) => {
                 stops.push((Stop::DeviceName, !d.busy));
                 stops.push(control(Control::Cancel, !d.busy));
@@ -1457,10 +1459,10 @@ pub fn render(
             None,
             cx,
         ),
-        Dialog::AccountAdd(d) => modal(
+        Dialog::AccountAdd(d, fields) => modal(
             "account-add",
             448.,
-            account_add::render(d, inputs, matches!(live.link, super::Link::Online), focus, layer, cx),
+            account_add::render(d, fields, matches!(live.link, super::Link::Online), focus, layer, cx),
             None,
             cx,
         ),
@@ -3491,7 +3493,7 @@ impl Root {
             return;
         };
         match &live.dialog {
-            Some(Dialog::AccountAdd(d)) if !d.busy() => {
+            Some(Dialog::AccountAdd(d, _)) if !d.busy() => {
                 self.account_add_closing(cx);
                 if let Some(live) = self.live_mut() {
                     live.dialog = None;
@@ -3585,7 +3587,7 @@ impl Root {
             .into_iter()
             .filter_map(|(stop, _)| match stop {
                 Stop::Control(control) => Some(control),
-                Stop::Search(_) | Stop::Field(_) | Stop::RepoField(_) | Stop::DeviceName => None,
+                Stop::Search(_) | Stop::Field(_) | Stop::RepoField(_) | Stop::DeviceName | Stop::AccountAdd(_) => None,
             })
             .collect();
         let focus = &mut self.dialog_focus;
@@ -3726,12 +3728,14 @@ impl Root {
                 .map(|field| field.read(cx).focus_handle(cx))
         };
         let device_name = self.devices.read(cx).name.read(cx).focus_handle(cx);
+        let add = self.accounts.read(cx).add.clone();
         let at = stops.iter().position(|(stop, _)| match stop {
             Stop::Field(i) => self.focus(*i, cx).is_focused(window),
             Stop::Control(c) => self.dialog_focus.get(c).is_some_and(|f| f.handle.is_focused(window)),
             Stop::Search(machine) => search(machine).is_some_and(|f| f.is_focused(window)),
             Stop::RepoField(machine) => repo_field(machine).is_some_and(|f| f.is_focused(window)),
             Stop::DeviceName => device_name.is_focused(window),
+            Stop::AccountAdd(field) => add[*field].focus_handle(cx).is_focused(window),
         });
         // The home's form takes Tab only from its own controls: the rest of the home is the page's.
         if at.is_none() && !self.dialog_open() {
@@ -3756,6 +3760,7 @@ impl Root {
                 }
             }
             Some(Stop::DeviceName) => window.focus(&device_name, cx),
+            Some(Stop::AccountAdd(field)) => window.focus(&add[*field].focus_handle(cx), cx),
             None => {}
         }
         true
@@ -4509,7 +4514,7 @@ impl Root {
         };
         match dialog {
             // Answered by [`Root::account_add_result`].
-            Dialog::AccountAdd(_) => return,
+            Dialog::AccountAdd(..) => return,
             Dialog::Repos(d) => {
                 let Some(at) = d.busy.iter().position(|r| r.request_id == request_id) else {
                     return;

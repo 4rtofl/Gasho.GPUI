@@ -89,7 +89,7 @@ impl Root {
         if !matches!(self.screen, Screen::Connected(_)) {
             return;
         }
-        if self.keys_owned()
+        if self.keys_owned(cx)
             || self.detail_ref().is_some_and(|d| d.viewing())
             || (self.terminal_focused(window) && !event.keystroke.modifiers.platform)
             || self.composing_in_focus(window, cx)

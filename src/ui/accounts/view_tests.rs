@@ -14,6 +14,7 @@ use gpui::{
 };
 use serde_json::json;
 
+use super::super::dialogs::AddField;
 use super::super::parts::drawn;
 use super::super::test_hub::ws_hub;
 use super::super::tests::connect_for_test;
@@ -22,12 +23,12 @@ use super::window_tests::{accounts_window, redraw};
 use super::*;
 
 /// What the accounts' screen and the list beside the button keep.
-fn page<'a>(root: &'a Root, _: &'a App) -> &'a Accounts {
-    &root.accounts
+fn page<'a>(root: &Root, cx: &'a App) -> &'a Accounts {
+    root.accounts_page(cx)
 }
 
-fn change_page<T>(root: &mut Root, _: &mut Context<Root>, change: impl FnOnce(&mut Accounts) -> T) -> T {
-    change(&mut root.accounts)
+fn change_page<T>(root: &mut Root, cx: &mut Context<Root>, change: impl FnOnce(&mut Accounts) -> T) -> T {
+    root.change_accounts(cx, change)
 }
 
 /// How many times the window's state and the conversation were drawn.
@@ -331,6 +332,25 @@ fn an_api_connection_is_typed_in_none_of_the_window_s_fields(app: &mut TestAppCo
 #[gpui::test]
 fn a_login_s_code_is_typed_in_none_of_the_window_s_fields(app: &mut TestAppContext) {
     typed_in_the_dialog(app, Provider::Claude);
+}
+
+// Of the dialog's own fields, each says what it is for, and one it does not show says nothing.
+#[gpui::test]
+fn an_api_connection_s_context_takes_digits_alone(app: &mut TestAppContext) {
+    let (root, cx) = accounts_window(app, 1280.);
+    let tokens = root.read_with(cx, |root, cx| root.accounts.read(cx).add[AddField::Tokens].clone());
+    let typed = |cx: &mut VisualTestContext| {
+        tokens.update(cx, |field, cx| field.set_text("200,000 tokens", cx));
+        root.update_in(cx, |root, window, cx| {
+            root.account_add_event(AddField::Tokens, &InputEvent::Edited, window, cx)
+        });
+        tokens.read_with(cx, |field, _| field.text().to_owned())
+    };
+    assert_eq!(typed(cx), "200,000 tokens", "no form is open");
+    root.update_in(cx, |root, window, cx| {
+        root.open_account_add("m1", Provider::Api, window, cx)
+    });
+    assert_eq!(typed(cx), "200000");
 }
 
 // What the IME converts takes the keys first: Esc does not reach the dialog.

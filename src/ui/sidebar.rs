@@ -2561,8 +2561,8 @@ pub(super) mod tests {
         redraw(cx);
         assert!(cx.debug_bounds("sidebar-accounts").is_some());
         root.update(cx, |root, cx| root.toggle_accounts(cx));
-        root.read_with(cx, |root, _| {
-            assert!(!root.accounts.open);
+        root.read_with(cx, |root, cx| {
+            assert!(!root.accounts_page(cx).open);
             assert_eq!(route(root), Route::Accounts);
         });
     }

@@ -913,7 +913,7 @@ impl Root {
                     && this.panel_file_input().is_none()
                     // The usage details only show, and close as it opens.
                     && this.popover.is_none_or(|popover| popover == Popover::Usage)
-                    && !(this.modal_open() || trial::plugin_dialog_open(this) || this.keys_beside_popover())
+                    && !(this.modal_open() || trial::plugin_dialog_open(this) || this.keys_beside_popover(cx))
                     && !cx.has_active_drag()
                     && !this.written_in_bubble(cx)
                     && this
