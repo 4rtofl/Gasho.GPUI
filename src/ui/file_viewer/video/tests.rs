@@ -35,6 +35,8 @@ const CUT: &[u8] = include_bytes!("../../../../tests/fixtures/video/cut.mp4");
 /// Its first second is in the tables at its start too, the pictures and the sound of each fragment are by turns, and it
 /// has a list of edits: as what records a screen writes it.
 const RUNS: &[u8] = include_bytes!("../../../../tests/fixtures/video/runs.mp4");
+/// Each picture and each packet of its sound is a fragment, and only the next tells how long some of them are.
+const EVERY: &[u8] = include_bytes!("../../../../tests/fixtures/video/every.mp4");
 /// Two put together without being coded again: a second of red of one, then the last second, of blue, of another that is
 /// wider and whose sound has two sides and 44,100 frames a second. Each has its tone in its second half, and the first
 /// second of the other, of green, is in it all the same: its list of edits leaves it out.
@@ -43,6 +45,8 @@ const JOINED: &[u8] = include_bytes!("../../../../tests/fixtures/video/joined.mp
 const JOINED_H264: &[u8] = include_bytes!("../../../../tests/fixtures/video/joined-h264.mp4");
 /// A red picture, with no sound, which does not tell how long it is.
 const ONE: &[u8] = include_bytes!("../../../../tests/fixtures/video/one.webm");
+/// The same, but that it is ten times higher than wide.
+const NARROW: &[u8] = include_bytes!("../../../../tests/fixtures/video/narrow.webm");
 const VIDEOS: [(&str, &[u8]); 8] = [
     ("colors.mp4", MP4),
     (
@@ -51,11 +55,7 @@ const VIDEOS: [(&str, &[u8]); 8] = [
     ),
     ("fragments.mp4", FRAGMENTS),
     ("runs.mp4", RUNS),
-    // Each picture and each packet of its sound is a fragment, and only the next tells how long some of them are.
-    (
-        "every.mp4",
-        include_bytes!("../../../../tests/fixtures/video/every.mp4"),
-    ),
+    ("every.mp4", EVERY),
     ("opus.webm", OPUS),
     // Its green and its blue are of one cluster, and only the first picture of it needs no other.
     (
@@ -166,14 +166,19 @@ fn a_video_shows_the_pictures_and_plays_the_sound_from_where_it_is_gone_to() {
         for part in [0, 1, 0] {
             let sound = reading.sound(part).unwrap();
             assert_eq!(sound.len() as u64, SOUND_PART * 2, "{name}: {part}");
-            // A second of its left, away from where it starts.
-            let left: Vec<i16> = sound.iter().copied().step_by(2).skip(8000).take(48_000).collect();
-            let waves = left.windows(2).filter(|two| two[0] < 0 && two[1] >= 0).count();
+            // A second, away from where it starts.
+            let (waves, loudest) = heard(&sound, 8000, 48_000);
             assert!((435..=445).contains(&waves), "{name}: {part}: {waves} Hz");
-            let loudest = left.iter().map(|side| side.unsigned_abs()).max().unwrap();
             assert!((2500..6500).contains(&loudest), "{name}: {part}: {loudest}");
         }
     }
+}
+
+/// How many waves the left of `sound` has in the `count` frames from `from` on, and how loud they are.
+fn heard(sound: &[i16], from: usize, count: usize) -> (usize, u16) {
+    let left: Vec<i16> = sound.iter().copied().step_by(2).skip(from).take(count).collect();
+    let waves = left.windows(2).filter(|two| two[0] < 0 && two[1] >= 0).count();
+    (waves, left.iter().map(|side| side.unsigned_abs()).max().unwrap())
 }
 
 #[test]
@@ -263,11 +268,8 @@ fn a_video_put_together_without_being_coded_again_shows_and_plays_each_of_its_pa
         let sound = [reading.sound(0).unwrap(), last].concat();
         assert_eq!(sound.len(), 2 * 2 * 48_000, "{name}");
         for (half, heard) in [false, true, false, true].into_iter().enumerate() {
-            // Its left, away from where it starts and ends.
-            let from = 24_000 * half + 2400;
-            let left: Vec<i16> = sound.iter().copied().step_by(2).skip(from).take(19_200).collect();
-            let waves = left.windows(2).filter(|two| two[0] < 0 && two[1] >= 0).count();
-            let loudest = left.iter().map(|side| side.unsigned_abs()).max().unwrap();
+            // Away from where it starts and ends.
+            let (waves, loudest) = self::heard(&sound, 24_000 * half + 2400, 19_200);
             if heard {
                 assert!((174..=178).contains(&waves), "{name}: {half}: {waves} waves");
                 assert!((2500..6500).contains(&loudest), "{name}: {half}: {loudest}");
@@ -276,6 +278,42 @@ fn a_video_put_together_without_being_coded_again_shows_and_plays_each_of_its_pa
             }
         }
     }
+}
+
+// It stopped at the last picture of the first, and the sound went on.
+#[test]
+fn a_video_put_together_with_one_that_is_not_played_says_so_before_it_plays() {
+    let mut video = JOINED.to_vec();
+    let other = video.windows(4).rposition(|four| four == b"vp09").unwrap();
+    video[other..other + 4].copy_from_slice(b"apch");
+    assert_eq!(
+        read(&video).err().as_deref(),
+        Some("この動画は再生できません。ProRes の映像には対応していません。")
+    );
+}
+
+// As ffmpeg tells of a packet that is a fragment, while it does not know how long it is: when the next one starts. There
+// was a silence before each, and the next was over it.
+#[test]
+fn a_sound_whose_packets_are_told_to_start_later_than_the_last_ends_is_heard_whole() {
+    let mut video = EVERY.to_vec();
+    let mut packets = 0;
+    for at in 0..video.len() - 12 {
+        // Its type, 4 bytes, then the number of its track.
+        if &video[at..at + 4] != b"tfhd" || video[at + 11] != 2 {
+            continue;
+        }
+        packets += 1;
+        if packets % 4 == 0 {
+            let start = at + video[at..].windows(4).position(|four| four == b"tfdt").unwrap() + 8;
+            let told = u64::from_be_bytes(video[start..start + 8].try_into().unwrap());
+            video[start..start + 8].copy_from_slice(&(told + 1024).to_be_bytes());
+        }
+    }
+    assert!(packets > 100);
+    let (mut reading, _) = read(&video).unwrap();
+    let (waves, loudest) = heard(&reading.sound(0).unwrap(), 8000, 48_000);
+    assert!((435..=445).contains(&waves) && loudest < 6500, "{waves} Hz, {loudest}");
 }
 
 /// The boxes of the mp4 `video`, each whole.
@@ -993,7 +1031,8 @@ mod window {
 
     use super::super::super::super::tab_stops::session_tests::{at, press_and_let_go, tab};
     use super::super::super::super::test_hub::{Reply, Request, Server};
-    use super::super::super::super::{Root, window_controls};
+    use super::super::super::super::tests::hub_event;
+    use super::super::super::super::{Root, Route, window_controls};
     use super::super::super::output::DEVICE;
     use super::super::super::playback::{Shared, lock};
     use super::super::super::reader::Failure;
@@ -1277,6 +1316,48 @@ mod window {
         assert!(!drawn(cx, "sent-video 0:03"));
     }
 
+    // Claude records it once more after a change, and sends it from where it was.
+    #[test]
+    fn a_video_sent_again_from_the_same_path_is_read_again() {
+        let changed = Arc::new(AtomicBool::new(false));
+        let now = changed.clone();
+        let hub = Server::start(move |request| {
+            let video = if now.load(Ordering::Relaxed) { OPUS } else { &OPUS[..60] };
+            answered(request, "a.webm", video, video.len() as u64)
+        });
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        let send = |cx: &mut VisualTestContext, uuid: &str| {
+            let event = hub_event(json!({
+                "type": "transcript.append", "machine": "m1", "sessionId": "s1",
+                "entries": [{"uuid": uuid, "role": "assistant", "blocks": [{
+                    "type": "tool_use", "name": "SendUserFile",
+                    "sent": {"files": [{"path": "/repo/a.webm", "kind": "video"}]}
+                }]}]
+            }));
+            root.update(cx, |root, cx| root.ws_event(event, cx));
+            redraw(&root, cx);
+        };
+        send(cx, "a");
+        assert!(drawn(cx, "sent-file-chip") && !drawn(cx, "sent-video 0:03"));
+        changed.store(true, Ordering::Relaxed);
+        send(cx, "b");
+        assert!(drawn(cx, "sent-video 0:03") && !drawn(cx, "sent-file-chip"));
+        let read = asked_in_all(&hub);
+        send(cx, "b");
+        assert_eq!(asked_in_all(&hub), read, "it is told of again, and not sent again");
+    }
+
+    #[test]
+    fn a_short_and_narrow_video_in_the_conversation_has_room_to_say_how_long_it_is() {
+        let hub = hub("a.webm", NARROW.to_vec(), NARROW.len() as u64);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, no_text);
+        video_sent(&root, cx, "/repo/a.webm", false);
+        let card = cx.debug_bounds("sent-video 0:00.1").expect("the video is shown");
+        assert!(card.size.width >= px(64.), "{:?}", card.size);
+    }
+
     // As a tunnel to the working server that is lost for a moment.
     #[test]
     fn a_video_in_the_conversation_whose_bytes_did_not_come_is_read_again_once_connected() {
@@ -1532,7 +1613,11 @@ mod window {
             redraw(&root, cx);
         };
         press(cx);
-        press(cx);
+        // Twice, or more.
+        for _ in 0..3 {
+            cx.executor().advance_clock(TWICE / 2);
+            press(cx);
+        }
         assert!(drawn(cx, "file-viewer-full") && !stopped());
         cx.executor().advance_clock(TWICE);
         press(cx);
@@ -1670,8 +1755,19 @@ mod window {
         click(&root, cx, "player-full-screen");
         assert!(drawn(cx, "file-viewer-full") && !drawn(cx, "window-controls"));
         cx.simulate_keystrokes("escape");
-        redraw(&root, cx);
+        settle(&root, cx);
         assert!(drawn(cx, "window-controls"));
+
+        // The settings, which the command palette opens over it, are over the window as it is without the video.
+        cx.executor().advance_clock(TWICE);
+        click(&root, cx, "player-full-screen");
+        assert!(drawn(cx, "file-viewer-full"));
+        root.update(cx, |root, cx| root.go(Route::Settings, cx));
+        redraw(&root, cx);
+        assert!(!drawn(cx, "file-viewer-full") && drawn(cx, "window-controls"));
+        root.update(cx, |root, cx| root.close_settings(cx));
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer-full") && !drawn(cx, "window-controls"));
         window_controls::show_for_test(false);
     }
 }
