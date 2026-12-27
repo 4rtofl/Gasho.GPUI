@@ -93,7 +93,7 @@ fn press(root: &Entity<Root>, cx: &mut VisualTestContext, keys: &'static str) {
 
 /// The button `id` of the plugins screen, given the focus.
 fn on_button(root: &Entity<Root>, cx: &mut VisualTestContext, id: &'static str) -> FocusHandle {
-    let button = root.read_with(cx, |root, cx| root.plugins.grid.stops.get(id, cx));
+    let button = root.read_with(cx, |root, cx| root.plugins_page(cx).grid.stops.get(id, cx));
     cx.update(|window, cx| window.focus(&button, cx));
     draw(root, cx);
     button
@@ -724,8 +724,8 @@ fn nothing_is_pressed_once_the_button_a_dialog_was_opened_from_has_gone(app: &mu
 #[gpui::test]
 fn nothing_is_pressed_once_the_card_a_plugin_s_detail_was_opened_from_has_gone(app: &mut TestAppContext) {
     let (root, cx, _next) = window(app, json!({}));
-    act(&root, cx, |root, _, _| {
-        root.plugins.grid.tab = gasho_gpui::plugin::PluginTab::Updates;
+    act(&root, cx, |root, _, cx| {
+        root.change_plugins(cx, |page| page.grid.tab = gasho_gpui::plugin::PluginTab::Updates);
     });
     on_button(&root, cx, "card-a");
     press(&root, cx, "enter");
