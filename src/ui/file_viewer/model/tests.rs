@@ -1251,6 +1251,29 @@ fn a_glb_has_its_colors_whichever_way_it_tells_them() {
     });
     let quarters = Drawn::new(&model("glb", &glb), View::FRONT).quarters();
     assert_eq!(quarters, [GREEN, BLUE, GREEN, BLUE]);
+    // That of the light tells nothing of it: where it is clear, the black is seen, and not what is behind.
+    for mode in ["MASK", "BLEND"] {
+        let glb = sheets_of(&cut_out(2, |x| x == 0), |_, document| {
+            document["materials"][0] = json!({
+                "alphaMode": mode,
+                "pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]},
+                "emissiveFactor": [1, 1, 1],
+                "emissiveTexture": on
+            });
+        });
+        let quarters = Drawn::new(&model("glb", &glb), View::FRONT).quarters();
+        assert_eq!(quarters, [RED, [false; 3], RED, [false; 3]], "{mode}");
+    }
+    // Of what no light changes, not even black, none is seen.
+    let glb = sheets_of(&png(), |_, document| {
+        document["materials"][0] = json!({
+            "pbrMetallicRoughness": {"baseColorFactor": [0, 0, 0, 1]},
+            "emissiveFactor": [0, 1, 0],
+            "extensions": {"KHR_materials_unlit": {}}
+        });
+    });
+    let [red, green, ..] = Drawn::new(&model("glb", &glb), View::FRONT).at(100, 50);
+    assert_eq!(red, green);
     // Alone on what has a color of its own, here nearly black.
     let model = red_sheet(|_, document| {
         document["materials"][0] = json!({
@@ -1364,7 +1387,15 @@ fn what_is_seen_through_and_has_one_side_hides_as_much_as_it_says() {
         let [red, _, _, hides] = Drawn::new(&model, View::FRONT).at(100, 50);
         assert!(hides.abs_diff(77) <= 2 && red > 128, "{name}: {red}, {hides}");
     }
-    // Nor where the back hides all, as the label on a bottle.
+    // Where it has nothing, as beside the leaf on a card, what is behind it is seen, also from the back.
+    let glb = sheets_of(&cut_out(64, |x| x < 32), |_, document| {
+        document["materials"][0]["alphaMode"] = json!("BLEND");
+        document["materials"][1]["alphaMode"] = json!("BLEND");
+        document["nodes"][1]["rotation"] = json!([0, 1, 0, 0]);
+    });
+    let quarters = Drawn::new(&model("glb", &glb), View::FRONT).quarters();
+    assert_eq!(quarters, [RED, BLUE, RED, BLUE]);
+    // The back is not seen through it either where it hides all, as the label on a bottle.
     let model = red_sheet(|_, document| {
         document["materials"] = json!([
             {"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 0.3]}},
