@@ -272,13 +272,16 @@ fn the_cards_of_the_settings_have_their_marks_but_the_versions() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
     cx.simulate_resize(size(px(1280.), px(4000.)));
-    for (category, ids) in [
-        (Category::Display, &["0"][..]),
-        (Category::Claude, &["default-agent-claude", "2", "3"]),
+    // Gasho Canary has the agents in one category, below.
+    #[cfg(feature = "canary")]
+    let agents: [(Category, &[&str]); 0] = [];
+    #[cfg(not(feature = "canary"))]
+    let agents = [
+        (Category::Claude, &["default-agent-claude", "2", "3"][..]),
         (Category::Codex, &["default-agent-codex", "6"]),
         (Category::Antigravity, &["default-agent-antigravity", "9"]),
-        (Category::Sidebar, &["7"]),
-    ] {
+    ];
+    for (category, ids) in ([(Category::Display, &["0"][..]), (Category::Sidebar, &["7"])].into_iter()).chain(agents) {
         show(&root, cx, category);
         for id in ids {
             press(&root, cx, &format!("settings-{id}"));
@@ -289,6 +292,10 @@ fn the_cards_of_the_settings_have_their_marks_but_the_versions() {
     for (category, id) in [
         (Category::Display, "settings-theme"),
         (Category::Sidebar, "settings-item-look"),
+        (Category::Defaults, "defaults-agent"),
+        (Category::Defaults, "defaults-claude"),
+        (Category::Defaults, "defaults-codex"),
+        (Category::Defaults, "defaults-antigravity"),
     ] {
         show(&root, cx, category);
         press(&root, cx, id);

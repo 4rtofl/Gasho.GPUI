@@ -55,6 +55,9 @@ fn screen(app: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
     });
     cx.simulate_resize(gpui::size(px(1280.), px(2000.)));
     redraw(&root, cx);
+    // They are last, under the edge of the dialog of Gasho Canary's settings.
+    root.read_with(cx, |root, _| root.settings.scroll.scroll_to_bottom());
+    redraw(&root, cx);
     (root, cx)
 }
 
@@ -143,6 +146,25 @@ fn enter_leaves_a_name_and_tab_goes_on_from_it() {
     assert_eq!(stop(&root, cx), Some(heading_name_stop("h2")));
     press(&root, cx, "tab");
     assert_eq!(stop(&root, cx).as_deref(), Some("heading-up-h2"));
+}
+
+// Closing the settings leaves the field of the name being written, which keeps it, as leaving their page does.
+#[cfg(feature = "canary")]
+#[test]
+fn closing_the_settings_keeps_the_name_being_written() {
+    let (url, next) = ws_hub(&["heading.rename"]);
+    let mut app = TestAppContext::single();
+    let (root, cx) = screen(&mut app);
+    root.update(cx, |root, cx| connect_for_test(root, &url, cx));
+    to_stop(&root, cx, "heading-remove-h1");
+    press(&root, cx, "tab");
+    cx.simulate_input("review");
+    let close = cx.debug_bounds("settings-modal-close").expect("the close button");
+    cx.simulate_click(close.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("settings-modal").is_none());
+    let wire = next();
+    assert_eq!((&wire["id"], &wire["title"]), (&json!("h2"), &json!("review")));
 }
 
 // `maxLength={80}`, in UTF-16 units, of a name and of the field that adds a heading: typed or pasted, no more go in.

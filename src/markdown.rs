@@ -15,6 +15,12 @@ use ::markdown::{ParseOptions, mdast};
 
 pub mod card;
 
+/// wasm-plugins (4rtofl/Gasho.GPUI#840, docs/canary.md): whether how much is read is bounded, in Gasho Canary alone: how
+/// many marks a line of Markdown has, how deep they go and how much an image holds decoded. What a plugin's view shows
+/// comes from pages and comments of anyone's; a reply is read by the same code, and bounded with it. It is here, not in
+/// `trial`: this file is of none of the app's state.
+pub const BOUNDED: bool = cfg!(feature = "canary");
+
 /// What becomes of the raw HTML in a text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Html {
@@ -71,6 +77,9 @@ impl List {
 pub struct ListItem {
     /// A task's box: `[x]` checked, `[ ]` not.
     pub checked: Option<bool>,
+    /// Where the `[` of its box is in the text, in bytes: none where another box than one right after its bullet may be
+    /// it, and in a card.
+    pub mark: Option<usize>,
     pub blocks: Vec<Block>,
 }
 
@@ -147,35 +156,205 @@ fn read(text: &str, html: Html) -> Vec<Block> {
             open: None,
         }];
     }
+    if BOUNDED && over_marked(text) {
+        return as_written(text);
+    }
     parse_gfm(text, html)
+}
+
+/// `text` as it is written, not read as Markdown.
+pub fn as_written(text: &str) -> Vec<Block> {
+    vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])]
+}
+
+/// A line that starts with more marks than these is no Markdown anyone writes, and markdown-rs takes the longer to read
+/// the more there are.
+const MOST_MARKS: usize = 100;
+
+/// How many marks of quotes, lists and footnotes `line` starts with, one after another, and what follows them.
+fn marks(line: &str) -> (usize, &str) {
+    let mut count = 0;
+    let mut rest = line.trim_start_matches(BLANK);
+    while let Some(after) = after_mark(rest) {
+        count += 1;
+        rest = after.trim_start_matches(BLANK);
+    }
+    (count, rest)
+}
+
+const BLANK: [char; 2] = [' ', '\t'];
+
+/// Whether a line of `text` starts with more marks than [`MOST_MARKS`]. Those of a code block are none, and its lines
+/// are not counted where it is sure to be one: between two fences, the first at the start of its line, with nothing
+/// before it that could take it for something else. From where it is not, every line is counted.
+fn over_marked(text: &str) -> bool {
+    let over = |line: &str| marks(line).0 > MOST_MARKS;
+    // The fence the lines are after, and whether one of them has too many, should it not be closed.
+    let mut fence: Option<(char, usize)> = None;
+    let mut held = false;
+    // A row of a table may look like a fence.
+    let mut table = false;
+    let mut sure = true;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let lines = (text.split('\n')).flat_map(|line| line.strip_suffix('\r').unwrap_or(line).split('\r'));
+    for line in lines {
+        if let Some((mark, size)) = fence {
+            let inner = line.trim_start_matches(BLANK);
+            let after = inner.trim_start_matches(mark);
+            if inner.len() - after.len() < size || !after.trim_matches(BLANK).is_empty() {
+                held |= over(line);
+                continue;
+            }
+            let indent = &line[..line.len() - inner.len()];
+            if indent.len() > 3 || indent.contains('\t') {
+                // As far in as this, it is a line of the code.
+                if held {
+                    return true;
+                }
+                sure = false;
+            }
+            (fence, held) = (None, false);
+            continue;
+        }
+        let (count, rest) = marks(line);
+        if count > MOST_MARKS {
+            return true;
+        }
+        if !sure {
+            continue;
+        }
+        fence = opening(line).filter(|_| !table);
+        if fence.is_none() {
+            sure = !["<", "```", "~~~"].iter().any(|starts| rest.starts_with(starts));
+            table = match line.trim_matches(BLANK) {
+                "" => false,
+                _ => table || (rest.contains('-') && rest.chars().all(|c| "-:| \t".contains(c))),
+            };
+        }
+    }
+    held
+}
+
+/// The mark of the fence `line` is, at its start, and how many there are: one that opens a code block.
+fn opening(line: &str) -> Option<(char, usize)> {
+    let mark = line.chars().next().filter(|mark| matches!(mark, '`' | '~'))?;
+    let after = line.trim_start_matches(mark);
+    let size = line.len() - after.len();
+    (size >= 3 && (mark == '~' || !after.contains('`'))).then_some((mark, size))
+}
+
+/// What follows the mark `text` starts with, if it does with one.
+fn after_mark(text: &str) -> Option<&str> {
+    if let Some(after) = text.strip_prefix('>') {
+        return Some(after);
+    }
+    if let Some(note) = text.strip_prefix("[^") {
+        // A bracket or a backslash of its name may be escaped.
+        let mut name = note.char_indices();
+        while let Some((at, char)) = name.next() {
+            match char {
+                ']' => return note[at + 1..].strip_prefix(':'),
+                '[' | ' ' | '\t' => return None,
+                '\\' if note[at + 1..].starts_with(['[', ']', '\\']) => _ = name.next(),
+                _ => {}
+            }
+        }
+        return None;
+    }
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    let after = match digits {
+        0 => text.strip_prefix(['-', '+', '*'])?,
+        1..=9 => text[digits..].strip_prefix(['.', ')'])?,
+        _ => return None,
+    };
+    (after.is_empty() || after.starts_with([' ', '\t'])).then_some(after)
+}
+
+/// How many quotes, lists and footnotes hold one another as they are read, and, in a line of text, how many emphases and
+/// links.
+const DEEPEST: usize = 32;
+
+/// `nodes`, `deep` of them in, without those deeper than [`DEEPEST`]: what they hold is in their place. What reads
+/// and draws the nodes goes into them as deep as they go, on the stack.
+fn shallow(mut nodes: Vec<mdast::Node>, deep: usize) -> Vec<mdast::Node> {
+    let mut out = Vec::with_capacity(nodes.len());
+    // The next one last.
+    nodes.reverse();
+    while let Some(mut node) = nodes.pop() {
+        let deeper = match &node {
+            mdast::Node::Blockquote(_)
+            | mdast::Node::List(_)
+            | mdast::Node::FootnoteDefinition(_)
+            | mdast::Node::Emphasis(_)
+            | mdast::Node::Strong(_)
+            | mdast::Node::Delete(_)
+            | mdast::Node::Link(_)
+            | mdast::Node::LinkReference(_) => deep + 1,
+            // The text in it starts anew.
+            mdast::Node::Paragraph(_) | mdast::Node::Heading(_) | mdast::Node::Table(_) => 0,
+            _ => deep,
+        };
+        let of_list = matches!(node, mdast::Node::List(_));
+        if let Some(children) = node.children_mut() {
+            let held = std::mem::take(children);
+            if deeper > DEEPEST {
+                for mut child in held.into_iter().rev() {
+                    // An item is none without its list.
+                    match child.children_mut().filter(|_| of_list) {
+                        Some(of_item) => nodes.extend(std::mem::take(of_item).into_iter().rev()),
+                        None => nodes.push(child),
+                    }
+                }
+                continue;
+            }
+            *children = shallow(held, deeper);
+        }
+        out.push(node);
+    }
+    out
 }
 
 fn parse_gfm(text: &str, html: Html) -> Vec<Block> {
     let options = ParseOptions::gfm();
     let mut source = Cow::Borrowed(text);
+    // Where a `|` was put in it.
+    let mut added: Vec<usize> = Vec::new();
     loop {
         // Only MDX's syntax can fail to parse.
         let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(&source, &options) else {
-            return vec![Block::Paragraph(vec![Inline::Text(text.to_owned())])];
+            return as_written(text);
+        };
+        let nodes = if BOUNDED {
+            shallow(root.children, 0)
+        } else {
+            root.children
         };
         let mut cut = Vec::new();
         if source.contains('|') {
-            find_cut_rows(&source, &root.children, &mut cut);
+            find_cut_rows(&source, &nodes, &mut cut);
         }
         if cut.is_empty() {
             let mut reader = Reader {
                 html,
+                source: &source,
+                added,
                 definitions: HashMap::new(),
                 notes: HashMap::new(),
                 cited: RefCell::default(),
             };
             if source.contains('[') {
-                reader.collect_definitions(&root.children);
+                reader.collect_definitions(&nodes);
             }
-            let mut blocks = reader.blocks(root.children);
+            let mut blocks = reader.blocks(nodes);
             blocks.extend(reader.footnotes());
             return blocks;
         }
+        cut.sort_unstable();
+        for at in &mut added {
+            let before = *at;
+            *at += cut.iter().filter(|&&cut| cut <= before).count();
+        }
+        added.extend(cut.iter().enumerate().map(|(i, at)| at + i));
         let mut mended = source.into_owned();
         for at in cut.into_iter().rev() {
             mended.insert(at, '|');
@@ -207,8 +386,11 @@ fn find_cut_rows(source: &str, nodes: &[mdast::Node], cut: &mut Vec<usize>) {
     }
 }
 
-struct Reader {
+struct Reader<'a> {
     html: Html,
+    /// The text it reads, and where a `|` was put in that ([`parse_gfm`]).
+    source: &'a str,
+    added: Vec<usize>,
     /// The URL of each `[label]: url`, by its label as references name it.
     definitions: HashMap<String, String>,
     /// What each `[^label]: note` says, by its label.
@@ -218,7 +400,17 @@ struct Reader {
     cited: RefCell<Vec<(String, usize)>>,
 }
 
-impl Reader {
+impl Reader<'_> {
+    /// Where the `[` of the box of the task `item` is in the text as it was given ([`ListItem::mark`]).
+    fn mark(&self, item: &mdast::ListItem) -> Option<usize> {
+        item.checked?;
+        let starts = self.source.get(item.position.as_ref()?.start.offset..)?;
+        let after = after_mark(starts.trim_start_matches([' ', '\t']))?;
+        let at = self.source.len() - after.trim_start_matches([' ', '\t']).len();
+        let there = matches!(self.source.get(at..at + 3)?, "[ ]" | "[x]" | "[X]");
+        there.then(|| at - self.added.iter().filter(|&&added| added < at).count())
+    }
+
     /// The definitions of links and footnotes: the first one of each label, as in CommonMark.
     fn collect_definitions(&mut self, nodes: &[mdast::Node]) {
         for node in nodes {
@@ -269,7 +461,11 @@ impl Reader {
                     });
                 }
             }
-            items.push(ListItem { checked: None, blocks });
+            items.push(ListItem {
+                checked: None,
+                mark: None,
+                blocks,
+            });
         }
         (!items.is_empty()).then_some(Block::List(List {
             ordered: true,
@@ -318,6 +514,7 @@ impl Reader {
                         .filter_map(|item| match item {
                             mdast::Node::ListItem(item) => Some(ListItem {
                                 checked: item.checked,
+                                mark: self.mark(&item),
                                 blocks: self.blocks(item.children),
                             }),
                             _ => None,
@@ -572,6 +769,150 @@ pub fn js_space(c: char) -> bool {
     )
 }
 
+/// Whether an image of `blocks` is the one at `url`.
+#[cfg(feature = "canary")]
+pub fn shows_image(blocks: &[Block], url: &str) -> bool {
+    fn in_line(spans: &[Inline], url: &str) -> bool {
+        spans.iter().any(|span| match span {
+            Inline::Image { url: of, .. } => of == url,
+            Inline::Strong(spans) | Inline::Emphasis(spans) | Inline::Strike(spans) => in_line(spans, url),
+            Inline::Link { label, .. } => in_line(label, url),
+            Inline::Text(_) | Inline::Break | Inline::Code(_) => false,
+        })
+    }
+    blocks.iter().any(|block| match block {
+        Block::Heading { spans, .. } | Block::Paragraph(spans) => in_line(spans, url),
+        Block::List(list) => list.items.iter().any(|item| shows_image(&item.blocks, url)),
+        Block::Quote(blocks) => shows_image(blocks, url),
+        Block::Table(table) => {
+            let mut cells = table.head.iter().chain(table.rows.iter().flatten());
+            cells.any(|cell| in_line(cell, url))
+        }
+        Block::CodeBlock { .. } | Block::Rule | Block::Html(_) => false,
+    })
+}
+
+/// Each item of the lists of `blocks`, those in others too.
+#[cfg(feature = "canary")]
+fn each_item(blocks: &[Block], visit: &mut dyn FnMut(&ListItem)) {
+    for block in blocks {
+        match block {
+            Block::List(list) => {
+                for item in &list.items {
+                    visit(item);
+                    each_item(&item.blocks, visit);
+                }
+            }
+            Block::Quote(blocks) => each_item(blocks, visit),
+            _ => {}
+        }
+    }
+}
+
+/// Where the boxes of the tasks of `blocks` are in their text ([`ListItem::mark`]), in the order they are written.
+#[cfg(feature = "canary")]
+pub fn task_marks(blocks: &[Block]) -> Vec<usize> {
+    let mut marks = Vec::new();
+    each_item(blocks, &mut |item| marks.extend(item.mark));
+    marks.sort_unstable();
+    marks.dedup();
+    marks
+}
+
+/// `blocks` with the task whose box is at `mark` checked, or not.
+#[cfg(feature = "canary")]
+pub fn with_task(blocks: &[Block], mark: usize, checked: bool) -> Vec<Block> {
+    let again = |blocks: &[Block]| with_task(blocks, mark, checked);
+    (blocks.iter())
+        .map(|block| match block {
+            Block::List(list) => Block::List(List {
+                items: (list.items.iter())
+                    .map(|item| ListItem {
+                        checked: if item.mark == Some(mark) {
+                            Some(checked)
+                        } else {
+                            item.checked
+                        },
+                        mark: item.mark,
+                        blocks: again(&item.blocks),
+                    })
+                    .collect(),
+                ..*list
+            }),
+            Block::Quote(blocks) => Block::Quote(again(blocks)),
+            block => block.clone(),
+        })
+        .collect()
+}
+
+/// `blocks` with the URLs of their images and links that `image` and `link` have another for in their place.
+#[cfg(feature = "canary")]
+pub fn in_place(
+    blocks: &[Block],
+    image: &dyn Fn(&str) -> Option<String>,
+    link: &dyn Fn(&str) -> Option<String>,
+) -> Vec<Block> {
+    let again = |blocks: &[Block]| in_place(blocks, image, link);
+    let line = |spans: &[Inline]| in_place_in_line(spans, image, link);
+    let row = |cells: &Vec<Vec<Inline>>| cells.iter().map(|cell| line(cell)).collect();
+    (blocks.iter())
+        .map(|block| match block {
+            Block::Heading { level, spans } => Block::Heading {
+                level: *level,
+                spans: line(spans),
+            },
+            Block::Paragraph(spans) => Block::Paragraph(line(spans)),
+            Block::List(list) => Block::List(List {
+                items: (list.items.iter())
+                    .map(|item| ListItem {
+                        blocks: again(&item.blocks),
+                        ..*item
+                    })
+                    .collect(),
+                ..*list
+            }),
+            Block::Quote(blocks) => Block::Quote(again(blocks)),
+            Block::Table(table) => Block::Table(Table {
+                aligns: table.aligns.clone(),
+                head: row(&table.head),
+                rows: table.rows.iter().map(row).collect(),
+            }),
+            block @ (Block::CodeBlock { .. } | Block::Rule | Block::Html(_)) => block.clone(),
+        })
+        .collect()
+}
+
+#[cfg(feature = "canary")]
+fn in_place_in_line(
+    spans: &[Inline],
+    image: &dyn Fn(&str) -> Option<String>,
+    link: &dyn Fn(&str) -> Option<String>,
+) -> Vec<Inline> {
+    let again = |spans: &[Inline]| in_place_in_line(spans, image, link);
+    (spans.iter())
+        .map(|span| match span {
+            Inline::Strong(spans) => Inline::Strong(again(spans)),
+            Inline::Emphasis(spans) => Inline::Emphasis(again(spans)),
+            Inline::Strike(spans) => Inline::Strike(again(spans)),
+            Inline::Link { label, url } => Inline::Link {
+                label: again(label),
+                url: link(url).unwrap_or_else(|| url.clone()),
+            },
+            Inline::Image { alt, url } => Inline::Image {
+                alt: alt.clone(),
+                url: image(url).unwrap_or_else(|| url.clone()),
+            },
+            span @ (Inline::Text(_) | Inline::Break | Inline::Code(_)) => span.clone(),
+        })
+        .collect()
+}
+
+/// `url` as it is told from others: Markdown writes some of its letters in another way than its text has them.
+#[cfg(feature = "canary")]
+pub fn same_url(url: &str) -> String {
+    url::Url::parse(url).map_or_else(|_| url.to_owned(), String::from)
+}
+
 /// What an image is shown as: `画像：` and its description, or its address when it has none (`ImageLink`).
 pub fn image_label(alt: &str, url: &str) -> String {
     let shown = if alt.is_empty() {
@@ -593,6 +934,24 @@ mod tests {
         assert_eq!(host_of("mailto:me@example.com"), "email");
         assert_eq!(host_of("./notes.md"), "");
         assert_eq!(host_of("#top"), "");
+    }
+
+    /// 4rtofl/Gasho.GPUI#840: footnotes defined in one another are read as deep as quotes and lists are.
+    #[test]
+    fn footnotes_in_one_another_are_read_32_deep() {
+        fn deep(nodes: &[mdast::Node]) -> usize {
+            let of = |node: &mdast::Node| {
+                let own = usize::from(matches!(node, mdast::Node::FootnoteDefinition(_)));
+                own + node.children().map_or(0, |children| deep(children))
+            };
+            nodes.iter().map(of).max().unwrap_or(0)
+        }
+        let source = "[^a]: ".repeat(300) + "底";
+        let Ok(mdast::Node::Root(root)) = ::markdown::to_mdast(&source, &ParseOptions::gfm()) else {
+            panic!("it is read");
+        };
+        assert!(deep(&root.children) > DEEPEST);
+        assert_eq!(deep(&shallow(root.children, 0)), DEEPEST);
     }
 
     #[test]
