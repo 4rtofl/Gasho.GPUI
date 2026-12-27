@@ -605,10 +605,14 @@ fn a_code_block_changed_in_its_middle_keeps_the_colors_of_its_other_lines() {
     let before = "# above\na = 1\n# under";
     let changed = "# above\na = 2\n# under";
     let longer = "# above\na = 1\nb = 2\nc = 3\nd = 4\ne = 5\n# under";
-    for (drawn, now) in [
-        (&[before][..], changed),
-        (&["# above", before], changed),
-        (&[before], longer),
+    let changed_twice = "a = 0\n# above\na = 1\n# under\nb = 2";
+    for (drawn, now, comments) in [
+        (&[before][..], changed, [0, 2]),
+        (&["# above", before], changed, [0, 2]),
+        (&[before], longer, [0, 6]),
+        (&[before], changed_twice, [1, 3]),
+        // Each of the two has a line of it.
+        (&["b = 1\n# above", "# under\nb = 1"], "# above\n# under", [0, 1]),
     ] {
         let blocks = Rc::new(BlockColors::default());
         for text in drawn {
@@ -618,9 +622,8 @@ fn a_code_block_changed_in_its_middle_keeps_the_colors_of_its_other_lines() {
         blocks.sweep(0);
         let colors = root.update(cx, |_, cx| blocks.draw("toml", &now.into(), cx));
         let comment = [(0..7, Kind::Comment.color())];
-        let last = now.lines().count() - 1;
         assert_eq!(
-            [colors(0), colors(last)],
+            comments.map(|line| colors(line)),
             [comment.clone(), comment],
             "{drawn:?}, {now:?}"
         );
