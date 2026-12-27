@@ -399,7 +399,8 @@ impl DiagramPane {
             .relative()
             .flex_grow(1.)
             .flex_shrink(1.)
-            .flex_basis(px(height))
+            // The box around it is made as high as this says: of what cuts off its own content, `min_h` is not counted.
+            .flex_basis(px(height.max(MIN_HEIGHT)))
             .min_h(px(MIN_HEIGHT))
             .overflow_hidden()
             .rounded_b(px(RADIUS_XL))
