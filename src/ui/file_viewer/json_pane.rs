@@ -31,8 +31,8 @@ use super::super::scrollbar::{ScrollbarsExt, vertical_bar_room};
 use super::super::search_bar::search_bar;
 use super::super::tab_stops::{self, BUTTON_KEYS, KeyedExt, Stops};
 use super::super::theme::{
-    AMBER, AMBER_300, EMERALD_300, FOREGROUND, MONO, MUTED_FG, RADIUS_SM, RED_400, SKY_300, SURFACE, SURFACE_RAISED,
-    TwText, VIOLET_300, border, border_hover, rgb, soft,
+    AMBER, AMBER_300, EMERALD_300, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_SM, RED_400, SKY_300,
+    SURFACE, TwText, VIOLET_300, border, border_hover, rgb, soft,
 };
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
@@ -383,8 +383,8 @@ impl JsonPane {
             .or((!self.rows.is_empty()).then_some(0))
     }
 
-    /// The part the mouse pressed takes the keys from what had them, as 「閉じる」 of the Viewer has from the start. The
-    /// search keeps them, for more to be typed.
+    /// The part the mouse pressed takes the keys from what had them, as the window has once the mouse is pressed in the
+    /// Viewer. The search keeps them, for more to be typed.
     fn take_keys(&self, part: &'static str, window: &mut Window, cx: &mut App) {
         if (self.place.stops.focused_id(window)).is_none_or(|id| id.as_str() != SEARCH) {
             window.focus(&self.place.stops.get(part, cx), cx);
@@ -565,7 +565,7 @@ impl JsonPane {
         let name = label.map(|label| {
             let cut = is_cut(&label, self.name_room(value, width_now).min(name_room));
             let color = if tree.number(value).is_some() {
-                MUTED_FG()
+                MUTED_ON_GRAY()
             } else {
                 rgb(SKY_300)
             };
@@ -592,7 +592,7 @@ impl JsonPane {
             Kind::Text => rgb(EMERALD_300),
             Kind::Number => rgb(AMBER_300),
             Kind::Word => rgb(VIOLET_300),
-            Kind::Object | Kind::List | Kind::Broken => MUTED_FG(),
+            Kind::Object | Kind::List | Kind::Broken => MUTED_ON_GRAY(),
         };
         let said = (!open).then(|| {
             let said = tree.drawn_value(value);
@@ -633,7 +633,7 @@ impl JsonPane {
                 }
             }))
             .hover_group(row.clone())
-            .hover_now(|b| b.bg(SURFACE_RAISED()))
+            .hover_now(|b| b.bg(HIGHLIGHT()))
             // Before what copies the row, which Tab goes on to.
             .children(
                 (stop.as_ref()).map(|stop| stop.holder(BUTTON_KEYS, act(cx, move |this, cx| this.press(value, cx)))),
@@ -642,7 +642,7 @@ impl JsonPane {
             .children(name)
             .children(
                 tree.drawn_count(value)
-                    .map(|count| div().flex_none().text_color(MUTED_FG()).child(count)),
+                    .map(|count| div().flex_none().text_color(MUTED_ON_GRAY()).child(count)),
             )
             .when(kind == Kind::Broken, |b| {
                 b.child(div().flex_none().text_color(rgb(RED_400)).child(mono_text(BROKEN)))
@@ -658,7 +658,7 @@ impl JsonPane {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .bg(SURFACE_RAISED())
+                    .bg(HIGHLIGHT())
                     .when(keyed.is_none(), |b| b.invisible())
                     .when(by_mouse, |b| b.opacity(0.))
                     .group_hover_now(row, |b| b.visible().opacity(1.))
@@ -745,9 +745,10 @@ impl Render for JsonPane {
             window.focus(&self.place.stops.get(ROW, cx), cx);
             has_keys = Some(ROW);
         }
-        // Tab brings the keys to the row wherever the tree was scrolled to.
+        // Tab brings the keys to the row wherever the tree was scrolled to. The mouse leaves the row it presses there.
         let had_keys = std::mem::replace(&mut self.had_keys, has_keys);
-        if let Some(row) = row.filter(|_| has_keys.is_some() && has_keys != had_keys) {
+        let by_key = has_keys.is_some_and(|part| focus_visible(&self.place.stops.get(part, cx), window, cx));
+        if let Some(row) = row.filter(|_| by_key && has_keys != had_keys) {
             self.reveal(row);
         }
         if let Some(row) = self.showing.take() {
