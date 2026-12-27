@@ -6334,9 +6334,10 @@ impl Root {
         }
     }
 
-    /// Opens the session a notification is of, which is then read.
+    /// Opens the session a notification is of, which is then read: from under an image or a file open over it too.
     fn open_notification(&mut self, id: &str, machine: &str, session_id: &str, cx: &mut Context<Self>) {
         self.mark_read(vec![id.to_owned()], cx);
+        self.close_viewer(cx);
         self.open_session(machine, session_id, cx);
     }
 
@@ -7730,6 +7731,13 @@ impl Root {
         // The focus goes back before the row is run, as on gasho-web: a dialog the row opens gives it back there.
         if let Some(opener) = self.palette_opener.take() {
             self.focus_back(&opener, window, cx);
+        }
+        // What is gone to may be the screen under the image or the file open already, which would stay over it.
+        if matches!(
+            command,
+            Command::Reactions | Command::Worktree(_) | Command::Session(..)
+        ) {
+            self.close_viewer(cx);
         }
         match command {
             Command::Sidebar => self.run_sidebar_command(cx),

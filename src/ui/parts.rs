@@ -546,6 +546,8 @@ impl Shell {
                 } else {
                     window_controls::HEIGHT
                 };
+                // An image or a file is open over the window on black, in every theme.
+                let over_dark = !root.modal_open() && root.detail_ref().is_some_and(|detail| detail.viewing());
                 // With no sidebar, the window is dragged by its top, left of the buttons.
                 b.when(!connected, |b| {
                     b.child(window_controls::drags(
@@ -560,13 +562,11 @@ impl Shell {
                 })
                 // Over all the rest, the dialogs and the palette too, as the system's titlebar is.
                 .child(
-                    deferred(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .right_0()
-                            .child(window_controls::render(window.is_maximized(), height)),
-                    )
+                    deferred(div().absolute().top_0().right_0().child(window_controls::render(
+                        window.is_maximized(),
+                        height,
+                        over_dark,
+                    )))
                     .with_priority(window_controls::PRIORITY),
                 )
             })
