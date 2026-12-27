@@ -616,6 +616,70 @@ fn a_long_name_s_tooltip_stays_within_its_chart() {
     }
 }
 
+// gasho-web's chips are at most as wide as their figure, their names wrapping in them.
+#[test]
+fn a_long_name_wraps_in_the_legend_within_its_figure() {
+    let name = "東京都と神奈川県と千葉県と埼玉県の、店と通信販売を合わせた、税を除いた売上の合計".repeat(3);
+    let legend = |label: &str| {
+        let mut app = TestAppContext::single();
+        let (root, cx) = figure(&mut app, 720., &two_series(label));
+        ["figure-bar-chart", "bar-legend-0", "bar-legend-1"].map(|part| drawn(&root, cx, part))
+    };
+    let [_, short, beside] = legend("A");
+    assert_eq!(short.size.height, px(32.));
+    near(beside.left(), short.right() + px(4.));
+    assert_eq!(beside.top(), short.top());
+    let [figure, long, below] = legend(&name);
+    assert!(
+        long.left() >= figure.left() - px(0.5) && long.right() <= figure.right() + px(0.5),
+        "{long:?} in {figure:?}"
+    );
+    assert!(long.size.height > px(32.), "{long:?}");
+    assert!(below.top() >= long.bottom(), "{below:?} under {long:?}");
+}
+
+/// Checks that `part` of the figure `block` draws is one line of text with a short name, and that a long one wraps
+/// in it: its lines stay within the figure, which grows by them.
+fn a_long_name_wraps_in(selector: &'static str, part: &'static str, block: impl Fn(&str) -> Value) {
+    let drawn_with = |name: &str| {
+        let mut app = TestAppContext::single();
+        let (root, cx) = figure(&mut app, 720., &block(name));
+        (drawn(&root, cx, selector), is_drawn(&root, cx, part))
+    };
+    let name = "東京都と神奈川県と千葉県と埼玉県の、店と通信販売を合わせた、税を除いた売上の合計";
+    // Both are wider than the figure: a first one moves what is beside it to the next line, wrapped or not.
+    let (figure, long) = drawn_with(&name.repeat(3));
+    let (taller, _) = drawn_with(&name.repeat(9));
+    assert!(
+        taller.size.height >= figure.size.height + px(36.),
+        "{taller:?}, and {figure:?} with a third of the name"
+    );
+    let long = long.expect("drawn");
+    assert!(
+        long.left() >= figure.left() - px(0.5) && long.right() <= figure.right() + px(0.5),
+        "{long:?} in {figure:?}"
+    );
+    let (_, short) = drawn_with("A");
+    assert_eq!(short.expect("drawn").size.height, px(18.));
+}
+
+#[test]
+fn a_long_name_wraps_in_the_legend_of_a_traffic_card() {
+    a_long_name_wraps_in("figure-traffic-card", "traffic-legend-0", |name| {
+        let points = json!([{"label": "月", "values": {"a": 1, "b": 2}}, {"label": "火", "values": {"a": 2, "b": 1}}]);
+        json!({"component": "traffic-card", "ranges": [{"id": "w", "label": "週", "points": points}],
+            "channels": [{"id": "a", "label": name}, {"id": "b", "label": "B"}]})
+    });
+}
+
+#[test]
+fn a_long_name_wraps_in_the_biggest_drop_of_a_funnel() {
+    a_long_name_wraps_in("figure-funnel-chart", "funnel-drop", |name| {
+        json!({"component": "funnel-chart",
+            "stages": [{"label": name, "value": 9}, {"label": "B", "value": 3}, {"label": "C", "value": 2}]})
+    });
+}
+
 // gasho-web's `transition-[opacity,background-color] duration-150` of a chip.
 #[test]
 fn the_ground_of_a_legend_s_chip_changes_over_150ms() {
