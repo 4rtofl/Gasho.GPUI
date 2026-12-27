@@ -716,7 +716,6 @@ mod window {
     use super::super::super::tooltip;
     use super::super::super::window_controls;
     use super::super::super::{CLONE_QUERY, INPUT, PALETTE, Popover, Root, Screen, SidePanel};
-    use super::super::diagram_fence::Fences;
     use super::super::formats::Contents;
     use super::super::reader::READER;
     use super::super::{MAX_BYTES, PanelFileAt, Stage, TextPane, field, json, mermaid, text_focused};
@@ -3133,7 +3132,7 @@ mod window {
         });
         // Its text again, until it is read.
         draw_once(&root, cx, |root| {
-            root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+            root.detail_mut().unwrap().file_viewing.fences.forget();
         });
         assert!(!drawn(cx, "diagram-picture"));
         let before = top(cx);
@@ -3168,7 +3167,7 @@ mod window {
             });
             // Its text again, until it is read.
             draw_once(&root, cx, |root| {
-                root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+                root.detail_mut().unwrap().file_viewing.fences.forget();
             });
             assert!(!drawn(cx, "diagram-picture"));
             draw_once(&root, cx, |_| {
@@ -3196,19 +3195,27 @@ mod window {
         click(&root, cx, "sent-file-chip");
         READER.set(Some(|| reads(mermaid::read, TALL)));
         root.update(cx, |root, _| {
-            root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+            root.detail_mut().unwrap().file_viewing.fences.forget();
         });
         let scroll = root.read_with(cx, |root, _| viewer(root));
         stays(cx, scroll);
     }
 
-    /// The panel has read its file again, as `text`.
-    fn read_again(root: &Entity<Root>, cx: &mut VisualTestContext, text: &str) {
-        let file = json!({"path": "a.md", "size": text.len(), "mtime": 2, "text": text, "writable": true});
+    /// The panel has read its file again, as each of `texts`, and is drawn as the last one.
+    fn read_again(root: &Entity<Root>, cx: &mut VisualTestContext, texts: &[&str]) {
         root.update(cx, |root, cx| {
-            root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            for text in texts {
+                let file = json!({"path": "a.md", "size": text.len(), "mtime": 2, "text": text, "writable": true});
+                root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+            }
             cx.notify();
         });
+    }
+
+    /// A Markdown with `text` in it, and enough above and under it to scroll.
+    fn around(text: &str) -> String {
+        let (above, under) = ("前置きです。\n\n".repeat(10), "\n\n続きです。".repeat(80));
+        format!("{above}{text}{under}")
     }
 
     // The one before it is there until it is read, all of it above what is seen or not.
@@ -3217,18 +3224,19 @@ mod window {
         let hub = hub(&[]);
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
-        let text = |code: &str| format!("{}{}", fenced(code), "\n\n続きです。".repeat(80));
+        const KEY: &str = "dock-file-11";
+        let text = |code: &str| around(&fenced(code));
         for is_seen in [false, true] {
             READER.set(Some(|| reads(mermaid::read, TALL)));
             root.update(cx, |root, _| {
-                root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+                root.detail_mut().unwrap().file_viewing.fences.forget();
             });
             read_in_panel(&root, cx, "a.md", &text(TALL));
             let scroll = root.read_with(cx, |root, _| root.files.scroll.clone());
             draw_once(&root, cx, |_| scroll.set_offset(Point::default()));
             let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
             let to = if is_seen {
-                scroll.bounds().top() + px(100.) - picture.bottom()
+                scroll.bounds().top() + px(40.) - picture.bottom()
             } else {
                 px(400.) - scroll.max_offset().y
             };
@@ -3237,15 +3245,111 @@ mod window {
             let stays = || (from_end(&scroll) - at).abs() < px(1.);
 
             READER.set(Some(|| reads(mermaid::read, FLOW)));
-            read_again(&root, cx, &text(FLOW));
+            read_again(&root, cx, &[&text(FLOW)]);
             let before = cx.debug_bounds("diagram-picture").expect("the one before it is drawn");
             assert_eq!(before.size, picture.size);
             assert!(stays(), "{is_seen}: {:?} from {at:?}", from_end(&scroll));
+            // Its text may be asked for meanwhile.
+            for source in [true, false] {
+                draw_once(&root, cx, |root| {
+                    let fences = &mut root.detail_mut().unwrap().file_viewing.fences;
+                    fences.show_at(KEY, FLOW.trim_end(), source);
+                });
+                assert_ne!(drawn(cx, "diagram-picture"), source);
+                assert!(stays(), "{is_seen}: {source}: {:?} from {at:?}", from_end(&scroll));
+            }
             redraw(&root, cx);
             let after = cx.debug_bounds("diagram-picture").expect("it is drawn");
             assert!(after.size.height < picture.size.height / 2., "{after:?}");
             assert!(stays(), "{is_seen}: {:?} from {at:?}", from_end(&scroll));
+
+            // Written twice before the window is drawn again, it is still the one drawn last.
+            let [once, twice] = ["C", "D"].map(|to| text(&format!("flowchart LR\n  A --> {to}{is_seen}\n")));
+            read_again(&root, cx, &[&once, &twice]);
+            let before = cx.debug_bounds("diagram-picture").expect("the one before it is drawn");
+            assert_eq!(before.size, after.size);
+            assert!(stays(), "{is_seen}: {:?} from {at:?}", from_end(&scroll));
         }
+    }
+
+    // The end of the diagram was under what is seen, and that of the text is not.
+    #[test]
+    fn the_text_that_takes_the_place_of_a_diagram_in_the_panel_is_in_view() {
+        let hub = hub(&[]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || reads(mermaid::read, TALL));
+        // Lower than the diagram.
+        cx.simulate_resize(size(px(1400.), px(500.)));
+        let text = |code: &str| around(&fenced(code));
+        read_in_panel(&root, cx, "a.md", &text(TALL));
+        let scroll = root.read_with(cx, |root, _| root.files.scroll.clone());
+        let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(point(px(0.), scroll.bounds().top() - px(10.) - picture.top()))
+        });
+        let picture = cx.debug_bounds("diagram-picture").expect("the diagram is drawn");
+        let view = scroll.bounds();
+        assert!(
+            picture.top() < view.top() && picture.bottom() > view.bottom(),
+            "{picture:?} in {view:?}"
+        );
+        READER.set(Some(|| reads(mermaid::read, PIE)));
+        read_again(&root, cx, &[&text(PIE)]);
+        redraw(&root, cx);
+        let why = cx.debug_bounds(NO_PIE).expect("it is its text");
+        assert!(
+            why.top() > view.top() && why.bottom() < view.bottom() - px(60.),
+            "{why:?} in {view:?}"
+        );
+    }
+
+    // Nothing of the Markdown is drawn meanwhile.
+    #[test]
+    fn what_is_read_in_the_viewer_stays_in_place_as_a_diagram_above_it_is_read_under_another() {
+        let hub = hub(&[("a.md", "# a")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, &hub, || {
+            let text = format!("{}{}", fenced(TALL), "\n\n続きです。".repeat(80));
+            reads(super::super::formats::text, &text)
+        });
+        sent(&root, cx, "/repo/a.md");
+        click(&root, cx, "sent-file-chip");
+        READER.set(Some(|| reads(mermaid::read, TALL)));
+        root.update(cx, |root, _| root.detail_mut().unwrap().file_viewing.fences.forget());
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-picture"));
+        let scroll = root.read_with(cx, |root, _| {
+            match &root.detail_ref().unwrap().file_viewing.open.as_ref().unwrap().stage {
+                Stage::Text(pane) => pane.scroll.clone(),
+                _ => panic!("a text is open"),
+            }
+        });
+        // Its text again, until it is read.
+        let mut drawing = None;
+        draw_once(&root, cx, |root| {
+            drawing = root
+                .detail_mut()
+                .unwrap()
+                .file_viewing
+                .fences
+                .forget_one(TALL.trim_end());
+        });
+        assert!(!drawn(cx, "diagram-picture"));
+        draw_once(&root, cx, |_| {
+            scroll.set_offset(point(px(0.), -scroll.max_offset().y + px(400.)))
+        });
+        assert!((from_end(&scroll) - px(400.)).abs() < px(1.), "{:?}", from_end(&scroll));
+        root.update(cx, |root, cx| {
+            root.open_diagram(drawing.expect("it was read"), "図".into(), cx);
+            cx.notify();
+        });
+        redraw(&root, cx);
+        assert!(drawn(cx, "diagram-drawn") && !drawn(cx, "diagram-picture"));
+        click(&root, cx, "file-source-1");
+        click(&root, cx, "file-source-0");
+        click(&root, cx, "file-viewer-close");
+        assert!(drawn(cx, "diagram-picture"));
+        assert!((from_end(&scroll) - px(400.)).abs() < px(1.), "{:?}", from_end(&scroll));
     }
 
     // None is written again there, though each is where another was.
@@ -3264,7 +3368,7 @@ mod window {
         let (at, end) = (scroll.offset(), scroll.max_offset().y);
         // The second is as many blocks after the first.
         let text = format!("# 題\n\n段落です。\n\n段落です。\n\n{text}");
-        read_again(&root, cx, &text);
+        read_again(&root, cx, &[&text]);
         redraw(&root, cx);
         let longer = scroll.max_offset().y;
         assert!(longer > end);
@@ -3275,7 +3379,7 @@ mod window {
         read_again(
             &root,
             cx,
-            &format!("段落です。\n\n段落です。\n\n段落です。\n\n{new}\n\n{text}"),
+            &[&format!("段落です。\n\n段落です。\n\n段落です。\n\n{new}\n\n{text}")],
         );
         let by = scroll.max_offset().y - longer;
         assert!(by > px(0.) && by < px(480.), "{by:?}");
@@ -3296,7 +3400,7 @@ mod window {
         let scroll = root.read_with(cx, |root, _| root.detail_ref().unwrap().scroll.clone());
         // Its text alone again, until it is read.
         draw_once(&root, cx, |root| {
-            root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+            root.detail_mut().unwrap().file_viewing.fences.forget();
         });
         assert!(!drawn(cx, NO_PIE));
         draw_once(&root, cx, |_| {
@@ -3343,7 +3447,7 @@ mod window {
         for to_end in [false, true] {
             // Its text again, until it is read.
             draw_once(&root, cx, |root| {
-                root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+                root.detail_mut().unwrap().file_viewing.fences.forget();
                 scroll.set_offset(point(px(0.), px(0.)));
             });
             assert!(!drawn(cx, "diagram-picture"));
@@ -3396,7 +3500,7 @@ mod window {
         for _ in 0..2 {
             draw_once(&root, cx, |root| {
                 let detail = root.detail_mut().unwrap();
-                detail.file_viewing.fences = Fences::default();
+                detail.file_viewing.fences.forget();
                 detail.scroll_to_bottom();
             });
         }
@@ -3443,7 +3547,7 @@ mod window {
             let to = detail.glide.get().expect("it glides").to();
             assert!(-to < detail.scroll.max_offset().y - px(100.), "{to:?}");
             // Its text again, until it is read.
-            detail.file_viewing.fences = Fences::default();
+            detail.file_viewing.fences.forget();
             detail.scroll_to_bottom();
         });
         for _ in 0..3 {
@@ -3536,7 +3640,7 @@ mod window {
         for part in ["code-scroll", "code-copy"] {
             // Its text again, until it is read.
             draw_once(&root, cx, |root| {
-                root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+                root.detail_mut().unwrap().file_viewing.fences.forget();
             });
             assert!(!drawn(cx, "diagram-picture"));
             click(&root, cx, part);
@@ -3786,7 +3890,7 @@ mod window {
         click(&root, cx, "sent-file-chip");
         READER.set(Some(|| reads(mermaid::read, FLOW)));
         root.update(cx, |root, _| {
-            root.detail_mut().unwrap().file_viewing.fences = Fences::default();
+            root.detail_mut().unwrap().file_viewing.fences.forget();
         });
         redraw(&root, cx);
         click(&root, cx, "diagram-large");

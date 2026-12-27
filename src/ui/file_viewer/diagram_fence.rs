@@ -115,6 +115,29 @@ impl Fences {
     pub(super) fn is_reading(&self, code: &str) -> bool {
         self.reading.iter().any(|(text, _)| **text == *code)
     }
+
+    /// As if nothing was read yet.
+    pub(super) fn forget(&mut self) {
+        *self = Self::default();
+    }
+
+    /// As if the diagram `code` says was not, which it was.
+    pub(super) fn forget_one(&mut self, code: &str) -> Option<Arc<Drawing>> {
+        self.read.remove(code)?.ok()
+    }
+
+    /// The block at `key`, `code`, is shown as its text (`source`), or as what it says.
+    pub(super) fn show_at(&mut self, key: &str, code: &str, source: bool) {
+        let fence = Fence {
+            key: key.to_owned().into(),
+            code: code.to_owned().into(),
+        };
+        if source {
+            self.sources.insert(fence);
+        } else {
+            self.sources.remove(&fence);
+        }
+    }
 }
 
 /// A diagram in a text: narrower than it is, the text draws it smaller.
