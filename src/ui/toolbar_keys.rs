@@ -117,7 +117,7 @@ impl Root {
             || history.is_some()
             || self.composer.read(cx).toolbar_focus.has(window)
             || self.sidebar_view.read(cx).stops.focused(window)
-            || self.tab_sort.stops.focused(window)
+            || self.tabs(cx).stops.focused(window)
             || self.dock.read(cx).files.stops.focused(window)
             || self.chat_stops(cx).is_some_and(|chat| chat.focused(window))
             || (self.reactions_open() && self.automations.read(cx).page.stops.focused(window))

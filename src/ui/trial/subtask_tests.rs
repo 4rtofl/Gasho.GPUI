@@ -122,7 +122,7 @@ fn settle(root: &Entity<Root>, cx: &mut VisualTestContext) {
     for _ in 0..3 {
         cx.executor().advance_clock(Duration::from_millis(500));
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();

@@ -46,13 +46,8 @@ pub(in crate::ui) fn session_header(
     session_tabs::render_header(live, detail, view, cx)
 }
 
-/// The header is a row that can be hidden (no header-island)…
+/// The header is a row that can be hidden, never over the conversation, nor apart from [`Root`] (no header-island).
 pub(in crate::ui) fn header_stays(_: &Root) -> bool {
-    false
-}
-
-/// …never over the conversation, nor apart from [`Root`].
-pub(in crate::ui) fn header_floats(_: &View<'_>) -> bool {
     false
 }
 

@@ -1135,7 +1135,10 @@ fn render_permission(
                     input_stop
                         .button(
                             input_toggle,
-                            Some(act(cx, move |this, _, cx| this.toggle_fold(&input_key, cx))),
+                            Some(act(cx, move |this, _, cx| {
+                                this.toggle_fold(&input_key, cx);
+                                this.composer_shows(cx);
+                            })),
                         )
                         .button_outline(),
                 )

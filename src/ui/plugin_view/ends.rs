@@ -247,7 +247,7 @@ impl Root {
         if let Some(live) = self.live_mut() {
             live.plugin_views.ends = Ends { wanted, open };
         }
-        self.parts.conversation.update(cx, |_, cx| cx.notify());
+        self.redraw_conversation(cx);
     }
 
     /// The views of `items`, opened with `open`: those of `before` that are the same go on.
@@ -309,6 +309,6 @@ impl Root {
         if !paged && detail.near_end() {
             detail.scroll_to_bottom();
         }
-        self.parts.conversation.update(cx, |_, cx| cx.notify());
+        self.redraw_conversation(cx);
     }
 }

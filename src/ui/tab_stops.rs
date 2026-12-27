@@ -485,7 +485,7 @@ impl Root {
                 && !self.sidebar.drawer
                 && (window.focused(cx)).is_some_and(|focused| self.sidebar_view.read(cx).stops.holding(&focused, window).is_some()))
             || (matches!(live.route, Route::Session { .. } | Route::Worktree { .. } | Route::PluginTab { .. })
-                && self.tab_sort.stops.focused(window))
+                && self.tabs(cx).stops.focused(window))
             || self.open_history().is_some_and(|history| history.stops.focused(window))
             || (plugin_detail
                 && (grid
@@ -584,11 +584,11 @@ impl Root {
     /// it), and back to what had it as the list closes with the focus in it, as gasho-web's popover does.
     pub(super) fn sync_history_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let list = self.open_history().map(|history| history.stops.get(History::LIST, cx));
-        match (list, self.tab_sort.history_opener.take()) {
+        match (list, self.update_tabs(cx, |tabs| tabs.history_opener.take())) {
             (Some(list), None) => {
                 let opener = window.focused(cx).unwrap_or_else(|| self.focus.clone());
                 window.focus(&list, cx);
-                self.tab_sort.history_opener = Some((opener, list));
+                self.update_tabs(cx, |tabs| tabs.history_opener = Some((opener, list)));
                 // Among the controls as the frame being drawn has them.
                 let root = cx.weak_entity();
                 window.defer(cx, move |window, cx| {
@@ -596,7 +596,7 @@ impl Root {
                 });
             }
             (None, Some((opener, list))) if list.contains_focused(window, cx) => self.focus_back(&opener, window, cx),
-            (Some(_), opener) => self.tab_sort.history_opener = opener,
+            (Some(_), opener) => self.update_tabs(cx, |tabs| tabs.history_opener = opener),
             (None, _) => {}
         }
     }
@@ -681,7 +681,7 @@ impl Root {
             ("plugins", &self.plugins_page(cx).grid.stops),
             ("settings", &self.settings_page(cx).stops),
             ("sidebar", &self.sidebar_view.read(cx).stops),
-            ("tabs", &self.tab_sort.stops),
+            ("tabs", &self.tabs(cx).stops),
             ("files", &self.dock.read(cx).files.stops),
         ];
         for (name, stops) in screens {
@@ -777,7 +777,7 @@ impl Root {
             return format!("toolbar:{name}");
         }
         if let Some(i) = (0..self.inputs.len())
-            .chain([super::INPUT])
+            .chain([super::PAGE_QUERY, super::INPUT])
             .chain(super::OVERLAY_FIELDS)
             .find(|&i| self.focus(i, cx) == focused)
         {
@@ -1238,7 +1238,7 @@ pub(super) mod session_tests {
     /// The window drawn again, the conversation with it: gpui keeps where a part it does not draw again was drawn.
     pub(in crate::ui) fn redraw(root: &Entity<Root>, cx: &mut VisualTestContext) {
         root.update(cx, |root, cx| {
-            root.parts.conversation.update(cx, |_, cx| cx.notify());
+            root.redraw_conversation(cx);
             cx.notify();
         });
         cx.run_until_parked();

@@ -68,7 +68,7 @@ fn drawn(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str
 
 /// As [`drawn`], of what may not be.
 fn is_drawn(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &'static str) -> Option<Bounds<Pixels>> {
-    root.update(cx, |root, cx| root.parts.conversation.update(cx, |_, cx| cx.notify()));
+    root.update(cx, |root, cx| root.redraw_conversation(cx));
     cx.run_until_parked();
     cx.debug_bounds(selector)
 }

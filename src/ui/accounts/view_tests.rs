@@ -33,7 +33,7 @@ fn change_page<T>(root: &mut Root, cx: &mut Context<Root>, change: impl FnOnce(&
 
 /// How many times the window's state and the conversation were drawn.
 fn drawn_times(root: &Entity<Root>, cx: &mut VisualTestContext) -> (usize, usize) {
-    let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+    let conversation = root.read_with(cx, |root, _| root.conversation_shown());
     (drawn::times(root.entity_id()), drawn::times(conversation))
 }
 

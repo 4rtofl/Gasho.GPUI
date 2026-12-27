@@ -287,7 +287,7 @@ fn a_view_drawn_again_draws_neither_another_nor_the_conversation() {
     place(&root, &q, cx);
     assert!(written.drew("p の木") && written.drew("q の木"));
 
-    let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+    let conversation = root.read_with(cx, |root, _| root.conversation_shown());
     let times = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
         [root.entity_id(), conversation, q.entity_id(), p.entity_id()].map(drawn::times)

@@ -121,7 +121,7 @@ fn move_to(cx: &mut VisualTestContext, at: Point<Pixels>) {
 
 /// The view of the conversation shown.
 fn conversation(root: &Entity<Root>, cx: &mut VisualTestContext) -> EntityId {
-    root.read_with(cx, |root, _| root.parts.conversation.entity_id())
+    root.read_with(cx, |root, _| root.conversation_shown())
 }
 
 /// How many times the window's state and the conversation were drawn as things were done, where it is not as many as
@@ -255,6 +255,9 @@ fn what_is_done_in_the_pages_draws_neither_the_window_s_state_nor_the_page_but_w
     });
     assert!(cx.debug_bounds("page-latest").is_none());
     settle(&root, cx);
+    // The mouse is used after the keyboard, which the whole window is drawn again for.
+    move_to(cx, point(px(700.), px(300.)));
+    settle(&root, cx);
     let tick = at(cx, "tick-0").center();
     times.are((0, 0), "the pointer over a tick", cx, |cx| move_to(cx, tick));
     at(cx, "tick-preview");
@@ -268,11 +271,12 @@ fn what_is_done_in_the_pages_draws_neither_the_window_s_state_nor_the_page_but_w
     // As in `window`: the keyboard is used after the mouse.
     cx.simulate_keystrokes("f1");
     settle(&root, cx);
+    // Of every turn: fewer rows would leave the page more room.
     times.are((0, 0), "what narrows the list is typed", cx, |cx| {
-        cx.simulate_input("直")
+        cx.simulate_input("て")
     });
     let query = root.read_with(cx, |root, cx| root.value(PAGE_QUERY, cx));
-    assert_eq!(query, "直");
+    assert_eq!(query, "て");
     times.told();
 }
 

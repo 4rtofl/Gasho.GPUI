@@ -115,7 +115,7 @@ fn drawn_by(
     cx: &mut VisualTestContext,
     act: impl FnOnce(&mut VisualTestContext),
 ) -> (usize, usize) {
-    let conversation = root.read_with(cx, |root, _| root.parts.conversation.entity_id());
+    let conversation = root.read_with(cx, |root, _| root.conversation_shown());
     let times = || (drawn::times(root.entity_id()), drawn::times(conversation));
     let before = times();
     act(cx);
@@ -329,7 +329,7 @@ fn a_lost_connection_leaves_the_sidebar_and_a_sign_out_drops_what_waits_for_an_a
 fn what_is_drawn_beside_the_sidebar_leaves_it_as_it_was_drawn(app: &mut TestAppContext) {
     let (root, cx) = window(app, Grouping::Flat);
     let (sidebar, beside) = root.read_with(cx, |root, _| {
-        let conversation = root.parts.conversation.entity_id();
+        let conversation = root.conversation_shown();
         (
             root.sidebar_view.entity_id(),
             [conversation, root.dock.entity_id(), root.overlay.entity_id()],
