@@ -749,10 +749,10 @@ impl Render for Shell {
             .key_context("Gasho")
             .track_focus(&root.focus)
             .map(|shell| super::trial::watch_keys(shell, &self.root, window))
-            .capture_key_down(window.listener_for(&self.root, Root::copy_picked))
+            .map(|shell| super::key_actions::take_copy(shell, &self.root, window))
             .map(|shell| super::trial::take_keys(shell, &self.root, window))
             .map(|shell| super::trial::take_plugin_keys(shell, &self.root, window))
-            .on_key_down(window.listener_for(&self.root, Root::key_down))
+            .map(|shell| super::key_actions::take_keys(shell, &self.root, window))
             .on_mouse_move(window.listener_for(&self.root, |this, event: &MouseMoveEvent, _, cx| {
                 this.drag_edges(event, cx);
                 this.dock.update(cx, |dock, cx| dock.drag_panel_image(event, cx));

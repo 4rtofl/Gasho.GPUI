@@ -34,7 +34,7 @@ use super::super::sidebar::view::SidebarView;
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
-    scheduled, session_header as header, slash_commands, touch, week_pace,
+    scheduled, session_header as header, shortcuts, slash_commands, touch, week_pace,
 };
 
 /// The header over a session, `width` wide: one row, with the buttons of the panels (header-toolbar), or, as picked in the
@@ -132,7 +132,7 @@ pub(in crate::ui) fn tab_bubble(
 /// The keys of a browser and an editor over the tabs, the launch form and the settings (tab-shortcuts,
 /// 4rtofl/Gasho.Epic#1097), taken before the field with the focus.
 pub(in crate::ui) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
-    shell.capture_key_down(window.listener_for(root, Root::shortcut_key_down))
+    shortcuts::take_keys(shell, root, window)
 }
 
 /// Whether the message written is kept by gasho-daemon to send at the time picked, rather than sent at once.

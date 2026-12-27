@@ -55,6 +55,7 @@ mod info_tip;
 mod info_tip_tests;
 mod input;
 mod just_chat;
+mod key_actions;
 #[cfg(all(test, target_os = "linux"))]
 mod key_tests;
 mod launcher;
@@ -748,7 +749,7 @@ pub enum Popover {
 }
 
 impl Popover {
-    /// Whether it took the keys from the message box as it opened, for the window's own ([`Root::key_down`]).
+    /// Whether it took the keys from the message box as it opened, for the window's own ([`key_actions`]).
     fn takes_keys(self) -> bool {
         match self {
             Self::SentPrompts | Self::EffortSlider | Self::Model | Self::Effort | Self::Tools | Self::Plus => true,
@@ -4959,36 +4960,6 @@ impl Root {
         }
     }
 
-    /// Ctrl+C (⌘C) copies what is picked of the conversation, a card or a file's Markdown, before what has the keys
-    /// takes them: the page's selection is the one copied, once its text was pressed. Over them lies the file open in
-    /// the Viewer, and what is picked of it alone is copied. The terminal keeps its Ctrl+C, an interrupt.
-    fn copy_picked(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let keystroke = &event.keystroke;
-        let modifiers = keystroke.modifiers;
-        if keystroke.key != "c"
-            || !modifiers.secondary(cx)
-            || modifiers.alt
-            || modifiers.shift
-            || self.keys_owned(cx)
-            || self.terminal_focused(window, cx)
-        {
-            return;
-        }
-        let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
-            trial::picked_of_viewed_file(self, cx)
-        } else if trial::file_text_focused(self, window, cx) {
-            // The table in the file panel copies the cell picked in it.
-            None
-        } else {
-            self.picked_text(cx)
-        };
-        let Some(text) = picked else {
-            return;
-        };
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        cx.stop_propagation();
-    }
-
     /// Says why files were not attached or sent, in the bubble over the message box.
     fn say_attach_error(&mut self, error: SharedString, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
@@ -6858,7 +6829,7 @@ impl Root {
             )
     }
 
-    /// Esc once nothing before it in [`Self::key_down`] took it, `in_prompt` when the message box has the keys; whether
+    /// Esc once nothing before it in [`Self::dismiss`] took it, `in_prompt` when the message box has the keys; whether
     /// it did anything.
     fn escape_last(&mut self, in_prompt: bool, cx: &mut Context<Self>) -> bool {
         // As on gasho-web: Esc in the message box stops the work, keeping what is written there.
@@ -6922,217 +6893,6 @@ impl Root {
                 .find(|search| search.focus_handle(cx).is_focused(window))
                 .map(|search| search.is_composing())
         })
-    }
-
-    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.terminal_focused(window, cx) && !event.keystroke.modifiers.platform {
-            return;
-        }
-        if self.composing_in_focus(window, cx) {
-            return;
-        }
-        if !matches!(self.screen, Screen::Connected(_)) {
-            self.tab_auth(&event.keystroke, window, cx);
-            return;
-        }
-        let keystroke = &event.keystroke;
-        let m = keystroke.modifiers;
-        let typing = APPLE && self.field_in_focus(window, cx).is_some();
-        let only_secondary = shortcut_modifier(m, APPLE, typing) && !m.alt && !m.shift;
-        let up = keystroke.key == "up";
-        let worktree = worktree_key(keystroke, APPLE, typing);
-        let sorting = sort_key(keystroke);
-        let viewing = !self.palette_open(cx) && !self.modal_open(cx) && self.detail_ref().is_some_and(|d| d.viewing());
-        let over_file = self.detail_ref().is_some_and(trial::viewing_file);
-        let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
-        if trial::plugin_dialog_key(self, event, window, cx) {
-            return;
-        }
-        if let Some(way) = trail::Way::of_key(keystroke) {
-            self.travel_shortcut(way, cx);
-            return;
-        }
-        match keystroke.key.as_str() {
-            // Esc puts the order dragged back, and does nothing else meanwhile, as gasho-web's.
-            "escape"
-                if self.cancel_sorted(cx)
-                    || self.cancel_tab_drag(cx)
-                    || self.cancel_home_tile_drag(cx)
-                    || self.cancel_sidebar_item_drag(cx)
-                    || trial::cancel_candidate_drag(self, cx) => {}
-            // The card of a number open in a reply closes first, as a popover does.
-            "escape" if rich_text::close_card(cx) => {}
-            "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_held(m.shift, window, cx) => {}
-            "tab"
-                if !m.control
-                    && !m.alt
-                    && !m.platform
-                    && !m.function
-                    && trial::tab_plugin_views(self, m.shift, window, cx) => {}
-            "tab"
-                if self.sidebar.drawer
-                    && !m.control
-                    && !m.alt
-                    && !m.platform
-                    && !m.function
-                    && trial::tab_item_tiles(self, m.shift, window, cx) => {}
-            "tab" if self.tab_dialog(m.shift, window, cx) => {}
-            "tab"
-                if !m.control
-                    && !m.alt
-                    && !m.platform
-                    && !m.function
-                    && trial::tab_settings_modal(self, m.shift, window, cx) => {}
-            "escape" if self.palette_open(cx) => self.close_palette(cx),
-            "escape" if self.menu.is_some() => self.close_menu(cx),
-            // The bubble of a 「i」, over a dialog too, closes before the dialog.
-            "escape" if info_tip::close(cx) => {}
-            "up" | "down" | "home" | "end" | "enter" | "space"
-                if self.menu.is_some() && !m.modified() && self.menu_key(&keystroke.key, window, cx) => {}
-            "up" | "down" | "home" | "end" | "enter" | "space"
-                if self.sidebar_view.read(cx).filter_open
-                    && !m.modified()
-                    && self.filter_key(&keystroke.key, window, cx) => {}
-            "up" | "down" | "home" | "end" | "enter" | "space"
-                if self.sidebar_view.read(cx).more_open
-                    && !m.modified()
-                    && self.more_key(&keystroke.key, window, cx) => {}
-            "up" | "down" | "home" | "end" | "enter" | "space"
-                if self.reactions.more_open && !m.modified() && self.reactions_more_key(&keystroke.key, cx) => {}
-            "up" | "down" | "home" | "end" | "enter" | "space"
-                if !m.modified() && trial::model_picker_key(self, &keystroke.key, window, cx) => {}
-            // What is open in the settings of a plugin's detail closes before that.
-            "escape" if self.dialog_open(cx) && trial::escape_plugin_settings(self, cx) => {}
-            "escape" if self.dialog_open(cx) => self.close_modal(cx),
-            "escape" if trial::escape_settings_modal(self, window, cx) => {}
-            "escape" if viewing => self.close_viewed(cx),
-            // Before the images: a table takes ← and → too.
-            _ if viewing
-                && self.field_in_focus(window, cx).is_none()
-                && trial::viewed_file_key(self, keystroke, window, cx) => {}
-            "left" | "right" if viewing => self.step_viewer(reading::step(&keystroke.key), cx),
-            "escape" if self.accounts_page(cx).open => self.close_accounts(cx),
-            // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
-            "left" | "right"
-                if !m.modified()
-                    && !self.palette_open(cx)
-                    && !self.modal_open(cx)
-                    && self.panel_image_focused(window, cx)
-                    && self.panel_image_has_others(cx) =>
-            {
-                self.step_panel_image(reading::step(&keystroke.key), cx);
-            }
-            // The buttons under the message box and their lists (gasho-web's `ModelPicker`, Radix's menu).
-            _ if self.toolbar_key(keystroke, window, cx) => {}
-            "tab" if !m.control && !m.alt && !m.platform && !m.function && self.tab_session(m.shift, window, cx) => {}
-            "escape" if trial::escape_header(self, window, cx) => {}
-            "escape" if self.popover.is_some() => self.close_popover(cx),
-            // The bubble over the conversation closes, and the agent goes on.
-            "escape" if trial::escape_plugin_views(self, window, cx) => {}
-            "up" | "down" | "home" | "end" | "pageup" | "pagedown" | "enter" | "space"
-                if !m.modified()
-                    && self.popover == Some(Popover::SentPrompts)
-                    && self.sent_prompts_key(keystroke.key.as_str(), cx) => {}
-            "left" | "right" | "up" | "down" | "home" | "end" | "pageup" | "pagedown"
-                if !m.control
-                    && !m.alt
-                    && !m.platform
-                    && self.popover == Some(Popover::EffortSlider)
-                    && self.effort_slider_key(keystroke.key.as_str(), m.shift, cx) => {}
-            "escape" if self.chat_cancel_rename(cx) => {}
-            "escape" if self.escape_settings_field(window, cx) => {}
-            "tab" if self.tab_home_tiles(keystroke, window, cx) || self.tab_controls(keystroke, window, cx) => {
-                self.write_heading_tabbed(window, cx)
-            }
-            "tab"
-                if !m.control
-                    && !m.alt
-                    && !m.platform
-                    && !m.function
-                    && trial::tab_item_tiles(self, m.shift, window, cx) => {}
-            "escape" if self.leave_notifications(window, cx) => {}
-            "b" if only_secondary && !over_file => self.toggle_sidebar(cx),
-            // The palette closes with it as it opened: it is the palette's own key.
-            "k" if only_secondary && self.palette_open(cx) => self.close_palette(cx),
-            "k" if only_secondary && !self.keys_owned(cx) => self.toggle_palette(window, cx),
-            "w" if remove_session_key(keystroke, APPLE, typing)
-                && !self.keys_owned(cx)
-                && self.detail_ref().is_none_or(|d| !d.viewing()) =>
-            {
-                self.ask_remove_open(cx)
-            }
-            "up" | "down" if worktree.is_some() && !over_file && !self.keys_owned(cx) => {
-                self.move_worktree(worktree.unwrap_or_default(), cx)
-            }
-            // The keys of the row or heading pressed, as gasho-web's, in the drawer too. The keys of the window go back to
-            // the message box once a row is pressed, and the row stays pressed until the mouse is pressed elsewhere.
-            "up" | "down"
-                if sorting.is_some()
-                    && !over_file
-                    && !self.palette_open(cx)
-                    && !self.modal_open(cx)
-                    && self.menu.is_none()
-                    && self.popover.is_none()
-                    && !self.sidebar_view.read(cx).menu_open()
-                    && !self.accounts_page(cx).open
-                    && self.step_sorted(sorting.unwrap_or_default(), cx) => {}
-            "up" | "down" if self.palette_open(cx) && !m.modified() => self.step_palette(if up { -1 } else { 1 }, cx),
-            "escape" if self.sidebar_view.read(cx).filter_open => self.toggle_filter(cx),
-            "escape" if self.sidebar_view.read(cx).more_open => self.close_more(cx),
-            "escape" if self.reactions.more_open => self.close_reactions_more(cx),
-            "escape" if !self.sidebar_view.read(cx).selection.is_empty() && self.focus.is_focused(window) => {
-                self.clear_worktree_selection(cx)
-            }
-            // As on gasho-web's pages: Esc closes the list of the turns, then goes to the latest page.
-            "escape" if self.paging_escape(window, cx) => {}
-            // gasho-web's `SidePanel` takes the Esc pressed in it, before the card's keys and the window's (`docked`).
-            "escape" if self.in_docked_panel(window, cx) => {
-                if !self.cancel_panel_creation(cx) {
-                    self.close_panel(cx);
-                }
-            }
-            // The card over the pages' message box answers with keys, while no field has them.
-            "1" | "2" | "3" | "escape"
-                if !m.modified()
-                    && !self.palette_open(cx)
-                    && !self.modal_open(cx)
-                    && !viewing
-                    && !self.panel_alone()
-                    && self.card_key(keystroke.key.as_str(), window, cx) => {}
-            // Not in a dialog or a menu over the screen (gasho-web's `overScreen`).
-            "left" | "right"
-                if !m.modified()
-                    && !self.keys_owned(cx)
-                    && self.flip_page(reading::step(&keystroke.key), window, cx) => {}
-            "escape" if self.escape_last(in_prompt, cx) => {}
-            "s" if only_secondary
-                && !viewing
-                && !self.palette_open(cx)
-                && !self.modal_open(cx)
-                && matches!(self.panel, SidePanel::File { .. }) =>
-            {
-                self.save_panel_file(cx)
-            }
-            "v" if only_secondary
-                && !viewing
-                && !self.palette_open(cx)
-                && !self.modal_open(cx)
-                && self.can_attach_open() =>
-            {
-                if let Some(item) = cx.read_from_clipboard() {
-                    let images = input::clipboard_images(item);
-                    if !images.is_empty() {
-                        self.paste_images(images, cx);
-                    } else {
-                        return;
-                    }
-                } else {
-                    return;
-                }
-            }
-            _ => return,
-        }
-        cx.stop_propagation();
     }
 
     fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {

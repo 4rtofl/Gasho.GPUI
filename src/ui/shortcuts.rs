@@ -7,9 +7,9 @@
 //! Ctrl+Tab and Ctrl+Shift+Tab go over the open worktree's tabs, ⌘1–⌘8 to one of them and ⌘9 to the last, ⌘N opens the
 //! launch form and ⌘, the settings (Ctrl on Windows and Linux).
 
-use gpui::{Context, KeyDownEvent, Keystroke, Window};
+use gpui::{Action, Context, Entity, InteractiveElement, Keystroke, Window};
 
-use super::{LaunchPlacement, Root, Route, Screen, secondary_modifier};
+use super::{LaunchPlacement, Root, Route, Screen, key_actions, secondary_modifier};
 
 /// Which of the open worktree's tabs a key goes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,7 +48,8 @@ impl TabKey {
 }
 
 /// What a key of the feature does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
+#[action(namespace = gasho, no_json)]
 pub(super) enum Shortcut {
     Tab(TabKey),
     NewSession,
@@ -78,35 +79,46 @@ impl Shortcut {
     }
 }
 
-impl Root {
-    /// The keys of the feature, taken before the field with the focus, whose Ctrl+Tab would move the
-    /// focus: not while what is open over the screen holds the keys, as [`Self::key_down`] leaves them to it, nor those
-    /// without ⌘ in the terminal, which are the shell's.
-    pub(super) fn shortcut_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(shortcut) = Shortcut::of_key(&event.keystroke) else {
-            return;
-        };
-        if !matches!(self.screen, Screen::Connected(_)) {
-            return;
-        }
-        if self.keys_owned(cx)
-            || self.detail_ref().is_some_and(|d| d.viewing())
-            || (self.terminal_focused(window, cx) && !event.keystroke.modifiers.platform)
-            || self.composing_in_focus(window, cx)
-        {
-            return;
-        }
-        match shortcut {
-            Shortcut::Tab(key) => {
-                if !self.open_tab(key, cx) {
-                    return;
-                }
+/// `shell`, around the whole window, takes the keys of the feature before the field with the focus, whose Ctrl+Tab would
+/// move the focus; but not those without ⌘ in the terminal, which are the shell's.
+pub(super) fn take_keys<E: InteractiveElement>(shell: E, root: &Entity<Root>, window: &Window) -> E {
+    let to = root.clone();
+    shell
+        .on_action(window.listener_for(root, Root::take_shortcut))
+        .capture_key_down(move |event, window, cx| {
+            let Some(shortcut) = Shortcut::of_key(&event.keystroke) else {
+                return;
+            };
+            if event.keystroke.modifiers.platform || !to.read(cx).terminal_focused(window, cx) {
+                key_actions::dispatch(&to, &shortcut, window, cx);
             }
-            Shortcut::NewSession => self.new_session(LaunchPlacement::Modal, cx),
-            Shortcut::Settings => self.go(Route::Settings, cx),
+        })
+}
+
+impl Root {
+    /// Not while what is open over the screen holds the keys, as the window's other keys leave them to it, nor while the
+    /// IME converts.
+    fn take_shortcut(&mut self, shortcut: &Shortcut, window: &mut Window, cx: &mut Context<Self>) {
+        let taken = matches!(self.screen, Screen::Connected(_))
+            && !self.keys_owned(cx)
+            && !self.viewing()
+            && !self.composing_in_focus(window, cx)
+            && match *shortcut {
+                Shortcut::Tab(key) => self.open_tab(key, cx),
+                Shortcut::NewSession => {
+                    self.new_session(LaunchPlacement::Modal, cx);
+                    true
+                }
+                Shortcut::Settings => {
+                    self.go(Route::Settings, cx);
+                    true
+                }
+            };
+        if taken {
+            cx.notify();
+        } else {
+            cx.propagate();
         }
-        cx.notify();
-        cx.stop_propagation();
     }
 }
 
