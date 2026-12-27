@@ -3087,6 +3087,34 @@ mod window {
         assert!(press(cx, "space") < top - 200.);
         assert_eq!(press(cx, "shift-space"), top);
         assert_eq!(press(cx, "enter"), top);
+
+        // On its code Space scrolls it too, also while it is kept down.
+        tab_until(&root, cx, |at| at.starts_with("viewer:") && at.ends_with("-code"));
+        for down in [200., 400.] {
+            cx.simulate_keystrokes("space");
+            redraw(&root, cx);
+            let first = cell(cx, 1, "code").expect("it has the keys");
+            assert!(f32::from(first.top()) < top - down, "{first:?} from {top}");
+        }
+    }
+
+    // The bounds of its text go on over and under the frame it is scrolled in.
+    #[test]
+    fn a_press_under_a_long_notebook_lets_go_of_what_is_picked_and_one_of_its_scrollbar_does_not() {
+        let hub = hub(&[("a.ipynb", "{}")]);
+        let mut app = TestAppContext::single();
+        let (root, cx) = notebook_open(&mut app, &hub, || reads(notebook::read, &runs(60, 3)));
+        let result = cx.debug_bounds("notebook-output 1.1 text: 1").expect("it is drawn");
+        clicks(&root, cx, result.origin + point(px(17.), px(15.)), 2);
+        assert_eq!(copied(cx).as_deref(), Some("1"));
+        let view = cx.debug_bounds("notebook").expect("the notebook is drawn");
+        cx.simulate_click(view.top_right() + point(px(-3.), px(200.)), Modifiers::none());
+        redraw(&root, cx);
+        assert_eq!(copied(cx).as_deref(), Some("1"), "the scrollbar");
+        cx.simulate_click(view.bottom_left() + point(px(20.), px(5.)), Modifiers::none());
+        redraw(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(copied(cx).as_deref(), Some(""), "a press under it");
     }
 
     // Only what is near the view is drawn, and Tab goes to what is drawn alone: a long result ended it.

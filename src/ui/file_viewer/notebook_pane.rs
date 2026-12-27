@@ -1501,6 +1501,7 @@ mod tests {
     use gasho_gpui::attachment::base64_encode;
     use serde_json::json;
 
+    use super::super::super::theme::{self, builtin::BuiltinTheme};
     use super::super::formats::Contents;
     use super::*;
 
@@ -1694,18 +1695,29 @@ mod tests {
             }
         }
         // On a ground of its own too: IPython marks what failed in an error, in the colors of its code.
-        for tone in [Tone::Plain, Tone::Warning, Tone::Error] {
-            for ground in [Color::Indexed(3), Color::Indexed(7), Color::Rgb(0, 0, 255)] {
-                for text in [1, 4, 8, 21, 28, 124, 241].map(Color::Indexed) {
-                    let style = Style {
-                        text: Some(text),
-                        ground: Some(ground),
-                        ..Style::default()
-                    };
-                    let drawn = highlight(style, tone).color.expect("it has a color");
-                    let (a, b) = (luminance(drawn.into()) + 0.05, luminance(under(style, tone)) + 0.05);
-                    let contrast = a.max(b) / a.min(b);
-                    assert!(contrast > LEAST_CONTRAST - 0.05, "{style:?} of {tone:?}: {contrast}");
+        for theme in BuiltinTheme::ALL {
+            theme::set(&theme.values());
+            for tone in [Tone::Plain, Tone::Warning, Tone::Error] {
+                for ground in [
+                    None,
+                    Some(Color::Indexed(3)),
+                    Some(Color::Indexed(7)),
+                    Some(Color::Rgb(0, 0, 255)),
+                ] {
+                    for text in (0..=15).chain([21, 28, 124, 241]).map(Color::Indexed) {
+                        let style = Style {
+                            text: Some(text),
+                            ground,
+                            ..Style::default()
+                        };
+                        let drawn = highlight(style, tone).color.expect("it has a color");
+                        let (a, b) = (luminance(drawn.into()) + 0.05, luminance(under(style, tone)) + 0.05);
+                        let contrast = a.max(b) / a.min(b);
+                        assert!(
+                            contrast > LEAST_CONTRAST - 0.05,
+                            "{style:?} of {tone:?} in {theme:?}: {contrast}"
+                        );
+                    }
                 }
             }
         }
