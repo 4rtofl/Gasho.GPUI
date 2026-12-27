@@ -130,6 +130,31 @@ fn the_dialog_of_a_view_in_any_place_shows_over_the_app(app: &mut TestAppContext
     assert!(asks(cx), "in the page");
 }
 
+/// 4rtofl/Gasho.Epic#1260: a dialog that comes over the Viewer says its tooltips, unlike what is under the Viewer.
+#[test]
+fn a_dialog_over_the_viewer_says_its_tooltips() {
+    let (written, mut app) = written();
+    let kit = kit(json!({"conversationEnd": [{"id": "end"}]}));
+    let (root, cx, sent) = with(&mut app, json!([kit]));
+    let wire = render(&sent);
+    root.update(cx, |root, cx| {
+        // Too large to be read, which no gasho-hub is asked for.
+        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+    });
+    redraw(&root, cx);
+    draws(&root, &wire, with_dialog(action("後ろ", "behind")), cx);
+    for _ in 0..3 {
+        redraw(&root, cx);
+    }
+    assert!(bounds("file-viewer", cx).is_some() && bounds("plugin-dialog", cx).is_some());
+    let view = view_of(&root, &wire, cx);
+    let close = control(&view, "close", "d", cx);
+    cx.simulate_mouse_move(close.center(), None, Modifiers::none());
+    cx.executor().advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    assert!(written.drew("閉じる（Esc）"));
+}
+
 /// 4rtofl/Gasho.GPUI#861 (7): while the working server is away, a dialog, which could not be closed, is not over the app,
 /// and no key presses a button; as it is back, so is the dialog.
 #[gpui::test]

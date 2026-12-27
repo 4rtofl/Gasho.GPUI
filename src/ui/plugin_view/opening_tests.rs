@@ -615,28 +615,6 @@ fn what_the_pointer_picks_in_a_list_leaves_no_ring(app: &mut TestAppContext) {
     }
 }
 
-/// 4rtofl/Gasho.Epic#1260: a dialog that comes over the Viewer says its tooltips, unlike what is under the Viewer.
-#[test]
-fn a_dialog_over_the_viewer_says_its_tooltips() {
-    let (seen, mut app) = written();
-    let (root, cx, sent) = window(&mut app);
-    let view = opened(&root, "q", cx);
-    let wire = sent().unwrap();
-    root.update(cx, |root, cx| {
-        // Too large to be read, which no gasho-hub is asked for.
-        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
-    });
-    redraw(&root, cx);
-    draws(&root, &wire, with_dialog("聞く", json!({"onClose": "close"})), cx);
-    place(&root, &view, cx);
-    place(&root, &view, cx);
-    assert!(cx.debug_bounds("file-viewer").is_some() && seen.drew("聞く"));
-    let close = control(&view, "close", "聞く", cx);
-    cx.simulate_mouse_move(close.center(), None, Modifiers::none());
-    wait(&root, 600, cx);
-    assert!(seen.drew("閉じる（Esc）"));
-}
-
 /// 4rtofl/Gasho.GPUI#851 (6): the dialogs of two views show one after the other.
 #[test]
 fn dialogs_of_two_views_take_turns() {
