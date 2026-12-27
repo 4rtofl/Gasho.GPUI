@@ -1708,14 +1708,17 @@ mod tests {
                     Some(Color::Indexed(7)),
                     Some(Color::Rgb(0, 0, 255)),
                 ] {
-                    for text in (0..=15).chain([21, 28, 124, 241]).map(Color::Indexed) {
+                    // With a ground alone too, as the names in what failed are.
+                    let colors = (0..=15).chain([21, 28, 124, 241]).map(|n| Some(Color::Indexed(n)));
+                    for text in colors.chain(ground.map(|_| None)) {
                         let style = Style {
-                            text: Some(text),
+                            text,
                             ground,
                             ..Style::default()
                         };
                         let drawn = highlight(style, tone).color.expect("it has a color");
-                        let (a, b) = (luminance(drawn.into()) + 0.05, luminance(under(style, tone)) + 0.05);
+                        let under = under(style, tone);
+                        let (a, b) = (luminance(under.blend(drawn.into())) + 0.05, luminance(under) + 0.05);
                         let contrast = a.max(b) / a.min(b);
                         assert!(
                             contrast > LEAST_CONTRAST - 0.05,

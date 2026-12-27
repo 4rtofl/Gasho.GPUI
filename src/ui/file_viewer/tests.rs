@@ -487,7 +487,7 @@ mod window {
     use gpui::{
         Bounds, Entity, EntityInputHandler as _, ExternalPaths, FileDropEvent, Focusable, KeyUpEvent, Keystroke,
         Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
-        TestAppContext, VisualTestContext, Window, point, px, size,
+        TestAppContext, VisualTestContext, point, px, size,
     };
     use serde_json::json;
 
