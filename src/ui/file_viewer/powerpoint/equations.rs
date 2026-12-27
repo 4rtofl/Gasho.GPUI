@@ -41,17 +41,20 @@ fn its_own(id: &str) -> String {
     id.to_owned()
 }
 
-/// The shapes of `content`, if it has nothing for what does not know what is in them.
+/// The shapes of `content`, if it has nothing for what does not know what is in them, or a table: what that has for one is
+/// with a picture as the fill of each cell with an equation, which rpptx leaves out.
 fn only_shapes(content: Node) -> Option<String> {
     let is_on_slide = content
         .parent()
         .is_some_and(|its| is(its, "spTree") || is(its, "grpSp"));
     let other = child(content, "Fallback").and_then(|its| its.first_element_child());
-    if !is_on_slide || other.is_some() {
+    let choice = child(content, "Choice")?;
+    let is_table = |its: &Node| is(*its, "graphicFrame") && its.descendants().any(|its| is(its, "tbl"));
+    if !is_on_slide || other.is_some() && !choice.children().any(|its| is_table(&its)) {
         return None;
     }
-    let shapes = child(content, "Choice")?.children();
-    let shapes = shapes.filter(|its| ["sp", "grpSp", "cxnSp", "pic"].contains(&its.tag_name().name()));
+    let is_shape = |its: &Node| ["sp", "grpSp", "cxnSp", "pic"].contains(&its.tag_name().name());
+    let shapes = choice.children().filter(|its| is_shape(its) || is_table(its));
     let shapes: String = shapes.map(|its| alone(&copied(its, &its_own))).collect();
     (!shapes.is_empty()).then_some(shapes)
 }
@@ -150,14 +153,38 @@ fn write(node: Node, by: i32, line: &mut Line) {
     };
     match node.tag_name().name() {
         "t" => {
-            // PowerPoint has a slanted 「x」 as a character of its own, which few fonts have.
-            let said = node.text().unwrap_or_default();
-            say(line, by, &ComposingNormalizerBorrowed::new_nfkc().normalize(said));
+            for its in node.text().unwrap_or_default().chars() {
+                match its {
+                    // PowerPoint has a slanted 「x」 as a character of its own, which few fonts have.
+                    'ℎ' | '\u{1D400}'..='\u{1D7FF}' => {
+                        let its = its.to_string();
+                        say(line, by, &ComposingNormalizerBorrowed::new_nfkc().normalize(&its));
+                    }
+                    _ => say(line, by, its.encode_utf8(&mut [0; 4])),
+                }
+            }
         }
         "f" => {
+            // 「1021/2」 is not a hundred and two and a half.
+            let is_beside = |its: Option<char>| its.is_some_and(char::is_alphanumeric);
+            if is_beside(
+                line.last()
+                    .filter(|its| its.0 == by)
+                    .and_then(|its| its.1.chars().last()),
+            ) {
+                say(line, by, " ");
+            }
             as_one(child(node, "num"), by, line);
             say(line, by, if told("type") == Some("noBar") { " " } else { "/" });
             as_one(child(node, "den"), by, line);
+            let after = node
+                .next_sibling_element()
+                .into_iter()
+                .flat_map(|its| its.descendants());
+            let mut after = after.filter(|its| is(*its, "t")).filter_map(|its| its.text());
+            if is_beside(after.next().and_then(|its| its.chars().next())) {
+                say(line, by, " ");
+            }
         }
         "sSup" | "sSub" | "sSubSup" => {
             part("e", by, line);

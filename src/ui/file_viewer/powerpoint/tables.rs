@@ -27,17 +27,22 @@ fn its_own(id: &str) -> String {
 /// drawn with the lines of each cell there, and most files tell them in the first alone.
 pub(super) fn lines(xml: &str, document: &Document) -> Edits {
     let mut edits = Edits::new();
+    let mut given = BTreeSet::new();
+    let is_over = |name: &str, its: Option<&Node>| its.is_some_and(|its| is_on(its.attribute(name)));
     for table in document.descendants().filter(|its| is(*its, "tbl")) {
         let rows: Vec<Vec<Node>> = children(table, "tr").map(|row| children(row, "tc").collect()).collect();
         for (down, row) in rows.iter().enumerate() {
             for (along, cell) in row.iter().enumerate() {
+                // One that another goes over may tell how many it would go over itself.
+                if is_over("hMerge", Some(cell)) || is_over("vMerge", Some(cell)) {
+                    continue;
+                }
                 let its = child(*cell, "tcPr");
                 let lines = LINES.map(|name| child(its?, name));
                 if lines.iter().all(Option::is_none) {
                     continue;
                 }
                 let most = |name: &str| number(*cell, name).map_or(0, |its| its as usize).saturating_sub(1);
-                let is_over = |name: &str, its: Option<&Node>| its.is_some_and(|its| is_on(its.attribute(name)));
                 let beside = row[along + 1..].iter().take(most("gridSpan"));
                 let beside = beside.take_while(|its| is_over("hMerge", Some(*its))).count();
                 let below = rows[down + 1..].iter().take(most("rowSpan"));
@@ -45,7 +50,10 @@ pub(super) fn lines(xml: &str, document: &Document) -> Edits {
                 for row in &rows[down..=down + below] {
                     let others = row.iter().skip(along).take(beside + 1);
                     for other in others.filter(|its| *its != cell) {
-                        edits.extend(with_lines(xml, *other, lines));
+                        // rpptx opens no file with the same line twice in a cell.
+                        if given.insert(other.range().start) {
+                            edits.extend(with_lines(xml, *other, lines));
+                        }
                     }
                 }
             }

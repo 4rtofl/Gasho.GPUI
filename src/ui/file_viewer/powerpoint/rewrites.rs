@@ -36,9 +36,13 @@ const STYLES: [&str; 3] = [".main+xml", ".theme+xml", ".tableStyles+xml"];
 /// Writes all of it in `package`, and gives the texts in it that are to be put right once they are laid out.
 pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
     let mut texts = Texts::default();
+    from_utf_16(package);
     from_strict(package);
     percentages(package);
     for part in all(package) {
+        if text(package, &part).is_some_and(|xml| xml.contains(r#"typeface="""#) || xml.contains(r#"char="""#)) {
+            edit(package, &part, |_, xml, document| without_names(xml, document));
+        }
         let its = text(package, &part).filter(|xml| OTHERS.iter().any(|name| xml.contains(name)));
         if its.is_some() {
             edit(package, &part, |_, xml, document| plain(xml, document));
@@ -229,6 +233,43 @@ fn formula(guide: Node) -> Option<(Range<usize>, String)> {
         _ => 3,
     };
     (parts.len() > many + 1).then(|| (its.range_value(), parts[..=many].join(" ")))
+}
+
+/// Leaves out the fonts and the bullets in `document`, a part of `xml`, that are told as nothing, for which rpptx opens no
+/// file. A theme does tell so that it has no font of East Asia.
+fn without_names(xml: &str, document: &Document) -> Edits {
+    let made = |node: Node| {
+        let is_of_text = node.parent().is_some_and(|its| its.tag_name().name().ends_with("Pr"));
+        match node.tag_name().name() {
+            "latin" | "ea" | "cs" | "sym" | "buFont" if is_of_text && node.attribute("typeface") == Some("") => {
+                Some((node.range(), String::new()))
+            }
+            "buChar" if node.attribute("char") == Some("") => {
+                Some((node.range(), format!("<{}buNone/>", prefix(xml, node))))
+            }
+            _ => None,
+        }
+    };
+    document.descendants().filter_map(made).collect()
+}
+
+/// Writes the parts that are in UTF-16, as some of the templates of PowerPoint have them, in UTF-8: rpptx reads that alone.
+fn from_utf_16(package: &mut OpcPackage) {
+    for part in all(package) {
+        let Some(bytes) = package.get_part(&part) else {
+            continue;
+        };
+        let unit: fn([u8; 2]) -> u16 = match bytes {
+            [0xFF, 0xFE, ..] => u16::from_le_bytes,
+            [0xFE, 0xFF, ..] => u16::from_be_bytes,
+            _ => continue,
+        };
+        let units: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter().map(|its| unit(*its)).collect();
+        let xml = String::from_utf16_lossy(&units);
+        // What it is in is told before the rest.
+        let from = if xml.starts_with("<?xml") { xml.find("?>") } else { None };
+        package.set_part(&part, xml[from.map_or(0, |at| at + 2)..].as_bytes().to_vec());
+    }
 }
 
 /// Writes a file that PowerPoint saved as 「Strict Open XML」 as it writes any other: the two differ in what they call their
