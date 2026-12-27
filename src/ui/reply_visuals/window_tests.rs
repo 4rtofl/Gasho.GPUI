@@ -463,6 +463,55 @@ fn a_table_sorts_its_words_in_the_order_of_the_syllabary() {
     );
 }
 
+// gasho-web's `ring-1 ring-white/[0.07]` around the table, and not around the cards of a narrow one.
+#[cfg(feature = "canary")]
+#[test]
+fn a_table_has_a_ring_1px_out_from_it_under_its_search_and_its_cards_have_none() {
+    // The ring, and the first and the last row, of a table of `count` rows in a window `width` wide.
+    let ring = |width: f32, count: usize, last: &'static str| {
+        let mut app = TestAppContext::single();
+        let rows: Vec<_> = (1..=count).map(|i| json!({"name": format!("見本 {i}")})).collect();
+        let (root, cx) = figure(
+            &mut app,
+            width,
+            &json!({"component": "data-table",
+                "columns": [{"key": "name", "label": "名前", "type": "text"}], "rows": rows}),
+        );
+        cx.simulate_resize(size(px(width), px(1600.)));
+        let table = drawn(&root, cx, "figure-data-table");
+        let rows = is_drawn(&root, cx, "data-table-row-n0").zip(is_drawn(&root, cx, last));
+        let color = Hsla::from(crate::ui::theme::overlay(0x12));
+        let mut rings: Vec<Bounds<Pixels>> = Vec::new();
+        for (bounds, quad) in quads(cx) {
+            // gpui paints a border in strips of the whole box.
+            let line = quad.border_widths.top.0 > 0. && quad.border_color == color;
+            let as_wide = (bounds.size.width - table.size.width - px(2.)).abs() <= px(0.5);
+            if line && as_wide && table.contains(&bounds.center()) && !rings.contains(&bounds) {
+                rings.push(bounds);
+            }
+        }
+        (table, rows, rings)
+    };
+    // A short table is all of its figure; a long one has its search over it, out of the ring.
+    for (count, last, searched) in [(3, "data-table-row-n2", false), (12, "data-table-row-n11", true)] {
+        let (table, rows, rings) = ring(1400., count, last);
+        let (first, last) = rows.expect("rows");
+        let [ring] = rings[..] else {
+            panic!("one ring around {count} rows, not {rings:?}");
+        };
+        near(ring.left(), first.left() - px(1.));
+        near(ring.right(), first.right() + px(1.));
+        near(ring.bottom(), last.bottom() + px(1.));
+        near(first.top() - ring.top(), px(1. + 45.));
+        near(first.left(), table.left());
+        near(first.size.width, table.size.width);
+        assert_eq!(ring.top() > table.top(), searched, "{ring:?} in {table:?}");
+    }
+    let (_, rows, rings) = ring(600., 3, "data-table-row-n2");
+    assert!(rows.is_none(), "cards");
+    assert_eq!(rings, []);
+}
+
 /// Goes by Tab from the message box of a conversation whose reply is `block` until it is back there, and calls `each`
 /// at every place it comes to.
 fn tab_round(block: &Value, mut each: impl FnMut(&Entity<Root>, &mut VisualTestContext)) {
