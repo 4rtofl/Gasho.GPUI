@@ -841,6 +841,31 @@ mod tests {
         assert!(!Sheets::new(vec![slide; 5]).step(1), "pages are scrolled");
     }
 
+    // A slide zoomed in on takes tens of MB, and each of those beside it as much again were all of it drawn.
+    #[test]
+    fn of_the_slides_beside_one_zoomed_in_on_what_is_seen_first_is_drawn_alone() {
+        let slide = PageSize {
+            width: 960.,
+            height: 540.,
+        };
+        let mut sheets = Sheets::slides(vec![slide; 3]);
+        assert!(sheets.step(1));
+        let layout = at(&sheets, 5.);
+        // Of 5 columns and 3 rows of parts, near the bottom.
+        let scrolled = Spot { x: 2600., y: 2800. };
+        let parts = layout.parts(scrolled, 0.5, 2.);
+        let of = |page: usize| -> Vec<(u32, u32)> {
+            (parts.iter())
+                .filter(|part| part.page == page)
+                .map(|part| (part.x, part.y))
+                .collect()
+        };
+        assert_eq!(of(1), [(5120, 4800), (2560, 4800), (7680, 4800)]);
+        // From its top, where it is shown from.
+        assert_eq!((of(2), of(0)), (vec![(5120, 0)], vec![(5120, 0)]));
+        assert_eq!(layout.of_use(&parts, &parts, scrolled, 1., 2.), [true; 5]);
+    }
+
     #[test]
     fn what_is_in_the_middle_of_a_box_over_a_slide_stays_there_as_the_box_is_resized() {
         let slide = PageSize {

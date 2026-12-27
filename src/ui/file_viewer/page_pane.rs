@@ -1070,6 +1070,15 @@ mod tests {
     }
 
     #[test]
+    fn the_middle_of_a_slide_stays_in_that_of_the_box_as_it_is_zoomed() {
+        let mut pane = slides(1, 960., 540.);
+        pane.zoom(Zoom::At(2.));
+        // Of 2560 by 1440 pixels, and 12 around it.
+        let at = pane.scrolled();
+        assert_eq!((at.x.round(), at.y.round()), (792., 432.));
+    }
+
+    #[test]
     fn while_it_goes_on_being_zoomed_one_picture_of_a_page_is_kept() {
         let mut pane = pane(1, 1., 0.);
         let first = pane.near(DRAWN)[0];

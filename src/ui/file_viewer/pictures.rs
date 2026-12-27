@@ -317,6 +317,34 @@ mod tests {
         assert_eq!((format, picture.width()), (ImageFormat::Png, 70_000));
     }
 
+    // The PDF is written with the pixels of all those that are no JPEG in the memory.
+    #[test]
+    fn the_many_pictures_of_a_deck_take_no_more_memory_together_than_the_few_of_another() {
+        assert_eq!(most_each(vec![5, 5, 5], 20), u64::MAX, "there is room for all");
+        assert_eq!(most_each(vec![100, 1, 100, 3], 24), 10, "the small ones leave theirs");
+        assert_eq!(most_each(Vec::new(), 24), u64::MAX);
+
+        let file = |picture: DynamicImage, format| written(&picture, format).unwrap();
+        let clear = file(RgbaImage::new(2000, 1000).into(), ImageFormat::Png);
+        let screenshot = file(RgbImage::new(1000, 1000).into(), ImageFormat::Png);
+        let photo = file(RgbImage::new(2000, 1000).into(), ImageFormat::Png);
+        let jpeg = file(RgbImage::new(1000, 1000).into(), ImageFormat::Jpeg);
+        let kept = [&clear, &screenshot, &photo, &jpeg].map(|file| pixels_kept(file));
+        assert_eq!(kept, [2_000_000, 1_000_000, 0, 0]);
+        // Of a manual of hundreds of screenshots, each with less of its own than it has pixels.
+        let its = drawable(&screenshot, 400_000, &Mutex::new(())).unwrap();
+        assert_eq!(image::guess_format(&its).unwrap(), ImageFormat::Jpeg);
+    }
+
+    // It would take all the memory there is as its slide is drawn.
+    #[test]
+    fn a_picture_too_large_to_be_read_is_not_put_in_the_pdf() {
+        let mut file = written(&RgbImage::new(40, 20).into(), ImageFormat::Jpeg).unwrap();
+        let size = file.windows(4).position(|size| size == [0, 20, 0, 40]).unwrap();
+        file[size..size + 4].fill(0xFF);
+        assert!(drawable(&file, MOST_PIXELS, &Mutex::new(())).is_none());
+    }
+
     #[test]
     fn a_jpeg_goes_in_the_pdf_as_it_is() {
         let picture = DynamicImage::from(RgbImage::new(40, 20));

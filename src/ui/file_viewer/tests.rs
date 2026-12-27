@@ -3413,6 +3413,23 @@ mod window {
                     "{slide:?} in {pages:?}"
                 );
             }
+
+            // What is in the middle of one zoomed in on stays there.
+            cx.simulate_resize(size(px(1400.), px(900.)));
+            redraw(&root, cx);
+            for _ in 0..7 {
+                click(&root, cx, "file-viewer-zoom-in");
+            }
+            assert!(drawn(cx, "file-viewer-zoom 125%"));
+            for (width, height) in [(1400., 900.), (1000., 700.), (1400., 1000.)] {
+                cx.simulate_resize(size(px(width), px(height)));
+                redraw(&root, cx);
+                let slide = cx.debug_bounds("file-viewer-page 1").unwrap();
+                let pages = cx.debug_bounds("file-viewer-pages").unwrap();
+                assert!(slide.size.height > pages.size.height);
+                let off = slide.center() - pages.center();
+                assert!(off.x.abs() < px(1.) && off.y.abs() < px(1.), "{slide:?} in {pages:?}");
+            }
             close(&root, cx);
             asked("resized-slide");
         }
