@@ -400,10 +400,10 @@ fn the_viewer_s_keys_play_an_image_and_the_arrows_go_to_the_others() {
         cx.simulate_keystrokes(key);
         assert!(says(cx, said), "{key} to {said}");
     }
-    cx.simulate_keystrokes("space");
+    press_and_let_go(&root, cx, "space");
     pass(cx, 200);
     assert!(says(cx, "3 / 3"), "Space plays it");
-    cx.simulate_keystrokes("space");
+    press_and_let_go(&root, cx, "space");
     pass(cx, 1000);
     assert!(says(cx, "3 / 3"), "Space stops it");
     assert_eq!(viewed(&root, cx), Some(opened));
@@ -422,6 +422,23 @@ fn the_viewer_s_keys_play_an_image_and_the_arrows_go_to_the_others() {
     cx.simulate_keystrokes(".");
     assert!(says(cx, "2 / 3"));
     assert!(root.read_with(cx, |root, cx| root.inputs[INPUT].read(cx).text().is_empty()));
+}
+
+// X11 does not say of a key that goes down again and again that it is held down.
+#[test]
+fn space_held_down_plays_an_image_once() {
+    let mut app = TestAppContext::single();
+    let [gif, _] = moving();
+    let path = gif.0;
+    let (root, cx) = window(&mut app, true, vec![gif]);
+    open_viewer(&root, cx, &[path]);
+    cx.simulate_keystrokes("space space space");
+    press_and_let_go(&root, cx, "space");
+    pass(cx, 100);
+    assert!(says(cx, "2 / 3"), "played");
+    press_and_let_go(&root, cx, "space");
+    pass(cx, 1000);
+    assert!(says(cx, "2 / 3"), "let go and pressed again, it stops it");
 }
 
 #[test]
@@ -612,6 +629,8 @@ fn space_plays_an_image_opened_by_the_pointer_and_presses_no_button() {
     tab_to(&root, cx, "viewer:frame-next");
     press_and_let_go(&root, cx, "space");
     assert!(says(cx, "1 / 3"), "the button the keys came to");
+    // Pressed again at once, a key is one held down.
+    pass(cx, 100);
     press(cx, "frame-toggle");
     press_and_let_go(&root, cx, "space");
     pass(cx, 1000);
