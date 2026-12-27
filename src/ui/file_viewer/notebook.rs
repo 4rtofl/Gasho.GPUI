@@ -319,7 +319,8 @@ fn without_pictures(source: &str, attachments: BTreeMap<String, Data>) -> (Strin
         let (before, from) = rest.split_at(at);
         without.push_str(before);
         let shown = BEFORE_A_PICTURE.iter().any(|mark| before.ends_with(mark));
-        let Some((mime, data, after)) = shown.then(|| data_url(from)).flatten() else {
+        let in_quotes = before.ends_with(['"', '\'']);
+        let Some((mime, data, after)) = shown.then(|| data_url(from, in_quotes)).flatten() else {
             without.push_str("data:");
             rest = &from["data:".len()..];
             continue;
@@ -340,13 +341,14 @@ fn without_pictures(source: &str, attachments: BTreeMap<String, Data>) -> (Strin
 const BEFORE_A_PICTURE: [&str; 6] = ["](", "](<", "]: ", "]: <", "src=\"", "src='"];
 
 /// The type and the data in base64 of the picture that `text` starts with the `data:` address of, and what follows it.
-/// An SVG, which is a text, is left, and so is what is too short for any picture.
-fn data_url(text: &str) -> Option<(&str, &str, &str)> {
+/// An SVG, which is a text, is left, and so is what is too short for any picture. `in_quotes`, it may be in lines.
+fn data_url(text: &str, in_quotes: bool) -> Option<(&str, &str, &str)> {
     let text = text.strip_prefix("data:")?;
     let is_type = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '.' | '+');
     let (mime, data) = text.split_at(text.find(|c: char| !is_type(c))?);
     let data = data.strip_prefix(";base64,").filter(|_| mime != SVG)?;
-    let is_data = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=');
+    let is_data =
+        |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=') || (in_quotes && c.is_ascii_whitespace());
     let (data, after) = data.split_at(data.find(|c: char| !is_data(c)).unwrap_or(data.len()));
     (data.len() >= 40).then_some((mime, data, after))
 }
@@ -360,7 +362,8 @@ fn is_html(source: &str, pictures: &[Output]) -> bool {
     ];
     // What is left of the address of each of `pictures` ([`without_pictures`]).
     const UNDER: [&str; 3] = ["attachment:", ";base64,\"", ";base64,'"];
-    if !source.contains('<') || !are_blank(&parse(source, Html::Skip)) {
+    // One too long to be drawn is not read: the time a table takes grows with the square of its cells.
+    if source.len() > MAX_TEXT || !source.contains('<') || !are_blank(&parse(source, Html::Skip)) {
         return false;
     }
     let html = html_in(&parse(source, Html::Text));
