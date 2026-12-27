@@ -564,10 +564,10 @@ impl NotebookPane {
     /// Decodes the pictures near what is seen, as many as there is memory for, away from the window, and lets go of the
     /// others.
     fn read_pictures(&mut self, cx: &mut Context<Self>) {
-        let (Some(near), Some((top, seen))) = (self.around(KEPT), self.seen()) else {
+        let (Some(near), Some(seen)) = (self.around(KEPT), self.seen()) else {
             return;
         };
-        let near = nearest(&self.laid.borrow().heights, near, top + seen / 2.);
+        let near = nearest(&self.laid.borrow().heights, near, seen);
         let kept = kept_together(near.into_iter().filter_map(|i| match &self.parts[i].shown {
             Shown::Picture(shown) if !matches!(shown.state, State::Failed(_)) => {
                 Some((i, shown.pixels.unwrap_or_default()))
@@ -1080,17 +1080,22 @@ fn parts_between(heights: &[f32], top: f32, bottom: f32) -> Range<usize> {
     first..(last + 1).clamp(first, heights.len())
 }
 
-/// The parts `near` the view, the nearest to its `middle` first, of parts `heights` high, one under another.
-fn nearest(heights: &[f32], near: Range<usize>, middle: f32) -> Vec<usize> {
-    let mut top = heights[..near.start].iter().sum::<f32>();
+/// The parts `near` what is `seen`, from its top as high as it is, those seen first, of parts `heights` high, one under
+/// another. They are in the order of how near they are to a point that goes from the top of all the parts to their end as
+/// they are scrolled through: each of them is the first somewhere.
+fn nearest(heights: &[f32], near: Range<usize>, (top, seen): (f32, f32)) -> Vec<usize> {
+    let end = heights.iter().sum::<f32>();
+    let at = if end > seen { top / (end - seen) * end } else { 0. };
+    let mut under = heights[..near.start].iter().sum::<f32>();
     let far = near.map(|i| {
-        let from = top;
-        top += heights[i];
-        (i, (from - middle).max(middle - top).max(0.))
+        let from = under;
+        under += heights[i];
+        let unseen = under <= top || top + seen <= from;
+        (unseen, (from - at).max(at - under).max(0.), i)
     });
     let mut parts: Vec<_> = far.collect();
-    parts.sort_by(|(_, a), (_, b)| a.total_cmp(b));
-    parts.into_iter().map(|(i, _)| i).collect()
+    parts.sort_by(|(unseen, far, _), (other, by, _)| unseen.cmp(other).then(far.total_cmp(by)));
+    parts.into_iter().map(|(.., i)| i).collect()
 }
 
 /// Those of `pictures`, each a part and its pixels, that are kept decoded together: the first of them first.
@@ -1434,14 +1439,10 @@ async fn decode(
         ImageFormat::Svg => decode_svg(&bytes, &svg)?,
         _ => decode_pixels(format, bytes, svg)?,
     };
-    taken.keep(pixels_of(&image));
+    let drawn = image.size(0);
+    let pixels = u64::from(drawn.width.0.unsigned_abs()) * u64::from(drawn.height.0.unsigned_abs());
+    taken.keep(pixels * image.frame_count() as u64);
     Ok(Read::Image(Drawn { image, taken }, size))
-}
-
-fn pixels_of(image: &RenderImage) -> u64 {
-    let size = image.size(0);
-    let frame = u64::from(size.width.0.unsigned_abs()) * u64::from(size.height.0.unsigned_abs());
-    frame * image.frame_count() as u64
 }
 
 fn decode_pixels(format: ImageFormat, bytes: Vec<u8>, svg: SvgRenderer) -> Decoded {
@@ -1460,17 +1461,21 @@ fn decode_pixels(format: ImageFormat, bytes: Vec<u8>, svg: SvgRenderer) -> Decod
     Ok((image, (size.width.0 as f32, size.height.0 as f32)))
 }
 
-/// How many pixels an SVG has at most, by how large it is drawn small, where a part of a pixel is left out.
+/// How many pixels an SVG has at most, by how large it is drawn small, where a part of a pixel is left out: as small as
+/// tells it, or it would take the memory there is none of.
 fn svg_pixels(bytes: &[u8], renderer: &SvgRenderer) -> Result<u64, &'static str> {
     let svg = renderer.parse_svg(bytes).map_err(|_| NOT_READ)?;
-    let Ok(small) = renderer.render_parsed(&svg, SMALL) else {
-        // Too thin for that, it takes little as large as it is.
-        let whole = renderer.render_parsed(&svg, 1_f32).map_err(|_| NOT_READ)?;
-        return Ok(pixels_of(&whole));
-    };
-    let side = |small: i32| ((small + 1) as f32 / SMALL).min(MAX_SVG_SIDE) as u64;
-    let size = small.size(0);
-    Ok(side(size.width.0) * side(size.height.0))
+    for smaller in (0..=4).rev() {
+        let scale = SMALL.powi(smaller);
+        let size = renderer.render_parsed(&svg, scale).map(|image| image.size(0));
+        if let Ok(size) = size
+            && (smaller == 0 || size.width.0.min(size.height.0) >= 16)
+        {
+            let side = |small: i32| ((small + 1) as f32 / scale).min(MAX_SVG_SIDE) as u64;
+            return Ok(side(size.width.0) * side(size.height.0));
+        }
+    }
+    Err(NOT_READ)
 }
 
 fn decode_svg(bytes: &[u8], renderer: &SvgRenderer) -> Decoded {
