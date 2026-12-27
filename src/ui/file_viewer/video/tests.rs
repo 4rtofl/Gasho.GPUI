@@ -2419,6 +2419,14 @@ mod window {
             redraw(&root, cx);
             assert!(scroll.max_offset().y > max + px(100.));
             let glided = seen();
+            // At the end, it is lower by the room of the note that the working server is offline.
+            let there = if place < row {
+                glide(cx, true);
+                assert!(to_end(&root, cx) < 2.);
+                seen()
+            } else {
+                there
+            };
             assert!((glided - there).abs() < px(2.), "{row}: {glided:?}, not {there:?}");
         }
     }
@@ -2444,7 +2452,8 @@ mod window {
         connects(&root, cx, false);
         cx.executor().advance_clock(Duration::from_secs(1));
         redraw(&root, cx);
-        assert!(to_end(&root, cx) < 2.);
+        // The end has the note that the working server is offline too.
+        assert!(to_end(&root, cx) < 100.);
         connects(&root, cx, true);
         let end = to_end(&root, cx);
         assert!(end < 2., "{end}");
