@@ -179,6 +179,29 @@ fn axes(one: u32, other: u32) -> String {
     )
 }
 
+// A workbook that a chart is of is a zip as the pptx is, and may have more in it. What is in a zip is told at its end.
+#[test]
+fn a_pptx_with_a_larger_zip_near_its_end_is_opened() {
+    let end = [&b"PK\x05\x06"[..], &[0; 4], &1000_u16.to_le_bytes().repeat(2), &[0; 10]].concat();
+    let deck = |has_one: bool| {
+        deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            // Drawn smaller, unless the file is read as it is.
+            put(package, slide, r#"sz="20000""#, r#"sz="20000" baseline="30000""#);
+            if has_one {
+                // One of a kind that is kept as it is.
+                let part = "/ppt/media/media1.mp4";
+                package.set_part(part, end.clone());
+                package.content_types.add_override(part, "video/mp4");
+                related(package, slide, "video", part);
+            }
+        })
+    };
+    assert!(deck(true).windows(end.len()).any(|its| its == end));
+    let [with_one, without] = [true, false].map(|has_one| pixels(pdf_on_machine(&[], deck(has_one)), 1));
+    assert!(is_as(&with_one, &without));
+}
+
 // PowerPoint tells when a comment was written without how far from UTC that is.
 #[test]
 fn a_pptx_with_comments_is_opened() {
@@ -1543,6 +1566,67 @@ fn a_text_has_the_looks_that_its_layout_has_in_its_place() {
     );
 }
 
+// PowerPoint leaves what was in a place that the layout of a slide has no more, by a number that no place has.
+#[test]
+fn a_text_whose_place_its_layout_does_not_have_is_where_its_master_has_it() {
+    let drawn = |properties: &str, of_text: &str, style: &str| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            let place = r#"<p:cNvSpPr/><p:nvPr><p:ph type="body" idx="4294967295"/></p:nvPr>"#;
+            put(package, slide, r#"<p:cNvSpPr txBox="1"/><p:nvPr/>"#, place);
+            let own = r#"<a:xfrm><a:off x="1270000" y="1270000"/><a:ext cx="3810000" cy="3810000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/>"#;
+            put(package, slide, own, properties);
+            let own =
+                r#"<a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"><a:spAutoFit/></a:bodyPr><a:lstStyle/>"#;
+            put(
+                package,
+                slide,
+                own,
+                &format!("<a:bodyPr{of_text}/><a:lstStyle>{style}</a:lstStyle>"),
+            );
+
+            let master = "/ppt/slideMasters/slideMaster1.xml";
+            put(
+                package,
+                master,
+                r#"bIns="45720" rtlCol="0">"#,
+                r#"bIns="45720" rtlCol="0" anchor="b">"#,
+            );
+            let of_place = r#"<a:lstStyle/><a:p><a:pPr lvl="0"/>"#;
+            let to_the_right = r#"<a:lstStyle><a:lvl1pPr algn="r"/></a:lstStyle><a:p><a:pPr lvl="0"/>"#;
+            put(package, master, of_place, to_the_right);
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    // At the right and the bottom of 36 to 684 across and 126 to 482 down.
+    let its = drawn("", "", "");
+    assert!(has_ink(&its, &(300..482), 480..684) && !has_ink(&its, &(126..180), 0..960));
+    let place = r#"<a:xfrm><a:off x="457200" y="1600200"/><a:ext cx="8229600" cy="4525963"/></a:xfrm>"#;
+    let of_text = r#" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="b""#;
+    assert!(is_as(&its, &drawn(place, of_text, r#"<a:lvl1pPr algn="r"/>"#)));
+
+    // The number of a slide is where its layout has that, whatever the two call its place.
+    let place = r#"<a:xfrm><a:off x="1270000" y="1270000"/><a:ext cx="3810000" cy="3810000"/></a:xfrm>"#;
+    let drawn = |own: &str| {
+        let deck = deck_after(|package| {
+            let [slide, layout] = ["/ppt/slides/slide2.xml", "/ppt/slideLayouts/slideLayout7.xml"];
+            let number = r#"<p:cNvSpPr/><p:nvPr><p:ph type="sldNum" idx="20"/></p:nvPr>"#;
+            put(package, slide, r#"<p:cNvSpPr txBox="1"/><p:nvPr/>"#, number);
+            put(package, slide, place, own);
+            let of_layout = r#"<p:ph type="sldNum" sz="quarter" idx="12"/></p:nvPr></p:nvSpPr><p:spPr"#;
+            put(
+                package,
+                layout,
+                &format!("{of_layout}/>"),
+                &format!("{of_layout}>{place}</p:spPr>"),
+            );
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let its = drawn("");
+    assert!(its.iter().any(|its| *its != [255; 4]) && is_as(&its, &drawn(place)));
+}
+
 // A master has a place for the date before that for the number.
 #[test]
 fn the_number_of_a_slide_does_not_have_the_looks_of_its_date() {
@@ -1636,6 +1720,21 @@ fn with_geometry(geometry: &str) -> Vec<u8> {
         put(package, slide, was, geometry);
         put(package, slide, "日", "");
     })
+}
+
+#[test]
+fn the_text_of_a_part_of_a_circle_is_where_that_of_the_whole_is() {
+    let drawn = |name: &str| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            put(package, slide, r#"prst="rect""#, &format!(r#"prst="{name}""#));
+            put(package, slide, r#"wrap="none""#, r#"wrap="square""#);
+            put(package, slide, r#"sz="20000""#, r#"sz="10000""#);
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let its = drawn("ellipse");
+    assert!(has_ink(&its, &(144..356), 144..356) && is_as(&drawn("pie"), &its));
 }
 
 // Some of their lines are parts of a circle that is not as wide as it is high, some of one of no size, and some are bent
@@ -1790,6 +1889,9 @@ fn a_raised_text_is_smaller() {
     let raised = drawn(r#" sz="18000" baseline="30000""#);
     assert!((plain * 2 / 3).abs_diff(width(&raised)) <= 2);
 
+    // One above all of its line is no less so: rpptx opens no slide with a text that is further from its line than it is high.
+    assert!((plain * 2 / 3).abs_diff(width(&drawn(r#" sz="18000" baseline="80000""#))) <= 2);
+
     // The same of one that has its size from its shape.
     let of_shape = deck_after(|package| {
         let slide = "/ppt/slides/slide2.xml";
@@ -1803,6 +1905,55 @@ fn a_raised_text_is_smaller() {
     let of_paragraph =
         r#"<a:p><a:pPr><a:defRPr sz="18000"/></a:pPr><a:r><a:rPr baseline="30000"/><a:t>日</a:t></a:r></a:p>"#;
     assert!(is_as(&drawn_with(of_paragraph), &raised));
+}
+
+#[test]
+fn a_first_line_does_not_start_left_of_its_place() {
+    let drawn = |properties: &str| {
+        drawn_with(&format!(
+            r#"<a:p>{properties}<a:r><a:rPr sz="20000"/><a:t>日</a:t></a:r></a:p>"#
+        ))
+    };
+    let its = drawn("");
+    assert!(has_ink(&its, &(0..540), 100..300));
+    assert!(is_as(&drawn(r#"<a:pPr marL="635000" indent="-1905000"/>"#), &its));
+    // A bullet is there then, with the text as far from it as that is told to be.
+    let after_bullet = |margin: u32| {
+        let bullet = r#"<a:buChar char="•"/>"#;
+        drawn(&format!(r#"<a:pPr marL="{margin}" indent="-1905000">{bullet}</a:pPr>"#))
+    };
+    let far = after_bullet(1_905_000);
+    assert!(!is_as(&far, &its) && is_as(&after_bullet(635_000), &far));
+
+    // Nor where the one of the two is told by its shape.
+    let deck = deck_after(|package| {
+        let slide = "/ppt/slides/slide2.xml";
+        let style = r#"<a:lstStyle><a:lvl1pPr marL="1270000" indent="-1270000"/></a:lstStyle>"#;
+        put(package, slide, "<a:lstStyle/>", style);
+        put(package, slide, "<a:p>", r#"<a:p><a:pPr marL="0"/>"#);
+    });
+    assert!(is_as(&pixels(pdf_on_machine(&[], deck), 1), &its));
+}
+
+// The titles of a master have a style for the first level alone, most often.
+#[test]
+fn a_title_of_another_level_starts_where_any_title_does() {
+    let drawn = |level: u32| {
+        let deck = deck_after(|package| {
+            let slide = "/ppt/slides/slide2.xml";
+            let place = r#"<p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr>"#;
+            put(package, slide, r#"<p:cNvSpPr txBox="1"/><p:nvPr/>"#, place);
+            put(
+                package,
+                slide,
+                "<a:p>",
+                &format!(r#"<a:p><a:pPr lvl="{level}" algn="l"/>"#),
+            );
+        });
+        pixels(pdf_on_machine(&[], deck), 1)
+    };
+    let its = drawn(0);
+    assert!(has_ink(&its, &(0..540), 100..300) && is_as(&drawn(2), &its));
 }
 
 #[test]
@@ -2736,16 +2887,16 @@ fn a_table_of_another_app_is_drawn_as_the_picture_of_it() {
     assert!(beside == [255; 3] && middle != [255; 3], "{beside:?} {middle:?}");
 }
 
-// PowerPoint keeps with a diagram the shapes that it drew it with.
-#[test]
-fn a_diagram_is_drawn_with_its_text() {
-    let deck = deck_after(|package| {
-        const DSP: &str = "http://schemas.microsoft.com/office/drawing/2008/diagram";
-        const DGM: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
-        const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+/// The deck with a diagram over the whole of its second slide: `model` is what its data has, `colors` how its colors are
+/// told, and `drawn` the shapes that it was drawn with.
+fn with_diagram(model: &str, colors: &str, drawn: &str) -> Vec<u8> {
+    const DSP: &str = "http://schemas.microsoft.com/office/drawing/2008/diagram";
+    const DGM: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
+    const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    deck_after(|package| {
         let slide = "/ppt/slides/slide2.xml";
         let drawn = format!(
-            r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}"><dsp:spTree><dsp:nvGrpSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr><dsp:grpSpPr/><dsp:sp modelId="{{1}}"><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr><a:xfrm><a:off x="6096000" y="0"/><a:ext cx="6096000" cy="6858000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="00C000"/></a:solidFill></dsp:spPr><dsp:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="20000"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><a:t>■</a:t></a:r></a:p></dsp:txBody><dsp:txXfrm><a:off x="6096000" y="0"/><a:ext cx="6096000" cy="6858000"/></dsp:txXfrm></dsp:sp></dsp:spTree></dsp:drawing>"#
+            r#"<dsp:drawing xmlns:dsp="{DSP}" xmlns:a="{A}"><dsp:spTree><dsp:nvGrpSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr><dsp:grpSpPr/>{drawn}</dsp:spTree></dsp:drawing>"#
         );
         package.set_part("/ppt/diagrams/drawing1.xml", drawn.into_bytes());
         let kind = "http://schemas.microsoft.com/office/2007/relationships/diagramDrawing";
@@ -2753,12 +2904,15 @@ fn a_diagram_is_drawn_with_its_text() {
             .get_or_create_part_rels(slide)
             .add(kind, "../diagrams/drawing1.xml");
         let data = format!(
-            r#"<dgm:dataModel xmlns:dgm="{DGM}" xmlns:a="{A}"><dgm:ptLst/><dgm:cxnLst/><dgm:bg/><dgm:whole/><dgm:extLst><a:ext uri="{DSP}"><dsp:dataModelExt xmlns:dsp="{DSP}" relId="{drawn}" minVer="{DGM}"/></a:ext></dgm:extLst></dgm:dataModel>"#
+            r#"<dgm:dataModel xmlns:dgm="{DGM}" xmlns:a="{A}">{model}<dgm:extLst><a:ext uri="{DSP}"><dsp:dataModelExt xmlns:dsp="{DSP}" relId="{drawn}" minVer="{DGM}"/></a:ext></dgm:extLst></dgm:dataModel>"#
         );
         package.set_part("/ppt/diagrams/data1.xml", data.into_bytes());
+        let colors = format!(r#"<dgm:colorsDef xmlns:dgm="{DGM}" xmlns:a="{A}">{colors}</dgm:colorsDef>"#);
+        package.set_part("/ppt/diagrams/colors1.xml", colors.into_bytes());
         for (part, kind) in [
             ("drawing1", "ms-office.drawingml.diagramDrawing"),
             ("data1", "openxmlformats-officedocument.drawingml.diagramData"),
+            ("colors1", "openxmlformats-officedocument.drawingml.diagramColors"),
         ] {
             let kind = format!("application/vnd.{kind}+xml");
             package
@@ -2766,11 +2920,66 @@ fn a_diagram_is_drawn_with_its_text() {
                 .add_override(&format!("/ppt/diagrams/{part}.xml"), &kind);
         }
         let data = related(package, slide, "diagramData", "/ppt/diagrams/data1.xml");
-        let its = format!(r#"<dgm:relIds xmlns:dgm="{DGM}" r:dm="{data}" r:lo="" r:qs="" r:cs=""/>"#);
+        let colors = related(package, slide, "diagramColors", "/ppt/diagrams/colors1.xml");
+        let its = format!(r#"<dgm:relIds xmlns:dgm="{DGM}" r:dm="{data}" r:lo="" r:qs="" r:cs="{colors}"/>"#);
         put(package, slide, "</p:spTree>", &frame("diagram", &its));
-    });
-    let is = colors(deck, 1, [(500, 20), (720, 270)]);
+    })
+}
+
+/// One of the shapes that a diagram was drawn with, over the right half of it: in the color `fill`, and with `text`.
+fn of_diagram(fill: &str, text: &str) -> String {
+    format!(
+        r#"<dsp:sp modelId="{{1}}"><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr><a:xfrm><a:off x="6096000" y="0"/><a:ext cx="6096000" cy="6858000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{fill}"/></a:solidFill></dsp:spPr><dsp:style><a:lnRef idx="0"><a:scrgbClr r="0" g="0" b="0"/></a:lnRef><a:fillRef idx="0"><a:scrgbClr r="0" g="0" b="0"/></a:fillRef><a:effectRef idx="0"><a:scrgbClr r="0" g="0" b="0"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></dsp:style><dsp:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><a:lstStyle/><a:p><a:pPr algn="ctr"/><a:r>{text}</a:r></a:p></dsp:txBody><dsp:txXfrm><a:off x="6096000" y="0"/><a:ext cx="6096000" cy="6858000"/></dsp:txXfrm></dsp:sp>"#
+    )
+}
+
+// PowerPoint keeps with a diagram the shapes that it drew it with.
+#[test]
+fn a_diagram_is_drawn_with_its_text() {
+    let model = "<dgm:ptLst/><dgm:cxnLst/><dgm:bg/><dgm:whole/>";
+    let red = r#"<a:rPr sz="20000"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:rPr><a:t>■</a:t>"#;
+    let is = colors(
+        with_diagram(model, "", &of_diagram("00C000", red)),
+        1,
+        [(500, 20), (720, 270)],
+    );
     assert!(is_near(is[0], [0, 0xC0, 0]) && is_near(is[1], [255, 0, 0]), "{is:?}");
+}
+
+// PowerPoint keeps with the shapes the color of its style for a text, white, whatever the colors of the diagram have for it.
+#[test]
+fn a_diagram_has_what_is_told_beside_its_shapes() {
+    let model = r#"<dgm:ptLst><dgm:pt modelId="{1}" type="pres"><dgm:prSet presStyleLbl="node1"/><dgm:spPr/></dgm:pt></dgm:ptLst><dgm:cxnLst/><dgm:bg><a:solidFill><a:srgbClr val="00C000"/></a:solidFill></dgm:bg><dgm:whole/>"#;
+    let label = |name: &str, color: &str| {
+        format!(
+            r#"<dgm:styleLbl name="{name}"><dgm:fillClrLst/><dgm:txFillClrLst meth="repeat"><a:srgbClr val="{color}"/></dgm:txFillClrLst></dgm:styleLbl>"#
+        )
+    };
+    let labels = label("node0", "FFFF00") + &label("node1", "FF0000");
+    // Down from 120 across and 135 down, and then across to 360.
+    let line = r#"<dsp:sp modelId="{2}"><dsp:nvSpPr><dsp:cNvPr id="0" name=""/><dsp:cNvSpPr/></dsp:nvSpPr><dsp:spPr><a:xfrm><a:off x="1524000" y="1714500"/><a:ext cx="3048000" cy="3429000"/></a:xfrm><a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="0" b="0"/><a:pathLst><a:path><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="0" y="3429000"/></a:lnTo><a:lnTo><a:pt x="3048000" y="3429000"/></a:lnTo></a:path></a:pathLst></a:custGeom><a:noFill/><a:ln w="127000"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln></dsp:spPr></dsp:sp>"#;
+    let text = r#"<a:rPr sz="20000"/><a:t>■</a:t>"#;
+    let deck = with_diagram(model, &labels, &(line.to_owned() + &of_diagram("FFFFFF", text)));
+    let is = colors(deck, 1, [(20, 20), (120, 270), (240, 405), (500, 20), (720, 270)]);
+    let its = [[0, 0xC0, 0], [0, 0, 255], [0, 0, 255], [255; 3], [255, 0, 0]];
+    assert!(is.into_iter().zip(its).all(|(is, its)| is_near(is, its)), "{is:?}");
+}
+
+#[test]
+fn a_line_is_drawn_whatever_it_tells_of_its_size() {
+    // From 100 to 400 across, at 100 down.
+    for (size, end) in [("", 3_810_000), (r#" w="100" h="0""#, 100), (r#" h="0""#, 3_810_000)] {
+        let across = format!(
+            r#"<a:custGeom><a:avLst/><a:pathLst><a:path{size}><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="{end}" y="0"/></a:lnTo></a:path></a:pathLst></a:custGeom><a:noFill/><a:ln w="127000"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln>"#
+        );
+        let deck = changed(&with_geometry(&across), |package| {
+            put(package, "/ppt/slides/slide2.xml", r#"cy="3810000""#, r#"cy="0""#);
+        });
+        let [middle, end, after] = colors(deck, 1, [(250, 100), (390, 100), (420, 100)]);
+        let red = [255, 0, 0];
+        assert!(is_near(middle, red) && is_near(end, red), "{size}: {middle:?} {end:?}");
+        assert_eq!(after, [255; 3], "{size}");
+    }
 }
 
 #[test]
