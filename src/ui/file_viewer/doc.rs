@@ -47,8 +47,8 @@ const LEVEL: i32 = 360;
 /// What is left on each side of the text of a cell.
 const CELL_MARGIN: i32 = 108;
 
-/// What an `EQ` field draws a character in.
-const ENCLOSING: [&str; 6] = ["○", "◯", "〇", "□", "△", "◇"];
+/// What an `EQ` field draws a character in: ○ ◯ 〇 □ △ ◇.
+const ENCLOSING: [&str; 6] = ["○", "◯", "\u{3007}", "□", "△", "◇"];
 
 /// A docx of `body` ([`body`]) on pages of `page`, with the parts docxide-pdf reads.
 pub(super) fn docx(body: &str, page: &Page) -> ZipResult<Vec<u8>> {
@@ -587,26 +587,64 @@ fn written(format: &str, value: u32) -> Option<String> {
             .map(|digit| zero_to_nine.chars().nth(digit.to_digit(10)? as usize));
         digits.collect()
     };
-    let katakana = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン";
-    let halfwidth = "ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜｦﾝ";
-    let iroha = "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセスン";
+    // The characters are no texts of a screen, to be translated: they are written by their numbers, with what they are
+    // before them.
+    // アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン
+    let katakana = "\u{30a2}\u{30a4}\u{30a6}\u{30a8}\u{30aa}\u{30ab}\u{30ad}\u{30af}\u{30b1}\u{30b3}\u{30b5}\u{30b7}\
+        \u{30b9}\u{30bb}\u{30bd}\u{30bf}\u{30c1}\u{30c4}\u{30c6}\u{30c8}\u{30ca}\u{30cb}\u{30cc}\u{30cd}\
+        \u{30ce}\u{30cf}\u{30d2}\u{30d5}\u{30d8}\u{30db}\u{30de}\u{30df}\u{30e0}\u{30e1}\u{30e2}\u{30e4}\
+        \u{30e6}\u{30e8}\u{30e9}\u{30ea}\u{30eb}\u{30ec}\u{30ed}\u{30ef}\u{30f2}\u{30f3}";
+    // ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜｦﾝ
+    let halfwidth = "\u{ff71}\u{ff72}\u{ff73}\u{ff74}\u{ff75}\u{ff76}\u{ff77}\u{ff78}\u{ff79}\u{ff7a}\u{ff7b}\u{ff7c}\
+        \u{ff7d}\u{ff7e}\u{ff7f}\u{ff80}\u{ff81}\u{ff82}\u{ff83}\u{ff84}\u{ff85}\u{ff86}\u{ff87}\u{ff88}\
+        \u{ff89}\u{ff8a}\u{ff8b}\u{ff8c}\u{ff8d}\u{ff8e}\u{ff8f}\u{ff90}\u{ff91}\u{ff92}\u{ff93}\u{ff94}\
+        \u{ff95}\u{ff96}\u{ff97}\u{ff98}\u{ff99}\u{ff9a}\u{ff9b}\u{ff9c}\u{ff66}\u{ff9d}";
+    // イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセスン
+    let iroha = "\u{30a4}\u{30ed}\u{30cf}\u{30cb}\u{30db}\u{30d8}\u{30c8}\u{30c1}\u{30ea}\u{30cc}\u{30eb}\u{30f2}\
+        \u{30ef}\u{30ab}\u{30e8}\u{30bf}\u{30ec}\u{30bd}\u{30c4}\u{30cd}\u{30ca}\u{30e9}\u{30e0}\u{30a6}\
+        \u{30f0}\u{30ce}\u{30aa}\u{30af}\u{30e4}\u{30de}\u{30b1}\u{30d5}\u{30b3}\u{30a8}\u{30c6}\u{30a2}\
+        \u{30b5}\u{30ad}\u{30e6}\u{30e1}\u{30df}\u{30b7}\u{30f1}\u{30d2}\u{30e2}\u{30bb}\u{30b9}\u{30f3}";
     // It has none for ヰ and ヱ.
-    let halfwidth_iroha = "ｲﾛﾊﾆﾎﾍﾄﾁﾘﾇﾙｦﾜｶﾖﾀﾚｿﾂﾈﾅﾗﾑｳ";
+    // ｲﾛﾊﾆﾎﾍﾄﾁﾘﾇﾙｦﾜｶﾖﾀﾚｿﾂﾈﾅﾗﾑｳ
+    let halfwidth_iroha = "\u{ff72}\u{ff9b}\u{ff8a}\u{ff86}\u{ff8e}\u{ff8d}\u{ff84}\u{ff81}\u{ff98}\u{ff87}\u{ff99}\u{ff66}\
+        \u{ff9c}\u{ff76}\u{ff96}\u{ff80}\u{ff9a}\u{ff7f}\u{ff82}\u{ff88}\u{ff85}\u{ff97}\u{ff91}\u{ff73}";
     match format.strip_prefix("msonfc")?.parse::<u8>().ok()? {
-        10 | 17 => in_digits("〇一二三四五六七八九"),
-        11 | 33 | 35 | 37 | 39 => counted(value, "一二三四五六七八九", ["千", "百", "十", ""], false),
+        // 〇一二三四五六七八九
+        10 | 17 => in_digits("\u{3007}\u{4e00}\u{4e8c}\u{4e09}\u{56db}\u{4e94}\u{516d}\u{4e03}\u{516b}\u{4e5d}"),
+        // 一二三四五六七八九 千 百 十
+        11 | 33 | 35 | 37 | 39 => counted(
+            value,
+            "\u{4e00}\u{4e8c}\u{4e09}\u{56db}\u{4e94}\u{516d}\u{4e03}\u{516b}\u{4e5d}",
+            ["\u{5343}", "\u{767e}", "\u{5341}", ""],
+            false,
+        ),
         12 => nth(halfwidth.chars(), value),
         13 => nth(halfwidth_iroha.chars(), value),
-        14 | 19 => in_digits("０１２３４５６７８９"),
-        16 => counted(value, "壱弐参四伍六七八九", ["阡", "百", "拾", ""], true),
+        // ０１２３４５６７８９
+        14 | 19 => in_digits("\u{ff10}\u{ff11}\u{ff12}\u{ff13}\u{ff14}\u{ff15}\u{ff16}\u{ff17}\u{ff18}\u{ff19}"),
+        // 壱弐参四伍六七八九 阡 百 拾
+        16 => counted(
+            value,
+            "\u{58f1}\u{5f10}\u{53c2}\u{56db}\u{4f0d}\u{516d}\u{4e03}\u{516b}\u{4e5d}",
+            ["\u{9621}", "\u{767e}", "\u{62fe}", ""],
+            true,
+        ),
         18 | 28 => nth(('①'..='⑳').chain('㉑'..='㉟').chain('㊱'..='㊿'), value),
         20 => nth(katakana.chars(), value),
         21 => nth(iroha.chars(), value),
         26 => nth('⒈'..='⒛', value),
         27 => nth('⑴'..='⒇', value),
         29 => nth('㊀'..='㊉', value),
-        30 => nth("甲乙丙丁戊己庚辛壬癸".chars(), value),
-        31 => nth("子丑寅卯辰巳午未申酉戌亥".chars(), value),
+        // 甲乙丙丁戊己庚辛壬癸
+        30 => nth(
+            "\u{7532}\u{4e59}\u{4e19}\u{4e01}\u{620a}\u{5df1}\u{5e9a}\u{8f9b}\u{58ec}\u{7678}".chars(),
+            value,
+        ),
+        // 子丑寅卯辰巳午未申酉戌亥
+        31 => nth(
+            "\u{5b50}\u{4e11}\u{5bc5}\u{536f}\u{8fb0}\u{5df3}\u{5348}\u{672a}\u{7533}\u{9149}\u{620c}\u{4ea5}".chars(),
+            value,
+        ),
         _ => None,
     }
 }

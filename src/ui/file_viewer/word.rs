@@ -22,14 +22,13 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 use super::pdf::LOCKED;
 use super::{doc, office};
 
-const BROKEN: &str =
-    "ファイルを開けませんでした。Word のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。";
-const NO_TEXT: &str =
-    "ファイルを開けませんでした。文字を読み取れません。壊れているか、画像だけのファイルの可能性があります。";
-const WORD_95: &str = "ファイルを開けませんでした。Word 95 で作られた日本語などのファイルは、文字を読み取れません。";
+/// The ids of why one cannot be opened.
+const BROKEN: &str = "viewer-word-broken";
+const NO_TEXT: &str = "viewer-word-no-text";
+const WORD_95: &str = "viewer-word-95";
 
-/// The PDF of a docx, or why it cannot be opened. What was deleted while its changes were tracked is left out, and so
-/// are its comments.
+/// The PDF of a docx, or the id of why it cannot be opened. What was deleted while its changes were tracked is left out,
+/// and so are its comments.
 pub(super) fn pdf_of_docx(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     if office::is_locked(&bytes) {
         return Err(LOCKED.into());
@@ -38,7 +37,7 @@ pub(super) fn pdf_of_docx(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     converted(&readied.unwrap_or(bytes), None)
 }
 
-/// The PDF of the text and the tables of a doc, or why it cannot be opened.
+/// The PDF of the text and the tables of a doc, or the id of why it cannot be opened.
 pub(super) fn pdf_of_doc(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     // A docx, by another name.
     if office::is_locked(&bytes) {
@@ -96,8 +95,8 @@ pub(super) fn code_page(language: u16, document: &Document) -> u32 {
     }
 }
 
-/// The body of the docx of what is in `document`, whose text is in `code_page` if it is of a Word before 97, or why it is
-/// not shown.
+/// The body of the docx of what is in `document`, whose text is in `code_page` if it is of a Word before 97, or the id of
+/// why it is not shown.
 pub(super) fn body_of(document: &Document, code_page: Option<u32>) -> Result<String, &'static str> {
     // Of a broken file docboss-doc reads what it can. Without what tells how the text is written, it takes each byte from
     // where the text starts (fcMin) for a character: right for English alone. So it does in a doc of Word 95 that is cut,

@@ -590,7 +590,7 @@ impl Drawn<'_> {
     ) -> Div {
         // The 「i」 keeps where it is itself.
         self.stop(format!("info-tip-settings-{key}"));
-        let title = (Some(glyph), title);
+        let title = (Some(glyph), title.into());
         headed(
             key.to_owned(),
             title,

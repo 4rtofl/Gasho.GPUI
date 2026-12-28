@@ -4,9 +4,11 @@
 
 //! A file's bytes are read into its [`Contents`] by another process, this app started again for that file alone: one
 //! that a broken file crashes, holds forever or fills the memory of is ended, and the app goes on. It is given the
-//! format's name and the most memory it may hold, the bytes on its standard input, and answers the contents as JSON on
-//! its standard output. One that reads pages goes on: `pages.rs`.
+//! format's name, the most memory it may hold and the language of the screens, which what it writes on a page itself is
+//! in, and the bytes on its standard input, and answers the contents as JSON on its standard output. One that reads pages
+//! goes on: `pages.rs`.
 
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -15,10 +17,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use gasho_gpui::i18n;
+use gasho_gpui::trial::LANGUAGES;
+
 use super::formats::{Contents, Format, Reads};
 use super::{memory, pages};
 
-/// The app's first argument when it is started to read a file, before the format's name and the memory it may hold.
+/// The app's first argument when it is started to read a file, before the format's name, the memory it may hold and the
+/// tag of the language of the screens.
 const READ_FILE: &str = "--read-file";
 /// How long a file is read before it is given up.
 pub(super) const WITHIN: Duration = Duration::from_secs(30);
@@ -41,11 +47,11 @@ pub(super) enum Failure {
 }
 
 impl Failure {
-    pub(super) fn said(&self) -> &'static str {
+    pub(super) fn said(&self) -> Cow<'static, str> {
         match self {
-            Failure::Crashed => "ファイルを開けませんでした。中身を読み取る処理が、途中で止まりました。",
-            Failure::TimedOut => "ファイルを開けませんでした。30 秒たっても中身を読み終わらないので、止めました。",
-            Failure::Stopped => "ファイルを読むのをやめました。",
+            Failure::Crashed => i18n::text("viewer-reader-stopped"),
+            Failure::TimedOut => i18n::text("viewer-timed-out"),
+            Failure::Stopped => i18n::text("viewer-given-up"),
         }
     }
 }
@@ -60,6 +66,7 @@ thread_local! {
 pub(super) fn command(format: &'static Format) -> impl Fn() -> Command + Send + 'static {
     #[cfg(test)]
     let reader = READER.get();
+    let language = i18n::in_use().tag;
     move || {
         #[cfg(test)]
         if let Some(reader) = reader {
@@ -72,7 +79,11 @@ pub(super) fn command(format: &'static Format) -> impl Fn() -> Command + Send + 
             std::env::current_exe().unwrap_or_default()
         };
         let mut command = Command::new(app);
-        command.arg(READ_FILE).arg(format.id).arg(MAX_MEMORY.to_string());
+        command
+            .arg(READ_FILE)
+            .arg(format.id)
+            .arg(MAX_MEMORY.to_string())
+            .arg(language);
         command
     }
 }
@@ -130,7 +141,13 @@ pub(super) fn read(
 pub(super) fn run_if_asked() {
     let mut args = std::env::args_os().skip(1);
     if args.next().is_some_and(|first| first == READ_FILE) {
-        let read = answer(args.next(), args.next());
+        let (format, max_memory) = (args.next(), args.next());
+        let language = args.next();
+        let tag = language.as_ref().and_then(|tag| tag.to_str());
+        if let Some(language) = LANGUAGES.iter().copied().find(|its| Some(its.tag) == tag) {
+            i18n::use_language(language);
+        }
+        let read = answer(format, max_memory);
         std::process::exit(if read.is_some() { 0 } else { 1 });
     }
 }

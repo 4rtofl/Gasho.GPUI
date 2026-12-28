@@ -6,6 +6,7 @@
 //! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`. One shown as pages needs only its
 //! row, with what makes a PDF of it ([`Reads::Pages`]).
 
+use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::{MAX_BYTES, TOO_LARGE, powerpoint, word};
@@ -24,8 +25,7 @@ pub(super) enum Contents {
 pub(super) enum Reads {
     /// At once, into what the Viewer shows.
     Whole(fn(Vec<u8>) -> Contents),
-    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into why it cannot be, as the Viewer
-    /// says it.
+    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be.
     Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
 }
 
@@ -34,7 +34,7 @@ pub(super) struct Format {
     pub(super) id: &'static str,
     /// Whether it reads the file of this name, by its extension.
     pub(super) takes: fn(&str) -> bool,
-    /// The largest file it reads, and what is said of a larger one.
+    /// The largest file it reads, and the id of what is said of a larger one ([`i18n::text`]).
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
     pub(super) reads: Reads,
@@ -82,13 +82,13 @@ static FORMATS: &[Format] = &[
         takes: |_| true,
         // As gasho-daemon reads one for the file panel.
         max_bytes: 1024 * 1024,
-        too_large: "この形式の中身は表示できません（テキストのファイルなら、1MB まで表示できます）。",
+        too_large: "viewer-not-shown-large",
         reads: Reads::Whole(text),
     },
 ];
 
-/// What is said of a text larger than one is read.
-pub(super) const LARGE_TEXT: &str = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
+/// The id of what is said of a text larger than one is read.
+pub(super) const LARGE_TEXT: &str = "viewer-text-too-large";
 
 /// The extensions of texts, for what is said of one that is not shown.
 const TEXTS: &[&str] = &[
@@ -117,15 +117,11 @@ impl Format {
         FORMATS.iter().find(|format| format.id == id)
     }
 
-    /// What is said under the pages of a file that do not look as in the app that made it.
+    /// The id of what is said under the pages of a file that do not look as in the app that made it.
     pub(super) fn note(&self) -> Option<&'static str> {
         match self.id {
-            "doc" => {
-                Some("古い形式の Word ファイルなので、本文の文字と表だけを表示しています。元の見た目とは違います。")
-            }
-            "ppt" => Some(
-                "古い形式の PowerPoint ファイルなので、スライドの文字だけを表示しています。元の見た目とは違います。",
-            ),
+            "doc" => Some("viewer-word-doc-note"),
+            "ppt" => Some("viewer-powerpoint-ppt-note"),
             _ => None,
         }
     }
@@ -168,8 +164,8 @@ pub(super) fn kind(name: &str) -> String {
                 && !extension.contains(' ')
                 && extension.chars().any(char::is_alphabetic) =>
         {
-            format!("{} ファイル", extension.to_uppercase())
+            i18n::text_with("viewer-kind", [("extension", extension.to_uppercase().into())])
         }
-        _ => "ファイル".into(),
+        _ => i18n::text("viewer-kind-unknown").into_owned(),
     }
 }

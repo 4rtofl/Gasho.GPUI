@@ -49,8 +49,8 @@ use super::office::LAST_RESORT;
 use super::pdf::LOCKED;
 use super::{office, ppt, word};
 
-pub(super) const BROKEN: &str = "ファイルを開けませんでした。PowerPoint のファイルとして読めません。壊れているか、別の形式のファイルの可能性があります。";
-const EMPTY: &str = "スライドが 1 枚もありません。";
+pub(super) const BROKEN: &str = "viewer-powerpoint-broken";
+const EMPTY: &str = "viewer-powerpoint-empty";
 
 /// The scripts of East Asia other than the Japanese one: how the languages written in it begin, what a theme calls it,
 /// and the fonts that draw it on a machine that does not have the theme's.

@@ -290,7 +290,7 @@ pub(super) fn with_characters(family: &str, bold: bool, characters: impl IntoIte
             '☐' => '□',
             '☑' => '✓',
             '☒' => '✗',
-            '☺' => '㋡',
+            '☺' => '\u{32e1}', // ㋡
             '➢' => '►',
             '∗' => '*',
             '⋅' => '·',

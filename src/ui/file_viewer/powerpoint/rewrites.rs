@@ -926,7 +926,7 @@ fn numbered(kind: &str, at: u32) -> String {
         "circleNumDb" | "circleNumWdWhite" => one_of(&[(1, 20, '①'), (21, 35, '㉑'), (36, 50, '㊱')]),
         "circleNumWdBlack" => one_of(&[(1, 10, '❶'), (11, 20, '⓫')]),
         "arabicDb" => (at.to_string().chars())
-            .filter_map(|digit| char::from_u32(u32::from(digit) - u32::from('0') + u32::from('０')))
+            .filter_map(|digit| char::from_u32(u32::from(digit) - u32::from('0') + u32::from('\u{FF10}')))
             .collect(),
         kind if kind.starts_with("ea1") => kanji(at),
         _ => at.to_string(),
@@ -966,13 +966,17 @@ fn roman(mut at: u32) -> String {
 }
 
 fn kanji(at: u32) -> String {
-    let digit = |digit: u32| "一二三四五六七八九".chars().nth((digit as usize).wrapping_sub(1));
+    let digit = |digit: u32| {
+        "\u{4E00}\u{4E8C}\u{4E09}\u{56DB}\u{4E94}\u{516D}\u{4E03}\u{516B}\u{4E5D}"
+            .chars()
+            .nth((digit as usize).wrapping_sub(1))
+    };
     if at >= 100 {
         return at.to_string();
     }
     let tens = digit(at / 10).filter(|_| at >= 20);
     tens.into_iter()
-        .chain((at >= 10).then_some('十'))
+        .chain((at >= 10).then_some('\u{5341}'))
         .chain(digit(at % 10))
         .collect()
 }

@@ -7,9 +7,9 @@
 //! that crashes the process, or holds it for too long, is given up alone: another process is started for the next.
 //!
 //! The process is given the file on its standard input, then a line for each part to draw ([`Part`]). It answers the
-//! sizes of the pages or why the file cannot be opened, as JSON ([`Opened`]), then the pixels of each part, on its
-//! standard output. The PDF it makes of a file that is none comes between them, for the processes started after it. The
-//! file and the answers each come after a line with how many bytes they are.
+//! sizes of the pages or the id of why the file cannot be opened, as JSON ([`Opened`]), then the pixels of each part, on
+//! its standard output. The PDF it makes of a file that is none comes between them, for the processes started after it.
+//! The file and the answers each come after a line with how many bytes they are.
 
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::pdf;
@@ -44,7 +45,7 @@ pub(super) struct PageSize {
     pub(super) height: f32,
 }
 
-/// The first answer of the process: the pages, by their size, or why the file cannot be opened.
+/// The first answer of the process: the pages, by their size, or the id of why the file cannot be opened.
 #[derive(Serialize, Deserialize)]
 enum Opened {
     Ok(Vec<PageSize>),
@@ -242,9 +243,10 @@ pub(super) fn open(
     };
     let (drawer, opened) = pages
         .start(Instant::now() + within, &|| stop.load(Ordering::Relaxed))
-        .map_err(|failure| failure.said().to_owned())?;
+        .map_err(|failure| failure.said().into_owned())?;
+    let sizes = opened.map_err(|why| i18n::text(&why).into_owned())?;
     pages.drawer = Some(drawer);
-    Ok((pages, opened?))
+    Ok((pages, sizes))
 }
 
 impl Pages {
@@ -320,7 +322,7 @@ fn answer(
 ) -> io::Result<()> {
     let is_made = !file.starts_with(b"%PDF") && !file.starts_with(MADE);
     let bytes = if file.is_empty() {
-        Err("空のファイルです。".to_owned())
+        Err("viewer-empty".to_owned())
     } else if let Some(pdf) = file.strip_prefix(MADE) {
         Ok(pdf.to_vec())
     } else {

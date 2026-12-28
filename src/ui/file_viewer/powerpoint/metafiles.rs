@@ -1066,7 +1066,7 @@ impl<'a> Player<'a> {
             108 => {
                 let [many, options] = [its.size(16)?, its.size(20)?];
                 let has_place = options & 0x100 == 0;
-                let from = if has_place { 52 } else { 36 };
+                let from: usize = if has_place { 52 } else { 36 };
                 let text = |size: usize| its.0.get(from..from.checked_add(many.checked_mul(size)?)?);
                 let text: String = match options & 0x210 {
                     0 => String::from_utf16_lossy(&units(text(2)?)),
@@ -2047,7 +2047,7 @@ const SIGNS: [&str; 9] = [
     "≺               ",
     "⇄  ⇌  ⇀↽        ",
     "                ",
-    " ℝℤℂℚℕ 〚〛       ",
+    " ℝℤℂℚℕ \u{301A}\u{301B}       ",
 ];
 
 /// Where a font of symbols has `character`, which may be told by another place that is for those alone.
@@ -2067,11 +2067,11 @@ fn is_of_symbols(font: &str) -> bool {
 fn known_lines(font: &str) -> Option<[f64; 2]> {
     match font {
         "Meiryo UI" => Some([1.06, 0.21]),
-        "Meiryo" | "メイリオ" => Some([1.06, 0.44]),
+        "Meiryo" | "\u{30E1}\u{30A4}\u{30EA}\u{30AA}" => Some([1.06, 0.44]),
         _ => {
             let is_of_windows = font.strip_prefix("MS ");
             let is_one = is_of_windows.is_some_and(|its| its.ends_with("Gothic") || its.ends_with("Mincho"));
-            (is_one || font.starts_with("ＭＳ ")).then_some([0.859, 0.141])
+            (is_one || font.starts_with("\u{FF2D}\u{FF33} ")).then_some([0.859, 0.141])
         }
     }
 }

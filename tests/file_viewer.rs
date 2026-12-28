@@ -11,6 +11,7 @@
 use std::io::{BufRead, BufReader, Cursor, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 
+use gasho_gpui::i18n::JAPANESE;
 use serde_json::{Value, json};
 
 const GIB: &str = "1073741824";
@@ -320,7 +321,9 @@ fn a_pdf_that_does_not_open_is_told_why() {
         (encrypted("Standard").as_bytes(), broken),
     ] {
         let (drawer, opened) = Drawer::open(file);
-        assert_eq!(opened, json!({"Err": why}));
+        // Its id: the app knows the language of the screens.
+        let id = opened["Err"].as_str().unwrap_or_else(|| panic!("{opened}"));
+        assert_eq!(JAPANESE.text(id), why);
         drawer.close();
     }
 }
@@ -613,7 +616,8 @@ fn a_word_file_that_does_not_open_is_told_why() {
     ];
     for (format, file, why) in files {
         let (drawer, opened) = Drawer::open_as(format, file);
-        assert_eq!(opened, json!({"Err": why}), "{format} of {} bytes", file.len());
+        let id = opened["Err"].as_str().unwrap_or_else(|| panic!("{opened}"));
+        assert_eq!(JAPANESE.text(id), why, "{format} of {} bytes", file.len());
         drawer.close();
     }
 }
@@ -724,7 +728,8 @@ fn a_powerpoint_file_that_does_not_open_is_told_why() {
     ];
     for (format, file, why) in files {
         let (drawer, opened) = Drawer::open_as(format, file);
-        assert_eq!(opened, json!({"Err": why}), "{format} of {} bytes", file.len());
+        let id = opened["Err"].as_str().unwrap_or_else(|| panic!("{opened}"));
+        assert_eq!(JAPANESE.text(id), why, "{format} of {} bytes", file.len());
         drawer.close();
     }
 }

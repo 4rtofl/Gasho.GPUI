@@ -11,6 +11,7 @@ use std::f64::consts::TAU;
 use std::fmt::Write;
 use std::iter::once;
 
+use gasho_gpui::i18n;
 use oxml_layout::font::WHOLE;
 use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
@@ -23,10 +24,6 @@ use super::xml::{
     one_of, scale_of, text, val,
 };
 
-const NOT_DRAWN: &str = "このグラフは表示できません。";
-/// What PowerPoint says in the place of a title that is not written yet, of a chart and of an axis.
-const TITLE: &str = "グラフ タイトル";
-const AXIS_TITLE: &str = "軸ラベル";
 /// How a point is told on a slide.
 const EMU: f64 = 12_700.;
 /// The most points of a series that are drawn.
@@ -36,17 +33,17 @@ const MOST_LABELS: usize = 400;
 /// The most steps that PowerPoint divides an axis into.
 const MOST_STEPS: f64 = 10.;
 
-/// What the values along an axis may be told in, how many of them that is, and what it is called.
+/// What the values along an axis may be told in, how many of them that is, and the id of what it is called.
 const UNITS: [(&str, f64, &str); 9] = [
-    ("hundreds", 1e2, "百"),
-    ("thousands", 1e3, "千"),
-    ("tenThousands", 1e4, "万"),
-    ("hundredThousands", 1e5, "十万"),
-    ("millions", 1e6, "百万"),
-    ("tenMillions", 1e7, "千万"),
-    ("hundredMillions", 1e8, "億"),
-    ("billions", 1e9, "十億"),
-    ("trillions", 1e12, "兆"),
+    ("hundreds", 1e2, "viewer-chart-hundreds"),
+    ("thousands", 1e3, "viewer-chart-thousands"),
+    ("tenThousands", 1e4, "viewer-chart-ten-thousands"),
+    ("hundredThousands", 1e5, "viewer-chart-hundred-thousands"),
+    ("millions", 1e6, "viewer-chart-millions"),
+    ("tenMillions", 1e7, "viewer-chart-ten-millions"),
+    ("hundredMillions", 1e8, "viewer-chart-hundred-millions"),
+    ("billions", 1e9, "viewer-chart-billions"),
+    ("trillions", 1e12, "viewer-chart-trillions"),
 ];
 
 const RECT: &str = r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#;
@@ -110,7 +107,12 @@ pub(super) fn shapes(package: &mut OpcPackage, part: &str, frame: Node, last: &m
             &format!(r#"<a:noFill/><a:ln w="9525">{FAINT}</a:ln>"#),
             "",
         );
-        canvas.say(NOT_DRAWN, whole, &Look::default(), Placed::default());
+        canvas.say(
+            &i18n::text("viewer-chart-not-shown"),
+            whole,
+            &Look::default(),
+            Placed::default(),
+        );
     } else if let Some(its) = child(document.root_element(), "userShapes")
         && let Some(drawing) = its.attribute((R, "id")).and_then(|id| called(package, &chart, id))
     {
@@ -200,7 +202,7 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
             let color = val(node, "idx").and_then(|its| its.parse::<u32>().ok());
             Some(Series {
                 node,
-                name: name.unwrap_or_else(|| format!("系列{}", at + 1)),
+                name: name.unwrap_or_else(|| i18n::text_with("viewer-chart-series", [("number", i18n::plain(at + 1))])),
                 color: color.map_or(at, |its| its as usize),
                 values: values.iter().map(|its| its.and_then(as_number)).collect(),
                 format: format.unwrap_or("General"),
@@ -476,7 +478,7 @@ fn told_with(node: Node, field: &dyn Fn(Node) -> Option<String>) -> String {
 fn letters_of(name: &str) -> f64 {
     match name {
         "Calibri" | "Calibri Light" => 0.9,
-        "Verdana" | "Meiryo" | "メイリオ" => 1.1,
+        "Verdana" | "Meiryo" | "\u{30E1}\u{30A4}\u{30EA}\u{30AA}" => 1.1,
         _ => 1.,
     }
 }
@@ -937,7 +939,7 @@ fn unit_of(axis: Option<Node>) -> Option<(f64, String)> {
     if let Some(unit) = child(units, "builtInUnit") {
         let unit = unit.attribute("val").unwrap_or("thousands");
         let its = UNITS.iter().find(|its| its.0 == unit)?;
-        return Some((its.1, its.2.to_owned()));
+        return Some((its.1, i18n::text(its.2).into_owned()));
     }
     let unit = val(units, "custUnit").and_then(as_number).filter(|unit| *unit > 0.)?;
     Some((unit, format!("×{}", written(unit, 0., "General"))))
@@ -1555,7 +1557,7 @@ impl Canvas<'_> {
             _ => None,
         };
         let said = title.and_then(|its| child(its, "tx")).map(told).or_else(of_series);
-        let said = said.or_else(|| title.map(|_| TITLE.to_owned()));
+        let said = said.or_else(|| title.map(|_| i18n::text("viewer-chart-title").into_owned()));
         if let Some(said) = said.filter(|its| !its.trim().is_empty()) {
             let larger = Look {
                 size: look.size * 1.2,
@@ -2414,7 +2416,10 @@ impl Canvas<'_> {
             let is_upright = matches!(axis.side, LEFT | RIGHT);
             let title = child(axis.node, "title").map(|its| {
                 let said = child(its, "tx").map(self::told);
-                (its, said.unwrap_or_else(|| AXIS_TITLE.to_owned()))
+                (
+                    its,
+                    said.unwrap_or_else(|| i18n::text("viewer-chart-axis-title").into_owned()),
+                )
             });
             for (title, said) in [title, unit_told(axis.node)].into_iter().flatten() {
                 if said.trim().is_empty() {

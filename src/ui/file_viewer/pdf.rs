@@ -20,15 +20,16 @@ use hayro::{RenderCache, RenderSettings, render_into};
 use super::super::fonts::GEN_INTERFACE_JP_FILES;
 use super::pages::{MAX_SIDE, PageSize, Part};
 
-const BROKEN: &str = "ファイルを開けませんでした。PDF として読めません。壊れている可能性があります。";
-pub(super) const LOCKED: &str = "パスワードが付いているので、開けません。";
-const UNKNOWN_LOCK: &str = "この PDF の暗号化の方式には対応していないので、開けません。";
+/// The ids of why one cannot be opened.
+const BROKEN: &str = "viewer-pdf-broken";
+pub(super) const LOCKED: &str = "viewer-pdf-locked";
+const UNKNOWN_LOCK: &str = "viewer-pdf-unknown-lock";
 
 /// The longest side of a page, in points: one that is longer is shown smaller. Acrobat makes none over 14,400, but what
 /// prints all of a web page on one does.
 const MAX_POINTS: f32 = 100_000.;
 
-/// The PDF `bytes` are, or why it cannot be opened.
+/// The PDF `bytes` are, or the id of why it cannot be opened.
 pub(super) fn open(bytes: impl Into<PdfData>) -> Result<Pdf, String> {
     let why = match Pdf::new(bytes) {
         Ok(pdf) if !pdf.pages().is_empty() => return Ok(pdf),

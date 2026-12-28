@@ -6,15 +6,17 @@
 //! part after another (`pages.rs`), as large as the screen shows it, and drawn again once zoomed: until then, what was
 //! drawn is stretched.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, FocusHandle, HitboxBehavior, Keystroke, ObjectFit, PinchEvent,
-    Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, Task, TouchPhase, Window, canvas, div, fill, img, point,
-    prelude::*, px, rgb, size,
+    Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, SharedString, Task, TouchPhase, Window, canvas, div, fill,
+    img, point, prelude::*, px, rgb, size,
 };
 use image::{Frame, RgbaImage};
 
@@ -93,7 +95,7 @@ pub(super) struct PagePane {
     drawing: Option<Drawing>,
     drawn: Vec<(Part, Arc<RenderImage>)>,
     /// The pages of which a part could not be drawn, at which scale, and why.
-    failed: Vec<(usize, f32, &'static str)>,
+    failed: Vec<(usize, f32, Cow<'static, str>)>,
     /// The parts that were drawn, let go of since or not: they are again, though another of their page could not be.
     done: Vec<Part>,
     waits: Vec<Wait>,
@@ -103,10 +105,10 @@ pub(super) struct PagePane {
     pinched: f32,
 }
 
-fn why_not(failure: &Failure) -> &'static str {
+fn why_not(failure: &Failure) -> Cow<'static, str> {
     match failure {
-        Failure::TimedOut => "30 秒たっても描き終わらないので、止めました。",
-        Failure::Crashed | Failure::Stopped => "描く処理が、途中で止まりました。",
+        Failure::TimedOut => i18n::text("viewer-page-timed-out"),
+        Failure::Crashed | Failure::Stopped => i18n::text("viewer-page-stopped"),
     }
 }
 
@@ -335,10 +337,10 @@ impl PagePane {
     }
 
     /// Why `part` is drawn no more, if it is not: it or another of its page could not be, and it never was.
-    fn given_up(&self, part: &Part) -> Option<&'static str> {
+    fn given_up(&self, part: &Part) -> Option<&str> {
         let failed = |(page, scale, _): &&(usize, f32, _)| *page == part.page && *scale == part.scale;
         let (_, _, why) = self.failed.iter().find(failed)?;
-        (!self.done.contains(part)).then_some(*why)
+        (!self.done.contains(part)).then_some(&**why)
     }
 
     fn drew(&mut self, part: Part, image: Arc<RenderImage>) {
@@ -537,7 +539,7 @@ impl PagePane {
     }
 
     /// What is in the box of each part of the page `page` that could not be drawn for this zoom, and why.
-    fn undrawn(&self, page: usize) -> Vec<(Rect, &'static str)> {
+    fn undrawn(&self, page: usize) -> Vec<(Rect, &str)> {
         let Some(layout) = self.layout() else {
             return Vec::new();
         };
@@ -553,11 +555,15 @@ impl PagePane {
     fn said(&self, page: usize) -> Option<String> {
         if let Some((_, why)) = self.undrawn(page).first() {
             let drawn = self.drawn.iter().any(|(part, _)| part.page == page);
-            let zoomed = if drawn { "、この倍率では" } else { "" };
-            return Some(format!("このページは{zoomed}表示できません。{why}"));
+            let why = [("why", (*why).into())];
+            return Some(if drawn {
+                i18n::text_with("viewer-page-not-shown-zoomed", why)
+            } else {
+                i18n::text_with("viewer-page-not-shown", why)
+            });
         }
         let slow = self.waits.iter().any(|wait| wait.page == page && wait.slow);
-        (slow && !self.white(page).is_empty()).then(|| "描いています…".to_owned())
+        (slow && !self.white(page).is_empty()).then(|| i18n::text("viewer-page-drawing").into_owned())
     }
 
     /// What is said of the page `page`, where on it, and how far under the top of that: in short where there is no room
@@ -567,12 +573,12 @@ impl PagePane {
         let said = self.said(page)?;
         let stretched: Vec<Rect> = self.undrawn(page).into_iter().map(|(area, _)| area).collect();
         let short = if stretched.is_empty() {
-            "描画中…"
+            i18n::text("viewer-page-drawing-short")
         } else {
-            "描けません"
+            i18n::text("viewer-page-not-shown-short")
         };
         let places = [(self.white(page), 48.), (stretched, 12.)];
-        [(said, SAID_WIDTH), (short.to_owned(), SHORT_WIDTH)]
+        [(said, SAID_WIDTH), (short.into_owned(), SHORT_WIDTH)]
             .into_iter()
             .find_map(|(said, least)| {
                 let (on, room) = places.iter().find_map(|(areas, most)| {
@@ -661,7 +667,7 @@ impl PagePane {
         let (current, count) = (self.current(), self.sheets.count());
         let place = format!("{} / {count}", current + 1);
         let slides = self.sheets.are_slides();
-        let beside = |id: &'static str, next: bool, enabled: bool, tip: &'static str| {
+        let beside = |id: &'static str, next: bool, enabled: bool, tip: Cow<'static, str>| {
             let (name, glyph, by) = if next {
                 ("slide-next", "chevron-right", 1)
             } else {
@@ -681,7 +687,7 @@ impl PagePane {
             stops.stop(name, cx).button(button, Some(press)).button_outline()
         };
         let zoom = self.layout().map_or(1., |layout| layout.zoom);
-        let step = |id: &'static str, larger: bool, enabled: bool, tip: &'static str| {
+        let step = |id: &'static str, larger: bool, enabled: bool, tip: Cow<'static, str>| {
             let name = if larger { "zoom-in" } else { "zoom-out" };
             let button = panel_button(id, enabled)
                 .debug_selector(move || id.into())
@@ -696,18 +702,19 @@ impl PagePane {
             });
             stops.stop(name, cx).button(button, Some(press)).button_outline()
         };
-        let fit = |id: &'static str, zoom: Zoom, glyph: &'static str, label: &'static str, tip: &'static str| {
-            let button = panel_button(id, true)
-                .debug_selector(move || id.into())
-                .tooltip(tooltip::text_on_viewer(tip))
-                .child(icon(glyph, 14., dim()))
-                .child(label);
-            let press = act(cx, move |this, _, cx| {
-                this.change_viewed_pages(cx, |pane| pane.zoom(zoom));
-            });
-            let name = if slides { "zoom-whole" } else { "zoom-width" };
-            stops.stop(name, cx).button(button, Some(press)).button_outline()
-        };
+        let fit =
+            |id: &'static str, zoom: Zoom, glyph: &'static str, label: Cow<'static, str>, tip: Cow<'static, str>| {
+                let button = panel_button(id, true)
+                    .debug_selector(move || id.into())
+                    .tooltip(tooltip::text_on_viewer(tip))
+                    .child(icon(glyph, 14., dim()))
+                    .child(SharedString::from(label));
+                let press = act(cx, move |this, _, cx| {
+                    this.change_viewed_pages(cx, |pane| pane.zoom(zoom));
+                });
+                let name = if slides { "zoom-whole" } else { "zoom-width" };
+                stops.stop(name, cx).button(button, Some(press)).button_outline()
+            };
         let shown = self.percent();
         let (page, percent) = (
             format!("file-viewer-place {place}"),
@@ -718,7 +725,14 @@ impl PagePane {
             .flex()
             .items_center()
             .gap(px(6.))
-            .children(slides.then(|| beside("file-viewer-previous", false, current > 0, "前のスライド")))
+            .children(slides.then(|| {
+                beside(
+                    "file-viewer-previous",
+                    false,
+                    current > 0,
+                    i18n::text("viewer-slide-previous"),
+                )
+            }))
             .child(if slides {
                 // As wide for the first slide as for the last: the buttons stay where they are pressed.
                 div()
@@ -736,33 +750,53 @@ impl PagePane {
             } else {
                 div().debug_selector(move || page).child(place)
             })
-            .children(slides.then(|| beside("file-viewer-next", true, current + 1 < count, "次のスライド")))
-            .child(step("file-viewer-zoom-out", false, zoom > MIN_ZOOM, "縮小").ml_auto())
+            .children(slides.then(|| {
+                beside(
+                    "file-viewer-next",
+                    true,
+                    current + 1 < count,
+                    i18n::text("viewer-slide-next"),
+                )
+            }))
+            .child(
+                step(
+                    "file-viewer-zoom-out",
+                    false,
+                    zoom > MIN_ZOOM,
+                    i18n::text("viewer-zoom-out"),
+                )
+                .ml_auto(),
+            )
             .child(
                 div()
                     .id("file-viewer-zoom")
                     .debug_selector(move || percent)
-                    .tooltip(tooltip::text_on_viewer("倍率"))
+                    .tooltip(tooltip::text_on_viewer(i18n::text("viewer-zoom")))
                     .min_w(px(36.))
                     .text_center()
                     .child(shown),
             )
-            .child(step("file-viewer-zoom-in", true, zoom < MAX_ZOOM, "拡大"))
+            .child(step(
+                "file-viewer-zoom-in",
+                true,
+                zoom < MAX_ZOOM,
+                i18n::text("viewer-zoom-in"),
+            ))
             .child(if slides {
                 fit(
                     "file-viewer-zoom-whole",
                     Zoom::Whole,
                     "maximize",
-                    "全体を表示",
-                    "スライドの全体を、枠に入る大きさにする",
+                    i18n::text("viewer-zoom-whole"),
+                    i18n::text("viewer-zoom-whole-tip"),
                 )
             } else {
                 fit(
                     "file-viewer-zoom-width",
                     Zoom::Width(MAX_ZOOM),
                     "move-horizontal",
-                    "幅に合わせる",
-                    "ページの幅を、枠の幅に合わせる",
+                    i18n::text("viewer-zoom-width"),
+                    i18n::text("viewer-zoom-width-tip"),
                 )
             })
     }
@@ -1013,7 +1047,7 @@ mod tests {
         pane.drawing = Some(drawing(first));
         assert!(pane.keeps_waiting(&wanted));
         // Once what is in the box is there, or cannot be.
-        pane.failed.push((1, second.scale, "だめだった。"));
+        pane.failed.push((1, second.scale, "だめだった。".into()));
         assert!(!pane.keeps_waiting(&wanted));
         pane.failed.clear();
         draw(&mut pane, second);
@@ -1151,7 +1185,7 @@ mod tests {
         draw(&mut pane, under);
         assert!(pane.white(0).is_empty() && pane.said(0).is_none());
         // Nor of a part that could not be drawn, out of the box.
-        pane.failed.push((0, under.scale, "だめだった。"));
+        pane.failed.push((0, under.scale, "だめだった。".into()));
         assert_eq!(pane.said(0), None);
         pane.failed.clear();
         // What was drawn for another zoom shows it too.
@@ -1171,7 +1205,7 @@ mod tests {
         let [above, under] = pane.near(0.)[..] else {
             panic!("{:?}", pane.near(0.));
         };
-        pane.failed.push((0, above.scale, "だめだった。"));
+        pane.failed.push((0, above.scale, "だめだった。".into()));
         let said_on = |pane: &PagePane| pane.said_on(0).map(|(_, on, room)| (on, room));
         let (on, room) = said_on(&pane).expect("both are white");
         assert_eq!((on.y, on.height, room), (2388., 600., 48.));
@@ -1201,7 +1235,7 @@ mod tests {
     fn why_a_page_is_not_drawn_again_is_said_under_what_was_drawn_for_another_zoom() {
         let mut pane = pane(1, 1., 0.);
         let scale = pane.near(0.)[0].scale;
-        pane.failed.push((0, scale, "だめだった。"));
+        pane.failed.push((0, scale, "だめだった。".into()));
         // The top of it, 355 pixels high here. Then all of it but 10 pixels, too few for a line, and all of it.
         for (height, on_top, room) in [(1065, 355., 48.), (1734, 0., 12.), (3300, 0., 12.)] {
             let larger = Part {
@@ -1334,7 +1368,7 @@ mod tests {
         // Two pages in the box, and one near it.
         let mut pane = pane(3, 0.4, 0.);
         let wanted = pane.near(DRAWN);
-        pane.failed.push((0, 9., "だめだった。"));
+        pane.failed.push((0, 9., "だめだった。".into()));
         let mut order = Vec::new();
         while let Some(part) = pane.next(&wanted) {
             order.push(part.page);
@@ -1354,7 +1388,7 @@ mod tests {
             panic!("{wanted:?}");
         };
         assert_eq!(pane.next(&wanted), Some(first));
-        pane.failed.push((0, 9., "だめだった。"));
+        pane.failed.push((0, 9., "だめだった。".into()));
         assert_eq!(pane.next(&wanted), Some(second));
         pane.drawing = Some(drawing(first));
         assert!(pane.keeps_waiting(&wanted));

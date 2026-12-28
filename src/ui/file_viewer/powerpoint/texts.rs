@@ -533,7 +533,7 @@ fn upright(element: PositionedElement) -> Vec<PositionedElement> {
             let size = its.font_size;
             let place = [its.origin.x + size / 2., its.origin.y, size];
             // At the top right of its place there, and at the bottom left of it anywhere else.
-            if matches!(first(&start), '、' | '。' | '，' | '．') {
+            if matches!(first(&start), '\u{3001}' | '\u{3002}' | '\u{FF0C}' | '\u{FF0E}') {
                 its.origin.x += 0.55 * size;
                 its.origin.y -= 0.55 * size;
             }

@@ -4,6 +4,9 @@
 
 //! A number as a cell of a table shows it. A chart has the numbers of its table and how the cells write them: 0.256 and
 //! 「0.0%」. oxml-chart, which rpptx draws charts with, reads few of those.
+//!
+//! The Japanese in it is what the format of a file asks for, whatever the language of the screens: it is no text of
+//! theirs, and is written in escapes for `scripts/check-translations.ts` not to take it for one.
 
 use std::fmt::Write;
 
@@ -39,7 +42,7 @@ const WORDS: [(&str, Token); 11] = [
     ("General", General),
     ("general", General),
     ("GENERAL", General),
-    ("G/標準", General),
+    ("G/\u{6A19}\u{6E96}", General),
     ("@", General),
     ("AM/PM", Half(true)),
     ("am/pm", Half(true)),
@@ -65,22 +68,22 @@ const MONTHS: [&str; 12] = [
 ];
 /// The days of a week, from that of the day before the first one of 1900.
 const DAYS: [(&str, &str); 7] = [
-    ("Saturday", "土"),
-    ("Sunday", "日"),
-    ("Monday", "月"),
-    ("Tuesday", "火"),
-    ("Wednesday", "水"),
-    ("Thursday", "木"),
-    ("Friday", "金"),
+    ("Saturday", "\u{571F}"),
+    ("Sunday", "\u{65E5}"),
+    ("Monday", "\u{6708}"),
+    ("Tuesday", "\u{706B}"),
+    ("Wednesday", "\u{6C34}"),
+    ("Thursday", "\u{6728}"),
+    ("Friday", "\u{91D1}"),
 ];
 
 /// The first day and the first year of each emperor since those of Excel begin, and what those years go by.
 const REIGNS: [(i64, i64, &str, &str); 5] = [
-    (43_586, 2019, "R", "令和"),
-    (32_516, 1989, "H", "平成"),
-    (9_856, 1926, "S", "昭和"),
-    (4_595, 1912, "T", "大正"),
-    (0, 1868, "M", "明治"),
+    (43_586, 2019, "R", "\u{4EE4}\u{548C}"),
+    (32_516, 1989, "H", "\u{5E73}\u{6210}"),
+    (9_856, 1926, "S", "\u{662D}\u{548C}"),
+    (4_595, 1912, "T", "\u{5927}\u{6B63}"),
+    (0, 1868, "M", "\u{660E}\u{6CBB}"),
 ];
 
 /// How a format writes some of the numbers.
@@ -99,7 +102,9 @@ pub(super) fn written(value: f64, later: f64, format: &str) -> String {
         // Those that are for the country of who looks at them to tell.
         "mm-dd-yy" | "m/d/yyyy" => "yyyy/m/d",
         "m/d/yy h:mm" | "m/d/yyyy h:mm" => "yyyy/m/d h:mm",
-        its if ["[$-F800]", "[$-x-sysdate]"].iter().any(|code| its.starts_with(*code)) => "yyyy\"年\"m\"月\"d\"日\"",
+        its if ["[$-F800]", "[$-x-sysdate]"].iter().any(|code| its.starts_with(*code)) => {
+            "yyyy\"\u{5E74}\"m\"\u{6708}\"d\"\u{65E5}\""
+        }
         its if ["[$-F400]", "[$-x-systime]"].iter().any(|code| its.starts_with(*code)) => "h:mm:ss",
         its => its,
     };
@@ -449,7 +454,7 @@ impl Section {
                 (Unit('d', 3), _) => write!(made, "{}", &of_week[..3]),
                 (Unit('d', _), _) => write!(made, "{of_week}"),
                 (Unit('a', 3), _) => write!(made, "{in_japanese}"),
-                (Unit('a', _), _) => write!(made, "{in_japanese}曜日"),
+                (Unit('a', _), _) => write!(made, "{in_japanese}\u{66DC}\u{65E5}"),
                 (Itself(sign), _) => write!(made, "{sign}"),
                 (Point, _) => write!(made, "."),
                 (Comma, _) => write!(made, ","),
