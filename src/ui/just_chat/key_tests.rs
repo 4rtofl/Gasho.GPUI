@@ -6,6 +6,8 @@
 //! conversation, and Enter presses the one it is at.
 
 use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
+#[cfg(feature = "canary")]
+use gpui::{Modifiers, point};
 
 use super::super::parts::window_for_test;
 use super::super::tab_stops::session_tests::{at, press_and_let_go, redraw, round_from_the_box, settle, tab, tab_to};
@@ -196,6 +198,26 @@ fn a_chat_is_renamed_by_the_keys(app: &mut TestAppContext) {
         (&sent["method"], &sent["params"]),
         (&json!("rename"), &json!({"id": "c1", "title": "名前"}))
     );
+}
+
+// 4rtofl/Gasho.Epic#1260: opened by the mouse, the Viewer leaves the keys to the window, not to the field under it.
+#[cfg(feature = "canary")]
+#[gpui::test]
+fn the_new_name_of_a_chat_takes_no_keys_under_the_viewer(app: &mut TestAppContext) {
+    let (root, cx, _next) = window(app, &["c1", "c2"], Page::Chat(key("c1")));
+    tab_to(&root, cx, "chat:chat-rename");
+    press_and_let_go(&root, cx, "enter");
+    settle(&root, cx);
+    assert_eq!(at(&root, cx), format!("input {RENAME}"));
+    cx.simulate_click(point(px(900.), px(450.)), Modifiers::none());
+    root.update(cx, |root, cx| {
+        // Too large to be read, which no gasho-hub is asked for.
+        root.open_file_viewer("/chats/c1/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx);
+    });
+    settle(&root, cx);
+    assert!(cx.debug_bounds("file-viewer").is_some());
+    assert_eq!(asked(&root, cx), (true, false), "still renamed");
+    assert_eq!(at(&root, cx), "the window's");
 }
 
 // gasho-web's page: the button pressed goes, and Tab goes on from where it was, to those that took its place.

@@ -805,8 +805,9 @@ fn name(row: &Row) -> Div {
         .when(row.default, |b| b.child(default_badge()))
 }
 
-/// 「既定」 on the default agent's category (`rounded-md bg-neutral-800 px-1.5 text-[11px] text-neutral-300`).
-fn default_badge() -> Div {
+/// 「既定」 on the default agent's category, and on its section of [`Category::Defaults`] (`rounded-md bg-neutral-800
+/// px-1.5 text-[11px] text-neutral-300`).
+pub(super) fn default_badge() -> Div {
     div()
         .flex_none()
         .px(px(6.))

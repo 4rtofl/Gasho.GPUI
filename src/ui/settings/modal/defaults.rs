@@ -15,7 +15,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, KeyDownEvent, SharedString, div
 
 use super::super::{
     Change, EFFORTS, Page, Section, agent_default_problems, agent_effort_name, agent_efforts, agent_models, agent_says,
-    default_agent, error, missing_model_card, offers,
+    default_agent, error, missing_model_card, nav::default_badge, offers,
 };
 use super::model_picker::{self, Offers};
 use crate::ui::Root;
@@ -90,6 +90,7 @@ fn default_agent_section(page: &Page, cx: &Context<Root>) -> Option<Div> {
                 "agent",
                 None,
                 "既定のエージェント",
+                None,
                 DEFAULT_AGENT.into(),
                 page,
                 cx,
@@ -214,13 +215,23 @@ fn agent_section(defaults: Defaults, page: &Page, cx: &Context<Root>) -> Div {
             Some(efforts(agent, &defaults.efforts, defaults.effort, pending, page, cx))
         }
     };
+    let badge = (default_agent(page.live).0 == Some(agent))
+        .then(|| default_badge().debug_selector(move || format!("{agent}-default-badge")));
     div()
         .debug_selector(move || format!("{agent}-defaults"))
         .flex()
         .flex_col()
         .gap_3()
         .p_4()
-        .child(title(agent, mark_of(agent, 16.), agent_name(agent), says, page, cx))
+        .child(title(
+            agent,
+            mark_of(agent, 16.),
+            agent_name(agent),
+            badge,
+            says,
+            page,
+            cx,
+        ))
         .child(row(
             "モデル",
             page,
@@ -239,8 +250,17 @@ fn agent_section(defaults: Defaults, page: &Page, cx: &Context<Root>) -> Div {
         }))
 }
 
-/// The title of the section `key`, after `mark`, and the 「i」 that `says` more of it, as [`super::super::titled`] has them.
-fn title(key: &str, mark: Option<Div>, name: &'static str, says: SharedString, page: &Page, cx: &Context<Root>) -> Div {
+/// The title of the section `key`, between `mark` and `badge`, and the 「i」 that `says` more of it, as
+/// [`super::super::titled`] has them.
+fn title(
+    key: &str,
+    mark: Option<Div>,
+    name: &'static str,
+    badge: Option<Div>,
+    says: SharedString,
+    page: &Page,
+    cx: &Context<Root>,
+) -> Div {
     let selector = format!("defaults-title-{key}");
     div()
         .flex()
@@ -249,6 +269,7 @@ fn title(key: &str, mark: Option<Div>, name: &'static str, says: SharedString, p
         .font_weight(FontWeight::MEDIUM)
         .children(mark.map(|mark| mark.mr(px(2.))))
         .child(div().min_w_0().debug_selector(move || selector.clone()).child(name))
+        .children(badge)
         .child(info_tip(
             format!("defaults-{key}"),
             name,

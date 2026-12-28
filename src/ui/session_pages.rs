@@ -50,8 +50,8 @@ use super::reply_card::{self, CardsOf};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stop, act};
 use super::theme::*;
-use super::trial::ConversationEnds;
-use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen, trial};
+use super::trial::{self, ConversationEnds};
+use super::{Detail, INPUT, Live, PAGE_QUERY, Pending, PendingState, Root, Route, Screen};
 
 /// The most entries read at once to reach a page far back, as gasho-web reads them.
 const MAX_PAGE: u64 = 500;
@@ -958,6 +958,10 @@ impl Root {
         let Some(detail) = &mut live.detail else {
             return;
         };
+        // Under a file open over the window it is not seen, and takes the keys once that is closed.
+        if trial::viewing_file(detail) {
+            return;
+        }
         if detail.paging.keyed.as_deref() == Some(id.as_str()) {
             if in_box {
                 detail.paging.keys_in_box = Some(id);
@@ -1181,7 +1185,7 @@ pub(super) fn render(
         };
         page_turn(page, paging, cur, now, reduced)
     };
-    let end = (latest.then(|| super::trial::conversation_end(ends, |end| end.mt_4(), cx))).flatten();
+    let end = (latest.then(|| trial::conversation_end(ends, |end| end.mt_4(), cx))).flatten();
     let pill = (!latest && !turns.is_empty()).then(|| turns::pill_label(turns, states[last], paging.away.as_ref()));
     // The pages go on under the message box's top corners ([`detail::under_composer`]), and under the pill while it
     // shows: their end has the room of both below it, to stop where it stops above the box.
@@ -1772,7 +1776,7 @@ fn page_view(
             .child(div().flex().flex_col().gap_4().children(items(&|_| true)));
         // With no card of its own to be in, after them.
         if turn_after(turns, i).is_none() {
-            page = page.children(super::trial::reply_card_end(shown.ends, |end| end.mt_4(), cx));
+            page = page.children(trial::reply_card_end(shown.ends, |end| end.mt_4(), cx));
         }
     } else {
         page = page
