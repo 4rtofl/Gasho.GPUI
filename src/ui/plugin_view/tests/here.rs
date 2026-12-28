@@ -12,6 +12,9 @@ use gpui::{KeyUpEvent, Keystroke};
 
 use super::super::super::SidePanel;
 use super::super::super::parts::drawn;
+use super::super::super::tab_stops::session_tests::press_and_let_go;
+use super::super::opening_tests::in_dialog;
+use super::super::typing_tests::wait;
 use super::heads::{action, bounds, kit};
 use super::pages::{go, page, render, view_of, with};
 use super::*;
@@ -128,6 +131,84 @@ fn the_dialog_of_a_view_in_any_place_shows_over_the_app(app: &mut TestAppContext
     redraw(&root, cx);
     assert!(bounds("plugin-dialog", cx).is_none());
     assert!(asks(cx), "in the page");
+}
+
+/// 4rtofl/Gasho.Epic#1260: a dialog that comes over the Viewer says its tooltips, unlike what is under the Viewer.
+#[test]
+fn a_dialog_over_the_viewer_says_its_tooltips() {
+    let (written, mut app) = written();
+    let kit = kit(json!({"conversationEnd": [{"id": "end"}]}));
+    let (root, cx, sent) = with(&mut app, json!([kit]));
+    let wire = render(&sent);
+    root.update(cx, |root, cx| {
+        // Too large to be read, which no gasho-hub is asked for.
+        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+    });
+    redraw(&root, cx);
+    draws(&root, &wire, with_dialog(action("後ろ", "behind")), cx);
+    for _ in 0..3 {
+        redraw(&root, cx);
+    }
+    assert!(bounds("file-viewer", cx).is_some() && bounds("plugin-dialog", cx).is_some());
+    let view = view_of(&root, &wire, cx);
+    let close = control(&view, "close", "d", cx);
+    cx.simulate_mouse_move(close.center(), None, Modifiers::none());
+    cx.executor().advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    assert!(written.drew("閉じる（Esc）"));
+}
+
+/// 4rtofl/Gasho.Epic#1260: a dialog over the Viewer has the keys of its buttons, and keeps the keys as the file closes
+/// under it; once it closes too, they go back to what had them before the file.
+#[gpui::test]
+fn a_dialog_over_the_viewer_keeps_the_keys_as_the_file_closes(app: &mut TestAppContext) {
+    let kit = kit(json!({"conversationEnd": [{"id": "end"}]}));
+    let (root, cx, sent) = with(app, json!([kit]));
+    let wire = render(&sent);
+    cx.update(|window, cx| {
+        let input = root.read(cx).focus(INPUT, cx);
+        window.focus(&input, cx);
+    });
+    redraw(&root, cx);
+    root.update(cx, |root, cx| {
+        // Too large to be read, which no gasho-hub is asked for.
+        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+    });
+    redraw(&root, cx);
+    let behind = action("後ろ", "behind");
+    let mut tree = with_dialog(behind.clone());
+    tree["nodes"][1]["part"]["val"]["shortcut"] = json!({"key": "b", "holdMs": 0});
+    draws(&root, &wire, tree, cx);
+    for _ in 0..3 {
+        redraw(&root, cx);
+    }
+    wait(&root, 500, cx);
+    let view = view_of(&root, &wire, cx);
+    assert!(bounds("file-viewer", cx).is_some() && in_dialog(&view, cx));
+    press_and_let_go(&root, cx, "b");
+    let event = std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.event");
+    let event = event.expect("the key presses its button");
+    assert_eq!(event["event"]["action"], "inside");
+
+    let s1 = SessionRef {
+        machine: "m1".into(),
+        session_id: "s1".into(),
+    };
+    root.update(cx, |root, cx| {
+        root.plugin_view_said(view.clone(), &Said::Go(Target::Session(s1)), cx)
+    });
+    redraw(&root, cx);
+    assert!(bounds("file-viewer", cx).is_none() && bounds("plugin-dialog", cx).is_some());
+    assert!(in_dialog(&view, cx));
+
+    let answer = json!({"type": "plugin.view.result", "requestId": event["requestId"]});
+    says(&root, answer, cx);
+    draws(&root, &render(&sent), json!({"fill": false, "nodes": [behind]}), cx);
+    for _ in 0..3 {
+        redraw(&root, cx);
+    }
+    assert!(bounds("plugin-dialog", cx).is_none());
+    assert_eq!(at(&root, cx), format!("input {INPUT}"));
 }
 
 /// 4rtofl/Gasho.GPUI#861 (7): while the working server is away, a dialog, which could not be closed, is not over the app,

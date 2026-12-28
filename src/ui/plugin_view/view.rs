@@ -1888,15 +1888,18 @@ impl PluginView {
         });
     }
 
-    /// Whether the field or the terminal kept by `key` is there to be typed in: drawn, and not behind the dialog of a
-    /// view.
+    /// Whether the field or the terminal kept by `key` is there to be typed in: drawn, and behind neither the dialog of a
+    /// view nor an image or a file open over the window.
     pub(super) fn may_focus(&self, key: &str, cx: &App) -> bool {
         let Some((tree, id)) = (self.tree.as_ref()).and_then(|tree| Some((tree, tree.node_of(key)?))) else {
             return false;
         };
-        let dialog = (self.root.upgrade()).and_then(|root| root.read(cx).plugin_dialog());
+        let (dialog, under_viewer) = (self.root.upgrade()).map_or((None, false), |root| {
+            let root = root.read(cx);
+            (root.plugin_dialog(), root.viewer_shown())
+        });
         self.kept.shows(tree, &self.state, id, None)
-            && dialog.is_none_or(|dialog| {
+            && dialog.map_or(!under_viewer, |dialog| {
                 dialog.instance == self.instance && tree.holding(id).any(|at| tree.state_key(at) == dialog.key)
             })
     }

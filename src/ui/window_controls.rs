@@ -19,13 +19,13 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 
 use gpui::{
-    App, Bounds, Canvas, Div, Global, Hitbox, HitboxBehavior, Pixels, ScrollHandle, Window, WindowControlArea, canvas,
-    div, point, prelude::*, px,
+    App, Bounds, Canvas, Div, Global, Hitbox, HitboxBehavior, Pixels, Rgba, ScrollHandle, Window, WindowControlArea,
+    canvas, div, point, prelude::*, px,
 };
 
 use super::anim::{HoverColorsExt, mix_oklab};
 use super::icons::icon;
-use super::theme::{FOREGROUND, MUTED_FG, alpha, rgb};
+use super::theme::{FOREGROUND, FOREGROUND_ON_DARK, MUTED_FG, MUTED_ON_DARK, alpha, rgb};
 
 /// The width of each button, as Windows 11's own.
 pub const BUTTON_WIDTH: f32 = 46.;
@@ -298,8 +298,15 @@ pub(super) fn holds<E: InteractiveElement>(el: E) -> E {
 }
 
 /// The three buttons, `height` high, the window `maximized` or not: gpui's [`WindowControlArea`]s, which Windows
-/// presses (and snaps the window by, from the maximize button). They hold the mouse from what lies under them.
-pub(super) fn render(maximized: bool, height: f32) -> impl IntoElement {
+/// presses (and snaps the window by, from the maximize button). They hold the mouse from what lies under them, which is
+/// dark in every theme or not (`over_dark`).
+pub(super) fn render(maximized: bool, height: f32, over_dark: bool) -> impl IntoElement {
+    let [rest, lit] = if over_dark {
+        [MUTED_ON_DARK(), FOREGROUND_ON_DARK()]
+    } else {
+        [MUTED_FG(), FOREGROUND()]
+    };
+    let under_pointer = (lit, alpha(lit, 0x14));
     div()
         .id("window-controls")
         .debug_selector(|| "window-controls".into())
@@ -307,25 +314,38 @@ pub(super) fn render(maximized: bool, height: f32) -> impl IntoElement {
         .flex_none()
         .h(px(height))
         .occlude()
-        .child(button("window-minimize", WindowControlArea::Min, MINIMIZE, false))
+        .child(button(
+            "window-minimize",
+            WindowControlArea::Min,
+            MINIMIZE,
+            rest,
+            under_pointer,
+        ))
         .child(button(
             "window-maximize",
             WindowControlArea::Max,
             if maximized { RESTORE } else { MAXIMIZE },
-            false,
+            rest,
+            under_pointer,
         ))
-        .child(button("window-close", WindowControlArea::Close, CLOSE, true))
+        .child(button(
+            "window-close",
+            WindowControlArea::Close,
+            CLOSE,
+            rest,
+            (rgb(0xffffff), rgb(CLOSE_RED)),
+        ))
 }
 
-/// A button: its icon muted at rest, and under the pointer brighter on a ground 8% of the text's color, or white on
-/// red for the close button, as Windows 11's change.
-fn button(id: &'static str, area: WindowControlArea, name: &'static str, close: bool) -> impl IntoElement {
-    let lit = if close { rgb(0xffffff) } else { FOREGROUND() };
-    let ground = if close {
-        rgb(CLOSE_RED)
-    } else {
-        alpha(FOREGROUND(), 0x14)
-    };
+/// A button: its icon muted (`rest`), and under the pointer brighter on a ground 8% of the text's color, or white on
+/// red for the close button (`lit` on `ground`), as Windows 11's change.
+fn button(
+    id: &'static str,
+    area: WindowControlArea,
+    name: &'static str,
+    rest: Rgba,
+    (lit, ground): (Rgba, Rgba),
+) -> impl IntoElement {
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -338,7 +358,7 @@ fn button(id: &'static str, area: WindowControlArea, name: &'static str, close: 
         .window_control_area(area)
         .hover_along(move |b, along| {
             b.bg(mix_oklab(alpha(ground, 0).into(), ground.into(), along))
-                .child(icon(name, ICON, MUTED_FG()))
+                .child(icon(name, ICON, rest))
                 .child(
                     div()
                         .absolute()
