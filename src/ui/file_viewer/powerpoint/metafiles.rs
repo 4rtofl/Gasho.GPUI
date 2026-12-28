@@ -7,6 +7,7 @@
 //! of an EMF no text and few of the fills: a table would be there with its lines alone.
 
 use std::collections::{BTreeSet, HashMap};
+use std::f64::consts::{FRAC_PI_2, TAU};
 use std::mem::{replace, take};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -17,8 +18,8 @@ use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use oxml_layout::output::FontData;
 use oxml_layout::{
-    Color, FillRule, FontFile, FontId, FontManager, GlyphRun, GroupElement, LineCap, LineJoin, MediaId, Paint, Path,
-    PathCommand, PathElement, Point, PositionedElement, Rect, Stroke, Transform,
+    Color, FillRule, FontFile, FontId, FontManager, GlyphRun, LineCap, LineJoin, MediaId, Paint, Path, PathCommand,
+    PathElement, Point, PositionedElement, Rect, Stroke, Transform,
 };
 use ttf_parser::{Face, name_id};
 
@@ -325,6 +326,8 @@ struct State {
     is_opaque: bool,
     align: u32,
     fill_rule: FillRule,
+    /// Whether an arc goes to the right from where it begins.
+    is_clockwise: bool,
     /// What a fill or a line makes with what is behind it.
     combines: u32,
     clip: Clip,
@@ -348,6 +351,7 @@ impl Default for State {
             is_opaque: true,
             align: 0,
             fill_rule: FillRule::EvenOdd,
+            is_clockwise: false,
             combines: 13,
             clip: Clip::default(),
             floor: Clip::default(),
@@ -759,7 +763,7 @@ impl<'a> Player<'a> {
                 };
                 let parts = [world.a, world.b, world.c, world.d, world.e, world.f];
                 // No picture goes further, and the PDF has no number for it.
-                state.world = Some(world).filter(|_| parts.iter().all(|its| its.abs() < 1e9))?;
+                state.world = parts.iter().all(|its| its.abs() < 1e9).then_some(world)?;
             }
             37 => self.select(its.whole(8)?)?,
             38 => {
@@ -780,8 +784,10 @@ impl<'a> Player<'a> {
                 let name: Vec<u16> = its
                     .0
                     .get(40..104)?
-                    .chunks_exact(2)
-                    .map(|its| u16::from_le_bytes([its[0], its[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|its| u16::from_le_bytes(*its))
                     .collect();
                 let name = String::from_utf16_lossy(name.split(|its| *its == 0).next()?);
                 let mut font = Font::called(&name, its.number(12)?);
@@ -820,6 +826,11 @@ impl<'a> Player<'a> {
                 };
                 self.figure(moved(path.commands, self.way()), false, true);
             }
+            45..=47 => {
+                let [place, ends] = [8, 24].map(|at| Some([its.pair(at)?, its.pair(at + 8)?]));
+                self.arc(kind, place?, ends?)?;
+            }
+            57 => state.is_clockwise = its.whole(8)? == 2,
             54 => self.go_on(vec![its.pair(8)?], false),
             2..=6 | 85..=89 => {
                 let is_short = kind >= 85;
@@ -838,7 +849,7 @@ impl<'a> Player<'a> {
                 let mut points = &points[..];
                 let is_closed = matches!(kind, 8 | 91);
                 let mut commands = Vec::new();
-                for count in counts.chunks_exact(4) {
+                for count in counts.as_chunks::<4>().0 {
                     let (figure, others) = points.split_at_checked(Record(count).size(0)?)?;
                     commands.extend(self.lines(figure, is_closed));
                     points = others;
@@ -876,7 +887,7 @@ impl<'a> Player<'a> {
                 // Of rectangles, each where it is on the screen.
                 let many = if its.size(8)? >= 32 { its.size(24)? } else { 0 };
                 let its = its.pairs(48, many.checked_mul(2)?, false)?;
-                let places = its.chunks_exact(2).filter_map(|its| between([its[0], its[1]]));
+                let places = its.as_chunks::<2>().0.iter().filter_map(|its| between(*its));
                 match &places.collect::<Vec<_>>()[..] {
                     [] => {}
                     [one] => state.clip.within_rect(*one),
@@ -919,8 +930,10 @@ impl<'a> Player<'a> {
                 let options = its.whole(52)?;
                 let units = its.0.get(from..from.checked_add(many.checked_mul(2)?)?)?;
                 let units: Vec<u16> = units
-                    .chunks_exact(2)
-                    .map(|its| u16::from_le_bytes([its[0], its[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|its| u16::from_le_bytes(*its))
                     .collect();
                 // With how far down each letter goes after how far it goes, in some.
                 let step = if options & 0x2000 != 0 { 8 } else { 4 };
@@ -988,6 +1001,9 @@ impl<'a> Player<'a> {
             0x0418 => self.tell(42, &last(4)?),
             0x041B => self.tell(43, &last(4)?),
             0x061C => self.tell(44, &last(6)?),
+            0x0817 => self.tell(45, &last(8)?),
+            0x0830 => self.tell(46, &last(8)?),
+            0x081A => self.tell(47, &last(8)?),
             0x02FA => {
                 let at = self.free()?;
                 self.tell(38, &[at as i32, short(0)?, short(1)?, 0, color(6)?])
@@ -1019,10 +1035,8 @@ impl<'a> Player<'a> {
                 let many = usize::from(its.short(0)?);
                 let mut numbers = vec![0; 4];
                 let from = if kind == 0x0538 {
-                    let counts = its.0.get(2..2 + 2 * many)?.chunks_exact(2);
-                    let counts: Vec<i32> = counts
-                        .map(|its| i32::from(u16::from_le_bytes([its[0], its[1]])))
-                        .collect();
+                    let counts = its.0.get(2..2 + 2 * many)?.as_chunks::<2>().0;
+                    let counts: Vec<i32> = counts.iter().map(|its| i32::from(u16::from_le_bytes(*its))).collect();
                     let all: i64 = counts.iter().map(|its| i64::from(*its)).sum();
                     numbers.extend([many as i32, i32::try_from(all).ok()?]);
                     numbers.extend(counts);
@@ -1031,8 +1045,8 @@ impl<'a> Player<'a> {
                     numbers.push(many as i32);
                     1
                 };
-                let points = its.0.get(2 * from..)?.chunks_exact(2);
-                numbers.extend(points.map(|its| i32::from(i16::from_le_bytes([its[0], its[1]]))));
+                let points = its.0.get(2 * from..)?.as_chunks::<2>().0;
+                numbers.extend(points.iter().map(|its| i32::from(i16::from_le_bytes(*its))));
                 let kind = match kind {
                     0x0324 => 3,
                     0x0325 => 4,
@@ -1084,7 +1098,8 @@ impl<'a> Player<'a> {
                 Some(())
             }
             0x0A32 => {
-                let [many, options] = [usize::from(its.short(4)?), u32::from(its.short(6)?)];
+                let many = usize::from(its.short(4)?);
+                let options = u32::from(its.short(6)?);
                 let has_place = options & 6 != 0;
                 let place = has_place
                     .then(|| Some([its.short_pair(8)?, its.short_pair(12)?]))
@@ -1236,12 +1251,57 @@ impl<'a> Player<'a> {
         let Some((from, others)) = points.split_first() else {
             return Vec::new();
         };
-        let curves = others.chunks_exact(3).map(|its| PathCommand::CurveTo {
-            c1: its[0],
-            c2: its[1],
-            to: its[2],
-        });
+        let curves = others.as_chunks::<3>().0.iter();
+        let curves = curves.map(|&[c1, c2, to]| PathCommand::CurveTo { c1, c2, to });
         [PathCommand::MoveTo(*from)].into_iter().chain(curves).collect()
+    }
+
+    /// Draws what goes around in the rectangle `place` as an ellipse does, from the way that the first of `ends` is from its
+    /// middle to that of the other: a line (45), or all up to a line between its ends (46) or up to its middle (47).
+    fn arc(&mut self, kind: u32, place: [[f64; 2]; 2], ends: [[f64; 2]; 2]) -> Option<()> {
+        let place = between(place).filter(|its| its.width > 0. && its.height > 0.)?;
+        let [wide, high] = [place.width / 2., place.height / 2.];
+        let [x, y] = [place.x + wide, place.y + high];
+        let [from, to] = ends.map(|its| ((its[1] - y) / high).atan2((its[0] - x) / wide));
+        let way = self.way();
+        // As it is seen, also where the units go up.
+        let goes_down = way.a * way.d - way.b * way.c > 0.;
+        let turn = if goes_down == self.state.is_clockwise { 1. } else { -1. };
+        let all = ((to - from) * turn).rem_euclid(TAU);
+        // All around if it ends where it begins.
+        let all = if all > 0. { all } else { TAU };
+        let many = (all / FRAC_PI_2).ceil();
+        let step = all * turn / many;
+        let aside = 4. / 3. * (step / 4.).tan();
+        // The place at an angle, or one beside it that a curve to there or from there goes towards.
+        let at = |angle: f64, aside: f64| {
+            let (sin, cos) = angle.sin_cos();
+            way.apply(Point {
+                x: x + wide * (cos - aside * sin),
+                y: y + high * (sin + aside * cos),
+            })
+        };
+        let start = at(from, 0.);
+        let mut commands = if kind == 47 {
+            let middle = way.apply(Point { x, y });
+            vec![PathCommand::MoveTo(middle), PathCommand::LineTo(start)]
+        } else {
+            vec![PathCommand::MoveTo(start)]
+        };
+        commands.extend((0..many as u32).map(|part| {
+            let from = from + f64::from(part) * step;
+            let to = from + step;
+            PathCommand::CurveTo {
+                c1: at(from, aside),
+                c2: at(to, -aside),
+                to: at(to, 0.),
+            }
+        }));
+        if kind != 45 {
+            commands.push(PathCommand::Close);
+        }
+        self.figure(commands, false, kind != 45);
+        Some(())
     }
 
     /// Lines, or curves, from where the last thing ended.
@@ -1982,10 +2042,12 @@ impl Letters {
         };
         let character = match letter {
             Letter::Character(its) => its,
-            // It is another one in any other font.
+            // It is another one in any other font. No PDF can be made with one that is not there.
             Letter::Glyph(id) => {
                 let its = fonts.font_data(own).ok()?;
-                return is_called(&its, &font.name).then_some(Glyph {
+                let face = Face::parse(&its.data, its.face_index).ok()?;
+                let is_there = id < face.number_of_glyphs() && is_called(&face, &font.name);
+                return is_there.then_some(Glyph {
                     font: FontId(own.0 + first),
                     id,
                     wide: 0.,
@@ -2011,12 +2073,10 @@ impl Letters {
     }
 }
 
-/// Whether `font` is the one of the family `name`, and not one in place of it.
-fn is_called(font: &FontData, name: &str) -> bool {
-    Face::parse(&font.data, font.face_index).is_ok_and(|face| {
-        face.names().into_iter().any(|its| {
-            [name_id::FAMILY, name_id::TYPOGRAPHIC_FAMILY].contains(&its.name_id)
-                && its.to_string().is_some_and(|its| its.eq_ignore_ascii_case(name))
-        })
+/// Whether `face` is the one of the family `name`, and not one in place of it.
+fn is_called(face: &Face, name: &str) -> bool {
+    face.names().into_iter().any(|its| {
+        [name_id::FAMILY, name_id::TYPOGRAPHIC_FAMILY].contains(&its.name_id)
+            && its.to_string().is_some_and(|its| its.eq_ignore_ascii_case(name))
     })
 }
