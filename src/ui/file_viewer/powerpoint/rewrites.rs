@@ -117,7 +117,9 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
                 texts.filter_map(|its| characters(its, &styles)).collect()
             });
             edit(package, part, |_, _, document| shapes::in_parts(document));
-            edit(package, part, |_, xml, document| texts.marked(xml, document, &styles));
+            edit(package, part, |package, xml, document| {
+                texts.marked(package, part, xml, document, &styles)
+            });
         }
     }
     for part in &decks {
@@ -161,6 +163,9 @@ fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, style
             "noFill" if node.parent().is_some_and(|its| is(its, "rPr") || is(its, "defRPr")) => {
                 let its = node.parent().map(|its| without_fill(xml, its, &middle));
                 edits.extend(its.map(|its| (node.range(), its)));
+            }
+            "blipFill" if node.parent().is_some_and(|its| is(its, "spPr")) => {
+                edits.extend(over(node).map(|its| (node.range(), taken(xml, its))));
             }
             "blipFill" if node.parent().is_some_and(|its| is(its, "fillStyleLst")) => {
                 let prefix = prefix(xml, node);
@@ -519,6 +524,26 @@ fn gradient(xml: &str, fill: Node, edits: &mut Edits) {
         edits.push((angle.range_value(), format!("{its:.0}")));
     }
 
+    // Where it changes at once, two colors are in one place. A PDF of rpptx has the last of those alone: it is put next to
+    // the first.
+    let stops = child(fill, "gsLst").into_iter().flat_map(|its| children(its, "gs"));
+    let places = stops.filter_map(|its| its.attribute_node("pos"));
+    let places = places.filter_map(|its| Some((its.value().parse::<u32>().ok()?, its)));
+    let mut places: Vec<_> = places.collect();
+    places.sort_by_key(|(at, _)| *at);
+    for alike in places
+        .chunk_by(|one, other| one.0 == other.0)
+        .filter(|its| its.len() > 1)
+    {
+        let (at, first) = alike[0];
+        if at < 100_000 {
+            let others = alike[1..].iter();
+            edits.extend(others.map(|(_, its)| (its.range_value(), (at + 1).to_string())));
+        } else {
+            edits.push((first.range_value(), (at - 1).to_string()));
+        }
+    }
+
     // One that goes out from a point: rpptx has it from the middle alone. From elsewhere, it goes across the shape from
     // there.
     let Some(path) = child(fill, "path") else {
@@ -549,14 +574,26 @@ fn gradient(xml: &str, fill: Node, edits: &mut Edits) {
 /// The fill of the shape that has `fill`, which tells that it is that of its group: rpptx does not look for that.
 fn of_group(xml: &str, fill: Node) -> String {
     let mut groups = fill.ancestors().filter_map(|its| child(its, "grpSpPr"));
-    let Some(its) = groups.find_map(fill_in) else {
-        return format!("<{}noFill/>", prefix(xml, fill));
-    };
-    let mut edits = Edits::new();
-    if is(its, "gradFill") {
-        gradient(xml, its, &mut edits);
+    let its = groups.find_map(fill_in);
+    its.map_or_else(|| format!("<{}noFill/>", prefix(xml, fill)), |its| taken(xml, its))
+}
+
+/// The fill that is over `picture`, that of a shape, where the picture is a faint one: the shape is in the colors of that.
+fn over<'a, 'i: 'a>(picture: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
+    let there = number(at(picture, &["blip", "alphaModFix"])?, "amt")?;
+    if there > 50_000. {
+        return None;
     }
-    let Range { start, end } = its.range();
+    fill_in(at(picture.parent()?, &["effectLst", "fillOverlay"])?)
+}
+
+/// What `fill` is in another place of `xml`.
+fn taken(xml: &str, fill: Node) -> String {
+    let mut edits = Edits::new();
+    if is(fill, "gradFill") {
+        gradient(xml, fill, &mut edits);
+    }
+    let Range { start, end } = fill.range();
     for (range, _) in &mut edits {
         *range = range.start - start..range.end - start;
     }

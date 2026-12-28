@@ -3,24 +3,33 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! What rpptx does not do with a text once it has made the lines of it: going on in the next one of its columns, having
-//! the characters of East Asia upright where it goes down, and going another way than its shape does. What only the file
-//! tells of a text is marked in that before rpptx has it, at the end of its language, which rpptx hands on with what it lays
-//! out.
+//! the characters of East Asia upright where it goes down, going another way than its shape does, and having a line around
+//! its characters. What only the file tells of a text is marked in that before rpptx has it, at the end of its language,
+//! which rpptx hands on with what it lays out.
 
+use std::cell::LazyCell;
+use std::f64::consts::TAU;
 use std::iter;
 use std::mem::take;
 
+use oxml_drawing::color::RgbColor;
 use oxml_layout::font::{STACKED, UPRIGHT, is_upright, stays_upright};
-use oxml_layout::{GlyphCluster, GroupElement, Point, PositionedElement, Rect, TextDirection, Transform};
+use oxml_layout::{Color, GlyphCluster, GroupElement, Point, PositionedElement, Rect, TextDirection, Transform};
 use roxmltree::{Document, Node};
+use rpptx::OpcPackage;
 use rpptx_layout::{ParagraphAlignment, ResolvedContent, ResolvedGeometry, ResolvedShape, ResolvedTextBody};
 
+use super::colors::Colors;
 use super::rewrites::of_place;
 use super::shapes::of_text;
-use super::xml::{Edits, at, child, escaped, is, is_on, is_on_side, number, prefix, scale_of, set, written_in};
+use super::xml::{
+    Edits, at, child, escaped, fill_in, is, is_on, is_on_side, number, prefix, scale_of, set, written_in,
+};
 
 /// How the language of a text that is one of [`Texts`] ends, before which of them it is.
 const TEXT: &str = "-x-text-";
+/// What is in the language of a text with a line around its characters, before the color and the width of that.
+const LINE: &str = "-x-line-";
 
 /// Those that are not as rpptx has them.
 #[derive(Default)]
@@ -48,8 +57,16 @@ struct Columns {
 }
 
 impl Texts {
-    /// Marks those in `document`, the part of `xml`, which may be in the places that `styles` have for them.
-    pub(super) fn marked(&mut self, xml: &str, document: &Document, styles: &[Document]) -> Edits {
+    /// Marks those in `document`, the `part` of `xml`, which may be in the places that `styles` have for them.
+    pub(super) fn marked(
+        &mut self,
+        package: &OpcPackage,
+        part: &str,
+        xml: &str,
+        document: &Document,
+        styles: &[Document],
+    ) -> Edits {
+        let colors = LazyCell::new(|| Colors::of(package, part));
         let is_slide = is(document.root_element(), "sld");
         let mut edits = Edits::new();
         for body in document.descendants().filter(|its| is(*its, "txBody")) {
@@ -102,11 +119,14 @@ impl Texts {
                 self.0.push(text);
                 format!("{TEXT}{}{upright}", self.0.len() - 1)
             };
-            if mark.is_empty() {
-                continue;
-            }
             for run in body.descendants().filter(|its| is(*its, "r") || is(*its, "fld")) {
-                if let Some(its) = child(run, "rPr") {
+                let properties = child(run, "rPr");
+                let line = properties.and_then(|its| line_around(its, child(its, "ln")?, &colors));
+                let mark = line.unwrap_or_default() + &mark;
+                if mark.is_empty() {
+                    continue;
+                }
+                if let Some(its) = properties {
                     let language = its.attribute("lang").filter(|its| !its.is_empty());
                     let language = escaped(language.unwrap_or("und"));
                     edits.push(set(xml, its, "lang", &format!("{language}{mark}")));
@@ -207,20 +227,22 @@ impl Texts {
             let PositionedElement::MultilingualText(run) = element else {
                 return None;
             };
-            let language = run.language.as_deref()?;
-            Some(&language[language.find("-x-")?..])
+            run.language.as_deref().filter(|its| its.contains("-x-"))
         });
         let Some(mark) = mark else {
             return last;
         };
-        let its = mark.strip_prefix(TEXT).and_then(|its| {
+        let its = mark.split_once(TEXT).and_then(|(_, its)| {
             let (at, _) = its.split_once('-').unwrap_or((its, ""));
             self.0.get(at.parse::<usize>().ok()?)
         });
-        if mark.ends_with(UPRIGHT) || mark.ends_with(STACKED) {
-            *elements = take(elements).into_iter().flat_map(upright).collect();
-        } else if let Some(columns) = its.and_then(|its| its.columns.as_ref()) {
+        let goes_down = mark.ends_with(UPRIGHT) || mark.ends_with(STACKED);
+        if let Some(columns) = its.and_then(|its| its.columns.as_ref()) {
             columns.fill(elements);
+        }
+        *elements = take(elements).into_iter().flat_map(with_line).collect();
+        if goes_down {
+            *elements = take(elements).into_iter().flat_map(upright).collect();
         }
         its.or(last)
     }
@@ -230,6 +252,63 @@ impl Text {
     fn is_as_any_other(&self) -> bool {
         self.columns.is_none() && self.turned == 0. && !self.is_level && !self.is_in_middle
     }
+}
+
+/// How the language of a text with `properties` tells of `line`, the one around its characters, if that is seen beside them.
+fn line_around(properties: Node, line: Node, colors: &Colors) -> Option<String> {
+    let color = |of: Node| {
+        let fill = fill_in(of)?;
+        if is(fill, "gradFill") {
+            return colors.middle(fill);
+        }
+        let its = fill.first_element_child().filter(|_| is(fill, "solidFill"))?;
+        let there = child(its, "alpha").and_then(|its| number(its, "val"));
+        Some((colors.color(its, None)?, there.unwrap_or(100_000.)))
+    };
+    let (of_line, there) = color(line)?;
+    if there < 100_000. || color(properties).is_some_and(|(of_text, _)| of_text == of_line) {
+        return None;
+    }
+    let width = number(line, "w").unwrap_or(9_525.);
+    Some(format!("{LINE}{of_line}-{width:.0}"))
+}
+
+/// The color that `language` tells of such a line, and how far it goes out from the characters.
+fn line_in(language: &str) -> Option<(Color, f64)> {
+    let (_, its) = language.split_once(LINE)?;
+    let (color, rest) = its.split_once('-')?;
+    let [r, g, b] = RgbColor::parse(color)
+        .ok()?
+        .components()
+        .map(|its| f64::from(its) / 255.);
+    let width: f64 = rest.split('-').next()?.parse().ok()?;
+    // A thinner one would not be seen, as what is over the characters is left out.
+    Some((Color { r, g, b, a: 1. }, (width / 12_700. / 2.).max(0.75)))
+}
+
+/// `element` after what is seen of the line around its characters, if it has one: the same text in the color of that, to
+/// each side of it.
+fn with_line(element: PositionedElement) -> Vec<PositionedElement> {
+    let line = match &element {
+        PositionedElement::MultilingualText(run) => run.language.as_deref().and_then(line_in),
+        _ => None,
+    };
+    let Some((color, far)) = line else {
+        return vec![element];
+    };
+    let to_a_side = |at: u32| {
+        let mut its = element.clone();
+        if let PositionedElement::MultilingualText(run) = &mut its {
+            run.color = color;
+            run.source = None;
+        }
+        let (down, across) = (f64::from(at) * TAU / 8.).sin_cos();
+        move_by(&mut its, [across * far, down * far]);
+        its
+    };
+    let mut made: Vec<_> = (0..8).map(to_a_side).collect();
+    made.push(element);
+    made
 }
 
 /// How far from each side of the first of `shapes`, one that is turned by itself, a text that is not turned with it is, for

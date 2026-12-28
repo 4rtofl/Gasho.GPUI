@@ -309,6 +309,12 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
         val(self.node, "grouping") == Some("percentStacked")
     }
 
+    /// What is drawn where there is no value: nothing (「gap」), one of 0 (「zero」), or a line over it (「span」).
+    fn blanks(&self) -> &str {
+        let its = self.node.ancestors().find_map(|its| child(its, "dispBlanksAs"));
+        its.map_or("gap", |its| its.attribute("val").unwrap_or("zero"))
+    }
+
     /// Whether each point is of a color of its own, and not each series.
     fn varies(&self) -> bool {
         match self.kind {
@@ -331,7 +337,8 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
     /// From where to where the value of each point goes, by the series.
     fn spans(&self) -> Vec<Vec<Option<[f64; 2]>>> {
         let count = self.series.iter().map(|its| its.values.len()).max().unwrap_or(0);
-        let value = |series: &Series, at: usize| series.values.get(at).copied().flatten();
+        let is_zero = self.kind != Kind::Bar && self.blanks() == "zero";
+        let value = |series: &Series, at: usize| series.values.get(at)?.or(is_zero.then_some(0.));
         // Below zero and above it.
         let mut ends = vec![[0.; 2]; count];
         let total = |at: usize| {
@@ -1651,7 +1658,16 @@ impl Canvas<'_> {
         for (series, spans) in plot.series.iter().zip(plot.spans()) {
             let spots = spans.iter().enumerate();
             let spots: Vec<_> = spots.map(|(at, its)| its.map(|its| on(at, its[1]))).collect();
-            let steps = through(spots.iter().copied().flatten(), within) + "<a:close/>";
+            let gap = spots.iter().position(Option::is_none);
+            let steps: String = match gap.filter(|_| !is_filled && plot.blanks() != "span") {
+                // From after one that is missing, around to that.
+                Some(gap) => {
+                    let ring = [&spots[gap..], &spots[..gap]].concat();
+                    let runs = ring.split(Option::is_none).filter(|run| run.len() > 1);
+                    runs.map(|run| through(run.iter().copied().flatten(), within)).collect()
+                }
+                None => through(spots.iter().copied().flatten(), within) + "<a:close/>",
+            };
             let paint = if is_filled {
                 self.filled(plot, series, None)
             } else {
@@ -1927,8 +1943,6 @@ impl Canvas<'_> {
             self.path(inside, &steps, &line);
         }
 
-        let blanks = area.parent().and_then(|its| child(its, "dispBlanksAs"));
-        let blanks = blanks.map_or("gap", |its| its.attribute("val").unwrap_or("zero"));
         let mut labels = Vec::new();
         for (at, plot) in plots.iter().enumerate() {
             let on = On {
@@ -1941,7 +1955,7 @@ impl Canvas<'_> {
             match plot.kind {
                 Kind::Bar => self.bars(plot, &on, &mut labels),
                 Kind::Area => self.areas(plot, &on, &mut labels),
-                _ => self.lines(plot, &on, blanks, &mut labels),
+                _ => self.lines(plot, &on, &mut labels),
             }
         }
 
@@ -2112,7 +2126,7 @@ impl Canvas<'_> {
     }
 
     /// The lines of a chart of those, or of one of points by two numbers.
-    fn lines(&mut self, plot: &Plot, on: &On, blanks: &str, labels: &mut Vec<Label>) {
+    fn lines(&mut self, plot: &Plot, on: &On, labels: &mut Vec<Label>) {
         for (series, spans) in plot.series.iter().zip(plot.spans()) {
             let along = plot.along(series);
             let of_numbers = child(series.node, "xVal").and_then(kept).and_then(|its| its.1);
@@ -2126,8 +2140,7 @@ impl Canvas<'_> {
                     Some(scale) => scale.at((*along.get(at)?)?),
                     None => *on.along.spots.get(at)?,
                 };
-                let value = spans[at].map(|its| its[1]).or((blanks == "zero").then_some(0.))?;
-                Some(on.spot(along, value))
+                Some(on.spot(along, spans[at]?[1]))
             };
             let spots: Vec<Option<[f64; 2]>> = (0..spans.len()).map(spot).collect();
             let within = on.field.inside;
@@ -2139,7 +2152,7 @@ impl Canvas<'_> {
             let own: BTreeMap<usize, String> = own.filter(|(_, its)| *its != line).collect();
             let mut parts: Vec<(Option<&String>, String)> = Vec::new();
             let whole = on.along.in_order(spots.len()).into_iter().map(|at| (at, spots[at]));
-            let whole = whole.filter(|(_, its)| its.is_some() || blanks != "span");
+            let whole = whole.filter(|(_, its)| its.is_some() || plot.blanks() != "span");
             let whole: Vec<_> = whole.map(|(at, its)| its.map(|its| (at, its))).collect();
             for run in whole.split(Option::is_none).filter(|run| run.len() > 1) {
                 let (places, run): (Vec<usize>, Vec<[f64; 2]>) = run.iter().copied().flatten().unzip();
