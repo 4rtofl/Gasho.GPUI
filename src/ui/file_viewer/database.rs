@@ -10,6 +10,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, App, Context, Div, Entity, KeyDownEvent, Pixels, ScrollHandle, SharedString, WeakEntity, Window,
     canvas, div, point, prelude::*, px, relative,
@@ -25,7 +26,7 @@ use super::super::theme::{FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, RADIUS
 use super::super::tooltip;
 use super::super::touch::ScrollsDown as _;
 use super::formats::Format;
-use super::grid::{Keys, TablePane, name_said, nearest, with_commas};
+use super::grid::{Keys, TablePane, name_said, nearest};
 use super::reader;
 use super::sqlite::{Ask, DatabaseTable};
 use super::table::TableBuilder;
@@ -35,9 +36,9 @@ const LISTED: f32 = 32.;
 /// The most the rows that are read take together, in bytes: past it, only those of the table shown are kept.
 const MAX_KEPT: usize = 96 * 1024 * 1024;
 const TABLES: &str = "tables";
-const NO_TABLES: &str = "表がありません。";
-const UNREAD: &str = "この表の行は、読み取れませんでした。";
-const WAL: &str = "WAL モードのデータベースです。書き込んだばかりの行は、まだ出ないことがあります。";
+/// The ids of what is said in place of the rows ([`i18n::text`]).
+const NO_TABLES: &str = "viewer-database-no-tables";
+const UNREAD: &str = "viewer-database-table-unread";
 
 pub(super) struct DatabasePane {
     format: &'static Format,
@@ -162,7 +163,7 @@ impl DatabasePane {
         let rows = match self.table() {
             Some(pane) => pane.clone().into_any_element(),
             None => {
-                let said = if self.tables.is_empty() { NO_TABLES } else { UNREAD };
+                let said = i18n::text(if self.tables.is_empty() { NO_TABLES } else { UNREAD });
                 div()
                     .debug_selector(|| format!("file-viewer-database-said {said}"))
                     .flex_1()
@@ -174,7 +175,7 @@ impl DatabasePane {
                     .text_center()
                     .tw_text_sm()
                     .text_color(MUTED_FG())
-                    .child(said)
+                    .child(SharedString::from(said))
                     .into_any_element()
             }
         };
@@ -188,7 +189,7 @@ impl DatabasePane {
                 .border_color(border())
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .child(WAL)
+                .child(SharedString::from(i18n::text("viewer-database-wal")))
         });
         let (tables, table) = (self.keys.stops.get(TABLES, cx), self.keys.table(cx).focus);
         let pressed = tables.clone();
@@ -299,8 +300,14 @@ fn ground(i: usize, list: &ScrollHandle, over: bool) -> Div {
 fn table_row(table: &DatabaseTable, i: usize, ground: Option<Div>, root: &WeakEntity<Root>) -> AnyElement {
     let picked = ground.is_some();
     let name = SharedString::from(name_said(&table.name));
-    let more = if table.broken { "以上" } else { "" };
-    let count = table.rows.map(|rows| format!("{} 行{more}", with_commas(rows)));
+    let count = table.rows.map(|rows| {
+        let count = [("count", rows.into())];
+        if table.broken {
+            i18n::text_with("viewer-database-rows-or-more", count)
+        } else {
+            i18n::text_with("viewer-database-rows", count)
+        }
+    });
     let root = root.clone();
     div()
         .id(("file-viewer-database-table", i))

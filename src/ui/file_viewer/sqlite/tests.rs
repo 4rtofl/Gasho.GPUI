@@ -404,7 +404,7 @@ fn a_column_that_cannot_be_made_of_the_others_leaves_them_to_be_read() {
         assert_eq!(texts(&table, 0), data);
         assert_eq!(texts(&table, 2), low);
         for column in [1, 3] {
-            assert_eq!(texts(&table, column), [UNMADE; 2]);
+            assert_eq!(texts(&table, column), ["読み取れません"; 2]);
             assert!(table.cell(0, column).said);
         }
     }

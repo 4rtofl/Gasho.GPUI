@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use egpui::TabItem;
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Pixels, ScrollHandle, SharedString, Task, canvas, div, prelude::*,
     px,
@@ -30,10 +31,6 @@ use super::table::Table;
 
 /// The most the sheets that are read take together, in bytes: past it, only the one shown is kept.
 const MAX_KEPT: usize = 96 * 1024 * 1024;
-const EMPTY: &str = "このシートには、表示できるセルがありません。";
-const NOT_READ: &str = "このシートは読めませんでした。「別のアプリで開く」で開いてください。";
-const TIMED_OUT: &str =
-    "このシートは、30 秒たっても読み終わらないので、読むのを止めました。「別のアプリで開く」で開いてください。";
 /// What a tab has at each side of its name, and what the bar and the row have beside the last one.
 const BESIDE_NAME: f32 = 14. + 4. + 6.;
 
@@ -170,9 +167,9 @@ impl SheetsPane {
         let focus = self.keys.table(cx).focus;
         let sheet = match self.sheets.get(self.shown) {
             Some(Sheet::Read(pane)) => pane.clone().into_any_element(),
-            Some(Sheet::Empty) => said(EMPTY.into()),
+            Some(Sheet::Empty) => said(i18n::text("viewer-sheet-empty").into()),
             Some(Sheet::Said(why)) => said(why.clone()),
-            _ => said("読み込み中…".into()),
+            _ => said(i18n::text("viewer-loading").into()),
         };
         div()
             .flex_1()
@@ -292,8 +289,8 @@ impl Root {
         *asked = match read {
             Ok(Contents::Sheet { table, .. }) => Sheet::of(table, pane.places.remove(&sheet), pane.keys.clone(), cx),
             // The file is open: what is said of one that is not would be wrong.
-            Err(Failure::TimedOut) => Sheet::Said(TIMED_OUT.into()),
-            Ok(_) | Err(_) => Sheet::Said(NOT_READ.into()),
+            Err(Failure::TimedOut) => Sheet::Said(i18n::text("viewer-sheet-timed-out").into()),
+            Ok(_) | Err(_) => Sheet::Said(i18n::text("viewer-sheet-not-read").into()),
         };
         pane.let_go(MAX_KEPT, cx);
         cx.notify();

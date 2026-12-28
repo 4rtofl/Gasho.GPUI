@@ -8,7 +8,9 @@
 
 use std::collections::BTreeMap;
 
+use gasho_gpui::i18n;
 use gasho_gpui::plugin::{PluginInfo, enabled_themes};
+use gpui::SharedString;
 
 mod ayu_dark;
 mod light;
@@ -37,12 +39,12 @@ impl BuiltinTheme {
         }
     }
 
-    pub(in crate::ui) fn name(self) -> &'static str {
+    pub(in crate::ui) fn name(self) -> SharedString {
         match self {
-            Self::Gasho => "Gasho（標準）",
-            Self::Light => "ライト",
-            Self::AyuDark => "ayu Dark",
-            Self::VscodeDark2026 => "VS Code Dark 2026",
+            Self::Gasho => i18n::text("settings-theme-gasho").into(),
+            Self::Light => i18n::text("settings-theme-light").into(),
+            Self::AyuDark => "ayu Dark".into(),
+            Self::VscodeDark2026 => "VS Code Dark 2026".into(),
         }
     }
 

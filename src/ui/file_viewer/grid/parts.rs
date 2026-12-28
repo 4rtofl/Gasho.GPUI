@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gpui::{Context, Point, SharedString, Task, point, px};
 
 use super::super::formats::Contents;
@@ -31,7 +32,8 @@ const AHEAD: usize = 300;
 const MAX_KEPT: usize = 192 * 1024 * 1024;
 /// How long a part is read for before one in view is read in its place, once it is in view no more.
 const LONG: Duration = Duration::from_millis(300);
-const CUT: &str = "大きい値があるので、表示していない行があります。";
+/// The id of what is said under rows some of which are too large to be shown ([`i18n::text`]).
+const CUT: &str = "viewer-database-rows-cut";
 
 /// Starts what reads the part of this number, from 0, of the rows put in this order.
 pub(in crate::ui::file_viewer) type ReadPart = Box<dyn Fn(Option<Sort>, usize) -> Command>;
@@ -68,9 +70,9 @@ impl Parts {
     /// Why some of the rows are not shown.
     pub(super) fn said(&self) -> Option<SharedString> {
         if self.unread || self.broken {
-            Some(UNREAD.into())
+            Some(i18n::text(UNREAD).into())
         } else {
-            self.cut.then(|| CUT.into())
+            self.cut.then(|| i18n::text(CUT).into())
         }
     }
 

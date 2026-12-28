@@ -13,6 +13,7 @@ use std::ffi::{CStr, c_char, c_int, c_void};
 use std::ptr::null_mut;
 
 use gasho_gpui::file_text::format_bytes;
+use gasho_gpui::i18n;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Error, MAIN_DB, Row, ffi};
 use serde::{Deserialize, Serialize};
@@ -21,12 +22,13 @@ use super::formats::{self, Contents, MAX_TEXT};
 use super::sort::Sort;
 use super::table::{PART, Table, TableBuilder};
 
-const NOT_SQLITE: &str = "ファイルを開けませんでした。暗号化されているか、SQLite のデータベースではありません。";
-const BROKEN: &str = "ファイルを開けませんでした。壊れているので、読み取れません。";
+// The ids of what is said ([`i18n::text`]).
+const NOT_SQLITE: &str = "viewer-database-not-sqlite";
+const BROKEN: &str = "viewer-database-broken";
 /// Said of rows, under those that are read.
-pub(super) const UNREAD: &str = "読み取れなかった行があります。";
+pub(super) const UNREAD: &str = "viewer-database-rows-unread";
 /// Said in the cells of a column that [`unmade`] tells.
-const UNMADE: &str = "読み取れません";
+const UNMADE: &str = "viewer-database-cell-unread";
 
 /// What every database starts with, one that is encrypted aside.
 const HEADER: &[u8] = b"SQLite format 3\0";
@@ -365,7 +367,7 @@ fn part_of(db: &Connection, select: &str, part: usize, unmade: &[usize]) -> rusq
         };
         for column in 0..columns {
             let fits = if unmade.contains(&column) {
-                table.say(at, column, UNMADE)
+                table.say(at, column, &i18n::text(UNMADE))
             } else {
                 put(&mut table, at, column, row.get_ref(column)?)
             };
@@ -403,9 +405,13 @@ fn put(table: &mut TableBuilder, row: usize, column: usize, value: ValueRef<'_>)
         // With its point, as SQLite shows one: 1.0.
         ValueRef::Real(number) => table.put(row, column, &format!("{number:?}"), true),
         ValueRef::Text(text) if text.len() > LONGEST => {
-            table.say(row, column, &format!("テキスト {}", format_bytes(text.len() as u64)))
+            let size = [("size", format_bytes(text.len() as u64).into())];
+            table.say(row, column, &i18n::text_with("viewer-database-cell-text", size))
         }
         ValueRef::Text(text) => table.put(row, column, &String::from_utf8_lossy(text), false),
-        ValueRef::Blob(bytes) => table.say(row, column, &format!("バイナリ {}", format_bytes(bytes.len() as u64))),
+        ValueRef::Blob(bytes) => {
+            let size = [("size", format_bytes(bytes.len() as u64).into())];
+            table.say(row, column, &i18n::text_with("viewer-database-cell-binary", size))
+        }
     }
 }

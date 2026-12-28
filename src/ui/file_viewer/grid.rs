@@ -19,6 +19,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Div, Element,
     ElementId, Entity, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, Keystroke, LayoutId,
@@ -461,7 +462,12 @@ impl TablePane {
         let number = self.rows.number(picked.top);
         let address = if self.table.is_headed() {
             let name = heading_name(&self.table, &self.places, picked.left);
-            format!("{number} 行め · {}", one_line(&name, MAX_NAME))
+            // As text, for its digits not to be grouped: a sheet's address has them as they are.
+            let args = [
+                ("row", number.to_string().into()),
+                ("column", one_line(&name, MAX_NAME).into()),
+            ];
+            i18n::text_with("viewer-table-cell", args)
         } else {
             format!("{}{number}", column_name(picked.left))
         };
@@ -526,9 +532,13 @@ impl Render for TablePane {
         let cut = match &self.parts {
             Some(parts) => parts.said(),
             None => self.table.is_cut().then(|| {
-                let rows = with_commas(self.table.row_count());
-                let within = if self.table.is_cut_in_row() { "の途中" } else { "" };
-                format!("大きいので、{rows} 行め{within}まで表示しています。").into()
+                let count = [("count", self.table.row_count().into())];
+                let said = if self.table.is_cut_in_row() {
+                    i18n::text_with("viewer-table-cut-in-row", count)
+                } else {
+                    i18n::text_with("viewer-table-cut", count)
+                };
+                said.into()
             }),
         };
         let cut = cut.map(|said| {
@@ -670,18 +680,6 @@ pub(super) fn nearest(at: f64, there: Range<f64>, room: f64) -> f64 {
     } else {
         at.max(there.end - room)
     }
-}
-
-pub(super) fn with_commas(number: usize) -> String {
-    let digits = number.to_string();
-    let mut said = String::new();
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            said.push(',');
-        }
-        said.push(digit);
-    }
-    said
 }
 
 /// The type of the column `column`, where it has one.
@@ -1088,7 +1086,7 @@ impl Element for Grid {
                             .items_center()
                             .px(px(PADDING))
                             .text_color(MUTED_FG())
-                            .child("読み込み中…");
+                            .child(SharedString::from(i18n::text("viewer-loading")));
                         cells.push(place(reading, at, window, cx));
                     }
                     continue;
@@ -1454,10 +1452,5 @@ mod tests {
         let places = Places::new(&cells);
         assert_eq!(places.lefts.len(), 200_001);
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
-    }
-
-    #[test]
-    fn a_number_is_said_with_commas() {
-        assert_eq!([7, 1234, 1_048_576].map(with_commas), ["7", "1,234", "1,048,576"]);
     }
 }

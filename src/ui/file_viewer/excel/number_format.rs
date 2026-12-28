@@ -6,6 +6,10 @@
 //! `@"様"`. The colors a format asks for are not kept: where one alone tells a negative number (`0;[Red]0`), it has its
 //! minus. A fraction (`# ?/?`) is shown as a number is without a format, and digits in another script (`[DBNum1]0`) as
 //! those of any number.
+//!
+//! The Japanese here is what a cell shows, the same in every language of the screens, and not a text of theirs
+//! (`locales/`): it is written by its code points, each named beside it, for `scripts/check-translations.ts` to tell the
+//! two apart.
 
 /// The code of the format a file names by its number alone, as Excel in Japanese shows it.
 pub(super) fn built_in(id: u32) -> &'static str {
@@ -29,13 +33,19 @@ pub(super) fn built_in(id: u32) -> &'static str {
         21 => "h:mm:ss",
         22 => "yyyy/m/d h:mm",
         27 | 36 | 50 | 57 => "[$-411]ge.m.d",
-        28 | 29 | 51 | 54 | 58 => "[$-411]ggge\"年\"m\"月\"d\"日\"",
+        // 年・月・日
+        28 | 29 | 51 | 54 | 58 => "[$-411]ggge\"\u{5E74}\"m\"\u{6708}\"d\"\u{65E5}\"",
         30 => "m/d/yy",
-        31 => "yyyy\"年\"m\"月\"d\"日\"",
-        32 => "h\"時\"mm\"分\"",
-        33 => "h\"時\"mm\"分\"ss\"秒\"",
-        34 | 52 | 55 => "yyyy\"年\"m\"月\"",
-        35 | 53 | 56 => "m\"月\"d\"日\"",
+        // 年・月・日
+        31 => "yyyy\"\u{5E74}\"m\"\u{6708}\"d\"\u{65E5}\"",
+        // 時・分
+        32 => "h\"\u{6642}\"mm\"\u{5206}\"",
+        // 時・分・秒
+        33 => "h\"\u{6642}\"mm\"\u{5206}\"ss\"\u{79D2}\"",
+        // 年・月
+        34 | 52 | 55 => "yyyy\"\u{5E74}\"m\"\u{6708}\"",
+        // 月・日
+        35 | 53 | 56 => "m\"\u{6708}\"d\"\u{65E5}\"",
         37 | 38 => "#,##0;\\-#,##0",
         39 | 40 => "#,##0.00;\\-#,##0.00",
         41 => "#,##0;\\-#,##0;\"-\"",
@@ -726,14 +736,22 @@ const WEEKDAYS: [&str; 7] = [
     "Friday",
     "Saturday",
 ];
-const WEEKDAYS_IN_JAPANESE: [&str; 7] = ["日", "月", "火", "水", "木", "金", "土"];
+// 日・月・火・水・木・金・土
+const WEEKDAYS_IN_JAPANESE: [&str; 7] = [
+    "\u{65E5}", "\u{6708}", "\u{706B}", "\u{6C34}", "\u{6728}", "\u{91D1}", "\u{571F}",
+];
 /// The Japanese eras there are dates of, the last first: the year, the month and the day each began, and its names.
 const ERAS: [(i64, usize, i64, [&str; 3]); 5] = [
-    (2019, 5, 1, ["R", "令", "令和"]),
-    (1989, 1, 8, ["H", "平", "平成"]),
-    (1926, 12, 25, ["S", "昭", "昭和"]),
-    (1912, 7, 30, ["T", "大", "大正"]),
-    (1868, 1, 25, ["M", "明", "明治"]),
+    // 令・令和
+    (2019, 5, 1, ["R", "\u{4EE4}", "\u{4EE4}\u{548C}"]),
+    // 平・平成
+    (1989, 1, 8, ["H", "\u{5E73}", "\u{5E73}\u{6210}"]),
+    // 昭・昭和
+    (1926, 12, 25, ["S", "\u{662D}", "\u{662D}\u{548C}"]),
+    // 大・大正
+    (1912, 7, 30, ["T", "\u{5927}", "\u{5927}\u{6B63}"]),
+    // 明・明治
+    (1868, 1, 25, ["M", "\u{660E}", "\u{660E}\u{6CBB}"]),
 ];
 
 /// The number of the day and the time `iso`, `2026-12-22T13:05:09`, or of one of them, counted from 1900 as Excel does.
@@ -817,7 +835,8 @@ fn show_date(section: &Section, value: f64, from_1904: bool, signed: bool) -> St
         if run == 3 {
             name.to_owned()
         } else {
-            format!("{name}曜日")
+            // 曜日
+            format!("{name}\u{66DC}\u{65E5}")
         }
     };
     let shown = tokens.iter().map(|token| match token {
@@ -837,7 +856,8 @@ fn show_date(section: &Section, value: f64, from_1904: bool, signed: bool) -> St
         Token::Day(run) => padded(at.day, *run),
         Token::Weekday(run) => weekday(*run),
         Token::Era(run) => era[(*run).min(3) - 1].into(),
-        Token::EraYear(_) if section.gannen && at.year == *first_year => "元".into(),
+        // 元
+        Token::EraYear(_) if section.gannen && at.year == *first_year => "\u{5143}".into(),
         Token::EraYear(run) => padded(at.year - first_year + 1, *run),
         Token::Hour(run) if half => padded((hour + 11) % 12 + 1, *run),
         Token::Hour(run) => padded(hour, *run),
@@ -851,7 +871,13 @@ fn show_date(section: &Section, value: f64, from_1904: bool, signed: bool) -> St
         Token::Elapsed('m', run) => padded(all_seconds / 60, *run),
         Token::Elapsed(_, run) => padded(all_seconds, *run),
         Token::AmPm { short: false, .. } if section.japanese => {
-            let name = if hour < 12 { "午前" } else { "午後" };
+            // 午前・午後
+            // 午前・午後
+            let name = if hour < 12 {
+                "\u{5348}\u{524D}"
+            } else {
+                "\u{5348}\u{5F8C}"
+            };
             name.into()
         }
         Token::AmPm { short, small } => {
