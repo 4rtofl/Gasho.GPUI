@@ -2387,7 +2387,7 @@ impl Canvas<'_> {
                     .unwrap_or(1)
                     .max(1);
                 let mut at = 0..;
-                told.retain(|_| place != Some("none") && at.next().is_some_and(|at: usize| at % skipped == 0));
+                told.retain(|_| place != Some("none") && at.next().is_some_and(|at: usize| at.is_multiple_of(skipped)));
                 shown.push(Axis {
                     node,
                     side,

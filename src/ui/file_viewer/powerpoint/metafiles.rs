@@ -2039,7 +2039,7 @@ fn decoded(text: &[u8], charset: u8) -> String {
 const OF_EQUATIONS: &str = "MT Extra";
 /// What looks as those do, sixteen in a line, from the place 0x20 on. Not the parts that a longer one is made of.
 const SIGNS: [&str; 9] = [
-    "   ˋˆ˜˙ ⌣⌢      ",
+    "   ˋˆ˜˙ \u{2323}\u{2322}      ",
     "          ∼≃⊲≪⊳≫",
     "≜≙≐∐ƛ    ∩℧…⋯⋮⋰⋱",
     "∥∵∡∢ ∪△□▭▱↗↙ ↘↖ ",

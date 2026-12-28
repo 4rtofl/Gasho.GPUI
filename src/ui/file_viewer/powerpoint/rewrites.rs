@@ -312,7 +312,7 @@ fn from_utf_16(package: &mut OpcPackage) {
         let xml = String::from_utf16_lossy(&units);
         // What it is in is told before the rest.
         let from = if xml.starts_with("<?xml") { xml.find("?>") } else { None };
-        package.set_part(&part, xml[from.map_or(0, |at| at + 2)..].as_bytes().to_vec());
+        package.set_part(&part, xml.as_bytes()[from.map_or(0, |at| at + 2)..].to_vec());
     }
 }
 
