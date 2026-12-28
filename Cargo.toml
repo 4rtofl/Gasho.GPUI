@@ -159,15 +159,15 @@ rev = "ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e"
 # still append `[patch.crates-io]` once.
 [patch.crates-io.gpui]
 git = "https://github.com/4rtofl/gpui"
-rev = "7a6c704a0cec05247a662e65cf55fa16db6a1416"
+rev = "e36d4d3ed76d1d92d843b2a14b685db1da429dc1"
 
 [patch.crates-io.gpui_platform]
 git = "https://github.com/4rtofl/gpui"
-rev = "7a6c704a0cec05247a662e65cf55fa16db6a1416"
+rev = "e36d4d3ed76d1d92d843b2a14b685db1da429dc1"
 
 [patch.crates-io.gpui_platform_web]
 git = "https://github.com/4rtofl/gpui"
-rev = "7a6c704a0cec05247a662e65cf55fa16db6a1416"
+rev = "e36d4d3ed76d1d92d843b2a14b685db1da429dc1"
 
 [profile.release.package.gasho-gpui]
 strip = "symbols"
