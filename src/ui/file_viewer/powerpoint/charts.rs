@@ -85,12 +85,13 @@ pub(super) fn shapes(package: &mut OpcPackage, part: &str, frame: Node, last: &m
     let ids = brought(package, &chart, part);
     let mut canvas = Canvas {
         shapes: String::new(),
+        size,
         last,
         ids,
         style: style_of(document.root_element()),
         count: 0,
     };
-    if canvas.draw(document.root_element(), size).is_none() {
+    if canvas.draw(document.root_element()).is_none() {
         canvas.shapes.clear();
         let whole = [0., 0., size[0], size[1]];
         canvas.shape(
@@ -483,8 +484,61 @@ impl Look {
     /// In how many rows `text` is in a place as `wide`, if no word of it is longer than that.
     fn rows(&self, text: &str, wide: f64) -> Option<usize> {
         let fits = self.is_whole_in(text, wide) && wide >= self.size;
-        let row = |line: &str| (self.long(line) / wide).ceil().max(1.) as usize;
+        // A row ends before what does not fit in it.
+        let row = |line: &str| (self.long(line) / (wide * 0.9)).ceil().max(1.) as usize;
         fits.then(|| text.split('\n').map(row).sum())
+    }
+
+    /// `text` in one row, and as much of it as is no longer than `wide`.
+    fn in_a_row(&self, text: &str, wide: f64) -> String {
+        let text = text.replace('\n', " ");
+        if self.long(&text) <= wide {
+            return text;
+        }
+        let mut long = self.long("…");
+        let fits = |character: &char| {
+            long += self.long(character.encode_utf8(&mut [0; 4]));
+            long <= wide
+        };
+        let its: String = text.chars().take_while(fits).collect();
+        its.trim_end().to_owned() + "…"
+    }
+
+    /// `text` in rows no longer than `wide`, but for a word that is longer.
+    fn in_rows(&self, text: &str, wide: f64) -> String {
+        let is_end = |character: char| character.is_whitespace() || character >= '\u{2E80}';
+        let mut rows = Vec::new();
+        for line in text.split('\n') {
+            let (mut row, mut long) = (String::new(), 0.);
+            for word in line.split_inclusive(is_end) {
+                if long > 0. && long + self.long(word.trim_end()) > wide {
+                    rows.push(std::mem::take(&mut row));
+                    long = 0.;
+                }
+                row += word;
+                long += self.long(word);
+            }
+            rows.push(row);
+        }
+        let rows: Vec<&str> = rows.iter().map(|its| its.trim_end()).collect();
+        rows.join("\n")
+    }
+
+    /// How `names` look that are beside one another under a chart, each in a place as wide as `slot`, and how high the
+    /// highest of them is, if they have a place in one as high as `room`. They may be smaller for that, but no smaller than
+    /// `least` of what they are.
+    fn below(&self, names: &[String], slot: f64, room: f64, least: f64) -> Option<(Self, f64)> {
+        let mut sizes = [1., 0.9, 0.8, 0.7].into_iter().filter(|size| *size >= least);
+        sizes.find_map(|size| {
+            let look = Self {
+                size: (self.size * size).max(1.),
+                ..self.clone()
+            };
+            let rows = names.iter().map(|its| look.rows(its, slot));
+            let rows = rows.reduce(|most, its| Some(most?.max(its?))).flatten()?;
+            let high = rows as f64 * look.size * 1.3;
+            (rows <= 3 || high <= room).then_some((look, high))
+        })
     }
 
     /// About how high `text` is in it.
@@ -747,6 +801,31 @@ struct Axis<'a, 'i: 'a> {
     may_turn: bool,
 }
 
+/// How the names along an axis go that are not level.
+struct Slant {
+    turned: f64,
+    /// Which way they are from the axis.
+    way: [f64; 2],
+    /// Whether they begin by it, or else they end there.
+    is_from_axis: bool,
+    /// How long the longest of them may be.
+    long: f64,
+}
+
+impl Slant {
+    /// Of names as long as `widest`, in a place as high as `room`.
+    fn of(turned: f64, is_below: bool, widest: f64, room: f64) -> Self {
+        let (down, across) = turned.to_radians().sin_cos();
+        let is_from_axis = (down > 0.) == is_below;
+        Self {
+            turned,
+            way: if is_from_axis { [across, down] } else { [-across, -down] },
+            is_from_axis,
+            long: widest.min(room / down.abs()),
+        }
+    }
+}
+
 /// How the values along `axis` are written, if it is not as those in the table are.
 fn format_of<'a, 'i: 'a>(axis: Option<Node<'a, 'i>>) -> Option<&'a str> {
     let its = child(axis?, "numFmt")?;
@@ -945,6 +1024,7 @@ fn around(spots: impl IntoIterator<Item = [f64; 2]>) -> Edges {
 /// What a chart is drawn on.
 struct Canvas<'a> {
     shapes: String,
+    size: [f64; 2],
     last: &'a mut u32,
     /// What the slide calls the pictures of the chart.
     ids: HashMap<String, String>,
@@ -1250,7 +1330,8 @@ impl Canvas<'_> {
     }
 
     /// Draws the chart that `space` is, or as much as there is before what is not drawn here.
-    fn draw(&mut self, space: Node, [width, height]: [f64; 2]) -> Option<()> {
+    fn draw(&mut self, space: Node) -> Option<()> {
+        let [width, height] = self.size;
         let chart = child(space, "chart")?;
         let area = child(chart, "plotArea")?;
         let plots = area.children().filter(|its| its.tag_name().name().ends_with("Chart"));
@@ -1450,8 +1531,8 @@ impl Canvas<'_> {
         }
     }
 
-    /// What is told by the point `at` of `series`, if anything is, how it looks and where it is to be. `share` is that of
-    /// the point in all of them, for a pie.
+    /// What is told by the point `at` of `series`, if anything is, how it looks, where it is to be and how far it was moved
+    /// from there. `share` is that of the point in all of them, for a pie.
     fn told_by<'a>(
         &self,
         plot: &Plot<'a, '_>,
@@ -1459,7 +1540,7 @@ impl Canvas<'_> {
         (at, name): (usize, &str),
         share: Option<f64>,
         look: &Look,
-    ) -> Option<(String, Look, Option<&'a str>)> {
+    ) -> Option<(String, Look, Option<&'a str>, [f64; 2])> {
         if at >= MOST_LABELS {
             return None;
         }
@@ -1483,6 +1564,12 @@ impl Canvas<'_> {
             look.behind = behind;
         }
         let place = told("dLblPos");
+        let by_hand = own.and_then(|its| child(child(its, "layout")?, "manualLayout"));
+        let by = |[way, mode]: [&str; 2], side: f64| {
+            let layout = by_hand.filter(|its| val(*its, mode) != Some("edge"));
+            layout.and_then(|its| val(its, way)).and_then(as_number).unwrap_or(0.) * side
+        };
+        let moved = [by(["x", "xMode"], self.size[0]), by(["y", "yMode"], self.size[1])];
         let format = [own, Some(all)]
             .into_iter()
             .flatten()
@@ -1514,7 +1601,7 @@ impl Canvas<'_> {
                 }
                 _ => None,
             };
-            return Some((told_with(said, &field), look, place));
+            return Some((told_with(said, &field), look, place, moved));
         }
         let mut said = Vec::new();
         if is_told("showSerName") {
@@ -1529,8 +1616,21 @@ impl Canvas<'_> {
         if is_told("showPercent") {
             said.extend(share());
         }
-        let between = child(all, "separator").and_then(|its| its.text()).unwrap_or(", ");
-        (!said.is_empty()).then(|| (said.join(between), look, place))
+        let between = own
+            .into_iter()
+            .chain([all])
+            .find_map(|its| child(its, "separator")?.text());
+        let is_in_rows = is_told("showPercent") && !is_told("showVal");
+        let between = between.unwrap_or(if is_in_rows { "\n" } else { ", " });
+        (!said.is_empty()).then(|| (said.join(between), look, place, moved))
+    }
+
+    /// Where `spot` is after it was moved as far as `by`, which is not out of the chart.
+    fn moved(&self, spot: [f64; 2], by: [f64; 2]) -> [f64; 2] {
+        if by == [0.; 2] {
+            return spot;
+        }
+        [0, 1].map(|its| (spot[its] + by[its]).max(0.).min(self.size[its]))
     }
 
     fn label(&mut self, label: &Label) {
@@ -1569,9 +1669,13 @@ impl Canvas<'_> {
         let mut slices = Vec::new();
         for (ring, series) in plot.series[..rings].iter().enumerate() {
             let mut turn = val(plot.node, "firstSliceAng").and_then(as_number).unwrap_or(0.) / 360.;
+            let labels = child(series.node, "dLbls").or_else(|| child(plot.node, "dLbls"));
+            let line = labels.filter(|its| is_set(*its, "showLeaderLines"));
+            let line = line.map(|its| self.line([child(its, "leaderLines"), None], 9_525., FAINT));
             for (at, share) in shares(series).into_iter().enumerate().filter(|its| its.1 > 0.) {
                 let name = names.get(at).map_or("", String::as_str);
                 let told = self.told_by(plot, series, (at, name), Some(share), look);
+                let told = told.map(|its| (its, line.clone()));
                 slices.push((ring as f64, self.filled(plot, series, Some(at)), turn, share, told));
                 turn += share;
             }
@@ -1580,7 +1684,7 @@ impl Canvas<'_> {
         let is_outside = |place: Option<&str>, share: f64| {
             !is_ring && (place == Some("outEnd") || matches!(place, None | Some("bestFit")) && share < 0.08)
         };
-        let any_outside = (slices.iter()).any(|its| its.4.as_ref().is_some_and(|told| is_outside(told.2, its.3)));
+        let any_outside = (slices.iter()).any(|its| its.4.as_ref().is_some_and(|(told, _)| is_outside(told.2, its.3)));
 
         let [left, top, right, bottom] = inside;
         let center = [(left + right) / 2., (top + bottom) / 2.];
@@ -1609,21 +1713,35 @@ impl Canvas<'_> {
             }
             self.path(within, &(steps + "<a:close/>"), &paint);
 
-            let Some((said, look, place)) = told else {
+            let Some(((said, look, place, by), line)) = told else {
                 continue;
             };
             let middle = turn + share / 2.;
+            // PowerPoint counts how far one was moved from there.
+            let is_from_edge = by != [0.; 2] && matches!(place, None | Some("bestFit"));
             let (spot, way) = if is_ring {
                 (on(middle, (near + far) / 2.), [0.; 2])
-            } else if is_outside(place, share) {
-                (on(middle, far), away(on(middle, far), center))
+            } else if is_outside(place, share) || is_from_edge {
+                let edge = on(middle, far);
+                let end = self.moved(edge, by);
+                let is_away = (end[0] - center[0]).hypot(end[1] - center[1]) > far * 1.1;
+                if let Some(line) = line.filter(|_| is_away && by[0].hypot(by[1]) > look.size) {
+                    let within = around([edge, end]);
+                    self.path(within, &through([edge, end], within), &line);
+                }
+                (edge, away(edge, center))
             } else {
                 (
                     on(middle, far * if place == Some("inEnd") { 0.8 } else { 0.62 }),
                     [0.; 2],
                 )
             };
-            labels.push(Label { said, spot, way, look });
+            labels.push(Label {
+                said: look.in_rows(&said, (self.size[0] * 0.25).max(look.size * 4.)),
+                spot: self.moved(spot, by),
+                way,
+                look,
+            });
         }
         for label in &labels {
             self.label(label);
@@ -1845,6 +1963,8 @@ impl Canvas<'_> {
         shown.sort_by_key(|its| matches!(its.side, TOP | BOTTOM));
         let mut titles = Vec::new();
         let mut told = Vec::new();
+        // How much narrower the chart is, at each side, than when what is told there was placed.
+        let mut narrower = [0.; 4];
         for axis in &shown {
             let is_upright = matches!(axis.side, LEFT | RIGHT);
             let title = child(axis.node, "title").map(|its| {
@@ -1881,27 +2001,56 @@ impl Canvas<'_> {
             if widest == 0. {
                 continue;
             }
-            let slot = (axis.each * if is_upright { down } else { across }).max(0.01);
-            let rows = names.iter().map(|its| look.rows(its, slot * 0.9));
-            let rows = rows.reduce(|most, its| Some(most?.max(its?))).flatten();
-            let turned = at(axis.node, &["txPr", "bodyPr"]).and_then(|its| number(its, "rot"));
-            // One larger than a right angle is for the program to choose.
-            let is_told = turned.is_some_and(|its| its != 0. && its.abs() <= 5_400_000.);
-            let is_slanted = !is_upright && axis.may_turn && (is_told || rows.is_none_or(|rows| rows > 3));
+            let mut slot = (axis.each * if is_upright { down } else { across }).max(0.01);
+            let mut slant = None;
             let (each, deep) = if is_upright {
                 let (smaller, wide, high) = look.beside(&names, across, slot);
                 look = smaller;
                 (high, wide)
-            } else if is_slanted {
-                (look.size * 1.4, widest.min(down * 0.35) * 0.71 + look.size)
-            } else if axis.may_turn {
-                (0., rows.unwrap_or(1) as f64 * look.size * 1.3)
-            } else {
+            } else if !axis.may_turn {
                 (widest * 1.1 + look.size, look.size * 1.3)
+            } else {
+                let turned = at(axis.node, &["txPr", "bodyPr"]).and_then(|its| number(its, "rot"));
+                // One larger than a right angle is for the program to choose.
+                let turned = turned.filter(|its| *its != 0. && its.abs() <= 5_400_000.);
+                // Those that are nearly level would be over one another.
+                let turn = turned.map_or(-45., |its| (its.abs() / 60_000.).max(15.).copysign(its));
+                let long = |name: &String| look.long(&name.replace('\n', " "));
+                let widest = names.iter().map(long).fold(0., f64::max);
+                let room = (down * 0.5).max(look.size);
+                let its = Slant::of(turn, axis.side == BOTTOM, widest, room);
+                let least = if widest > its.long { 0.7 } else { 1. };
+                let level = look.below(&names, slot, room, least);
+                if let Some((smaller, high)) = level.filter(|_| turned.is_none()) {
+                    look = smaller;
+                    (0., high)
+                } else {
+                    // The first of them, or the last, may go on beside the chart, which is narrower then.
+                    let [across_it, down_it] = its.way.map(f64::abs);
+                    let is_left = its.way[0] < 0.;
+                    let beyond = axis.names.iter().zip(&names).map(|(&(spot, _), name)| {
+                        let long = long(name).min(its.long) * across_it;
+                        let from = inside[LEFT] + spot * across;
+                        if is_left {
+                            (long - from) / (1. - spot).max(0.01)
+                        } else {
+                            (from + long - self.size[0]) / spot.max(0.01)
+                        }
+                    });
+                    let beyond = beyond.fold(0., f64::max).min(across * 0.2);
+                    let beyond = if across_it > 0.01 { beyond } else { 0. };
+                    let side = if is_left { LEFT } else { RIGHT };
+                    cut(&mut inside, side, beyond);
+                    narrower[side] += beyond;
+                    slot = (axis.each * (across - beyond)).max(0.01);
+                    let high = its.long * down_it + look.size * across_it;
+                    slant = Some(its);
+                    ((look.size / down_it).min(widest), high)
+                }
             };
             let every = (each / slot).ceil().max(1.);
             let place = cut(&mut inside, axis.side, deep + 5.);
-            told.push((axis, look, place, axis.each * every, slot * every, is_slanted));
+            told.push((axis, look, place, axis.each * every, slot * every, slant));
         }
         inside[RIGHT] = inside[RIGHT].max(inside[LEFT] + 1.);
         inside[BOTTOM] = inside[BOTTOM].max(inside[TOP] + 1.);
@@ -1964,7 +2113,7 @@ impl Canvas<'_> {
             let steps = through(axis.line.map(|[along, up]| field.spot(along, up)), inside);
             self.path(inside, &steps, &line);
         }
-        for (axis, look, place, each, wide, is_slanted) in told {
+        for (axis, look, place, each, wide, slant) in told {
             let mut last = "";
             // Not all days are as far from the one before them.
             let mut before = f64::INFINITY;
@@ -1974,7 +2123,7 @@ impl Canvas<'_> {
                 }
                 before = *spot;
                 // What is over more than one is told with the first of those that are told.
-                let said = if name.of == last {
+                let mut said = if name.of == last {
                     name.its.clone()
                 } else {
                     name.whole()
@@ -1984,35 +2133,39 @@ impl Canvas<'_> {
                     continue;
                 }
                 let [x, y, width, height] = place;
-                let (place, placed) = match axis.side {
-                    LEFT | RIGHT => {
+                let (place, placed) = match (axis.side, &slant) {
+                    (LEFT | RIGHT, _) => {
                         let middle = bottom - spot * (bottom - top);
-                        let (x, along) = if axis.side == LEFT { (x, "r") } else { (x + 5., "l") };
+                        let (x, along) = if axis.side == LEFT {
+                            (x + narrower[LEFT], "r")
+                        } else {
+                            (x + 5. - narrower[RIGHT], "l")
+                        };
                         let placed = Placed {
                             along,
                             ..Placed::default()
                         };
                         ([x, middle - wide / 2., width - 5., wide], placed)
                     }
-                    _ if is_slanted => {
-                        let long = ((height - 5. - look.size) / 0.71).max(look.size);
-                        let far = long * 0.355;
+                    (side, Some(slant)) => {
                         let middle = left + spot * (right - left);
-                        let is_below = axis.side == BOTTOM;
-                        let center = if is_below {
-                            [middle - far, y + 5. + far]
-                        } else {
-                            [middle + far, y + height - 5. - far]
-                        };
+                        let [across, down] = slant.way;
+                        let room = if across < 0. { middle } else { self.size[0] - middle };
+                        said = look.in_a_row(&said, slant.long.min(room / across.abs().max(0.01) + 0.01));
+                        // It ends, or begins, by the axis.
+                        let wide = slant.long * 1.5 + 4.;
+                        let from = 5. + look.size * across.abs() / 2.;
+                        let from = if side == BOTTOM { y + from } else { y + height - from };
+                        let center = [middle + across * wide / 2., from + down * wide / 2.];
                         let high = look.size * 1.3;
                         let placed = Placed {
-                            along: if is_below { "r" } else { "l" },
-                            turned: -45.,
+                            along: if slant.is_from_axis { "l" } else { "r" },
+                            turned: slant.turned,
                             ..Placed::default()
                         };
-                        ([center[0] - long / 2., center[1] - high / 2., long, high], placed)
+                        ([center[0] - wide / 2., center[1] - high / 2., wide, high], placed)
                     }
-                    side => {
+                    (side, None) => {
                         let middle = left + spot * (right - left);
                         let (y, down) = if side == BOTTOM { (y + 5., "t") } else { (y, "b") };
                         let placed = Placed {
@@ -2070,7 +2223,7 @@ impl Canvas<'_> {
                 }
 
                 let name = on.names.get(at).map(Name::whole).unwrap_or_default();
-                let Some((said, look, place)) = self.told_by(plot, series, (at, &name), None, on.look) else {
+                let Some((said, look, place, by)) = self.told_by(plot, series, (at, &name), None, on.look) else {
                     continue;
                 };
                 let [root, tip] = [from, to].map(|its| on.spot(start + wide / 2., its));
@@ -2082,6 +2235,7 @@ impl Canvas<'_> {
                     "inBase" => (root, way),
                     _ => (tip, way),
                 };
+                let spot = self.moved(spot, by);
                 labels.push(Label { said, spot, way, look });
             }
             for (paint, bars) in paints {
@@ -2112,11 +2266,11 @@ impl Canvas<'_> {
             for at in 0..spans.len().min(MOST_LABELS) {
                 let name = on.names.get(at).map(Name::whole).unwrap_or_default();
                 let told = self.told_by(plot, series, (at, &name), None, on.look);
-                if let Some(((said, look, _), (over, under))) = told.zip(spot(at, 1).zip(spot(at, 0))) {
+                if let Some(((said, look, _, by), (over, under))) = told.zip(spot(at, 1).zip(spot(at, 0))) {
                     let spot = [0, 1].map(|its| (over[its] + under[its]) / 2.);
                     labels.push(Label {
                         said,
-                        spot,
+                        spot: self.moved(spot, by),
                         way: [0.; 2],
                         look,
                     });
@@ -2178,7 +2332,7 @@ impl Canvas<'_> {
             self.marks(plot, series, &spots);
             for (at, spot) in spots.iter().enumerate().take(MOST_LABELS) {
                 let told = self.told_by(plot, series, (at, &name(at)), None, on.look);
-                let Some(((said, look, place), spot)) = told.zip(*spot) else {
+                let Some(((said, look, place, by), spot)) = told.zip(*spot) else {
                     continue;
                 };
                 let way = match place {
@@ -2188,6 +2342,7 @@ impl Canvas<'_> {
                     Some("ctr") => [0.; 2],
                     _ => [1., 0.],
                 };
+                let spot = self.moved(spot, by);
                 labels.push(Label { said, spot, way, look });
             }
         }

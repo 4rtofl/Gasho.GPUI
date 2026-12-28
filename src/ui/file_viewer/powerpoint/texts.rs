@@ -266,7 +266,9 @@ fn line_around(properties: Node, line: Node, colors: &Colors) -> Option<String> 
         Some((colors.color(its, None)?, there.unwrap_or(100_000.)))
     };
     let (of_line, there) = color(line)?;
-    if there < 100_000. || color(properties).is_some_and(|(of_text, _)| of_text == of_line) {
+    // Under a text that is not whole, all of it would be seen.
+    let is_under = |(of_text, there): (RgbColor, f64)| there < 100_000. || of_text == of_line;
+    if there < 100_000. || color(properties).is_some_and(is_under) {
         return None;
     }
     let width = number(line, "w").unwrap_or(9_525.);
