@@ -10,10 +10,11 @@ use gpui::{Entity, Image, ImageFormat, Modifiers, MouseButton, TestAppContext, V
 use serde_json::{Value, json};
 
 use super::super::anim::set_motion_reduced;
+use super::super::focus_ring::focus_visible;
 use super::super::tests::bmp;
 use super::super::{Detail, INPUT, MediaEntry, PAGE_QUERY, Popover, Root, Screen, SkillInfo};
 use super::session_tests::{
-    at, hub, press_and_let_go, redraw, round_from_the_box, session, settle, tab, tab_to, tab_until,
+    at, hub, press_and_let_go, redraw, rings, round_from_the_box, session, settle, tab, tab_to, tab_until,
 };
 
 /// The session s1 with what `state` says of it.
@@ -111,7 +112,7 @@ fn page(root: &Entity<Root>, cx: &mut VisualTestContext) -> usize {
 }
 
 // gasho-web's permission card (`permission-card.tsx`): 「入力」 is a `<summary>` and the rest `<button>`s, which Tab goes
-// through in order, and 「指示を書く」 after them on the pages. Enter or Space gives the answer of the one it is at, once.
+// through in order. Enter or Space gives the answer of the one it is at, once.
 #[gpui::test]
 fn tab_goes_through_a_permission_s_buttons_and_a_key_gives_the_answer_of_the_one_it_is_at(app: &mut TestAppContext) {
     for (button, key, decision) in [
@@ -128,15 +129,8 @@ fn tab_goes_through_a_permission_s_buttons_and_a_key_gives_the_answer_of_the_one
         );
         in_pages(&root, cx, turns());
         let gone = round(&root, cx);
-        let card: Vec<&str> = over(&gone)
-            .into_iter()
-            .filter(|id| id.ends_with("-p1") || *id == "write-instead")
-            .collect();
-        assert_eq!(
-            card,
-            ["perm-input-p1", "allow-p1", "always-p1", "deny-p1", "write-instead"],
-            "{gone:?}"
-        );
+        let card: Vec<&str> = over(&gone).into_iter().filter(|id| id.ends_with("-p1")).collect();
+        assert_eq!(card, ["perm-input-p1", "allow-p1", "always-p1", "deny-p1"], "{gone:?}");
 
         tab_to(&root, cx, button);
         press_and_let_go(&root, cx, key);
@@ -164,7 +158,10 @@ fn enter_and_space_answer_nothing_while_no_button_of_the_card_has_the_focus(app:
     assert!(detail(&root, cx, |detail| detail.toggled.contains("perm-input-p1")));
     assert_eq!(answers(&root, cx), 0);
 
-    // On the pages, the card takes the message box's place, and the window the keys.
+    // On the pages, the window has the keys for the card over the message box, once the space written there is gone.
+    root.update(cx, |root, cx| {
+        root.inputs[INPUT].update(cx, |input, cx| input.set_text("", cx))
+    });
     in_pages(&root, cx, turns());
     let window = root.read_with(cx, |root, _| root.focus.clone());
     cx.update(|w, cx| w.focus(&window, cx));
@@ -176,10 +173,10 @@ fn enter_and_space_answer_nothing_while_no_button_of_the_card_has_the_focus(app:
     }
 }
 
-// A card in the message box's place leaves the keys to the window: a browser goes on from where the box was, not from
-// the top of the page.
+// A card over the pages' message box leaves the keys to the window: Tab goes on from there to the card, not from the top
+// of the page, and then to the box.
 #[gpui::test]
-fn tab_goes_on_from_where_the_message_box_was_to_the_card_in_its_place(app: &mut TestAppContext) {
+fn tab_goes_on_from_the_window_s_keys_to_the_card_over_the_message_box(app: &mut TestAppContext) {
     let (root, cx) = session(app, true, entries(), json!([bash("p1")]));
     in_pages(&root, cx, turns());
     let window = root.read_with(cx, |root, _| root.focus.clone());
@@ -189,7 +186,8 @@ fn tab_goes_on_from_where_the_message_box_was_to_the_card_in_its_place(app: &mut
     assert!(gone[0].starts_with("over:"), "{gone:?}");
     let allow = gone.iter().position(|at| at == "over:allow-p1");
     let sidebar = gone.iter().position(|at| at.starts_with("sidebar:"));
-    assert!(allow.is_some() && allow < sidebar, "{gone:?}");
+    let field = gone.iter().position(|at| *at == message_box());
+    assert!(allow.is_some() && allow < field && field < sidebar, "{gone:?}");
 }
 
 // The button an answer was given by gives up the focus as it can no longer be pressed, as a browser's `disabled` one
@@ -234,8 +232,8 @@ fn tab_passes_the_buttons_that_cannot_be_pressed(app: &mut TestAppContext) {
     assert_eq!(over(&gone), ["perm-input-p1"], "{gone:?}");
 }
 
-// The keys 1, 2 and 3 answer for the card that takes the message box's place, not while the box has the focus: once
-// back in it from the card's buttons, they write.
+// The keys 1, 2 and 3 answer for the card over the pages' message box, not while the box has the focus: once back in it
+// from the card's buttons, they write.
 #[gpui::test]
 fn back_in_the_message_box_from_the_card_the_digits_are_written(app: &mut TestAppContext) {
     let written = |root: &Entity<Root>, cx: &mut VisualTestContext| {
@@ -250,12 +248,10 @@ fn back_in_the_message_box_from_the_card_the_digits_are_written(app: &mut TestAp
     assert_eq!(written(&root, cx), "123");
     assert_eq!(answers(&root, cx), 0);
 
-    // On the pages, by 「指示を書く」.
+    // On the pages too.
     in_pages(&root, cx, turns());
-    tab_to(&root, cx, "over:write-instead");
-    press_and_let_go(&root, cx, "enter");
-    settle(&root, cx);
-    assert_eq!(at(&root, cx), message_box());
+    tab_to(&root, cx, "over:allow-p1");
+    tab_to(&root, cx, &message_box());
     cx.simulate_input("123");
     redraw(&root, cx);
     assert_eq!(written(&root, cx), "123123");
@@ -334,6 +330,29 @@ fn tab_goes_through_the_buttons_of_a_question_of_a_screen_tool(app: &mut TestApp
         assert_eq!(next()["decision"], decision);
         assert_eq!(answers(&root, cx), 1);
     }
+}
+
+// 4rtofl/Gasho.Epic#1847: the cards are over what covers the end of the conversation, which keeps what is pressed there
+// from the element the window draws first.
+#[gpui::test]
+fn an_answer_pressed_with_the_pointer_after_typing_has_no_ring(app: &mut TestAppContext) {
+    let asked = json!([{"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+        {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
+    ]}]);
+    let (root, cx) = session(app, true, json!([]), asked);
+    let message = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+    cx.update(|window, cx| window.focus(&message, cx));
+    redraw(&root, cx);
+    cx.simulate_keystrokes("x");
+
+    let answer = cx.debug_bounds("option-0-1").expect("the second answer");
+    cx.simulate_click(answer.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "question:option 0 1", "the press gave it the focus");
+    assert_eq!(rings(&root, cx).0, 0, "pressed with the pointer");
+
+    tab_to(&root, cx, "question:answer");
+    assert!(rings(&root, cx).0 > 0, "Tab brought the focus there");
 }
 
 // gasho-web's `TerminalAnswerCard`: 「公式アプリで開く」 is a link, which Enter follows.
@@ -640,6 +659,75 @@ fn an_attached_image_opened_by_enter_gives_the_focus_back_as_it_closes(app: &mut
     settle(&root, cx);
     assert!(detail(&root, cx, |detail| detail.attached.is_none()));
     assert_eq!(at(&root, cx), chip);
+}
+
+// 4rtofl/Gasho.Epic#1847: an image open over the window occludes it. Closed by a press beside the image, it leaves the
+// ring as it did before.
+#[gpui::test]
+fn a_button_of_the_open_image_pressed_with_the_pointer_has_no_ring(app: &mut TestAppContext) {
+    let files = json!([{"path": "/repo/a.bmp", "kind": "image"}, {"path": "/repo/b.bmp", "kind": "image"}]);
+    let sent = json!([
+        {"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": "見せて"}]},
+        {"uuid": "a0", "role": "assistant", "blocks": [
+            {"type": "tool_use", "id": "t1", "name": "SendUserFile", "input": "{}", "sent": {"files": files}}
+        ]}
+    ]);
+    let (root, cx) = session(app, true, sent, json!([]));
+    read_image(&root, cx, "/repo/a.bmp");
+    read_image(&root, cx, "/repo/b.bmp");
+    let picture = tab_until(&root, cx, |at| at.starts_with("session:picture-"));
+    press_and_let_go(&root, cx, "enter");
+    settle(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:save");
+    assert!(rings(&root, cx).0 > 0, "opened by a key");
+
+    let next = cx.debug_bounds("viewer-next").expect("the button to the next image");
+    cx.simulate_click(next.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:next", "the press gave it the focus");
+    assert_eq!(rings(&root, cx).0, 0, "pressed with the pointer");
+
+    tab(&root, cx, false);
+    assert_eq!(at(&root, cx), "viewer:save");
+    assert!(rings(&root, cx).0 > 0, "Tab brought the focus there");
+
+    let shown = cx.debug_bounds("viewer-picture").expect("the image is drawn");
+    let beside = point(shown.right() + px(40.), shown.center().y);
+    cx.simulate_click(beside, Modifiers::none());
+    settle(&root, cx);
+    assert!(detail(&root, cx, |detail| detail.viewer.is_none()));
+    assert_eq!(at(&root, cx), picture);
+    // A picture draws its own ring, which `rings` does not count.
+    let ringed = cx.update(|window, cx| {
+        let focus = window.focused(cx).expect("the picture has the focus");
+        focus_visible(&focus, window, cx)
+    });
+    assert!(ringed, "closed by a press beside the image");
+}
+
+#[gpui::test]
+fn a_button_of_the_open_attached_image_pressed_with_the_pointer_has_no_ring(app: &mut TestAppContext) {
+    const PATH: &str = "/home/me/gasho/attachments/s1/20261210T123456-1-shot.png";
+    let sent = json!([{"uuid": "e0", "role": "user", "blocks": [{"type": "text", "text": format!("見て\n@{PATH}")}]}]);
+    let (root, cx) = session(app, true, sent, json!([]));
+    read_image(&root, cx, PATH);
+    tab_until(&root, cx, |at| at.starts_with("session:attachment-"));
+    press_and_let_go(&root, cx, "enter");
+    settle(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:close");
+    assert!(rings(&root, cx).0 > 0, "opened by a key");
+
+    let fit = cx
+        .debug_bounds("attached-viewer-fit")
+        .expect("the button of the whole image");
+    cx.simulate_click(fit.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:fit", "the press gave it the focus");
+    assert_eq!(rings(&root, cx).0, 0, "pressed with the pointer");
+
+    tab(&root, cx, false);
+    assert_eq!(at(&root, cx), "viewer:close");
+    assert!(rings(&root, cx).0 > 0, "Tab brought the focus there");
 }
 
 // gasho-web's `BackgroundTasks`: 「すべて止める」 and each task's 「止める」 are `<button>`s, `disabled` while one is stopped.

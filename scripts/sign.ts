@@ -31,7 +31,7 @@
 // (4rtofl/Gasho.Epic#1319), as gasho-daemon has them (Gasho.Daemon#382). Otherwise
 // gasho-gpui makes no code as it runs (Metal's shaders are built with it), loads no library but the system's, and reads
 // no DYLD_* variable. Its window, its connection to gasho-hub and its notifications (notify-rust) ask for none under the
-// hardened runtime (README.md, 署名).
+// hardened runtime (docs/release.md, 署名).
 //
 //   node scripts/sign.ts <dir>     signs <dir>/gasho-gpui so. One at a time: it changes the keychain search list while
 //                                  it signs
@@ -63,7 +63,7 @@ export function signedCode(dir: string, app?: SignedCode): SignedCode[] {
   return [...Object.entries(SIGNED).map(([name, identifier]) => ({ file: path.join(dir, name), identifier, entitlements: ENTITLEMENTS[name] })), ...(app ? [{ ...app, entitlements: ENTITLEMENTS["gasho-gpui"] }] : [])];
 }
 
-/** The Actions secrets of Developer ID and of Apple's notary service (README.md「公開に要る設定」), as Gasho.Hub,
+/** The Actions secrets of Developer ID and of Apple's notary service (docs/release.md「公開に要る設定」), as Gasho.Hub,
  * Gasho.Daemon and Gasho.Senju name them: the organization's, the same for all. */
 export const APPLE_SECRETS = [
   "APPLE_DEVELOPER_ID_P12",
@@ -125,7 +125,7 @@ export function signingOf(env: NodeJS.ProcessEnv = process.env): Signing {
 /** The warning of a release left signed ad hoc (a workflow command: GitHub Actions shows it on the run). It names the
  * secrets missing, never a value. */
 export function unsignedWarning(missing: string[]): string {
-  return `::warning title=gasho-gpui is not signed with Developer ID::The Actions secrets ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not set, so darwin-arm64's gasho-gpui is released signed ad hoc and not notarized: Gatekeeper stops it when a browser downloaded it (README.md, 署名).`;
+  return `::warning title=gasho-gpui is not signed with Developer ID::The Actions secrets ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not set, so darwin-arm64's gasho-gpui is released signed ad hoc and not notarized: Gatekeeper stops it when a browser downloaded it (docs/release.md, 署名).`;
 }
 
 /** The designated requirement of a program signed with Developer ID by team, with the identifier. */

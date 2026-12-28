@@ -8,6 +8,7 @@
 //! (768px), the list and the right take the whole width in turn, and an arrow at the right's top left goes back to the
 //! list.
 
+use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::local_time;
 use gasho_gpui::state::agent_name;
 use gpui::Div;
@@ -201,7 +202,7 @@ fn chat_list(
                 .flex_col()
                 .min_h_0()
                 .flex_1()
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(&state.list_scroll)
                 .px_2()
                 .pb_2()
@@ -383,7 +384,7 @@ fn chat_button(
     let base = match kind {
         Kind::Plain => base.border_color(border()).text_color(FOREGROUND()),
         Kind::Primary => base.text_color(PRIMARY_FG()),
-        Kind::Danger => base.border_color(alpha(RED_500, 0x66)).text_color(DESTRUCTIVE()),
+        Kind::Danger => base.border_color(alpha(RED_500, 0x66)).text_color(DESTRUCTIVE_ON_RED()),
     };
     base.when(!enabled, |b| b.opacity(0.5))
         .hover_now(move |b| match (enabled, kind) {
@@ -793,6 +794,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         layer: None,
         cards: None,
         wide,
+        ends: Default::default(),
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &clock::Clock::new(now_ms()), cx);
     detail::render_conversation(live, detail, root.inputs[INPUT].clone(), &view, transcript, cx).into_any_element()
@@ -855,6 +857,8 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
                     act(cx, |root, _, cx| root.chat_settings(cx)),
                 ));
             let reasons: Vec<String> = match &problem {
+                // The band above the page says it.
+                Some(_) if stopped(live).is_some() => Vec::new(),
                 Some(problem) => vec![problem.clone()],
                 None => problems
                     .iter()

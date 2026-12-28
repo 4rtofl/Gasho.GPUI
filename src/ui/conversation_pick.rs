@@ -32,7 +32,7 @@ use gpui::{
     App, Bounds, ContentMask, Context, CursorStyle, DispatchPhase, Element, ElementId, EntityId, GlobalElementId,
     Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Render, ScrollHandle, SharedString, Styled, StyledText, TextAlign, TextLayout,
-    WeakEntity, Window, canvas, fill, point, px, rgba, size,
+    WeakEntity, Window, canvas, fill, point, px, size,
 };
 use icu_segmenter::WordSegmenter;
 use icu_segmenter::options::WordBreakInvariantOptions;
@@ -41,6 +41,8 @@ use super::Root;
 use super::fonts::{MonoText, mono_text};
 use super::pick_text::{LINE_BREAK, PICKED};
 use super::rich_text::{CODE_ROOM, Inlines, RichText, index_at, lines_of};
+use super::theme::overlay;
+use super::trial;
 
 /// How a box a piece of text is in sets it apart from the text around it, as Chromium's `TextIterator` does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -685,6 +687,17 @@ impl TextPicks {
         (self.state.borrow().drawn.iter()).any(|piece| piece.shown().contains(&position))
     }
 
+    /// Picks the whole of the text drawn.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    pub(super) fn all(&self) {
+        let mut state = self.state.borrow_mut();
+        let ends = (state.drawn.first().zip(state.drawn.last()))
+            .map(|(first, last)| (Spot::new(&first.key, 0), Spot::new(&last.key, last.text.len())));
+        state.ends = ends;
+        state.unit = Unit::Character;
+        state.base = None;
+    }
+
     /// Moves the pick's end to `position` while it is dragged. Whether what is picked changed.
     pub(super) fn drag(&self, position: Point<Pixels>) -> bool {
         let mut state = self.state.borrow_mut();
@@ -819,7 +832,7 @@ impl TextPicks {
             let grounds = piece.grounds(from, to, on);
             window.with_content_mask(Some(ContentMask { bounds: piece.clip }), |window| {
                 for ground in &grounds {
-                    window.paint_quad(fill(*ground, rgba(PICKED)));
+                    window.paint_quad(fill(*ground, overlay(PICKED)));
                 }
             });
             #[cfg(all(test, target_os = "linux"))]
@@ -1048,9 +1061,16 @@ impl Root {
     /// A press on what lies over the conversation, which the mouse finds first ([`super::parts`]): the message box, the
     /// cards over it and the way to the latest message. gpui tells what is painted last of a press first, so the press
     /// is stopped here before what is hidden under them takes it, and does what one in the conversation does besides.
-    pub(super) fn press_over_conversation(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn press_over_conversation(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.stop_propagation();
-        super::trial::close_plugin_views(self, cx);
+        if super::trial::press_beside_plugin_views(self, event.click_count, cx) {
+            return;
+        }
         self.let_go_of_text(cx);
         if self.terminal_focused(window) {
             window.focus(&self.focus, cx);
@@ -1097,9 +1117,11 @@ impl Root {
 
     /// What is picked of the conversation, of the cards over the message box, or of the file shown as Markdown: of one
     /// of them, as a press in one lets go of what was picked of the others.
-    pub(super) fn picked_text(&self) -> Option<String> {
+    pub(super) fn picked_text(&self, cx: &App) -> Option<String> {
         let detail = self.detail_ref();
-        (detail.and_then(|detail| detail.text_picks.text()))
+        // A plugin's view is over them, and keeps what was picked of the conversation as it is pressed.
+        (trial::plugin_picked_text(self, cx))
+            .or_else(|| detail.and_then(|detail| detail.text_picks.text()))
             .or_else(|| detail?.card_picks.text())
             .or_else(|| self.files.picked_text())
     }

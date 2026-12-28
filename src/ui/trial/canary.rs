@@ -4,18 +4,31 @@
 
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
+use std::collections::BTreeMap;
+
 use egpui::SidebarLook;
+use gasho_gpui::config::Config;
+use gasho_gpui::launch::Orchestration;
+use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
-use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Window};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
+    Stateful, Window,
+};
 
-use super::super::dialogs::Menu;
+use super::super::anim::Hovered;
+use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::input::TextInput;
+use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{Settings, item_look};
+use super::super::settings::{self, Page, Settings, item_look, modal, themes};
 use super::super::sidebar::{add_repo, tiles};
-use super::super::{Detail, Live, Root, SidebarState, dialogs, question_bubble, scheduled, week_pace};
+use super::super::{
+    Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
+    scheduled, slash_commands, touch, week_pace,
+};
 
 /// The items the trial features add to the open session's 「＋」 after 「ファイルを添付」, each where the working server
 /// answers it: 「メッセージを予約」 (scheduled-messages, 4rtofl/Gasho.Epic#849) and 「アカウントを切り替え」
@@ -31,23 +44,17 @@ pub(in crate::ui) fn plus_items(live: &Live) -> Vec<PlusItem> {
 
 /// Whether the session's messages kept to send later, or the time picked for the one written, are over the box
 /// (scheduled-messages).
-pub(in crate::ui) fn scheduled_over_box(
-    machine: &MachineInfo,
-    session: &SessionInfo,
-    detail: &Detail,
-    carded: bool,
-) -> bool {
-    scheduled::shown(machine, session, detail, carded)
+pub(in crate::ui) fn scheduled_over_box(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+    scheduled::shown(machine, session, detail)
 }
 
 pub(in crate::ui) fn scheduled_messages(
     machine: &MachineInfo,
     session: &SessionInfo,
     detail: &Detail,
-    carded: bool,
     cx: &Context<Root>,
 ) -> Option<AnyElement> {
-    scheduled::render(machine, session, detail, carded, cx)
+    scheduled::render(machine, session, detail, cx)
 }
 
 /// What the tab of the session `session_id` of `machine` holds on the page of the session `page`: the bubble
@@ -74,14 +81,20 @@ pub(in crate::ui) fn sends_later(detail: &Detail) -> bool {
     detail.send_at.is_some()
 }
 
+/// Whether what is written in the message box was one of the commands the box does itself, `/model` and the like
+/// (slash-commands, 4rtofl/Gasho.Epic#1750), now done: it is not to be sent.
+pub(in crate::ui) fn take_command(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    slash_commands::take(root, window, cx)
+}
+
 /// Where the clone's screen says a repository it could not register can be (add-repo, 4rtofl/Gasho.Epic#1225, as are
 /// those that follow).
 pub(in crate::ui) const REGISTER_HINT: &str = "サイドバーの「リポジトリを追加」から、このフォルダーを登録できます。";
 
-/// The button beside the worktrees' title that brings a repository in: 「リポジトリを追加」, with its panel. `ordered`: the
-/// button that puts the order back is at its right.
-pub(in crate::ui) fn repo_button(root: &Root, live: &Live, ordered: bool, cx: &Context<Root>) -> AnyElement {
-    add_repo::button(root, live, ordered, cx)
+/// The button beside the worktrees' title that brings a repository in: 「リポジトリを追加」, with its panel. `beside`: how
+/// many buttons are at its right.
+pub(in crate::ui) fn repo_button(root: &Root, live: &Live, beside: usize, cx: &Context<Root>) -> AnyElement {
+    add_repo::button(root, live, beside, cx)
 }
 
 /// The filter's menu has no 「リポジトリを登録・解除…」: the panel is beside it.
@@ -100,6 +113,11 @@ pub(in crate::ui) fn sidebar_panel_open(state: &SidebarState) -> bool {
 
 pub(in crate::ui) fn close_sidebar_panel(state: &mut SidebarState) {
     state.add_repo.close();
+}
+
+/// The panel that opened in the place of what was opened from `opener` gives the keys back there: whether it is open.
+pub(in crate::ui) fn sidebar_panel_opened_from(state: &mut SidebarState, opener: &FocusHandle) -> bool {
+    state.add_repo.opened_from(opener)
 }
 
 /// The field a trial feature's panel in the sidebar has.
@@ -139,6 +157,47 @@ pub(in crate::ui) fn limit_reset(row: &LimitRow, now: f64, reset: Div) -> Div {
     week_pace::beside_reset(row, now, reset)
 }
 
+/// The colors the window opens in, by the variables' names, as the settings kept them (theme-setting,
+/// 4rtofl/Gasho.Epic#1255): those of the theme picked on this device, or, until one is, those drawn with last…
+pub(in crate::ui) fn theme_at_start(saved: Option<&Config>) -> BTreeMap<String, String> {
+    match themes::picked(saved) {
+        Some(theme) => theme.values(),
+        None => saved.map(|c| c.theme.clone()).unwrap_or_default(),
+    }
+}
+
+/// …and those drawn with while gasho-hub has `plugins`: until a theme is picked, those of the one whose plugin is
+/// enabled, as the app has them.
+pub(in crate::ui) fn theme_in_use(root: &Root, plugins: &[PluginInfo]) -> BTreeMap<String, String> {
+    themes::in_use(root.picked_theme, plugins).values()
+}
+
+/// Whether a theme's `values` are a light one's: Light's.
+pub(in crate::ui) fn is_light(values: &BTreeMap<String, String>) -> bool {
+    values.get("color-scheme").is_some_and(|scheme| scheme == "light")
+}
+
+/// The card to pick it in 設定 › 表示, which is found by these words too.
+pub(in crate::ui) fn theme_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
+    Some(themes::card(page, cx))
+}
+
+pub(in crate::ui) const THEME_WORDS: &str = "テーマ 配色 Gasho（標準） ライト ayu Dark VS Code Dark 2026";
+
+/// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it
+/// ([`plugin::plugin_note`]): a theme's says where themes are picked, in place of which of two enabled is in use.
+pub(in crate::ui) fn plugin_status(
+    entry: &PluginEntry,
+    plugins: &[PluginInfo],
+    status: impl FnOnce(Option<&str>) -> Vec<(String, Tone)>,
+) -> Vec<(String, Tone)> {
+    if themes::is_theme(entry) {
+        return themes::plugin_status(status(None));
+    }
+    let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
+    status(note.as_deref())
+}
+
 /// The sidebar's items as tiles with their icon alone, while they are picked so and it is not folded to its icons
 /// (sidebar-tiles, 4rtofl/Gasho.Epic#1231)…
 pub(in crate::ui) fn item_tiles(
@@ -175,4 +234,151 @@ pub(in crate::ui) const ITEM_LOOK: bool = true;
 
 pub(in crate::ui) fn item_look_card(sidebar: &SidebarState, settings: &Settings, cx: &Context<Root>) -> Option<Div> {
     Some(item_look::card(sidebar, settings, cx))
+}
+
+/// 「オーケストレーション」 of the launch form on `machine`, over its folder, with the orchestrator's model while it is
+/// on (orchestration, 4rtofl/Gasho.Epic#1735)…
+pub(in crate::ui) fn launch_options(
+    live: &Live,
+    launcher: &Launcher,
+    machine: &MachineInfo,
+    drawn: &Drawn,
+) -> Option<Div> {
+    launcher::orchestration::render(live, launcher, machine, drawn)
+}
+
+/// …what Tab comes to of it, each with whether it can be used now…
+pub(in crate::ui) fn launch_option_stops(live: &Live, launcher: &Launcher, machine: &MachineInfo) -> Vec<(Stop, bool)> {
+    launcher::orchestration::stops(live, launcher, machine)
+}
+
+/// …and what the form's launch asks for of it: none while it is off.
+pub(in crate::ui) fn launch_orchestration(
+    live: &Live,
+    launcher: &Launcher,
+    machine: &MachineInfo,
+) -> Option<Orchestration> {
+    launcher::orchestration::asked(live, launcher, machine)
+}
+
+/// 「オーケストレーションで起動…」, the last of the menu of a 「＋」 that starts in the worktree `key` (orchestration,
+/// 4rtofl/Gasho.Epic#1736): what it does, none where gasho-daemon does not take it…
+pub(in crate::ui) fn launch_menu_action(machine: &MachineInfo, key: &str) -> Option<MenuAction> {
+    launcher::orchestration::in_menu(machine).then(|| MenuAction::Orchestrate(key.to_owned()))
+}
+
+/// …and how it shows (`lit`: highlighted).
+pub(in crate::ui) fn launch_menu_item(machine: &MachineInfo, lit: bool) -> Option<Hovered<Stateful<Div>>> {
+    launcher::orchestration::in_menu(machine).then(|| launcher::orchestration::menu_item(lit))
+}
+
+/// 設定 › オーケストレーション (orchestration, 4rtofl/Gasho.Epic#1736): what its row says it is set to…
+pub(in crate::ui) fn orchestration_summary(live: &Live) -> Option<String> {
+    Some(settings::orchestration::summary(live))
+}
+
+/// …its cards…
+pub(in crate::ui) fn orchestration_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
+    settings::orchestration::cards(page, cx)
+}
+
+/// …the fields shown in them…
+pub(in crate::ui) fn orchestration_fields(settings: &Settings) -> impl Iterator<Item = &Entity<TextInput>> {
+    settings.orchestration.fields()
+}
+
+/// …and a candidate of a role dragged there, once the window is left, at Esc (whether one was dragged), and as the
+/// window is about to be drawn.
+pub(in crate::ui) fn release_candidate(root: &mut Root, cx: &mut Context<Root>) {
+    root.release_candidate(cx);
+}
+
+pub(in crate::ui) fn cancel_candidate_drag(root: &mut Root, cx: &mut Context<Root>) -> bool {
+    root.cancel_candidate_drag(cx)
+}
+
+pub(in crate::ui) fn candidates_sorting_frame(root: &mut Root, window: &mut Window, cx: &App) {
+    root.candidates_sorting_frame(window, cx);
+}
+
+/// At the top of the message box of an orchestrator whose usage limit is near or reached: whether the card that asks who
+/// goes on (orchestration, 4rtofl/Gasho.Epic#1737) is there…
+pub(in crate::ui) fn asks_handoff(machine: &MachineInfo, session: &SessionInfo, detail: &Detail) -> bool {
+    composer::handoff::shown(machine, session, detail)
+}
+
+/// …and the card, in a window `tall` high.
+pub(in crate::ui) fn handoff_card(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    detail: &Detail,
+    tall: Pixels,
+    cx: &Context<Root>,
+) -> Option<AnyElement> {
+    composer::handoff::render(machine, session, detail, tall, cx)
+}
+
+/// Under the header of a worker's session: the models its work went on from as their limits were, and why.
+pub(in crate::ui) fn rerouted(
+    machine: &MachineInfo,
+    session: &SessionInfo,
+    narrow: bool,
+    tall: Pixels,
+) -> Option<AnyElement> {
+    rerouted_note::render(machine, session, narrow, tall)
+}
+
+/// The settings are in a dialog over the screen they are opened from (settings-modal, 4rtofl/Gasho.Epic#1143), a line
+/// between their sections…
+pub(in crate::ui) const SETTINGS_MODAL: bool = true;
+
+/// …so that no screen is gone to for them (true), and going to another closes them…
+pub(in crate::ui) fn go_over(root: &mut Root, route: &Route, cx: &mut Context<Root>) -> bool {
+    root.go_over(route, cx)
+}
+
+pub(in crate::ui) fn settings_shown(root: &Root) -> bool {
+    root.settings_modal_open()
+}
+
+/// Whether they fill the window, their categories and what those hold taking turns.
+pub(in crate::ui) fn settings_narrow(sidebar: &SidebarState) -> bool {
+    sidebar.narrow || touch::on()
+}
+
+/// …while they are open, the screen under them has neither the keys nor the mouse…
+pub(in crate::ui) fn settings_modal_open(root: &Root) -> bool {
+    root.settings_modal_open()
+}
+
+pub(in crate::ui) fn sync_settings_modal(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) {
+    root.sync_settings_modal(window, cx);
+}
+
+/// …Esc closing them, and Tab staying in them.
+pub(in crate::ui) fn escape_settings_modal(root: &mut Root, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.escape_settings_modal(window, cx)
+}
+
+pub(in crate::ui) fn tab_settings_modal(
+    root: &mut Root,
+    back: bool,
+    window: &mut Window,
+    cx: &mut Context<Root>,
+) -> bool {
+    root.tab_settings_modal(back, window, cx)
+}
+
+pub(in crate::ui) fn settings_modal(root: &Root, live: &Live, cx: &Context<Root>) -> Option<AnyElement> {
+    modal::render(root, live, cx)
+}
+
+/// Among them, what the agents' new sessions start with is in one category…
+pub(in crate::ui) fn default_sections(page: &Page, cx: &Context<Root>) -> Vec<Div> {
+    modal::defaults::sections(page, cx)
+}
+
+/// …whose list of models takes the keys while it is open.
+pub(in crate::ui) fn model_picker_key(root: &mut Root, key: &str, window: &mut Window, cx: &mut Context<Root>) -> bool {
+    root.model_picker_key(key, window, cx)
 }

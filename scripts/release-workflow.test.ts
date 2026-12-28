@@ -18,8 +18,6 @@ const build = code("release-build.yml");
 
 /** The macOS check, which a release goes through (macos-gate.yml): not a pull request's. */
 const darwin = code("darwin-check.yml");
-/** What every job after the gate asks of it. */
-const READY = "needs.macos.result == 'success' && needs.macos.outputs.ready == 'true'";
 
 /** The text of the job `name`: from its key to the next job's, its last line whole. */
 function job(text: string, name: string): string {
@@ -85,42 +83,108 @@ test("stable is moved only once the plan took the version, by the deploy key, wh
   }
 });
 
+/**
+ * The jobs that run after plan, in a release whose plan wrote `outputs`: their `needs` and `if` are read as GitHub reads
+ * them. The jobs that run succeed, but for macos, which ends as the check it made did.
+ */
+function after(text: string, outputs: Record<string, string>, check: "success" | "failure" = "success"): string[] {
+  type Ended = { result: string; outputs: Record<string, string> };
+  // A plan that finds a failed check fails; so does Stable's when the check is still to end.
+  const stops = outputs.macos === "failure" || (outputs.macos === "waiting" && text === stable);
+  const needs: Record<string, Ended> = { plan: { result: stops ? "failure" : "success", outputs } };
+  const names = [...text.slice(text.indexOf("\njobs:\n")).matchAll(/\n {2}([a-z-]+):(?=\n)/g)].map((m) => m[1]);
+  assert.equal(names[0], "plan");
+  const ran: string[] = [];
+  for (const name of names.slice(1)) {
+    const of = job(text, name);
+    const before = (/\n {4}needs: \[?([^\]\n]+)\]?\n/.exec(of)?.[1] ?? "").split(", ");
+    for (const n of before) assert.ok(needs[n], `${name} needs ${n}, a job above it`);
+    const condition = (/\n {4}if: (.*)\n/.exec(of)?.[1] ?? "").replace(/^\$\{\{ (.*) \}\}$/, "$1");
+    // Every name in it is a job it needs: GitHub reads another as empty.
+    const js = condition
+      .replaceAll("!cancelled()", "true")
+      .replace(/needs\.([a-z-]+)\.(result|outputs\.([a-z]+))/g, (_, n: string, what: string, output?: string) => {
+        assert.ok(before.includes(n), `${name} asks of ${n}, which it needs`);
+        return JSON.stringify(what === "result" ? needs[n].result : (needs[n].outputs[output ?? ""] ?? ""));
+      });
+    assert.match(js, /^(?:true|"[^"]*"|'[^']*'|==|!=|&&|\|\||[() ])+$/, `${name}: ${condition}`);
+    // Without a function of the kind, GitHub adds success(): every job before it succeeded, none was skipped.
+    const goes = (condition.includes("cancelled()") || before.every((n) => needs[n].result === "success")) && new Function(`return ${js}`)() === true;
+    if (goes) ran.push(name);
+    const passed = name !== "macos" || check === "success";
+    needs[name] = { result: !goes ? "skipped" : passed ? "success" : "failure", outputs: goes && name === "macos" && passed ? { ready: "true" } : {} };
+  }
+  return ran;
+}
+
+/** The steps of a job, each with the comments left out. */
+const steps = (text: string) => text.split(/\n(?= {6}- )/).slice(1);
+
+// 4rtofl/Gasho.GPUI#918: a job of its own to read the result, and one to decide, each waited for a runner.
+test("a commit whose macOS check passed is built right after plan, with no job for the check's result", () => {
+  assert.deepEqual(after(canary, { macos: "success" }), ["build"]);
+  assert.deepEqual(after(stable, { macos: "success", move: "true" }), ["move", "build"]);
+  assert.deepEqual(after(stable, { macos: "success", move: "false" }), ["build"], "a fix, or a tag still to publish");
+});
+
+test("no job runs after plan while the check is still to end, when it failed, or when there is nothing to release", () => {
+  for (const [name, text] of [["release.yml", canary], ["stable.yml", stable]] as const) {
+    for (const macos of ["waiting", "failure", "", "odd"]) assert.deepEqual(after(text, { macos, move: "true" }), [], `${name}: ${macos}`);
+  }
+});
+
+test("a commit without a result is checked in the release, which builds it only when that check passed", () => {
+  assert.deepEqual(after(canary, { macos: "none" }), ["macos", "build"]);
+  assert.deepEqual(after(canary, { macos: "none" }, "failure"), ["macos"]);
+  assert.deepEqual(after(stable, { macos: "none", move: "true" }), ["macos", "move", "build"]);
+  assert.deepEqual(after(stable, { macos: "none", move: "false" }), ["macos", "build"]);
+  assert.deepEqual(after(stable, { macos: "none", move: "true" }, "failure"), ["macos"], "stable is not moved either");
+});
+
 // 4rtofl/Gasho.Epic#1549: pull requests are not checked on macOS, those to stable neither.
-test("nothing is built, for either app, before the macOS check of the commit to release passed", () => {
+test("plan reads the macOS result of the commit to release, of both apps, once there is one", () => {
   const callers = fs.readdirSync(new URL("../.github/workflows/", import.meta.url)).filter((f) => code(f).includes("uses: ./.github/workflows/release-build.yml"));
   assert.deepEqual(callers.sort(), ["release.yml", "stable.yml"]);
   for (const f of callers) {
     const text = code(f);
-    const macos = job(text, "macos");
-    assert.match(macos, /\n {4}needs: plan\n {4}if: needs\.plan\.outputs\.todo == 'true'\n/, f);
-    assert.match(macos, /\n {4}uses: \.\/\.github\/workflows\/macos-gate\.yml\n/, f);
+    const plan = job(text, "plan");
+    assert.match(plan, /\n {6}macos: \$\{\{ steps\.macos\.outputs\.result \}\}\n/, f);
+    assert.match(plan, /\n {6}sha: \$\{\{ steps\.macos\.outputs\.sha \}\}\n/, f);
+    const read = steps(plan).find((s) => s.includes("scripts/macos-ci.ts")) ?? "";
+    assert.match(read, /^ {6}- id: macos\n {8}if: steps\.plan\.outputs\.todo == 'true'\n {8}run: node scripts\/macos-ci\.ts result "\$REF"\n/, f);
     // The commit the build takes too: the one to release, or that of a tag still to publish.
-    for (const name of ["macos", "build"]) assert.match(job(text, name), /\n {6}ref: \$\{\{ needs\.plan\.outputs\.ref \}\}\n/, `${f} ${name}`);
+    assert.match(read, /\n {10}REF: \$\{\{ steps\.plan\.outputs\.ref \}\}\n/, f);
+    assert.match(job(text, "build"), /\n {6}ref: \$\{\{ needs\.plan\.outputs\.ref \}\}\n/, f);
+    const macos = job(text, "macos");
+    assert.match(macos, /\n {4}uses: \.\/\.github\/workflows\/macos-gate\.yml\n/, f);
+    assert.match(macos, /\n {6}sha: \$\{\{ needs\.plan\.outputs\.sha \}\}\n/, f);
     // What macos-gate.yml's jobs ask for: a called workflow gets no more than its caller's job has.
-    assert.match(macos, /\n {4}permissions:\n {6}actions: read\n {6}checks: read\n {6}contents: read\n {6}statuses: write\n/, f);
-    const call = job(text, "build");
-    assert.match(call, /\n {4}needs: \[plan, macos[,\]]/, f);
-    assert.ok(/\n {4}if: (.*)\n/.exec(call)?.[1].includes(READY), f);
+    assert.match(macos, /\n {4}permissions:\n {6}actions: read\n {6}contents: read\n {6}statuses: write\n {4}uses:/, f);
   }
   // Not success(): a job skipped before them (the check of a commit that has its result) could make it false.
   assert.match(job(build, "native"), /\n {4}if: \$\{\{ !cancelled\(\) \}\}\n/);
   assert.match(job(build, "release"), /\n {4}if: \$\{\{ !cancelled\(\) && needs\.native\.result == 'success' \}\}\n/);
 });
 
-test("stable is not moved before the macOS check passed, and a run that finds it still going fails, for a person to start again", () => {
-  const move = job(stable, "move");
-  assert.match(move, /\n {4}needs: \[plan, macos\]\n/);
-  assert.ok(/\n {4}if: (.*)\n/.exec(move)?.[1].includes(READY));
-  const waiting = job(stable, "waiting");
-  assert.match(waiting, /\n {4}needs: macos\n/);
-  assert.match(waiting, /\n {4}if: \$\{\{ !cancelled\(\) && needs\.macos\.result == 'success' && needs\.macos\.outputs\.ready != 'true' \}\}\n/);
-  assert.match(waiting, /::error::.*もう一度/);
-  assert.match(waiting, /exit 1\n/);
-  // Gasho Canary's is started again by itself, so it succeeds.
-  assert.doesNotMatch(canary, /\n {2}waiting:\n/);
+test("plan may read the macOS result, and writes nothing it did not before", () => {
+  const permissions = (text: string) => /\n {4}permissions:\n((?: {6}.*\n)+)/.exec(text)?.[1].trim().split(/\n */).sort();
+  // contents: write is what the workflow gives every job: to narrow it is 4rtofl/Gasho.Epic#1331's.
+  assert.deepEqual(permissions(job(canary, "plan")), ["checks: read", "contents: write", "pull-requests: read", "statuses: read"]);
+  assert.match(canary, /\npermissions:\n {2}contents: write\n {2}pull-requests: read\n {2}id-token: write\n {2}attestations: write\n\n/);
+  assert.deepEqual(permissions(job(stable, "plan")), ["checks: read", "contents: read", "statuses: read"]);
+  assert.match(stable, /\npermissions:\n {2}contents: read\n\n/);
 });
 
-// 7: the ruleset of stable asks for these (README.md).
+test("a Stable whose commit is still being checked fails in plan, for a person to start it again", () => {
+  const waiting = steps(job(stable, "plan")).at(-1) ?? "";
+  assert.match(waiting, /^ {6}- if: steps\.macos\.outputs\.result == 'waiting'\n/);
+  assert.ok(waiting.includes('echo "::error::出すコミットの macOS の確かめがまだ終わっていないので、何も変えずに止めました。終わったら、同じ入力でもう一度動かしてください（CONTRIBUTING.md「macOS の確かめ」）"\n'));
+  assert.match(waiting, /\n +exit 1\n/);
+  // Gasho Canary's is started again by itself, so it succeeds.
+  assert.doesNotMatch(canary, /waiting|exit 1/);
+});
+
+// 7: the ruleset of stable asks for these (docs/release.md).
 test("a pull request to stable runs the checks main requires", () => {
   const ci = code("ci.yml");
   // No branch is named: a pull request to any runs them. Only a push to main does.
@@ -129,8 +193,8 @@ test("a pull request to stable runs the checks main requires", () => {
   const contributing = read("CONTRIBUTING.md");
   const listed = contributing.slice(contributing.indexOf("## 必須のチェック"), contributing.indexOf("- `epic-approved`"));
   assert.deepEqual([...listed.matchAll(/^- `([^`]+)`/gm)].map((m) => m[1]), required);
-  // The ruleset a person makes from README asks for the same: a check that no pull request gets would hold every one.
-  const ruleset = JSON.parse(/<<'JSON'\n([\s\S]*?)\n *JSON\n/.exec(read("README.md"))?.[1] ?? "");
+  // The ruleset a person makes from docs/release.md asks for the same: a check that no pull request gets would hold every one.
+  const ruleset = JSON.parse(/<<'JSON'\n([\s\S]*?)\n *JSON\n/.exec(read("docs/release.md"))?.[1] ?? "");
   const rule = ruleset.rules.find((r: { type: string }) => r.type === "required_status_checks");
   assert.deepEqual(rule.parameters.required_status_checks.map((c: { context: string }) => c.context), required);
   assert.match(job(ci, "fmt"), /name: fmt\n/);
@@ -151,10 +215,8 @@ test("the macOS check signs Gasho.app too, checks it as the release does, and st
 });
 
 // 8
-test("README says how to cut a Stable, how to fix it, and what a person sets up", () => {
-  const readme = read("README.md");
-  // 4rtofl/Gasho.Epic's documents point to the section「リリース」for how the workflow is started.
-  const release = readme.slice(readme.indexOf("\n## リリース\n"));
-  const section = release.slice(release.indexOf("### Gasho（Stable）を出す"), release.indexOf("### 署名"));
+test("docs/release.md says how to cut a Stable, how to fix it, and what a person sets up", () => {
+  const release = read("docs/release.md");
+  const section = release.slice(release.indexOf("\n## Gasho（Stable）を出す\n"), release.indexOf("\n## 署名\n"));
   for (const said of ["stable.yml", "gpui-stable-v", "cherry-pick", "STABLE_DEPLOY_KEY", "ルールセット", "Deploy keys", "`stable.json` の `gpui`", "gh workflow run stable.yml", "GPUI_PRERELEASE", "macos.yml", "macOS の確かめ"]) assert.ok(section.includes(said), said);
 });

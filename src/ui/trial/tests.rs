@@ -18,9 +18,11 @@ use super::super::dialogs::Dialog;
 use super::super::parts::window_for_test;
 #[cfg(not(feature = "canary"))]
 use super::super::session_tabs::{Unread, session_status_dot};
+#[cfg(not(feature = "canary"))]
+use super::super::settings::Category;
 use super::super::tests::root_for_test;
 #[cfg(not(feature = "canary"))]
-use super::super::theme::{Ping, StatusDot};
+use super::super::theme::{AMBER_400, BACKGROUND, Ping, SKY_300, StatusDot, overlay, rgb, well};
 use super::super::{INPUT, LaunchPlacement, PALETTE, Root, Route, Screen, ws};
 
 /// A window on the session s1 of m1, whose gasho-daemon pins tabs, switches accounts, keeps messages to send later and
@@ -84,6 +86,66 @@ fn gasho_has_none_of_the_trial_features() {
     assert!(drawn(cx, "tab-label-s2"), "session-tab-pin: s2 shows as any other tab");
     assert!(drawn(cx, "tab-close-s2"));
     assert!(!drawn(cx, "reactions-heading"), "reactions");
+}
+
+/// Gasho: the window is drawn in the colors of the theme plugin enabled, and 設定 › 表示 has no themes to pick from
+/// (theme-setting); one Gasho Canary's settings had picked does nothing.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_draws_with_the_theme_plugin_enabled() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let ayu = include_str!("../../../tests/fixtures/themes/ayu-dark.json");
+    let ayu: serde_json::Value = serde_json::from_str(ayu).expect("the manifest of ayu-dark");
+    for (enabled, background) in [(true, 0x10141c), (false, 0x0a0a0a)] {
+        let plugins = json!({"type": "plugins", "plugins": [
+            {"id": "ayu-dark", "enabled": enabled, "hash": "h", "manifest": ayu}
+        ]});
+        let event = ws::Event::Message(serde_json::from_value(plugins).expect("the plugins"));
+        root.update(cx, |root, cx| root.ws_event(event, cx));
+        assert_eq!(BACKGROUND(), rgb(background), "ayu-dark enabled: {enabled}");
+    }
+
+    root.update(cx, |root, cx| root.go(Route::Settings, cx));
+    cx.run_until_parked();
+    assert!(drawn(cx, "chat-text-size"), "「表示」 is the first category");
+    assert!(!drawn(cx, "settings-card-theme"));
+
+    let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
+        "server": "http://127.0.0.1:7742", "theme": {"background": "#10141c"}, "pickedTheme": "vscode-dark-2026"
+    }))
+    .expect("the settings");
+    assert_eq!(super::theme_at_start(Some(&saved)), saved.theme);
+}
+
+/// Gasho: Light picked in Gasho Canary's settings does nothing (theme-setting), and a theme plugin of light colors
+/// leaves the colors that are not a theme's as they are, though it says it is a light one.
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_has_no_light_theme() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let saved: gasho_gpui::config::Config = serde_json::from_value(json!({
+        "server": "http://127.0.0.1:7742", "theme": {}, "pickedTheme": "light"
+    }))
+    .expect("the settings");
+    assert!(super::theme_at_start(Some(&saved)).is_empty());
+
+    let plugins = json!({"type": "plugins", "plugins": [{
+        "id": "light", "enabled": true, "hash": "h",
+        "manifest": {
+            "id": "light", "name": "Light", "version": "1.0.0", "api": "1.6",
+            "theme": {"background": "#ffffff", "color-scheme": "light"},
+        },
+    }]});
+    let event = ws::Event::Message(serde_json::from_value(plugins).expect("the plugins"));
+    root.update(cx, |root, cx| root.ws_event(event, cx));
+    assert_eq!(BACKGROUND(), rgb(0xffffff));
+    assert_eq!(rgb(AMBER_400), rgb(0xffb900));
+    assert_eq!(rgb(SKY_300), rgb(0x74d4ff));
+    assert_eq!(overlay(0x1a), gpui::rgba(0xffffff1a));
+    assert_eq!(well(0x33), gpui::rgba(0x00000033));
+    assert!(cx.update(|_, cx| cx.global::<egpui::Theme>().is_dark()));
 }
 
 /// The route and whether the launch form is open, after `key` is pressed in the message box.
@@ -208,6 +270,77 @@ fn gasho_canary_has_the_trial_features() {
     assert!(drawn(cx, "reactions-heading"), "reactions");
 }
 
+/// Gasho (4rtofl/Gasho.GPUI#661): a zip Claude sent is saved as it is pressed, one the person sent opens nothing, and
+/// the file panel only says that it does not show one, of which gasho-hub is asked nothing. (Gasho Canary's Viewer is
+/// tried in `file_viewer/tests.rs`.)
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_opens_no_viewer_of_a_file() {
+    use super::super::test_hub::{Server, not_found};
+
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    let hub = Server::start(|_| not_found());
+    let url = hub.url.clone();
+    let redraw = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        for _ in 0..2 {
+            root.update(cx, |root, cx| {
+                root.parts.conversation.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+    };
+    let viewing = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| root.detail_ref().expect("the session is open").viewing())
+    };
+    root.update(cx, |root, _| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.connected.server = url;
+        let detail = live.detail.as_mut().expect("the session is open");
+        detail.transcript.entries = [
+            json!({"uuid": "u", "role": "user", "blocks": [
+                {"type": "text", "text": "見て\n@/home/me/gasho/attachments/s1/20261222T123456-1-a.zip"}
+            ]}),
+            json!({"uuid": "a", "role": "assistant", "blocks": [
+                {"type": "tool_use", "id": "t1", "name": "SendUserFile",
+                 "sent": {"files": [{"path": "/repo/a.zip", "kind": "file"}]}}
+            ]}),
+        ]
+        .map(|entry| serde_json::from_value(entry).expect("an entry"))
+        .to_vec();
+        detail.transcript.revision += 1;
+    });
+    redraw(&root, cx);
+
+    let chip = cx.debug_bounds("attachment-chip").expect("the person's file is drawn");
+    cx.simulate_click(chip.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(!cx.did_prompt_for_new_path());
+
+    let chip = cx.debug_bounds("sent-file-chip").expect("Claude's file is drawn");
+    cx.simulate_click(chip.center(), Modifiers::none());
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(cx.did_prompt_for_new_path(), "where to save it is asked");
+    cx.simulate_new_path_selection(|_| None);
+
+    root.update(cx, |root, cx| {
+        root.open_file("a.zip".into(), cx);
+        let file = json!({"path": "a.zip", "size": 4, "mtime": 1, "binary": true, "writable": true});
+        root.panel_file_received(serde_json::from_value(file).expect("a file"), cx);
+        cx.notify();
+    });
+    redraw(&root, cx);
+    assert!(!viewing(&root, cx));
+    assert!(drawn(cx, "panel-content"));
+    assert!(!drawn(cx, "panel-file-viewer"));
+    assert_eq!(hub.routes(), Vec::<String>::new());
+}
+
 /// Gasho: the sidebar's items are rows with their names, and 設定 › サイドバー has no card of how they show
 /// (sidebar-tiles), with a `gpui.json` that Gasho Canary wrote too.
 #[cfg(not(feature = "canary"))]
@@ -237,6 +370,42 @@ fn gasho_shows_the_sidebar_s_items_as_rows_whatever_its_settings_say() {
     cx.run_until_parked();
     assert!(drawn(cx, "settings-card-7"), "the headings' card");
     assert!(!drawn(cx, "settings-card-item-look"));
+}
+
+/// Gasho: the settings are a page of their own, in place of the screen they are opened from, their categories in the
+/// sidebar, an agent's each, and each setting in a card (settings-modal).
+#[cfg(not(feature = "canary"))]
+#[test]
+fn gasho_shows_the_settings_as_a_page_with_a_category_for_each_agent() {
+    let mut app = TestAppContext::single();
+    let (root, cx) = window(&mut app);
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        let server = json!({"version": "1.0.0", "defaultAgent": "claude", "agentDefaults": {}, "headings": []});
+        live.machines.server = Some(serde_json::from_value(server).expect("a server"));
+        root.go(Route::Settings, cx);
+        root.settings.nav.show(Category::Claude);
+    });
+    cx.run_until_parked();
+    let shown = |root: &Entity<Root>, cx: &mut VisualTestContext| {
+        root.read_with(cx, |root, _| {
+            let Screen::Connected(live) = &root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            (live.route.clone(), root.modal_open())
+        })
+    };
+    assert_eq!(shown(&root, cx), (Route::Settings, false));
+    assert!(!drawn(cx, "settings-modal"));
+    assert!(!drawn(cx, "tab-label-s1"), "in the session's place");
+    assert!(drawn(cx, "settings-card-2"), "the card of Claude Code's model");
+    assert!(drawn(cx, "claude-model-cards"));
+    assert!(drawn(cx, "settings-card-3"), "the card of its effort");
+    root.update(cx, |root, cx| root.leave_settings(cx));
+    cx.run_until_parked();
+    assert_eq!(shown(&root, cx), (on_s1(), false));
 }
 
 /// [`window`] with the repository /r/app registered on m1, whose worktrees are in one list.

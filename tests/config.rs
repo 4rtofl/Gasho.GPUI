@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use gasho_gpui::config::{self, Config, Device, PATH_VAR, PanelFlags, Sidebar, resolve_path};
 use gasho_gpui::edition;
+use gasho_gpui::plugin::PluginAt;
 
 fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
     move |name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| OsString::from(v))
@@ -25,10 +26,14 @@ fn paired() -> Config {
         background_hidden: false,
         outside_dismissed: Default::default(),
         theme: Default::default(),
+        picked_theme: None,
         reactions_opened: Default::default(),
         reactions_last: None,
         session_header_hidden: false,
         ctrl_enter_send: false,
+        plugin_kept: Default::default(),
+        #[cfg(feature = "canary")]
+        plugin_views: Default::default(),
         notify: None,
         panel_flags: Default::default(),
         server: "http://127.0.0.1:7742".into(),
@@ -201,6 +206,26 @@ fn saves_the_session_header_hidden_and_reads_old_configs() {
     assert_eq!(config::load(&path).unwrap(), Some(hidden));
 }
 
+// 「テーマ」 (4rtofl/Gasho.Epic#1255): none picked is not written; one is, by its id, and read again on the next run.
+#[test]
+fn saves_the_theme_picked_and_reads_old_configs() {
+    let dir = common::temp_dir("picked-theme");
+    let path = dir.join("gpui.json");
+    config::save(&path, &paired()).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(json.get("pickedTheme").is_none());
+    assert_eq!(config::load(&path).unwrap().unwrap().picked_theme, None);
+
+    let picked = Config {
+        picked_theme: Some("ayu-dark".into()),
+        ..paired()
+    };
+    config::save(&path, &picked).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(json["pickedTheme"], "ayu-dark");
+    assert_eq!(config::load(&path).unwrap(), Some(picked));
+}
+
 // 「Ctrl+Enter で送信する」 (4rtofl/Gasho.Epic#1035): off is not written; on is, and read again on the next run.
 #[test]
 fn saves_ctrl_enter_send_and_reads_old_configs() {
@@ -286,6 +311,39 @@ fn no_worktree_selected_is_not_written_and_a_sidebar_without_it_selects_none() {
         loaded.sidebar.last_opened.get("m\u{1f}/a").map(String::as_str),
         Some("s1")
     );
+}
+
+/// 4rtofl/Gasho.GPUI#842 (6): the plugin's tab open in the worktree open last is kept with it.
+#[test]
+fn the_plugin_s_tab_open_last_is_saved_and_read_again() {
+    let dir = common::temp_dir("sidebar-selected-tab");
+    let path = dir.join("gpui.json");
+    let tab = |params: &[(&str, &str)]| PluginAt {
+        plugin: "ci".into(),
+        id: "runs".into(),
+        params: (params.iter())
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+    };
+    for (tab, written) in [
+        (tab(&[]), serde_json::json!({"plugin": "ci", "id": "runs"})),
+        (
+            tab(&[("run", "7")]),
+            serde_json::json!({"plugin": "ci", "id": "runs", "params": {"run": "7"}}),
+        ),
+    ] {
+        let config = Config {
+            sidebar: Sidebar {
+                selected_tab: Some(tab),
+                ..arranged()
+            },
+            ..paired()
+        };
+        config::save(&path, &config).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["sidebar"]["selectedTab"], written);
+        assert_eq!(config::load(&path).unwrap(), Some(config));
+    }
 }
 
 #[test]
@@ -486,9 +544,17 @@ fn an_app_killed_as_it_saves_leaves_the_file_as_it_was_and_the_next_save_goes_th
 
     let mut left = names(&dir);
     left.retain(|name| name != "gpui.json");
-    assert_eq!(left.len(), 1, "what it had written, beside the file: {left:?}");
-    let mode = std::fs::metadata(dir.join(&left[0])).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600, "the token is in it");
+    // Linux signals the thread that writes, and it goes no further. macOS signals the process: until that ends it, the
+    // thread may go on with the write that failed, and remove what it had written (4rtofl/Gasho.Epic#1719).
+    let fewest = if cfg!(target_os = "macos") { 0 } else { 1 };
+    assert!(
+        (fewest..=1).contains(&left.len()),
+        "what it had written, beside the file: {left:?}"
+    );
+    for name in &left {
+        let mode = std::fs::metadata(dir.join(name)).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "the token is in it");
+    }
 
     config::save(&path, &long()).unwrap();
     assert_eq!(config::load(&path).unwrap(), Some(long()));

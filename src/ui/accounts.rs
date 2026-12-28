@@ -7,8 +7,9 @@
 //! `views/accounts.tsx`): by agent, each with its own login. With the trial feature unified-accounts
 //! (4rtofl/Gasho.Epic#777), one list for each working server, added to from its 「＋」 ([`unified`]).
 
-use crate::ui::theme::Tint;
 use crate::ui::theme::rgb;
+use crate::ui::theme::{EMERALD_TEXT, HIGHLIGHT, Tint};
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -23,13 +24,14 @@ use gpui::{
 };
 
 use super::anim::{self, HoverColors, HoverColorsExt, Hovered, Slots};
+use super::focus_ring::watch_pointer;
 use super::icons::icon;
 use super::input::{InputEvent, TextInput};
 use super::scrollbar::ScrollbarsExt;
 use super::tab_stops::{Stops, focusable};
 use super::theme::{
-    AMBER, AMBER_400, BACKGROUND, EMERALD, FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL,
-    RED_400, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, border_hover, command_line,
+    AMBER, AMBER_400, BACKGROUND, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD,
+    RADIUS_XL, RED_400, SURFACE, TwShadow, TwText, alpha, border, border_hover, command_line,
 };
 use super::{Link, Live, Root, Route, Screen, sidebar, tooltip};
 
@@ -766,7 +768,7 @@ pub(in crate::ui) fn small_note(text: impl Into<SharedString>) -> Div {
 }
 
 pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Root>) -> AnyElement {
-    let window_size = window.viewport_size();
+    let window_size = super::touch::room(window);
     let sidebar_width = px(if root.sidebar.collapsed {
         sidebar::COLLAPSED
     } else {
@@ -817,7 +819,7 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
                         .id("account-list")
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .scroll_down()
                         .px_3()
                         .pb_3()
                         .child(panel(root, live, &root.parts.overlays_motion, cx))
@@ -830,15 +832,10 @@ pub(super) fn render(root: &Root, live: &Live, window: &Window, cx: &Context<Roo
 /// The accounts' screen (gasho-web's `AccountsView`, `#/accounts`): the list of the popover, under its title, as a
 /// narrow window's drawer opens it. `narrow`: gasho-web's below `md`, with less room round it.
 pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<Root>) -> AnyElement {
-    let note = if unified() {
-        "working server ごとの、Claude Code・Codex・Antigravity・API 接続のアカウントです。"
-    } else {
-        "working server ごとの Claude Code と Codex のアカウントです。"
-    };
     div()
         .id("accounts-page")
         .size_full()
-        .overflow_y_scroll()
+        .scroll_down()
         .child(
             // `mx-auto flex max-w-2xl flex-col gap-4 p-4 md:p-6`.
             div()
@@ -854,8 +851,9 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
                 .child(
                     div()
                         .debug_selector(|| "accounts-title".into())
-                        .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child("アカウント"))
-                        .child(div().text_color(MUTED_FG()).child(note)),
+                        .tw_text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("アカウント"),
                 )
                 .child(panel(root, live, &root.parts.root_motion, cx)),
         )
@@ -928,13 +926,13 @@ fn render_machine(
                         div()
                             .flex_none()
                             .rounded_full()
-                            .bg(SURFACE_RAISED())
+                            .bg(HIGHLIGHT())
                             .px(px(6.))
                             .py(px(2.))
                             .text_size(px(10.))
                             .line_height(px(14.))
                             .font_weight(FontWeight::NORMAL)
-                            .text_color(MUTED_FG())
+                            .text_color(MUTED_ON_GRAY())
                             .child("オフライン"),
                     )
                 }),
@@ -1067,7 +1065,7 @@ fn render_agent(
     let starting = doing(|op| matches!(op, Operation::Start(_)));
     let switching = doing(|op| matches!(op, Operation::Switch { .. }));
     let stop = |control: &str| stops.get(format!("{}/{agent}/{control}", machine.id), cx);
-    div()
+    watch_pointer(div())
         .id(agent)
         .flex()
         .flex_col()
@@ -1098,6 +1096,7 @@ fn render_agent(
                             Some(mark("log-in", starting.then(|| (ElementId::from("start-spin"), layer)), FOREGROUND())),
                             enabled,
                         )
+                        .debug_selector(|| "account-add".into())
                         .when(enabled, |b| b.on_click(send(Operation::Start(accounts.len())))),
                         &stop("start"),
                     ))
@@ -1138,7 +1137,7 @@ fn render_agent(
                         .px(px(6.))
                         .py_1()
                         .rounded(px(RADIUS_LG))
-                        .hover_colors(HoverColors::default().bg(alpha(SURFACE_RAISED(), 0), SURFACE_RAISED()))
+                        .hover_colors(HoverColors::default().bg(alpha(HIGHLIGHT(), 0), HIGHLIGHT()))
                         .child(
                             div()
                                 .flex_1()
@@ -1152,7 +1151,7 @@ fn render_agent(
                                             div()
                                                 .min_w_0()
                                                 .truncate()
-                                                .when(a.email.is_none(), |b| b.text_color(MUTED_FG()))
+                                                .when(a.email.is_none(), |b| b.text_color(MUTED_ON_GRAY()))
                                                 .child(name.clone()),
                                         )
                                         .when(a.is_default, |b| b.child(default_badge())),
@@ -1283,7 +1282,7 @@ fn render_agent(
         })
         .when_some(ui.and_then(|row| row.notice.as_ref()), |b, notice| {
             let (text, color) = match notice {
-                Ok(text) => (text, EMERALD),
+                Ok(text) => (text, EMERALD_TEXT),
                 Err(text) => (text, RED_400),
             };
             b.child(div().mt(px(6.)).tw_text_xs().text_color(rgb(color)).child(text.clone()))

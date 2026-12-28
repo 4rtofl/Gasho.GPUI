@@ -9,6 +9,7 @@
 //! under it the conversation, its posts among its pages), the records of the runs, or the screen with none. While the
 //! window is narrow, the list and the right take the whole width in turn, as Just Chat's do.
 
+use crate::ui::touch::ScrollsDown as _;
 use std::rc::Rc;
 
 use gasho_gpui::automation::{Automation, glyph};
@@ -28,8 +29,8 @@ use super::super::sidebar;
 use super::super::sidebar::reactions::row_glyph;
 use super::super::tab_stops::{KeyedExt, REACTION_ACTIONS, Stops, act};
 use super::super::theme::{
-    AMBER_400, BACKGROUND, DESTRUCTIVE, EMERALD, FOREGROUND, MUTED_FG, RADIUS_LG, RADIUS_MD, RED_500, SECONDARY,
-    SKY_400, SURFACE, SURFACE_HOVER, TwText, alpha, border, rgb, switch,
+    AMBER_400, BACKGROUND, DESTRUCTIVE, DESTRUCTIVE_ON_RED, EMERALD, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG,
+    RADIUS_MD, RED_500, SECONDARY, SKY_400, SURFACE, SURFACE_HOVER, TwText, alpha, border, rgb, switch,
 };
 use super::super::window_controls;
 use super::super::{Detail, INPUT, Link, Live, PAGE_QUERY, Root};
@@ -159,7 +160,7 @@ fn reaction_list(
                 .flex_col()
                 .min_h_0()
                 .flex_1()
-                .overflow_y_scroll()
+                .scroll_down()
                 .track_scroll(scroll)
                 .px_2()
                 .pb_2()
@@ -495,7 +496,7 @@ fn runs_pane(root: &Root, live: &Live, narrow: bool, width: f32, cx: &Context<Ro
                 .debug_selector(|| "reaction-records".into())
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .scroll_down()
                 .child(div().w_full().max_w(px(768.)).mx_auto().p(px(padding)).child(table)),
         )
         .into_any_element()
@@ -752,6 +753,7 @@ fn conversation(root: &Root, live: &Live, detail: &Detail, wide: bool, cx: &Cont
         layer: None,
         cards: reply_card::cards_of(live),
         wide,
+        ends: Default::default(),
     };
     let transcript = detail::render_transcript_area(live, detail, &transcript, &Clock::new(now_ms()), cx);
     // Its pages go on under the message box's top corners, which takes the pointer there.
@@ -884,7 +886,7 @@ fn small_button(
         .tw_text_xs()
         .whitespace_nowrap()
         .when(danger, |b| {
-            b.border_color(alpha(RED_500, 0x66)).text_color(DESTRUCTIVE())
+            b.border_color(alpha(RED_500, 0x66)).text_color(DESTRUCTIVE_ON_RED())
         })
         .when(!danger, |b| b.border_color(border()).text_color(FOREGROUND()))
         .when(!enabled, |b| b.opacity(0.5))
@@ -908,7 +910,7 @@ fn small_button(
 /// defined, what can be changed there (gasho-web's `empty`).
 pub(super) fn intro_text(a: &Automation) -> &'static str {
     if a.draft {
-        "この会話で、いつ何をするかを決めます。たとえば「4rtofl/Gasho.Epic の PR に変更の要求のレビューが付いたら、その worktree で /auto-review-triage を流して」と書いてください。"
+        "この会話で、いつ何をするかを決めます。たとえば「PR にレビューが付いたら、その worktree で指摘を直して」と書いてください。"
     } else {
         "この会話で、出来事・条件・送る文を変えたり、止めたりできます。動いた結果は、ここに投稿されます。"
     }
@@ -936,7 +938,7 @@ pub(in crate::ui) fn intro(a: &Automation) -> AnyElement {
                 .bg(SECONDARY())
                 .text_size(px(if emoji { 30. } else { 20. }))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(MUTED_FG())
+                .text_color(MUTED_ON_GRAY())
                 .child(text),
         )
         .child(

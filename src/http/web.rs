@@ -4,6 +4,7 @@
 
 //! [`super`] on the web: the page sends the request (`gashoHost.http`) and hands the whole answer back.
 
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use js_sys::{Array, Uint8Array};
@@ -19,7 +20,7 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// The page has no time for the head of an answer alone (`Times::response`).
+    /// The page has no time for the head of an answer alone (`Times::response`), nor for each part of it (`Times::read`).
     pub(crate) fn new(times: Times) -> Self {
         Self {
             connect: times.connect,
@@ -147,8 +148,8 @@ impl Response {
         String::from_utf8(std::mem::take(&mut self.body)).map_err(|e| e.to_string())
     }
 
-    /// The body's bytes, `max` of them at most.
-    pub fn read_up_to(&mut self, max: u64) -> Result<Vec<u8>, String> {
+    /// The body's bytes, `max` of them at most. The page has read them all: nothing is left to give up.
+    pub fn read_up_to(&mut self, max: u64, _stop: &AtomicBool) -> Result<Vec<u8>, String> {
         let mut bytes = std::mem::take(&mut self.body);
         bytes.truncate(usize::try_from(max).unwrap_or(usize::MAX));
         Ok(bytes)

@@ -8,14 +8,15 @@
 //! rows scroll in a box of about eight rows, which shrinks first on a low window, while the parts under it show whole.
 //! Pressing outside it, or its button again, closes it.
 
+use crate::ui::touch::ScrollsDown as _;
 use std::collections::HashSet;
 
 use gasho_gpui::motion::{CubicBezier, Tween};
 use gasho_gpui::worktree::RepoChoice;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    Anchor, AnyElement, Context, Div, ElementId, MouseButton, SharedString, Transformation, anchored, deferred, div,
-    point, prelude::*, px, size,
+    Anchor, AnyElement, Context, Div, ElementId, MouseButton, Rgba, SharedString, Transformation, anchored, deferred,
+    div, point, prelude::*, px, size,
 };
 
 use super::super::anim::{self, HoverColorsExt, Timing, TransitionExt, mix_oklab};
@@ -24,9 +25,10 @@ use super::super::icons::icon;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{KeyedExt, Stop, act};
 use super::super::theme::{
-    FOREGROUND, MUTED_FG, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE, SURFACE_RAISED, TwShadow, TwText, border,
+    FOREGROUND, HIGHLIGHT, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_600, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_XL, SURFACE,
+    SURFACE_RAISED, TwShadow, TwText, border, is_light,
 };
-use super::super::{Root, tooltip, trial};
+use super::super::{Root, tooltip, touch, trial};
 
 /// The room between the menu and its button, and between the menu and the window's edges (gasho-web's `GAP`, `EDGE`).
 const GAP: f32 = 4.;
@@ -186,8 +188,8 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .px(px(10.))
             .py(px(6.))
             .rounded(px(RADIUS_LG))
-            .when(at.is_some() && at == highlight, |b| b.bg(SURFACE_RAISED()))
-            .hover_now(|b| b.bg(SURFACE_RAISED()))
+            .when(at.is_some() && at == highlight, |b| b.bg(HIGHLIGHT()))
+            .hover_now(|b| b.bg(HIGHLIGHT()))
             // The pointer over it highlights it, from where the keys go on (Radix's `onPointerMove`).
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 if at.is_some() && this.sidebar.filter_highlight != at {
@@ -209,7 +211,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .flex_shrink(1.)
             .min_h(px(BOX_MIN))
             .max_h(px(BOX_MAX))
-            .overflow_y_scroll()
+            .scroll_down()
             .children(filter.choices.iter().map(|choice| {
                 let checked = filter.narrowed.contains(&choice.key);
                 let name = div()
@@ -220,7 +222,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
                             div()
                                 .debug_selector(move || selector)
                                 .tw_text_xs()
-                                .text_color(MUTED_FG())
+                                .text_color(MUTED_ON_GRAY())
                                 .child(format!(" · {}", choice.machine_name)),
                         )
                     })
@@ -251,7 +253,7 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
         .max_h(px((filter.window_height - 2. * EDGE).max(BOX_MIN)))
         .flex()
         .flex_col()
-        .overflow_y_scroll()
+        .scroll_down()
         .p(px(6.))
         // The face draws the border: this keeps its place.
         .border_1()
@@ -303,16 +305,19 @@ fn menu(filter: Filter, cx: &Context<Root>) -> impl IntoElement + use<> {
             .anchor(corner)
             .offset(offset)
             .snap_to_window_with_margin(px(EDGE))
-            .child(enter::panel(
-                "repo-filter-enter",
-                div().min_w(px(208.)).max_w(px(288.)).flex().flex_col(),
-                div()
-                    .rounded(px(RADIUS_XL))
-                    .border_1()
-                    .border_color(border())
-                    .bg(SURFACE())
-                    .shadow(TwShadow::Xl.layers()),
-                body,
+            .child(touch::fit(
+                enter::panel(
+                    "repo-filter-enter",
+                    div().min_w(px(208.)).max_w(px(288.)).flex().flex_col(),
+                    div()
+                        .rounded(px(RADIUS_XL))
+                        .border_1()
+                        .border_color(border())
+                        .bg(SURFACE())
+                        .shadow(TwShadow::Xl.layers()),
+                    body,
+                ),
+                EDGE,
             )),
     )
     .with_priority(1)
@@ -437,7 +442,7 @@ fn checkbox(id: impl Into<ElementId>, checked: bool, still: bool) -> impl IntoEl
                 .size(px(side))
                 .rounded(px(4. * box_scale))
                 .border_1()
-                .border_color(mix_oklab(border().into(), PRIMARY().into(), color))
+                .border_color(mix_oklab(mark_edge().into(), PRIMARY().into(), color))
                 .bg(mix_oklab(SURFACE_RAISED().into(), PRIMARY().into(), color))
                 .flex()
                 .items_center()
@@ -476,6 +481,12 @@ fn checkbox(id: impl Into<ElementId>, checked: bool, still: bool) -> impl IntoEl
     )
 }
 
+/// The edge of a box or a circle not picked (`border-border`); in Light, whose border is nearly as pale as the mark and
+/// the menu, a deeper gray.
+fn mark_edge() -> Rgba {
+    if is_light() { NEUTRAL_600() } else { border() }
+}
+
 /// gasho-web's `RadioMark`: round, and filled with a dot for the grouping in use.
 fn radio(id: impl Into<ElementId>, checked: bool) -> impl IntoElement {
     let on = if checked { 1. } else { 0. };
@@ -489,7 +500,7 @@ fn radio(id: impl Into<ElementId>, checked: bool) -> impl IntoElement {
         .justify_center()
         .when(checked, |b| b.child(div().size(px(6.)).rounded_full().bg(PRIMARY_FG())))
         .with_transition(id, on, Tween::TRANSITION, |mark, color| {
-            mark.border_color(mix_oklab(border().into(), PRIMARY().into(), color))
+            mark.border_color(mix_oklab(mark_edge().into(), PRIMARY().into(), color))
                 .bg(mix_oklab(SURFACE_RAISED().into(), PRIMARY().into(), color))
         })
 }

@@ -16,7 +16,7 @@ use super::super::tab_stops::session_tests::settle;
 use super::super::tests::{hub_event, root_for_test};
 use super::*;
 
-const SAID: &str = "送れたかが分かりません：Gasho サーバーとの接続が切れたので、結果が分かりません。";
+const SAID: &str = "接続が切れ、最後の指示が届いたか分かりません。";
 
 /// What gasho-hub sends on each connection: a working server with the chats' sessions s1 and s2.
 fn snapshot() -> ws::Event {
@@ -108,18 +108,19 @@ fn connect_again(root: &Entity<Root>, cx: &mut VisualTestContext, session: &str)
     read(root, cx, session);
 }
 
-/// What the box of the chat open says under it, in red.
-fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+/// What the bubble over the box of the chat open says of a text that may not have been sent.
+fn said(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<&'static str> {
     let said = root.read_with(cx, |root, _| {
-        let error = &root.detail_ref().expect("a conversation is open").error;
-        error.as_ref().map(|error| error.to_string())
+        let detail = root.detail_ref().expect("a conversation is open");
+        assert_eq!(detail.error, None);
+        detail.sent_unknown.then_some(SAID)
     });
-    assert_eq!(cx.debug_bounds("chat-said").is_some(), said.is_some(), "{said:?}");
+    assert_eq!(cx.debug_bounds("bubble-unsent").is_some(), said.is_some(), "{said:?}");
     said
 }
 
 #[test]
-fn a_chat_says_under_its_box_that_a_text_may_not_have_been_sent_and_puts_nothing_back() {
+fn a_chat_says_over_its_box_that_a_text_may_not_have_been_sent_and_puts_nothing_back() {
     for width in [1400., 600.] {
         let mut app = TestAppContext::single();
         let (root, cx, sent) = window(&mut app, width);
@@ -129,18 +130,18 @@ fn a_chat_says_under_its_box_that_a_text_may_not_have_been_sent_and_puts_nothing
         assert_eq!(said(&root, cx), None, "{width}: its answer is awaited");
 
         lose_the_connection(&root, cx);
-        assert_eq!(said(&root, cx).as_deref(), Some(SAID), "{width}");
+        assert_eq!(said(&root, cx), Some(SAID), "{width}");
         connect_again(&root, cx, "s1");
-        assert_eq!(said(&root, cx).as_deref(), Some(SAID), "{width}: connected again");
-        let line = cx.debug_bounds("chat-said").expect("drawn");
+        assert_eq!(said(&root, cx), Some(SAID), "{width}: connected again");
+        let line = cx.debug_bounds("composer-bubble").expect("drawn");
         let message_box = cx.debug_bounds("message-box").expect("drawn");
         assert!(
-            line.top() >= message_box.bottom() && line.right() <= px(width),
+            line.bottom() <= message_box.top() && line.right() <= px(width),
             "{width}"
         );
 
-        // Neither 「入力欄に戻す」 nor 「閉じる」, and nothing is kept for them.
-        assert!(cx.debug_bounds("composer-unsent").is_none(), "{width}");
+        // No 「入力欄に戻す」, and nothing is kept for it.
+        assert!(cx.debug_bounds("bubble-put-back").is_none(), "{width}");
         root.read_with(cx, |root, cx| {
             assert_eq!(root.value(INPUT, cx), "", "{width}");
             assert!(root.unsent.is_empty() && root.pending_inputs.is_empty(), "{width}");
@@ -156,7 +157,7 @@ fn what_a_chat_says_of_a_text_that_may_not_have_been_sent_goes_as_the_next_is_se
     sent().expect("session.input");
     lose_the_connection(&root, cx);
     connect_again(&root, cx, "s1");
-    assert_eq!(said(&root, cx).as_deref(), Some(SAID));
+    assert_eq!(said(&root, cx), Some(SAID));
 
     send(&root, cx, "次の文");
     assert_eq!(sent().expect("session.input")["text"], "次の文");
@@ -172,7 +173,7 @@ fn what_a_chat_says_of_a_text_that_may_not_have_been_sent_shows_in_no_other_chat
     sent().expect("session.input");
     lose_the_connection(&root, cx);
     connect_again(&root, cx, "s1");
-    assert_eq!(said(&root, cx).as_deref(), Some(SAID));
+    assert_eq!(said(&root, cx), Some(SAID));
     open(&root, cx, "c2", "s2");
     assert_eq!(said(&root, cx), None, "that was sent from the other");
     open(&root, cx, "c1", "s1");

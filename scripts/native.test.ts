@@ -6,7 +6,7 @@
 // scripts/*.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { builtPath, cargoBuildArgs, featuresOf, profileOf, RELEASE_TARGETS, signs } from "./native.ts";
+import { builtPath, cargoBuildArgs, featuresOf, profileOf, RELEASE_TARGETS, signs, updatesOf } from "./native.ts";
 
 test("only darwin's build is signed: linux-x64's and windows-x64's are built as before", () => {
   assert.deepEqual(Object.keys(RELEASE_TARGETS).filter(signs), ["darwin-arm64"]);
@@ -31,6 +31,14 @@ test("cargo builds the release as before, and a dev build without --release, fro
   assert.equal(builtPath("/t", "x86_64-pc-windows-msvc", "release", "gasho-gpui.exe"), "/t/x86_64-pc-windows-msvc/release/gasho-gpui.exe");
   assert.equal(builtPath("/t", undefined, "release", "gasho-gpui"), "/t/release/gasho-gpui");
   assert.equal(builtPath("/t", undefined, "dev", "gasho-gpui"), "/t/debug/gasho-gpui");
+});
+
+// docs/self-update.md: `cargo build` alone, and CI's dev build, look for no updates.
+test("a build for release looks for its updates, and one that is not released does not", () => {
+  assert.equal(updatesOf("release", {}), "release");
+  assert.equal(updatesOf("release", { GASHO_GPUI_UPDATES: "" }), "release");
+  assert.equal(updatesOf("dev", {}), "");
+  assert.equal(updatesOf("release", { GASHO_GPUI_UPDATES: "http://127.0.0.1:8000/gpui" }), "http://127.0.0.1:8000/gpui");
 });
 
 // docs/canary.md: Gasho by default, Gasho Canary with the cargo feature canary.

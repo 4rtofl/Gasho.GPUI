@@ -7,7 +7,7 @@
 //! opens (or the one under way taken up) and cancelled if it closes before it is done; or an API connection's form,
 //! whose key is sent once, to the working server, and not kept here once it is added.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, RED_400, alpha, rgb};
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -197,6 +197,12 @@ impl AccountAdd {
         }
     }
 
+    /// Whether something is written in the API connection's form, which opens empty and is not added yet.
+    #[cfg(not(target_family = "wasm"))]
+    pub(in crate::ui) fn form_written(&self, inputs: &[Entity<TextInput>], cx: &App) -> bool {
+        self.api() && (self.fields().iter()).any(|&field| !inputs[field].read(cx).text().trim().is_empty())
+    }
+
     /// Whether 「送る」 sends the code written in `field`.
     fn can_send(&self, online: bool, field: &TextInput) -> bool {
         self.login().is_some()
@@ -357,12 +363,8 @@ pub(super) fn render(
                 .rounded(px(RADIUS_MD))
                 .when(busy, |b| b.opacity(0.4))
                 .hover_colors(HoverColors::default().bg(
-                    alpha(SURFACE_RAISED(), 0),
-                    if busy {
-                        alpha(SURFACE_RAISED(), 0)
-                    } else {
-                        SURFACE_RAISED()
-                    },
+                    alpha(HIGHLIGHT(), 0),
+                    if busy { alpha(HIGHLIGHT(), 0) } else { HIGHLIGHT() },
                 ))
                 .when(!busy, |b| b.cursor_pointer())
                 .child(icon("x", 16., MUTED_FG())),
@@ -677,12 +679,20 @@ fn field(label: &'static str, hint: Option<&'static str>, input: impl IntoElemen
         .when_some(hint, |b, hint| {
             b.child(
                 div()
+                    .debug_selector(|| "account-add-key-says".into())
                     .text_size(px(11.))
                     .line_height(px(16.))
-                    .text_color(alpha(MUTED_FG(), 0xcc))
+                    .text_color(faint(MUTED_FG(), 0xcc))
                     .child(hint),
             )
         })
+}
+
+/// The field of the API's URL.
+pub(in crate::ui) fn api_url_field(cx: &mut Context<TextInput>) -> TextInput {
+    TextInput::new(false, "", "Anthropic 互換の API の URL", cx)
+        .form()
+        .mono()
 }
 
 /// Whether 「登録する」 can be pressed: the name, the URL, the model and the key are written.
@@ -735,11 +745,7 @@ fn render_api(
         .flex_col()
         .gap_3()
         .child(field("名前", None, inputs[API_NAME].clone()))
-        .child(field(
-            "URL",
-            Some("Anthropic 互換の API の URL"),
-            inputs[API_URL].clone(),
-        ))
+        .child(field("URL", None, inputs[API_URL].clone()))
         .child(
             div()
                 .flex()

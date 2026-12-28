@@ -20,6 +20,7 @@ use gpui::{Context, FontWeight, HighlightStyle, SharedString, div, prelude::*, p
 use super::super::rich_text::{Inlines, Piece, rich_text};
 use super::super::session_tabs::route_after_removal;
 use super::super::theme::*;
+use super::super::trial;
 use super::{
     Control, Dialog, DialogFocus, LOST, Live, Root, Route, Screen, danger, error_text, pressable_button, secondary,
     session_actions_unavailable,
@@ -104,6 +105,7 @@ pub(super) fn render(
             div()
                 .mt_2()
                 .flex()
+                .debug_selector(|| "confirm-says".into())
                 .flex_col()
                 .gap(px(6.))
                 .tw_text_sm()
@@ -167,7 +169,7 @@ fn lines(session: &SessionInfo, now: &SessionInfo, machine_name: &str, can_resum
             agent_name(agent)
         ),
         _ if can_resume => format!("会話の記録は {machine_name} に残ります。タブの左の過去の会話から開き直せます。"),
-        _ => format!("会話の記録は {machine_name} に残ります。端末で {RESUME} を使うと開き直せます。"),
+        _ => format!("会話の記録は {machine_name} に残ります。ターミナルで {RESUME} を使うと開き直せます。"),
     };
     (what, kept)
 }
@@ -267,13 +269,17 @@ impl Root {
     /// Sends `session.remove` and keeps it until its answer comes, with where the session's page goes once it is gone,
     /// as the tabs are before it goes.
     fn send_removal(&mut self, machine: &str, session_id: &str, asked: bool) -> Result<String, SharedString> {
+        let from_list = trial::route_after_removal(self, machine, session_id);
         let (label, after) = {
             let live = self.live_mut().ok_or_else(|| SharedString::from(NOT_CONNECTED))?;
             let (m, session) = live
                 .machines
                 .session(machine, session_id)
                 .ok_or_else(|| SharedString::from("セッションが見つかりません"))?;
-            (session_label(session), route_after_removal(m, session))
+            (
+                session_label(session),
+                from_list.unwrap_or_else(|| route_after_removal(m, session)),
+            )
         };
         let request_id = self.send_command(|request_id| ClientToHub::SessionRemove {
             request_id,
@@ -382,7 +388,7 @@ mod tests {
             (
                 "「作業」の Claude Code を終了し、Gasho の一覧から外します。作業の途中で止まります。送信待ちの 2 件は送りません。"
                     .to_owned(),
-                "会話の記録は box に残ります。端末で claude --resume を使うと開き直せます。".to_owned()
+                "会話の記録は box に残ります。ターミナルで claude --resume を使うと開き直せます。".to_owned()
             )
         );
         let waiting = session(json!({"sessionId": "s1", "cwd": "/repo", "status": "waiting"}));

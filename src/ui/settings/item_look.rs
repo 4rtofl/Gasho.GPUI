@@ -13,9 +13,11 @@ use gpui::{AnyElement, Context, Div, FontWeight, Role, div, prelude::*, px, rela
 use super::super::anim::{HoverColors, HoverColorsExt};
 use super::super::icons::icon;
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
-use super::super::theme::{BACKGROUND, FOREGROUND, MUTED_FG, NEUTRAL_600, RADIUS_XL, SECONDARY, TwText, alpha, border};
+use super::super::theme::{
+    BACKGROUND, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_600, RADIUS_XL, SECONDARY, TwText, alpha, border,
+};
 use super::super::{Root, SidebarState};
-use super::{Settings, error, headed, nav, notes};
+use super::{Settings, error, headed, notes};
 
 /// What names the card for the tests.
 const KEY: &str = "item-look";
@@ -41,10 +43,12 @@ pub(in crate::ui) fn card(sidebar: &SidebarState, settings: &Settings, cx: &Cont
         .child(choice(true, tiles, settings, cx));
     headed(
         KEY.to_owned(),
-        (Some("panel-left"), "サイドバーの項目の表示", Some(nav::THIS_DEVICE)),
-        "サイドバーの上の、ホームから設定までの項目の出し方です。".into(),
+        (Some("panel-left"), "サイドバーの項目の表示"),
+        Some("サイドバーの上の、ホームから設定までの項目の出し方です。この端末だけの設定です。".into()),
         None,
         notes(error(sidebar.tiles.error.as_ref())),
+        settings,
+        cx,
     )
     .child(div().flex().flex_col().px_4().pb_4().child(choices))
 }
@@ -97,7 +101,7 @@ fn choice(tiles: bool, picked: bool, settings: &Settings, cx: &Context<Root>) ->
                         .gap_x_1()
                         .child(div().font_weight(FontWeight::MEDIUM).child(name))
                         .when(!tiles, |b| {
-                            b.child(div().tw_text_xs().text_color(MUTED_FG()).child("（標準）"))
+                            b.child(div().tw_text_xs().text_color(MUTED_ON_GRAY()).child("（標準）"))
                         }),
                 ),
         )
@@ -259,7 +263,7 @@ mod tests {
         let card = cx.debug_bounds("settings-card-item-look").expect("the card");
         let items = format!("settings-card-{}", Section::SidebarItems as usize);
         let items = cx.debug_bounds(items.leak()).expect("「サイドバーの項目」");
-        assert!(card.bottom() < items.top(), "over 「サイドバーの項目」");
+        assert!(card.bottom() <= items.top(), "over 「サイドバーの項目」");
         assert!(drawn(cx, "item-look-names-picked"), "the names at first");
         pick(&root, cx, "item-look-tiles");
         assert!(drawn(cx, "item-look-tiles-picked") && !drawn(cx, "item-look-names-picked"));

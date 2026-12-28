@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { type CacheLike, type Env, handle, route, stableVersion } from "../src/install.ts";
 
@@ -402,4 +403,38 @@ test("stable.json is read without a token", async () => {
 	const headers = init?.headers as Record<string, string>;
 	assert.ok(headers["User-Agent"]);
 	assert.equal(headers.Authorization, undefined);
+});
+
+/** A file of infra/install, as text. CI runs these tests without npm install, so cloudflare.config.ts (which imports cf/config) is read, not imported. */
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+
+test("cloudflare.config.ts keeps the name, route, zone, variables, workersDev, observability and compatibility date that wrangler.jsonc had", () => {
+	const config = read("cloudflare.config.ts").replace(/^\s*\/\/.*$/gm, "").replace(/\s+/g, " ");
+	for (const setting of [
+		'name: "gasho-gpui-install"',
+		'entrypoint: "src/index.ts"',
+		'compatibilityDate: "2026-11-01"',
+		"workersDev: false",
+		"observability: { enabled: true, }",
+		'triggers: [ triggers.fetch({ pattern: "gasho.4rtofl.org/gpui/*", zone: "4rtofl.org", }), ]',
+		`env: { RELEASES: bindings.text("${RELEASES}"), STABLE: bindings.text("${STABLE}"), }`,
+	]) {
+		assert.ok(config.includes(setting), setting);
+	}
+});
+
+test("wrangler.jsonc is gone, and the scripts of package.json call cf", () => {
+	assert.equal(existsSync(new URL("../wrangler.jsonc", import.meta.url)), false);
+	const { scripts } = JSON.parse(read("package.json"));
+	assert.equal(scripts.dev, "cf dev");
+	assert.equal(scripts.deploy, "cf deploy");
+	assert.equal(scripts.tail, "cf observability tail --worker gasho-gpui-install");
+});
+
+test("the README tells of no wrangler command or wrangler.jsonc", () => {
+	const readme = read("README.md");
+	assert.doesNotMatch(readme, /wrangler (login|deploy|dev|tail)|npx wrangler|wrangler\.jsonc/);
+	for (const command of ["npx cf auth login", "npx cf deploy", "npx cf dev", "npx cf observability tail --worker gasho-gpui-install"]) {
+		assert.ok(readme.includes(command), command);
+	}
 });
