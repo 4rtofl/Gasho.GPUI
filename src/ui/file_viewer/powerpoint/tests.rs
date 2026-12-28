@@ -419,6 +419,20 @@ fn a_bracket_in_an_emf_is_made_of_lines_that_leave_room_for_what_is_in_it() {
     assert!(!is_dark(199, 120) && !is_dark(170, 120), "around it");
 }
 
+// They are in a font of their own, MT Extra, which few machines have.
+#[test]
+fn the_signs_of_an_equation_are_drawn_as_others_that_look_like_them() {
+    let steps = [
+        &written_in("MT Extra", 150)[..],
+        &[said("\u{F049}", [20, 160]), said("\u{F072}", [220, 160])],
+    ];
+    let slide = slide_with(emf(&steps.concat()));
+    assert!(has_ink(&slide, &(90..158), 72..160), "∩");
+    // It goes over letters, and its line begins right over them.
+    let arrow = 195..235;
+    assert!(has_ink(&slide, &(150..162), arrow.clone()) && !has_ink(&slide, &(70..140), arrow));
+}
+
 // A pie of Microsoft Graph is made of these.
 #[test]
 fn a_part_of_a_pie_in_an_emf_goes_to_the_left_from_where_it_begins() {
@@ -430,6 +444,63 @@ fn a_part_of_a_pie_in_an_emf_goes_to_the_left_from_where_it_begins() {
     let is_red = |x: usize, y: usize| slide[y * 960 + x][..3] == [0, 0, 255];
     assert!(is_red(145, 95) && !is_red(95, 145), "a quarter");
     assert!(!is_red(265, 95) && is_red(215, 145), "all but that");
+}
+
+// A picture that is seen in a place of another form is told with all that is around it, in one strip after another.
+#[test]
+fn an_emf_is_not_seen_where_it_is_told_to_leave_out_however_many_places_that_is() {
+    let strips = (0..100).map(|at| (29, bytes(&[0, 2 * at, 200, 2 * at + 2])));
+    let mut steps = brush(0x0000FF).to_vec();
+    steps.extend(strips);
+    steps.push(filled([0, 0, 400, 200], FILL, None));
+    let slide = slide_with(emf(&steps));
+    let is_red = |x: usize, y: usize| slide[y * 960 + x][..3] == [0, 0, 255];
+    assert!([65, 120, 175].iter().all(|y| !is_red(120, *y) && is_red(240, *y)));
+}
+
+// As it is in one that was put in another: told once in the units of that, and then again in its own.
+#[test]
+fn a_place_that_an_emf_tells_twice_is_the_one_that_it_was_first() {
+    let place = (30, bytes(&[0, 0, 200, 200]));
+    let tenth = 0.1_f32.to_bits() as i32;
+    let steps = [
+        &brush(0x0000FF)[..],
+        &[
+            place.clone(),
+            (35, bytes(&[tenth, 0, 0, tenth, 0, 0])),
+            place,
+            filled([0, 0, 4000, 2000], FILL, None),
+        ],
+    ];
+    let slide = slide_with(emf(&steps.concat()));
+    let is_red = |x: usize| slide[120 * 960 + x][..3] == [0, 0, 255];
+    assert!(is_red(120) && !is_red(240));
+}
+
+#[test]
+fn a_gradient_in_an_emf_is_filled_with_what_is_between_its_colors() {
+    // From black at a corner to red at the one across from it.
+    let corners = [[0, 0, 0, 0], [200, 200, 0xFF00, 0]];
+    let its = [&[0, 0, 0, 0, 2, 1, 0][..], corners.as_flattened(), &[0, 1, 0]].concat();
+    let slide = slide_with(emf(&[(118, bytes(&its))]));
+    let [blue, green, red, _] = slide[120 * 960 + 120];
+    assert!(is_near([red, green, blue], [128, 0, 0]), "{red} {green} {blue}");
+}
+
+// As older programs write it, and a short one that has nothing told of its place.
+#[test]
+fn the_text_of_an_emf_is_drawn_however_it_is_told() {
+    let mut font = written_in("ＭＳ Ｐゴシック", 150);
+    // Of Japanese.
+    font[0].1[27] = 128;
+    let mut old = said("", [20, 160]).1;
+    old[36] = 2;
+    old.extend([0x93, 0xFA, 0, 0]);
+    let mut short = bytes(&[220, 160, 1, 0x100, 1, 0, 0]);
+    short.extend([0xE5, 0x65, 0, 0]);
+    let slide = slide_with(emf(&[&font[..], &[(83, old), (108, short)]].concat()));
+    assert!(has_ink(&slide, &(70..170), 72..160), "in bytes");
+    assert!(has_ink(&slide, &(70..170), 192..280), "short");
 }
 
 // Another version of a font may have fewer of them than the one that a picture was made with, and no PDF can be made with
@@ -464,6 +535,9 @@ fn a_wmf_is_drawn_with_its_text() {
         shorts(&[1, 9, 0x300, 0, 0, 2, 0, 0, 0]),
         step(0x02FC, shorts(&[0, 0xFF, 0, 0])),
         step(0x012D, shorts(&[0])),
+        // Seen in a corner of it, and then in all of it again.
+        step(0x0416, shorts(&[10, 10, 0, 0])),
+        step(0x012C, shorts(&[0])),
         step(0x061D, shorts(&[0x21, 0xF0, 200, 200, 0, 200])),
         step(0x02FB, font),
         step(0x012D, shorts(&[1])),
@@ -505,7 +579,8 @@ fn a_picture_that_nothing_here_reads_does_not_go_without_a_mark() {
     let wmf = [&[0xD7, 0xCD, 0xC6, 0x9A][..], &[0; 60]].concat();
     assert_ne!(drawn_of_picture(wmf), [255; 3]);
 
-    // One told for GDI+ alone, and one with nothing in it.
+    // One of what is not drawn here (a region that is filled), one told for GDI+ alone, and one with nothing in it.
+    assert_ne!(drawn_of_picture(emf(&[(71, bytes(&[0; 14]))])), [255; 3]);
     let of_gdi_plus = emf(&[(70, [bytes(&[4]), b"EMF+".to_vec()].concat())]);
     assert_ne!(drawn_of_picture(of_gdi_plus), [255; 3]);
     assert_eq!(drawn_of_picture(emf(&[])), [255; 3]);
@@ -1814,6 +1889,22 @@ fn a_line_ends_as_powerpoint_has_it() {
     let callout = with_geometry(&format!("{callout}{}", line(25_400, "lg")));
     let [corner, end] = colors(callout, 1, [(96, 108), (43, 429)]);
     assert!(corner == white && is_near(end, red), "{corner:?} {end:?}");
+}
+
+// Some have one that is told, which PowerPoint does not draw.
+#[test]
+fn a_line_that_goes_around_corners_has_no_fill() {
+    let deck = deck_after(|package| {
+        // From 100 to 400 across and down, with its corners at 250 across.
+        let line = r#"<p:cxnSp><p:nvCxnSpPr><p:cNvPr id="9" name=""/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr><p:spPr><a:xfrm><a:off x="1270000" y="1270000"/><a:ext cx="3810000" cy="3810000"/></a:xfrm><a:prstGeom prst="bentConnector3"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill><a:ln w="50800"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></p:spPr></p:cxnSp></p:spTree>"#;
+        put(package, "/ppt/slides/slide2.xml", "日", "");
+        put(package, "/ppt/slides/slide2.xml", "</p:spTree>", line);
+    });
+    let [inside, on_it] = colors(deck, 1, [(230, 130), (250, 250)]);
+    assert!(
+        inside == [255; 3] && is_near(on_it, [255, 0, 0]),
+        "{inside:?} {on_it:?}"
+    );
 }
 
 #[test]
