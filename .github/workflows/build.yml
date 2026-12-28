@@ -48,6 +48,7 @@ concurrency:
 jobs:
   build:
     name: build (linux-x64)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     container: ubuntu:22.04
     env:
@@ -93,6 +94,20 @@ jobs:
         with:
           name: build-linux-x64-canary
           path: target/release/gasho-gpui
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  build-windows:
+    name: build (windows-x64-canary)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo build --release --locked --features canary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-windows-x64-canary
+          path: target/release/gasho-gpui.exe
           if-no-files-found: error
           retention-days: 7
           overwrite: true
