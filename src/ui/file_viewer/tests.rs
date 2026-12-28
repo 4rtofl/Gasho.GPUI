@@ -740,6 +740,7 @@ mod window {
     };
     use serde_json::json;
 
+    use super::super::super::files_panel::Shown;
     use super::super::super::focus_ring::{self, focus_visible};
     use super::super::super::parts::{painted_boxes, window_for_test};
     use super::super::super::tab_stops::session_tests::{
@@ -2831,6 +2832,7 @@ mod window {
         // Once a mail is written in it, as a save leaves it, it can be opened.
         root.update(cx, |root, cx| {
             root.files.file.as_mut().expect("a file").text = Some("From".into());
+            root.files.shown = Some(Shown::new("From"));
             cx.notify();
         });
         redraw(&root, cx);
