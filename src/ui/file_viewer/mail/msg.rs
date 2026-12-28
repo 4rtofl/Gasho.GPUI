@@ -202,13 +202,13 @@ impl<'a> Msg<'a> {
 
     fn attachments(&mut self) -> io::Result<Vec<Attachment>> {
         let mut attachments = Vec::new();
-        for (number, at) in self.storages(ATTACHMENT).iter().enumerate() {
+        for at in &self.storages(ATTACHMENT) {
             let mail = at.join(stream_name(ATTACH_DATA, STORAGE));
             if self.is_mail(&mail) {
                 let name = self.first_text(at, &[ATTACH_LONG_FILENAME, DISPLAY_NAME])?;
                 // What is wrong with it is said as it is opened.
                 let size = self.attached_mail(&mail).map_or(0, |mail| mail.len());
-                attachments.push(Attachment::mail(number, &name, ".msg", size));
+                attachments.push(Attachment::mail(&name, ".msg", size));
                 continue;
             }
             let name = self.first_text(at, &[ATTACH_LONG_FILENAME, ATTACH_FILENAME, DISPLAY_NAME])?;
@@ -222,7 +222,7 @@ impl<'a> Msg<'a> {
                 let data = at.join(stream_name(ATTACH_DATA, BINARY));
                 self.file.entry(data).map_or(0, |data| data.len())
             };
-            attachments.push(Attachment::new(number, &name, &extension, size as usize));
+            attachments.push(Attachment::new(&name, &extension, size as usize));
         }
         Ok(attachments)
     }

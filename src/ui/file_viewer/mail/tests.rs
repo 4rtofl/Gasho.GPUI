@@ -12,7 +12,7 @@ use cfb::CompoundFile;
 use encoding_rs::{EUC_JP, ISO_2022_JP, KOI8_R, SHIFT_JIS, UTF_8, WINDOWS_1252};
 
 use super::super::formats::{Contents, Format};
-use super::{BROKEN, EMBEDDED, MAX_BODY, Mail, NO_BODY, NO_CONTENTS, ONLY_RTF, SEALED, here, read, take};
+use super::{BROKEN, CUT, EMBEDDED, MAX_BODY, Mail, NO_BODY, NO_CONTENTS, ONLY_RTF, SEALED, here, read, take};
 
 fn fixture(name: &str) -> Vec<u8> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -347,7 +347,7 @@ fn a_line_folded_to_be_sent_is_one_again() {
 }
 
 #[test]
-fn a_picture_shown_in_the_text_is_an_attachment_too_and_one_with_no_name_is_given_one() {
+fn a_picture_shown_in_the_text_is_an_attachment_too_and_one_with_no_name_is_told_to_have_none() {
     let picture = concat!(
         "From: a@example.jp\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n",
         "--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n",
@@ -355,8 +355,10 @@ fn a_picture_shown_in_the_text_is_an_attachment_too_and_one_with_no_name_is_give
         "--b\r\nContent-Type: application/x-other\r\nContent-Disposition: attachment\r\n\r\nother\r\n--b--\r\n"
     );
     let mail = mail("picture", picture.as_bytes());
-    let names: Vec<&str> = mail.attachments.iter().map(|file| &*file.name).collect();
-    assert_eq!(names, ["添付 1.jpg", "添付 2"]);
+    let names: Vec<_> = (mail.attachments.iter())
+        .map(|file| (&*file.name, file.unnamed))
+        .collect();
+    assert_eq!(names, [(".jpg", true), ("", true)]);
     assert_eq!(mail.body, "hello");
     assert_eq!(taken(picture.as_bytes(), 0), Ok(b"jpeg".into()));
 }
@@ -371,8 +373,10 @@ fn a_text_in_a_form_for_gmail_alone_is_not_an_attachment() {
         "--b\r\nContent-Type: text/calendar\r\n\r\nBEGIN:VCALENDAR\r\n--b--\r\n"
     );
     let mail = mail("amp", amp.as_bytes());
-    let names: Vec<&str> = mail.attachments.iter().map(|file| &*file.name).collect();
-    assert_eq!(names, ["添付 1.ics"]);
+    let names: Vec<_> = (mail.attachments.iter())
+        .map(|file| (&*file.name, file.unnamed))
+        .collect();
+    assert_eq!(names, [(".ics", true)]);
     assert_eq!(taken(amp.as_bytes(), 0), Ok(b"BEGIN:VCALENDAR".into()));
 }
 
@@ -456,7 +460,7 @@ fn a_mail_whose_text_is_not_shown_says_why() {
     let long = format!("Subject: a\r\n\r\n{}", "あ".repeat(MAX_BODY));
     let long = mail("long", long.as_bytes());
     assert!(long.body.len() <= MAX_BODY && long.body.len() > MAX_BODY - 4);
-    assert!(long.note.is_some_and(|note| note.contains("1MB")));
+    assert_eq!(long.note.as_deref(), Some(CUT));
 }
 
 // A line's end or a mark that turns the order of the letters would show another name than the file has.

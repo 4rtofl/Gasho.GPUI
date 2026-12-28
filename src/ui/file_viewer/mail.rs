@@ -20,14 +20,16 @@ mod msg;
 #[cfg(test)]
 mod tests;
 
-const BROKEN: &str = "ファイルを開けませんでした。メールとして読めません。壊れている可能性があります。";
-const BROKEN_FILE: &str = "メールから取り出せませんでした。壊れている可能性があります。";
-const NO_CONTENTS: &str = "中身がメールに入っていません。";
-const EMBEDDED: &str = "本文に埋め込まれた図や表なので、取り出せません。";
-const NO_BODY: &str = "本文に文字はありません。";
-const ONLY_RTF: &str = "本文は、対応していない形式（RTF）なので表示できません。";
-const SEALED: &str = "本文は、暗号化か電子署名の形式（S/MIME・PGP）なので表示できません。";
-const CUT: &str = "本文が長いので、1MB までを表示しています。";
+/// The ids of why a mail, or a file attached to one, cannot be opened, and of what is said of its text, for the app to
+/// say (`i18n::text`): this process does not know the language it is in.
+const BROKEN: &str = "viewer-mail-broken";
+const BROKEN_FILE: &str = "viewer-mail-broken-file";
+const NO_CONTENTS: &str = "viewer-mail-no-contents";
+const EMBEDDED: &str = "viewer-mail-embedded";
+const NO_BODY: &str = "viewer-mail-no-body";
+const ONLY_RTF: &str = "viewer-mail-only-rtf";
+const SEALED: &str = "viewer-mail-sealed";
+const CUT: &str = "viewer-mail-cut";
 
 /// The longest text shown, in bytes: that of a text file (`formats.rs`).
 const MAX_BODY: usize = 1024 * 1024;
@@ -48,13 +50,16 @@ pub(super) struct Mail {
     /// [`take`] takes one out by its place among them.
     pub(super) attachments: Vec<Attachment>,
     pub(super) body: String,
-    /// What is said after the text, or in its place.
+    /// The id of what is said after the text, or in its place.
     pub(super) note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Attachment {
     pub(super) name: String,
+    /// The mail does not call it anything: its name is its extension alone (`.png`), or empty, and the app gives it one.
+    #[serde(default)]
+    pub(super) unnamed: bool,
     pub(super) size: u64,
 }
 
@@ -87,7 +92,8 @@ fn refused(bytes: Vec<u8>, why: &str) -> Contents {
     Contents::Refused(why.to_owned())
 }
 
-/// Writes the attachment `part` to `to`, or says why it cannot be: something of it may then have been written.
+/// Writes the attachment `part` to `to`, or gives the id of why it cannot be: something of it may then have been
+/// written.
 pub(super) fn take(bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), &'static str> {
     let file = if is_msg(bytes) {
         msg::take(bytes, part)
@@ -124,22 +130,20 @@ impl Mail {
 }
 
 impl Attachment {
-    /// The attachment `at`, which its mail calls `name`: one with no name is called by its number, with `extension`
-    /// (`.png`).
-    fn new(at: usize, name: &str, extension: &str, size: usize) -> Self {
-        let mut name = line(name, MAX_LINE);
-        if name.is_empty() {
-            name = format!("添付 {}{}", at + 1, line(extension, MAX_LINE));
-        }
+    /// The attachment that its mail calls `name`, or of which it tells no more than the `extension` (`.png`).
+    fn new(name: &str, extension: &str, size: usize) -> Self {
+        let name = line(name, MAX_LINE);
+        let unnamed = name.is_empty();
         Self {
-            name,
+            name: if unnamed { line(extension, MAX_LINE) } else { name },
+            unnamed,
             size: size as u64,
         }
     }
 
-    /// The mail attached at `at`, whose name says that it is one: `extension` is `.eml` or `.msg`.
-    fn mail(at: usize, name: &str, extension: &str, size: usize) -> Self {
-        let mut mail = Self::new(at, name, extension, size);
+    /// An attached mail, whose name says that it is one: `extension` is `.eml` or `.msg`.
+    fn mail(name: &str, extension: &str, size: usize) -> Self {
+        let mut mail = Self::new(name, extension, size);
         if !mail.name.to_lowercase().ends_with(extension) {
             mail.name.push_str(extension);
         }

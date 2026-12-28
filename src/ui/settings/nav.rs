@@ -13,8 +13,10 @@ use crate::ui::theme::{HIGHLIGHT, NEUTRAL_300};
 use crate::ui::touch::ScrollsDown as _;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
+use gasho_gpui::i18n;
 use gasho_gpui::state::{ANTIGRAVITY, CLAUDE, CODEX, OTHER_AGENTS, QWEN, agent_name};
 use gpui::{AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, SharedString, Window, div, prelude::*, px};
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use super::super::anim::HoverColorsExt;
@@ -75,10 +77,10 @@ impl Category {
 
     /// The names of its settings, which it is found by besides its own name and what its row says, as gasho-web's
     /// `CATEGORY_WORDS` with this app's settings.
-    fn words(self) -> &'static str {
-        match self {
+    fn words(self) -> Cow<'static, str> {
+        let words = match self {
             Self::General => "Ctrl+Enter で送信する Enter 改行 送信",
-            Self::Display => "会話の文字の大きさ 見本 標準に戻す",
+            Self::Display => return i18n::text("settings-display-words"),
             Self::Notify => "ベル デスクトップ通知 この端末に通知する ホームに出す通知 完了 確認待ち 入力待ち エラー",
             Self::Claude => "既定のエージェント 既定のモデル 既定の Effort Opus Fable Sonnet Haiku",
             Self::Codex => "既定のエージェント モデル Effort",
@@ -95,7 +97,8 @@ impl Category {
                 "司令塔 役割を受け持つモデル 候補 Effort 役割を足す 利用枠が少ないとき 上限 モデルの特徴 初期設定に戻す"
             }
             Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui プラグインの API コピー 更新",
-        }
+        };
+        words.into()
     }
 }
 
@@ -125,7 +128,7 @@ const GROUPS: [(Option<&str>, &[Category]); 5] = [
 /// A category as listed.
 pub(super) struct Row {
     pub(super) id: Category,
-    pub(super) name: &'static str,
+    pub(super) name: SharedString,
     pub(super) icon: &'static str,
     /// The color of its icon's tile.
     tile: u32,
@@ -175,7 +178,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     // not on a device used by touch, whose return key always breaks the line.
     let general = (gasho_gpui::trial::CTRL_ENTER_SEND && !touch::on()).then(|| Row {
         id: Category::General,
-        name: "一般",
+        name: "一般".into(),
         icon: "settings",
         tile: NEUTRAL_600,
         value: format!("Ctrl+Enter で送信 {}", if ctrl_enter_send { "オン" } else { "オフ" }),
@@ -186,16 +189,16 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     rows.extend([
         Row {
             id: Category::Display,
-            name: "表示",
+            name: i18n::text("settings-display").into(),
             icon: "type",
             tile: SKY_600,
-            value: format!("会話の文字 {size}px"),
+            value: i18n::text_with("settings-display-value", [("size", size.into())]),
             default: false,
-            words: super::super::trial::THEME_WORDS.to_owned(),
+            words: [trial::theme_words(), trial::language_words()].join(" "),
         },
         Row {
             id: Category::Notify,
-            name: "通知",
+            name: "通知".into(),
             icon: "bell",
             tile: ROSE_600,
             value: if notify.enabled {
@@ -215,7 +218,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     }
     rows.extend(trial::orchestration_summary(live).map(|value| Row {
         id: Category::Orchestration,
-        name: "オーケストレーション",
+        name: "オーケストレーション".into(),
         icon: "workflow",
         tile: ORANGE_700,
         value,
@@ -232,7 +235,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
         };
         rows.push(Row {
             id: Category::Sidebar,
-            name: "サイドバー",
+            name: "サイドバー".into(),
             icon: "panel-left",
             tile: VIOLET_600,
             value,
@@ -248,7 +251,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     if !plugins.is_empty() {
         rows.push(Row {
             id: Category::Plugins,
-            name: "プラグイン",
+            name: "プラグイン".into(),
             icon: "puzzle",
             tile: FUCHSIA_700,
             value: plugins.iter().map(|p| p.name()).collect::<Vec<_>>().join("・"),
@@ -264,7 +267,7 @@ pub(super) fn categories(live: &Live, size: u16, notify: &config::Notify, ctrl_e
     }
     rows.push(Row {
         id: Category::About,
-        name: "バージョン",
+        name: "バージョン".into(),
         icon: "info",
         tile: NEUTRAL_600,
         value: format!("gasho-gpui {}", env!("CARGO_PKG_VERSION")),
@@ -290,7 +293,7 @@ pub(super) fn agent_rows(live: &Live) -> Vec<Row> {
             .map(|(_, name, _)| *name);
         rows.push(Row {
             id: Category::Claude,
-            name: agent_name(CLAUDE),
+            name: agent_name(CLAUDE).into(),
             icon: "square-terminal",
             tile: ORANGE_700,
             value: defaults_text(CLAUDE, model.as_deref(), effort),
@@ -317,7 +320,7 @@ pub(super) fn agent_rows(live: &Live) -> Vec<Row> {
                     };
                     Row {
                         id: Category::of_agent(agent),
-                        name: agent_name(agent),
+                        name: agent_name(agent).into(),
                         icon: "code-xml",
                         tile: match agent {
                             ANTIGRAVITY => INDIGO_600,
@@ -342,7 +345,7 @@ fn defaults_row(agents: &[Row], live: &Live) -> Option<Row> {
     }
     let machines = &live.machines.list;
     let words = (agents.iter())
-        .flat_map(|row| [row.name, &row.value, row.id.words()].map(str::to_owned))
+        .flat_map(|row| [row.name.to_string(), row.value.clone(), row.id.words().into_owned()])
         .chain(default_catalog(machines).into_iter().flatten().map(|m| m.display_name))
         .chain(
             (OTHER_AGENTS.into_iter())
@@ -354,7 +357,7 @@ fn defaults_row(agents: &[Row], live: &Live) -> Option<Row> {
         .join(" ");
     Some(Row {
         id: Category::Defaults,
-        name: "既定",
+        name: "既定".into(),
         icon: "bot",
         tile: ORANGE_700,
         value: String::new(),
@@ -429,7 +432,7 @@ fn fold(text: &str) -> String {
 }
 
 /// Whether every word of `query` is in one of `texts`, as gasho-web's `matchesQuery`. An empty query finds all.
-fn matches_query(query: &str, texts: &[&str]) -> bool {
+pub(super) fn matches_query(query: &str, texts: &[&str]) -> bool {
     let hay = fold(&texts.join(" "));
     fold(query).split_whitespace().all(|word| hay.contains(word))
 }
@@ -437,7 +440,7 @@ fn matches_query(query: &str, texts: &[&str]) -> bool {
 /// The categories found by `query`: by their names, what they are set to, and their settings' names.
 pub(super) fn search<'a>(rows: &'a [Row], query: &str) -> Vec<&'a Row> {
     rows.iter()
-        .filter(|row| matches_query(query, &[row.name, &row.value, row.id.words(), &row.words]))
+        .filter(|row| matches_query(query, &[&row.name, &row.value, &row.id.words(), &row.words]))
         .collect()
 }
 
@@ -533,13 +536,12 @@ pub(super) fn render(page: &Page, cx: &Context<Root>) -> AnyElement {
         )));
     }
     items.push(
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_x_3()
-            .gap_y_1()
-            .child(div().tw_text_xl().font_weight(FontWeight::SEMIBOLD).child(shown.name)),
+        div().flex().flex_wrap().items_center().gap_x_3().gap_y_1().child(
+            div()
+                .tw_text_xl()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(shown.name.clone()),
+        ),
     );
     let before = items.len();
     items.extend(sections(page, shown.id, cx));
@@ -747,7 +749,7 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
                         .flex_1()
                         .min_w_0()
                         .opacity(labels)
-                        .child(div().truncate().child(row.name))
+                        .child(div().truncate().child(row.name.clone()))
                         .child(
                             div()
                                 .truncate()
@@ -801,12 +803,13 @@ fn name(row: &Row) -> Div {
         .flex()
         .items_center()
         .gap(px(6.))
-        .child(div().truncate().child(row.name))
+        .child(div().truncate().child(row.name.clone()))
         .when(row.default, |b| b.child(default_badge()))
 }
 
-/// 「既定」 on the default agent's category (`rounded-md bg-neutral-800 px-1.5 text-[11px] text-neutral-300`).
-fn default_badge() -> Div {
+/// 「既定」 on the default agent's category, and on its section of [`Category::Defaults`] (`rounded-md bg-neutral-800
+/// px-1.5 text-[11px] text-neutral-300`).
+pub(super) fn default_badge() -> Div {
     div()
         .flex_none()
         .px(px(6.))
@@ -888,7 +891,7 @@ mod tests {
     fn row(id: Category, name: &'static str, value: &str) -> Row {
         Row {
             id,
-            name,
+            name: name.into(),
             icon: "info",
             tile: 0,
             value: value.to_owned(),
@@ -1051,10 +1054,13 @@ mod tests {
         });
     }
 
-    // Gasho Canary has 「テーマ」 in 「表示」 (theme-setting), and Gasho has not.
+    // Gasho Canary has 「テーマ」 and 「言語」 in 「表示」 (theme-setting, display-language), and Gasho has not; there 「表示」
+    // is found by its words in the language used too.
     #[cfg(target_os = "linux")]
     #[test]
-    fn the_themes_are_found_in_display() {
+    fn the_themes_and_the_languages_are_found_in_display() {
+        use gasho_gpui::i18n::{ENGLISH, JAPANESE, use_language_on_this_thread};
+
         use super::super::super::{Screen, tests::root_for_test};
 
         gpui_platform::headless().run(|cx| {
@@ -1063,14 +1069,18 @@ mod tests {
                 let Screen::Connected(live) = &root.screen else {
                     panic!("expected connected screen");
                 };
-                let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
-                for query in ["テーマ", "配色", "ayu"] {
-                    assert_eq!(
-                        ids(&search(&rows, query)).contains(&Category::Display),
-                        cfg!(feature = "canary"),
-                        "{query}"
-                    );
+                let in_display = |query: &str| {
+                    let rows = categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send);
+                    ids(&search(&rows, query)).contains(&Category::Display)
+                };
+                for query in ["テーマ", "配色", "ayu", "言語", "Language", "English", "日本語"] {
+                    assert_eq!(in_display(query), cfg!(feature = "canary"), "{query}");
                 }
+                assert!(in_display("会話の文字の大きさ") && !in_display("text size"));
+                use_language_on_this_thread(&ENGLISH);
+                assert!(in_display("text size") && !in_display("会話の文字の大きさ"));
+                assert_eq!(in_display("color scheme"), cfg!(feature = "canary"));
+                use_language_on_this_thread(&JAPANESE);
             });
             cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
         });
@@ -1131,9 +1141,9 @@ mod tests {
         let shown: [(Category, Vec<String>); 8] = [
             (
                 Category::Display,
-                // 「テーマ」 is Gasho Canary's alone (theme-setting).
+                // 「テーマ」 and 「言語」 are Gasho Canary's alone (theme-setting, display-language).
                 if cfg!(feature = "canary") {
-                    vec!["theme".into(), key(Section::Text)]
+                    vec!["theme".into(), "language".into(), key(Section::Text)]
                 } else {
                     vec![key(Section::Text)]
                 },
@@ -1497,7 +1507,7 @@ mod tests {
                     .find(|row| row.id == Category::Qwen)
                     .expect("Qwen Code's row");
                 assert_eq!(
-                    (qwen.name, qwen.tile, qwen.value.as_str()),
+                    (qwen.name.as_str(), qwen.tile, qwen.value.as_str()),
                     ("Qwen Code", 0x7008e7, "Qwen3 Coder Plus・思考なし")
                 );
                 let at = |id| rows.iter().position(|row| row.id == id);

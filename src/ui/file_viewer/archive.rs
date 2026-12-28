@@ -23,13 +23,15 @@ use super::formats::Contents;
 #[cfg(test)]
 mod tests;
 
-const PASSWORD: &str = "パスワードが付いているので、開けません。";
-const BROKEN: &str = "ファイルを開けませんでした。圧縮ファイルとして読めません。壊れている可能性があります。";
-const BROKEN_FILE: &str = "圧縮ファイルから取り出せませんでした。壊れている可能性があります。";
-const NO_FILE: &str = "リンクなど、中身を持たないものなので、開けません。";
-const UNSUPPORTED: &str = "対応していない方式で圧縮されているので、開けません。";
-const SPLIT: &str = "分割された圧縮ファイルの一部なので、開けません。";
-const TOO_MUCH_MEMORY: &str = "開くのに使うメモリーが多すぎるので、開けません。";
+/// The ids of why an archive, or a file in one, cannot be opened, for the app to say (`i18n::text`): this process does
+/// not know the language it is in.
+const PASSWORD: &str = "viewer-archive-password";
+const BROKEN: &str = "viewer-archive-broken";
+const BROKEN_FILE: &str = "viewer-archive-broken-file";
+const NO_FILE: &str = "viewer-archive-no-file";
+const UNSUPPORTED: &str = "viewer-archive-unsupported";
+const SPLIT: &str = "viewer-archive-split";
+const TOO_MUCH_MEMORY: &str = "viewer-archive-too-much-memory";
 
 /// The most memory a 7z may ask for its dictionary, in KiB: half of what the process may hold (`reader.rs`).
 const MAX_DICTIONARY: usize = 512 * 1024;
@@ -112,8 +114,8 @@ pub(super) fn read(bytes: Vec<u8>, _: usize) -> Contents {
     }
 }
 
-/// Writes the file of the number `part` ([`RowFile`]) to `to`, or says why it cannot be: something of it may then have
-/// been written.
+/// Writes the file of the number `part` ([`RowFile`]) to `to`, or gives the id of why it cannot be: something of it may
+/// then have been written.
 pub(super) fn take(bytes: &[u8], part: usize, to: &mut dyn Write) -> Result<(), &'static str> {
     match kind(bytes) {
         Kind::Zip => take_from_zip(bytes, part, to),

@@ -77,10 +77,7 @@ fn lists_an_archive_and_gives_a_file_of_it_as_it_is_or_says_why_not() {
     let taken = run("--take-file", &["archive", GIB, &part, "30"], bytes);
     assert_eq!(taken.status.code(), Some(4), "{taken:?}");
     assert!(taken.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8(taken.stderr).unwrap(),
-        "パスワードが付いているので、開けません。"
-    );
+    assert_eq!(String::from_utf8(taken.stderr).unwrap(), "viewer-archive-password");
 }
 
 // Condition 5 of #727: to be saved, a file is given as it is read, however large it is.

@@ -10,6 +10,7 @@
 //! A file that another holds, as an archive does, is taken out of it the same way ([`take`]): its bytes as they are,
 //! which are not all held at once.
 
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -17,6 +18,8 @@ use std::process::{ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
+
+use gasho_gpui::i18n;
 
 use super::formats::{self, Contents, Format};
 use super::memory;
@@ -27,7 +30,7 @@ const READ_FILE: &str = "--read-file";
 /// As [`READ_FILE`], when it is started to take out the file that a file holds as the part. How many seconds it has to
 /// do it comes last.
 const TAKE_FILE: &str = "--take-file";
-/// What the process ends with when it takes no file out, having said why on its standard error.
+/// What the process ends with when it takes no file out, having written the id of why on its standard error.
 const REFUSED: i32 = 4;
 /// How long a file is read before it is given up.
 pub(super) const WITHIN: Duration = Duration::from_secs(30);
@@ -52,11 +55,11 @@ pub(super) enum Failure {
 }
 
 impl Failure {
-    pub(super) fn said(&self) -> &'static str {
+    pub(super) fn said(&self) -> Cow<'static, str> {
         match self {
-            Failure::Crashed => "ファイルを開けませんでした。中身を読み取る処理が、途中で止まりました。",
-            Failure::TimedOut => "ファイルを開けませんでした。30 秒たっても中身を読み終わらないので、止めました。",
-            Failure::Stopped => "ファイルを読むのをやめました。",
+            Failure::Crashed => i18n::text("viewer-reader-stopped"),
+            Failure::TimedOut => i18n::text("viewer-timed-out"),
+            Failure::Stopped => i18n::text("viewer-given-up"),
         }
     }
 }
@@ -137,7 +140,7 @@ pub(super) fn read(
 /// Why a file was not taken out of the one that holds it.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Untaken {
-    /// As the process said, or what was to keep the file.
+    /// Why, in words: by what the process answered, or by what was to keep the file.
     Refused(String),
     Failed(Failure),
 }
@@ -155,7 +158,7 @@ pub(super) fn take<T: Send + 'static>(
     let ended = run(command, bytes, keep, within, stop).map_err(Untaken::Failed)?;
     match (ended.output, ended.status.code()) {
         (Some(Err(why)), _) => Err(Untaken::Refused(why)),
-        (_, Some(REFUSED)) => Err(Untaken::Refused(ended.reason)),
+        (_, Some(REFUSED)) => Err(Untaken::Refused(i18n::text(&ended.reason).into_owned())),
         (Some(Ok(kept)), Some(0)) => Ok(kept),
         _ => Err(Untaken::Failed(Failure::Crashed)),
     }

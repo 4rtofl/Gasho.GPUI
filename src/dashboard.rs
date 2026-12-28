@@ -6,6 +6,7 @@
 //! `components/memory-meters.tsx` and `lib/token-days.ts` work it out: the sessions by state, the instructions sent
 //! and the tokens used in the last 24 hours, the latest operations and the memory of each working server.
 
+use crate::digits::grouped;
 use crate::state::{CODEX, MachineHookEvent, MachineInfo, MachineMemory, SessionInfo, SessionStatus, TokenUsage};
 use crate::worktree::{basename, shown_status};
 
@@ -314,19 +315,6 @@ pub fn compact(n: u64) -> String {
     } else {
         format!("{whole}.{fraction}{}", UNITS[at].1)
     }
-}
-
-/// 1847 → "1,847".
-pub fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// A share in percent with one decimal; one too small for that is not shown as 0.

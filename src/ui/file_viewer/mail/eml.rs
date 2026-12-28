@@ -15,7 +15,7 @@ use super::{Attachment, BROKEN, Mail, NO_CONTENTS, SEALED, Untold, here, html_te
 pub(super) fn read(bytes: &[u8]) -> Result<Mail, &'static str> {
     let message = parsed(bytes)?;
     let untold = untold(&message);
-    let attachments = attachments(&message).enumerate().map(|(at, part)| {
+    let attachments = attachments(&message).map(|part| {
         let again = headers_again(&part, untold);
         let name = match &again {
             Some(again) => again.attachment_name(),
@@ -25,9 +25,9 @@ pub(super) fn read(bytes: &[u8]) -> Result<Mail, &'static str> {
             Some(mail) => {
                 let again = headers_again(&mail.root_part(), untold);
                 let subject = again.as_ref().map_or(mail.subject(), |again| again.subject());
-                Attachment::mail(at, name.or(subject).unwrap_or_default(), ".eml", part.decoded_len())
+                Attachment::mail(name.or(subject).unwrap_or_default(), ".eml", part.decoded_len())
             }
-            None => Attachment::new(at, name.unwrap_or_default(), extension(&part), part.decoded_len()),
+            None => Attachment::new(name.unwrap_or_default(), extension(&part), part.decoded_len()),
         }
     });
     let again = headers_again(&message.root_part(), untold);

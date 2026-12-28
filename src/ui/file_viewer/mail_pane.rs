@@ -10,6 +10,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gasho_gpui::file_text::format_bytes;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_attached_image;
 use gpui::{AnyElement, App, Context, FontWeight, Keystroke, ScrollHandle, SharedString, Window, div, prelude::*, px};
 
@@ -27,7 +28,7 @@ use super::formats::Format;
 use super::inner::InnerFile;
 use super::mail::{Attachment, Mail};
 use super::text::{TextPane, scroll_by};
-use super::{FileViewer, SAVING_ANOTHER, Stage};
+use super::{FileViewer, Stage};
 
 /// How high the row of an attachment is, as that of a file in an archive.
 const ROW_HEIGHT: f32 = 37.;
@@ -56,6 +57,15 @@ pub(super) struct MailPane {
 impl MailPane {
     pub(super) fn new(format: &'static Format, bytes: Arc<Vec<u8>>, mut mail: Mail, cx: &App) -> Self {
         let body = std::mem::take(&mut mail.body);
+        for (at, file) in mail.attachments.iter_mut().enumerate() {
+            if file.unnamed {
+                let extension = std::mem::take(&mut file.name);
+                file.name = i18n::text_with(
+                    "viewer-mail-unnamed",
+                    [("number", i18n::plain(at + 1)), ("extension", extension.into())],
+                );
+            }
+        }
         let scroll = ScrollHandle::new();
         Self {
             format,
@@ -79,7 +89,7 @@ impl MailPane {
     /// How many files are attached to it, if any is.
     pub(super) fn facts(&self) -> Option<String> {
         let attachments = self.mail.attachments.len();
-        (attachments > 0).then(|| format!("添付 {attachments} 件"))
+        (attachments > 0).then(|| i18n::text_with("viewer-mail-facts", [("count", i18n::plain(attachments))]))
     }
 
     /// The control the attachment opened last was opened by, which has the keys again as it closes.
@@ -104,7 +114,8 @@ impl MailPane {
             )
             .focused_from(move |window, cx| row_of(&view.read(cx).detail_ref()?.viewer_stops.focused_id(window)?))
         });
-        let note = self.mail.note.clone().map(|note| {
+        let note = self.mail.note.as_ref().map(|note| {
+            let note = SharedString::from(i18n::text(note));
             let selector = format!("file-viewer-mail-note {note}");
             div()
                 .debug_selector(move || selector)
@@ -134,15 +145,15 @@ impl MailPane {
     fn heading(&self) -> impl IntoElement + use<> {
         let mail = &self.mail;
         let subject = match mail.subject.as_str() {
-            "" => "（件名なし）".to_owned(),
+            "" => i18n::text("viewer-mail-no-subject").into_owned(),
             subject => subject.to_owned(),
         };
         let selector = format!("file-viewer-mail-subject {subject}");
         let lines = [
-            ("差出人", &mail.from),
-            ("宛先", &mail.to),
-            ("Cc", &mail.cc),
-            ("日時", &mail.date),
+            (i18n::text("viewer-mail-from"), &mail.from),
+            (i18n::text("viewer-mail-to"), &mail.to),
+            (i18n::text("viewer-mail-cc"), &mail.cc),
+            (i18n::text("viewer-mail-date"), &mail.date),
         ];
         div()
             .px_4()
@@ -172,7 +183,13 @@ impl MailPane {
                             .flex()
                             .gap_3()
                             .tw_text_sm()
-                            .child(div().flex_none().w(px(48.)).text_color(MUTED_FG()).child(label))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .w(px(48.))
+                                    .text_color(MUTED_FG())
+                                    .child(SharedString::from(label)),
+                            )
                             .child(div().flex_1().min_w_0().child(said.clone()))
                     }),
             )
@@ -202,16 +219,16 @@ impl MailPane {
         let save = panel_button(("file-viewer-attachment-save", at), saving.is_none())
             .debug_selector(move || format!("file-viewer-attachment-save {saved}"))
             .tooltip(tooltip::text_on_viewer(if saving.is_some() && !saving_it {
-                SAVING_ANOTHER
+                i18n::text("viewer-save-tip-busy")
             } else {
-                "この端末に保存する"
+                i18n::text("viewer-save-tip")
             }))
             .child(if saving_it {
                 div()
                     .debug_selector(move || format!("file-viewer-attachment-saving {at}"))
-                    .child("保存中…")
+                    .child(SharedString::from(i18n::text("viewer-saving")))
             } else {
-                div().child("保存")
+                div().child(SharedString::from(i18n::text("viewer-save")))
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 // Its row would open it, also while another file is saved.
