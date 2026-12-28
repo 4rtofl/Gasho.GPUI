@@ -991,8 +991,10 @@ mod window_tests {
         root.update(cx, |root, _| root.home_scroll.set_offset(point(px(0.), px(-24.))));
         redraw(&root, cx);
         let launch = laid(cx, "home-launch");
-        let at = point(launch.center().x, px(HEIGHT - 4.));
+        // Its right is under the window's buttons.
+        let at = point(launch.left() + px(8.), px(HEIGHT - 4.));
         assert!(launch.contains(&at), "{launch:?} at the top");
+        assert!(at.x < laid(cx, "window-controls").left());
         assert!(!told::at(cx, at));
         cx.simulate_click(at, Modifiers::none());
         root.update(cx, |root, _| {
