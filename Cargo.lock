@@ -2303,6 +2303,7 @@ dependencies = [
  "docxide-pdf",
  "egpui",
  "embed-resource",
+ "encoding_rs",
  "flate2",
  "fontdb 0.23.0",
  "futures",

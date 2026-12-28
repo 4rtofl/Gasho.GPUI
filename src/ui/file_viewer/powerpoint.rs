@@ -16,6 +16,7 @@ mod diagrams;
 mod drawings;
 mod equations;
 mod letters;
+mod metafiles;
 mod numbers;
 mod objects;
 mod paints;
@@ -120,7 +121,8 @@ fn pdf_in(bytes: Vec<u8>, machine: impl FnOnce() -> office::Fonts) -> Result<Vec
     if deck.slides().next().is_none() {
         return Err(EMPTY.into());
     }
-    drawn(deck, &pictures, &texts, &fonts(&package.parts, &machine())).map_err(|_| BROKEN.into())
+    let fonts = fonts(&package.parts, &pictures, &machine());
+    drawn(deck, &pictures, &texts, &fonts).map_err(|_| BROKEN.into())
 }
 
 /// Leaves nothing in the comments of `package`, which are not drawn. rpptx opens no file with one whose time is told
@@ -157,7 +159,7 @@ fn drawn(
         .collect();
     let drawn = |deck: &Presentation, fonts: &[(&str, &[u8])]| -> rpptx::Result<Vec<u8>> {
         let (input, mut layout) = deck.render_deterministic_with_fonts(fonts)?;
-        pictures.put_back(&mut layout);
+        pictures.put_back(&mut layout, fonts);
         put_right(&input.slides, &mut layout, texts);
         Ok(oxml_pdf::render_to_pdf_checked(&layout)?)
     };
@@ -223,10 +225,16 @@ pub(super) fn pdf_of_deck(deck: &ppt::Deck) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The fonts to draw a pptx of `parts` in, each with a name it is asked for by: those of `machine` that it names, those
-/// that have what the app's own does not, and the app's own, for the Japanese whose font the machine does not have.
-fn fonts(parts: &HashMap<String, Arc<Vec<u8>>>, machine: &office::Fonts) -> Vec<(String, Vec<u8>)> {
+/// The fonts to draw a pptx of `parts` and `pictures` in, each with a name it is asked for by: those of `machine` that it
+/// names, those that have what the app's own does not, and the app's own, for the Japanese whose font the machine does not
+/// have.
+fn fonts(
+    parts: &HashMap<String, Arc<Vec<u8>>>,
+    pictures: &Pictures,
+    machine: &office::Fonts,
+) -> Vec<(String, Vec<u8>)> {
     let mut named = Named::by(parts);
+    pictures.said(&mut named.fonts, &mut named.characters);
 
     // What the app's own font does not have is drawn in the one of this machine's for East Asia that has the most of it,
     // and what that does not have either in the one that has the most of that.

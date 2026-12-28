@@ -452,6 +452,11 @@ fn a_spoiled_emf_or_wmf_is_no_more_than_not_drawn() {
 fn a_picture_that_nothing_here_reads_does_not_go_without_a_mark() {
     let wmf = [&[0xD7, 0xCD, 0xC6, 0x9A][..], &[0; 60]].concat();
     assert_ne!(drawn_of_picture(wmf), [255; 3]);
+
+    // One told for GDI+ alone, and one with nothing in it.
+    let of_gdi_plus = emf(&[(70, [bytes(&[4]), b"EMF+".to_vec()].concat())]);
+    assert_ne!(drawn_of_picture(of_gdi_plus), [255; 3]);
+    assert_eq!(drawn_of_picture(emf(&[])), [255; 3]);
 }
 
 #[test]

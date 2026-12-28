@@ -5,7 +5,8 @@
 //! The pictures of a pptx, kept from rpptx until it has laid out where they are (`powerpoint.rs`). On the way it
 //! draws each one at its full size, over again for each slide it is on, which takes minutes for a deck of photographs;
 //! and it leaves those its PDF cannot have out of it, without a word: a GIF, or a JPEG in greys, say. It shows each in
-//! the colors of its file, whatever PowerPoint has done to them, and opens no file with many small ones side by side.
+//! the colors of its file, whatever PowerPoint has done to them, and opens no file with many small ones side by side. Those
+//! that tell what to draw are drawn here (`metafiles.rs`).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Cursor;
@@ -22,6 +23,7 @@ use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
 
 use super::colors::Colors;
+use super::metafiles::{self, Letters};
 use super::xml::{Edits, IMAGE, R, SLIDES, at, called, child, edit, is, number, parts_of, prefix, text};
 
 /// The most pixels of a picture in the PDF: a larger one is made smaller.
@@ -31,6 +33,8 @@ const MOST_PIXELS_KEPT: u64 = 8 * MOST_PIXELS;
 /// From how many pixels on a picture that cannot be seen through goes in the PDF as a JPEG: from fewer where there are so
 /// many that they do not all have the room for that.
 const JPEG_FROM: u64 = 1024 * 1024;
+/// The most points in the PDF of all that is drawn of those that tell what to draw.
+const MOST_POINTS: usize = 2_000_000;
 
 /// The largest number that rpptx reads.
 const MOST_SCALE: f64 = i32::MAX as f64;
@@ -193,21 +197,56 @@ impl Pictures {
         Some(pixel)
     }
 
-    /// Puts them where `layout` has what was in their place.
-    pub(super) fn put_back(&self, layout: &mut LayoutResult) {
+    /// Adds the fonts that the text in them is in to `fonts`, and what it is written with to `characters`.
+    pub(super) fn said(&self, fonts: &mut BTreeSet<String>, characters: &mut BTreeSet<char>) {
+        for picture in self.0.values().filter(|its| its.tells_what_to_draw()) {
+            metafiles::said(&picture.file, fonts, characters);
+        }
+    }
+
+    /// Puts them where `layout` has what was in their place, with the text in them in `fonts`.
+    pub(super) fn put_back(&self, layout: &mut LayoutResult, fonts: &[(&str, &[u8])]) {
+        // Each with how large it is, in points, and on how many places.
         let mut drawn = BTreeMap::new();
         for page in &layout.pages {
-            walk(&page.elements, &mut |element, _| {
-                if let PositionedElement::Image { data, .. } = element
+            walk(&page.elements, &mut |element, way| {
+                if let PositionedElement::Image { rect, data, .. } = element
                     && let Some((pixel, picture)) = self.0.get_key_value(&data[..])
                 {
-                    drawn.insert(pixel, picture);
+                    let scale = (way.a * way.d - way.b * way.c).abs().sqrt();
+                    let size = rect.width.max(rect.height) * scale;
+                    let (_, _, places) = drawn.entry(&pixel[..]).or_insert((picture, size, 0_usize));
+                    *places += 1;
                 }
             });
         }
-        let kept = drawn.values().map(|picture| picture.pixels_kept()).collect();
+        let kept = drawn.values().map(|(picture, ..)| picture.pixels_kept()).collect();
         let most = most_each(kept, MOST_PIXELS_KEPT).min(MOST_PIXELS);
-        let waiting = Mutex::new(drawn.into_values());
+
+        let first = layout.fonts.iter().map(|font| font.id.0 + 1).max().unwrap_or(0);
+        let mut letters = None;
+        let mut points = 0;
+        let mut told = HashMap::new();
+        for (pixel, (picture, size, places)) in &drawn {
+            if !picture.tells_what_to_draw() {
+                continue;
+            }
+            let Some(letters) = letters.get_or_insert_with(|| Letters::of(fonts, first)) else {
+                break;
+            };
+            if let Some(its) = picture.told(*size, letters, most)
+                && points + its.points * places <= MOST_POINTS
+            {
+                points += its.points * places;
+                told.insert(*pixel, its);
+            }
+        }
+        layout
+            .fonts
+            .extend(letters.flatten().into_iter().flat_map(Letters::used));
+
+        drawn.retain(|pixel, _| !told.contains_key(pixel));
+        let waiting = Mutex::new(drawn.into_values().map(|(picture, ..)| picture));
         // One that takes much memory at a time.
         let large = Mutex::new(());
         thread::scope(|scope| {
@@ -225,21 +264,22 @@ impl Pictures {
             }
         });
         for page in &mut layout.pages {
-            self.put_back_among(&mut Arc::make_mut(page).elements);
+            self.put_back_among(&mut Arc::make_mut(page).elements, &told);
         }
     }
 
-    fn put_back_among(&self, elements: &mut [PositionedElement]) {
+    fn put_back_among(&self, elements: &mut [PositionedElement], told: &HashMap<&[u8], metafiles::Drawn>) {
         for element in elements {
             match element {
-                PositionedElement::Group(group) => self.put_back_among(&mut group.children),
-                PositionedElement::MarkedContent { children, .. } => self.put_back_among(children),
+                PositionedElement::Group(group) => self.put_back_among(&mut group.children, told),
+                PositionedElement::MarkedContent { children, .. } => self.put_back_among(children, told),
                 PositionedElement::Image { rect, data, .. } => {
                     let Some(picture) = self.0.get(&data[..]) else {
                         continue;
                     };
-                    match picture.drawable.get() {
-                        Some(Some(file)) => *data = file.clone(),
+                    match (told.get(&data[..]), picture.drawable.get()) {
+                        (Some(its), _) => *element = its.placed(*rect),
+                        (_, Some(Some(file))) => *data = file.clone(),
                         _ => *element = crossed_out(*rect),
                     }
                 }
@@ -257,6 +297,22 @@ impl Picture {
             changes,
             drawable,
         }
+    }
+
+    /// Whether it is no picture of pixels, but one that `metafiles.rs` draws.
+    fn tells_what_to_draw(&self) -> bool {
+        self.changes.tile.is_none() && metafiles::is_one(&self.file)
+    }
+
+    /// What is drawn of it where it is `size` points large, with the text in `letters`, and with no more pixels than `most`
+    /// in a picture in it.
+    fn told(&self, size: f64, letters: &mut Letters, most: u64) -> Option<metafiles::Drawn> {
+        let change = |color| self.changes.on(color);
+        let kept = |picture| {
+            let (picture, goes_as_jpeg) = made_smaller(self.changes.of(picture), most);
+            in_file(&picture, goes_as_jpeg)
+        };
+        metafiles::drawn(&self.file, size, letters, &change, &kept)
     }
 
     /// How many of its pixels are kept as the PDF is written, were it to go in it as large as it is.
@@ -300,46 +356,62 @@ impl Picture {
         if let Some(tile) = self.changes.tile {
             picture = tile.of(&picture);
         }
-        if !self.changes.colors.is_empty() {
-            let mut its = picture.into_rgba8();
-            for pixel in its.pixels_mut() {
-                pixel.0 = self
-                    .changes
-                    .colors
-                    .iter()
-                    .fold(pixel.0, |pixel, change| change.on(pixel));
-            }
-            picture = its.into();
-        }
-
-        let mut picture: DynamicImage = if picture.color().has_alpha() {
-            let picture = picture.into_rgba8();
-            if picture.pixels().all(|pixel| pixel[3] == u8::MAX) {
-                DynamicImage::from(picture).into_rgb8().into()
-            } else {
-                picture.into()
-            }
-        } else {
-            picture.into_rgb8().into()
-        };
-        let is_clear = picture.color().has_alpha();
-        let pixels = of((picture.width(), picture.height()));
-        let goes_as_jpeg = !is_clear && pixels >= JPEG_FROM.min(most);
-        let room = if goes_as_jpeg { MOST_PIXELS } else { most };
-        if pixels > room {
-            let scale = (room as f64 / pixels as f64).sqrt();
-            let [width, height] = [picture.width(), picture.height()].map(|side| (f64::from(side) * scale) as u32);
-            picture = picture.thumbnail_exact(width.max(1), height.max(1));
-        }
+        let (picture, goes_as_jpeg) = made_smaller(self.changes.of(picture), most);
         drop(held);
+        in_file(&picture, goes_as_jpeg)
+    }
+}
 
-        let jpeg = goes_as_jpeg.then(|| {
-            let mut file = Vec::new();
-            let made = picture.write_with_encoder(JpegEncoder::new_with_quality(&mut file, 95));
-            made.is_ok().then_some(file)
-        });
-        // A JPEG cannot be as long as any picture.
-        jpeg.flatten().or_else(|| written(&picture, ImageFormat::Png))
+/// `picture` with no more pixels than the PDF has room for, `most` but in a JPEG, and whether it goes there as one.
+fn made_smaller(picture: DynamicImage, most: u64) -> (DynamicImage, bool) {
+    let mut picture: DynamicImage = if picture.color().has_alpha() {
+        let picture = picture.into_rgba8();
+        if picture.pixels().all(|pixel| pixel[3] == u8::MAX) {
+            DynamicImage::from(picture).into_rgb8().into()
+        } else {
+            picture.into()
+        }
+    } else {
+        picture.into_rgb8().into()
+    };
+    let is_clear = picture.color().has_alpha();
+    let pixels = of((picture.width(), picture.height()));
+    let goes_as_jpeg = !is_clear && pixels >= JPEG_FROM.min(most);
+    let room = if goes_as_jpeg { MOST_PIXELS } else { most };
+    if pixels > room {
+        let scale = (room as f64 / pixels as f64).sqrt();
+        let [width, height] = [picture.width(), picture.height()].map(|side| (f64::from(side) * scale) as u32);
+        picture = picture.thumbnail_exact(width.max(1), height.max(1));
+    }
+    (picture, goes_as_jpeg)
+}
+
+/// The file of `picture` that goes in the PDF.
+fn in_file(picture: &DynamicImage, goes_as_jpeg: bool) -> Option<Vec<u8>> {
+    let jpeg = goes_as_jpeg.then(|| {
+        let mut file = Vec::new();
+        let made = picture.write_with_encoder(JpegEncoder::new_with_quality(&mut file, 95));
+        made.is_ok().then_some(file)
+    });
+    // A JPEG cannot be as long as any picture.
+    jpeg.flatten().or_else(|| written(picture, ImageFormat::Png))
+}
+
+impl Changes {
+    /// `picture` with its colors changed.
+    fn of(&self, picture: DynamicImage) -> DynamicImage {
+        if self.colors.is_empty() {
+            return picture;
+        }
+        let mut its = picture.into_rgba8();
+        for pixel in its.pixels_mut() {
+            pixel.0 = self.on(pixel.0);
+        }
+        its.into()
+    }
+
+    fn on(&self, color: [u8; 4]) -> [u8; 4] {
+        self.colors.iter().fold(color, |color, change| change.on(color))
     }
 }
 
@@ -600,7 +672,7 @@ fn goes_as_it_is(file: &[u8]) -> bool {
     false
 }
 
-/// What is in the place of a picture that nothing here reads, as a WMF: its frame, crossed out.
+/// What is in the place of a picture that nothing here reads, as an SVG: its frame, crossed out.
 fn crossed_out(place: Rect) -> PositionedElement {
     let [left, right] = [place.x, place.x + place.width];
     let [top, bottom] = [place.y, place.y + place.height];

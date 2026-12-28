@@ -349,7 +349,7 @@ impl Paints {
     }
 }
 
-fn group(transform: Transform, clip: Option<Path>, children: Vec<PositionedElement>) -> PositionedElement {
+pub(super) fn group(transform: Transform, clip: Option<Path>, children: Vec<PositionedElement>) -> PositionedElement {
     PositionedElement::Group(GroupElement {
         transform,
         clip,
@@ -417,10 +417,15 @@ fn is_whole(elements: &[PositionedElement]) -> bool {
     let mut many = 0;
     let mut whole = 0;
     oxml_layout::walk(elements, &mut |its, _| {
-        if let PositionedElement::Image { data, .. } = its {
-            many += 1;
-            // A JPEG, or a PNG that tells of three colors alone.
-            whole += usize::from(data.starts_with(&[0xFF, 0xD8]) || data.get(25) == Some(&2));
+        match its {
+            PositionedElement::Image { data, .. } => {
+                many += 1;
+                // A JPEG, or a PNG that tells of three colors alone.
+                whole += usize::from(data.starts_with(&[0xFF, 0xD8]) || data.get(25) == Some(&2));
+            }
+            // Of one that tells what to draw.
+            PositionedElement::Text(_) => many += 1,
+            _ => {}
         }
     });
     many > 0 && whole == many
