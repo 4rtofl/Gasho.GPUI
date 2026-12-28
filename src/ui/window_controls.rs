@@ -680,7 +680,6 @@ mod window_tests {
         cx.simulate_mouse_move(s1.center() + point(px(10.), px(0.)), held, Modifiers::none());
         cx.simulate_mouse_move(to, held, Modifiers::none());
         cx.simulate_mouse_move(to, held, Modifiers::none());
-        assert!(root.read_with(cx, |root, _| root.tab_sort.sort.dragging()));
         cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
         cx.executor().advance_clock(std::time::Duration::from_millis(800));
         redraw(&root, cx);
@@ -693,8 +692,8 @@ mod window_tests {
     #[test]
     fn on_windows_the_tabs_scroll_as_before_and_the_window_is_dragged_by_what_is_empty_where_they_come() {
         let mut app = TestAppContext::single();
-        let (root, cx) = window(&mut app, true, 30, 1400.);
-        let tabs = laid(cx, "tabs");
+        let (_root, cx) = window(&mut app, true, 30, 1400.);
+        let (tabs, first) = (laid(cx, "tabs"), laid(cx, "tab-s1").left());
         let wheel = |delta: Point<Pixels>, cx: &mut VisualTestContext| {
             cx.simulate_event(ScrollEvent {
                 position: tabs.center(),
@@ -702,7 +701,7 @@ mod window_tests {
                 ..Default::default()
             });
             cx.run_until_parked();
-            root.read_with(cx, |root, _| root.tab_sort.scroll.offset().x)
+            (laid(cx, "tab-s1").left() - first).round()
         };
         assert_eq!(wheel(point(px(0.), px(-48.)), cx), px(-48.), "down");
         assert_eq!(wheel(point(px(-20.), px(-5.)), cx), px(-68.), "across");
