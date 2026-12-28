@@ -8,8 +8,8 @@
 //! shows the sections of the one picked. On a narrow one the page lists them first, with 「戻る」 over them, and a
 //! category's sections go back to the list with 「設定」. The sections are those of the page of them all, always open.
 
-use crate::ui::theme::NEUTRAL_300;
 use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, NEUTRAL_300};
 use crate::ui::touch::ScrollsDown as _;
 use egpui::{SidebarLook, SidebarRow};
 use gasho_gpui::config;
@@ -25,8 +25,8 @@ use super::super::search_bar::{SearchBar, search_bar};
 use super::super::sidebar::{button_row, item_row, slot};
 use super::super::tab_stops::{BUTTON_KEYS, act, pressable};
 use super::super::theme::{
-    EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600, SECONDARY, SKY_600,
-    SUBTLE_FG, SURFACE_RAISED, TwText, VIOLET_600,
+    EMERALD_700, FOREGROUND, INDIGO_600, MUTED_FG, MUTED_ON_GRAY, ORANGE_700, RADIUS_MD, RADIUS_XL, ROSE_600,
+    SECONDARY, SKY_600, SUBTLE_FG, SUBTLE_ON_GRAY, TwText, VIOLET_600,
 };
 use super::super::{HEADING_NEW, HEADING_TITLE, Live, Root, Route, SETTINGS_QUERY, headings};
 use super::super::{touch, trial};
@@ -91,7 +91,9 @@ impl Category {
             }
             // Found by the plugins' names and their settings' too (`Row::words`).
             Self::Plugins => "プラグインの設定",
-            Self::Orchestration => "司令塔 役割を受け持つモデル 候補 Effort 役割を足す モデルの特徴 初期設定に戻す",
+            Self::Orchestration => {
+                "司令塔 役割を受け持つモデル 候補 Effort 役割を足す 利用枠が少ないとき 上限 モデルの特徴 初期設定に戻す"
+            }
             Self::About => "バージョン gasho-hub gasho-daemon gasho-gpui プラグインの API コピー 更新",
         }
     }
@@ -612,7 +614,7 @@ fn list_row(row: &Row, page: &Page, cx: &Context<Root>) -> AnyElement {
         .py(px(6.))
         .rounded(px(RADIUS_XL))
         .cursor_pointer()
-        .hover_now(|b| b.bg(SURFACE_RAISED()))
+        .hover_now(|b| b.bg(HIGHLIGHT()))
         .child(tile(row, 32., 18.))
         .child(
             div()
@@ -623,7 +625,7 @@ fn list_row(row: &Row, page: &Page, cx: &Context<Root>) -> AnyElement {
                     div()
                         .truncate()
                         .tw_text_xs()
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(row.value.clone()),
                 ),
         )
@@ -751,7 +753,7 @@ pub(super) fn render_sidebar_list(page: &Page, look: &SidebarLook, cx: &Context<
                                 .truncate()
                                 .text_size(px(11.))
                                 .line_height(px(16.))
-                                .text_color(SUBTLE_FG())
+                                .text_color(SUBTLE_ON_GRAY())
                                 .child(row.value.clone()),
                         ),
                 )

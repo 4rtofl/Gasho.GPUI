@@ -26,6 +26,9 @@ use super::{
 };
 use crate::ui::REACTION_NAME;
 
+/// The ground of an emoji picked, or under the pointer.
+const CELL_LIT: Shade = Shade::new(0x1b1b1b, 0xf2f2f2);
+
 pub struct ReactionDialog {
     /// The Reaction whose name and emoji change; none while one is made.
     pub editing: Option<String>,
@@ -181,7 +184,7 @@ pub(super) fn render(
         .bg(SECONDARY())
         .text_size(px(if emoji { 22. } else { 16. }))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .child(glyph);
     let server_focus = focus.get(&Control::ReactionServer).filter(|_| d.picks_server(live));
     let server = server_focus.map(|focus| {
@@ -241,10 +244,10 @@ pub(super) fn render(
             .rounded(px(10.))
             .cursor_pointer()
             .when(on, |b| {
-                b.bg(rgb(0x1b1b1b)).border_1().border_color(alpha(FOREGROUND(), 0x38))
+                b.bg(rgb(CELL_LIT)).border_1().border_color(alpha(FOREGROUND(), 0x38))
             })
             .when(!on, |b| b.border_1().border_color(gpui::transparent_black()))
-            .hover_now(|b| b.bg(rgb(0x1b1b1b)))
+            .hover_now(|b| b.bg(rgb(CELL_LIT)))
             .tooltip(super::super::tooltip::text(label));
         emojis.option(i, cell).focus_ring(emojis.focus(i)).inset()
     };

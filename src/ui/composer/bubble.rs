@@ -87,11 +87,11 @@ impl Source {
     /// Its mark, the mark's selector and its color.
     fn mark(self) -> (&'static str, &'static str, Rgba) {
         match self {
-            Self::Failed => ("circle-alert", "bubble-failed", rgb(RED_400)),
-            Self::Unsent => ("circle-alert", "bubble-unsent", rgb(AMBER_400)),
-            Self::State(State::Unanswerable) => ("circle-alert", "bubble-state", rgb(AMBER_400)),
-            Self::Notice => ("info", "bubble-notice", MUTED_FG()),
-            Self::State(_) => ("info", "bubble-state", MUTED_FG()),
+            Self::Failed => ("circle-alert", "bubble-failed", RED_400.on_dark()),
+            Self::Unsent => ("circle-alert", "bubble-unsent", AMBER_400.on_dark()),
+            Self::State(State::Unanswerable) => ("circle-alert", "bubble-state", AMBER_400.on_dark()),
+            Self::Notice => ("info", "bubble-notice", MUTED_ON_DARK()),
+            Self::State(_) => ("info", "bubble-state", MUTED_ON_DARK()),
         }
     }
 }
@@ -256,7 +256,7 @@ fn face(said: Said, shown: bool, mut button: impl FnMut(Press, Hovered<Stateful<
             .border_color(rgba(0xffffff26))
             .whitespace_nowrap()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(FOREGROUND())
+            .text_color(FOREGROUND_ON_DARK())
             .child(label)
             .hover_now(move |b| if enabled { b.bg(rgba(0xffffff14)) } else { b })
             .when(enabled, |b| b.cursor_pointer())
@@ -274,7 +274,7 @@ fn face(said: Said, shown: bool, mut button: impl FnMut(Press, Hovered<Stateful<
         .justify_center()
         .rounded(px(RADIUS_SM))
         .cursor_pointer()
-        .child(icon("x", 14., MUTED_FG()))
+        .child(icon("x", 14., MUTED_ON_DARK()))
         .hover_now(|b| b.bg(rgba(0xffffff14)));
     let close = pressed(Press::Close(source), close, true);
     let arrow = Rc::new(Cell::new(Arrow {
