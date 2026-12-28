@@ -42,7 +42,7 @@ const PADDING: f32 = 16.;
 /// The field of the specimen's text. The Viewer keeps it beside the pane, for the window to leave the keys to it.
 pub(super) fn field(cx: &mut App) -> Entity<TextInput> {
     cx.new(|cx| {
-        TextInput::new(false, "", "見本にする文を入力", cx)
+        TextInput::new(false, "", i18n::text("viewer-font-field"), cx)
             .field()
             .max_chars(MAX_TYPED)
             .pass_tab()
@@ -63,7 +63,7 @@ pub(super) struct FontPane {
     /// Set as the Viewer closes.
     stop: Arc<AtomicBool>,
     name: SharedString,
-    facts: [(&'static str, SharedString); 3],
+    facts: [(SharedString, SharedString); 3],
     /// What was read last, or why it was not.
     specimen: Result<Arc<Specimen>, SharedString>,
     field: Entity<TextInput>,
@@ -102,16 +102,17 @@ impl FontPane {
                 this.read(cx);
             }
         });
-        let said = |said: Option<String>| said.map_or("記載なし".into(), SharedString::from);
+        let said =
+            |said: Option<String>| said.map_or_else(|| i18n::text("viewer-font-not-said").into(), SharedString::from);
         Self {
             format,
             bytes,
             stop,
-            name: font.name.into(),
+            name: font.name().into(),
             facts: [
-                ("太さ", font.weight.into()),
-                ("作った人", said(font.maker)),
-                ("ライセンス", said(font.license)),
+                (i18n::text("viewer-font-weight").into(), font.weight().into()),
+                (i18n::text("viewer-font-maker").into(), said(font.maker())),
+                (i18n::text("viewer-font-license").into(), said(font.license)),
             ],
             specimen: Ok(Arc::new(font.specimen)),
             field,
@@ -147,7 +148,7 @@ impl FontPane {
             this.update(cx, |this, cx| {
                 this.specimen = match read {
                     Ok(Contents::Font(font)) => Ok(Arc::new(font.specimen)),
-                    Ok(Contents::Refused(why)) => Err(why.into()),
+                    Ok(Contents::Refused(why)) => Err(i18n::text(&why).into()),
                     Ok(_) => Err(i18n::text(NOT_SHOWN).into()),
                     Err(failure) => Err(failure.said().into()),
                 };
@@ -203,7 +204,7 @@ impl FontPane {
                     .flex()
                     .gap_2()
                     .tw_text_xs()
-                    .child(div().flex_none().w(px(72.)).text_color(MUTED_FG()).child(*label))
+                    .child(div().flex_none().w(px(72.)).text_color(MUTED_FG()).child(label.clone()))
                     .child(div().flex_1().min_w_0().child(said.clone()))
             }))
     }
@@ -225,7 +226,7 @@ impl FontPane {
             .flex()
             .flex_col()
             .gap_4()
-            .children(notes(specimen).into_iter().map(|said| note("font-note", said.into())))
+            .children(notes(specimen).into_iter().map(|said| note("font-note", said)))
             .children(SIZES.map(|size| {
                 div()
                     .flex()
@@ -319,20 +320,19 @@ impl Render for FontPane {
 }
 
 /// What the specimen does not show as the font has it.
-fn notes(specimen: &Specimen) -> Vec<String> {
+fn notes(specimen: &Specimen) -> Vec<SharedString> {
     let mut notes = Vec::new();
     if !specimen.absent.is_empty() {
-        notes.push(format!(
-            "{}は、このフォントに入っていません。",
-            specimen.absent.join("・")
-        ));
+        let kinds: Vec<_> = specimen.absent.iter().map(|kind| i18n::text(kind)).collect();
+        let kinds = kinds.join(&*i18n::text("viewer-font-separator"));
+        notes.push(i18n::text_with("viewer-font-absent", [("kinds", kinds.into())]).into());
     }
     let mut glyphs = specimen.lines.iter().flat_map(|line| &line.glyphs);
     if glyphs.any(|glyph| glyph.outline.is_none()) {
-        notes.push("□ は、このフォントに無い文字です。".into());
+        notes.push(i18n::text("viewer-font-missing").into());
     }
     if specimen.colored {
-        notes.push("色や画像で描く字は、正しく表示できません。".into());
+        notes.push(i18n::text("viewer-font-colored").into());
     }
     notes
 }

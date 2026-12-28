@@ -438,7 +438,8 @@ impl Root {
                 Stage::Said(i18n::text("viewer-not-text").into())
             }
             Ok((Contents::Unknown, _)) => Stage::Said(i18n::text(NOT_SHOWN).into()),
-            Ok((Contents::Refused(why), _)) | Err(why) => Stage::Said(why.into()),
+            Ok((Contents::Refused(why), _)) => Stage::Said(i18n::text(&why).into()),
+            Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
     }

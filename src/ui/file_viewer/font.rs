@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::ops::Range;
 
+use gasho_gpui::i18n;
 use harfrust::{Direction, Script, ShapeOptions, Shaper, ShaperData, UnicodeBuffer, script};
 use icu_segmenter::LineSegmenter;
 use icu_segmenter::options::LineBreakOptions;
@@ -29,10 +30,11 @@ use super::formats::Contents;
 #[cfg(test)]
 mod tests;
 
-const BROKEN: &str = "ファイルを開けませんでした。壊れているか、フォントのファイルではありません。";
-const ONLY_IMAGES: &str = "字の形が画像で入っているフォントは、表示できません。";
-const TOO_DETAILED: &str = "字の形が細かすぎるので、表示できません。";
-const TOO_LONG: &str = "字の形が細かいので、この長さの文は表示できません。文を短くすると表示できます。";
+/// The ids of why a font is not shown.
+const BROKEN: &str = "viewer-font-broken";
+const ONLY_IMAGES: &str = "viewer-font-only-images";
+const TOO_DETAILED: &str = "viewer-font-too-detailed";
+const TOO_LONG: &str = "viewer-font-text-too-long";
 
 /// The most lines and curves of a specimen, those of each character as many times as it is in it: they are drawn each
 /// time the window is.
@@ -44,6 +46,7 @@ const MAX_SAID: usize = 300;
 
 /// Characters of the specimen.
 struct Kind {
+    /// The id of what it is called.
     name: &'static str,
     /// Those shown of a font that has half of them.
     sample: &'static [&'static str],
@@ -52,10 +55,10 @@ struct Kind {
     holds: fn(char) -> bool,
 }
 
-const DIGITS: &str = "数字";
+const DIGITS: &str = "viewer-font-digits";
 const KINDS: [Kind; 4] = [
     Kind {
-        name: "英字",
+        name: "viewer-font-letters",
         sample: &["ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"],
         holds: |c| c.is_ascii_alphabetic(),
     },
@@ -65,13 +68,25 @@ const KINDS: [Kind; 4] = [
         holds: |c| c.is_ascii_digit(),
     },
     Kind {
-        name: "ひらがな",
-        sample: &["あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん"],
-        holds: |c| matches!(c, 'ぁ'..='ゖ'),
+        name: "viewer-font-hiragana",
+        // あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん
+        sample: &[
+            "\u{3042}\u{3044}\u{3046}\u{3048}\u{304a}\u{304b}\u{304d}\u{304f}\u{3051}\
+              \u{3053}\u{3055}\u{3057}\u{3059}\u{305b}\u{305d}\u{305f}\u{3061}\u{3064}\
+              \u{3066}\u{3068}\u{306a}\u{306b}\u{306c}\u{306d}\u{306e}\u{306f}\u{3072}\
+              \u{3075}\u{3078}\u{307b}\u{307e}\u{307f}\u{3080}\u{3081}\u{3082}\u{3084}\
+              \u{3086}\u{3088}\u{3089}\u{308a}\u{308b}\u{308c}\u{308d}\u{308f}\u{3092}\
+              \u{3093}",
+        ],
+        holds: |c| matches!(c, '\u{3041}'..='\u{3096}'),
     },
     Kind {
-        name: "漢字",
-        sample: &["春夏秋冬東西南北永国愛書体鷹鬱"],
+        name: "viewer-font-kanji",
+        // 春夏秋冬東西南北永国愛書体鷹鬱
+        sample: &[
+            "\u{6625}\u{590f}\u{79cb}\u{51ac}\u{6771}\u{897f}\u{5357}\u{5317}\u{6c38}\
+              \u{56fd}\u{611b}\u{66f8}\u{4f53}\u{9df9}\u{9b31}",
+        ],
         // Not U+F900 on, which other fonts have icons at, nor 々 and 〇, which fonts of kana alone have.
         holds: |c| matches!(c, '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{20000}'..='\u{3FFFF}'),
     },
@@ -88,12 +103,65 @@ const LOOKED_AT: usize = 5_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Font {
-    pub(super) name: String,
-    pub(super) weight: String,
-    /// `None` when the font does not say.
-    pub(super) maker: Option<String>,
+    /// In Japanese or, of a font that has none, in English.
+    name: Option<String>,
+    /// In English, when `name` is another.
+    english: Option<String>,
+    weight: Weight,
+    /// Who made it, at most two: none when the font does not say.
+    makers: Vec<String>,
     pub(super) license: Option<String>,
     pub(super) specimen: Specimen,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+enum Weight {
+    /// It can be given any between two, and is shown in the third.
+    Between([f32; 3]),
+    /// What the font calls it, and the number.
+    Of(Option<String>, f32),
+}
+
+/// What the window says of a font, in the language it is in.
+impl Font {
+    pub(super) fn name(&self) -> String {
+        match (&self.name, &self.english) {
+            (Some(name), Some(english)) => i18n::text_with(
+                "viewer-font-name",
+                [("name", name.as_str().into()), ("english", english.as_str().into())],
+            ),
+            (Some(name), None) => name.clone(),
+            (None, _) => i18n::text("viewer-font-no-name").into_owned(),
+        }
+    }
+
+    pub(super) fn weight(&self) -> String {
+        match &self.weight {
+            Weight::Between(weights) => {
+                let [min, max, shown] = weights.map(|weight| weight.to_string().into());
+                i18n::text_with("viewer-font-weights", [("min", min), ("max", max), ("shown", shown)])
+            }
+            Weight::Of(Some(style), weight) => i18n::text_with(
+                "viewer-font-style",
+                [("style", style.as_str().into()), ("weight", weight.to_string().into())],
+            ),
+            Weight::Of(None, weight) => weight.to_string(),
+        }
+    }
+
+    /// `None` when the font does not say.
+    pub(super) fn maker(&self) -> Option<String> {
+        match self.makers.as_slice() {
+            [designer, manufacturer] => Some(i18n::text_with(
+                "viewer-font-makers",
+                [
+                    ("designer", designer.as_str().into()),
+                    ("manufacturer", manufacturer.as_str().into()),
+                ],
+            )),
+            makers => makers.first().cloned(),
+        }
+    }
 }
 
 /// Lines of text set in the font, in its own units: `units` to the size it is drawn at, up from the baseline.
@@ -107,7 +175,7 @@ pub(super) struct Specimen {
     /// The outline of each glyph, once: nothing of a glyph of no shape, as a space.
     pub(super) outlines: Vec<Vec<Segment>>,
     pub(super) lines: Vec<Line>,
-    /// The kinds of characters it has none of.
+    /// The ids of the kinds of characters it has none of.
     pub(super) absent: Vec<String>,
     /// Whether some of its characters have colors or are images, which are not drawn.
     pub(super) colored: bool,
@@ -178,21 +246,21 @@ fn font(bytes: &[u8], typed: &str) -> Result<Font, &'static str> {
         return Err(if images { ONLY_IMAGES } else { BROKEN });
     }
     let names = [full_name(&font, in_japanese), full_name(&font, in_english)];
-    let name = match &names {
-        [Some(name), Some(english)] if name != english => format!("{name}（{english}）"),
-        [Some(name), _] | [None, Some(name)] => name.clone(),
-        [None, None] => "名前の記載なし".into(),
+    let (name, english) = match names.clone() {
+        [Some(name), english] => {
+            let english = english.filter(|english| *english != name);
+            (Some(name), english)
+        }
+        [None, english] => (english, None),
     };
     let mut makers: Vec<String> = [StringId::DESIGNER, StringId::MANUFACTURER]
         .into_iter()
         .filter_map(|id| says(&font, id))
         .collect();
     makers.dedup();
-    let maker = if makers.is_empty() {
-        says(&font, StringId::COPYRIGHT_NOTICE)
-    } else {
-        Some(makers.join("・"))
-    };
+    if makers.is_empty() {
+        makers.extend(says(&font, StringId::COPYRIGHT_NOTICE));
+    }
     let license = match (
         says(&font, StringId::LICENSE_DESCRIPTION),
         says(&font, StringId::LICENSE_URL),
@@ -202,8 +270,9 @@ fn font(bytes: &[u8], typed: &str) -> Result<Font, &'static str> {
     };
     Ok(Font {
         name,
+        english,
         weight: weight(&font),
-        maker,
+        makers,
         license,
         specimen: specimen(&font, &names, typed)?,
     })
@@ -246,18 +315,14 @@ fn tidy(text: &str) -> Option<String> {
     (!words.is_empty()).then(|| clip(&words.join(" "), MAX_SAID))
 }
 
-fn weight(font: &FontRef<'_>) -> String {
+fn weight(font: &FontRef<'_>) -> Weight {
     if let Some(axis) = font.axes().get_by_tag(Tag::new(b"wght")) {
-        let [min, max, shown] =
-            [axis.min_value(), axis.max_value(), axis.default_value()].map(|weight| (weight * 100.).round() / 100.);
-        return format!("{min}〜{max}（見本は {shown}）");
+        let weights = [axis.min_value(), axis.max_value(), axis.default_value()];
+        return Weight::Between(weights.map(|weight| (weight * 100.).round() / 100.));
     }
     let weight = font.attributes().weight.value();
     let style = says(font, StringId::TYPOGRAPHIC_SUBFAMILY_NAME).or_else(|| says(font, StringId::SUBFAMILY_NAME));
-    match style {
-        Some(style) => format!("{style}（{weight}）"),
-        None => weight.to_string(),
-    }
+    Weight::Of(style, weight)
 }
 
 /// `typed` in the font; without it, the first of `names` that the font has the characters of, and those of [`KINDS`].

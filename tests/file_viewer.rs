@@ -53,12 +53,17 @@ fn answers_a_font_in_each_format_and_the_text_typed_after_it_and_why_another_is_
             );
             assert!(read.status.success(), "{read:?}");
             let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
-            assert_eq!(answer["font"]["name"], "ガショー見本 Bold（Gasho Sample Bold）");
+            assert_eq!(answer["font"]["name"], "ガショー見本 Bold");
+            assert_eq!(answer["font"]["english"], "Gasho Sample Bold");
             assert_eq!(answer["font"]["specimen"]["lines"].as_array().unwrap().len(), lines);
         }
         let read = read(&["font", GIB, "0"], &file[..file.len() / 2]);
         assert!(read.status.success(), "{read:?}");
-        assert!(String::from_utf8(read.stdout).unwrap().starts_with(r#"{"refused":""#));
+        assert!(
+            String::from_utf8(read.stdout)
+                .unwrap()
+                .starts_with(r#"{"refused":"viewer-font-"#)
+        );
     }
 }
 

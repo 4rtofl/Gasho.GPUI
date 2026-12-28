@@ -17,7 +17,8 @@ use super::{MAX_BYTES, TOO_LARGE};
 pub(super) enum Contents {
     Text(String),
     Font(Box<Font>),
-    /// Why the file cannot be read: it is broken, or is of a kind that is not shown.
+    /// The id of why the file cannot be read ([`i18n::text`]): it is broken, or is of a kind that is not shown. The
+    /// process that reads it does not know the language the window is in.
     Refused(String),
     /// The bytes are not of the format.
     Unknown,

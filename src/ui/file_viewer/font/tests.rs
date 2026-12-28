@@ -86,9 +86,9 @@ fn a_ttf_an_otf_and_a_woff2_are_read_into_what_they_say_of_themselves_and_their_
     for (kind, file) in [("ttf", TTF), ("otf", OTF), ("woff2", WOFF2)] {
         let read = font(file, "AC");
         // Its name in Japanese is said twice, first for the Mac in Shift_JIS, which is not read.
-        assert_eq!(read.name, "ガショー見本 Bold（Gasho Sample Bold）", "{kind}");
-        assert_eq!(read.weight, "Bold（700）", "{kind}");
-        assert_eq!(read.maker.as_deref(), Some("見本の作者・4rtofl"), "{kind}");
+        assert_eq!(read.name(), "ガショー見本 Bold（Gasho Sample Bold）", "{kind}");
+        assert_eq!(read.weight(), "Bold（700）", "{kind}");
+        assert_eq!(read.maker().as_deref(), Some("見本の作者・4rtofl"), "{kind}");
         assert_eq!(
             read.license.as_deref(),
             Some("Mozilla Public License 2.0 https://mozilla.org/MPL/2.0/"),
@@ -115,22 +115,25 @@ fn the_specimen_is_the_fonts_name_letters_digits_hiragana_and_kanji() {
     // The name it has the characters of, 「Gasho Sample Bold」, and no kanji.
     assert_eq!(counts, [17, 26, 26, 10, 46]);
     assert!(specimen.lines.iter().all(|line| missing(line) == 0));
-    assert_eq!(specimen.absent, ["漢字"]);
+    assert_eq!(specimen.absent, ["viewer-font-kanji"]);
     assert!(!specimen.colored);
 }
 
 #[test]
 fn a_font_says_the_weights_it_can_be_given_and_nothing_of_what_it_does_not_say() {
     let read = font(SAME_NAME, "");
-    assert_eq!(read.name, "Gen Interface JP");
-    assert_eq!(read.weight, "100〜900（見本は 400）");
-    assert_eq!((read.maker, read.license), (None, None));
+    assert_eq!(read.name(), "Gen Interface JP");
+    assert_eq!(read.weight(), "100〜900（見本は 400）");
+    assert_eq!((read.maker(), read.license), (None, None));
     // Its name is not in it, nor are most of the letters: the two it has are shown.
     let lines: Vec<(usize, usize)> = (read.specimen.lines.iter())
         .map(|line| (line.glyphs.len(), missing(line)))
         .collect();
     assert_eq!(lines, [(2, 0)]);
-    assert_eq!(read.specimen.absent, ["数字", "ひらがな", "漢字"]);
+    assert_eq!(
+        read.specimen.absent,
+        ["viewer-font-digits", "viewer-font-hiragana", "viewer-font-kanji"]
+    );
 }
 
 #[test]
@@ -145,18 +148,26 @@ fn the_weights_a_font_can_be_given_are_said_in_short() {
         let fixed = ((weight * 65536.).round() as i32).to_be_bytes();
         bytes[axis + at..axis + at + 4].copy_from_slice(&fixed);
     }
-    assert_eq!(font(&bytes, "").weight, "0.48〜3.2（見本は 1）");
+    assert_eq!(font(&bytes, "").weight(), "0.48〜3.2（見本は 1）");
 }
 
 #[test]
 fn a_name_that_cannot_be_read_gives_way_to_the_same_in_another_code() {
-    assert_eq!(font(KANJI, "").name, "样本字体");
+    assert_eq!(font(KANJI, "").name(), "样本字体");
 }
 
 #[test]
 fn a_font_of_other_characters_shows_some_of_those() {
     let specimen = font(ICONS, "").specimen;
-    assert_eq!(specimen.absent, ["英字", "数字", "ひらがな", "漢字"]);
+    assert_eq!(
+        specimen.absent,
+        [
+            "viewer-font-letters",
+            "viewer-font-digits",
+            "viewer-font-hiragana",
+            "viewer-font-kanji"
+        ]
+    );
     assert_eq!(specimen.lines.len(), 1);
     assert_eq!((specimen.lines[0].glyphs.len(), missing(&specimen.lines[0])), (2, 0));
 }
@@ -164,7 +175,15 @@ fn a_font_of_other_characters_shows_some_of_those() {
 #[test]
 fn characters_of_no_shape_are_as_none() {
     let specimen = font(ICONS_BY_NAME, "").specimen;
-    assert_eq!(specimen.absent, ["英字", "数字", "ひらがな", "漢字"]);
+    assert_eq!(
+        specimen.absent,
+        [
+            "viewer-font-letters",
+            "viewer-font-digits",
+            "viewer-font-hiragana",
+            "viewer-font-kanji"
+        ]
+    );
     assert_eq!(specimen.lines.len(), 1);
     assert_eq!((specimen.lines[0].glyphs.len(), missing(&specimen.lines[0])), (2, 0));
     let typed = font(ICONS_BY_NAME, "a1").specimen;
@@ -174,7 +193,10 @@ fn characters_of_no_shape_are_as_none() {
 #[test]
 fn a_font_of_other_kanji_shows_those() {
     let specimen = font(KANJI, "").specimen;
-    assert_eq!(specimen.absent, ["英字", "数字", "ひらがな"]);
+    assert_eq!(
+        specimen.absent,
+        ["viewer-font-letters", "viewer-font-digits", "viewer-font-hiragana"]
+    );
     let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
     assert_eq!(counts, [2, 1], "its kanji, then its sign");
     assert!(specimen.lines.iter().all(|line| missing(line) == 0));
@@ -183,7 +205,10 @@ fn a_font_of_other_kanji_shows_those() {
 #[test]
 fn a_font_of_digits_and_symbols_shows_both() {
     let specimen = font(SYMBOLS, "").specimen;
-    assert_eq!(specimen.absent, ["英字", "ひらがな", "漢字"]);
+    assert_eq!(
+        specimen.absent,
+        ["viewer-font-letters", "viewer-font-hiragana", "viewer-font-kanji"]
+    );
     let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
     assert_eq!(counts, [10, 2]);
     assert!(specimen.lines.iter().all(|line| missing(line) == 0));
@@ -192,7 +217,10 @@ fn a_font_of_digits_and_symbols_shows_both() {
 #[test]
 fn a_font_of_icons_shows_some_whatever_letters_it_has() {
     let specimen = font(LETTERED_ICONS, "").specimen;
-    assert_eq!(specimen.absent, ["数字", "ひらがな", "漢字"]);
+    assert_eq!(
+        specimen.absent,
+        ["viewer-font-digits", "viewer-font-hiragana", "viewer-font-kanji"]
+    );
     let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
     assert_eq!(counts, [2, 3]);
 }
@@ -201,7 +229,11 @@ fn a_font_of_icons_shows_some_whatever_letters_it_has() {
 fn letters_alone_are_shown_of_a_font_that_has_no_other_kind() {
     for (kind, file) in [("icons in place of kanji", NERD), ("an old table", OLD)] {
         let specimen = font(file, "").specimen;
-        assert_eq!(specimen.absent, ["数字", "ひらがな", "漢字"], "{kind}");
+        assert_eq!(
+            specimen.absent,
+            ["viewer-font-digits", "viewer-font-hiragana", "viewer-font-kanji"],
+            "{kind}"
+        );
         let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
         assert_eq!(counts, [26, 26], "{kind}");
     }
@@ -212,7 +244,7 @@ fn a_font_of_another_script_shows_it_beside_the_few_letters_it_has() {
     let specimen = font(CYRILLIC, "").specimen;
     assert_eq!(
         specimen.absent,
-        ["数字", "ひらがな", "漢字"],
+        ["viewer-font-digits", "viewer-font-hiragana", "viewer-font-kanji"],
         "a zero alone is no kanji"
     );
     let counts: Vec<usize> = specimen.lines.iter().map(|line| line.glyphs.len()).collect();
@@ -259,7 +291,7 @@ fn a_text_of_too_many_lines_is_refused_until_it_is_shorter() {
 fn a_text_typed_is_set_in_the_font() {
     for (kind, file) in [("ttf", TTF), ("otf", OTF), ("woff2", WOFF2)] {
         let read = font(file, "BA B");
-        assert_eq!(read.name, "ガショー見本 Bold（Gasho Sample Bold）", "{kind}");
+        assert_eq!(read.name(), "ガショー見本 Bold（Gasho Sample Bold）", "{kind}");
         assert_eq!(read.specimen.lines.len(), 1, "{kind}");
         assert_eq!(read.specimen.absent, [""; 0], "{kind}");
         let line = &read.specimen.lines[0];

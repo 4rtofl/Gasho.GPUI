@@ -43,3 +43,36 @@ viewer-reader-stopped = ファイルを開けませんでした。中身を読�
 viewer-timed-out = ファイルを開けませんでした。30 秒たっても中身を読み終わらないので、止めました。
 # The Viewer was closed meanwhile.
 viewer-given-up = ファイルを読むのをやめました。
+
+## A font: what it says of itself, and its characters shown at several sizes
+
+# { $name }: in Japanese. { $english }: in English.
+viewer-font-name = { $name }（{ $english }）
+viewer-font-no-name = 名前の記載なし
+viewer-font-weight = 太さ
+# Of a font that can be given any weight between two. { $shown }: the one its characters are shown in.
+viewer-font-weights = { $min }〜{ $max }（見本は { $shown }）
+# { $style }: what the font calls it, such as Bold. { $weight }: a number, such as 700.
+viewer-font-style = { $style }（{ $weight }）
+viewer-font-maker = 作った人
+viewer-font-makers = { $designer }・{ $manufacturer }
+viewer-font-license = ライセンス
+# Of who made it, or its license, which the font does not say.
+viewer-font-not-said = 記載なし
+# In the empty field of the text it is shown with.
+viewer-font-field = 見本にする文を入力
+# { $kinds }: some of the four below, with the separator between them.
+viewer-font-absent = { $kinds }は、このフォントに入っていません。
+viewer-font-separator = ・
+# Of the alphabet, from A to Z.
+viewer-font-letters = 英字
+viewer-font-digits = 数字
+viewer-font-hiragana = ひらがな
+viewer-font-kanji = 漢字
+viewer-font-missing = □ は、このフォントに無い文字です。
+viewer-font-colored = 色や画像で描く字は、正しく表示できません。
+viewer-font-broken = ファイルを開けませんでした。壊れているか、フォントのファイルではありません。
+viewer-font-only-images = 字の形が画像で入っているフォントは、表示できません。
+viewer-font-too-detailed = 字の形が細かすぎるので、表示できません。
+# Of the text typed in the field.
+viewer-font-text-too-long = 字の形が細かいので、この長さの文は表示できません。文を短くすると表示できます。
