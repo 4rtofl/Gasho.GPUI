@@ -1995,16 +1995,24 @@ fn what_a_path_goes_around_twice_is_a_hole() {
 fn the_gaps_between_round_dots_are_seen() {
     // Dots of ten points from 100 on, each as far from the next one as it is long.
     let across = r#"<a:prstGeom prst="straightConnector1"><a:avLst/></a:prstGeom>"#;
-    let line = r#"<a:ln w="127000" cap="rnd"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill><a:prstDash val="sysDot"/></a:ln>"#;
-    let dotted = changed(&with_geometry(&format!("{across}{line}")), |package| {
-        put(package, "/ppt/slides/slide2.xml", r#"cy="3810000""#, r#"cy="0""#);
-    });
-    let [dot, gap, next] = colors(dotted, 1, [(120, 100), (130, 100), (140, 100)]);
-    assert!(
-        is_near(dot, [255, 0, 0]) && is_near(next, [255, 0, 0]),
-        "{dot:?} {next:?}"
-    );
-    assert_eq!(gap, [255; 3]);
+    for dashes in [
+        r#"<a:prstDash val="sysDot"/>"#,
+        // rpptx opens no file with either of these two told as 0.
+        r#"<a:custDash><a:ds d="0" sp="200000"/></a:custDash><a:miter lim="0"/>"#,
+    ] {
+        let line = format!(
+            r#"<a:ln w="127000" cap="rnd"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>{dashes}</a:ln>"#
+        );
+        let dotted = changed(&with_geometry(&format!("{across}{line}")), |package| {
+            put(package, "/ppt/slides/slide2.xml", r#"cy="3810000""#, r#"cy="0""#);
+        });
+        let [dot, gap, next] = colors(dotted, 1, [(120, 100), (130, 100), (140, 100)]);
+        assert!(
+            is_near(dot, [255, 0, 0]) && is_near(next, [255, 0, 0]),
+            "{dashes}: {dot:?} {next:?}"
+        );
+        assert_eq!(gap, [255; 3], "{dashes}");
+    }
 }
 
 #[test]
