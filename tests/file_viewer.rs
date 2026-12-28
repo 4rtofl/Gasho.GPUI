@@ -82,7 +82,7 @@ fn answers_a_model_of_a_million_triangles_within_the_memory_and_the_answer_it_ma
         stl.extend(corners.iter().flatten().flat_map(|side| side.to_le_bytes()));
         stl.extend([0; 2]);
     }
-    let read = read(&["stl", GIB], &stl);
+    let read = read(&["stl", GIB, "0"], &stl);
     assert!(read.status.success(), "{:?}", read.status);
     let answer: serde_json::Value = serde_json::from_slice(&read.stdout).unwrap();
     let model = &answer["model"];
@@ -98,7 +98,7 @@ fn answers_a_model_of_a_million_triangles_within_the_memory_and_the_answer_it_ma
 #[test]
 fn answers_why_a_broken_model_is_not_read() {
     for format in ["stl", "glb"] {
-        let read = read(&[format, GIB], b"glTF");
+        let read = read(&[format, GIB, "0"], b"glTF");
         assert!(read.status.success(), "{read:?}");
         assert_eq!(String::from_utf8(read.stdout).unwrap(), r#"{"refused":"broken"}"#);
     }

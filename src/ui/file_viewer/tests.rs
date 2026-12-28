@@ -639,7 +639,7 @@ mod window {
     use super::super::super::tooltip;
     use super::super::super::window_controls;
     use super::super::super::{CLONE_QUERY, INPUT, PALETTE, Popover, Root, Screen, SidePanel};
-    use super::super::formats::{Contents, Format};
+    use super::super::formats::{Contents, Format, Reads};
     use super::super::model::draw::View;
     use super::super::model::read_obj;
     use super::super::model::tests::glb_sheets;
