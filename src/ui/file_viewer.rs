@@ -946,7 +946,7 @@ fn render_info(
     let (text, drawn) = match &viewer.stage {
         Stage::Text(_) | Stage::OnlyText(..) => (true, is_markdown(&viewer.name)),
         Stage::Drawn(_, text) => (text.is_some(), true),
-        Stage::Reading | Stage::Said(_) => (false, false),
+        Stage::Reading | Stage::Sheets(_) | Stage::Said(_) => (false, false),
     };
     let facts = viewer.facts();
     let selector = format!("file-viewer-facts {facts}");
