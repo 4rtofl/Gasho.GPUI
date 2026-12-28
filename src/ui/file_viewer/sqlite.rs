@@ -62,7 +62,7 @@ pub(super) struct Column {
 }
 
 /// The rows asked for of a database: the part `part` of those of the table `table`, put in the order of `sort`. The
-/// number `Format.read` takes tells it, and 0 asks for the tables.
+/// number what reads it (`Reads::Whole`) takes tells it, and 0 asks for the tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Ask {
     pub(super) table: usize,

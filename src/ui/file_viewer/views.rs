@@ -11,7 +11,7 @@ use super::super::Root;
 use super::super::focus_ring::watch_pointer;
 use super::super::tab_stops::{Stop, Stops};
 use super::super::theme::{RADIUS_XL, SURFACE, border};
-use super::formats::{Contents, Format};
+use super::formats::{Contents, Format, Reads};
 use super::grid::{self, Keys, TablePane};
 use super::table::Table;
 
@@ -78,7 +78,11 @@ impl PanelView {
         if self.of.as_ref().is_some_and(|(read_path, _)| read_path != path) {
             self.view = None;
         }
-        let read = (format.read)(text.as_bytes().to_vec(), 0);
+        let Reads::Whole(read) = format.reads else {
+            *self = Self::default();
+            return;
+        };
+        let read = read(text.as_bytes().to_vec(), 0);
         self.is_drawn = matches!(read, Contents::Table(_));
         if let Contents::Table(table) = read {
             match &self.view {

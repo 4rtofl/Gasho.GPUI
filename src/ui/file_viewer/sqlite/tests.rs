@@ -7,7 +7,7 @@
 
 use rusqlite::{Connection, MAIN_DB};
 
-use super::super::formats::{Format, MAX_TEXT};
+use super::super::formats::{Format, MAX_TEXT, Reads};
 use super::*;
 
 /// The bytes of a database that `sql` makes.
@@ -29,7 +29,10 @@ fn put_as(mut bytes: Vec<u8>, from: &[u8], to: &[u8]) -> Vec<u8> {
 
 fn read(bytes: &[u8], part: usize) -> Contents {
     let format = Format::of("App.SQLite3").expect("a format reads it");
-    (format.read)(bytes.to_vec(), part)
+    let Reads::Whole(read) = format.reads else {
+        panic!("it is read at once");
+    };
+    read(bytes.to_vec(), part)
 }
 
 #[track_caller]

@@ -144,7 +144,7 @@ impl DatabasePane {
             }
             let kinds = columns.iter().map(|column| name_said(&column.kind).into()).collect();
             let format = self.format;
-            let read = Box::new(move |sort, part| reader::command(format, Ask { table, sort, part }.number()));
+            let read = Box::new(move |sort, part| reader::command(format, Ask { table, sort, part }.number())());
             let pane = TablePane::in_parts(
                 heading.done(),
                 kinds,
