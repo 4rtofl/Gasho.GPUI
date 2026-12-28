@@ -53,6 +53,11 @@ futures = { version = "0.3", optional = true }
 # For tests/app_part.rs alone, which reads the host's own words and limits: a dev-dependency cannot be optional, and Gasho
 # is built without wasmtime. At the commit of crates/core/Cargo.toml, which has the app parts.
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
+# The pages of a PDF, drawn by Gasho Canary's Viewer (src/ui/file_viewer/pdf.rs).
+hayro = { version = "0.10.0", optional = true }
+# The pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs): the version gpui 0.3.0 already
+# brings in Cargo.lock.
+image = { version = "0.25", default-features = false, optional = true }
 
 # The page the web's app is in, asked by JavaScript, with the crates gpui_platform's web side already brings in
 # Cargo.lock.
@@ -113,7 +118,7 @@ path = "tests/self_update/app.rs"
 default = ["just-chat", "gasho-gpui-core/default"]
 just-chat = ["dep:gasho-gpui-just-chat", "gasho-gpui-core/just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:calamine", "dep:cfb", "dep:codepage", "dep:zip", "gasho-gpui-core/canary"]
+canary = ["dep:gasho-wasm-host", "dep:futures", "dep:hayro", "dep:image", "dep:calamine", "dep:cfb", "dep:codepage", "dep:zip", "gasho-gpui-core/canary"]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"
