@@ -254,7 +254,7 @@ impl Root {
             && matches!(asked, Sheet::Unread | Sheet::Said(_))
         {
             let stop = Arc::new(AtomicBool::new(false));
-            let (command, bytes, stopped) = (reader::command(pane.format, sheet), pane.bytes.clone(), stop.clone());
+            let (command, bytes, stopped) = (reader::command(pane.format, sheet)(), pane.bytes.clone(), stop.clone());
             let read =
                 (cx.background_executor()).spawn(async move { reader::read(command, bytes, reader::WITHIN, &stopped) });
             let reading = stop.clone();
