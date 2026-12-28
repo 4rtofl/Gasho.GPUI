@@ -415,9 +415,9 @@ impl Root {
         }
     }
 
-    /// Takes Tab (Shift+Tab `back`) round the controls of an image open over the window, of a plugin's detail, of the
-    /// accounts' list or of the past conversations' alone, while it is open over any screen, as gasho-web's dialogs and
-    /// popovers hold the focus: true where it did.
+    /// Takes Tab (Shift+Tab `back`) round the controls of an image or a file open over the window, of a plugin's detail,
+    /// of the accounts' list or of the past conversations' alone, while it is open over any screen, as gasho-web's
+    /// dialogs and popovers hold the focus: true where it did.
     pub(super) fn tab_held(&self, back: bool, window: &mut Window, cx: &mut App) -> bool {
         let Screen::Connected(live) = &self.screen else {
             return false;
@@ -452,6 +452,8 @@ impl Root {
             } else if let Some(stop) = history.stops.focused_stop(window) {
                 reveal(stop.bounds(), &stop.within);
             }
+        } else if let Some(stop) = viewed.and_then(|viewed| viewed.viewer_stops.focused_stop(window)) {
+            reveal(stop.bounds(), &stop.within);
         }
         super::focus_ring::moved_by_key(window, cx);
         true
@@ -601,8 +603,8 @@ impl Root {
         }
     }
 
-    /// Moves the focus to the first control of an image as it opens over the window, and back to what had it as it
-    /// closes, as gasho-web's dialog does.
+    /// Moves the focus into an image or a file as it opens over the window ([`Self::focus_into_viewer`]), and back to what
+    /// had it as it closes, as gasho-web's dialog does.
     pub(super) fn sync_viewer_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = window.focused(cx).unwrap_or_else(|| self.focus.clone());
         let Some(detail) = self.detail_mut() else {
@@ -619,12 +621,29 @@ impl Root {
                 root.update(cx, |root, cx| root.focus_into_viewer(window, cx)).ok();
             });
         } else if let Some(opener) = detail.viewer_opener.take() {
-            self.focus_back(&opener, window, cx);
+            // The dialog of a plugin's that was over it, or the dialog, or the panel of the sidebar, that opened in its
+            // place keeps the focus, and gives it back there.
+            if trial::plugin_dialog_opened_from(self, &opener) {
+                return;
+            }
+            if self.focus_dialog_open() {
+                self.dialog_opener = Some(opener);
+            } else if !trial::sidebar_panel_opened_from(&mut self.sidebar, &opener) {
+                self.focus_back(&opener, window, cx);
+            }
         }
     }
 
+    /// The focus goes to the first control of what is open over the window: the button that closes it. Not of a file the
+    /// mouse opened, where that button is not ringed: Space, which goes on in a text, would close it instead. The window
+    /// has the keys then, and Tab comes to that button first.
     fn focus_into_viewer(&self, window: &mut Window, cx: &mut App) {
-        if let Some(detail) = self.detail_ref().filter(|detail| detail.viewing()) {
+        let Some(detail) = self.detail_ref().filter(|detail| detail.viewing()) else {
+            return;
+        };
+        if trial::viewing_file(detail) && !super::focus_ring::key_pressed_last(cx) {
+            window.focus(&self.focus, cx);
+        } else {
             focus_into(window, cx, |window, _| detail.viewer_stops.focused(window));
         }
     }

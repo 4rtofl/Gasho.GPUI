@@ -211,7 +211,8 @@ fn peek_keys(inlines: &Inlines, first: usize) -> Vec<GitHubRefKey> {
     keys
 }
 
-/// Opens the card of `link` now, and asks for its numbers.
+/// Opens the card of `link` now, and asks for its numbers: not once the Viewer lies over the text, which it would be drawn
+/// over.
 fn open_peek(
     state: &Rc<RefCell<PeekState>>,
     link: usize,
@@ -219,6 +220,9 @@ fn open_peek(
     (inlines, peeks, view): (&Inlines, &Peeks, EntityId),
     cx: &mut App,
 ) {
+    if tooltip::is_covered(cx) {
+        return;
+    }
     let now = cx.background_executor().now();
     state.borrow_mut().open_now(link, by_focus, now);
     cx.set_global(OpenCard(Some((Rc::downgrade(state), view))));
