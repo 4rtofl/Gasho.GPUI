@@ -2919,7 +2919,7 @@ mod window {
             })
             .collect();
         sh(&format!(
-            r#"sent=$(mktemp); cat > "$sent"; typed=$(tail -c "$0" "$sent"); rm "$sent"
+            r#"sent=$(mktemp); cat > "$sent"; typed=$(tail -c "$PART" "$sent"); rm "$sent"
             case "$typed" in
             {answers}
             esac"#
