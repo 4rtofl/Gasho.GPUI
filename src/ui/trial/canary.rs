@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{FileContent, MachineInfo, SessionInfo};
@@ -16,7 +17,7 @@ use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
-    Stateful, Window,
+    SharedString, Stateful, Window,
 };
 
 use super::super::anim::Hovered;
@@ -270,6 +271,11 @@ pub(in crate::ui) fn plugin_status(
     }
     let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
     status(note.as_deref())
+}
+
+/// What 「会話の文字の大きさ」 is of: what is read in the views of the plugins too (wasm-plugins).
+pub(in crate::ui) fn text_size_says() -> SharedString {
+    i18n::text("settings-text-size-description-plugins").into()
 }
 
 /// The card in 設定 › 表示 that picks the language the screens are in (display-language, 4rtofl/Gasho.Epic#1286), which is
