@@ -12,11 +12,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use gasho_gpui::i18n;
 use gpui::RenderImage;
 
 use super::super::formats::Format;
 use super::super::reader::{self, Failure, WITHIN};
-use super::messages::{Answer, Ask, Facts, receive, send};
+use super::messages::{Answer, Ask, Facts, Reason, receive, send};
 use super::picture::{bgra, times};
 use super::source::Source;
 
@@ -53,7 +54,7 @@ impl By {
 #[derive(Debug)]
 pub(super) enum Why {
     /// It is not played here.
-    Refused(String),
+    Refused(Reason),
     /// The bytes of its file did not come: they may the next time.
     Away(String),
     /// What reads it failed.
@@ -70,7 +71,8 @@ impl Why {
     /// As it is said while the video opens.
     pub(super) fn opening(self) -> String {
         match self {
-            Why::Refused(why) | Why::Away(why) => why,
+            Why::Refused(why) => why.text(),
+            Why::Away(why) => why,
             Why::Failed(failure) => failure.said().into(),
         }
     }
@@ -78,8 +80,8 @@ impl Why {
     /// As it is said once it did.
     pub(super) fn going_on(self) -> String {
         match self {
-            Why::Failed(Failure::Crashed) => "動画を読み取る処理が、途中で止まりました。".into(),
-            Why::Failed(Failure::TimedOut) => "30 秒たっても動画を読み終わらないので、止めました。".into(),
+            Why::Failed(Failure::Crashed) => i18n::text("viewer-video-reader-stopped").into(),
+            Why::Failed(Failure::TimedOut) => i18n::text("viewer-video-timed-out").into(),
             why => why.opening(),
         }
     }

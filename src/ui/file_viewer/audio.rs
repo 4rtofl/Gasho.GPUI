@@ -48,7 +48,8 @@ const MP3_TICKS: u32 = 14_112_000;
 /// How many frames before a packet its first ones are made of too, where its rate is not the sound's: as many of the
 /// highest rate of an mp3 as one of the lowest lasts.
 pub(super) const BEFORE: usize = 6;
-const BROKEN: &str = "この音声は再生できません。ファイルが壊れているか、対応していない形式です。";
+/// The id of what is said of a sound that cannot be read.
+const BROKEN: &str = "viewer-sound-broken";
 
 pub(super) fn read(bytes: Vec<u8>, part: usize) -> Contents {
     let read = match part.checked_sub(1) {

@@ -11,11 +11,14 @@ use std::ptr::null_mut;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use gasho_gpui::i18n;
+
 use super::super::playback::{Shared, lock};
 use super::{BUSY, NO_DEVICE, not_played};
 
 const LIBRARY: &CStr = c"libasound.so.2";
-const NO_LIBRARY: &str = "音を出すためのライブラリ（libasound.so.2）が、この端末にありません。";
+/// The id of what is said where there is none.
+const NO_LIBRARY: &str = "viewer-sound-no-library";
 
 /// `SND_PCM_STREAM_PLAYBACK`, `SND_PCM_NONBLOCK`, `SND_PCM_FORMAT_FLOAT_LE` and `SND_PCM_ACCESS_RW_INTERLEAVED` of
 /// alsa-lib's `pcm.h`.
@@ -55,12 +58,14 @@ impl Alsa {
         // SAFETY: the name is a C string. The library is never unloaded, so that what is found in it stays.
         let library = unsafe { libc::dlopen(library.as_ptr(), libc::RTLD_NOW) };
         if library.is_null() {
-            return Err(NO_LIBRARY.into());
+            return Err(i18n::text(NO_LIBRARY).into());
         }
         let find = |name: &CStr| {
             // SAFETY: the library is loaded, and the name is a C string.
             let found = unsafe { libc::dlsym(library, name.as_ptr()) };
-            (!found.is_null()).then_some(found).ok_or(NO_LIBRARY)
+            (!found.is_null())
+                .then_some(found)
+                .ok_or_else(|| i18n::text(NO_LIBRARY))
         };
         // SAFETY: each is the function of that name, whose type is the one alsa-lib's `pcm.h` and `error.h` give it.
         unsafe {
@@ -80,8 +85,8 @@ impl Alsa {
 
     fn why(&self, error: c_int) -> String {
         match -error {
-            libc::ENOENT | libc::ENODEV | libc::ENXIO => NO_DEVICE.into(),
-            libc::EBUSY => BUSY.into(),
+            libc::ENOENT | libc::ENODEV | libc::ENXIO => i18n::text(NO_DEVICE).into(),
+            libc::EBUSY => i18n::text(BUSY).into(),
             // SAFETY: it answers a C string for any number, which stays.
             _ => not_played(unsafe { CStr::from_ptr((self.said)(error)) }.to_string_lossy()),
         }

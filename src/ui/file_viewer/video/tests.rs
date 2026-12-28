@@ -13,7 +13,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use super::messages::{Facts, Shown};
+use gasho_gpui::i18n;
+
+use super::messages::{Facts, Reason, Shown};
 use super::movie::{BROKEN, Decoder, Part, Pictures, Sample, Samples};
 use super::picture::{Decoded, Plane, Turn, bgra, fitted};
 use super::reading::{By, Picture, Reading, Why};
@@ -103,12 +105,17 @@ fn read_parts(parts: Parts, size: u64) -> Result<(Reading, Facts), String> {
     Reading::start(By::Thread(size), Source::new(parts, size, stop.clone()), stop).map_err(Why::opening)
 }
 
+/// What is said of a video that cannot be read.
+fn broken() -> Option<String> {
+    Some(i18n::text(BROKEN).into())
+}
+
 /// The video `read`, unless it is H.264 where there is nothing to decode it, which is then said.
 fn played(name: &str, read: Result<(Reading, Facts), String>) -> Option<(Reading, Facts)> {
     match read {
         Ok(read) => Some(read),
         #[cfg(target_os = "linux")]
-        Err(why) if why == super::h264::NOT_HERE && !name.ends_with(".webm") => {
+        Err(why) if why == i18n::text(super::h264::NOT_HERE) && !name.ends_with(".webm") => {
             // Not `eprintln!`, which is kept from the log of a test that passes.
             let _ = std::io::Write::write_all(
                 &mut std::io::stderr(),
@@ -506,7 +513,7 @@ fn a_mov_whose_tables_stop_short_is_refused_at_once() {
     for moov in [longer, empty] {
         let started = Instant::now();
         let video = [before.concat(), moov].concat();
-        assert_eq!(read(&video).err().as_deref(), Some(BROKEN));
+        assert_eq!(read(&video).err(), broken());
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 }
@@ -520,7 +527,7 @@ fn a_video_joined_from_one_that_tells_its_coding_wrong_is_refused_at_once() {
     assert_eq!(&video[way + 86..way + 90], b"vpcC");
     video[way + 82..way + 86].fill(0);
     let started = Instant::now();
-    assert_eq!(read(&video).err().as_deref(), Some(BROKEN));
+    assert_eq!(read(&video).err(), broken());
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
@@ -781,7 +788,7 @@ fn a_video_that_is_not_played_says_why() {
         Some("この動画は再生できません。HEVC の映像には対応していません。")
     );
     #[cfg(target_os = "linux")]
-    assert_eq!(read(MP4).err().as_deref(), Some(super::h264::NOT_HERE));
+    assert_eq!(read(MP4).err(), Some(i18n::text(super::h264::NOT_HERE).into()));
 }
 
 // Condition 3.
@@ -836,9 +843,8 @@ fn the_parts_of_a_file_are_read_ahead_and_each_of_them_once() {
 // Condition 6. What a crash of the process does is tried below and in `file_viewer/tests.rs`.
 #[test]
 fn a_broken_video_is_refused_or_ends_where_it_is_cut() {
-    for broken in [&b""[..], b"a", b"PK\x03\x04\x00\x00\x00\x00", &OPUS[..60], &MP4[..60]] {
-        let why = read(broken).err();
-        assert_eq!(why.as_deref(), Some(BROKEN), "{} bytes", broken.len());
+    for video in [&b""[..], b"a", b"PK\x03\x04\x00\x00\x00\x00", &OPUS[..60], &MP4[..60]] {
+        assert_eq!(read(video).err(), broken(), "{} bytes", video.len());
     }
     for (name, video) in VIDEOS {
         for length in (100..video.len()).step_by(video.len() / 12) {
@@ -873,7 +879,7 @@ fn a_process_that_reads_a_video_is_ended_once_the_viewer_closes_and_its_crash_is
             .map(Why::opening)
     };
     let crashed = start("kill -SEGV $$", Arc::default());
-    assert_eq!(crashed.as_deref(), Some(Failure::Crashed.said()));
+    assert_eq!(crashed, Some(Failure::Crashed.said().into()));
 
     let stop = Arc::new(AtomicBool::new(false));
     let closed = stop.clone();
@@ -1005,7 +1011,7 @@ impl Damaged {
 }
 
 impl Samples for Damaged {
-    fn go_to(&mut self, _: usize, _: f64) -> Result<(), String> {
+    fn go_to(&mut self, _: usize, _: f64) -> Result<(), Reason> {
         self.taken.set(0);
         Ok(())
     }
@@ -1017,14 +1023,14 @@ impl Samples for Damaged {
             data: Vec::new(),
             at: i as f64,
             settled: f64::INFINITY,
-            key: i % self.apart == 0,
+            key: i.is_multiple_of(self.apart),
             way: 0,
         })
     }
 }
 
 impl Decoder for Damaged {
-    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), Reason> {
         self.lost = sample.at == 5. || sample.at == 60. || (self.lost && !sample.key);
         if self.lost {
             return if self.says { Err(BROKEN.into()) } else { Ok(()) };
@@ -1036,11 +1042,11 @@ impl Decoder for Damaged {
         Ok(())
     }
 
-    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), String> {
+    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), Reason> {
         Ok(())
     }
 
-    fn reset(&mut self) -> Result<(), String> {
+    fn reset(&mut self) -> Result<(), Reason> {
         Ok(())
     }
 
@@ -1071,7 +1077,7 @@ fn a_video_that_shows_nothing_more_is_given_up_long_before_its_end() {
         while let Ok(Some(_)) = shown {
             shown = pictures.next(0.);
         }
-        assert_eq!(shown.err().as_deref(), Some(BROKEN), "says: {says}");
+        assert_eq!(shown.err(), Some(BROKEN.into()), "says: {says}");
         assert!(taken.get() < 1000, "says: {says}: {}", taken.get());
     }
 }
@@ -1094,7 +1100,7 @@ struct Open {
 }
 
 impl Samples for Open {
-    fn go_to(&mut self, _: usize, _: f64) -> Result<(), String> {
+    fn go_to(&mut self, _: usize, _: f64) -> Result<(), Reason> {
         self.taken = 0;
         Ok(())
     }
@@ -1113,7 +1119,7 @@ impl Samples for Open {
 }
 
 impl Decoder for Open {
-    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), Reason> {
         if sample.key {
             (self.key, self.whole, self.lost) = (sample.at, !self.lost, false);
         }
@@ -1127,11 +1133,11 @@ impl Decoder for Open {
         Ok(())
     }
 
-    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), String> {
+    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), Reason> {
         Ok(())
     }
 
-    fn reset(&mut self) -> Result<(), String> {
+    fn reset(&mut self) -> Result<(), Reason> {
         Ok(())
     }
 
@@ -1195,7 +1201,7 @@ impl Refreshed {
 }
 
 impl Samples for Refreshed {
-    fn go_to(&mut self, _: usize, at: f64) -> Result<(), String> {
+    fn go_to(&mut self, _: usize, at: f64) -> Result<(), Reason> {
         self.next = at as usize;
         Ok(())
     }
@@ -1211,7 +1217,7 @@ impl Samples for Refreshed {
 }
 
 impl Decoder for Refreshed {
-    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), Reason> {
         if sample.at == (sample.way * 5) as f64 {
             self.begun = Some(sample.way);
         }
@@ -1225,11 +1231,11 @@ impl Decoder for Refreshed {
         Ok(())
     }
 
-    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), String> {
+    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), Reason> {
         Ok(())
     }
 
-    fn reset(&mut self) -> Result<(), String> {
+    fn reset(&mut self) -> Result<(), Reason> {
         self.begun = None;
         Ok(())
     }
@@ -1727,7 +1733,7 @@ mod window {
         let hub = hub("a.mp4", MP4.to_vec(), MP4.len() as u64);
         let mut app = TestAppContext::single();
         let (root, cx) = viewer(&mut app, &hub, "/repo/a.mp4");
-        let why: &'static str = format!("file-viewer-said {}", h264::NOT_HERE).leak();
+        let why: &'static str = format!("file-viewer-said {}", i18n::text(h264::NOT_HERE)).leak();
         assert!(drawn(cx, why));
         assert!(drawn(cx, "file-viewer-open-elsewhere"));
         close(&root, cx);
@@ -1939,7 +1945,6 @@ mod window {
         let (root, cx) = window(&mut app, &hub, no_text);
         root.update(cx, |root, _| {
             let detail = root.detail_mut().expect("the session is open");
-            detail.loading = Some(Loading::Older);
             let transcript = &mut detail.transcript;
             transcript.entries = (1..80)
                 .map(|i| {
@@ -1966,7 +1971,11 @@ mod window {
                 "sent": {"files": [{"path": "/repo/a.mp4", "kind": "video"}]}
             }]}]
         }));
-        root.update(cx, |root, cx| root.ws_event(page, cx));
+        root.update(cx, |root, cx| {
+            // Not drawn as it is read: a conversation without turns has a page that says so in its place.
+            root.detail_mut().expect("the session is open").loading = Some(Loading::Older);
+            root.ws_event(page, cx);
+        });
         cx.run_until_parked();
         redraw(&root, cx);
         assert!(drawn(cx, "sent-file-chip"));
@@ -2118,7 +2127,6 @@ mod window {
         let scroll = root.update(cx, |root, cx| {
             root.fetch_media(cx);
             let detail = root.detail_mut().expect("the session is open");
-            detail.loading = Some(Loading::Older);
             let transcript = &mut detail.transcript;
             transcript.entries.truncate(2);
             (transcript.start, transcript.total, transcript.loaded) = (40, 42, true);
@@ -2136,7 +2144,11 @@ mod window {
             "type": "transcript.page", "machine": "m1", "sessionId": "s1", "start": 0, "total": 42,
             "entries": older.collect::<Vec<_>>()
         }));
-        root.update(cx, |root, cx| root.ws_event(page, cx));
+        root.update(cx, |root, cx| {
+            // Not drawn as it is read: a conversation without turns has a page that says so in its place.
+            root.detail_mut().expect("the session is open").loading = Some(Loading::Older);
+            root.ws_event(page, cx);
+        });
         redraw(&root, cx);
         assert!(scroll.max_offset().y > px(400.));
         let before = to_end(&root, cx);
@@ -2505,7 +2517,7 @@ mod window {
         let hub = hub("a.webm", OPUS[..60].to_vec(), 60);
         let mut app = TestAppContext::single();
         let (root, cx) = viewer(&mut app, &hub, "/repo/a.webm");
-        let why: &'static str = format!("file-viewer-said {BROKEN}").leak();
+        let why: &'static str = format!("file-viewer-said {}", i18n::text(BROKEN)).leak();
         assert!(drawn(cx, why));
         assert!(drawn(cx, "file-viewer-open-elsewhere"));
         close(&root, cx);
@@ -2931,6 +2943,7 @@ mod window {
             };
             live.route = Route::JustChat;
             live.chat = ChatPage::for_test("m1", "s1");
+            live.machines.list[0].sessions[0].profile = Some(gasho_gpui::state::SessionProfile::Chat);
         });
         among_messages(&root, cx, "/repo/a.webm", 40);
         scrolled(&root, cx, 100_000.);

@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use gasho_gpui::i18n;
+
 use super::playback::{Shared, lock};
 
 #[cfg(target_os = "linux")]
@@ -22,12 +24,13 @@ use system::play;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
-const NO_DEVICE: &str = "音を出す機器が見つかりません。";
-const BUSY: &str = "音を出す機器を、ほかのアプリが使っています。";
+/// The ids of what is said where there is no device, and of one another app keeps for itself.
+const NO_DEVICE: &str = "viewer-sound-no-device";
+const BUSY: &str = "viewer-sound-device-busy";
 
 /// Why a device there is does not play, as it says it.
 fn not_played(why: impl std::fmt::Display) -> String {
-    format!("音を出す機器を使えませんでした（{why}）。")
+    i18n::text_with("viewer-sound-device-failed", [("error", why.to_string().into())])
 }
 
 #[cfg(test)]

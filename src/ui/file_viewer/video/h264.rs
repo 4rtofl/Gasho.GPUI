@@ -6,6 +6,7 @@
 //! (`h264/video_toolbox.rs`) and Media Foundation on Windows (`h264/media_foundation.rs`). Gasho brings no decoder of
 //! its own, whose patents may be for the one who distributes it to license: none is played on Linux.
 
+use super::messages::Reason;
 use super::movie::Decoder;
 
 #[cfg(target_os = "windows")]
@@ -18,22 +19,20 @@ use media_foundation::Hardware;
 #[cfg(target_os = "macos")]
 use video_toolbox::Hardware;
 
-/// Why no H.264 is played here.
+/// The id of why no H.264 is played here.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub(super) const NOT_HERE: &str =
-    "この動画は再生できません。この OS では、H.264 の映像を再生できません。別のアプリでは、開けることがあります。";
+pub(super) const NOT_HERE: &str = "viewer-video-h264-not-here";
 #[cfg(target_os = "windows")]
-pub(super) const NOT_HERE: &str =
-    "この動画は再生できません。この Windows には、H.264 の映像を再生する機能（Media Foundation）がありません。";
+pub(super) const NOT_HERE: &str = "viewer-video-h264-no-media-foundation";
 
 /// What decodes the pictures of a track that tells `config` of them (`avcC`).
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-pub(super) fn decoder(_config: &[u8]) -> Result<Box<dyn Decoder>, String> {
+pub(super) fn decoder(_config: &[u8]) -> Result<Box<dyn Decoder>, Reason> {
     Err(NOT_HERE.into())
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-pub(super) fn decoder(config: &[u8]) -> Result<Box<dyn Decoder>, String> {
+pub(super) fn decoder(config: &[u8]) -> Result<Box<dyn Decoder>, Reason> {
     let config = Config::of(config).ok_or(super::movie::BROKEN)?;
     Ok(Box::new(Hardware::new(config)?))
 }

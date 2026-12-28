@@ -22,7 +22,8 @@ use web_time::Instant;
 
 use crate::config::Device;
 pub use crate::http::Agent;
-use crate::http::{CUT_OFF, MAX_REDIRECTS, Response, SendError, Times};
+use crate::http::{MAX_REDIRECTS, Response, SendError, Times, connection_cut};
+use crate::i18n;
 
 /// Asked of the URL a person gave (gasho-web, 7740) when it does not answer as gasho-hub.
 pub const WELL_KNOWN_PATH: &str = "/.well-known/gasho-hub";
@@ -666,7 +667,7 @@ pub async fn fetch_media_with_limit(
 /// it began to read it, as a log that is written on does.
 fn cut_off(why: impl fmt::Display) -> String {
     let why = why.to_string();
-    if why == CUT_OFF {
+    if why == connection_cut() {
         "通信が途中で切れたか、読んでいる間にファイルが変わりました".into()
     } else {
         why
@@ -675,7 +676,7 @@ fn cut_off(why: impl fmt::Display) -> String {
 
 /// `e`, for which gasho-hub did not begin to answer with a file: `failed`, when it had taken the request.
 fn unanswered(e: SendError, failed: &str) -> Error {
-    if e.to_string() == CUT_OFF {
+    if e.to_string() == connection_cut() {
         other(format!("{failed}: {}", cut_off(e)))
     } else {
         Error::Unreachable
@@ -812,21 +813,23 @@ pub async fn fetch_media_range(
         206 => {}
         401 => return Err(Error::Unauthorized),
         // The whole file, which may be of any size: the server took no notice of the range.
-        200 => return Err(other("Gasho サーバーが、ファイルを途中から読ませませんでした")),
+        200 => return Err(other(i18n::text("viewer-part-whole"))),
         status => {
             let why = read_body(&mut response).unwrap_or_default();
             let why = why.trim();
+            let status = status.to_string().into();
             return Err(other(if why.is_empty() {
-                format!("ファイルを読めませんでした（{status}）")
+                i18n::text_with("viewer-part-refused", [("status", status)])
             } else {
-                format!("ファイルを読めませんでした（{status}）: {}", clip(why, 200))
+                let why = clip(why, 200).into();
+                i18n::text_with("viewer-part-refused-why", [("status", status), ("why", why)])
             }));
         }
     }
     let bytes = read_media(&mut response, length, stop)?.bytes;
     // A file cut short since its size was asked for.
     if bytes.len() != length {
-        return Err(other("ファイルが、読んでいる間に変わりました"));
+        return Err(other(i18n::text("viewer-part-changed")));
     }
     Ok(bytes)
 }

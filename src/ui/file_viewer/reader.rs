@@ -8,6 +8,7 @@
 //! and answers the contents as JSON on its standard output. A video's process is given its size in place of the part, and
 //! asks for the bytes it needs (`video/serve.rs`).
 
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -15,6 +16,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
+
+use gasho_gpui::i18n;
 
 use super::formats::{Contents, Format};
 use super::{memory, video};
@@ -43,11 +46,11 @@ pub(super) enum Failure {
 }
 
 impl Failure {
-    pub(super) fn said(&self) -> &'static str {
+    pub(super) fn said(&self) -> Cow<'static, str> {
         match self {
-            Failure::Crashed => "ファイルを開けませんでした。中身を読み取る処理が、途中で止まりました。",
-            Failure::TimedOut => "ファイルを開けませんでした。30 秒たっても中身を読み終わらないので、止めました。",
-            Failure::Stopped => "ファイルを読むのをやめました。",
+            Failure::Crashed => i18n::text("viewer-reader-stopped"),
+            Failure::TimedOut => i18n::text("viewer-timed-out"),
+            Failure::Stopped => i18n::text("viewer-given-up"),
         }
     }
 }

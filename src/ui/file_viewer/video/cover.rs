@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gasho_gpui::attachment::remote_file_name;
+use gasho_gpui::i18n;
 use gasho_gpui::state::{SentFileKind, TranscriptBlock};
 use gpui::{AnyElement, Canvas, Context, ObjectFit, ScrollHandle, SharedString, Task, div, img, prelude::*, px, rgba};
 
@@ -264,7 +265,10 @@ fn card(detail: &Detail, id: &str, path: &str, height: f32, scale: f32, cx: &Con
     let card = div()
         .id(SharedString::from(format!("video-{id}")))
         .debug_selector(move || selector)
-        .tooltip(tooltip::text(format!("{name}（押すと再生）")))
+        .tooltip(tooltip::text(i18n::text_with(
+            "viewer-video-press",
+            [("name", name.into())],
+        )))
         .relative()
         .h(px(height))
         .w(px((height * wide).max(ROOM)))

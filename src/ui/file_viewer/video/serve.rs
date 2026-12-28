@@ -9,7 +9,7 @@ use std::io::{self, Read, Write};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::file::{File, Pipe};
-use super::messages::{Answer, Ask, Facts};
+use super::messages::{Answer, Ask, Facts, Reason};
 use super::movie::{self, BROKEN, Movie};
 use super::picture::fitted;
 
@@ -55,7 +55,7 @@ fn held(pipe: &Mutex<Pipe>) -> MutexGuard<'_, Pipe> {
     pipe.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn answer(movie: &mut Movie, ask: Ask) -> Result<(Answer, Vec<u8>), String> {
+fn answer(movie: &mut Movie, ask: Ask) -> Result<(Answer, Vec<u8>), Reason> {
     match ask {
         Ask::Picture { go_to, late, within } => {
             let picture = match go_to {

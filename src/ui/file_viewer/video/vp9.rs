@@ -6,6 +6,7 @@
 
 use rusty_vp9::{DecodedFrame, Error, Vp9Decoder};
 
+use super::messages::Reason;
 use super::movie::{BROKEN, Decoder, Sample};
 use super::picture::{Decoded, Plane};
 
@@ -31,7 +32,7 @@ impl Vp9 {
 }
 
 impl Decoder for Vp9 {
-    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), Reason> {
         if let Some(told) = colors(&sample.data) {
             self.colors = told;
             self.rgb = space(&sample.data).is_some_and(|(space, _)| space == RGB);
@@ -46,11 +47,11 @@ impl Decoder for Vp9 {
         }
     }
 
-    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), String> {
+    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), Reason> {
         Ok(())
     }
 
-    fn reset(&mut self) -> Result<(), String> {
+    fn reset(&mut self) -> Result<(), Reason> {
         self.decoder = Vp9Decoder::new();
         Ok(())
     }

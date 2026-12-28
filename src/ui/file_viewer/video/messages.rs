@@ -7,11 +7,47 @@
 
 use std::io::{self, Read, Write};
 
+use gasho_gpui::i18n;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// The longest message taken, its bytes counted.
 const MAX_MESSAGE: usize = 256 * 1024 * 1024;
+
+/// Why a video, or its sound, is not played. The process that reads it does not know the language of the window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Reason {
+    /// The id of what is said of it ([`i18n::text`]).
+    pub(super) id: String,
+    /// What that names, as `{ $what }`: a codec, or what the OS answered.
+    what: Option<String>,
+}
+
+impl From<&str> for Reason {
+    fn from(id: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            what: None,
+        }
+    }
+}
+
+impl Reason {
+    pub(super) fn naming(id: &str, what: impl ToString) -> Self {
+        Self {
+            id: id.to_owned(),
+            what: Some(what.to_string()),
+        }
+    }
+
+    pub(super) fn text(&self) -> String {
+        match &self.what {
+            Some(what) => i18n::text_with(&self.id, [("what", what.as_str().into())]),
+            None => i18n::text(&self.id).into(),
+        }
+    }
+}
 
 /// What the app says.
 #[derive(Debug, Serialize, Deserialize)]
@@ -48,7 +84,7 @@ pub(super) enum Answer {
     /// The left and the right of each frame of the part asked for go with it, 16 bits each, the low byte first.
     Sound,
     /// Why the video cannot be played.
-    Refused(String),
+    Refused(Reason),
 }
 
 /// What is told of a video before it is played.
@@ -60,7 +96,7 @@ pub(super) struct Facts {
     /// The frames a second of its sound, when it has one that is played.
     pub(super) rate: Option<u32>,
     /// Why the sound it has is not.
-    pub(super) mute: Option<String>,
+    pub(super) mute: Option<Reason>,
 }
 
 /// A picture as it is to be drawn.

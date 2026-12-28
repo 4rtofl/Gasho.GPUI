@@ -9,12 +9,14 @@
 use std::collections::VecDeque;
 
 use super::file::File;
+use super::messages::Reason;
 use super::picture::{Decoded, Turn};
 use super::voice::Voice;
 use super::{mp4, webm};
 
-pub(super) const BROKEN: &str = "この動画は再生できません。ファイルが壊れているか、対応していない形式です。";
-pub(super) const NO_PICTURE: &str = "このファイルには、映像がありません。";
+/// The ids of what is said of a video that cannot be read, and of one that has only a sound.
+pub(super) const BROKEN: &str = "viewer-video-broken";
+pub(super) const NO_PICTURE: &str = "viewer-video-no-picture";
 
 /// How far apart, in seconds, two times may be told and be the same: a decoder rounds those it is given.
 pub(super) const SAME: f64 = 0.000_5;
@@ -26,8 +28,8 @@ const NOTHING_AFTER: u32 = 600;
 const LEFT_OUT: usize = 8;
 
 /// Why a video whose pictures are coded as `codec` is not played.
-pub(super) fn not_played(codec: &str) -> String {
-    format!("この動画は再生できません。{codec} の映像には対応していません。")
+pub(super) fn not_played(codec: &str) -> Reason {
+    Reason::naming("viewer-video-codec", codec)
 }
 
 /// A coded picture.
@@ -72,7 +74,7 @@ impl Part {
 pub(super) trait Samples {
     /// Goes to the last one of the track `track` shown at `at` or before that needs no other to be decoded, or else to
     /// its first.
-    fn go_to(&mut self, track: usize, at: f64) -> Result<(), String>;
+    fn go_to(&mut self, track: usize, at: f64) -> Result<(), Reason>;
     /// None at the end, and where the file is cut.
     fn next(&mut self) -> Option<Sample>;
     /// The first one coded in the way `way` of the track it is in, without going there: none where what decodes them has
@@ -84,11 +86,11 @@ pub(super) trait Samples {
 
 pub(super) trait Decoder {
     /// Adds to `decoded` what comes out as `sample` goes in, which may be of samples before it.
-    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String>;
+    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), Reason>;
     /// Adds what it still holds: no sample comes after.
-    fn finish(&mut self, decoded: &mut Vec<Decoded>) -> Result<(), String>;
+    fn finish(&mut self, decoded: &mut Vec<Decoded>) -> Result<(), Reason>;
     /// The next sample does not go on from the last.
-    fn reset(&mut self) -> Result<(), String>;
+    fn reset(&mut self) -> Result<(), Reason>;
     /// After a sample it cannot decode, it decodes no other until one that needs none.
     fn needs_key(&self) -> bool {
         false
@@ -114,12 +116,12 @@ pub(super) struct Movie {
     /// Of each of its tracks.
     pub(super) looks: Vec<Look>,
     /// Its sound, or why it is not played; none of a video that has none.
-    pub(super) voice: Option<Result<Voice, String>>,
+    pub(super) voice: Option<Result<Voice, Reason>>,
     pub(super) pictures: Pictures,
 }
 
 /// Opens the video `file`, told by its first bytes, whatever its name.
-pub(super) fn open(mut file: File) -> Result<Movie, String> {
+pub(super) fn open(mut file: File) -> Result<Movie, Reason> {
     let start = file.part(0, 4).ok_or(BROKEN)?;
     if start == [0x1a, 0x45, 0xdf, 0xa3] {
         webm::open(&file)
@@ -170,7 +172,7 @@ impl Pictures {
     }
 
     /// The picture shown at `at`: the first one, before it.
-    pub(super) fn at(&mut self, at: f64) -> Result<Option<Decoded>, String> {
+    pub(super) fn at(&mut self, at: f64) -> Result<Option<Decoded>, Reason> {
         let part = self.part_at(at + SAME);
         let mut shown = self.go_to(part, at)?;
         if shown.is_none() {
@@ -196,7 +198,7 @@ impl Pictures {
     }
 
     /// The picture of the part `part` shown at `at`: its first one, before it.
-    fn go_to(&mut self, part: usize, at: f64) -> Result<Option<Decoded>, String> {
+    fn go_to(&mut self, part: usize, at: f64) -> Result<Option<Decoded>, Reason> {
         let Part {
             start,
             end,
@@ -225,7 +227,7 @@ impl Pictures {
     }
 
     /// The next one: of those shown at `late` or before, the last.
-    pub(super) fn next(&mut self, late: f64) -> Result<Option<Decoded>, String> {
+    pub(super) fn next(&mut self, late: f64) -> Result<Option<Decoded>, Reason> {
         let Some(mut shown) = self.following()? else {
             return Ok(None);
         };
@@ -246,7 +248,7 @@ impl Pictures {
         Ok(Some(shown))
     }
 
-    fn following(&mut self) -> Result<Option<Decoded>, String> {
+    fn following(&mut self) -> Result<Option<Decoded>, Reason> {
         if let Some(next) = self.after.pop_front() {
             return Ok(Some(next));
         }
@@ -259,7 +261,7 @@ impl Pictures {
     }
 
     /// The next one of the part, as it is in the video: those before its start are all shown at it.
-    fn decoded(&mut self) -> Result<Option<Decoded>, String> {
+    fn decoded(&mut self) -> Result<Option<Decoded>, Reason> {
         let Part { start, end, late, .. } = self.parts[self.part];
         loop {
             if (self.ready.first()).is_some_and(|first| self.ended || first.at + SAME < self.settled) {
@@ -332,7 +334,7 @@ impl Pictures {
     /// Decodes `sample`, told to need no other, once more, now after the first coded as it is. It needs some picture before
     /// it all the same, whatever that shows, where each picture has only a part of it coded anew (x264's `intra-refresh`):
     /// all of it is as it should be once every part was.
-    fn decode_after_first(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+    fn decode_after_first(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), Reason> {
         if let Some(first) = self.samples.first(sample.way) {
             self.decoder.decode(&first, &mut Vec::new())?;
         }

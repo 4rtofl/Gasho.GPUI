@@ -15,6 +15,7 @@ use symphonia::core::units::{Duration, Timestamp};
 
 use super::super::audio::{BEFORE, MAX_RATE, sides, stretched};
 use super::SOUND_PART;
+use super::messages::Reason;
 
 /// How long before a part gone to it is decoded from, in seconds: a packet needs some of what is in the one before.
 pub(super) const LEAD: f64 = 0.1;
@@ -22,11 +23,6 @@ pub(super) const LEAD: f64 = 0.1;
 /// rounds the times.
 const GOES_ON: f64 = 0.02;
 const OPUS_RATE: u32 = 48_000;
-
-/// Why the sound `what` is not played.
-pub(super) fn not_played(what: &str) -> String {
-    format!("音は出ません。{what}には対応していません。")
-}
 
 pub(super) struct Packet {
     pub(super) data: Vec<u8>,
@@ -58,15 +54,15 @@ enum By {
 }
 
 impl Codec {
-    /// Symphonia, by `params`; where it cannot, the sound is called `name`.
-    pub(super) fn by_symphonia(params: &AudioCodecParameters, name: &str) -> Result<Self, String> {
+    /// Symphonia, by `params`; where it cannot, what is said of the sound has the id `why`.
+    pub(super) fn by_symphonia(params: &AudioCodecParameters, why: &str) -> Result<Self, Reason> {
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default().gapless(false))
-            .map_err(|_| not_played(name))?;
+            .map_err(|_| why)?;
         let rate = (decoder.codec_params().sample_rate)
             .or(params.sample_rate)
             .filter(|rate| (1..=MAX_RATE).contains(rate))
-            .ok_or_else(|| not_played(name))?;
+            .ok_or(why)?;
         Ok(Self {
             decoder: By::Symphonia(decoder),
             rate,
@@ -74,12 +70,12 @@ impl Codec {
     }
 
     /// Of the Opus sound whose head is `head`.
-    pub(super) fn opus(head: &[u8]) -> Result<Self, String> {
+    pub(super) fn opus(head: &[u8]) -> Result<Self, Reason> {
         let channels = head.get(9).copied().map_or(2, usize::from);
         if !(1..=2).contains(&channels) {
-            return Err(not_played("3 チャンネル以上の Opus の音"));
+            return Err("viewer-video-sound-opus-channels".into());
         }
-        let decoder = OpusDecoder::new(OPUS_RATE as i32, channels).map_err(|_| not_played("この Opus の音"))?;
+        let decoder = OpusDecoder::new(OPUS_RATE as i32, channels).map_err(|_| "viewer-video-sound-opus")?;
         Ok(Self {
             decoder: By::Opus(Box::new(decoder), channels),
             rate: OPUS_RATE,

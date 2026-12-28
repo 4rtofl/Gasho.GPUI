@@ -24,9 +24,10 @@ use symphonia::core::units::TimeBase;
 use symphonia::default::formats::MkvReader;
 
 use super::file::File;
+use super::messages::Reason;
 use super::movie::{self, BROKEN, Look, Movie, NO_PICTURE, Part, Pictures, SAME, not_played};
 use super::picture::{Turn, pixel};
-use super::voice::{self, Codec, Packets, Voice};
+use super::voice::{Codec, Packets, Voice};
 use super::vp9::{Vp9, is_key};
 
 /// The ids of its elements that are looked for in the file.
@@ -51,7 +52,7 @@ const APART: f64 = 0.5;
 /// How much of the end of a file is looked at first for how long it is.
 const END: u64 = 4 * 1024 * 1024;
 
-pub(super) fn open(file: &File) -> Result<Movie, String> {
+pub(super) fn open(file: &File) -> Result<Movie, Reason> {
     let mut webm = Webm::open(file.clone()).ok_or(BROKEN)?;
     let reader = webm.reader(webm.known[0]).ok_or(BROKEN)?;
     let info = reader.media_info();
@@ -71,7 +72,7 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     let length = seconds(webm.end - first, webm.tick);
     let late = -seconds(first, webm.tick);
     let webm = Rc::new(RefCell::new(webm));
-    let mut pictures = Err(NO_PICTURE.to_owned());
+    let mut pictures = Err(Reason::from(NO_PICTURE));
     let mut sound = None;
     for track in reader.tracks() {
         let coded = || {
@@ -87,12 +88,12 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
         match &track.codec_params {
             Some(CodecParameters::Video(params)) if pictures.is_err() => {
                 pictures = match params.codec {
-                    CODEC_ID_VP9 => coded().ok_or_else(|| BROKEN.to_owned()),
+                    CODEC_ID_VP9 => coded().ok_or_else(|| BROKEN.into()),
                     CODEC_ID_VP8 => Err(not_played("VP8")),
                     CODEC_ID_AV1 => Err(not_played("AV1")),
-                    CODEC_ID_H264 => Err(not_played("webm の中の H.264")),
-                    CODEC_ID_HEVC => Err(not_played("webm の中の HEVC")),
-                    _ => Err(BROKEN.to_owned()),
+                    CODEC_ID_H264 => Err(Reason::naming("viewer-video-codec-in-webm", "H.264")),
+                    CODEC_ID_HEVC => Err(Reason::naming("viewer-video-codec-in-webm", "HEVC")),
+                    _ => Err(BROKEN.into()),
                 };
             }
             Some(CodecParameters::Audio(params)) if sound.is_none() => sound = Some((params, coded().ok_or(BROKEN)?)),
@@ -104,8 +105,8 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
     let voice = sound.map(|(params, packets)| {
         let codec = match params.codec {
             CODEC_ID_OPUS => Codec::opus(params.extra_data.as_deref().unwrap_or_default()),
-            CODEC_ID_VORBIS => Codec::by_symphonia(params, "この Vorbis の音"),
-            _ => Err(voice::not_played("Opus でも Vorbis でもない音")),
+            CODEC_ID_VORBIS => Codec::by_symphonia(params, "viewer-video-sound-vorbis"),
+            _ => Err("viewer-video-sound-in-webm".into()),
         };
         codec.map(|codec| Voice::new(codec, [], Box::new(packets), length))
     });
@@ -404,7 +405,7 @@ impl Coded {
 }
 
 impl movie::Samples for Coded {
-    fn go_to(&mut self, _track: usize, at: f64) -> Result<(), String> {
+    fn go_to(&mut self, _track: usize, at: f64) -> Result<(), Reason> {
         let (tick, start) = {
             let webm = self.webm.borrow();
             (webm.tick, webm.known[0].from)

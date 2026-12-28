@@ -8,6 +8,7 @@ use std::ffi::{c_int, c_void};
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, PoisonError};
 
+use super::super::messages::Reason;
 use super::super::movie::{BROKEN, Decoder, Sample};
 use super::super::picture::{Decoded, Plane};
 use super::Config;
@@ -194,7 +195,7 @@ impl Drop for Session {
 }
 
 impl Hardware {
-    pub(super) fn new(config: Config) -> Result<Self, String> {
+    pub(super) fn new(config: Config) -> Result<Self, Reason> {
         let sets: Vec<*const u8> = config.sets.iter().map(|set| set.as_ptr()).collect();
         let sizes: Vec<usize> = config.sets.iter().map(Vec::len).collect();
         let mut format = null();
@@ -223,7 +224,7 @@ impl Hardware {
 }
 
 impl Session {
-    fn new(format: &Held) -> Result<Self, String> {
+    fn new(format: &Held) -> Result<Self, Reason> {
         let made = Box::new(Made::default());
         let kind = NV12;
         let callback = CallbackRecord {
@@ -247,9 +248,7 @@ impl Session {
         };
         let session = Held(session);
         if status != 0 || session.0.is_null() {
-            return Err(format!(
-                "この動画は再生できません。macOS が、この H.264 の映像を再生できません（{status}）。"
-            ));
+            return Err(Reason::naming("viewer-video-h264-refused", status));
         }
         Ok(Self { session, made })
     }
@@ -296,7 +295,7 @@ impl Session {
 }
 
 impl Decoder for Hardware {
-    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> Result<(), Reason> {
         self.lost = true;
         if self.session.is_none() {
             self.session = Some(Session::new(&self.format)?);
@@ -315,12 +314,12 @@ impl Decoder for Hardware {
         }
     }
 
-    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), String> {
+    fn finish(&mut self, _: &mut Vec<Decoded>) -> Result<(), Reason> {
         Ok(())
     }
 
     // A key picture may not have it forget those before, which others after it would then be made from.
-    fn reset(&mut self) -> Result<(), String> {
+    fn reset(&mut self) -> Result<(), Reason> {
         self.session = None;
         Ok(())
     }

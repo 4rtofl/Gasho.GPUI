@@ -9,6 +9,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gpui::{
     App, Bounds, Div, HitboxBehavior, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     SharedString, Stateful, Window, canvas, div, prelude::*, px,
@@ -90,9 +91,9 @@ pub(super) fn controls(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let (name, tip) = if played.playing {
-        ("pause", "一時停止")
+        ("pause", i18n::text("viewer-pause"))
     } else {
-        ("play", "再生")
+        ("play", i18n::text("viewer-play"))
     };
     let time = time(played.at, played.length);
     let selector = format!("player-time {time}");
@@ -167,9 +168,9 @@ pub(super) fn controls(
 /// The button that has it take the whole screen, or puts it back.
 fn full_screen(full: bool, hidden: bool, stops: &Stops, press: &OnPress, cx: &App) -> impl IntoElement + use<> {
     let (name, tip) = if full {
-        ("minimize", "全画面をやめる")
+        ("minimize", i18n::text("viewer-full-screen-leave"))
     } else {
-        ("maximize", "全画面")
+        ("maximize", i18n::text("viewer-full-screen"))
     };
     let (press, by_key) = (press.clone(), press.clone());
     div()

@@ -13,27 +13,28 @@ use symphonia::core::codecs::audio::well_known::CODEC_ID_AAC;
 
 use super::file::File;
 use super::h264;
+use super::messages::Reason;
 use super::movie::{self, BROKEN, Decoder, Look, Movie, NO_PICTURE, Part, Pictures, not_played};
 use super::picture::{Decoded, Turn, pixel};
-use super::voice::{self, Codec, LEAD, Packet, Packets, Voice};
+use super::voice::{Codec, LEAD, Packet, Packets, Voice};
 use super::vp9::Vp9;
 
 /// The frames a second an AAC sound has, by the number that tells them.
 const AAC_RATES: [u32; 13] = [
     96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8000, 7350,
 ];
-/// What is said of an AAC sound that symphonia does not decode: HE-AAC is one.
-const AAC: &str = "この種類の AAC の音";
+/// The id of what is said of an AAC sound that symphonia does not decode: HE-AAC is one.
+const AAC: &str = "viewer-video-sound-aac";
 /// How many times `re_mp4` may go back in the file: over a box that tells that it takes no room, it does for ever, and it
 /// does a few times for each track of a file that is whole.
 const BACK: u32 = 1000;
 /// How long two tracks may be shown or heard together, in seconds, and be one after another: their times are rounded.
 const TOGETHER: f64 = 0.1;
 
-pub(super) fn open(file: &File) -> Result<Movie, String> {
+pub(super) fn open(file: &File) -> Result<Movie, Reason> {
     let mp4 = Mp4::read(Ahead::of(Tables::of(file.clone())), file.size()).map_err(|_| BROKEN)?;
     // A cover comes beside the pictures as a track of its own: the first that can be decoded is shown.
-    let mut why = NO_PICTURE.to_owned();
+    let mut why = Reason::from(NO_PICTURE);
     let mut shown = None;
     for track in tracks(&mp4, *b"vide") {
         match decoder(&track.trak(&mp4).mdia.minf.stbl.stsd.contents) {
@@ -41,7 +42,7 @@ pub(super) fn open(file: &File) -> Result<Movie, String> {
                 shown = Some((track, decoder));
                 break;
             }
-            Err(not) if why == NO_PICTURE => why = not,
+            Err(not) if why.id == NO_PICTURE => why = not,
             Err(_) => {}
         }
     }
@@ -115,7 +116,7 @@ fn tracks(mp4: &Mp4, handler: [u8; 4]) -> impl Iterator<Item = &Track> {
 }
 
 /// What decodes the pictures coded in `way`.
-fn decoder(way: &StsdBoxContent) -> Result<Box<dyn Decoder>, String> {
+fn decoder(way: &StsdBoxContent) -> Result<Box<dyn Decoder>, Reason> {
     let codec: String = match way {
         StsdBoxContent::Avc1(entry) => return h264::decoder(&entry.avcc.raw),
         StsdBoxContent::Vp09(_) => return Ok(Box::new(Vp9::new())),
@@ -145,7 +146,7 @@ struct Several {
 }
 
 impl Decoder for Several {
-    fn decode(&mut self, sample: &movie::Sample, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+    fn decode(&mut self, sample: &movie::Sample, decoded: &mut Vec<Decoded>) -> Result<(), Reason> {
         if sample.way != self.way {
             let next = decoder(&self.ways[sample.way])?;
             // Those it still has come before, if it can tell them.
@@ -155,11 +156,11 @@ impl Decoder for Several {
         self.decoder.decode(sample, decoded)
     }
 
-    fn finish(&mut self, decoded: &mut Vec<Decoded>) -> Result<(), String> {
+    fn finish(&mut self, decoded: &mut Vec<Decoded>) -> Result<(), Reason> {
         self.decoder.finish(decoded)
     }
 
-    fn reset(&mut self) -> Result<(), String> {
+    fn reset(&mut self) -> Result<(), Reason> {
         self.decoder.reset()
     }
 
@@ -173,31 +174,31 @@ impl Decoder for Several {
 }
 
 /// The sound of a video of `length` seconds, whose packets are `packets`.
-fn voice(packets: Coded, length: f64) -> Result<Voice, String> {
+fn voice(packets: Coded, length: f64) -> Result<Voice, Reason> {
     let mut codecs = packets.ways().map(codec).collect::<Vec<_>>().into_iter();
-    let first = codecs.next().unwrap_or_else(|| Err(voice::not_played(AAC)))?;
+    let first = codecs.next().unwrap_or_else(|| Err(AAC.into()))?;
     Ok(Voice::new(first, codecs.map(Result::ok), Box::new(packets), length))
 }
 
 /// What decodes a sound coded in `way`.
-fn codec(way: &StsdBoxContent) -> Result<Codec, String> {
+fn codec(way: &StsdBoxContent) -> Result<Codec, Reason> {
     let entry = match way {
         StsdBoxContent::Mp4a(entry) => entry,
         StsdBoxContent::Unknown(code) => {
             let codec = String::from_utf8_lossy(&code.value);
-            return Err(voice::not_played(&format!("{} の音", codec.trim())));
+            return Err(Reason::naming("viewer-video-sound-codec", codec.trim()));
         }
-        _ => return Err(voice::not_played("この形式の音")),
+        _ => return Err("viewer-video-sound-unknown".into()),
     };
     let config = (entry.esds.as_ref())
         .map(|esds| &esds.es_desc.dec_config)
         .filter(|config| config.object_type_indication == 0x40)
-        .ok_or_else(|| voice::not_played("AAC でない音"))?;
+        .ok_or("viewer-video-sound-not-aac")?;
     let aac = &config.dec_specific;
     if !(1..=2).contains(&aac.chan_conf) {
-        return Err(voice::not_played("3 チャンネル以上の AAC の音"));
+        return Err("viewer-video-sound-aac-channels".into());
     }
-    let rate = (AAC_RATES.get(usize::from(aac.freq_index)).copied()).ok_or_else(|| voice::not_played(AAC))?;
+    let rate = (AAC_RATES.get(usize::from(aac.freq_index)).copied()).ok_or(AAC)?;
     // What symphonia is told a sound is by, as the file has it: `re_mp4` keeps what it tells and not its bytes.
     let told = [
         (aac.profile << 3) | (aac.freq_index >> 1),
@@ -719,7 +720,7 @@ fn seconds(ticks: i64, sample: &re_mp4::Sample) -> f64 {
 }
 
 impl movie::Samples for Coded {
-    fn go_to(&mut self, track: usize, at: f64) -> Result<(), String> {
+    fn go_to(&mut self, track: usize, at: f64) -> Result<(), Reason> {
         // A file cut short tells of more than it has.
         let size = self.file.size();
         let there = |sample: &re_mp4::Sample| (sample.offset.checked_add(sample.size)).is_some_and(|end| end <= size);

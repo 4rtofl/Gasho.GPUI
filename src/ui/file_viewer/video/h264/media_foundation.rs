@@ -21,6 +21,7 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, Co
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows::core::{HRESULT, Interface, Result, s, w};
 
+use super::super::messages::Reason;
 use super::super::movie::{BROKEN, Decoder, Sample};
 use super::super::picture::{Decoded, Plane};
 use super::{Config, NOT_HERE};
@@ -105,7 +106,7 @@ struct Layout {
 }
 
 impl Hardware {
-    pub(super) fn new(config: Config) -> std::result::Result<Self, String> {
+    pub(super) fn new(config: Config) -> std::result::Result<Self, Reason> {
         let library = Library::load().ok_or(NOT_HERE)?;
         // SAFETY: COM is started on this thread before it is used, which it may have been already.
         let transform: IMFTransform = unsafe {
@@ -311,18 +312,18 @@ impl Layout {
 }
 
 impl Decoder for Hardware {
-    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> std::result::Result<(), String> {
+    fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> std::result::Result<(), Reason> {
         let data = self.marked(sample).ok_or(BROKEN)?;
         self.give(sample.at, &data, decoded).map_err(|_| BROKEN.into())
     }
 
-    fn finish(&mut self, decoded: &mut Vec<Decoded>) -> std::result::Result<(), String> {
+    fn finish(&mut self, decoded: &mut Vec<Decoded>) -> std::result::Result<(), Reason> {
         self.tell(&[MFT_MESSAGE_NOTIFY_END_OF_STREAM, MFT_MESSAGE_COMMAND_DRAIN])
             .and_then(|()| self.collect(decoded))
             .map_err(|_| BROKEN.into())
     }
 
-    fn reset(&mut self) -> std::result::Result<(), String> {
+    fn reset(&mut self) -> std::result::Result<(), Reason> {
         self.fresh = true;
         self.tell(&[MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_START_OF_STREAM])
             .map_err(|_| BROKEN.into())

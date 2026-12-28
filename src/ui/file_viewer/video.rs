@@ -31,6 +31,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AsyncApp, Context, Div, ImageId, Keystroke, MouseMoveEvent, ObjectFit, Pixels,
     SharedString, Size, Stateful, Task, WeakEntity, Window, canvas, div, img, prelude::*, px, relative, rgba,
@@ -470,7 +471,7 @@ impl VideoPane {
         let mut playback = lock(&self.playback);
         // Only the device says that it failed: the pictures go on without it.
         if let Some(why) = playback.failed.take() {
-            self.mute = Some(format!("音を出せません。{why}").into());
+            self.mute = Some(i18n::text_with("viewer-video-silent", [("why", why.into())]).into());
             // From what was heard last: the device had yet to play the rest of what it was given.
             let at = playback.at();
             playback.seek(at);
@@ -640,7 +641,7 @@ impl VideoPane {
             me.update(cx, |this, cx| this.press_viewed_video(press, window, cx))
                 .ok();
         });
-        let mute = self.mute.clone().or(self.facts.mute.clone().map(Into::into));
+        let mute = (self.mute.clone()).or_else(|| self.facts.mute.as_ref().map(|why| why.text().into()));
         let under = div()
             .flex_none()
             .children(self.failed.clone().map(|why| said(why, true)))
@@ -746,7 +747,7 @@ impl VideoPane {
                                 .bg(rgba(0x000000b3))
                                 .tw_text_xs()
                                 .text_color(rgba(0xffffffff))
-                                .child("読み込み中…"),
+                                .child(SharedString::from(i18n::text("viewer-loading"))),
                         ),
                 )
             })
