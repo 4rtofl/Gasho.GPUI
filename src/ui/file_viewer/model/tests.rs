@@ -261,7 +261,7 @@ fn cut_out(side: u32, seen: impl Fn(u32) -> bool) -> Vec<u8> {
 }
 
 fn read(format: &str, bytes: &[u8]) -> Contents {
-    (Format::by_id(format).unwrap().read)(bytes.to_vec())
+    (Format::by_id(format).unwrap().read)(bytes.to_vec(), 0)
 }
 
 fn model(format: &str, bytes: &[u8]) -> Model {
