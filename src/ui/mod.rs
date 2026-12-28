@@ -6016,6 +6016,7 @@ impl Render for Root {
         self.home_sorting_frame(window, cx);
         self.sidebar_items_sorting_frame(window, cx);
         trial::candidates_sorting_frame(self, window, cx);
+        window_controls::new_page(cx);
         let page = div().id("root").relative().size_full().flex();
         let follow = std::mem::take(&mut self.palette_follow);
         let not_shown = self.session_not_shown(cx);
@@ -6144,6 +6145,8 @@ impl Render for Root {
         let dock = self
             .dock_layout(main_width)
             .map(|layout| self.parts.docked(layout, main_width));
+        // One over the page keeps the mouse for itself.
+        let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
         let main = div()
             .flex_1()
             .min_w_0()
@@ -6180,6 +6183,7 @@ impl Render for Root {
                     .min_w_0()
                     .flex()
                     .child(main)
+                    .children(window_controls::top("page-drag", beside.map_or(0., |dock| dock.width)))
                     .children(dock),
             );
         let palette = self.palette.map(|active| {
