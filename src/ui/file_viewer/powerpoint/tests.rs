@@ -250,7 +250,204 @@ fn a_picture_is_drawn_whatever_it_is_kept_as() {
     }
 }
 
-// As a WMF, whose first 4 bytes these are.
+/// `numbers`, each with its lowest byte first.
+fn bytes(numbers: &[i32]) -> Vec<u8> {
+    numbers.iter().flat_map(|its| its.to_le_bytes()).collect()
+}
+
+/// An EMF, 400 by 200 units large, that tells to do `steps`, each what it does and with what.
+fn emf(steps: &[(i32, Vec<u8>)]) -> Vec<u8> {
+    let step = |(kind, its): &(i32, Vec<u8>)| [bytes(&[*kind, its.len() as i32 + 8]), its.clone()].concat();
+    let mut head = vec![
+        0,
+        0,
+        400,
+        200,
+        0,
+        0,
+        40_000,
+        20_000,
+        i32::from_le_bytes(*b" EMF"),
+        0x10000,
+    ];
+    head.extend([0, 0, 0, 0, 0, 0, 1000, 1000, 1000, 1000]);
+    let last = (14, bytes(&[0, 0, 20]));
+    let steps = [(1, bytes(&head))]
+        .iter()
+        .chain(steps)
+        .chain([&last])
+        .map(step)
+        .collect::<Vec<_>>();
+    steps.concat()
+}
+
+/// What makes a brush of `color` the one to fill with.
+fn brush(color: i32) -> [(i32, Vec<u8>); 2] {
+    [(39, bytes(&[1, 0, color, 0])), (37, bytes(&[1]))]
+}
+
+/// What makes the font `name`, whose letters are `size` units large, the one to write in, from where the line begins on.
+fn written_in(name: &str, size: i32) -> [(i32, Vec<u8>); 3] {
+    let mut font = bytes(&[2, -size, 0, 0, 0, 400, 0, 0]);
+    let mut name: Vec<u16> = name.encode_utf16().collect();
+    name.resize(32, 0);
+    font.extend(name.into_iter().flat_map(u16::to_le_bytes));
+    [(82, font), (37, bytes(&[2])), (22, bytes(&[24]))]
+}
+
+/// What fills a place, from a corner of it on and as large as is told, or combines a bitmap of two pixels with it.
+fn filled(place: [i32; 4], combines: i32, pixels: Option<[[u8; 3]; 2]>) -> (i32, Vec<u8>) {
+    let head = [
+        &[0; 4][..],
+        &place,
+        &[combines, 0, 0],
+        &[0x3F80_0000, 0, 0, 0x3F80_0000, 0, 0, 0, 0],
+    ]
+    .concat();
+    let Some([left, right]) = pixels else {
+        return (76, bytes(&[&head[..], &[0; 4]].concat()));
+    };
+    // The width and the height of what it is taken from, for one that is made as large as its place.
+    let of_bitmap = [100 + 8, 40, 148, 8, 2, 1];
+    let bitmap = [40, 2, 1, 1 | (24 << 16), 0, 0, 0, 0, 0, 0];
+    let mut its = bytes(&[&head[..], &of_bitmap, &bitmap].concat());
+    for [red, green, blue] in [left, right] {
+        its.extend([blue, green, red]);
+    }
+    its.extend([0; 2]);
+    (77, its)
+}
+
+/// What writes `text` from `[x, y]` on.
+fn said(text: &str, [x, y]: [i32; 2]) -> (i32, Vec<u8>) {
+    let text: Vec<u16> = text.encode_utf16().collect();
+    let mut its = bytes(&[0, 0, 0, 0, 1, 0, 0, x, y, text.len() as i32, 76, 0, 0, 0, 0, 0, 0]);
+    its.extend(text.into_iter().flat_map(u16::to_le_bytes));
+    its.resize(its.len().next_multiple_of(4), 0);
+    (84, its)
+}
+
+/// What is on the first slide with `file` in the place of its picture, which is of 240 by 120 points from (60, 60) on.
+fn slide_with(file: Vec<u8>) -> Vec<[u8; 4]> {
+    let deck = deck_after(|package| package.set_part("/ppt/media/image1.png", file));
+    pixels(pdf_on_machine(&[], deck), 0)
+}
+
+/// What draws a brush, a picture where that is black, and one where it is not.
+const FILL: i32 = 0x00F0_0021;
+const AND: i32 = 0x0088_00C6;
+const OR: i32 = 0x00EE_0086;
+
+// What makes the PDF draws the lines of an EMF, but no text of it and few of its fills.
+#[test]
+fn an_emf_is_drawn_with_its_text_and_its_fills() {
+    let steps = [
+        &brush(0x0000FF)[..],
+        &[filled([200, 0, 200, 200], FILL, None)],
+        &written_in("ＭＳ Ｐゴシック", 150),
+        &[said("日", [20, 160])],
+    ];
+    let file = emf(&steps.concat());
+    let slide = slide_with(file.clone());
+    assert!(has_ink(&slide, &(70..170), 72..160), "its text");
+    assert_eq!(slide[120 * 960 + 240][..3], [0, 0, 255], "blue, green and red");
+
+    // In the colors of the slide's picture.
+    let deck = deck_after(|package| {
+        package.set_part("/ppt/media/image1.png", file);
+        let slide = "/ppt/slides/slide1.xml";
+        put(
+            package,
+            slide,
+            r#"<a:blip r:embed="rId2"/>"#,
+            r#"<a:blip r:embed="rId2"><a:grayscl/></a:blip>"#,
+        );
+    });
+    let [grey] = colors(deck, 0, [(240, 120)]);
+    assert!(is_near(grey, [76; 3]), "{grey:?}");
+}
+
+// A picture that can be seen through is told as two: where, and what.
+#[test]
+fn an_emf_is_seen_through_where_a_picture_in_it_is() {
+    let [black, white, red] = [[0; 3], [255; 3], [255, 0, 0]];
+    let whole = [0, 0, 400, 200];
+    let steps = [
+        &brush(0xFF0000)[..],
+        &[
+            filled(whole, FILL, None),
+            filled(whole, AND, Some([white, black])),
+            filled(whole, OR, Some([black, red])),
+        ],
+    ];
+    let slide = slide_with(emf(&steps.concat()));
+    let along = [90, 270].map(|x| slide[120 * 960 + x][..3].to_vec());
+    assert_eq!(along, [[255, 0, 0], [0, 0, 255]], "blue, green and red");
+}
+
+// An equation has them in the font Symbol, a part of each on a line of its own.
+#[test]
+fn a_bracket_in_an_emf_is_made_of_lines_that_leave_room_for_what_is_in_it() {
+    let steps = [&written_in("Symbol", 160)[..], &[said("\u{F0E9}", [200, 180])]];
+    let slide = slide_with(emf(&steps.concat()));
+    let is_dark = |x: usize, y: usize| slide[y * 960 + x][1] < 128;
+    assert!(is_dark(182, 120), "its left");
+    assert!(is_dark(199, 81), "its top");
+    assert!(!is_dark(199, 120) && !is_dark(170, 120), "around it");
+}
+
+// The older form of them, as an equation is in most of the old decks.
+#[test]
+fn a_wmf_is_drawn_with_its_text() {
+    let shorts = |its: &[i32]| -> Vec<u8> { its.iter().flat_map(|its| (*its as i16).to_le_bytes()).collect() };
+    let step = |kind: i32, its: Vec<u8>| [bytes(&[3 + its.len() as i32 / 2]), shorts(&[kind]), its].concat();
+    let mut font = shorts(&[-150, 0, 0, 0, 400]);
+    // Not slanted, underlined or struck, and of Japanese.
+    font.extend([0, 0, 0, 128, 0, 0, 0, 0]);
+    font.extend(encoding_rs::SHIFT_JIS.encode("ＭＳ Ｐゴシック").0.iter());
+    font.push(0);
+    let file = [
+        vec![0xD7, 0xCD, 0xC6, 0x9A],
+        shorts(&[0, 0, 0, 400, 200, 96, 0, 0, 0]),
+        shorts(&[1, 9, 0x300, 0, 0, 2, 0, 0, 0]),
+        step(0x02FC, shorts(&[0, 0xFF, 0, 0])),
+        step(0x012D, shorts(&[0])),
+        step(0x061D, shorts(&[0x21, 0xF0, 200, 200, 0, 200])),
+        step(0x02FB, font),
+        step(0x012D, shorts(&[1])),
+        // 「日」, from its top.
+        step(0x0521, [shorts(&[2]), vec![0x93, 0xFA], shorts(&[10, 20])].concat()),
+        step(0, Vec::new()),
+    ];
+    let slide = slide_with(file.concat());
+    assert!(has_ink(&slide, &(65..160), 72..160), "its text");
+    assert_eq!(slide[120 * 960 + 240][..3], [0, 0, 255], "blue, green and red");
+}
+
+#[test]
+fn a_spoiled_emf_or_wmf_is_no_more_than_not_drawn() {
+    let whole = [0, 0, 400, 200];
+    let steps = [
+        &brush(0xFF0000)[..],
+        &[filled(whole, FILL, None), filled(whole, AND, Some([[255; 3], [0; 3]]))],
+        &written_in("Symbol", 160),
+        &[said("\u{F0E9}A", [200, 180])],
+    ];
+    let file = emf(&steps.concat());
+    let mut letters = metafiles::Letters::of(&[], 0).unwrap();
+    let mut draw = |file: &[u8]| metafiles::drawn(file, 240., &mut letters, &|its| its, &|_| Some(vec![0])).is_some();
+    assert!(draw(&file));
+    for at in 0..file.len() {
+        draw(&file[..at]);
+        for its in [0, 0x7F, 0xFF] {
+            let mut spoiled = file.clone();
+            spoiled[at] = its;
+            draw(&spoiled);
+        }
+    }
+}
+
+// As a WMF that is spoiled, whose first 4 bytes these are.
 #[test]
 fn a_picture_that_nothing_here_reads_does_not_go_without_a_mark() {
     let wmf = [&[0xD7, 0xCD, 0xC6, 0x9A][..], &[0; 60]].concat();
@@ -1023,7 +1220,9 @@ fn a_text_is_drawn_in_a_font_that_has_it_whatever_language_it_is_said_to_be_in()
         let slide = format!("<a:r><a:rPr{language}/><a:t>{text}</a:t></a:r>");
         let parts = HashMap::from([("/ppt/slides/slide1.xml".to_owned(), Arc::new(slide.into_bytes()))]);
         on_machine(&korean, |machine| {
-            fonts(&parts, &machine).iter().any(|(name, _)| name == "Malgun Gothic")
+            fonts(&parts, &Pictures::default(), &machine)
+                .iter()
+                .any(|(name, _)| name == "Malgun Gothic")
         })
     };
     for language in ["", r#" lang="ja-JP""#] {
@@ -3168,7 +3367,7 @@ fn a_font_goes_by_each_of_the_names_that_a_deck_has_for_it() {
     let light = [office::with_names(&font, &names)];
     let slide = r#"<a:latin typeface="Test Light"/><a:latin typeface="Test Thin"/>"#;
     let parts = HashMap::from([("/ppt/slides/slide1.xml".to_owned(), Arc::new(slide.as_bytes().to_vec()))]);
-    let fonts = on_machine(&light, |machine| fonts(&parts, &machine));
+    let fonts = on_machine(&light, |machine| fonts(&parts, &Pictures::default(), &machine));
     for name in ["Test Light", "Test Thin"] {
         assert!(fonts.iter().any(|(its, _)| its == name), "{name}");
     }
