@@ -376,7 +376,8 @@ pub(in crate::ui) fn with_delegated(
         open,
         true,
         move |_, window, cx| toggle(window, cx),
-        div().flex().flex_col().children(rows),
+        // Room for the ring of a button at the end of a row, which the fold cuts off at its side.
+        div().flex().flex_col().pr_1().children(rows),
         cx,
     )
     .focus_handle(&stop.focus);
