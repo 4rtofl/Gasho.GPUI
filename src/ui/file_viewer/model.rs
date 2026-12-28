@@ -356,7 +356,7 @@ impl Model {
 fn contents(read: Read<Model>) -> Contents {
     match read {
         Ok(model) => Contents::Model(Box::new(model)),
-        Err(why) => Contents::Refused(why),
+        Err(why) => Contents::Declined(why),
     }
 }
 

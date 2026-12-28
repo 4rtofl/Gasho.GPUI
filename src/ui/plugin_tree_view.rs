@@ -159,6 +159,9 @@ pub(super) struct Drawing {
     pub(super) kept: Rc<Kept>,
     /// The view's own key, for the ids of its controls.
     pub(super) key: SharedString,
+    /// How many times its standard size the text that is read has, as that of the conversation (`chat_scale`). What is
+    /// pressed or typed in keeps its own.
+    pub(super) scale: f32,
     /// The plugin it is of, and the app, for what is the app's own.
     pub(super) plugin: String,
     /// It is drawn in the detail of that plugin.
@@ -638,7 +641,7 @@ impl Drawing {
             Part::SessionItem(session) => self.session_item(id, session, cx),
             Part::WorktreeItem(worktree) => self.worktree_item(id, worktree, cx),
             Part::Unknown(_) => framed()
-                .tw_text_xs()
+                .tw_text_xs_by(self.scale)
                 .text_color(MUTED_FG())
                 .child(UNKNOWN_PART)
                 .into_any_element(),

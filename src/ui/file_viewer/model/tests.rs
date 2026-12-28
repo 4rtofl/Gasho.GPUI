@@ -1775,11 +1775,11 @@ fn a_broken_file_is_refused() {
         ("nodes in a circle", "glb", glb(&looped, b""), Why::Broken),
         ("a glb of nothing", "glb", glb(&json!({}), b""), Why::Empty),
     ] {
-        assert_eq!(read(format, &bytes), Contents::Refused(why), "{name}");
+        assert_eq!(read(format, &bytes), Contents::Declined(why), "{name}");
     }
     let whole = glb_block();
     for end in 0..whole.len() {
-        assert_eq!(read("glb", &whole[..end]), Contents::Refused(Why::Broken), "{end}");
+        assert_eq!(read("glb", &whole[..end]), Contents::Declined(Why::Broken), "{end}");
     }
     let mut elsewhere = glb(
         &json!({
@@ -1796,15 +1796,15 @@ fn a_broken_file_is_refused() {
     elsewhere.truncate(elsewhere.len() - 8);
     let length = elsewhere.len() as u32;
     elsewhere[8..12].copy_from_slice(&length.to_le_bytes());
-    assert_eq!(read("glb", &elsewhere), Contents::Refused(Why::Elsewhere));
+    assert_eq!(read("glb", &elsewhere), Contents::Declined(Why::Elsewhere));
     let needs = json!({"extensionsRequired": ["KHR_draco_mesh_compression"]});
     assert!(
-        matches!(read("glb", &glb(&needs, b"")), Contents::Refused(Why::Needs(name)) if name.contains("KHR_draco"))
+        matches!(read("glb", &glb(&needs, b"")), Contents::Declined(Why::Needs(name)) if name.contains("KHR_draco"))
     );
     // Blender does not tell that it is needed: without it, one alone is there of many.
     let uses = json!({"extensionsUsed": ["EXT_mesh_gpu_instancing"]});
     assert!(
-        matches!(read("glb", &glb(&uses, b"")), Contents::Refused(Why::Needs(name)) if name.contains("instancing"))
+        matches!(read("glb", &glb(&uses, b"")), Contents::Declined(Why::Needs(name)) if name.contains("instancing"))
     );
 }
 

@@ -72,3 +72,14 @@ viewer-model-side = 横
 viewer-model-side-tip = 右から見る向きにして、全体が収まる大きさに戻す
 # Of one of these buttons that cannot be pressed.
 viewer-model-flat-tip = 厚みの無い形なので、この向きからは見えない
+
+## Of an Excel file, and the table of a sheet of it
+
+viewer-excel-locked = パスワードなどで保護されているので、開けません。
+viewer-excel-broken = ファイルを開けませんでした。壊れているか、Excel のファイルではありません。
+viewer-excel-too-wide = 使っているセルの範囲が広すぎるので、表示できません。「別のアプリで開く」で、Excel などで開いてください。
+viewer-sheet-empty = このシートには、表示できるセルがありません。
+viewer-sheet-not-read = このシートは読めませんでした。「別のアプリで開く」で開いてください。
+viewer-sheet-timed-out = このシートは、30 秒たっても読み終わらないので、読むのを止めました。「別のアプリで開く」で開いてください。
+# Under a table too large to show whole. { $count }: the rows shown, from the first.
+viewer-table-cut = 大きいので、{ $count } 行めまで表示しています。
