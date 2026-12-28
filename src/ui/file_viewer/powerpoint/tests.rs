@@ -1093,6 +1093,26 @@ fn a_text_without_a_fill_is_not_black() {
     assert!(!red.is_empty() && red.iter().all(|pixel| pixel[2] > 250));
 }
 
+// As the title of a slide in one of the looks that PowerPoint offers for a text: white, on a white slide.
+#[test]
+fn a_text_with_a_line_around_it_is_seen_on_a_slide_of_its_own_color() {
+    let drawn = |line: &str, fill: &str| {
+        drawn_with(&format!(
+            r#"<a:p><a:r><a:rPr sz="20000"><a:ln w="50800">{line}</a:ln><a:solidFill><a:srgbClr val="{fill}"/></a:solidFill></a:rPr><a:t>日</a:t></a:r></a:p>"#
+        ))
+    };
+    let count = |pixels: &[[u8; 4]], its: [u8; 3]| {
+        let is_it = |[blue, green, red, _]: &&[u8; 4]| is_near([*red, *green, *blue], its);
+        pixels.iter().filter(is_it).count()
+    };
+    let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
+    assert!(count(&drawn(red, "FFFFFF"), [255, 0, 0]) > 300);
+    // It is no more than around the text.
+    let both = drawn(red, "0000FF");
+    assert!(count(&both, [0, 0, 255]) > 3_000 && count(&both, [255, 0, 0]) > 300);
+    assert_eq!(count(&drawn("<a:noFill/>", "FFFFFF"), [255; 3]), 960 * 540);
+}
+
 #[test]
 fn a_link_is_in_the_color_of_the_theme_with_a_line_under_it() {
     let of_text = |text: &str, attributes: &str, properties: &dyn Fn(&str) -> String| {
@@ -2573,6 +2593,52 @@ fn a_gradient_is_drawn_whichever_way_it_goes() {
     }
 }
 
+// As a slide is made of two colors with nothing between them.
+#[test]
+fn a_gradient_that_changes_at_once_is_of_both_of_its_colors() {
+    let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+    let first = "FF0000";
+    let last = "0000FF";
+    for (stops, colored) in [
+        (
+            vec![(0, first), (50_000, first), (50_000, last), (100_000, last)],
+            [red, red, blue, blue],
+        ),
+        (vec![(30_000, first), (30_000, last)], [red, red, blue, blue]),
+        (vec![(100_000, first), (100_000, last)], [red; 4]),
+    ] {
+        let told = stops.iter();
+        let told = told.map(|(at, color)| format!(r#"<a:gs pos="{at}"><a:srgbClr val="{color}"/></a:gs>"#));
+        let told: String = told.collect();
+        let gradient = format!(r#"<a:gradFill><a:gsLst>{told}</a:gsLst><a:lin ang="0"/></a:gradFill>"#);
+        let deck = deck_after(|package| {
+            let blue = r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>"#;
+            put(package, "/ppt/slides/slide1.xml", blue, &gradient);
+        });
+        let is = colors(deck, 0, [(485, 120), (505, 120), (555, 120), (595, 120)]);
+        assert!(
+            is.iter().zip(colored).all(|(is, its)| is_near(*is, its)),
+            "{stops:?}: {is:?}"
+        );
+    }
+}
+
+// As the band on the first slide of some of the designs of PowerPoint 2007 is made: rpptx has the pattern alone.
+#[test]
+fn a_faint_picture_that_has_a_color_over_it_is_in_that_color() {
+    let deck = deck_after(|package| {
+        let slide = "/ppt/slides/slide1.xml";
+        let id = related(package, slide, "image", "/ppt/media/image1.png");
+        let picture = format!(
+            r#"<a:blipFill><a:blip r:embed="{id}"><a:alphaModFix amt="50000"/></a:blip><a:stretch><a:fillRect/></a:stretch></a:blipFill><a:ln><a:noFill/></a:ln><a:effectLst><a:fillOverlay blend="mult"><a:solidFill><a:srgbClr val="008000"/></a:solidFill></a:fillOverlay></a:effectLst>"#
+        );
+        let blue = r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill><a:ln><a:noFill/></a:ln><a:effectLst/>"#;
+        put(package, slide, blue, &picture);
+    });
+    let [color] = colors(deck, 0, [(540, 120)]);
+    assert!(is_near(color, [0, 0x80, 0]), "{color:?}");
+}
+
 // As a pattern behind a slide: rpptx draws no slide at all of a deck with more of them than it has room for.
 #[test]
 fn a_small_picture_is_laid_side_by_side_over_a_whole_slide() {
@@ -3547,6 +3613,61 @@ fn a_line_goes_where_the_chart_tells_for_a_value_that_there_is_none_of() {
     assert_eq!(steps(r#"<c:dispBlanksAs val="zero"/>"#), Some(2));
     // As some write that.
     assert_eq!(steps("<c:dispBlanksAs/>"), Some(2));
+}
+
+#[test]
+fn a_value_that_is_taken_as_zero_is_so_for_the_whole_chart() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let drawn = |grouping: &str, series: &str, told: &str| {
+        let lines = format!(
+            r#"<c:lineChart><c:grouping val="{grouping}"/>{series}<c:marker val="0"/>{on}</c:lineChart>{}"#,
+            axes(1, 2)
+        );
+        rewritten(&changed(&with_chart(&lines), |package| {
+            let its = format!(r#"<c:dispBlanksAs val="{told}"/><c:plotVisOnly"#);
+            put(package, "/ppt/charts/chart1.xml", "<c:plotVisOnly", &its);
+        }))
+    };
+    // On what is under it, as one that is told as 0 is.
+    let empty = series(1, [2, 7, 1]).replace("<c:v>7</c:v>", "");
+    let stacked = drawn("stacked", &(series(0, [3, 5, 4]) + &empty), "zero");
+    let is_line = |its: &&str| its.contains(r#"<a:ln w="28575">"#);
+    let second = |its: &str| {
+        its.split("<a:pt ")
+            .nth(2)
+            .unwrap()
+            .split("/>")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let seconds: Vec<String> = stacked.split("<p:sp>").filter(is_line).map(second).collect();
+    assert!(seconds.len() == 2 && seconds[0] == seconds[1], "{seconds:?}");
+    // The axis has a place for it.
+    let far = series(0, [97, 100, 103]).replace("<c:v>100</c:v>", "");
+    let has_zero = |told: &str| drawn("standard", &far, told).contains("<a:t>0</a:t>");
+    assert!(has_zero("zero") && !has_zero("gap"));
+}
+
+#[test]
+fn a_radar_chart_has_no_line_to_a_value_that_there_is_none_of() {
+    let steps = |series: &str, told: &str| {
+        let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+        let radar = format!(r#"<c:radarChart><c:radarStyle val="standard"/>{series}{on}</c:radarChart>"#);
+        let deck = changed(&with_chart(&(radar + &axes(1, 2))), |package| {
+            let its = format!("{told}<c:plotVisOnly");
+            put(package, "/ppt/charts/chart1.xml", "<c:plotVisOnly", &its);
+        });
+        let drawn = rewritten(&deck);
+        let line = drawn.split("<p:sp>").find(|its| its.contains(r#"<a:ln w="28575">"#));
+        line.map(|its| ["<a:lnTo>", "<a:close/>"].map(|step| its.matches(step).count()))
+    };
+    let all = series(0, [3, 5, 4]);
+    let without = all.replace("<c:v>5</c:v>", "");
+    assert_eq!(steps(&all, ""), Some([2, 1]));
+    assert_eq!(steps(&without, ""), Some([1, 0]));
+    assert_eq!(steps(&without, r#"<c:dispBlanksAs val="span"/>"#), Some([1, 1]));
+    assert_eq!(steps(&without, r#"<c:dispBlanksAs val="zero"/>"#), Some([2, 1]));
 }
 
 // A line in 3D is a band: what is told as its line is only around that.
