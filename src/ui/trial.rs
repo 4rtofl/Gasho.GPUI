@@ -42,4 +42,6 @@ const NO_SESSION: &str = "この worktree にセッションはありません�
 #[cfg(all(test, target_os = "linux"))]
 mod slash_command_tests;
 #[cfg(all(test, target_os = "linux"))]
+mod subtask_tests;
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
