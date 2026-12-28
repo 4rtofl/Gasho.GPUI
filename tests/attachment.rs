@@ -6,10 +6,10 @@ use std::path::PathBuf;
 
 use gasho_gpui::attachment::{
     AttachmentQueue, DedupKey, FileKind, IncomingFile, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, MessagePart,
-    SentAttachment, THUMBNAIL_EDGE_PX, allows_attachments, base64_encode, can_send, downsample_bgra_to_bmp,
-    empty_shell_input, first_gif_frame, format_bytes, guess_mime, image_dimensions, is_stop_shown, kind_of,
-    message_parts, read_local_batch, read_local_file, remote_file_name, sent_attachment, should_decode_thumbnail,
-    summarize_problems, validate_send,
+    SentAttachment, THUMBNAIL_EDGE_PX, allows_attachments, base64_encode, can_send, decoded_pixels,
+    downsample_bgra_to_bmp, empty_shell_input, first_gif_frame, format_bytes, guess_mime, image_dimensions,
+    is_stop_shown, kind_of, message_parts, read_local_batch, read_local_file, remote_file_name, sent_attachment,
+    should_decode_thumbnail, summarize_problems, validate_send,
 };
 use gasho_gpui::state::{ClientToHub, InputFile, MachineInfo, SessionInfo};
 
@@ -576,6 +576,27 @@ fn the_first_frame_of_a_gif_is_a_gif_of_its_own() {
     // Cut short, or with nothing drawn.
     assert_eq!(first_gif_frame(&one[..one.len() - 4]), None);
     assert_eq!(first_gif_frame(&[&head[..], b"\x3b"].concat()), None);
+
+    let pixels = |gif: &[u8]| decoded_pixels("image/gif", gif);
+    assert_eq!((pixels(&one), pixels(&two)), (Some(1), Some(2)));
+    assert_eq!(pixels(&two[..two.len() - 3]), Some(2), "the second is cut short");
+}
+
+#[test]
+fn an_animated_webp_has_the_pixels_of_all_its_frames() {
+    let webp = |flags: u8, chunks: &[u8]| {
+        let mut b = Vec::from(&b"RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00"[..]);
+        b.extend_from_slice(&[flags, 0, 0, 0]);
+        // 300 × 200, each less one.
+        b.extend_from_slice(&[0x2b, 1, 0, 199, 0, 0]);
+        b.extend_from_slice(chunks);
+        decoded_pixels("image/webp", &b)
+    };
+    // A chunk of an odd length has a byte after it.
+    let frames = b"ANIM\x06\x00\x00\x00......ANMF\x03\x00\x00\x00....ANMF\x02\x00\x00\x00..ANMF\x09";
+    assert_eq!(webp(0x02, frames), Some(3 * 300 * 200));
+    assert_eq!(webp(0, b"VP8L\x02\x00\x00\x00.."), Some(300 * 200));
+    assert_eq!(decoded_pixels("image/webp", b"RIFF"), None);
 }
 
 #[test]

@@ -39,6 +39,9 @@ vt100 = "0.18.1"
 web-time = "1.1"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+# The names in a zip made on Windows in Japanese, in Shift_JIS (src/ui/file_viewer/archive.rs): the version gpui 0.3.0
+# already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
+encoding_rs = { version = "0.8", optional = true }
 # The Excel files Gasho Canary's Viewer shows (src/ui/file_viewer/excel.rs; the Viewer is not on the web), and `cfb`, at the
 # version calamine brings, for the formats of an xls, which calamine does not tell. An old one has them in an
 # encoding it says the number of: `codepage`, at calamine's version too, tells which.
@@ -55,9 +58,16 @@ futures = { version = "0.3", optional = true }
 gasho-wasm-host = { git = "https://github.com/4rtofl/Gasho.Daemon", rev = "95a2ca091ca27077ed5ea50471721d4251bfe402", optional = true }
 # The pages of a PDF, drawn by Gasho Canary's Viewer (src/ui/file_viewer/pdf.rs).
 hayro = { version = "0.10.0", optional = true }
-# The pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs): the version gpui 0.3.0 already
-# brings in Cargo.lock.
+# The pictures gpui draws the pages of a PDF from (src/ui/file_viewer/page_pane.rs), how large an image of an archive is
+# once decoded, and the frames of a GIF of it (src/ui/file_viewer/inner.rs): the version and the formats gpui 0.3.0
+# already brings in Cargo.lock. Gasho Canary's alone, as the Viewer.
 image = { version = "0.25", default-features = false, optional = true }
+# A 7z in the Viewer (src/ui/file_viewer/archive.rs), only read: LZMA and LZMA2, which 7-Zip writes unless told
+# otherwise, and no password. Gasho Canary's alone, as the Viewer.
+sevenz-rust2 = { version = "0.29", default-features = false, optional = true }
+# The archives of the Viewer (src/ui/file_viewer/archive.rs), at crates/core/Cargo.toml's versions.
+flate2 = { version = "1.1", optional = true }
+tar = { version = "0.4", default-features = false, optional = true }
 
 # The page the web's app is in, asked by JavaScript, with the crates gpui_platform's web side already brings in
 # Cargo.lock.
@@ -118,7 +128,21 @@ path = "tests/self_update/app.rs"
 default = ["just-chat", "gasho-gpui-core/default"]
 just-chat = ["dep:gasho-gpui-just-chat", "gasho-gpui-core/just-chat"]
 # Gasho Canary (docs/canary.md): its own name, ids, icon and settings, and the trial features. Without it, Gasho.
-canary = ["dep:gasho-wasm-host", "dep:futures", "dep:hayro", "dep:image", "dep:calamine", "dep:cfb", "dep:codepage", "dep:zip", "gasho-gpui-core/canary"]
+canary = [
+    "dep:encoding_rs",
+    "dep:gasho-wasm-host",
+    "dep:futures",
+    "dep:hayro",
+    "dep:image",
+    "dep:sevenz-rust2",
+    "dep:calamine",
+    "dep:cfb",
+    "dep:codepage",
+    "dep:flate2",
+    "dep:tar",
+    "dep:zip",
+    "gasho-gpui-core/canary",
+]
 
 [dependencies.gasho-gpui-just-chat]
 path = "plugins/just-chat"
