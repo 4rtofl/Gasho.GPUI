@@ -1110,26 +1110,79 @@ mod window_tests {
         assert_eq!(at(cx), elsewhere);
     }
 
+    /// The session open is no longer one that Gasho started, and its page says so.
+    fn not_shown(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, _| {
+            let machines = &mut live(root).machines;
+            machines.received = true;
+            machines.list[0].sessions[0].managed = false;
+        });
+        redraw(root, cx);
+        laid(cx, "session-not-gasho");
+    }
+
     // gasho-web's `SessionNotShown`, which has no row of tabs either, with a panel beside it, whose buttons are pressed.
     #[test]
     fn on_windows_the_window_is_dragged_by_the_top_of_a_session_not_shown_and_not_by_its_panel_s_buttons() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, true, 1, 1400.);
-        root.update(cx, |root, _| {
-            let machines = &mut live(root).machines;
-            machines.received = true;
-            machines.list[0].sessions[0].managed = false;
-            root.panel = SidePanel::Folder { path: "/repo".into() };
-        });
-        redraw(&root, cx);
-        laid(cx, "session-not-gasho");
+        not_shown(&root, cx);
+        open_beside(&root, cx, folder());
         let dock = laid(cx, "dock");
         let left = page_left(&root, cx);
         assert!(told::at(cx, point(left + px(8.), px(8.))));
         assert!(told::sweep(cx, left, dock.left()) > 0);
-        assert_eq!(told::sweep(cx, dock.left(), px(1400.)), 0, "the panel is no page");
-        let close = laid(cx, "panel-close").center();
-        assert!(!told::at(cx, close));
+        assert!(
+            told::at(cx, point(dock.center().x, px(8.))),
+            "what is empty over the panel"
+        );
+        assert!(told::sweep(cx, dock.left(), px(1400.)) > 0);
+        for id in ["panel-heading", "panel-close"] {
+            let at = laid(cx, id).center();
+            assert!(!told::at(cx, at), "{id}");
+        }
+    }
+
+    // 4rtofl/Gasho.Epic#1951: with no row of tabs to be under, the panel is as low as under one, and the page stays where
+    // it is.
+    #[test]
+    fn on_windows_the_panel_of_a_session_not_shown_is_as_low_as_under_the_tabs_row() {
+        for (width, over) in [(1400., false), (900., true)] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, true, 1, width);
+            let row = laid(cx, "tab-bar");
+            not_shown(&root, cx);
+            let said = laid(cx, "session-not-gasho").top();
+            open_beside(&root, cx, folder());
+            assert_eq!(lies_over(&root, cx), over);
+            let (dock, page) = (laid(cx, "dock"), laid(cx, "session-not-shown"));
+            assert_eq!(dock.top(), row.bottom(), "{width}");
+            assert_eq!((dock.right(), dock.bottom()), (px(width), px(800.)), "{width}");
+            assert_eq!(page.top(), px(0.), "{width}");
+            assert_eq!(page.right(), if over { px(width) } else { dock.left() });
+            assert_eq!(laid(cx, "session-not-gasho").top(), said, "{width}");
+            // The line over it, where the row's is.
+            let above = laid(cx, "over-panel");
+            assert_eq!((above.top(), above.bottom()), (row.top(), row.bottom()), "{width}");
+            assert_eq!((above.left(), above.right()), (dock.left(), dock.right()), "{width}");
+            let (heading, close) = (laid(cx, "panel-heading"), laid(cx, "panel-close"));
+            assert_eq!(heading.right() - close.right(), px(12.), "{width}");
+            let empty = point(dock.left() + px(40.), px(8.));
+            assert!(told::at(cx, empty), "{width}: over the panel");
+        }
+    }
+
+    #[test]
+    fn without_windows_the_panel_of_a_session_not_shown_begins_at_the_window_s_top() {
+        for width in [1400., 900.] {
+            let mut app = TestAppContext::single();
+            let (root, cx) = window(&mut app, false, 1, width);
+            not_shown(&root, cx);
+            open_beside(&root, cx, folder());
+            let dock = laid(cx, "dock");
+            assert_eq!((dock.top(), dock.bottom()), (px(0.), px(800.)), "{width}");
+            assert!(cx.debug_bounds("over-panel").is_none(), "{width}");
+        }
     }
 
     // What the page scrolls to its top is pressed as it is lower.
