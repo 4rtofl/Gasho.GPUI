@@ -5383,9 +5383,10 @@ pub(super) mod layer_tests {
         }
     }
 
-    /// The test platform's text system, which writes down each line it is asked to lay out: what the window draws.
+    /// The test platform's text system, which writes down each line it is asked to lay out, and in which size: what the
+    /// window draws.
     #[derive(Default)]
-    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<String>>);
+    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<(String, Pixels)>>);
 
     impl Written {
         /// Whether a line of `text` was drawn cut short, with 「…」 at its end.
@@ -5393,19 +5394,29 @@ pub(super) mod layer_tests {
             let lines = self.0.lock().expect("not poisoned");
             lines
                 .iter()
-                .filter_map(|line| line.strip_suffix('…'))
+                .filter_map(|(line, _)| line.strip_suffix('…'))
                 .any(|kept| !kept.is_empty() && text.contains(kept))
         }
 
         /// Whether `text` was drawn, as a line or as lines cut where it wraps.
         pub(in crate::ui) fn drew(&self, text: &str) -> bool {
-            self.0.lock().expect("not poisoned").iter().any(|line| line == text)
+            (self.0.lock().expect("not poisoned").iter()).any(|(line, _)| line == text)
+        }
+
+        /// The sizes the line `text` was drawn in, in px.
+        #[cfg(feature = "canary")]
+        pub(in crate::ui) fn sizes(&self, text: &str) -> Vec<f32> {
+            let lines = self.0.lock().expect("not poisoned");
+            let drawn = lines.iter().filter(|(line, _)| line == text);
+            let mut sizes: Vec<f32> = drawn.map(|(_, size)| f32::from(*size)).collect();
+            sizes.dedup();
+            sizes
         }
 
         /// Whether a line with `part` in it was drawn.
         #[cfg(feature = "canary")]
         pub(in crate::ui) fn says(&self, part: &str) -> bool {
-            (self.0.lock().expect("not poisoned").iter()).any(|line| line.contains(part))
+            (self.0.lock().expect("not poisoned").iter()).any(|(line, _)| line.contains(part))
         }
 
         /// Forgets what was drawn so far.
@@ -5456,7 +5467,7 @@ pub(super) mod layer_tests {
         }
 
         fn layout_line(&self, text: &str, font_size: Pixels, runs: &[gpui::FontRun]) -> gpui::LineLayout {
-            self.0.lock().expect("not poisoned").push(text.to_owned());
+            (self.0.lock().expect("not poisoned")).push((text.to_owned(), font_size));
             gpui::NoopTextSystem.layout_line(text, font_size, runs)
         }
 
@@ -5490,12 +5501,12 @@ pub(super) mod layer_tests {
                 "the chart is drawn"
             );
             let lines = written.0.lock().expect("not poisoned").clone();
-            assert!(lines.iter().any(|line| line == "XMPL"), "the symbol: {lines:?}");
+            assert!(lines.iter().any(|(line, _)| line == "XMPL"), "the symbol: {lines:?}");
             for name in shown {
-                assert!(lines.iter().any(|line| line == name), "{name}: {lines:?}");
+                assert!(lines.iter().any(|(line, _)| line == name), "{name}: {lines:?}");
             }
             for name in ["NVIDIA Corporation", "NASDAQ"] {
-                assert!(!lines.iter().any(|line| line.contains(name)), "{name}: {lines:?}");
+                assert!(!lines.iter().any(|(line, _)| line.contains(name)), "{name}: {lines:?}");
             }
         }
     }

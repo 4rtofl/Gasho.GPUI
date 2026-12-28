@@ -8,7 +8,8 @@
 use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
-use super::{MAX_BYTES, TOO_LARGE, epub};
+use super::table::Table;
+use super::{MAX_BYTES, TOO_LARGE, epub, excel};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -16,6 +17,11 @@ use super::{MAX_BYTES, TOO_LARGE, epub};
 pub(super) enum Contents {
     Text(String),
     Book(epub::Book),
+    /// The names of the sheets of a workbook, and the sheet asked for.
+    Sheet {
+        names: Vec<String>,
+        table: Table,
+    },
     /// The id of why the file cannot be read ([`i18n::text`]): it has a password, or is broken. The process that reads it
     /// does not know the language of the window.
     Refused(String),
@@ -31,7 +37,8 @@ pub(super) struct Format {
     /// The largest file it reads, and the id of what is said of a larger one ([`i18n::text`]).
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
-    /// Reads the bytes: of a file shown a part at a time, as the chapters of a book, the part of this number, from 0.
+    /// Reads the bytes: of a file shown a part at a time, as the chapters of a book or the sheets of a workbook, the part
+    /// of this number, from 0.
     pub(super) read: fn(Vec<u8>, usize) -> Contents,
 }
 
@@ -43,6 +50,13 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         read: epub::read,
+    },
+    Format {
+        id: "excel",
+        takes: |name| has_extension(name, &["xlsx", "xls"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: excel::read,
     },
     Format {
         id: "text",
@@ -84,7 +98,7 @@ impl Format {
 const SNIFFED: usize = 8000;
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL at its start.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     if bytes[..bytes.len().min(SNIFFED)].contains(&0) {
         return Contents::Unknown;
     }
