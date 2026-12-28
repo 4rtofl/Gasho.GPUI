@@ -4,13 +4,16 @@
 
 //! What is read of a CSV and of a TSV: conditions 2, 3, 6 and 7 of 4rtofl/Gasho.GPUI#731.
 
-use super::super::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT};
+use super::super::formats::{Contents, Format, LARGE_TEXT, MAX_TEXT, Reads};
 use super::super::sort::{Sort, order};
 use super::super::table::Table;
 
 fn read(name: &str, bytes: &[u8]) -> Contents {
     let format = Format::of(name).expect("a format reads it");
-    (format.read)(bytes.to_vec(), 0)
+    let Reads::Whole(read) = format.reads else {
+        panic!("a CSV is read at once");
+    };
+    read(bytes.to_vec(), 0)
 }
 
 /// What a CSV and a TSV are read into, written as `text` with `|` for what parts their values.

@@ -26,21 +26,23 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
 /// What the file panel draws the text of a CSV as, in place of its lines (file-viewer, 4rtofl/Gasho.Epic#1265).
 pub(in crate::ui) use super::super::file_viewer::PanelView;
 
-/// Whether the text of the file open in the Viewer has the keys, or the table of one in the file panel: the window then
-/// leaves them to it.
+/// Whether the text or the pages of the file open in the Viewer have the keys, or the table of one in the file panel:
+/// the window then leaves them to it.
 pub(in crate::ui) fn file_text_focused(root: &Root, window: &Window) -> bool {
     viewer::text_focused(root, window)
 }
 
-/// The keys that scroll the text of the file open in the Viewer and pick all of it, or go among the cells of its table:
-/// whether `keystroke` was one.
+/// The keys that scroll the text or the pages of the file open in the Viewer, and pick all of the text, or go from cell
+/// to cell of its table: whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
     window: &mut Window,
     cx: &mut Context<Root>,
 ) -> bool {
-    root.viewed_table_key(keystroke, window, cx) || root.viewed_text_key(keystroke, window, cx)
+    root.viewed_table_key(keystroke, window, cx)
+        || root.viewed_text_key(keystroke, window, cx)
+        || root.viewed_pages_key(keystroke, window, cx)
 }
 
 /// What is picked of the text of the file open in the Viewer, which Ctrl+C (⌘C) copies.
