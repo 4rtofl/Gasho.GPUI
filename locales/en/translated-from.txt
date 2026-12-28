@@ -53,6 +53,10 @@ settings-theme-words 3bb5725b 5fe478cd
 viewer-close 5f25625b 961b2a04
 viewer-empty 4c8b6cad 8512ea45
 viewer-folder-not-made 20e6e520 0bb84dd3
+viewer-frame-next eb9433f1 92489d93
+viewer-frame-previous 5d50c2aa 27060bf3
+viewer-frames-play d25e1490 436e6101
+viewer-frames-stop ca4d973c cae7d57b
 viewer-given-up d0883ab6 8d38ad6a
 viewer-kind 1a936cd0 ee6af6eb
 viewer-kind-unknown 2b39ec3d 50009ce1

@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gasho_gpui::i18n;
 use gasho_gpui::image_view;
 use gpui::{
     AnyElement, App, Bounds, Canvas, Context, Corners, EntityId, ImageId, Img, KeyDownEvent, MouseButton,
@@ -292,8 +293,12 @@ type Toggle = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The icon and the name of the button that plays an image, or stops it while it `plays`. The icon is of the button's
 /// id: pressed, it is another button, and the name it had before does not come up over it.
-fn toggle_face(plays: bool) -> (&'static str, &'static str) {
-    if plays { ("pause", "停止") } else { ("play", "再生") }
+fn toggle_face(plays: bool) -> (&'static str, SharedString) {
+    if plays {
+        ("pause", i18n::text("viewer-frames-stop").into())
+    } else {
+        ("play", i18n::text("viewer-frames-play").into())
+    }
 }
 
 /// The button over an image that `plays` or not, ringed while the keys are at `stop`, which they press it by. `over`
@@ -346,7 +351,7 @@ pub(super) fn controls(
     if frames < 2 {
         return None;
     }
-    let button = |id: &'static str, (name, title): (&'static str, &'static str), press: Press| {
+    let button = |id: &'static str, (name, title): (&'static str, SharedString), press: Press| {
         let playback = playback.clone();
         let act = Rc::new(act(cx, move |_, _, cx| {
             playback.press(press, cx);
@@ -381,13 +386,21 @@ pub(super) fn controls(
         .items_center()
         .justify_center()
         .gap_1()
-        .child(button("frame-previous", ("step-back", "前のコマ"), Press::Step(-1)))
+        .child(button(
+            "frame-previous",
+            ("step-back", i18n::text("viewer-frame-previous").into()),
+            Press::Step(-1),
+        ))
         .child(button(
             "frame-toggle",
             toggle_face(playback.plays(reduced)),
             Press::Toggle,
         ))
-        .child(button("frame-next", ("step-forward", "次のコマ"), Press::Step(1)))
+        .child(button(
+            "frame-next",
+            ("step-forward", i18n::text("viewer-frame-next").into()),
+            Press::Step(1),
+        ))
         // As wide as the last frame's, for the buttons to keep their places.
         .child(
             div()
