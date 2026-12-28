@@ -138,7 +138,16 @@ impl Root {
             if let Some(opener) = modal.opener.take().filter(|_| left) {
                 // Where the opener is gone too, the screen finds its own field from here.
                 window.focus(&self.focus, cx);
-                self.focus_back(&opener, window, cx);
+                if self.detail_ref().is_some_and(|detail| detail.viewing()) {
+                    // An image or a file open over the window is not drawn while they are open: its controls are there
+                    // again once the frame being drawn is.
+                    let root = cx.weak_entity();
+                    window.defer(cx, move |window, cx| {
+                        root.update(cx, |root, cx| root.focus_back(&opener, window, cx)).ok();
+                    });
+                } else {
+                    self.focus_back(&opener, window, cx);
+                }
             }
             return;
         };
