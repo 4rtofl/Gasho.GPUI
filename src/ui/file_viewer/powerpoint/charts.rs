@@ -24,6 +24,9 @@ use super::xml::{
 };
 
 const NOT_DRAWN: &str = "このグラフは表示できません。";
+/// What PowerPoint says in the place of a title that is not written yet, of a chart and of an axis.
+const TITLE: &str = "グラフ タイトル";
+const AXIS_TITLE: &str = "軸ラベル";
 /// How a point is told on a slide.
 const EMU: f64 = 12_700.;
 /// The most points of a series that are drawn.
@@ -84,6 +87,8 @@ pub(super) fn shapes(package: &mut OpcPackage, part: &str, frame: Node, last: &m
         shapes: String::new(),
         last,
         ids,
+        style: style_of(document.root_element()),
+        count: 0,
     };
     if canvas.draw(document.root_element(), size).is_none() {
         canvas.shapes.clear();
@@ -171,19 +176,26 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
             "radarChart" => Kind::Radar,
             _ => return None,
         };
-        let series = children(node, "ser").enumerate().map(|(at, node)| {
+        let mut all: Vec<_> = children(node, "ser").collect();
+        all.sort_by_key(|its| val(*its, "order").and_then(|its| its.parse::<u32>().ok()));
+        let series = all.into_iter().enumerate().filter_map(|(at, node)| {
             let values = child(node, if kind == Kind::Scatter { "yVal" } else { "val" });
+            // Nothing is kept of one that is hidden in the table.
+            if values.is_some_and(|its| child(its, "numRef").is_some() && kept(its).is_none()) {
+                return None;
+            }
             let formats = values.map(formats_in).unwrap_or_default();
             let (values, format) = values.and_then(kept).unwrap_or_default();
             let name = child(node, "tx").map(told).filter(|name| !name.is_empty());
-            Series {
+            let color = val(node, "idx").and_then(|its| its.parse::<u32>().ok());
+            Some(Series {
                 node,
                 name: name.unwrap_or_else(|| format!("系列{}", at + 1)),
-                color: val(node, "idx").and_then(|its| its.parse().ok()).unwrap_or(at),
+                color: color.map_or(at, |its| its as usize),
                 values: values.iter().map(|its| its.and_then(as_number)).collect(),
                 format: format.unwrap_or("General"),
                 formats,
-            }
+            })
         });
         Some(Self {
             node,
@@ -455,10 +467,15 @@ impl Look {
         lines.fold(0., f64::max) * self.size
     }
 
+    /// Whether no word of `text` is longer than `wide`.
+    fn is_whole_in(&self, text: &str, wide: f64) -> bool {
+        let mut words = text.split(|character: char| character.is_whitespace() || character >= '\u{2E80}');
+        words.all(|word| self.long(word) <= wide)
+    }
+
     /// In how many rows `text` is in a place as `wide`, if no word of it is longer than that.
     fn rows(&self, text: &str, wide: f64) -> Option<usize> {
-        let mut words = text.split(|character: char| character.is_whitespace() || character >= '\u{2E80}');
-        let fits = !words.any(|word| self.long(word) > wide) && wide >= self.size;
+        let fits = self.is_whole_in(text, wide) && wide >= self.size;
         let row = |line: &str| (self.long(line) / wide).ceil().max(1.) as usize;
         fits.then(|| text.split('\n').map(row).sum())
     }
@@ -468,12 +485,41 @@ impl Look {
         text.split('\n').count() as f64 * self.size * 1.3
     }
 
-    /// About how high it is in a place as `wide`, and no higher than `most`.
-    fn high_in(&self, text: &str, wide: f64, most: f64) -> f64 {
+    /// In about how many rows it is in a place as `wide`.
+    fn rows_in(&self, text: &str, wide: f64) -> f64 {
         // A row ends before what does not fit in it.
         let row = |line: &str| (self.long(line) / (wide * 0.95)).ceil().max(1.);
-        let rows: f64 = text.split('\n').map(row).sum();
-        (rows * self.size * 1.3).min(most).max(self.high(text))
+        text.split('\n').map(row).sum()
+    }
+
+    /// About how high it is in a place as `wide`, and no higher than `most`.
+    fn high_in(&self, text: &str, wide: f64, most: f64) -> f64 {
+        (self.rows_in(text, wide) * self.size * 1.3)
+            .min(most)
+            .max(self.high(text))
+    }
+
+    /// How `names` look that are one over the other beside a chart as wide as `across`, each in a place as high as `slot`,
+    /// how wide they are, and how high the highest of them is. Where they would lie over one another they are wider, and
+    /// then smaller.
+    fn beside(&self, names: &[String], across: f64, slot: f64) -> (Self, f64, f64) {
+        let mut made = (self.clone(), 0., 0.);
+        for (share, size) in [(0.35, 1.), (0.5, 1.), (0.5, 0.9), (0.5, 0.8), (0.5, 0.7), (0.5, 0.6)] {
+            let look = Self {
+                size: (self.size * size).max(1.),
+                ..self.clone()
+            };
+            let widest = names.iter().map(|its| look.long(its)).fold(0., f64::max);
+            let wide = (widest * 1.1).min(across * share).max(0.01);
+            let rows = names.iter().map(|its| look.rows_in(its, wide)).fold(1., f64::max);
+            let high = rows * look.size * 1.2;
+            let is_whole = names.iter().all(|its| look.is_whole_in(its, wide * 0.95));
+            made = (look, wide, high);
+            if is_whole && (rows <= 1. || high <= slot) {
+                break;
+            }
+        }
+        made
     }
 }
 
@@ -787,16 +833,46 @@ fn cut(edges: &mut Edges, side: usize, deep: f64) -> [f64; 4] {
     }
 }
 
-/// The color that a theme has for the series `at`.
-fn color_of(at: usize) -> String {
-    let changes = match at / 6 {
-        0 => "",
-        1 => r#"<a:lumMod val="60000"/>"#,
-        2 => r#"<a:lumMod val="80000"/><a:lumOff val="20000"/>"#,
-        _ => r#"<a:lumMod val="80000"/>"#,
+/// Which of the styles of PowerPoint 2007 the chart that `space` is has, counted from 0.
+fn style_of(space: Node) -> usize {
+    let mut told = space.descendants().filter(|its| is(*its, "style"));
+    let style = told
+        .find_map(|its| its.attribute("val")?.parse::<usize>().ok())
+        .unwrap_or(2);
+    // Later ones write it larger by a hundred, and as it was after that.
+    let style = if style > 100 { style - 100 } else { style };
+    style.clamp(1, 48) - 1
+}
+
+/// The color that a chart in `style` has for the one `at` of `count`.
+fn color_of(style: usize, at: usize, count: usize) -> String {
+    // From darker than the color to lighter than it, as much as there is one before and after it.
+    let from_it = |turn: usize, turns: usize| ((turn + 1) as f64 / (turns + 1) as f64 * 1.4 - 0.7).min(0.7);
+    let (color, change, by) = match style % 8 {
+        0 => {
+            let tint = [88_500, 55_000, 78_000, 92_500, 70_000, 30_000][at % 6];
+            let tint = format!(r#"<a:tint val="{tint}"/>"#);
+            ("dk1".to_owned(), tint, from_it(at / 6, count.div_ceil(6)))
+        }
+        1 => {
+            let change = match at / 6 {
+                0 => "",
+                1 => r#"<a:lumMod val="60000"/>"#,
+                2 => r#"<a:lumMod val="80000"/><a:lumOff val="20000"/>"#,
+                _ => r#"<a:lumMod val="80000"/>"#,
+            };
+            (format!("accent{}", at % 6 + 1), change.to_owned(), 0.)
+        }
+        its => (format!("accent{}", its - 1), String::new(), from_it(at, count)),
     };
-    let accent = at % 6 + 1;
-    format!(r#"<a:solidFill><a:schemeClr val="accent{accent}">{changes}</a:schemeClr></a:solidFill>"#)
+    let by = if by < -1e-9 {
+        format!(r#"<a:shade val="{:.0}"/>"#, (1. + by) * 100_000.)
+    } else if by > 1e-9 {
+        format!(r#"<a:tint val="{:.0}"/>"#, (1. - by) * 100_000.)
+    } else {
+        String::new()
+    };
+    format!(r#"<a:solidFill><a:schemeClr val="{color}">{change}{by}</a:schemeClr></a:solidFill>"#)
 }
 
 fn fill_of<'a, 'i: 'a>(node: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
@@ -865,6 +941,10 @@ struct Canvas<'a> {
     last: &'a mut u32,
     /// What the slide calls the pictures of the chart.
     ids: HashMap<String, String>,
+    /// As [`style_of`] has it.
+    style: usize,
+    /// How many colors its series have, if each is of one.
+    count: usize,
 }
 
 impl Canvas<'_> {
@@ -953,7 +1033,12 @@ impl Canvas<'_> {
     /// `look` after what `node` tells of the text in it.
     fn look(&self, look: &Look, node: Node) -> Look {
         let body = child(node, "txPr").or_else(|| at(node, &["tx", "rich"]));
-        let told = [["p", "pPr", "defRPr"], ["p", "r", "rPr"]].map(|names| at(body?, &names));
+        let first = body.and_then(|its| child(its, "p"));
+        let run = first.and_then(|its| one_of(its, &["r", "fld"]));
+        let told = [
+            first.and_then(|its| at(its, &["pPr", "defRPr"])),
+            run.and_then(|its| child(its, "rPr")),
+        ];
         let mut look = look.clone();
         for its in told.into_iter().flatten() {
             look.size = number(its, "sz").map_or(look.size, |size| (size / 100.).max(1.));
@@ -993,9 +1078,44 @@ impl Canvas<'_> {
             let is_it = |its: &Node| val(*its, "idx").and_then(as_number) == Some(at as f64);
             children(series.node, "dPt").find(is_it)
         });
-        let color = at.filter(|_| plot.varies()).unwrap_or(series.color);
+        let color = match at.filter(|_| plot.varies()) {
+            Some(at) => color_of(self.style, at, series.values.len()),
+            None => self.color(series),
+        };
         let looks = [point, Some(series.node)].map(|its| child(its?, "spPr"));
-        self.painted(looks, &color_of(color))
+        let value = at.and_then(|at| series.values.get(at).copied().flatten());
+        let is_other = plot.kind == Kind::Bar
+            && value.is_some_and(|its| its < 0.)
+            && is_set(series.node, "invertIfNegative")
+            && looks[0].and_then(fill_of).is_none()
+            && looks[1].and_then(fill_of).is_none_or(|its| is(its, "solidFill"));
+        if !is_other {
+            return self.painted(looks, &color);
+        }
+        let more = child(series.node, "extLst")
+            .into_iter()
+            .flat_map(|its| children(its, "ext"));
+        let own = more
+            .filter_map(|its| child(its, "invertSolidFillFmt"))
+            .find_map(|its| fill_of(child(its, "spPr")?));
+        let white = r#"<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>"#;
+        let fill = own.map_or_else(|| white.to_owned(), |its| self.copied(its));
+        let line = looks.into_iter().flatten().find_map(|its| child(its, "ln"));
+        fill + &line.map(|its| self.copied(its)).unwrap_or_default()
+    }
+
+    /// The color of `series`, if it tells none.
+    fn color(&self, series: &Series) -> String {
+        color_of(self.style, series.color, self.count)
+    }
+
+    /// How wide the line of a series is, if it does not tell.
+    fn wide(&self) -> f64 {
+        match self.style / 8 {
+            0 => 28_575.,
+            3 => 66_675.,
+            _ => 47_625.,
+        }
     }
 
     /// The line that the first of `nodes` has. What it does not tell of that is as the other has it, or else as wide as `width`
@@ -1024,7 +1144,15 @@ impl Canvas<'_> {
     /// The line through the points of `series`, or what comes to the one that is `own`.
     fn lined<'a, 'i: 'a>(&self, series: &Series<'a, 'i>, own: Option<Node<'a, 'i>>) -> String {
         let of_all = Some(series.node);
-        self.line([own.or(of_all), own.and(of_all)], 28_575., &color_of(series.color))
+        let color = self.color(series);
+        // One in 3D is a band, and what it tells of its line is of that around it.
+        if series.node.parent().is_some_and(|its| is(its, "line3DChart")) {
+            let mut nodes = [own, of_all].into_iter().flatten();
+            let fill = nodes.find_map(|its| fill_of(child(its, "spPr")?));
+            let fill = fill.map_or(color, |its| self.copied(its));
+            return format!(r#"<a:ln w="{:.0}">{fill}</a:ln>"#, self.wide());
+        }
+        self.line([own.or(of_all), own.and(of_all)], self.wide(), &color)
     }
 
     /// The line that `node` has: an axis, or the lines across from one.
@@ -1037,7 +1165,8 @@ impl Canvas<'_> {
         let nodes = || [own, Some(series.node)].into_iter().flatten();
         let its = || nodes().filter_map(|its| child(its, "marker"));
         let has_them = match plot.kind {
-            Kind::Line => is_set(plot.node, "marker"),
+            // PowerPoint takes one that does not say as on.
+            Kind::Line => is(plot.node, "lineChart") && !matches!(val(plot.node, "marker"), Some("0" | "false")),
             Kind::Radar => val(plot.node, "radarStyle") == Some("marker"),
             _ => plot.kind == Kind::Scatter,
         };
@@ -1045,18 +1174,29 @@ impl Canvas<'_> {
         if told == Some("none") || told.is_none() && !has_them {
             return None;
         }
-        let shapes = ["square", "diamond", "triangle", "x", "star", "plus"];
-        let shape = shapes.into_iter().find(|its| told == Some(*its)).unwrap_or("circle");
+        let shapes = ["diamond", "square", "triangle", "x", "star", "circle", "plus"];
+        let shape = match told.filter(|its| *its != "auto") {
+            Some(told) => shapes.into_iter().find(|its| told == *its).unwrap_or("circle"),
+            None => shapes[series.color % shapes.len()],
+        };
         let line = nodes().find_map(|its| fill_of(at(its, &["spPr", "ln"])?));
         let color = line.filter(|its| !is(*its, "noFill"));
-        let color = color.map_or_else(|| color_of(series.color), |its| self.copied(its));
+        let color = color.map_or_else(|| self.color(series), |its| self.copied(its));
         let looks = its().find_map(|its| child(its, "spPr"));
         let mut paint = self.painted([looks, None], &color);
         if looks.and_then(|its| child(its, "ln")).is_none() {
             let _ = write!(paint, r#"<a:ln w="9525">{color}</a:ln>"#);
         }
+        // The wider the line, the larger the ones that PowerPoint chooses.
+        let of_line = || {
+            let mut its = nodes().filter_map(|its| at(its, &["spPr", "ln"]));
+            let wide = its.find_map(|its| number(its, "w")).unwrap_or(self.wide());
+            (wide / EMU * 2. + 2.5).min(72.)
+        };
         Some(Mark {
-            size: its().find_map(|its| as_number(val(its, "size")?)).unwrap_or(5.),
+            size: its()
+                .find_map(|its| as_number(val(its, "size")?))
+                .unwrap_or_else(of_line),
             shape,
             paint,
         })
@@ -1109,24 +1249,33 @@ impl Canvas<'_> {
         let plots = area.children().filter(|its| its.tag_name().name().ends_with("Chart"));
         let plots: Vec<Plot> = plots.map(Plot::of).collect::<Option<_>>()?;
         let series: Vec<&Series> = plots.iter().flat_map(|plot| &plot.series).collect();
-        if !series.iter().any(|its| its.values.iter().any(Option::is_some)) {
+        if series.is_empty() && area.descendants().any(|its| is(its, "ser")) {
             return None;
         }
+        self.count = series.iter().map(|its| its.color + 1).max().unwrap_or(0);
 
         if let Some(its) = child(space, "spPr") {
             let paint = self.painted([Some(its), None], "<a:noFill/>");
             self.shape([0., 0., width, height], 0., RECT, &paint, "");
         }
+        // Of one without a series PowerPoint draws no more than this.
+        if series.is_empty() {
+            return Some(());
+        }
+        // What may lie over the values is drawn after them.
+        let back = std::mem::take(&mut self.shapes);
         let look = self.look(&Look::default(), space);
         let mut inside = [6., 6., width - 6., height - 6.];
 
         let title = child(chart, "title");
-        let its = title.and_then(|its| child(its, "tx")).map(told);
-        let of_series = || {
-            let has_one = series.len() == 1 && !is_set(chart, "autoTitleDeleted");
-            has_one.then(|| series[0].name.clone())
+        let has_one = title.is_some() || !is_set(chart, "autoTitleDeleted");
+        let of_series = || match series[..] {
+            [one] if has_one => child(one.node, "tx").map(told),
+            _ => None,
         };
-        if let Some(said) = its.or_else(of_series).filter(|its| !its.trim().is_empty()) {
+        let said = title.and_then(|its| child(its, "tx")).map(told).or_else(of_series);
+        let said = said.or_else(|| title.map(|_| TITLE.to_owned()));
+        if let Some(said) = said.filter(|its| !its.trim().is_empty()) {
             let larger = Look {
                 size: look.size * 1.2,
                 ..look.clone()
@@ -1145,6 +1294,7 @@ impl Canvas<'_> {
             let keys = self.keys(&plots, legend);
             self.legend(legend, &keys, &look, &mut inside);
         }
+        let over = std::mem::replace(&mut self.shapes, back);
 
         let round = plots.iter().find(|plot| matches!(plot.kind, Kind::Pie | Kind::Radar));
         match round {
@@ -1152,6 +1302,7 @@ impl Canvas<'_> {
             Some(plot) => self.radar(plot, area, inside, &look),
             None => self.on_axes(&plots, area, inside, &look),
         }
+        self.shapes += &over;
         Some(())
     }
 
@@ -1168,7 +1319,7 @@ impl Canvas<'_> {
                     paint,
                 }),
             };
-            if plot.varies()
+            if (plot.varies() || plot.kind == Kind::Pie)
                 && let Some(series) = plot.series.first()
             {
                 let names = plot.names();
@@ -1588,14 +1739,19 @@ impl Canvas<'_> {
                 .filter_map(|(plot, _)| plot.days(axis))
                 .find(|its| its.len() == names.len())
         };
+        let numbers = |axis: Option<Node>| {
+            let on_it = plots.iter().zip(&axes).filter(|(_, axes)| axes[0] == axis);
+            let on_it = on_it.filter(|(plot, _)| plot.kind == Kind::Scatter);
+            let all = on_it.flat_map(|(plot, _)| plot.series.iter().flat_map(move |its| plot.along(its)));
+            all.flatten().collect::<Vec<f64>>()
+        };
         let alongs: Vec<Along> = (plots.iter().zip(&axes))
             .map(|(plot, axes)| {
                 if plot.kind != Kind::Scatter {
                     return Along::of(axes[0], days(axes[0]), names.len(), is_between);
                 }
-                let values = plot.series.iter().flat_map(|its| plot.along(its)).flatten();
                 Along {
-                    scale: Some(scale(axes[0], plot, false, values.collect())),
+                    scale: Some(scale(axes[0], plot, false, numbers(axes[0]))),
                     spots: Vec::new(),
                     each: 0.,
                 }
@@ -1675,7 +1831,10 @@ impl Canvas<'_> {
         let mut told = Vec::new();
         for axis in &shown {
             let is_upright = matches!(axis.side, LEFT | RIGHT);
-            let title = child(axis.node, "title").and_then(|its| Some((its, self::told(child(its, "tx")?))));
+            let title = child(axis.node, "title").map(|its| {
+                let said = child(its, "tx").map(self::told);
+                (its, said.unwrap_or_else(|| AXIS_TITLE.to_owned()))
+            });
             for (title, said) in [title, unit_told(axis.node)].into_iter().flatten() {
                 if said.trim().is_empty() {
                     continue;
@@ -1699,25 +1858,24 @@ impl Canvas<'_> {
                 titles.push((is_upright, cut(&mut inside, axis.side, deep + 4.), said, look, way));
             }
 
-            let look = &axis.look;
+            let mut look = axis.look.clone();
             let [across, down] = [inside[RIGHT] - inside[LEFT], inside[BOTTOM] - inside[TOP]];
-            let widest = axis
-                .names
-                .iter()
-                .map(|its| look.long(&its.1.whole()))
-                .fold(0., f64::max);
+            let names: Vec<String> = axis.names.iter().map(|its| its.1.whole()).collect();
+            let widest = names.iter().map(|its| look.long(its)).fold(0., f64::max);
             if widest == 0. {
                 continue;
             }
             let slot = (axis.each * if is_upright { down } else { across }).max(0.01);
-            let rows = axis.names.iter().map(|its| look.rows(&its.1.whole(), slot * 0.9));
+            let rows = names.iter().map(|its| look.rows(its, slot * 0.9));
             let rows = rows.reduce(|most, its| Some(most?.max(its?))).flatten();
             let turned = at(axis.node, &["txPr", "bodyPr"]).and_then(|its| number(its, "rot"));
             // One larger than a right angle is for the program to choose.
             let is_told = turned.is_some_and(|its| its != 0. && its.abs() <= 5_400_000.);
             let is_slanted = !is_upright && axis.may_turn && (is_told || rows.is_none_or(|rows| rows > 3));
             let (each, deep) = if is_upright {
-                (look.size * 1.2, (widest * 1.1).min(across * 0.35))
+                let (smaller, wide, high) = look.beside(&names, across, slot);
+                look = smaller;
+                (high, wide)
             } else if is_slanted {
                 (look.size * 1.4, widest.min(down * 0.35) * 0.71 + look.size)
             } else if axis.may_turn {
@@ -1727,7 +1885,7 @@ impl Canvas<'_> {
             };
             let every = (each / slot).ceil().max(1.);
             let place = cut(&mut inside, axis.side, deep + 5.);
-            told.push((axis, place, axis.each * every, slot * every, is_slanted));
+            told.push((axis, look, place, axis.each * every, slot * every, is_slanted));
         }
         inside[RIGHT] = inside[RIGHT].max(inside[LEFT] + 1.);
         inside[BOTTOM] = inside[BOTTOM].max(inside[TOP] + 1.);
@@ -1769,7 +1927,8 @@ impl Canvas<'_> {
             self.path(inside, &steps, &line);
         }
 
-        let blanks = area.parent().and_then(|its| val(its, "dispBlanksAs")).unwrap_or("gap");
+        let blanks = area.parent().and_then(|its| child(its, "dispBlanksAs"));
+        let blanks = blanks.map_or("gap", |its| its.attribute("val").unwrap_or("zero"));
         let mut labels = Vec::new();
         for (at, plot) in plots.iter().enumerate() {
             let on = On {
@@ -1791,7 +1950,7 @@ impl Canvas<'_> {
             let steps = through(axis.line.map(|[along, up]| field.spot(along, up)), inside);
             self.path(inside, &steps, &line);
         }
-        for (axis, place, each, wide, is_slanted) in told {
+        for (axis, look, place, each, wide, is_slanted) in told {
             let mut last = "";
             // Not all days are as far from the one before them.
             let mut before = f64::INFINITY;
@@ -1810,7 +1969,6 @@ impl Canvas<'_> {
                 if said.is_empty() {
                     continue;
                 }
-                let look = &axis.look;
                 let [x, y, width, height] = place;
                 let (place, placed) = match axis.side {
                     LEFT | RIGHT => {
@@ -1850,7 +2008,7 @@ impl Canvas<'_> {
                         ([middle - wide / 2., y, wide, height - 5.], placed)
                     }
                 };
-                self.say(&said, place, look, placed);
+                self.say(&said, place, &look, placed);
             }
         }
         for (is_upright, [x, y, width, height], said, look, way) in titles {

@@ -482,7 +482,7 @@ impl Pen {
             _ => &[],
         };
         Some(Self {
-            width: (width.abs() > 1.).then_some(width.abs()),
+            width: (width != 0.).then_some(width.abs()),
             dash: Ok(dash),
             cap: match style & 0xF00 {
                 0x100 => LineCap::Square,
@@ -888,7 +888,9 @@ impl<'a> Player<'a> {
             }
             95 => {
                 let [style, of_brush] = [its.whole(28)?, its.whole(36)?];
-                let mut pen = Pen::styled(style, its.number(32)?, its.color(40)?).filter(|_| of_brush != 1);
+                // One that is not told in the units of the picture is as wide as a dot.
+                let width = if style & 0xF_0000 == 0 { 0. } else { its.number(32)? };
+                let mut pen = Pen::styled(style, width, its.color(40)?).filter(|_| of_brush != 1);
                 if let Some(pen) = pen.as_mut().filter(|_| style & 0xF == 7) {
                     let many = its.size(48)?.min(16);
                     pen.dash = Err((0..many).map(|at| its.number(52 + 4 * at)).collect::<Option<_>>()?);
