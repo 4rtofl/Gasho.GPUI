@@ -38,6 +38,7 @@ settings-sample-tested e1d07866 22854504
 settings-sample-trimmed 64002c7a d1981636
 settings-text-size 9e73c800 516af97c
 settings-text-size-description 7638bc62 e41f176e
+settings-text-size-description-plugins 2d5f21d6 6932cec7
 settings-text-size-larger c8c59fd8 b05e2520
 settings-text-size-not-saved 98a4016f aca93586
 settings-text-size-reset 709bbf42 bc5b45ae
