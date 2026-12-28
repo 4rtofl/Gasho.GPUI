@@ -33,6 +33,8 @@ const EMU: f64 = 12_700.;
 const MOST_POINTS: usize = 20_000;
 /// The most points with a text by each of them.
 const MOST_LABELS: usize = 400;
+/// The most steps that PowerPoint divides an axis into.
+const MOST_STEPS: f64 = 10.;
 
 /// What the values along an axis may be told in, how many of them that is, and what it is called.
 const UNITS: [(&str, f64, &str); 9] = [
@@ -266,21 +268,20 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
     }
 
     /// The days that its points are of, if the axis that they are along is one of those: whatever time of them it is.
-    fn days(&self, axis: Option<Node>) -> Option<Vec<f64>> {
+    /// There is none of a row of the table with nothing in it.
+    fn days(&self, axis: Option<Node>) -> Option<Vec<Option<f64>>> {
         axis.filter(|its| is(*its, "dateAx"))?;
         let kept = self.series.iter().find_map(|its| kept(child(its.node, "cat")?));
         let (days, _) = kept.filter(|its| its.1.is_some())?;
-        let days: Vec<Option<f64>> = days.into_iter().map(|its| its.and_then(as_number)).collect();
-        // Where there is nothing of a row of the table, it has no day of its own on the axis.
-        let first = days.iter().flatten().next().copied();
+        let days = days.into_iter().map(|its| its.and_then(as_number).map(f64::floor));
+        let days: Vec<Option<f64>> = days.collect();
         let has_value = |at: usize| {
             self.series
                 .iter()
                 .any(|its| its.values.get(at).is_some_and(Option::is_some))
         };
-        let days = days.into_iter().enumerate();
-        days.map(|(at, day)| day.or(first.filter(|_| !has_value(at))).map(f64::floor))
-            .collect()
+        let is_whole = days.iter().enumerate().all(|(at, day)| day.is_some() || !has_value(at));
+        (is_whole && days.iter().any(Option::is_some)).then_some(days)
     }
 
     /// The axes in `area` that it is on: the one its points are along, and that of the values.
@@ -322,6 +323,17 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
 
     fn is_of_shares(&self) -> bool {
         val(self.node, "grouping") == Some("percentStacked")
+    }
+
+    /// How far its axis of values goes, if it `is_up`, or that of what those are of.
+    fn extent(&self, is_up: bool) -> Extent {
+        match self.kind {
+            _ if is_up && self.is_of_shares() => Extent::Shares,
+            Kind::Scatter => Extent::Points,
+            Kind::Radar => Extent::Whole,
+            _ if self.node.tag_name().name().ends_with("3DChart") => Extent::Whole,
+            _ => Extent::Usual,
+        }
     }
 
     /// What is drawn where there is no value: nothing (「gap」), one of 0 (「zero」), or a line over it (「span」).
@@ -632,6 +644,18 @@ impl Default for Placed {
     }
 }
 
+/// How far the axes of a chart go beyond its values.
+#[derive(Clone, Copy, PartialEq)]
+enum Extent {
+    /// Those of shares of a whole, as far as those go.
+    Shares,
+    /// Those of points by two numbers, which are not from below the least of them.
+    Points,
+    /// Those of one that is solid, or round: the greatest may be at the end.
+    Whole,
+    Usual,
+}
+
 /// The values along an axis, and where they are on it.
 struct Scale {
     ends: [f64; 2],
@@ -643,7 +667,8 @@ struct Scale {
 
 impl Scale {
     /// The one of `axis` for values from the first of `ends` to the second, in no more than about `room` steps.
-    fn of(axis: Option<Node>, ends: [f64; 2], room: f64, is_of_shares: bool) -> Self {
+    /// It ends where Excel has it end, by Microsoft's article 214075.
+    fn of(axis: Option<Node>, ends: [f64; 2], room: f64, extent: Extent) -> Self {
         let scaling = axis.and_then(|its| child(its, "scaling"));
         let told = |name: &str| scaling.and_then(|its| val(its, name)).and_then(as_number);
         let base = told("logBase").filter(|base| *base > 1.);
@@ -658,20 +683,35 @@ impl Scale {
         if base.is_some() {
             high = on(high);
             low = if low > 0. { on(low) } else { high.min(0.) };
-        } else if !is_of_shares {
+        } else if extent != Extent::Shares {
+            let is_whole = extent == Extent::Whole;
+            let [is_over, is_under] = [low >= 0., high <= 0.];
             // From zero, unless all of them are far from there.
             if low > 0. && low < high * 5. / 6. {
                 low = 0.;
             } else if high < 0. && high > low * 5. / 6. {
                 high = 0.;
             }
-            let more = (high - low) * 0.05;
-            low -= if low == 0. { 0. } else { more };
-            high += if high == 0. { 0. } else { more };
+            let apart = high - low;
+            let near = if extent == Extent::Points { 0. } else { apart / 2. };
+            let far = |is_at_end: bool| if is_at_end { 0. } else { apart * 0.05 };
+            low -= if low > 0. {
+                near
+            } else {
+                far(low == 0. || (is_whole && is_under))
+            };
+            high += if high < 0. {
+                near
+            } else {
+                far(high == 0. || (is_whole && is_over))
+            };
         }
         let step = axis.and_then(|its| val(its, "majorUnit")).and_then(as_number);
         let step = step.filter(|step| *step > 0. && base.is_none());
-        let step = step.unwrap_or_else(|| if base.is_some() { 1. } else { round((high - low) / room) });
+        // Of an axis that is told where to end, the values may go on far beyond that, or not nearly to there.
+        let [from, to] = [told("min").map_or(low, on), told("max").map_or(high, on)];
+        let across = if to > from { to - from } else { high - low };
+        let step = step.unwrap_or_else(|| if base.is_some() { 1. } else { round(across / room) });
         let low = told("min").map_or((low / step + 1e-9).floor() * step, on);
         let high = told("max").map_or((high / step - 1e-9).ceil() * step, on);
         let high = if high > low { high } else { low + step };
@@ -752,17 +792,17 @@ impl Field {
 struct Along {
     /// If they are by a number, and not each next to the one before it.
     scale: Option<Scale>,
-    /// Where each is if not, from 0 to 1.
-    spots: Vec<f64>,
+    /// Where each is if not, from 0 to 1. A row of the table with nothing in it is at none.
+    spots: Vec<Option<f64>>,
     /// How much of it each has: less than nothing if they go back.
     each: f64,
 }
 
 impl Along {
     /// For as many as `count` points, which are of `days` if there are any.
-    fn of(axis: Option<Node>, days: Option<Vec<f64>>, count: usize, is_between: bool) -> Self {
-        let days = days.unwrap_or_else(|| (0..count).map(|at| at as f64).collect());
-        let mut in_order = days.clone();
+    fn of(axis: Option<Node>, days: Option<Vec<Option<f64>>>, count: usize, is_between: bool) -> Self {
+        let days = days.unwrap_or_else(|| (0..count).map(|at| Some(at as f64)).collect());
+        let mut in_order: Vec<f64> = days.iter().copied().flatten().collect();
         in_order.sort_by(f64::total_cmp);
         let first = in_order.first().copied().unwrap_or(0.);
         let steps = in_order.windows(2).map(|its| its[1] - its[0]).filter(|its| *its > 0.);
@@ -780,19 +820,20 @@ impl Along {
         };
         Self {
             scale: None,
-            spots: days.into_iter().map(spot).collect(),
+            spots: days.into_iter().map(|day| day.map(spot)).collect(),
             each: if is_back { -1. } else { 1. } / all,
         }
     }
 
-    /// The first `count` points, as a line goes through them: by their days, whichever of them the table has first.
+    /// Which of the first `count` points are along it, as a line goes through them: by their days, whichever of them the
+    /// table has first.
     fn in_order(&self, count: usize) -> Vec<usize> {
         let far = |at: &usize| {
-            self.spots
-                .get(*at)
-                .map_or(f64::INFINITY, |its| its * self.each.signum())
+            let spot = self.spots.get(*at).copied().flatten();
+            spot.map_or(f64::INFINITY, |its| its * self.each.signum())
         };
-        let mut all: Vec<usize> = (0..count).collect();
+        let is_along = |at: &usize| self.spots.get(*at).is_none_or(Option::is_some);
+        let mut all: Vec<usize> = (0..count).filter(is_along).collect();
         all.sort_by(|one, other| far(one).total_cmp(&far(other)));
         all
     }
@@ -1523,7 +1564,7 @@ impl Canvas<'_> {
         match round {
             Some(plot) if plot.kind == Kind::Pie => self.pie(plot, inside, inner, &look),
             Some(plot) => self.radar(plot, area, inside, inner, &look),
-            None => self.on_axes(&plots, area, inside, inner, &look),
+            None => self.on_axes(&plots, area, inside, inner, &look, None),
         }
         self.shapes += &over;
         Some(())
@@ -2079,7 +2120,8 @@ impl Canvas<'_> {
         let radius = ((right - left).min(bottom - top) / 2. - around_it).max(5.);
         let within = around([[-radius; 2], [radius; 2]].map(|by| [center[0] + by[0], center[1] + by[1]]));
         let ends = ends(plot.reach());
-        let scale = Scale::of(up, ends, (radius / of_values.size / 1.5).max(2.), false);
+        let room = (radius / of_values.size / 1.5).clamp(2., MOST_STEPS);
+        let scale = Scale::of(up, ends, room, plot.extent(true));
         let as_far = |at: usize, far: f64| {
             let angle = (at as f64 / names.len() as f64 - 0.25) * TAU;
             [center[0] + angle.cos() * far, center[1] + angle.sin() * far]
@@ -2150,6 +2192,7 @@ impl Canvas<'_> {
     }
 
     /// Draws `plots` with their axes: `inside` a place that has room for what is told along them too, or in `inner`.
+    /// Without that, what is left for the values is of `size`, if that is known already.
     fn on_axes<'a, 'i: 'a>(
         &mut self,
         plots: &[Plot<'a, 'i>],
@@ -2157,6 +2200,7 @@ impl Canvas<'_> {
         mut inside: Edges,
         inner: Option<Edges>,
         look: &Look,
+        size: Option<[f64; 2]>,
     ) {
         let sides = |inside: Edges| {
             let [left, top, right, bottom] = inner.unwrap_or(inside);
@@ -2177,16 +2221,20 @@ impl Canvas<'_> {
         };
         let scale = |axis: Option<Node>, plot: &Plot, is_up: bool, values: Vec<f64>| {
             let look = sized(axis);
-            let ends = ends(values);
-            // Of what is told along them it is not known yet how large that is.
-            let [across, down] = sides(inside).map(|side| if inner.is_some() { side } else { side * 0.8 });
+            let (ends, extent) = (ends(values), plot.extent(is_up));
+            // Of what is told along them it is not known at first how large that is.
+            let left = if inner.is_some() { 1. } else { 0.8 };
+            let [across, down] = size.unwrap_or(sides(inside).map(|side| side * left));
+            // PowerPoint has about as many.
             let room = if is_up != is_lying {
-                down / look.size / 2.2
+                down / look.size / 1.3
             } else {
-                let long = ends.map(|end| look.long(&plot.told_on(axis, end, &how(axis, plot, is_up))));
-                across / (long[0].max(long[1]) + look.size * 2.)
+                let format = how(axis, plot, is_up);
+                let steps = Scale::of(axis, ends, MOST_STEPS, extent).steps().into_iter();
+                let long = steps.map(|step| look.long(&plot.told_on(axis, step, &format)));
+                across / (long.fold(0., f64::max) + look.size * 3.)
             };
-            Scale::of(axis, ends, room.max(2.), is_up && plot.is_of_shares())
+            Scale::of(axis, ends, room.clamp(1., MOST_STEPS), extent)
         };
         let on_one = |its: Option<Node>| {
             let on_it = plots.iter().zip(&axes).filter(move |(_, axes)| axes[1] == its);
@@ -2276,8 +2324,9 @@ impl Canvas<'_> {
                         .collect(),
                     None => {
                         let in_order = along.in_order(names.len()).into_iter();
-                        let its = in_order.filter_map(|at| Some((*along.spots.get(at)?, names[at].clone())));
-                        its.filter(|its| !is(node, "dateAx") || !its.1.its.is_empty()).collect()
+                        in_order
+                            .filter_map(|at| Some(((*along.spots.get(at)?)?, names[at].clone())))
+                            .collect()
                     }
                 };
                 let skipped = val(node, "tickLblSkip")
@@ -2358,7 +2407,8 @@ impl Canvas<'_> {
             if widest == 0. {
                 continue;
             }
-            let mut slot = (axis.each * if is_upright { down } else { across }).max(0.01);
+            let tall = size.map_or(down, |its| its[1]);
+            let mut slot = (axis.each * if is_upright { tall } else { across }).max(0.01);
             // How much narrower the chart is for that, with names that are level.
             let mut narrower = [0_f64; 2];
             if !is_upright && inner.is_none() {
@@ -2386,7 +2436,8 @@ impl Canvas<'_> {
                     half_at[TOP] = half_at[TOP].max(half - (1. - spot) * down);
                     half_at[BOTTOM] = half_at[BOTTOM].max(half - spot * down);
                 }
-                (high, wide)
+                // There is nothing of a number below its row.
+                (if axis.may_turn { high } else { look.size * 1.1 }, wide)
             } else if !axis.may_turn {
                 slot = slot_then;
                 (widest * 1.1 + look.size, look.size * 1.3)
@@ -2458,6 +2509,11 @@ impl Canvas<'_> {
         inside[RIGHT] = inside[RIGHT].max(inside[LEFT] + 1.);
         inside[BOTTOM] = inside[BOTTOM].max(inside[TOP] + 1.);
         let [left, top, right, bottom] = inside;
+        if size.is_none() && inner.is_none() {
+            // Now it is known how many of the values may be told along that.
+            let size = Some([right - left, bottom - top]);
+            return self.on_axes(plots, area, whole, None, look, size);
+        }
         let field = Field { inside, is_lying };
 
         if let Some(its) = child(area, "spPr") {
@@ -2477,7 +2533,7 @@ impl Canvas<'_> {
                 // Between the points, unless they are at the ends.
                 None => {
                     let half = if is_between { along.each / 2. } else { 0. };
-                    along.spots.iter().map(|spot| spot + half).collect()
+                    along.spots.iter().flatten().map(|spot| spot + half).collect()
                 }
             };
             let across = |spot: f64| {
@@ -2619,7 +2675,7 @@ impl Canvas<'_> {
             // One way for all of them that look the same, but for a gradient, which each has the whole of.
             let mut paints: Vec<(String, Vec<Edges>)> = Vec::new();
             for (at, (span, middle)) in spans.iter().zip(&on.along.spots).enumerate() {
-                let Some([from, to]) = *span else {
+                let Some(([from, to], middle)) = span.zip(*middle) else {
                     continue;
                 };
                 let start = middle + wide * (nth as f64 * (1. - over) - all / 2.);
@@ -2668,7 +2724,7 @@ impl Canvas<'_> {
 
     fn areas(&mut self, plot: &Plot, on: &On, labels: &mut Vec<Label>) {
         for (series, spans) in plot.series.iter().zip(plot.spans()) {
-            let spot = |at: usize, end: usize| Some(on.spot(*on.along.spots.get(at)?, (*spans.get(at)?)?[end]));
+            let spot = |at: usize, end: usize| Some(on.spot((*on.along.spots.get(at)?)?, (*spans.get(at)?)?[end]));
             let in_order = on.along.in_order(spans.len());
             let over = in_order.iter().filter_map(|at| spot(*at, 1));
             let under = in_order.iter().rev().filter_map(|at| spot(*at, 0));
@@ -2704,7 +2760,7 @@ impl Canvas<'_> {
             let spot = |at: usize| {
                 let along = match &on.along.scale {
                     Some(scale) => scale.at((*along.get(at)?)?),
-                    None => *on.along.spots.get(at)?,
+                    None => (*on.along.spots.get(at)?)?,
                 };
                 Some(on.spot(along, spans[at]?[1]))
             };
@@ -2769,13 +2825,13 @@ mod tests {
     fn an_axis_has_a_place_for_all_of_its_values() {
         for (ends, its, steps) in [
             ([3., 17.], [0., 20.], 5),
-            ([97., 103.], [96., 104.], 5),
+            ([97., 103.], [94., 104.], 6),
             ([-4., 8.], [-5., 10.], 4),
             ([0., 0.], [0., 1.2], 7),
             // Of a chart without a number in it.
             ([f64::INFINITY, f64::NEG_INFINITY], [0., 1.2], 7),
         ] {
-            let scale = Scale::of(None, ends, 6., false);
+            let scale = Scale::of(None, ends, 6., Extent::Usual);
             let is_near = |is: f64, its: f64| (is - its).abs() < 1e-6;
             assert!(
                 is_near(scale.ends[0], its[0]) && is_near(scale.ends[1], its[1]),
