@@ -27,7 +27,7 @@ use serde_json::Value;
 use super::body::SERIES;
 use crate::ui::conversation_pick::{Copied, Kind, Mark, Path, Picked, TextPicks};
 use crate::ui::input::{InputEvent, TextInput};
-use crate::ui::theme::{BACKGROUND, MUTED_FG, NEUTRAL_400, quiet_button, rgb};
+use crate::ui::theme::{BACKGROUND, MUTED_FG, NEUTRAL_400, overlay, quiet_button, rgb};
 use crate::ui::touch;
 
 /// The rows shown at first, and more each time.
@@ -149,6 +149,8 @@ fn table(figure: TableFigure, window: &mut Window, cx: &mut gpui::Context<DataTa
         .wrap_rows()
         .density(Density::Compact)
         .background(BACKGROUND())
+        // Web's `ring-1 ring-black/[0.07] dark:ring-white/[0.07]`.
+        .ring(overlay(0x12))
         .reduce_motion(reduced);
     match search {
         Some(search) => searched_by(table, search),

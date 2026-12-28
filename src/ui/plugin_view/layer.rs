@@ -23,6 +23,7 @@ use super::super::parts::drawn_at;
 use super::super::plugin_tree_view::WINDOW_PRIORITY;
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::theme::*;
+use super::super::tooltip;
 use super::super::touch::{self, ScrollsDown as _};
 use super::super::{Root, Screen, enter};
 use super::opening::enter as give_keys;
@@ -81,6 +82,16 @@ impl Dialogs {
 
     pub(super) fn is_open(&self) -> bool {
         self.0.borrow().showing.is_some()
+    }
+
+    /// The one that shows gives the keys back to `opener` as it closes: whether one shows.
+    pub(super) fn opened_from(&self, opener: &FocusHandle) -> bool {
+        let mut turns = self.0.borrow_mut();
+        let Some(showing) = &mut turns.showing else {
+            return false;
+        };
+        showing.before = Some(opener.clone());
+        true
     }
 }
 
@@ -173,6 +184,8 @@ impl Layer {
             covered,
             entered: !covered,
         });
+        // Over the Viewer too, which is not drawn again for it.
+        tooltip::cover(false, cx);
         tell(all, Some((instance, key)), cx);
         if !covered {
             hand_keys(view, window, cx);
