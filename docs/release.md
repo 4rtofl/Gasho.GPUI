@@ -19,12 +19,12 @@ SPDX-License-Identifier: MPL-2.0
 - リリースの本文には、前のタグからの PR と、わかれば gitlink を進めた Gasho.Epic の PR とその Issue を書きます
 - タグを push したのに公開できなかった版は、次の起動でその版だけを公開します
 - マシンごとに、その OS のランナーで `scripts/native.ts` が `cargo build --release --locked --features canary` します（`GASHO_NATIVE_FEATURES=canary`、[canary.md](canary.md)。Gasho（Stable）は `canary` なしで組みます）。darwin-arm64 の `gasho-gpui` は、そのあと Developer ID で署名し、公証に通します（下の「署名」）。同じ `gasho-gpui` から `scripts/app.ts` が `Gasho Canary.app` を組み、同じように署名と公証をして、Mac の上で zip にします。`scripts/pack.ts` が `dist/release/` に次のファイルを作り、`scripts/check-release.ts` が大きさ・SHA-256・中身を確かめます。`gasho-gpui.exe` は PE のヘッダーとリソースを読み、サブシステムが GUI であること、版の情報（製品名 `Gasho Canary` と版）と ID 1 のアイコンがあることも確かめます。どのアーカイブも、出すほうのアプリのものかを確かめます。macOS と Linux の `gasho-gpui` は中に埋めたアイコンの絵で、Windows は製品名で、`.app` は名前と bundle id でも見分け、もう片方のアプリのものが混じると通しません
-  - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` と、同梱のフォントとアイコンの使用許諾 `licenses/gen-interface-jp-OFL.txt`・`licenses/noto-emoji-OFL.txt` が入る）
+  - `gasho-gpui-darwin-arm64.tar.gz`・`gasho-gpui-linux-x64.tar.gz`（`gasho-gpui` と、同梱のフォントとアイコンなどの使用許諾 `licenses/gen-interface-jp-OFL.txt`・`licenses/noto-emoji-OFL.txt`・`licenses/foxit-fonts-BSD.txt`・`licenses/adobe-cmaps-BSD.txt` が入る）
   - `gasho-gpui-darwin-arm64.zip`（`Gasho Canary.app` が 1 つ入る。`manifest.json` の `platforms` では `darwin-arm64-app`）。Mac では、これを使います
-  - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と、同じ 2 つの使用許諾が入る）
+  - `gasho-gpui-windows-x64.zip`（`gasho-gpui.exe` と、同じ 4 つの使用許諾が入る）
   - `manifest.json`（版と、ファイルごとの名前・SHA-256・大きさ）
 - Mac では、`gasho-gpui-darwin-arm64.zip` を展開し、`Gasho Canary.app` をアプリケーションフォルダに入れて開きます。`gasho-gpui-darwin-arm64.tar.gz` の裸の `gasho-gpui` を Finder から開くと、アプリのウィンドウと一緒に Terminal のウィンドウが開きます（4rtofl/Gasho.Epic#1441）。tar.gz は、すでに配った Gasho.Installer のために残しています。その Installer は、展開した先の一番上に `gasho-gpui` があることを当てにしているので、中身の形を変えません
-- `Gasho Canary.app` の実行ファイルは `Contents/MacOS/gasho-gpui`、`CFBundleIdentifier` は `src/edition.rs` の `BUNDLE_ID`（`org.4rtofl.gasho-gpui-canary`）、版はリリースの版です。アイコンと 2 つの使用許諾は `Contents/Resources/` に入ります。`scripts/check-release.ts` は、`Info.plist` の値、実行ファイルとその実行の権限、アイコン、使用許諾、署名のどれかが欠けたか違う `.app` を通しません
+- `Gasho Canary.app` の実行ファイルは `Contents/MacOS/gasho-gpui`、`CFBundleIdentifier` は `src/edition.rs` の `BUNDLE_ID`（`org.4rtofl.gasho-gpui-canary`）、版はリリースの版です。アイコンと、同じ 4 つの使用許諾は `Contents/Resources/` に入ります。`scripts/check-release.ts` は、`Info.plist` の値、実行ファイルとその実行の権限、アイコン、使用許諾、署名のどれかが欠けたか違う `.app` を通しません
 - アーカイブには provenance（artifact attestations）を付けます。`gh attestation verify <アーカイブ> -R 4rtofl/Gasho.GPUI` で確かめられます
 - linux-x64 は、Ubuntu 22.04 とそれより新しい Ubuntu で動きます（要るライブラリーは `libxkbcommon-x11-0` と Vulkan のドライバー）。新しい Ubuntu で組んだ実行ファイルは、その glibc の版を要し、古い Ubuntu では起動しないので、ubuntu:22.04 のコンテナ（glibc 2.35）で組みます。glibc 2.35 より新しい版を要する `gasho-gpui` は、`scripts/check-release.ts` が通しません（`scripts/elf.ts`）。PR の CI も同じコンテナで組み、できた `gasho-gpui` を Ubuntu 22.04 と 24.04 で起動して確かめます（`ci.yml` の `launch`）
 
