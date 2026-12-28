@@ -9,8 +9,8 @@
 //! and [`across`] for egpui's); and nothing is left lit where the finger was ([`unlight`]), but for what tells more where
 //! it was touched ([`stays`]).
 //!
-//! Whether the app is on such a device is decided in [`on`] alone: elsewhere, all here leaves the screens as they are,
-//! however narrow the window.
+//! Whether the app is on such a device is decided in [`on`] alone: elsewhere, all here but [`Fit::anywhere`] leaves the
+//! screens as they are, however narrow the window.
 
 use std::cell::{Cell, RefCell};
 
@@ -202,6 +202,7 @@ pub(super) fn fit(child: impl IntoElement, margin: f32) -> Fit {
     Fit {
         child: child.into_any_element(),
         margin: px(margin),
+        anywhere: false,
     }
 }
 
@@ -209,6 +210,15 @@ pub(super) fn fit(child: impl IntoElement, margin: f32) -> Fit {
 pub(super) struct Fit {
     child: AnyElement,
     margin: Pixels,
+    anywhere: bool,
+}
+
+impl Fit {
+    /// Moved in on every device: for what is as wide as what it lies in, which it would not be in gpui's `anchored`.
+    pub(super) fn anywhere(mut self) -> Self {
+        self.anywhere = true;
+        self
+    }
 }
 
 impl Element for Fit {
@@ -242,7 +252,7 @@ impl Element for Fit {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let by = if on() {
+        let by = if self.anywhere || on() {
             shift(bounds, visible(window), self.margin)
         } else {
             Point::default()

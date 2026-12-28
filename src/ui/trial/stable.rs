@@ -14,8 +14,8 @@ use gasho_gpui::state::{MachineInfo, SessionInfo};
 use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, ScrollHandle, Stateful,
-    StatefulInteractiveElement, Window,
+    AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
+    Stateful, StatefulInteractiveElement, Window,
 };
 
 use super::super::anim::Hovered;
@@ -109,6 +109,10 @@ pub(in crate::ui) fn sidebar_panel_open(_: &SidebarState) -> bool {
 
 pub(in crate::ui) fn close_sidebar_panel(_: &mut SidebarState) {}
 
+pub(in crate::ui) fn sidebar_panel_opened_from(_: &mut SidebarState, _: &FocusHandle) -> bool {
+    false
+}
+
 pub(in crate::ui) fn sidebar_field(_: &SidebarState) -> Option<&Entity<TextInput>> {
     None
 }
@@ -151,6 +155,11 @@ pub(in crate::ui) fn theme_at_start(saved: Option<&Config>) -> BTreeMap<String, 
 /// …and is drawn in those of the one enabled among `plugins`.
 pub(in crate::ui) fn theme_in_use(_: &Root, plugins: &[PluginInfo]) -> BTreeMap<String, String> {
     super::super::theme::of_plugins(plugins)
+}
+
+/// Every theme is drawn as a dark one, a light theme plugin too.
+pub(in crate::ui) fn is_light(_values: &BTreeMap<String, String>) -> bool {
+    false
 }
 
 /// 設定 › 表示 has no themes to pick from.
@@ -244,6 +253,25 @@ pub(in crate::ui) fn cancel_candidate_drag(_: &mut Root, _: &mut Context<Root>) 
 }
 
 pub(in crate::ui) fn candidates_sorting_frame(_: &mut Root, _: &mut Window, _: &App) {}
+
+/// No session asks who goes on for it, nor says which model its work went on from (no orchestration).
+pub(in crate::ui) fn asks_handoff(_: &MachineInfo, _: &SessionInfo, _: &Detail) -> bool {
+    false
+}
+
+pub(in crate::ui) fn handoff_card(
+    _: &MachineInfo,
+    _: &SessionInfo,
+    _: &Detail,
+    _tall: Pixels,
+    _: &Context<Root>,
+) -> Option<AnyElement> {
+    None
+}
+
+pub(in crate::ui) fn rerouted(_: &MachineInfo, _: &SessionInfo, _narrow: bool, _tall: Pixels) -> Option<AnyElement> {
+    None
+}
 
 /// The settings are a screen (no settings-modal), its sections in cards…
 pub(in crate::ui) const SETTINGS_MODAL: bool = false;

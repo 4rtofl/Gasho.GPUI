@@ -12,13 +12,13 @@ use gasho_gpui::plugin_tree::{SessionRef, Target, WorktreeRef};
 use gasho_gpui::plugin_views::ViewFor;
 use gpui::{
     Background, Bounds, Entity, Hsla, Modifiers, MouseButton, Pixels, Quad, Rgba, TestAppContext, VisualTestContext,
-    point, px, rgb,
+    point, px,
 };
 use serde_json::{Value, json};
 
 use super::super::Root;
 use super::super::tab_stops::session_tests::redraw;
-use super::super::theme::{EMERALD_400, MUTED_FG, RADIUS_LG, RED_400, SURFACE_RAISED};
+use super::super::theme::{EMERALD_400, MUTED_FG, RADIUS_LG, RED_400, SURFACE_RAISED, rgb};
 use super::PluginView;
 use super::part_tests::{click, event, part, showing, shows, text};
 use super::tests::{control, draws, kept_by, opened, place, window, written};

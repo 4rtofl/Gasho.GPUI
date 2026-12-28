@@ -6,12 +6,12 @@
 //! registering this device with a code. The server's URL, which a browser has from its address, is a line under the
 //! form here, opened to change it.
 
-use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha};
+use crate::ui::theme::{NEUTRAL_300, SURFACE, alpha, overlay};
 use egpui::OTPInput;
 use std::rc::Rc;
 
 use gasho_gpui::hub::code_chars;
-use gpui::{AnyElement, App, Context, Entity, FontWeight, Hsla, MouseButton, Window, div, prelude::*, px, rgba};
+use gpui::{AnyElement, App, Context, Entity, FontWeight, Hsla, MouseButton, Window, div, prelude::*, px};
 
 use super::anim::HoverColorsExt;
 use super::icons::icon;
@@ -84,7 +84,7 @@ pub(super) fn code_input(window: &mut Window, cx: &mut Context<Root>) -> Entity<
                 // `focus:border-border-hover`.
                 c.border_focused = border_hover().into();
                 c.separator = MUTED_FG().into();
-                c.selection = Some(Hsla::from(rgba(0xffffff33)));
+                c.selection = Some(Hsla::from(overlay(0x33)));
                 c.caret = Some(FOREGROUND().into());
             })
             .selectors(|s| {

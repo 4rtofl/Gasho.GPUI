@@ -463,6 +463,55 @@ fn a_table_sorts_its_words_in_the_order_of_the_syllabary() {
     );
 }
 
+// gasho-web's `ring-1 ring-white/[0.07]` around the table, and not around the cards of a narrow one.
+#[cfg(feature = "canary")]
+#[test]
+fn a_table_has_a_ring_1px_out_from_it_under_its_search_and_its_cards_have_none() {
+    // The ring, and the first and the last row, of a table of `count` rows in a window `width` wide.
+    let ring = |width: f32, count: usize, last: &'static str| {
+        let mut app = TestAppContext::single();
+        let rows: Vec<_> = (1..=count).map(|i| json!({"name": format!("見本 {i}")})).collect();
+        let (root, cx) = figure(
+            &mut app,
+            width,
+            &json!({"component": "data-table",
+                "columns": [{"key": "name", "label": "名前", "type": "text"}], "rows": rows}),
+        );
+        cx.simulate_resize(size(px(width), px(1600.)));
+        let table = drawn(&root, cx, "figure-data-table");
+        let rows = is_drawn(&root, cx, "data-table-row-n0").zip(is_drawn(&root, cx, last));
+        let color = Hsla::from(crate::ui::theme::overlay(0x12));
+        let mut rings: Vec<Bounds<Pixels>> = Vec::new();
+        for (bounds, quad) in quads(cx) {
+            // gpui paints a border in strips of the whole box.
+            let line = quad.border_widths.top.0 > 0. && quad.border_color == color;
+            let as_wide = (bounds.size.width - table.size.width - px(2.)).abs() <= px(0.5);
+            if line && as_wide && table.contains(&bounds.center()) && !rings.contains(&bounds) {
+                rings.push(bounds);
+            }
+        }
+        (table, rows, rings)
+    };
+    // A short table is all of its figure; a long one has its search over it, out of the ring.
+    for (count, last, searched) in [(3, "data-table-row-n2", false), (12, "data-table-row-n11", true)] {
+        let (table, rows, rings) = ring(1400., count, last);
+        let (first, last) = rows.expect("rows");
+        let [ring] = rings[..] else {
+            panic!("one ring around {count} rows, not {rings:?}");
+        };
+        near(ring.left(), first.left() - px(1.));
+        near(ring.right(), first.right() + px(1.));
+        near(ring.bottom(), last.bottom() + px(1.));
+        near(first.top() - ring.top(), px(1. + 45.));
+        near(first.left(), table.left());
+        near(first.size.width, table.size.width);
+        assert_eq!(ring.top() > table.top(), searched, "{ring:?} in {table:?}");
+    }
+    let (_, rows, rings) = ring(600., 3, "data-table-row-n2");
+    assert!(rows.is_none(), "cards");
+    assert_eq!(rings, []);
+}
+
 /// Goes by Tab from the message box of a conversation whose reply is `block` until it is back there, and calls `each`
 /// at every place it comes to.
 fn tab_round(block: &Value, mut each: impl FnMut(&Entity<Root>, &mut VisualTestContext)) {
@@ -550,6 +599,45 @@ fn a_figure_s_part_has_one_focus_ring_and_the_area_chart_none() {
     assert_eq!(focus_rings(&area, "figure-interactive-area-chart"), 0);
 }
 
+/// The number of focus rings at each stop in the figure of `block` that shows any, as Tab goes round a window tall enough
+/// for all of it.
+fn rings_by_stop(block: &Value, selector: &'static str) -> Vec<usize> {
+    let mut stops = Vec::new();
+    tab_round(block, |root, cx| {
+        cx.simulate_resize(size(px(1400.), px(2000.)));
+        redraw(root, cx);
+        // A field's ring comes in over 150ms.
+        cx.executor().advance_clock(Duration::from_millis(200));
+        redraw(root, cx);
+        let figure = drawn(root, cx, selector);
+        stops.push(rings_in(cx, figure).len());
+    });
+    stops.retain(|rings| *rings > 0);
+    stops
+}
+
+// gasho-web's `outline-none`: the plot's own ring is under its canvas.
+#[test]
+fn a_candlestick_chart_s_buttons_have_one_focus_ring_and_its_plot_none() {
+    let bars: Vec<_> = (1..=30)
+        .map(|day| json!({"time": format!("2026-11-{day:02}"), "open": 1, "high": 2, "low": 0.5, "close": 1.5}))
+        .collect();
+    let block = json!({"component": "candlestick-chart", "symbol": "XMPL", "bars": bars});
+    // The two ranges, the button that resets the zoom, and the link; the plot between the last two shows none.
+    assert_eq!(rings_by_stop(&block, "figure-candlestick-chart"), [1, 1, 1, 1]);
+}
+
+#[cfg(feature = "canary")]
+#[test]
+fn a_table_s_search_and_headings_have_one_focus_ring() {
+    let rows: Vec<_> = (1..=30).map(|i| json!({"name": format!("見本 {i}"), "n": i})).collect();
+    let block = json!({"component": "data-table", "rows": rows, "columns": [
+        {"key": "name", "label": "名前", "type": "text"}, {"key": "n", "label": "数", "type": "number"}
+    ]});
+    // The search, the box of the rows (the line at its bottom), the two headings, and 「さらに表示」.
+    assert_eq!(rings_by_stop(&block, "figure-data-table"), [1, 1, 1, 1, 1]);
+}
+
 // gasho-web's `<a>` has no `outline-none`: the browser's outline is all that tells where the focus is.
 #[test]
 fn the_link_under_a_candlestick_chart_has_one_focus_ring() {
@@ -614,6 +702,70 @@ fn a_long_name_s_tooltip_stays_within_its_chart() {
             "{tip:?} in {plot:?}"
         );
     }
+}
+
+// gasho-web's chips are at most as wide as their figure, their names wrapping in them.
+#[test]
+fn a_long_name_wraps_in_the_legend_within_its_figure() {
+    let name = "東京都と神奈川県と千葉県と埼玉県の、店と通信販売を合わせた、税を除いた売上の合計".repeat(3);
+    let legend = |label: &str| {
+        let mut app = TestAppContext::single();
+        let (root, cx) = figure(&mut app, 720., &two_series(label));
+        ["figure-bar-chart", "bar-legend-0", "bar-legend-1"].map(|part| drawn(&root, cx, part))
+    };
+    let [_, short, beside] = legend("A");
+    assert_eq!(short.size.height, px(32.));
+    near(beside.left(), short.right() + px(4.));
+    assert_eq!(beside.top(), short.top());
+    let [figure, long, below] = legend(&name);
+    assert!(
+        long.left() >= figure.left() - px(0.5) && long.right() <= figure.right() + px(0.5),
+        "{long:?} in {figure:?}"
+    );
+    assert!(long.size.height > px(32.), "{long:?}");
+    assert!(below.top() >= long.bottom(), "{below:?} under {long:?}");
+}
+
+/// Checks that `part` of the figure `block` draws is one line of text with a short name, and that a long one wraps
+/// in it: its lines stay within the figure, which grows by them.
+fn a_long_name_wraps_in(selector: &'static str, part: &'static str, block: impl Fn(&str) -> Value) {
+    let drawn_with = |name: &str| {
+        let mut app = TestAppContext::single();
+        let (root, cx) = figure(&mut app, 720., &block(name));
+        (drawn(&root, cx, selector), is_drawn(&root, cx, part))
+    };
+    let name = "東京都と神奈川県と千葉県と埼玉県の、店と通信販売を合わせた、税を除いた売上の合計";
+    // Both are wider than the figure: a first one moves what is beside it to the next line, wrapped or not.
+    let (figure, long) = drawn_with(&name.repeat(3));
+    let (taller, _) = drawn_with(&name.repeat(9));
+    assert!(
+        taller.size.height >= figure.size.height + px(36.),
+        "{taller:?}, and {figure:?} with a third of the name"
+    );
+    let long = long.expect("drawn");
+    assert!(
+        long.left() >= figure.left() - px(0.5) && long.right() <= figure.right() + px(0.5),
+        "{long:?} in {figure:?}"
+    );
+    let (_, short) = drawn_with("A");
+    assert_eq!(short.expect("drawn").size.height, px(18.));
+}
+
+#[test]
+fn a_long_name_wraps_in_the_legend_of_a_traffic_card() {
+    a_long_name_wraps_in("figure-traffic-card", "traffic-legend-0", |name| {
+        let points = json!([{"label": "月", "values": {"a": 1, "b": 2}}, {"label": "火", "values": {"a": 2, "b": 1}}]);
+        json!({"component": "traffic-card", "ranges": [{"id": "w", "label": "週", "points": points}],
+            "channels": [{"id": "a", "label": name}, {"id": "b", "label": "B"}]})
+    });
+}
+
+#[test]
+fn a_long_name_wraps_in_the_biggest_drop_of_a_funnel() {
+    a_long_name_wraps_in("figure-funnel-chart", "funnel-drop", |name| {
+        json!({"component": "funnel-chart",
+            "stages": [{"label": name, "value": 9}, {"label": "B", "value": 3}, {"label": "C", "value": 2}]})
+    });
 }
 
 // gasho-web's `transition-[opacity,background-color] duration-150` of a chip.

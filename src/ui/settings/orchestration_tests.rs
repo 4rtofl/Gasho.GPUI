@@ -105,7 +105,7 @@ mod canary {
 
     use super::super::super::parts::painted_boxes;
     use super::super::super::tab_stops::reveal;
-    use super::super::super::tab_stops::session_tests::{press_and_let_go, redraw, tab_until};
+    use super::super::super::tab_stops::session_tests::{at, press_and_let_go, redraw, tab_until};
     use super::super::super::test_hub::ws_hub;
     use super::super::super::tests::{connect_for_test, hub_event};
     use super::super::super::touch::set_for_test;
@@ -595,6 +595,79 @@ mod canary {
         assert!(drawn(cx, "orchestration-takes-設計-codex//gpt-6.3-astra"));
     }
 
+    const WORKER_LIMIT: &str = "orchestration-limit-worker";
+
+    /// What is built in, with the shares of a limit work goes to another model at, as a newer gasho-daemon says it.
+    fn with_limits(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        root.update(cx, |root, _| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!()
+            };
+            let defaults = live.machines.list[0].orchestration_defaults.as_mut().unwrap();
+            defaults.limits = serde_json::from_value(json!({"worker": 90, "commander": 95})).unwrap();
+        });
+        settle(root, cx);
+    }
+
+    // 完了の条件 1 of 4rtofl/Gasho.GPUI#898.
+    #[test]
+    fn the_shares_of_a_limit_are_set_only_where_gasho_daemon_takes_them() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, json!({}));
+        assert!(!drawn(cx, "settings-card-orchestration-limits"));
+        with_limits(&root, cx);
+        assert!(drawn(cx, "settings-card-orchestration-limits"));
+        assert!(drawn(cx, "orchestration-limit-worker-90"));
+        assert!(drawn(cx, "orchestration-limit-commander-95"));
+        // In the column of the models that take the roles, over what each model is good at.
+        let at = |cx: &mut VisualTestContext, id: &'static str| cx.debug_bounds(id).expect(id);
+        let field = at(cx, "orchestration-limit-worker-field");
+        assert_eq!(field.left(), at(cx, "orchestration-commander-field").left());
+        assert!(field.top() > at(cx, "orchestration-role-実装").bottom());
+        assert!(field.bottom() < at(cx, "settings-card-orchestration-models").top());
+
+        // 100%, 95%, 90%, 85%; the one built in is said to be on one line as the others are.
+        press(&root, cx, "orchestration-limit-worker-field");
+        let high = |cx: &mut VisualTestContext, id| at(cx, id).size.height;
+        assert_eq!(
+            high(cx, "orchestration-limit-worker-option-2"),
+            high(cx, "orchestration-limit-worker-option-0")
+        );
+        press(&root, cx, "orchestration-limit-worker-option-3");
+        let sent = next();
+        assert_eq!(sent["settings"], json!({"limits": {"worker": 85}}));
+        assert!(drawn(cx, "orchestration-limit-worker-85"), "shown so at once");
+        keep(&root, cx, &sent);
+        assert!(drawn(cx, "orchestration-limit-worker-85"));
+
+        press(&root, cx, "orchestration-reset");
+        press(&root, cx, "orchestration-reset-confirm");
+        let sent = next();
+        assert_eq!(sent["settings"], json!({}));
+        keep(&root, cx, &sent);
+        assert!(drawn(cx, "orchestration-limit-worker-90"));
+    }
+
+    // A share set elsewhere that is not among those offered is offered too, and one not kept says why there.
+    #[test]
+    fn a_share_of_its_own_is_shown_as_it_is_and_one_not_kept_says_why() {
+        let mut app = TestAppContext::single();
+        let (root, cx, next) = connected(&mut app, json!({"limits": {"worker": 87}}));
+        with_limits(&root, cx);
+        assert!(drawn(cx, "orchestration-limit-worker-87"));
+        // 100%, 95%, 90%, 87%, 85%.
+        pick(&root, cx, WORKER_LIMIT, 4);
+        let sent = next();
+        assert_eq!(sent["settings"], json!({"limits": {"worker": 85}}));
+        answer(&root, cx, &sent, json!({"ok": false, "error": "書き込めません。"}));
+        let (why, card) = (
+            cx.debug_bounds("orchestration-unkept").expect("why it is not kept"),
+            cx.debug_bounds("settings-card-orchestration-limits").unwrap(),
+        );
+        assert!(card.contains(&why.center()), "{why:?} in {card:?}");
+        assert!(drawn(cx, "orchestration-limit-worker-85"), "as it was picked");
+    }
+
     // The settings are in a dialog, with the categories beside what the one picked holds (4rtofl/Gasho.Epic#1143).
     #[test]
     fn the_category_is_with_the_defaults_of_the_agents() {
@@ -725,11 +798,49 @@ mod canary {
         assert_eq!([next(), next()], [Some(1), Some(2)], "the model's two");
     }
 
+    // 4rtofl/Gasho.Epic#1260: as opened from the command palette, over a file that is there again once they close.
+    #[test]
+    fn a_form_is_typed_in_over_a_file_open_in_the_viewer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        root.update(cx, |root, cx| {
+            root.close_settings(cx);
+            // Too large to be read, which no gasho-hub is asked for.
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx);
+        });
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        cx.update(|window, cx| {
+            let detail = root.read(cx).detail_ref().expect("the session is open");
+            let close = detail.viewer_stops.get("close", cx);
+            window.focus(&close, cx);
+        });
+        root.update(cx, |root, cx| {
+            root.go(Route::Settings, cx);
+            root.settings.nav.show(Category::Orchestration);
+        });
+        settle(&root, cx);
+        press(&root, cx, "orchestration-new-role");
+        press(&root, cx, "orchestration-new-role-name");
+        cx.simulate_input("翻訳");
+        settle(&root, cx);
+        let written = root.read_with(cx, |root, cx| {
+            let name = root.settings.orchestration.fields().next().expect("the role's name");
+            name.read(cx).text().to_owned()
+        });
+        assert_eq!(written, "翻訳");
+        root.update(cx, |root, cx| root.close_settings(cx));
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(at(&root, cx), "viewer:close", "the keys are back where they were in it");
+    }
+
     // The settings are lower than all the category holds.
     #[test]
     fn tab_brings_what_it_comes_to_into_view() {
         let mut app = TestAppContext::single();
         let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        with_limits(&root, cx);
         cx.simulate_resize(size(px(1280.), px(480.)));
         settle(&root, cx);
         for opens in [ROLE, "orchestration-new-role", "orchestration-edit-claude//opus"] {
@@ -775,7 +886,7 @@ mod canary {
             gone.push(at);
         }
         let last = "orchestration-edit-codex//gpt-6.3-astra";
-        for there in fields.into_iter().chain([last]) {
+        for there in fields.into_iter().chain([WORKER_LIMIT, last]) {
             assert!(gone.iter().any(|at| at == there), "{there} in {gone:?}");
         }
     }

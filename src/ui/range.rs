@@ -13,7 +13,7 @@ use std::rc::Rc;
 use gpui::{App, FocusHandle, KeyDownEvent, MouseButton, MouseMoveEvent, Window, div, prelude::*, px, relative};
 
 use super::focus_ring::FocusRingExt;
-use super::theme::{FOREGROUND, alpha};
+use super::theme::{FOREGROUND, overlay};
 
 /// The thumb's size; its centre goes from half of it in from the left to half of it in from the right.
 const THUMB: f32 = 16.;
@@ -118,7 +118,7 @@ pub(super) fn range(
                 .top(px((HEIGHT - TRACK) / 2.))
                 .h(px(TRACK))
                 .rounded_full()
-                .bg(alpha(0xffffff, 0x33)),
+                .bg(overlay(0x33)),
         )
         .child(
             div()

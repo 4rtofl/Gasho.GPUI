@@ -5,7 +5,7 @@
 //! The session screen, as gasho-web's `views/session.tsx` lays it out: the tabs and the header, the transcript in a
 //! column in the middle, the message box floating under it, and the footer.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, HIGHLIGHT, Shade, alpha, overlay, rgb, shadow, well};
 use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
@@ -53,6 +53,7 @@ use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
 use super::tooltip;
+use super::trial::{OpenFile, opens_file};
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
     composer, footer, reply_card, session_pages, session_tabs,
@@ -557,7 +558,7 @@ fn fold_ground() -> gpui::Rgba {
 }
 
 /// `bg-primary/10`: the ground of what the person sent.
-fn bubble_ground() -> gpui::Rgba {
+pub(super) fn bubble_ground() -> gpui::Rgba {
     alpha(PRIMARY(), 0x1a)
 }
 
@@ -595,6 +596,7 @@ pub fn render(
         .when(view.header_open, |b| {
             b.child(session_tabs::render_header(live, detail, &view, cx))
         })
+        .children(open.and_then(|(machine, session)| super::trial::rerouted(machine, session, view.narrow, view.tall)))
         .child(render_conversation(
             live,
             detail,
@@ -1474,9 +1476,14 @@ fn render_sent_prompts(
     let center = detail.sent_center.clone();
     let root = cx.entity().downgrade();
     let stop = detail.over.stop("sent-prompts", cx);
+    // The pill is drawn over what the page draws, the Viewer of a file too: it is not drawn while the Viewer is open.
+    let under_viewer = super::trial::viewing_file(detail);
     // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
     gpui::canvas(
         move |bounds, window, cx| {
+            if under_viewer {
+                return;
+            }
             let viewport = transcript.bounds();
             let reading = reading_prompt(&sent, -transcript.offset().y, open, |row| {
                 let row = transcript
@@ -1522,9 +1529,9 @@ fn render_sent_prompts(
                 .bg(alpha(SURFACE(), 0xf2))
                 // `shadow-[0_10px_30px_rgba(0,0,0,0.6)]` under `ring-1 ring-white/5`.
                 .shadow(with_ring(
-                    vec![css_shadow(0., 10., 30., 0., alpha(0x000000, 0x99))],
+                    vec![css_shadow(0., 10., 30., 0., shadow(alpha(0x000000, 0x99)))],
                     1.,
-                    alpha(0xffffff, 0x0d),
+                    overlay(0x0d),
                 ))
                 .text_size(chat_px(12., scale))
                 .text_color(FOREGROUND())
@@ -1619,6 +1626,7 @@ fn render_sent_prompts(
                 .bg(SURFACE())
                 .shadow(TwShadow::Xl.layers());
             let centered_list = list.clone();
+            let ink = MUTED_ON_GRAY();
             // `animate-in fade-in-0 zoom-in-95`, as a menu of gasho-web comes in.
             let mut menu = enter::panel(
                 "sent-prompts-menu-enter",
@@ -1682,7 +1690,7 @@ fn render_sent_prompts(
                             } else {
                                 gpui::transparent_black().into()
                             })
-                            .when(current, |b| b.bg(SURFACE_RAISED()))
+                            .when(current, |b| b.bg(HIGHLIGHT()))
                             .when(highlight == Some(shown), |b| b.bg(SURFACE_HOVER()))
                             // Radix's item takes the highlight as the pointer moves on it, and gives it up as it leaves.
                             .on_mouse_move(move |_, _, cx| {
@@ -1708,7 +1716,7 @@ fn render_sent_prompts(
                             .children(
                                 times[index]
                                     .clone()
-                                    .map(|time| div().flex_none().tabular_nums().text_color(MUTED_FG()).child(time)),
+                                    .map(|time| div().flex_none().tabular_nums().text_color(ink).child(time)),
                             )
                     }))
                     .scrollbars()
@@ -1895,9 +1903,10 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown)
         })
 }
 
-/// Claude's orange, of the star and the word (`.dark .pondering`), and the lighter orange of the light over the word.
-const PONDERING_INK: u32 = 0xd77757;
-const PONDERING_SHINE: u32 = 0xf6cbb7;
+/// Claude's orange, of the star and the word (`.dark .pondering`), and the lighter orange of the light over the word;
+/// in Light, `.pondering`'s.
+const PONDERING_INK: Shade = Shade::new(0xd77757, 0xb5502f);
+const PONDERING_SHINE: Shade = Shade::new(0xf6cbb7, 0xf0a383);
 
 /// Claude Code's star, there and back (`.pondering-glyph`). ✳ asks for its text form (U+FE0E), not to be an emoji.
 const STAR: [&str; 10] = ["·", "✢", "✳\u{fe0e}", "✶", "✻", "✽", "✻", "✶", "✳\u{fe0e}", "✢"];
@@ -2376,7 +2385,7 @@ fn render_entry(
                             .flex()
                             .justify_end()
                             .text_size(chat_px(10., scale))
-                            .text_color(MUTED_FG())
+                            .text_color(MUTED_ON_GRAY())
                             .child(div().whitespace_nowrap().child(t))
                     })),
             )
@@ -2521,7 +2530,7 @@ fn attachment_thumbnail(
     .rounded(px(RADIUS_LG))
     .border_1()
     .border_color(fold_border())
-    .bg(rgba(0xffffff0f))
+    .bg(overlay(0x0f))
     .cursor_pointer()
     .hover_now(|b| b.border_color(border()))
     .when_some(
@@ -2551,7 +2560,8 @@ fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Ro
 }
 
 /// A file the user sent, by its name (gasho-web's `AttachmentChip`). An image opens over the whole window, to be zoomed,
-/// while the working server is connected (`online`); the other files do nothing.
+/// while the working server is connected (`online`); the other files do nothing, but where a trial feature opens them
+/// ([`super::trial::opens_file`]).
 fn attachment_chip(
     (id, stop): (&str, &Stop),
     path: &str,
@@ -2560,17 +2570,23 @@ fn attachment_chip(
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let image = online && is_attached_image(name);
-    let open = open_attachment(path, name);
-    // A `<button>` while it opens the image: the keys come to it.
+    let open: Option<OpenFile> = if !online {
+        None
+    } else if is_attached_image(name) {
+        Some(Box::new(open_attachment(path, name)))
+    } else {
+        opens_file(path, name)
+    };
+    let opens = open.is_some();
+    // A `<button>` while it opens the file: the keys come to it.
     div()
         .id(SharedString::from(id.to_owned()))
-        .when(image, |b| {
+        .when_some(open, |b, open| {
             stop.presses(b, BUTTON_KEYS, act(cx, move |this, _, cx| open(this, cx)))
                 .cursor_pointer()
         })
         .debug_selector(|| "attachment-chip".into())
-        .tooltip(tooltip::text(if image {
+        .tooltip(tooltip::text(if opens {
             format!("{path}（押すと表示）")
         } else {
             path.to_owned()
@@ -2583,12 +2599,12 @@ fn attachment_chip(
         .px_2()
         .py_1()
         .rounded(px(RADIUS_LG))
-        .bg(rgba(0xffffff0f))
+        .bg(overlay(0x0f))
         .tw_text_xs_by(scale)
         .child(icon("paperclip", 14., FOREGROUND()))
         .child(div().min_w_0().truncate().child(name.to_owned()))
-        .hover_now(move |b| if image { b.bg(rgba(0xffffff1a)) } else { b })
-        .focus_ring(image.then_some(&stop.focus))
+        .hover_now(move |b| if opens { b.bg(overlay(0x1a)) } else { b })
+        .focus_ring(opens.then_some(&stop.focus))
 }
 
 /// How far an input sent has got, under it (gasho-web's `PendingView`).
@@ -2665,7 +2681,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                                     .px_2()
                                     .py_1()
                                     .rounded(px(RADIUS_MD))
-                                    .bg(alpha(0xffffff, 0x0f))
+                                    .bg(overlay(0x0f))
                                     .tw_text_xs_by(scale)
                                     .child(icon("paperclip", 14., FOREGROUND()))
                                     .child(div().min_w_0().truncate().child(name.clone()))
@@ -2677,7 +2693,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                         .flex()
                         .justify_end()
                         .text_size(chat_px(10., scale))
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(div().min_w_0().text_right().child(state)),
                 ),
         )
@@ -2746,13 +2762,13 @@ fn shell_card(
                         .px(px(14.))
                         .py(px(10.))
                         // `border-white/[0.06]`, whatever the theme's border is.
-                        .when(has_command, |b| b.border_t_1().border_color(rgba(0xffffff0f)))
-                        .bg(alpha(0x000000, 0x40))
+                        .when(has_command, |b| b.border_t_1().border_color(overlay(0x0f)))
+                        .bg(well(0x40))
                         .font_family(MONO)
                         .tw_text_xs_by(scale)
                         .leading_relaxed()
                         .when(stdout.is_empty() && stderr.is_empty(), |b| {
-                            b.child(div().text_color(MUTED_FG()).child("（出力なし）"))
+                            b.child(div().text_color(MUTED_ON_GRAY()).child("（出力なし）"))
                         })
                         .when(!stdout.is_empty(), |b| {
                             b.child(div().child(picks.mono_block(format!("{key}-stdout"), stdout)))
@@ -2774,7 +2790,7 @@ fn shell_card(
                         .pt_1()
                         .pb_2()
                         .text_size(chat_px(10., scale))
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(footer),
                 )
             }),
@@ -3253,7 +3269,7 @@ fn status_icon(state: CallState, key: &str, layer: Option<&Slots>) -> impl IntoE
             .child(icon("circle-alert", 14., DESTRUCTIVE())),
         CallState::Stopped => mark
             .border_1()
-            .border_color(alpha(0xffffff, 0x14))
+            .border_color(overlay(0x14))
             .child(icon("pause", 12., MUTED_FG())),
     };
     div().flex_none().rounded_full().bg(SURFACE()).child(mark)
@@ -3358,8 +3374,8 @@ fn timeline_step(
                                     .p(px(10.))
                                     .rounded(px(RADIUS_MD))
                                     .border_1()
-                                    .border_color(alpha(0xffffff, 0x0a))
-                                    .bg(alpha(SURFACE_RAISED(), 0x80)),
+                                    .border_color(overlay(0x0a))
+                                    .bg(alpha(HIGHLIGHT(), 0x80)),
                             )
                     })),
             )
@@ -3521,19 +3537,45 @@ pub(super) fn markdown_body(
     picks: &TextPicks,
     cx: &Context<Root>,
 ) -> AnyElement {
+    markdown_in(key, blocks, detail, scale, picks, None, cx)
+}
+
+/// As [`markdown_body`], in the Viewer, where `within` scrolls it.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn markdown_body_on_viewer(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    picks: &TextPicks,
+    within: &ScrollHandle,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_in(key, blocks, detail, 1., picks, Some(within), cx)
+}
+
+fn markdown_in(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    scale: f32,
+    picks: &TextPicks,
+    on_viewer: Option<&ScrollHandle>,
+    cx: &Context<Root>,
+) -> AnyElement {
     markdown_view::body(
         key,
         blocks,
         &Md {
             scale,
             look: Look::Text,
-            stops: &detail.stops,
+            stops: on_viewer.map_or(&detail.stops, |_| &detail.viewer_stops),
             copied: detail.copied.as_deref(),
             copy_code: copies_code(cx),
             reply: None,
             pictures: None,
             layer: None,
             picks,
+            on_viewer,
             plugin: None,
             cx,
         },
@@ -3581,6 +3623,7 @@ pub(super) fn reply_body(
             }),
             layer,
             picks: &detail.text_picks,
+            on_viewer: None,
             plugin: None,
             cx,
         },
@@ -3693,11 +3736,14 @@ pub(super) fn render_sent(
                         let press = match file.kind {
                             _ if !online => None,
                             SentFileKind::Image => open(&file.path).map(ChipPress::Open),
-                            _ => Some(ChipPress::Save {
-                                saving: detail
-                                    .saving_file
-                                    .as_ref()
-                                    .map(|(_, p)| p.as_str() == file.path.as_str()),
+                            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
+                                Some(open) => ChipPress::File(open),
+                                None => ChipPress::Save {
+                                    saving: detail
+                                        .saving_file
+                                        .as_ref()
+                                        .map(|(_, p)| p.as_str() == file.path.as_str()),
+                                },
                             }),
                         };
                         let id = format!("{key}-file-{i}");
@@ -3734,10 +3780,11 @@ fn file_name(path: &str) -> &str {
     gasho_gpui::attachment::remote_file_name(path)
 }
 
-/// What pressing a file's chip does: open the image in the viewer (the images to go through, and which), or save the
-/// file, unless one is being saved already (`saving`: whether it is this one).
+/// What pressing a file's chip does: open the image in the viewer (the images to go through, and which), open the file
+/// where a trial feature does, or save the file, unless one is being saved already (`saving`: whether it is this one).
 enum ChipPress {
     Open((Vec<String>, usize)),
+    File(OpenFile),
     Save { saving: Option<bool> },
 }
 
@@ -3755,10 +3802,14 @@ fn file_chip(
         SentFileKind::File => "file-text",
     };
     let saving = matches!(press, Some(ChipPress::Save { saving: Some(true) }));
-    let pressed = matches!(press, Some(ChipPress::Open(_) | ChipPress::Save { saving: None }));
+    let pressed = matches!(
+        press,
+        Some(ChipPress::Open(_) | ChipPress::File(_) | ChipPress::Save { saving: None })
+    );
     let target = file.path.clone();
     div()
         .id(SharedString::from(id.to_owned()))
+        .debug_selector(|| "sent-file-chip".into())
         .flex()
         .flex_none()
         .max_w_full()
@@ -3767,9 +3818,9 @@ fn file_chip(
         .px_2()
         .py_1()
         .rounded(px(RADIUS_LG))
-        .bg(rgba(0xffffff0f))
+        .bg(overlay(0x0f))
         .tw_text_xs_by(scale)
-        .hover_now(move |b| if pressed { b.bg(rgba(0xffffff1a)) } else { b })
+        .hover_now(move |b| if pressed { b.bg(overlay(0x1a)) } else { b })
         // A `<button>` that opens it, or an `<a download>` that saves it: the keys come to it (Enter alone, to a link).
         .map(|b| match press {
             Some(ChipPress::Open((paths, index))) => stop
@@ -3778,6 +3829,10 @@ fn file_chip(
                     BUTTON_KEYS,
                     act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
                 )
+                .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
+                .cursor_pointer(),
+            Some(ChipPress::File(open)) => stop
+                .presses(b, BUTTON_KEYS, act(cx, move |this, _, cx| open(this, cx)))
                 .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
                 .cursor_pointer(),
             Some(ChipPress::Save { saving: None }) => stop
@@ -3801,7 +3856,7 @@ fn file_chip(
                     .flex_none()
                     .whitespace_nowrap()
                     .text_size(chat_px(11., scale))
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child("保存中…"),
             )
         })
@@ -3852,7 +3907,7 @@ fn sent_picture(
         .debug_selector(|| "sent-slot".into())
         .h(px(slot_height(cell, narrow)))
         .w_full()
-        .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(rgba(0xffffff08)));
+        .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(overlay(0x08)));
     match entry {
         None | Some(MediaEntry::Loading(_)) => slot.into_any_element(),
         Some(MediaEntry::Loaded(image)) => {
@@ -3955,7 +4010,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
         .border_1()
         .border_color(fold_border())
         .tw_text_xs_by(scale)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .map(|b| {
             if cell {
                 b.h(px(slot_height(true, narrow)))
@@ -3963,7 +4018,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
                     .items_center()
                     .justify_center()
                     .text_center()
-                    .bg(rgba(0xffffff08))
+                    .bg(overlay(0x08))
             } else {
                 b.items_center()
             }
@@ -4849,7 +4904,8 @@ pub(super) mod layer_tests {
     }
 
     // 4rtofl/Gasho.Epic#486: a file the person sent that is not an image opens nothing as its chip is pressed, while the
-    // working server is connected too; an image sent, opened as it is pressed, closes with Esc.
+    // working server is connected too (Gasho Canary's Viewer opens it: `file_viewer/tests.rs`); an image sent, opened as
+    // it is pressed, closes with Esc.
     #[test]
     fn a_chip_of_a_file_that_is_no_image_opens_nothing_and_esc_closes_an_image_sent() {
         let mut cx = TestAppContext::single();
@@ -4879,11 +4935,14 @@ pub(super) mod layer_tests {
             cx.debug_bounds("attachment-thumbnail").is_none(),
             "no picture of a text"
         );
-        let chip = cx.debug_bounds("attachment-chip").expect("the chip is drawn");
-        cx.simulate_click(chip.center(), Modifiers::none());
-        redraw(&root, cx);
-        assert!(!attached(&root, cx), "a text opens nothing");
-        assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
+        #[cfg(not(feature = "canary"))]
+        {
+            let chip = cx.debug_bounds("attachment-chip").expect("the chip is drawn");
+            cx.simulate_click(chip.center(), Modifiers::none());
+            redraw(&root, cx);
+            assert!(!attached(&root, cx), "a text opens nothing");
+            assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
+        }
 
         root.update(cx, |root, _| said(root, "shot.png"));
         redraw(&root, cx);
@@ -4894,6 +4953,10 @@ pub(super) mod layer_tests {
         cx.simulate_click(image.center(), Modifiers::none());
         redraw(&root, cx);
         assert!(attached(&root, cx), "the image opens");
+        let collapsed = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.collapsed);
+        let before = collapsed(cx);
+        cx.simulate_keystrokes("ctrl-b");
+        assert_ne!(collapsed(cx), before, "the screen's keys go on as they did");
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert!(!attached(&root, cx), "Esc closes it");

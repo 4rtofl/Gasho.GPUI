@@ -9,7 +9,7 @@
 //! request opens its card, as gasho-web's Peek Card opens, once the pointer rests on it or the keys bring the focus to
 //! it ([`RichText::peeks`], 4rtofl/Gasho.Epic#1156).
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, rgb, shadow};
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::{Rc, Weak};
@@ -211,7 +211,8 @@ fn peek_keys(inlines: &Inlines, first: usize) -> Vec<GitHubRefKey> {
     keys
 }
 
-/// Opens the card of `link` now, and asks for its numbers.
+/// Opens the card of `link` now, and asks for its numbers: not once the Viewer lies over the text, which it would be drawn
+/// over.
 fn open_peek(
     state: &Rc<RefCell<PeekState>>,
     link: usize,
@@ -219,6 +220,9 @@ fn open_peek(
     (inlines, peeks, view): (&Inlines, &Peeks, EntityId),
     cx: &mut App,
 ) {
+    if tooltip::is_covered(cx) {
+        return;
+    }
     let now = cx.background_executor().now();
     state.borrow_mut().open_now(link, by_focus, now);
     cx.set_global(OpenCard(Some((Rc::downgrade(state), view))));
@@ -510,7 +514,7 @@ impl RichText {
                         .border_1()
                         .border_color(border())
                         .bg(SURFACE_RAISED())
-                        .shadow(vec![css_shadow(0., 16., 40., 0., rgba(0x00000099))]),
+                        .shadow(vec![css_shadow(0., 16., 40., 0., shadow(rgba(0x00000099)))]),
                 ),
             )
             .child(div().relative().child((peeks.content)(&key, window, cx)));
@@ -798,7 +802,7 @@ impl Element for RichText {
                         point(line.left, line.baseline - ascent),
                         point(line.right, line.baseline + descent),
                     );
-                    window.paint_quad(fill(ground, SURFACE_RAISED()).corner_radii(px(RADIUS_MD)));
+                    window.paint_quad(fill(ground, HIGHLIGHT()).corner_radii(px(RADIUS_MD)));
                 }
             }
         }

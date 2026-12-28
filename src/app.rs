@@ -12,6 +12,18 @@ use crate::ui;
 /// An update that did not go through, after which the app opens: never one in a page, nor on Android.
 pub use crate::ui::Back;
 
+/// Reads a file and ends the process, when the program was started for that rather than to show its window.
+#[cfg(feature = "canary")]
+pub fn read_if_asked() {
+    ui::file_viewer::read_if_asked();
+}
+
+/// Takes away the files saved before for other apps to open and no longer used, while the app starts.
+#[cfg(feature = "canary")]
+pub fn clear_unused_files() {
+    ui::file_viewer::clear_unused_files();
+}
+
 /// Opens the window, after the update `back` if one did not go through, and calls `opened` once it is open. Returns as
 /// `app`'s platform does: once the app ended on a computer.
 pub fn run(app: Application, back: Option<Back>, opened: impl FnOnce() + 'static) {
