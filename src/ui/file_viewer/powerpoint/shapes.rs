@@ -2,11 +2,12 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-//! The shapes that rpptx does not draw as a slide has them (`rewrites.rs`): those whose looks are told where their layout has
-//! a place for them, those with parts that have a fill or a line alone, those with nothing to draw, pictures with a fill
-//! behind them, texts alone in a group of another size, the ends of lines, dashes with round ends, and what goes around
-//! itself.
+//! The shapes that rpptx does not draw as a slide has them (`rewrites.rs`): those whose looks are told where their
+//! layout has a place for them, those in a place that it does not have, those with parts that have a fill or a line
+//! alone, those with nothing to draw, pictures with a fill behind them, texts alone in a group of another size, the
+//! ends of lines, dashes with round ends, and what goes around itself.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::ops::Range;
 
@@ -16,7 +17,7 @@ use roxmltree::{Document, Node};
 use rpptx::OpcPackage;
 use rpptx_layout::{ResolvedGeometry, ResolvedLineEnd, ResolvedLineEndKind, ResolvedLineEndSize, ResolvedShape};
 
-use super::rewrites::of_place;
+use super::rewrites::{kind_of, of_place};
 use super::xml::{
     A, Edits, NAMESPACES, alone, at, brought, child, children, copied, fill_in, has_text, is, is_on, is_on_side,
     last_id, number, one_of, scale_of, set, written_in,
@@ -29,6 +30,74 @@ const LOOKS: [&[&str]; 4] = [
     &["ln"],
     &["effectLst", "effectDag"],
 ];
+
+/// Gives each shape of `document`, a slide of `xml`, whose place rpptx does not find in the layout where that or the master
+/// has it and how its text is there, with both of them in `styles`. PowerPoint leaves such a shape on a slide whose layout is
+/// changed, and one of a kind that there is one of may have another number. rpptx has nothing of these from either.
+pub(super) fn without_places(xml: &str, document: &Document, styles: &[Document]) -> Edits {
+    /// What of a text rpptx has from its place.
+    const OF_TEXT: [&str; 8] = [
+        "lIns",
+        "tIns",
+        "rIns",
+        "bIns",
+        "anchor",
+        "wrap",
+        "vert",
+        "spcFirstLastPara",
+    ];
+    let mut edits = Edits::new();
+    let of = |name: &str| styles.iter().find(|its| is(its.root_element(), name));
+    let Some((layout, master)) = of("sldLayout").zip(of("sldMaster")) else {
+        return edits;
+    };
+    let is_found = |place: Node| {
+        let mut places = layout.descendants().filter(|its| is(*its, "ph"));
+        places.any(|other| match (other.attribute("idx"), place.attribute("idx")) {
+            (Some(other), Some(its)) => other == its,
+            _ => kind_of(other) == kind_of(place),
+        })
+    };
+    let as_it_is = |its: Node| alone(&copied(its, &|id| id.to_owned()));
+    let is_slide = is(document.root_element(), "sld");
+    for shape in document.descendants().filter(|its| is_slide && is(*its, "sp")) {
+        let place = at(shape, &["nvSpPr", "nvPr", "ph"]);
+        let Some(place) = place.filter(|its| has_text(shape) && !is_found(*its)) else {
+            continue;
+        };
+        let others = [layout, master].map(|its| of_place(place, its));
+        let of_others = |names: &[&str]| {
+            others
+                .into_iter()
+                .flatten()
+                .filter_map(|its| at(its, names))
+                .collect::<Vec<_>>()
+        };
+        if at(shape, &["spPr", "xfrm"]).is_none()
+            && let Some((own, its)) = child(shape, "spPr").zip(of_others(&["spPr", "xfrm"]).first())
+        {
+            edits.extend(written_in(xml, own, &as_it_is(*its), |_| true));
+        }
+        if let Some(own) = at(shape, &["txBody", "bodyPr"]) {
+            let its = of_others(&["txBody", "bodyPr"]);
+            let missing = OF_TEXT.into_iter().filter(|name| !own.has_attribute(*name));
+            let missing = missing.filter_map(|name| Some((name, its.iter().find_map(|its| its.attribute(name))?)));
+            edits.extend(missing.map(|(name, its)| set(xml, own, name, its)));
+        }
+        let own = at(shape, &["txBody", "lstStyle"]);
+        if let Some(own) = own.filter(|its| its.first_element_child().is_none()) {
+            let mut levels = BTreeMap::new();
+            for its in of_others(&["txBody", "lstStyle"]) {
+                for level in its.children().filter(Node::is_element) {
+                    levels.entry(level.tag_name().name()).or_insert(level);
+                }
+            }
+            let levels: String = levels.into_values().map(as_it_is).collect();
+            edits.extend(written_in(xml, own, &levels, |_| false).filter(|_| !levels.is_empty()));
+        }
+    }
+    edits
+}
 
 /// Gives the shapes of `document`, the slide `part` of `xml`, the looks that they have none of but that the places they are
 /// in have in what the slide is made after: `after`, with `styles` in them. rpptx looks there for where they are, and for how

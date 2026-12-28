@@ -95,6 +95,9 @@ pub(super) fn rewrite(package: &mut OpcPackage) -> Texts {
             edit(package, part, |package, xml, document| {
                 backgrounds::in_shapes(package, part, xml, document, &after, &styles)
             });
+            edit(package, part, |_, xml, document| {
+                shapes::without_places(xml, document, &styles)
+            });
             edit(package, part, |package, xml, document| {
                 shapes::in_places(package, part, xml, document, &after, &styles)
             });
@@ -196,6 +199,17 @@ fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, style
                 edits.extend(written_in(xml, node, &made, |_| true).filter(|_| !made.is_empty()));
             }
             "gd" => edits.extend(formula(node)),
+            // One that does not tell how large what it is drawn in is, or tells that this is nothing, is told in the size of
+            // its shape. rpptx has it as many times too large as there are EMU in a point, or nowhere.
+            "path" if node.parent().is_some_and(|its| is(its, "pathLst")) => {
+                let shape = node.ancestors().find(|its| is(*its, "spPr"));
+                let size = shape.and_then(|its| at(its, &["xfrm", "ext"]));
+                for (name, of_shape) in [("w", "cx"), ("h", "cy")] {
+                    let is_told = number(node, name).is_some_and(|its| its > 0.);
+                    let its = size.and_then(|its| number(its, of_shape)).filter(|_| !is_told);
+                    edits.extend(its.map(|its| set(xml, node, name, &format!("{:.0}", its.max(1.)))));
+                }
+            }
             "effectDag" => edits.push((node.range(), format!("<{}effectLst/>", prefix(xml, node)))),
             "bgRef" if node.first_element_child().is_none() => {
                 let white =
@@ -219,6 +233,7 @@ fn looks(package: &OpcPackage, part: &str, xml: &str, document: &Document, style
             "txBody" => numbers(xml, node, styles, &mut edits),
             "p" => {
                 empty_lines(xml, node, &mut edits);
+                first_line(xml, node, styles, &mut edits);
                 edits.extend(before_line(xml, node, styles, &middle));
             }
             "rPr" => raised(xml, node, styles, &mut edits),
@@ -381,7 +396,53 @@ fn raised(xml: &str, properties: Node, styles: &[Document], edits: &mut Edits) {
     let size = number(properties, "sz").or_else(|| told(paragraph, styles, of_style));
     let size = (size.unwrap_or(1_800.) * SMALLER).max(100.);
     edits.push(set(xml, properties, "sz", &format!("{size:.0}")));
-    edits.push(set(xml, properties, "baseline", &format!("{:.0}", by / SMALLER)));
+    // rpptx opens no slide with a text that is further from its line than it is high.
+    let by = (by / SMALLER).clamp(-100_000., 100_000.);
+    edits.push(set(xml, properties, "baseline", &format!("{by:.0}")));
+}
+
+/// Has the first line of `paragraph` start where PowerPoint has it: not left of its place, and not where the deck has that of
+/// a text of its level in no place, if it is a title. Those have a style for the first level alone, most often.
+fn first_line(xml: &str, paragraph: Node, styles: &[Document], edits: &mut Edits) {
+    let Some(properties) = child(paragraph, "pPr") else {
+        return;
+    };
+    let of = |name: &str, styles: &[Document]| told(paragraph, styles, |its| number(its, name)).unwrap_or(0.);
+    let place = paragraph.ancestors().find(|its| is(*its, "sp"));
+    let place = place.and_then(|its| at(its, &["nvSpPr", "nvPr", "ph"]));
+    if place.is_some_and(|its| style_of(its) == "titleStyle") && properties.has_attribute("lvl") {
+        let deck = styles.iter().position(|its| is(its.root_element(), "presentation"));
+        let closer = &styles[..deck.unwrap_or(styles.len())];
+        let margin = of("marL", closer);
+        let indent = of("indent", closer).max(0. - margin);
+        edits.push(set(xml, properties, "marL", &format!("{margin:.0}")));
+        edits.push(set(xml, properties, "indent", &format!("{indent:.0}")));
+    } else if ["marL", "indent", "lvl"]
+        .iter()
+        .any(|its| properties.has_attribute(*its))
+    {
+        let [margin, indent] = ["marL", "indent"].map(|its| of(its, styles));
+        let least = 0. - margin;
+        if indent < least {
+            // The text after a bullet is as far from that as it is told to be.
+            let (name, its) = if has_bullet(paragraph, styles) {
+                ("marL", 0. - indent)
+            } else {
+                ("indent", least)
+            };
+            edits.push(set(xml, properties, name, &format!("{its:.0}")));
+        }
+    }
+}
+
+/// Whether there is a bullet, or a number, before `paragraph`.
+fn has_bullet(paragraph: Node, styles: &[Document]) -> bool {
+    let bullet = |its: Node| match its.tag_name().name() {
+        "buNone" => Some(false),
+        "buChar" | "buAutoNum" | "buBlip" => Some(true),
+        _ => None,
+    };
+    told(paragraph, styles, |its| its.children().find_map(bullet)).unwrap_or(false)
 }
 
 /// Writes a text with nothing in it before the first one of `paragraph`, for its bullet to look as: rpptx has that with the
@@ -400,12 +461,9 @@ fn before_line(
     if !has_line && child(properties, "hlinkClick").is_none() {
         return None;
     }
-    let bullet = |its: Node| match its.tag_name().name() {
-        "buNone" => Some(false),
-        "buChar" | "buAutoNum" | "buBlip" => Some(true),
-        _ => None,
-    };
-    told(paragraph, styles, |its| its.children().find_map(bullet)).filter(|its| *its)?;
+    if !has_bullet(paragraph, styles) {
+        return None;
+    }
 
     let prefix = prefix(xml, paragraph);
     let names = ["lang", "sz", "b", "i", "cap", "solidFill", "latin", "ea", "cs", "sym"];
@@ -608,11 +666,11 @@ pub(super) fn levels(properties: Option<Node>) -> [String; 2] {
 
 /// The shape that `document`, a layout or a master, has for what is in `place`.
 pub(super) fn of_place<'a, 'i>(place: Node, document: &'a Document<'i>) -> Option<Node<'a, 'i>> {
-    // Those of a master are not called as those of its layouts are.
-    let is_master = is(document.root_element(), "sldMaster");
+    // Those of a master are not called as those of its layouts are, and of most kinds there is one alone.
+    let is_one = is(document.root_element(), "sldMaster") || kind_of(place) != "body";
     let is_called_so = |other: Node| {
         let names = other.attribute("idx").zip(place.attribute("idx"));
-        is_master || names.is_none_or(|(one, its)| one == its)
+        is_one || names.is_none_or(|(one, its)| one == its)
     };
     let mut places = document.descendants().filter(|other| is(*other, "ph"));
     let other = places.find(|other| kind_of(*other) == kind_of(place) && is_called_so(*other))?;
@@ -620,7 +678,7 @@ pub(super) fn of_place<'a, 'i>(place: Node, document: &'a Document<'i>) -> Optio
 }
 
 /// What `place` is for, as far as that tells which one of a master those of its layouts are of.
-fn kind_of<'a>(place: Node<'a, '_>) -> &'a str {
+pub(super) fn kind_of<'a>(place: Node<'a, '_>) -> &'a str {
     match place.attribute("type") {
         Some("title" | "ctrTitle") => "title",
         Some(its @ ("dt" | "ftr" | "sldNum")) => its,

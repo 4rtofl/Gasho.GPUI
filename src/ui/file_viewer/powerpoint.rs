@@ -103,6 +103,7 @@ fn pdf_in(bytes: Vec<u8>, machine: impl FnOnce() -> office::Fonts) -> Result<Vec
     if office::is_locked(&bytes) {
         return Err(LOCKED.into());
     }
+    let bytes = with_a_far_end(bytes);
     let mut package = OpcPackage::from_reader(Cursor::new(&bytes)).map_err(|_| BROKEN)?;
     // rpptx reads all that the file tells of itself, none of which is drawn, and opens none with a mistake in it.
     let relationships = &mut package.package_rels.items;
@@ -112,7 +113,7 @@ fn pdf_in(bytes: Vec<u8>, machine: impl FnOnce() -> office::Fonts) -> Result<Vec
     let pictures = Pictures::taken_from(&mut package);
     let mut file = Cursor::new(Vec::new());
     let written = package.write_to_buffer(&mut file).is_ok();
-    let changed = written.then(|| Presentation::from_bytes(file.get_ref()));
+    let changed = written.then(|| Presentation::from_bytes(&with_a_far_end(file.into_inner())));
     let deck = match changed {
         Some(Ok(deck)) => deck,
         // Not every file that can be read can be written: as it is.
@@ -123,6 +124,20 @@ fn pdf_in(bytes: Vec<u8>, machine: impl FnOnce() -> office::Fonts) -> Result<Vec
     }
     let fonts = fonts(&package.parts, &pictures, &machine());
     drawn(deck, &pictures, &texts, &fonts).map_err(|_| BROKEN.into())
+}
+
+/// `file`, a zip, with a comment that is as long as one can be. rpptx looks as far back from the end of a zip as one can go
+/// for how many files are in it, and takes the most of what it finds: that of a workbook in it, if that has more.
+fn with_a_far_end(mut file: Vec<u8>) -> Vec<u8> {
+    /// How long the end of a zip is, with how long its comment is as the last of it.
+    const END: usize = 22;
+    let end = file.len().checked_sub(END).map(|at| &file[at..]);
+    if end.is_some_and(|its| its.starts_with(b"PK\x05\x06") && its.ends_with(&[0; 2])) {
+        let length = file.len();
+        file[length - 2..].fill(0xFF);
+        file.resize(length + usize::from(u16::MAX), 0);
+    }
+    file
 }
 
 /// Leaves nothing in the comments of `package`, which are not drawn. rpptx opens no file with one whose time is told
