@@ -263,7 +263,7 @@ impl Root {
         let stopped = stop.clone();
         let read = cx.background_executor().spawn(async move {
             let bytes = file.take(take, &stopped)?;
-            super::contents(read, bytes, &stopped)
+            super::read_file(format, read, bytes, stopped)
         });
         cx.spawn(async move |this, cx| {
             let read = read.await;

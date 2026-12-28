@@ -100,3 +100,41 @@ viewer-image-too-large = This image is too large, so it isn’t shown.
 # Why it was not saved.
 viewer-inner-save-timed-out = Saving still wasn’t done after 10 minutes, so it was stopped.
 viewer-inner-save-stopped = The process that extracts the file stopped partway.
+
+## The pages of a PDF, and why they are not shown
+
+viewer-pdf-broken = Couldn’t open the file. It can’t be read as a PDF, and may be damaged.
+viewer-pdf-locked = Can’t open this file, because it’s protected with a password.
+viewer-pdf-unknown-lock = Can’t open this PDF, because the way it’s encrypted isn’t supported.
+# { $why }: viewer-page-timed-out or viewer-page-stopped.
+viewer-page-not-shown = Can’t show this page. { $why }
+# Drawn for another zoom, which is still shown.
+viewer-page-not-shown-zoomed = Can’t show this page at this zoom level. { $why }
+viewer-page-timed-out = It still wasn’t drawn after 30 seconds, so drawing was stopped.
+viewer-page-stopped = The process that draws it stopped partway.
+viewer-page-drawing = Drawing the page…
+# On a page too small for the texts above, where a line is 50 pixels wide.
+viewer-page-not-shown-short = Can’t draw
+viewer-page-drawing-short = Wait…
+
+## Under the box, how large the pages are shown
+
+viewer-zoom = Zoom level
+viewer-zoom-in = Zoom in
+viewer-zoom-out = Zoom out
+viewer-zoom-width = Fit width
+viewer-zoom-width-tip = Fit the width of the pages to the box
+
+## Of an Excel file, and the table of a sheet of it
+
+viewer-excel-locked = Can’t open this file, because it’s protected, such as with a password.
+viewer-excel-broken = Couldn’t open the file. It’s damaged, or isn’t an Excel file.
+viewer-excel-too-wide = Can’t show this file, because its cells cover too large a range. Press “Open in another app” to open it in Excel or a similar app.
+viewer-sheet-empty = This sheet has no cells to show.
+viewer-sheet-not-read = Couldn’t read this sheet. Press “Open in another app” to see it.
+viewer-sheet-timed-out = This sheet still wasn’t read after 30 seconds, so reading was stopped. Press “Open in another app” to see it.
+# Under a table too large to show whole. { $count }: the rows shown, from the first.
+viewer-table-cut = { $count ->
+    [one] This table is large, so only the first { $count } row is shown.
+   *[other] This table is large, so only the first { $count } rows are shown.
+}

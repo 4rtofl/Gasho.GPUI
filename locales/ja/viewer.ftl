@@ -91,3 +91,38 @@ viewer-image-too-large = 画像が大きすぎるので、表示しません。
 # Why it was not saved.
 viewer-inner-save-timed-out = 10 分たっても終わらないので、止めました。
 viewer-inner-save-stopped = ファイルを取り出す処理が、途中で止まりました。
+
+## The pages of a PDF, and why they are not shown
+
+viewer-pdf-broken = ファイルを開けませんでした。PDF として読めません。壊れている可能性があります。
+viewer-pdf-locked = パスワードが付いているので、開けません。
+viewer-pdf-unknown-lock = この PDF の暗号化の方式には対応していないので、開けません。
+# { $why }: viewer-page-timed-out or viewer-page-stopped.
+viewer-page-not-shown = このページは表示できません。{ $why }
+# Drawn for another zoom, which is still shown.
+viewer-page-not-shown-zoomed = このページは、この倍率では表示できません。{ $why }
+viewer-page-timed-out = 30 秒たっても描き終わらないので、止めました。
+viewer-page-stopped = 描く処理が、途中で止まりました。
+viewer-page-drawing = 描いています…
+# On a page too small for the texts above, where a line is 50 pixels wide.
+viewer-page-not-shown-short = 描けません
+viewer-page-drawing-short = 描画中…
+
+## Under the box, how large the pages are shown
+
+viewer-zoom = 倍率
+viewer-zoom-in = 拡大
+viewer-zoom-out = 縮小
+viewer-zoom-width = 幅に合わせる
+viewer-zoom-width-tip = ページの幅を、枠の幅に合わせる
+
+## Of an Excel file, and the table of a sheet of it
+
+viewer-excel-locked = パスワードなどで保護されているので、開けません。
+viewer-excel-broken = ファイルを開けませんでした。壊れているか、Excel のファイルではありません。
+viewer-excel-too-wide = 使っているセルの範囲が広すぎるので、表示できません。「別のアプリで開く」で、Excel などで開いてください。
+viewer-sheet-empty = このシートには、表示できるセルがありません。
+viewer-sheet-not-read = このシートは読めませんでした。「別のアプリで開く」で開いてください。
+viewer-sheet-timed-out = このシートは、30 秒たっても読み終わらないので、読むのを止めました。「別のアプリで開く」で開いてください。
+# Under a table too large to show whole. { $count }: the rows shown, from the first.
+viewer-table-cut = 大きいので、{ $count } 行めまで表示しています。

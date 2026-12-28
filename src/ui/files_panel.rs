@@ -1815,15 +1815,7 @@ fn render_file(
             })
             .child(draft.input.clone());
     } else if let Some(file) = file {
-        // One that is no text has the button under why it is not shown, and an empty one has none.
-        let is_written = file.text.as_ref().is_some_and(|text| !text.is_empty());
-        let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
-        let button = is_written
-            .then(|| trial::panel_file_button(detail, path, &stop, cx))
-            .flatten();
-        rest = rest
-            .children(button.map(|button| div().flex().child(button)))
-            .child(file_view(files, path, file, detail, stage, cx));
+        rest = rest.child(file_view(files, path, file, detail, stage, cx));
     }
     body.child(rest).into_any_element()
 }
@@ -2137,7 +2129,18 @@ fn file_view(
             .child(files.picks.over(files.scroll.clone()))
             .into_any_element();
     }
-    text_view(files, shown, cx)
+    let text = text_view(files, shown, cx);
+    let stop = files.stops.stop_in("panel-file-viewer", &files.scroll, cx);
+    match trial::panel_file_button(detail, path, &stop, cx) {
+        Some(button) => div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().flex().child(button))
+            .child(text)
+            .into_any_element(),
+        None => text,
+    }
 }
 
 /// The text's size and lines (`font-mono text-[12.5px] leading-[1.6]`).

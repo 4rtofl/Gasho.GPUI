@@ -25,9 +25,9 @@ use super::super::theme::MONO;
 use super::super::touch::ScrollsDown as _;
 use super::super::{Detail, Root};
 
-/// How far an arrow scrolls the text or a list, and how much of what is seen of it Page Down does, as Chromium.
-const ARROW: f32 = 40.;
-const PAGE: f32 = 0.875;
+/// How far an arrow scrolls the text, a list or the pages, and how much of what is seen of it Page Down does, as Chromium.
+pub(super) const ARROW: f32 = 40.;
+pub(super) const PAGE: f32 = 0.875;
 
 /// What the ids of the Markdown drawn begin with, those of its links and its code among them.
 const MARKDOWN: &str = "file-viewer";
