@@ -33,6 +33,8 @@ mod dialogs;
 mod dock_panel;
 mod effort_slider;
 mod enter;
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub mod file_viewer;
 mod files_panel;
 mod focus_ring;
 pub mod fonts;
@@ -1344,10 +1346,13 @@ struct Detail {
     stops: tab_stops::Stops,
     /// Those around the conversation: over the message box, its pages' and the cards of what is asked.
     over: tab_stops::Stops,
-    /// Those of the image open over the whole window.
+    /// Those of the image or the file open over the whole window.
     viewer_stops: tab_stops::Stops,
-    /// What had the focus as that image opened, to give it back to as it closes.
+    /// What had the focus as that opened, to give it back to as it closes.
     viewer_opener: Option<FocusHandle>,
+    /// Tells the image or the file open over the whole window from one opened since: another once it closes.
+    #[cfg(feature = "canary")]
+    viewing_now: Rc<()>,
     /// The marks of the controls of egpui's in the conversation, which have a focus of their own: the steps of its
     /// activities.
     marks: tab_stops::Stops,
@@ -1474,6 +1479,9 @@ struct Detail {
     /// The `schedule.create` and `schedule.cancel` not answered yet.
     #[cfg(feature = "canary")]
     scheduling: Vec<scheduled::Waiting>,
+    /// The file open in the Viewer, and the file panel's that it opens (file-viewer).
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    file_viewing: file_viewer::FileViewing,
     /// Waits for the next minute, while the screen says how long until a message goes.
     #[cfg(feature = "canary")]
     send_tick: Option<Task<()>>,
@@ -1549,6 +1557,8 @@ impl Detail {
             over: tab_stops::Stops::default(),
             viewer_stops: tab_stops::Stops::default(),
             viewer_opener: None,
+            #[cfg(feature = "canary")]
+            viewing_now: Rc::default(),
             marks: tab_stops::Stops::default(),
             figures: tab_stops::Stops::default(),
             interrupting: None,
@@ -1611,6 +1621,8 @@ impl Detail {
             send_at: None,
             #[cfg(feature = "canary")]
             scheduling: Vec::new(),
+            #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+            file_viewing: file_viewer::FileViewing::default(),
             #[cfg(feature = "canary")]
             send_tick: None,
             #[cfg(feature = "canary")]
@@ -1627,9 +1639,20 @@ impl Detail {
         (self.over).stop_in(format!("revise-{permission_id}"), &self.permission_scroll, cx)
     }
 
-    /// Whether an image is open over the whole window.
+    /// Whether an image or a file is open over the whole window.
     fn viewing(&self) -> bool {
-        self.viewer.is_some() || self.attached.is_some()
+        self.viewer.is_some() || self.attached.is_some() || trial::viewing_file(self)
+    }
+
+    /// Closes the image or the file open over the whole window.
+    fn stop_viewing(&mut self) {
+        self.viewer = None;
+        self.attached = None;
+        trial::close_file(self);
+        #[cfg(feature = "canary")]
+        {
+            self.viewing_now = Rc::default();
+        }
     }
 
     /// Scrolls the transcript to its end, as it is laid out next.
@@ -3734,6 +3757,7 @@ impl Root {
                     self.devices_reload(cx);
                 }
                 if panel_connected && (snapshot || !panel_was_connected) {
+                    trial::panel_file_read_again(self);
                     self.reload_panel(cx);
                 }
             }
@@ -3784,6 +3808,10 @@ impl Root {
                 }
                 #[cfg(feature = "just-chat")]
                 if live.route == Route::JustChat {
+                    // The name being changed too, unlike under an image, gives the keys to the Viewer.
+                    if live.detail.as_ref().is_some_and(trial::viewing_file) {
+                        return &[];
+                    }
                     let input =
                         live.chat.conversation_visible(live) && live.detail.as_ref().is_some_and(|d| !d.viewing());
                     return match (live.chat.editing, input) {
@@ -5535,8 +5563,8 @@ impl Root {
     }
 
     /// Ctrl+C (⌘C) copies what is picked of the conversation, a card or a file's Markdown, before what has the keys
-    /// takes them: the page's selection is the one copied, once its text was pressed. The terminal keeps its Ctrl+C, an
-    /// interrupt.
+    /// takes them: the page's selection is the one copied, once its text was pressed. Over them lies the file open in
+    /// the Viewer, and what is picked of it alone is copied. The terminal keeps its Ctrl+C, an interrupt.
     fn copy_picked(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
@@ -5549,7 +5577,12 @@ impl Root {
         {
             return;
         }
-        let Some(text) = self.picked_text(cx) else {
+        let picked = if self.detail_ref().is_some_and(trial::viewing_file) {
+            trial::picked_of_viewed_file(self)
+        } else {
+            self.picked_text(cx)
+        };
+        let Some(text) = picked else {
             return;
         };
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
@@ -5575,6 +5608,12 @@ impl Root {
 
     /// Prompts for a local destination and downloads a `SendUserFile` file from gasho-hub's `/media/`.
     fn save_sent_file(&mut self, path: String, cx: &mut Context<Self>) {
+        let name = attachment::remote_file_name(&path).to_owned();
+        self.save_file_as(path, name, cx);
+    }
+
+    /// As [`Self::save_sent_file`], of any file `/media/` reads, its destination first called `suggested`.
+    fn save_file_as(&mut self, path: String, suggested: String, cx: &mut Context<Self>) {
         let op_id = self.next_op_id();
         let Screen::Connected(live) = &mut self.screen else {
             return;
@@ -5606,6 +5645,7 @@ impl Root {
             machine,
             session_id,
             path,
+            suggested,
         };
         self.keep_sent_file(file, cx);
     }
@@ -5620,10 +5660,11 @@ impl Root {
             machine,
             session_id,
             path,
+            suggested,
         } = file;
         let agent = self.download_agent.clone();
         let dir = default_download_dir();
-        let rx = cx.prompt_for_new_path(&dir, Some(attachment::remote_file_name(&path)));
+        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| {
             let picked = match rx.await {
                 Ok(Ok(Some(dest))) => dest,
@@ -5648,6 +5689,7 @@ impl Root {
                         {
                             detail.saving_file = None;
                             detail.error = Some(format!("保存先ダイアログを開けませんでした: {e}").into());
+                            trial::told_of_file(detail, &path);
                             cx.notify();
                         }
                     })
@@ -5688,6 +5730,7 @@ impl Root {
                             detail.error = Some(format!("保存できませんでした: {e}").into());
                         }
                     }
+                    trial::told_of_file(detail, &path);
                     cx.notify();
                 }
             })
@@ -5770,6 +5813,8 @@ struct SentFile {
     machine: String,
     session_id: String,
     path: String,
+    /// What it is first called where it is kept.
+    suggested: String,
 }
 
 /// The phone's name, as the page tells it.
@@ -5805,7 +5850,6 @@ impl Render for Root {
         parts::drawn::count(cx.entity_id());
         self.parts.root_drawn();
         trial::follow_plugin_views(self, cx);
-        trial::focus_plugin_panel(self, window, cx);
         self.release_images(cx);
         // A removal asked again opens once no dialog is open, before the home's form comes back in its place.
         self.ask_worktree_again(cx);
@@ -5839,6 +5883,7 @@ impl Render for Root {
         }
         // After what gives the focus back as it closes, which the settings were opened from.
         trial::sync_settings_modal(self, window, cx);
+        trial::focus_plugin_panel(self, window, cx);
         let room = touch::room(window);
         let window_width = f32::from(room.width);
         let height = f32::from(room.height);
@@ -5905,6 +5950,7 @@ impl Render for Root {
             && !on_tile
             && !reply_visuals::table_searched(window)
             && !self.in_docked_panel(window, cx)
+            && !self.detail_ref().is_some_and(|d| trial::file_text_focused(d, window))
             // The list of the messages sent, the effort level's slider, the model list or the effort menu took the keys
             // from the field as it opened.
             && !(matches!(
@@ -6261,6 +6307,7 @@ impl Root {
             anim::read_reduced_motion(cx);
             self.reconnect_now(cx);
         } else {
+            focus_ring::keys_gone(cx);
             // What is dragged is let go where it is, as gasho-web's `onBlur`: the button's release may go elsewhere.
             self.release_sorted(cx);
             self.release_tab(cx);
@@ -6299,9 +6346,10 @@ impl Root {
         }
     }
 
-    /// Opens the session a notification is of, which is then read.
+    /// Opens the session a notification is of, which is then read: from under an image or a file open over it too.
     fn open_notification(&mut self, id: &str, machine: &str, session_id: &str, cx: &mut Context<Self>) {
         self.mark_read(vec![id.to_owned()], cx);
+        self.close_viewer(cx);
         self.open_session(machine, session_id, cx);
     }
 
@@ -7107,6 +7155,10 @@ impl Root {
     fn open_drawer(&mut self, cx: &mut Context<Self>) {
         if self.sidebar.narrow && !self.sidebar.drawer {
             self.sidebar.drawer = true;
+            // The command palette opens it from over a file too, which would go on with the keys under it.
+            if let Some(detail) = self.detail_mut().filter(|detail| trial::viewing_file(detail)) {
+                detail.stop_viewing();
+            }
             cx.notify();
         }
     }
@@ -7309,9 +7361,11 @@ impl Root {
     }
 
     fn additional_fields(&self) -> impl Iterator<Item = &Entity<TextInput>> {
-        let under_none =
-            self.palette.is_none() && !self.dialog_open() && self.detail_ref().is_none_or(|d| !d.viewing());
-        let unobscured = under_none && !trial::settings_modal_open(self);
+        let settings_over = trial::settings_modal_open(self);
+        // An image or a file open on the screen lies under them.
+        let viewing = !settings_over && self.detail_ref().is_some_and(|d| d.viewing());
+        let under_none = self.palette.is_none() && !self.dialog_open() && !viewing;
+        let unobscured = under_none && !settings_over;
         self.form_fields()
             .chain(trial::sidebar_field(&self.sidebar))
             .chain(trial::plugin_view_fields(self).filter(move |_| unobscured))
@@ -7372,9 +7426,13 @@ impl Root {
 
     /// [`Self::own_keys`], by what is open over a dialog too.
     fn keys_over_dialogs(&self) -> bool {
+        self.popover.is_some() || self.keys_beside_popover()
+    }
+
+    /// As [`Self::keys_over_dialogs`], by any of them but a popover.
+    fn keys_beside_popover(&self) -> bool {
         self.palette.is_some()
             || self.menu.is_some()
-            || self.popover.is_some()
             || self.sidebar.menu_open()
             || self.reactions.more_open
             || self.sidebar.drawer
@@ -7425,6 +7483,7 @@ impl Root {
         let worktree = worktree_key(keystroke, APPLE, typing);
         let sorting = sort_key(keystroke);
         let viewing = self.palette.is_none() && !self.modal_open() && self.detail_ref().is_some_and(|d| d.viewing());
+        let over_file = self.detail_ref().is_some_and(trial::viewing_file);
         let in_prompt = self.in_prompt(self.focus(INPUT, cx).is_focused(window));
         if trial::plugin_dialog_key(self, event, window, cx) {
             return;
@@ -7485,6 +7544,9 @@ impl Root {
             "escape" if viewing => self.close_viewer(cx),
             "left" if viewing => self.step_viewer(-1, cx),
             "right" if viewing => self.step_viewer(1, cx),
+            _ if viewing
+                && self.field_in_focus(window, cx).is_none()
+                && trial::viewed_file_key(self, keystroke, window, cx) => {}
             "escape" if self.accounts.open => self.close_accounts(cx),
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"
@@ -7525,7 +7587,7 @@ impl Root {
                     && !m.function
                     && trial::tab_item_tiles(self, m.shift, window, cx) => {}
             "escape" if self.leave_notifications(window, cx) => {}
-            "b" if only_secondary => self.toggle_sidebar(cx),
+            "b" if only_secondary && !over_file => self.toggle_sidebar(cx),
             // The palette closes with it as it opened: it is the palette's own key.
             "k" if only_secondary && self.palette.is_some() => self.close_palette(cx),
             "k" if only_secondary && !self.keys_owned() => self.toggle_palette(window, cx),
@@ -7535,13 +7597,14 @@ impl Root {
             {
                 self.ask_remove_open(cx)
             }
-            "up" | "down" if worktree.is_some() && !self.keys_owned() => {
+            "up" | "down" if worktree.is_some() && !over_file && !self.keys_owned() => {
                 self.move_worktree(worktree.unwrap_or_default(), cx)
             }
             // The keys of the row or heading pressed, as gasho-web's, in the drawer too. The keys of the window go back to
             // the message box once a row is pressed, and the row stays pressed until the mouse is pressed elsewhere.
             "up" | "down"
                 if sorting.is_some()
+                    && !over_file
                     && self.palette.is_none()
                     && !self.modal_open()
                     && self.menu.is_none()
@@ -7680,6 +7743,13 @@ impl Root {
         // The focus goes back before the row is run, as on gasho-web: a dialog the row opens gives it back there.
         if let Some(opener) = self.palette_opener.take() {
             self.focus_back(&opener, window, cx);
+        }
+        // What is gone to may be the screen under the image or the file open already, which would stay over it.
+        if matches!(
+            command,
+            Command::Reactions | Command::Worktree(_) | Command::Session(..)
+        ) {
+            self.close_viewer(cx);
         }
         match command {
             Command::Sidebar => self.run_sidebar_command(cx),
@@ -7951,8 +8021,7 @@ impl Root {
         live.read_account_usage(Some(machine));
         live.dialog = None;
         if let Some(detail) = &mut live.detail {
-            detail.viewer = None;
-            detail.attached = None;
+            detail.stop_viewing();
         }
         self.menu = None;
         self.dialog_focus.launch_opened = placement == LaunchPlacement::Modal;
@@ -9119,10 +9188,14 @@ impl Root {
         }
     }
 
+    /// Whether an image or a file is open over the whole window, and drawn: a dialog or the settings show in its place.
+    fn viewer_shown(&self) -> bool {
+        !self.modal_open() && self.detail_ref().is_some_and(|detail| detail.viewing())
+    }
+
     fn close_viewer(&mut self, cx: &mut Context<Self>) {
         if let Some(detail) = self.detail_mut() {
-            detail.viewer = None;
-            detail.attached = None;
+            detail.stop_viewing();
         }
         cx.notify();
     }

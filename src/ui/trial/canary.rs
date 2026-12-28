@@ -116,6 +116,11 @@ pub(in crate::ui) fn close_sidebar_panel(state: &mut SidebarState) {
     state.add_repo.close();
 }
 
+/// The panel that opened in the place of what was opened from `opener` gives the keys back there: whether it is open.
+pub(in crate::ui) fn sidebar_panel_opened_from(state: &mut SidebarState, opener: &FocusHandle) -> bool {
+    state.add_repo.opened_from(opener)
+}
+
 /// The field a trial feature's panel in the sidebar has.
 pub(in crate::ui) fn sidebar_field(state: &SidebarState) -> Option<&Entity<TextInput>> {
     state.add_repo.field()

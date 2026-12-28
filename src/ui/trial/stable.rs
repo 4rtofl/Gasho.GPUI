@@ -111,6 +111,10 @@ pub(in crate::ui) fn sidebar_panel_open(_: &SidebarState) -> bool {
 
 pub(in crate::ui) fn close_sidebar_panel(_: &mut SidebarState) {}
 
+pub(in crate::ui) fn sidebar_panel_opened_from(_: &mut SidebarState, _: &FocusHandle) -> bool {
+    false
+}
+
 pub(in crate::ui) fn sidebar_field(_: &SidebarState) -> Option<&Entity<TextInput>> {
     None
 }
