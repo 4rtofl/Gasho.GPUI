@@ -1690,7 +1690,7 @@ mod window {
     /// of the loudest.
     fn ten_seconds() -> Command {
         sh(r#"cat > /dev/null
-            if [ "$0" = 0 ]; then
+            if [ "$PART" = 0 ]; then
                 printf '{"sound":{"rate":8000,"frames":80000,"peaks":[64,64,64,64]}}'
             else
                 awk 'BEGIN {
@@ -2034,7 +2034,7 @@ mod window {
     fn ten_minutes() -> Command {
         READ.set(READ.get() + 1);
         sh(r#"cat > /dev/null
-            if [ "$0" = 0 ]; then
+            if [ "$PART" = 0 ]; then
                 printf '{"sound":{"rate":48000,"frames":28800000,"peaks":[64]}}'
             else
                 printf '{"samples":[0,0]}'
