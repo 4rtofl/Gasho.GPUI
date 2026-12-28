@@ -616,7 +616,8 @@ fn a_word_file_that_does_not_open_is_told_why() {
     ];
     for (format, file, why) in files {
         let (drawer, opened) = Drawer::open_as(format, file);
-        assert_eq!(opened, json!({"Err": why}), "{format} of {} bytes", file.len());
+        let id = opened["Err"].as_str().unwrap_or_else(|| panic!("{opened}"));
+        assert_eq!(JAPANESE.text(id), why, "{format} of {} bytes", file.len());
         drawer.close();
     }
 }
