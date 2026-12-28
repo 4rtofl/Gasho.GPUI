@@ -9,6 +9,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gpui::{
     App, Bounds, Div, HitboxBehavior, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
     SharedString, Stateful, Window, canvas, div, prelude::*, px,
@@ -82,9 +83,9 @@ pub(super) fn controls(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let (name, tip) = if played.playing {
-        ("pause", "一時停止")
+        ("pause", i18n::text("viewer-pause"))
     } else {
-        ("play", "再生")
+        ("play", i18n::text("viewer-play"))
     };
     let time = time(played.at, played.length);
     let selector = format!("player-time {time}");

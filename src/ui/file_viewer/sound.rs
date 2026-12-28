@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, Bounds, Context, Keystroke, SharedString, Task, canvas, div, fill, point, prelude::*, px, size,
 };
@@ -148,7 +149,7 @@ impl SoundPane {
                                 .bottom_1()
                                 .tw_text_xs()
                                 .text_color(MUTED_FG())
-                                .child("読み込み中…"),
+                                .child(SharedString::from(i18n::text("viewer-loading"))),
                         )
                     }),
             )
@@ -159,7 +160,7 @@ impl SoundPane {
 
 /// Why it does not play.
 fn said(why: SharedString) -> AnyElement {
-    let said = format!("再生できません。{why}");
+    let said = i18n::text_with("viewer-sound-not-played", [("why", why.to_string().into())]);
     let selector = format!("file-viewer-sound-said {said}");
     div()
         .debug_selector(move || selector)
@@ -295,11 +296,11 @@ impl Root {
         let mut playback = lock(&pane.playback);
         match read {
             Ok(Contents::Samples(samples)) => playback.keep(reading.part, samples),
-            Ok(Contents::Refused(why)) => playback.fail(why),
-            Ok(_) => playback.fail(super::NOT_SHOWN.into()),
+            Ok(Contents::Refused(why)) => playback.fail(i18n::text(&why).into()),
+            Ok(_) => playback.fail(i18n::text(super::NOT_SHOWN).into()),
             // What the failure says is of a file that could not be opened.
-            Err(Failure::TimedOut) => playback.fail("30 秒たっても音を読み終わらないので、止めました。".into()),
-            Err(_) => playback.fail("音を読み取る処理が、途中で止まりました。".into()),
+            Err(Failure::TimedOut) => playback.fail(i18n::text("viewer-sound-timed-out").into()),
+            Err(_) => playback.fail(i18n::text("viewer-sound-reader-stopped").into()),
         }
         drop(playback);
         self.go_on_with_viewed_sound(cx);

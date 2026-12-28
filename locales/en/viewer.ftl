@@ -1,0 +1,61 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### The Viewer, a file open over the whole window (src/ui/file_viewer.rs, src/ui/file_viewer/).
+
+## Its buttons, and what comes of them
+
+# In the file panel, which cannot show the file itself.
+viewer-open = Open in viewer
+viewer-close = Close (Esc)
+viewer-open-elsewhere = Open in another app
+viewer-open-elsewhere-tip = Save it to this device as read-only, and open it in the OS’s default app
+viewer-opening = Opening…
+# { $file }: where it is saved.
+viewer-opened = Handed the file to another app. If it doesn’t open, open the saved file yourself: { $file }
+viewer-not-opened = Couldn’t open the file in another app: { $error }
+# Why it was not opened in another app, after the text above.
+viewer-folder-not-made = Couldn’t create a folder to save it in: { $error }
+viewer-save = Save
+viewer-save-tip = Save to this device
+viewer-save-tip-busy = Another file is being saved. You can save this one once that’s done.
+viewer-saving = Saving…
+
+## Under the box, before the file's size
+
+# { $extension }: in capitals, such as ZIP.
+viewer-kind = { $extension } file
+viewer-kind-unknown = File
+
+## In the box, in place of what is in the file
+
+viewer-loading = Loading…
+viewer-empty = This file is empty.
+viewer-offline = The working server is offline, so the file can’t be read. Open it again once the server is connected.
+viewer-too-large = This file is larger than 50 MB, so its contents aren’t shown. Press “Save” to save it to this device.
+viewer-text-too-large = This file is too large, so its contents aren’t shown. Text can be up to 1 MB.
+viewer-not-shown = Can’t show the contents of files in this format.
+# Of a file over 1 MB, which may be a text by any name.
+viewer-not-shown-large = Can’t show the contents of files in this format. (Text files can be up to 1 MB.)
+viewer-not-text = Can’t show the contents, because they can’t be read as UTF-8 text. The file has a different encoding, or isn’t text.
+viewer-reader-stopped = Couldn’t open the file. The process that reads its contents stopped partway.
+viewer-timed-out = Couldn’t open the file. Its contents still weren’t read after 30 seconds, so reading was stopped.
+# The Viewer was closed meanwhile.
+viewer-given-up = Stopped reading the file.
+
+## A sound
+
+viewer-play = Play
+viewer-pause = Pause
+# { $why }: one of the texts below.
+viewer-sound-not-played = Can’t play the sound. { $why }
+viewer-sound-broken = Can’t play this sound. The file is damaged, or its format isn’t supported.
+viewer-sound-timed-out = The sound still wasn’t read after 30 seconds, so reading was stopped.
+viewer-sound-reader-stopped = The process that reads the sound stopped partway.
+viewer-sound-no-device = No audio output device was found.
+viewer-sound-device-busy = Another app is using the audio output device.
+# { $error }: as the OS says it.
+viewer-sound-device-failed = Couldn’t use the audio output device ({ $error }).
+# On Linux.
+viewer-sound-no-library = This device doesn’t have the library for playing sound (libasound.so.2).

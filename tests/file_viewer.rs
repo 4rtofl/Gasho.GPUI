@@ -51,7 +51,7 @@ fn answers_the_part_asked_for_of_a_sound_and_that_a_broken_one_is_refused() {
         for (part, bytes, answer) in [
             ("0", tone, r#"{"sound":{"rate":"#),
             ("1", tone, r#"{"samples":["#),
-            ("0", &tone[..40], r#"{"refused":""#),
+            ("0", &tone[..40], r#"{"refused":"viewer-sound-broken"}"#),
         ] {
             let read = read(&["audio", GIB, part], bytes);
             assert!(read.status.success(), "{read:?}");

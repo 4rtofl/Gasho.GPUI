@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, Error, ErrorKind, OutputCallbackInfo};
+use gasho_gpui::i18n;
 
 use super::super::playback::{Shared, lock};
 use super::{BUSY, NO_DEVICE, not_played};
@@ -25,8 +26,8 @@ const AGAIN: Duration = Duration::from_millis(100);
 
 fn why(error: Error) -> String {
     match error.kind() {
-        ErrorKind::DeviceNotAvailable => NO_DEVICE.into(),
-        ErrorKind::DeviceBusy => BUSY.into(),
+        ErrorKind::DeviceNotAvailable => i18n::text(NO_DEVICE).into(),
+        ErrorKind::DeviceBusy => i18n::text(BUSY).into(),
         _ => not_played(error),
     }
 }
