@@ -348,6 +348,11 @@ pub enum ClientToHub {
         /// gasho-daemon refuses a launch that has it.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         tables: bool,
+        /// Starts it as an orchestrator, which hands work to sessions of other agents and models it starts
+        /// ([`crate::launch::Launch::orchestration`]): Gasho Canary's only, where
+        /// [`MachineInfo::can_launch_orchestration`]. gasho-hub refuses it for any other working server.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        orchestration: bool,
     },
     #[serde(rename = "session.interrupt", rename_all = "camelCase")]
     SessionInterrupt {
@@ -615,6 +620,26 @@ pub enum ClientToHub {
         order: Vec<String>,
         hidden: Vec<String>,
     },
+    /// Replaces the whole of what is set of orchestration ([`ServerInfo::orchestration`]); empty, all is as gasho-daemon
+    /// has it built in. Answered with `server.result`, and every client gets the server again.
+    #[cfg(feature = "canary")]
+    #[serde(rename = "orchestration.set", rename_all = "camelCase")]
+    OrchestrationSet {
+        request_id: String,
+        settings: crate::trial::orchestration::settings::Settings,
+    },
+    /// Answers [`SessionInfo::handoff`], the one of the id `handoff`: `to` goes on in a session of its own, or, with
+    /// none, the session stays as it is. Answered once that session has started, with its `sessionId`.
+    #[cfg(feature = "canary")]
+    #[serde(rename = "session.handoff", rename_all = "camelCase")]
+    SessionHandoff {
+        request_id: String,
+        machine: String,
+        session_id: String,
+        handoff: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to: Option<crate::trial::orchestration::settings::ModelRef>,
+    },
     #[serde(rename = "agentDefault.set", rename_all = "camelCase")]
     AgentDefaultSet {
         request_id: String,
@@ -696,21 +721,34 @@ pub enum ClientToHub {
         session_id: Option<String>,
         event: Value,
     },
-    /// What the hub part of a plugin adds to `place`, a list of Gasho's own, as a tree: answered with
-    /// `plugin.view.tree`. `app`: protocol's `PluginAppContext`.
+    /// What the hub part of a plugin, or its daemon part on `machine`, adds to `place`, a list of Gasho's own, of the
+    /// session or the worktree it is of, as a tree: answered with `plugin.view.tree`. `app`: protocol's
+    /// `PluginAppContext`.
     #[serde(rename = "plugin.view.contributions", rename_all = "camelCase")]
     PluginViewContributions {
         request_id: String,
         plugin: String,
         place: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        worktree: Option<String>,
         app: Value,
     },
-    /// What the person did to what the hub part of a plugin added to `place`: [`Self::PluginViewEvent`] of no view.
+    /// What the person did to what a plugin added to `place`: [`Self::PluginViewEvent`] of no view.
     #[serde(rename = "plugin.view.event", rename_all = "camelCase")]
     PluginPlaceEvent {
         request_id: String,
         plugin: String,
         place: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        worktree: Option<String>,
         event: Value,
     },
     /// The view is no longer shown.
@@ -1042,6 +1080,21 @@ pub enum HubToClient {
         #[serde(default)]
         machine: Option<String>,
         instance: String,
+        /// The part no longer has the view (it started again, or is of another version, or its gasho-daemon connected
+        /// again). An older gasho-hub does not say.
+        #[serde(default)]
+        anew: bool,
+    },
+    /// What a view asks of the screen by itself, not as the answer to what the person did (protocol's
+    /// `PluginScreenAction`, in order): of the daemon part on `machine`, or of the hub part with none.
+    #[serde(rename = "plugin.view.screen", rename_all = "camelCase")]
+    PluginViewScreen {
+        plugin: String,
+        #[serde(default)]
+        machine: Option<String>,
+        instance: String,
+        #[serde(default, deserialize_with = "null_as_default")]
+        actions: Vec<Value>,
     },
     /// A plugin's views and contributions to be read again: its daemon part (on `machine`) or its hub part changed what
     /// they show.
@@ -1135,6 +1188,9 @@ pub struct MachineInfo {
     /// The plugin API its gasho-daemon serves plugins (`MachineInfo.pluginApi`). Absent from an older one.
     #[serde(default)]
     pub plugin_api: Option<String>,
+    /// The plugin API 2 its gasho-daemon runs components for ("2.2"). Absent from one that runs none.
+    #[serde(default)]
+    pub wasm_api: Option<String>,
     #[serde(default)]
     pub update: Option<UpdateInfo>,
     /// The repositories registered with it, whose worktrees the sidebar lists also without sessions. None from an
@@ -1253,6 +1309,18 @@ pub struct MachineInfo {
     /// that has it. Absent from an older one.
     #[serde(default, deserialize_with = "null_as_default")]
     pub can_launch_tables: bool,
+    /// Whether gasho-daemon takes `session.launch`'s `orchestration` (4rtofl/Gasho.Daemon#500). Absent from an older one.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch_orchestration: bool,
+    /// Whether gasho-daemon takes `session.launch`'s `model` of an agent besides Claude Code, by the id its list gives it
+    /// ([`AgentInfo::models`]; 4rtofl/Gasho.Daemon#499). Absent from an older one, which takes Claude Code's alone.
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub can_launch_agent_model: bool,
+    /// What gasho-daemon has built in of orchestration: one that says it takes what is set of it
+    /// ([`ServerInfo::orchestration`]; 4rtofl/Gasho.Daemon#507). Absent from an older one.
+    #[cfg(feature = "canary")]
+    #[serde(default)]
+    pub orchestration_defaults: Option<crate::trial::orchestration::settings::Defaults>,
     /// The messages to be sent at a time and those that could not be sent, the earliest made first.
     #[serde(default, deserialize_with = "null_as_default")]
     pub scheduled_messages: Vec<ScheduledMessage>,
@@ -2090,6 +2158,9 @@ pub struct ServerInfo {
     pub commit: Option<String>,
     #[serde(default)]
     pub plugin_api: Option<String>,
+    /// The plugin API 2 it relays the views of ("2.2"). Absent from one that knows up to 2.1.
+    #[serde(default)]
+    pub wasm_api: Option<String>,
     #[serde(default)]
     pub web: Option<String>,
     #[serde(default)]
@@ -2120,6 +2191,11 @@ pub struct ServerInfo {
     /// the first order, none hidden.
     #[serde(default)]
     pub sidebar_items: Option<SidebarItems>,
+    /// What is set of orchestration, the same for every client (the trial feature orchestration, Gasho Canary's):
+    /// empty while nothing is. Absent from an older gasho-hub, which keeps none (4rtofl/Gasho.Hub#416).
+    #[cfg(feature = "canary")]
+    #[serde(default)]
+    pub orchestration: Option<Box<crate::trial::orchestration::settings::Settings>>,
 }
 
 /// How the sidebar's items are set ([`crate::sidebar_items`]), by their ids (`home`, `devices`, `plugins`,
@@ -2372,6 +2448,15 @@ pub struct SessionInfo {
     /// conversation it is ([`Self::automation_id`]): its tab's menu does not pin it.
     #[serde(default, deserialize_with = "empty_as_none")]
     pub reaction_id: Option<String>,
+    /// The models a worker's work went on from as their usage limits were near or reached, the earliest first (the
+    /// trial feature orchestration, Gasho Canary's; 4rtofl/Gasho.Daemon#511). One this app cannot read is left out.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "readable_list")]
+    pub rerouted: Vec<crate::trial::orchestration::handoff::Reroute>,
+    /// An orchestrator asks who goes on, its usage limit being near or reached (4rtofl/Gasho.Daemon#512).
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "readable_option")]
+    pub handoff: Option<crate::trial::orchestration::handoff::Handoff>,
 }
 
 impl SessionInfo {
@@ -3490,6 +3575,7 @@ impl Machines {
             | HubToClient::PluginViewTree { .. }
             | HubToClient::PluginViewResult { .. }
             | HubToClient::PluginViewInvalidate { .. }
+            | HubToClient::PluginViewScreen { .. }
             | HubToClient::PluginViewRefresh { .. }
             | HubToClient::AutomationRun { .. }
             | HubToClient::Unrecognized => return Some(message),

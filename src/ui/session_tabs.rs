@@ -20,7 +20,7 @@
 //! earlier version of the screen) still goes among the pinned tabs, and its menu unpins it, back before the other
 //! sessions a Reaction started.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER, AMBER_200, HIGHLIGHT, alpha, overlay, rgb};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
@@ -543,7 +543,7 @@ pub(super) fn render_outside_banner(banner: OutsideBanner, room: bool, cx: &Cont
                         .border_color(border())
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(FOREGROUND())
-                        .hover_now(move |b| if usable { b.bg(SURFACE_RAISED()) } else { b })
+                        .hover_now(move |b| if usable { b.bg(HIGHLIGHT()) } else { b })
                         .when(usable, |b| {
                             b.cursor_pointer().on_click(
                                 cx.listener(move |this, _, _, cx| {
@@ -585,16 +585,12 @@ fn dismiss_button(id: &'static str) -> Hovered<Pressed<gpui::Stateful<gpui::Div>
     icon_face(id, 24.)
         .press(0.95, Tween::TRANSITION)
         .hover_along(|b, along| {
-            b.bg(mix_oklab(
-                alpha(0xffffff, 0).into(),
-                alpha(0xffffff, 0x1a).into(),
-                along,
-            ))
-            .child(pressed_icon(icon(
-                "x",
-                14.,
-                mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along),
-            )))
+            b.bg(mix_oklab(overlay(0).into(), overlay(0x1a).into(), along))
+                .child(pressed_icon(icon(
+                    "x",
+                    14.,
+                    mix_oklab(MUTED_FG().into(), FOREGROUND().into(), along),
+                )))
         })
 }
 
@@ -614,7 +610,7 @@ fn icon_face(id: impl Into<gpui::ElementId>, box_px: f32) -> gpui::Stateful<gpui
 
 /// [`icon_box`] under the pointer.
 fn lit_icon_box(b: gpui::StyleRefinement) -> gpui::StyleRefinement {
-    b.bg(SURFACE_RAISED()).text_color(FOREGROUND())
+    b.bg(HIGHLIGHT()).text_color(FOREGROUND())
 }
 
 /// A loader turning (`animate-spin`): [`spinning`]'s `loader-circle`.
@@ -879,22 +875,18 @@ pub(super) fn header_toggle(
         .tooltip(super::tooltip::text(label))
         .on_click(cx.listener(|this, _, _, cx| this.toggle_header(cx)))
         .hover_along(move |b, along| {
-            b.bg(mix_oklab(
-                alpha(SURFACE_RAISED(), 0).into(),
-                SURFACE_RAISED().into(),
-                along,
-            ))
-            .child(rest)
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .opacity(along)
-                    .child(lit),
-            )
+            b.bg(mix_oklab(alpha(HIGHLIGHT(), 0).into(), HIGHLIGHT().into(), along))
+                .child(rest)
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .opacity(along)
+                        .child(lit),
+                )
         })
         .keyed(&stops.stop(id, cx), act(cx, |this, _, cx| this.toggle_header(cx)))
         .button_outline()
@@ -988,7 +980,10 @@ fn tab_bar(
     let default = live.machines.server.as_ref().and_then(|s| s.default_agent.as_deref());
     let launch_title = machine.map(|m| launch_title(m, default, "この worktree で新しいセッションを起動"));
     // The menu of agents and accounts to start with, on a right-click, where there is a choice.
-    let menu = worktree.filter(|_| can_launch && machine.is_some_and(|m| !launch_menu(m).is_empty()));
+    let menu = worktree.filter(|key| {
+        let has = |m| !launch_menu(m).is_empty() || super::trial::launch_menu_action(m, key).is_some();
+        can_launch && machine.is_some_and(has)
+    });
     let launch = if launching {
         let spinner = loader("tabs-launching", 16., MUTED_FG(), 0.4, layers.root);
         row_button("tabs-launch", false, false, move |_| spinner)
@@ -1387,7 +1382,7 @@ fn render_tab(
                     .hover_along(move |b, along| {
                         let along = if can_close { along } else { 0. };
                         b.opacity(close_opacity + (1. - close_opacity) * along)
-                            .bg(gpui::hsla(0., 0., 1., 0.15 * along))
+                            .bg(gpui::Hsla::from(overlay(0xff)).opacity(0.15 * along))
                     })
                     .keyed_if(
                         &close_stop,
@@ -1684,7 +1679,7 @@ fn render_history(
                     .when(resuming.is_some_and(|r| r != c.session_id), |b| b.opacity(0.5))
                     .hover_now({
                         let usable = resuming.is_none();
-                        move |b| if usable { b.bg(SURFACE_RAISED()) } else { b }
+                        move |b| if usable { b.bg(HIGHLIGHT()) } else { b }
                     })
                     .when(resuming.is_none(), |b| {
                         b.cursor_pointer()
@@ -1707,7 +1702,7 @@ fn render_history(
                                     .truncate()
                                     .child(c.title.clone().unwrap_or_else(|| "（題のない会話）".into())),
                             )
-                            .child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(second)),
+                            .child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(second)),
                     )
                     .when(resuming == Some(c.session_id.as_str()), |b| {
                         b.child(loader(
@@ -1903,14 +1898,9 @@ pub fn render_header(live: &Live, detail: &Detail, view: &View<'_>, cx: &Context
                 }),
         )
         .when_some(open, |b, (machine, session)| {
-            let meta = render_meta(machine, session, view.panel, view.popover == Some(Popover::Repos), cx);
-            b.child(meta.children(super::trial::plugin_buttons(
-                live,
-                machine,
-                view.panel,
-                &view.tabs.stops,
-                cx,
-            )))
+            let plugins = super::trial::plugin_buttons(live, machine, session, view.panel, &view.tabs.stops, cx);
+            let repos_open = view.popover == Some(Popover::Repos);
+            b.child(render_meta(machine, session, view.panel, repos_open, plugins, cx))
         })
 }
 
@@ -1935,8 +1925,17 @@ fn render_meta(
     session: &SessionInfo,
     panel: &SidePanel,
     repos_open: bool,
+    plugins: Vec<(f64, AnyElement)>,
     cx: &Context<Root>,
 ) -> gpui::Div {
+    // The plugins' items go between these by their order, as gasho-web's: the repository at 100, the
+    // branch at 200, the files at 400, the pull requests at 800, the last activity at 900 and the cost at 1000.
+    let mut plugins = plugins.into_iter().peekable();
+    let mut plugins_before = |order: f64| -> Vec<AnyElement> {
+        std::iter::from_fn(|| plugins.next_if(|(of, _)| *of < order))
+            .map(|(_, item)| item)
+            .collect()
+    };
     // On a device used by touch, one longer than the window is cut at its edge.
     let cut = touch::on();
     let item = || {
@@ -1995,6 +1994,7 @@ fn render_meta(
         .gap_y_1()
         .tw_text_xs()
         .text_color(MUTED_FG())
+        .children(plugins_before(100.))
         .map(|b| {
             if several {
                 b.child(repo_picker(&session.repos, repos_open, cx)).child(
@@ -2019,6 +2019,7 @@ fn render_meta(
                 b.child(item().debug_selector(|| "meta-repo".into()).child(name(repo_text)))
             }
         })
+        .children(plugins_before(200.))
         .when_some(branch.filter(|_| !several), |b, branch| {
             let tree = github
                 .as_ref()
@@ -2051,7 +2052,7 @@ fn render_meta(
                                 .tooltip(tooltip::text("GitHub で開く"))
                                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                                 .hover_group("meta-branch-link")
-                                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                                .hover_now(|b| b.bg(HIGHLIGHT()))
                                 .child(
                                     icon("external-link", 12., MUTED_FG())
                                         .group_hover_now("meta-branch-link", |icon| icon.text_color(FOREGROUND())),
@@ -2060,6 +2061,7 @@ fn render_meta(
                     }),
             )
         })
+        .children(plugins_before(400.))
         // gasho-daemon 0.11 reads and writes the files of the session's folder.
         .when(daemon_at_least(machine.daemon_version.as_deref(), 0, 11), |b| {
             b.child(
@@ -2073,6 +2075,7 @@ fn render_meta(
                     .child("ファイル"),
             )
         })
+        .children(plugins_before(800.))
         .children(session.pr_links.iter().enumerate().map(|(i, pr)| {
             let url = pr.url.clone();
             let group = SharedString::from(format!("meta-pr-{i}"));
@@ -2097,12 +2100,15 @@ fn render_meta(
                 )
                 .child(format!("#{}", pr.number))
         }))
+        .children(plugins_before(900.))
         .when_some(session.last_activity_at, |b, at| {
             b.child(item().child(format!("最終更新 {}", relative_time(at, now_ms()))))
         })
+        .children(plugins_before(1000.))
         .when_some(session.cost_usd, |b, cost| {
             b.child(item().child(format!("費用 ${cost:.2}")))
         })
+        .children(plugins.map(|(_, item)| item))
 }
 
 /// "複数のリポジトリ…" (gasho-web's `RepoPicker`), and while it is open, the repositories in the session's folder:
@@ -2130,7 +2136,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                     .child(repo.path.clone()),
             )
             .when(!detail.is_empty(), |b| {
-                b.child(div().truncate().tw_text_xs().text_color(MUTED_FG()).child(detail))
+                b.child(div().truncate().tw_text_xs().text_color(MUTED_ON_GRAY()).child(detail))
             })
     };
     let rows = repos.iter().enumerate().map(|(i, repo)| {
@@ -2146,7 +2152,7 @@ fn repo_picker(repos: &[SessionRepo], open: bool, cx: &Context<Root>) -> impl In
                 .debug_selector(move || format!("repo-pick-{i}"))
                 .rounded(px(RADIUS_LG))
                 .cursor_pointer()
-                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                .hover_now(|b| b.bg(HIGHLIGHT()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.open_url(&url);
                     this.close_popover(cx);
@@ -2837,6 +2843,9 @@ mod dragging {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
         };
         config::save(&path, &config).unwrap();
         path
@@ -4150,6 +4159,9 @@ mod header_tests {
             reactions_last: None,
             session_header_hidden: false,
             ctrl_enter_send: false,
+            plugin_kept: Default::default(),
+            #[cfg(feature = "canary")]
+            plugin_views: Default::default(),
         };
         config::save(&path, &config).unwrap();
         path

@@ -5,7 +5,7 @@
 //! A text field the platform's IME writes into: each field is an entity that takes keys while focused, and hands
 //! the IME its text, selection and where to show its window through `gpui::EntityInputHandler`.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{HIGHLIGHT, overlay, rgb, well};
 use crate::ui::touch::{ScrollsAcross as _, ScrollsDown as _};
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
@@ -17,15 +17,15 @@ use gpui::{
     GlobalElementId, Image, KeyDownEvent, Keystroke, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PaintQuad, Pixels, Point, ScrollHandle, SharedString, StrikethroughStyle, Style, Subscription,
     TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, div, fill, point, prelude::*, px,
-    relative, rgba, size,
+    relative, size,
 };
 
 use super::fonts::cjk_in_sans;
 use super::md_input::{self, DisplayLine};
 use super::theme::NEUTRAL_500;
 use super::theme::{
-    BACKGROUND, FOREGROUND, MONO, MUTED_FG, RADIUS_LG, RADIUS_MD, RADIUS_XL, RING, SUBTLE_FG, SURFACE, SURFACE_RAISED,
-    TwText, alpha, border, border_hover, input_border, with_ring,
+    BACKGROUND, FOREGROUND, MONO, MUTED_FG, MUTED_ON_GRAY, RADIUS_LG, RADIUS_MD, RADIUS_XL, RING, SUBTLE_FG,
+    SUBTLE_ON_GRAY, SURFACE, TwText, alpha, border, border_hover, input_border, with_ring,
 };
 
 mod touch_menu;
@@ -221,6 +221,11 @@ pub struct TextInput {
     room: Option<Pixels>,
     /// Enter puts in a line break, and Ctrl+Enter (⌘+Enter) sends.
     send_with_modifier: bool,
+    /// The Enter pressed last was with ⌘ or Ctrl.
+    #[cfg(feature = "canary")]
+    entered_with_modifier: bool,
+    /// How high a field of lines grows with its text, in the place of the 160 px it does.
+    max_height: Option<Pixels>,
     /// Enter sends, Shift+Enter (Alt+Enter) puts in a line break, and Ctrl+Enter (⌘+Enter) sends too: gasho-web's
     /// `PromptInput` on a desktop (`enter = enterToSend ?? finePointer`).
     enter_sends: bool,
@@ -229,6 +234,8 @@ pub struct TextInput {
     read_only: bool,
     // The question card owns the Tab order because it also contains buttons and choices.
     question: bool,
+    /// It lies on a gray ground, which its placeholder is told apart from in Light ([`SUBTLE_ON_GRAY`]).
+    on_gray: bool,
     /// Tab in it is left to the window ([`Self::pass_tab`]).
     pass_tab: bool,
     /// The screen shows a list over the field: ↑↓, Tab, Enter and Esc go to it.
@@ -405,7 +412,7 @@ fn line_runs(
                 }),
             };
             if selected.as_ref().is_some_and(|r| r.start <= from && to <= r.end) {
-                run.background_color = Some(rgba(0xffffff33).into());
+                run.background_color = Some(overlay(0x33).into());
             }
             if marked.as_ref().is_some_and(|r| r.start <= from && to <= r.end) {
                 run.underline = Some(UnderlineStyle {
@@ -890,9 +897,13 @@ impl TextInput {
             editor_wrap: None,
             room: None,
             send_with_modifier: false,
+            #[cfg(feature = "canary")]
+            entered_with_modifier: false,
+            max_height: None,
             enter_sends: false,
             read_only: false,
             question: false,
+            on_gray: false,
             pass_tab: false,
             intercept: false,
             markdown: false,
@@ -960,6 +971,39 @@ impl TextInput {
         self
     }
 
+    /// Whether Enter breaks the line in a field of lines, and Ctrl+Enter (⌘+Enter) sends; or Enter sends, and
+    /// Shift+Enter breaks the line.
+    #[cfg(feature = "canary")]
+    pub fn set_send_with_modifier(&mut self, on: bool) {
+        self.send_with_modifier = on;
+    }
+
+    /// Whether the Enter that sent last ([`InputEvent::Submit`]) was with ⌘ or Ctrl.
+    #[cfg(feature = "canary")]
+    pub fn sent_with_modifier(&self) -> bool {
+        self.entered_with_modifier
+    }
+
+    #[cfg(feature = "canary")]
+    pub fn set_max_height(&mut self, max: Pixels) {
+        self.max_height = Some(max);
+    }
+
+    /// Typing and pasting make it no longer than `max` UTF-16 units from now on.
+    #[cfg(feature = "canary")]
+    pub fn set_max_len(&mut self, max: Option<usize>) {
+        self.buffer.set_max_len(max);
+    }
+
+    /// [`Self::set_read_only`], and Tab passes it over.
+    #[cfg(feature = "canary")]
+    pub fn set_disabled(&mut self, on: bool) {
+        if self.read_only != on {
+            self.read_only = on;
+            self.focus = self.focus.clone().tab_stop(!on);
+        }
+    }
+
     /// Whether the message box sends only with Ctrl+Enter (⌘+Enter), Enter putting in a line break (「Ctrl+Enter で
     /// 送信する」), rather than with Enter too (gasho-web's `enterToSend`).
     pub fn set_ctrl_enter_send(&mut self, on: bool) {
@@ -976,6 +1020,13 @@ impl TextInput {
     pub fn question(mut self) -> Self {
         self.send_with_modifier = true;
         self.question = true;
+        self.on_gray = true;
+        self
+    }
+
+    /// For a field on a gray ground.
+    pub fn on_gray(mut self) -> Self {
+        self.on_gray = true;
         self
     }
 
@@ -1178,6 +1229,12 @@ impl TextInput {
     /// Whether the IME is converting text not committed yet: none of it is to be sent.
     pub fn is_composing(&self) -> bool {
         self.buffer.is_composing()
+    }
+
+    /// Where what the IME is converting starts, as a byte offset in [`Self::text`].
+    #[cfg(feature = "canary")]
+    pub fn composing_from(&self) -> Option<usize> {
+        self.buffer.marked_range().map(|range| range.start)
     }
 
     /// Where the cursor is, as a byte offset in [`Self::text`].
@@ -1414,6 +1471,10 @@ impl TextInput {
         } else {
             modifiers.control || (super::touch::on() && modifiers.platform)
         };
+        #[cfg(feature = "canary")]
+        if keystroke.key == "enter" {
+            self.entered_with_modifier = secondary;
+        }
         let plain = !modifiers.modified();
         let plain_or_shift = !(Modifiers {
             shift: false,
@@ -1829,7 +1890,9 @@ impl TextInput {
         }
     }
 
-    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// The button pressed on it, or on the frame it is drawn in: it has the keys, and what is written nearest there is
+    /// where the person types.
+    pub(super) fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.read_only {
             return;
         }
@@ -1915,10 +1978,11 @@ impl TextInput {
         let text = self.buffer.text();
         if text.is_empty() {
             let placeholder = self.placeholder.clone();
-            let color = if self.search || self.palette_box {
-                MUTED_FG()
-            } else {
-                SUBTLE_FG()
+            let color = match (self.search || self.palette_box, self.on_gray) {
+                (true, false) => MUTED_FG(),
+                (true, true) => MUTED_ON_GRAY(),
+                (false, false) => SUBTLE_FG(),
+                (false, true) => SUBTLE_ON_GRAY(),
             };
             let mut runs = vec![run(placeholder.len(), color)];
             if self.palette_box {
@@ -1943,7 +2007,7 @@ impl TextInput {
                     run.color = gpui::transparent_black();
                 }
                 if selected.start <= start && end <= selected.end {
-                    run.background_color = Some(rgba(0xffffff33).into());
+                    run.background_color = Some(overlay(0x33).into());
                 }
                 if marked.as_ref().is_some_and(|m| m.start <= start && end <= m.end) {
                     run.underline = Some(UnderlineStyle {
@@ -2188,8 +2252,8 @@ impl Render for TextInput {
                     .px(px(10.))
                     .py(px(6.))
                     .rounded(px(RADIUS_LG))
-                    .border_color(rgba(if focused { 0xffffff33 } else { 0xffffff14 }))
-                    .bg(rgba(0x0000004d))
+                    .border_color(overlay(if focused { 0x33 } else { 0x14 }))
+                    .bg(well(0x4d))
                     .text_size(px(13.5))
                     .line_height(px(20.))
             })
@@ -2203,7 +2267,7 @@ impl Render for TextInput {
                     .line_height(px(24.))
             })
             .when(multiline && self.editor_wrap.is_none(), |b| {
-                let most = px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. });
+                let most = (self.max_height).unwrap_or(px(if self.prompt { PROMPT_MAX_HEIGHT } else { 160. }));
                 b.max_h(self.room.map_or(most, |room| room.min(most)))
                     .scroll_down()
                     .track_scroll(&self.scroll)
@@ -2452,7 +2516,7 @@ fn paint_styled(
         window.paint_quad(
             fill(
                 Bounds::new(origin + point(border_width, px(0.)), size(width - border_width, height)),
-                SURFACE_RAISED(),
+                HIGHLIGHT(),
             )
             .corner_radii(gpui::Corners {
                 top_left: top,
@@ -2483,11 +2547,7 @@ fn paint_styled(
             if to_x > from.x {
                 let at = text_origin + point(from.x, from.y + px(2.));
                 window.paint_quad(
-                    fill(
-                        Bounds::new(at, size(to_x - from.x, row_height - px(4.))),
-                        SURFACE_RAISED(),
-                    )
-                    .corner_radii(px(6.)),
+                    fill(Bounds::new(at, size(to_x - from.x, row_height - px(4.))), HIGHLIGHT()).corner_radii(px(6.)),
                 );
             }
         };

@@ -32,12 +32,12 @@ use super::super::input::{InputEvent, TextInput};
 use super::super::scrollbar::ScrollbarsExt;
 use super::super::tab_stops::{KeyedExt, act};
 use super::super::theme::{
-    EMERALD_400, FOREGROUND, MONO, MUTED_FG, NEUTRAL_400, RADIUS_LG, RADIUS_MD, RADIUS_XL, RED_300, SUBTLE_FG, SURFACE,
-    SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
+    EMERALD_400, FOREGROUND, HIGHLIGHT, MONO, MUTED_FG, MUTED_ON_GRAY, NEUTRAL_400, RADIUS_LG, RADIUS_MD, RADIUS_XL,
+    RED_300, SUBTLE_FG, SUBTLE_ON_GRAY, SURFACE, SURFACE_RAISED, TwShadow, TwText, alpha, border, rgb,
 };
 use super::super::tooltip;
 use super::super::touch;
-use super::super::{Live, Root, Screen, SidebarState, settings};
+use super::super::{Live, Root, Screen, SidebarState};
 use super::{TITLE_BUTTON, TITLE_GAP, TITLE_RIGHT, section_button};
 
 #[cfg(all(test, target_os = "linux"))]
@@ -512,7 +512,7 @@ pub(in crate::ui) fn button(root: &Root, live: &Live, beside: usize, cx: &Contex
         .relative()
         .flex_none()
         .rounded(px(RADIUS_MD))
-        .when(open, |b| b.bg(SURFACE_RAISED()))
+        .when(open, |b| b.bg(HIGHLIGHT()))
         .child(
             section_button("repo-add", "folder-plus", open, open)
                 .debug_selector(|| "repo-add".into())
@@ -610,9 +610,9 @@ fn panel(state: &SidebarState, live: &Live, beside: usize, cx: &Context<Root>) -
                     .rounded(px(ROW_RADIUS))
                     .cursor_pointer()
                     .text_size(px(13.))
-                    .text_color(MUTED_FG())
-                    .when(active == Some(Pick::Clone), |b| b.bg(SURFACE_RAISED()))
-                    .hover_now(|b| b.bg(SURFACE_RAISED()))
+                    .text_color(MUTED_ON_GRAY())
+                    .when(active == Some(Pick::Clone), |b| b.bg(HIGHLIGHT()))
+                    .hover_now(|b| b.bg(HIGHLIGHT()))
                     .on_mouse_move(highlights(Pick::Clone, cx))
                     .on_click(cx.listener(|this, _, window, cx| this.run_add_repo(Pick::Clone, window, cx)))
                     .child(icon("download", 16., MUTED_FG()))
@@ -689,7 +689,7 @@ fn folder(path: String) -> Div {
         .text_ellipsis_start()
         .font_family(MONO)
         .tw_text_xs()
-        .text_color(SUBTLE_FG())
+        .text_color(SUBTLE_ON_GRAY())
         .child(mono_text(path))
 }
 
@@ -705,7 +705,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
             .items_center()
             .rounded(px(ROW_RADIUS))
             .when(matches!(active, Some(Pick::Repo(active)) if active == repo), |b| {
-                b.bg(SURFACE_RAISED())
+                b.bg(HIGHLIGHT())
             })
             .on_mouse_move(highlights(Pick::Repo(repo.clone()), cx))
     };
@@ -788,7 +788,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
                 .gap_3()
                 .px(px(10.))
                 .cursor_pointer()
-                .hover_now(|b| b.bg(SURFACE_RAISED()))
+                .hover_now(|b| b.bg(HIGHLIGHT()))
                 .tooltip(tooltip::text(repo.path.clone()))
                 .on_click(runs(repo))
                 .child(name_column().child(name))
@@ -817,7 +817,7 @@ fn line(line: &Line, live: &Live, active: Option<&Pick>, cx: &Context<Root>) -> 
                         .whitespace_nowrap()
                         .pl_1()
                         .tw_text_xs()
-                        .text_color(SUBTLE_FG())
+                        .text_color(SUBTLE_ON_GRAY())
                         .child("登録しました"),
                 )
                 .child(
@@ -1046,8 +1046,8 @@ pub(in crate::ui) fn worktree_menu_actions(
 }
 
 impl Root {
-    /// The command palette's 「リポジトリを登録・解除…」: the sidebar is brought in, if it is folded, in the drawer or gives
-    /// its place to the settings, and the panel opens in it.
+    /// The command palette's 「リポジトリを登録・解除…」: the sidebar is brought in, if it is folded, in the drawer or behind
+    /// the settings, and the panel opens in it.
     pub(in crate::ui) fn show_add_repo(&mut self, cx: &mut Context<Self>) {
         let Screen::Connected(live) = &self.screen else {
             return;
@@ -1055,12 +1055,9 @@ impl Root {
         if live.modal_busy() {
             return;
         }
-        let in_settings = settings::replaces_list(&self.settings_page(live));
         self.close_modal(cx);
         self.close_viewer(cx);
-        if in_settings {
-            self.leave_settings(cx);
-        }
+        self.close_settings(cx);
         if self.sidebar.narrow {
             self.open_drawer(cx);
         } else if self.sidebar.collapsed {
@@ -1100,8 +1097,7 @@ impl Root {
     }
 
     /// Before each drawing: the keys are the search box's while the panel is open, and go back to what had them once it
-    /// closes, or once the dialog opened from it does. It closes with what it is in: the drawer of a window widened, the
-    /// sidebar's list as the settings take its place.
+    /// closes, or once the dialog opened from it does. It closes with what it is in: the drawer of a window widened.
     pub(in crate::ui) fn sync_add_repo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let own = self.focus.clone();
         let add = &mut self.sidebar.add_repo;
@@ -1120,7 +1116,7 @@ impl Root {
             }
         } else if std::mem::take(&mut add.keyed) {
             let opener = add.opener.take();
-            if self.modal_open() {
+            if self.dialog_open() {
                 if self.dialog_opener.as_ref().is_none_or(|f| *f == field) {
                     self.dialog_opener = opener;
                 }
