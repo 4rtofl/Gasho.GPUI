@@ -154,7 +154,9 @@ fn answer(
     end_after(WITHIN + Duration::from_secs(5));
     memory::limit(max_memory?.to_str()?.parse().ok()?);
     let part = part?.to_str()?.parse().ok()?;
-    i18n::use_language(i18n::resolve(&LANGUAGES, language?.to_str(), None));
+    if let Some(tag) = language {
+        i18n::use_language(i18n::resolve(&LANGUAGES, tag.to_str(), None));
+    }
     let mut bytes = Vec::new();
     std::io::stdin().lock().read_to_end(&mut bytes).ok()?;
     let mut output = std::io::stdout().lock();
