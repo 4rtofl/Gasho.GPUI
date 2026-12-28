@@ -31,11 +31,16 @@ fn filling(nodes: &[Value]) -> Value {
 
 /// A button that sends its key.
 fn button(key: &str) -> Value {
+    labelled(key, key)
+}
+
+/// [`button`], called `label`.
+fn labelled(key: &str, label: &str) -> Value {
     let press = json!({"tag": "action", "val": key});
     part(
         key,
         "button",
-        json!({"label": key, "press": press, "style": "secondary", "busy": false, "disabled": false}),
+        json!({"label": label, "press": press, "style": "secondary", "busy": false, "disabled": false}),
     )
 }
 
@@ -490,6 +495,40 @@ fn a_card_in_a_row_is_as_wide_as_what_is_in_it(app: &mut TestAppContext) {
         "it goes on in the next lines: {card:?}"
     );
     assert!(inner.top() > card.bottom());
+}
+
+/// A row 300 px wide of a button (`long`) whose label is longer than that, and one (`short`) whose label is not.
+fn long_and_short() -> Value {
+    of(&[
+        labelled("long", &"長い文が続く。".repeat(12)),
+        button("short"),
+        line("all", &[0, 1]),
+    ])
+}
+
+/// 4rtofl/Gasho.GPUI#1039 (1): a button whose label is longer than the row it is in ends where the row does, and its
+/// label goes on in the next lines.
+#[gpui::test]
+fn a_long_label_goes_on_in_the_next_lines_of_its_button(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = beside(&root, &sent, long_and_short(), cx);
+    let button = control(&view, "button", "long", cx);
+    assert_eq!(button.left(), px(900.));
+    assert!(button.right() <= px(1200.), "it goes out of its row: {button:?}");
+    let [long, short] = ["long", "short"].map(|key| label_at(&view, key, cx).unwrap().size.height);
+    assert!(long >= short * 2., "{long:?}, a line is {short:?}");
+}
+
+/// 4rtofl/Gasho.GPUI#1039 (2): a button whose label is shorter than the row is as wide as that, and one line high.
+#[gpui::test]
+fn a_short_label_beside_a_long_one_has_its_button_as_wide_as_itself(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let view = beside(&root, &sent, long_and_short(), cx);
+    let button = control(&view, "button", "short", cx);
+    let label = label_at(&view, "short", cx).unwrap();
+    // 10 px and a border on each side of it.
+    assert_eq!(button.size, size(label.size.width + px(22.), px(30.)));
+    assert!(button.size.width < px(100.), "{button:?}");
 }
 
 /// 4rtofl/Gasho.GPUI#851 (11): how far a view is scrolled belongs to its root: another starts at its top, and the one before
