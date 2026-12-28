@@ -7623,11 +7623,11 @@ impl Root {
             "escape" if self.dialog_open() => self.close_modal(cx),
             "escape" if trial::escape_settings_modal(self, window, cx) => {}
             "escape" if viewing => self.close_viewer(cx),
-            "left" if viewing => self.step_viewer(-1, cx),
-            "right" if viewing => self.step_viewer(1, cx),
             _ if viewing
                 && self.field_in_focus(window, cx).is_none()
                 && trial::viewed_file_key(self, keystroke, window, cx) => {}
+            "left" if viewing => self.step_viewer(-1, cx),
+            "right" if viewing => self.step_viewer(1, cx),
             "escape" if self.accounts.open => self.close_accounts(cx),
             // As on gasho-web, the preview of an image of the file panel goes on to the other images of its folder.
             "left" | "right"

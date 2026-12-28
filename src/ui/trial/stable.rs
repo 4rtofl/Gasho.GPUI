@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
@@ -16,7 +17,7 @@ use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, Img, InteractiveElement, IntoElement, Pixels, RenderImage,
-    Rgba, ScrollHandle, Stateful, StatefulInteractiveElement, Window,
+    Rgba, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement, Window,
 };
 
 use super::super::anim::{Hovered, Slots};
@@ -221,6 +222,11 @@ pub(in crate::ui) fn plugin_status(
 ) -> Vec<(String, Tone)> {
     let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
     status(note.as_deref())
+}
+
+/// What 「会話の文字の大きさ」 is of: there are no views of the plugins (no wasm-plugins).
+pub(in crate::ui) fn text_size_says() -> SharedString {
+    i18n::text("settings-text-size-description").into()
 }
 
 /// 設定 › 表示 has no languages to pick from (no display-language).

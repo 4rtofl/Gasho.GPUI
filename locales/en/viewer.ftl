@@ -51,3 +51,17 @@ viewer-frames-play = Play
 viewer-frames-stop = Stop
 viewer-frame-previous = Previous frame
 viewer-frame-next = Next frame
+
+## Of an Excel file, and the table of a sheet of it
+
+viewer-excel-locked = Can’t open this file, because it’s protected, such as with a password.
+viewer-excel-broken = Couldn’t open the file. It’s damaged, or isn’t an Excel file.
+viewer-excel-too-wide = Can’t show this file, because its cells cover too large a range. Press “Open in another app” to open it in Excel or a similar app.
+viewer-sheet-empty = This sheet has no cells to show.
+viewer-sheet-not-read = Couldn’t read this sheet. Press “Open in another app” to see it.
+viewer-sheet-timed-out = This sheet still wasn’t read after 30 seconds, so reading was stopped. Press “Open in another app” to see it.
+# Under a table too large to show whole. { $count }: the rows shown, from the first.
+viewer-table-cut = { $count ->
+    [one] This table is large, so only the first { $count } row is shown.
+   *[other] This table is large, so only the first { $count } rows are shown.
+}
