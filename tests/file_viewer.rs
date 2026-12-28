@@ -83,13 +83,7 @@ fn answers_a_chapter_of_a_book_at_a_time_and_why_one_does_not_open() {
     assert!(second.contains("窓の外を見た。") && !second.contains("朝（あさ）の光が"));
 
     let locked = answer(include_bytes!("fixtures/epub/drm.epub"), "0");
-    assert!(
-        locked.starts_with(r#"{"refused":"#) && locked.contains("DRM"),
-        "{locked}"
-    );
+    assert_eq!(locked, r#"{"refused":"viewer-book-drm"}"#);
     let broken = answer(&book[..book.len() / 2], "0");
-    assert!(
-        broken.starts_with(r#"{"refused":"#) && broken.contains("壊れている"),
-        "{broken}"
-    );
+    assert_eq!(broken, r#"{"refused":"viewer-book-broken"}"#);
 }

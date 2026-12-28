@@ -12,7 +12,8 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, Thread};
 use std::time::Duration;
 
-use super::{CUT_OFF, MAX_REDIRECTS, Request, SendError, Times};
+use super::{MAX_REDIRECTS, Request, SendError, Times, connection_cut};
+use crate::i18n;
 
 #[derive(Clone)]
 pub struct Agent(ureq::Agent);
@@ -59,7 +60,7 @@ impl Request<'_> {
             None => run(&self, request.body(())),
         };
         sent.map(Response).map_err(|e| match e {
-            ureq::Error::Io(e) if closed(&e) => SendError(CUT_OFF.to_owned()),
+            ureq::Error::Io(e) if closed(&e) => SendError(connection_cut().into_owned()),
             e => SendError(e.to_string()),
         })
     }
@@ -141,9 +142,9 @@ impl<R: Read> Read for Told<R> {
         self.0.read(buf).map_err(|e| {
             let why = e.get_ref().and_then(|why| why.downcast_ref::<ureq::Error>());
             if matches!(why, Some(ureq::Error::Timeout(ureq::Timeout::PerRead))) {
-                io::Error::other("通信が途中で止まりました")
+                io::Error::other(i18n::text("http-stalled"))
             } else if closed(&e) {
-                io::Error::other(CUT_OFF)
+                io::Error::other(connection_cut())
             } else {
                 e
             }

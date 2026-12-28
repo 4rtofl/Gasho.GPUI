@@ -38,12 +38,13 @@ const PICTURES_WITHIN: Duration = Duration::from_secs(20);
 /// takes of the memory the process is given.
 const MAX_LATE: usize = 2;
 
-const BROKEN: &str = "ファイルを開けませんでした。壊れているか、EPUB のファイルではありません。";
-const DRM: &str = "この電子書籍には DRM が付いているので、開けません。DRM は、コピーを防ぐ仕組みです。";
-const NO_CHAPTER: &str = "この章のファイルを読み取れないので、本文を表示できません。";
-const BROKEN_CHAPTER: &str = "この章のファイルが壊れているので、読み取れたところまでを表示しています。";
-const LONG_CHAPTER: &str = "この章は長いので、途中までを表示しています。";
-const MANY_PICTURES: &str = "この章は画像が多いか、描くのに時間がかかるので、一部の画像を表示していません。";
+/// The ids of what is said of a book, or of a chapter, that is not all there.
+const BROKEN: &str = "viewer-book-broken";
+const DRM: &str = "viewer-book-drm";
+const NO_CHAPTER: &str = "viewer-book-no-chapter";
+const BROKEN_CHAPTER: &str = "viewer-book-broken-chapter";
+const LONG_CHAPTER: &str = "viewer-book-long-chapter";
+const MANY_PICTURES: &str = "viewer-book-many-pictures";
 
 /// A book, with one of its chapters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,6 +62,7 @@ pub(super) struct Book {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TocEntry {
+    /// Empty when it has none: it is called by its chapter's number.
     pub(super) label: String,
     /// How many entries it is under.
     pub(super) depth: usize,
@@ -77,7 +79,7 @@ pub(super) struct Chapter {
     pub(super) images: Vec<Image>,
     /// The places the table of contents leads to, each at one of the parts, or after the last.
     pub(super) anchors: Vec<(String, usize)>,
-    /// What is said under it: why it is not all there.
+    /// The id of what is said under it: why it is not all there.
     pub(super) note: Option<String>,
 }
 
@@ -292,7 +294,7 @@ impl Package {
         })
     }
 
-    /// The table of contents. Of a book without one, its chapters by their numbers.
+    /// The table of contents. Of a book without one, its chapters, with no names.
     fn contents(&self, files: &mut Files) -> Vec<TocEntry> {
         if let Some(path) = &self.nav
             && let Some(document) = files.xml(path)
@@ -321,7 +323,7 @@ impl Package {
         }
         (0..self.chapters.len())
             .map(|chapter| TocEntry {
-                label: numbered(chapter),
+                label: String::new(),
                 depth: 0,
                 chapter,
                 anchor: None,
@@ -347,11 +349,7 @@ impl Package {
                 });
             if let Some((chapter, anchor)) = to {
                 entries.push(TocEntry {
-                    label: if link.label.is_empty() {
-                        numbered(chapter)
-                    } else {
-                        link.label
-                    },
+                    label: link.label,
                     depth: link.depth,
                     chapter,
                     anchor,
@@ -361,11 +359,6 @@ impl Package {
         entries.reverse();
         entries
     }
-}
-
-/// What a chapter that has no name is called.
-fn numbered(chapter: usize) -> String {
-    format!("章 {}", chapter + 1)
 }
 
 /// A line of a table of contents as it is written.

@@ -34,7 +34,7 @@ use super::super::sidebar::items::Item;
 use super::super::tab_stops::Stops;
 use super::super::theme::*;
 use super::super::touch::ScrollsDown as _;
-use super::super::{Command, Live, Root, Route, Screen, resize_edge};
+use super::super::{Command, Live, Root, Route, Screen, resize_edge, window_controls};
 use super::head::{self, Head, Look};
 use super::view::{PluginView, SETTINGS, fitted};
 use super::{Views, plugin};
@@ -813,7 +813,7 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
         let placed = pages.at(at)?;
         let body = placed.body(at, &root, cx);
         let title = || {
-            div()
+            window_controls::words()
                 .debug_selector(|| "plugin-page-title".into())
                 .tw_text_xl()
                 .font_weight(FontWeight::SEMIBOLD)
@@ -836,7 +836,7 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
                 Some(head) => Some(head),
                 None => (!full || placed.empty(cx)).then(|| title().into_any_element()),
             };
-            div()
+            window_controls::page()
                 .w_full()
                 .when(!full, |b| b.max_w(px(PAGE_WIDTH)).mx_auto())
                 .when(fills, |b| b.h_full())
@@ -888,7 +888,7 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
                 .into_any_element()
         };
         let bar = bar.map(|head| {
-            div()
+            window_controls::page()
                 .debug_selector(|| "plugin-page-bar".into())
                 .flex_none()
                 .w_full()
@@ -904,6 +904,11 @@ pub(super) fn in_rooms(views: &Views, root: &Entity<Root>, cx: &App) -> Vec<AnyE
             .flex_col()
             .children(bar)
             .child(area)
+            .children(
+                (at == At::Page)
+                    .then(|| window_controls::top("plugin-page-drag", 0.))
+                    .flatten(),
+            )
             .into_any_element();
         let spot = placed.spot.clone();
         // A panel over the page, rather than beside it, hides what is under it.

@@ -524,8 +524,10 @@ impl Writer<'_> {
     fn quoted(&mut self, element: &Element, style: &Style) {
         let is_inner = self.quotes % 2 == 1;
         let [open, close] = match (element.text().contains(is_cjk), is_inner) {
-            (true, false) => ["「", "」"],
-            (true, true) => ["『", "』"],
+            // 「」, and 『』 in them: they go with the words of the book, whatever language the screens are in, and so are
+            // no text of `locales/`. Nor are the other marks written by their numbers below.
+            (true, false) => ["\u{300c}", "\u{300d}"],
+            (true, true) => ["\u{300e}", "\u{300f}"],
             (false, false) => ["“", "”"],
             (false, true) => ["‘", "’"],
         };
@@ -620,16 +622,28 @@ impl Writer<'_> {
 
     /// Writes `reading`, that of the letters before it, which then is none.
     fn reading(&mut self, reading: &mut String, style: &Style) {
-        // Dots beside the letters, which stress them.
+        // Dots beside the letters, which stress them: ・, 丶, ヽ and 、 among them.
         let is_stress = |c| {
             matches!(
                 c,
-                '・' | '﹅' | '﹆' | '●' | '○' | '◎' | '•' | '◦' | '▲' | '△' | '丶' | 'ヽ' | '、'
+                '\u{30fb}'
+                    | '﹅'
+                    | '﹆'
+                    | '●'
+                    | '○'
+                    | '◎'
+                    | '•'
+                    | '◦'
+                    | '▲'
+                    | '△'
+                    | '\u{4e36}'
+                    | '\u{30fd}'
+                    | '\u{3001}'
             )
         };
         if !reading.chars().all(is_stress) {
             self.line.space = None;
-            self.text(&format!("（{reading}）"), style);
+            self.text(&format!("\u{ff08}{reading}\u{ff09}"), style);
         }
         reading.clear();
     }
@@ -1195,7 +1209,7 @@ fn write_in_cell(block: Block, text: &mut Vec<Inline>) {
                 let mut spans = vec![Inline::Text(if list.ordered {
                     format!("{}. ", list.start as usize + i)
                 } else {
-                    "・".into()
+                    "\u{30fb}".into()
                 })];
                 let mut words = Vec::new();
                 item.blocks
@@ -1209,7 +1223,7 @@ fn write_in_cell(block: Block, text: &mut Vec<Inline>) {
         Block::Table(table) => {
             for row in std::iter::once(table.head).chain(table.rows) {
                 let cells: Vec<_> = row.into_iter().filter(|cell| !cell.is_empty()).collect();
-                line(cells.join(&Inline::Text("　".into())));
+                line(cells.join(&Inline::Text("\u{3000}".into())));
             }
         }
         Block::Rule | Block::Html(_) => {}

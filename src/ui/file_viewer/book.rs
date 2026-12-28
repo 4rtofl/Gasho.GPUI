@@ -8,6 +8,7 @@
 
 mod column;
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::mem;
@@ -18,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gasho_gpui::config::CHAT_TEXT_MIN;
 use gasho_gpui::file_text::decode_base64;
+use gasho_gpui::i18n;
 use gasho_gpui::markdown::{Block, Inline};
 use gpui::{
     AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, FontWeight, ImageFormat, KeyDownEvent, Keystroke,
@@ -46,7 +48,8 @@ use super::{FileViewer, NOT_SHOWN, Stage, WIDE};
 pub(super) use column::MADE;
 use column::{Extent, Focus, Focused, Heights, Wanted, column};
 
-const EMPTY: &str = "この章には、表示できる本文がありません。";
+/// The id of what is said of a chapter with nothing in it.
+const EMPTY: &str = "viewer-book-empty-chapter";
 /// The widest the text is, so that its lines can be read.
 const TEXT_WIDTH: f32 = 720.;
 /// The room on each side of it (`px_5`).
@@ -476,8 +479,8 @@ impl BookPane {
         let current = self.current();
         rows.filter_map(|i| {
             let entry = self.toc.get(i)?;
-            let selector = format!("file-viewer-book-entry {}", entry.label);
-            let (label, chapter) = (SharedString::from(&entry.label), entry.chapter);
+            let (label, chapter) = (entry_name(entry), entry.chapter);
+            let selector = format!("file-viewer-book-entry {label}");
             let is_current = current == Some(i);
             let row = div()
                 .id(("file-viewer-book-entry", i))
@@ -511,7 +514,7 @@ impl BookPane {
         let said = match &self.chapter {
             Shown::Read(chapter) => return self.render_text(chapter, cx),
             Shown::Said(said) => said.clone(),
-            Shown::Reading(_) => "読み込み中…".into(),
+            Shown::Reading(_) => i18n::text("viewer-loading").into(),
         };
         let selector = format!("file-viewer-book-said {said}");
         div()
@@ -648,7 +651,11 @@ impl BookPane {
             let button = panel_button("file-viewer-book-contents", true)
                 .debug_selector(|| "file-viewer-book-contents".into())
                 .child(icon("list", 14., MUTED_FG()))
-                .child(if self.toc_open { "本文" } else { "目次" });
+                .child(SharedString::from(if self.toc_open {
+                    i18n::text("viewer-book-text")
+                } else {
+                    i18n::text("viewer-book-contents")
+                }));
             let press = act(cx, |this, _, cx| {
                 if let Some(pane) = this.viewed_book() {
                     pane.toc_open = !pane.toc_open;
@@ -657,7 +664,7 @@ impl BookPane {
             });
             stop("book-contents").button(button, Some(press)).button_outline()
         });
-        let way = |id: &'static str, label: &'static str, to: Option<usize>| {
+        let way = |id: &'static str, label: SharedString, to: Option<usize>| {
             panel_button(id, to.is_some())
                 .debug_selector(move || id.into())
                 .when(!wide, |b| b.tooltip(tooltip::text_on_viewer(label)))
@@ -670,16 +677,18 @@ impl BookPane {
             })
         };
         let to = self.at.checked_sub(1);
-        let button = way("file-viewer-book-previous", "前の章", to)
+        let label = SharedString::from(i18n::text("viewer-book-previous"));
+        let button = way("file-viewer-book-previous", label.clone(), to)
             .child(icon("chevron-left", 14., MUTED_FG()))
-            .when(wide, |b| b.child("前の章"));
+            .when(wide, |b| b.child(label));
         let previous = stop("book-previous").button(button, Some(go(to))).button_outline();
         let to = Some(self.at + 1).filter(|next| *next < self.chapters);
-        let button = way("file-viewer-book-next", "次の章", to)
-            .when(wide, |b| b.child("次の章"))
+        let label = SharedString::from(i18n::text("viewer-book-next"));
+        let button = way("file-viewer-book-next", label.clone(), to)
+            .when(wide, |b| b.child(label))
             .child(icon("chevron-right", 14., MUTED_FG()));
         let next = stop("book-next").button(button, Some(go(to))).button_outline();
-        let size = |id: &'static str, label: &'static str, glyph: f32, to: Option<u16>| {
+        let size = |id: &'static str, label: Cow<'static, str>, glyph: f32, to: Option<u16>| {
             panel_button(id, to.is_some())
                 .debug_selector(move || id.into())
                 .tooltip(tooltip::text_on_viewer(label))
@@ -700,10 +709,10 @@ impl BookPane {
             })
         };
         let to = Some(self.text_size - 1).filter(|size| *size >= CHAT_TEXT_MIN);
-        let button = size("file-viewer-book-smaller", "文字を小さくする", 11., to);
+        let button = size("file-viewer-book-smaller", i18n::text("viewer-book-smaller"), 11., to);
         let smaller = stop("book-smaller").button(button, Some(set(to))).button_outline();
         let to = Some(self.text_size + 1).filter(|size| *size <= LARGEST_TEXT);
-        let button = size("file-viewer-book-larger", "文字を大きくする", 15., to);
+        let button = size("file-viewer-book-larger", i18n::text("viewer-book-larger"), 15., to);
         let larger = stop("book-larger").button(button, Some(set(to))).button_outline();
         div()
             .flex_none()
@@ -738,6 +747,15 @@ impl BookPane {
     }
 }
 
+/// What `entry` of a table of contents is called.
+fn entry_name(entry: &TocEntry) -> SharedString {
+    if entry.label.is_empty() {
+        i18n::text_with("viewer-book-chapter", [("number", i18n::plain(entry.chapter + 1))]).into()
+    } else {
+        SharedString::from(&entry.label)
+    }
+}
+
 /// `picture` as wide as there is room for, up to [`picture_width`].
 fn render_picture(picture: &Picture, selector: String, scale: f32, window: Pixels) -> AnyElement {
     let widest = picture_width(picture.width, picture.height, scale, window.into());
@@ -758,9 +776,9 @@ fn render_picture(picture: &Picture, selector: String, scale: f32, window: Pixel
 
 fn render_no_picture(alt: &str) -> AnyElement {
     let said = if alt.is_empty() {
-        "表示できない画像".to_owned()
+        i18n::text("viewer-book-no-picture")
     } else {
-        format!("表示できない画像：{alt}")
+        i18n::text_with("viewer-book-no-picture-named", [("name", alt.into())]).into()
     };
     div()
         .w_full()
@@ -770,7 +788,7 @@ fn render_no_picture(alt: &str) -> AnyElement {
         .tw_text_xs()
         .text_color(MUTED_FG())
         .child(icon("image-off", 14., MUTED_FG()))
-        .child(div().min_w_0().child(said))
+        .child(div().min_w_0().child(SharedString::from(said)))
         .into_any_element()
 }
 
@@ -833,7 +851,7 @@ impl Root {
             None => div()
                 .tw_text_xs()
                 .text_color(MUTED_FG())
-                .children(chapter.note.clone())
+                .children(chapter.note.as_deref().map(|note| SharedString::from(i18n::text(note))))
                 .into_any_element(),
         };
         let (above, _) = parts.get(item).map_or((16., 0.), margins);
@@ -889,9 +907,9 @@ impl Root {
             let (command, bytes) = (reader::command(pane.format, chapter), pane.bytes.clone());
             let read = move |stop: &AtomicBool| match reader::read(command, bytes, reader::WITHIN, stop) {
                 Ok(Contents::Book(book)) => Ok(book.chapter),
-                Ok(Contents::Refused(why)) => Err(why),
-                Ok(_) => Err(NOT_SHOWN.to_owned()),
-                Err(failure) => Err(failure.said().to_owned()),
+                Ok(Contents::Refused(why)) => Err(i18n::text(&why).into_owned()),
+                Ok(_) => Err(i18n::text(NOT_SHOWN).into_owned()),
+                Err(failure) => Err(failure.said().into_owned()),
             };
             pane.chapter = Shown::Reading(Reading::start(anchor, read, cx));
             // Its tables and codes are shown from their start again as well.
@@ -921,7 +939,7 @@ impl Root {
         }
         pane.chapter = match read {
             Ok(Decoded { chapter, .. }) if chapter.parts.is_empty() => {
-                Shown::Said(chapter.note.map_or(EMPTY.into(), SharedString::from))
+                Shown::Said(i18n::text(chapter.note.as_deref().unwrap_or(EMPTY)).into())
             }
             Ok(read) => {
                 let shown = ChapterPane::new(read, cx);

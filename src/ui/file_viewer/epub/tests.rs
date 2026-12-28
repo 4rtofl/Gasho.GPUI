@@ -12,6 +12,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 use gasho_gpui::file_text::decode_base64;
+use gasho_gpui::i18n;
 use gasho_gpui::markdown::{Block, Inline, List, ListItem, Table};
 
 use super::super::formats::Contents;
@@ -265,7 +266,8 @@ fn a_picture_is_sent_once_and_no_larger_than_it_is_drawn_and_one_that_cannot_be_
 #[test]
 fn a_book_with_drm_is_refused_for_its_drm() {
     assert_eq!(read(WITH_DRM.to_vec(), 0), refused(DRM));
-    assert!(DRM.contains("DRM が付いているので、開けません"), "{DRM}");
+    let said = i18n::text(DRM);
+    assert!(said.contains("DRM が付いているので、開けません"), "{said}");
 }
 
 // Condition 5.
@@ -294,8 +296,8 @@ fn a_chapter_that_is_not_there_or_is_cut_says_so_and_the_others_are_read() {
     let bytes = book_of(&[("a.xhtml", b"<p>a</p>"), ("b.xhtml", b"<p>b</p><p <<")], &[]);
     let first = book(&bytes, 0);
     assert_eq!(first.chapter.note, None);
-    // A book with no contents of its own has its chapters' numbers.
-    assert_eq!(contents(&first), [("章 1", 0, 0, None), ("章 2", 0, 1, None)]);
+    // A book with no contents of its own has its chapters, which the window names by their numbers.
+    assert_eq!(contents(&first), [("", 0, 0, None), ("", 0, 1, None)]);
     let broken = book(&bytes, 1).chapter;
     assert_eq!(broken.parts, [Part::Text(p("b"))]);
     assert_eq!(broken.note.as_deref(), Some(BROKEN_CHAPTER));
