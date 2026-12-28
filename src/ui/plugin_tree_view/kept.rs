@@ -196,6 +196,8 @@ pub(in crate::ui) struct Kept {
     pub(in crate::ui) slow: Cell<bool>,
     diffs: ReadTexts<[unified_diff::File]>,
     widths: RefCell<HashMap<String, Rc<[f32]>>>,
+    /// The [`Drawing::scale`](super::Drawing::scale) it was drawn at last.
+    scale: Cell<f32>,
     /// The images it shows, by their `src`.
     pub(in crate::ui) images: RefCell<HashMap<String, MediaEntry>>,
     /// What is picked of its texts with the mouse.
@@ -575,7 +577,18 @@ impl Kept {
         read(&self.diffs, key, text, || unified_diff::read(text).into())
     }
 
-    /// How wide the columns of the table kept by `key` are: told once for a tree.
+    /// Its texts are drawn at `scale` from now on: at another than before, what was measured of them is measured anew.
+    pub(in crate::ui) fn read_at(&self, scale: f32) {
+        if self.scale.replace(scale) == scale {
+            return;
+        }
+        self.widths.borrow_mut().clear();
+        if let Some(talk) = self.talk.borrow().as_ref() {
+            talk.remeasure();
+        }
+    }
+
+    /// How wide the columns of the table kept by `key` are: told once for a tree, and a size of its texts.
     pub(super) fn widths_of(&self, key: &str, tell: impl FnOnce() -> Vec<f32>) -> Rc<[f32]> {
         let mut widths = self.widths.borrow_mut();
         widths.entry(key.to_owned()).or_insert_with(|| tell().into()).clone()
