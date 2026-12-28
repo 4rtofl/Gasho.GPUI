@@ -6162,6 +6162,11 @@ impl Render for Root {
             just_chat::stopped(live).map(|text| pages::render_chat_stopped(text, self.sidebar.narrow, cx));
         #[cfg(not(feature = "just-chat"))]
         let chat_stopped = None::<gpui::Empty>;
+        // The page of a session not shown has no row of tabs to have it under.
+        let dock = match (dock, self.dock_layout(main_width)) {
+            (Some(dock), Some(layout)) if window_controls::shown() => Some(dock_panel::lowered(dock, layout)),
+            (dock, _) => dock,
+        };
         // One over the page keeps the mouse for itself.
         let beside = self.dock_layout(main_width).filter(|dock| !dock.overlay);
         let main = div()

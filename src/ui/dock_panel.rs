@@ -49,6 +49,37 @@ fn panel_is_overlay(room: f32) -> bool {
     room < CONVERSATION_WIDTH + MIN_WIDTH
 }
 
+/// `panel`, laid out as `layout`, as low as under the row of the tabs, beside a page that has none: under the window's
+/// buttons ([`super::window_controls`]). What is over it is empty but for a line where the row has its own.
+pub(super) fn lowered(panel: AnyElement, layout: Dock) -> AnyElement {
+    let above = div()
+        .debug_selector(|| "over-panel".into())
+        .flex_none()
+        .w_full()
+        .h(px(super::session_tabs::ROW))
+        .border_b_1()
+        .border_color(border());
+    // Over the page, the page is seen in it, and tells what of it is empty.
+    let above = if layout.overlay {
+        above
+    } else {
+        above.child(super::window_controls::drags(
+            div().absolute().inset_0(),
+            "over-panel-drag",
+        ))
+    };
+    div()
+        .when(layout.overlay, |b| b.absolute().right_0().top_0())
+        .flex_none()
+        .h_full()
+        .w(px(layout.width))
+        .flex()
+        .flex_col()
+        .child(above.relative())
+        .child(div().relative().flex_1().min_h_0().child(panel))
+        .into_any_element()
+}
+
 /// `width` as the panel takes it in `room` (the window but the sidebar), as gasho-web's `clampPanelWidth`: a whole
 /// number of px, narrower where the room leaves the conversation too little.
 pub(super) fn clamp_panel_width(width: f32, room: f32) -> f32 {
@@ -494,7 +525,8 @@ impl Heading {
     /// The heading atop the panel beside the conversation, as gasho-web's `SidePanel`'s `header` when `docked`: the
     /// title over what is said under it, the buttons, and × closing the panel.
     pub(super) fn beside(self, cx: &Context<Root>) -> AnyElement {
-        // Beside the session, it is under the row of the tabs where the window has its buttons at its top right.
+        // Beside the session, it is under the row of the tabs, or as low ([`lowered`]), where the window has its buttons
+        // at its top right.
         self.beside_closing(false, cx.listener(|this, _, _, cx| this.close_panel(cx)))
     }
 
