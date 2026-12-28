@@ -3530,6 +3530,56 @@ fn a_chart_has_as_much_room_by_its_legend_wherever_that_was_moved() {
     }
 }
 
+// What is beside the legend would be over the end of the name, or under it.
+#[test]
+fn a_name_that_is_longer_than_the_legend_that_was_placed_by_hand_is_in_more_rows() {
+    let pie = series(0, [2, 1, 1]).replace("東京", "North America");
+    let deck = changed(&with_chart(&format!("<c:pieChart>{pie}</c:pieChart>")), |package| {
+        // It is 61 wide, and the name is 69 long with what is before it.
+        let sides = r#"<c:x val="0.1"/><c:y val="0.1"/><c:w val="0.064"/><c:h val="0.3"/>"#;
+        let legend = format!(
+            r#"<c:legend><c:legendPos val="r"/><c:layout><c:manualLayout><c:xMode val="edge"/><c:yMode val="edge"/>{sides}</c:manualLayout></c:layout></c:legend><c:plotVisOnly"#
+        );
+        put(package, "/ppt/charts/chart1.xml", "<c:plotVisOnly", &legend);
+    });
+    let drawn = rewritten(&deck);
+    let shape = drawn.split("<p:sp>").find(|its| its.contains("<a:t>North")).unwrap();
+    assert!(shape.contains("<a:t>America</a:t>"), "{shape}");
+    assert!(shape.contains(r#"sz="1000""#), "{shape}");
+}
+
+// With as much room before its name as a line has, that would be smaller in the place that PowerPoint gave the legend.
+#[test]
+fn a_series_without_a_line_has_only_its_mark_before_its_name_in_a_legend() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let from = |line: &str| -> [f64; 2] {
+        let looks = format!(
+            r#"<c:tx><c:v>売上</c:v></c:tx><c:spPr><a:ln w="19050">{line}</a:ln></c:spPr><c:marker><c:symbol val="square"/><c:size val="5"/><c:spPr><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></c:spPr></c:marker><c:cat>"#
+        );
+        let lines = series(0, [1, 3, 2]).replace("<c:cat>", &looks);
+        let deck = with_chart(&format!("<c:lineChart>{lines}{on}</c:lineChart>{}", axes(1, 2)));
+        let deck = changed(&deck, |package| {
+            let legend = r#"<c:legend><c:legendPos val="r"/></c:legend><c:plotVisOnly"#;
+            put(package, "/ppt/charts/chart1.xml", "<c:plotVisOnly", legend);
+        });
+        let drawn = rewritten(&deck);
+        // The last of them is that in the legend.
+        let of_mark = drawn
+            .split("<p:sp>")
+            .filter(|its| its.contains("00FF00"))
+            .last()
+            .unwrap();
+        assert_eq!(between(of_mark, "<a:ext cx=\"", "\""), "63500", "{of_mark}");
+        let of_name = drawn.split("<p:sp>").find(|its| its.contains("売上")).unwrap();
+        [of_mark, of_name].map(|its| between(its, "<a:off x=\"", "\"").parse::<f64>().unwrap() / 12_700.)
+    };
+    let [mark, name] = from("<a:noFill/>");
+    assert!((name - mark - 8.5).abs() < 0.01, "{mark} {name}");
+    // The line goes as far to the left of the mark as to the right of it.
+    let [mark, name] = from(r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>"#);
+    assert!((name - mark - 14.5).abs() < 0.01, "{mark} {name}");
+}
+
 #[test]
 fn the_names_in_a_legend_are_in_one_row_where_there_is_room_for_that() {
     let names = ["東", "大", "名"].map(|its| its.repeat(29));
@@ -3954,6 +4004,38 @@ fn years_under_a_chart_are_level_where_they_have_a_place() {
     let drawn = rewritten(&with_chart(&bars));
     let shape = drawn.split("<p:sp>").find(|its| its.contains(r#"sz="19000""#)).unwrap();
     assert_eq!(between(shape, "<a:xfrm rot=\"", "\""), "0", "{shape}");
+}
+
+#[test]
+fn a_label_is_beside_the_mark_that_it_is_of_and_not_over_it() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let place = |size: u32, way: &str| {
+        let looks = format!(
+            r#"<c:marker><c:symbol val="circle"/><c:size val="4"/></c:marker><c:dPt><c:idx val="1"/><c:marker><c:symbol val="circle"/><c:size val="{size}"/></c:marker></c:dPt><c:dLbls>{way}<c:showVal val="1"/></c:dLbls><c:cat>"#
+        );
+        let lines = series(0, [10, 31, 27]).replace("<c:cat>", &looks);
+        let drawn = rewritten(&with_chart(&format!(
+            "<c:lineChart>{lines}{on}</c:lineChart>{}",
+            axes(1, 2)
+        )));
+        let shape = drawn.split("<p:sp>").find(|its| its.contains("<a:t>31</a:t>")).unwrap();
+        let off = between(shape, "<a:off ", "/>");
+        ["x=\"", "y=\""].map(|its| between(off, its, "\"").parse::<f64>().unwrap() / 12_700.)
+    };
+    for (way, by) in [
+        ("", [20., 0.]),
+        (r#"<c:dLblPos val="l"/>"#, [-20., 0.]),
+        (r#"<c:dLblPos val="t"/>"#, [0., -20.]),
+        (r#"<c:dLblPos val="b"/>"#, [0., 20.]),
+        (r#"<c:dLblPos val="ctr"/>"#, [0., 0.]),
+    ] {
+        let (small, large) = (place(4, way), place(44, way));
+        let is = [0, 1].map(|side| large[side] - small[side]);
+        assert!(
+            (is[0] - by[0]).abs() < 0.01 && (is[1] - by[1]).abs() < 0.01,
+            "{way}: {is:?}"
+        );
+    }
 }
 
 #[test]
@@ -4564,8 +4646,18 @@ fn what_is_along_an_axis_of_days_is_by_its_day() {
     assert_eq!(is_told, [true, false, true]);
     // A row of the table with nothing in it is of no day: nothing goes there.
     let longer = days.replace(r#"<c:ptCount val="3"/>"#, r#"<c:ptCount val="5"/>"#);
+    // Nor is it a zero that the axis has a place for.
+    let far = |its: &str| {
+        (1..=3).fold(its.to_owned(), |its, at| {
+            its.replace(&format!("<c:v>{at}<"), &format!("<c:v>3{at}<"))
+        })
+    };
     for kind in ["lineChart", "areaChart", "barChart"] {
         assert!(drawn(&[(kind, &longer)]) == drawn(&[(kind, &days)]), "{kind}");
+        assert!(
+            drawn(&[(kind, &far(&longer))]) == drawn(&[(kind, &far(&days))]),
+            "{kind}"
+        );
     }
     // The bar of the only one there is, is as wide as that.
     let mut one = of_days(["46001", "46002", "46005"]);
