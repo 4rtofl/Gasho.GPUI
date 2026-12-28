@@ -15,8 +15,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::{
-    BROKEN, Glow, Hides, Look, MOST, Model, PART, Paint, Part, Picture, Pixels, Read, Shape, TOO_FINE, UNPAINTED,
-    WHITE, Wrap, unit,
+    Glow, Hides, Look, MOST, Model, PART, Paint, Part, Picture, Pixels, Read, Shape, UNPAINTED, WHITE, Why, Wrap, unit,
 };
 
 /// The extensions read, and those that change nothing of the shape and its colors. A file that needs another is refused.
@@ -430,7 +429,7 @@ impl Component {
                 read: |bytes| f64::from(f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])),
                 most: 1.,
             },
-            _ => return Err(BROKEN.into()),
+            _ => return Err(Why::Broken),
         })
     }
 }
@@ -458,12 +457,12 @@ struct Elements<'a, const N: usize> {
 impl<const N: usize> Elements<'_, N> {
     fn get(&self, at: usize) -> Read<[f64; N]> {
         if at >= self.count {
-            return Err(BROKEN.into());
+            return Err(Why::Broken);
         }
         let size = self.component.size;
         let bytes = match (self.others.get(&at), self.bytes) {
             (Some(other), _) => *other,
-            (None, Some((bytes, stride))) => piece(bytes, at, stride, size * self.wide).ok_or(BROKEN)?,
+            (None, Some((bytes, stride))) => piece(bytes, at, stride, size * self.wide).ok_or(Why::Broken)?,
             (None, None) => return Ok([0.; N]),
         };
         Ok(from_fn(|at| match bytes.get(at * size..) {
@@ -481,7 +480,7 @@ impl<const N: usize> Elements<'_, N> {
 }
 
 fn get<T>(all: &[T], at: usize) -> Read<&T> {
-    all.get(at).ok_or_else(|| BROKEN.into())
+    all.get(at).ok_or(Why::Broken)
 }
 
 /// An image of the file that is on a paint.
@@ -545,23 +544,21 @@ impl<'a> Glb<'a> {
     fn open(bytes: &'a [u8]) -> Read<Self> {
         let number = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
         if !bytes.starts_with(b"glTF") {
-            return Err(BROKEN.into());
+            return Err(Why::Broken);
         }
         match number(4) {
             Some(2) => {}
             Some(version) => {
-                return Err(format!(
-                    "glTF {version} のファイルは表示できません（表示できるのは 2 です）。"
-                ));
+                return Err(Why::Version(version));
             }
-            None => return Err(BROKEN.into()),
+            None => return Err(Why::Broken),
         }
-        let end = number(8).ok_or(BROKEN)? as usize;
+        let end = number(8).ok_or(Why::Broken)? as usize;
         let (mut json, mut binary) = (None, None);
         let mut at = 12;
         while at < end {
-            let (length, kind) = number(at).zip(number(at + 4)).ok_or(BROKEN)?;
-            let chunk = bytes.get(at + 8..at + 8 + length as usize).ok_or(BROKEN)?;
+            let (length, kind) = number(at).zip(number(at + 4)).ok_or(Why::Broken)?;
+            let chunk = bytes.get(at + 8..at + 8 + length as usize).ok_or(Why::Broken)?;
             match &kind.to_le_bytes() {
                 b"JSON" => json = json.or(Some(chunk)),
                 b"BIN\0" => binary = binary.or(Some(chunk)),
@@ -569,14 +566,14 @@ impl<'a> Glb<'a> {
             }
             at += 8 + length as usize;
         }
-        let document: Document = serde_json::from_slice(json.ok_or(BROKEN)?).map_err(|_| BROKEN)?;
+        let document: Document = serde_json::from_slice(json.ok_or(Why::Broken)?).map_err(|_| Why::Broken)?;
         let unknown = document
             .extensions_required
             .iter()
             .find(|name| !KNOWN.contains(&name.as_str()) && !name.starts_with(KNOWN_MATERIALS))
             .or_else(|| document.extensions_used.iter().find(|name| *name == MANY_OF_ONE));
         if let Some(name) = unknown {
-            return Err(format!("{name} を使うファイルには対応していないので、表示できません。"));
+            return Err(Why::Needs(name.clone()));
         }
         Ok(Self {
             document,
@@ -597,7 +594,7 @@ impl<'a> Glb<'a> {
             let node = get(&self.document.nodes, at)?;
             // A node is the child of one other at most, or they would go around in a circle.
             if std::mem::replace(&mut met[at], true) {
-                return Err(BROKEN.into());
+                return Err(Why::Broken);
             }
             let place = times(&parent, &node.local());
             let visible = node
@@ -624,7 +621,7 @@ impl<'a> Glb<'a> {
             .iter()
             .enumerate()
             .map(|(at, joint)| {
-                let place = *places.get(joint).ok_or(BROKEN)?;
+                let place = *places.get(joint).ok_or(Why::Broken)?;
                 Ok(match &bound {
                     Some(bound) => times(place, &bound.get(at)?),
                     None => *place,
@@ -640,9 +637,9 @@ impl<'a> Glb<'a> {
         let first = self.document.buffers.first().filter(|_| self.bytes.is_empty());
         let named = first.and_then(|buffer| buffer.uri.as_deref());
         if view.buffer != 0 || named.is_some_and(|uri| !uri.starts_with("data:")) {
-            return Err("中身の一部が別のファイルにあるので、表示できません。".into());
+            return Err(Why::Elsewhere);
         }
-        let bytes = piece(self.bytes, view.byte_offset, 1, view.byte_length).ok_or(BROKEN)?;
+        let bytes = piece(self.bytes, view.byte_offset, 1, view.byte_length).ok_or(Why::Broken)?;
         // Some write 0 for one after another.
         Ok((bytes, view.byte_stride.filter(|&stride| stride > 0)))
     }
@@ -652,10 +649,10 @@ impl<'a> Glb<'a> {
         let accessor = get(&self.document.accessors, accessor)?;
         let count = accessor.count;
         if count > MOST / 4 {
-            return Err(TOO_FINE.into());
+            return Err(Why::TooFine);
         }
         let wide = match accessor.kind.as_str() {
-            kind if !kinds.contains(&kind) => return Err(BROKEN.into()),
+            kind if !kinds.contains(&kind) => return Err(Why::Broken),
             "SCALAR" => 1,
             "VEC2" => 2,
             "VEC3" => 3,
@@ -667,10 +664,10 @@ impl<'a> Glb<'a> {
         let bytes = match accessor.buffer_view {
             Some(view) => {
                 let (bytes, stride) = self.view(view)?;
-                let bytes = bytes.get(accessor.byte_offset..).ok_or(BROKEN)?;
+                let bytes = bytes.get(accessor.byte_offset..).ok_or(Why::Broken)?;
                 let stride = stride.unwrap_or(size);
                 if count > 0 {
-                    piece(bytes, count - 1, stride, size).ok_or(BROKEN)?;
+                    piece(bytes, count - 1, stride, size).ok_or(Why::Broken)?;
                 }
                 Some((bytes, stride))
             }
@@ -683,18 +680,18 @@ impl<'a> Glb<'a> {
                 .view(indices.buffer_view)?
                 .0
                 .get(indices.byte_offset..)
-                .ok_or(BROKEN)?;
+                .ok_or(Why::Broken)?;
             let what = self
                 .view(values.buffer_view)?
                 .0
                 .get(values.byte_offset..)
-                .ok_or(BROKEN)?;
+                .ok_or(Why::Broken)?;
             for at in 0..*count {
-                let which = piece(which, at, index.size, index.size).ok_or(BROKEN)?;
-                let what = piece(what, at, size, size).ok_or(BROKEN)?;
+                let which = piece(which, at, index.size, index.size).ok_or(Why::Broken)?;
+                let what = piece(what, at, size, size).ok_or(Why::Broken)?;
                 let which = (index.read)(which) as usize;
                 if which >= accessor.count {
-                    return Err(BROKEN.into());
+                    return Err(Why::Broken);
                 }
                 others.insert(which, what);
             }
@@ -813,7 +810,7 @@ impl<'a> Glb<'a> {
             None => (0..points.count).collect(),
         };
         if corners.iter().any(|&corner| corner >= points.count) {
-            return Err(BROKEN.into());
+            return Err(Why::Broken);
         }
         let count = match mode {
             4 => corners.len() / 3,

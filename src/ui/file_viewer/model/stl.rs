@@ -8,7 +8,7 @@
 use std::array::from_fn;
 use std::collections::HashMap;
 
-use super::{BROKEN, Model, PLAIN, Read, Shape, UNPAINTED, lines, three, unmarked, upright};
+use super::{Model, PLAIN, Read, Shape, UNPAINTED, Why, lines, three, unmarked, upright};
 
 /// Before the triangles of one in bytes: 80 bytes of anything, and how many they are.
 const HEAD: usize = 84;
@@ -40,7 +40,7 @@ pub(super) fn read(bytes: &[u8]) -> Read<Model> {
             }
         }
         None if solid => read_text(bytes, &mut shape, &mut known)?,
-        None => return Err(BROKEN.into()),
+        None => return Err(Why::Broken),
     }
     shape.paint(PLAIN);
     shape.finish(false, true)
@@ -60,9 +60,9 @@ fn read_text(text: &[u8], shape: &mut Shape, known: &mut Known) -> Read<()> {
                 // `loop`
                 words.next();
             } else if is(b"vertex") {
-                corners.push(three(&mut words).ok_or(BROKEN)?.map(|at| at as f32));
+                corners.push(three(&mut words).ok_or(Why::Broken)?.map(|at| at as f32));
             } else if is(b"endfacet") {
-                let triangle: [[f32; 3]; 3] = corners.as_slice().try_into().map_err(|_| BROKEN)?;
+                let triangle: [[f32; 3]; 3] = corners.as_slice().try_into().map_err(|_| Why::Broken)?;
                 add(triangle, shape, known)?;
                 corners.clear();
             } else if is(b"solid") || is(b"endsolid") {
@@ -90,7 +90,7 @@ fn read_text(text: &[u8], shape: &mut Shape, known: &mut Known) -> Read<()> {
     if ended && corners.is_empty() {
         Ok(())
     } else {
-        Err(BROKEN.into())
+        Err(Why::Broken)
     }
 }
 

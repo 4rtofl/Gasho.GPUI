@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### The Viewer, a file open over the whole window (src/ui/file_viewer.rs, src/ui/file_viewer/).
+
+## Its buttons, and what comes of them
+
+# In the file panel, which cannot show the file itself.
+viewer-open = Open in viewer
+viewer-close = Close (Esc)
+viewer-open-elsewhere = Open in another app
+viewer-open-elsewhere-tip = Save it to this device as read-only, and open it in the OS’s default app
+viewer-opening = Opening…
+# { $file }: where it is saved.
+viewer-opened = Handed the file to another app. If it doesn’t open, open the saved file yourself: { $file }
+viewer-not-opened = Couldn’t open the file in another app: { $error }
+# Why it was not opened in another app, after the text above.
+viewer-folder-not-made = Couldn’t create a folder to save it in: { $error }
+viewer-save = Save
+viewer-save-tip = Save to this device
+viewer-save-tip-busy = Another file is being saved. You can save this one once that’s done.
+viewer-saving = Saving…
+
+## Under the box, before the file's size
+
+# { $extension }: in capitals, such as ZIP.
+viewer-kind = { $extension } file
+viewer-kind-unknown = File
+
+## In the box, in place of what is in the file
+
+viewer-loading = Loading…
+viewer-empty = This file is empty.
+viewer-offline = The working server is offline, so the file can’t be read. Open it again once the server is connected.
+viewer-too-large = This file is larger than 50 MB, so its contents aren’t shown. Press “Save” to save it to this device.
+viewer-text-too-large = This file is too large, so its contents aren’t shown. Text can be up to 1 MB.
+viewer-not-shown = Can’t show the contents of files in this format.
+# Of a file over 1 MB, which may be a text by any name.
+viewer-not-shown-large = Can’t show the contents of files in this format. (Text files can be up to 1 MB.)
+viewer-not-text = Can’t show the contents, because they can’t be read as UTF-8 text. The file has a different encoding, or isn’t text.
+viewer-reader-stopped = Couldn’t open the file. The process that reads its contents stopped partway.
+viewer-timed-out = Couldn’t open the file. Its contents still weren’t read after 30 seconds, so reading was stopped.
+# The Viewer was closed meanwhile.
+viewer-given-up = Stopped reading the file.
+
+## A 3D model
+
+# Why it is not shown.
+viewer-model-broken = Couldn’t open the file, because it’s damaged.
+viewer-model-empty = Can’t show this file, because it has no 3D surfaces in it.
+viewer-model-too-fine = Can’t show this model, because it’s too detailed.
+viewer-model-too-complex = Can’t show this model, because it’s too complex.
+viewer-model-version = Can’t show glTF { $version } files. Only version 2 is supported.
+# { $name }: an extension of glTF, such as KHR_draco_mesh_compression.
+viewer-model-needs = Can’t show this file, because it uses { $name }, which isn’t supported.
+viewer-model-elsewhere = Can’t show this file, because part of its contents is in another file.
+# Under the box: how large the model is, in no unit the file tells, or in meters.
+viewer-model-size = Depth { $depth } × width { $width } × height { $height }
+viewer-model-size-meters = Depth { $depth } × width { $width } × height { $height } m
+# { $up }: the axis, y or z.
+viewer-model-size-tip = This file doesn’t say what unit its lengths are in, or which way is up. Most 3D printing software reads them as mm. The model is shown with { $up } up.
+viewer-model-size-meters-tip = Lengths are read as meters, as glTF specifies. Some software exports them in mm without converting.
+viewer-model-triangles = { $count ->
+    [one] { $count } triangle
+   *[other] { $count } triangles
+}
+viewer-model-pictures-missing = Textures that can’t be read are shown as plain colors.
+# The buttons that turn the model to be seen from the front, from above and from the right.
+viewer-model-front = Front
+viewer-model-front-tip = View from the front, and fit the whole model in view
+viewer-model-top = Top
+viewer-model-top-tip = View from above, and fit the whole model in view
+viewer-model-side = Side
+viewer-model-side-tip = View from the right, and fit the whole model in view
+# Of one of these buttons that cannot be pressed.
+viewer-model-flat-tip = The model is flat, so it can’t be seen from this side

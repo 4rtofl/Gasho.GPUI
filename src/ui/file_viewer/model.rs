@@ -17,9 +17,11 @@ mod stl;
 pub(super) mod tests;
 
 use std::array::from_fn;
+use std::borrow::Cow;
 use std::ops::Neg;
 use std::sync::OnceLock;
 
+use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::formats::{Contents, extension};
@@ -32,12 +34,39 @@ const PART: usize = 216;
 /// How much shorter than the longest side of a model another is that only rounding made.
 const ROUNDING: f64 = 1e-6;
 
-const BROKEN: &str = "ファイルが壊れているので、開けませんでした。";
-const EMPTY: &str = "3D の形（面）が入っていないので、表示できません。";
-const TOO_FINE: &str = "形が細かすぎるので、表示できません。";
+/// Why a file is not shown. The process that reads it does not know the language of the screens: the window says it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Why {
+    Broken,
+    /// There is no surface in it.
+    Empty,
+    TooFine,
+    /// It is of this version of glTF.
+    Version(u32),
+    /// It needs this extension of glTF.
+    Needs(String),
+    /// A part of it is in another file.
+    Elsewhere,
+}
 
-/// What is read of a file, or why it is not, as the Viewer says it.
-type Read<T> = Result<T, String>;
+impl Why {
+    pub(super) fn said(&self) -> Cow<'static, str> {
+        match self {
+            Why::Broken => i18n::text("viewer-model-broken"),
+            Why::Empty => i18n::text("viewer-model-empty"),
+            Why::TooFine => i18n::text("viewer-model-too-fine"),
+            Why::Version(version) => {
+                i18n::text_with("viewer-model-version", [("version", i18n::plain(*version))]).into()
+            }
+            Why::Needs(name) => i18n::text_with("viewer-model-needs", [("name", name.as_str().into())]).into(),
+            Why::Elsewhere => i18n::text("viewer-model-elsewhere"),
+        }
+    }
+}
+
+/// What is read of a file, or why it is not.
+type Read<T> = Result<T, Why>;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -206,7 +235,7 @@ impl Shape {
     /// Adds a corner, and tells its number.
     fn corner(&mut self, point: [f64; 3], look: Look) -> Read<u32> {
         if self.points.len() >= MOST / 12 {
-            return Err(TOO_FINE.into());
+            return Err(Why::TooFine);
         }
         self.points.push(point);
         self.looks.push(look);
@@ -216,7 +245,7 @@ impl Shape {
     /// Adds a triangle by the numbers of its corners.
     fn triangle(&mut self, corners: [u32; 3]) -> Read<()> {
         if self.triangles.len() >= MOST / 12 {
-            return Err(TOO_FINE.into());
+            return Err(Why::TooFine);
         }
         self.triangles.push(corners);
         Ok(())
@@ -235,13 +264,13 @@ impl Shape {
     /// The model, once all of it is read and painted.
     fn finish(self, meters: bool, z_up: bool) -> Read<Model> {
         if self.triangles.is_empty() {
-            return Err(EMPTY.into());
+            return Err(Why::Empty);
         }
         let (mut low, mut high) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for &corner in self.triangles.iter().flatten() {
-            let point = self.points.get(corner as usize).ok_or(BROKEN)?;
+            let point = self.points.get(corner as usize).ok_or(Why::Broken)?;
             if !point.iter().all(|at| at.is_finite()) {
-                return Err(BROKEN.into());
+                return Err(Why::Broken);
             }
             low = from_fn(|axis| low[axis].min(point[axis]));
             high = from_fn(|axis| high[axis].max(point[axis]));
@@ -250,7 +279,7 @@ impl Shape {
         let longest = size.iter().fold(0f64, |longest, side| longest.max(*side));
         let radius = size.iter().map(|side| side * side).sum::<f64>().sqrt() / 2.;
         if !radius.is_finite() {
-            return Err(BROKEN.into());
+            return Err(Why::Broken);
         }
         // All of its triangles on lines or in points, nothing of it is seen from anywhere.
         let wide = |triangle: &[u32; 3]| {
@@ -264,7 +293,7 @@ impl Shape {
             squared(area).sqrt() > (squared(u) + squared(v)) * ROUNDING
         };
         if !self.triangles.iter().any(wide) {
-            return Err(EMPTY.into());
+            return Err(Why::Empty);
         }
         let middle: [f64; 3] = from_fn(|axis| low[axis] + size[axis] / 2.);
         let looks = &self.looks;
@@ -295,7 +324,7 @@ impl Shape {
             model.normals = Vec::new();
         }
         if model.bytes() > MOST {
-            return Err(TOO_FINE.into());
+            return Err(Why::TooFine);
         }
         Ok(model)
     }

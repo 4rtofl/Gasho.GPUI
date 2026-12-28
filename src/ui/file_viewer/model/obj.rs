@@ -9,7 +9,7 @@
 use std::array::from_fn;
 use std::collections::HashMap;
 
-use super::{BROKEN, Look, Model, PLAIN, Read, Shape, UNPAINTED, lines, three, unit, unmarked, upright};
+use super::{Look, Model, PLAIN, Read, Shape, UNPAINTED, Why, lines, three, unit, unmarked, upright};
 
 /// A corner of a face, by the numbers of where it is and of which way it faces, from 0.
 type Corner = (usize, Option<usize>);
@@ -37,7 +37,7 @@ pub(super) fn read(mut bytes: Vec<u8>) -> Read<Model> {
     let mut known: HashMap<Corner, u32> = HashMap::new();
     for mut words in lines(&bytes) {
         match words.next() {
-            Some(b"v") => points.push(turn(three(&mut words).ok_or(BROKEN)?)),
+            Some(b"v") => points.push(turn(three(&mut words).ok_or(Why::Broken)?)),
             Some(b"vn") => {
                 // One of no numbers, as some programs write of a triangle that is none, tells nothing.
                 let normal = three(&mut words).and_then(|normal| unit(turn(normal).map(|side| side as f32)));
@@ -47,7 +47,7 @@ pub(super) fn read(mut bytes: Vec<u8>) -> Read<Model> {
                 let mut face = Vec::new();
                 let mut numbers = Vec::new();
                 for word in words.take_while(|word| !word.starts_with(b"#")) {
-                    let corner = corner(word, points.len(), normals.len()).ok_or(BROKEN)?;
+                    let corner = corner(word, points.len(), normals.len()).ok_or(Why::Broken)?;
                     let point = points[corner.0];
                     face.push(point);
                     numbers.push(match known.get(&corner) {

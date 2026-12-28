@@ -18,8 +18,8 @@ use super::super::formats::{Contents, Format};
 use super::draw::{Depths, Frame, View, draw};
 use super::glb::{Used, fit, number, thinned};
 use super::{
-    BROKEN, EMPTY, Glow, Hides, Look, MOST, Model, PART, PLAIN, Paint, Part, Picture, Pixels, Shape, UNPAINTED, dot,
-    has_surface, minus,
+    Glow, Hides, Look, MOST, Model, PART, PLAIN, Paint, Part, Picture, Pixels, Shape, UNPAINTED, Why, dot, has_surface,
+    minus,
 };
 
 const WIDTH: usize = 200;
@@ -1735,46 +1735,51 @@ fn a_broken_file_is_refused() {
     let mut text = stl_text();
     text.truncate(text.len() / 2);
     for (name, format, bytes, why) in [
-        ("an empty stl", "stl", Vec::new(), BROKEN),
-        ("an stl cut short", "stl", stl("")[..500].to_vec(), BROKEN),
-        ("an stl in text cut short", "stl", text.into(), BROKEN),
+        ("an empty stl", "stl", Vec::new(), Why::Broken),
+        ("an stl cut short", "stl", stl("")[..500].to_vec(), Why::Broken),
+        ("an stl in text cut short", "stl", text.into(), Why::Broken),
         (
             "an stl in text cut short in its second part",
             "stl",
             (stl_text() + "solid more\n").into(),
-            BROKEN,
+            Why::Broken,
         ),
-        ("an stl of nothing", "stl", b"solid a\nendsolid a\n".to_vec(), EMPTY),
-        ("an empty obj", "obj", Vec::new(), EMPTY),
+        (
+            "an stl of nothing",
+            "stl",
+            b"solid a\nendsolid a\n".to_vec(),
+            Why::Empty,
+        ),
+        ("an empty obj", "obj", Vec::new(), Why::Empty),
         (
             "an obj without the corner",
             "obj",
             b"v 0 0 0\nv 1 0 0\nf 1 2 3\n".to_vec(),
-            BROKEN,
+            Why::Broken,
         ),
-        ("an obj of no numbers", "obj", b"v a b c\n".to_vec(), BROKEN),
+        ("an obj of no numbers", "obj", b"v a b c\n".to_vec(), Why::Broken),
         // Of a line, nothing is seen from anywhere.
         (
             "an obj of lines",
             "obj",
             b"v 0 0 0\nv 1 0 0\nv 3 0 0\nf 1 2 3\nf 1 2 1\n".to_vec(),
-            EMPTY,
+            Why::Empty,
         ),
         (
             "an obj of a line aslant",
             "obj",
             b"v 0 0 0\nv 0.1 0.2 0.3\nv 0.7 1.4 2.1\nf 1 2 3\n".to_vec(),
-            EMPTY,
+            Why::Empty,
         ),
-        ("another file", "glb", b"PK\x03\x04".to_vec(), BROKEN),
-        ("nodes in a circle", "glb", glb(&looped, b""), BROKEN),
-        ("a glb of nothing", "glb", glb(&json!({}), b""), EMPTY),
+        ("another file", "glb", b"PK\x03\x04".to_vec(), Why::Broken),
+        ("nodes in a circle", "glb", glb(&looped, b""), Why::Broken),
+        ("a glb of nothing", "glb", glb(&json!({}), b""), Why::Empty),
     ] {
-        assert_eq!(read(format, &bytes), Contents::Refused(why.into()), "{name}");
+        assert_eq!(read(format, &bytes), Contents::Refused(why), "{name}");
     }
     let whole = glb_block();
     for end in 0..whole.len() {
-        assert_eq!(read("glb", &whole[..end]), Contents::Refused(BROKEN.into()), "{end}");
+        assert_eq!(read("glb", &whole[..end]), Contents::Refused(Why::Broken), "{end}");
     }
     let mut elsewhere = glb(
         &json!({
@@ -1791,12 +1796,16 @@ fn a_broken_file_is_refused() {
     elsewhere.truncate(elsewhere.len() - 8);
     let length = elsewhere.len() as u32;
     elsewhere[8..12].copy_from_slice(&length.to_le_bytes());
-    assert!(matches!(read("glb", &elsewhere), Contents::Refused(why) if why.contains("別のファイル")));
+    assert_eq!(read("glb", &elsewhere), Contents::Refused(Why::Elsewhere));
     let needs = json!({"extensionsRequired": ["KHR_draco_mesh_compression"]});
-    assert!(matches!(read("glb", &glb(&needs, b"")), Contents::Refused(why) if why.contains("KHR_draco")));
+    assert!(
+        matches!(read("glb", &glb(&needs, b"")), Contents::Refused(Why::Needs(name)) if name.contains("KHR_draco"))
+    );
     // Blender does not tell that it is needed: without it, one alone is there of many.
     let uses = json!({"extensionsUsed": ["EXT_mesh_gpu_instancing"]});
-    assert!(matches!(read("glb", &glb(&uses, b"")), Contents::Refused(why) if why.contains("instancing")));
+    assert!(
+        matches!(read("glb", &glb(&uses, b"")), Contents::Refused(Why::Needs(name)) if name.contains("instancing"))
+    );
 }
 
 // Condition 6: whichever byte is another, it is refused or drawn, without a panic.

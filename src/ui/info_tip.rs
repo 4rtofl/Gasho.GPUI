@@ -8,6 +8,7 @@
 //! Pressed, the mark opens its bubble, and closes it again; one bubble shows at a time. A press outside it, Esc
 //! ([`close`]) and what it is beside scrolled out of view close it too.
 
+use gasho_gpui::i18n;
 use gpui::{
     App, Context, Entity, FocusHandle, Global, Role, ScrollHandle, SharedString, WeakEntity, Window, div, prelude::*,
     px,
@@ -116,7 +117,7 @@ impl InfoTip {
     fn new(id: SharedString, title: &str, says: SharedString, focus: FocusHandle, drawn: ScrollHandle) -> Self {
         Self {
             id,
-            label: format!("{title}の説明").into(),
+            label: i18n::text_with("settings-about", [("title", title.into())]).into(),
             says,
             focus,
             drawn,

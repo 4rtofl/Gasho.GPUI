@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use gasho_gpui::dashboard::grouped;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{WHEEL_LINE, wheel_factor};
 use gpui::{
     Bounds, Context, CursorStyle, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
@@ -37,16 +37,11 @@ const MOST_SAMPLES: usize = 16_000_000;
 /// processor busy for as long as the model is open.
 const LONGEST: Duration = Duration::from_secs(20);
 
-/// The ways to look at it that a button goes back to.
+/// The ways to look at it that a button goes back to: with the ids of what the button says, and of its tip.
 const VIEWS: [(&str, &str, &str, View); 3] = [
-    ("front", "正面", "正面の向きと、全体が収まる大きさに戻す", View::FRONT),
-    ("top", "上", "上から見る向きにして、全体が収まる大きさに戻す", View::TOP),
-    (
-        "side",
-        "横",
-        "右から見る向きにして、全体が収まる大きさに戻す",
-        View::SIDE,
-    ),
+    ("front", "viewer-model-front", "viewer-model-front-tip", View::FRONT),
+    ("top", "viewer-model-top", "viewer-model-top-tip", View::TOP),
+    ("side", "viewer-model-side", "viewer-model-side-tip", View::SIDE),
 ];
 
 /// A picture of the model: how it is looked at, in how large a box, and how finely.
@@ -242,8 +237,19 @@ impl ModelPane {
     /// How deep, how wide and how high it is.
     fn size(&self) -> String {
         let [width, height, depth] = self.model.size.map(length);
-        let unit = if self.model.meters { " m" } else { "" };
-        format!("縦 {depth} × 横 {width} × 高さ {height}{unit}")
+        let id = if self.model.meters {
+            "viewer-model-size-meters"
+        } else {
+            "viewer-model-size"
+        };
+        i18n::text_with(
+            id,
+            [
+                ("depth", depth.into()),
+                ("width", width.into()),
+                ("height", height.into()),
+            ],
+        )
     }
 
     pub(super) fn render(&self, cx: &Context<Root>) -> impl IntoElement + use<> {
@@ -279,6 +285,8 @@ impl ModelPane {
             }))
             .children(self.drawn.is_none().then(|| {
                 // As it was said while the file was read.
+                let loading = SharedString::from(i18n::text("viewer-loading"));
+                let selector = format!("file-viewer-said {loading}");
                 div()
                     .absolute()
                     .size_full()
@@ -290,11 +298,7 @@ impl ModelPane {
                     .tw_text_sm()
                     .text_color(MUTED_FG())
                     .child(icon("file-text", 40., MUTED_FG()))
-                    .child(
-                        div()
-                            .debug_selector(|| "file-viewer-said 読み込み中…".into())
-                            .child("読み込み中…"),
-                    )
+                    .child(div().debug_selector(move || selector).child(loading))
             }))
             .child(
                 canvas(
@@ -358,15 +362,12 @@ impl ModelPane {
     /// Under the box: how large the model is, how many triangles it is made of, and the ways to look at it.
     pub(super) fn render_options(&self, detail: &Detail, cx: &Context<Root>) -> impl IntoElement + use<> {
         let size = self.size();
-        let count = format!("三角形 {} 個", grouped(self.model.count() as u64));
+        let count = i18n::text_with("viewer-model-triangles", [("count", self.model.count().into())]);
         let tip = if self.model.meters {
-            "glTF の決まりで、長さを m と読んでいる。ソフトによっては、mm の数のまま書き出している".to_owned()
+            i18n::text("viewer-model-size-meters-tip")
         } else {
             let up = if self.model.z_up { "z" } else { "y" };
-            format!(
-                "このファイルには、長さの単位も上の向きも書かれていない。3D プリントのソフトの多くは、単位を mm と読む。\
-                 上の向きは {up} として表示している"
-            )
+            i18n::text_with("viewer-model-size-tip", [("up", up.into())]).into()
         };
         let (size_selector, count_selector) =
             (format!("file-viewer-size {size}"), format!("file-viewer-count {count}"));
@@ -388,7 +389,7 @@ impl ModelPane {
             .children(self.model.pictures_missing.then(|| {
                 div()
                     .debug_selector(|| "file-viewer-pictures-missing".into())
-                    .child("読めない絵柄は、色だけで表示しています。")
+                    .child(SharedString::from(i18n::text("viewer-model-pictures-missing")))
             }))
             .child(
                 div()
@@ -399,15 +400,11 @@ impl ModelPane {
                     .children(VIEWS.map(|(id, name, tip, view)| {
                         let named = SharedString::from(format!("file-viewer-{id}"));
                         let shows = view.shows(self.model.size);
-                        let tip = if shows {
-                            tip
-                        } else {
-                            "厚みの無い形なので、この向きからは見えない"
-                        };
+                        let tip = if shows { tip } else { "viewer-model-flat-tip" };
                         let button = panel_button(named.clone(), shows)
                             .debug_selector(move || named.into())
-                            .tooltip(tooltip::text_on_viewer(tip))
-                            .child(name);
+                            .tooltip(tooltip::text_on_viewer(i18n::text(tip)))
+                            .child(SharedString::from(i18n::text(name)));
                         let press = act(cx, move |this, _, cx| {
                             this.change_viewed_model(cx, |pane| pane.look_as(view));
                         });
@@ -563,7 +560,7 @@ impl Root {
                 Some(there) => there.undrawn = Some(look),
                 None => {
                     if let Some(viewer) = self.detail_mut().and_then(|detail| detail.file_viewing.open.as_mut()) {
-                        viewer.stage = Stage::Said("形が複雑すぎるので、表示できません。".into());
+                        viewer.stage = Stage::Said(i18n::text("viewer-model-too-complex").into());
                         cx.notify();
                     }
                     return;

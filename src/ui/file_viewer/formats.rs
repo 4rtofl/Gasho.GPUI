@@ -5,9 +5,10 @@
 //! The formats whose contents the Viewer shows. To add one: its row in [`FORMATS`], with what reads its bytes; what
 //! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`.
 
+use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
-use super::model::{Model, read_glb, read_obj, read_stl};
+use super::model::{Model, Why, read_glb, read_obj, read_stl};
 use super::{MAX_BYTES, TOO_LARGE};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
@@ -17,7 +18,7 @@ pub(super) enum Contents {
     Text(String),
     Model(Box<Model>),
     /// Why the file cannot be read: it has a password, or is broken.
-    Refused(String),
+    Refused(Why),
     /// The bytes are not of the format.
     Unknown,
 }
@@ -27,7 +28,7 @@ pub(super) struct Format {
     pub(super) id: &'static str,
     /// Whether it reads the file of this name, by its extension.
     pub(super) takes: fn(&str) -> bool,
-    /// The largest file it reads, and what is said of a larger one.
+    /// The largest file it reads, and the id of what is said of a larger one ([`i18n::text`]).
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
     pub(super) read: fn(Vec<u8>) -> Contents,
@@ -61,13 +62,13 @@ static FORMATS: &[Format] = &[
         takes: |_| true,
         // As gasho-daemon reads one for the file panel.
         max_bytes: 1024 * 1024,
-        too_large: "この形式の中身は表示できません（テキストのファイルなら、1MB まで表示できます）。",
+        too_large: "viewer-not-shown-large",
         read: text,
     },
 ];
 
-/// What is said of a text larger than one is read.
-pub(super) const LARGE_TEXT: &str = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
+/// The id of what is said of a text larger than one is read.
+pub(super) const LARGE_TEXT: &str = "viewer-text-too-large";
 
 /// The extensions of texts, for what is said of one that is not shown.
 const TEXTS: &[&str] = &[
@@ -130,8 +131,8 @@ pub(super) fn kind(name: &str) -> String {
                 && !extension.contains(' ')
                 && extension.chars().any(char::is_alphabetic) =>
         {
-            format!("{} ファイル", extension.to_uppercase())
+            i18n::text_with("viewer-kind", [("extension", extension.to_uppercase().into())])
         }
-        _ => "ファイル".into(),
+        _ => i18n::text("viewer-kind-unknown").into_owned(),
     }
 }

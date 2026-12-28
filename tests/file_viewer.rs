@@ -77,10 +77,7 @@ fn answers_why_a_broken_model_is_not_read() {
     for format in ["stl", "glb"] {
         let read = read(&[format, GIB], b"glTF");
         assert!(read.status.success(), "{read:?}");
-        assert_eq!(
-            String::from_utf8(read.stdout).unwrap(),
-            r#"{"refused":"ファイルが壊れているので、開けませんでした。"}"#
-        );
+        assert_eq!(String::from_utf8(read.stdout).unwrap(), r#"{"refused":"broken"}"#);
     }
 }
 
