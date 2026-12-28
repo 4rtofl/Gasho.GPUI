@@ -889,7 +889,7 @@ fn a_process_that_reads_a_video_is_ended_once_the_viewer_closes_and_its_crash_is
     });
     let started = Instant::now();
     let stopped = start("exec sleep 60", stop);
-    assert_eq!(stopped.as_deref(), Some(Failure::Stopped.said()));
+    assert_eq!(stopped, Some(Failure::Stopped.said().into()));
     assert!(started.elapsed() < Duration::from_secs(10), "it was ended");
     closing.join().unwrap();
 }

@@ -27,7 +27,7 @@ use super::file::File;
 use super::messages::Reason;
 use super::movie::{self, BROKEN, Look, Movie, NO_PICTURE, Part, Pictures, SAME, not_played};
 use super::picture::{Turn, pixel};
-use super::voice::{Codec, Packets, Voice};
+use super::voice::{self, Codec, Packets, Voice};
 use super::vp9::{Vp9, is_key};
 
 /// The ids of its elements that are looked for in the file.
