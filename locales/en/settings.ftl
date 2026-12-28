@@ -24,6 +24,8 @@ settings-theme-words = theme color scheme colors
 settings-text-size = Conversation text size
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = The text of the conversation on the session screen. The message box stays the same. This setting is for this device only.
+# In its place in Gasho Canary, which has the screens of the plugins.
+settings-text-size-description-plugins = The text of the conversation on the session screen, and the text you read on plugin screens. The message box and buttons stay the same. This setting is for this device only.
 # Right after the size, such as 14px.
 settings-text-size-standard = { " " }(default)
 settings-text-size-reset = Reset to default

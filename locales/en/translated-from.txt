@@ -52,6 +52,7 @@ settings-sample-tested e1d07866 22854504
 settings-sample-trimmed 64002c7a d1981636
 settings-text-size 9e73c800 516af97c
 settings-text-size-description 7638bc62 e41f176e
+settings-text-size-description-plugins 2d5f21d6 6932cec7
 settings-text-size-larger c8c59fd8 b05e2520
 settings-text-size-not-saved 98a4016f aca93586
 settings-text-size-reset 709bbf42 bc5b45ae
@@ -66,6 +67,9 @@ settings-theme-not-saved 3cda540a 7087367c
 settings-theme-words 3bb5725b 5fe478cd
 viewer-close 5f25625b 961b2a04
 viewer-empty 4c8b6cad 8512ea45
+viewer-excel-broken 66a3ccd7 5017f6b6
+viewer-excel-locked 9607d69e 6a7729f4
+viewer-excel-too-wide d90de475 a16dacc0
 viewer-folder-not-made 20e6e520 0bb84dd3
 viewer-given-up d0883ab6 8d38ad6a
 viewer-kind 1a936cd0 ee6af6eb
@@ -86,6 +90,10 @@ viewer-save a3030bf8 1509f561
 viewer-save-tip 673bea61 12c71c3b
 viewer-save-tip-busy a7c786bb 949254d3
 viewer-saving ff509c9b 23e39291
+viewer-sheet-empty 904519ab 495c756f
+viewer-sheet-not-read 60e25e79 e070aad2
+viewer-sheet-timed-out f7041407 2305e57e
+viewer-table-cut c510de1a d48f5786
 viewer-text-too-large 4aa1fe26 5f377432
 viewer-timed-out 05df8c32 181c35b2
 viewer-too-large ab613d73 03cd76fd
