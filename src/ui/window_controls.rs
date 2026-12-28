@@ -988,13 +988,15 @@ mod window_tests {
             );
             told::sweep(cx, left, px(1100.));
         }
+        // Wide enough for the home, 1280 at most, to end before the window's buttons.
+        cx.simulate_resize(size(px(2000.), px(300.)));
+        redraw(&root, cx);
         root.update(cx, |root, _| root.home_scroll.set_offset(point(px(0.), px(-24.))));
         redraw(&root, cx);
         let launch = laid(cx, "home-launch");
-        // Its right is under the window's buttons.
-        let at = point(launch.left() + px(8.), px(HEIGHT - 4.));
+        let at = point(launch.center().x, px(HEIGHT - 4.));
         assert!(launch.contains(&at), "{launch:?} at the top");
-        assert!(at.x < laid(cx, "window-controls").left());
+        assert!(launch.right() < laid(cx, "window-controls").left(), "{launch:?}");
         assert!(!told::at(cx, at));
         cx.simulate_click(at, Modifiers::none());
         root.update(cx, |root, _| {

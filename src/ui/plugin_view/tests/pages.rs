@@ -655,7 +655,7 @@ fn on_windows_the_window_is_dragged_by_what_is_empty_at_the_page_s_top() {
         "around what it holds"
     );
     let title = cx.debug_bounds("plugin-page-title").expect("its title is drawn");
-    let beside = point(title.right() - px(8.), px(HEIGHT - 4.));
+    let beside = point(title.left() + px(200.), px(HEIGHT - 4.));
     assert!(title.contains(&beside), "{title:?}");
     assert!(window_controls::told::at(cx, beside), "beside its title");
     let below = point(page.left() + px(8.), px(HEIGHT + 1.));
