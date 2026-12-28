@@ -79,6 +79,7 @@ pub async fn pair(agent: &Agent, path: &Path, url: &str, name: &str, code: &str)
         reactions_last: saved.as_ref().and_then(|c| c.reactions_last.clone()),
         session_header_hidden: saved.as_ref().is_some_and(|c| c.session_header_hidden),
         ctrl_enter_send: saved.as_ref().is_some_and(|c| c.ctrl_enter_send),
+        language: saved.as_ref().and_then(|c| c.language.clone()),
         plugin_kept: saved.as_ref().map(|c| c.plugin_kept.clone()).unwrap_or_default(),
         #[cfg(feature = "canary")]
         plugin_views: saved.as_ref().map(|c| c.plugin_views.clone()).unwrap_or_default(),

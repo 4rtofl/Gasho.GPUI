@@ -136,6 +136,14 @@ impl AddRepo {
         self.highlight = None;
     }
 
+    /// `opener` has the keys once the panel closes, not what they were in as it opened: whether the panel is open.
+    pub(in crate::ui) fn opened_from(&mut self, opener: &FocusHandle) -> bool {
+        if self.open {
+            self.opener = Some(opener.clone());
+        }
+        self.open
+    }
+
     /// The search box, while the panel is open.
     pub(in crate::ui) fn field(&self) -> Option<&Entity<TextInput>> {
         self.field.as_ref().filter(|_| self.open)

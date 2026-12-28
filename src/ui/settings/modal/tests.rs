@@ -709,6 +709,71 @@ fn the_defaults_fit_a_wide_window_and_a_narrow_one(app: &mut TestAppContext) {
     }
 }
 
+// 4rtofl/Gasho.Epic#1914: 「既定」 on the title of the default agent's section.
+
+/// The agents whose sections are drawn, from the top, each with whether 「既定」 is after its name.
+fn sections_badged(cx: &mut VisualTestContext) -> Vec<(&'static str, bool)> {
+    let mut sections: Vec<_> = ["claude", "codex", "antigravity", "qwen"]
+        .into_iter()
+        .filter_map(|agent| Some((drawn(cx, &format!("{agent}-defaults"))?.top(), agent)))
+        .collect();
+    sections.sort();
+    (sections.into_iter())
+        .map(|(_, agent)| {
+            let badge = drawn(cx, &format!("{agent}-default-badge"));
+            if let Some(badge) = badge {
+                let name = at(cx, &format!("defaults-title-{agent}"));
+                let middle = badge.center().y;
+                assert!(
+                    badge.left() >= name.right() && middle > name.top() && middle < name.bottom(),
+                    "{agent}: {badge:?} beside {name:?}"
+                );
+            }
+            (agent, badge.is_some())
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn the_default_agent_s_title_alone_has_the_badge_which_moves_as_gasho_hub_tells_of_another(app: &mut TestAppContext) {
+    let (root, cx) = window(app, unset());
+    open_defaults(&root, cx);
+    assert_eq!(sections_badged(cx), [("claude", true), ("codex", false)]);
+
+    for (default, badged) in [
+        ("codex", [("claude", false), ("codex", true)]),
+        ("claude", [("claude", true), ("codex", false)]),
+    ] {
+        let mut server = unset();
+        server["defaultAgent"] = json!(default);
+        let message = serde_json::from_value(json!({"type": "server", "server": server})).expect("a message");
+        root.update(cx, |root, cx| root.ws_event(ws::Event::Message(message), cx));
+        settle(&root, cx);
+        assert_eq!(sections_badged(cx), badged, "{default}");
+    }
+}
+
+#[gpui::test]
+fn no_title_has_the_badge_where_there_is_no_default_agent_to_pick(app: &mut TestAppContext) {
+    let (root, cx) = window(app, unset());
+    open_defaults(&root, cx);
+    at(cx, "default-agent-tabs");
+    assert_eq!(sections_badged(cx), [("claude", true), ("codex", false)]);
+
+    let mut machine = machine();
+    machine["agents"] = json!({});
+    root.update(cx, |root, cx| {
+        let Screen::Connected(live) = &mut root.screen else {
+            unreachable!("the tests' window is connected")
+        };
+        live.machines.list = serde_json::from_value(json!([machine])).expect("a machine");
+        cx.notify();
+    });
+    settle(&root, cx);
+    assert!(drawn(cx, "default-agent-tabs").is_none());
+    assert_eq!(sections_badged(cx), [("claude", false)]);
+}
+
 // What is said of a section (4rtofl/Gasho.Epic#1754): the bubble of its 「i」 is of the settings as of any screen, and
 // closes before them, as it does before a dialog.
 #[gpui::test]
