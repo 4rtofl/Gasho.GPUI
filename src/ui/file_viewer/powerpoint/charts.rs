@@ -270,8 +270,16 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
         axis.filter(|its| is(*its, "dateAx"))?;
         let kept = self.series.iter().find_map(|its| kept(child(its.node, "cat")?));
         let (days, _) = kept.filter(|its| its.1.is_some())?;
-        days.into_iter()
-            .map(|its| its.and_then(as_number).map(f64::floor))
+        let days: Vec<Option<f64>> = days.into_iter().map(|its| its.and_then(as_number)).collect();
+        // Where there is nothing of a row of the table, it has no day of its own on the axis.
+        let first = days.iter().flatten().next().copied();
+        let has_value = |at: usize| {
+            self.series
+                .iter()
+                .any(|its| its.values.get(at).is_some_and(Option::is_some))
+        };
+        let days = days.into_iter().enumerate();
+        days.map(|(at, day)| day.or(first.filter(|_| !has_value(at))).map(f64::floor))
             .collect()
     }
 
@@ -493,8 +501,11 @@ impl Look {
     /// In how many rows `text` is in a place as `wide`, if no word of it is longer than that.
     fn rows(&self, text: &str, wide: f64) -> Option<usize> {
         let fits = self.is_whole_in(text, wide) && wide >= self.size;
-        // A row ends before what does not fit in it.
-        let row = |line: &str| (self.long(line) / (wide * 0.9)).ceil().max(1.) as usize;
+        let row = |line: &str| match self.long(line) {
+            long if long <= wide * 0.95 => 1,
+            // Each ends before what does not fit in it.
+            long => (long / (wide * 0.9)).ceil() as usize,
+        };
         fits.then(|| text.split('\n').map(row).sum())
     }
 
@@ -762,8 +773,7 @@ impl Along {
         } else {
             (0., last.max(1.))
         };
-        let scaling = axis.and_then(|its| child(its, "scaling"));
-        let is_back = scaling.and_then(|its| val(its, "orientation")) == Some("maxMin");
+        let is_back = is_back(axis);
         let spot = |day: f64| {
             let spot = ((day - first) / step + before) / all;
             if is_back { 1. - spot } else { spot }
@@ -958,6 +968,12 @@ struct Mark {
     size: f64,
     shape: &'static str,
     paint: String,
+}
+
+/// Whether what is along `axis` is so from its end on.
+fn is_back(axis: Option<Node>) -> bool {
+    let scaling = axis.and_then(|its| child(its, "scaling"));
+    scaling.and_then(|its| val(its, "orientation")) == Some("maxMin")
 }
 
 /// Cuts a place as deep as `deep` off `edges` at `side`.
@@ -1515,7 +1531,14 @@ impl Canvas<'_> {
 
     /// What `legend` tells.
     fn keys(&self, plots: &[Plot], legend: Node) -> Vec<Key> {
+        let left_out: Vec<f64> = children(legend, "legendEntry")
+            .filter(|its| is_set(*its, "delete"))
+            .filter_map(|its| val(its, "idx").and_then(as_number))
+            .collect();
+        let is_tall = !matches!(val(legend, "legendPos"), Some("t" | "b"));
+        let is_piled = plots.first().is_some_and(|its| its.is_stacked() && !its.is_lying());
         let mut keys = Vec::new();
+        let mut at = -1.;
         for plot in plots {
             let of_color = |name: &str, paint: String| Key {
                 name: name.to_owned(),
@@ -1526,39 +1549,50 @@ impl Canvas<'_> {
                     paint,
                 }),
             };
-            if (plot.varies() || plot.kind == Kind::Pie)
-                && let Some(series) = plot.series.first()
-            {
-                let names = plot.names();
-                let names = names.iter().enumerate();
-                keys.extend(names.map(|(at, name)| of_color(name, self.filled(plot, series, Some(at)))));
-                continue;
-            }
             let is_filled = match plot.kind {
                 Kind::Line | Kind::Scatter => false,
                 Kind::Radar => val(plot.node, "radarStyle") == Some("filled"),
                 _ => true,
             };
-            keys.extend(plot.series.iter().map(|series| {
-                if is_filled {
-                    return of_color(&series.name, self.filled(plot, series, None));
+            let of_points = plot.series.first().filter(|_| plot.varies() || plot.kind == Kind::Pie);
+            let mut its: Vec<Key> = match of_points {
+                Some(series) => {
+                    let names = plot.names();
+                    let names = names.iter().enumerate();
+                    names
+                        .map(|(at, name)| of_color(name, self.filled(plot, series, Some(at))))
+                        .collect()
                 }
-                Key {
-                    name: series.name.clone(),
-                    line: Some(self.lined(series, None)),
-                    mark: self.mark(plot, series, None),
+                None => {
+                    let its = plot.series.iter().map(|series| {
+                        if is_filled {
+                            return of_color(&series.name, self.filled(plot, series, None));
+                        }
+                        Key {
+                            name: series.name.clone(),
+                            line: Some(self.lined(series, None)),
+                            mark: self.mark(plot, series, None),
+                        }
+                    });
+                    its.collect()
                 }
-            }));
+            };
+            its.retain(|_| {
+                at += 1.;
+                !left_out.contains(&at)
+            });
+            // PowerPoint has them as they are seen from above: of bars that lie the last is over the others.
+            let is_from_last = if plot.is_lying() {
+                let axis = plot.node.parent().and_then(|area| plot.axes(area)[0]);
+                !plot.is_stacked() && !is_back(axis)
+            } else {
+                is_tall && is_piled
+            };
+            if of_points.is_none() && is_from_last {
+                its.reverse();
+            }
+            keys.append(&mut its);
         }
-        let left_out: Vec<f64> = children(legend, "legendEntry")
-            .filter(|its| is_set(*its, "delete"))
-            .filter_map(|its| val(its, "idx").and_then(as_number))
-            .collect();
-        let mut at = -1.;
-        keys.retain(|_| {
-            at += 1.;
-            !left_out.contains(&at)
-        });
         keys
     }
 
@@ -2242,9 +2276,8 @@ impl Canvas<'_> {
                         .collect(),
                     None => {
                         let in_order = along.in_order(names.len()).into_iter();
-                        in_order
-                            .filter_map(|at| Some((*along.spots.get(at)?, names[at].clone())))
-                            .collect()
+                        let its = in_order.filter_map(|at| Some((*along.spots.get(at)?, names[at].clone())));
+                        its.filter(|its| !is(node, "dateAx") || !its.1.its.is_empty()).collect()
                     }
                 };
                 let skipped = val(node, "tickLblSkip")
