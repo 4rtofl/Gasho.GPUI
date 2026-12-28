@@ -419,6 +419,35 @@ fn a_bracket_in_an_emf_is_made_of_lines_that_leave_room_for_what_is_in_it() {
     assert!(!is_dark(199, 120) && !is_dark(170, 120), "around it");
 }
 
+// A pie of Microsoft Graph is made of these.
+#[test]
+fn a_part_of_a_pie_in_an_emf_goes_to_the_left_from_where_it_begins() {
+    // From the right of a circle of 100 units to its top.
+    let part = |x: i32| (47, bytes(&[x, 0, x + 200, 200, x + 200, 100, x + 100, 0]));
+    // The second of them to the right.
+    let steps = [&brush(0x0000FF)[..], &[part(0), (57, bytes(&[2])), part(200)]];
+    let slide = slide_with(emf(&steps.concat()));
+    let is_red = |x: usize, y: usize| slide[y * 960 + x][..3] == [0, 0, 255];
+    assert!(is_red(145, 95) && !is_red(95, 145), "a quarter");
+    assert!(!is_red(265, 95) && is_red(215, 145), "all but that");
+}
+
+// Another version of a font may have fewer of them than the one that a picture was made with, and no PDF can be made with
+// one that is not there.
+#[test]
+fn a_glyph_that_its_font_does_not_have_is_not_drawn() {
+    let fonts_of = |glyph: u16| {
+        let (kind, mut its) = said("a", [20, 160]);
+        its[44..48].copy_from_slice(&0x10_i32.to_le_bytes());
+        its[68..70].copy_from_slice(&glyph.to_le_bytes());
+        let file = emf(&[&written_in("Carlito", 150)[..], &[(kind, its)]].concat());
+        let mut letters = metafiles::Letters::of(&[], 0).unwrap();
+        assert!(metafiles::drawn(&file, 240., &mut letters, &|its| its, &|_| None).is_some());
+        letters.used().len()
+    };
+    assert_eq!([40, u16::MAX].map(fonts_of), [1, 0]);
+}
+
 // The older form of them, as an equation is in most of the old decks.
 #[test]
 fn a_wmf_is_drawn_with_its_text() {
