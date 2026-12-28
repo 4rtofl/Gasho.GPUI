@@ -968,6 +968,148 @@ mod window_tests {
         assert!(told::at(cx, between));
     }
 
+    /// Opens `panel` beside the session, and draws it.
+    fn open_beside(root: &Entity<Root>, cx: &mut VisualTestContext, panel: SidePanel) {
+        root.update(cx, |root, cx| {
+            root.panel = panel;
+            root.parts.redraw_dock(cx);
+        });
+        redraw(root, cx);
+    }
+
+    fn folder() -> SidePanel {
+        SidePanel::Folder { path: "/repo".into() }
+    }
+
+    /// Whether the panel lies over the conversation, the window being too narrow for both.
+    fn lies_over(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+        root.read_with(cx, |root, _| {
+            root.dock_layout(root.room())
+                .expect("a panel is open beside the session")
+                .overlay
+        })
+    }
+
+    // 4rtofl/Gasho.Epic#1951: the panel began at the window's top, its heading beside the window's buttons and the row of
+    // the tabs as much narrower as it is wide.
+    #[test]
+    fn on_windows_a_panel_is_under_the_tabs_row_which_goes_on_to_the_window_s_buttons() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, 12, 1400.);
+        let row = |cx: &mut VisualTestContext| ["tab-bar", "tabs", "tabs-header"].map(|id| laid(cx, id));
+        let alone = row(cx);
+        let controls = laid(cx, "window-controls");
+        let panels = [
+            folder(),
+            SidePanel::File {
+                path: "/repo/a.txt".into(),
+            },
+            SidePanel::Graph { repo: None },
+        ];
+        for panel in panels {
+            open_beside(&root, cx, panel.clone());
+            assert!(!lies_over(&root, cx), "{panel:?}: beside the conversation");
+            let (dock, [bar, tabs, header]) = (laid(cx, "dock"), row(cx));
+            assert_eq!(dock.top(), bar.bottom(), "{panel:?}");
+            assert_eq!((dock.right(), dock.bottom()), (px(1400.), px(800.)), "{panel:?}");
+            assert_eq!([bar, tabs, header], alone, "{panel:?}: the row as with no panel");
+            assert_eq!(bar.left(), page_left(&root, cx), "{panel:?}");
+            assert_eq!(header.right(), controls.left() - px(8.), "{panel:?}");
+        }
+    }
+
+    #[test]
+    fn on_windows_the_heading_of_a_panel_under_the_tabs_row_makes_no_room_for_the_window_s_buttons() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, 3, 1400.);
+        open_beside(&root, cx, folder());
+        let (heading, close) = (laid(cx, "panel-heading"), laid(cx, "panel-close"));
+        assert_eq!(heading.right() - close.right(), px(12.), "`px-4`, and × `-mr-1`");
+        assert!(heading.top() >= laid(cx, "window-controls").bottom());
+    }
+
+    #[test]
+    fn on_windows_a_panel_over_the_conversation_is_under_the_tabs_row() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, 3, 900.);
+        let alone = laid(cx, "tab-bar");
+        open_beside(&root, cx, folder());
+        assert!(lies_over(&root, cx));
+        let (dock, bar) = (laid(cx, "dock"), laid(cx, "tab-bar"));
+        assert_eq!(bar, alone);
+        assert_eq!(dock.top(), bar.bottom());
+        assert_eq!((dock.right(), dock.bottom()), (px(900.), px(800.)));
+    }
+
+    #[test]
+    fn on_windows_the_window_is_dragged_by_what_is_empty_in_the_tabs_row_over_a_panel() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, true, 3, 1400.);
+        open_beside(&root, cx, folder());
+        let (tabs, launch, dock) = (laid(cx, "tabs"), laid(cx, "tabs-launch"), laid(cx, "dock"));
+        assert!(launch.right() < dock.left(), "the tabs end before the panel");
+        for x in [
+            (launch.right() + dock.left()) / 2.,
+            dock.left() + px(20.),
+            dock.center().x,
+        ] {
+            assert!(told::at(cx, point(x, tabs.center().y)), "{x:?} in the row");
+        }
+        for id in [
+            "tabs-history",
+            "tab-s1",
+            "tab-s3",
+            "tab-close-s2",
+            "tabs-launch",
+            "tabs-header",
+            "window-close",
+            "panel-heading",
+            "panel-close",
+        ] {
+            let at = laid(cx, id).center();
+            assert!(!told::at(cx, at), "{id}");
+        }
+        let left = page_left(&root, cx);
+        assert!(told::sweep(cx, left, px(1400.)) > 0);
+    }
+
+    #[test]
+    fn without_windows_a_panel_begins_at_the_window_s_top_beside_the_tabs_row() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, false, 3, 1400.);
+        open_beside(&root, cx, folder());
+        let (dock, bar) = (laid(cx, "dock"), laid(cx, "tab-bar"));
+        assert!(!lies_over(&root, cx));
+        assert_eq!((dock.top(), dock.bottom()), (px(0.), px(800.)));
+        assert_eq!((bar.top(), bar.right()), (px(0.), dock.left()));
+        let (heading, close) = (laid(cx, "panel-heading"), laid(cx, "panel-close"));
+        assert_eq!(heading.right() - close.right(), px(12.));
+
+        cx.simulate_resize(size(px(900.), px(800.)));
+        open_beside(&root, cx, folder());
+        let (dock, bar) = (laid(cx, "dock"), laid(cx, "tab-bar"));
+        assert!(lies_over(&root, cx));
+        assert_eq!((dock.top(), dock.bottom()), (px(0.), px(800.)));
+        assert_eq!((bar.top(), bar.right()), (px(0.), px(900.)));
+    }
+
+    // In a narrow window the panel is in the conversation's place, its heading in the top bar.
+    #[test]
+    fn a_narrow_window_s_panel_is_laid_out_the_same_on_windows() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, false, 3, 700.);
+        let at = |cx: &mut VisualTestContext| {
+            open_beside(&root, cx, folder());
+            assert!(cx.debug_bounds("dock").is_none(), "beside nothing");
+            assert!(cx.debug_bounds("tab-bar").is_none(), "in the conversation's place");
+            ["top-bar", "top-bar-back", "panel-content"].map(|id| laid(cx, id))
+        };
+        let elsewhere = at(cx);
+        assert_eq!(elsewhere[2].top(), elsewhere[0].bottom());
+        show_for_test(true);
+        assert_eq!(at(cx), elsewhere);
+    }
+
     // gasho-web's `SessionNotShown`, which has no row of tabs either, with a panel beside it, whose buttons are pressed.
     #[test]
     fn on_windows_the_window_is_dragged_by_the_top_of_a_session_not_shown_and_not_by_its_panel_s_buttons() {
