@@ -123,6 +123,10 @@ pub(in crate::ui) fn plugin_dialog_open(_: &Root) -> bool {
     false
 }
 
+pub(in crate::ui) fn plugin_dialog_opened_from(_: &Root, _: &FocusHandle) -> bool {
+    false
+}
+
 pub(in crate::ui) fn plugin_dialog_key(_: &Root, _: &KeyDownEvent, _: &mut Window, _: &mut Context<Root>) -> bool {
     false
 }

@@ -38,7 +38,7 @@ use super::super::{
         MUTED_FG, NEUTRAL_600, RADIUS_2XL, RADIUS_LG, RADIUS_XL, RED_400, SURFACE, TwText, alpha, border, border_hover,
         button, command_line, rgb, spinning,
     },
-    tooltip,
+    tooltip, window_controls,
 };
 use super::{Devices, UPDATES_ITEM, register::RegisterTab};
 
@@ -275,7 +275,7 @@ pub(in crate::ui) fn render(
     // What the page holds is the scrolled box's own, one after another, so that the sentence at the top is its item to
     // scroll to (gasho-web's `section: "updates"`, which the settings' versions open the screen with).
     let item = move |item: AnyElement| {
-        div()
+        window_controls::page()
             .w_full()
             .max_w(px(PAGE_WIDTH))
             .mx_auto()
@@ -307,7 +307,7 @@ pub(in crate::ui) fn render(
         .flex_col()
         .gap_6()
         .child(item(
-            div()
+            window_controls::words()
                 .tw_text_xl()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("端末")

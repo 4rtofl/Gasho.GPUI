@@ -13,6 +13,9 @@ license = "MPL-2.0"
 # No gpui, gpui_platform nor egpui, not even in the tests: one use brings gpui back into every test of this crate
 # (4rtofl/Gasho.Epic#1729).
 [dependencies]
+# The texts of the screens in each language (src/i18n.rs, locales/): Project Fluent's files, with the forms a number
+# gives a text in each language.
+fluent-bundle = "0.16"
 # What the command palette compares texts by (src/palette.rs), NFKC as gasho-web's: the version and the data the url
 # crate already brings in Cargo.lock, through idna.
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
@@ -25,6 +28,8 @@ serde = { version = "1", features = ["derive"] }
 # The check of a reply's `gasho-ui` block (src/reply_visual/check.rs) reads its JSON as JavaScript does: the keys in their
 # order, the numbers to the last bit. gpui 0.3.0 already has `preserve_order` on.
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+# The language the OS is set to (src/i18n.rs): the version gpui 0.3.0 already brings in Cargo.lock.
+sys-locale = "0.3"
 url = "2.5"
 vt100 = "0.18.1"
 # GPUI's clock: std's on a computer, and the browser's on the web, where std has none.
@@ -67,6 +72,8 @@ zip = { version = "9.10", default-features = false, features = ["deflate-flate2"
 async-channel = "2"
 http = "1"
 js-sys = "0.3"
+# The browser's language, for the language the OS is set to (src/i18n.rs): sys-locale returns none on the web without `js`.
+sys-locale = { version = "0.3", features = ["js"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["MediaQueryList", "Window", "console"] }
