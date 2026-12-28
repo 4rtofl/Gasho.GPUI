@@ -19,8 +19,8 @@ use super::colors::Colors;
 use super::drawings;
 use super::numbers::written;
 use super::xml::{
-    R, at, brought, called, child, children, copied, escaped, in_place_of, is, is_on, is_set, number, one_of, scale_of,
-    text, val,
+    R, at, brought, called, child, children, copied, escaped, from_theme, in_place_of, is, is_on, is_set, number,
+    one_of, scale_of, text, val,
 };
 
 const NOT_DRAWN: &str = "このグラフは表示できません。";
@@ -85,6 +85,12 @@ pub(super) fn shapes(package: &mut OpcPackage, part: &str, frame: Node, last: &m
         return None;
     }
     let ids = brought(package, &chart, part);
+    let theme = from_theme(package, part).pop().and_then(|its| text(package, &its));
+    let theme = theme.as_deref().and_then(|its| Document::parse(its).ok());
+    let font = theme.as_ref().and_then(|its| {
+        let names = ["themeElements", "fontScheme", "minorFont", "latin"];
+        at(its.root_element(), &names)?.attribute("typeface")
+    });
     let mut canvas = Canvas {
         shapes: String::new(),
         size,
@@ -92,6 +98,7 @@ pub(super) fn shapes(package: &mut OpcPackage, part: &str, frame: Node, last: &m
         ids,
         style: style_of(document.root_element()),
         count: 0,
+        letters: font.map_or(1., letters_of),
     };
     if canvas.draw(document.root_element()).is_none() {
         canvas.shapes.clear();
@@ -466,6 +473,15 @@ fn told_with(node: Node, field: &dyn Fn(Node) -> Option<String>) -> String {
     children(rich, "p").map(paragraph).collect::<Vec<_>>().join("\n")
 }
 
+/// How wide the letters of the font that is called `name` are, by those of Arial.
+fn letters_of(name: &str) -> f64 {
+    match name {
+        "Calibri" | "Calibri Light" => 0.9,
+        "Verdana" | "Meiryo" | "メイリオ" => 1.1,
+        _ => 1.,
+    }
+}
+
 /// How a text looks.
 #[derive(Clone)]
 struct Look {
@@ -474,6 +490,8 @@ struct Look {
     is_italic: bool,
     paint: String,
     fonts: String,
+    /// As [`letters_of`] has it.
+    letters: f64,
     /// The fill and the line of the box that it is in, if that is drawn.
     behind: Option<String>,
 }
@@ -486,6 +504,7 @@ impl Default for Look {
             is_italic: false,
             paint: r#"<a:solidFill><a:schemeClr val="tx1"/></a:solidFill>"#.into(),
             fonts: String::new(),
+            letters: 1.,
             behind: None,
         }
     }
@@ -494,11 +513,22 @@ impl Default for Look {
 impl Look {
     /// About how long `text` is in it.
     fn long(&self, text: &str) -> f64 {
+        let wider = self.letters * if self.is_bold { 1.06 } else { 1. };
+        // About as those of Arial are.
+        let letter = |character: char| match character {
+            'i' | 'j' | 'l' | '\'' | '|' => 0.25,
+            ' ' | '.' | ',' | ':' | ';' | '!' | '/' | '\\' | '[' | ']' | 'f' | 't' | 'I' => 0.3,
+            '(' | ')' | '{' | '}' | '-' | 'r' | '"' | '*' | '`' => 0.38,
+            'm' | 'M' | '%' => 0.9,
+            'W' | '@' => 1.,
+            _ if character == 'w' || character.is_uppercase() => 0.7,
+            _ => 0.55,
+        };
         let long = |character: char| match character {
-            // As those of a year are: 「'24」.
-            '\'' => 0.3,
-            '\0'..'\u{2E80}' => 0.55,
-            _ => 1.,
+            '\u{FF61}'..='\u{FFDC}' => 0.5,
+            // 「①」 and 「→」 are as wide as those of Japanese, whose fonts have them.
+            '\u{2100}'..'\u{2C00}' | '\u{2E80}'.. => 1.,
+            _ => letter(character) * wider,
         };
         let lines = text.split('\n').map(|line| line.chars().map(long).sum::<f64>());
         lines.fold(0., f64::max) * self.size
@@ -1160,6 +1190,8 @@ struct Canvas<'a> {
     style: usize,
     /// How many colors its series have, if each is of one.
     count: usize,
+    /// As [`letters_of`] has it, for the font that its texts are in if they tell none.
+    letters: f64,
 }
 
 impl Canvas<'_> {
@@ -1266,6 +1298,14 @@ impl Canvas<'_> {
             let fonts: String = fonts.map(|font| self.copied(font)).collect();
             if !fonts.is_empty() {
                 look.fonts = fonts;
+            }
+            if let Some(font) = child(its, "latin").and_then(|its| its.attribute("typeface")) {
+                // 「+mn-lt」 is that of the theme.
+                look.letters = if font.starts_with('+') {
+                    self.letters
+                } else {
+                    letters_of(font)
+                };
             }
         }
         look
@@ -1502,7 +1542,11 @@ impl Canvas<'_> {
         }
         // What may lie over the values is drawn after them.
         let back = std::mem::take(&mut self.shapes);
-        let look = self.look(&Look::default(), space);
+        let look = Look {
+            letters: self.letters,
+            ..Look::default()
+        };
+        let look = self.look(&look, space);
         let mut inside = [6., 6., width - 6., height - 6.];
 
         let title = child(chart, "title");
