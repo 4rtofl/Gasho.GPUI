@@ -1,0 +1,69 @@
+# SPDX-FileCopyrightText: 2026 4rtofl
+#
+# SPDX-License-Identifier: MPL-2.0
+
+### The Viewer, a file open over the whole window (src/ui/file_viewer.rs, src/ui/file_viewer/).
+
+## Its buttons, and what comes of them
+
+# In the file panel, which cannot show the file itself.
+viewer-open = Open in viewer
+viewer-close = Close (Esc)
+viewer-open-elsewhere = Open in another app
+viewer-open-elsewhere-tip = Save it to this device as read-only, and open it in the OS’s default app
+viewer-opening = Opening…
+# { $file }: where it is saved.
+viewer-opened = Handed the file to another app. If it doesn’t open, open the saved file yourself: { $file }
+viewer-not-opened = Couldn’t open the file in another app: { $error }
+# Why it was not opened in another app, after the text above.
+viewer-folder-not-made = Couldn’t create a folder to save it in: { $error }
+viewer-save = Save
+viewer-save-tip = Save to this device
+viewer-save-tip-busy = Another file is being saved. You can save this one once that’s done.
+viewer-saving = Saving…
+
+## Under the box, before the file's size
+
+# { $extension }: in capitals, such as ZIP.
+viewer-kind = { $extension } file
+viewer-kind-unknown = File
+
+## In the box, in place of what is in the file
+
+viewer-loading = Loading…
+viewer-empty = This file is empty.
+viewer-offline = The working server is offline, so the file can’t be read. Open it again once the server is connected.
+viewer-too-large = This file is larger than 50 MB, so its contents aren’t shown. Press “Save” to save it to this device.
+viewer-text-too-large = This file is too large, so its contents aren’t shown. Text can be up to 1 MB.
+viewer-not-shown = Can’t show the contents of files in this format.
+# Of a file over 1 MB, which may be a text by any name.
+viewer-not-shown-large = Can’t show the contents of files in this format. (Text files can be up to 1 MB.)
+viewer-not-text = Can’t show the contents, because they can’t be read as UTF-8 text. The file has a different encoding, or isn’t text.
+viewer-reader-stopped = Couldn’t open the file. The process that reads its contents stopped partway.
+viewer-timed-out = Couldn’t open the file. Its contents still weren’t read after 30 seconds, so reading was stopped.
+# The Viewer was closed meanwhile.
+viewer-given-up = Stopped reading the file.
+
+## The pages of a PDF, and why they are not shown
+
+viewer-pdf-broken = Couldn’t open the file. It can’t be read as a PDF, and may be damaged.
+viewer-pdf-locked = Can’t open this file, because it’s protected with a password.
+viewer-pdf-unknown-lock = Can’t open this PDF, because the way it’s encrypted isn’t supported.
+# { $why }: viewer-page-timed-out or viewer-page-stopped.
+viewer-page-not-shown = Can’t show this page. { $why }
+# Drawn for another zoom, which is still shown.
+viewer-page-not-shown-zoomed = Can’t show this page at this zoom level. { $why }
+viewer-page-timed-out = It still wasn’t drawn after 30 seconds, so drawing was stopped.
+viewer-page-stopped = The process that draws it stopped partway.
+viewer-page-drawing = Drawing the page…
+# On a page too small for the texts above, where a line is 50 pixels wide.
+viewer-page-not-shown-short = Can’t draw
+viewer-page-drawing-short = Wait…
+
+## Under the box, how large the pages are shown
+
+viewer-zoom = Zoom level
+viewer-zoom-in = Zoom in
+viewer-zoom-out = Zoom out
+viewer-zoom-width = Fit width
+viewer-zoom-width-tip = Fit the width of the pages to the box

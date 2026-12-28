@@ -6,8 +6,11 @@
 //! thread that polls it, and by the page (`gashoHost.http`, docs/web-host.md) on the web, where nothing may wait. The
 //! rest of the app does not know which.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
+
+use crate::i18n;
 
 #[cfg(not(target_family = "wasm"))]
 mod native;
@@ -41,7 +44,9 @@ pub(crate) struct Times {
 }
 
 /// Why a connection the server closed gave no answer, or not the whole of one.
-pub(crate) const CUT_OFF: &str = "通信が途中で切れました";
+pub(crate) fn connection_cut() -> Cow<'static, str> {
+    i18n::text("http-cut-off")
+}
 
 /// Why no answer came: nothing answered, or not in time.
 #[derive(Debug)]

@@ -7,8 +7,8 @@
 //! that crashes the process, or holds it for too long, is given up alone: another process is started for the next.
 //!
 //! The process is given the file on its standard input, then a line for each part to draw ([`Part`]). It answers the
-//! sizes of the pages or why the file cannot be opened, as JSON, then the pixels of each part, on its standard output.
-//! The file and the answers each come after a line with how many bytes they are.
+//! sizes of the pages or the id of why the file cannot be opened, as JSON, then the pixels of each part, on its
+//! standard output. The file and the answers each come after a line with how many bytes they are.
 
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::pdf;
@@ -43,7 +44,7 @@ pub(super) struct PageSize {
     pub(super) height: f32,
 }
 
-/// The first answer of the process.
+/// The first answer of the process: the sizes of the pages, or the id of why the file cannot be opened.
 type Opened = Result<Vec<PageSize>, String>;
 
 /// A part of a page to draw, on one line for the process.
@@ -230,9 +231,10 @@ pub(super) fn open(
     };
     let (drawer, opened) = pages
         .start(Instant::now() + within, &|| stop.load(Ordering::Relaxed))
-        .map_err(|failure| failure.said().to_owned())?;
+        .map_err(|failure| failure.said().into_owned())?;
+    let sizes = opened.map_err(|why| i18n::text(&why).into_owned())?;
     pages.drawer = Some(drawer);
-    Ok((pages, opened?))
+    Ok((pages, sizes))
 }
 
 impl Pages {
@@ -294,7 +296,7 @@ fn answer(
     output: &mut impl Write,
 ) -> io::Result<()> {
     let pdf = if file.is_empty() {
-        Err("空のファイルです。".to_owned())
+        Err("viewer-empty".to_owned())
     } else {
         to_pdf(file).and_then(pdf::open)
     };
