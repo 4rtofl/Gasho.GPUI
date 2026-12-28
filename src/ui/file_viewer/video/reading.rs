@@ -41,12 +41,12 @@ pub(super) enum By {
 
 impl By {
     /// What is to read a video of `size` bytes, by `format`.
-    pub(super) fn of(format: &Format, size: u64) -> Self {
+    pub(super) fn of(format: &'static Format, size: u64) -> Self {
         #[cfg(test)]
         if !APART.get() {
             return By::Thread(size);
         }
-        By::Process(Box::new(reader::command(format, size as usize)))
+        By::Process(Box::new(reader::command(format, size as usize)()))
     }
 }
 

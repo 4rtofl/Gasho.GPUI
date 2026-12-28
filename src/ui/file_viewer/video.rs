@@ -333,7 +333,7 @@ struct Opening {
 
 impl Opening {
     /// The video `remote` of `size` bytes, by `format`, read until `stop` is set.
-    fn new(remote: Arc<Remote>, size: u64, format: &Format, stop: Arc<AtomicBool>) -> Self {
+    fn new(remote: Arc<Remote>, size: u64, format: &'static Format, stop: Arc<AtomicBool>) -> Self {
         Self {
             by: By::of(format, size),
             source: Source::new(remote.parts(), size, stop.clone()),

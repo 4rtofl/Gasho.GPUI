@@ -120,6 +120,11 @@ jobs:
         name: the tests' component
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - run: ${{ matrix.run }}
+      # The programs of both apps' tests, each with its debug info, leave no room on the runner's disk for the archive. The
+      # dependencies stay, for the build below.
+      - if: matrix.command == 'test'
+        name: room for the archive
+        run: cargo clean --locked -p gasho-gpui
       # linux-x64's gasho-gpui, Gasho Canary as the release builds it, but a dev build with the dependencies the test
       # built, in its archive, checked as the release's: it needs no glibc newer than Ubuntu 22.04's
       # (scripts/check-release.ts). The job launch starts it.

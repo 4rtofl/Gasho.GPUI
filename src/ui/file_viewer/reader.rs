@@ -5,8 +5,8 @@
 //! A file's bytes are read into its [`Contents`] by another process, this app started again for that file alone: one
 //! that a broken file crashes, holds forever or fills the memory of is ended, and the app goes on. It is given the
 //! format's name, the most memory it may hold and which part of the file is asked for, the bytes on its standard input,
-//! and answers the contents as JSON on its standard output. A video's process is given its size in place of the part, and
-//! asks for the bytes it needs (`video/serve.rs`).
+//! and answers the contents as JSON on its standard output. One that reads pages goes on: `pages.rs`. A video's is given
+//! its size in place of the part, and asks for the bytes it needs (`video/serve.rs`).
 
 use std::borrow::Cow;
 use std::ffi::OsString;
@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui::i18n;
 
-use super::formats::{Contents, Format};
-use super::{memory, video};
+use super::formats::{Contents, Format, Reads};
+use super::{memory, pages, video};
 
 /// The app's first argument when it is started to read a file, before the format's name, the memory it may hold and the
 /// part of the file.
@@ -30,9 +30,9 @@ pub(super) const WITHIN: Duration = Duration::from_secs(30);
 /// The most memory the process that reads a file may hold: 1 GiB.
 const MAX_MEMORY: usize = 1024 * 1024 * 1024;
 /// The longest answer taken.
-const MAX_ANSWER: u64 = 64 * 1024 * 1024;
+pub(super) const MAX_ANSWER: u64 = 64 * 1024 * 1024;
 /// How often the process is looked at.
-const LOOK: Duration = Duration::from_millis(5);
+pub(super) const LOOK: Duration = Duration::from_millis(5);
 
 /// Why a file was not read.
 #[derive(Debug, PartialEq, Eq)]
@@ -57,31 +57,36 @@ impl Failure {
 
 #[cfg(test)]
 thread_local! {
-    /// What reads the files of a test in place of the app, which a test is not. It is given the part of the file alone.
+    /// What reads the files of a test in place of the app, which a test is not. `$PART` tells it the part of the file.
     pub(super) static READER: std::cell::Cell<Option<fn() -> Command>> = const { std::cell::Cell::new(None) };
 }
 
-/// This app, started to read a file of `format`: the part `part` of it, from 0, where it is shown a part at a time.
-pub(super) fn command(format: &Format, part: usize) -> Command {
+/// What starts this app to read a file of `format`: more than once, for one read as pages. The part `part` of it, from
+/// 0, where it is shown a part at a time.
+pub(super) fn command(format: &'static Format, part: usize) -> impl Fn() -> Command + Send + 'static {
     #[cfg(test)]
-    if let Some(reader) = READER.get() {
-        let mut reader = reader();
-        reader.arg(part.to_string());
-        return reader;
+    let reader = READER.get();
+    move || {
+        #[cfg(test)]
+        if let Some(reader) = reader {
+            let mut reader = reader();
+            reader.env("PART", part.to_string());
+            return reader;
+        }
+        // On Linux, the file the app runs from, also after an update put another in its place.
+        let app: PathBuf = if cfg!(target_os = "linux") {
+            "/proc/self/exe".into()
+        } else {
+            std::env::current_exe().unwrap_or_default()
+        };
+        let mut command = Command::new(app);
+        command
+            .arg(READ_FILE)
+            .arg(format.id)
+            .arg(MAX_MEMORY.to_string())
+            .arg(part.to_string());
+        command
     }
-    // On Linux, the file the app runs from, also after an update put another in its place.
-    let app: PathBuf = if cfg!(target_os = "linux") {
-        "/proc/self/exe".into()
-    } else {
-        std::env::current_exe().unwrap_or_default()
-    };
-    let mut command = Command::new(app);
-    command
-        .arg(READ_FILE)
-        .arg(format.id)
-        .arg(MAX_MEMORY.to_string())
-        .arg(part.to_string());
-    command
 }
 
 /// What `command` ([`command`]) reads `bytes` into, given `within` to do it, and ended once `stop` is set.
@@ -144,20 +149,34 @@ pub(super) fn run_if_asked() {
 
 fn answer(format: Option<OsString>, max_memory: Option<OsString>, part: Option<OsString>) -> Option<()> {
     let format = Format::by_id(format?.to_str()?)?;
-    memory::limit(max_memory?.to_str()?.parse().ok()?);
-    if format.is_video() {
-        // As long as the app has it open: it ends as its standard input does.
-        let size = part?.to_str()?.parse().ok()?;
-        return video::serve(size, std::io::stdin(), std::io::stdout()).ok();
+    if let Some(within) = ends_within(&format.reads) {
+        end_after(within);
     }
-    // The app ends it before that, unless the app itself is gone.
-    end_after(WITHIN + Duration::from_secs(5));
+    memory::limit(max_memory?.to_str()?.parse().ok()?);
+    let read = match format.reads {
+        Reads::Whole(read) => read,
+        Reads::Pages(to_pdf) => return pages::serve(to_pdf),
+        Reads::Video => {
+            let size = part?.to_str()?.parse().ok()?;
+            return video::serve(size, std::io::stdin(), std::io::stdout()).ok();
+        }
+    };
     let part = part?.to_str()?.parse().ok()?;
     let mut bytes = Vec::new();
     std::io::stdin().lock().read_to_end(&mut bytes).ok()?;
     let mut output = std::io::stdout().lock();
-    serde_json::to_writer(&mut output, &(format.read)(bytes, part)).ok()?;
+    serde_json::to_writer(&mut output, &read(bytes, part)).ok()?;
     output.flush().ok()
+}
+
+/// How long the process that reads a file may take, whatever it does: the app ends it before that, unless the app itself
+/// is gone. One that draws pages or reads a video ends as the app closes the file, or is gone, and goes on until then
+/// (`pages::serve`, `video::serve`).
+pub(super) fn ends_within(reads: &Reads) -> Option<Duration> {
+    match reads {
+        Reads::Whole(_) => Some(WITHIN + Duration::from_secs(5)),
+        Reads::Pages(_) | Reads::Video => None,
+    }
 }
 
 /// Ends this process once `within` has passed, whatever it does.

@@ -3,12 +3,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The formats whose contents the Viewer shows. To add one: its row in [`FORMATS`], with what reads its bytes; what
-//! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`.
+//! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`. One shown as pages needs only its
+//! row, with what makes a PDF of it ([`Reads::Pages`]).
 
 use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
-use super::{MAX_BYTES, TOO_LARGE, audio};
+use super::table::Table;
+use super::{MAX_BYTES, TOO_LARGE, audio, excel};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -23,11 +25,30 @@ pub(super) enum Contents {
     },
     /// The part of a sound asked for, to be played: the left and the right of each frame.
     Samples(Vec<i16>),
+    /// The names of the sheets of a workbook, and the sheet asked for.
+    Sheet {
+        names: Vec<String>,
+        table: Table,
+    },
     /// The file cannot be read, as it has a password, or is broken: the id of what is said of it ([`i18n::text`]). The
     /// process that reads it does not know the language of the window.
     Refused(String),
     /// The bytes are not of the format.
     Unknown,
+}
+
+/// How the bytes of a file are read.
+#[derive(Clone, Copy)]
+pub(super) enum Reads {
+    /// At once, into what the Viewer shows: of a file shown a part at a time, as the sheets of a workbook, the part of
+    /// this number, from 0.
+    Whole(fn(Vec<u8>, usize) -> Contents),
+    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be: the
+    /// process that reads it does not know the language of the screens.
+    Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
+    /// As it is played, whatever its size: by a process that asks for the parts it needs (`video/serve.rs`), and is not
+    /// given the whole.
+    Video,
 }
 
 pub(super) struct Format {
@@ -38,28 +59,38 @@ pub(super) struct Format {
     /// The largest file it reads, and the id of what is said of a larger one ([`i18n::text`]).
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
-    /// Reads the bytes: of a file shown a part at a time, as a sound is played, the part of this number, from 0. A video
-    /// is not read by it ([`Format::is_video`]).
-    pub(super) read: fn(Vec<u8>, usize) -> Contents,
+    pub(super) reads: Reads,
 }
-
-const VIDEO: &str = "video";
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
 static FORMATS: &[Format] = &[
+    Format {
+        id: "pdf",
+        takes: |name| extension(name).is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(Ok),
+    },
     Format {
         id: "audio",
         takes: |name| has_extension(name, &["mp3", "wav", "m4a", "flac"]),
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
-        read: audio::read,
+        reads: Reads::Whole(audio::read),
     },
     Format {
-        id: VIDEO,
+        id: "excel",
+        takes: |name| has_extension(name, &["xlsx", "xls"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(excel::read),
+    },
+    Format {
+        id: "video",
         takes: |name| has_extension(name, &["mp4", "mov", "webm"]),
         max_bytes: u64::MAX,
         too_large: TOO_LARGE,
-        read: |_, _| Contents::Unknown,
+        reads: Reads::Video,
     },
     Format {
         id: "text",
@@ -67,7 +98,7 @@ static FORMATS: &[Format] = &[
         // As gasho-daemon reads one for the file panel.
         max_bytes: 1024 * 1024,
         too_large: "viewer-not-shown-large",
-        read: |bytes, _| text(bytes),
+        reads: Reads::Whole(|bytes, _| text(bytes)),
     },
 ];
 
@@ -92,14 +123,18 @@ impl Format {
         FORMATS.iter().find(|format| (format.takes)(name))
     }
 
+    /// Whether a file it takes, all of which is `text`, is of it and no mere text: a PDF says that it is one.
+    pub(super) fn is_in(&self, text: &str) -> bool {
+        matches!(self.reads, Reads::Pages(_)) && text.contains("%PDF")
+    }
+
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| format.id == id)
     }
 
-    /// Whether its files are played as they are read, whatever their size: by a process that asks for the parts it needs
-    /// (`video/serve.rs`), and not given the whole.
+    /// Whether its files are played as they are read ([`Reads::Video`]).
     pub(super) fn is_video(&self) -> bool {
-        self.id == VIDEO
+        matches!(self.reads, Reads::Video)
     }
 }
 
@@ -107,7 +142,7 @@ impl Format {
 const SNIFFED: usize = 8000;
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL at its start.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     if bytes[..bytes.len().min(SNIFFED)].contains(&0) {
         return Contents::Unknown;
     }

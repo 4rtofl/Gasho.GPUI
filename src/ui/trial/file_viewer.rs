@@ -26,20 +26,23 @@ pub(in crate::ui) fn viewing_file(detail: &Detail) -> bool {
     viewer::is_open(detail)
 }
 
-/// Whether the text of the file open in the Viewer has the keys, which the window then leaves to it.
+/// Whether the text or the pages of the file open in the Viewer have the keys, which the window then leaves to them.
 pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool {
     viewer::text_focused(detail, window)
 }
 
-/// The keys that scroll the text of the file open in the Viewer, and pick all of it, and those that play its sound or its
-/// video and take it elsewhere: whether `keystroke` was one.
+/// The keys that scroll the text or the pages of the file open in the Viewer, and pick all of the text, those that go
+/// from cell to cell of its table, and those that play its sound or its video and take it elsewhere: whether `keystroke`
+/// was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<Root>,
 ) -> bool {
     root.viewed_text_key(keystroke, window, cx)
+        || root.viewed_pages_key(keystroke, window, cx)
+        || root.viewed_table_key(keystroke, window, cx)
         || root.viewed_sound_key(keystroke, cx)
         || root.viewed_video_key(keystroke, window, cx)
 }
