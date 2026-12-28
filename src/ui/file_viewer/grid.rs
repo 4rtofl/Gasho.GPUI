@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
+use gasho_gpui::i18n;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, DispatchPhase, Div, Element, ElementId, FocusHandle,
     GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, Keystroke, LayoutId, MouseButton, MouseDownEvent,
@@ -232,10 +233,7 @@ impl TablePane {
                     .focus_ring(Some(text_focus)),
             );
         let cut = self.table.is_cut().then(|| {
-            let said = format!(
-                "大きいので、{} 行めまで表示しています。",
-                with_commas(self.table.row_count())
-            );
+            let said = i18n::text_with("viewer-table-cut", [("count", self.table.row_count().into())]);
             div()
                 .debug_selector(|| format!("file-viewer-cut {said}"))
                 .flex_none()
@@ -343,18 +341,6 @@ impl Root {
         cx.notify();
         true
     }
-}
-
-fn with_commas(number: usize) -> String {
-    let digits = number.to_string();
-    let mut said = String::new();
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            said.push(',');
-        }
-        said.push(digit);
-    }
-    said
 }
 
 /// `width`, in hundredths of the size of the letters, in whole pixels.
@@ -926,10 +912,5 @@ mod tests {
             let spans = grid.table.spans(row);
             assert_eq!(grid.last_under(row, column, &spans, &[merged]), last, "{row}, {column}");
         }
-    }
-
-    #[test]
-    fn a_number_is_said_with_commas() {
-        assert_eq!([7, 1234, 1_048_576].map(with_commas), ["7", "1,234", "1,048,576"]);
     }
 }
