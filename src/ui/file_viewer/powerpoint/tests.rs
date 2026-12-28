@@ -3458,7 +3458,7 @@ fn what_was_placed_by_hand_in_a_chart_is_there() {
     let drawn = bars(&layout(&sides, inner), &of_axis);
     let whole = [points([240., 108.]), points([480., 324.])];
     assert_eq!(place(&drawn, "00FF00"), whole);
-    assert_eq!(place(&drawn, "東京")[0], points([240., 437.]));
+    assert_eq!(place(&drawn, "東京")[0], points([244., 437.]));
     let [from, size] = place(&drawn, "<a:t>1</a:t>");
     assert!((from[0] + size[0] - 235. * 12_700.).abs() < 3., "{from:?} {size:?}");
     assert_eq!(place(&drawn, "千円")[0], points([48., 54.]));
@@ -3470,8 +3470,9 @@ fn what_was_placed_by_hand_in_a_chart_is_there() {
         left > whole[0][0] && bottom < points([0., 432.])[1],
         "{from:?} {size:?}"
     );
+    // Half of the uppermost value is over them.
     assert!(
-        (right - 720. * 12_700.).abs() < 3. && top == whole[0][1],
+        (right - 720. * 12_700.).abs() < 3. && (top - 114. * 12_700.).abs() < 3.,
         "{from:?} {size:?}"
     );
 
@@ -3495,7 +3496,7 @@ fn what_was_placed_by_hand_in_a_chart_is_there() {
         let [from, size] = place(&drawn, name);
         assert_eq!(
             (from, size[1]),
-            (points([505., 135. + 90. * at as f64]), points([90., 0.])[0])
+            (points([493., 135. + 90. * at as f64]), points([90., 0.])[0])
         );
     }
 }
@@ -3527,6 +3528,48 @@ fn a_chart_has_as_much_room_by_its_legend_wherever_that_was_moved() {
     for (side, sides) in [("b", [0.1, 0.5]), ("r", [0.3, 0.05])] {
         assert_eq!(area(side, Some(sides)), area(side, None), "{side}");
     }
+}
+
+#[test]
+fn the_names_in_a_legend_are_in_one_row_where_there_is_room_for_that() {
+    let names = ["東", "大", "名"].map(|its| its.repeat(29));
+    let all = ["東京", "大阪", "名古屋"].iter().zip(&names);
+    let series = all.fold(series(0, [2, 1, 1]), |series, (from, to)| series.replace(from, to));
+    let deck = changed(&with_chart(&format!("<c:pieChart>{series}</c:pieChart>")), |package| {
+        let legend = r#"<c:legend><c:legendPos val="b"/></c:legend><c:plotVisOnly"#;
+        put(package, "/ppt/charts/chart1.xml", "<c:plotVisOnly", legend);
+    });
+    let drawn = rewritten(&deck);
+    let row = |name: &String| {
+        let shape = drawn.split("<p:sp>").find(|its| its.contains(name)).unwrap();
+        assert!(shape.contains(r#"sz="1000""#), "{shape}");
+        between(shape, "\" y=\"", "\"").to_owned()
+    };
+    let [first, second, third] = [0, 1, 2].map(|at| row(&names[at]));
+    assert!(first == second && second == third, "{first} {second} {third}");
+}
+
+// Half of what is told at the end of an axis is beyond that.
+#[test]
+fn what_is_told_at_the_end_of_an_axis_is_in_the_chart() {
+    let large = r#"<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="4000"/></a:pPr></a:p></c:txPr><c:crossAx val="1"/>"#;
+    let axes = axes(1, 2).replace(r#"<c:crossAx val="1"/>"#, large);
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let middle = |way: &str| -> [f64; 2] {
+        let series = series(0, [10, 20, 30]);
+        let bars = format!(r#"<c:barChart><c:barDir val="{way}"/>{series}{on}</c:barChart>{axes}"#);
+        let drawn = rewritten(&with_chart(&bars));
+        let shape = drawn.split("<p:sp>").find(|its| its.contains("<a:t>40</a:t>")).unwrap();
+        let side = |its: &str| between(shape, its, "\"").parse::<f64>().unwrap() / 12_700.;
+        [
+            side("<a:off x=\"") + side("<a:ext cx=\"") / 2.,
+            side("\" y=\"") + side("\" cy=\"") / 2.,
+        ]
+    };
+    let [_, down] = middle("col");
+    assert!((24. ..60.).contains(&down), "{down}");
+    let [across, _] = middle("bar");
+    assert!((900. ..938.).contains(&across), "{across}");
 }
 
 #[test]
@@ -3765,6 +3808,22 @@ fn the_names_under_a_chart_go_the_way_that_they_are_told_and_are_not_over_one_an
     // One that may go either way is level where all of its rows have a place.
     let long = "東".repeat(120);
     assert_eq!(named(&long, "0"), ["0", &long]);
+}
+
+// 「'24」 is not as long as three figures are.
+#[test]
+fn years_under_a_chart_are_level_where_they_have_a_place() {
+    let large = r#"<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="19000"/></a:pPr></a:p></c:txPr><c:crossAx val="2"/>"#;
+    let years = ["東京", "大阪", "名古屋"].into_iter().zip(["'24", "'25", "'26"]);
+    let series = years.fold(series(0, [1, 2, 3]), |series, (from, to)| series.replace(from, to));
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let bars = format!(
+        "<c:barChart>{series}{on}</c:barChart>{}",
+        axes(1, 2).replace(r#"<c:crossAx val="2"/>"#, large)
+    );
+    let drawn = rewritten(&with_chart(&bars));
+    let shape = drawn.split("<p:sp>").find(|its| its.contains(r#"sz="19000""#)).unwrap();
+    assert_eq!(between(shape, "<a:xfrm rot=\"", "\""), "0", "{shape}");
 }
 
 #[test]
@@ -4287,6 +4346,22 @@ fn the_points_of_two_charts_on_the_same_axes_are_along_the_same_numbers() {
         .map(|its| its.split('"').next().unwrap().parse().unwrap())
         .collect();
     assert!(across.len() == 6 && across.is_sorted(), "{across:?}");
+}
+
+// The areas under a line, say, may leave them to that.
+#[test]
+fn the_names_along_a_chart_are_of_the_first_of_its_kinds_that_has_them() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let areas = series(0, [30, 50, 40]);
+    let (before, after) = (areas.find("<c:cat>").unwrap(), areas.find("<c:val>").unwrap());
+    let areas = [&areas[..before], &areas[after..]].concat();
+    let lines = series(1, [20, 40, 30]);
+    let drawn = rewritten(&with_chart(&format!(
+        "<c:areaChart>{areas}{on}</c:areaChart><c:lineChart>{lines}{on}</c:lineChart>{}",
+        axes(1, 2)
+    )));
+    let is_told = ["東京", "名古屋", "1"].map(|its| drawn.contains(&format!("<a:t>{its}</a:t>")));
+    assert_eq!(is_told, [true, true, false], "{drawn}");
 }
 
 #[test]
