@@ -1668,7 +1668,7 @@ impl TextInput {
         }
         if edited {
             self.layout = None;
-            cx.emit(InputEvent::Edited);
+            self.edited(cx);
         }
         cx.stop_propagation();
         self.changed(cx);
@@ -1817,7 +1817,7 @@ impl TextInput {
         self.layout = None;
         self.visual_line = None;
         if self.buffer.version() != before {
-            cx.emit(InputEvent::Edited);
+            self.edited(cx);
         }
         self.changed(cx);
     }
@@ -1831,6 +1831,12 @@ impl TextInput {
         self.follow_cursor |= self.room.is_none_or(|was| room < was);
         self.room = Some(room);
         cx.notify();
+    }
+
+    /// The person changed what is in the field.
+    fn edited(&self, cx: &mut Context<Self>) {
+        super::focus_ring::acted(cx);
+        cx.emit(InputEvent::Edited);
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -2026,7 +2032,7 @@ impl TextInput {
         if self.buffer.version() != before {
             self.layout = None;
             self.visual_line = None;
-            cx.emit(InputEvent::Edited);
+            self.edited(cx);
         }
         self.changed(cx);
     }
@@ -2047,7 +2053,7 @@ impl TextInput {
         if self.buffer.version() != before {
             self.layout = None;
             self.visual_line = None;
-            cx.emit(InputEvent::Edited);
+            self.edited(cx);
         }
         self.changed(cx);
     }
