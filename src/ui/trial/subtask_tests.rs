@@ -199,12 +199,12 @@ mod canary {
     }
 
     /// A window as [`window`] makes, on a hub that tells which of `kinds` it is sent.
-    fn on_hub(
-        app: &mut TestAppContext,
+    fn on_hub<'a>(
+        app: &'a mut TestAppContext,
         sessions: Vec<Value>,
         entries: Vec<Value>,
         kinds: &'static [&'static str],
-    ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Value + use<>) {
+    ) -> (Entity<Root>, &'a mut VisualTestContext, impl Fn() -> Value + use<>) {
         let (url, next) = ws_hub(kinds);
         let (root, cx) = window(app, sessions, entries);
         root.update(cx, |root, cx| connect_for_test(root, &url, cx));
