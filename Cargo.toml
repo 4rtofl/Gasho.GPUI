@@ -155,6 +155,20 @@ version = "0.1.0"
 git = "https://github.com/wooorm/markdown-rs"
 rev = "ccc6ed01ea1ca7b21a610cd6b6c92e3135ded15e"
 
+# Temporary touch-input PoC on Wayland and Windows (4rtofl/gpui@v0.3.0-touch). Separate tables so scripts/web.ts can
+# still append `[patch.crates-io]` once.
+[patch.crates-io.gpui]
+git = "https://github.com/4rtofl/gpui"
+rev = "7a6c704a0cec05247a662e65cf55fa16db6a1416"
+
+[patch.crates-io.gpui_platform]
+git = "https://github.com/4rtofl/gpui"
+rev = "7a6c704a0cec05247a662e65cf55fa16db6a1416"
+
+[patch.crates-io.gpui_platform_web]
+git = "https://github.com/4rtofl/gpui"
+rev = "7a6c704a0cec05247a662e65cf55fa16db6a1416"
+
 [profile.release.package.gasho-gpui]
 strip = "symbols"
 
