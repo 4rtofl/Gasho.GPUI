@@ -345,6 +345,12 @@ mod canary {
         assert!(drawn(cx, "delegated-open-0") && drawn(cx, "delegated-open-1"));
         assert!(!drawn(cx, "delegated-open-2"), "it never started");
         assert!(!drawn(cx, "delegated-open-3"), "it is gone");
+        let line = place(cx, "delegated").expect("the line");
+        let open = place(cx, "delegated-open-0").expect("its button");
+        assert!(
+            open.right() + px(2.) <= line.right(),
+            "the ring around it is not cut off"
+        );
         press(&root, cx, "delegated-open-0");
         assert!(drawn(cx, "subtask-panel"));
         assert_eq!(open_session(&root, cx), "s1");
