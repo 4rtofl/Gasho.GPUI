@@ -45,6 +45,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 見出しやラベルで 1 語だけのときは Worktree |
 | branch | แบรนช์ | |
 | folder | โฟลเดอร์ | |
+| viewer | ตัวแสดงไฟล์ | |
 | trust | เชื่อถือ | |
 | heading | หัวข้อ | |
 | your own statuses | สถานะที่กำหนดเอง | |

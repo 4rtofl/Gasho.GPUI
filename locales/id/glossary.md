@@ -42,6 +42,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 複数も同じ形 |
 | branch | branch | cabang とは訳さない |
 | folder | folder | |
+| viewer | penampil | |
 | trust | percayai | 「信頼している」は tepercaya・dipercayai |
 | heading | grup | judul worktree だと「worktree の題」と読めるので、grup にする |
 | your own statuses | status buatan sendiri | |

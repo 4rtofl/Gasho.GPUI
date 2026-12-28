@@ -42,6 +42,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 語尾は worktree-র・worktree-তে。複数の形は作らない |
 | branch | ব্রাঞ্চ | |
 | folder | ফোল্ডার | |
+| viewer | ভিউয়ার | |
 | trust | বিশ্বাস করুন | 信頼しているフォルダーは বিশ্বস্ত ফোল্ডার |
 | heading | শিরোনাম | |
 | your own statuses | নিজের স্ট্যাটাস | 分け方の名前。文の中では “নিজের স্ট্যাটাস” |

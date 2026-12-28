@@ -46,6 +46,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 訳さない。中性・不変化 |
 | branch | гілка | |
 | folder | папка | |
+| viewer | вікно перегляду | |
 | trust | довіряти | 1 回の操作は довіритися（Довіритися й запустити） |
 | heading | заголовок | |
 | your own statuses | власні статуси | 分け方の名前は「Власні статуси」 |

@@ -43,6 +43,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | de。複数は worktrees |
 | branch | branch | de。複数は branches |
 | folder | map | 複数は mappen |
+| viewer | viewer | |
 | trust | vertrouwen | |
 | heading | kop | 複数は koppen |
 | your own statuses | eigen statussen | |

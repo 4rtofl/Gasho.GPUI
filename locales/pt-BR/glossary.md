@@ -43,6 +43,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 女性。複数は worktrees |
 | branch | branch | 男性。複数は branches |
 | folder | pasta | |
+| viewer | visualizador | |
 | trust | confiar em | |
 | heading | grupo | worktree を分けて並べる名前。seção は sessão と見分けにくいので使わない |
 | your own statuses | Status personalizados | |

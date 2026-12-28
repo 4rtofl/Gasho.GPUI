@@ -296,6 +296,13 @@ app-hub-answer-unread = Can’t read the answer: { $error }
 app-hub-file-unread = Couldn’t read the file ({ $status })
 app-hub-file-unread-why = Couldn’t read the file ({ $status }): { $why }
 app-hub-file-cut = Couldn’t read the whole file: { $error }
+# After “Couldn’t read the whole file: ” and the like: gasho-hub closed the connection.
+app-hub-file-cut-or-changed = The connection was lost partway, or the file changed while it was being read
+app-hub-file-size-unknown = Couldn’t find out how large the file is
+app-hub-file-refused = The working server couldn’t read this file (403)
+app-hub-file-gone = The file isn’t there (it was deleted or moved)
+app-hub-file-offline = Couldn’t read the file, because the working server is offline (503)
+app-hub-file-no-answer = The working server didn’t answer (504)
 app-hub-file-too-large = The file is too large (limit: { $limit } MiB)
 app-hub-image-failed = Couldn’t read the image: { $error }
 app-hub-image-unread = Couldn’t read the image ({ $status })

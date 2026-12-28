@@ -6,8 +6,11 @@
 //! thread that polls it, and by the page (`gashoHost.http`, docs/web-host.md) on the web, where nothing may wait. The
 //! rest of the app does not know which.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
+
+use crate::i18n;
 
 #[cfg(not(target_family = "wasm"))]
 mod native;
@@ -32,8 +35,17 @@ pub(crate) struct Times {
     /// From the request to the head of its answer. The page has no such time, only the two others.
     #[cfg_attr(target_family = "wasm", expect(dead_code))]
     pub response: Option<Duration>,
+    /// From one part of the answer to the next, for one with no time in all: nothing tells of a connection cut on its
+    /// way. The page has no such time either.
+    #[cfg_attr(target_family = "wasm", expect(dead_code))]
+    pub read: Option<Duration>,
     /// From the start to the end of the answer's body.
     pub total: Option<Duration>,
+}
+
+/// Why a connection the server closed gave no answer, or not the whole of one.
+pub(crate) fn connection_cut() -> Cow<'static, str> {
+    i18n::text("http-cut-off")
 }
 
 /// Why no answer came: nothing answered, or not in time.
@@ -71,6 +83,10 @@ pub(crate) struct Request<'a> {
 impl Agent {
     pub(crate) fn get(&self, url: impl Into<String>) -> Request<'_> {
         self.request("GET", url)
+    }
+
+    pub(crate) fn head(&self, url: impl Into<String>) -> Request<'_> {
+        self.request("HEAD", url)
     }
 
     pub(crate) fn post(&self, url: impl Into<String>) -> Request<'_> {

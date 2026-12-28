@@ -45,6 +45,7 @@ SPDX-License-Identifier: MPL-2.0
 | commit | commit | en。複数は commits。uncommitted は ocommittad |
 | clone, push | klona, pusha | |
 | folder | mapp | |
+| viewer | visare | |
 | trust | lita på | trusted folder は betrodd mapp |
 | heading | rubrik | |
 | your own statuses | egna statusar | |

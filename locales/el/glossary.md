@@ -42,6 +42,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 中性。複数も同じ形 |
 | branch | κλάδος | |
 | folder | φάκελος | |
+| viewer | προβολή αρχείων | |
 | trust | εμπιστοσύνη | 動詞は εμπιστεύομαι。信頼済みは αξιόπιστος |
 | heading | επικεφαλίδα | |
 | your own statuses | δικές σας καταστάσεις | |

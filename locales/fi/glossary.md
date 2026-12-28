@@ -43,6 +43,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | filee と同じ変化で前舌の語尾：worktreen、worktreetä、worktreessä、worktreet、worktreitä |
 | branch | haara | |
 | folder | kansio | |
+| viewer | katseluohjelma | |
 | trust | luota | 入格を取る（luota kansioon） |
 | heading | otsikko | |
 | your own statuses | omat tilat | |

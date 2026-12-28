@@ -42,6 +42,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 複数でも形を変えない |
 | branch | cawangan | |
 | folder | folder | |
+| viewer | pemapar | |
 | trust | percaya | 文では mempercayai・dipercayai |
 | heading | tajuk | |
 | your own statuses | status anda sendiri | |

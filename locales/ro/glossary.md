@@ -44,6 +44,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 中性。worktree-ul、worktree-uri |
 | branch | ramură | 複数は ramuri |
 | folder | folder | 複数は foldere |
+| viewer | vizualizator | |
 | trust | a avea încredere în | 形容詞は de încredere、ボタンは Acordă încredere |
 | heading | secțiune | サイドバーで worktree を分ける名前 |
 | your own statuses | stări proprii | |

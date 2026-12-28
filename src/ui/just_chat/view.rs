@@ -109,7 +109,7 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
     // Narrow, the right is shown in the list's place while a chat is open or a new one is being started.
     let main_alone = open.is_some() || state.page == Page::New;
     let chats = if enabled { listed(live) } else { Vec::new() };
-    div()
+    window_controls::page()
         .flex()
         .size_full()
         .min_h_0()
@@ -117,7 +117,15 @@ pub(in crate::ui) fn render(root: &Root, live: &Live, window_width: f32, cx: &Co
             b.child(chat_list(live, &chats, all_read, narrow, cx))
         })
         .when(!narrow || main_alone, |b| {
-            b.child(div().flex().flex_col().flex_1().min_w_0().min_h_0().child(main))
+            b.child(
+                window_controls::vacant()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(main),
+            )
         })
         .into_any_element()
 }
@@ -155,7 +163,7 @@ fn chat_list(
         now,
         offset,
     );
-    div()
+    window_controls::vacant()
         .flex()
         .flex_col()
         .flex_none()
@@ -166,7 +174,7 @@ fn chat_list(
         .when(narrow, |b| b.w_full())
         .when(!narrow, |b| b.w(px(288.)))
         .child(
-            div().p_2().child(
+            window_controls::vacant().p_2().child(
                 div()
                     .id("chat-new")
                     .debug_selector(|| "chat-new".into())
@@ -315,7 +323,7 @@ fn agent_mark(agent: Agent, size: f32, named: bool) -> AnyElement {
 
 /// What gasho-web's Just Chat's `ChatPage` itself says on the right, at its top left (`p-6 text-sm`): the text `id`.
 fn note(id: &str) -> AnyElement {
-    div()
+    window_controls::words()
         .debug_selector(|| "chat-note".into())
         .p_6()
         .tw_text_sm()
@@ -330,7 +338,7 @@ fn notice(id: &str) -> AnyElement {
 }
 
 fn notice_of(child: impl IntoElement) -> Div {
-    div()
+    window_controls::vacant()
         .mx_auto()
         .w_full()
         .max_w(px(512.))
@@ -488,7 +496,7 @@ fn chat_view(
     let confirming = state.confirm_remove;
     let stops = &state.stops;
     let actions = stops.stop(CHAT_ACTIONS, cx);
-    let header = div()
+    let header = window_controls::vacant()
         .flex()
         .items_center()
         .gap_2()
@@ -502,7 +510,7 @@ fn chat_view(
         .border_color(border())
         .when(narrow, |b| b.child(back("chat-back", stops, cx)))
         .child(
-            div()
+            window_controls::vacant()
                 .flex_1()
                 .min_w_0()
                 .child(if editing {
@@ -534,7 +542,7 @@ fn chat_view(
                         ))
                         .into_any_element()
                 } else {
-                    div()
+                    window_controls::words()
                         .truncate()
                         .tw_text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -542,7 +550,7 @@ fn chat_view(
                         .into_any_element()
                 })
                 .child(
-                    div()
+                    window_controls::words()
                         .flex()
                         .items_center()
                         .gap_1()
@@ -723,7 +731,7 @@ fn chat_view(
             "chat-reopening"
         })
     };
-    div()
+    window_controls::vacant()
         .flex()
         .flex_col()
         .flex_1()
@@ -901,7 +909,7 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
             body
         }
     };
-    div()
+    window_controls::vacant()
         .flex()
         .flex_col()
         .flex_1()
@@ -910,7 +918,7 @@ fn start_screen(live: &Live, online: bool, narrow: bool, cx: &Context<Root>) -> 
             b.child(div().m_3().self_start().child(back("chat-new-back", &state.stops, cx)))
         })
         .child(
-            div()
+            window_controls::vacant()
                 .mx_auto()
                 .flex()
                 .flex_col()

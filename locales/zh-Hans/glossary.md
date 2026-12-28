@@ -41,6 +41,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 訳さない |
 | branch | 分支 | |
 | folder | 文件夹 | |
+| viewer | 查看器 | |
 | trust | 信任 | |
 | heading | 分组 | worktree を分けて並べる名前。会話や図の見出しは「标题」 |
 | your own statuses | 自定义状态 | |

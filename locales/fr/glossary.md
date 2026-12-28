@@ -44,6 +44,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 男性。複数は worktrees |
 | branch | branche | |
 | folder | dossier | |
+| viewer | visionneuse | |
 | trust | faire confiance à | 信頼しているフォルダーは dossier de confiance |
 | heading | section | worktree を分ける見出し。文章の見出しは titre |
 | your own statuses | vos propres statuts | 分け方の名前は « Vos propres statuts » |

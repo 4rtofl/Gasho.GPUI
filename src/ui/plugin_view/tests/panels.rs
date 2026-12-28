@@ -5,11 +5,14 @@
 //! The plugins' panels beside a session, and their tabs of a worktree (4rtofl/Gasho.GPUI#842), in a window.
 
 use gasho_gpui::plugin::PluginAt;
+use gasho_gpui::plugin_tree::{SessionRef, Target};
 use gasho_gpui::{config, worktree};
 
-use super::super::super::SidePanel;
+use super::super::super::tab_stops::session_tests::press_and_let_go;
 use super::super::super::trail::Way;
+use super::super::super::{CLONE_QUERY, SidePanel};
 use super::super::part_tests::part;
+use super::super::typing_tests::{self, of};
 use super::pages::render;
 use super::*;
 
@@ -330,6 +333,160 @@ fn a_view_s_panel_opens_beside_its_own_session(app: &mut TestAppContext) {
     assert_eq!(panel(&root, cx), SidePanel::Plugin(plugin_at("more", &[])));
     root.update(cx, |root, cx| root.travel(Way::Back, cx));
     assert_eq!(route(&root, cx), Route::Home, "one place, the session with its panel");
+}
+
+/// 4rtofl/Gasho.Epic#1260: the handler may answer once the person has gone on to a file, whose Viewer is over the panel.
+#[gpui::test]
+fn a_panel_a_handler_opens_under_the_viewer_leaves_it_the_keys(app: &mut TestAppContext) {
+    let (root, cx, _sent) = screen(app, json!([placed("p", on_m1())]));
+    click(&root, "meta-plugin-p-panel", cx);
+    // As one opened by a key, the Viewer has them at its first button.
+    tab(&root, cx, false);
+    root.update(cx, |root, cx| {
+        // Too large to be read, which no gasho-hub is asked for.
+        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+    });
+    cx.run_until_parked();
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:close");
+
+    asks(
+        &root,
+        &[json!({"type": "open-panel", "panel": "more", "params": {}})],
+        cx,
+    );
+    assert_eq!(panel(&root, cx), SidePanel::Plugin(plugin_at("more", &[])));
+    assert_eq!(at(&root, cx), "viewer:close");
+
+    // Esc closes one after the other, and the agent goes on.
+    press_and_let_go(&root, cx, "escape");
+    assert!(cx.debug_bounds("file-viewer").is_none());
+    assert!(focused(&shown(&root, cx), cx));
+    press_and_let_go(&root, cx, "escape");
+    assert_eq!(panel(&root, cx), SidePanel::None);
+}
+
+/// 4rtofl/Gasho.Epic#1260: a button of a plugin's, over the Viewer, that leads to the session under it, or to a panel
+/// beside that, closes the file; not one that leads to a panel the plugin does not have.
+#[gpui::test]
+fn what_a_button_over_the_viewer_leads_to_under_it_closes_the_file(app: &mut TestAppContext) {
+    let (root, cx, _sent) = screen(app, json!([placed("p", on_m1())]));
+    click(&root, "meta-plugin-p-panel", cx);
+    let s1 = SessionRef {
+        machine: "m1".into(),
+        session_id: "s1".into(),
+    };
+    let to_panel = |id: &str| Target::Panel {
+        id: id.into(),
+        params: vec![],
+    };
+    for (to, closes) in [
+        (to_panel("none"), false),
+        (Target::Session(s1), true),
+        (to_panel("more"), true),
+    ] {
+        root.update(cx, |root, cx| {
+            // Too large to be read, which no gasho-hub is asked for.
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+        });
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("file-viewer").is_some());
+        let view = shown(&root, cx);
+        root.update(cx, |root, cx| root.plugin_view_said(view, &Said::Go(to.clone()), cx));
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("file-viewer").is_none(), closes, "{to:?}");
+    }
+    assert_eq!(panel(&root, cx), SidePanel::Plugin(plugin_at("more", &[])));
+}
+
+/// 4rtofl/Gasho.Epic#1260: what the panel shows may come once the person has gone on to a file: what they type would go
+/// to its field, unseen under the Viewer.
+#[gpui::test]
+fn a_field_that_appears_under_the_viewer_leaves_it_the_keys(app: &mut TestAppContext) {
+    let (root, cx, sent) = screen(app, json!([placed("p", on_m1())]));
+    click(&root, "meta-plugin-p-panel", cx);
+    let wire = render(&sent);
+    tab(&root, cx, false);
+    root.update(cx, |root, cx| {
+        // Too large to be read, which no gasho-hub is asked for.
+        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+    });
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:close");
+
+    draws(
+        &root,
+        &wire,
+        of(&[typing_tests::field("t", json!({"autofocus": true}))]),
+        cx,
+    );
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), "viewer:close");
+}
+
+/// 4rtofl/Gasho.Epic#1260: as the Viewer closes, the keys go to the panel opened under it while that is there, beside the
+/// same session; else to what had them before.
+#[gpui::test]
+fn the_keys_go_back_past_a_panel_that_did_not_outlast_the_viewer(app: &mut TestAppContext) {
+    let (root, cx, _sent) = screen(app, json!([placed("p", on_m1())]));
+    click(&root, "meta-plugin-p-panel", cx);
+    let from = shown(&root, cx).read_with(cx, |view, _| view.key.clone());
+    asks(&root, &[json!({"type": "close-panel"})], cx);
+    let button = "tabs:meta-plugin-p-panel";
+    for _ in 0..60 {
+        if at(&root, cx) == button {
+            break;
+        }
+        tab(&root, cx, false);
+    }
+    assert_eq!(at(&root, cx), button);
+    let view_file = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            // Too large to be read, which no gasho-hub is asked for.
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+        });
+        cx.run_until_parked();
+        redraw(&root, cx);
+        assert_eq!(at(&root, cx), "viewer:close");
+    };
+    let open = [json!({"type": "open-panel", "panel": "panel", "params": {}})];
+
+    view_file(cx);
+    for asked in [&open, &[json!({"type": "close-panel"})]] {
+        root.update(cx, |root, cx| root.do_on_screen(&from, asked, cx));
+        redraw(&root, cx);
+    }
+    press_and_let_go(&root, cx, "escape");
+    assert!(cx.debug_bounds("file-viewer").is_none());
+    assert_eq!(at(&root, cx), button, "the panel is closed again");
+
+    // Told of between two frames, with the Esc that closes the Viewer.
+    view_file(cx);
+    root.update(cx, |root, cx| {
+        root.close_viewer(cx);
+        root.do_on_screen(&from, &open, cx);
+    });
+    redraw(&root, cx);
+    assert!(focused(&shown(&root, cx), cx));
+
+    // A dialog that opens in the Viewer's place has them until it closes as well.
+    asks(&root, &[json!({"type": "close-panel"})], cx);
+    view_file(cx);
+    root.update(cx, |root, cx| root.do_on_screen(&from, &open, cx));
+    redraw(&root, cx);
+    cx.update(|window, cx| root.update(cx, |root, cx| root.open_clone(window, cx)));
+    redraw(&root, cx);
+    assert_eq!(at(&root, cx), format!("input {CLONE_QUERY}"));
+    press_and_let_go(&root, cx, "escape");
+    assert!(focused(&shown(&root, cx), cx));
+
+    view_file(cx);
+    root.update(cx, |root, cx| root.do_on_screen(&from, &open, cx));
+    redraw(&root, cx);
+    root.update(cx, |root, cx| root.open_session("m1", "s2", cx));
+    redraw(&root, cx);
+    assert_eq!(panel(&root, cx), SidePanel::Plugin(plugin_at("panel", &[])));
+    assert!(!focused(&shown(&root, cx), cx), "it is another session's");
 }
 
 /// 4rtofl/Gasho.Epic#1678: Esc closes the plugin's panel just opened, and the agent goes on.

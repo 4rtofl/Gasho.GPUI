@@ -43,6 +43,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 女性名詞。複数は worktrees |
 | branch | ramo | Git のポルトガル語の表示と同じ語 |
 | folder | pasta | |
+| viewer | visualizador | |
 | trust | confiar em | trusted は「de confiança」 |
 | heading | secção | サイドバーの見出し。文章の見出し（Haiku が付けたもの）は título |
 | your own statuses | estados personalizados | |

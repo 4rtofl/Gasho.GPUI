@@ -41,6 +41,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 助数詞は「個」 |
 | branch | 分支 | |
 | folder | 資料夾 | |
+| viewer | 檢視器 | |
 | trust | 信任 | |
 | heading | 分組 | サイドバーで worktree を分けて並べる名前。「標題」にすると worktree の題に取られる |
 | your own statuses | 自訂狀態 | |

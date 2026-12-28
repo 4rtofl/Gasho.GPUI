@@ -42,6 +42,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 男性。複数も同じ形 |
 | branch | branch | 男性。複数も同じ形 |
 | folder | cartella | |
+| viewer | visualizzatore | |
 | trust | considera attendibile | 形容詞は attendibile（VS Code と同じ） |
 | heading | intestazione | |
 | your own statuses | stati personalizzati | |

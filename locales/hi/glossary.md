@@ -41,6 +41,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 男性。複数も同じ形 |
 | branch | ब्रांच | 女性 |
 | folder | फ़ोल्डर | |
+| viewer | व्यूअर | |
 | trust | भरोसा करें | 「信頼しているフォルダー」は भरोसेमंद फ़ोल्डर |
 | heading | हेडिंग | 女性 |
 | your own statuses | आपके बनाए स्टेटस | エージェントなどの状態（state）は स्थिति |

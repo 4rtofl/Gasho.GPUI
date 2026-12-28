@@ -43,6 +43,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 格変化させない。男性名詞 |
 | branch | gałąź | |
 | folder | folder | |
+| viewer | przeglądarka plików | |
 | trust | zaufaj, ufać | „zaufany folder” |
 | heading | nagłówek | |
 | your own statuses | własne statusy | |

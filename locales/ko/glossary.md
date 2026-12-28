@@ -43,6 +43,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 助詞は母音の後の形（worktree를・worktree가） |
 | branch | 브랜치 | |
 | folder | 폴더 | |
+| viewer | 뷰어 | |
 | trust | 신뢰 | |
 | clone | 복제 | コマンド（gh repo clone）は訳さない |
 | commit | 커밋 | |

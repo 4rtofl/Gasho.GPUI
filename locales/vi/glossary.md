@@ -42,6 +42,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 複数も同じ形 |
 | branch | nhánh | |
 | folder | thư mục | |
+| viewer | trình xem | |
 | trust | tin cậy | |
 | heading | đề mục | 題（title）の tiêu đề と分ける |
 | your own statuses | trạng thái tự đặt | |

@@ -43,6 +43,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 男性。複数は worktrees |
 | branch | rama | |
 | folder | carpeta | |
+| viewer | visor | |
 | trust | confiar en | trusted folder は carpeta de confianza |
 | heading | encabezado | |
 | your own statuses | tus propios estados | 選択肢の名前としては Tus propios estados |

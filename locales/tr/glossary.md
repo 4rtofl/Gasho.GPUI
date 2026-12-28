@@ -41,6 +41,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | worktree’ler、worktree’yi、worktree’de、worktree’nin |
 | branch | dal | |
 | folder | klasör | |
+| viewer | görüntüleyici | |
 | trust | güven | 与格を取る（klasöre güven） |
 | heading | başlık | |
 | your own statuses | kendi durumlarınız | |

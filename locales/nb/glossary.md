@@ -42,6 +42,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 中性。worktreet、worktreer、worktreene |
 | branch | gren | grenen、grener |
 | folder | mappe | |
+| viewer | visningsprogram | |
 | trust | stole på | 命令形は Stol på |
 | heading | overskrift | |
 | your own statuses | egne statuser | 分け方の名前。文の中では «Egne statuser» |

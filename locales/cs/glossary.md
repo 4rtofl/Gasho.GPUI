@@ -44,6 +44,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 男性、変化させない（tento worktree・5 worktree） |
 | branch | větev | |
 | folder | složka | |
+| viewer | prohlížeč souborů | |
 | trust | důvěřovat | 信頼しているフォルダーは důvěryhodná složka |
 | heading | sekce | worktree を分ける見出し。文章の見出しは nadpis |
 | your own statuses | vlastní stavy | 分け方の名前は „Vlastní stavy“ |

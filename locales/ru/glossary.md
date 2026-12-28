@@ -43,6 +43,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktrees | worktree | 複数も同じ形 |
 | branch | ветка | |
 | folder | папка | |
+| viewer | окно просмотра | |
 | trust | доверять | |
 | heading | раздел | サイドバーの見出し。その名前は название раздела（ファイル・フォルダー・端末・セッションの名前は имя） |
 | your own statuses | свои статусы | 分け方の名前としては «Свои статусы» |

@@ -43,6 +43,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | et。複数は worktrees。定形は作らず、「dette worktree」のように言う |
 | branch | branch | en。branchen・複数は branches |
 | folder | mappe | en |
+| viewer | fremviser | |
 | trust | stole på | 命令形は stol på。「信頼しているフォルダー」は betroet mappe |
 | heading | overskrift | en。複数は overskrifter |
 | your own statuses | Dine egne statusser | |

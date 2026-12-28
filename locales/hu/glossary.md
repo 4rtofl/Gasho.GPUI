@@ -43,6 +43,7 @@ SPDX-License-Identifier: MPL-2.0
 | worktree | worktree | 複数は worktree-k |
 | branch | ág | |
 | folder | mappa | |
+| viewer | megjelenítő | |
 | trust | megbízik benne、megbízhatónak jelöl | 信頼したフォルダーは megbízható mappa |
 | heading | címsor | セッションのヘッダー（fejléc）と使い分ける |
 | your own statuses | saját állapotok | |
