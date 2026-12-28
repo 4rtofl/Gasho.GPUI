@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The formats whose contents the Viewer shows. To add one: its row in [`FORMATS`], with what reads its bytes; what
-//! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`.
+//! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`. One shown as pages needs only its
+//! row, with what makes a PDF of it ([`Reads::Pages`]).
 
 use std::io::Write;
 
@@ -32,6 +33,17 @@ pub(super) enum Contents {
     Unknown,
 }
 
+/// How the bytes of a file are read.
+#[derive(Clone, Copy)]
+pub(super) enum Reads {
+    /// At once, into what the Viewer shows: of a file shown a part at a time, as the sheets of a workbook, the part of
+    /// this number, from 0.
+    Whole(fn(Vec<u8>, usize) -> Contents),
+    /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be: the
+    /// process that reads it does not know the language of the screens.
+    Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
+}
+
 pub(super) struct Format {
     /// What names it to the process that reads it.
     pub(super) id: &'static str,
@@ -40,8 +52,7 @@ pub(super) struct Format {
     /// The largest file it reads, and the id of what is said of a larger one ([`i18n::text`]).
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
-    /// Reads the bytes: of a file shown a part at a time, as the sheets of a workbook, the part of this number, from 0.
-    pub(super) read: fn(Vec<u8>, usize) -> Contents,
+    pub(super) reads: Reads,
 }
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
@@ -54,14 +65,21 @@ static FORMATS: &[Format] = &[
         },
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
-        read: archive::read,
+        reads: Reads::Whole(archive::read),
+    },
+    Format {
+        id: "pdf",
+        takes: |name| extension(name).is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Pages(Ok),
     },
     Format {
         id: "excel",
         takes: |name| has_extension(name, &["xlsx", "xls"]),
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
-        read: excel::read,
+        reads: Reads::Whole(excel::read),
     },
     Format {
         id: "text",
@@ -69,7 +87,7 @@ static FORMATS: &[Format] = &[
         // As gasho-daemon reads one for the file panel.
         max_bytes: 1024 * 1024,
         too_large: "viewer-not-shown-large",
-        read: |bytes, _| text(bytes),
+        reads: Reads::Whole(|bytes, _| text(bytes)),
     },
 ];
 
@@ -101,6 +119,11 @@ pub(super) fn is_text_name(name: &str) -> bool {
 impl Format {
     pub(super) fn of(name: &str) -> Option<&'static Format> {
         FORMATS.iter().find(|format| (format.takes)(name))
+    }
+
+    /// Whether a file it takes, all of which is `text`, is of it and no mere text: a PDF says that it is one.
+    pub(super) fn is_in(&self, text: &str) -> bool {
+        matches!(self.reads, Reads::Pages(_)) && text.contains("%PDF")
     }
 
     pub(super) fn by_id(id: &str) -> Option<&'static Format> {

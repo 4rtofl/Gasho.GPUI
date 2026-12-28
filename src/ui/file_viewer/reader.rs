@@ -5,7 +5,7 @@
 //! A file's bytes are read into its [`Contents`] by another process, this app started again for that file alone: one
 //! that a broken file crashes, holds forever or fills the memory of is ended, and the app goes on. It is given the
 //! format's name, the most memory it may hold and which part of the file is asked for, the bytes on its standard input,
-//! and answers the contents as JSON on its standard output.
+//! and answers the contents as JSON on its standard output. One that reads pages goes on: `pages.rs`.
 //!
 //! A file that another holds, as an archive does, is taken out of it the same way ([`take`]): its bytes as they are,
 //! which are not all held at once.
@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use gasho_gpui::i18n;
 
-use super::formats::{self, Contents, Format};
-use super::memory;
+use super::formats::{self, Contents, Format, Reads};
+use super::{memory, pages};
 
 /// The app's first argument when it is started to read a file, before the format's name, the memory it may hold and the
 /// part of the file.
@@ -37,11 +37,11 @@ pub(super) const WITHIN: Duration = Duration::from_secs(30);
 /// The most memory the process that reads a file may hold: 1 GiB.
 const MAX_MEMORY: usize = 1024 * 1024 * 1024;
 /// The longest answer taken.
-const MAX_ANSWER: u64 = 64 * 1024 * 1024;
+pub(super) const MAX_ANSWER: u64 = 64 * 1024 * 1024;
 /// The longest reason taken for a file not taken out.
 const MAX_REASON: u64 = 4 * 1024;
 /// How often the process is looked at.
-const LOOK: Duration = Duration::from_millis(5);
+pub(super) const LOOK: Duration = Duration::from_millis(5);
 
 /// Why a file was not read.
 #[derive(Debug, PartialEq, Eq)]
@@ -71,15 +71,20 @@ thread_local! {
     pub(super) static READER: std::cell::Cell<Option<fn() -> Command>> = const { std::cell::Cell::new(None) };
 }
 
-/// This app, started to read a file of `format`: the part `part` of it, from 0, where it is shown a part at a time.
-pub(super) fn command(format: &Format, part: usize) -> Command {
+/// What starts this app to read a file of `format`: more than once, for one read as pages. The part `part` of it, from
+/// 0, where it is shown a part at a time.
+pub(super) fn command(format: &'static Format, part: usize) -> impl Fn() -> Command + Send + 'static {
     #[cfg(test)]
-    if let Some(reader) = READER.get() {
-        let mut reader = reader();
-        reader.arg(part.to_string());
-        return reader;
+    let reader = READER.get();
+    move || {
+        #[cfg(test)]
+        if let Some(reader) = reader {
+            let mut reader = reader();
+            reader.arg(part.to_string());
+            return reader;
+        }
+        this_app(READ_FILE, format, part)
     }
-    this_app(READ_FILE, format, part)
 }
 
 /// This app, started to take out the file that a file of `format` holds as its part `part`, given `within` to do it.
@@ -251,21 +256,24 @@ pub(super) fn run_if_asked() {
     std::process::exit(ended.unwrap_or(1));
 }
 
-/// The format, the part and the bytes of the file the process was started for, which it has `within` for.
-fn asked(
-    format: Option<OsString>,
-    max_memory: Option<OsString>,
-    part: Option<OsString>,
-    within: Duration,
-) -> Option<(&'static Format, usize, Vec<u8>)> {
+/// The format of the file the process was started for, which it has `within` for, once the process is ended after that
+/// and limited in memory.
+fn begun(format: Option<OsString>, max_memory: Option<OsString>, within: Duration) -> Option<&'static Format> {
     let format = Format::by_id(format?.to_str()?)?;
     // The app ends it before that, unless the app itself is gone.
-    end_after(within + Duration::from_secs(5));
+    if ends_within(&format.reads).is_some() {
+        end_after(within + Duration::from_secs(5));
+    }
     memory::limit(max_memory?.to_str()?.parse().ok()?);
+    Some(format)
+}
+
+/// The part and the bytes of the file on the standard input.
+fn input(part: Option<OsString>) -> Option<(usize, Vec<u8>)> {
     let part = part?.to_str()?.parse().ok()?;
     let mut bytes = Vec::new();
     std::io::stdin().lock().read_to_end(&mut bytes).ok()?;
-    Some((format, part, bytes))
+    Some((part, bytes))
 }
 
 fn answer(
@@ -274,9 +282,14 @@ fn answer(
     part: Option<OsString>,
     within: Duration,
 ) -> Option<i32> {
-    let (format, part, bytes) = asked(format, max_memory, part, within)?;
+    let format = begun(format, max_memory, within)?;
+    let read = match format.reads {
+        Reads::Whole(read) => read,
+        Reads::Pages(to_pdf) => return pages::serve(to_pdf).map(|()| 0),
+    };
+    let (part, bytes) = input(part)?;
     let mut output = std::io::stdout().lock();
-    serde_json::to_writer(&mut output, &(format.read)(bytes, part)).ok()?;
+    serde_json::to_writer(&mut output, &read(bytes, part)).ok()?;
     output.flush().ok()?;
     Some(0)
 }
@@ -288,7 +301,8 @@ fn give(
     within: Option<OsString>,
 ) -> Option<i32> {
     let within = Duration::from_secs(within?.to_str()?.parse().ok()?);
-    let (format, part, bytes) = asked(format, max_memory, part, within)?;
+    let format = begun(format, max_memory, within)?;
+    let (part, bytes) = input(part)?;
     let mut output = std::io::stdout().lock();
     if let Err(why) = formats::take(format, &bytes, part, &mut output) {
         std::io::stderr().write_all(why.as_bytes()).ok()?;
@@ -296,6 +310,15 @@ fn give(
     }
     output.flush().ok()?;
     Some(0)
+}
+
+/// How long the process that reads a file may take, whatever it does: the app ends it before that, unless the app itself
+/// is gone. One that draws pages ends as the app closes the file, or is gone, and goes on until then (`pages::serve`).
+pub(super) fn ends_within(reads: &Reads) -> Option<Duration> {
+    match reads {
+        Reads::Whole(_) => Some(WITHIN + Duration::from_secs(5)),
+        Reads::Pages(_) => None,
+    }
 }
 
 /// Ends this process once `within` has passed, whatever it does.
