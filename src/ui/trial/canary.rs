@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
 use gasho_gpui::config::Config;
+use gasho_gpui::i18n;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
 use gasho_gpui::state::{MachineInfo, SessionInfo};
@@ -15,7 +16,7 @@ use gasho_gpui::usage::LimitRow;
 use gasho_gpui::worktree::grouping::Grouping;
 use gpui::{
     AnyElement, App, Context, Div, Entity, FocusHandle, InteractiveElement, IntoElement, Pixels, ScrollHandle,
-    Stateful, Window,
+    SharedString, Stateful, Window,
 };
 
 use super::super::anim::Hovered;
@@ -23,7 +24,7 @@ use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{self, Page, Settings, item_look, modal, themes};
+use super::super::settings::{self, Page, Settings, item_look, language, modal, themes};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Launcher, Live, Root, Route, SidebarState, composer, dialogs, question_bubble, rerouted as rerouted_note,
@@ -182,7 +183,9 @@ pub(in crate::ui) fn theme_card(page: &Page, cx: &Context<Root>) -> Option<Div> 
     Some(themes::card(page, cx))
 }
 
-pub(in crate::ui) const THEME_WORDS: &str = "テーマ 配色 Gasho（標準） ライト ayu Dark VS Code Dark 2026";
+pub(in crate::ui) fn theme_words() -> String {
+    themes::words()
+}
 
 /// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it
 /// ([`plugin::plugin_note`]): a theme's says where themes are picked, in place of which of two enabled is in use.
@@ -196,6 +199,25 @@ pub(in crate::ui) fn plugin_status(
     }
     let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
     status(note.as_deref())
+}
+
+/// What 「会話の文字の大きさ」 is of: what is read in the views of the plugins too (wasm-plugins).
+pub(in crate::ui) fn text_size_says() -> SharedString {
+    i18n::text("settings-text-size-description-plugins").into()
+}
+
+/// The card in 設定 › 表示 that picks the language the screens are in (display-language, 4rtofl/Gasho.Epic#1286), which is
+/// found by these words too, and its field.
+pub(in crate::ui) fn language_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
+    Some(language::language_card(page, cx))
+}
+
+pub(in crate::ui) fn language_words() -> String {
+    language::words()
+}
+
+pub(in crate::ui) fn language_field(root: &Root) -> Option<&Entity<TextInput>> {
+    language::field(root)
 }
 
 /// The sidebar's items as tiles with their icon alone, while they are picked so and it is not folded to its icons

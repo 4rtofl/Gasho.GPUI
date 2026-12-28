@@ -9,6 +9,7 @@ use crate::ui::theme::{AMBER_400, HIGHLIGHT, Shade, alpha, overlay, rgb, shadow,
 use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{self, is_attached_image};
 use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
@@ -2919,8 +2920,17 @@ pub(super) fn pretty(input: &str) -> String {
 
 /// What a result says about itself in a fold: "結果（1,234 文字）" or "エラー（…）", counting as JavaScript's `length`.
 pub(super) fn result_label(content: &str, is_error: bool) -> String {
-    let count = gasho_gpui::dashboard::grouped(content.encode_utf16().count() as u64);
-    format!("{}（{count} 文字）", if is_error { "エラー" } else { "結果" })
+    let count = [("count", content.encode_utf16().count().into())];
+    if is_error {
+        i18n::text_with("conversation-tool-error", count)
+    } else {
+        i18n::text_with("conversation-tool-result", count)
+    }
+}
+
+/// How many calls the line they are folded into stands for: "ツール 1234 回", its digits not grouped as a result's length is.
+fn calls_label(count: usize) -> String {
+    i18n::text_with("conversation-tools", [("count", i18n::plain(count))])
 }
 
 /// A labelled part of a fold: a call's input, or its result.
@@ -3024,7 +3034,7 @@ impl<'a> CallShown<'a> {
                     error: false,
                 },
                 None => FoldPart {
-                    label: "入力".into(),
+                    label: i18n::text("conversation-tool-input").into_owned(),
                     text: pretty(self.input).into(),
                     error: false,
                 },
@@ -3176,7 +3186,7 @@ fn tools_fold(
                         .debug_selector(|| "tools-count".into())
                         .flex_none()
                         .tabular_nums()
-                        .child(format!("ツール {} 回", calls.len())),
+                        .child(calls_label(calls.len())),
                 )
                 .when_some(latest.filter(|_| !open), |b, latest| {
                     b.child(
@@ -5357,9 +5367,10 @@ pub(super) mod layer_tests {
         }
     }
 
-    /// The test platform's text system, which writes down each line it is asked to lay out: what the window draws.
+    /// The test platform's text system, which writes down each line it is asked to lay out, and in which size: what the
+    /// window draws.
     #[derive(Default)]
-    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<String>>);
+    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<(String, Pixels)>>);
 
     impl Written {
         /// Whether a line of `text` was drawn cut short, with 「…」 at its end.
@@ -5367,19 +5378,29 @@ pub(super) mod layer_tests {
             let lines = self.0.lock().expect("not poisoned");
             lines
                 .iter()
-                .filter_map(|line| line.strip_suffix('…'))
+                .filter_map(|(line, _)| line.strip_suffix('…'))
                 .any(|kept| !kept.is_empty() && text.contains(kept))
         }
 
         /// Whether `text` was drawn, as a line or as lines cut where it wraps.
         pub(in crate::ui) fn drew(&self, text: &str) -> bool {
-            self.0.lock().expect("not poisoned").iter().any(|line| line == text)
+            (self.0.lock().expect("not poisoned").iter()).any(|(line, _)| line == text)
+        }
+
+        /// The sizes the line `text` was drawn in, in px.
+        #[cfg(feature = "canary")]
+        pub(in crate::ui) fn sizes(&self, text: &str) -> Vec<f32> {
+            let lines = self.0.lock().expect("not poisoned");
+            let drawn = lines.iter().filter(|(line, _)| line == text);
+            let mut sizes: Vec<f32> = drawn.map(|(_, size)| f32::from(*size)).collect();
+            sizes.dedup();
+            sizes
         }
 
         /// Whether a line with `part` in it was drawn.
         #[cfg(feature = "canary")]
         pub(in crate::ui) fn says(&self, part: &str) -> bool {
-            (self.0.lock().expect("not poisoned").iter()).any(|line| line.contains(part))
+            (self.0.lock().expect("not poisoned").iter()).any(|(line, _)| line.contains(part))
         }
 
         /// Forgets what was drawn so far.
@@ -5430,7 +5451,7 @@ pub(super) mod layer_tests {
         }
 
         fn layout_line(&self, text: &str, font_size: Pixels, runs: &[gpui::FontRun]) -> gpui::LineLayout {
-            self.0.lock().expect("not poisoned").push(text.to_owned());
+            (self.0.lock().expect("not poisoned")).push((text.to_owned(), font_size));
             gpui::NoopTextSystem.layout_line(text, font_size, runs)
         }
 
@@ -5464,12 +5485,12 @@ pub(super) mod layer_tests {
                 "the chart is drawn"
             );
             let lines = written.0.lock().expect("not poisoned").clone();
-            assert!(lines.iter().any(|line| line == "XMPL"), "the symbol: {lines:?}");
+            assert!(lines.iter().any(|(line, _)| line == "XMPL"), "the symbol: {lines:?}");
             for name in shown {
-                assert!(lines.iter().any(|line| line == name), "{name}: {lines:?}");
+                assert!(lines.iter().any(|(line, _)| line == name), "{name}: {lines:?}");
             }
             for name in ["NVIDIA Corporation", "NASDAQ"] {
-                assert!(!lines.iter().any(|line| line.contains(name)), "{name}: {lines:?}");
+                assert!(!lines.iter().any(|(line, _)| line.contains(name)), "{name}: {lines:?}");
             }
         }
     }
@@ -6050,6 +6071,7 @@ mod tests {
             ]
         );
         assert_eq!(parts(1)[1].0, "結果（1,234 文字）");
+        assert_eq!(calls_label(1234), "ツール 1234 回");
         assert_eq!(parts(2)[1], ("エラー（0 文字）".into(), "（出力なし）".into(), true));
         // An input cut short is shown as it is, and a call without its result says so.
         assert_eq!(

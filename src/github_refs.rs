@@ -12,6 +12,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use crate::digits::grouped;
 use crate::state::{
     CommandResult, GitHubRefItem, GitHubRefKey, GitHubRefKind, GitHubRefState, GitHubRefsError, GitHubRepo,
     GitHubStateReason, MachineInfo, Machines, SessionInfo,
@@ -774,19 +775,6 @@ pub fn blocks(add: u64, del: u64) -> [Block; 5] {
         };
     }
     squares
-}
-
-/// `n` with a comma every three digits (`toLocaleString`).
-fn grouped(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// The ISO 8601 time `iso` as its month, day and time of day `offset` seconds east of UTC: 「12月20日 17:22」.

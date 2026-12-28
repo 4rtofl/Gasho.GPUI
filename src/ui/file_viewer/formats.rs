@@ -5,13 +5,24 @@
 //! The formats whose contents the Viewer shows. To add one: its row in [`FORMATS`], with what reads its bytes; what
 //! they are read into, in [`Contents`]; and what draws that, in the Viewer's `Stage`.
 
+use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
+
+use super::table::Table;
+use super::{MAX_BYTES, TOO_LARGE, excel};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    /// The names of the sheets of a workbook, and the sheet asked for.
+    Sheet {
+        names: Vec<String>,
+        table: Table,
+    },
+    /// The id of why the file cannot be read ([`i18n::text`]): it has a password, or is broken.
+    Refused(String),
     /// The bytes are not of the format.
     Unknown,
 }
@@ -21,24 +32,34 @@ pub(super) struct Format {
     pub(super) id: &'static str,
     /// Whether it reads the file of this name, by its extension.
     pub(super) takes: fn(&str) -> bool,
-    /// The largest file it reads, and what is said of a larger one.
+    /// The largest file it reads, and the id of what is said of a larger one ([`i18n::text`]).
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
-    pub(super) read: fn(Vec<u8>) -> Contents,
+    /// Reads the bytes: of a file shown a part at a time, as the sheets of a workbook, the part of this number, from 0.
+    pub(super) read: fn(Vec<u8>, usize) -> Contents,
 }
 
 /// The first that takes a file's name reads the file. A text goes by any name, and is told by its bytes: it is the last.
-static FORMATS: &[Format] = &[Format {
-    id: "text",
-    takes: |_| true,
-    // As gasho-daemon reads one for the file panel.
-    max_bytes: 1024 * 1024,
-    too_large: "この形式の中身は表示できません（テキストのファイルなら、1MB まで表示できます）。",
-    read: text,
-}];
+static FORMATS: &[Format] = &[
+    Format {
+        id: "excel",
+        takes: |name| has_extension(name, &["xlsx", "xls"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: excel::read,
+    },
+    Format {
+        id: "text",
+        takes: |_| true,
+        // As gasho-daemon reads one for the file panel.
+        max_bytes: 1024 * 1024,
+        too_large: "viewer-not-shown-large",
+        read: |bytes, _| text(bytes),
+    },
+];
 
-/// What is said of a text larger than one is read.
-pub(super) const LARGE_TEXT: &str = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
+/// The id of what is said of a text larger than one is read.
+pub(super) const LARGE_TEXT: &str = "viewer-text-too-large";
 
 /// The extensions of texts, for what is said of one that is not shown.
 const TEXTS: &[&str] = &[
@@ -67,7 +88,7 @@ impl Format {
 const SNIFFED: usize = 8000;
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL at its start.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     if bytes[..bytes.len().min(SNIFFED)].contains(&0) {
         return Contents::Unknown;
     }
@@ -81,6 +102,11 @@ pub(super) fn extension(name: &str) -> Option<&str> {
         .filter(|extension| !extension.is_empty())
 }
 
+/// Whether the extension of the file `name` is one of `extensions`, whatever its case.
+fn has_extension(name: &str, extensions: &[&str]) -> bool {
+    extension(name).is_some_and(|extension| extensions.iter().any(|other| extension.eq_ignore_ascii_case(other)))
+}
+
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.
 pub(super) fn kind(name: &str) -> String {
     match extension(name) {
@@ -91,8 +117,8 @@ pub(super) fn kind(name: &str) -> String {
                 && !extension.contains(' ')
                 && extension.chars().any(char::is_alphabetic) =>
         {
-            format!("{} ファイル", extension.to_uppercase())
+            i18n::text_with("viewer-kind", [("extension", extension.to_uppercase().into())])
         }
-        _ => "ファイル".into(),
+        _ => i18n::text("viewer-kind-unknown").into_owned(),
     }
 }
