@@ -12,7 +12,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use super::super::Write;
-use super::{CHOICES, taken, unshown};
+use super::{CHOICES, label, taken, unshown};
 use crate::ui::parts::window_for_test;
 use crate::ui::tab_stops::session_tests::{at, press_and_let_go, tab_to};
 use crate::ui::test_hub::ws_hub;
@@ -82,8 +82,8 @@ fn text(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
 }
 
 /// The name in the field.
-fn named(root: &Entity<Root>, cx: &mut VisualTestContext) -> &'static str {
-    root.read_with(cx, |root, _| CHOICES[root.files.shown_encoding()].1)
+fn named(root: &Entity<Root>, cx: &mut VisualTestContext) -> String {
+    root.read_with(cx, |root, _| label(root.files.shown_encoding()).into_owned())
 }
 
 fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
@@ -95,9 +95,9 @@ fn click(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
     cx.run_until_parked();
 }
 
-/// Picks `label` in the field's list.
-fn pick(root: &Entity<Root>, cx: &mut VisualTestContext, label: &str) {
-    let at = CHOICES.iter().position(|(_, l)| *l == label).unwrap();
+/// Picks the one called `name` in the field's list.
+fn pick(root: &Entity<Root>, cx: &mut VisualTestContext, name: &str) {
+    let at = (0..CHOICES.len()).position(|choice| label(choice) == name).unwrap();
     click(root, cx, "file-encoding-field");
     click(root, cx, &format!("file-encoding-option-{at}"));
 }
@@ -258,7 +258,11 @@ fn what_is_not_told_to_be_a_text_can_be_read_in_an_encoding_picked() {
     pick(&root, cx, "UTF-16LE");
     assert_eq!(next()["encoding"], "UTF-16LE");
     let said = root.read_with(cx, |root, _| unshown(&root.files, true));
-    assert_eq!(said, Some("読み込み中…"), "not that it is no text in UTF-16LE");
+    assert_eq!(
+        said.as_deref(),
+        Some("読み込み中…"),
+        "not that it is no text in UTF-16LE"
+    );
     answer(&root, cx, json!({"text": "日本語", "encoding": "UTF-16LE"}));
     assert!(!drawn(cx, "file-unshown"));
 

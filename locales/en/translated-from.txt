@@ -10,6 +10,13 @@ conversation-tool-error 0ac8b5be b25f0a84
 conversation-tool-input c52a9d8f 36ecb4f8
 conversation-tool-result 17d7428f 9778aeb7
 conversation-tools 81bbfaa5 76201654
+files-crlf-view-only 5bb20131 db5fbc46
+files-encoding-auto 36147b7e 02862497
+files-line-too-long c327c27f 0e8838c1
+files-loading 6dc96d99 ba3bbbe1
+files-not-text-in-encoding 718b4f21 f56fae5c
+files-view-only cbf8aadb 9b4c6c85
+files-view-only-tip aa126c9e f2150cb9
 http-cut-off c5c37e45 337b7569
 http-stalled 490dd765 324f5b02
 language 9682ba3b a4fe6526

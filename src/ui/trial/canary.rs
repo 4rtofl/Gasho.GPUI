@@ -4,6 +4,7 @@
 
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
@@ -209,7 +210,7 @@ pub(in crate::ui) fn file_view_only(files: &Files) -> bool {
 }
 
 /// …why it is not shown, where another can be picked (`offered`)…
-pub(in crate::ui) fn file_unshown(files: &Files, offered: bool) -> Option<&'static str> {
+pub(in crate::ui) fn file_unshown(files: &Files, offered: bool) -> Option<Cow<'static, str>> {
     encoding::unshown(files, offered)
 }
 

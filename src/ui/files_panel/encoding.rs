@@ -6,25 +6,18 @@
 //! alone): gasho-daemon is asked to tell a text's own. One that is not UTF-8 has its name in the file's line, where
 //! another is picked for the file to be read in, and is only looked at: a save writes UTF-8.
 
-use std::{cell::Cell, collections::HashMap, rc::Rc};
+use std::{borrow::Cow, cell::Cell, collections::HashMap, rc::Rc};
 
-use gasho_gpui::state::FileContent;
-use gpui::{AnyElement, App, Context, KeyDownEvent, Window, div, prelude::*, px};
+use gasho_gpui::{i18n, state::FileContent};
+use gpui::{AnyElement, App, Context, KeyDownEvent, SharedString, Window, div, prelude::*, px};
 
 use super::super::select::{OnPick, Select, SelectOption};
 use super::super::theme::{AMBER_400, rgb};
 use super::super::{Live, Root, Screen, SidePanel, tooltip};
 use super::{FileKey, Files, TextPicks, is_previewed_image, move_kept};
 
-/// What `file.get` asks for (`encoding`), and what the field calls it.
-const CHOICES: [(&str, &str); 6] = [
-    ("auto", "自動"),
-    (UTF_8, UTF_8),
-    ("Shift_JIS", "Shift_JIS"),
-    ("EUC-JP", "EUC-JP"),
-    ("UTF-16LE", "UTF-16LE"),
-    ("UTF-16BE", "UTF-16BE"),
-];
+/// What `file.get` asks for (`encoding`).
+const CHOICES: [&str; 6] = ["auto", UTF_8, "Shift_JIS", "EUC-JP", "UTF-16LE", "UTF-16BE"];
 const AUTO: usize = 0;
 const UTF_8: &str = "UTF-8";
 
@@ -34,6 +27,15 @@ const FIELD_WIDTH: f32 = 108.;
 /// The longest line, in bytes, of a text read in UTF-16 without a byte order mark that is shown. A text in another
 /// encoding read so has no line breaks: the one line it is would hold the window up for seconds as it is laid out.
 const MAX_UTF_16_LINE: usize = 60_000;
+
+/// What the field calls the one of [`CHOICES`] at `choice`.
+fn label(choice: usize) -> Cow<'static, str> {
+    if choice == AUTO {
+        i18n::text("files-encoding-auto")
+    } else {
+        CHOICES[choice].into()
+    }
+}
 
 #[derive(Default)]
 pub(in crate::ui) struct Encodings {
@@ -57,7 +59,7 @@ impl Files {
             .file
             .as_ref()
             .and_then(|file| file.encoding.as_deref())
-            .and_then(|read| CHOICES.iter().position(|(name, _)| *name == read));
+            .and_then(|read| CHOICES.iter().position(|name| *name == read));
         let shown = if self.loading || self.error.is_some() {
             picked.or(read)
         } else {
@@ -101,12 +103,12 @@ pub(in crate::ui) fn asked(root: &Root) -> Option<String> {
         root.files.encodings.again.set(false);
     }
     let choice = root.files.picked_encoding().unwrap_or(AUTO);
-    taken(live).then(|| CHOICES[choice].0.to_owned())
+    taken(live).then(|| CHOICES[choice].to_owned())
 }
 
 /// The encoding an image of a reply is asked for in, as the panel, with the same file open, takes the answer too.
 pub(in crate::ui) fn of_reply_file(live: &Live) -> Option<String> {
-    taken(live).then(|| CHOICES[AUTO].0.to_owned())
+    taken(live).then(|| CHOICES[AUTO].to_owned())
 }
 
 /// Whether the file open is not to be read yet as its working server comes back: gasho-hub, just started, tells that it
@@ -144,7 +146,7 @@ pub(in crate::ui) fn passed_over(root: &mut Root, file: Option<&FileContent>, cx
     let read = file.and_then(|file| file.encoding.as_deref());
     let picked = root.files.picked_encoding().filter(|&choice| choice != AUTO);
     if let (Some(read), Some(picked)) = (read, picked)
-        && read != CHOICES[picked].0
+        && read != CHOICES[picked]
     {
         // An image of a reply that is the same file ([`of_reply_file`]).
         return true;
@@ -192,24 +194,22 @@ pub(in crate::ui) fn view_only(files: &Files) -> bool {
 
 /// Why the file is not shown, where its line has the field (`offered`: the working server reads in the encoding picked):
 /// nothing yet of the one picked last, while the file is read in it.
-pub(in crate::ui) fn unshown(files: &Files, offered: bool) -> Option<&'static str> {
+pub(in crate::ui) fn unshown(files: &Files, offered: bool) -> Option<Cow<'static, str>> {
     let file = files.file.as_ref()?;
     let why = if let (Some(text), Some(shown)) = (&file.text, &files.shown) {
         let unmarked =
             (file.encoding.as_deref()).is_some_and(|read| read.starts_with("UTF-16")) && !text.starts_with('\u{feff}');
         (unmarked && shown.lines().lines.iter().any(|line| line.len() > MAX_UTF_16_LINE))
-            .then_some("1 行が長すぎるので、表示しません。文字コードが違うときは、上の欄で選び直せます。")
+            .then_some("files-line-too-long")
     } else {
-        offered.then_some(
-            "テキストとして読めないので、表示しません。上の欄で文字コードを選び直すと、読めることがあります。",
-        )
+        offered.then_some("files-not-text-in-encoding")
     };
-    why.map(|why| if files.loading { "読み込み中…" } else { why })
+    why.map(|why| i18n::text(if files.loading { "files-loading" } else { why }))
 }
 
 /// What the file's line has of its encoding: the field (`offered`: the working server reads in the one picked), which
-/// stays while the working server is yet to say so again ([`awaited`]), and 「見るだけ」, alone while the file is edited.
-/// Nothing for a UTF-8 text no encoding was picked for.
+/// stays while the working server is yet to say so again ([`awaited`]), and that it is only looked at, alone while the
+/// file is edited. Nothing for a UTF-8 text no encoding was picked for.
 pub(in crate::ui) fn in_line(files: &Files, offered: bool, online: bool, cx: &Context<Root>) -> Vec<AnyElement> {
     let Some(file) = &files.file else {
         return Vec::new();
@@ -222,7 +222,9 @@ pub(in crate::ui) fn in_line(files: &Files, offered: bool, online: bool, cx: &Co
         && !is_previewed_image(&file.path))
     .then(|| {
         let stop = files.stops.stop_in(FIELD, &files.scroll, cx);
-        let options = CHOICES.iter().map(|(_, label)| SelectOption::new(*label)).collect();
+        let options = (0..CHOICES.len())
+            .map(|choice| SelectOption::new(label(choice)))
+            .collect();
         let pick = (offered && online).then(|| {
             let listener = cx.listener(|root, &choice: &usize, _, cx| root.pick_file_encoding(choice, cx));
             Rc::new(move |choice, window: &mut Window, cx: &mut App| listener(&choice, window, cx)) as OnPick
@@ -257,11 +259,9 @@ pub(in crate::ui) fn in_line(files: &Files, offered: bool, online: bool, cx: &Co
         div()
             .id("file-view-only")
             .debug_selector(|| "file-view-only".into())
-            .tooltip(tooltip::text(
-                "編集と保存ができるのは、UTF-8 で正しく読めるファイルだけです",
-            ))
+            .tooltip(tooltip::text(i18n::text("files-view-only-tip")))
             .text_color(rgb(AMBER_400))
-            .child("見るだけ")
+            .child(SharedString::from(i18n::text("files-view-only")))
             .into_any_element()
     });
     field.into_iter().chain(only).collect()

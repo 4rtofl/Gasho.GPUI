@@ -19,6 +19,7 @@ use gasho_gpui::{
         EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count,
         new_file_name_problem, parent_path, path_steps,
     },
+    i18n,
     image_view::{
         Point, Size, View, WHEEL_LINE, changed, fit_view, folder_images, is_previewed_image, movable, move_view,
         step_image, wheel_factor,
@@ -1793,9 +1794,9 @@ fn render_file(
                             .id("panel-file-crlf")
                             .debug_selector(|| "panel-file-crlf".into())
                             .tooltip(tooltip::text(if trial::file_view_only(files) {
-                                "改行が CRLF のファイルです。"
+                                i18n::text("files-crlf-view-only")
                             } else {
-                                "改行が CRLF のファイルです。保存するときも CRLF にします。"
+                                "改行が CRLF のファイルです。保存するときも CRLF にします。".into()
                             }))
                             .child("CRLF"),
                     )

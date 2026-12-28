@@ -4,6 +4,7 @@
 
 //! Gasho's side of [`super`]: none of the trial features.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use egpui::SidebarLook;
@@ -185,7 +186,7 @@ pub(in crate::ui) fn file_view_only(_: &Files) -> bool {
 }
 
 /// …what is not is not shown, for the reason every file has…
-pub(in crate::ui) fn file_unshown(_: &Files, _offered: bool) -> Option<&'static str> {
+pub(in crate::ui) fn file_unshown(_: &Files, _offered: bool) -> Option<Cow<'static, str>> {
     None
 }
 
