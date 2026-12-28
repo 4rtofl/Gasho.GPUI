@@ -3373,9 +3373,17 @@ fn a_chart_that_is_not_drawn_does_not_go_without_a_word() {
 fn a_chart_tells_its_names_and_the_values_that_its_labels_look_up() {
     let field =
         |kind: &str| format!(r#"<a:fld id="{{0}}" type="{kind}"><a:rPr sz="3200"/><a:t>[{kind}]</a:t></a:fld>"#);
-    let fields = ["SERIESNAME", "CATEGORYNAME", "VALUE", "CELLRANGE"].map(field).join("");
+    let kinds = ["SERIESNAME", "CATEGORYNAME", "VALUE", "CELLRANGE", "CELLREF"];
+    let fields = kinds.map(field).join("");
+    let cells = [("1", "減"), ("0", "計")].map(|(id, said)| {
+        format!("<c15:dlblFTEntry><c15:txfldGUID>{{{id}}}</c15:txfldGUID><c15:f>D</c15:f><c15:dlblFieldTableCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>{said}</c:v></c:pt></c15:dlblFieldTableCache></c15:dlblFTEntry>")
+    });
+    let cell = format!(
+        r#"<c:extLst><c:ext uri="{{1}}" xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart"><c15:dlblFieldTable>{}</c15:dlblFieldTable></c:ext></c:extLst>"#,
+        cells.concat()
+    );
     let label = format!(
-        r#"<c:dLbls><c:dLbl><c:idx val="1"/><c:tx><c:rich><a:bodyPr/><a:p>{fields}</a:p></c:rich></c:tx><c:showVal val="1"/></c:dLbl><c:showVal val="0"/></c:dLbls><c:cat>"#
+        r#"<c:dLbls><c:dLbl><c:idx val="1"/><c:tx><c:rich><a:bodyPr/><a:p>{fields}</a:p></c:rich></c:tx><c:showVal val="1"/>{cell}</c:dLbl><c:showVal val="0"/></c:dLbls><c:cat>"#
     );
     let range = r#"<c:extLst><c:ext uri="{0}" xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart"><c15:datalabelsRange><c15:f>C</c15:f><c15:dlblRangeCache><c:ptCount val="3"/><c:pt idx="1"><c:v>増</c:v></c:pt></c15:dlblRangeCache></c15:datalabelsRange></c:ext></c:extLst></c:ser>"#;
     let named = r#"<c:order val="0"/><c:tx><c:v>売上</c:v></c:tx>"#;
@@ -3388,8 +3396,131 @@ fn a_chart_tells_its_names_and_the_values_that_its_labels_look_up() {
         "<c:barChart>{series}{on}</c:barChart>{}",
         axes(1, 2)
     )));
-    assert!(drawn.contains("<a:t>売上大阪25増</a:t>"), "{drawn}");
+    assert!(drawn.contains("<a:t>売上大阪25増計</a:t>"), "{drawn}");
     assert!(drawn.contains(r#"sz="3200""#), "{drawn}");
+}
+
+#[test]
+fn what_was_placed_by_hand_in_a_chart_is_there() {
+    let points = |at: [f64; 2]| at.map(|its| (its * 12_700.).round());
+    let layout = |sides: &[(&str, f64)], more: &str| {
+        let sides = sides.iter().map(|(name, side)| format!(r#"<c:{name} val="{side}"/>"#));
+        let modes = r#"<c:xMode val="edge"/><c:yMode val="edge"/>"#;
+        let sides: String = sides.collect();
+        format!("<c:layout><c:manualLayout>{more}{modes}{sides}</c:manualLayout></c:layout>")
+    };
+    // Where the shape is that has `what` in it, and how large.
+    let place = |drawn: &str, what: &str| {
+        let shape = drawn.split("<p:sp>").find(|its| its.contains(what)).unwrap();
+        let side = |from: &str| between(shape, from, "\"").parse::<f64>().unwrap();
+        [
+            [side("<a:off x=\""), side("\" y=\"")],
+            [side("<a:ext cx=\""), side("\" cy=\"")],
+        ]
+    };
+    let paint = r#"<c:spPr><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></c:spPr>"#;
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let title = |said: &str, its: &str| {
+        format!(
+            "<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>{said}</a:t></a:r></a:p></c:rich></c:tx>{its}</c:title>"
+        )
+    };
+    let bars = |layout: &str, more: &str| {
+        let axes = axes(1, 2).replace("<c:majorGridlines/>", &format!("<c:majorGridlines/>{more}"));
+        let series = series(0, [1, 2, 3]);
+        rewritten(&with_chart(&format!(
+            "{layout}<c:barChart>{series}{on}</c:barChart>{axes}{paint}"
+        )))
+    };
+    let sides = [("x", 0.25), ("y", 0.2), ("w", 0.5), ("h", 0.6)];
+    let inner = r#"<c:layoutTarget val="inner"/>"#;
+
+    // That of the values alone: what is told along them is beside it.
+    let of_axis = title("千円", &layout(&[("x", 0.05), ("y", 0.1)], ""));
+    let drawn = bars(&layout(&sides, inner), &of_axis);
+    let whole = [points([240., 108.]), points([480., 324.])];
+    assert_eq!(place(&drawn, "00FF00"), whole);
+    assert_eq!(place(&drawn, "東京")[0], points([240., 437.]));
+    let [from, size] = place(&drawn, "<a:t>1</a:t>");
+    assert!((from[0] + size[0] - 235. * 12_700.).abs() < 3., "{from:?} {size:?}");
+    assert_eq!(place(&drawn, "千円")[0], points([48., 54.]));
+    // That of what is told along them too.
+    let [from, size] = place(&bars(&layout(&sides, ""), ""), "00FF00");
+    let [left, top] = from;
+    let [right, bottom] = [left + size[0], top + size[1]];
+    assert!(
+        left > whole[0][0] && bottom < points([0., 432.])[1],
+        "{from:?} {size:?}"
+    );
+    assert!(
+        (right - 720. * 12_700.).abs() < 3. && top == whole[0][1],
+        "{from:?} {size:?}"
+    );
+
+    let pie = format!(
+        "{}<c:pieChart>{}</c:pieChart>",
+        layout(&sides, inner),
+        series(0, [2, 1, 1])
+    );
+    let deck = changed(&with_chart(&pie), |package| {
+        let chart = "/ppt/charts/chart1.xml";
+        let title = title("売上", &layout(&[("x", 0.1), ("y", 0.5)], ""));
+        put(package, chart, r#"<c:autoTitleDeleted val="1"/>"#, &title);
+        let sides = [("x", 0.5), ("y", 0.25), ("w", 0.25), ("h", 0.5)];
+        let legend = format!("<c:legend>{}</c:legend><c:plotVisOnly", layout(&sides, ""));
+        put(package, chart, "<c:plotVisOnly", &legend);
+    });
+    let drawn = rewritten(&deck);
+    assert_eq!(place(&drawn, "<a:arcTo"), [points([318., 108.]), points([324., 324.])]);
+    assert_eq!(place(&drawn, "売上")[0], points([96., 270.]));
+    for (at, name) in ["東京", "大阪", "名古屋"].into_iter().enumerate() {
+        let [from, size] = place(&drawn, name);
+        assert_eq!(
+            (from, size[1]),
+            (points([505., 135. + 90. * at as f64]), points([90., 0.])[0])
+        );
+    }
+}
+
+#[test]
+fn a_long_name_in_a_legend_is_in_more_rows_and_is_not_smaller() {
+    let name = "東".repeat(60);
+    let pie = format!(
+        "<c:pieChart>{}</c:pieChart>",
+        series(0, [2, 1, 1]).replace("東京", &name)
+    );
+    for side in ["r", "b"] {
+        let deck = changed(&with_chart(&pie), |package| {
+            let legend = format!(r#"<c:legend><c:legendPos val="{side}"/></c:legend><c:plotVisOnly"#);
+            put(package, "/ppt/charts/chart1.xml", "<c:plotVisOnly", &legend);
+        });
+        let drawn = rewritten(&deck);
+        let shape = drawn.split("<p:sp>").find(|its| its.contains("東東")).unwrap();
+        let said: Vec<&str> = shape
+            .split("<a:t>")
+            .skip(1)
+            .map(|its| its.split_once('<').unwrap().0)
+            .collect();
+        assert_eq!(said.concat(), name);
+        assert_eq!(said.len(), if side == "r" { 2 } else { 1 });
+        assert!(shape.contains(r#"sz="1000""#), "{shape}");
+    }
+}
+
+#[test]
+fn the_labels_of_thin_slices_are_not_over_one_another() {
+    let labels = r#"<c:dLbls><c:showCatName val="1"/></c:dLbls><c:cat>"#;
+    let series = series(0, [96, 2, 2])
+        .replace("<c:cat>", labels)
+        .replace("大阪", "大阪府大阪市");
+    let drawn = rewritten(&with_chart(&format!("<c:pieChart>{series}</c:pieChart>")));
+    let place = |name: &str| -> [f64; 2] {
+        let shape = drawn.split("<p:sp>").find(|its| its.contains(name)).unwrap();
+        ["\" y=\"", "\" cy=\""].map(|its| between(shape, its, "\"").parse::<f64>().unwrap())
+    };
+    let [[one, high], [other, _]] = ["大阪", "名古屋"].map(place);
+    // The one that is higher than the other is over that.
+    assert!(high > 100_000. && other + high <= one + 3., "{one} {other} {high}");
 }
 
 #[test]
