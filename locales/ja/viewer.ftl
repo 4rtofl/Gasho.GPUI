@@ -59,3 +59,14 @@ viewer-sound-device-busy = 音を出す機器を、ほかのアプリが使っ�
 viewer-sound-device-failed = 音を出す機器を使えませんでした（{ $error }）。
 # On Linux.
 viewer-sound-no-library = 音を出すためのライブラリ（libasound.so.2）が、この端末にありません。
+
+## Of an Excel file, and the table of a sheet of it
+
+viewer-excel-locked = パスワードなどで保護されているので、開けません。
+viewer-excel-broken = ファイルを開けませんでした。壊れているか、Excel のファイルではありません。
+viewer-excel-too-wide = 使っているセルの範囲が広すぎるので、表示できません。「別のアプリで開く」で、Excel などで開いてください。
+viewer-sheet-empty = このシートには、表示できるセルがありません。
+viewer-sheet-not-read = このシートは読めませんでした。「別のアプリで開く」で開いてください。
+viewer-sheet-timed-out = このシートは、30 秒たっても読み終わらないので、読むのを止めました。「別のアプリで開く」で開いてください。
+# Under a table too large to show whole. { $count }: the rows shown, from the first.
+viewer-table-cut = 大きいので、{ $count } 行めまで表示しています。
