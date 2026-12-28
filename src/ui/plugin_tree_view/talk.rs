@@ -337,6 +337,12 @@ impl Talk {
         (sent, self.said.as_ref().map(|(words, _)| words.clone()))
     }
 
+    /// How high all of it is, as far as its rows were measured.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::ui) fn height_for_test(&self) -> f32 {
+        Scrolled(self.list.clone()).height()
+    }
+
     /// Lays its rows out for the session at `status`, with `waiting` messages waiting for it, at `now`; `offline`: the name
     /// of its working server while that is.
     fn lay(&mut self, status: SessionStatus, waiting: u32, offline: Option<SharedString>, now: f64) {

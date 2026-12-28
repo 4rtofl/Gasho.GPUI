@@ -465,7 +465,7 @@ impl Root {
         config::save(path, &saved).map_err(|e| e.to_string())
     }
 
-    fn set_text_size(&mut self, size: u16, cx: &mut Context<Self>) {
+    pub(super) fn set_text_size(&mut self, size: u16, cx: &mut Context<Self>) {
         if self.task.is_some() || self.chat_text_size == size {
             return;
         }
