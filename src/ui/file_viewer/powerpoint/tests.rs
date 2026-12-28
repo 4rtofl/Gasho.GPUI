@@ -3549,6 +3549,25 @@ fn the_names_in_a_legend_are_in_one_row_where_there_is_room_for_that() {
     assert!(first == second && second == third, "{first} {second} {third}");
 }
 
+// Capitals are wider than the other letters are.
+#[test]
+fn a_name_in_capitals_in_a_legend_is_not_over_the_next_one() {
+    let names = [("東京", "NORTH AMERICA"), ("大阪", "LATIN AMERICA")].into_iter();
+    let series = names.fold(series(0, [2, 1, 1]), |series, (from, to)| series.replace(from, to));
+    let deck = changed(&with_chart(&format!("<c:pieChart>{series}</c:pieChart>")), |package| {
+        let legend = r#"<c:legend><c:legendPos val="b"/></c:legend><c:plotVisOnly"#;
+        put(package, "/ppt/charts/chart1.xml", "<c:plotVisOnly", legend);
+        put(package, "/ppt/theme/theme1.xml", "Calibri", "Arial");
+    });
+    let drawn = rewritten(&deck);
+    let left = |name: &str| {
+        let shape = drawn.split("<p:sp>").find(|its| its.contains(name)).unwrap();
+        between(shape, "<a:off x=\"", "\"").parse::<f64>().unwrap() / 12_700.
+    };
+    // In Arial the first of them is 84 long, and what is before the second one begins 9 before that.
+    assert!(left("LATIN AMERICA") - left("NORTH AMERICA") > 93., "{drawn}");
+}
+
 #[test]
 fn a_legend_has_the_series_in_the_order_that_they_are_seen_in() {
     let all: String = (0..3).map(|number| series(number, [1, 2, 3])).collect();
@@ -3895,6 +3914,32 @@ fn a_name_under_a_chart_has_the_place_of_no_more_rows_than_it_is_in() {
     assert_eq!([2, 28, 40].map(high), ["165100", "165100", "330200"]);
 }
 
+// Those of Calibri are narrower than most, and those of Verdana wider.
+#[test]
+fn the_names_under_a_chart_are_as_large_as_the_letters_of_their_font_let_them_be() {
+    let size = |of_theme: &str, own: &str| -> String {
+        let looks = format!(
+            r#"<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="7000">{own}</a:defRPr></a:pPr></a:p></c:txPr><c:crossAx val="2"/>"#
+        );
+        let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+        let bars = format!(
+            "<c:barChart>{}{on}</c:barChart>{}",
+            series(0, [1, 2, 3]).replace("東京", "Kategorie 1"),
+            axes(1, 2).replace(r#"<c:crossAx val="2"/>"#, &looks)
+        );
+        let deck = changed(&with_chart(&bars), |package| {
+            put(package, "/ppt/theme/theme1.xml", "Calibri", of_theme);
+        });
+        let drawn = rewritten(&deck);
+        let shape = drawn.split("<p:sp>").find(|its| its.contains("Kategorie")).unwrap();
+        between(shape, " sz=\"", "\"").to_owned()
+    };
+    assert_eq!(size("Calibri", ""), "7000");
+    assert_eq!(size("Verdana", ""), "6300");
+    assert_eq!(size("Verdana", r#"<a:latin typeface="+mn-lt"/>"#), "6300");
+    assert_eq!(size("Verdana", r#"<a:latin typeface="Calibri"/>"#), "7000");
+}
+
 // 「'24」 is not as long as three figures are.
 #[test]
 fn years_under_a_chart_are_level_where_they_have_a_place() {
@@ -4007,7 +4052,7 @@ fn a_text_of_a_chart_is_in_its_box_and_in_the_lines_that_a_break_makes() {
         assert_eq!(drawn.matches(color).count(), count, "{color}");
     }
     // That of the title is around it, and not as wide as the chart.
-    let [beside, away] = colors(deck, 1, [(451, 24), (430, 24)]);
+    let [beside, away] = colors(deck, 1, [(452, 24), (430, 24)]);
     assert!(
         is_near(beside, [0, 255, 0]) && is_near(away, [255; 3]),
         "{beside:?} {away:?}"
