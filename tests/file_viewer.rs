@@ -55,7 +55,7 @@ fn answers_where_the_values_of_a_json_and_of_each_line_of_a_jsonl_are() {
         (
             "json",
             "[1",
-            r#"{"onlyText":{"text":"[1","why":"JSON の文法が間違っています（1 行目）。テキストで表示しています。"}}"#,
+            r#"{"onlyText":{"text":"[1","why":{"jsonBroken":{"line":1}}}}"#,
         ),
     ] {
         let read = read(&[format, GIB], text.as_bytes());

@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gasho_gpui::hub::STAGED;
+use gasho_gpui::i18n;
 use gpui::App;
 
 use super::super::default_download_dir;
@@ -285,7 +286,8 @@ pub(super) fn keep_in<E: ToString>(
     name: &str,
     save: impl FnOnce(&Path) -> Result<u64, E>,
 ) -> Result<PathBuf, String> {
-    let folder = new_folder(temp).map_err(|e| format!("保存するフォルダーを作れませんでした: {e}"))?;
+    let folder =
+        new_folder(temp).map_err(|e| i18n::text_with("viewer-folder-not-made", [("error", e.to_string().into())]))?;
     let file = folder.join(local_name(name));
     if let Err(error) = save(&file) {
         let _ = std::fs::remove_dir_all(&folder);
