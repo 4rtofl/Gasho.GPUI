@@ -1098,7 +1098,7 @@ fn a_text_without_a_fill_is_not_black() {
 fn a_text_with_a_line_around_it_is_seen_on_a_slide_of_its_own_color() {
     let drawn = |line: &str, fill: &str| {
         drawn_with(&format!(
-            r#"<a:p><a:r><a:rPr sz="20000"><a:ln w="50800">{line}</a:ln><a:solidFill><a:srgbClr val="{fill}"/></a:solidFill></a:rPr><a:t>日</a:t></a:r></a:p>"#
+            r#"<a:p><a:r><a:rPr sz="20000"><a:ln w="50800">{line}</a:ln><a:solidFill>{fill}</a:solidFill></a:rPr><a:t>日</a:t></a:r></a:p>"#
         ))
     };
     let count = |pixels: &[[u8; 4]], its: [u8; 3]| {
@@ -1106,11 +1106,15 @@ fn a_text_with_a_line_around_it_is_seen_on_a_slide_of_its_own_color() {
         pixels.iter().filter(is_it).count()
     };
     let red = r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#;
-    assert!(count(&drawn(red, "FFFFFF"), [255, 0, 0]) > 300);
+    let [white, blue] = ["FFFFFF", "0000FF"].map(|its| format!(r#"<a:srgbClr val="{its}"/>"#));
+    assert!(count(&drawn(red, &white), [255, 0, 0]) > 300);
     // It is no more than around the text.
-    let both = drawn(red, "0000FF");
+    let both = drawn(red, &blue);
     assert!(count(&both, [0, 0, 255]) > 3_000 && count(&both, [255, 0, 0]) > 300);
-    assert_eq!(count(&drawn("<a:noFill/>", "FFFFFF"), [255; 3]), 960 * 540);
+    assert_eq!(count(&drawn("<a:noFill/>", &white), [255; 3]), 960 * 540);
+    // It would be seen through one that is not whole.
+    let faint = r#"<a:srgbClr val="FFFFFF"><a:alpha val="50000"/></a:srgbClr>"#;
+    assert_eq!(count(&drawn(red, faint), [255; 3]), 960 * 540);
 }
 
 #[test]
@@ -3505,6 +3509,106 @@ fn the_long_names_beside_a_chart_do_not_lie_over_one_another() {
         (wide..wide * 1.01).contains(&widest) && (600. ..800.).contains(&size),
         "{size}"
     );
+}
+
+/// What is between `from` and `to` in `text`, where they are first.
+fn between<'a>(text: &'a str, from: &str, to: &str) -> &'a str {
+    text.split_once(from).unwrap().1.split_once(to).unwrap().0
+}
+
+#[test]
+fn the_names_under_a_chart_go_the_way_that_they_are_told_and_are_not_over_one_another() {
+    let named = |name: &str, turned: &str| {
+        let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+        let told = format!(r#"<c:txPr><a:bodyPr rot="{turned}"/><a:p/></c:txPr><c:crossAx val="2"/>"#);
+        let bars = format!(
+            "<c:barChart>{}{on}</c:barChart>{}",
+            series(0, [1, 2, 3]).replace("東京", name),
+            axes(1, 2).replace(r#"<c:crossAx val="2"/>"#, &told)
+        );
+        let drawn = rewritten(&with_chart(&bars));
+        let shape = drawn.split("<p:sp>").find(|its| its.contains("<a:t>東")).unwrap();
+        [["<a:xfrm rot=\"", "\""], ["<a:t>", "</a:t>"]].map(|[from, to]| between(shape, from, to).to_owned())
+    };
+    for (turned, its) in [
+        ("-5400000", "16200000"),
+        ("5400000", "5400000"),
+        ("-2700000", "18900000"),
+    ] {
+        assert_eq!(named("東京", turned), [its, "東京"]);
+    }
+    // In one row, as those beside it are as near as that is high.
+    let [_, said] = named(&"東".repeat(200), "-2700000");
+    assert!(
+        said.ends_with('…') && (20..60).contains(&said.chars().count()),
+        "{said}"
+    );
+    // One that may go either way is level where all of its rows have a place.
+    let long = "東".repeat(120);
+    assert_eq!(named(&long, "0"), ["0", &long]);
+}
+
+#[test]
+fn a_label_that_was_moved_by_hand_is_where_it_was_put() {
+    let labels = |by: [f64; 2], more: &str| {
+        let [x, y] = by;
+        format!(
+            r#"<c:dLbls><c:dLbl><c:idx val="0"/><c:layout><c:manualLayout><c:x val="{x}"/><c:y val="{y}"/></c:manualLayout></c:layout><c:showSerName val="1"/></c:dLbl><c:showVal val="0"/>{more}</c:dLbls><c:cat>"#
+        )
+    };
+    let named = r#"<c:order val="0"/><c:tx><c:v>売上</c:v></c:tx>"#;
+    let series = series(0, [2, 1, 1]).replace(r#"<c:order val="0"/>"#, named);
+    let place = |drawn: &str| {
+        let shape = drawn.split("<p:sp>").find(|its| its.contains("売上")).unwrap();
+        let off = between(shape, "<a:off ", "/>");
+        ["x=\"", "y=\""].map(|its| between(off, its, "\"").parse::<f64>().unwrap() / 12_700.)
+    };
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let bars = |by: [f64; 2]| {
+        let series = series.replace("<c:cat>", &labels(by, ""));
+        place(&rewritten(&with_chart(&format!(
+            "<c:barChart>{series}{on}</c:barChart>{}",
+            axes(1, 2)
+        ))))
+    };
+    let (is, was) = (bars([0.1, 0.2]), bars([0.; 2]));
+    assert!(
+        (is[0] - was[0] - 96.).abs() < 0.01 && (is[1] - was[1] - 108.).abs() < 0.01,
+        "{is:?} {was:?}"
+    );
+
+    // From the edge of its slice, with a line from there if the chart has those.
+    let pie = |more: &str| {
+        let series = series.replace("<c:cat>", &labels([0.2, 0.], more));
+        rewritten(&with_chart(&format!("<c:pieChart>{series}</c:pieChart>")))
+    };
+    let drawn = pie(r#"<c:showLeaderLines val="1"/>"#);
+    assert!((920. ..930.).contains(&place(&drawn)[0]), "{:?}", place(&drawn));
+    assert_eq!(forms(&drawn).count(), 4);
+    assert_eq!(forms(&pie("")).count(), 3);
+}
+
+#[test]
+fn what_a_label_of_a_slice_tells_is_in_the_rows_that_powerpoint_has_it_in() {
+    let said = |name: &str, own: &str, all: &str| -> Vec<String> {
+        let told = r#"<c:showCatName val="1"/><c:showPercent val="1"/>"#;
+        let labels = format!(
+            r#"<c:dLbls><c:dLbl><c:idx val="0"/>{own}{told}</c:dLbl><c:dLbl><c:idx val="1"/><c:delete val="1"/></c:dLbl><c:dLbl><c:idx val="2"/><c:delete val="1"/></c:dLbl>{all}{told}</c:dLbls><c:cat>"#
+        );
+        let series = series(0, [2, 1, 1]).replace("<c:cat>", &labels).replace("東京", name);
+        let drawn = rewritten(&with_chart(&format!("<c:pieChart>{series}</c:pieChart>")));
+        let said = drawn.split("<a:t>").skip(1);
+        let said = said.map(|its| its.split_once('<').unwrap().0.to_owned());
+        said.filter(|its| its.contains('東') || its.contains('%')).collect()
+    };
+    assert_eq!(said("東京", "", ""), ["東京", "50%"]);
+    let between = |its: &str| format!("<c:separator>{its}</c:separator>");
+    assert_eq!(said("東京", "", &between("; ")), ["東京; 50%"]);
+    assert_eq!(said("東京", &between(" / "), &between("; ")), ["東京 / 50%"]);
+    assert_eq!(said("東京", r#"<c:showVal val="1"/>"#, ""), ["東京, 2, 50%"]);
+    // One as long as this would be over the slices beside its own.
+    let rows = said(&"東".repeat(60), "", "");
+    assert!(rows.len() == 4 && rows[..3].concat() == "東".repeat(60), "{rows:?}");
 }
 
 #[test]
