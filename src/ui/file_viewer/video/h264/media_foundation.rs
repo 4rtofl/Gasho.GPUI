@@ -90,6 +90,8 @@ pub(super) struct Hardware {
     layout: Layout,
     /// The next sample is the first, or does not go on from the last: what tells how they are coded goes before it.
     fresh: bool,
+    /// The last sample was not given to it: it would show nothing before a picture that needs no other.
+    lost: bool,
 }
 
 /// How a picture is laid out in what comes out: a line of the lumas takes `stride` bytes, and there are `lines` of them
@@ -135,30 +137,26 @@ impl Hardware {
             transform,
             layout,
             fresh: true,
+            lost: false,
         })
     }
 
-    /// `sample` as Media Foundation takes one: a mark before each unit, in place of its length.
-    fn marked(&mut self, sample: &Sample) -> Option<Vec<u8>> {
+    /// The `units` of a sample as Media Foundation takes them: a mark before each, in place of its length.
+    fn marked(&mut self, units: &[&[u8]]) -> Vec<u8> {
         const MARK: [u8; 4] = [0, 0, 0, 1];
-        let mut marked = Vec::with_capacity(sample.data.len() + 256);
+        let mut marked = Vec::new();
         if self.fresh {
             for set in &self.config.sets {
                 marked.extend_from_slice(&MARK);
                 marked.extend_from_slice(set);
             }
         }
-        let mut rest = &sample.data[..];
-        while !rest.is_empty() {
-            let (length, after) = rest.split_at_checked(self.config.length)?;
-            let length = length.iter().fold(0, |length, &byte| (length << 8) | usize::from(byte));
-            let (unit, after) = after.split_at_checked(length)?;
+        for unit in units {
             marked.extend_from_slice(&MARK);
             marked.extend_from_slice(unit);
-            rest = after;
         }
         self.fresh = false;
-        Some(marked)
+        marked
     }
 
     fn give(&mut self, at: f64, data: &[u8], decoded: &mut Vec<Decoded>) -> Result<()> {
@@ -224,6 +222,39 @@ impl Hardware {
             .iter()
             .try_for_each(|&message| unsafe { self.transform.ProcessMessage(message, 0) })
     }
+}
+
+/// The units of `data`, each of which has its length before it in `length` bytes.
+fn units(mut data: &[u8], length: usize) -> Option<Vec<&[u8]>> {
+    let mut units = Vec::new();
+    while !data.is_empty() {
+        let (size, after) = data.split_at_checked(length)?;
+        let size = size.iter().fold(0, |size, &byte| (size << 8) | usize::from(byte));
+        let (unit, after) = after.split_at_checked(size)?;
+        units.push(unit);
+        data = after;
+    }
+    Some(units)
+}
+
+/// Whether `unit` is a slice made from other pictures (P or B), as those of x264's `intra-refresh` are even where the
+/// picture is told to need no other.
+fn needs_others(unit: &[u8]) -> bool {
+    let Some((1, slice)) = unit.split_first().map(|(head, slice)| (head & 0b1_1111, slice)) else {
+        return false;
+    };
+    let mut bits = (0..8).fold(0, |bits, i| (bits << 8) | u64::from(slice.get(i).copied().unwrap_or(0)));
+    // Where it is in the picture, then its type: each as many zeros as there are bits after its first 1.
+    let mut number = || {
+        let zeros = bits.leading_zeros().min(31);
+        bits <<= zeros;
+        let number = bits >> (63 - zeros);
+        bits <<= zeros + 1;
+        number.saturating_sub(1)
+    };
+    number();
+    // I and SI need none.
+    !matches!(number() % 5, 2 | 4)
 }
 
 impl Layout {
@@ -313,7 +344,13 @@ impl Layout {
 
 impl Decoder for Hardware {
     fn decode(&mut self, sample: &Sample, decoded: &mut Vec<Decoded>) -> std::result::Result<(), Reason> {
-        let data = self.marked(sample).ok_or(BROKEN)?;
+        let units = units(&sample.data, self.config.length).ok_or(BROKEN)?;
+        // Once: it is given all the same as it comes again, after the first or where there is none.
+        self.lost = self.fresh && sample.key && !self.lost && units.iter().any(|unit| needs_others(unit));
+        if self.lost {
+            return Ok(());
+        }
+        let data = self.marked(&units);
         self.give(sample.at, &data, decoded).map_err(|_| BROKEN.into())
     }
 
@@ -325,7 +362,12 @@ impl Decoder for Hardware {
 
     fn reset(&mut self) -> std::result::Result<(), Reason> {
         self.fresh = true;
+        self.lost = false;
         self.tell(&[MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_START_OF_STREAM])
             .map_err(|_| BROKEN.into())
+    }
+
+    fn lost(&self) -> bool {
+        self.lost
     }
 }
