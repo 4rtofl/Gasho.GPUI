@@ -102,7 +102,7 @@ impl PanelView {
         if self.of.as_ref().is_some_and(|(read_path, _)| read_path != path) {
             self.tree = None;
         }
-        self.read = match (format.read)(text.as_bytes().to_vec()) {
+        self.read = match (format.read)(text.as_bytes().to_vec(), 0) {
             Contents::Json(document) => {
                 let tree = Tree::new(document);
                 let pane = match self.tree.take() {

@@ -8,7 +8,8 @@
 use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
-use super::json;
+use super::table::Table;
+use super::{MAX_BYTES, TOO_LARGE, excel, json};
 
 /// The largest text shown as one, as gasho-daemon reads one for the file panel.
 pub(super) const MAX_TEXT: usize = 1024 * 1024;
@@ -25,6 +26,11 @@ pub(super) enum Contents {
     },
     /// A JSON, or a JSON on each line, to be drawn as a tree.
     Json(json::Document),
+    /// The names of the sheets of a workbook, and the sheet asked for.
+    Sheet {
+        names: Vec<String>,
+        table: Table,
+    },
     /// Why the file cannot be read: it has a password, or is broken.
     Refused(Why),
     /// The bytes are not of the format.
@@ -33,9 +39,11 @@ pub(super) enum Contents {
 
 /// Why a file is not shown as its format has it. The window puts it in words: the process that reads the file does not
 /// know the language picked in the settings.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Why {
+    /// The id of what is said ([`i18n::text`]), of a file that has a password or is broken.
+    Id(String),
     /// It breaks the grammar of JSON at this line, and is shown as a text.
     BrokenJson { line: usize },
     /// As [`Why::BrokenJson`], and too large to be shown as a text.
@@ -44,10 +52,17 @@ pub(super) enum Why {
     TooManyValues,
 }
 
+impl From<&str> for Why {
+    fn from(id: &str) -> Self {
+        Why::Id(id.to_owned())
+    }
+}
+
 impl Why {
-    pub(super) fn said(self) -> String {
-        let at = |id: &str, line: usize| i18n::text_with(id, [("line", i18n::plain(line))]);
+    pub(super) fn said(&self) -> String {
+        let at = |id: &str, line: &usize| i18n::text_with(id, [("line", i18n::plain(*line))]);
         match self {
+            Why::Id(id) => i18n::text(id).into_owned(),
             Why::BrokenJson { line } => at("viewer-json-broken", line),
             Why::BrokenLargeJson { line } => at("viewer-json-broken-large", line),
             Why::TooManyValues => i18n::text("viewer-json-too-many").into_owned(),
@@ -63,7 +78,8 @@ pub(super) struct Format {
     /// The largest file it reads, and the id of what is said of a larger one ([`i18n::text`]).
     pub(super) max_bytes: u64,
     pub(super) too_large: &'static str,
-    pub(super) read: fn(Vec<u8>) -> Contents,
+    /// Reads the bytes: of a file shown a part at a time, as the sheets of a workbook, the part of this number, from 0.
+    pub(super) read: fn(Vec<u8>, usize) -> Contents,
 }
 
 /// The largest JSON: what it is read into is within the answer taken from the process that reads it (`reader.rs`).
@@ -78,21 +94,28 @@ static FORMATS: &[Format] = &[
         takes: |name| has_extension(name, &["json"]),
         max_bytes: MAX_JSON,
         too_large: JSON_TOO_LARGE,
-        read: json::read,
+        read: |bytes, _| json::read(bytes),
     },
     Format {
         id: "jsonl",
         takes: |name| has_extension(name, &["jsonl", "ndjson"]),
         max_bytes: MAX_JSON,
         too_large: JSON_TOO_LARGE,
-        read: json::read_lines,
+        read: |bytes, _| json::read_lines(bytes),
+    },
+    Format {
+        id: "excel",
+        takes: |name| has_extension(name, &["xlsx", "xls"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: excel::read,
     },
     Format {
         id: "text",
         takes: |_| true,
         max_bytes: MAX_TEXT as u64,
         too_large: "viewer-not-shown-large",
-        read: text,
+        read: |bytes, _| text(bytes),
     },
 ];
 
@@ -131,7 +154,7 @@ pub(super) fn has_nul_at_start(bytes: &[u8]) -> bool {
 }
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL at its start.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     if has_nul_at_start(&bytes) {
         return Contents::Unknown;
     }
