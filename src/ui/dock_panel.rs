@@ -494,11 +494,17 @@ impl Heading {
     /// The heading atop the panel beside the conversation, as gasho-web's `SidePanel`'s `header` when `docked`: the
     /// title over what is said under it, the buttons, and × closing the panel.
     pub(super) fn beside(self, cx: &Context<Root>) -> AnyElement {
-        self.beside_closing(cx.listener(|this, _, _, cx| this.close_panel(cx)))
+        // Beside the session, it is under the row of the tabs where the window has its buttons at its top right.
+        self.beside_closing(false, cx.listener(|this, _, _, cx| this.close_panel(cx)))
     }
 
-    /// As [`Self::beside`], × doing `close`.
-    pub(super) fn beside_closing(self, close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> AnyElement {
+    /// As [`Self::beside`], × doing `close`. `at_top`: it lies at the window's top right, and ends where the window's
+    /// buttons begin ([`super::window_controls`]).
+    pub(super) fn beside_closing(
+        self,
+        at_top: bool,
+        close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
         const CLOSE: &str = "閉じる（Esc）";
         div()
             .debug_selector(|| "panel-heading".into())
@@ -507,8 +513,7 @@ impl Heading {
             .items_start()
             .gap_2()
             .px_4()
-            // At the window's top right, it ends where the window's buttons begin.
-            .when(super::window_controls::shown(), |b| {
+            .when(at_top && super::window_controls::shown(), |b| {
                 b.pr(px(super::window_controls::WIDTH + 16.))
             })
             .py_3()
