@@ -446,6 +446,30 @@ fn a_part_of_a_pie_in_an_emf_goes_to_the_left_from_where_it_begins() {
     assert!(!is_red(265, 95) && is_red(215, 145), "all but that");
 }
 
+#[test]
+fn a_line_in_an_emf_is_as_wide_as_the_units_that_it_is_told_in_are_large() {
+    let ten = 10_f32.to_bits() as i32;
+    let red_beside = |pen: (i32, Vec<u8>)| {
+        // Across the middle, in units ten times as large as those of the picture.
+        let steps = [
+            pen,
+            (37, bytes(&[1])),
+            (35, bytes(&[ten, 0, 0, ten, 0, 0])),
+            (27, bytes(&[0, 10])),
+            (54, bytes(&[40, 10])),
+        ];
+        let slide = slide_with(emf(&steps));
+        [118, 119, 120, 121].map(|y| slide[y * 960 + 180][..3] == [0, 0, 255])
+    };
+    let pen = |width: i32| (38, bytes(&[1, 0, width, 0, 0x0000FF]));
+    assert_eq!(red_beside(pen(1)), [true; 4]);
+    // This one, and one that is told to be of the screen, are of a dot in any units.
+    let of_screen = (95, bytes(&[1, 0, 0, 0, 0, 0, 1, 0, 0x0000FF, 0, 0]));
+    for its in [pen(0), of_screen] {
+        assert_eq!(red_beside(its), [false; 4]);
+    }
+}
+
 // A picture that is seen in a place of another form is told with all that is around it, in one strip after another.
 #[test]
 fn an_emf_is_not_seen_where_it_is_told_to_leave_out_however_many_places_that_is() {
@@ -3230,11 +3254,42 @@ fn forms(slide: &str) -> impl Iterator<Item = &str> {
 fn a_chart_that_is_not_drawn_does_not_go_without_a_word() {
     let bubbles = format!("<c:bubbleChart>{}</c:bubbleChart>", series(0, [1, 2, 3]));
     assert!(rewritten(&with_chart(&bubbles)).contains("このグラフは表示できません。"));
-    let gradient = r#"<c:order val="0"/><c:spPr><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFF00"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill></c:spPr>"#;
+    // Its values are in the table alone.
     let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
-    let bars = format!("<c:barChart>{}{on}</c:barChart>{}", series(0, [1, 2, 3]), axes(1, 2));
-    let bars = bars.replace(r#"<c:order val="0"/>"#, gradient);
-    let drawn = rewritten(&with_chart(&bars));
+    let (values, axes) = (series(0, [1, 2, 3]), axes(1, 2));
+    let (before, kept) = values.split_once("<c:numCache>").unwrap();
+    let (_, after) = kept.split_once("</c:numCache>").unwrap();
+    let elsewhere = [before, after].concat();
+    let bars = |series: &str| rewritten(&with_chart(&format!("<c:barChart>{series}{on}</c:barChart>{axes}")));
+    assert!(bars(&elsewhere).contains("このグラフは表示できません。"));
+    // PowerPoint leaves out one that is hidden there.
+    let legend = |series: &str| {
+        let deck = changed(
+            &with_chart(&format!("<c:barChart>{series}{on}</c:barChart>{axes}")),
+            |package| {
+                put(
+                    package,
+                    "/ppt/charts/chart1.xml",
+                    "<c:plotVisOnly",
+                    "<c:legend/><c:plotVisOnly",
+                );
+            },
+        );
+        rewritten(&deck)
+    };
+    let both = legend(&(elsewhere + &series(1, [1, 2, 3])));
+    assert!(
+        !both.contains("<a:t>系列1</a:t>") && both.contains("<a:t>系列2</a:t>"),
+        "{both}"
+    );
+    // Nor does it say anything of one that has none.
+    let empty = rewritten(&with_chart("<c:doughnutChart/>"));
+    assert!(
+        !empty.contains("graphicFrame") && !empty.contains("このグラフ"),
+        "{empty}"
+    );
+    let gradient = r#"<c:order val="0"/><c:spPr><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFF00"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill></c:spPr>"#;
+    let drawn = bars(&values.replace(r#"<c:order val="0"/>"#, gradient));
     assert!(
         drawn.contains("gradFill") && drawn.contains("名古屋") && !drawn.contains("graphicFrame"),
         "{drawn}"
@@ -3246,7 +3301,8 @@ fn a_chart_that_is_not_drawn_does_not_go_without_a_word() {
 // What stands in the file for a value that a label looks up is 「[値]」, in the language of who made it.
 #[test]
 fn a_chart_tells_its_names_and_the_values_that_its_labels_look_up() {
-    let field = |kind: &str| format!(r#"<a:fld id="{{0}}" type="{kind}"><a:rPr/><a:t>[{kind}]</a:t></a:fld>"#);
+    let field =
+        |kind: &str| format!(r#"<a:fld id="{{0}}" type="{kind}"><a:rPr sz="3200"/><a:t>[{kind}]</a:t></a:fld>"#);
     let fields = ["SERIESNAME", "CATEGORYNAME", "VALUE", "CELLRANGE"].map(field).join("");
     let label = format!(
         r#"<c:dLbls><c:dLbl><c:idx val="1"/><c:tx><c:rich><a:bodyPr/><a:p>{fields}</a:p></c:rich></c:tx><c:showVal val="1"/></c:dLbl><c:showVal val="0"/></c:dLbls><c:cat>"#
@@ -3263,6 +3319,7 @@ fn a_chart_tells_its_names_and_the_values_that_its_labels_look_up() {
         axes(1, 2)
     )));
     assert!(drawn.contains("<a:t>売上大阪25増</a:t>"), "{drawn}");
+    assert!(drawn.contains(r#"sz="3200""#), "{drawn}");
 }
 
 #[test]
@@ -3284,6 +3341,104 @@ fn a_long_title_of_a_chart_has_the_place_of_all_its_rows() {
     };
     let one = high("売上の推移");
     assert!(high(&"売上の推移".repeat(20)) > one * 1.5);
+}
+
+#[test]
+fn a_chart_is_called_what_powerpoint_calls_it() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let said = |title: &str, series: &str| -> Vec<String> {
+        let axes = axes(1, 2).replace("<c:majorGridlines/>", &format!("<c:majorGridlines/>{title}"));
+        let deck = changed(
+            &with_chart(&format!("<c:barChart>{series}{on}</c:barChart>{axes}")),
+            |package| {
+                put(
+                    package,
+                    "/ppt/charts/chart1.xml",
+                    r#"<c:autoTitleDeleted val="1"/>"#,
+                    title,
+                );
+            },
+        );
+        let drawn = rewritten(&deck);
+        let said = drawn.split("<a:t>").skip(1);
+        let said = said.map(|its| its.split_once('<').unwrap().0.to_owned());
+        said.filter(|its| ["系列1", "売上", "グラフ タイトル", "軸ラベル"].contains(&its.as_str()))
+            .collect()
+    };
+    let one = series(0, [1, 2, 3]);
+    let named = one.replace(
+        r#"<c:order val="0"/>"#,
+        r#"<c:order val="0"/><c:tx><c:v>売上</c:v></c:tx>"#,
+    );
+    let two = named.clone() + &series(1, [1, 2, 3]);
+    let title = "<c:title><c:overlay val=\"0\"/></c:title>";
+    assert_eq!(said("", &one), [""; 0]);
+    assert_eq!(said("", &named), ["売上"]);
+    assert_eq!(said("", &two), [""; 0]);
+    let sorted = |series: &str| {
+        let mut said = said(title, series);
+        said.sort();
+        said
+    };
+    assert_eq!(sorted(&one), ["グラフ タイトル", "軸ラベル"]);
+    assert_eq!(sorted(&named), ["売上", "軸ラベル"]);
+    assert_eq!(sorted(&two), ["グラフ タイトル", "軸ラベル"]);
+    // The place in the table that it has its name from is empty.
+    let nameless =
+        r#"<c:order val="0"/><c:tx><c:strRef><c:strCache><c:ptCount val="1"/></c:strCache></c:strRef></c:tx>"#;
+    let nameless = one.replace(r#"<c:order val="0"/>"#, nameless);
+    assert_eq!(sorted(&nameless), ["軸ラベル"]);
+}
+
+#[test]
+fn what_lies_over_the_values_of_a_chart_is_seen() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let area = r#"<c:spPr><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></c:spPr>"#;
+    let bars = format!(
+        "<c:barChart>{}{on}</c:barChart>{}{area}",
+        series(0, [1, 2, 3]),
+        axes(1, 2)
+    );
+    let deck = changed(&with_chart(&bars), |package| {
+        let chart = "/ppt/charts/chart1.xml";
+        let title = r#"<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>推移</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="1"/></c:title>"#;
+        put(package, chart, r#"<c:autoTitleDeleted val="1"/>"#, title);
+        let legend = r#"<c:legend><c:overlay val="1"/></c:legend><c:plotVisOnly"#;
+        put(package, chart, "<c:plotVisOnly", legend);
+    });
+    let drawn = rewritten(&deck);
+    let at = |its: &str| drawn.find(its).unwrap();
+    assert!(at("00FF00") < at("推移") && at("00FF00") < at("系列1"), "{drawn}");
+}
+
+// A chart of bars that lie has them one over the other, and they are longer than most.
+#[test]
+fn the_long_names_beside_a_chart_do_not_lie_over_one_another() {
+    let named = |many: usize| -> [f64; 2] {
+        let name = "東".repeat(many);
+        let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+        let bars = format!(
+            r#"<c:barChart><c:barDir val="bar"/>{}{on}</c:barChart>{}"#,
+            series(0, [1, 2, 3]).replace("東京", &name),
+            axes(1, 2).replace(r#"<c:axPos val="b"/>"#, r#"<c:axPos val="l"/>"#)
+        );
+        let drawn = rewritten(&with_chart(&bars));
+        let shape = drawn.split("<p:sp>").find(|its| its.contains(&name)).unwrap();
+        [r#" cx=""#, r#" sz=""#].map(|its| {
+            let from = shape.split_once(its).unwrap().1;
+            from.split_once('"').unwrap().0.parse().unwrap()
+        })
+    };
+    let [narrow, size] = named(100);
+    assert_eq!(size, 1000.);
+    // In as many rows as one of the three has a place for: in wider ones, and then in smaller letters.
+    let [wide, size] = named(550);
+    assert!(wide > narrow * 1.3 && size == 1000., "{wide} {narrow} {size}");
+    let [widest, size] = named(1500);
+    assert!(
+        (wide..wide * 1.01).contains(&widest) && (600. ..800.).contains(&size),
+        "{size}"
+    );
 }
 
 #[test]
@@ -3351,6 +3506,110 @@ fn a_point_of_a_line_may_look_as_no_other_does() {
     assert!(count([0, 255, 0], 480..960) > 1_000);
     assert_eq!(count([0, 255, 0], 0..450), 0);
     assert!(count([0x4F, 0x81, 0xBD], 0..480) > 100);
+}
+
+// As the program that made the chart has it, but for one that tells that it has none.
+#[test]
+fn a_line_that_tells_nothing_of_its_points_has_a_mark_at_each_of_them() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let corners = |which: usize, marks: &str| -> usize {
+        let series = series(which, [3, 5, 4]);
+        let lines = format!("<c:lineChart>{series}{marks}{on}</c:lineChart>{}", axes(1, 2));
+        let drawn = rewritten(&with_chart(&lines));
+        let marks = forms(&drawn).filter(|its| its.matches("<a:close/>").count() == 3);
+        marks.map(|its| its.matches("<a:lnTo>").count()).sum()
+    };
+    // Of three sides each, as that of the third series is, and of four.
+    assert_eq!(corners(2, ""), 6);
+    assert_eq!(corners(1, r#"<c:marker val="1"/>"#), 9);
+    assert_eq!(corners(2, r#"<c:marker val="0"/>"#), 0);
+}
+
+#[test]
+fn a_line_goes_where_the_chart_tells_for_a_value_that_there_is_none_of() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let steps = |told: &str| -> Option<usize> {
+        let series = series(0, [3, 5, 4]).replace("<c:v>5</c:v>", "");
+        let lines = format!(
+            r#"<c:lineChart>{series}<c:marker val="0"/>{on}</c:lineChart>{}"#,
+            axes(1, 2)
+        );
+        let deck = changed(&with_chart(&lines), |package| {
+            let its = format!("{told}<c:plotVisOnly");
+            put(package, "/ppt/charts/chart1.xml", "<c:plotVisOnly", &its);
+        });
+        let drawn = rewritten(&deck);
+        let line = drawn.split("<p:sp>").find(|its| its.contains(r#"<a:ln w="28575">"#));
+        line.map(|its| its.matches("<a:lnTo>").count())
+    };
+    assert_eq!(steps(""), None);
+    assert_eq!(steps(r#"<c:dispBlanksAs val="span"/>"#), Some(1));
+    assert_eq!(steps(r#"<c:dispBlanksAs val="zero"/>"#), Some(2));
+    // As some write that.
+    assert_eq!(steps("<c:dispBlanksAs/>"), Some(2));
+}
+
+// A line in 3D is a band: what is told as its line is only around that.
+#[test]
+fn a_line_in_3d_is_in_the_color_of_its_band() {
+    let looks = r#"<c:order val="0"/><c:spPr><a:solidFill><a:srgbClr val="FF00FF"/></a:solidFill><a:ln><a:noFill/></a:ln></c:spPr>"#;
+    let series = series(0, [3, 5, 4]).replace(r#"<c:order val="0"/>"#, looks);
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let lines = format!("<c:line3DChart>{series}{on}</c:line3DChart>{}", axes(1, 2));
+    let pixels = pixels(pdf_on_machine(&[], with_chart(&lines)), 1);
+    let is_it = |[blue, green, red, _]: &&[u8; 4]| is_near([*red, *green, *blue], [255, 0, 255]);
+    assert!(pixels.iter().filter(is_it).count() > 300);
+}
+
+// PowerPoint 2007 writes which of its styles a chart is in, and not the colors of that.
+#[test]
+fn a_chart_that_tells_no_color_is_in_those_of_its_style() {
+    let colors_in = |style: &str| -> Vec<String> {
+        let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+        let both = series(0, [1, 2, 3]) + &series(1, [1, 2, 3]);
+        let deck = changed(
+            &with_chart(&format!("<c:barChart>{both}{on}</c:barChart>{}", axes(1, 2))),
+            |package| {
+                let style = format!("{style}<c:chart>");
+                put(package, "/ppt/charts/chart1.xml", "<c:chart>", &style);
+            },
+        );
+        let drawn = rewritten(&deck);
+        let bars = drawn.split("</a:custGeom><a:solidFill>").skip(1);
+        bars.map(|its| its.split_once("</a:solidFill>").unwrap().0.to_owned())
+            .collect()
+    };
+    let color = |name: &str, change: &str| format!(r#"<a:schemeClr val="{name}">{change}</a:schemeClr>"#);
+    let [darker, lighter] = ["shade", "tint"].map(|its| format!(r#"<a:{its} val="76667"/>"#));
+    assert_eq!(colors_in(""), [color("accent1", ""), color("accent2", "")]);
+    let of_one = |name: &str| [color(name, &darker), color(name, &lighter)];
+    assert_eq!(colors_in(r#"<c:style val="3"/>"#), of_one("accent1"));
+    let later = r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice Requires="c14"><c14:style xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart" val="112"/></mc:Choice><mc:Fallback><c:style val="12"/></mc:Fallback></mc:AlternateContent>"#;
+    assert_eq!(colors_in(later), of_one("accent2"));
+    let grey = [88_500, 55_000].map(|its| color("dk1", &format!(r#"<a:tint val="{its}"/>"#)));
+    assert_eq!(colors_in(r#"<c:style val="1"/>"#), grey);
+}
+
+#[test]
+fn a_bar_below_zero_may_be_of_another_color() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let fills = |inverts: &str, more: &str| -> Vec<bool> {
+        let looks = format!(
+            r#"<c:order val="0"/><c:spPr><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></c:spPr>{inverts}"#
+        );
+        let series = series(0, [3, -5, 4]).replace(r#"<c:order val="0"/>"#, &looks);
+        let series = series.replace("</c:ser>", &format!("{more}</c:ser>"));
+        let drawn = rewritten(&with_chart(&format!(
+            "<c:barChart>{series}{on}</c:barChart>{}",
+            axes(1, 2)
+        )));
+        ["00FF00", "FFFFFF", "FF00FF"].map(|its| drawn.contains(its)).to_vec()
+    };
+    let inverts = r#"<c:invertIfNegative val="1"/>"#;
+    let own = r#"<c:extLst><c:ext uri="{6F2FDCE9-48DA-4B69-8628-5D25D57E5C99}"><c14:invertSolidFillFmt xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart"><c14:spPr><a:solidFill><a:srgbClr val="FF00FF"/></a:solidFill></c14:spPr></c14:invertSolidFillFmt></c:ext></c:extLst>"#;
+    assert_eq!(fills(r#"<c:invertIfNegative val="0"/>"#, own), [true, false, false]);
+    assert_eq!(fills(inverts, ""), [true, true, false]);
+    assert_eq!(fills(inverts, own), [true, false, true]);
 }
 
 // python-pptx writes the color of a line alone, or its dashes.
@@ -3534,6 +3793,56 @@ fn a_series_of_a_radar_chart_without_a_value_is_not_drawn() {
         .iter()
         .fold(series(1, [3, 5, 4]), |series, its| series.replace(its, ""));
     assert_eq!(drawn(&(one.clone() + &empty)), drawn(&one));
+}
+
+#[test]
+fn a_pie_is_of_the_series_that_comes_first_and_names_all_of_its_slices() {
+    let of = |at: usize, order: usize| {
+        let from = format!(r#"<c:order val="{at}"/>"#);
+        series(at, [2, 1, 1]).replace(&from, &format!(r#"<c:order val="{order}"/>"#))
+    };
+    let pie = format!(
+        r#"<c:pieChart><c:varyColors val="0"/>{}{}</c:pieChart>"#,
+        of(0, 1),
+        of(1, 0)
+    );
+    let deck = changed(&with_chart(&pie), |package| {
+        put(
+            package,
+            "/ppt/charts/chart1.xml",
+            "<c:plotVisOnly",
+            "<c:legend/><c:plotVisOnly",
+        );
+    });
+    let drawn = rewritten(&deck);
+    assert!(drawn.contains("accent2") && !drawn.contains("accent1"), "{drawn}");
+    let is_told = ["東京", "大阪", "名古屋", "系列1"].map(|its| drawn.contains(&format!("<a:t>{its}</a:t>")));
+    assert_eq!(is_told, [true, true, true, false]);
+}
+
+#[test]
+fn the_points_of_two_charts_on_the_same_axes_are_along_the_same_numbers() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let points = |at: usize, along: [&str; 3]| {
+        let series = series(at, [3, 5, 4])
+            .replace("c:val>", "c:yVal>")
+            .replace("c:cat>", "c:xVal>")
+            .replace("strRef>", "numRef>")
+            .replace("strCache>", "numCache>");
+        let names = ["東京", "大阪", "名古屋"].into_iter().zip(along);
+        let series = names.fold(series, |series, (name, its)| series.replace(name, its));
+        format!("<c:scatterChart>{series}{on}</c:scatterChart>")
+    };
+    let of_numbers = axes(1, 2).replace("catAx", "valAx");
+    let both = points(0, ["1", "2", "3"]) + &points(1, ["4", "5", "6"]) + &of_numbers;
+    let drawn = rewritten(&with_chart(&both));
+    let is_line = |its: &&str| its.matches("<a:lnTo>").count() == 2 && its.matches("<a:moveTo>").count() == 1;
+    let lines = forms(&drawn).filter(is_line);
+    let across: Vec<f64> = lines
+        .flat_map(|its| its.split(r#"<a:pt x=""#).skip(1))
+        .map(|its| its.split('"').next().unwrap().parse().unwrap())
+        .collect();
+    assert!(across.len() == 6 && across.is_sorted(), "{across:?}");
 }
 
 #[test]
