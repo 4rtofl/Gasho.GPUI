@@ -24,10 +24,11 @@ use self::number_format::{NumberFormat, built_in, serial};
 use super::formats::{Contents, text};
 use super::table::{Merged, Table, TableBuilder, column_name};
 
-const LOCKED: &str = "パスワードなどで保護されているので、開けません。";
-const BROKEN: &str = "ファイルを開けませんでした。壊れているか、Excel のファイルではありません。";
-const TOO_WIDE: &str =
-    "使っているセルの範囲が広すぎるので、表示できません。「別のアプリで開く」で、Excel などで開いてください。";
+// The ids of what is said of a file that is not shown. The window looks them up: the process that reads the file is not
+// told the language.
+const LOCKED: &str = "viewer-excel-locked";
+const BROKEN: &str = "viewer-excel-broken";
+const TOO_WIDE: &str = "viewer-excel-too-wide";
 
 /// The most cells of an xls, with those that are empty between others and those of its formulas. calamine makes them all
 /// as it opens the file, of 32 bytes each, and those of the sheet asked for once more: within the 1 GiB the process that

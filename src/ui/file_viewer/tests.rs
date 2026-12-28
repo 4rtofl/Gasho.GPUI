@@ -8,6 +8,8 @@
 
 use std::path::Path;
 
+use gasho_gpui::i18n;
+
 use super::formats::{Contents, Format, kind};
 use super::local::{downloads_of, is_program, keep, keep_in, local_name, place_among, sweep};
 use super::{MAX_BYTES, TOO_LARGE, format_for, too_large};
@@ -295,13 +297,14 @@ fn a_file_over_50_mb_is_read_by_no_format() {
 // Of a file with the name of a text, its format is not the reason, nor is a text of 50 MB one that could be shown.
 #[test]
 fn a_text_too_large_is_said_to_be_and_how_large_one_is_shown() {
+    let said = |name: &str, size: u64| format_for(name, size).err().map(i18n::text);
     let large = "大きすぎるので、中身は表示しません。テキストを表示できるのは 1MB までです。";
     for name in ["notes.txt", "server.LOG", "data.json", "main.rs"] {
         for size in [1024 * 1024 + 1, MAX_BYTES + 1] {
-            assert_eq!(format_for(name, size).err(), Some(large), "{name}: {size}");
+            assert_eq!(said(name, size).as_deref(), Some(large), "{name}: {size}");
         }
     }
-    let other = format_for("a.zip", 2 * 1024 * 1024).err().expect("no format reads it");
+    let other = said("a.zip", 2 * 1024 * 1024).expect("no format reads it");
     assert!(other.starts_with("この形式の中身は表示できません"), "{other}");
 }
 
@@ -2054,7 +2057,7 @@ mod window {
         let hub = hub(&[("book.xlsx", "PK")]);
         let mut app = TestAppContext::single();
         let (root, cx) = opened(&mut app, &hub, || {
-            sh(r#"cat > /dev/null; printf '{"refused":"パスワードなどで保護されているので、開けません。"}'"#)
+            sh(r#"cat > /dev/null; printf '{"refused":"viewer-excel-locked"}'"#)
         });
         assert!(drawn(
             cx,
