@@ -18,7 +18,7 @@ use super::*;
 const BOARD: &str = "plugin:kanban:board";
 
 /// The plugin kanban, with the page board, the panel card and a view of its settings, drawn by its hub part.
-fn kanban() -> Value {
+pub(super) fn kanban() -> Value {
     json!({"id": "kanban", "enabled": true, "hub": {"state": "running"}, "manifest": {"id": "kanban",
         "name": "かんばん", "version": "1.0.0", "api": "1.21", "wasm": {"api": "2.0", "hub": "hub.wasm", "contributes": {
             "page": [{"id": "board", "label": "ボード", "icon": "house"}, {"id": "hidden-page"}],
@@ -35,7 +35,7 @@ fn logs(machines: &str) -> Value {
 }
 
 /// The window on the session s1, with `plugins`.
-fn with(
+pub(super) fn with(
     app: &mut TestAppContext,
     plugins: Value,
 ) -> (Entity<Root>, &mut VisualTestContext, impl Fn() -> Option<Value> + use<>) {
@@ -55,7 +55,7 @@ fn params(of: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn page(plugin: &str, page: &str, of: &[(&str, &str)]) -> Route {
+pub(super) fn page(plugin: &str, page: &str, of: &[(&str, &str)]) -> Route {
     Route::Plugin(PagePlace {
         plugin: plugin.into(),
         page: page.into(),
@@ -64,13 +64,13 @@ fn page(plugin: &str, page: &str, of: &[(&str, &str)]) -> Route {
     })
 }
 
-fn go(root: &Entity<Root>, route: Route, cx: &mut VisualTestContext) {
+pub(super) fn go(root: &Entity<Root>, route: Route, cx: &mut VisualTestContext) {
     root.update(cx, |root, cx| root.go(route, cx));
     redraw(root, cx);
 }
 
 /// The render asked for next, past the views told to close.
-fn render(sent: &impl Fn() -> Option<Value>) -> Value {
+pub(super) fn render(sent: &impl Fn() -> Option<Value>) -> Value {
     loop {
         let wire = sent().expect("a view is asked for");
         if wire["type"] == "plugin.view.render" {
@@ -80,7 +80,7 @@ fn render(sent: &impl Fn() -> Option<Value>) -> Value {
 }
 
 /// The view drawn by the render `wire`.
-fn view_of(root: &Entity<Root>, wire: &Value, cx: &mut VisualTestContext) -> Entity<PluginView> {
+pub(super) fn view_of(root: &Entity<Root>, wire: &Value, cx: &mut VisualTestContext) -> Entity<PluginView> {
     let instance = wire["instance"].as_str().unwrap().to_owned();
     root.update(cx, |root, _| live(root).plugin_views.get(&instance).unwrap().clone())
 }
@@ -281,6 +281,34 @@ fn a_page_s_panel_is_beside_it_or_alone_in_a_narrow_window(app: &mut TestAppCont
     assert_eq!(panel_now(cx), None);
 }
 
+/// 4rtofl/Gasho.GPUI#852 (7): another panel that a page, or its panel, asks for with `open-panel` takes the place of the
+/// one open, as one that a press leads to does: back goes to the page alone, and then past it.
+#[gpui::test]
+fn another_panel_asked_for_beside_a_page_leaves_no_place_to_go_back_to(app: &mut TestAppContext) {
+    let (root, cx, _) = with(app, json!([kanban()]));
+    let before = root.update(cx, |root, _| live(root).route.clone());
+    go(&root, page("kanban", "board", &[]), cx);
+    let from = root.update(cx, |root, cx| {
+        live(root).plugin_views.all().next().unwrap().read(cx).key.clone()
+    });
+    let panel_now = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, _| match &live(root).route {
+            Route::Plugin(place) => place.panel.as_ref().map(|panel| panel.params.clone()),
+            route => panic!("{route:?}"),
+        })
+    };
+    for n in ["1", "2", "3"] {
+        let open = json!({"type": "open-panel", "panel": "card", "params": {"n": n}});
+        root.update(cx, |root, cx| root.do_on_screen(&from, &[open], cx));
+        redraw(&root, cx);
+        assert_eq!(panel_now(cx), Some(params(&[("n", n)])));
+    }
+    root.update(cx, |root, cx| root.travel(Way::Back, cx));
+    assert_eq!(panel_now(cx), None);
+    root.update(cx, |root, cx| root.travel(Way::Back, cx));
+    assert_eq!(root.update(cx, |root, _| live(root).route.clone()), before);
+}
+
 /// 4rtofl/Gasho.GPUI#843 (5): in a narrow window, whose panel is in the page's place, the keys go to the panel that a
 /// button of the page opened, and Esc goes back to the page.
 #[gpui::test]
@@ -377,6 +405,7 @@ fn a_button_of_the_settings_asks_over_the_plugin_s_detail() {
             cx.debug_bounds("plugin-settings-view").is_some(),
             "the detail is under it"
         );
+        cx.executor().advance_clock(Duration::from_millis(500));
     };
     let in_detail = |cx: &mut VisualTestContext| {
         redraw(&root, cx);
@@ -445,7 +474,7 @@ fn the_hub_part_s_page_shows_with_no_working_server(app: &mut TestAppContext) {
 }
 
 /// Two working servers, box and rack, on which logs runs.
-fn two_machines(root: &Entity<Root>, cx: &mut VisualTestContext) {
+pub(super) fn two_machines(root: &Entity<Root>, cx: &mut VisualTestContext) {
     root.update(cx, |root, _| {
         live(root).machines.list = serde_json::from_value(json!([
             {"id": "m1", "name": "box", "connected": true, "sessions": []},
@@ -482,18 +511,20 @@ fn the_daemon_part_s_page_is_of_the_working_server_picked_or_of_each(app: &mut T
     assert!(on_box.bottom() < on_rack.top(), "{on_box:?} over {on_rack:?}");
 }
 
-/// The working server `at` of the list goes, or comes back.
-fn connected(root: &Entity<Root>, at: usize, is: bool, cx: &mut VisualTestContext) {
-    root.update(cx, |root, cx| {
-        live(root).machines.list[at].connected = is;
-        cx.notify();
-    });
+/// The daemon part of logs on the working server `machine` runs again, or no more: of one that is only away for a while,
+/// the view stays (4rtofl/Gasho.GPUI#861).
+fn runs(root: &Entity<Root>, machine: &str, is: bool, cx: &mut VisualTestContext) {
+    let mut plugin = logs("pick");
+    if !is {
+        plugin["daemon"][machine] = json!({"state": "failed", "error": "部分が落ちました"});
+    }
+    says(root, json!({"type": "plugins", "plugins": [plugin]}), cx);
     redraw(root, cx);
     redraw(root, cx);
 }
 
 /// 4rtofl/Gasho.GPUI#843 (8): the working server picked stays the page's as the page is opened with other params, and as
-/// it is back from a while away, when another is shown.
+/// its part runs again, when another is shown.
 #[gpui::test]
 fn the_working_server_picked_stays_the_page_s(app: &mut TestAppContext) {
     let (root, cx, sent) = with(app, json!([logs("pick")]));
@@ -516,9 +547,9 @@ fn the_working_server_picked_stays_the_page_s(app: &mut TestAppContext) {
         (&json!("m2"), &json!({"n": "2"}))
     );
     for _ in 0..2 {
-        connected(&root, 1, false, cx);
+        runs(&root, "m2", false, cx);
         assert_eq!(render(&sent)["machine"], "m1", "the one there is");
-        connected(&root, 1, true, cx);
+        runs(&root, "m2", true, cx);
         assert_eq!(render(&sent)["machine"], "m2", "the one picked");
     }
     // Another page is of the first again.
@@ -535,9 +566,9 @@ fn the_working_server_shown_stays_the_page_s_with_none_picked(app: &mut TestAppC
     two_machines(&root, cx);
     go(&root, page("logs", "all", &[]), cx);
     assert_eq!(render(&sent)["machine"], "m1");
-    connected(&root, 0, false, cx);
+    runs(&root, "m1", false, cx);
     assert_eq!(render(&sent)["machine"], "m2");
-    connected(&root, 0, true, cx);
+    runs(&root, "m1", true, cx);
     let again = std::iter::from_fn(&sent).find(|wire| wire["type"] == "plugin.view.render");
     assert_eq!(again, None, "m2's stays");
     go(&root, page("logs", "all", &[("n", "2")]), cx);

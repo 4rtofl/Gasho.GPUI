@@ -11,7 +11,7 @@
 //! tools right of its effort level, with Ultracode and Fast (gasho-web's `ToolsPicker`, the trial feature
 //! [`PROMPT_TOOLS`](gasho_gpui::state::PROMPT_TOOLS)); without it, Ultracode is in the effort menu.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, Shade, overlay, rgb};
 use egpui::PromptToolButton;
 use egpui::motion::animate_from;
 use gasho_gpui::model::{self, Choice, Current, KEEP, OwnSwitch};
@@ -20,13 +20,14 @@ use gasho_gpui::reply_turns::{cvp_model_label, cvp_tip, model_cvp};
 use gasho_gpui::state::{ApiConnection, CLAUDE, CatalogModel, MachineInfo, SessionCvp, SessionInfo};
 use gpui::{
     AnyElement, App, ClickEvent, FocusHandle, FontWeight, HoverListenerMode, Hsla, MouseButton, ScrollHandle,
-    SharedString, Transformation, Window, div, percentage, prelude::*, px, relative, rgba,
+    SharedString, Transformation, Window, div, percentage, prelude::*, px, relative,
 };
 
 use super::anchored_list::{AnchoredList, Look, Side};
 use super::anim::{Listeners, TransitionExt as _, motion_reduced};
 use super::composer::EFFORTS;
 use super::effort_slider::{self, Change, Level, Slider};
+use super::focus_ring::watch_pointer;
 use super::icons::icon;
 use super::theme::*;
 use super::toolbar_keys::ToolbarFocus;
@@ -136,7 +137,7 @@ impl Tool {
     }
 
     /// The color of its icon and its switch while it is on.
-    fn colors(self) -> (u32, u32) {
+    fn colors(self) -> (Shade, Shade) {
         match self {
             Self::Ultracode => (VIOLET_300, VIOLET),
             Self::Fast => (CYAN_300, CYAN),
@@ -556,6 +557,47 @@ pub(super) fn next_claude_model(
         Some(model) if next == "default" => model.to_owned(),
         _ => next,
     }
+}
+
+/// What the next message switches its session to (`session.input`), of a model and an effort level.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Switches {
+    pub(super) model: Option<String>,
+    pub(super) effort: Option<String>,
+    /// For a session of an agent that lists its own models.
+    pub(super) own: OwnSwitch,
+}
+
+/// What of `picks` the next message to `session` switches: only what differs from what it uses now. A session of an API
+/// connection keeps its model.
+pub(super) fn switches(machine: &MachineInfo, session: &SessionInfo, picks: &Picks) -> Switches {
+    let catalog = catalog_of(machine, session);
+    let names = model_names(machine, catalog);
+    let model = picks.model.clone().filter(|id| {
+        api_connection(machine, session).is_none() && model::switches(&names, session.model.as_deref(), id)
+    });
+    // Not an effort level that the model the next reply runs on does not take, by Claude Code's list.
+    let next = next_claude_model(machine, session, picks, catalog);
+    let takes = |level: &String| {
+        (catalog.and_then(|catalog| model::catalog_efforts(catalog, &next))).is_none_or(|levels| levels.contains(level))
+    };
+    let effort = (picks.effort.clone()).filter(|level| {
+        model::supports(&machine.features, "effort") && Some(level) != session.effort.as_ref() && takes(level)
+    });
+    // An agent that lists its own models switches among them instead.
+    let own = (machine.agents.get(session.agent()))
+        .map(|agent| &agent.models)
+        .filter(|models| !models.is_empty())
+        .map_or_else(OwnSwitch::default, |models| {
+            let next = model::next_model(
+                models,
+                session,
+                picks.agent_model.as_deref(),
+                picks.agent_effort.as_deref(),
+            );
+            OwnSwitch::of(&next, session)
+        });
+    Switches { model, effort, own }
 }
 
 /// The API connection `session` runs with (gasho-web's `otherAccount(…)?.api`): its model is the only one offered, and
@@ -1020,7 +1062,7 @@ fn effort_menu(pickers: &Pickers, slider: &Slider, keys: Keys<'_>, on: &Listener
     let ultracode = pickers.ultracode.map(|u| {
         div()
             .w_full()
-            .child(div().mx_1().my(px(6.)).h(px(1.)).bg(rgba(0xffffff14)))
+            .child(div().mx_1().my(px(6.)).h(px(1.)).bg(overlay(0x14)))
             // Stays open: the effort level can be picked after it.
             .child(tool_row(
                 Tool::Ultracode,
@@ -1041,16 +1083,13 @@ fn effort_menu(pickers: &Pickers, slider: &Slider, keys: Keys<'_>, on: &Listener
 }
 
 /// The text of the menu's names (`text-neutral-100`).
-const MENU_FG: u32 = 0xf5f5f5;
+const MENU_FG: Shade = Shade::new(0xf5f5f5, 0x171717);
 
 /// The ring of a button of the toolbar that the keyboard brought the focus to (`focusRing`, the effort button's
 /// `focus-visible:ring-white/40`).
-pub(super) const RING_WHITE: gpui::Rgba = gpui::Rgba {
-    r: 1.,
-    g: 1.,
-    b: 1.,
-    a: 0.4,
-};
+pub(super) fn ring_white() -> gpui::Rgba {
+    overlay(0x66)
+}
 
 /// An item of the effort menu (gasho-web's `ITEM`): lit while the keys or the pointer are on it
 /// (`data-[highlighted]:bg-white/[0.06]`). Its id's number is its row among the menu's items.
@@ -1065,7 +1104,7 @@ pub(super) fn menu_item(id: (&'static str, usize), lit: bool, on: &Listeners<Roo
         .rounded(px(12.))
         .px(px(10.))
         .py_2()
-        .when(lit, |b| b.bg(rgba(0xffffff0f)))
+        .when(lit, |b| b.bg(overlay(0x0f)))
         .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(row, *hovered, cx)))
 }
 
@@ -1083,7 +1122,7 @@ pub(super) fn menu_description(text: SharedString) -> impl IntoElement {
     div()
         .text_size(px(12.))
         .line_height(px(12. * 20. / 14.))
-        .text_color(SUBTLE_FG())
+        .text_color(SUBTLE_ON_GRAY())
         .child(text)
 }
 
@@ -1105,11 +1144,7 @@ fn switch_look(tool: Tool, on: bool) -> impl IntoElement {
             Tween::TRANSITION,
             move |track, along| {
                 track
-                    .bg(super::anim::mix_oklab(
-                        rgba(0xffffff1f).into(),
-                        rgb(color).into(),
-                        along,
-                    ))
+                    .bg(super::anim::mix_oklab(overlay(0x1f).into(), rgb(color).into(), along))
                     .child(
                         div()
                             .absolute()
@@ -1147,10 +1182,10 @@ fn button(
         .lit(open)
         .focus_handle(focus)
         .colors(|c| {
-            c.ground = rgba(0xffffff12).into();
+            c.ground = overlay(0x12).into();
             c.ink = SUBTLE_FG().into();
             c.ink_active = NEUTRAL_100().into();
-            c.ring = RING_WHITE.into();
+            c.ring = ring_white().into();
             c.outline = None;
         })
         .metrics(move |m| {
@@ -1329,9 +1364,9 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
             .size(px(16.))
             .child(icon(name, 16., ink))
     };
-    let gray: Hsla = NEUTRAL_500().into();
+    let gray: Hsla = SUBTLE_ON_GRAY().into();
     let ink: Hsla = NEUTRAL_100().into();
-    div()
+    watch_pointer(div())
         .id(("model-row", at))
         .debug_selector(move || format!("model-row-{at}"))
         .w_full()
@@ -1343,7 +1378,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
         .px_3()
         .py_2()
         .cursor_pointer()
-        .when(lit, |b| b.bg(rgba(0xffffff12)))
+        .when(lit, |b| b.bg(overlay(0x12)))
         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
         .on_hover(on.listener(move |this: &mut Root, hovered: &bool, _, cx| this.hover_list_row(at, *hovered, cx)))
         // The keys stay the window's.
@@ -1371,20 +1406,7 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
                                 .child(name),
                         )
                         .when(default, |b| {
-                            b.child(
-                                div()
-                                    .debug_selector(move || format!("model-default-{at}"))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(rgba(0xffffff14))
-                                    .px(px(6.))
-                                    .py(px(1.))
-                                    .text_size(px(10.5))
-                                    .line_height(relative(1.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(gray)
-                                    .child("既定"),
-                            )
+                            b.child(default_badge().debug_selector(move || format!("model-default-{at}")))
                         }),
                 )
                 .when_some(note, |b, note| {
@@ -1404,6 +1426,21 @@ fn model_row(row: ModelRow, at: usize, lit: bool, on: &Listeners<Root>) -> gpui:
             b.child(mark("check", "check", ink))
         })
         .when(kind == RowKind::More, |b| b.child(mark("more", "chevron-right", gray)))
+}
+
+/// The badge 「既定」 after the name of the model the default stands for.
+pub(super) fn default_badge() -> gpui::Div {
+    div()
+        .flex_none()
+        .rounded_full()
+        .bg(overlay(0x14))
+        .px(px(6.))
+        .py(px(1.))
+        .text_size(px(10.5))
+        .line_height(relative(1.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(SUBTLE_ON_GRAY())
+        .child("既定")
 }
 
 /// A model's name in the list or on the button, with 「CVP」 after the model while the session runs in the program
@@ -2819,6 +2856,87 @@ mod window_tests {
         cx.simulate_keystrokes("enter tab");
         assert!(bounds(&root, "model-picker", cx).is_none());
         assert!(focused(&root, Stop::Effort, cx));
+    }
+
+    /// Whether the toolbar's button `which`, which has the focus back, is ringed.
+    fn ringed(root: &Entity<Root>, which: Stop, cx: &mut VisualTestContext) -> bool {
+        assert!(focused(root, which, cx), "the focus is back on the button");
+        cx.update(|window, cx| {
+            let focus = &root.read(cx).toolbar_focus;
+            let button = match which {
+                Stop::Effort => &focus.effort,
+                _ => &focus.model,
+            };
+            egpui::focus::is_focus_visible(button, window, cx)
+        })
+    }
+
+    fn type_in_the_box(root: &Entity<Root>, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| window.focus(&root.read(cx).focus(INPUT, cx), cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("x");
+    }
+
+    // 4rtofl/Gasho.Epic#1847: the list occludes the window, whose own element hears nothing of what is pressed in it.
+    #[test]
+    fn a_model_picked_with_the_pointer_after_typing_leaves_no_ring_on_its_button() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        type_in_the_box(&root, cx);
+        let model = bounds(&root, "pick-model", cx).expect("the model button is drawn");
+        click(model, cx);
+        let sonnet = bounds(&root, "model-row-2", cx).expect("Sonnet is listed");
+        click(sonnet, cx);
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("sonnet"));
+        assert!(!ringed(&root, Stop::Model, cx), "picked with the pointer");
+
+        cx.simulate_keystrokes("down home enter");
+        assert_eq!(picks(&root, cx).model.as_deref(), Some("default"));
+        assert!(ringed(&root, Stop::Model, cx), "picked with the keys");
+    }
+
+    // The effort menu, Radix's on gasho-web, is left as it was by 4rtofl/Gasho.Epic#1847.
+    #[test]
+    fn a_level_picked_with_the_pointer_leaves_its_button_ringed_after_typing_alone() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, None);
+        let pick = |row: &'static str, cx: &mut VisualTestContext| {
+            let effort = bounds(&root, "pick-effort", cx).expect("the effort button is drawn");
+            click(effort, cx);
+            let level = bounds(&root, row, cx).expect("the levels are listed");
+            click(level, cx);
+        };
+        pick("effort-row-0", cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("low"));
+        assert!(!ringed(&root, Stop::Effort, cx), "no key was pressed");
+
+        type_in_the_box(&root, cx);
+        pick("effort-row-1", cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("medium"));
+        assert!(ringed(&root, Stop::Effort, cx), "after typing");
+
+        // An answer pressed in between is heard, as a browser hears it.
+        root.update(cx, |root, cx| {
+            let Screen::Connected(live) = &mut root.screen else {
+                unreachable!("the tests' window is connected")
+            };
+            let mut machine = live.machines.list[0].clone();
+            machine.sessions[0].permission_requests = serde_json::from_value(json!([
+                {"id": "p1", "toolName": "AskUserQuestion", "input": "{}", "questions": [
+                    {"question": "どちら？", "options": [{"label": "A"}, {"label": "B"}]}
+                ]}
+            ]))
+            .expect("a question");
+            live.machines.list = vec![machine].into();
+            root.sync_forms(cx);
+            cx.notify();
+        });
+        type_in_the_box(&root, cx);
+        let answer = bounds(&root, "option-0-1", cx).expect("the second answer");
+        click(answer, cx);
+        pick("effort-row-0", cx);
+        assert_eq!(picks(&root, cx).effort.as_deref(), Some("low"));
+        assert!(!ringed(&root, Stop::Effort, cx), "after typing and pressing an answer");
     }
 
     // Radix's menu: Enter on the button opens it on its first item; ↑↓ stop at the ends; Enter turns ultracode on and

@@ -10,7 +10,7 @@
 //! The 「＋」 by the working server's name adds one ([`super::super::dialogs::Menu::AccountAdd`]): the kind picked opens
 //! its dialog ([`super::super::dialogs::account_add`]).
 
-use super::super::theme::SURFACE_HOVER;
+use super::super::theme::{AMBER, AMBER_400, EMERALD_TEXT, HIGHLIGHT, RED_400, SURFACE_HOVER, alpha, rgb};
 use super::*;
 use gpui::{Bounds, Pixels};
 use std::cell::RefCell;
@@ -211,6 +211,7 @@ pub(super) fn render_machine(
                     Some(icon("plus", 14., FOREGROUND()).into_any_element()),
                     enabled,
                 )
+                .debug_selector(|| "account-add".into())
                 .w_7()
                 .px_0()
                 .gap_0()
@@ -305,7 +306,7 @@ pub(super) fn render_machine(
         })
         .children(notices.into_iter().map(|notice| {
             let (text, color) = match notice {
-                Ok(text) => (text, EMERALD),
+                Ok(text) => (text, EMERALD_TEXT),
                 Err(text) => (text, RED_400),
             };
             div().mt(px(6.)).tw_text_xs().text_color(rgb(color)).child(text)
@@ -318,13 +319,13 @@ fn offline_pill() -> Div {
     div()
         .flex_none()
         .rounded_full()
-        .bg(SURFACE_RAISED())
+        .bg(HIGHLIGHT())
         .px(px(6.))
         .py(px(2.))
         .text_size(px(10.))
         .line_height(px(14.))
         .font_weight(FontWeight::NORMAL)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .child("オフライン")
 }
 
@@ -398,13 +399,14 @@ fn render_row(
     let login = (logged_out && adds(m, l.provider)).then(|| {
         let machine = m.id.clone();
         let provider = l.provider;
+        // Not the whole list: 「＋」 and 「…」 keep the ring a key left them as their menu closes, as Radix's do.
         focusable(
-            primary_button(
+            watch_pointer(primary_button(
                 "row-login",
                 "ログイン",
                 Some(icon("log-in", 12., PRIMARY_FG()).into_any_element()),
                 !disabled,
-            )
+            ))
             .when(!disabled, |b| {
                 b.on_click(
                     cx.listener(move |this, _, window, cx| this.open_account_add(&machine, provider, window, cx)),
@@ -476,7 +478,7 @@ fn render_row(
         .px(px(6.))
         .py_1()
         .rounded(px(RADIUS_LG))
-        .hover_colors(HoverColors::default().bg(alpha(SURFACE_RAISED(), 0), SURFACE_RAISED()))
+        .hover_colors(HoverColors::default().bg(alpha(HIGHLIGHT(), 0), HIGHLIGHT()))
         .child(provider_mark(l.provider, 16.).mt(px(3.)).self_start())
         .child(
             div()
@@ -553,7 +555,7 @@ fn render_asking(
     let confirm = machine.to_owned();
     let operation = op.clone();
     // `rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs`.
-    div()
+    watch_pointer(div())
         .mt_2()
         .p_2()
         .rounded(px(RADIUS_LG))
@@ -585,6 +587,7 @@ fn render_asking(
                 .gap(px(6.))
                 .child(focusable(
                     small_button("dismiss", "やめる", None, true)
+                        .debug_selector(|| "account-dismiss".into())
                         .on_click(cx.listener(move |this, _, _, cx| this.dismiss_account(&dismiss, agent, cx))),
                     &stop("dismiss"),
                 ))

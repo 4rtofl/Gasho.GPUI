@@ -10,24 +10,35 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use serde::de::{MapAccess, Visitor};
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::palette::fold;
-use crate::state::null_as_default;
+use crate::state::{MachineInfo, null_as_default};
 
 /// The plugin API gasho-hub serves (its `plugins.API`): a plugin written for the same major and a minor up to it can be
 /// added and updated from the catalog, as gasho-hub accepts it.
 pub const PLUGIN_API: &str = "1.31";
 
-/// Whether plugins written for `api` ("1.0") can be used: the same major, a minor up to [`PLUGIN_API`]'s.
+/// The plugin API 2 whose views this Gasho draws: a plugin with none but those names it alone (gasho-plugin.json `api`).
+/// Gasho (Stable), which draws none of them, adds and updates the same ones.
+pub const WASM_API: &str = "2.2";
+
+/// Whether plugins written for `api` ("1.0") can be used: a minor up to [`PLUGIN_API`]'s, or [`WASM_API`]'s, of its major.
 pub fn api_supported(api: &str) -> bool {
-    fn parts(api: &str) -> Option<(u32, u32)> {
-        let (major, minor) = api.split_once('.')?;
-        Some((major.parse().ok()?, minor.parse().ok()?))
-    }
-    match (parts(api), parts(PLUGIN_API)) {
+    [PLUGIN_API, WASM_API].iter().any(|own| up_to(api, own))
+}
+
+/// The major and the minor of a plugin API ("2.10").
+fn api_parts(api: &str) -> Option<(u32, u32)> {
+    let (major, minor) = api.split_once('.')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// Whether `api` is of the same major as `own`, and a minor up to its.
+fn up_to(api: &str, own: &str) -> bool {
+    match (api_parts(api), api_parts(own)) {
         (Some((major, minor)), Some((own_major, own_minor))) => major == own_major && minor <= own_minor,
         _ => false,
     }
@@ -54,10 +65,15 @@ fn turned_on<'a>(infos: &'a [PluginInfo], id: &str) -> Result<&'a PluginInfo, &'
     }
 }
 
+/// The plugin of the built-in Chat, which goes on with it once its screens are of plugin API 2.
+const JUST_CHAT: &str = "just-chat";
+
 /// Built-in screens share a specific API contract with their daemon plugin.
 pub fn installed_builtin<'a>(infos: &'a [PluginInfo], id: &str, api: &str) -> Result<&'a PluginInfo, &'a str> {
     let info = turned_on(infos, id)?;
-    if info.manifest.api != api || !api_supported(api) {
+    let own = &info.manifest.api;
+    let serves = own == api || (id == JUST_CHAT && up_to(own, WASM_API));
+    if !serves || !api_supported(api) {
         return Err("このバージョンのプラグイン API に対応していません。");
     }
     if let Some(error) = &info.error {
@@ -130,34 +146,106 @@ pub enum PartKind {
     Unknown,
 }
 
-/// A view a plugin of plugin API 2 adds to a place (`PluginContribution`).
+/// A view a plugin of plugin API 2 adds to a place (`PluginContribution`). gasho-hub passes it on as gasho-plugin.json
+/// has it, so what is of another shape than the plugin API's is as if it was not written; one with no id is none.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Contribution {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub label: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub icon: Option<String>,
     /// The parts that draw it, in the order an app tries them; none: the part its place belongs to.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub parts: Option<Vec<PartKind>>,
     /// Where its daemon part draws it, of a page, a page's panel, a plugin's settings or a tile of the home; none: as
     /// [`OnMachines::Pick`].
-    #[serde(default)]
+    #[serde(default, deserialize_with = "well_formed")]
     pub machines: Option<OnMachines>,
-    /// The tile of the home it comes after, of a tile (`homeTile`); none: at the end.
-    #[serde(default)]
-    pub after: Option<String>,
-    /// How large a tile of the home is.
-    #[serde(default)]
-    pub size: TileSize,
-    /// A tile of the home two rows high.
-    #[serde(default)]
-    pub tall: bool,
     /// While a list of the sessions (`sessionCategories`) shows, the tabs over a session leave out the others of its
     /// worktree.
-    #[serde(default, rename = "hideSessionTabs")]
+    #[serde(default, rename = "hideSessionTabs", deserialize_with = "well_formed")]
     pub hide_session_tabs: bool,
+    // Those that follow: plugin API 2.2 ([`Self::before_2_2`]).
+    /// The tile of the home it comes after, of a tile (`homeTile`); none: at the end.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub after: Option<String>,
+    /// How large a tile of the home is.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub size: TileSize,
+    /// A tile of the home two rows high.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub tall: bool,
+    /// Where the button of a panel (`sessionPanel`) comes among those over a session: Gasho's own are at 0 to 1000.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub order: Option<f64>,
+    /// What that button says under the pointer.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub title: Option<String>,
+    /// The sessions it is over.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub when: Option<When>,
+    /// The agents whose sessions it is over; none: any.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub agents: Option<Vec<String>>,
+    /// The panel of the same plugin that shows the button as pressed too, while it is open.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub opens: Option<String>,
+    /// How a page is laid out; none: with margins, as wide as Gasho's own.
+    #[serde(default, deserialize_with = "well_formed")]
+    pub layout: Option<Layout>,
+}
+
+impl Contribution {
+    /// It, of a plugin for a plugin API before 2.2, which has none of what came with that.
+    pub fn before_2_2(self) -> Self {
+        Self {
+            after: None,
+            size: TileSize::default(),
+            tall: false,
+            order: None,
+            title: None,
+            when: None,
+            agents: None,
+            opens: None,
+            layout: None,
+            ..self
+        }
+    }
+}
+
+/// The sessions a button is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum When {
+    /// Those of a repository on GitHub.
+    Github,
+}
+
+/// How a page is laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Layout {
+    /// As wide and as high as the screen, inside the margins of any page.
+    Full,
+}
+
+/// A value of the shape it is to have, or else what it is when left out.
+fn well_formed<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(deserializer: D) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).unwrap_or_default())
+}
+
+/// What `wasm.contributes` says, by place: only the contributions that are of their shape.
+fn contributions<'de, D: Deserializer<'de>>(deserializer: D) -> Result<HashMap<String, Vec<Contribution>>, D::Error> {
+    let places: Map<String, Value> = well_formed(deserializer)?;
+    let read = |item| serde_json::from_value(item).ok();
+    Ok(places
+        .into_iter()
+        .map(|(place, items)| match items {
+            Value::Array(items) => (place, items.into_iter().filter_map(read).collect()),
+            _ => (place, Vec::new()),
+        })
+        .collect())
 }
 
 /// How large a tile of the home is: how many of the grid's columns it takes.
@@ -215,7 +303,7 @@ pub struct WasmSpec {
     #[serde(default, deserialize_with = "null_as_default")]
     pub commands: Vec<String>,
     /// What it adds to Gasho's screens, by place ("answerSelection", …), in the manifest's order.
-    #[serde(default, deserialize_with = "null_as_default")]
+    #[serde(default, deserialize_with = "contributions")]
     pub contributes: HashMap<String, Vec<Contribution>>,
 }
 
@@ -523,10 +611,14 @@ pub fn permission_name(permission: &str) -> &str {
     }
 }
 
-/// "権限：…" for a plugin that asks for any.
-pub fn permissions_text(permissions: &[String]) -> Option<String> {
+/// "権限：…" for a plugin that asks for any, with the `commands` it may run after what asks to.
+pub fn permissions_text(permissions: &[String], commands: &[String]) -> Option<String> {
+    let name = |permission: &String| match permission_name(permission) {
+        name if permission == "process" && !commands.is_empty() => format!("{name}（{}）", commands.join("・")),
+        name => name.to_owned(),
+    };
     (!permissions.is_empty()).then(|| {
-        let names: Vec<&str> = permissions.iter().map(|p| permission_name(p)).collect();
+        let names: Vec<String> = permissions.iter().map(name).collect();
         format!("権限：{}", names.join("、"))
     })
 }
@@ -781,7 +873,7 @@ pub fn step_number(kind: &SettingKind, typed: &str, saved: &str, up: bool) -> Op
 }
 
 /// One plugin 「すべて更新」 updates: the version it has and the catalog's it is updated to, and the permissions that
-/// version asks for.
+/// version asks for, with the commands it may run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateTarget {
     pub id: String,
@@ -789,6 +881,7 @@ pub struct UpdateTarget {
     pub from: String,
     pub to: String,
     pub permissions: Vec<String>,
+    pub commands: Vec<String>,
 }
 
 /// What 「すべて更新」 updates now, by name: the installed plugins with a newer catalog version this Gasho can run (as
@@ -804,10 +897,57 @@ pub fn update_targets(infos: &[PluginInfo], catalog: Option<&PluginCatalog>) -> 
                 name: info.name().to_owned(),
                 from: info.manifest.version.clone(),
                 to: newer.version.clone(),
-                permissions: newer.permissions.clone(),
+                permissions: newer.asks(),
+                commands: newer.runs().to_vec(),
             })
         })
         .collect()
+}
+
+/// Whether the gasho-daemon of `machine`, connected, is too old for the daemon part of `plugin`: one of plugin API 2.2 or
+/// later, which has no daemon.js to run instead.
+fn too_old_for(machine: &MachineInfo, plugin: &CatalogPlugin) -> bool {
+    let needs = plugin.wasm.as_ref().filter(|_| plugin.daemon && machine.connected);
+    let needs = needs.and_then(|wasm| api_parts(&wasm.api)).filter(|api| *api >= (2, 2));
+    let runs = machine.wasm_api.as_deref().and_then(api_parts);
+    needs.is_some_and(|needs| runs.is_none_or(|runs| runs < needs))
+}
+
+fn names<'a>(machines: impl Iterator<Item = &'a MachineInfo>) -> String {
+    machines.map(|m| m.name.as_str()).collect::<Vec<_>>().join("・")
+}
+
+/// What is told before `plugin` is added or updated to, if its daemon part does not run on some of the working servers
+/// connected, whose gasho-daemon is too old for it (as gasho-web does).
+pub fn old_daemons_note(plugin: &CatalogPlugin, machines: &[MachineInfo]) -> Option<String> {
+    let old = names(machines.iter().filter(|m| too_old_for(m, plugin)));
+    (!old.is_empty()).then(|| {
+        format!("{old} の gasho-daemon は古いので、このバージョンは、そこでは動きません。先に gasho-daemon を更新してください。")
+    })
+}
+
+/// The same of all that 「すべて更新」 updates. A disabled plugin runs nowhere, and is not told of.
+pub fn old_daemons_note_of_all(
+    targets: &[UpdateTarget],
+    infos: &[PluginInfo],
+    catalog: Option<&PluginCatalog>,
+    machines: &[MachineInfo],
+) -> Option<String> {
+    let updates = updates_of(infos, catalog);
+    let enabled = |id: &str| infos.iter().any(|info| info.id == id && info.enabled);
+    let stopped: Vec<(&str, &CatalogPlugin)> = (targets.iter())
+        .filter(|target| enabled(&target.id))
+        .filter_map(|target| Some((target.name.as_str(), *updates.get(&target.id)?)))
+        .filter(|(_, plugin)| machines.iter().any(|m| too_old_for(m, plugin)))
+        .collect();
+    let old = names((machines.iter()).filter(|m| stopped.iter().any(|(_, plugin)| too_old_for(m, plugin))));
+    let plugins: Vec<&str> = stopped.iter().map(|(name, _)| *name).collect();
+    (!old.is_empty()).then(|| {
+        format!(
+            "{old} の gasho-daemon は古いので、次のプラグインの新しいバージョンは、そこでは動きません：{}。先に gasho-daemon を更新してください。",
+            plugins.join("、")
+        )
+    })
 }
 
 /// What the dialog that asks first says under the list of what it updates (gasho-web's `ConfirmPluginUpdates`).
@@ -940,6 +1080,10 @@ impl UpdateAll {
 pub const WEB_PART_NOTE: &str =
     "画面に足す部分は、Gasho のデスクトップ版では動きません（ブラウザーの Gasho で使えます）。";
 
+/// What it says instead of one with no web part, whose views are of components alone (plugin API 2,
+/// `wasm.contributes`): only Gasho Canary draws those (4rtofl/Gasho.GPUI#852 (10)).
+pub const COMPONENT_VIEWS_NOTE: &str = "画面に足す部分は、この Gasho では動きません（Gasho Canary で使えます）。";
+
 /// The tabs of the grid of cards (gasho-web's `PluginTab`): what is installed, the catalog (installed or not), and what
 /// can be updated now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1036,6 +1180,15 @@ impl PluginEntry<'_> {
     /// Whether it has a newer version that this Gasho can run (as the sidebar's badge counts them).
     pub fn can_update(&self) -> bool {
         self.update.is_some_and(|u| api_supported(&u.api))
+    }
+
+    /// What is told before it is added, or updated if it is enabled ([`old_daemons_note`]).
+    pub fn old_daemons_note(&self, machines: &[MachineInfo]) -> Option<String> {
+        let next = match self.info {
+            Some(info) => self.update.filter(|_| info.enabled),
+            None => self.catalog,
+        };
+        old_daemons_note(next.filter(|c| api_supported(&c.api))?, machines)
     }
 
     fn in_tab(&self, tab: PluginTab) -> bool {
@@ -1180,7 +1333,7 @@ pub enum Tone {
 
 /// What is to know of a plugin, most pressing first (gasho-web's `statusOf`): why it cannot be used, what stands in its
 /// way, that it is disabled or being developed. A card shows the first; the detail shows them all. `machines`: the ids
-/// of the working servers; `note`: [`plugin_note`]'s; `web_unused`: its web part is not run here.
+/// of the working servers; `note`: [`plugin_note`]'s; `web_unused`: what it adds to the screens is not shown here.
 pub fn status_of(
     entry: &PluginEntry,
     machines: &[&str],
@@ -1224,7 +1377,12 @@ pub fn status_of(
         out.push(("開発中（リンクで入れたもの）".into(), Tone::Muted));
     }
     if web_unused && info.enabled {
-        out.push((WEB_PART_NOTE.into(), Tone::Muted));
+        let note = if info.manifest.web.is_some() {
+            WEB_PART_NOTE
+        } else {
+            COMPONENT_VIEWS_NOTE
+        };
+        out.push((note.into(), Tone::Muted));
     }
     out
 }
