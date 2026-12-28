@@ -287,8 +287,8 @@ static PARTS: [(&[Part], &str); 16] = [
 ];
 
 /// Writes each shape of `document` that has such parts as a shape for each of them: rpptx has the fill and the line of a shape
-/// in all of its parts. One with nothing to draw is left out, which rpptx has a black line around, and a picture has a shape
-/// behind it with the fill of its own.
+/// in all of its parts. One with nothing to draw is left out, which rpptx has a black line around, a picture has a shape
+/// behind it with the fill of its own, and a line that goes around corners has none.
 pub(super) fn in_parts(document: &Document) -> Edits {
     let mut last = last_id(document);
     let is_slide = is(document.root_element(), "sld");
@@ -302,6 +302,8 @@ pub(super) fn in_parts(document: &Document) -> Edits {
         if is(shape, "pic") {
             let at = shape.range().start;
             edits.extend(behind(shape, &mut last).map(|its| (at..at, its)));
+        } else if is(shape, "cxnSp") {
+            edits.extend(fill_of_line(shape).map(|its| (its.range(), format!(r#"<a:noFill xmlns:a="{A}"/>"#))));
         } else if is(shape, "sp") {
             let its = if has_nothing(shape) {
                 Some(String::new())
@@ -312,6 +314,14 @@ pub(super) fn in_parts(document: &Document) -> Edits {
         }
     }
     edits
+}
+
+/// The fill of `line`, if rpptx would have it between that and a straight one.
+fn fill_of_line<'a, 'i: 'a>(line: Node<'a, 'i>) -> Option<Node<'a, 'i>> {
+    let properties = child(line, "spPr")?;
+    let form = child(properties, "prstGeom")?.attribute("prst")?;
+    let is_bent = form.starts_with("bentConnector") || form.starts_with("curvedConnector");
+    fill_in(properties).filter(|its| is_bent && !is(*its, "noFill"))
 }
 
 /// Whether `shape` tells of nothing to draw, as python-pptx leaves a place for a picture that has none.

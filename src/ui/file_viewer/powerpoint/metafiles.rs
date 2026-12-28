@@ -31,10 +31,12 @@ use super::symbols::{Symbols, is_symbol};
 const MOST_POINTS: usize = 200_000;
 /// The most pixels of a picture in one.
 const MOST_PIXELS: u64 = 4096 * 4096;
-/// The most states that are kept to go back to, and the most things of a WMF.
+/// The most states that are kept to go back to, the most things of a WMF, and the most places that are left out at once.
 const MOST_KEPT: usize = 1000;
 /// The most that what is drawn is seen in all of.
 const MOST_CLIPS: usize = 32;
+/// How far one place goes over another that it is beside, for how numbers are rounded.
+const SLACK: f64 = 1e-6;
 /// In how many of the steps after it a fill that is there twice is looked for.
 const MOST_BETWEEN: usize = 64;
 /// The least that a line is wide, in points: one as wide as a dot of a printer would hardly be seen.
@@ -333,6 +335,8 @@ struct State {
     clip: Clip,
     /// The clip that is there when there is no other.
     floor: Clip,
+    /// The last rectangle that what is drawn was told to be seen in, and how that became one on the screen.
+    within: Option<([[f64; 2]; 2], Transform)>,
 }
 
 impl Default for State {
@@ -355,6 +359,7 @@ impl Default for State {
             combines: 13,
             clip: Clip::default(),
             floor: Clip::default(),
+            within: None,
         }
     }
 }
@@ -364,6 +369,9 @@ impl Default for State {
 struct Clip {
     rect: Option<Rect>,
     paths: Vec<Arc<Path>>,
+    /// And in none of these, which are apart from each other. What has another form than a rectangle is told as all that is
+    /// around it, in hundreds of them.
+    left_out: Vec<Rect>,
 }
 
 impl Clip {
@@ -389,17 +397,57 @@ impl Clip {
         }));
     }
 
+    fn without(&mut self, its: Rect) {
+        let is_apart = |other: &Rect| {
+            let [across, down] = [
+                (its.x, its.width, other.x, other.width),
+                (its.y, its.height, other.y, other.height),
+            ]
+            .map(|(one, size, other, of_other)| one + size <= other + SLACK || other + of_other <= one + SLACK);
+            across || down
+        };
+        if self.left_out.len() >= MOST_KEPT || !self.left_out.iter().all(is_apart) {
+            let others = take(&mut self.left_out);
+            self.within(all_but(&others));
+        }
+        self.left_out.push(its);
+    }
+
+    /// How many points tell it.
+    fn points(&self) -> usize {
+        self.left_out.len() + self.paths.iter().map(|its| its.commands.len()).sum::<usize>()
+    }
+
     fn is_same(&self, other: &Self) -> bool {
         let mut paths = self.paths.iter().zip(&other.paths);
         self.rect == other.rect
+            && self.left_out == other.left_out
             && self.paths.len() == other.paths.len()
             && paths.all(|(one, other)| Arc::ptr_eq(one, other))
     }
 
     fn around(self, elements: Vec<PositionedElement>) -> Vec<PositionedElement> {
         let paths = self.paths.into_iter().map(|its| (*its).clone());
+        let left_out = (!self.left_out.is_empty()).then(|| all_but(&self.left_out));
         let clips = self.rect.map(Path::rect).into_iter().chain(paths);
+        let clips = clips.chain(left_out);
         clips.fold(elements, |its, clip| vec![group(Transform::IDENTITY, Some(clip), its)])
+    }
+}
+
+/// All that there is but `places`, which are apart from each other.
+fn all_but(places: &[Rect]) -> Path {
+    let around = 1e6;
+    let all = Rect {
+        x: -around,
+        y: -around,
+        width: 2. * around,
+        height: 2. * around,
+    };
+    let its = [&all].into_iter().chain(places);
+    Path {
+        commands: its.flat_map(|its| Path::rect(*its).commands).collect(),
+        fill_rule: FillRule::EvenOdd,
     }
 }
 
@@ -543,13 +591,14 @@ impl Letter {
     fn part_in(self, font: &Font) -> Option<Part> {
         match self {
             Self::Character(its) if font.name.eq_ignore_ascii_case("Symbol") => Part::of(place_of(its)),
+            Self::Character(its) if font.name.eq_ignore_ascii_case(OF_EQUATIONS) => Part::over(place_of(its)),
             _ => None,
         }
     }
 }
 
-/// A part of a tall bracket or of a tall integral, as the font Symbol has it. Few others have these, and none has them
-/// where they meet each other there and leave room for the rest of an equation.
+/// A part of a tall bracket or of a tall integral, as the font Symbol has it, or of an arrow over letters. Few others have
+/// these, and none has them where they meet each other there and leave room for the rest of an equation.
 struct Part {
     /// Its line, how thick that is and how far it goes, in the size of the font.
     commands: Vec<PathCommand>,
@@ -629,6 +678,30 @@ impl Part {
         Some(Self {
             commands: moved(commands, way),
             thick,
+            wide,
+        })
+    }
+
+    /// The one at `place` in the font of equations: the end of an arrow, or what makes it longer.
+    fn over(place: char) -> Option<Self> {
+        let at = |x: f64, y: f64| Point { x, y };
+        let mut commands = vec![PathCommand::MoveTo(at(0., 0.)), PathCommand::LineTo(at(0.43, 0.))];
+        let wide = match place {
+            'u' => 0.42,
+            'r' => {
+                commands.extend([
+                    PathCommand::LineTo(at(0.49, 0.)),
+                    PathCommand::MoveTo(at(0.38, -0.1)),
+                    PathCommand::LineTo(at(0.5, 0.)),
+                    PathCommand::LineTo(at(0.38, 0.1)),
+                ]);
+                0.52
+            }
+            _ => return None,
+        };
+        Some(Self {
+            commands,
+            thick: 0.047,
             wide,
         })
     }
@@ -724,7 +797,22 @@ impl<'a> Player<'a> {
                 }
             }
             28 => state.floor = state.clip.clone(),
-            29 | 30 => self.clip_to([its.pair(8)?, its.pair(16)?], kind == 30),
+            29 | 30 => {
+                let place = [its.pair(8)?, its.pair(16)?];
+                let way = self.way();
+                // One that is told again in other units is where it was before: so is the place that a picture is put in
+                // another at, with each text of that picture.
+                let is_told = self
+                    .state
+                    .within
+                    .is_some_and(|(its, before)| its == place && before != way);
+                if kind == 29 {
+                    self.clip_to(place, false);
+                } else if !is_told {
+                    self.clip_to(place, true);
+                    self.state.within = Some((place, way));
+                }
+            }
             31 | 32 if matches!(state.mode, 7 | 8) => {
                 let [across, down] = [its.pair(8)?, its.pair(16)?].map(|[by, of]| by / of);
                 let size = if kind == 31 {
@@ -781,14 +869,7 @@ impl<'a> Player<'a> {
             }
             40 => drop(self.objects.remove(&its.whole(8)?)),
             82 => {
-                let name: Vec<u16> = its
-                    .0
-                    .get(40..104)?
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|its| u16::from_le_bytes(*its))
-                    .collect();
+                let name = units(its.0.get(40..104)?);
                 let name = String::from_utf16_lossy(name.split(|its| *its == 0).next()?);
                 let mut font = Font::called(&name, its.number(12)?);
                 font.turned = its.number(20)? / 10.;
@@ -876,8 +957,29 @@ impl<'a> Player<'a> {
             68 => self.path = None,
             // What is told for GDI+, most often with the same for others.
             70 if its.0.get(12..16) == Some(b"EMF+".as_slice()) => return None,
-            // A gradient.
-            118 => return None,
+            // A gradient, of a color at each of its corners: in rectangles from one to another, or in triangles.
+            118 => {
+                let [many, parts] = [its.size(24)?, its.size(28)?];
+                let sides = if its.whole(32)? == 2 { 3 } else { 2 };
+                for part in 0..parts {
+                    let corners = (0..sides).map(|at| {
+                        let from = 36 + 16 * its.size(36 + 16 * many + 4 * (sides * part + at))?;
+                        let color = [its.short(from + 8)?, its.short(from + 10)?, its.short(from + 12)?];
+                        Some((its.pair(from)?, color.map(|its| f64::from(its) / 256.)))
+                    });
+                    let (corners, colors): (Vec<_>, Vec<_>) = corners.collect::<Option<Vec<_>>>()?.into_iter().unzip();
+                    let mixed = |at: usize| colors.iter().map(|its: &[f64; 3]| its[at]).sum::<f64>() / sides as f64;
+                    let color = [0, 1, 2].map(|at| mixed(at).round() as u8);
+                    let figure = match corners[..] {
+                        [[x, y], [to_x, to_y]] => self.lines(&[[x, y], [to_x, y], [to_x, to_y], [x, to_y]], true),
+                        _ => self.lines(&corners, true),
+                    };
+                    self.fill_with(Brush::Solid(color), 13, figure);
+                    if self.points > MOST_POINTS {
+                        break;
+                    }
+                }
+            }
             75 => {
                 match its.whole(12)? {
                     1 => {}
@@ -925,26 +1027,23 @@ impl<'a> Player<'a> {
                 let picture = part_of(picture, [x, from_top], size);
                 self.put_picture(its.pair(24)?, its.pair(72)?, picture, its.whole(68)?);
             }
-            84 => {
+            83 | 84 => {
                 let [many, from] = [its.size(44)?, its.size(48)?];
                 let options = its.whole(52)?;
-                let units = its.0.get(from..from.checked_add(many.checked_mul(2)?)?)?;
-                let units: Vec<u16> = units
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|its| u16::from_le_bytes(*its))
-                    .collect();
+                let text = |size: usize| its.0.get(from..from.checked_add(many.checked_mul(size)?)?);
                 // With how far down each letter goes after how far it goes, in some.
                 let step = if options & 0x2000 != 0 { 8 } else { 4 };
                 let widths = its.size(72).filter(|its| *its > 0);
                 let width = |at: usize| its.number(widths?.checked_add(at * step)?);
-                let letters = if options & 0x10 != 0 {
-                    let glyphs = units.into_iter().enumerate();
+                let letters = if kind == 83 {
+                    self.spelled(text(1)?, &width)
+                } else if options & 0x10 != 0 {
+                    let glyphs = units(text(2)?).into_iter().enumerate();
                     glyphs.map(|(at, its)| (Letter::Glyph(its), width(at))).collect()
                 } else {
                     let mut at = 0;
-                    let characters = char::decode_utf16(units).map(|its| its.unwrap_or(char::REPLACEMENT_CHARACTER));
+                    let characters = char::decode_utf16(units(text(2)?));
+                    let characters = characters.map(|its| its.unwrap_or(char::REPLACEMENT_CHARACTER));
                     let letters = characters.map(|its| {
                         let from = at;
                         at += its.len_utf16();
@@ -961,6 +1060,29 @@ impl<'a> Player<'a> {
                     is_upright: its.whole(24)? == 1,
                 });
             }
+            // A short text, which may tell no place that it is seen in.
+            108 => {
+                let [many, options] = [its.size(16)?, its.size(20)?];
+                let has_place = options & 0x100 == 0;
+                let from = if has_place { 52 } else { 36 };
+                let text = |size: usize| its.0.get(from..from.checked_add(many.checked_mul(size)?)?);
+                let text: String = match options & 0x210 {
+                    0 => String::from_utf16_lossy(&units(text(2)?)),
+                    // Each is told in the lower of its two bytes.
+                    0x200 => text(1)?.iter().map(|its| char::from(*its)).collect(),
+                    _ => return None,
+                };
+                let place = [its.pair(36), its.pair(44)].map(|its| its.filter(|_| has_place));
+                self.say(Text {
+                    letters: text.chars().map(|its| (Letter::Character(its), None)).collect(),
+                    from: its.pair(8)?,
+                    place: place[0].zip(place[1]).map(|(from, to)| [from, to]),
+                    options: options as u32,
+                    is_upright: its.whole(24)? == 1,
+                });
+            }
+            // Other ways to draw a dot, an arc, a text or a picture, and to fill a region.
+            15 | 41 | 53 | 55 | 56 | 71..=74 | 78..=80 | 96 | 97 | 116 => return None,
             _ => {}
         }
         Some(())
@@ -998,6 +1120,11 @@ impl<'a> Player<'a> {
             0x0213 => self.tell(54, &last(2)?),
             0x0415 => self.tell(29, &last(4)?),
             0x0416 => self.tell(30, &last(4)?),
+            // A region, which is none here.
+            0x012C => {
+                self.state.clip = self.state.floor.clone();
+                Some(())
+            }
             0x0418 => self.tell(42, &last(4)?),
             0x041B => self.tell(43, &last(4)?),
             0x061C => self.tell(44, &last(6)?),
@@ -1093,8 +1220,13 @@ impl<'a> Player<'a> {
             0x0521 => {
                 let many = usize::from(its.short(0)?);
                 let after = 1 + many.div_ceil(2);
-                let from = [short(after + 1)?, short(after)?].map(f64::from);
-                self.say_bytes(its.0.get(2..2 + many)?, Record(&[]), from, None, 0);
+                self.say(Text {
+                    letters: self.spelled(its.0.get(2..2 + many)?, &|_| None),
+                    from: [short(after + 1)?, short(after)?].map(f64::from),
+                    place: None,
+                    options: 0,
+                    is_upright: true,
+                });
                 Some(())
             }
             0x0A32 => {
@@ -1105,11 +1237,19 @@ impl<'a> Player<'a> {
                     .then(|| Some([its.short_pair(8)?, its.short_pair(12)?]))
                     .flatten();
                 let from = if has_place { 16 } else { 8 };
-                let widths = its.0.get(from + many.next_multiple_of(2)..).unwrap_or_default();
-                let at = [short(1)?, short(0)?].map(f64::from);
-                self.say_bytes(its.0.get(from..from + many)?, Record(widths), at, place, options);
+                let widths = Record(its.0.get(from + many.next_multiple_of(2)..).unwrap_or_default());
+                let width = |at: usize| Some(f64::from(widths.short(2 * at)? as i16));
+                self.say(Text {
+                    letters: self.spelled(its.0.get(from..from + many)?, &width),
+                    from: [short(1)?, short(0)?].map(f64::from),
+                    place,
+                    options,
+                    is_upright: true,
+                });
                 Some(())
             }
+            // As those of an EMF that are not drawn here.
+            0x0228 | 0x012A | 0x012B | 0x0429 | 0x0419 | 0x0548 | 0x041F | 0x0922 | 0x0B23 | 0x0D33 => None,
             _ => Some(()),
         }
     }
@@ -1127,8 +1267,8 @@ impl<'a> Player<'a> {
         self.step(kind, Record(&its))
     }
 
-    /// Says `text`, in the letters of the font's language, each byte of which goes as far as is told in `widths`, if it is.
-    fn say_bytes(&mut self, text: &[u8], widths: Record, from: [f64; 2], place: Option<[[f64; 2]; 2]>, options: u32) {
+    /// The letters of `text`, in those of the font's language, each byte of which goes as far as `width` tells.
+    fn spelled(&self, text: &[u8], width: &dyn Fn(usize) -> Option<f64>) -> Vec<(Letter, Option<f64>)> {
         let charset = self.state.font.charset;
         let mut letters = Vec::new();
         let mut at = 0;
@@ -1140,22 +1280,14 @@ impl<'a> Player<'a> {
             } else {
                 2
             };
-            let its: Option<Vec<f64>> = (at..at + many)
-                .map(|at| Some(f64::from(widths.short(2 * at)? as i16)))
-                .collect();
+            let its: Option<Vec<f64>> = (at..at + many).map(width).collect();
             let character = decoded(&text[at..at + many], charset).chars().next();
             letters.extend(
                 character.map(|character| (Letter::Character(character), its.map(|its| its.iter().sum::<f64>()))),
             );
             at += many;
         }
-        self.say(Text {
-            letters,
-            from,
-            place,
-            options,
-            is_upright: true,
-        });
+        letters
     }
 
     /// Takes what is `at` its place from now on.
@@ -1436,13 +1568,17 @@ impl<'a> Player<'a> {
             height: 1.,
         };
         let commands = moved(Path::rect(unit).commands, way);
-        let brush = self.state.brush.replace(brush);
-        let of_state = self.state.combines;
-        self.state.combines = if combines == FILL_AND { 9 } else { 13 };
-        self.draw(commands, true, false);
-        self.state.combines = of_state;
-        self.state.brush = brush;
+        self.fill_with(brush, if combines == FILL_AND { 9 } else { 13 }, commands);
         Some(())
+    }
+
+    /// Fills `commands` with `brush`, and with that alone.
+    fn fill_with(&mut self, brush: Brush, combines: u32, commands: Vec<PathCommand>) {
+        let brush = self.state.brush.replace(brush);
+        let combines = replace(&mut self.state.combines, combines);
+        self.draw(commands, true, false);
+        self.state.combines = combines;
+        self.state.brush = brush;
     }
 
     fn clip_to(&mut self, [from, to]: [[f64; 2]; 2], is_within: bool) {
@@ -1451,26 +1587,21 @@ impl<'a> Player<'a> {
             return;
         };
         let clip = &mut self.state.clip;
-        if is_within && way.b == 0. && way.c == 0. {
-            clip.within_rect(way.transform_rect_bbox(place));
+        if way.b == 0. && way.c == 0. {
+            let place = way.transform_rect_bbox(place);
+            if is_within {
+                clip.within_rect(place);
+            } else {
+                clip.without(place);
+            }
             return;
         }
-        let mut commands = moved(Path::rect(place).commands, way);
-        if !is_within {
-            // All that there is but this.
-            let around = 1e6;
-            let all = Path::rect(Rect {
-                x: -around,
-                y: -around,
-                width: 2. * around,
-                height: 2. * around,
-            });
-            commands.extend(all.commands);
+        let mut path = all_but(&[]);
+        if is_within {
+            path.commands.clear();
         }
-        clip.within(Path {
-            commands,
-            fill_rule: FillRule::EvenOdd,
-        });
+        path.commands.extend(moved(Path::rect(place).commands, way));
+        clip.within(path);
     }
 
     /// Draws `picture`, or holds it for what it is seen with: one that can be seen through is most often drawn as two, the
@@ -1547,7 +1678,10 @@ impl<'a> Player<'a> {
         let clip = &self.state.clip;
         match self.drawn.last_mut() {
             Some((last, elements)) if last.is_same(clip) => elements.push(element),
-            _ => self.drawn.push((clip.clone(), vec![element])),
+            _ => {
+                self.points += clip.points();
+                self.drawn.push((clip.clone(), vec![element]));
+            }
         }
     }
 
@@ -1746,6 +1880,15 @@ fn filled(commands: Vec<PathCommand>, color: Color) -> PositionedElement {
     })
 }
 
+/// `text` in the 2 bytes of each of its units.
+fn units(text: &[u8]) -> Vec<u16> {
+    text.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|its| u16::from_le_bytes(*its))
+        .collect()
+}
+
 /// How light `color` is, from 0 to 1.
 fn light(color: [u8; 3]) -> f64 {
     let [red, green, blue] = color.map(f64::from);
@@ -1892,6 +2035,18 @@ fn decoded(text: &[u8], charset: u8) -> String {
 
 /// The font of the signs of equations that few letters have.
 const OF_EQUATIONS: &str = "MT Extra";
+/// What looks as those do, sixteen in a line, from the place 0x20 on. Not the parts that a longer one is made of.
+const SIGNS: [&str; 9] = [
+    "   ˋˆ˜˙ ⌣⌢      ",
+    "          ∼≃⊲≪⊳≫",
+    "≜≙≐∐ƛ    ∩℧…⋯⋮⋰⋱",
+    "∥∵∡∢ ∪△□▭▱↗↙ ↘↖ ",
+    "‵↦↕⇕○⊙≻ ℏ   ℓ∓ ∘",
+    "≺               ",
+    "⇄  ⇌  ⇀↽        ",
+    "                ",
+    " ℝℤℂℚℕ 〚〛       ",
+];
 
 /// Where a font of symbols has `character`, which may be told by another place that is for those alone.
 fn place_of(character: char) -> char {
@@ -1925,19 +2080,9 @@ fn meant(font: &str, character: char) -> Vec<char> {
     let place = place_of(character);
     let is_said = |its: &char| !its.is_whitespace() && !its.is_control() && !office::is_unseen(*its);
     let its: Vec<char> = if font.eq_ignore_ascii_case(OF_EQUATIONS) {
-        let its = match place {
-            'K' => '…',
-            'L' => '⋯',
-            'M' => '⋮',
-            'N' => '⋰',
-            'O' => '⋱',
-            'h' => 'ℏ',
-            'l' => 'ℓ',
-            'm' => '∓',
-            'o' => '∘',
-            _ => return Vec::new(),
-        };
-        vec![its]
+        let at = (u32::from(place) as usize).checked_sub(0x20);
+        let its = at.and_then(|at| SIGNS.get(at / 16)?.chars().nth(at % 16));
+        its.into_iter().collect()
     } else if let Some(symbols) = Symbols::of(font) {
         let of_symbol = font
             .eq_ignore_ascii_case("Symbol")
