@@ -22,7 +22,7 @@ use web_time::Instant;
 
 use crate::config::Device;
 pub use crate::http::Agent;
-use crate::http::{CUT_OFF, MAX_REDIRECTS, Request, Response, SendError, Times};
+use crate::http::{MAX_REDIRECTS, Request, Response, SendError, Times, connection_cut};
 
 /// Asked of the URL a person gave (gasho-web, 7740) when it does not answer as gasho-hub.
 pub const WELL_KNOWN_PATH: &str = "/.well-known/gasho-hub";
@@ -669,7 +669,7 @@ pub async fn fetch_media_with_limit(
 /// it began to read it, as a log that is written on does.
 fn cut_off(why: impl fmt::Display) -> String {
     let why = why.to_string();
-    if why == CUT_OFF {
+    if why == connection_cut() {
         "通信が途中で切れたか、読んでいる間にファイルが変わりました".into()
     } else {
         why
@@ -678,7 +678,7 @@ fn cut_off(why: impl fmt::Display) -> String {
 
 /// `e`, for which gasho-hub did not begin to answer with a file: `failed`, when it had taken the request.
 fn unanswered(e: SendError, failed: &str) -> Error {
-    if e.to_string() == CUT_OFF {
+    if e.to_string() == connection_cut() {
         other(format!("{failed}: {}", cut_off(e)))
     } else {
         Error::Unreachable

@@ -19,6 +19,7 @@ use gasho_gpui::{
         EditableText, base_name, decode_base64, format_bytes, is_markdown, is_svg, join_path, line_count,
         new_file_name_problem, parent_path, path_steps,
     },
+    i18n,
     image_view::{
         Point, Size, View, WHEEL_LINE, changed, fit_view, folder_images, is_previewed_image, movable, move_view,
         step_image, wheel_factor,
@@ -132,8 +133,11 @@ impl From<MediaEntry> for PreviewImage {
         match read {
             MediaEntry::Loading(_) => Self::Loading,
             MediaEntry::Loaded(image) => Self::Ready(image),
-            MediaEntry::Unsupported(mime) => Self::Failed(format!("{}。", detail::not_drawn(&mime))),
-            MediaEntry::Failed => Self::Failed("画像を読めませんでした。".into()),
+            MediaEntry::Unsupported(mime) => Self::Failed(i18n::text_with(
+                "images-why",
+                [("why", detail::not_drawn(&mime).into())],
+            )),
+            MediaEntry::Failed => Self::Failed(i18n::text("images-not-read").into_owned()),
         }
     }
 }

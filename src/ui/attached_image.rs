@@ -8,6 +8,7 @@
 //! it opens again while the working server is away. Closing it leaves the conversation where it was.
 
 use crate::ui::touch::ScrollsDown as _;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{Point, Size, View, WHEEL_LINE, changed, fit_view, movable, move_view, wheel_factor};
 use gpui::{
     Bounds, Context, CursorStyle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, ObjectFit, PinchEvent,
@@ -62,7 +63,10 @@ fn why_not(entry: Option<&MediaEntry>) -> String {
         Some(MediaEntry::Unsupported(mime)) => trial::not_drawn(mime),
         _ => None,
     };
-    why.map_or_else(|| UNREADABLE.to_owned(), |why| format!("{why}。"))
+    why.map_or_else(
+        || UNREADABLE.to_owned(),
+        |why| i18n::text_with("images-why", [("why", why.into())]),
+    )
 }
 
 /// The image's size and the stage's, and where the image is in the stage; none until both are known.

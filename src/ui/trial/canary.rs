@@ -4,6 +4,7 @@
 
 //! Gasho Canary's side of [`super`]: the trial features the screens have, each in a module of its own.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -11,6 +12,7 @@ use egpui::SidebarLook;
 use gasho_gpui::config::{Config, Device};
 use gasho_gpui::http::Agent;
 use gasho_gpui::hub;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::is_more_image;
 use gasho_gpui::launch::Orchestration;
 use gasho_gpui::plugin::{self, PluginEntry, PluginInfo, Tone};
@@ -27,7 +29,7 @@ use super::super::dialogs::{Menu, MenuAction, Stop};
 use super::super::input::TextInput;
 use super::super::launcher::{self, Drawn};
 use super::super::plus_menu::PlusItem;
-use super::super::settings::{self, Page, Settings, item_look, modal, themes};
+use super::super::settings::{self, Page, Settings, item_look, language, modal, themes};
 use super::super::sidebar::{add_repo, tiles};
 use super::super::{
     Detail, Launcher, Live, MediaEntry, Root, Route, SidebarState, composer, dialogs, more_images, question_bubble,
@@ -168,7 +170,7 @@ pub(in crate::ui) fn read_image(mime: &str, bytes: &[u8], svg: &SvgRenderer) -> 
 }
 
 /// Why an image kept as one of type `mime` is not drawn.
-pub(in crate::ui) fn not_drawn(mime: &str) -> Option<&'static str> {
+pub(in crate::ui) fn not_drawn(mime: &str) -> Option<Cow<'static, str>> {
     more_images::not_drawn(mime)
 }
 
@@ -210,12 +212,10 @@ pub(in crate::ui) fn no_panel_image(path: &str, file: &FileContent) -> Option<St
         return None;
     }
     if let Some(MediaEntry::Unsupported(mime)) = never_drawn(path) {
-        return not_drawn(&mime).map(|why| format!("{why}。"));
+        return not_drawn(&mime).map(|why| i18n::text_with("images-why", [("why", why.into())]));
     }
     // It gave the text of one that is a text, which none draws.
-    (file.size <= MOST && (file.binary || file.too_large)).then(|| {
-        "この working server の gasho-daemon は古いため、この画像を表示できません。gasho-daemon を更新してください。".into()
-    })
+    (file.size <= MOST && (file.binary || file.too_large)).then(|| i18n::text("images-old-daemon").into_owned())
 }
 
 /// Whether the picture of the file panel stays as `new` comes in the place of `old`: it is the same image.
@@ -276,7 +276,9 @@ pub(in crate::ui) fn theme_card(page: &Page, cx: &Context<Root>) -> Option<Div> 
     Some(themes::card(page, cx))
 }
 
-pub(in crate::ui) const THEME_WORDS: &str = "テーマ 配色 Gasho（標準） ライト ayu Dark VS Code Dark 2026";
+pub(in crate::ui) fn theme_words() -> String {
+    themes::words()
+}
 
 /// What the card of the plugin `entry` says of it on the plugins screen, `status` making it with the note on it
 /// ([`plugin::plugin_note`]): a theme's says where themes are picked, in place of which of two enabled is in use.
@@ -290,6 +292,20 @@ pub(in crate::ui) fn plugin_status(
     }
     let note = entry.info.and_then(|info| plugin::plugin_note(plugins, info));
     status(note.as_deref())
+}
+
+/// The card in 設定 › 表示 that picks the language the screens are in (display-language, 4rtofl/Gasho.Epic#1286), which is
+/// found by these words too, and its field.
+pub(in crate::ui) fn language_card(page: &Page, cx: &Context<Root>) -> Option<Div> {
+    Some(language::language_card(page, cx))
+}
+
+pub(in crate::ui) fn language_words() -> String {
+    language::words()
+}
+
+pub(in crate::ui) fn language_field(root: &Root) -> Option<&Entity<TextInput>> {
+    language::field(root)
 }
 
 /// The sidebar's items as tiles with their icon alone, while they are picked so and it is not folded to its icons

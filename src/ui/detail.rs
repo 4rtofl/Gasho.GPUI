@@ -9,6 +9,7 @@ use crate::ui::theme::{AMBER_400, HIGHLIGHT, Shade, alpha, overlay, rgb, shadow,
 use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{self, is_attached_image};
 use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
@@ -2518,8 +2519,12 @@ fn attachment_thumbnail(
 ) -> AnyElement {
     let open = open_attachment(path, name);
     let note = match &shown {
-        AttachmentShown::Picture(image) => note_said(image),
-        _ => String::new(),
+        AttachmentShown::Picture(image) => trial::image_note(image),
+        _ => None,
+    };
+    let tip = match note {
+        Some(note) => i18n::text_with("images-attached-tip", [("file", path.into()), ("note", note.into())]),
+        None => format!("{path}（押すと表示）"),
     };
     stop.presses(
         div().id(SharedString::from(id.to_owned())),
@@ -2527,7 +2532,7 @@ fn attachment_thumbnail(
         act(cx, move |this, _, cx| open(this, cx)),
     )
     .debug_selector(|| "attachment-thumbnail".into())
-    .tooltip(tooltip::text(format!("{path}（{note}押すと表示）")))
+    .tooltip(tooltip::text(tip))
     // A flex box, for the picture to be as high as it: in a block, gpui sizes an image by its own shape.
     .flex()
     .flex_none()
@@ -2928,8 +2933,17 @@ pub(super) fn pretty(input: &str) -> String {
 
 /// What a result says about itself in a fold: "結果（1,234 文字）" or "エラー（…）", counting as JavaScript's `length`.
 pub(super) fn result_label(content: &str, is_error: bool) -> String {
-    let count = gasho_gpui::dashboard::grouped(content.encode_utf16().count() as u64);
-    format!("{}（{count} 文字）", if is_error { "エラー" } else { "結果" })
+    let count = [("count", content.encode_utf16().count().into())];
+    if is_error {
+        i18n::text_with("conversation-tool-error", count)
+    } else {
+        i18n::text_with("conversation-tool-result", count)
+    }
+}
+
+/// How many calls the line they are folded into stands for: "ツール 1234 回", its digits not grouped as a result's length is.
+fn calls_label(count: usize) -> String {
+    i18n::text_with("conversation-tools", [("count", i18n::plain(count))])
 }
 
 /// A labelled part of a fold: a call's input, or its result.
@@ -3033,7 +3047,7 @@ impl<'a> CallShown<'a> {
                     error: false,
                 },
                 None => FoldPart {
-                    label: "入力".into(),
+                    label: i18n::text("conversation-tool-input").into_owned(),
                     text: pretty(self.input).into(),
                     error: false,
                 },
@@ -3185,7 +3199,7 @@ fn tools_fold(
                         .debug_selector(|| "tools-count".into())
                         .flex_none()
                         .tabular_nums()
-                        .child(format!("ツール {} 回", calls.len())),
+                        .child(calls_label(calls.len())),
                 )
                 .when_some(latest.filter(|_| !open), |b, latest| {
                     b.child(
@@ -3959,11 +3973,7 @@ fn sent_picture(
             // The slot is a `<button>`, ringed at its picture (`[&:focus-visible>img]:ring-2 ring-ring/60`).
             let ringed = open.is_some().then(|| stop.focus.clone());
             slot.id(SharedString::from(format!("picture-{id}")))
-                .tooltip(tooltip::text(format!(
-                    "{}（{}押すと大きく表示）",
-                    file_name(path),
-                    note_said(&image)
-                )))
+                .tooltip(tooltip::text(sent_tip(path, &image)))
                 .cursor_pointer()
                 .when_some(open, |b, (paths, index)| {
                     stop.presses(
@@ -4030,9 +4040,14 @@ fn sent_picture(
     }
 }
 
-/// What there is to say of `image` ([`trial::image_note`]), before what a press of it does.
-fn note_said(image: &Arc<gpui::RenderImage>) -> String {
-    trial::image_note(image).map_or_else(String::new, |note| format!("{note}。"))
+/// The tooltip of `image`, the one at `path` that Claude sent: what there is to say of it ([`trial::image_note`]), and
+/// what a press of it does.
+fn sent_tip(path: &str, image: &Arc<gpui::RenderImage>) -> String {
+    let name = file_name(path);
+    match trial::image_note(image) {
+        Some(note) => i18n::text_with("images-sent-tip", [("file", name.into()), ("note", note.into())]),
+        None => format!("{name}（押すと大きく表示）"),
+    }
 }
 
 /// Why this app draws no image of the format the file at `path` is named as, unless it was read to be of another.
@@ -4049,7 +4064,8 @@ fn all_never_said(files: &[&SentFile], detail: &Detail) -> Vec<String> {
     let mut said: Vec<_> = said.collect();
     said.sort();
     said.dedup();
-    said.iter().map(|why| format!("{why}。")).collect()
+    let sentence = |why: String| i18n::text_with("images-why", [("why", why.into())]);
+    said.into_iter().map(sentence).collect()
 }
 
 /// Says that an image of type `mime` is not drawn.
@@ -4059,7 +4075,7 @@ pub(super) fn not_drawn(mime: &str) -> String {
             let mime = if mime.is_empty() { "種類不明" } else { mime };
             format!("この形式は表示できません（{mime}）")
         },
-        str::to_owned,
+        Cow::into_owned,
     )
 }
 
@@ -5018,8 +5034,11 @@ pub(super) mod layer_tests {
         let (Some(MediaEntry::Loaded(pages)), MediaEntry::Loaded(one)) = (entry, picture(4, 3, cx)) else {
             panic!("not read")
         };
-        assert_eq!(note_said(&pages), "1 / 2 ページ。");
-        assert_eq!(note_said(&one), "");
+        assert_eq!(
+            sent_tip("/repo/a.tiff", &pages),
+            "a.tiff（1 / 2 ページ。押すと大きく表示）"
+        );
+        assert_eq!(sent_tip("/repo/b.png", &one), "b.png（押すと大きく表示）");
     }
 
     /// 完了の条件 7 of 4rtofl/Gasho.GPUI#695, on this OS (Linux): why a HEIC is not drawn is said before it is read, so that
@@ -6329,6 +6348,7 @@ mod tests {
             ]
         );
         assert_eq!(parts(1)[1].0, "結果（1,234 文字）");
+        assert_eq!(calls_label(1234), "ツール 1234 回");
         assert_eq!(parts(2)[1], ("エラー（0 文字）".into(), "（出力なし）".into(), true));
         // An input cut short is shown as it is, and a call without its result says so.
         assert_eq!(

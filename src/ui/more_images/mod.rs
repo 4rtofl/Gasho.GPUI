@@ -17,12 +17,13 @@ mod pixels;
 mod tests;
 mod tiff;
 
+use std::borrow::Cow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use gasho_gpui::config::Device;
 use gasho_gpui::http::Agent;
-use gasho_gpui::hub;
+use gasho_gpui::{hub, i18n};
 use gpui::{Image, ImageFormat, RenderImage, SvgRenderer};
 use image::{Frame, RgbaImage};
 use pixels::Pixels;
@@ -39,8 +40,6 @@ const TOO_LARGE: &str = "too large";
 const UNTOLD: &str = "application/octet-stream";
 /// How many bytes of a file are read to tell its format: more than the brands of any image in boxes take.
 const START: usize = 256;
-
-const BROKEN: &str = "画像を読めませんでした（壊れているか、対応していない画像です）";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -198,20 +197,21 @@ fn unmultiplied(image: &RenderImage) -> Result<Arc<RenderImage>, String> {
 }
 
 /// Why an image of type `mime`, or one kept as [`TOO_LARGE`], is not drawn: none where no app of Gasho's reads the type.
-pub(super) fn not_drawn(mime: &str) -> Option<&'static str> {
+pub(super) fn not_drawn(mime: &str) -> Option<Cow<'static, str>> {
+    let broken = || Some(i18n::text("images-broken"));
     match mime {
-        TOO_LARGE => Some("大きすぎるので表示しません（表示できるのは 10MB まで）"),
+        TOO_LARGE => Some(i18n::text("images-too-large")),
         #[cfg(target_family = "wasm")]
-        AVIF => Some("このアプリでは表示できません（AVIF はデスクトップ版だけ）"),
+        AVIF => Some(i18n::text("images-avif-not-on-web")),
         #[cfg(target_family = "wasm")]
-        HEIC => Some("このアプリでは表示できません（HEIC は macOS のデスクトップ版だけ）"),
+        HEIC => Some(i18n::text("images-heic-not-on-web")),
         #[cfg(not(any(target_os = "macos", target_family = "wasm")))]
-        HEIC => Some("この OS では表示できません（HEIC は macOS だけ）"),
+        HEIC => Some(i18n::text("images-heic-not-on-os")),
         #[cfg(target_os = "macos")]
-        AVIF if !image_io::reads_avif() => Some("この macOS では表示できません（AVIF は macOS 13 から）"),
+        AVIF if !image_io::reads_avif() => Some(i18n::text("images-avif-not-on-macos")),
         // An older gasho-daemon tells no type of the files that are shown as images by their names.
-        UNTOLD => Some(BROKEN),
-        _ if Kind::of(mime, b"").is_some() || ImageFormat::from_mime_type(mime).is_some() => Some(BROKEN),
+        UNTOLD => broken(),
+        _ if Kind::of(mime, b"").is_some() || ImageFormat::from_mime_type(mime).is_some() => broken(),
         _ => None,
     }
 }
@@ -263,25 +263,41 @@ pub(super) fn not_read(error: &hub::Error) -> MediaEntry {
     }
 }
 
-/// What there is to say of the images beside their size, by each, while it is held.
-static NOTES: Mutex<Vec<(Weak<RenderImage>, String)>> = Mutex::new(Vec::new());
+/// What there is to say of an image beside its size.
+#[derive(Clone, Copy)]
+struct Note {
+    /// How many pages the file has, of which the image is the first.
+    pages: usize,
+    /// How large the image was before it was made smaller, where it was.
+    full: Option<(usize, usize)>,
+}
+
+/// The notes of the images, by each, while it is held.
+static NOTES: Mutex<Vec<(Weak<RenderImage>, Note)>> = Mutex::new(Vec::new());
 
 /// Keeps that `image` is the first of `pages`, and how large it was in `full` before it was made smaller, where it was.
 fn keep_note(image: &Arc<RenderImage>, pages: usize, full: Option<(usize, usize)>) {
-    let pages = (pages > 1).then(|| format!("1 / {pages} ページ"));
-    let full = full.map(|(width, height)| format!("縮めて表示（元は {width} × {height} px）"));
-    let said: Vec<_> = pages.into_iter().chain(full).collect();
-    if !said.is_empty() {
+    if pages > 1 || full.is_some() {
         let mut kept = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
         kept.retain(|(image, _)| image.strong_count() > 0);
-        kept.push((Arc::downgrade(image), said.join("・")));
+        kept.push((Arc::downgrade(image), Note { pages, full }));
     }
 }
 
 /// Which page `image` is of the TIFF it was read from, where that has others, and that it was made smaller, where it was.
 pub(super) fn note(image: &Arc<RenderImage>) -> Option<String> {
     let kept = NOTES.lock().unwrap_or_else(PoisonError::into_inner);
-    (kept.iter())
-        .find(|(first, _)| std::ptr::eq(first.as_ptr(), Arc::as_ptr(image)))
-        .map(|(_, note)| note.clone())
+    let (_, note) = (kept.iter()).find(|(first, _)| std::ptr::eq(first.as_ptr(), Arc::as_ptr(image)))?;
+    let pages = ("pages", i18n::plain(note.pages));
+    Some(match note.full {
+        None => i18n::text_with("images-page", [pages]),
+        Some((width, height)) => {
+            let size = [("width", i18n::plain(width)), ("height", i18n::plain(height))];
+            if note.pages > 1 {
+                i18n::text_with("images-page-shrunk", size.into_iter().chain([pages]))
+            } else {
+                i18n::text_with("images-shrunk", size)
+            }
+        }
+    })
 }
