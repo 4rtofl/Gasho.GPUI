@@ -5,11 +5,16 @@
 //! OS desktop notifications of gasho-hub's notifications, as Gasho.Web's Web Push settings choose them.
 
 use std::collections::HashSet;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
 use std::sync::mpsc;
 
 use crate::config::Notify;
 use crate::state::{GashoNotification, Machines, SessionInfo};
+
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+pub use self::windows::{Desktop, register};
 
 /// The kinds turned on with the notifications: "idle" mostly follows "done".
 pub const DEFAULT_KINDS: [&str; 3] = ["done", "permission", "error"];
@@ -118,13 +123,13 @@ type Clicked = Box<dyn FnOnce() + Send>;
 /// notification service.
 ///
 /// On Linux, a session's takes the place of its last one while that is still there. notify-rust 4.19.0 has no way to
-/// do so on macOS (`NSUserNotificationCenter`, by ids it makes itself) and Windows (no tag): there they pile up.
-#[cfg(not(target_family = "wasm"))]
+/// do so on macOS (`NSUserNotificationCenter`, by ids it makes itself): there they pile up.
+#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
 pub struct Desktop {
     queue: mpsc::Sender<(Notice, Clicked)>,
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "windows")))]
 impl Desktop {
     /// `told` is called with what became of each: that it was shown, or why the OS did not. macOS does not say that the
     /// user has not allowed the notifications.
@@ -166,7 +171,7 @@ impl Desktop {
                         });
                     });
                 }
-                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                #[cfg(target_os = "macos")]
                 {
                     let told = told.clone();
                     std::thread::spawn(move || {
@@ -176,11 +181,8 @@ impl Desktop {
                             }
                         });
                         // macOS's is sent here, not as the handle is dropped, and its click comes through the app's
-                        // main run loop, which gpui runs: that it could not be sent is known here too. Windows's was
-                        // sent before.
-                        if cfg!(target_os = "macos")
-                            && let Err(e) = waited
-                        {
+                        // main run loop, which gpui runs: that it could not be sent is known here too.
+                        if let Err(e) = waited {
                             told(Err(e.to_string()));
                         }
                     });

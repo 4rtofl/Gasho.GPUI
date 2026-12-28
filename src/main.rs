@@ -69,6 +69,8 @@ fn run(app: gpui::Application, back: Option<ui::Back>, opened: impl FnOnce() + '
         // The Dock's and the taskbar's icon on macOS and Linux; Windows has it from the exe, and a page none.
         #[cfg(not(target_family = "wasm"))]
         gasho_gpui::app_icon::show();
+        #[cfg(target_os = "windows")]
+        gasho_gpui::notify::register();
         ui::fonts::load(cx);
         let opening = cx.open_window(window_options(cx), move |window, cx| {
             // gpui's Wayland window leaves the titlebar's title out of its xdg_toplevel: set here, it gets it.

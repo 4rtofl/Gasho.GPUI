@@ -56,6 +56,8 @@ UI は、Web 版と同じ Gen Interface JP（Inter と Noto Sans JP を合わせ
 
 Windows では、`build.rs` が `assets/windows/gasho.rc` を `embed-resource` で exe にリンクします。ID 1 のアイコン（GPUI がウィンドウとタスクバーに使う）と、エクスプローラーのプロパティの「詳細」に出る版の情報（製品名 `Gasho`、Gasho Canary では `Gasho Canary`。版は `Cargo.toml` の `[workspace.package]` のもの）が入ります。Gasho Canary のアイコンは `assets/icon-canary/gasho.ico` です。リリースのビルド（`--release`）はコンソール窓を出さない GUI のアプリになり、`cargo run` の開発時は今までどおりコンソールに出します。macOS と Linux では、`build.rs` は何もしません。
 
+Windows の通知に出る名前とアイコンは、exe のものではなく、通知の送り元の ID（AppUserModelID）ごとにレジストリから引かれます。アプリは、起動したときに `HKCU\Software\Classes\AppUserModelId\org.4rtofl.gasho-gpui`（Gasho Canary は `org.4rtofl.gasho-gpui-canary`）へ、名前（`DisplayName`）、アイコンの場所（`IconUri`）、通知センターで押されたときに呼ばれる class（`CustomActivator`）を書きます（`src/notify/windows.rs`）。アイコンは `icon-256.png` を `%LOCALAPPDATA%\gasho\gasho-gpui.png`（`gasho-gpui-canary.png`）に書き出したものです。class は動いているアプリだけが受けるので、アプリを終えたあとに残った通知を押しても、アプリは起動しません。消すときは、この鍵とファイルを消します。
+
 macOS と Linux では、起動したときにアプリがアイコンを出します（`src/app_icon.rs`）。手の所で切り詰めた絵を、Linux 用の `assets/icon/icon-256.png` と、Apple のアイコンの余白（1024 の中に 824）に合わせて 205 px で真ん中に置いた macOS 用の `assets/icon/icon-mac-256.png` にしてあります（作り方は `REUSE.toml` の注にある）。
 
 - macOS：`NSApplication` の `setApplicationIconImage:` で、Dock とアプリの切り替えのアイコンを `icon-mac-256.png` にします。リリースの `Gasho.app` と `Gasho Canary.app` は、Finder と、起動する前の Dock でも、中の `gasho.icns` のアイコンで出ます。裸の実行ファイル（tar.gz と `cargo build` のもの）の Finder でのアイコンは標準のままです

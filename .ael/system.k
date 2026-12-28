@@ -271,6 +271,7 @@ impl.Bind(ref.component("platform")) {
         impl.glob("src/app_icon.rs")
         impl.glob("src/local_time.rs")
         impl.glob("src/notify.rs")
+        impl.glob("src/notify/**")
         impl.glob("src/reduced_motion.rs")
     ]
 }

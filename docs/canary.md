@@ -22,6 +22,7 @@ Gasho.GPUI は、1 つのコミットから 2 つのアプリを組みます（[
 | 名前（窓の題、通知、デスクトップのエントリー、Windows の製品名） | `Gasho` | `Gasho Canary` |
 | 窓の `app_id`（Wayland）・`WM_CLASS`（X11）、デスクトップのエントリーとアイコンの名前 | `gasho-gpui` | `gasho-gpui-canary` |
 | macOS の bundle id（`.app` の `CFBundleIdentifier` と署名の identifier。`Gasho.app` と `Gasho Canary.app` のもの。tar.gz の裸の `gasho-gpui` の署名の identifier は、どちらも `org.4rtofl.gasho-gpui`） | `org.4rtofl.gasho-gpui` | `org.4rtofl.gasho-gpui-canary` |
+| Windows の通知の送り元の ID（AppUserModelID。`HKCU\Software\Classes\AppUserModelId` の下の鍵の名前） | `org.4rtofl.gasho-gpui` | `org.4rtofl.gasho-gpui-canary` |
 | 設定ファイル（`gasho/` の下） | `gpui.json` | `gpui-canary.json` |
 | 自分の新しいリリースを調べる先（[自己更新](self-update.md)） | `/gpui/stable/latest.json` | `/gpui/latest.json` |
 | リリースのタグ | `gpui-stable-v<版>` | `gpui-v<版>` |

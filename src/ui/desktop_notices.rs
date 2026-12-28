@@ -71,6 +71,21 @@ pub(super) fn in_front(on_web: bool, window_active: bool, cx: &App) -> bool {
     }
 }
 
+/// Whether the app runs on Windows.
+pub(super) const ON_WINDOWS: bool = cfg!(target_os = "windows");
+
+/// Brings the app to the front, as a notification is pressed. On Windows that is its window: gpui_platform_windows
+/// 0.3.0 does nothing for the app, and has the window restored where it is minimized.
+pub(super) fn bring_to_front(on_windows: bool, cx: &mut App) {
+    if !on_windows {
+        cx.activate(true);
+        return;
+    }
+    for window in cx.windows() {
+        window.update(cx, |_, window, _| window.activate_window()).ok();
+    }
+}
+
 /// The ids of the notifications known as `message` comes, for [`Root::show_missed`]: none unless it is the snapshot of
 /// a connection made again. The first of a sign-in tells what came before the app was there to miss it.
 pub(super) fn known_before(message: &HubToClient, machines: &Machines) -> Option<HashSet<String>> {

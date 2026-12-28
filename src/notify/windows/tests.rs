@@ -16,7 +16,7 @@ const CLASS: &str = if cfg!(feature = "canary") {
 #[test]
 fn windows_is_told_the_name_the_icon_and_the_class_of_this_app() {
     let data = std::env::temp_dir().join(format!("gasho-notify-{}", std::process::id()));
-    let key = format!(r"Software\Gasho.GPUI.Tests\{}", std::process::id());
+    let key = format!(r"Software\Gasho.GPUI.Tests.{}", std::process::id());
     register_at(&key, &data).unwrap();
 
     let told = CURRENT_USER.open(&key).unwrap();
