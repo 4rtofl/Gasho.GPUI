@@ -3549,6 +3549,37 @@ fn the_names_in_a_legend_are_in_one_row_where_there_is_room_for_that() {
     assert!(first == second && second == third, "{first} {second} {third}");
 }
 
+#[test]
+fn a_legend_has_the_series_in_the_order_that_they_are_seen_in() {
+    let all: String = (0..3).map(|number| series(number, [1, 2, 3])).collect();
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let told = |way: &str, grouping: &str, side: &str, more: &str| -> String {
+        let how = format!(r#"<c:barDir val="{way}"/><c:grouping val="{grouping}"/>"#);
+        let axes = axes(1, 2).replacen("minMax", if more == "maxMin" { more } else { "minMax" }, 1);
+        let deck = changed(
+            &with_chart(&format!("<c:barChart>{how}{all}{on}</c:barChart>{axes}")),
+            |package| {
+                let entry = if more == "maxMin" { "" } else { more };
+                let legend = format!(r#"<c:legend><c:legendPos val="{side}"/>{entry}</c:legend><c:plotVisOnly"#);
+                put(package, "/ppt/charts/chart1.xml", "<c:plotVisOnly", &legend);
+            },
+        );
+        let drawn = rewritten(&deck);
+        let said = drawn.split("<a:t>系列").skip(1);
+        said.map(|its| its.split_once('<').unwrap().0).collect()
+    };
+    // Bars that lie have the first of them at the bottom, and so do those that are one on the other.
+    assert_eq!(told("bar", "clustered", "b", ""), "321");
+    assert_eq!(told("bar", "clustered", "r", "maxMin"), "123");
+    assert_eq!(told("bar", "stacked", "r", ""), "123");
+    assert_eq!(told("col", "stacked", "r", ""), "321");
+    assert_eq!(told("col", "stacked", "b", ""), "123");
+    assert_eq!(told("col", "clustered", "r", ""), "123");
+    // They are counted as the table has them.
+    let without = r#"<c:legendEntry><c:idx val="0"/><c:delete val="1"/></c:legendEntry>"#;
+    assert_eq!(told("col", "stacked", "r", without), "32");
+}
+
 // Half of what is told at the end of an axis is beyond that.
 #[test]
 fn what_is_told_at_the_end_of_an_axis_is_in_the_chart() {
@@ -3808,6 +3839,21 @@ fn the_names_under_a_chart_go_the_way_that_they_are_told_and_are_not_over_one_an
     // One that may go either way is level where all of its rows have a place.
     let long = "東".repeat(120);
     assert_eq!(named(&long, "0"), ["0", &long]);
+}
+
+#[test]
+fn a_name_under_a_chart_has_the_place_of_no_more_rows_than_it_is_in() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let high = |many: usize| -> String {
+        let name = "東".repeat(many);
+        let series = series(0, [1, 2, 3]).replace("東京", &name);
+        let bars = format!("<c:barChart>{series}{on}</c:barChart>{}", axes(1, 2));
+        let drawn = rewritten(&with_chart(&bars));
+        let shape = drawn.split("<p:sp>").find(|its| its.contains(&name)).unwrap();
+        between(shape, "\" cy=\"", "\"").to_owned()
+    };
+    // A place is as wide as 30 of them.
+    assert_eq!([2, 28, 40].map(high), ["165100", "165100", "330200"]);
 }
 
 // 「'24」 is not as long as three figures are.
@@ -4432,6 +4478,23 @@ fn what_is_along_an_axis_of_days_is_by_its_day() {
     let told = drawn(&[("barChart", &of_days(["46001", "46002", "46300"]))]);
     let is_told = ["2025/12/10", "2025/12/11", "2026/10/5"].map(|day| told.contains(&format!("<a:t>{day}</a:t>")));
     assert_eq!(is_told, [true, false, true]);
+    // A row of the table with nothing in it is of no day: the bar of the only one there is, is as wide as that.
+    let mut one = of_days(["46001", "46002", "46005"]);
+    for (at, day, value) in [(0, 46_001, 1), (2, 46_005, 2)] {
+        for its in [day, value] {
+            let point = format!(r#"<c:pt idx="{at}"><c:v>{its}</c:v></c:pt>"#);
+            assert!(one.contains(&point));
+            one = one.replace(&point, "");
+        }
+    }
+    let bar = drawn(&[("barChart", &one)]);
+    let is_bar = |its: &&str| its.matches("<a:lnTo>").count() == 3 && its.matches("<a:moveTo>").count() == 1;
+    let points = forms(&bar).find(is_bar).unwrap().split(r#"<a:pt x=""#).skip(1);
+    let points: Vec<f64> = points
+        .map(|its| its.split('"').next().unwrap().parse().unwrap())
+        .collect();
+    assert!((points[1] - points[0]).abs() > 300. * 12_700., "{points:?}");
+    assert!(bar.contains("<a:t>2025/12/11</a:t>"), "{bar}");
 }
 
 #[test]
