@@ -357,15 +357,14 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
         }
     }
 
-    /// The values that an axis is to have a place for.
-    fn reach(&self) -> Vec<f64> {
+    /// The values that an axis is to have a place for: those of its points, which are at `spots` if that is known.
+    fn reach(&self, spots: &[Option<f64>]) -> Vec<f64> {
         let from = usize::from(!self.is_stacked());
-        self.spans()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .flat_map(|its| its[from..].to_vec())
-            .collect()
+        let is_somewhere = |at: usize| !matches!(spots.get(at), Some(None));
+        let spans = self.spans().into_iter();
+        let spans = spans.flat_map(|its| its.into_iter().enumerate());
+        let spans = spans.filter(|(at, _)| is_somewhere(*at)).filter_map(|its| its.1);
+        spans.flat_map(|its| its[from..].to_vec()).collect()
     }
 
     /// From where to where the value of each point goes, by the series.
@@ -1653,9 +1652,11 @@ impl Canvas<'_> {
                         if is_filled {
                             return of_color(&series.name, self.filled(plot, series, None));
                         }
+                        let line = self.lined(series, None);
+                        let is_hidden = line.contains("<a:noFill") || val(plot.node, "scatterStyle") == Some("marker");
                         Key {
                             name: series.name.clone(),
-                            line: Some(self.lined(series, None)),
+                            line: (!is_hidden).then_some(line),
                             mark: self.mark(plot, series, None),
                         }
                     });
@@ -1748,8 +1749,8 @@ impl Canvas<'_> {
         let by_hand = self.by_hand(Some(legend));
         let given = by_hand.and_then(|its| its.1);
         if let Some(sides) = given {
-            // The names are often shorter than they are taken to be.
-            let [across, down] = sides.map(|side| side * 1.25);
+            // How long and how high the names are is not known as well as PowerPoint knew it.
+            let [across, down] = [sides[0] * 1.05, sides[1] * 1.25];
             let widest = keys.iter().map(|key| whole.long(&key.name)).fold(0., f64::max) + whole.size * before;
             let is_too_high = keys.len() as f64 * whole.size * 1.3 > down;
             is_across = widest <= across && (is_across || is_too_high && widest * 2. < across);
@@ -1803,7 +1804,11 @@ impl Canvas<'_> {
                     self.path(within, &through([[x, y], [x + long, y]], within), line);
                 }
                 if let Some(its) = &key.mark {
-                    let size = if key.line.is_some() { its.size } else { look.size * 0.6 };
+                    let size = match key.line {
+                        Some(_) => its.size,
+                        None if its.size > 0. => its.size.min(look.size),
+                        None => look.size * 0.6,
+                    };
                     let its = Mark { size, ..its.clone() };
                     self.put(&its, [[x + long / 2., y]].into_iter());
                 }
@@ -2163,7 +2168,7 @@ impl Canvas<'_> {
         let around_it = if inner.is_some() { 0. } else { of_names.size * 2. };
         let radius = ((right - left).min(bottom - top) / 2. - around_it).max(5.);
         let within = around([[-radius; 2], [radius; 2]].map(|by| [center[0] + by[0], center[1] + by[1]]));
-        let ends = ends(plot.reach());
+        let ends = ends(plot.reach(&[]));
         let room = (radius / of_values.size / 1.5).clamp(2., MOST_STEPS);
         let scale = Scale::of(up, ends, room, plot.extent(true));
         let as_far = |at: usize, far: f64| {
@@ -2280,14 +2285,6 @@ impl Canvas<'_> {
             };
             Scale::of(axis, ends, room.clamp(1., MOST_STEPS), extent)
         };
-        let on_one = |its: Option<Node>| {
-            let on_it = plots.iter().zip(&axes).filter(move |(_, axes)| axes[1] == its);
-            on_it.flat_map(|(plot, _)| plot.reach()).collect::<Vec<f64>>()
-        };
-        let ups: Vec<Scale> = (plots.iter().zip(&axes))
-            .map(|(plot, axes)| scale(axes[1], plot, true, on_one(axes[1])))
-            .collect();
-
         let in_a_row = plots.iter().zip(&axes).filter(|(plot, _)| plot.kind != Kind::Scatter);
         let names = in_a_row.map(|(plot, axes)| (plot.has_names(), plot.names_in(format_of(axes[0]))));
         let names: Vec<_> = names.collect();
@@ -2322,6 +2319,16 @@ impl Canvas<'_> {
                     each: 0.,
                 }
             })
+            .collect();
+        let on_one = |its: Option<Node>| {
+            let on_it = plots.iter().zip(&axes).zip(&alongs);
+            let on_it = on_it.filter(|((_, axes), _)| axes[1] == its);
+            on_it
+                .flat_map(|((plot, _), along)| plot.reach(&along.spots))
+                .collect::<Vec<f64>>()
+        };
+        let ups: Vec<Scale> = (plots.iter().zip(&axes))
+            .map(|(plot, axes)| scale(axes[1], plot, true, on_one(axes[1])))
             .collect();
 
         let mut shown: Vec<Axis> = Vec::new();
@@ -2842,6 +2849,7 @@ impl Canvas<'_> {
                 }
             }
             self.marks(plot, series, &spots);
+            let own = own_points(series, &["marker"]);
             for (at, spot) in spots.iter().enumerate().take(MOST_LABELS) {
                 let told = self.told_by(plot, series, (at, &name(at)), None, on.look);
                 let Some(((said, look, place, by), spot)) = told.zip(*spot) else {
@@ -2854,7 +2862,10 @@ impl Canvas<'_> {
                     Some("ctr") => [0.; 2],
                     _ => [1., 0.],
                 };
-                let spot = self.moved(spot, by);
+                let mark = self.mark(plot, series, own.get(&at).copied());
+                let half = mark.map_or(0., |its| its.size / 2.);
+                let edge = [0, 1].map(|side| spot[side] + way[side] * half);
+                let spot = self.moved(edge, by);
                 labels.push(Label { said, spot, way, look });
             }
         }
