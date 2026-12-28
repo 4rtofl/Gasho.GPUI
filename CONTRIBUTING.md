@@ -12,7 +12,7 @@ SPDX-License-Identifier: MPL-2.0
 
 main のルールセットは、PR に次のチェックを求めます。すべて通らないと、マージできません。
 
-- `fmt`（`reuse lint` も流す。下の「著作権とライセンスの表示」）
+- `fmt`（`reuse lint` と、画面の文の訳の検査も流す。下の「著作権とライセンスの表示」「画面の文」）
 - `clippy (linux-x64)`
 - `test (linux-x64)`
 - `windows-x64`
@@ -41,6 +41,8 @@ PR を出す前に、次だけを流します。
 ```sh
 cargo fmt --all --check
 pipx run reuse==6.3.0 lint
+node scripts/check-translations.ts   # 画面の文の訳（Node.js 24。下の「画面の文」）
+node --test scripts/check-translations.test.ts   # 上の検査を変えたとき
 (cd infra/install && npm test)   # infra/install の Worker を変えたとき（Node.js 24。CI の install-worker と同じ）
 ```
 
@@ -126,6 +128,28 @@ GitHub Actions で同時に動く job は、組織 4rtofl の全体で 20 件ま
 - 上限を超えた job は、取り消されずに `pending`（画面では、同じ group の job を待つ表示）で待ちます。ランナーは使いません。前の job が終わると始まります
 - PR に新しく push すると、古い実行は、待っている job も含めて取り消されます
 - 上限は、`ci.yml` の job `linux` の `concurrency`（`&heavy`）の 1 か所で決めます。job `other` は、同じものを `*heavy` で使います。実行の番号（`github.run_number`）の末尾の数字で group を選び、1 つの group では 1 件ずつ動くので、group の数が上限になります。数を変えるときは、`scripts/ci-workflow.test.ts` の `WINDOWS_CAP` と `LINUX_CAP` も合わせます
+
+## 画面の文
+
+画面の文は、コードに書かず、`locales/<言語>/<画面>.ftl` に言語ごとに書きます（`src/i18n.rs`）。文を足す・変える PR には、**`locales/` にあるすべての言語の訳を入れます。** 足し方と訳し方は、エージェント向けのスキル [translate-texts](.agents/skills/translate-texts/SKILL.md) に、用語の訳は[用語集](locales/glossary.md)にあります（[4rtofl/Gasho.Epic#1309](https://github.com/4rtofl/Gasho.Epic/issues/1309)）。スキルは `.claude/skills/` と `.agents/skills/` に同じものを置くので、直すときは両方を直します。
+
+CI の `fmt` が `scripts/check-translations.ts` で確かめ、次のどれかがあると落ちます。検査はビルドも AI の呼び出しもせず、訳の自然さは調べません。
+
+- どれかの言語に訳が無い文、どこからも使っていない文
+- 日本語の文を変えたあと、訳を直していない文
+- 差し込み（`{ $name }`）の名前が、日本語と合わない訳
+- `src/` に直接書いた日本語。コメント・試験・`eprintln!` の文は調べません
+
+手元で `node scripts/check-translations.ts` を流すと、足りないものを出し、どの日本語から訳したかの記録（`locales/<言語>/translated-from.txt`）を書きます。記録は手で直さず、一緒にコミットします。日本語の誤字を直しただけで、訳がそのままで合うときは、`--still-fits <id>` を付けて流します。
+
+### まだ移していないファイル
+
+`locales/not-moved.txt` に並ぶファイルには、日本語の文がまだ直接書いてあります（[4rtofl/Gasho.Epic#1290](https://github.com/4rtofl/Gasho.Epic/issues/1290) で移します）。この一覧は減らすことだけでき、ファイルを足すと `fmt` が落ちます。そのため、次のようになります。
+
+- **新しい `.rs` のファイルには、日本語の文を直接書けません。** 文は、初めから `locales/` に書きます
+- 一覧のファイルを 2 つに分けるときや、名前を変えるときは、新しいファイルに入る文を `locales/` に移します
+- 一覧のファイルから日本語が無くなったら、一覧から消します（手元で検査を流すと消えます）
+- 日本語の文が、この検査を通らずに main に入っていたファイル（検査が入る前に CI を終えていた PR のものなど）だけは、一覧に足せます
 
 ## CI のキャッシュ
 
