@@ -472,9 +472,12 @@ fn a_place_that_an_emf_tells_twice_is_the_one_that_it_was_first() {
             filled([0, 0, 4000, 2000], FILL, None),
         ],
     ];
-    let slide = slide_with(emf(&steps.concat()));
-    let is_red = |x: usize| slide[120 * 960 + x][..3] == [0, 0, 255];
-    assert!(is_red(120) && !is_red(240));
+    let is_red = |steps: &[(i32, Vec<u8>)], x: usize| slide_with(emf(steps))[120 * 960 + x][..3] == [0, 0, 255];
+    let its = steps.concat();
+    assert!(is_red(&its, 120) && !is_red(&its, 240));
+    // But not once it is told that there is none.
+    let steps = [&its[..3], &[(75, bytes(&[0, 5]))], &its[3..]];
+    assert!(!is_red(&steps.concat(), 120));
 }
 
 #[test]
@@ -1863,6 +1866,9 @@ fn a_shape_with_bent_lines_is_of_its_form() {
     }
     let bent = r#"<a:custGeom><a:avLst/><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:quadBezTo><a:pt x="100" y="0"/><a:pt x="100" y="100"/></a:quadBezTo><a:lnTo><a:pt x="0" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"#;
     assert!(is_of(bent, [(300, 190), (385, 115)]));
+    // One that tells a number of the same name twice is of the last.
+    let told_twice = r#"<a:custGeom><a:avLst><a:gd name="f8" fmla="val 0"/></a:avLst><a:gdLst><a:gd name="f8" fmla="val 100"/></a:gdLst><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="f8" y="f8"/></a:lnTo><a:lnTo><a:pt x="0" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>"#;
+    assert!(is_of(told_twice, [(150, 300), (350, 200)]));
 }
 
 #[test]
@@ -2210,6 +2216,26 @@ fn a_cell_that_goes_over_others_has_its_lines_all_around() {
         let [middle] = colors(deck, 0, [(180, 360)]);
         assert!(!is_near(middle, [255, 0, 0]), "{middle:?}");
     }
+}
+
+// Keynote tells how wide it is in the cell, and its color in the style alone.
+#[test]
+fn a_line_of_a_cell_that_tells_no_color_is_that_of_the_style() {
+    let deck = deck_after(|package| {
+        let style = r#"1C3A}"><a:tblStyle styleId="{4C3C2611-4C71-4FC5-86AE-919BDF0F9419}" styleName=""><a:wholeTbl><a:tcStyle><a:tcBdr><a:insideV><a:ln w="50800"><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></a:ln></a:insideV></a:tcBdr></a:tcStyle></a:wholeTbl></a:tblStyle></a:tblStyleLst>"#;
+        put(package, "/ppt/tableStyles.xml", r#"1C3A}"/>"#, style);
+        let slide = "/ppt/slides/slide1.xml";
+        let [was, its] = [
+            "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}",
+            "{4C3C2611-4C71-4FC5-86AE-919BDF0F9419}",
+        ];
+        put(package, slide, was, its);
+        let lines = r#"<a:tcPr><a:lnL w="12700"><a:miter lim="400000"/></a:lnL><a:lnR w="12700"><a:miter lim="400000"/></a:lnR>"#;
+        put(package, slide, "<a:tcPr>", lines);
+    });
+    // Between the cells of each of its two rows.
+    let between = colors(deck, 0, [(180, 310), (180, 410)]);
+    assert!(between.iter().all(|its| is_near(*its, [255, 0, 0])), "{between:?}");
 }
 
 // PowerPoint has the text of a shape as the deck tells, and that of a table as the master does for all other text. The two
