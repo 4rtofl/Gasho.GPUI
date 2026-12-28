@@ -136,7 +136,7 @@ macOS と Linux では、起動したときにアプリがアイコンを出し�
   - タブ（`src/font.rs` の `shape_multilingual_with_levels` と、`src/line.rs` の `break_multilingual_into_lines`）：元のままだと □ が出ます。写しでは、後ろの文字を、既定の間隔（`defTabSz`。無ければ 1 インチ）ごとの位置に置き、下線や蛍光ペンもそこまで引きます。間隔は、`src/ui/file_viewer/powerpoint/rewrites.rs` が、タブの後ろに、描かれない数字（U+E0030〜U+E0039）で書いて渡します。`next_tab` では、計算の誤差で、続けて打ったタブが同じ位置から進まなくなるのを防ぎます
   - 縦書きの漢字やかな（`src/font.rs` の `is_upright` と `shape_multilingual_with_levels`）：字の幅によらず、1 字分の長さを取ります。`src/ui/file_viewer/powerpoint/texts.rs` が、文の言語の後ろに `-x-upright`（半角の文字も立てる縦書きでは `-x-stacked`）と書いて渡します
   - 枠より長い語（`src/line.rs` の `split_wide_word`）：元のままだと、長い URL などが枠の外まで続きます。写しでは、字の境目で次の行に送ります。代わりの書体の幅の違いで最後の字だけが送られないように、はみ出しが 1 割までの語は送りません。幅を見積もって置くグラフの文字も、`src/ui/file_viewer/powerpoint/charts.rs` が文の言語の後ろに `-x-whole` と書いて渡し、送りません
-  - タブだけの行の高さと、その下線の位置（`src/line.rs` の `break_multilingual_into_lines`）：文字のある行と同じにします
+  - 文字の無い行（`src/line.rs` の `break_multilingual_into_lines`）：タブだけの行の高さと下線の位置は、文字のある行と同じように、タブの書体と大きさで決めます。何も無い行の高さは前の行に、前に行が無ければ段落の最初の文字に合わせます
 - `oxml-drawing` で変えたのは、名前のある図形（雲・吹き出し・歯車・曲がった矢印など）と、点を結んで描いた図形の、線と文字の場所の計算だけです
   - `src/geometry.rs` の `flatten_arc`：弧の角度は中心から見た角度ですが、元のままだと円の角度として計算するので、縦と横の長さが違うと、雲や月の形が崩れます。長さが 0 の弧があるだけで図形ごと消えることもなくします
   - `src/geometry.rs` の `QuadTo`：2 次の曲線（`quadBezTo`）を読みます。元のままだとその線が無くなり、しずくや、カーブしたリボンの形が崩れます

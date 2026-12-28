@@ -525,23 +525,29 @@ fn gradient(xml: &str, fill: Node, edits: &mut Edits) {
     }
 
     // Where it changes at once, two colors are in one place. A PDF of rpptx has the last of those alone: it is put next to
-    // the first.
+    // the first. At either end, one of them would be seen in the half of a line that is outside of its shape alone: it is
+    // left out.
     let stops = child(fill, "gsLst").into_iter().flat_map(|its| children(its, "gs"));
-    let places = stops.filter_map(|its| its.attribute_node("pos"));
-    let places = places.filter_map(|its| Some((its.value().parse::<u32>().ok()?, its)));
+    let places = stops.filter_map(|stop| {
+        let place = stop.attribute_node("pos")?;
+        Some((place.value().parse::<u32>().ok()?, place.range_value(), stop.range()))
+    });
     let mut places: Vec<_> = places.collect();
-    places.sort_by_key(|(at, _)| *at);
+    places.sort_by_key(|(at, ..)| *at);
     for alike in places
         .chunk_by(|one, other| one.0 == other.0)
         .filter(|its| its.len() > 1)
     {
-        let (at, first) = alike[0];
-        if at < 100_000 {
-            let others = alike[1..].iter();
-            edits.extend(others.map(|(_, its)| (its.range_value(), (at + 1).to_string())));
-        } else {
-            edits.push((first.range_value(), (at - 1).to_string()));
-        }
+        let left_out = match alike[0].0 {
+            0 => &alike[..alike.len() - 1],
+            100_000.. => &alike[1..],
+            at => {
+                let others = alike[1..].iter();
+                edits.extend(others.map(|(_, place, _)| (place.clone(), (at + 1).to_string())));
+                continue;
+            }
+        };
+        edits.extend(left_out.iter().map(|(.., stop)| (stop.clone(), String::new())));
     }
 
     // One that goes out from a point: rpptx has it from the middle alone. From elsewhere, it goes across the shape from

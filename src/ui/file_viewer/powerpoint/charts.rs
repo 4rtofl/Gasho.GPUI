@@ -887,6 +887,31 @@ struct Label {
     look: Look,
 }
 
+/// One of a pie, or of a ring of it.
+struct Slice<'a> {
+    ring: f64,
+    paint: String,
+    /// Where it begins, and how much of a turn it is.
+    turn: f64,
+    share: f64,
+    /// How far it is from the middle of the pie, by how far that goes from there.
+    apart: f64,
+    told: Option<(String, Look, Option<&'a str>, [f64; 2])>,
+}
+
+impl Slice<'_> {
+    /// Whether what is told by it may be in it as well as outside.
+    fn is_told_anywhere(&self) -> bool {
+        let told = self.told.as_ref();
+        told.is_some_and(|its| matches!(its.2, None | Some("bestFit")))
+    }
+
+    /// The turn that is as far from where it begins as from where it ends.
+    fn middle(&self) -> f64 {
+        self.turn + self.share / 2.
+    }
+}
+
 impl Label {
     /// Where its text is.
     fn place(&self) -> Edges {
@@ -1040,6 +1065,12 @@ fn arc(far: f64, from: f64, long: f64) -> String {
         long * 21_600_000.,
     ];
     format!(r#"<a:arcTo wR="{far:.0}" hR="{far:.0}" stAng="{from:.0}" swAng="{long:.0}"/>"#)
+}
+
+/// The spot that is as `far` as that from another one, at a turn around it: 0 is the top, and 1 is there again.
+fn toward([x, y]: [f64; 2], turn: f64, far: f64) -> [f64; 2] {
+    let angle = (turn - 0.25) * TAU;
+    [x + angle.cos() * far, y + angle.sin() * far]
 }
 
 /// The sides of `spots`, all of them within.
@@ -1358,7 +1389,6 @@ impl Canvas<'_> {
         self.paths(within, &parts.collect::<Vec<_>>(), &mark.paint);
     }
 
-    /// Draws the chart that `space` is, or as much as there is before what is not drawn here.
     /// Where `node` was put by hand, and how large it was made, if it was.
     fn by_hand(&self, node: Option<Node>) -> Option<([f64; 2], Option<[f64; 2]>)> {
         let layout = at(node?, &["layout", "manualLayout"])?;
@@ -1381,6 +1411,7 @@ impl Canvas<'_> {
         Some((spot, sides.map(|(across, down)| [across, down])))
     }
 
+    /// Draws the chart that `space` is, or as much as there is before what is not drawn here.
     fn draw(&mut self, space: Node) -> Option<()> {
         let [width, height] = self.size;
         let chart = child(space, "chart")?;
@@ -1531,55 +1562,63 @@ impl Canvas<'_> {
             _ => RIGHT,
         };
         let whole = self.look(look, legend);
-        let by_hand = self.by_hand(Some(legend));
-        let given = by_hand.and_then(|its| its.1);
+        let laid = |is_across: bool, [room, most]: [f64; 2]| {
+            let of_size = |size: f64| {
+                let look = Look {
+                    size: (whole.size * size).max(1.),
+                    ..whole.clone()
+                };
+                let beside = look.size * 3.;
+                let mut rows: Vec<Row> = Vec::new();
+                for key in keys {
+                    let name = look.in_rows(&key.name, (room - beside).max(look.size));
+                    let (long, high) = (look.long(&name) + beside, look.high(&name) + look.size * 0.2);
+                    match rows.last_mut().filter(|_| is_across) {
+                        Some(row) if row.long + long <= room => {
+                            row.long += long;
+                            row.high = row.high.max(high);
+                            row.names.push((name, key));
+                        }
+                        _ => rows.push(Row {
+                            names: vec![(name, key)],
+                            long,
+                            high,
+                        }),
+                    }
+                }
+                let long = rows.iter().map(|its| its.long).fold(0., f64::max);
+                let high = rows.iter().map(|its| its.high).sum::<f64>();
+                (look, rows, [long, high])
+            };
+            // Names too long for their place, or too many of them, are smaller.
+            let sizes = [1., 0.9, 0.8, 0.7, 0.6, 0.5].into_iter();
+            let fitting = sizes
+                .map(of_size)
+                .find(|(_, _, [long, high])| *long <= room && *high <= most);
+            fitting.unwrap_or_else(|| of_size(0.4))
+        };
         let sides = [inside[RIGHT] - inside[LEFT], inside[BOTTOM] - inside[TOP]];
         let mut is_across = matches!(side, TOP | BOTTOM);
-        let [room, most] = if let Some(sides) = given {
+        let room = if is_across {
+            [sides[0], sides[1] * 0.5]
+        } else {
+            [sides[0] * 0.45, sides[1]]
+        };
+        let mut its = laid(is_across, room);
+        // PowerPoint leaves as much room for one that was moved as if it had not been.
+        let [longest, tall] = its.2;
+        let deep = if is_across { tall } else { longest } + 4.;
+        let by_hand = self.by_hand(Some(legend));
+        let given = by_hand.and_then(|its| its.1);
+        if let Some(sides) = given {
             // The names are often shorter than they are taken to be.
             let [across, down] = sides.map(|side| side * 1.25);
             let widest = keys.iter().map(|key| whole.long(&key.name)).fold(0., f64::max) + whole.size * 3.;
             let is_too_high = keys.len() as f64 * whole.size * 1.3 > down;
             is_across = widest <= across && (is_across || is_too_high && widest * 2. < across);
-            [across, down]
-        } else if is_across {
-            [sides[0], sides[1] * 0.5]
-        } else {
-            [sides[0] * 0.45, sides[1]]
-        };
-        let laid = |size: f64| {
-            let look = Look {
-                size: (whole.size * size).max(1.),
-                ..whole.clone()
-            };
-            let beside = look.size * 3.;
-            let mut rows: Vec<Row> = Vec::new();
-            for key in keys {
-                let name = look.in_rows(&key.name, (room - beside).max(look.size));
-                let (long, high) = (look.long(&name) + beside, look.high(&name) + look.size * 0.2);
-                match rows.last_mut().filter(|_| is_across) {
-                    Some(row) if row.long + long <= room => {
-                        row.long += long;
-                        row.high = row.high.max(high);
-                        row.names.push((name, key));
-                    }
-                    _ => rows.push(Row {
-                        names: vec![(name, key)],
-                        long,
-                        high,
-                    }),
-                }
-            }
-            let long = rows.iter().map(|its| its.long).fold(0., f64::max);
-            let high = rows.iter().map(|its| its.high).sum::<f64>();
-            (look, rows, [long, high])
-        };
-        // Names too long for their place, or too many of them, are smaller.
-        let sizes = [1., 0.9, 0.8, 0.7, 0.6, 0.5].into_iter();
-        let fitting = sizes
-            .map(laid)
-            .find(|(_, _, [long, high])| *long <= room && *high <= most);
-        let (look, rows, [longest, tall]) = fitting.unwrap_or_else(|| laid(0.4));
+            its = laid(is_across, [across, down]);
+        }
+        let (look, rows, [longest, tall]) = its;
 
         let mut over = *inside;
         let edges = if is_on(val(legend, "overlay")) {
@@ -1587,7 +1626,7 @@ impl Canvas<'_> {
         } else {
             inside
         };
-        let place = cut(edges, side, if is_across { tall } else { longest } + 4.);
+        let place = cut(edges, side, deep);
         let [left, top, width, height] = match by_hand {
             Some(([x, y], Some([wide, high]))) => [x, y, wide, high],
             Some(([x, y], None)) => {
@@ -1818,83 +1857,146 @@ impl Canvas<'_> {
         let mut slices = Vec::new();
         for (ring, series) in plot.series[..rings].iter().enumerate() {
             let mut turn = val(plot.node, "firstSliceAng").and_then(as_number).unwrap_or(0.) / 360.;
-            let labels = child(series.node, "dLbls").or_else(|| child(plot.node, "dLbls"));
-            let line = labels.filter(|its| is_set(*its, "showLeaderLines"));
-            let line = line.map(|its| self.line([child(its, "leaderLines"), None], 9_525., FAINT));
+            let own = own_points(series, &["explosion"]);
+            let apart = |at: usize| {
+                let its = own.get(&at).copied().unwrap_or(series.node);
+                let its = val(its, "explosion").and_then(as_number).unwrap_or(0.);
+                its.clamp(0., 400.) / 100.
+            };
             for (at, share) in shares(series).into_iter().enumerate().filter(|its| its.1 > 0.) {
                 let name = names.get(at).map_or("", String::as_str);
                 let told = self.told_by(plot, series, (at, name), Some(share), look);
-                let told = told.map(|its| (its, line.clone()));
-                slices.push((ring as f64, self.filled(plot, series, Some(at)), turn, share, told));
+                let told = told.map(|(said, look, place, by)| {
+                    let most = (self.size[0] * 0.25).max(look.size * 4.);
+                    (look.in_rows(&said, most), look, place, by)
+                });
+                // Of rings, the one around the others alone is in parts.
+                let is_apart = ring + 1 == rings && share < 1.;
+                slices.push(Slice {
+                    ring: ring as f64,
+                    paint: self.filled(plot, series, Some(at)),
+                    turn,
+                    share,
+                    apart: if is_apart { apart(at) } else { 0. },
+                    told,
+                });
                 turn += share;
             }
         }
-        // By a slice too thin for what is told by it, or where the chart has them, that is outside.
-        let is_outside = |place: Option<&str>, share: f64| {
-            !is_ring && (place == Some("outEnd") || matches!(place, None | Some("bestFit")) && share < 0.08)
-        };
-        let any_outside = (slices.iter()).any(|its| its.4.as_ref().is_some_and(|(told, _)| is_outside(told.2, its.3)));
+        let labels = plot.series.first().and_then(|its| child(its.node, "dLbls"));
+        let labels = labels.or_else(|| child(plot.node, "dLbls"));
+        let line = labels.filter(|its| is_set(*its, "showLeaderLines"));
+        let line = line.map(|its| self.line([child(its, "leaderLines"), None], 9_525., FAINT));
 
         let [left, top, right, bottom] = inner.unwrap_or(inside);
         let center = [(left + right) / 2., (top + bottom) / 2.];
-        let share = match inner {
-            Some(_) => 1.,
-            None if any_outside => 0.8,
-            None => 0.95,
-        };
-        let radius = ((right - left).min(bottom - top) / 2. * share).max(5.);
-        let within = around([[-radius; 2], [radius; 2]].map(|by| [center[0] + by[0], center[1] + by[1]]));
         let hole = val(plot.node, "holeSize").and_then(as_number).unwrap_or(50.);
         let hole = if is_ring { hole.clamp(1., 90.) / 100. } else { 0. };
-        let deep = radius * (1. - hole) / rings as f64;
-        let on = |turn: f64, far: f64| {
-            let angle = (turn - 0.25) * TAU;
-            [center[0] + angle.cos() * far, center[1] + angle.sin() * far]
+        // How far the two edges of a slice are from its middle, where that is, and where what is told in it is.
+        let edges = |its: &Slice, radius: f64| {
+            let deep = radius * (1. - hole) / rings as f64;
+            let near = radius * hole + deep * its.ring;
+            [near, near + deep]
         };
+        let start = |its: &Slice, radius: f64| toward(center, its.middle(), radius * its.apart);
+        let in_it = |its: &Slice, place: Option<&str>, radius: f64| {
+            let [near, far] = edges(its, radius);
+            let far = match place {
+                _ if is_ring => (near + far) / 2.,
+                Some("inEnd") => far * 0.8,
+                _ => far * 0.62,
+            };
+            toward(start(its, radius), its.middle(), far)
+        };
+
+        // By a slice too thin for what is told by it, or where the chart has them, that is outside.
+        let is_told_outside = |its: &Slice| {
+            let is_there = its.told.as_ref().is_some_and(|its| its.2 == Some("outEnd"));
+            !is_ring && (is_there || its.is_told_anywhere() && its.share < 0.08)
+        };
+        let mut is_outside: Vec<bool> = slices.iter().map(is_told_outside).collect();
+        let most = slices.iter().map(|its| its.apart).fold(0., f64::max);
+        let radius = loop {
+            let share = match inner {
+                Some(_) => 1.,
+                None if is_outside.contains(&true) => 0.8,
+                None => 0.95,
+            };
+            let radius = ((right - left).min(bottom - top) / 2. * share).max(5.) / (1. + most);
+            // So is what would be over what is told in another one, by the thinner of the two.
+            let mut placed: Vec<(usize, Edges)> = Vec::new();
+            let mut over = Vec::new();
+            for (at, slice) in slices.iter().enumerate().filter(|(at, _)| !is_outside[*at]) {
+                let Some((said, look, place, _)) = slice.told.as_ref().filter(|its| its.3 == [0.; 2]) else {
+                    continue;
+                };
+                let [x, y] = in_it(slice, *place, radius);
+                let gap = if look.behind.is_some() { AROUND } else { 0. };
+                let [across, down] = [look.long(said) / 2. + gap, look.high(said) / 2. + gap];
+                let sides = [x - across, y - down, x + across, y + down];
+                for (before, its) in &placed {
+                    let is_beside = sides[LEFT] >= its[RIGHT] || its[LEFT] >= sides[RIGHT];
+                    if is_beside || sides[TOP] >= its[BOTTOM] || its[TOP] >= sides[BOTTOM] {
+                        continue;
+                    }
+                    let mut both = [(at, slice), (*before, &slices[*before])];
+                    both.sort_by(|(_, one), (_, other)| one.share.total_cmp(&other.share));
+                    let thinner = both.iter().find(|(_, its)| !is_ring && its.is_told_anywhere());
+                    over.extend(thinner.map(|(at, _)| *at));
+                }
+                placed.push((at, sides));
+            }
+            if over.is_empty() {
+                break radius;
+            }
+            for at in over {
+                is_outside[at] = true;
+            }
+        };
+
+        let whole = radius * (1. + most);
+        let within = around([[-whole; 2], [whole; 2]].map(|by| [center[0] + by[0], center[1] + by[1]]));
         let mut labels = Vec::new();
         let mut outside = Vec::new();
-        for (ring, paint, turn, share, told) in slices {
-            let near = radius * hole + deep * ring;
-            let far = near + deep;
+        for (slice, is_outside) in slices.into_iter().zip(is_outside) {
+            let ([near, far], start) = (edges(&slice, radius), start(&slice, radius));
             // A whole circle would end where it begins.
-            let long = share.min(0.9999);
-            let mut steps = step("moveTo", &[on(turn, far)], within) + &arc(far, turn, long);
+            let long = slice.share.min(0.9999);
+            let [first, last] = [slice.turn, slice.turn + long];
+            let mut steps = step("moveTo", &[toward(start, first, far)], within) + &arc(far, first, long);
             if is_ring {
-                steps += &step("lnTo", &[on(turn + long, near)], within);
-                steps += &arc(near, turn + long, -long);
+                steps += &step("lnTo", &[toward(start, last, near)], within);
+                steps += &arc(near, last, -long);
             } else {
-                steps += &step("lnTo", &[center], within);
+                steps += &step("lnTo", &[start], within);
             }
-            self.path(within, &(steps + "<a:close/>"), &paint);
+            self.path(within, &(steps + "<a:close/>"), &slice.paint);
 
-            let Some(((said, look, place, by), line)) = told else {
+            let is_told_anywhere = !is_ring && slice.is_told_anywhere();
+            let place = slice.told.as_ref().and_then(|its| its.2);
+            let (inside, middle) = (in_it(&slice, place, radius), slice.middle());
+            let Some((said, look, _, by)) = slice.told else {
                 continue;
             };
-            let middle = turn + share / 2.;
             // PowerPoint counts how far one was moved from there.
-            let is_from_edge = by != [0.; 2] && matches!(place, None | Some("bestFit"));
-            let (spot, way) = if is_ring {
-                (on(middle, (near + far) / 2.), [0.; 2])
-            } else if is_outside(place, share) || is_from_edge {
-                let edge = on(middle, far);
+            let is_from_edge = by != [0.; 2] && is_told_anywhere;
+            let (spot, way) = if is_outside || is_from_edge {
+                let edge = toward(start, middle, far);
                 let end = self.moved(edge, by);
-                let is_away = (end[0] - center[0]).hypot(end[1] - center[1]) > far * 1.1;
-                if let Some(line) = line.filter(|_| is_away && by[0].hypot(by[1]) > look.size) {
+                let is_away = (end[0] - start[0]).hypot(end[1] - start[1]) > far * 1.1;
+                if let Some(line) = line.as_ref().filter(|_| is_away && by[0].hypot(by[1]) > look.size) {
                     let within = around([edge, end]);
-                    self.path(within, &through([edge, end], within), &line);
+                    self.path(within, &through([edge, end], within), line);
                 }
-                (edge, away(edge, center))
+                (edge, away(edge, start))
             } else {
-                (
-                    on(middle, far * if place == Some("inEnd") { 0.8 } else { 0.62 }),
-                    [0.; 2],
-                )
+                (inside, [0.; 2])
             };
             if way != [0.; 2] && by == [0.; 2] {
                 outside.push(labels.len());
             }
             labels.push(Label {
-                said: look.in_rows(&said, (self.size[0] * 0.25).max(look.size * 4.)),
+                said,
                 spot: self.moved(spot, by),
                 way,
                 look,
