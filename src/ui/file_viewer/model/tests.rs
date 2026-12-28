@@ -14,7 +14,7 @@ use gasho_gpui::attachment::base64_encode;
 use image::{DynamicImage, GrayImage, ImageFormat, Luma, Rgba, RgbaImage};
 use serde_json::{Value, json};
 
-use super::super::formats::{Contents, Format};
+use super::super::formats::{Contents, Format, Reads};
 use super::draw::{Depths, Frame, View, draw};
 use super::glb::{Used, fit, number, thinned};
 use super::{
@@ -261,7 +261,10 @@ fn cut_out(side: u32, seen: impl Fn(u32) -> bool) -> Vec<u8> {
 }
 
 fn read(format: &str, bytes: &[u8]) -> Contents {
-    (Format::by_id(format).unwrap().read)(bytes.to_vec(), 0)
+    let Reads::Whole(read) = Format::by_id(format).unwrap().reads else {
+        panic!("{format} is read at once");
+    };
+    read(bytes.to_vec(), 0)
 }
 
 fn model(format: &str, bytes: &[u8]) -> Model {

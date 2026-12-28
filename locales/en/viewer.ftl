@@ -76,6 +76,30 @@ viewer-model-side-tip = View from the right, and fit the whole model in view
 # Of one of these buttons that cannot be pressed.
 viewer-model-flat-tip = The model is flat, so it can’t be seen from this side
 
+## The pages of a PDF, and why they are not shown
+
+viewer-pdf-broken = Couldn’t open the file. It can’t be read as a PDF, and may be damaged.
+viewer-pdf-locked = Can’t open this file, because it’s protected with a password.
+viewer-pdf-unknown-lock = Can’t open this PDF, because the way it’s encrypted isn’t supported.
+# { $why }: viewer-page-timed-out or viewer-page-stopped.
+viewer-page-not-shown = Can’t show this page. { $why }
+# Drawn for another zoom, which is still shown.
+viewer-page-not-shown-zoomed = Can’t show this page at this zoom level. { $why }
+viewer-page-timed-out = It still wasn’t drawn after 30 seconds, so drawing was stopped.
+viewer-page-stopped = The process that draws it stopped partway.
+viewer-page-drawing = Drawing the page…
+# On a page too small for the texts above, where a line is 50 pixels wide.
+viewer-page-not-shown-short = Can’t draw
+viewer-page-drawing-short = Wait…
+
+## Under the box, how large the pages are shown
+
+viewer-zoom = Zoom level
+viewer-zoom-in = Zoom in
+viewer-zoom-out = Zoom out
+viewer-zoom-width = Fit width
+viewer-zoom-width-tip = Fit the width of the pages to the box
+
 ## Of an Excel file, and the table of a sheet of it
 
 viewer-excel-locked = Can’t open this file, because it’s protected, such as with a password.

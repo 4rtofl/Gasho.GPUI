@@ -8,7 +8,8 @@
 //! has for it.
 //!
 //! The file is read through gasho-hub's `/media/`: its size first, then its bytes when a format may read that many. The
-//! bytes are read into what is shown by a process of its own (`reader.rs`). Closing the Viewer stops both.
+//! bytes are read into what is shown by a process of its own (`reader.rs`), which for a PDF goes on to draw its pages as
+//! they come into view (`pages.rs`, `page_pane.rs`). Closing the Viewer stops both.
 
 mod excel;
 mod formats;
@@ -17,6 +18,10 @@ mod local;
 mod memory;
 mod model;
 mod model_pane;
+mod page_layout;
+mod page_pane;
+mod pages;
+mod pdf;
 mod reader;
 mod sheets;
 mod table;
@@ -40,10 +45,12 @@ use gpui::{
     SharedString, Size, Task, Window, canvas, div, prelude::*, px, rgba,
 };
 
-use self::formats::{Contents, Format, LARGE_TEXT, is_model, is_text_name, kind};
+use self::formats::{Contents, Format, LARGE_TEXT, Reads, is_model, is_text_name, kind};
 use self::grid::TablePane;
 use self::model::has_surface;
 use self::model_pane::ModelPane;
+use self::page_pane::PagePane;
+use self::pages::{PageSize, Pages};
 use self::sheets::SheetsPane;
 use self::text::{TextPane, draws_markdown};
 use super::anim::HoverColorsExt;
@@ -158,9 +165,17 @@ enum Stage {
     Reading,
     Text(Box<TextPane>),
     Model(Box<ModelPane>),
+    Pages(Box<PagePane>),
     Sheets(Box<SheetsPane>),
     /// Why what is in the file is not shown.
     Said(SharedString),
+}
+
+/// What the bytes of a file were read into.
+enum ReadFile {
+    /// The contents, and the bytes they were read from, which a file shown a part at a time is read from again.
+    Whole(Contents, Arc<Vec<u8>>),
+    Pages(Pages, Vec<PageSize>),
 }
 
 impl Drop for FileViewer {
@@ -269,9 +284,13 @@ pub(super) fn is_open(detail: &Detail) -> bool {
     detail.file_viewing.open.is_some()
 }
 
-/// Whether the text of the file open in the Viewer has the keys.
+/// Whether the text or the pages of the file open in the Viewer have the keys.
 pub(super) fn text_focused(detail: &Detail, window: &Window) -> bool {
-    matches!(&detail.file_viewing.open, Some(FileViewer { stage: Stage::Text(pane), .. }) if pane.is_focused(window))
+    match detail.file_viewing.open.as_ref().map(|viewer| &viewer.stage) {
+        Some(Stage::Text(pane)) => pane.is_focused(window),
+        Some(Stage::Pages(pane)) => pane.is_focused(window),
+        _ => false,
+    }
 }
 
 /// What is picked of the text of the file open in the Viewer, or the text of the cell picked of its table.
@@ -369,10 +388,16 @@ impl Root {
                     let bytes = remote
                         .read(format.max_bytes, &stopped)
                         .map_err(|error| error.to_string())?;
-                    let bytes = Arc::new(bytes);
-                    reader::read(command, bytes.clone(), reader::WITHIN, &stopped)
-                        .map(|contents| (contents, bytes))
-                        .map_err(|failure| failure.said().into_owned())
+                    match format.reads {
+                        Reads::Whole(_) => {
+                            let bytes = Arc::new(bytes);
+                            reader::read(command(), bytes.clone(), reader::WITHIN, &stopped)
+                                .map(|contents| ReadFile::Whole(contents, bytes))
+                                .map_err(|failure| failure.said().into_owned())
+                        }
+                        Reads::Pages(_) => pages::open(command, bytes, reader::WITHIN, stopped)
+                            .map(|(pages, sizes)| ReadFile::Pages(pages, sizes)),
+                    }
                 })
                 .await;
             this.update(cx, |this, cx| this.viewed_file_read(&stop, format, read, cx))
@@ -415,32 +440,33 @@ impl Root {
         }
     }
 
-    /// Shows what the file, whose bytes come with it, was read into by `format`, or why it was not.
+    /// Shows what the file was read into by `format`, or why it was not.
     fn viewed_file_read(
         &mut self,
         stop: &Arc<AtomicBool>,
         format: &'static Format,
-        read: Result<(Contents, Arc<Vec<u8>>), String>,
+        read: Result<ReadFile, String>,
         cx: &mut Context<Self>,
     ) {
         let Some(viewer) = self.file_viewer_of(stop) else {
             return;
         };
         viewer.stage = match read {
-            Ok((Contents::Text(text), _)) if nothing_in(&viewer.name, &text) => {
+            Ok(ReadFile::Whole(Contents::Text(text), _)) if nothing_in(&viewer.name, &text) => {
                 Stage::Said(i18n::text("viewer-empty").into())
             }
-            Ok((Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
-            Ok((Contents::Model(model), _)) => Stage::Model(Box::new(ModelPane::new(*model))),
-            Ok((Contents::Declined(why), _)) => Stage::Said(why.said().into()),
-            Ok((Contents::Sheet { names, table }, bytes)) => {
+            Ok(ReadFile::Whole(Contents::Text(text), _)) => Stage::Text(Box::new(TextPane::new(&text, cx))),
+            Ok(ReadFile::Whole(Contents::Model(model), _)) => Stage::Model(Box::new(ModelPane::new(*model))),
+            Ok(ReadFile::Whole(Contents::Declined(why), _)) => Stage::Said(why.said().into()),
+            Ok(ReadFile::Whole(Contents::Sheet { names, table }, bytes)) => {
                 Stage::Sheets(Box::new(SheetsPane::new(format, bytes, names, table)))
             }
-            Ok((Contents::Unknown, _)) if is_text_name(&viewer.name) => {
+            Ok(ReadFile::Whole(Contents::Unknown, _)) if is_text_name(&viewer.name) => {
                 Stage::Said(i18n::text("viewer-not-text").into())
             }
-            Ok((Contents::Unknown, _)) => Stage::Said(i18n::text(NOT_SHOWN).into()),
-            Ok((Contents::Refused(why), _)) => Stage::Said(i18n::text(&why).into()),
+            Ok(ReadFile::Whole(Contents::Unknown, _)) => Stage::Said(i18n::text(NOT_SHOWN).into()),
+            Ok(ReadFile::Whole(Contents::Refused(why), _)) => Stage::Said(i18n::text(&why).into()),
+            Ok(ReadFile::Pages(pages, sizes)) => Stage::Pages(Box::new(PagePane::new(pages, sizes, cx))),
             Err(why) => Stage::Said(why.into()),
         };
         cx.notify();
@@ -595,8 +621,9 @@ impl Root {
 
     /// The panel read the file at `path`, and has what is in it to show, or not (`shown`): the Viewer then opens it, once,
     /// where gasho-daemon lets it be read, and the panel has a button for it ([`panel_file_button`]). An image is the
-    /// panel's all the same, which says why it does not show it. A 3D model is the Viewer's also when the panel has its
-    /// text, and opens over one with a surface in it.
+    /// panel's all the same, which says why it does not show it. One with pages is opened for them, also where all that
+    /// is in it is text, which the panel shows. A 3D model is the Viewer's also when the panel has its text, and opens
+    /// over one with a surface in it.
     pub(super) fn panel_file_read(&mut self, path: &str, shown: bool, cx: &mut Context<Self>) {
         let Some(detail) = self.detail_ref() else {
             return;
@@ -606,6 +633,9 @@ impl Root {
             Some(panel) if panel.path == path => Some(panel.at),
             _ => None,
         };
+        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
+        let paged = Format::of(path).is_some_and(|format| text.is_some_and(|text| format.is_in(text)));
+        let shown = shown && !paged;
         let full = ((!shown || is_model(path)) && !is_previewed_image(path))
             .then(|| self.in_session_folder(path))
             .flatten();
@@ -619,7 +649,6 @@ impl Root {
             return;
         }
         // Over a text with no surface in it, the Viewer would only say so.
-        let text = self.files.file.as_ref().and_then(|file| file.text.as_deref());
         let checking = PanelFileAt::Checking {
             opens: asked == Some(PanelFileAt::Asked) && text.is_none_or(|text| has_surface(path, text)),
         };
@@ -656,13 +685,13 @@ impl Root {
                 // what is written in it.
                 if opens
                     && matches!(&this.panel, SidePanel::File { path: shown } if *shown == path)
+                    // A PDF that is all text can be opened on what was written of it before.
+                    && this.panel_file_input().is_none()
                     // The usage details only show, and close as it opens.
                     && this.popover.is_none_or(|popover| popover == Popover::Usage)
                     && !(this.modal_open() || trial::plugin_dialog_open(this) || this.keys_beside_popover())
                     && !cx.has_active_drag()
                     && !this.written_in_bubble(cx)
-                    // Nor over what was being written in the file before.
-                    && this.panel_file_input().is_none()
                     && this
                         .detail_ref()
                         .is_some_and(|detail| !detail.viewing() && detail.file_viewing.asked_after == acts(cx))
@@ -694,8 +723,8 @@ impl Root {
     }
 }
 
-/// The way from the file panel, which cannot show the file at `path` as what it is, back to the Viewer, which was closed
-/// over it: a button the keys come to by `stop`.
+/// The way from the file panel, which cannot show the file at `path` as what it is, or shows no more than its text, back
+/// to the Viewer, which was closed over it: a button the keys come to by `stop`.
 pub(super) fn panel_file_button(detail: &Detail, path: &str, stop: &Stop, cx: &Context<Root>) -> Option<AnyElement> {
     detail
         .file_viewing
@@ -839,6 +868,8 @@ fn render_stage(
                 .child(pane.render(&viewer.name, &root.files, detail, cx));
         }
         Stage::Model(pane) => return stage.bg(SURFACE()).child(pane.render(cx)),
+        // gpui cuts what is in it to a rectangle: without this, the paper comes out of the round corners.
+        Stage::Pages(pane) => return stage.bg(SURFACE()).p(px(4.)).child(pane.render(cx)),
         Stage::Sheets(pane) => return stage.bg(SURFACE()).child(pane.render(detail, cx)),
         Stage::Said(said) => said.clone(),
         Stage::Reading => i18n::text("viewer-loading").into(),
@@ -873,6 +904,7 @@ fn render_info(
             Some(view_options_on_viewer(&root.files, markdown, &detail.viewer_stops, cx).into_any_element())
         }
         Stage::Model(pane) => Some(pane.render_options(detail, cx).into_any_element()),
+        Stage::Pages(pane) => Some(pane.render_options(&detail.viewer_stops, cx).into_any_element()),
         _ => None,
     };
     let options_shown = options.is_some();
@@ -933,10 +965,10 @@ fn render_info(
         .tabular_nums()
         .text_color(dim())
         .child(div().debug_selector(move || selector).child(facts))
-        // They go to the right by themselves, and the buttons with them.
         .children(options)
         .child(
             div()
+                // The options go to the right by themselves, and the buttons with them.
                 .when(!options_shown, |b| b.ml_auto())
                 .flex()
                 .items_center()
