@@ -155,6 +155,12 @@ pub(in crate::ui) fn plugin_dialog_open(root: &Root) -> bool {
     views(root).is_some_and(PluginViews::dialog_open)
 }
 
+/// The dialog of a view that shows gives the keys back to `opener`, which had them before what closed under it: whether
+/// one shows.
+pub(in crate::ui) fn plugin_dialog_opened_from(root: &Root, opener: &FocusHandle) -> bool {
+    views(root).is_some_and(|views| views.dialog_opened_from(opener))
+}
+
 /// `key` while it is: whether it is the dialog's, as each is but those of what is open over that.
 pub(in crate::ui) fn plugin_dialog_key(
     root: &Root,

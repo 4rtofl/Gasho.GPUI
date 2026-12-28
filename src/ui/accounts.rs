@@ -34,7 +34,7 @@ use super::theme::{
     AMBER, AMBER_400, BACKGROUND, FOREGROUND, MUTED_FG, MUTED_ON_GRAY, PRIMARY, PRIMARY_FG, RADIUS_LG, RADIUS_MD,
     RADIUS_XL, RED_400, SURFACE, TwShadow, TwText, alpha, border, border_hover, command_line,
 };
-use super::{Link, Live, Root, Route, Screen, sidebar, tooltip};
+use super::{Link, Live, Root, Route, Screen, sidebar, tooltip, window_controls};
 
 pub(super) mod unified;
 
@@ -846,7 +846,7 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
         .scroll_down()
         .child(
             // `mx-auto flex max-w-2xl flex-col gap-4 p-4 md:p-6`.
-            div()
+            window_controls::page()
                 .debug_selector(|| "accounts-page".into())
                 .mx_auto()
                 .w_full()
@@ -857,7 +857,7 @@ pub(super) fn render_page(root: &Root, live: &Live, narrow: bool, cx: &Context<R
                 .p(px(super::pages::padding(narrow)))
                 .tw_text_sm()
                 .child(
-                    div()
+                    window_controls::words()
                         .debug_selector(|| "accounts-title".into())
                         .tw_text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
