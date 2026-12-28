@@ -48,7 +48,7 @@ use super::theme::{
     TwText, alpha, border, border_hover,
 };
 use super::undo_toast::UndoToast;
-use super::{Link, Live, Root, Screen, trial};
+use super::{Link, Live, Root, Screen, trial, window_controls};
 
 /// What an action of the detail does to the screen.
 type RootAct = Rc<dyn Fn(&mut Root, &mut Window, &mut Context<Root>)>;
@@ -399,7 +399,7 @@ pub(super) fn render(
         .min_w_0()
         .scroll_down()
         .child(
-            div()
+            window_controls::page()
                 .w_full()
                 .max_w(px(1080.))
                 .mx_auto()
@@ -408,15 +408,17 @@ pub(super) fn render(
                 .flex_col()
                 .gap_5()
                 .child(
-                    row()
+                    window_controls::vacant()
+                        .flex()
+                        .items_center()
                         .flex_wrap()
                         .gap_3()
                         .child(
-                            div()
+                            window_controls::vacant()
                                 .flex_1()
                                 .min_w_0()
                                 .child(
-                                    div()
+                                    window_controls::words()
                                         .tw_text_xl()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(i18n::text("plugins-title")),

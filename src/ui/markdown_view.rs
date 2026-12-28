@@ -20,8 +20,8 @@ use gasho_gpui::reply_image::{ReplyImage, reply_image};
 use gasho_gpui::reply_visual;
 use gpui::{
     AnyElement, App, Context, Div, Element, ElementId, FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle,
-    InspectorElementId, LayoutId, Pixels, Point, RenderImage, Rgba, ScrollEvent, SharedString, StrikethroughStyle,
-    StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
+    InspectorElementId, LayoutId, Pixels, Point, RenderImage, Rgba, ScrollEvent, ScrollHandle, SharedString,
+    StrikethroughStyle, StyledText, TextAlign, UnderlineStyle, Window, canvas, div, img, prelude::*, px, relative,
 };
 
 use super::anim::{self, GroupHoverExt, HoverColorsExt, Slots};
@@ -83,6 +83,8 @@ pub(super) struct Md<'a> {
     pub(super) layer: Option<&'a Slots>,
     /// Its text is picked out with the mouse: where its pieces of text say they are drawn.
     pub(super) picks: &'a TextPicks,
+    /// What scrolls it in the Viewer, over the conversation: Tab brings its links and its code into view there.
+    pub(super) on_viewer: Option<&'a ScrollHandle>,
     /// What a plugin's text has of its own.
     pub(super) plugin: Option<OfPlugin<'a>>,
     pub(super) cx: &'a App,
@@ -476,8 +478,16 @@ impl Md<'_> {
     /// The focus of each of the links of `inlines`, drawn as `id`.
     fn link_stops(&self, id: &str, inlines: &Inlines) -> Vec<Stop> {
         (0..inlines.links.len())
-            .map(|n| self.stops.stop(format!("{id}-link-{n}"), self.cx))
+            .map(|n| self.stop(format!("{id}-link-{n}")))
             .collect()
+    }
+
+    /// The control `id` of the text.
+    fn stop(&self, id: String) -> Stop {
+        match self.on_viewer {
+            Some(within) => self.stops.stop_in(id, within, self.cx),
+            None => self.stops.stop(id, self.cx),
+        }
     }
 
     /// The text of a paragraph or a heading. With [`Pictures`], the images that are pictures are cut out of it, each on a
@@ -551,11 +561,7 @@ impl Md<'_> {
         };
         let group = SharedString::from(format!("{key}-copy"));
         let color = if copied { rgb(EMERALD_TEXT) } else { MUTED_ON_GRAY() };
-        let stops = self.stops;
-        let (copy_stop, code_stop) = (
-            stops.stop(format!("copy-{key}"), self.cx),
-            stops.stop(format!("{key}-code"), self.cx),
-        );
+        let (copy_stop, code_stop) = (self.stop(format!("copy-{key}")), self.stop(format!("{key}-code")));
         let button = copy_stop
             .presses(div().id(SharedString::from(format!("copy-{key}"))), BUTTON_KEYS, copy)
             .debug_selector(|| "code-copy".into())
@@ -2012,6 +2018,7 @@ mod window_tests {
                     pictures: None,
                     layer: None,
                     picks: &detail.text_picks,
+                    on_viewer: None,
                     plugin: None,
                     cx,
                 };

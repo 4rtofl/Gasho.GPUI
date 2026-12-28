@@ -45,7 +45,7 @@ use super::theme::{
     SUBTLE_FG, TwText, border, switch,
 };
 use super::tooltip;
-use super::{Link, Live, Root, Route, Screen};
+use super::{Link, Live, Root, Route, Screen, window_controls};
 
 /// The runs read from each working server.
 const RUNS: u32 = 100;
@@ -413,7 +413,7 @@ pub(super) fn render(
     let many = machines.len() > 1;
     let clock = &Clock::new(now_ms());
     let padding = super::pages::padding(narrow);
-    let content = div()
+    let content = window_controls::page()
         .debug_selector(|| "automations-content".into())
         .w_full()
         .max_w(px(768.))
@@ -423,7 +423,7 @@ pub(super) fn render(
         .flex_col()
         .gap_6()
         .child(
-            div()
+            window_controls::words()
                 .tw_text_xl()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(i18n::text("reactions-automations")),

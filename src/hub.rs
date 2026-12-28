@@ -11,6 +11,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 #[cfg(not(target_family = "wasm"))]
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -21,7 +22,7 @@ use web_time::Instant;
 
 use crate::config::Device;
 pub use crate::http::Agent;
-use crate::http::{MAX_REDIRECTS, Response, SendError, Times};
+use crate::http::{MAX_REDIRECTS, Response, SendError, Times, connection_cut};
 use crate::i18n;
 
 /// Asked of the URL a person gave (gasho-web, 7740) when it does not answer as gasho-hub.
@@ -115,7 +116,8 @@ pub enum Error {
     Unreachable,
     /// gasho-hub answered 404: it has no device of the id asked for. What it says is of it.
     NotFound(String),
-    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name.
+    /// gasho-hub did not register this device: its URL is right, and what it says is of the code or the name. Or
+    /// gasho-daemon does not let the file asked for be read ([`media_size`]).
     Refused(String),
     Other(String),
 }
@@ -183,15 +185,18 @@ pub fn agent() -> Agent {
     Agent::new(Times {
         connect: Duration::from_secs(5),
         response: None,
+        read: None,
         total: Some(Duration::from_secs(15)),
     })
 }
 
-/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s.
+/// An agent for streaming file downloads: keeps connect/header timeouts without cutting off slow body transfers at 15s,
+/// but gives up one that stands still.
 pub fn download_agent() -> Agent {
     Agent::new(Times {
         connect: Duration::from_secs(10),
         response: Some(Duration::from_secs(30)),
+        read: Some(Duration::from_secs(30)),
         total: None,
     })
 }
@@ -697,7 +702,76 @@ pub async fn fetch_media_with_limit(
     path: &str,
     max_bytes: usize,
 ) -> Result<Media, Error> {
-    fetch_picture(agent, media_url(server, machine, session_id, path), device, max_bytes).await
+    let stop = AtomicBool::new(false);
+    fetch_media_until(agent, server, device, machine, session_id, path, max_bytes, &stop).await
+}
+
+/// Why a file did not come whole from gasho-hub, or at all: it closes the connection as well when the file changed since
+/// it began to read it, as a log that is written on does.
+fn cut_off(why: impl fmt::Display) -> String {
+    let why = why.to_string();
+    if why == connection_cut() {
+        i18n::text("app-hub-file-cut-or-changed").into()
+    } else {
+        why
+    }
+}
+
+/// `e`, for which gasho-hub did not begin to answer with a file: the text `id` of it, when it had taken the request.
+fn unanswered(e: SendError, id: &str) -> Error {
+    if e.to_string() == connection_cut() {
+        failed(id, cut_off(e))
+    } else {
+        Error::Unreachable
+    }
+}
+
+/// The size of the file at `path` on `machine` that `session_id` may show, which gasho-hub tells without reading it.
+pub async fn media_size(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+) -> Result<u64, Error> {
+    let url = media_url(server, machine, session_id, path);
+    let response = agent
+        .head(url)
+        .header("cookie", cookie(device))
+        .call()
+        .await
+        .map_err(|_| Error::Unreachable)?;
+    // An answer to HEAD has no body to say why.
+    match response.status() {
+        200 => content_length(&response).ok_or_else(|| other(i18n::text("app-hub-file-size-unknown"))),
+        401 => Err(Error::Unauthorized),
+        403 => Err(Error::Refused(i18n::text("app-hub-file-refused").into())),
+        404 => Err(other(i18n::text("app-hub-file-gone"))),
+        503 => Err(other(i18n::text("app-hub-file-offline"))),
+        504 => Err(other(i18n::text("app-hub-file-no-answer"))),
+        status => Err(other(i18n::text_with(
+            "app-hub-file-unread",
+            [("status", i18n::plain(status))],
+        ))),
+    }
+}
+
+/// [`fetch_media_with_limit`], given up with an error once `stop` is set: gasho-hub, whose connection is closed then,
+/// reads no more of the file.
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_media_until(
+    agent: &Agent,
+    server: &str,
+    device: &Device,
+    machine: &str,
+    session_id: &str,
+    path: &str,
+    max_bytes: usize,
+    stop: &AtomicBool,
+) -> Result<Media, Error> {
+    let url = media_url(server, machine, session_id, path);
+    fetch_picture(agent, url, device, max_bytes, stop).await
 }
 
 /// A picture the host of plugins gave a tree of `plugin` (`plugin_host::asset_of`), by its SHA-256 on `machine`: read
@@ -715,18 +789,25 @@ pub async fn fetch_plugin_asset(
         encode_uri_component(machine),
         encode_uri_component(plugin)
     );
-    fetch_picture(agent, url, device, MAX_MEDIA_BYTES).await
+    fetch_picture(agent, url, device, MAX_MEDIA_BYTES, &AtomicBool::new(false)).await
 }
 
-/// The file gasho-hub hands out at `url` to `device`'s cookie, refused once it is larger than `max_bytes`.
-async fn fetch_picture(agent: &Agent, url: String, device: &Device, max_bytes: usize) -> Result<Media, Error> {
+/// The file gasho-hub hands out at `url` to `device`'s cookie, refused once it is larger than `max_bytes`, and given up
+/// once `stop` is set.
+async fn fetch_picture(
+    agent: &Agent,
+    url: String,
+    device: &Device,
+    max_bytes: usize,
+    stop: &AtomicBool,
+) -> Result<Media, Error> {
     let mut response = agent
         .get(url)
         .header("cookie", cookie(device))
         .max_bytes(max_bytes as u64)
         .call()
         .await
-        .map_err(|_| Error::Unreachable)?;
+        .map_err(|e| unanswered(e, "app-hub-file-cut"))?;
     let status = response.status();
     if status == 401 {
         return Err(Error::Unauthorized);
@@ -737,7 +818,7 @@ async fn fetch_picture(agent: &Agent, url: String, device: &Device, max_bytes: u
         let why = why.trim();
         return Err(refused("app-hub-file-unread", "app-hub-file-unread-why", status, why));
     }
-    read_media(&mut response, max_bytes)
+    read_media(&mut response, max_bytes, stop)
 }
 
 /// A plugin's component (plugin API 2) gasho-hub keeps, by its SHA-256 (`PluginInfo.components`): the bytes, at most
@@ -796,11 +877,17 @@ pub async fn fetch_web_image(agent: &Agent, url: &str) -> Result<Media, Error> {
             [("status", i18n::plain(status))],
         )));
     }
-    read_media(&mut response, MAX_MEDIA_BYTES)
+    read_media(&mut response, MAX_MEDIA_BYTES, &AtomicBool::new(false))
 }
 
-/// The body of `response`, of the type it says, refused once it is larger than `max_bytes`.
-fn read_media(response: &mut Response, max_bytes: usize) -> Result<Media, Error> {
+/// How long the body of `response` is, as its server says.
+fn content_length(response: &Response) -> Option<u64> {
+    response.header("content-length").and_then(|v| v.trim().parse().ok())
+}
+
+/// The body of `response`, of the type it says, refused once it is larger than `max_bytes`, and given up once `stop` is
+/// set.
+fn read_media(response: &mut Response, max_bytes: usize, stop: &AtomicBool) -> Result<Media, Error> {
     let too_large = || {
         let limit = max_bytes / (1024 * 1024);
         other(i18n::text_with(
@@ -808,10 +895,7 @@ fn read_media(response: &mut Response, max_bytes: usize) -> Result<Media, Error>
             [("limit", i18n::plain(limit))],
         ))
     };
-    let length = response
-        .header("content-length")
-        .and_then(|v| v.trim().parse::<u64>().ok());
-    if length.is_some_and(|l| l > max_bytes as u64) {
+    if content_length(response).is_some_and(|l| l > max_bytes as u64) {
         return Err(too_large());
     }
     let mime = response
@@ -820,8 +904,8 @@ fn read_media(response: &mut Response, max_bytes: usize) -> Result<Media, Error>
         .map(|v| v.trim().to_ascii_lowercase())
         .unwrap_or_default();
     let bytes = response
-        .read_up_to(max_bytes as u64 + 1)
-        .map_err(|e| failed("app-hub-file-cut", e))?;
+        .read_up_to(max_bytes as u64 + 1, stop)
+        .map_err(|e| failed("app-hub-file-cut", cut_off(e)))?;
     if bytes.len() > max_bytes {
         return Err(too_large());
     }
@@ -846,7 +930,7 @@ pub async fn download_media(
         .header("cookie", cookie(device))
         .call()
         .await
-        .map_err(|_| Error::Unreachable)?;
+        .map_err(|e| unanswered(e, "app-hub-save-cut"))?;
     let status = response.status();
     if status == 401 {
         return Err(Error::Unauthorized);
@@ -867,7 +951,7 @@ pub async fn download_media(
         Err(e) => {
             drop(file);
             let _ = std::fs::remove_file(&tmp_path);
-            return Err(failed("app-hub-save-cut", e));
+            return Err(failed("app-hub-save-cut", cut_off(e)));
         }
     };
     drop(file);
@@ -877,6 +961,10 @@ pub async fn download_media(
     }
     Ok(written)
 }
+
+/// What the name of the file a download is staged into begins with. One is left where the app ends meanwhile.
+#[cfg(not(target_family = "wasm"))]
+pub const STAGED: &str = ".gasho-download-";
 
 #[cfg(not(target_family = "wasm"))]
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -890,7 +978,7 @@ fn create_sibling_temp(dest: &Path) -> Result<(File, PathBuf), Error> {
     let pid = std::process::id();
     for _ in 0..64 {
         let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".gasho-download-{pid}-{seq}.tmp"));
+        let candidate = parent.join(format!("{STAGED}{pid}-{seq}.tmp"));
         match OpenOptions::new().write(true).create_new(true).open(&candidate) {
             Ok(file) => return Ok((file, candidate)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

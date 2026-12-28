@@ -284,6 +284,13 @@ app-hub-answer-unread = 答えを読めません: { $error }
 app-hub-file-unread = ファイルを読めませんでした（{ $status }）
 app-hub-file-unread-why = ファイルを読めませんでした（{ $status }）: { $why }
 app-hub-file-cut = ファイルを読み切れませんでした: { $error }
+# After “ファイルを読み切れませんでした: ” and the like: gasho-hub closed the connection.
+app-hub-file-cut-or-changed = 通信が途中で切れたか、読んでいる間にファイルが変わりました
+app-hub-file-size-unknown = ファイルの容量が分かりませんでした
+app-hub-file-refused = working server が、このファイルを読めませんでした（403）
+app-hub-file-gone = ファイルがありません（消されたか、移された）
+app-hub-file-offline = working server がオフラインなので、ファイルを読めませんでした（503）
+app-hub-file-no-answer = working server から応答がありませんでした（504）
 app-hub-file-too-large = ファイルが大きすぎます（上限 { $limit } MiB）
 app-hub-image-failed = 画像を読めませんでした: { $error }
 app-hub-image-unread = 画像を読めませんでした（{ $status }）

@@ -145,6 +145,7 @@ toki pona（トキポナ）の訳は、下の「単語」と「名前」だけ�
 | ボタン | `nena` | |
 | メニュー | `pali ken` | できること |
 | 開始画面 | `lipu open` | |
+| ビューアー | `lukin suli` | 大きく見ること |
 | ファイル・フォルダー | `lipu`・`poki` | |
 | 画像・動画・図 | `sitelen`・`sitelen tawa`・`sitelen` | |
 | 表 | `lipu nanpa` | |

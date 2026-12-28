@@ -105,6 +105,7 @@ Gasho・Gasho Canary・Senju・Just Chat・Reactions（1 つは Reaction）・Cl
 | --- | --- | --- |
 | ホーム・設定・端末・プラグイン | Home, Settings, Devices, Plugins | サイドバーの項目 |
 | サイドバー・フッター・タブ | sidebar, footer, tab | |
+| ビューアー | viewer | ファイルや画像を、窓いっぱいに開いて見る画面 |
 | 通知 | notification | |
 | プラグイン | plugin | |
 | 自動処理 | automation | Reactions の前の名前 |

@@ -300,6 +300,49 @@ fn what_a_view_closed_since_asks_leaves_the_person_where_they_are() {
     }
 }
 
+/// 4rtofl/Gasho.Epic#1260: what a view asks for beside the session under a file closes the file that what it answers
+/// was done over, as the button of a notice is pressed; one opened since stays, also in the place of that.
+#[test]
+fn what_a_view_asks_for_closes_the_file_it_was_asked_over_and_not_one_opened_since() {
+    let session = json!({"type": "open-session", "machine": "m1", "sessionId": "s1"});
+    let more = json!({"type": "open-panel", "panel": "more", "params": {}});
+    for how in HOWS {
+        for (open, beside) in [(&session, "panel"), (&more, "more")] {
+            for (before, since) in [(true, false), (false, true), (true, true)] {
+                let mut app = TestAppContext::single();
+                let (root, cx, sent) = screen(&mut app, json!([placed("p", on_m1())]));
+                let view_file = |cx: &mut VisualTestContext| {
+                    root.update(cx, |root, cx| {
+                        // Too large to be read, which no gasho-hub is asked for.
+                        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+                    });
+                    redraw(&root, cx);
+                    assert!(cx.debug_bounds("file-viewer").is_some());
+                };
+                root.update(cx, |root, cx| {
+                    root.open_panel(SidePanel::Plugin(plugin_at("panel", &[])), cx);
+                });
+                redraw(&root, cx);
+                let wire = next_of(&sent, "plugin.view.render");
+                if before {
+                    view_file(cx);
+                }
+                let event = pressed(&root, &wire, how, &sent, cx);
+                if since {
+                    root.update(cx, |root, cx| root.close_viewer(cx));
+                    redraw(&root, cx);
+                    view_file(cx);
+                }
+                asks(&root, how, &event, json!([open]), cx);
+                let which = format!("{how:?} {open} before: {before} since: {since}");
+                assert_eq!(cx.debug_bounds("file-viewer").is_some(), since, "{which}");
+                let beside = SidePanel::Plugin(plugin_at(beside, &[]));
+                assert_eq!(panel(&root, cx), beside, "{which}");
+            }
+        }
+    }
+}
+
 /// 4rtofl/Gasho.GPUI#861 (1): the message of another plugin's, or of another working server's part, is not the view's.
 #[test]
 fn a_view_is_asked_for_by_its_own_part_alone() {
