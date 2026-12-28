@@ -515,8 +515,6 @@ impl Shell {
 
     /// All the window shows, in `el`, which is as large as what is seen of it.
     fn layers(&self, el: Div, root: &Root, window: &Window) -> Div {
-        #[cfg(all(test, target_os = "linux"))]
-        window_controls::told::new_frame();
         let parts = &root.parts;
         el
             // Before all the rest, for a click to know the drag it ends: gpui tells the last drawn of the mouse first.
@@ -558,6 +556,7 @@ impl Shell {
                         "window-drag-top",
                     ))
                 })
+                .child(window_controls::tell())
                 // Over all the rest, the dialogs and the palette too, as the system's titlebar is.
                 .child(
                     deferred(

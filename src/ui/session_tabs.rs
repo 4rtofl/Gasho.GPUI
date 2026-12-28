@@ -1087,6 +1087,8 @@ fn tab_bar(
                     .child(error),
             )
         });
+    // Its own while the tabs do not scroll, for where they lie.
+    let row = (scroll.cloned()).or_else(|| super::window_controls::shown().then(ScrollHandle::new));
     div()
         .debug_selector(|| "tab-bar".into())
         .flex_none()
@@ -1103,10 +1105,14 @@ fn tab_bar(
                 .min_w_0()
                 .h_full()
                 .flex()
-                .child(match scroll {
-                    Some(scroll) => tabs.track_scroll(scroll),
+                .child(match &row {
+                    Some(row) => tabs.track_scroll(row),
                     None => tabs,
                 })
+                .children(
+                    row.filter(|_| super::window_controls::shown())
+                        .map(|row| super::window_controls::along("tabs-drag", row)),
+                )
                 .when_some(scroll.cloned(), |b, scroll| b.child(wheel_across(scroll, cx))),
         )
 }

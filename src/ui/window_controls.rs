@@ -3,18 +3,25 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! The window's own titlebar, which the app draws in place of Windows' (4rtofl/Gasho.Epic#1058): Windows' is hidden
-//! (gpui's `appears_transparent`), the sidebar's top is where the window is dragged, and the window's top right corner
-//! holds the buttons that minimize, maximize or restore, and close it. gpui hands an element's
-//! [`WindowControlArea`] to Windows as its titlebar and buttons (`WM_NCHITTEST`), which then move, snap and close the
-//! window as its own titlebar does.
+//! (gpui's `appears_transparent`), the window is dragged by the sidebar's top and by what is empty at the top of the
+//! page beside it, and the window's top right corner holds the buttons that minimize, maximize or restore, and close it.
+//! gpui hands an element's [`WindowControlArea`] to Windows as its titlebar and buttons (`WM_NCHITTEST`), which then
+//! move, snap and close the window as its own titlebar does.
+//!
+//! What Windows takes for its titlebar hears no click. So the window is dragged by a page's top only where the page tells
+//! that nothing is pressed ([`page`], [`vacant`], [`words`]).
 //!
 //! Whether the window is drawn so is decided in [`shown`] alone: on Windows, always; elsewhere, only for a look at it.
 
 #[cfg(test)]
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 
-use gpui::{Div, WindowControlArea, div, prelude::*, px};
+use gpui::{
+    App, Bounds, Canvas, Div, Global, Hitbox, HitboxBehavior, Pixels, ScrollHandle, Window, WindowControlArea, canvas,
+    div, point, prelude::*, px,
+};
 
 use super::anim::{HoverColorsExt, mix_oklab};
 use super::icons::icon;
@@ -84,19 +91,204 @@ pub(super) fn show_for_test(shown: bool) {
     TEST_SHOWN.with(|cell| cell.set(shown));
 }
 
+/// Where the window is dragged by, as it was last laid out.
+#[derive(Default)]
+struct Places {
+    /// The hitboxes of each place, by its name. Those of one no longer drawn stay, and gpui finds them under no pointer.
+    drags: BTreeMap<&'static str, Vec<Hitbox>>,
+    /// What the page being laid out tells of itself, until its [`top`] takes it.
+    page: PageTold,
+}
+
+impl Global for Places {}
+
+/// What a page tells of what it holds.
+#[derive(Default)]
+struct PageTold {
+    /// It does tell ([`page`]).
+    tells: bool,
+    /// What its boxes hold, taken for something pressed.
+    held: Vec<Bounds<Pixels>>,
+    /// The boxes that told of what they hold themselves, and so are not held as a whole.
+    boxes: Vec<Bounds<Pixels>>,
+}
+
+impl PageTold {
+    /// `held` are in one of its boxes: those of them that are boxes of its own have told already, laid out before it.
+    fn hold(&mut self, held: &[Bounds<Pixels>]) {
+        let boxes = &self.boxes;
+        let pressed = held.iter().filter(|held| !boxes.iter().any(|told| same(told, held)));
+        self.held.extend(pressed);
+    }
+}
+
 /// `el` is where the window is dragged, a double click maximizing or restoring it (Windows' `HTCAPTION`), while the
 /// window has the app's titlebar. What lies over it and is pressed holds the mouse from it ([`holds`]).
 pub(super) fn drags(el: Div, selector: &'static str) -> Div {
     if shown() {
-        let el = el
-            .window_control_area(WindowControlArea::Drag)
-            .debug_selector(move || selector.into());
-        #[cfg(all(test, target_os = "linux"))]
-        let el = el.child(told::here());
-        el
+        el.debug_selector(move || selector.into())
+            .child(place(selector, |bounds, _, _| vec![bounds]))
     } else {
         el
     }
+}
+
+/// The window is dragged by what `empty` finds of the room this lies over, all of what it is in. It holds the mouse from
+/// nothing under it.
+fn place(
+    name: &'static str,
+    empty: impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) -> Vec<Bounds<Pixels>> + 'static,
+) -> Canvas<()> {
+    canvas(
+        move |bounds, window, cx| {
+            let drags = (empty(bounds, window, cx).into_iter())
+                .map(|bounds| window.insert_hitbox(bounds, HitboxBehavior::Normal))
+                .collect();
+            cx.default_global::<Places>().drags.insert(name, drags);
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Tells gpui every place the window is dragged by. [`super::parts::Shell`] draws it, on every frame: gpui (0.3.0) keeps
+/// the hitboxes of a view it draws from its cache, but not that the window is dragged by them, so that an element's own
+/// `window_control_area` is lost in the frames that [`super::Root`] is drawn so in.
+pub(super) fn tell() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, (), window, cx| {
+            #[cfg(all(test, target_os = "linux"))]
+            told::new_frame();
+            let places = cx.try_global::<Places>();
+            for hitbox in places.into_iter().flat_map(|places| places.drags.values().flatten()) {
+                #[cfg(all(test, target_os = "linux"))]
+                told::tell(hitbox);
+                window.insert_window_control_hitbox(WindowControlArea::Drag, hitbox.clone());
+            }
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// Another page is about to be laid out: what was told of one with no [`top`] after it, as a dialog's, is not of it.
+pub(super) fn new_page(cx: &mut App) {
+    if shown() {
+        cx.default_global::<Places>().page = PageTold::default();
+    }
+}
+
+/// A `div()` that a page with no row of tabs is made of. In the page's [`top`], what it holds is taken for something
+/// pressed, and all the rest is empty, beside it too.
+///
+/// Not for one with `track_scroll` (and so `scrollbars`): gpui tells nothing of what lies in that.
+pub(super) fn page() -> Div {
+    telling(|told, held| {
+        told.tells = true;
+        told.hold(held);
+    })
+}
+
+/// A `div()` in a [`page`]: what it holds is taken for something pressed in its place, and the rest of it is empty.
+pub(super) fn vacant() -> Div {
+    telling(PageTold::hold)
+}
+
+/// A `div()` in a [`page`] with nothing pressed in it: all of it is empty, its words too.
+pub(super) fn words() -> Div {
+    telling(|_, _| {})
+}
+
+fn telling(tell: impl Fn(&mut PageTold, &[Bounds<Pixels>]) + 'static) -> Div {
+    if !shown() {
+        return div();
+    }
+    div()
+        // The first of its children is as large as it is, for where it lies itself.
+        .child(div().absolute().inset_0())
+        .on_children_prepainted(move |children, _, cx| {
+            if let [own, held @ ..] = &children[..] {
+                let told = &mut cx.default_global::<Places>().page;
+                tell(told, held);
+                told.boxes.push(*own);
+            }
+        })
+}
+
+/// Whether `inside`, a box without its border, is that of `outside`.
+fn same(inside: &Bounds<Pixels>, outside: &Bounds<Pixels>) -> bool {
+    let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+    near(inside.left(), outside.left())
+        && near(inside.top(), outside.top())
+        && near(inside.right(), outside.right())
+        && near(inside.bottom(), outside.bottom())
+}
+
+/// The top of the page it lies over, as high as the window's buttons, `beside` narrower at its right for what lies beside
+/// the page: the window is dragged by what the page tells is empty in it. Drawn after the page.
+pub(super) fn top(name: &'static str, beside: f32) -> Option<impl IntoElement> {
+    shown().then(|| {
+        place(name, |bounds, window, cx| {
+            let told = std::mem::take(&mut cx.default_global::<Places>().page);
+            // A narrow window has its top bar.
+            if told.tells && !narrow(window) {
+                rest(bounds, &told.held)
+            } else {
+                Vec::new()
+            }
+        })
+        .h(px(HEIGHT))
+        // The scrollbar at the page's right is dragged itself.
+        .right(px(beside + super::scrollbar::THICKNESS))
+    })
+}
+
+/// Over the row that `scroll` scrolls: the window is dragged by what is empty beside and between what it holds. Drawn
+/// after the row.
+pub(super) fn along(name: &'static str, scroll: ScrollHandle) -> impl IntoElement {
+    place(name, move |bounds, window, _| {
+        if narrow(window) {
+            return Vec::new();
+        }
+        let held: Vec<_> = (0..scroll.children_count())
+            .filter_map(|i| scroll.bounds_for_item(i))
+            // gpui keeps where they lie before they are scrolled.
+            .map(|held| held + scroll.offset())
+            .collect();
+        rest(bounds, &held)
+    })
+}
+
+fn narrow(window: &Window) -> bool {
+    super::sidebar::is_narrow(f32::from(super::touch::room(window).width))
+}
+
+/// What `held` leaves of `room`.
+fn rest(room: Bounds<Pixels>, held: &[Bounds<Pixels>]) -> Vec<Bounds<Pixels>> {
+    held.iter().fold(vec![room], |rest, held| {
+        rest.into_iter().flat_map(|room| around(room, held)).collect()
+    })
+}
+
+/// What `held` leaves of `room`: over it, under it, and at its left and right.
+fn around(room: Bounds<Pixels>, held: &Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+    let held = room.intersect(held);
+    if held.is_empty() {
+        return vec![room];
+    }
+    let (left, right) = (room.left(), room.right());
+    [
+        (point(left, room.top()), point(right, held.top())),
+        (point(left, held.bottom()), point(right, room.bottom())),
+        (point(left, held.top()), point(held.left(), held.bottom())),
+        (point(held.right(), held.top()), point(right, held.bottom())),
+    ]
+    .into_iter()
+    .map(|(from, to)| Bounds::from_corners(from, to))
+    .filter(|rest| !rest.is_empty())
+    .collect()
 }
 
 /// `el`, over a place the window is dragged by ([`drags`]), keeps the mouse for itself while the window has the app's
@@ -312,6 +504,32 @@ mod tests {
     }
 
     #[test]
+    fn what_is_empty_of_a_room_is_all_that_nothing_held_covers() {
+        let rect = |left: f32, top: f32, right: f32, bottom: f32| {
+            Bounds::from_corners(point(px(left), px(top)), point(px(right), px(bottom)))
+        };
+        let room = rect(10., 0., 110., 36.);
+        assert_eq!(rest(room, &[]), [room]);
+        assert_eq!(rest(room, &[rect(0., 40., 200., 60.)]), [room], "under it");
+        assert!(rest(room, &[rect(0., -10., 200., 60.)]).is_empty(), "all over it");
+        // One in it, one over it and one that goes out of its right.
+        let held = [
+            rect(20., 10., 30., 20.),
+            rect(25., 15., 60., 30.),
+            rect(100., -5., 300., 12.),
+        ];
+        let empty = rest(room, &held);
+        for x in 0..120 {
+            for y in 0..40 {
+                let at = point(px(x as f32 + 0.5), px(y as f32 + 0.5));
+                let expected = room.contains(&at) && !held.iter().any(|held| held.contains(&at));
+                let found = empty.iter().filter(|empty| empty.contains(&at)).count();
+                assert_eq!(found, usize::from(expected), "{at:?} in {empty:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_test_draws_the_system_s_titlebar_until_it_asks_for_the_app_s() {
         assert!(!shown());
         show_for_test(true);
@@ -327,8 +545,7 @@ mod tests {
 pub(super) mod told {
     use std::cell::RefCell;
 
-    use gpui::{CursorStyle, Hitbox, HitboxBehavior, Modifiers, Pixels, Point, VisualTestContext};
-    use gpui::{canvas, point, prelude::*, px};
+    use gpui::{CursorStyle, Hitbox, Modifiers, Pixels, Point, VisualTestContext, point, px};
 
     use super::super::parts::cursor_at;
 
@@ -337,19 +554,13 @@ pub(super) mod told {
         static TOLD: RefCell<Vec<Hitbox>> = const { RefCell::new(Vec::new()) };
     }
 
-    /// Another frame begins, with nothing told yet.
-    pub(in super::super) fn new_frame() {
+    /// Another frame is painted, with nothing told yet.
+    pub(super) fn new_frame() {
         TOLD.take();
     }
 
-    /// Over all of what it is in: told as the window is dragged by that, whenever it is painted.
-    pub(super) fn here() -> impl IntoElement {
-        canvas(
-            |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-            |_, hitbox, _, _| TOLD.with_borrow_mut(|told| told.push(hitbox)),
-        )
-        .absolute()
-        .inset_0()
+    pub(super) fn tell(hitbox: &Hitbox) {
+        TOLD.with_borrow_mut(|told| told.push(hitbox.clone()));
     }
 
     /// Whether the window is dragged by what is under the pointer, in the frame painted last.
