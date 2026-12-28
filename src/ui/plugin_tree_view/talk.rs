@@ -337,6 +337,11 @@ impl Talk {
         (sent, self.said.as_ref().map(|(words, _)| words.clone()))
     }
 
+    /// Its rows are as high as they are drawn next, where the list is scrolled to as far along the row there.
+    pub(super) fn remeasure(&self) {
+        self.list.remeasure();
+    }
+
     /// How high all of it is, as far as its rows were measured.
     #[cfg(all(test, target_os = "linux"))]
     pub(in crate::ui) fn height_for_test(&self) -> f32 {
@@ -457,12 +462,13 @@ impl ListScroll for Scrolled {
     }
 }
 
-fn note(words: impl Into<SharedString>) -> Div {
-    div().tw_text_xs().text_color(MUTED_FG()).child(words.into())
+/// `words`, `scale` times their standard size ([`Drawing::scale`]).
+fn note(words: impl Into<SharedString>, scale: f32) -> Div {
+    div().tw_text_xs_by(scale).text_color(MUTED_FG()).child(words.into())
 }
 
 /// What the person said, in a bubble on the right.
-fn bubble(children: impl IntoIterator<Item = AnyElement>) -> Div {
+fn bubble(children: impl IntoIterator<Item = AnyElement>, scale: f32) -> Div {
     div().w_full().pl(relative(0.15)).flex().flex_col().items_end().child(
         div()
             .max_w_full()
@@ -474,7 +480,7 @@ fn bubble(children: impl IntoIterator<Item = AnyElement>) -> Div {
             .rounded(px(16.))
             .rounded_br(px(6.))
             .bg(alpha(PRIMARY(), 0x1a))
-            .tw_text_sm()
+            .tw_text_sm_by(scale)
             .children(children),
     )
 }
@@ -484,20 +490,20 @@ fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-fn files(names: impl IntoIterator<Item = String>) -> Div {
+fn files(names: impl IntoIterator<Item = String>, scale: f32) -> Div {
     let names: Vec<_> = names.into_iter().collect();
     div()
         .flex()
         .items_center()
         .gap(px(6.))
         .child(icon("paperclip", 14., MUTED_FG()))
-        .child(note(names.join("、")).min_w_0())
+        .child(note(names.join("、"), scale).min_w_0())
 }
 
 impl Drawing {
     /// A box that says why what goes there is not shown.
     pub(super) fn not_shown(&self, why: impl Into<SharedString>) -> AnyElement {
-        framed().w_full().child(note(why)).into_any_element()
+        framed().w_full().child(note(why, self.scale)).into_any_element()
     }
 
     /// The session `named` by the parts of the view's conversation, by the id it goes on under (`/clear`): they name it by
@@ -533,7 +539,7 @@ impl Drawing {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(note("まだ会話がありません"))
+                .child(note("まだ会話がありません", self.scale))
                 .into_any_element();
         }
         let of = self.clone();
@@ -569,7 +575,7 @@ impl Drawing {
                         .cursor_pointer()
                         .underline()
                         .child("もう一度");
-                    note(format!("会話を読めませんでした: {why}"))
+                    note(format!("会話を読めませんでした: {why}"), self.scale)
                         .flex()
                         .flex_wrap()
                         .gap(px(8.))
@@ -581,13 +587,15 @@ impl Drawing {
                         let act = self.act.clone();
                         cx.defer(move |cx| act(Act::ReadOn, cx));
                     }
-                    note("読み込み中…").into_any_element()
+                    note("読み込み中…", self.scale).into_any_element()
                 }
             },
             Row::Item(item) => self.talk_item(id, talk, &talk.items[item], cx),
             Row::Sent(at) => {
                 let text = div().min_w_0().child(talk.sent[at].text.clone());
-                bubble([text.into_any_element()]).opacity(0.6).into_any_element()
+                bubble([text.into_any_element()], self.scale)
+                    .opacity(0.6)
+                    .into_any_element()
             }
             Row::State(status) => {
                 let waits = status == SessionStatus::Waiting;
@@ -602,14 +610,19 @@ impl Drawing {
                         Ping::Pinging,
                         Some(&self.kept.moving),
                     ))
-                    .child(note(if waits {
-                        "確認を待っています。セッションの画面で答えてください。"
-                    } else {
-                        "作業中…"
-                    }))
+                    .child(note(
+                        if waits {
+                            "確認を待っています。セッションの画面で答えてください。"
+                        } else {
+                            "作業中…"
+                        },
+                        self.scale,
+                    ))
                     .into_any_element()
             }
-            Row::Offline => note(offline_said(talk.offline.as_deref().unwrap_or_default())).into_any_element(),
+            Row::Offline => {
+                note(offline_said(talk.offline.as_deref().unwrap_or_default()), self.scale).into_any_element()
+            }
         };
         let drawn = in_column(div().child(drawn)).debug_selector(move || format!("talk-row-{i}"));
         div()
@@ -669,7 +682,7 @@ impl Drawing {
                 let printed = printed
                     .filter(|text| !text.trim().is_empty())
                     .map(|text| self.talk_text(id, &key, &text).into_any_element());
-                bubble([text.into_any_element()].into_iter().chain(printed)).into_any_element()
+                bubble([text.into_any_element()].into_iter().chain(printed), self.scale).into_any_element()
             }
             Item::Compaction { .. } => {
                 let line = || div().h(px(1.)).flex_1().bg(border());
@@ -678,7 +691,7 @@ impl Drawing {
                     .items_center()
                     .gap(px(12.))
                     .child(line())
-                    .child(note("会話を要約しました"))
+                    .child(note("会話を要約しました", self.scale))
                     .child(line())
                     .into_any_element()
             }
@@ -689,10 +702,12 @@ impl Drawing {
         let entries = &talk.transcript.entries;
         let entry = &entries[at];
         if entry.unreadable {
-            return note("この行を表示できません").into_any_element();
+            return note("この行を表示できません", self.scale).into_any_element();
         }
         if entry.interrupted {
-            return note("割り込まれました").text_color(rgb(AMBER_400)).into_any_element();
+            return note("割り込まれました", self.scale)
+                .text_color(rgb(AMBER_400))
+                .into_any_element();
         }
         let system = entry.role == TranscriptRole::System;
         let shown = parts.iter().map(|part| match part {
@@ -705,7 +720,7 @@ impl Drawing {
                     let parts = message_parts(text).into_iter().enumerate().map(|(i, part)| match part {
                         MessagePart::Text(text) => self.said(id, &talk.key(at, format!("{block}.{i}")), &text, cx),
                         MessagePart::Files(sent) => {
-                            files(sent.iter().map(|file| file.name.to_owned())).into_any_element()
+                            files(sent.iter().map(|file| file.name.to_owned()), self.scale).into_any_element()
                         }
                     });
                     div()
@@ -716,7 +731,7 @@ impl Drawing {
                         .children(parts)
                         .into_any_element()
                 }
-                _ => image_mark(1.).into_any_element(),
+                _ => image_mark(self.scale).into_any_element(),
             },
             Shown::Call(call) => self.talk_call(id, talk, call, cx),
             Shown::Sent { block, .. } => match &entry.blocks[*block] {
@@ -724,7 +739,10 @@ impl Drawing {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(files(sent.files.iter().map(|file| file_name(&file.path).to_owned())))
+                    .child(files(
+                        sent.files.iter().map(|file| file_name(&file.path).to_owned()),
+                        self.scale,
+                    ))
                     .children(sent.caption.clone())
                     .into_any_element(),
                 _ => div().into_any_element(),
@@ -746,7 +764,7 @@ impl Drawing {
         });
         let shown: Vec<_> = shown.collect();
         if by_person(entry) {
-            return bubble(shown).into_any_element();
+            return bubble(shown, self.scale).into_any_element();
         }
         div()
             .min_w_0()
@@ -754,8 +772,10 @@ impl Drawing {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .tw_text_sm()
-            .when(system, |said| said.tw_text_xs().italic().text_color(MUTED_FG()))
+            .tw_text_sm_by(self.scale)
+            .when(system, |said| {
+                said.tw_text_xs_by(self.scale).italic().text_color(MUTED_FG())
+            })
             .children(shown)
             .into_any_element()
     }
@@ -807,7 +827,9 @@ impl Drawing {
     /// The text of a call, scrolled on its own.
     fn talk_text(&self, id: NodeId, key: &str, text: &str) -> Div {
         let name = self.id(&format!("talk-text-{key}"), id).to_string();
-        div().min_w_0().child(fold_text(name, text, &self.kept.picks, 1.))
+        div()
+            .min_w_0()
+            .child(fold_text(name, text, &self.kept.picks, self.scale))
     }
 
     /// A line that opens on `inside`, kept open by `key`.
@@ -841,7 +863,7 @@ impl Drawing {
             .rounded(px(RADIUS_MD))
             .border_1()
             .border_color(border())
-            .tw_text_xs()
+            .tw_text_xs_by(self.scale)
             .text_color(MUTED_FG())
             .child(self.changes(line, (what.as_str(), id), move || Act::OpenFold(key.clone()), cx))
             .children(inside.map(|inside| {
@@ -912,10 +934,12 @@ impl Drawing {
         let act = usable.then_some(move || if stops { Act::Interrupt } else { Act::Send });
         let button = self.keyed(button, ("send", id), super::BUTTON_KEYS, act, cx);
         let stop = self.kept.stops.stop(field_stop(self.tree.state_key(id)), cx);
+        // It goes with the box, whose text keeps its size.
+        let note = |words: String| note(words, 1.);
         // The conversation beside it says it, where there is one.
         let said_beside = self.tree.talk().is_some_and(|talk| talk.transcript.is_some());
         let line = match (machine.connected, session.pending_inputs) {
-            (false, _) => (!said_beside).then(|| note("working server がオフラインです。")),
+            (false, _) => (!said_beside).then(|| note("working server がオフラインです。".into())),
             (true, 0) => pickers.as_ref().and_then(|pickers| pickers.note.clone()).map(note),
             (true, waiting) => Some(note(format!("送信待ち {waiting} 件。作業が終わったら順に送ります。"))),
         };

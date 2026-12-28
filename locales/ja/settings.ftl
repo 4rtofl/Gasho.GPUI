@@ -24,6 +24,8 @@ settings-theme-words = テーマ 配色
 settings-text-size = 会話の文字の大きさ
 # In the bubble of the 「i」 beside the title, as the other cards' descriptions are; last, where the setting is kept.
 settings-text-size-description = セッション画面の会話の文字です。入力欄の文字は変わりません。この端末だけの設定です。
+# In its place in Gasho Canary, which has the screens of the plugins.
+settings-text-size-description-plugins = セッション画面の会話と、プラグインの画面で読む文字の大きさです。入力欄やボタンの文字は変わりません。この端末だけの設定です。
 # Right after the size, such as 14px.
 settings-text-size-standard = （標準）
 settings-text-size-reset = 標準に戻す

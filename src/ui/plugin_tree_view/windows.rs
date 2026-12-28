@@ -16,6 +16,7 @@ use gpui::{
 };
 
 use super::super::anim::{self, HoverColorsExt, Hovered};
+use super::super::detail::chat_px;
 use super::super::focus_ring::watch_pointer;
 use super::super::icons::icon;
 use super::super::input::TextInput;
@@ -647,7 +648,8 @@ impl Drawing {
                     .child(
                         div()
                             .min_w_0()
-                            .tw_text_base()
+                            .text_size(chat_px(16., self.scale))
+                            .leading_normal()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(title.clone()),
                     )
