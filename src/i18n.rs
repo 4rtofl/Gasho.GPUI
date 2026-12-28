@@ -53,6 +53,7 @@ macro_rules! language {
                 include_str!(concat!("../locales/", $tag, "/files.ftl")),
                 include_str!(concat!("../locales/", $tag, "/graph.ftl")),
                 include_str!(concat!("../locales/", $tag, "/home.ftl")),
+                include_str!(concat!("../locales/", $tag, "/http.ftl")),
                 include_str!(concat!("../locales/", $tag, "/language.ftl")),
                 include_str!(concat!("../locales/", $tag, "/number.ftl")),
                 include_str!(concat!("../locales/", $tag, "/orchestration.ftl")),
@@ -66,6 +67,7 @@ macro_rules! language {
                 include_str!(concat!("../locales/", $tag, "/turns.ftl")),
                 include_str!(concat!("../locales/", $tag, "/usage.ftl")),
                 include_str!(concat!("../locales/", $tag, "/visuals.ftl")),
+                include_str!(concat!("../locales/", $tag, "/viewer.ftl")),
             ],
         )
     };

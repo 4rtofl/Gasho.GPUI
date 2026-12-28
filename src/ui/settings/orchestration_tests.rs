@@ -105,7 +105,7 @@ mod canary {
 
     use super::super::super::parts::painted_boxes;
     use super::super::super::tab_stops::reveal;
-    use super::super::super::tab_stops::session_tests::{press_and_let_go, redraw, tab_until};
+    use super::super::super::tab_stops::session_tests::{at, press_and_let_go, redraw, tab_until};
     use super::super::super::test_hub::ws_hub;
     use super::super::super::tests::{connect_for_test, hub_event};
     use super::super::super::touch::set_for_test;
@@ -796,6 +796,43 @@ mod canary {
             })
         };
         assert_eq!([next(), next()], [Some(1), Some(2)], "the model's two");
+    }
+
+    // 4rtofl/Gasho.Epic#1260: as opened from the command palette, over a file that is there again once they close.
+    #[test]
+    fn a_form_is_typed_in_over_a_file_open_in_the_viewer() {
+        let mut app = TestAppContext::single();
+        let (root, cx) = window(&mut app, json!({"orchestration": {}}), true);
+        root.update(cx, |root, cx| {
+            root.close_settings(cx);
+            // Too large to be read, which no gasho-hub is asked for.
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx);
+        });
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        cx.update(|window, cx| {
+            let detail = root.read(cx).detail_ref().expect("the session is open");
+            let close = detail.viewer_stops.get("close", cx);
+            window.focus(&close, cx);
+        });
+        root.update(cx, |root, cx| {
+            root.go(Route::Settings, cx);
+            root.settings.nav.show(Category::Orchestration);
+        });
+        settle(&root, cx);
+        press(&root, cx, "orchestration-new-role");
+        press(&root, cx, "orchestration-new-role-name");
+        cx.simulate_input("翻訳");
+        settle(&root, cx);
+        let written = root.read_with(cx, |root, cx| {
+            let name = root.settings.orchestration.fields().next().expect("the role's name");
+            name.read(cx).text().to_owned()
+        });
+        assert_eq!(written, "翻訳");
+        root.update(cx, |root, cx| root.close_settings(cx));
+        settle(&root, cx);
+        assert!(drawn(cx, "file-viewer"));
+        assert_eq!(at(&root, cx), "viewer:close", "the keys are back where they were in it");
     }
 
     // The settings are lower than all the category holds.

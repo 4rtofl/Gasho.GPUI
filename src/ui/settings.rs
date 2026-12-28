@@ -49,7 +49,9 @@ use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pres
 use super::tabs::animated_tabs;
 use super::theme::*;
 use super::tooltip;
-use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, SETTINGS_QUERY, Screen, headings, trial};
+use super::{
+    Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, SETTINGS_QUERY, Screen, headings, trial, window_controls,
+};
 
 #[cfg(all(test, target_os = "linux"))]
 mod heading_tests;
@@ -935,11 +937,14 @@ fn scrolled_page(
         .flex()
         .flex_col()
         .gap(px(gap))
-        .children(
-            items
-                .into_iter()
-                .map(|item| div().w_full().max_w(px(768.)).mx_auto().px(px(pad_x)).child(item)),
-        )
+        .children(items.into_iter().map(|item| {
+            window_controls::page()
+                .w_full()
+                .max_w(px(768.))
+                .mx_auto()
+                .px(px(pad_x))
+                .child(item)
+        }))
         .scrollbars()
         .handle(&settings.scroll)
 }

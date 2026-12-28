@@ -213,6 +213,11 @@ impl Views {
         self.dialogs.is_open()
     }
 
+    /// The dialog that shows gives the keys back to `opener` as it closes: whether one shows.
+    pub(super) fn dialog_opened_from(&self, opener: &FocusHandle) -> bool {
+        self.dialogs.opened_from(opener)
+    }
+
     /// The view whose dialog shows over the app.
     fn with_dialog(&self) -> Option<(&Entity<PluginView>, layer::Showing)> {
         let showing = self.dialogs.showing()?;
@@ -710,15 +715,23 @@ impl Root {
             }
             Said::Again => self.draw_plugin_view(&instance, cx),
             Said::Resized => self.follow_end_of(&view, cx),
-            Said::Go(to) => self.go_to_target(&view.read(cx).key.clone(), to, cx),
-            Said::Back(to) => self.return_to_target(&view.read(cx).key.clone(), to, cx),
+            Said::Go(to) => {
+                let from = view.read(cx).key.clone();
+                self.leaving_viewer(true, cx, |root, cx| root.go_to_target(&from, to, cx));
+            }
+            Said::Back(to) => {
+                let from = view.read(cx).key.clone();
+                self.leaving_viewer(true, cx, |root, cx| root.return_to_target(&from, to, cx));
+            }
             Said::Fields => {
                 let fields = view.read(cx).fields();
                 if let Some(held) = (self.live_mut()).and_then(|live| live.plugin_views.open.get_mut(&instance)) {
                     held.fields = fields;
                 }
             }
-            Said::Errand(errand) => self.plugin_errand(&view, errand.clone(), cx),
+            Said::Errand(errand) => {
+                self.leaving_viewer(true, cx, |root, cx| root.plugin_errand(&view, errand.clone(), cx));
+            }
             Said::Ask(asked) => {
                 if self
                     .live_mut()
