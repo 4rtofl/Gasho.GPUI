@@ -12,6 +12,7 @@ use gasho_gpui::plugin_views::PagePlace;
 use super::super::super::dialogs::Dialog;
 use super::super::super::sidebar::items;
 use super::super::super::trail::Way;
+use super::super::super::window_controls::{self, HEIGHT};
 use super::super::super::{Command, Live};
 use super::*;
 
@@ -636,4 +637,28 @@ fn the_keys_alone_reach_a_page_s_buttons(app: &mut TestAppContext) {
     assert!(reached, "Tab comes to the button");
     cx.simulate_keystrokes("enter");
     assert_eq!(sent().unwrap()["event"]["action"], "go");
+}
+
+// 4rtofl/Gasho.Epic#1916: at the usual width, Windows drags the window by what is empty at the page's top, beside its
+// title too, and not by what the plugin draws.
+#[test]
+fn on_windows_the_window_is_dragged_by_what_is_empty_at_the_page_s_top() {
+    window_controls::show_for_test(true);
+    let mut app = TestAppContext::single();
+    let (root, cx, sent) = with(&mut app, json!([kanban()]));
+    go(&root, page("kanban", "board", &[]), cx);
+    draws(&root, &render(&sent), tree("今日の札", &[button("押す", "go")]), cx);
+    redraw(&root, cx);
+    let page = cx.debug_bounds("plugin-page").expect("the page is drawn");
+    assert!(
+        window_controls::told::at(cx, page.origin + point(px(8.), px(8.))),
+        "around what it holds"
+    );
+    let title = cx.debug_bounds("plugin-page-title").expect("its title is drawn");
+    let beside = point(title.right() - px(8.), px(HEIGHT - 4.));
+    assert!(title.contains(&beside), "{title:?}");
+    assert!(window_controls::told::at(cx, beside), "beside its title");
+    let below = point(page.left() + px(8.), px(HEIGHT + 1.));
+    assert!(!window_controls::told::at(cx, below));
+    window_controls::told::sweep(cx, page.left(), page.right());
 }
