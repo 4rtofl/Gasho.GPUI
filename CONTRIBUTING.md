@@ -131,14 +131,14 @@ GitHub Actions で同時に動く job は、組織 4rtofl の全体で 20 件ま
 
 ## 画面の文
 
-画面の文は、コードに書かず、`locales/<言語>/<画面>.ftl` に言語ごとに書きます（`src/i18n.rs`）。文を足す・変える PR には、**`locales/` にあるすべての言語の訳を入れます。** 足し方と訳し方は、エージェント向けのスキル [translate-texts](.agents/skills/translate-texts/SKILL.md) に、用語の訳は[用語集](locales/glossary.md)にあります（[4rtofl/Gasho.Epic#1309](https://github.com/4rtofl/Gasho.Epic/issues/1309)）。スキルは `.claude/skills/` と `.agents/skills/` に同じものを置くので、直すときは両方を直します。
+画面の文は、コードに書かず、`locales/<言語>/<画面>.ftl` に言語ごとに書きます（`crates/core/src/i18n.rs`）。文を足す・変える PR には、**`locales/` にあるすべての言語の訳を入れます。** 足し方と訳し方は、エージェント向けのスキル [translate-texts](.agents/skills/translate-texts/SKILL.md) に、用語の訳は[用語集](locales/glossary.md)にあります（[4rtofl/Gasho.Epic#1309](https://github.com/4rtofl/Gasho.Epic/issues/1309)）。スキルは `.claude/skills/` と `.agents/skills/` に同じものを置くので、直すときは両方を直します。
 
 CI の `fmt` が `scripts/check-translations.ts` で確かめ、次のどれかがあると落ちます。検査はビルドも AI の呼び出しもせず、訳の自然さは調べません。
 
 - どれかの言語に訳が無い文、どこからも使っていない文
 - 日本語の文を変えたあと、訳を直していない文
 - 差し込み（`{ $name }`）の名前が、日本語と合わない訳
-- `src/` に直接書いた日本語。コメント・試験・`eprintln!` の文は調べません
+- `src/` と `crates/core/src/` に直接書いた日本語。コメント・試験・`eprintln!` の文は調べません
 
 手元で `node scripts/check-translations.ts` を流すと、足りないものを出し、どの日本語から訳したかの記録（`locales/<言語>/translated-from.txt`）を書きます。記録は手で直さず、一緒にコミットします。日本語の誤字を直しただけで、訳がそのままで合うときは、`--still-fits <id>` を付けて流します。
 
