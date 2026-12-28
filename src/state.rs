@@ -2397,6 +2397,10 @@ pub struct SessionInfo {
     #[cfg(feature = "canary")]
     #[serde(default, deserialize_with = "readable_option")]
     pub handoff: Option<crate::trial::orchestration::handoff::Handoff>,
+    /// An orchestrator handed it work (4rtofl/Gasho.Daemon#554). Not sent by an older gasho-daemon.
+    #[cfg(feature = "canary")]
+    #[serde(default, deserialize_with = "readable_option")]
+    pub subtask: Option<crate::trial::orchestration::subtasks::Subtask>,
 }
 
 impl SessionInfo {

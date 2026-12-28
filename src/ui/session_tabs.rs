@@ -250,7 +250,8 @@ fn tabbed(live: &Live) -> Option<(&MachineInfo, &SessionInfo)> {
     };
     let machine = live.machines.list.iter().find(|m| m.id == *machine)?;
     let session = (machine.sessions.iter())
-        .find(|s| s.managed && machine.lists(s) && s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == path)?;
+        .filter(|s| s.managed && machine.lists(s) && gasho_gpui::trial::in_tabs(machine, s))
+        .find(|s| s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == path)?;
     Some((machine, session))
 }
 
@@ -270,7 +271,7 @@ fn worktree_sessions<'a>(machine: &'a MachineInfo, session: &'a SessionInfo) -> 
         .iter()
         .filter(|s| {
             machine.lists(s)
-                && (s.managed || s.session_id == session.session_id)
+                && (s.session_id == session.session_id || s.managed && gasho_gpui::trial::in_tabs(machine, s))
                 && s.worktree.as_ref().map_or(&s.cwd, |w| &w.path) == folder
         })
         .collect();

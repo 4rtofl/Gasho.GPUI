@@ -4,6 +4,7 @@
 
 use gasho_gpui::{
     file_text::{base_name, parent_path},
+    i18n,
     state::{ClientToHub, HubToClient, NOT_CONNECTED},
 };
 use gpui::{
@@ -64,6 +65,16 @@ pub(super) fn clamp_panel_width(width: f32, room: f32) -> f32 {
 /// The panel's width when none was given, as gasho-web's `defaultPanelWidth`: 40% of the window.
 fn default_width(window_width: f32) -> f32 {
     clamp_panel_width(window_width * DEFAULT_SHARE, f32::INFINITY)
+}
+
+impl SidePanel {
+    /// The session it shows, of one other than the open session.
+    fn session(&self) -> Option<&str> {
+        match self {
+            Self::Subtask { session_id } => Some(session_id),
+            _ => None,
+        }
+    }
 }
 
 impl Root {
@@ -153,7 +164,7 @@ impl Root {
                 return;
             }
             // Its view is opened as the screen is told of the panel, and asked for by itself.
-            SidePanel::Plugin(_) => {
+            SidePanel::Plugin(_) | SidePanel::Subtask { .. } => {
                 cx.notify();
                 return;
             }
@@ -337,7 +348,11 @@ impl Root {
         } else {
             &self.parts.dock_motion
         };
-        let body = match (&self.panel, live.machines.session(machine, session_id)) {
+        let body = match (
+            &self.panel,
+            live.machines
+                .session(machine, self.panel.session().unwrap_or(session_id)),
+        ) {
             (SidePanel::None, _) => return None,
             (SidePanel::Terminal, _) => AnyView::from(self.parts.terminal.clone()).into_any_element(),
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::render(
@@ -356,6 +371,7 @@ impl Root {
                 files_panel::render(self, detail, alone, width, layer, cx)
             }
             (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel(self, at, alone, cx),
+            (SidePanel::Subtask { .. }, Some(subtask)) => trial::subtask_panel(self, live, subtask, alone, layer, cx),
             // gasho-web's `Missing` of the graph and of the files: why, in place of what the panel shows.
             (panel, None) => {
                 let name = live
@@ -670,7 +686,10 @@ impl Root {
             return None;
         };
         let layer = &self.parts.root_motion;
-        let heading = match (&self.panel, live.machines.session(machine, session_id)) {
+        let session = live
+            .machines
+            .session(machine, self.panel.session().unwrap_or(session_id));
+        let heading = match (&self.panel, session) {
             (SidePanel::None, _) => return None,
             (SidePanel::Terminal, _) => terminal::heading(self, cx),
             (SidePanel::Graph { repo }, Some((machine, session))) => graph_panel::heading(
@@ -683,6 +702,7 @@ impl Root {
             ),
             (SidePanel::Folder { .. } | SidePanel::File { .. }, Some(_)) => files_panel::heading(self, layer, cx)?,
             (SidePanel::Plugin(at), Some(_)) => trial::plugin_panel_heading(self, at, cx),
+            (SidePanel::Subtask { .. }, Some((machine, session))) => trial::subtask_heading(live, machine, session, cx),
             (panel, None) => self.not_found_heading(panel, cx),
         };
         Some(heading.in_top_bar(cx))
@@ -701,6 +721,7 @@ fn not_found_heading(panel: &SidePanel) -> Heading {
     let title = match panel {
         SidePanel::Folder { .. } => files_panel::TITLE.into(),
         SidePanel::File { path } => base_name(path).to_owned().into(),
+        SidePanel::Subtask { .. } => i18n::text("conversation-subtasks").into(),
         _ => graph_panel::TITLE.into(),
     };
     Heading {
