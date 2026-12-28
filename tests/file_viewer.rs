@@ -134,6 +134,25 @@ fn answers_a_text_and_that_another_file_is_none() {
 }
 
 #[test]
+fn answers_the_sheet_asked_for_of_a_workbook_and_why_another_is_refused() {
+    for book in [
+        &include_bytes!("fixtures/excel/book.xlsx")[..],
+        include_bytes!("fixtures/excel/book.xls"),
+    ] {
+        for (sheet, text) in [("0", "¥1,234,567"), ("1", "2 つめのシート")] {
+            let read = read(&["excel", GIB, sheet], book);
+            assert!(read.status.success(), "{read:?}");
+            let answer = String::from_utf8(read.stdout).unwrap();
+            assert!(answer.starts_with(r#"{"sheet":{"names":["売上","内訳""#), "{answer}");
+            assert!(answer.contains(text), "{answer}");
+        }
+    }
+    let read = read(&["excel", GIB, "0"], include_bytes!("fixtures/excel/locked.xlsx"));
+    assert!(read.status.success(), "{read:?}");
+    assert!(String::from_utf8(read.stdout).unwrap().starts_with(r#"{"refused":""#));
+}
+
+#[test]
 fn a_file_that_takes_more_memory_than_it_may_ends_the_process() {
     let text = vec![b'a'; 8 * 1024 * 1024];
     let read = read(&["text", "4194304", "0"], &text);

@@ -11,7 +11,8 @@ use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
 use super::archive::{self, Listing};
-use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE};
+use super::table::Table;
+use super::{MAX_BYTES, NOT_SHOWN, TOO_LARGE, excel};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -20,7 +21,12 @@ pub(super) enum Contents {
     Text(String),
     /// The files an archive holds.
     Archive(Listing),
-    /// The id of why the file cannot be read: it has a password, or is broken.
+    /// The names of the sheets of a workbook, and the sheet asked for.
+    Sheet {
+        names: Vec<String>,
+        table: Table,
+    },
+    /// The id of why the file cannot be read ([`i18n::text`]): it has a password, or is broken.
     Refused(String),
     /// The bytes are not of the format.
     Unknown,
@@ -49,6 +55,13 @@ static FORMATS: &[Format] = &[
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         read: archive::read,
+    },
+    Format {
+        id: "excel",
+        takes: |name| has_extension(name, &["xlsx", "xls"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        read: excel::read,
     },
     Format {
         id: "text",
@@ -99,7 +112,7 @@ impl Format {
 const SNIFFED: usize = 8000;
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL at its start.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     if bytes[..bytes.len().min(SNIFFED)].contains(&0) {
         return Contents::Unknown;
     }

@@ -23,7 +23,7 @@ pub(in crate::ui) fn file_text_focused(_: &Detail, _: &Window) -> bool {
     false
 }
 
-pub(in crate::ui) fn viewed_file_key(_: &mut Root, _: &Keystroke, _: &Window, _: &mut Context<Root>) -> bool {
+pub(in crate::ui) fn viewed_file_key(_: &mut Root, _: &Keystroke, _: &mut Window, _: &mut Context<Root>) -> bool {
     false
 }
 
