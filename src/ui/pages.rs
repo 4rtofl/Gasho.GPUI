@@ -21,7 +21,7 @@ use super::scrollbar::ScrollbarsExt;
 use super::session_tabs::TabSort;
 use super::tab_stops::{KeyedExt, Stops, act};
 use super::theme::*;
-use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs};
+use super::{Live, OutsideBanner, Popover, Root, Route, session_tabs, window_controls};
 
 /// The padding round a page's content, gasho-web's `p-4 md:p-6` (the home, the automations, the accounts and the
 /// Reactions' records): 16 in a window narrower than [`super::sidebar::NARROW`], 24 from there.
@@ -61,7 +61,7 @@ pub(super) fn render_worktree(
                     .min_h_0()
                     .scroll_down()
                     .child(
-                        div()
+                        window_controls::page()
                             .mx_auto()
                             .w_full()
                             .max_w(px(768.))
@@ -103,7 +103,7 @@ pub(super) fn render_worktree(
                 .child(div().min_w_0().debug_selector(|| "worktree-name".into())
                     .child(div().truncate().tw_text_lg().font_weight(FontWeight::SEMIBOLD).text_color(FOREGROUND()).child(entry.title().to_owned()))
                     .child(div().truncate().tw_text_xs().child(worktree_place(entry))))
-                .child("この worktree にセッションはありません。タブの右の「＋」で新しいセッションを起動するか、左の履歴から過去の会話を開き直せます。")
+                .children(super::trial::no_session(live, machine, tabs, cx))
                 .map(|b| match registered {
                     Some(_) => {
                         let repo = entry.repo.as_ref().map_or_else(String::new, |r| format!("（{r}）"));
@@ -167,7 +167,7 @@ pub(super) fn render_session_not_shown(
                 .min_h_0()
                 .scroll_down()
                 .child(
-                    div()
+                    window_controls::page()
                         .mx_auto()
                         .w_full()
                         .max_w(px(768.))
@@ -190,7 +190,7 @@ const SPACED: f32 = 16.;
 /// 「ホーム」 above the page (gasho-web's `HomeLink` and `BackLink`): an `inline-flex` button at the top of the line it
 /// is on, `line` high.
 fn home_link(id: &'static str, line: f32, stops: &Stops, cx: &Context<Root>) -> impl IntoElement + use<> {
-    div().flex().items_start().h(px(line)).child(
+    window_controls::vacant().flex().items_start().h(px(line)).child(
         div()
             .id(id)
             .debug_selector(move || id.into())

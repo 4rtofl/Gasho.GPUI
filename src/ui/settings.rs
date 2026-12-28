@@ -4,7 +4,7 @@
 
 //! Settings shared with gasho-hub and the conversation text size for this device.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, EMERALD_TEXT, HIGHLIGHT, alpha, rgb};
 use crate::ui::touch::ScrollsDown as _;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
@@ -14,6 +14,7 @@ use std::time::Duration;
 use egpui::{SidebarLook, UnfoldAccordion, UnfoldAccordionItem, UnfoldAccordionVariant};
 use gasho_gpui::bulk_update;
 use gasho_gpui::config::{self, CHAT_TEXT_DEFAULT, CHAT_TEXT_MAX, CHAT_TEXT_MIN};
+use gasho_gpui::i18n;
 use gasho_gpui::model;
 use gasho_gpui::motion::Spring;
 use gasho_gpui::notify;
@@ -41,19 +42,29 @@ use super::icons::icon;
 use super::info_tip::info_tip;
 use super::input::TextInput;
 use super::range::{OnChange, range};
-use super::scrollbar::ScrollbarsExt;
+use super::scrollbar::{Scrollbars, ScrollbarsExt};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stops, act, act_on_key_down, pressable};
 use super::tabs::animated_tabs;
 use super::theme::*;
 use super::tooltip;
-use super::{Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, Screen, headings};
+use super::{
+    Detail, HEADING_NEW, HEADING_TITLE, Link, Live, Root, SETTINGS_QUERY, Screen, headings, trial, window_controls,
+};
 
 #[cfg(all(test, target_os = "linux"))]
 mod heading_tests;
 #[cfg(feature = "canary")]
 pub(super) mod item_look;
 mod items;
+#[cfg(feature = "canary")]
+pub(super) mod language;
+#[cfg(feature = "canary")]
+pub(super) mod modal;
 mod nav;
+#[cfg(feature = "canary")]
+pub(super) mod orchestration;
+#[cfg(all(test, target_os = "linux"))]
+mod orchestration_tests;
 #[cfg(feature = "canary")]
 pub(super) mod themes;
 
@@ -62,6 +73,10 @@ pub(super) use nav::Category;
 /// What the section of a plugin's settings is known by among the sections left open, after it the plugin's id.
 const PLUGIN_KEY: &str = "plugin:";
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
+/// Where the dialog the settings are in ([`trial::SETTINGS_MODAL`]) is drawn among what is deferred: over the popovers and
+/// the bubbles of the screen under it, of the same priority and deferred before it, and under the dialogs and the menus,
+/// which open over it.
+const PRIORITY: usize = 1;
 
 fn trim_heading_title(title: &str) -> &str {
     // Match JavaScript's trim(), which gasho-web and gasho-hub use for heading names.
@@ -87,10 +102,10 @@ enum Section {
 
 impl Section {
     /// Its icon and title.
-    fn heading(self) -> (Option<&'static str>, &'static str) {
+    fn heading(self) -> (Option<&'static str>, SharedString) {
         let (glyph, title) = match self {
-            Self::Text => ("type", "会話の文字の大きさ"),
-            Self::Agent => return (None, "既定のエージェント"),
+            Self::Text => return (Some("type"), i18n::text("settings-text-size").into()),
+            Self::Agent => return (None, "既定のエージェント".into()),
             Self::Model => ("cpu", "Claude Code の既定のモデル"),
             Self::Effort => ("gauge", "Claude Code の既定の Effort"),
             Self::Codex => ("cpu", "Codex の既定のモデルと Effort"),
@@ -104,48 +119,46 @@ impl Section {
             Self::CtrlEnterSend => ("keyboard", "Ctrl+Enter で送信する"),
             Self::Versions => ("info", "バージョン"),
         };
-        (Some(glyph), title)
+        (Some(glyph), title.into())
     }
 
     /// What the 「i」 beside its title says, last whether it is of this device alone or the same on every one: nothing of
     /// the versions, nor of what the agents' categories have cards of their own for ([`claude_cards`]).
-    fn says(self) -> Option<&'static str> {
-        match self {
-            Self::Text => Some(concat!(
-                "セッション画面の会話の文字です。入力欄の文字は変わりません。",
-                "この端末だけの設定です。"
-            )),
-            Self::Notify => Some(concat!(
+    fn says(self) -> Option<SharedString> {
+        let says = match self {
+            Self::Text => return Some(trial::text_size_says()),
+            Self::Notify => concat!(
                 "Gasho が動いているあいだ、セッションの名前と通知の種類だけを OS の通知で出します。会話の中身は出しません。",
                 "Gasho を前面に出しているあいだは、この端末には通知しません。この端末だけの設定です。"
-            )),
-            Self::Home => Some(concat!(
+            ),
+            Self::Home => concat!(
                 "ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。",
                 "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。どの端末でも同じです。"
-            )),
-            Self::Headings => Some(concat!(
+            ),
+            Self::Headings => concat!(
                 "サイドバーの worktree の分け方「手で決めた状態」の見出しです。",
                 "サイドバーの worktree の一覧の ▤ のメニューで、分け方を「手で決めた状態」にすると、この順に見出しが並びます。",
                 "worktree の行を見出しへドラッグすると、その見出しに入ります。どの見出しにも入れていない worktree と、",
                 "消した見出しにあった worktree は、最後の「その他」に並びます。見出しと、worktree を入れた見出しは、",
                 "どの端末でも同じです。"
-            )),
-            Self::SidebarItems => Some(concat!(
+            ),
+            Self::SidebarItems => concat!(
                 "ドラッグか ↑↓ で並べ替えます。プラグインが足した項目は、スイッチを切るとサイドバーから隠れ、",
                 "「設定」の上の「その他のツール」から開けます。どの端末でも同じです。"
-            )),
-            Self::CtrlEnterSend => Some(concat!(
+            ),
+            Self::CtrlEnterSend => concat!(
                 "オンのときは、入力欄で Enter は改行になり、Ctrl+Enter（macOS は ⌘+Enter）で送信します。",
                 "オフのときは、Enter で送信し、Shift+Enter で改行します。この端末だけの設定です。"
-            )),
+            ),
             Self::Agent
             | Self::Model
             | Self::Effort
             | Self::Codex
             | Self::Antigravity
             | Self::Qwen
-            | Self::Versions => None,
-        }
+            | Self::Versions => return None,
+        };
+        Some(says.into())
     }
 }
 
@@ -250,11 +263,16 @@ pub(super) struct Settings {
     home_kinds: HomeKinds,
     /// The changes of the sidebar's items (the trial feature `sidebar-items`).
     items: items::ItemChanges,
+    /// 「オーケストレーション」 and the changes of it (the trial feature orchestration).
+    #[cfg(feature = "canary")]
+    pub(super) orchestration: orchestration::Orchestration,
     /// The id of the heading whose name is being changed in [`HEADING_TITLE`].
     pub(super) renaming: Option<String>,
     copied: Option<gpui::Task<()>>,
     /// Where the settings screen is.
     pub(super) nav: nav::Nav,
+    #[cfg(feature = "canary")]
+    pub(super) modal: modal::Modal,
     /// The focus of each control the keys come to.
     pub(super) stops: Stops,
     /// The conversation the size of its text is seen by, made as it is first drawn.
@@ -362,6 +380,10 @@ impl Settings {
         if self.headings.answered(id, refused) || self.items.answered(id, refused) {
             return false;
         }
+        #[cfg(feature = "canary")]
+        if self.orchestration.answered(id, refused) {
+            return false;
+        }
         let why = || {
             result
                 .error
@@ -421,6 +443,8 @@ impl Settings {
             headings.error = Some(format!("保存できませんでした：{RESULT_LOST}").into());
         }
         self.items.connection_lost();
+        #[cfg(feature = "canary")]
+        self.orchestration.connection_lost();
         let home = &mut self.home_kinds;
         if !home.pending.is_empty() {
             home.pending.clear();
@@ -436,12 +460,12 @@ impl Root {
         let path = self.path.as_ref().map_err(Clone::clone)?;
         let mut saved = config::load(path)
             .map_err(|e| e.to_string())?
-            .ok_or_else(|| "設定ファイルが見つかりません。".to_owned())?;
+            .ok_or_else(|| i18n::text("settings-file-missing").into_owned())?;
         update(&mut saved);
         config::save(path, &saved).map_err(|e| e.to_string())
     }
 
-    fn set_text_size(&mut self, size: u16, cx: &mut Context<Self>) {
+    pub(super) fn set_text_size(&mut self, size: u16, cx: &mut Context<Self>) {
         if self.task.is_some() || self.chat_text_size == size {
             return;
         }
@@ -449,8 +473,10 @@ impl Root {
         self.settings.text_error = self
             .save_config(|saved| saved.chat_text_size = (size != CHAT_TEXT_DEFAULT).then_some(size))
             .err()
-            .map(|e| format!("文字の大きさを保存できませんでした。{e}").into());
+            .map(|e| i18n::text_with("settings-text-size-not-saved", [("error", e.into())]).into());
         cx.notify();
+        // The views of the plugins are drawn again only for what is their own.
+        cx.refresh_windows();
     }
 
     fn set_ctrl_enter_send(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -735,6 +761,22 @@ impl Root {
         cx.notify();
     }
 
+    /// Esc in a field of the settings: a heading's name is what it was again, and gasho-web's search box is cleared, or
+    /// left once it is empty, the window's keys coming here. Whether one of them has the focus.
+    pub(super) fn escape_settings_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.settings.renaming.is_some() && self.focus(HEADING_TITLE, cx).is_focused(window) {
+            self.revert_heading_title(cx);
+        } else if !self.focus(SETTINGS_QUERY, cx).is_focused(window) {
+            return false;
+        } else if self.inputs[SETTINGS_QUERY].read(cx).text().is_empty() {
+            window.focus(&self.focus, cx);
+        } else {
+            self.set_value(SETTINGS_QUERY, "", cx);
+            cx.notify();
+        }
+        true
+    }
+
     /// Enter in the field of a heading's name keeps it, and the keys go back to the name, as gasho-web's `blur()`.
     pub(super) fn submit_heading_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.settings.renaming.clone() else {
@@ -865,6 +907,9 @@ pub(super) struct Page<'a> {
     /// The theme picked on this device (theme-setting).
     #[cfg(feature = "canary")]
     pub(super) picked_theme: Option<super::theme::builtin::BuiltinTheme>,
+    /// The language set, and the one looked at (display-language).
+    #[cfg(feature = "canary")]
+    pub(super) language: &'a language::Picker,
     pub(super) settings: &'a Settings,
     pub(super) inputs: &'a [Entity<TextInput>],
     /// The window is narrower than [`super::sidebar::NARROW`].
@@ -891,7 +936,7 @@ fn scrolled_page(
     gap: f32,
     items: Vec<Div>,
     before: usize,
-) -> AnyElement {
+) -> Scrollbars {
     let settings = page.settings;
     if settings.to_plugin.borrow_mut().take().is_some()
         && let Some(at) = settings.plugin_item.get()
@@ -909,14 +954,16 @@ fn scrolled_page(
         .flex()
         .flex_col()
         .gap(px(gap))
-        .children(
-            items
-                .into_iter()
-                .map(|item| div().w_full().max_w(px(768.)).mx_auto().px(px(pad_x)).child(item)),
-        )
+        .children(items.into_iter().map(|item| {
+            window_controls::page()
+                .w_full()
+                .max_w(px(768.))
+                .mx_auto()
+                .px(px(pad_x))
+                .child(item)
+        }))
         .scrollbars()
         .handle(&settings.scroll)
-        .into_any_element()
 }
 
 /// The sections of the settings of the category `only`, always open, in the order gasho-web's category has them.
@@ -939,6 +986,8 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         Category::Codex => return agent_cards(page, CODEX, cx),
         Category::Antigravity => return agent_cards(page, ANTIGRAVITY, cx),
         Category::Qwen => return agent_cards(page, QWEN, cx),
+        Category::Defaults => return trial::default_sections(page, cx),
+        Category::Orchestration => return trial::orchestration_cards(page, cx),
         _ => {}
     }
     let mut shown = Vec::new();
@@ -952,7 +1001,8 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         ));
     }
     if wanted(Category::Display) {
-        shown.extend(super::trial::theme_card(page, cx));
+        shown.extend(trial::theme_card(page, cx));
+        shown.extend(trial::language_card(page, cx));
         shown.push(accordion(
             Section::Text,
             div()
@@ -965,7 +1015,11 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
                         .tabular_nums()
                         .child(format!("{size}px"))
                         .when(size == CHAT_TEXT_DEFAULT, |b| {
-                            b.child(div().text_color(MUTED_FG()).child("（標準）"))
+                            b.child(
+                                div()
+                                    .text_color(MUTED_FG())
+                                    .child(SharedString::from(i18n::text("settings-text-size-standard"))),
+                            )
                         })
                         .flex(),
                 )
@@ -978,7 +1032,7 @@ fn sections(page: &Page, only: Category, cx: &Context<Root>) -> Vec<Div> {
         ));
     }
     if wanted(Category::Sidebar) {
-        shown.extend(super::trial::item_look_card(sidebar, settings, cx));
+        shown.extend(trial::item_look_card(sidebar, settings, cx));
     }
     // Above the headings, while the trial feature `sidebar-items` is on, gasho-hub's items set or not.
     if wanted(Category::Sidebar) && super::sidebar::items::kept(live).is_some() {
@@ -1089,16 +1143,24 @@ fn plugin_section(info: &PluginInfo, page: &Page, cx: &Context<Root>) -> Div {
             m.focus_ring_offset = 0.;
         })
         .animated(!motion_reduced(cx));
-    let section = div()
+    let section = framed()
         .flex()
         .flex_col()
+        .debug_selector(move || key.to_string())
+        .child(accordion);
+    act_on_key_down(section, &focus, move |window, cx| by_key(window, cx))
+}
+
+/// What holds a section: a card, but in the dialog the settings are in, where a line sets it apart from the one before.
+fn framed() -> Div {
+    if trial::SETTINGS_MODAL {
+        return div();
+    }
+    div()
         .rounded(px(RADIUS_2XL))
         .bg(alpha(SURFACE(), 0x66))
         .border_1()
         .border_color(border())
-        .debug_selector(move || key.to_string())
-        .child(accordion);
-    act_on_key_down(section, &focus, move |window, cx| by_key(window, cx))
 }
 
 /// A card always open under the heading of its category on the settings screen (gasho-web's `SettingsCard`):
@@ -1121,13 +1183,9 @@ fn card(
         format!("settings-body-{key}"),
         format!("settings-action-{key}"),
     );
-    div()
+    framed()
         .flex()
         .flex_col()
-        .rounded(px(RADIUS_2XL))
-        .bg(alpha(SURFACE(), 0x66))
-        .border_1()
-        .border_color(border())
         .debug_selector(move || card)
         .child(
             div()
@@ -1249,7 +1307,7 @@ fn model_cards(
                 .min_w_0()
                 .when_else(
                     on,
-                    |b| b.border_color(alpha(FOREGROUND(), 0xb3)).bg(SURFACE_RAISED()),
+                    |b| b.border_color(alpha(FOREGROUND(), 0xb3)).bg(HIGHLIGHT()),
                     |b| b.border_color(border()).bg(BACKGROUND()),
                 )
                 .when(model.disabled, |b| b.cursor_not_allowed())
@@ -1262,7 +1320,7 @@ fn model_cards(
                         .children(
                             model
                                 .description
-                                .map(|d| div().tw_text_xs().text_color(MUTED_FG()).child(d)),
+                                .map(|d| div().tw_text_xs().text_color(MUTED_ON_GRAY()).child(d)),
                         ),
                 )
                 .child(div().mt(px(2.)).flex_none().size_4().rounded_full().when_else(
@@ -1572,6 +1630,20 @@ fn claude_cards(page: &Page, cx: &Context<Root>) -> Vec<Div> {
     shown
 }
 
+/// What the 「i」 beside the default model of `agent` (not Claude Code) says of it and of its effort level.
+fn agent_says(agent: &str) -> SharedString {
+    let name = agent_name(agent);
+    let how = if model::adjusts_effort(agent) {
+        format!("working server の {name} に無いモデルは使わずに起動し、そのモデルに無い Effort は近いものに寄せて、")
+    } else {
+        format!("working server の {name} に無いモデルや Effort は使わずに起動し、")
+    };
+    format!(
+        "新しく起動する {name} のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。{how}そのことを画面に出します。開き直し・フォークには使いません。どの端末でも同じです。"
+    )
+    .into()
+}
+
 /// An agent's category besides Claude Code's: whether it is the default agent, and the model and effort level its new sessions
 /// start with, with why a saved one will not be used as it is (gasho-web's `AgentDefaults`).
 fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div> {
@@ -1632,20 +1704,10 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
         });
         Rc::new(move |i, window: &mut Window, cx: &mut App| listener(&i, window, cx)) as PickCard
     });
-    let how = if model::adjusts_effort(agent) {
-        format!("working server の {name} に無いモデルは使わずに起動し、そのモデルに無い Effort は近いものに寄せて、")
-    } else {
-        format!("working server の {name} に無いモデルや Effort は使わずに起動し、")
-    };
     shown.push(card(
         (section as usize).to_string(),
         "モデル".into(),
-        Some(
-            format!(
-                "新しく起動する {name} のセッション（画面、プラグイン、gasho-daemon session launch）のモデルと Effort です。{how}そのことを画面に出します。開き直し・フォークには使いません。どの端末でも同じです。"
-            )
-            .into(),
-        ),
+        Some(agent_says(agent)),
         None,
         notes(error(change.error.as_ref())),
         Some(
@@ -1653,10 +1715,7 @@ fn agent_cards(page: &Page, agent: &'static str, cx: &Context<Root>) -> Vec<Div>
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(
-                    model_cards(id, cards, at, pick, page, cx)
-                        .debug_selector(move || format!("{id}-field")),
-                )
+                .child(model_cards(id, cards, at, pick, page, cx).debug_selector(move || format!("{id}-field")))
                 .when(models.is_empty(), |b| {
                     b.child(div().tw_text_xs().text_color(MUTED_FG()).child(format!(
                         "{name} のセッションを開くと、{name} のモデルの一覧から選べます。"
@@ -1819,15 +1878,14 @@ fn accordion(
 fn unbodied(section: Section, action: AnyElement, notes: Option<Div>, settings: &Settings, cx: &Context<Root>) -> Div {
     let (glyph, title) = section.heading();
     let key = (section as usize).to_string();
-    let says = section.says().map(SharedString::from);
-    headed(key, (glyph, title), says, Some(action), notes, settings, cx)
+    headed(key, (glyph, title), section.says(), Some(action), notes, settings, cx)
 }
 
 /// A card of the settings under its icon and its title, beside which an 「i」 `says` more of it: `action` beside them and
 /// `notes` under them. `key` names it and its action for the tests.
 fn headed(
     key: String,
-    (glyph, title): (Option<&'static str>, &'static str),
+    (glyph, title): (Option<&'static str>, SharedString),
     says: Option<SharedString>,
     action: Option<AnyElement>,
     notes: Option<Div>,
@@ -1835,14 +1893,10 @@ fn headed(
     cx: &Context<Root>,
 ) -> Div {
     let action_key = format!("settings-action-{key}");
-    let title = titled(&key, glyph, title.into(), says, settings, cx);
-    div()
+    let title = titled(&key, glyph, title, says, settings, cx);
+    framed()
         .flex()
         .flex_col()
-        .rounded(px(RADIUS_2XL))
-        .bg(alpha(SURFACE(), 0x66))
-        .border_1()
-        .border_color(border())
         .debug_selector(move || format!("settings-card-{key}"))
         .child(
             div()
@@ -2317,7 +2371,7 @@ fn home_kinds_summary(kinds: &[String]) -> String {
 /// it is disabled, and the keys do not come to it.
 fn text_step(
     id: &'static str,
-    title: &'static str,
+    title: SharedString,
     glyph: (f32, f32),
     next: Option<u16>,
     settings: &Settings,
@@ -2371,7 +2425,7 @@ fn text_size_reset(settings: &Settings, cx: &Context<Root>) -> AnyElement {
             .cursor_pointer()
             .hover_now(|b| b.border_color(border_hover()))
             .child(icon("rotate-ccw", 14., FOREGROUND()))
-            .child("標準に戻す"),
+            .child(SharedString::from(i18n::text("settings-text-size-reset"))),
         &settings.stops.get("chat-text-reset", cx),
         BUTTON_KEYS,
         Some(act(cx, |this, _, cx| this.set_text_size(CHAT_TEXT_DEFAULT, cx))),
@@ -2396,7 +2450,7 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
                 .gap_3()
                 .child(text_step(
                     "chat-text-smaller",
-                    "小さくする",
+                    i18n::text("settings-text-size-smaller").into(),
                     (12., 16.),
                     (size > CHAT_TEXT_MIN).then(|| size - 1),
                     settings,
@@ -2412,7 +2466,7 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
                 ))
                 .child(text_step(
                     "chat-text-larger",
-                    "大きくする",
+                    i18n::text("settings-text-size-larger").into(),
                     (18., 28.),
                     (size < CHAT_TEXT_MAX).then(|| size + 1),
                     settings,
@@ -2429,7 +2483,12 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
                 .border_color(border())
                 .bg(BACKGROUND())
                 .p_4()
-                .child(div().tw_text_xs().text_color(MUTED_FG()).child("見本"))
+                .child(
+                    div()
+                        .tw_text_xs()
+                        .text_color(MUTED_FG())
+                        .child(SharedString::from(i18n::text("settings-text-size-sample"))),
+                )
                 .child(sample(settings.sample(), size, cx)),
         )
 }
@@ -2437,17 +2496,12 @@ fn text_size(size: u16, settings: &Settings, cx: &Context<Root>) -> Div {
 /// A request, the tools Claude used for it (Read and Edit, in one fold, as in a session), and its answer, in bold, a
 /// block of code and a list (gasho-web's `SAMPLE`, `views/settings.tsx`).
 fn sample_entries() -> Vec<TranscriptEntry> {
-    let answer = [
-        "原因は、ボタンを押せなくする条件でした。メールアドレスの前後に**空白**が入っていると、形式が正しくないと判定されていました。",
-        "",
-        "```ts",
-        "const valid = EMAIL.test(email.trim());",
-        "```",
-        "",
-        "- 前後の空白を除いてから判定するように直しました",
-        "- `LoginForm` のテストを1件足しました",
-    ]
-    .join("\n");
+    let answer = format!(
+        "{}\n\n```ts\nconst valid = EMAIL.test(email.trim());\n```\n\n- {}\n- {}",
+        i18n::text("settings-sample-cause"),
+        i18n::text("settings-sample-trimmed"),
+        i18n::text("settings-sample-tested"),
+    );
     let read = serde_json::json!({ "file_path": "src/LoginForm.tsx" }).to_string();
     let edit = serde_json::json!({
         "file_path": "src/LoginForm.tsx",
@@ -2460,7 +2514,7 @@ fn sample_entries() -> Vec<TranscriptEntry> {
             "uuid": "sample-request",
             "ts": "2026-11-14T00:41:00.000Z",
             "role": "user",
-            "blocks": [{ "type": "text", "text": "ログインのボタンが押せないことがある。原因を調べて直して" }],
+            "blocks": [{ "type": "text", "text": i18n::text("settings-sample-request") }],
         },
         {
             "uuid": "sample-tools",
@@ -2846,7 +2900,7 @@ fn copy_button(text: String, copied: bool, settings: &Settings, cx: &Context<Roo
             Spring::SNAPPY,
             move |label, along| {
                 let (glyph, words, color) = if copied {
-                    ("check", "コピーしました", rgb(EMERALD))
+                    ("check", "コピーしました", rgb(EMERALD_TEXT))
                 } else {
                     ("copy", "バージョンをコピー", FOREGROUND())
                 };
@@ -3144,7 +3198,7 @@ mod tests {
     #[test]
     fn the_home_notifications_say_they_ring_the_bells_of_the_sidebar_and_the_tabs() {
         assert_eq!(
-            Section::Home.says(),
+            Section::Home.says().as_deref(),
             Some(concat!(
                 "ホームの通知の一覧と「ホーム」の横の数、サイドバーとタブのベルに出す種類です。",
                 "オフにした種類の通知も残り、この端末に届く通知は「この端末に通知する」で決めます。どの端末でも同じです。"
@@ -3697,6 +3751,8 @@ mod tests {
                     ..Default::default()
                 };
 
+                // From the home: Gasho Canary's settings leave the session they are opened from shown behind them.
+                root.go(Route::Home, cx);
                 root.go(Route::Settings, cx);
                 assert_eq!(next()["type"], "transcript.watch");
 
@@ -3804,6 +3860,8 @@ mod tests {
                     assert!(agent_efforts(&models, Some("orchestrator")).is_empty());
                 };
 
+                // From the home: Gasho Canary's settings leave the session they are opened from shown behind them.
+                root.go(Route::Home, cx);
                 root.go(Route::Settings, cx);
                 let watch = sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 assert_eq!(watch["type"], "transcript.watch");
@@ -3856,6 +3914,7 @@ mod screen_tests {
 
     use super::super::anim::set_motion_reduced;
     use super::super::input::InputEvent;
+    use super::super::tab_stops::reveal;
     use super::super::{Route, SETTINGS_QUERY, parts::window_for_test, tests::root_for_test};
     use super::*;
 
@@ -3899,6 +3958,13 @@ mod screen_tests {
     pub(super) fn at(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
         cx.debug_bounds(selector.to_owned().leak())
             .unwrap_or_else(|| panic!("{selector} is not drawn"))
+    }
+
+    /// Scrolls to what is drawn as `selector`: Gasho Canary's settings are in a dialog lower than what 「表示」 holds.
+    pub(super) fn scroll_to(root: &Entity<Root>, cx: &mut VisualTestContext, selector: &str) {
+        let bounds = at(cx, selector);
+        root.update(cx, |root, _| reveal(bounds, [&root.settings.scroll]));
+        redraw(root, cx);
     }
 
     /// The settings of `category` shown.
@@ -3992,7 +4058,7 @@ mod screen_tests {
     }
 
     /// The control the keys are at, by its id among the screen's.
-    fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
+    pub(super) fn focused_stop(root: &Entity<Root>, cx: &mut VisualTestContext) -> Option<String> {
         cx.update(|window, cx| root.read(cx).settings.stops.focused_id(window).map(|id| id.to_string()))
     }
 
@@ -4067,7 +4133,7 @@ mod screen_tests {
                 let server = json!({"version": "1.0.0", "defaultModel": default_model});
                 live.machines.server = Some(serde_json::from_value(server).unwrap());
                 live.machines.list = serde_json::from_value(json!([machine])).unwrap();
-                nav::categories(live, root.chat_text_size, &root.notify, root.ctrl_enter_send)
+                nav::agent_rows(live)
                     .into_iter()
                     .find(|row| row.id == Category::Claude)
                     .expect("its row")
@@ -4163,6 +4229,7 @@ mod screen_tests {
             redraw(&root, cx);
             assert_eq!(size(&root, cx), want, "{key}");
         }
+        scroll_to(&root, cx, "chat-text-size");
         let (smaller, larger, track) = (
             at(cx, "chat-text-smaller"),
             at(cx, "chat-text-larger"),
@@ -4205,6 +4272,7 @@ mod screen_tests {
     fn the_sample_is_a_conversation_drawn_as_a_session_s_with_its_own_folds(app: &mut TestAppContext) {
         let (root, cx) = screen(app, json!({"version": "1.0.0"}), machine(&[], &json!([])));
         show(&root, cx, Category::Display);
+        scroll_to(&root, cx, "tools-line");
         let sample = at(cx, "chat-text-sample");
         let fold = at(cx, "tools-line");
         assert!(
@@ -4485,7 +4553,8 @@ mod screen_tests {
     }
 
     // gasho-web's `EffortTabs` are radios: the one picked takes the focus, and the arrows pick the next or the one
-    // before, round the ends, the focus staying on the tabs.
+    // before, round the ends, the focus staying on the tabs. Gasho Canary's have no 既定 (`modal::tests`).
+    #[cfg(not(feature = "canary"))]
     #[test]
     fn the_arrows_pick_an_effort_level_and_the_focus_stays_on_the_tabs() {
         let (url, next) = crate::ui::test_hub::ws_hub(&["defaultEffort.set"]);
@@ -4560,7 +4629,9 @@ mod screen_tests {
     }
 
     // 4rtofl/Gasho.Epic#524: the card of Effort shows once there are levels to pick, or the model saved has none, which
-    // it then says while no effort is saved; with no models listed and none saved, there is no card.
+    // it then says while no effort is saved; with no models listed and none saved, there is no card. Gasho Canary has no
+    // cards (`modal::tests`).
+    #[cfg(not(feature = "canary"))]
     #[gpui::test]
     fn the_effort_s_card_shows_its_levels_or_says_the_model_has_none(app: &mut TestAppContext) {
         let models = json!([

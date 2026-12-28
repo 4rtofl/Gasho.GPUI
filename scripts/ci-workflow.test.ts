@@ -3,12 +3,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // CI builds and tests both apps (docs/canary.md): Gasho, the default build, and Gasho Canary, with the cargo feature
-// canary, in the same required checks. macOS is checked after a pull request, on main and before a release
-// (4rtofl/Gasho.GPUI#814). node --test scripts/*.test.ts
+// canary, in the same required checks, and the translations in fmt. macOS is checked after a pull request, on main and
+// before a release (4rtofl/Gasho.GPUI#814). node --test scripts/*.test.ts
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { MAIN_CHECK } from "./macos-ci.ts";
+import { MAIN_CHECK, ownCheck } from "./macos-ci.ts";
 
 const WORKFLOWS = new URL("../.github/workflows/", import.meta.url);
 const read = (file: string) => fs.readFileSync(new URL(file, WORKFLOWS), "utf8");
@@ -62,6 +62,14 @@ test("No other build has its debug info or its linker set: the release's, macOS'
   const root = new URL("../", import.meta.url);
   assert.doesNotMatch(fs.readFileSync(new URL("Cargo.toml", root), "utf8"), /^\[profile\.(?:dev|test)\b/m);
   for (const f of [".cargo/config.toml", ".cargo/config"]) assert.ok(!fs.existsSync(new URL(f, root)), f);
+});
+
+test("Linux's test lets go of the tests' programs before it builds the archive, which the disk has no room for beside them", () => {
+  const linux = job("linux");
+  const steps = ["- run: ${{ matrix.run }}", "cargo clean --locked -p gasho-gpui", "node scripts/native.ts", "node scripts/pack.ts"];
+  const at = steps.map((step) => linux.indexOf(step));
+  assert.ok(!at.includes(-1), `${at}`);
+  assert.deepEqual(at, at.toSorted((a, b) => a - b));
 });
 
 // 4rtofl/Gasho.GPUI#921: how many of the heavy jobs may run at once, of the 20 the organization has for everything.
@@ -200,26 +208,31 @@ test("Of the pushes to main, the newest one waits behind the check already taken
   assert.match(ci, /\n  group: ci-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.sha \}\}\n/);
 });
 
-test("A release builds and publishes only a commit whose macOS check passed", () => {
-  const release = code("release.yml");
-  const macos = job("macos", release);
-  assert.match(macos, /\n    needs: plan\n/);
-  assert.match(macos, /\n    uses: \.\/\.github\/workflows\/macos-gate\.yml\n/);
-  assert.match(macos, /\n      ref: \$\{\{ needs\.plan\.outputs\.ref \}\}\n/);
-  // The jobs that build and publish are release-build.yml's, for stable.yml too (release-workflow.test.ts).
-  const build = job("build", release);
-  assert.match(build, /\n    needs: \[plan, macos\]\n/);
-  assert.match(build, /\n    if: .*needs\.macos\.result == 'success' && needs\.macos\.outputs\.ready == 'true'/);
-
+// Which jobs a release runs, by the result its plan read: release-workflow.test.ts.
+test("A release of a commit without a macOS result makes the same check itself, and keeps its result", () => {
   const gate = code("macos-gate.yml");
+  assert.deepEqual([...gate.slice(gate.indexOf("\njobs:\n")).matchAll(/\n  ([a-z-]+):(?=\n)/g)].map((m) => m[1]), ["check", "gate"]);
   const check = job("check", gate);
-  assert.match(check, /\n    if: needs\.result\.outputs\.result == 'none'\n/);
+  assert.doesNotMatch(check, /\n    (?:if|needs):/, "it is called for such a commit alone");
   assert.match(check, /\n    uses: \.\/\.github\/workflows\/darwin-check\.yml\n/);
-  assert.match(check, /\n      ref: \$\{\{ needs\.result\.outputs\.sha \}\}\n/);
+  assert.match(check, /\n      ref: \$\{\{ inputs\.sha \}\}\n/);
+  const decides = job("gate", gate);
+  assert.match(decides, /\n    needs: check\n    if: \$\{\{ !cancelled\(\) \}\}\n/, "a check that failed, or that no runner took, is looked at too");
+  assert.match(decides, /\n          SHA: \$\{\{ inputs\.sha \}\}\n/);
   // What writes the status runs no code of the dependencies, and the check may not write it.
-  assert.match(job("gate", gate), /\n      statuses: write\n/);
+  assert.match(decides, /\n      statuses: write\n/);
   assert.equal(gate.match(/statuses: write/g)?.length, 1);
   assert.match(gate, /\n        value: \$\{\{ jobs\.gate\.outputs\.ready \}\}\n/);
+});
+
+test("The gate finds the release's own check by the name GitHub gives its job", () => {
+  const name = (text: string) => /\n    name: (.+)\n/.exec(text)?.[1];
+  for (const f of ["release.yml", "stable.yml"]) {
+    // The calling jobs' names, then the called one's; macos has none, so its key.
+    assert.equal(name(job("macos", code(f))), undefined);
+    const own = `macos / ${name(job("check", code("macos-gate.yml")))} / ${name(job("darwin", code("darwin-check.yml")))}`;
+    assert.equal(ownCheck([{ name: own, status: "completed", conclusion: "success" }]), "success", own);
+  }
 });
 
 // 4rtofl/Gasho.Epic#1331: the check runs the code of the dependencies.
@@ -232,4 +245,12 @@ test("The macOS check is given no secret and may only read", () => {
     assert.doesNotMatch(text, /secrets/);
   }
   assert.match(job("check", code("macos-gate.yml")), /\n    permissions:\n      contents: read\n/);
+});
+
+test("fmt checks the translations against what the pull request is to go into", () => {
+  const fmt = job("fmt");
+  assert.match(fmt, /name: fmt\n/);
+  assert.match(fmt, /node scripts\/check-translations\.ts --locked --base HEAD\^1\n/);
+  // HEAD^1 is that branch's tip, or main's commit before, only where the checkout has it.
+  assert.match(fmt, /fetch-depth: 2\n/);
 });

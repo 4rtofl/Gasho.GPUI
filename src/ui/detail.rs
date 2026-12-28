@@ -5,10 +5,11 @@
 //! The session screen, as gasho-web's `views/session.tsx` lays it out: the tabs and the header, the transcript in a
 //! column in the middle, the message box floating under it, and the footer.
 
-use crate::ui::theme::rgb;
+use crate::ui::theme::{AMBER_400, HIGHLIGHT, Shade, alpha, overlay, rgb, shadow, well};
 use crate::ui::touch::ScrollsDown as _;
 use gasho_gpui::attachment::{MessagePart, message_parts, sent_attachment};
 use gasho_gpui::emoji;
+use gasho_gpui::i18n;
 use gasho_gpui::image_view::{self, is_attached_image};
 use gasho_gpui::markdown::{self, Block, Html};
 use gasho_gpui::motion::{CubicBezier, Tween, ease};
@@ -43,16 +44,17 @@ use super::anim::{self, GroupHoverExt, GroupLit, HoverColors, HoverColorsExt, Mo
 use super::clock::Clock;
 use super::conversation_pick::{Kind, TextPicks};
 use super::enter;
-use super::focus_ring::{FocusRingExt, focus_visible};
+use super::focus_ring::{FocusRingExt, focus_visible, watch_pointer};
 use super::fonts::mono_text;
 use super::icons::icon;
 use super::input::TextInput;
-use super::markdown_view::{self, Look, Md, Pictures};
+use super::markdown_view::{self, COPIED_FOR, CopyCode, Look, Md, Pictures, ReadPicture, Reply};
 use super::parts::RootLayers;
 use super::scrollbar::{Scrollbars, ScrollbarsExt, THICKNESS};
 use super::tab_stops::{BUTTON_KEYS, LINK_KEYS, Stop, act};
 use super::theme::*;
 use super::tooltip;
+use super::trial::{OpenFile, opens_file};
 use super::{
     Detail, INPUT, Live, Loading, MediaEntry, OutsideBanner, Pending, PendingState, Popover, Root, SidePanel, Viewer,
     composer, footer, reply_card, session_pages, session_tabs,
@@ -529,6 +531,8 @@ pub struct TranscriptView<'a> {
     pub(super) cards: Option<reply_card::CardsOf>,
     /// The window is at least 640px wide (Tailwind's `sm:`).
     pub(super) wide: bool,
+    /// What the plugins put at the end of the latest reply's card and of the conversation.
+    pub(super) ends: super::trial::ConversationEnds,
 }
 
 /// A part of the transcript that goes on moving, where it is laid out.
@@ -555,7 +559,7 @@ fn fold_ground() -> gpui::Rgba {
 }
 
 /// `bg-primary/10`: the ground of what the person sent.
-fn bubble_ground() -> gpui::Rgba {
+pub(super) fn bubble_ground() -> gpui::Rgba {
     alpha(PRIMARY(), 0x1a)
 }
 
@@ -581,7 +585,7 @@ pub fn render(
         })
         .child(session_tabs::render_tabs(
             live,
-            detail,
+            Some(detail),
             view.tabs,
             (!view.narrow).then_some(view.header_open),
             view.popover,
@@ -593,6 +597,7 @@ pub fn render(
         .when(view.header_open, |b| {
             b.child(session_tabs::render_header(live, detail, &view, cx))
         })
+        .children(open.and_then(|(machine, session)| super::trial::rerouted(machine, session, view.narrow, view.tall)))
         .child(render_conversation(
             live,
             detail,
@@ -659,7 +664,9 @@ pub(super) fn render_conversation(
             None => conversation.child(composer),
         };
     }
-    let known = detail.composer_height;
+    let known = (detail.composer_height, detail.composer_online);
+    let online = offline(live).is_none();
+    let offline_room = detail.offline_room.clone();
     let root = cx.entity().downgrade();
     // gasho-web's footer, sticking to the bottom of the conversation, which scrolls on behind it: at most as tall as
     // the conversation. The pointer goes through it to nothing behind it, but the wheel scrolls the conversation.
@@ -687,11 +694,12 @@ pub(super) fn render_conversation(
         .child(
             gpui::canvas(
                 move |bounds, _, cx| {
-                    let height = bounds.size.height;
-                    if height != known {
+                    // The conversation makes room for the note over the box by itself ([`offline_space`]).
+                    let height = bounds.size.height - offline_room.get();
+                    if (height, online) != known {
                         let root = root.clone();
                         cx.defer(move |cx| {
-                            let _ = root.update(cx, |this, cx| this.composer_resized(height, cx));
+                            let _ = root.update(cx, |this, cx| this.composer_resized(height, online, cx));
                         });
                     }
                 },
@@ -858,7 +866,7 @@ pub(super) fn render_transcript_area(
         Some(pages) => {
             let cards = view.cards.as_ref();
             session_pages::render(
-                live, detail, &pages, files, cards, view.wide, view.layer, scale, clock, cx,
+                live, detail, &pages, files, cards, view.wide, view.layer, &view.ends, scale, clock, cx,
             )
             .into_any_element()
         }
@@ -956,8 +964,8 @@ enum InPlace {
     /// Why the latest page could not be read, with a button to ask for it again.
     Failed(String),
     Note(&'static str),
-    /// Not asked for while the working server is offline, which the note at the end of the conversation says
-    /// ([`offline_note`]): it is read once that connects.
+    /// Not asked for while the working server is offline, which the note over the message box says
+    /// ([`offline_over_box`]): it is read once that connects.
     Offline,
 }
 
@@ -988,13 +996,41 @@ pub(super) fn offline(live: &Live) -> Option<&str> {
 }
 
 /// What the conversation says of its working server, `name`, being offline.
-fn offline_said(name: &str) -> String {
+pub(super) fn offline_said(name: &str) -> String {
     format!("working server「{name}」がオフラインです。つながったら、続きを読み込みます。")
 }
 
-/// [`offline_said`] at the end of the conversation, shown whole or a turn at a time: the one place of the session's
-/// screen that says it (4rtofl/Gasho.Epic#1751).
-pub(super) fn offline_note(name: &str) -> gpui::Div {
+/// The room between [`offline_note`] and what is under it: the message box, or what is over that.
+const OFFLINE_GAP: f32 = 8.;
+
+/// [`offline_said`] at the bottom of the conversation, shown whole or a turn at a time, in the message box's column over
+/// all else there: the one place of the session's screen that says it (4rtofl/Gasho.Epic#1751), in sight wherever the
+/// conversation is scrolled (4rtofl/Gasho.Epic#1807). It tells `detail` how much room it takes.
+pub(super) fn offline_over_box(live: &Live, detail: &Detail) -> Option<gpui::Div> {
+    let room = detail.offline_room.clone();
+    room.set(px(0.));
+    let name = offline(live)?;
+    Some(
+        div()
+            .relative()
+            .flex_none()
+            .pb(px(OFFLINE_GAP))
+            .child(offline_note(name))
+            .child(
+                gpui::canvas(move |bounds, _, _| room.set(bounds.size.height), |_, (), _, _| {})
+                    .absolute()
+                    .inset_0(),
+            ),
+    )
+}
+
+/// The room of [`offline_over_box`] under the end of the conversation shown whole, which goes on behind it: laid out
+/// as it is, not drawn. The conversation has it in the frame the note comes in, and stays where it is read.
+fn offline_space(name: &str) -> gpui::Div {
+    column(offline_note(name)).pb(px(OFFLINE_GAP)).invisible()
+}
+
+fn offline_note(name: &str) -> gpui::Div {
     div()
         .debug_selector(|| "offline-note".into())
         .flex()
@@ -1266,6 +1302,7 @@ fn render_transcript(
                         detail,
                         files,
                         pages: None,
+                        ends: Some(&view.ends),
                     };
                     reply_card::render(&turn, body, &drawn, cx)
                 }
@@ -1304,9 +1341,15 @@ fn render_transcript(
         .when_some(view.working.clone(), |b, (work, slot)| {
             b.child(column(working_slot(work, clock.now, scale, slot)).flex_none())
         })
-        .children(offline.map(|name| column(offline_note(name)).flex_none()))
-        // `pb-12` under the rows, and the message box over the end of the conversation.
-        .child(div().flex_none().h(px(32.) + detail.composer_height))
+        .children(super::trial::conversation_end(&view.ends, |end| end, cx).map(|end| column(end).flex_none()))
+        // `pb-12` under the rows, and the message box over the end of the conversation, with the note over it.
+        .child(
+            div()
+                .flex_none()
+                .w_full()
+                .children(offline.map(offline_space))
+                .child(div().h(px(32.) + detail.composer_height)),
+        )
         .scrollbars()
         .handle(&detail.scroll)
         // The column stays over the message box's, which has no bar.
@@ -1434,9 +1477,14 @@ fn render_sent_prompts(
     let center = detail.sent_center.clone();
     let root = cx.entity().downgrade();
     let stop = detail.over.stop("sent-prompts", cx);
+    // The pill is drawn over what the page draws, the Viewer of a file too: it is not drawn while the Viewer is open.
+    let under_viewer = super::trial::viewing_file(detail);
     // The scroll handle has the current frame's row bounds only after the scroll box's prepaint.
     gpui::canvas(
         move |bounds, window, cx| {
+            if under_viewer {
+                return;
+            }
             let viewport = transcript.bounds();
             let reading = reading_prompt(&sent, -transcript.offset().y, open, |row| {
                 let row = transcript
@@ -1482,9 +1530,9 @@ fn render_sent_prompts(
                 .bg(alpha(SURFACE(), 0xf2))
                 // `shadow-[0_10px_30px_rgba(0,0,0,0.6)]` under `ring-1 ring-white/5`.
                 .shadow(with_ring(
-                    vec![css_shadow(0., 10., 30., 0., alpha(0x000000, 0x99))],
+                    vec![css_shadow(0., 10., 30., 0., shadow(alpha(0x000000, 0x99)))],
                     1.,
-                    alpha(0xffffff, 0x0d),
+                    overlay(0x0d),
                 ))
                 .text_size(chat_px(12., scale))
                 .text_color(FOREGROUND())
@@ -1579,6 +1627,7 @@ fn render_sent_prompts(
                 .bg(SURFACE())
                 .shadow(TwShadow::Xl.layers());
             let centered_list = list.clone();
+            let ink = MUTED_ON_GRAY();
             // `animate-in fade-in-0 zoom-in-95`, as a menu of gasho-web comes in.
             let mut menu = enter::panel(
                 "sent-prompts-menu-enter",
@@ -1642,7 +1691,7 @@ fn render_sent_prompts(
                             } else {
                                 gpui::transparent_black().into()
                             })
-                            .when(current, |b| b.bg(SURFACE_RAISED()))
+                            .when(current, |b| b.bg(HIGHLIGHT()))
                             .when(highlight == Some(shown), |b| b.bg(SURFACE_HOVER()))
                             // Radix's item takes the highlight as the pointer moves on it, and gives it up as it leaves.
                             .on_mouse_move(move |_, _, cx| {
@@ -1668,7 +1717,7 @@ fn render_sent_prompts(
                             .children(
                                 times[index]
                                     .clone()
-                                    .map(|time| div().flex_none().tabular_nums().text_color(MUTED_FG()).child(time)),
+                                    .map(|time| div().flex_none().tabular_nums().text_color(ink).child(time)),
                             )
                     }))
                     .scrollbars()
@@ -1855,9 +1904,10 @@ pub(super) fn render_working(work: &Working, now: f64, scale: f32, shown: Shown)
         })
 }
 
-/// Claude's orange, of the star and the word (`.dark .pondering`), and the lighter orange of the light over the word.
-const PONDERING_INK: u32 = 0xd77757;
-const PONDERING_SHINE: u32 = 0xf6cbb7;
+/// Claude's orange, of the star and the word (`.dark .pondering`), and the lighter orange of the light over the word;
+/// in Light, `.pondering`'s.
+const PONDERING_INK: Shade = Shade::new(0xd77757, 0xb5502f);
+const PONDERING_SHINE: Shade = Shade::new(0xf6cbb7, 0xf0a383);
 
 /// Claude Code's star, there and back (`.pondering-glyph`). ✳ asks for its text form (U+FE0E), not to be an emoji.
 const STAR: [&str; 10] = ["·", "✢", "✳\u{fe0e}", "✶", "✻", "✽", "✻", "✶", "✳\u{fe0e}", "✢"];
@@ -2334,7 +2384,7 @@ fn render_entry(
                             .flex()
                             .justify_end()
                             .text_size(chat_px(10., scale))
-                            .text_color(MUTED_FG())
+                            .text_color(MUTED_ON_GRAY())
                             .child(div().whitespace_nowrap().child(t))
                     })),
             )
@@ -2479,7 +2529,7 @@ fn attachment_thumbnail(
     .rounded(px(RADIUS_LG))
     .border_1()
     .border_color(fold_border())
-    .bg(rgba(0xffffff0f))
+    .bg(overlay(0x0f))
     .cursor_pointer()
     .hover_now(|b| b.border_color(border()))
     .when_some(
@@ -2509,7 +2559,8 @@ fn open_attachment(path: &str, name: &str) -> impl Fn(&mut Root, &mut Context<Ro
 }
 
 /// A file the user sent, by its name (gasho-web's `AttachmentChip`). An image opens over the whole window, to be zoomed,
-/// while the working server is connected (`online`); the other files do nothing.
+/// while the working server is connected (`online`); the other files do nothing, but where a trial feature opens them
+/// ([`super::trial::opens_file`]).
 fn attachment_chip(
     (id, stop): (&str, &Stop),
     path: &str,
@@ -2518,17 +2569,23 @@ fn attachment_chip(
     scale: f32,
     cx: &Context<Root>,
 ) -> impl IntoElement + use<> {
-    let image = online && is_attached_image(name);
-    let open = open_attachment(path, name);
-    // A `<button>` while it opens the image: the keys come to it.
+    let open: Option<OpenFile> = if !online {
+        None
+    } else if is_attached_image(name) {
+        Some(Box::new(open_attachment(path, name)))
+    } else {
+        opens_file(path, name)
+    };
+    let opens = open.is_some();
+    // A `<button>` while it opens the file: the keys come to it.
     div()
         .id(SharedString::from(id.to_owned()))
-        .when(image, |b| {
+        .when_some(open, |b, open| {
             stop.presses(b, BUTTON_KEYS, act(cx, move |this, _, cx| open(this, cx)))
                 .cursor_pointer()
         })
         .debug_selector(|| "attachment-chip".into())
-        .tooltip(tooltip::text(if image {
+        .tooltip(tooltip::text(if opens {
             format!("{path}（押すと表示）")
         } else {
             path.to_owned()
@@ -2541,12 +2598,12 @@ fn attachment_chip(
         .px_2()
         .py_1()
         .rounded(px(RADIUS_LG))
-        .bg(rgba(0xffffff0f))
+        .bg(overlay(0x0f))
         .tw_text_xs_by(scale)
         .child(icon("paperclip", 14., FOREGROUND()))
         .child(div().min_w_0().truncate().child(name.to_owned()))
-        .hover_now(move |b| if image { b.bg(rgba(0xffffff1a)) } else { b })
-        .focus_ring(image.then_some(&stop.focus))
+        .hover_now(move |b| if opens { b.bg(overlay(0x1a)) } else { b })
+        .focus_ring(opens.then_some(&stop.focus))
 }
 
 /// How far an input sent has got, under it (gasho-web's `PendingView`).
@@ -2623,7 +2680,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                                     .px_2()
                                     .py_1()
                                     .rounded(px(RADIUS_MD))
-                                    .bg(alpha(0xffffff, 0x0f))
+                                    .bg(overlay(0x0f))
                                     .tw_text_xs_by(scale)
                                     .child(icon("paperclip", 14., FOREGROUND()))
                                     .child(div().min_w_0().truncate().child(name.clone()))
@@ -2635,7 +2692,7 @@ fn render_pending(key: &str, pending: &Pending, detail: &Detail, scale: f32, cx:
                         .flex()
                         .justify_end()
                         .text_size(chat_px(10., scale))
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(div().min_w_0().text_right().child(state)),
                 ),
         )
@@ -2704,13 +2761,13 @@ fn shell_card(
                         .px(px(14.))
                         .py(px(10.))
                         // `border-white/[0.06]`, whatever the theme's border is.
-                        .when(has_command, |b| b.border_t_1().border_color(rgba(0xffffff0f)))
-                        .bg(alpha(0x000000, 0x40))
+                        .when(has_command, |b| b.border_t_1().border_color(overlay(0x0f)))
+                        .bg(well(0x40))
                         .font_family(MONO)
                         .tw_text_xs_by(scale)
                         .leading_relaxed()
                         .when(stdout.is_empty() && stderr.is_empty(), |b| {
-                            b.child(div().text_color(MUTED_FG()).child("（出力なし）"))
+                            b.child(div().text_color(MUTED_ON_GRAY()).child("（出力なし）"))
                         })
                         .when(!stdout.is_empty(), |b| {
                             b.child(div().child(picks.mono_block(format!("{key}-stdout"), stdout)))
@@ -2732,7 +2789,7 @@ fn shell_card(
                         .pt_1()
                         .pb_2()
                         .text_size(chat_px(10., scale))
-                        .text_color(MUTED_FG())
+                        .text_color(MUTED_ON_GRAY())
                         .child(footer),
                 )
             }),
@@ -2861,8 +2918,17 @@ pub(super) fn pretty(input: &str) -> String {
 
 /// What a result says about itself in a fold: "結果（1,234 文字）" or "エラー（…）", counting as JavaScript's `length`.
 pub(super) fn result_label(content: &str, is_error: bool) -> String {
-    let count = gasho_gpui::dashboard::grouped(content.encode_utf16().count() as u64);
-    format!("{}（{count} 文字）", if is_error { "エラー" } else { "結果" })
+    let count = [("count", content.encode_utf16().count().into())];
+    if is_error {
+        i18n::text_with("conversation-tool-error", count)
+    } else {
+        i18n::text_with("conversation-tool-result", count)
+    }
+}
+
+/// How many calls the line they are folded into stands for: "ツール 1234 回", its digits not grouped as a result's length is.
+fn calls_label(count: usize) -> String {
+    i18n::text_with("conversation-tools", [("count", i18n::plain(count))])
 }
 
 /// A labelled part of a fold: a call's input, or its result.
@@ -2873,7 +2939,7 @@ pub(super) struct FoldPart<'a> {
 }
 
 impl<'a> FoldPart<'a> {
-    fn result(content: &'a str, is_error: bool) -> Self {
+    pub(super) fn result(content: &'a str, is_error: bool) -> Self {
         Self {
             label: result_label(content, is_error),
             text: if content.is_empty() {
@@ -2910,8 +2976,8 @@ pub(super) fn tool_label(name: &str, summary: &str) -> [gpui::Div; 2] {
 
 /// The call at `call`, and its result once it has come.
 pub(super) struct CallShown<'a> {
-    name: &'a str,
-    summary: Cow<'a, str>,
+    pub(super) name: &'a str,
+    pub(super) summary: Cow<'a, str>,
     input: &'a str,
     /// The arguments of a skill's, where they are shown in place of the input.
     args: Option<String>,
@@ -2966,7 +3032,7 @@ impl<'a> CallShown<'a> {
                     error: false,
                 },
                 None => FoldPart {
-                    label: "入力".into(),
+                    label: i18n::text("conversation-tool-input").into_owned(),
                     text: pretty(self.input).into(),
                     error: false,
                 },
@@ -2990,7 +3056,7 @@ impl<'a> CallShown<'a> {
         ]
     }
 
-    fn is_error(&self) -> bool {
+    pub(super) fn is_error(&self) -> bool {
         self.result.is_some_and(|(_, is_error)| is_error)
     }
 }
@@ -3118,7 +3184,7 @@ fn tools_fold(
                         .debug_selector(|| "tools-count".into())
                         .flex_none()
                         .tabular_nums()
-                        .child(format!("ツール {} 回", calls.len())),
+                        .child(calls_label(calls.len())),
                 )
                 .when_some(latest.filter(|_| !open), |b, latest| {
                     b.child(
@@ -3211,7 +3277,7 @@ fn status_icon(state: CallState, key: &str, layer: Option<&Slots>) -> impl IntoE
             .child(icon("circle-alert", 14., DESTRUCTIVE())),
         CallState::Stopped => mark
             .border_1()
-            .border_color(alpha(0xffffff, 0x14))
+            .border_color(overlay(0x14))
             .child(icon("pause", 12., MUTED_FG())),
     };
     div().flex_none().rounded_full().bg(SURFACE()).child(mark)
@@ -3316,8 +3382,8 @@ fn timeline_step(
                                     .p(px(10.))
                                     .rounded(px(RADIUS_MD))
                                     .border_1()
-                                    .border_color(alpha(0xffffff, 0x0a))
-                                    .bg(alpha(SURFACE_RAISED(), 0x80)),
+                                    .border_color(overlay(0x0a))
+                                    .bg(alpha(HIGHLIGHT(), 0x80)),
                             )
                     })),
             )
@@ -3461,6 +3527,15 @@ pub(super) fn render_markdown(
     markdown_body(key, &detail.transcript_cache.markdown(text), detail, 1., picks, cx)
 }
 
+/// Copies a code block of the open session's, which says it copied for a while.
+fn copies_code(cx: &Context<Root>) -> CopyCode {
+    let root = cx.weak_entity();
+    Rc::new(move |key: &str, code: &str, cx: &mut App| {
+        root.update(cx, |root, cx| root.copy_code(key, code, COPIED_FOR, cx))
+            .ok();
+    })
+}
+
 /// Markdown as gasho-web's `MarkdownText` draws it, its text picked out with the mouse (`picks`).
 pub(super) fn markdown_body(
     key: &str,
@@ -3470,21 +3545,46 @@ pub(super) fn markdown_body(
     picks: &TextPicks,
     cx: &Context<Root>,
 ) -> AnyElement {
+    markdown_in(key, blocks, detail, scale, picks, None, cx)
+}
+
+/// As [`markdown_body`], in the Viewer, where `within` scrolls it.
+#[cfg(all(feature = "canary", not(target_family = "wasm")))]
+pub(super) fn markdown_body_on_viewer(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    picks: &TextPicks,
+    within: &ScrollHandle,
+    cx: &Context<Root>,
+) -> AnyElement {
+    markdown_in(key, blocks, detail, 1., picks, Some(within), cx)
+}
+
+fn markdown_in(
+    key: &str,
+    blocks: &[Block],
+    detail: &Detail,
+    scale: f32,
+    picks: &TextPicks,
+    on_viewer: Option<&ScrollHandle>,
+    cx: &Context<Root>,
+) -> AnyElement {
     markdown_view::body(
         key,
         blocks,
         &Md {
-            detail,
             scale,
             look: Look::Text,
-            reply: false,
-            data_table: false,
-            github_refs: false,
-            visual_turn: VisualTurn::Past,
-            wide: false,
+            stops: on_viewer.map_or(&detail.stops, |_| &detail.viewer_stops),
+            copied: detail.copied.as_deref(),
+            copy_code: copies_code(cx),
+            reply: None,
             pictures: None,
             layer: None,
             picks,
+            on_viewer,
+            plugin: None,
             cx,
         },
     )
@@ -3502,24 +3602,37 @@ pub(super) fn reply_body(
     scale: f32,
     cx: &Context<Root>,
 ) -> AnyElement {
+    let find = |src: &str| markdown_view::reply_picture(detail, src, files.online);
+    let root = cx.weak_entity();
+    let read: ReadPicture = Rc::new(move |src: &str, cx: &mut App| {
+        root.update(cx, |root, cx| root.read_reply_image(src, cx)).ok();
+    });
     markdown_view::body(
         key,
         blocks,
         &Md {
-            detail,
             scale,
             look,
-            reply: true,
-            data_table: files.data_table,
-            github_refs: files.github_refs,
-            visual_turn: files.visual_turn,
-            wide: files.wide,
+            stops: &detail.stops,
+            copied: detail.copied.as_deref(),
+            copy_code: copies_code(cx),
+            reply: Some(Reply {
+                detail,
+                data_table: files.data_table,
+                github_refs: files.github_refs,
+                visual_turn: files.visual_turn,
+                wide: files.wide,
+                cx,
+            }),
             pictures: files.pictures.then_some(Pictures {
-                online: files.online,
+                find: &find,
+                read: &read,
                 window_height: files.window_height,
             }),
             layer,
             picks: &detail.text_picks,
+            on_viewer: None,
+            plugin: None,
             cx,
         },
     )
@@ -3631,11 +3744,14 @@ pub(super) fn render_sent(
                         let press = match file.kind {
                             _ if !online => None,
                             SentFileKind::Image => open(&file.path).map(ChipPress::Open),
-                            _ => Some(ChipPress::Save {
-                                saving: detail
-                                    .saving_file
-                                    .as_ref()
-                                    .map(|(_, p)| p.as_str() == file.path.as_str()),
+                            _ => Some(match opens_file(&file.path, file_name(&file.path)) {
+                                Some(open) => ChipPress::File(open),
+                                None => ChipPress::Save {
+                                    saving: detail
+                                        .saving_file
+                                        .as_ref()
+                                        .map(|(_, p)| p.as_str() == file.path.as_str()),
+                                },
                             }),
                         };
                         let id = format!("{key}-file-{i}");
@@ -3672,10 +3788,11 @@ fn file_name(path: &str) -> &str {
     gasho_gpui::attachment::remote_file_name(path)
 }
 
-/// What pressing a file's chip does: open the image in the viewer (the images to go through, and which), or save the
-/// file, unless one is being saved already (`saving`: whether it is this one).
+/// What pressing a file's chip does: open the image in the viewer (the images to go through, and which), open the file
+/// where a trial feature does, or save the file, unless one is being saved already (`saving`: whether it is this one).
 enum ChipPress {
     Open((Vec<String>, usize)),
+    File(OpenFile),
     Save { saving: Option<bool> },
 }
 
@@ -3693,10 +3810,14 @@ fn file_chip(
         SentFileKind::File => "file-text",
     };
     let saving = matches!(press, Some(ChipPress::Save { saving: Some(true) }));
-    let pressed = matches!(press, Some(ChipPress::Open(_) | ChipPress::Save { saving: None }));
+    let pressed = matches!(
+        press,
+        Some(ChipPress::Open(_) | ChipPress::File(_) | ChipPress::Save { saving: None })
+    );
     let target = file.path.clone();
     div()
         .id(SharedString::from(id.to_owned()))
+        .debug_selector(|| "sent-file-chip".into())
         .flex()
         .flex_none()
         .max_w_full()
@@ -3705,9 +3826,9 @@ fn file_chip(
         .px_2()
         .py_1()
         .rounded(px(RADIUS_LG))
-        .bg(rgba(0xffffff0f))
+        .bg(overlay(0x0f))
         .tw_text_xs_by(scale)
-        .hover_now(move |b| if pressed { b.bg(rgba(0xffffff1a)) } else { b })
+        .hover_now(move |b| if pressed { b.bg(overlay(0x1a)) } else { b })
         // A `<button>` that opens it, or an `<a download>` that saves it: the keys come to it (Enter alone, to a link).
         .map(|b| match press {
             Some(ChipPress::Open((paths, index))) => stop
@@ -3716,6 +3837,10 @@ fn file_chip(
                     BUTTON_KEYS,
                     act(cx, move |this, _, cx| this.open_viewer(paths.clone(), index, cx)),
                 )
+                .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
+                .cursor_pointer(),
+            Some(ChipPress::File(open)) => stop
+                .presses(b, BUTTON_KEYS, act(cx, move |this, _, cx| open(this, cx)))
                 .tooltip(tooltip::text(format!("{}（押すと表示）", file.path)))
                 .cursor_pointer(),
             Some(ChipPress::Save { saving: None }) => stop
@@ -3739,7 +3864,7 @@ fn file_chip(
                     .flex_none()
                     .whitespace_nowrap()
                     .text_size(chat_px(11., scale))
-                    .text_color(MUTED_FG())
+                    .text_color(MUTED_ON_GRAY())
                     .child("保存中…"),
             )
         })
@@ -3790,7 +3915,7 @@ fn sent_picture(
         .debug_selector(|| "sent-slot".into())
         .h(px(slot_height(cell, narrow)))
         .w_full()
-        .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(rgba(0xffffff08)));
+        .when(cell, |b| b.rounded(px(RADIUS_LG)).bg(overlay(0x08)));
     match entry {
         None | Some(MediaEntry::Loading(_)) => slot.into_any_element(),
         Some(MediaEntry::Loaded(image)) => {
@@ -3893,7 +4018,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
         .border_1()
         .border_color(fold_border())
         .tw_text_xs_by(scale)
-        .text_color(MUTED_FG())
+        .text_color(MUTED_ON_GRAY())
         .map(|b| {
             if cell {
                 b.h(px(slot_height(true, narrow)))
@@ -3901,7 +4026,7 @@ fn unavailable(id: &str, path: &str, why: &str, cell: bool, narrow: bool, scale:
                     .items_center()
                     .justify_center()
                     .text_center()
-                    .bg(rgba(0xffffff08))
+                    .bg(overlay(0x08))
             } else {
                 b.items_center()
             }
@@ -3931,7 +4056,8 @@ pub fn render_viewer(detail: &Detail, viewer: &Viewer, online: bool, cx: &Contex
     let path = viewer.paths.get(viewer.index).cloned().unwrap_or_default();
     let several = viewer.paths.len() > 1;
     let round = |id: &'static str, name: &'static str, size_px: f32, title: &'static str| {
-        div()
+        // Not the whole layer: a press beside the image closes it, and leaves the ring a key had the picture have.
+        watch_pointer(div())
             .id(id)
             .tooltip(tooltip::text(title))
             .size(px(36.))
@@ -4786,7 +4912,8 @@ pub(super) mod layer_tests {
     }
 
     // 4rtofl/Gasho.Epic#486: a file the person sent that is not an image opens nothing as its chip is pressed, while the
-    // working server is connected too; an image sent, opened as it is pressed, closes with Esc.
+    // working server is connected too (Gasho Canary's Viewer opens it: `file_viewer/tests.rs`); an image sent, opened as
+    // it is pressed, closes with Esc.
     #[test]
     fn a_chip_of_a_file_that_is_no_image_opens_nothing_and_esc_closes_an_image_sent() {
         let mut cx = TestAppContext::single();
@@ -4816,11 +4943,14 @@ pub(super) mod layer_tests {
             cx.debug_bounds("attachment-thumbnail").is_none(),
             "no picture of a text"
         );
-        let chip = cx.debug_bounds("attachment-chip").expect("the chip is drawn");
-        cx.simulate_click(chip.center(), Modifiers::none());
-        redraw(&root, cx);
-        assert!(!attached(&root, cx), "a text opens nothing");
-        assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
+        #[cfg(not(feature = "canary"))]
+        {
+            let chip = cx.debug_bounds("attachment-chip").expect("the chip is drawn");
+            cx.simulate_click(chip.center(), Modifiers::none());
+            redraw(&root, cx);
+            assert!(!attached(&root, cx), "a text opens nothing");
+            assert!(root.read_with(cx, |root, _| !root.detail_ref().unwrap().viewing()));
+        }
 
         root.update(cx, |root, _| said(root, "shot.png"));
         redraw(&root, cx);
@@ -4831,6 +4961,10 @@ pub(super) mod layer_tests {
         cx.simulate_click(image.center(), Modifiers::none());
         redraw(&root, cx);
         assert!(attached(&root, cx), "the image opens");
+        let collapsed = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sidebar.collapsed);
+        let before = collapsed(cx);
+        cx.simulate_keystrokes("ctrl-b");
+        assert_ne!(collapsed(cx), before, "the screen's keys go on as they did");
         cx.simulate_keystrokes("escape");
         redraw(&root, cx);
         assert!(!attached(&root, cx), "Esc closes it");
@@ -5231,9 +5365,10 @@ pub(super) mod layer_tests {
         }
     }
 
-    /// The test platform's text system, which writes down each line it is asked to lay out: what the window draws.
+    /// The test platform's text system, which writes down each line it is asked to lay out, and in which size: what the
+    /// window draws.
     #[derive(Default)]
-    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<String>>);
+    pub(in crate::ui) struct Written(std::sync::Mutex<Vec<(String, Pixels)>>);
 
     impl Written {
         /// Whether a line of `text` was drawn cut short, with 「…」 at its end.
@@ -5241,19 +5376,29 @@ pub(super) mod layer_tests {
             let lines = self.0.lock().expect("not poisoned");
             lines
                 .iter()
-                .filter_map(|line| line.strip_suffix('…'))
+                .filter_map(|(line, _)| line.strip_suffix('…'))
                 .any(|kept| !kept.is_empty() && text.contains(kept))
         }
 
         /// Whether `text` was drawn, as a line or as lines cut where it wraps.
         pub(in crate::ui) fn drew(&self, text: &str) -> bool {
-            self.0.lock().expect("not poisoned").iter().any(|line| line == text)
+            (self.0.lock().expect("not poisoned").iter()).any(|(line, _)| line == text)
+        }
+
+        /// The sizes the line `text` was drawn in, in px.
+        #[cfg(feature = "canary")]
+        pub(in crate::ui) fn sizes(&self, text: &str) -> Vec<f32> {
+            let lines = self.0.lock().expect("not poisoned");
+            let drawn = lines.iter().filter(|(line, _)| line == text);
+            let mut sizes: Vec<f32> = drawn.map(|(_, size)| f32::from(*size)).collect();
+            sizes.dedup();
+            sizes
         }
 
         /// Whether a line with `part` in it was drawn.
         #[cfg(feature = "canary")]
         pub(in crate::ui) fn says(&self, part: &str) -> bool {
-            (self.0.lock().expect("not poisoned").iter()).any(|line| line.contains(part))
+            (self.0.lock().expect("not poisoned").iter()).any(|(line, _)| line.contains(part))
         }
 
         /// Forgets what was drawn so far.
@@ -5304,7 +5449,7 @@ pub(super) mod layer_tests {
         }
 
         fn layout_line(&self, text: &str, font_size: Pixels, runs: &[gpui::FontRun]) -> gpui::LineLayout {
-            self.0.lock().expect("not poisoned").push(text.to_owned());
+            (self.0.lock().expect("not poisoned")).push((text.to_owned(), font_size));
             gpui::NoopTextSystem.layout_line(text, font_size, runs)
         }
 
@@ -5338,12 +5483,12 @@ pub(super) mod layer_tests {
                 "the chart is drawn"
             );
             let lines = written.0.lock().expect("not poisoned").clone();
-            assert!(lines.iter().any(|line| line == "XMPL"), "the symbol: {lines:?}");
+            assert!(lines.iter().any(|(line, _)| line == "XMPL"), "the symbol: {lines:?}");
             for name in shown {
-                assert!(lines.iter().any(|line| line == name), "{name}: {lines:?}");
+                assert!(lines.iter().any(|(line, _)| line == name), "{name}: {lines:?}");
             }
             for name in ["NVIDIA Corporation", "NASDAQ"] {
-                assert!(!lines.iter().any(|line| line.contains(name)), "{name}: {lines:?}");
+                assert!(!lines.iter().any(|(line, _)| line.contains(name)), "{name}: {lines:?}");
             }
         }
     }
@@ -5924,6 +6069,7 @@ mod tests {
             ]
         );
         assert_eq!(parts(1)[1].0, "結果（1,234 文字）");
+        assert_eq!(calls_label(1234), "ツール 1234 回");
         assert_eq!(parts(2)[1], ("エラー（0 文字）".into(), "（出力なし）".into(), true));
         // An input cut short is shown as it is, and a call without its result says so.
         assert_eq!(

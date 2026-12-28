@@ -12,7 +12,7 @@ SPDX-License-Identifier: MPL-2.0
 
 main のルールセットは、PR に次のチェックを求めます。すべて通らないと、マージできません。
 
-- `fmt`（`reuse lint` も流す。下の「著作権とライセンスの表示」）
+- `fmt`（`reuse lint` と、画面の文の訳の検査も流す。下の「著作権とライセンスの表示」「画面の文」）
 - `clippy (linux-x64)`
 - `test (linux-x64)`
 - `windows-x64`
@@ -39,6 +39,8 @@ PR を出す前に、次だけを流します。
 ```sh
 cargo fmt --all --check
 pipx run reuse==6.3.0 lint
+node scripts/check-translations.ts   # 画面の文の訳（Node.js 24。下の「画面の文」）
+node --test scripts/check-translations.test.ts   # 上の検査を変えたとき
 (cd infra/install && npm test)   # infra/install の Worker を変えたとき（Node.js 24。CI の install-worker と同じ）
 ```
 
@@ -56,11 +58,11 @@ macOS のランナーが少なく、PR が空き待ちで止まるので、macOS
 
 - main では、動いている run と、ランナーの空きを待っている run を止めません。そのあいだに push が続くと、次に控えるのは最新のコミットの 1 つだけになり、ほかは取り消されます。そのため、macOS の結果が無いコミットもあります
 - main で落ちたら、`gh run view <run> --log-failed` で読み、直す PR を出します。たまたま落ちたもの（ネットワークなど）は、`gh run rerun <run> --failed` で流し直します
-- リリースは、出すコミットの macOS の確かめが通っているときだけ公開します（`.github/workflows/macos-gate.yml` と `scripts/macos-ci.ts`）
+- リリースは、出すコミットの macOS の確かめが通っているときだけ公開します。結果は、リリースの `plan` の job が `scripts/macos-ci.ts` で読んで決めます
   - 通っている：そのまま公開へ進みます
   - 待っている・動いている：その回は公開せず、次の起動（15 分ごと）で見直します。Gasho（Stable）の `stable.yml` は人が動かすものなので、何も変えずに失敗し、終わってから人がもう一度動かします
   - 落ちている：リリースは失敗で終わります。流し直して通るか、直しが入るまで公開しません
-  - 結果が無い：リリースの中で同じ確かめ（`.github/workflows/darwin-check.yml`）を流し、通れば公開します。結果はコミットのステータス `macOS (release)` に残し、次のリリースで同じコミットを流し直しません。たまたま落ちたときは、そのリリースの run を `gh run rerun <run> --failed` で流し直します
+  - 結果が無い：このときだけ、リリースの中で同じ確かめ（`.github/workflows/macos-gate.yml` から `darwin-check.yml`）を流し、通れば公開します。結果はコミットのステータス `macOS (release)` に残し、次のリリースで同じコミットを流し直しません。たまたま落ちたときは、そのリリースの run を `gh run rerun <run> --failed` で流し直します
 
 ### バイナリを受け取る
 
@@ -94,7 +96,7 @@ node scripts/web.ts
 手元では流しません。PR と main への push の `.github/workflows/wasm.yml` が、次を確かめます。必須のチェックには入っていないので、結果は自分で確かめます。
 
 - `clippy (wasm32)`：警告なしで組めること（`node scripts/web.ts clippy`）。ページで動かすと止まる `std::time::Instant`・`std::time::SystemTime`・`std::thread::spawn` なども、ここで落ちます。時計は `web_time` のものを使います
-- `app (Chromium)`：組んだものを、iPhone の大きさ（402×874）の Chromium で開き、偽の gasho-hub に登録・接続・つなぎ直しをさせ、プラグインの daemon の部分の画面を出すこと（`scripts/check-web.ts`）
+- `app (Chromium)`：組んだものを、iPhone の大きさ（402×874）の Chromium で開き、偽の gasho-hub に登録・接続・つなぎ直しをさせ、プラグインの daemon の部分の画面を出すことと、ブラウザーの言語と選んだ言語で画面が出ること（`scripts/check-web.ts`）
 
 組んだものは Artifact `web`、画面の画像は Artifact `web-shots` にあります。
 
@@ -105,7 +107,7 @@ node scripts/check-web.ts --web web --size 440x956 --scale 3 --only sessions   #
 
 ページで動くアプリは、機械のフォントを使えません。Gen Interface JP に加えて、等幅の Liberation Mono と、記号のための DejaVu Sans を同梱します（`src/ui/fonts.rs`）。絵文字・ハングル・簡体字だけは、ブラウザーのフォントが補います。どのフォントにも無い記号を画面に足すと、`the_fonts_of_the_web_have_every_symbol_the_app_draws` が落ちます。
 
-egpui 0.3.7 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
+egpui 0.3.8 は `std::time::Instant` を使い、wasm32 では動きません。`scripts/web.ts` は、組むときだけ、`web_time` の `Instant` に書き換えた写しを使います。egpui の版を上げたら、この書き換えがまだ要るかを確かめ、`scripts/web.ts` の版を合わせます。wasm-bindgen の版を上げたときも、同じ所の版と SHA-256 を合わせます（`scripts/web.test.ts` が、版の食い違いで落ちます）。
 
 ### 前の会話を読み込んだときの表示位置
 
@@ -124,6 +126,28 @@ GitHub Actions で同時に動く job は、組織 4rtofl の全体で 20 件ま
 - 上限を超えた job は、取り消されずに `pending`（画面では、同じ group の job を待つ表示）で待ちます。ランナーは使いません。前の job が終わると始まります
 - PR に新しく push すると、古い実行は、待っている job も含めて取り消されます
 - 上限は、`ci.yml` の job `linux` の `concurrency`（`&heavy`）の 1 か所で決めます。job `other` は、同じものを `*heavy` で使います。実行の番号（`github.run_number`）の末尾の数字で group を選び、1 つの group では 1 件ずつ動くので、group の数が上限になります。数を変えるときは、`scripts/ci-workflow.test.ts` の `WINDOWS_CAP` と `LINUX_CAP` も合わせます
+
+## 画面の文
+
+画面の文は、コードに書かず、`locales/<言語>/<画面>.ftl` に言語ごとに書きます（`src/i18n.rs`）。文を足す・変える PR には、**`locales/` にあるすべての言語の訳を入れます。** 足し方と訳し方は、エージェント向けのスキル [translate-texts](.agents/skills/translate-texts/SKILL.md) に、用語の訳は[用語集](locales/glossary.md)にあります（[4rtofl/Gasho.Epic#1309](https://github.com/4rtofl/Gasho.Epic/issues/1309)）。スキルは `.claude/skills/` と `.agents/skills/` に同じものを置くので、直すときは両方を直します。
+
+CI の `fmt` が `scripts/check-translations.ts` で確かめ、次のどれかがあると落ちます。検査はビルドも AI の呼び出しもせず、訳の自然さは調べません。
+
+- どれかの言語に訳が無い文、どこからも使っていない文
+- 日本語の文を変えたあと、訳を直していない文
+- 差し込み（`{ $name }`）の名前が、日本語と合わない訳
+- `src/` に直接書いた日本語。コメント・試験・`eprintln!` の文は調べません
+
+手元で `node scripts/check-translations.ts` を流すと、足りないものを出し、どの日本語から訳したかの記録（`locales/<言語>/translated-from.txt`）を書きます。記録は手で直さず、一緒にコミットします。日本語の誤字を直しただけで、訳がそのままで合うときは、`--still-fits <id>` を付けて流します。
+
+### まだ移していないファイル
+
+`locales/not-moved.txt` に並ぶファイルには、日本語の文がまだ直接書いてあります（[4rtofl/Gasho.Epic#1290](https://github.com/4rtofl/Gasho.Epic/issues/1290) で移します）。この一覧は減らすことだけでき、ファイルを足すと `fmt` が落ちます。そのため、次のようになります。
+
+- **新しい `.rs` のファイルには、日本語の文を直接書けません。** 文は、初めから `locales/` に書きます
+- 一覧のファイルを 2 つに分けるときや、名前を変えるときは、新しいファイルに入る文を `locales/` に移します
+- 一覧のファイルから日本語が無くなったら、一覧から消します（手元で検査を流すと消えます）
+- 日本語の文が、この検査を通らずに main に入っていたファイル（検査が入る前に CI を終えていた PR のものなど）だけは、一覧に足せます
 
 ## CI のキャッシュ
 

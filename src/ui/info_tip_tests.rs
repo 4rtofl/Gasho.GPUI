@@ -21,6 +21,7 @@ use super::devices::DeviceDialog;
 use super::dialogs::{Dialog, Repos};
 use super::parts::window_for_test;
 use super::settings::Category;
+use super::tab_stops::reveal;
 use super::tests::root_for_test;
 use super::{API_URL, LaunchFlow, LaunchPlacement, Root, Route, Screen};
 
@@ -122,6 +123,15 @@ fn press(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
     let mark = at(cx, &format!("info-tip-{id}"));
     cx.simulate_click(mark.center(), Modifiers::none());
     draw(root, cx);
+}
+
+/// As [`press`], of one on the settings, scrolled to first: Gasho Canary's are in a dialog lower than what 「表示」 holds.
+#[track_caller]
+fn press_in_settings(root: &Entity<Root>, cx: &mut VisualTestContext, id: &str) {
+    let mark = at(cx, &format!("info-tip-{id}"));
+    root.update(cx, |root, _| reveal(mark, [&root.settings.scroll]));
+    draw(root, cx);
+    press(root, cx, id);
 }
 
 fn show(root: &Entity<Root>, cx: &mut VisualTestContext, category: Category) {
@@ -272,16 +282,19 @@ fn the_cards_of_the_settings_have_their_marks_but_the_versions() {
     let mut app = TestAppContext::single();
     let (root, cx) = window(&mut app);
     cx.simulate_resize(size(px(1280.), px(4000.)));
-    for (category, ids) in [
-        (Category::Display, &["0"][..]),
-        (Category::Claude, &["default-agent-claude", "2", "3"]),
+    // Gasho Canary has the agents in one category, below.
+    #[cfg(feature = "canary")]
+    let agents: [(Category, &[&str]); 0] = [];
+    #[cfg(not(feature = "canary"))]
+    let agents = [
+        (Category::Claude, &["default-agent-claude", "2", "3"][..]),
         (Category::Codex, &["default-agent-codex", "6"]),
         (Category::Antigravity, &["default-agent-antigravity", "9"]),
-        (Category::Sidebar, &["7"]),
-    ] {
+    ];
+    for (category, ids) in ([(Category::Display, &["0"][..]), (Category::Sidebar, &["7"])].into_iter()).chain(agents) {
         show(&root, cx, category);
         for id in ids {
-            press(&root, cx, &format!("settings-{id}"));
+            press_in_settings(&root, cx, &format!("settings-{id}"));
             assert!(bubble(cx, &format!("settings-{id}")).is_some(), "{id}");
         }
     }
@@ -289,9 +302,13 @@ fn the_cards_of_the_settings_have_their_marks_but_the_versions() {
     for (category, id) in [
         (Category::Display, "settings-theme"),
         (Category::Sidebar, "settings-item-look"),
+        (Category::Defaults, "defaults-agent"),
+        (Category::Defaults, "defaults-claude"),
+        (Category::Defaults, "defaults-codex"),
+        (Category::Defaults, "defaults-antigravity"),
     ] {
         show(&root, cx, category);
-        press(&root, cx, id);
+        press_in_settings(&root, cx, id);
         assert!(bubble(cx, id).is_some(), "{id}");
     }
     show(&root, cx, Category::About);

@@ -112,6 +112,9 @@ ael.Component("screen_state") {
         ael.Use(ref.component("pure_logic")) {purpose = "Markdown・gasho-ui のブロック・パレットの照合などの計算を使う。"}
         ael.Use(ref.component("platform")) {purpose = "時刻の UTC からのずれを使う。"}
         ael.Use(ref.component("just_chat_crate")) {purpose = "Just Chat のプラグインの型を読む。"}
+        ael.Use(ref.component("digits")) {purpose = "ホームのカードと PR のカードの数を、桁を区切って書く。"}
+        ael.Use(ref.component("texts")) {purpose = "src/trial/ が、選べる言語の並びを、言語の型で持つ。"}
+        ael.Use(ref.component("app_parts")) {purpose = "Gasho Canary の trial の口（src/trial/）が、プラグインの app の部分と、画面の場所・サイドバーの一覧を聞く。"}
     ]
     forbids = [
         ael.Forbid(ref.component("hub_client")) {per = [ref.decision("state_without_io")]}
@@ -137,6 +140,7 @@ impl.Bind(ref.component("screen_state")) {
         impl.glob("src/pending.rs")
         impl.glob("src/plugin.rs")
         impl.glob("src/plugin_call.rs")
+        impl.glob("src/plugin_drafts.rs")
         impl.glob("src/question.rs")
         impl.glob("src/question_bubbles.rs")
         impl.glob("src/reply_turns.rs")
@@ -193,6 +197,17 @@ impl.Bind(ref.component("pure_logic")) {
     ]
 }
 
+ael.Component("digits") {
+    title = "数の桁の区切り"
+    statement = "数を、3 桁ごとにコンマで区切って書く。"
+    description = "gasho-web の toLocaleString と同じ書き方。画面の文の訳（component.texts）と画面に出す状態（component.screen_state）の両方が使うので、アプリのほかの部分を使わない 1 つの部品にして、2 つが互いに依存しないようにする。"
+    parent = ref.component("pure_logic")
+}
+
+impl.Bind(ref.component("digits")) {
+    owns = [impl.glob("src/digits.rs")]
+}
+
 ael.Component("image_view") {
     title = "画像の拡大と移動"
     statement = "ファイルパネルの画像の置き場所・ホイールとドラッグでの拡大と移動・同じフォルダーの画像の行き来を求める。"
@@ -220,6 +235,18 @@ ael.Component("ui_support") {
 
 impl.Bind(ref.component("ui_support")) {
     owns = [impl.glob("src/motion.rs"), impl.glob("src/text_edit.rs")]
+}
+
+ael.Component("texts") {
+    title = "画面の文の訳"
+    statement = "画面の文を、使っている言語の訳のファイルから引く。その言語の訳が無い文は、英語で返す。"
+    description = "src/i18n.rs と、言語ごとの Fluent のファイル locales/<言語のタグ>/<画面>.ftl（4rtofl/Gasho.Epic#1286）。"
+    parent = ref.component("library")
+    uses = [ael.Use(ref.component("digits")) {purpose = "文に入れる数の桁を区切る。"}]
+}
+
+impl.Bind(ref.component("texts")) {
+    owns = [impl.glob("src/i18n.rs"), impl.glob("locales/**")]
 }
 
 ael.Component("platform") {
@@ -289,12 +316,14 @@ impl.Bind(ref.component("web_host")) {
 ael.Component("app_parts") {
     title = "プラグインの app の部分と view の木"
     statement = "plugin API 2 のプラグインの app の部分（app.wasm）を wasmtime で動かし、app・daemon・hub の部分が返す view の木を読み、どの部分で描くかを選ぶ。"
-    description = "Gasho Canary だけの trial の機能 wasm-plugins（4rtofl/Gasho.Epic#1177、docs/canary.md）。src/app_part.rs と src/app_part/ が app の部分を動かす host（gasho-wasm-host）、src/plugin_tree.rs が revision 1 の木の読み方とタブ・開閉・打った文字の保ち方、src/plugin_views.rs が場所と部分の選び方。cargo の feature canary のときだけ組む。"
+    description = "Gasho Canary だけの trial の機能 wasm-plugins（4rtofl/Gasho.Epic#1177、docs/canary.md）。src/app_part.rs と src/app_part/ が app の部分を動かす host（gasho-wasm-host）、src/plugin_tree.rs と src/plugin_tree/ が revision 1 と 2 の木の読み方とタブ・開閉・打った文字の保ち方、src/unified_diff.rs が部品 diff の差分の読み方、src/plugin_views.rs が場所と部分の選び方、src/session_list.rs がサイドバーのセッションの一覧をプラグインの分け方で並べる計算、src/plugin_host.rs が plugin API 2.2 で足された、プラグインに伝えるこのアプリの様子・この端末に覚えるもの・木の画像の住所の計算。cargo の feature canary のときだけ組む。"
     parent = ref.component("library")
     uses = [
         ael.Use(ref.component("screen_state")) {purpose = "プラグインの情報と /ws/client の型（plugin.request・plugin.view.*）を使う。"}
         ael.Use(ref.component("platform")) {purpose = "木の時刻を、UTC からのずれで出す。"}
+        ael.Use(ref.component("pure_logic")) {purpose = "picker の選択肢を、コマンドパレットと同じ比べ方で探す。"}
         ael.Use(ref.component("wasm_host")) {purpose = "app.wasm を wasmtime で動かし、木を確かめる。"}
+        ael.Use(ref.component("local_config")) {purpose = "サイドバーのセッションの一覧で、この端末で並べ替えた順と閉じた見出しを当て、最後に出した一覧を待つために、設定ファイルに残すそれらの型（PluginList・ShownList）を使う。"}
     ]
     forbids = [
         ael.Forbid(ref.component("gpui")) {per = [ref.decision("state_without_io")]}
@@ -306,7 +335,11 @@ impl.Bind(ref.component("app_parts")) {
         impl.glob("src/app_part.rs")
         impl.glob("src/app_part/**")
         impl.glob("src/plugin_tree.rs")
+        impl.glob("src/plugin_tree/**")
+        impl.glob("src/unified_diff.rs")
         impl.glob("src/plugin_views.rs")
+        impl.glob("src/plugin_host.rs")
+        impl.glob("src/session_list.rs")
     ]
 }
 
@@ -341,6 +374,7 @@ ael.Component("ui") {
     uses = [
         ael.Use(ref.component("library_crate")) {purpose = "状態・接続・設定・計算と、アプリの名前・ID を `gasho_gpui::…` で使う。"}
         ael.Use(ref.component("gpui")) {purpose = "窓を開いて描く。"}
+        ael.Use(ref.component("just_chat_crate")) {purpose = "組み込みの Chat の型と、プラグインの ID・対応する API を読む。"}
     ]
     preserves = [ref.invariant("only_hub_client_speaks_http")]
     forbids = [

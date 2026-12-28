@@ -105,6 +105,21 @@ pub struct Config {
     /// logout, as the sidebar is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ctrl_enter_send: bool,
+    /// The language picked in 「言語」 of 設定 › 表示 of Gasho Canary, by its tag ([`crate::i18n::Language::tag`]; the trial
+    /// feature display-language, 4rtofl/Gasho.Epic#1286); absent, the OS's is followed. One the app does not offer is kept
+    /// as it is, and the OS's followed meanwhile. Kept through a logout, as the sidebar is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    /// What the plugins keep on this device by the screen action `keep`, by plugin and name (gasho-web's
+    /// `gasho.pluginKept:<plugin>`), in Gasho Canary; Gasho keeps it as it is. Kept through a logout, as gasho-web's
+    /// localStorage is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub plugin_kept: BTreeMap<String, BTreeMap<String, String>>,
+    /// What this device keeps of the plugins' views (the trial feature wasm-plugins, Gasho Canary's alone): the drafts
+    /// of their fields. Kept through a logout, as gasho-web's localStorage is.
+    #[cfg(feature = "canary")]
+    #[serde(default, skip_serializing_if = "crate::plugin_drafts::OnDevice::is_empty")]
+    pub plugin_views: crate::plugin_drafts::OnDevice,
 }
 
 /// How the panels beside a session were left showing what they show; absent, as a computer's gasho-web shows it first.
@@ -126,6 +141,48 @@ impl PanelFlags {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// The plugins' lists of the sessions, as this device keeps them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PluginLists {
+    /// The one shown last: as the app starts, it is waited for, and the worktrees do not show meanwhile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown: Option<ShownList>,
+    /// By the plugin's id.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub lists: BTreeMap<String, PluginList>,
+}
+
+impl PluginLists {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The plugin whose list of the sessions showed, and whether it hid the tabs of the other sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShownList {
+    pub plugin: String,
+    #[serde(default)]
+    pub hide_tabs: bool,
+}
+
+/// What this device keeps of a plugin's list of the sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PluginList {
+    /// The categories' ids, in the order dragged into.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    /// The keys of the sessions of each category, by its id, in the order dragged into.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub sessions: BTreeMap<String, Vec<String>>,
+    /// The categories folded.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folded: Vec<String>,
 }
 
 /// Which notifications of gasho-hub this device shows as the OS's desktop notifications.
@@ -191,6 +248,10 @@ pub struct Sidebar {
     /// `row_order`, and not written.
     #[serde(skip_serializing)]
     pub heading_order: BTreeMap<String, Vec<String>>,
+    /// The lists of the sessions that plugins give in place of the worktrees (4rtofl/Gasho.GPUI#845), in Gasho Canary;
+    /// Gasho keeps them as they are.
+    #[serde(skip_serializing_if = "PluginLists::is_default")]
+    pub plugin_lists: PluginLists,
     /// The worktrees kept in the list once their sessions are gone.
     #[serde(skip_serializing_if = "crate::worktree::Kept::is_empty")]
     pub kept: crate::worktree::Kept,
@@ -200,6 +261,9 @@ pub struct Sidebar {
     /// another screen (the home) was. Kept through a logout, as `last_opened` is.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<String>,
+    /// The plugin's tab open in it, if one was (the trial feature wasm-plugins).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected_tab: Option<crate::plugin::PluginAt>,
 }
 
 impl Sidebar {

@@ -428,6 +428,7 @@ fn list(lines: &[String], mut i: usize, first: Item, out: &mut Vec<Block>) -> us
             .into_iter()
             .map(|item| ListItem {
                 checked: item.checked,
+                mark: None,
                 blocks: parse_lines(&item.lines),
             })
             .collect(),
@@ -677,7 +678,11 @@ mod tests {
     }
 
     fn item(checked: Option<bool>, blocks: Vec<Block>) -> ListItem {
-        ListItem { checked, blocks }
+        ListItem {
+            checked,
+            mark: None,
+            blocks,
+        }
     }
 
     fn list(ordered: bool, start: u32, items: Vec<ListItem>) -> Block {

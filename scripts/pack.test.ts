@@ -50,7 +50,7 @@ function source(platforms = Object.keys(RELEASE_TARGETS), app?: FakeEntry[] | nu
   fs.mkdirSync(path.join(root, "src"), { recursive: true });
   for (const f of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "build.rs"]) fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   fs.writeFileSync(path.join(root, "src/main.rs"), "fn main() {}\n");
-  fs.cpSync(path.join(ROOT, "plugins"), path.join(root, "plugins"), { recursive: true });
+  for (const d of ["plugins", "locales"]) fs.cpSync(path.join(ROOT, d), path.join(root, d), { recursive: true });
   for (const l of LICENSES) fs.cpSync(path.join(ROOT, "assets", l), path.join(root, "assets", l));
   for (const { icons } of [GASHO, GASHO_CANARY]) fs.cpSync(path.join(ROOT, icons), path.join(root, icons), { recursive: true });
   writeVersion("1.8.0", root);
@@ -81,12 +81,26 @@ test("apply writes the version of gasho-gpui only, in Cargo.toml and Cargo.lock"
     assert.equal(changed.length, 1, `${f}: ${changed.map((i) => now[i]).join(", ")}`);
     assert.equal(now[changed[0]], want, f);
     if (f === "Cargo.lock") assert.equal(now[changed[0] - 1], 'name = "gasho-gpui"');
+    else assert.equal(now.slice(0, changed[0]).findLast((line) => line.startsWith("[")), "[workspace.package]");
   }
   const lock = fs.readFileSync(path.join(root, "Cargo.lock"), "utf8");
   // The versions Cargo.lock holds libc and mio at stay: libc 0.2.192, the least wasmtime 51 takes (^0.2.190), and
   // mio 1.2.4.
   assert.match(lock, /name = "libc"\nversion = "0\.2\.192"\n/);
   assert.match(lock, /name = "mio"\nversion = "1\.2\.4"\n/);
+});
+
+test("a Cargo.toml with no version in [workspace.package] is refused, read or written, and says so", () => {
+  // The version of a package, before or after, is not taken for the workspace's.
+  const root = '[package]\nname = "gasho-gpui"\nversion = "0.1.0"\n';
+  const other = '\n[workspace.dependencies.serde]\nversion = "1"\n';
+  for (const [toml, why] of [
+    [root + other, /^Error: Cargo\.toml has no \[workspace\.package\]$/],
+    [`${root}\n[workspace.package]\nedition = "2024"\n${other}`, /^Error: Cargo\.toml has no version in \[workspace\.package\]$/],
+  ] as const) {
+    assert.throws(() => readCargoVersion(toml), why);
+    assert.throws(() => writeCargoVersion(toml, "1.8.3"), why);
+  }
 });
 
 test("the version is read and written in a Cargo.toml and Cargo.lock with CRLF, which stay CRLF", () => {
@@ -121,20 +135,25 @@ test("pack builds a .tar.gz for macOS and Linux, a .zip for Windows and of macOS
   }
   for (const platform of ["darwin-arm64", "linux-x64"]) {
     const listing = execFileSync("tar", ["-tvzf", path.join(out, archiveName(platform))], { encoding: "utf8" }).trim().split("\n");
-    assert.equal(listing.length, 3, listing.join("\n"));
+    assert.equal(listing.length, 1 + LICENSES.length, listing.join("\n"));
     assert.match(listing[0], /^-rwxr-xr-x .* gasho-gpui$/);
-    assert.match(listing[1], /^-rw-r--r-- .* licenses\/gen-interface-jp-OFL\.txt$/);
-    assert.match(listing[2], /^-rw-r--r-- .* licenses\/noto-emoji-OFL\.txt$/);
-    for (const l of LICENSES) {
+    for (const [i, l] of LICENSES.entries()) {
+      assert.match(listing[1 + i], /^-rw-r--r-- /);
+      assert.ok(listing[1 + i].endsWith(` ${l}`), listing[1 + i]);
       const license = execFileSync("tar", ["-xOzf", path.join(out, archiveName(platform)), l]);
       assert.deepEqual(license, fs.readFileSync(path.join(ROOT, "assets", l)));
     }
   }
   const entries = readZip(fs.readFileSync(path.join(out, "gasho-gpui-windows-x64.zip")));
-  assert.deepEqual(entries.map((e) => e.name), ["gasho-gpui.exe", "licenses/gen-interface-jp-OFL.txt", "licenses/noto-emoji-OFL.txt"]);
+  assert.deepEqual(entries.map((e) => e.name), [
+    "gasho-gpui.exe",
+    "licenses/gen-interface-jp-OFL.txt",
+    "licenses/noto-emoji-OFL.txt",
+    "licenses/foxit-fonts-BSD.txt",
+    "licenses/adobe-cmaps-BSD.txt",
+  ]);
   assert.deepEqual(entries[0].data, fs.readFileSync(path.join(root, "native/windows-x64/gasho-gpui.exe")));
-  assert.deepEqual(entries[1].data, fs.readFileSync(path.join(ROOT, "assets/licenses/gen-interface-jp-OFL.txt")));
-  assert.deepEqual(entries[2].data, fs.readFileSync(path.join(ROOT, "assets/licenses/noto-emoji-OFL.txt")));
+  for (const [i, l] of LICENSES.entries()) assert.deepEqual(entries[1 + i].data, fs.readFileSync(path.join(ROOT, "assets", l)));
   assert.deepEqual(check(out, root, CANARY), []);
 
   // The same programs give the same archives.

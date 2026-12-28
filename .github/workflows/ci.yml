@@ -49,10 +49,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # HEAD^1 too, for the translations below.
+          fetch-depth: 2
       - run: cargo fmt --all --check
       # Every file says its copyright and license (REUSE: https://reuse.software/; REUSE.toml for the files that cannot
       # hold a comment). In this required check, so that no ruleset changes.
       - run: pipx run reuse==6.3.0 lint
+      # Every text of the screens is in every language, and no Japanese is in the source (4rtofl/Gasho.Epic#1309). HEAD^1 is
+      # the tip of the branch a pull request is to go into, or main's commit before the one pushed. In this check, as above.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/check-translations.ts --locked --base HEAD^1
 
   linux:
     name: ${{ matrix.command }} (linux-x64)
@@ -109,7 +118,8 @@ jobs:
             .
             wasm-probe
       # The tests' app part of plugin API 2 (wasm-probe), for wasm32-wasip3, with the WIT of the gasho-wasm-host that
-      # Cargo.lock pins: tests/app_part.rs runs it (GASHO_APP_PROBE), and fails without it in CI.
+      # Cargo.lock pins, and once more with that of plugin API 2.0: tests/app_part.rs runs them (GASHO_APP_PROBE,
+      # GASHO_APP_PROBE_2_0), and fails without them in CI.
       - if: matrix.command == 'test'
         uses: actions/setup-node@v4
         with:
@@ -118,6 +128,11 @@ jobs:
         name: the tests' component
         run: node scripts/wasm-probe.ts >>"$GITHUB_ENV"
       - run: ${{ matrix.run }}
+      # The programs of both apps' tests, each with its debug info, leave no room on the runner's disk for the archive. The
+      # dependencies stay, for the build below.
+      - if: matrix.command == 'test'
+        name: room for the archive
+        run: cargo clean --locked -p gasho-gpui
       # linux-x64's gasho-gpui, Gasho Canary as the release builds it, but a dev build with the dependencies the test
       # built, in its archive, checked as the release's: it needs no glibc newer than Ubuntu 22.04's
       # (scripts/check-release.ts). The job launch starts it.
