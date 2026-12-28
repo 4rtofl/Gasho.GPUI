@@ -2627,6 +2627,24 @@ fn a_gradient_that_changes_at_once_is_of_both_of_its_colors() {
     }
 }
 
+// It is as wide outside its shape as in it, and its gradient ends where that does.
+#[test]
+fn a_line_is_not_in_a_color_that_its_gradient_has_at_the_very_end_alone() {
+    for (at, color) in [(100_000, [255, 0, 0]), (0, [0, 255, 0])] {
+        let stop = |color: &str| format!(r#"<a:gs pos="{at}"><a:srgbClr val="{color}"/></a:gs>"#);
+        let stops = ["FF0000", "00FF00"].map(stop).concat();
+        let line = format!(
+            r#"<a:noFill/><a:ln w="254000"><a:gradFill><a:gsLst>{stops}</a:gsLst><a:lin ang="0"/></a:gradFill></a:ln>"#
+        );
+        let deck = deck_after(|package| {
+            let its = r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill><a:ln><a:noFill/></a:ln>"#;
+            put(package, "/ppt/slides/slide1.xml", its, &line);
+        });
+        let is = colors(deck, 0, [(475, 120), (485, 120), (595, 120), (605, 120)]);
+        assert!(is.iter().all(|its| is_near(*its, color)), "{at}: {is:?}");
+    }
+}
+
 // As the band on the first slide of some of the designs of PowerPoint 2007 is made: rpptx has the pattern alone.
 #[test]
 fn a_faint_picture_that_has_a_color_over_it_is_in_that_color() {
@@ -3483,6 +3501,35 @@ fn what_was_placed_by_hand_in_a_chart_is_there() {
 }
 
 #[test]
+fn a_chart_has_as_much_room_by_its_legend_wherever_that_was_moved() {
+    let on = r#"<c:axId val="1"/><c:axId val="2"/>"#;
+    let all: String = (0..3).map(|number| series(number, [1, 2, 3])).collect();
+    let paint = r#"<c:spPr><a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></c:spPr>"#;
+    let deck = with_chart(&format!("<c:barChart>{all}{on}</c:barChart>{}{paint}", axes(1, 2)));
+    let area = |side: &str, sides: Option<[f64; 2]>| {
+        let layout = sides.map(|[wide, high]| {
+            format!(
+                r#"<c:layout><c:manualLayout><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0.1"/><c:w val="{wide}"/><c:h val="{high}"/></c:manualLayout></c:layout>"#
+            )
+        });
+        let legend = format!(
+            r#"<c:legend><c:legendPos val="{side}"/>{}</c:legend><c:plotVisOnly"#,
+            layout.unwrap_or_default()
+        );
+        let deck = changed(&deck, |package| {
+            put(package, "/ppt/charts/chart1.xml", "<c:plotVisOnly", &legend);
+        });
+        let drawn = rewritten(&deck);
+        let shape = drawn.split("<p:sp>").find(|its| its.contains("00FF00")).unwrap();
+        between(shape, "<a:off ", "</a:xfrm>").to_owned()
+    };
+    // In more rows than it has under the chart, and side by side as it is not at the right of that.
+    for (side, sides) in [("b", [0.1, 0.5]), ("r", [0.3, 0.05])] {
+        assert_eq!(area(side, Some(sides)), area(side, None), "{side}");
+    }
+}
+
+#[test]
 fn a_long_name_in_a_legend_is_in_more_rows_and_is_not_smaller() {
     let name = "東".repeat(60);
     let pie = format!(
@@ -3521,6 +3568,47 @@ fn the_labels_of_thin_slices_are_not_over_one_another() {
     let [[one, high], [other, _]] = ["大阪", "名古屋"].map(place);
     // The one that is higher than the other is over that.
     assert!(high > 100_000. && other + high <= one + 3., "{one} {other} {high}");
+}
+
+#[test]
+fn a_label_that_would_be_over_another_in_a_pie_is_outside_of_it() {
+    let labels = r#"<c:dLbls><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="8000"/></a:pPr></a:p></c:txPr><c:showPercent val="1"/></c:dLbls><c:cat>"#;
+    let series = series(0, [12, 78, 10]).replace("<c:cat>", labels);
+    let drawn = rewritten(&with_chart(&format!("<c:pieChart>{series}</c:pieChart>")));
+    let sides = |said: &str| {
+        let shape = drawn.split("<p:sp>").find(|its| its.contains(said)).unwrap();
+        let [left, wide] = ["<a:off x=\"", "<a:ext cx=\""].map(|its| between(shape, its, "\"").parse::<f64>().unwrap());
+        [left, left + wide]
+    };
+    let [inside, outside] = ["<a:t>12%<", "<a:t>10%<"].map(sides);
+    // The middle of the pie is at that of the chart.
+    assert!(inside[0] < 480. * 12_700. && inside[1] > 480. * 12_700., "{inside:?}");
+    assert!(outside[1] < inside[0], "{outside:?} {inside:?}");
+}
+
+#[test]
+fn a_slice_that_is_apart_from_the_others_is_drawn_so() {
+    let apart = r#"<c:explosion val="25"/><c:dPt><c:idx val="1"/><c:explosion val="0"/></c:dPt><c:cat>"#;
+    let series = series(0, [2, 1, 1]).replace("<c:cat>", apart);
+    let drawn = rewritten(&with_chart(&format!("<c:pieChart>{series}</c:pieChart>")));
+    let points: Vec<Vec<[f64; 2]>> = forms(&drawn)
+        .map(|form| {
+            let points = form.split("<a:pt ").skip(1);
+            let side = |point: &str, name: &str| between(point, name, "\"").parse::<f64>().unwrap() / 12_700.;
+            points.map(|its| [side(its, "x=\""), side(its, "y=\"")]).collect()
+        })
+        .collect();
+    // From where each begins at the edge, and to the middle of it: all of it is in the place that a whole pie has.
+    let radius = 250.8 / 1.25;
+    let is_at = |is: [f64; 2], its: [f64; 2]| is.iter().zip(its).all(|(is, its)| (is - its).abs() < 0.01);
+    let [first, second, ..] = &points[..] else {
+        panic!("{drawn}");
+    };
+    let moved = 250.8 + radius / 4.;
+    assert!(is_at(first[0], [moved, 250.8 - radius]), "{first:?}");
+    assert!(is_at(first[1], [moved, 250.8]), "{first:?}");
+    assert!(is_at(second[0], [250.8, 250.8 + radius]), "{second:?}");
+    assert!(is_at(second[1], [250.8; 2]), "{second:?}");
 }
 
 #[test]
