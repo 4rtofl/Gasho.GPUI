@@ -5692,6 +5692,66 @@ impl Root {
             suggested,
         } = file;
         let agent = self.download_agent.clone();
+        let (from_machine, from_session) = (machine.clone(), session_id.clone());
+        self.keep_as(
+            op_id,
+            machine,
+            session_id,
+            suggested,
+            move |dest| async move {
+                hub::download_media(&agent, &server, &device, &from_machine, &from_session, &path, &dest).await
+            },
+            cx,
+        );
+    }
+
+    /// Prompts for a local destination, first called `suggested`, and has `save` write a file there. `path` is what the
+    /// file is known by while it is saved.
+    #[cfg(all(feature = "canary", not(target_family = "wasm")))]
+    fn save_as(
+        &mut self,
+        path: String,
+        suggested: String,
+        save: impl FnOnce(&std::path::Path) -> Result<u64, hub::Error> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let op_id = self.next_op_id();
+        let Some(detail) = self.detail_mut() else {
+            return;
+        };
+        if detail.saving_file.is_some() {
+            return;
+        }
+        let machine = detail.transcript.machine.clone();
+        let session_id = detail.transcript.session_id.clone();
+        detail.saving_file = Some((op_id, path));
+        detail.error = None;
+        detail.notice = None;
+        cx.notify();
+        self.keep_as(
+            op_id,
+            machine,
+            session_id,
+            suggested,
+            move |dest| async move { save(&dest) },
+            cx,
+        );
+    }
+
+    /// Asks where to keep a file in the OS's dialog, first called `suggested`, and has `work` write it there, as the
+    /// save `op_id` of the session `session_id` on `machine`.
+    #[cfg(not(target_family = "wasm"))]
+    fn keep_as<F>(
+        &mut self,
+        op_id: u64,
+        machine: String,
+        session_id: String,
+        suggested: String,
+        work: impl FnOnce(PathBuf) -> F + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        F: std::future::Future<Output = Result<u64, hub::Error>> + Send + 'static,
+    {
         let dir = default_download_dir();
         let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| {
@@ -5714,9 +5774,8 @@ impl Root {
                     this.update(cx, |this, cx| {
                         if let Some(detail) = this.detail_mut()
                             && detail.transcript.is_for(&machine, &session_id)
-                            && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
+                            && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                         {
-                            detail.saving_file = None;
                             let error = ("error", e.to_string().into());
                             detail.error = Some(i18n::text_with("app-save-where-failed", [error]).into());
                             trial::told_of_file(detail, &path);
@@ -5727,29 +5786,12 @@ impl Root {
                     return;
                 }
             };
-            let dest_for_work = picked.clone();
-            let path_for_work = path.clone();
-            let machine_for_work = machine.clone();
-            let session_for_work = session_id.clone();
-            let download = cx.background_executor().spawn(async move {
-                hub::download_media(
-                    &agent,
-                    &server,
-                    &device,
-                    &machine_for_work,
-                    &session_for_work,
-                    &path_for_work,
-                    &dest_for_work,
-                )
-                .await
-            });
-            let result = download.await;
+            let result = cx.background_executor().spawn(work(picked.clone())).await;
             this.update(cx, |this, cx| {
                 if let Some(detail) = this.detail_mut()
                     && detail.transcript.is_for(&machine, &session_id)
-                    && detail.saving_file.as_ref().is_some_and(|(id, _)| *id == op_id)
+                    && let Some((_, path)) = detail.saving_file.take_if(|(id, _)| *id == op_id)
                 {
-                    detail.saving_file = None;
                     match result {
                         Ok(_) => {
                             detail.error = None;
@@ -7598,7 +7640,7 @@ impl Root {
             "escape" if self.dialog_open() && trial::escape_plugin_settings(self, cx) => {}
             "escape" if self.dialog_open() => self.close_modal(cx),
             "escape" if trial::escape_settings_modal(self, window, cx) => {}
-            "escape" if viewing => self.close_viewer(cx),
+            "escape" if viewing => self.close_viewed(cx),
             _ if viewing
                 && self.field_in_focus(window, cx).is_none()
                 && trial::viewed_file_key(self, keystroke, window, cx) => {}
@@ -9281,6 +9323,15 @@ impl Root {
     /// Whether an image or a file is open over the whole window, and drawn: a dialog or the settings show in its place.
     fn viewer_shown(&self) -> bool {
         !self.modal_open() && self.detail_ref().is_some_and(|detail| detail.viewing())
+    }
+
+    /// Closes the image or the file seen over the window: one opened from another file there goes back to that file.
+    fn close_viewed(&mut self, cx: &mut Context<Self>) {
+        if self.detail_mut().is_some_and(trial::close_inner_file) {
+            cx.notify();
+        } else {
+            self.close_viewer(cx);
+        }
     }
 
     fn close_viewer(&mut self, cx: &mut Context<Self>) {

@@ -4,7 +4,7 @@
 
 //! file-viewer in Gasho Canary on a computer: the Viewer of the files of any format (`ui/file_viewer.rs`).
 
-use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, Size, Window};
+use gpui::{AnyElement, App, Context, Entity, InteractiveElement, Keystroke, Pixels, SharedString, Size, Window};
 
 use super::super::tab_stops::Stop;
 use super::super::{Detail, Root, file_viewer as viewer};
@@ -28,8 +28,8 @@ pub(in crate::ui) fn file_text_focused(detail: &Detail, window: &Window) -> bool
     viewer::text_focused(detail, window)
 }
 
-/// The keys that scroll the text or the pages of the file open in the Viewer, and pick all of the text, or go from cell
-/// to cell of its table: whether `keystroke` was one.
+/// The keys that scroll the text, the list or the pages of the file open in the Viewer, and pick all of the text, or go
+/// from cell to cell of its table: whether `keystroke` was one.
 pub(in crate::ui) fn viewed_file_key(
     root: &mut Root,
     keystroke: &Keystroke,
@@ -37,6 +37,7 @@ pub(in crate::ui) fn viewed_file_key(
     cx: &mut Context<Root>,
 ) -> bool {
     root.viewed_text_key(keystroke, window, cx)
+        || root.viewed_archive_key(keystroke, cx)
         || root.viewed_pages_key(keystroke, window, cx)
         || root.viewed_table_key(keystroke, window, cx)
 }
@@ -53,6 +54,17 @@ pub(in crate::ui) fn told_of_file(detail: &mut Detail, path: &str) {
 
 pub(in crate::ui) fn close_file(detail: &mut Detail) {
     viewer::close(detail);
+}
+
+/// Closes a file or an image opened from an archive in the Viewer, which is then shown again: false when none is open.
+pub(in crate::ui) fn close_inner_file(detail: &mut Detail) -> bool {
+    viewer::close_inner(detail)
+}
+
+/// The control of the Viewer to give the keys to, once: the one such a file was opened by, as it closes, or the first
+/// of such an image, as it comes.
+pub(in crate::ui) fn file_viewer_focus(detail: &mut Detail) -> Option<SharedString> {
+    viewer::take_focus(detail)
 }
 
 pub(in crate::ui) fn file_viewer(
