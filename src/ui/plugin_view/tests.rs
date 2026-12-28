@@ -10,7 +10,8 @@ use gasho_gpui::plugin::PartKind;
 use gasho_gpui::state::SessionInfo;
 use gasho_gpui::ws;
 use gpui::{
-    Bounds, EntityInputHandler, Focusable, Modifiers, Pixels, TestAppContext, VisualTestContext, point, px, size,
+    Bounds, EntityInputHandler, Focusable, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, TestAppContext,
+    VisualTestContext, point, px, size,
 };
 use serde_json::json;
 
@@ -18,6 +19,7 @@ use super::super::detail::layer_tests::Written;
 use super::super::parts::{Place, drawn};
 use super::super::sidebar::heading::tests::connect_to;
 use super::super::tab_stops::session_tests::{at, redraw, session, tab};
+use super::super::test_hub::{Reply, Server};
 use super::super::tests::hub_event;
 use super::super::{INPUT, Route};
 use super::part_tests::{click, shows};
@@ -63,6 +65,8 @@ mod questions;
 mod settings;
 /// The keys of the terminals in the views (4rtofl/Gasho.GPUI#853).
 mod shells;
+/// The texts of the views in the size set for the conversation's (4rtofl/Gasho.GPUI#1042).
+mod text_size;
 /// The tiles of the home (4rtofl/Gasho.GPUI#844).
 mod tiles;
 /// What the views are told of the app since plugin API 2.2 (4rtofl/Gasho.GPUI#861).
@@ -729,6 +733,162 @@ fn the_rest_of_a_button_s_presses_does_not_close_its_view(app: &mut TestAppConte
     press(1, cx);
     assert!(!bubble_open(&root, cx));
     assert_eq!(sent().unwrap()["type"], "plugin.view.close");
+}
+
+/// 4rtofl/Gasho.Epic#1260: the bubble, drawn over the Viewer, would hide it and be left there by Esc.
+#[gpui::test]
+fn the_bubble_closes_as_the_viewer_opens(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    in_bubble(&root, "p", cx);
+    draws(&root, &sent().unwrap(), tree("p", &[]), cx);
+    redraw(&root, cx);
+    assert!(bubble_open(&root, cx));
+    // Too large to be read, which no gasho-hub is asked for.
+    let size = Some(u64::MAX);
+    root.update(cx, |root, cx| {
+        root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), size, cx)
+    });
+    cx.run_until_parked();
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("file-viewer").is_some());
+    assert!(!bubble_open(&root, cx));
+    assert_eq!(sent().unwrap()["type"], "plugin.view.close");
+}
+
+/// 4rtofl/Gasho.Epic#1260: the Viewer opens by itself once gasho-hub has told of a file the panel cannot show, by when
+/// the person may be at a plugin's view: neither closed with what is in it, nor left without the keys. What was open
+/// before the file was pressed, with nothing written in it, gives way to the Viewer.
+#[gpui::test]
+fn the_viewer_does_not_open_by_itself_over_a_view_in_use(app: &mut TestAppContext) {
+    fn pressed(root: &mut Root, hub: &Server, cx: &mut Context<Root>) {
+        root.live_mut().unwrap().connected.server = hub.url.clone();
+        root.open_file("a.zip".into(), cx);
+        let file = json!({"path": "a.zip", "size": 2, "mtime": 1, "binary": true, "writable": true});
+        root.panel_file_received(serde_json::from_value(file).unwrap(), cx);
+    }
+    // Too large to be read, which the Viewer says at once.
+    let hub = Server::start(|_| Reply::json(200, "").header("content-length", "62914560"));
+    let (root, cx, sent) = window(app);
+    root.update(cx, |root, cx| {
+        let item = item(root, "p");
+        root.show_menu(vec![item], of_s1(), point(px(500.), px(200.)), cx);
+        pressed(root, &hub, cx);
+    });
+    redraw(&root, cx);
+    assert!(cx.debug_bounds("file-viewer").is_some());
+    let menu_open = root.update(cx, |root, cx| {
+        root.close_panel(cx);
+        root.close_viewer(cx);
+        root.close_bubble(cx)
+    });
+    assert!(!menu_open);
+    redraw(&root, cx);
+
+    let view = in_bubble(&root, "p", cx);
+    draws(&root, &sent().unwrap(), tree("p", &[field("f")]), cx);
+    let input = view.read_with(cx, |view, _| view.fields()[0].clone());
+    for written in [true, false] {
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                if written {
+                    input.replace_text_in_range(None, "書きかけ", window, cx);
+                } else {
+                    input.set_text("", cx);
+                }
+            });
+        });
+        cx.run_until_parked();
+        root.update(cx, |root, cx| pressed(root, &hub, cx));
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("file-viewer").is_some(), !written, "written: {written}");
+        assert_eq!(bubble_open(&root, cx), written, "written: {written}");
+        root.update(cx, |root, cx| {
+            root.close_panel(cx);
+            root.close_viewer(cx);
+        });
+        redraw(&root, cx);
+    }
+
+    let view = opened(&root, "q", cx);
+    let wire = std::iter::from_fn(&sent).last().unwrap();
+    draws(&root, &wire, tree("q", &[field("f")]), cx);
+    place(&root, &view, cx);
+    for typed in [true, false] {
+        cx.update(|window, cx| {
+            root.update(cx, |root, cx| {
+                root.close_panel(cx);
+                pressed(root, &hub, cx);
+                if typed {
+                    let input = view.read(cx).fields()[0].clone();
+                    input.update(cx, |input, cx| {
+                        input.replace_text_in_range(None, "書きかけ", window, cx)
+                    });
+                }
+            });
+        });
+        redraw(&root, cx);
+        assert_eq!(cx.debug_bounds("file-viewer").is_none(), typed, "typed: {typed}");
+    }
+}
+
+/// 4rtofl/Gasho.Epic#1260: Esc closes the Viewer, and kept down, as it is easily, stops nothing under it. macOS and X11
+/// have it told of as pressed again and again.
+#[gpui::test]
+fn the_esc_that_closes_the_viewer_does_not_interrupt_the_agent_until_it_is_let_go_of(app: &mut TestAppContext) {
+    let (root, cx, sent) = window(app);
+    let input = root.read_with(cx, |root, cx| root.focus(INPUT, cx));
+    cx.update(|window, cx| {
+        window.activate_window();
+        window.focus(&input, cx);
+    });
+    redraw(&root, cx);
+    let view = |cx: &mut VisualTestContext| {
+        root.update(cx, |root, cx| {
+            root.live_mut().unwrap().detail.as_mut().unwrap().interrupting = None;
+            // Too large to be read, which no gasho-hub is asked for.
+            root.open_file_viewer("/repo/a.zip".into(), "a.zip".into(), Some(u64::MAX), cx)
+        });
+        cx.run_until_parked();
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("file-viewer").is_some());
+    };
+    view(cx);
+    let escape = || Keystroke::parse("escape").unwrap();
+    let down = |cx: &mut VisualTestContext, is_held| {
+        cx.simulate_event(KeyDownEvent {
+            keystroke: escape(),
+            is_held,
+            prefer_character_input: false,
+        });
+        redraw(&root, cx);
+    };
+    down(cx, false);
+    assert!(cx.debug_bounds("file-viewer").is_none());
+    assert_eq!(at(&root, cx), format!("input {INPUT}"));
+    for is_held in [true, false] {
+        down(cx, is_held);
+        assert_eq!(sent(), None, "held: {is_held}");
+    }
+    cx.simulate_event(KeyUpEvent { keystroke: escape() });
+    down(cx, false);
+    assert_eq!(sent().unwrap()["type"], "session.interrupt");
+
+    // macOS does not tell of a key let go of while ⌘ is down.
+    for next in ["escape", "cmd-escape"] {
+        view(cx);
+        cx.simulate_keystrokes("cmd-escape");
+        redraw(&root, cx);
+        assert!(cx.debug_bounds("file-viewer").is_none());
+        cx.simulate_keystrokes(next);
+        redraw(&root, cx);
+        assert_eq!(sent().unwrap()["type"], "session.interrupt", "{next}");
+    }
+    view(cx);
+    down(cx, false);
+    cx.simulate_modifiers_change(Modifiers::command());
+    cx.simulate_modifiers_change(Modifiers::none());
+    down(cx, false);
+    assert_eq!(sent().unwrap()["type"], "session.interrupt", "let go of under ⌘");
 }
 
 /// 4rtofl/Gasho.GPUI#846 (10): the bubble of a session closes as another is gone to.
