@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // CI builds and tests both apps (docs/canary.md): Gasho, the default build, and Gasho Canary, with the cargo feature
-// canary, in the same required checks. macOS is checked after a pull request, on main and before a release
-// (4rtofl/Gasho.GPUI#814). node --test scripts/*.test.ts
+// canary, in the same required checks, and the translations in fmt. macOS is checked after a pull request, on main and
+// before a release (4rtofl/Gasho.GPUI#814). node --test scripts/*.test.ts
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
@@ -32,6 +32,14 @@ test("Linux's clippy and test check Gasho and Gasho Canary, under the names the 
   assert.match(linux, /cargo clippy --all-targets --locked --features canary -- -D warnings/);
   assert.match(linux, /cargo test --locked\b(?! --features)/);
   assert.match(linux, /cargo test --locked --features canary/);
+});
+
+test("Linux's test lets go of the tests' programs before it builds the archive, which the disk has no room for beside them", () => {
+  const linux = job("linux");
+  const steps = ["- run: ${{ matrix.run }}", "cargo clean --locked -p gasho-gpui", "node scripts/native.ts", "node scripts/pack.ts"];
+  const at = steps.map((step) => linux.indexOf(step));
+  assert.ok(!at.includes(-1), `${at}`);
+  assert.deepEqual(at, at.toSorted((a, b) => a - b));
 });
 
 // 4rtofl/Gasho.GPUI#921: how many of the heavy jobs may run at once, of the 20 the organization has for everything.
@@ -207,4 +215,12 @@ test("The macOS check is given no secret and may only read", () => {
     assert.doesNotMatch(text, /secrets/);
   }
   assert.match(job("check", code("macos-gate.yml")), /\n    permissions:\n      contents: read\n/);
+});
+
+test("fmt checks the translations against what the pull request is to go into", () => {
+  const fmt = job("fmt");
+  assert.match(fmt, /name: fmt\n/);
+  assert.match(fmt, /node scripts\/check-translations\.ts --locked --base HEAD\^1\n/);
+  // HEAD^1 is that branch's tip, or main's commit before, only where the checkout has it.
+  assert.match(fmt, /fetch-depth: 2\n/);
 });

@@ -177,7 +177,7 @@ fn with_characters(family: &str, bold: bool, characters: impl IntoIterator<Item 
             '☐' => '□',
             '☑' => '✓',
             '☒' => '✗',
-            '☺' => '㋡',
+            '☺' => '\u{32e1}', // ㋡
             '➢' => '►',
             '∗' => '*',
             '⋅' => '·',
