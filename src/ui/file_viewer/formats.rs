@@ -9,13 +9,21 @@
 use gasho_gpui::i18n;
 use serde::{Deserialize, Serialize};
 
-use super::{MAX_BYTES, TOO_LARGE, word};
+use super::table::Table;
+use super::{MAX_BYTES, TOO_LARGE, excel, word};
 
 /// What the bytes of a file are read into, by the process that reads them (`reader.rs`), for the window to draw.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Contents {
     Text(String),
+    /// The names of the sheets of a workbook, and the sheet asked for.
+    Sheet {
+        names: Vec<String>,
+        table: Table,
+    },
+    /// The id of why the file cannot be read ([`i18n::text`]): it has a password, or is broken.
+    Refused(String),
     /// The bytes are not of the format.
     Unknown,
 }
@@ -23,8 +31,9 @@ pub(super) enum Contents {
 /// How the bytes of a file are read.
 #[derive(Clone, Copy)]
 pub(super) enum Reads {
-    /// At once, into what the Viewer shows.
-    Whole(fn(Vec<u8>) -> Contents),
+    /// At once, into what the Viewer shows: of a file shown a part at a time, as the sheets of a workbook, the part of
+    /// this number, from 0.
+    Whole(fn(Vec<u8>, usize) -> Contents),
     /// Into a PDF, whose pages are drawn as they come into view (`pages.rs`), or into the id of why it cannot be: the
     /// process that reads it does not know the language of the screens.
     Pages(fn(Vec<u8>) -> Result<Vec<u8>, String>),
@@ -45,24 +54,31 @@ pub(super) struct Format {
 static FORMATS: &[Format] = &[
     Format {
         id: "pdf",
-        takes: |name| has_extension(name, "pdf"),
+        takes: |name| has_extension(name, &["pdf"]),
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Pages(Ok),
     },
     Format {
         id: "docx",
-        takes: |name| has_extension(name, "docx"),
+        takes: |name| has_extension(name, &["docx"]),
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Pages(word::pdf_of_docx),
     },
     Format {
         id: "doc",
-        takes: |name| has_extension(name, "doc"),
+        takes: |name| has_extension(name, &["doc"]),
         max_bytes: MAX_BYTES,
         too_large: TOO_LARGE,
         reads: Reads::Pages(word::pdf_of_doc),
+    },
+    Format {
+        id: "excel",
+        takes: |name| has_extension(name, &["xlsx", "xls"]),
+        max_bytes: MAX_BYTES,
+        too_large: TOO_LARGE,
+        reads: Reads::Whole(excel::read),
     },
     Format {
         id: "text",
@@ -70,7 +86,7 @@ static FORMATS: &[Format] = &[
         // As gasho-daemon reads one for the file panel.
         max_bytes: 1024 * 1024,
         too_large: "viewer-not-shown-large",
-        reads: Reads::Whole(text),
+        reads: Reads::Whole(|bytes, _| text(bytes)),
     },
 ];
 
@@ -114,7 +130,7 @@ impl Format {
 const SNIFFED: usize = 8000;
 
 /// A text as gasho-daemon tells one for the file panel: UTF-8, with no NUL at its start.
-fn text(bytes: Vec<u8>) -> Contents {
+pub(super) fn text(bytes: Vec<u8>) -> Contents {
     if bytes[..bytes.len().min(SNIFFED)].contains(&0) {
         return Contents::Unknown;
     }
@@ -128,8 +144,9 @@ pub(super) fn extension(name: &str) -> Option<&str> {
         .filter(|extension| !extension.is_empty())
 }
 
-fn has_extension(name: &str, its: &str) -> bool {
-    extension(name).is_some_and(|extension| extension.eq_ignore_ascii_case(its))
+/// Whether the extension of the file `name` is one of `extensions`, whatever its case.
+fn has_extension(name: &str, extensions: &[&str]) -> bool {
+    extension(name).is_some_and(|extension| extensions.iter().any(|other| extension.eq_ignore_ascii_case(other)))
 }
 
 /// What kind of file `name` is, by its extension: 「ZIP ファイル」.
