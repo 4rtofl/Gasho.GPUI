@@ -210,6 +210,12 @@ impl<'a, 'i: 'a> Plot<'a, 'i> {
         })
     }
 
+    /// Whether it tells what its points are called.
+    fn has_names(&self) -> bool {
+        let mut nodes = self.series.iter().filter_map(|its| child(its.node, "cat"));
+        nodes.find_map(kept).is_some_and(|its| !its.0.is_empty())
+    }
+
     /// The names of what is along it.
     fn names(&self) -> Vec<String> {
         self.names_in(None).iter().map(Name::whole).collect()
@@ -468,7 +474,12 @@ impl Default for Look {
 impl Look {
     /// About how long `text` is in it.
     fn long(&self, text: &str) -> f64 {
-        let long = |character: char| if character < '\u{2E80}' { 0.55 } else { 1. };
+        let long = |character: char| match character {
+            // As those of a year are: 「'24」.
+            '\'' => 0.3,
+            '\0'..'\u{2E80}' => 0.55,
+            _ => 1.,
+        };
         let lines = text.split('\n').map(|line| line.chars().map(long).sum::<f64>());
         lines.fold(0., f64::max) * self.size
     }
@@ -1562,20 +1573,27 @@ impl Canvas<'_> {
             _ => RIGHT,
         };
         let whole = self.look(look, legend);
+        // How long a mark or a line is, all that is before a name, and how far it is from the one before it.
+        let mark = if keys.iter().any(|its| its.line.is_some()) {
+            1.8
+        } else {
+            0.6
+        };
+        let (before, apart) = (mark + 0.3, 0.9);
         let laid = |is_across: bool, [room, most]: [f64; 2]| {
             let of_size = |size: f64| {
                 let look = Look {
                     size: (whole.size * size).max(1.),
                     ..whole.clone()
                 };
-                let beside = look.size * 3.;
+                let (beside, apart) = (look.size * before, look.size * apart);
                 let mut rows: Vec<Row> = Vec::new();
                 for key in keys {
                     let name = look.in_rows(&key.name, (room - beside).max(look.size));
                     let (long, high) = (look.long(&name) + beside, look.high(&name) + look.size * 0.2);
                     match rows.last_mut().filter(|_| is_across) {
-                        Some(row) if row.long + long <= room => {
-                            row.long += long;
+                        Some(row) if row.long + apart + long <= room => {
+                            row.long += apart + long;
                             row.high = row.high.max(high);
                             row.names.push((name, key));
                         }
@@ -1607,13 +1625,13 @@ impl Canvas<'_> {
         let mut its = laid(is_across, room);
         // PowerPoint leaves as much room for one that was moved as if it had not been.
         let [longest, tall] = its.2;
-        let deep = if is_across { tall } else { longest } + 4.;
+        let deep = if is_across { tall } else { longest } + 10.;
         let by_hand = self.by_hand(Some(legend));
         let given = by_hand.and_then(|its| its.1);
         if let Some(sides) = given {
             // The names are often shorter than they are taken to be.
             let [across, down] = sides.map(|side| side * 1.25);
-            let widest = keys.iter().map(|key| whole.long(&key.name)).fold(0., f64::max) + whole.size * 3.;
+            let widest = keys.iter().map(|key| whole.long(&key.name)).fold(0., f64::max) + whole.size * before;
             let is_too_high = keys.len() as f64 * whole.size * 1.3 > down;
             is_across = widest <= across && (is_across || is_too_high && widest * 2. < across);
             its = laid(is_across, [across, down]);
@@ -1655,28 +1673,29 @@ impl Canvas<'_> {
             self.shape(place, 0., RECT, &behind, "");
         }
         for row in rows {
-            let mut x = left + if is_across { (width - row.long) / 2. } else { 4. };
+            let from = if by_hand.is_some() { 4. } else { 8. };
+            let mut x = left + if is_across { (width - row.long) / 2. } else { from };
             let high = row.high + more;
             let y = first + high / 2.;
             for (said, key) in row.names {
-                let long = look.size * 1.8;
+                let long = look.size * mark;
                 if let Some(line) = &key.line {
                     let within = [x, y - 1., x + long, y + 1.];
                     self.path(within, &through([[x, y], [x + long, y]], within), line);
                 }
-                if let Some(mark) = &key.mark {
-                    let size = if key.line.is_some() { mark.size } else { look.size * 0.6 };
-                    let mark = Mark { size, ..mark.clone() };
-                    self.put(&mark, [[x + long / 2., y]].into_iter());
+                if let Some(its) = &key.mark {
+                    let size = if key.line.is_some() { its.size } else { look.size * 0.6 };
+                    let its = Mark { size, ..its.clone() };
+                    self.put(&its, [[x + long / 2., y]].into_iter());
                 }
                 let wide = look.long(&said);
-                let name = [x + long + look.size * 0.3, first, wide * 1.5, high];
+                let name = [x + look.size * before, first, wide * 1.5, high];
                 let placed = Placed {
                     along: "l",
                     ..Placed::default()
                 };
                 self.say(&said, name, &look, placed);
-                x += wide + look.size * 3.;
+                x += wide + look.size * (before + apart);
             }
             first += high;
         }
@@ -2144,8 +2163,13 @@ impl Canvas<'_> {
             .collect();
 
         let in_a_row = plots.iter().zip(&axes).filter(|(plot, _)| plot.kind != Kind::Scatter);
-        let names = in_a_row.map(|(plot, axes)| plot.names_in(format_of(axes[0])));
-        let names = names.rev().max_by_key(Vec::len).unwrap_or_default();
+        let names = in_a_row.map(|(plot, axes)| (plot.has_names(), plot.names_in(format_of(axes[0]))));
+        let names: Vec<_> = names.collect();
+        let count = names.iter().map(|its| its.1.len()).max().unwrap_or(0);
+        // One of them may leave to another what its points are called.
+        let names = names.into_iter().rev().max_by_key(|(has, its)| (*has, its.len()));
+        let mut names = names.map(|its| its.1).unwrap_or_default();
+        names.resize_with(count, Name::default);
         let is_at_ends = |its: Option<Node>| its.and_then(|its| val(its, "crossBetween")) == Some("midCat");
         let is_between = plots.iter().any(|its| its.kind == Kind::Bar) || !axes.iter().any(|its| is_at_ends(its[1]));
         // One of them may leave to another on the same axis what days they are of.
@@ -2247,6 +2271,12 @@ impl Canvas<'_> {
         let mut told = Vec::new();
         // How far each side of the chart is from where it was when what is told there was placed.
         let mut moved = [0.; 4];
+        // What is told at the end of an axis is in all that there is here, as half of it is beyond that end.
+        let whole = inside;
+        let mut half_at = [0_f64; 4];
+        if self.by_hand(Some(area)).is_none() && !shown.iter().any(|its| its.side == RIGHT) {
+            cut(&mut inside, RIGHT, 6.);
+        }
         for axis in &shown {
             let is_upright = matches!(axis.side, LEFT | RIGHT);
             let title = child(axis.node, "title").map(|its| {
@@ -2296,6 +2326,20 @@ impl Canvas<'_> {
                 continue;
             }
             let mut slot = (axis.each * if is_upright { down } else { across }).max(0.01);
+            // How much narrower the chart is for that, with names that are level.
+            let mut narrower = [0_f64; 2];
+            if !is_upright && inner.is_none() {
+                let [before, after] = [inside[LEFT] - whole[LEFT], whole[RIGHT] - inside[RIGHT]];
+                for (&(spot, _), name) in axis.names.iter().zip(&names) {
+                    let long = look.long(name);
+                    let half = if axis.may_turn { long.min(slot) } else { long } / 2.;
+                    let left = (half - before - spot * across) / (1. - spot).max(0.01);
+                    let right = (half - after - (1. - spot) * across) / spot.max(0.01);
+                    narrower = [narrower[0].max(left), narrower[1].max(right)];
+                }
+            }
+            let narrower = narrower.map(|its| its.min(across * 0.2));
+            let slot_then = (axis.each * (across - narrower[0] - narrower[1])).max(0.01);
             let mut slant = None;
             let (each, deep) = if is_upright {
                 let room = match free.filter(|_| axis.may_turn) {
@@ -2304,8 +2348,14 @@ impl Canvas<'_> {
                 };
                 let (smaller, wide, high) = look.beside(&names, room, slot);
                 look = smaller;
+                let half = look.size * 0.6;
+                for (&(spot, _), _) in axis.names.iter().zip(&names).filter(|its| !its.1.is_empty()) {
+                    half_at[TOP] = half_at[TOP].max(half - (1. - spot) * down);
+                    half_at[BOTTOM] = half_at[BOTTOM].max(half - spot * down);
+                }
                 (high, wide)
             } else if !axis.may_turn {
+                slot = slot_then;
                 (widest * 1.1 + look.size, look.size * 1.3)
             } else {
                 let turned = at(axis.node, &["txPr", "bodyPr"]).and_then(|its| number(its, "rot"));
@@ -2318,9 +2368,10 @@ impl Canvas<'_> {
                 let room = free.map_or((down * 0.5).max(look.size), |free| free.max(look.size * 3.));
                 let its = Slant::of(turn, axis.side == BOTTOM, widest, room);
                 let least = if widest > its.long { 0.7 } else { 1. };
-                let level = look.below(&names, slot, room, least);
+                let level = look.below(&names, slot_then, room, least);
                 if let Some((smaller, high)) = level.filter(|_| turned.is_none()) {
                     look = smaller;
+                    slot = slot_then;
                     (0., high)
                 } else {
                     // The first of them, or the last, may go on beside the chart, which is narrower then.
@@ -2347,6 +2398,13 @@ impl Canvas<'_> {
                     ((look.size / down_it).min(widest), high)
                 }
             };
+            if slant.is_none() {
+                let [left, right] = narrower;
+                cut(&mut inside, LEFT, left);
+                cut(&mut inside, RIGHT, right);
+                moved[LEFT] += left;
+                moved[RIGHT] -= right;
+            }
             let every = (each / slot).ceil().max(1.);
             let place = cut(&mut inside, axis.side, deep + 5.);
             told.push((axis, look, place, axis.each * every, slot * every, slant));
@@ -2356,6 +2414,13 @@ impl Canvas<'_> {
                 moved[side] += inner[side] - inside[side];
             }
             inside = inner;
+        } else {
+            let lower = (whole[TOP] + half_at[TOP] - inside[TOP]).max(0.);
+            let higher = (inside[BOTTOM] + half_at[BOTTOM] - whole[BOTTOM]).max(0.);
+            cut(&mut inside, TOP, lower);
+            cut(&mut inside, BOTTOM, higher);
+            moved[TOP] += lower;
+            moved[BOTTOM] -= higher;
         }
         inside[RIGHT] = inside[RIGHT].max(inside[LEFT] + 1.);
         inside[BOTTOM] = inside[BOTTOM].max(inside[TOP] + 1.);
@@ -2478,6 +2543,8 @@ impl Canvas<'_> {
                             down,
                             ..Placed::default()
                         };
+                        // Two of them do not touch.
+                        let wide = wide * 0.95;
                         ([middle - wide / 2., y, wide, height - 5.], placed)
                     }
                 };
